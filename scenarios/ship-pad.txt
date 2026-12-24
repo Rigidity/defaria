@@ -30,7 +30,7 @@ camera 69 76 98 12 -22             # back a little, to see all of it
 wait 10
 screenshot target/scenarios/ship-pad/0-no-fuel.png
 wait 1
-put 63 71 89 fluid ship:rocket_fuel 16
+put 63 71 89 fluid 16 ship:rocket_fuel
 wait 30
 screenshot target/scenarios/ship-pad/1-ready.png
 wait 1

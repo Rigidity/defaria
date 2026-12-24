@@ -162,7 +162,14 @@ fn a_gap_in_the_cabin_is_found() {
         vec![[3, 1, 3]],
         vec![[4, 3, 2], [2, 2, 0], [2, 4, 2]],
         // A window's worth.
-        vec![[1, 2, 4], [2, 2, 4], [3, 2, 4], [1, 3, 4], [2, 3, 4], [3, 3, 4]],
+        vec![
+            [1, 2, 4],
+            [2, 2, 4],
+            [3, 2, 4],
+            [1, 3, 4],
+            [2, 3, 4],
+            [3, 3, 4],
+        ],
     ];
     for holes in holes {
         let mut blocks = boxed();
@@ -309,7 +316,10 @@ fn not_being_able_to_come_back_is_only_a_warning() {
         ..first_ship()
     });
     assert_eq!(trip.short, None);
-    assert!(matches!(trip.back, Some(Back::Fuel(Short::By(_)))), "{trip:?}");
+    assert!(
+        matches!(trip.back, Some(Back::Fuel(Short::By(_)))),
+        "{trip:?}"
+    );
     // From a planet of less gravity to home, whose gravity it can't leave.
     let mut there = content.clone();
     there.set_planet("fixture:rocks").unwrap();

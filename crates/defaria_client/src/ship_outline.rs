@@ -133,11 +133,7 @@ fn follow_ship(
     };
 }
 
-fn draw_ship(
-    outline: Res<ShipOutline>,
-    mut gizmos: Gizmos,
-    mut problems: Gizmos<ShipProblems>,
-) {
+fn draw_ship(outline: Res<ShipOutline>, mut gizmos: Gizmos, mut problems: Gizmos<ShipProblems>) {
     for &(from, to) in &outline.ship.lines {
         gizmos.line(from, to, outline.ship.color);
     }
@@ -201,9 +197,11 @@ mod tests {
         assert_eq!(edges(&[IVec3::ZERO, IVec3::X]).len(), 16);
         let bend = [IVec3::ZERO, IVec3::X, IVec3::Z];
         let inner = (Vec3::new(1.0, 0.0, 1.0), Vec3::new(1.0, 1.0, 1.0));
-        assert!(edges(&bend).iter().any(|(from, to)| {
-            from.distance(inner.0) < 0.02 && to.distance(inner.1) < 0.02
-        }));
+        assert!(
+            edges(&bend)
+                .iter()
+                .any(|(from, to)| { from.distance(inner.0) < 0.02 && to.distance(inner.1) < 0.02 })
+        );
         // Two only touching along an edge.
         assert_eq!(edges(&[IVec3::ZERO, IVec3::new(1, 1, 0)]).len(), 23);
     }

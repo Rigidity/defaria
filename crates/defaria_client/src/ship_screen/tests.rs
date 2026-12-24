@@ -71,7 +71,7 @@ fn a_ship_that_flies_says_where_to() {
         ("78,540 L of fuel".into(), Tone::Bad)
     );
     // (78.54 − 16) ÷ (1 − 0.42) blocks, none of which its tanks hold.
-    let short = "  107,828 L short: add tanks for 107,828 L of it";
+    let short = "  107,828 L short, and its tanks are full: add more";
     assert_eq!(lines.last(), Some(&note(short, Tone::Bad)));
 }
 
@@ -132,7 +132,13 @@ fn an_empty_ship_needs_fuel() {
     assert_eq!(words, "Needs fuel");
     let lines = lines(fixture(), &report);
     // 171 × 0.03 ÷ (1 − 0.03).
-    assert!(lines.contains(&note("  5,289 L short", Tone::Bad)), "{lines:#?}");
+    assert!(
+        lines.contains(&note("  5,289 L short", Tone::Bad)),
+        "{lines:#?}"
+    );
+    // (171 × 0.42) ÷ (1 − 0.42), of which its tanks take 16.
+    let far = "  123,828 L short, and its tanks only take 16,000 L more: add some";
+    assert!(lines.contains(&note(far, Tone::Bad)), "{lines:#?}");
     let loose = "3 other blocks here aren't joined to the seat, and would stay";
     assert!(lines.contains(&note(loose, Tone::Warning)));
 }

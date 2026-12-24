@@ -249,11 +249,7 @@ fn spawn_ship_screen(
 const HIDE: &str = "Hide outline";
 const SHOW: &str = "Show outline";
 
-fn toggle_outline(
-    _: On<Activate>,
-    screens: Query<&ShipScreen>,
-    mut outline: ResMut<ShipOutline>,
-) {
+fn toggle_outline(_: On<Activate>, screens: Query<&ShipScreen>, mut outline: ResMut<ShipOutline>) {
     if outline.shown() {
         outline.hide();
     } else if let Ok(screen) = screens.single() {
@@ -474,10 +470,13 @@ fn trip_lines(stats: &ShipStats, trip: &Trip) -> Vec<Line> {
     match trip.short {
         Some(short) => lines.push(Line::Note(
             indented(&match short {
+                Short::By(fuel) if stats.fuel_room <= 0.0 => {
+                    format!("{} short, and its tanks are full: add more", litres(fuel))
+                }
                 Short::By(fuel) if fuel > stats.fuel_room => format!(
-                    "{} short: add tanks for {} of it",
+                    "{} short, and its tanks only take {} more: add some",
                     litres(fuel),
-                    litres(fuel - stats.fuel_room)
+                    litres(stats.fuel_room)
                 ),
                 Short::By(fuel) => format!("{} short", litres(fuel)),
                 Short::Never => "Too far for these thrusters, however much fuel".into(),

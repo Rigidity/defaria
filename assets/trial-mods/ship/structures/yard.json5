@@ -7,7 +7,7 @@
   key: {
     ".": "air",
     P: "ship:launch_pad",
-    "#": "defaria:planks[wood=oak]",
+    "#": "defaria:planks[wood=defaria:oak]",
     G: "defaria:glass",
     T: "ship:thruster",
     k: "defaria:tank",

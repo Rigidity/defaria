@@ -12,8 +12,8 @@ use defaria_core::{
 
 use super::*;
 use crate::{
-    block_entity::BlockEntityPlugin, machine::MachinePlugin, server::PlayerInputs,
-    testing::world_app,
+    block_entity::BlockEntityPlugin, machine::MachinePlugin, network::NetworkCorePlugin,
+    server::PlayerInputs, testing::world_app,
 };
 
 /// The pad's lowest corner. The world's loaded around it.
@@ -30,6 +30,7 @@ fn app() -> App {
         .plugins((
             UseActionPlugin,
             BlockEntityPlugin,
+            NetworkCorePlugin,
             MachinePlugin,
             ShipPlugin,
         ))
@@ -54,10 +55,7 @@ fn app() -> App {
     blocks.push((TANK, VoxelBlock::One(block("tank"))));
     blocks.push((SEAT, VoxelBlock::One(block("ship_seat"))));
     blocks.push((CRATE, VoxelBlock::One(block("crate"))));
-    blocks.push((
-        IVec3::new(3, 3, 3),
-        VoxelBlock::One(block("life_support")),
-    ));
+    blocks.push((IVec3::new(3, 3, 3), VoxelBlock::One(block("life_support"))));
     set(&mut app, &blocks);
     app
 }
@@ -137,8 +135,6 @@ fn what_tanks_and_crates_hold_and_travellers_carry_is_weight() {
     let mut app = app();
     let content = fixture();
     let (pilot, _client) = spawn_player(&mut app, [-0.5, 1.0, -0.5]);
-    let empty = stats(&mut app, pilot);
-
     let tank = entity_at(&app, TANK);
     let mut tanks = app.world_mut().get_mut::<Tanks>(tank).unwrap();
     assert_eq!(tanks.0[0].fill("fixture:water", 12_500), 12_500);

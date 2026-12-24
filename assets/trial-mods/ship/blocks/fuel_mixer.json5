@@ -32,12 +32,12 @@
     facing: "facing",
     ports: [
       { faces: ["back"], network: "defaria:electric", role: "consume" },
-      { faces: ["up"], network: "defaria:item", role: "input" },
+      { faces: ["up"], network: "defaria:item", role: "input", slots: "input" },
       { faces: ["left", "right", "down"], network: "defaria:fluid", role: "output" },
     ],
     energy: { capacity: 10000, max_in: 1000 },
-    slots: { charcoal: 1 },
-    tanks: { fuel: { capacity: 4, accepts: "rocket_fuel" } },
+    slots: { input: { count: 1, label: "Charcoal" } },
+    tanks: { output: { capacity: 4, accepts: "rocket_fuel" } },
     recipes: "fuel_mixing",
   },
 }

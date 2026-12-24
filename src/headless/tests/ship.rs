@@ -42,12 +42,23 @@ fn game() -> App {
          fill 63 73 89 63 73 89 crate\n\
          fill 65 73 91 65 73 91 life_support\n\
          wait 2\n\
-         put 64 71 90 fluid water 2\n\
+         put 64 71 90 fluid 2 water\n\
          wait 2\n\
          hold MouseLeft 1\n\
          wait 1",
     );
+    empty_pack(&mut app);
     app
+}
+
+/// The player carries nothing, not what new players start with, and is the
+/// one returned (the server's).
+fn empty_pack(app: &mut App) -> Entity {
+    let world = server(app);
+    let mut players = world.query_filtered::<(Entity, &mut Inventory), With<Player>>();
+    let (player, mut inventory) = players.single_mut(world).unwrap();
+    *inventory = Inventory::new();
+    player
 }
 
 fn is_open(app: &mut App) -> bool {
@@ -108,7 +119,7 @@ fn the_pad_shows_the_ship_as_it_is_built() {
             .unwrap()
     };
     let before = weight(&mut app);
-    run_more(&mut app, "put 63 73 89 items stone 20\nwait 40");
+    run_more(&mut app, "put 63 73 89 items 20 stone\nwait 40");
     assert_ne!(weight(&mut app), before);
 
     // The outline stays once it closes, until its pad goes.
@@ -159,7 +170,8 @@ fn the_screen_is_laid_out_in_the_window() {
     let bounds = |node: &ComputedNode, at: &UiGlobalTransform| {
         Rect::from_center_size(at.translation, node.size)
     };
-    let mut buttons = world.query_filtered::<(&ComputedNode, &UiGlobalTransform, &Children), With<UiButton>>();
+    let mut buttons =
+        world.query_filtered::<(&ComputedNode, &UiGlobalTransform, &Children), With<UiButton>>();
     let found: Vec<(Rect, Entity)> = (buttons.iter(world))
         .map(|(node, at, children)| (bounds(node, at), children[0]))
         .collect();
@@ -185,10 +197,7 @@ fn the_screen_is_laid_out_in_the_window() {
 
     let button = |name: &str| at.iter().find(|(label, _)| label == name).unwrap().1;
     let click = |app: &mut App, at: Vec2| {
-        let script = format!(
-            "cursor {} {}\nwait 2\nhold MouseLeft 1\nwait 3",
-            at.x, at.y
-        );
+        let script = format!("cursor {} {}\nwait 2\nhold MouseLeft 1\nwait 3", at.x, at.y);
         run_more(app, &script);
     };
     click(&mut app, button("Hide outline"));
@@ -238,17 +247,17 @@ fn the_shipyards_ships_show_what_each_is_for() {
     );
     settle(&mut app);
 
+    let pilot = empty_pack(&mut app);
     let world = server(&mut app);
-    let mut players = world.query_filtered::<(Entity, &mut Inventory), With<Player>>();
-    let (pilot, mut inventory) = players.single_mut(world).unwrap();
-    *inventory = Inventory::new();
     let mut reports = (0..5).map(|i| {
         let pad = yard.min + IVec3::new(9 * i, 0, 2);
         world
             .run_system_once(move |content: Res<Content>, ships: Ships| {
                 let report = ships.report(&content, pad, pilot);
                 let flies = report.stats.is_some_and(|stats| {
-                    trips(&content, &stats).iter().any(|trip| trip.short.is_none())
+                    trips(&content, &stats)
+                        .iter()
+                        .any(|trip| trip.short.is_none())
                 });
                 (report, flies)
             })
@@ -259,7 +268,10 @@ fn the_shipyards_ships_show_what_each_is_for() {
     assert!(flies);
     let stats = ready.stats.unwrap();
     // The proposal's first ship, less its pilot's pack.
-    assert_eq!((stats.weight(), stats.lift, stats.fuel), (87.0, 300.0, 16.0));
+    assert_eq!(
+        (stats.weight(), stats.lift, stats.fuel),
+        (87.0, 300.0, 16.0)
+    );
     let (one_thruster, _) = reports.next().unwrap();
     let stats = one_thruster.stats.unwrap();
     let mut packed = stats;

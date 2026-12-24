@@ -86,8 +86,7 @@ impl ShipMix {
         }
         let thruster = (def.thruster.as_ref())
             .map(|thruster| {
-                let mix =
-                    |field: &str, def| Mix::new(field, field, def, properties, None, content);
+                let mix = |field: &str, def| Mix::new(field, field, def, properties, None, content);
                 let fuel = fluids_named(thruster.fuel.values(), namespace, content)
                     .map_err(|error| format!("`fuel`: {error}"))?;
                 if fuel.is_empty() {
@@ -195,7 +194,11 @@ mod tests {
         // Every fluid with the tag.
         let any = thruster("#tankable").unwrap().thruster.unwrap();
         assert!(any.fuel.len() > 1 && any.fuel.contains(&"fixture:water".into()));
-        assert!(thruster("stone").unwrap_err().starts_with("`thruster`: `fuel`"));
+        assert!(
+            thruster("stone")
+                .unwrap_err()
+                .starts_with("`thruster`: `fuel`")
+        );
         assert!(thruster("#nothing").is_err());
     }
 
@@ -209,7 +212,7 @@ mod tests {
             let part = fixture().ship_part(state).unwrap();
             part.thruster.as_ref().unwrap().lift
         };
-        let hardness = |metal: &str| fixture().material(metal).unwrap().stats["hardness"];
+        let hardness = |metal: &str| fixture().materials[metal].hardness;
         for metal in ["fixture:iron", "fixture:copper"] {
             assert_eq!(lift(metal), 50.0 * hardness(metal));
         }
@@ -249,7 +252,11 @@ mod tests {
         assert_eq!(ours, ["ship:far", "ship:near", "ship:yard"]);
         assert!(trial.planet().unwrap().space.is_some());
         for folder in [MODS_DIR, TEST_MODS_DIR] {
-            assert!(Content::load(folder).default_state("ship:thruster").is_none());
+            assert!(
+                Content::load(folder)
+                    .default_state("ship:thruster")
+                    .is_none()
+            );
         }
         let base = Content::load(MODS_DIR);
         assert!(base.planets.iter().all(|planet| planet.space.is_none()));
