@@ -210,7 +210,7 @@ impl Ships<'_, '_> {
             }
         }
 
-        let gravity = content.planet().map_or(1.0, |planet| planet.gravity);
+        let gravity = content.gravity() as f32;
         problems.extend(stats.problems(gravity));
         ShipReport {
             problems,

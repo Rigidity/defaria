@@ -1,14 +1,26 @@
 //! Ships on launch pads through the whole game: building one, using its
 //! pad and seat, and what the screen says and outlines as it's built.
 
-use bevy::{prelude::*, ui::UiGlobalTransform, window::CursorGrabMode, window::CursorOptions};
+use bevy::{
+    ecs::system::RunSystemOnce,
+    prelude::*,
+    ui::UiGlobalTransform,
+    window::{CursorGrabMode, CursorOptions},
+};
 use defaria_client::{
     ship_outline::ShipOutline,
     ship_screen::{Line, ShipScreen, Tone},
     ui::UiButton,
 };
+use defaria_core::{
+    content::Content,
+    inventory::Inventory,
+    player::Player,
+    ship::{Problem, trips},
+};
+use defaria_server::{ship::Ships, streaming::WorldSource};
 
-use crate::headless::{Script, run_more, settle, test_game};
+use crate::headless::{Script, run_more, server, server_world, settle, test_game};
 
 /// A 5 by 5 pad in the air in front of the player, with a sealed ship on
 /// it: a box of planks on two thrusters and a tank, with a seat, life
@@ -204,4 +216,64 @@ fn problems_read_as_bad() {
         matches!(&seat, Some(Line::Note(words, Tone::Bad)) if words.contains("no seat")),
         "{seat:?}"
     );
+}
+
+/// The trial's sample ships, on the shipyard planet, add up to what each is
+/// there to show, as a pilot with a full pack finds them.
+#[test]
+fn the_shipyards_ships_show_what_each_is_for() {
+    let script = "mods trial-mods\nplanet ship:yard\nwait 2";
+    let mut app = test_game(Script::parse(script).unwrap());
+    settle(&mut app);
+    let start = defaria_core::player::start_pose().0.floor().as_ivec3().xz();
+    let terrain = server_world(&app).resource::<WorldSource>().terrain.clone();
+    let yards = terrain.unwrap().structures(start - 100, start + 100);
+    let yard = (yards.iter())
+        .min_by_key(|yard| (yard.min + yard.size / 2).xz().distance_squared(start))
+        .unwrap();
+    let above = yard.min + IVec3::new(20, 12, 20);
+    run_more(
+        &mut app,
+        &format!("camera {} {} {} 0 -30", above.x, above.y, above.z),
+    );
+    settle(&mut app);
+
+    let world = server(&mut app);
+    let mut players = world.query_filtered::<(Entity, &mut Inventory), With<Player>>();
+    let (pilot, mut inventory) = players.single_mut(world).unwrap();
+    *inventory = Inventory::new();
+    let mut reports = (0..5).map(|i| {
+        let pad = yard.min + IVec3::new(9 * i, 0, 2);
+        world
+            .run_system_once(move |content: Res<Content>, ships: Ships| {
+                let report = ships.report(&content, pad, pilot);
+                let flies = report.stats.is_some_and(|stats| {
+                    trips(&content, &stats).iter().any(|trip| trip.short.is_none())
+                });
+                (report, flies)
+            })
+            .unwrap()
+    });
+    let (ready, flies) = reports.next().unwrap();
+    assert_eq!(ready.problems, []);
+    assert!(flies);
+    let stats = ready.stats.unwrap();
+    // The proposal's first ship, less its pilot's pack.
+    assert_eq!((stats.weight(), stats.lift, stats.fuel), (87.0, 300.0, 16.0));
+    let (one_thruster, _) = reports.next().unwrap();
+    let stats = one_thruster.stats.unwrap();
+    let mut packed = stats;
+    packed.carried = 100.0;
+    assert_eq!(stats.problems(1.0), []);
+    assert_eq!(packed.problems(1.0), [Problem::TooHeavy(33.0)]);
+    let (gaps, flies) = reports.next().unwrap();
+    assert_eq!(gaps.problems, [Problem::Gaps(2)]);
+    assert!(!flies, "it has no fuel either");
+    let (heavy, _) = reports.next().unwrap();
+    assert!(
+        matches!(heavy.problems[..], [Problem::TooHeavy(_)]),
+        "{heavy:?}"
+    );
+    let (wing, _) = reports.next().unwrap();
+    assert_eq!(wing.problems, [Problem::SticksOut]);
 }

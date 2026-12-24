@@ -397,7 +397,7 @@ pub fn lines(content: &Content, report: &ShipReport) -> Vec<Line> {
     let Some(stats) = &report.stats else {
         return lines;
     };
-    let gravity = content.planet().map_or(1.0, |planet| planet.gravity);
+    let gravity = content.gravity() as f32;
     lines.push(Line::Heading("The ship".into()));
     lines.extend(stat_lines(stats, gravity));
     lines.push(Line::Heading("Where it could go".into()));
