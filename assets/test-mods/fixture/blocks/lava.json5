@@ -20,6 +20,7 @@
   light: [15, 10, 4],
   weight: 3,
   category: "natural",
+  tags: ["tankable"],
   // It burns a survival player in it: four health a second.
   contact: { damage: 4, death: "{player} tried to swim in lava" },
 }

@@ -1096,6 +1096,32 @@ there; left out, it's the property's own name in title case (`head` is
 "Head"): `head_part: { materials: "#metal", name: "Head" }`. It only
 shows for properties the item has (a block's `item` ones).
 
+### Fluid properties
+
+A block's property can be the [fluid](#fluids) it shows: **`fluids`** is a
+fluid (a block with `fluid`), `#tag` for every fluid with that tag, in
+order of id, or a list of them. It's for a machine's [`gauge`](#machines)
+to set, so it's never part of the block's item:
+
+```json5
+// blocks/tank.json5
+properties: { fluid: { fluids: "#tankable", default: "water" } },
+```
+
+The values are the fluids' ids (`defaria:water`), which is what `{fluid}`
+gives in a texture's name and `materials`; in the block's name it gives
+the fluid's name. `when` takes a fluid or a `#tag`. Give a tagged property
+a `default`, or it's the fluid whose id sorts first, which another mod can
+change. The block has a state for each fluid, times its other properties'
+values, and at most 4096 in all.
+
+To have your fluid go in every tank that takes a tag, tag it: the base
+game's tank, and the test mods', take `#tankable`. It also needs a
+material with the same id (`materials/acid.json5` for
+`blocks/acid.json5`), which tanks color their texture by
+(`materials: { fluid: "{fluid}" }`). A tagged fluid without one is an
+error on its own file: tanks still take it, but look empty.
+
 ### Placement
 
 A plain property can be set as the block is placed, from where you click
@@ -1362,6 +1388,7 @@ A `when` gives each property it cares about one of:
 - a value, or a list of values any of which match: `"x"`, `["x", "z"]`;
 - for a material property, a material (`"granite"`), `"#tag"` for any
   material with that tag, or `"none"`;
+- for a [property of `fluids`](#fluid-properties), a fluid or `"#tag"`;
 - `{ not: … }` with any of those, for every other value.
 
 Each value must match something the property can be.
@@ -1851,7 +1878,8 @@ Every field is optional; `machine: {}` is a machine with nothing.
   makes up to 60 W as the sky above it allows). Without it a script
   can't make energy.
 - **`tanks`**: each by name, with a **`capacity`** in blocks of fluid and
-  the fluids it **`accepts`** (blocks with `fluid`); left out, any. A tank
+  the fluids it **`accepts`**: a fluid (a block with `fluid`), `#tag` for
+  every fluid with that tag, or a list of them; left out, any. A tank
   holds one fluid at a time.
 - **`slots`**: each group by name, with how many slots (1 to 256). A slot
   holds up to 64 of one item, or one of a `unique` item. `{ count, size }`
@@ -2440,9 +2468,10 @@ machine: { facing: "facing", pump: { rate: 1 }, tanks: { fluid: { capacity: 1 } 
 A **`gauge`** shows a tank on the block: `{ tank, level, fluid }`
 names the tank (left out, the only one) and the properties it sets.
 `level`, whose values are numbers from `0`, is set to how full the tank
-is (rounded up, so any fluid shows); `fluid` to the fluid it holds,
-where the fluid's name (without its mod) is one of its values. Give
-either or both. A property called `level` or `fluid` on a machine
+is (rounded up, so any fluid shows); `fluid`, a [property of
+`fluids`](#fluid-properties), to the fluid it holds, where that's one of
+them (a tank of any other looks empty). Give either or both. A property
+called `level` or `fluid` on a machine
 without a gauge is only a property. The test mods' tank draws its sight
 glass from them:
 
@@ -2450,7 +2479,7 @@ glass from them:
 // blocks/tank.json5
 properties: {
   level: { values: ["0", "1", "2", "3", "4"], item: false },
-  fluid: { values: ["water", "lava"], item: false },
+  fluid: { fluids: "#tankable", default: "water" },
 },
 variants: [
   {
@@ -2458,7 +2487,11 @@ variants: [
     textures: { side: { texture: "tank_level_{level}", materials: { fluid: "{fluid}" } } },
   },
 ],
-machine: { gauge: { level: "level", fluid: "fluid" }, ... },
+machine: {
+  gauge: { level: "level", fluid: "fluid" },
+  tanks: { fluid: { capacity: 16, accepts: "#tankable" } },
+  ...
+},
 ```
 
 ## Networks

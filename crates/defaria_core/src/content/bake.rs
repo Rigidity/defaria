@@ -151,13 +151,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::{platform::collections::HashMap, prelude::*};
 
 use super::{
-    AIR, Block, Content, FULL_FLUID, ModInfo, State,
+    AIR, Block, Content, FULL_FLUID, FluidKind, ModInfo, State,
     clue::bake_clues,
     combine, drops,
     feature::bake_feature,
     kit::bake_kit,
     load::LoadedMod,
-    machine::{bake_machine_items, check_tank_fluids},
+    machine::bake_machine_items,
     next,
     planet::{bake_biome, bake_planet},
     player::check_player,
@@ -185,6 +185,8 @@ use texture::{Textures, image_path, template};
 pub use fill::{title_case, with_article};
 pub(super) use mix::Mix;
 pub(super) use model::rotation;
+pub(super) use property::fluids_named;
+use property::report_undrawn_fluids;
 pub use shape::{shaped_id, shaped_parts};
 pub(super) use when::{When, pattern_matches};
 
@@ -421,6 +423,14 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         burnt_stats: (defs.blocks.iter())
             .filter_map(|def| Some(def.def.machine.as_ref()?.burns.as_ref()?.stat.clone()))
             .collect(),
+        fluids: (defs.blocks.iter())
+            .filter(|def| def.def.fluid.is_some())
+            .map(|def| {
+                let name = def.def.name.clone().unwrap_or_else(|| title_case(&def.id));
+                let tags = def.def.tags.clone();
+                (def.id.clone(), FluidKind { name, tags })
+            })
+            .collect(),
     };
     content.block_index.insert(AIR.into(), 0);
 
@@ -484,18 +494,9 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         });
         report(&def.file, result);
     }
+    report_undrawn_fluids(&defs.blocks, &content, &mut report);
     for def in &defs.blocks {
         report(&def.file, add_block(def, &mut content, &textures));
-    }
-    for def in &defs.blocks {
-        if let Some(machine) = &def.def.machine
-            && content.block(&def.id).is_some()
-        {
-            report(
-                &def.file,
-                check_tank_fluids(machine, &def.namespace, &content),
-            );
-        }
     }
     for def in &defs.blocks {
         if let Some(rules) = &def.def.support

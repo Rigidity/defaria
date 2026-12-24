@@ -71,9 +71,9 @@ pub(super) fn fill(text: &str, values: &[(String, String)]) -> Result<String, St
     })
 }
 
-/// Fills `{property}` in a name: a material's name, nothing for `none`, or
-/// the plain value. Spaces left doubled or at the ends by an empty value
-/// are taken out.
+/// Fills `{property}` in a name: a material's or fluid's name, nothing for
+/// `none`, or the plain value. Spaces left doubled or at the ends by an
+/// empty value are taken out.
 pub(super) fn fill_name(
     text: &str,
     properties: &[Property],
@@ -83,7 +83,9 @@ pub(super) fn fill_name(
     let name = fill_with(text, |name| {
         let p = properties.iter().position(|prop| prop.name == name)?;
         let value = &properties[p].values[index[p]];
-        Some(if !properties[p].materials {
+        Some(if properties[p].fluids {
+            content.fluids[value].name.clone()
+        } else if !properties[p].materials {
             value.clone()
         } else if value == NONE {
             String::new()

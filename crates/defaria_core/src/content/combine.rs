@@ -145,6 +145,7 @@ pub(super) fn add_combined(content: &mut Content, errors: &mut Vec<String>) {
             name: "axis".into(),
             values: AXES.map(String::from).to_vec(),
             materials: false,
+            fluids: false,
             item: false,
             place: None,
             label: None,

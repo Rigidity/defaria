@@ -26,4 +26,6 @@
   textures: { all: "water" },
   weight: 1,
   category: "natural",
+  // What a tank holds (blocks/tank.json5).
+  tags: ["tankable"],
 }

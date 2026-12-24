@@ -9,7 +9,7 @@
 
 use super::{
     BlockState, Content, Direction, FULL_FLUID, Property, Recipe,
-    bake::{Mix, rotation, title_case},
+    bake::{Mix, fluids_named, rotation, title_case},
     check_namespace,
     matcher::item_states,
     offset_of, qualify,
@@ -399,11 +399,8 @@ impl MachineMix {
                 "capacity",
                 &tank.capacity,
             )?;
-            let accepts = tank
-                .accepts
-                .iter()
-                .map(|fluid| qualify(fluid, namespace))
-                .collect::<Result<Vec<_>, _>>()
+            let accepts = (tank.accepts.as_ref()).map_or(&[][..], |accepts| accepts.values());
+            let accepts = fluids_named(accepts, namespace, content)
                 .map_err(|error| format!("machine tank `{name}` accepts: {error}"))?;
             tanks.push((name.clone(), capacity, accepts, tank.label.clone()));
         }
@@ -590,6 +587,14 @@ impl MachineMix {
                 {
                     return Err(format!(
                         "machine `gauge.level`: `{}` has value `{value}`, which isn't a number",
+                        properties[p].name
+                    ));
+                }
+                if let Some(p) = fluid
+                    && !properties[p].fluids
+                {
+                    return Err(format!(
+                        "machine `gauge.fluid`: `{}` isn't a property of `fluids`",
                         properties[p].name
                     ));
                 }
@@ -988,32 +993,6 @@ fn solver_name(solver: Solver) -> &'static str {
 
 fn direction(name: &str) -> Option<Direction> {
     Direction::from_name(name)
-}
-
-/// Checks that the fluids a machine's tanks accept are blocks with
-/// `fluid`. Run once every block has loaded, since a tank can name a
-/// fluid from a file that loads after it.
-pub(super) fn check_tank_fluids(
-    def: &MachineDef,
-    namespace: &str,
-    content: &Content,
-) -> Result<(), String> {
-    for (name, tank) in &def.tanks {
-        for fluid in &tank.accepts {
-            let Ok(id) = qualify(fluid, namespace) else {
-                continue;
-            };
-            let is_fluid = content
-                .block(&id)
-                .is_some_and(|block| content.state(block.default_state()).is_fluid());
-            if !is_fluid {
-                return Err(format!(
-                    "machine tank `{name}` accepts `{id}`, which isn't a fluid"
-                ));
-            }
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

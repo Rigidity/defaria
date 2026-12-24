@@ -106,6 +106,7 @@ pub(super) fn side_properties() -> impl Iterator<Item = Property> {
         name: side.name().into(),
         values: SIDE_VALUES.map(String::from).to_vec(),
         materials: false,
+        fluids: false,
         item: false,
         place: None,
         label: None,

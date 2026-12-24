@@ -282,6 +282,11 @@ fn shape_property(name: &str, def: &PropertyDef, namespace: &str) -> Result<Prop
     let PropertyDef::Full(spec) = def else {
         return Ok(def.clone());
     };
+    if spec.fluids.is_some() {
+        return Err(format!(
+            "the shape's property `{name}` has `fluids`, which are for machines"
+        ));
+    }
     if spec.materials.is_some() || spec.optional {
         return Err(format!(
             "the shape's property `{name}` has materials; the block a shape is made from has \

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::content::{Content, NONE, Property, qualify, schema::Condition};
+use crate::content::{Content, Property, schema::Condition};
 
 /// A variant's `when`, worked out: for each property it names, which of
 /// its values match.
@@ -70,30 +70,36 @@ impl When {
 }
 
 /// Which of a property's values `pattern` matches: a value, or for a
-/// material property, `none`, a material or `#tag`.
+/// material property, `none`, a material or `#tag`, or for one of fluids,
+/// a fluid or `#tag`.
 pub(in crate::content) fn pattern_matches(
     property: &Property,
     pattern: &str,
     namespace: &str,
     content: &Content,
 ) -> Result<Vec<bool>, String> {
-    if !property.materials || pattern == NONE {
-        return Ok(property.values.iter().map(|v| v == pattern).collect());
+    if (property.materials || property.fluids)
+        && let Some(tag) = pattern.strip_prefix('#')
+    {
+        let tagged = |value: &String| {
+            if property.fluids {
+                content
+                    .fluids
+                    .get(value)
+                    .is_some_and(|fluid| fluid.has_tag(tag))
+            } else {
+                content.materials.get(value).is_some_and(|m| m.has_tag(tag))
+            }
+        };
+        return Ok(property.values.iter().map(tagged).collect());
     }
-    if let Some(tag) = pattern.strip_prefix('#') {
-        return Ok(property
-            .values
-            .iter()
-            .map(|v| content.materials.get(v).is_some_and(|m| m.has_tag(tag)))
-            .collect());
-    }
-    let id = qualify(pattern, namespace)?;
-    Ok(property.values.iter().map(|v| *v == id).collect())
+    let value = property.qualified(pattern, namespace)?;
+    Ok(property.values.iter().map(|v| *v == value).collect())
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::content::bake::test_util::*;
+    use crate::content::{bake::test_util::*, test_mod};
 
     /// `when` can name materials directly (in this mod or not), list them,
     /// and mix them with tags under `not`.
@@ -172,5 +178,127 @@ mod tests {
             .map(|s| s.name.as_str())
             .collect();
         assert_eq!(names, ["Stone", "Coal Ore", "Iron Ore"]);
+    }
+
+    /// A property of `fluids` lists those a tag has, by id, whichever file
+    /// loads first, and `when` names them by id or tag.
+    #[test]
+    fn conditions_name_fluids() {
+        const FLUID: &str = r##"fluid: { rate: 1, speed: 1, fall: 1, film: 0.25, ripple: 0.01,
+            move_speed: 0.5, view: { color: "#1d3f73", distance: 14 } }"##;
+        const GRAYS: &str = r##"{ palette: ["#111111", "#222222"], hardness: 1, weight: 1 }"##;
+        let fluid =
+            |tags: &str| format!(r#"{{ textures: {{ all: "a" }}, tags: [{tags}], {FLUID} }}"#);
+        let (zinc, water, mist) = (fluid(r#""liquid", "hot""#), fluid(r#""liquid""#), fluid(""));
+        let content = test_mod(&[
+            ("blocks/zinc.json5", zinc.as_str()),
+            ("blocks/water.json5", water.as_str()),
+            ("blocks/mist.json5", mist.as_str()),
+            ("materials/zinc.json5", GRAYS),
+            ("materials/water.json5", GRAYS),
+            (
+                "blocks/jar.json5",
+                r##"{
+                    name: "Jar of {of}",
+                    properties: {
+                        of: { fluids: ["#liquid", "mist", "water"], default: "zinc" },
+                    },
+                    model: "quad",
+                    textures: { all: "a" },
+                    variants: [
+                        { when: { of: "#hot" }, light: [5, 5, 5] },
+                        { when: { of: ["water", "test:mist"] }, light: [1, 1, 1] },
+                    ],
+                }"##,
+            ),
+        ]);
+        assert!(content.errors.is_empty(), "{}", errors(&content));
+        let jar = content.block("test:jar").unwrap();
+        assert_eq!(
+            jar.properties[0].values,
+            ["test:zinc", "test:water", "test:mist"]
+        );
+        let states: Vec<_> = (jar.properties[0].values.iter())
+            .map(|of| content.state(jar.state(&[("of", of)]).unwrap()))
+            .map(|state| (state.name.as_str(), state.light[0]))
+            .collect();
+        assert_eq!(
+            states,
+            [("Jar of Zinc", 5), ("Jar of Water", 1), ("Jar of Mist", 1)]
+        );
+        // One item, whatever it holds.
+        assert_eq!(content.item("test:jar").unwrap().state_count, 1);
+    }
+
+    /// A fluid a tag finds, but with no material to color it by, is left
+    /// out and reported on its own file: it doesn't break another mod's
+    /// tank.
+    #[test]
+    fn a_fluid_with_no_material_is_left_out() {
+        let content = test_mod(&[
+            (
+                "blocks/acid.json5",
+                r##"{ name: "Strong Acid", textures: { all: "a" }, tags: ["liquid"],
+                     fluid: { rate: 1, speed: 1, fall: 1, film: 0.25, ripple: 0.01, move_speed: 0.5,
+                              view: { color: "#1d3f73", distance: 14 } } }"##,
+            ),
+            (
+                "blocks/water.json5",
+                r##"{ name: "Fresh Water", textures: { all: "a" }, tags: ["liquid"],
+                     fluid: { rate: 1, speed: 1, fall: 1, film: 0.25, ripple: 0.01, move_speed: 0.5,
+                              view: { color: "#1d3f73", distance: 14 } } }"##,
+            ),
+            (
+                "materials/water.json5",
+                r##"{ palette: ["#111111", "#222222"], hardness: 1, weight: 1 }"##,
+            ),
+            (
+                "blocks/jar.json5",
+                r##"{ name: "Jar of {of}", properties: { of: { fluids: "#liquid" } }, model: "quad",
+                     textures: { all: "a" }, machine: { tanks: { a: { capacity: 1, accepts: "#liquid" } } } }"##,
+            ),
+        ]);
+        let [error] = &content.errors[..] else {
+            panic!("one error: {}", errors(&content));
+        };
+        assert!(
+            error.contains("acid.json5") && error.contains("no material `test:acid`"),
+            "{error}"
+        );
+        let jar = content.block("test:jar").unwrap();
+        assert_eq!(jar.properties[0].values, ["test:water"]);
+        assert_eq!(
+            content.state(jar.default_state()).name,
+            "Jar of Fresh Water"
+        );
+        // It's taken all the same.
+        let machine = content.machine(jar.default_state()).unwrap();
+        assert_eq!(machine.tanks[0].accepts, ["test:acid", "test:water"]);
+    }
+
+    /// Mistakes in a property of `fluids` say what's wrong.
+    #[test]
+    fn bad_fluid_properties_are_errors() {
+        for (property, error) in [
+            (r##"{ fluids: "#liquid" }"##, "no fluid has tag `liquid`"),
+            (r#"{ fluids: "x" }"#, "`test:x` isn't a fluid"),
+            (r#"{ fluids: [] }"#, "it lists no fluids"),
+            (r#"{ fluids: "x", values: ["a"] }"#, "give one of"),
+            (
+                r#"{ fluids: "x", optional: true }"#,
+                "don't go with `fluids`",
+            ),
+            (r#"{ fluids: "x", item: true }"#, "don't go with `fluids`"),
+        ] {
+            let block = format!(
+                r#"{{ properties: {{ of: {property} }}, model: "quad", textures: {{ all: "a" }} }}"#
+            );
+            let content = test_mod(&[("blocks/x.json5", block.as_str())]);
+            assert!(
+                errors(&content).contains(error),
+                "{property}: {}",
+                errors(&content)
+            );
+        }
     }
 }

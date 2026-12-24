@@ -2963,7 +2963,13 @@ pump reaches through the fluid and air in front of it (its `reach`, 8
 blocks unless it says, not upward), so it drains the film a pond leaves on its bed,
 which flow never brings to it. **Tanks** show how full they are through
 a machine's `gauge`, which names the tank and the `level` (and `fluid`)
-properties the engine sets from it, so the block draws it with ordinary variants and textures.
+properties the engine sets from it, so the block draws it with ordinary
+variants and textures. The `fluid` property lists its fluids, by tag,
+rather than taking any that comes: each is a state of the block, chosen
+as the game loads, so a mod's fluid joins with its tag, and a tank of 5
+levels has room for some 800 fluids under the most states a block may
+have. A fluid with a tag but no material to color it by is left out, and
+reported on its own file, so one mod can't break another's tank.
 
 **What's wrong with it.** Throughput ignores distance: a long thin pipe
 carries as much as a short one, and fluid crosses a network in a tick.

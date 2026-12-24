@@ -400,12 +400,19 @@ pub struct PropertySpec {
     #[serde(default)]
     #[schemars(extend("x-ref" = "materials"))]
     pub materials: Option<OneOrMany>,
+    /// Fluids, each a fluid (a block with `fluid`) or `#tag` for every fluid
+    /// with that tag (that has a material of the same id, to color it by),
+    /// in order of id: for a machine's `gauge` to show what its tank
+    /// holds. Only for blocks, and never part of the item.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub fluids: Option<OneOrMany>,
     /// Adds the value `none` before the materials.
     #[serde(default)]
     pub optional: bool,
     /// The value the block or item has unless something sets it: one of
-    /// `values`, or a material (or `none`). Left out, it's the first value,
-    /// or `none` for an optional material.
+    /// `values`, a material (or `none`) or a fluid. Left out, it's the
+    /// first value, or `none` for an optional material.
     #[serde(default)]
     pub default: Option<String>,
     /// Whether the property is part of the block's item, so each of its
@@ -500,8 +507,8 @@ pub enum PlaceFrom {
 }
 
 /// What a variant's `when` asks of one property: a value, any of several,
-/// or none of them. A value may be `#tag`, matching every material with
-/// that tag.
+/// or none of them. A value may be `#tag`, matching every material (or
+/// fluid) with that tag.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Condition {
     Is(OneOrMany),
@@ -1160,8 +1167,8 @@ pub struct GaugeDef {
     /// tank is, rounded up so any fluid shows.
     #[serde(default)]
     pub level: Option<String>,
-    /// A property set to the fluid the tank holds (the fluid block's name
-    /// without its mod), where that's one of its values.
+    /// A property of `fluids`, set to the fluid the tank holds, where
+    /// that's one of them.
     #[serde(default)]
     pub fluid: Option<String>,
 }
@@ -1494,10 +1501,11 @@ fn zero() -> Attribute {
 pub struct TankDef {
     /// How much it holds, in blocks of fluid.
     pub capacity: Attribute,
-    /// The fluids (blocks with `fluid`) it takes. Left out, any.
+    /// The fluids (blocks with `fluid`) it takes: each a fluid, or `#tag`
+    /// for every fluid with that tag. Left out, any.
     #[serde(default)]
     #[schemars(extend("x-ref" = "blocks"))]
-    pub accepts: Vec<String>,
+    pub accepts: Option<OneOrMany>,
     /// What the machine's screen calls it. Left out, its name in title
     /// case.
     #[serde(default)]
@@ -3667,9 +3675,9 @@ macro_rules! schema_forms {
 schema_forms! {
     TextureRef => "A texture as blocks and items name it: its id, or its id with materials for its `$inputs`.":
         |g| [schemars::json_schema!({ "type": "string", "x-ref": "textures" }), g.subschema_for::<BoundTexture>()];
-    PropertyDef => "A block or item property: a list of values, or the materials it can be. Its default is `default`, or else its first value.":
+    PropertyDef => "A block or item property: a list of values, or the materials or fluids it can be. Its default is `default`, or else its first value.":
         |g| [g.subschema_for::<Vec<String>>(), g.subschema_for::<PropertySpec>()];
-    Condition => "What a variant's `when` asks of one property: a value, any of several, or none of them. A value may be `#tag`, matching every material with that tag.":
+    Condition => "What a variant's `when` asks of one property: a value, any of several, or none of them. A value may be `#tag`, matching every material (or fluid) with that tag.":
         |g| [g.subschema_for::<OneOrMany>(), g.subschema_for::<NotCondition>()];
     OneOrMany => "A value or a list of values.":
         |g| [g.subschema_for::<String>(), g.subschema_for::<Vec<String>>()];
