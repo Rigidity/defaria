@@ -15,9 +15,9 @@
 //!
 //! Only the [`MAX_DYNAMIC_LIGHTS`] nearest the camera are drawn.
 //!
-//! The item in the local player's hand gives off the light its block
-//! does (a torch, a lamp: a block's `light`), while they have one or play
-//! in creative ([`light_the_held_item`], a [`HeldItemLight`] at the
+//! The item in the local player's hand gives off light: its own `light`,
+//! or its block's (a torch, a lamp), while they have one or play in
+//! creative ([`light_the_held_item`], a [`HeldItemLight`] at the
 //! eyes). [`held_light`] is a light of any levels in the hand, as the
 //! headless runner's `player-light` puts there, apart from the item's.
 
@@ -90,8 +90,8 @@ pub struct HeldLight;
 #[reflect(Component)]
 pub struct HeldItemLight;
 
-/// The light the local player's hand gives off: its item's block's
-/// `light`, if it has any of the item (or plays in creative, where
+/// The light the local player's hand gives off: its item's `light`,
+/// or that of the item's block, if it has any of the item (or plays in creative, where
 /// there's always more), as a [`HeldItemLight`] at the eyes. Changed, or
 /// taken away, as the item in hand does.
 fn light_the_held_item(

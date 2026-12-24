@@ -9,7 +9,7 @@ use bevy::prelude::*;
 
 use crate::{net::FromServer, session::GameState, ui::UiTheme};
 use defaria_core::{
-    content::{BlockState, Content},
+    content::{BlockState, Content, with_article},
     effect::BlockEffectKind,
     hotbar::ActiveSlot,
     mining::{Aimed, Blocked, aim},
@@ -104,10 +104,7 @@ fn spawn_hint(mut commands: Commands, theme: Res<UiTheme>) {
 pub fn hint_text(blocked: Blocked, kind: &str) -> String {
     let kind = kind.replace('_', " ");
     match blocked {
-        Blocked::Kind => {
-            let vowel = kind.starts_with(['a', 'e', 'i', 'o', 'u']);
-            format!("Needs {} {kind}", if vowel { "an" } else { "a" })
-        }
+        Blocked::Kind => format!("Needs {}", with_article(&kind)),
         Blocked::Level => format!("Needs a better {kind}"),
         Blocked::Never => "Can't be broken".into(),
         Blocked::Full => "Too heavy to carry".into(),

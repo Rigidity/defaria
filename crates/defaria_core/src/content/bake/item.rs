@@ -11,6 +11,7 @@ use super::{
     material::{check_amount, check_tool_kind},
     mix::{Attributes, Numbers},
     property::{check_count, combinations, properties},
+    state::check_light,
     texture::Textures,
     when::{When, all_whens},
 };
@@ -190,6 +191,9 @@ fn block_item(
         category,
         script,
         fluid_capacity,
+        file.and_then(|file| file.def.light)
+            .map(check_light)
+            .transpose()?,
         food,
         None,
         tags,
@@ -322,6 +326,7 @@ fn standalone_item(
         category,
         script,
         fluid_capacity(item_def.fluid_container)?,
+        item_def.light.map(check_light).transpose()?,
         (item_def.food.as_ref())
             .map(|food| bake_food(food, &def.namespace, content))
             .transpose()?,
@@ -559,6 +564,7 @@ fn push_item(
     category: Option<usize>,
     script: Option<String>,
     fluid_capacity: Option<u64>,
+    light: Option<[u8; 3]>,
     food: Option<Food>,
     tool: Option<Tool>,
     tags: Vec<String>,
@@ -577,6 +583,7 @@ fn push_item(
         action,
         script,
         fluid_capacity,
+        light,
         food,
         tool,
         tags,

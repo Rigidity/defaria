@@ -16,12 +16,12 @@ use defaria_core::mining::{
 
 use crate::{
     block_edit::{BlockEditSystems, DropRng},
-    support::{around, unsupported},
+    support::{around, leave_drops, unsupported},
     tool_heat::ToolHeatPlugin,
 };
 use defaria_core::{
     content::{BlockState, Content, ItemState},
-    game_mode::{GameMode, harvest, use_up},
+    game_mode::{GameMode, harvest, rolled, use_up},
     hotbar::{ActiveSlot, Hotbar, held_item},
     inventory::Inventory,
     player::{Eyes, Player},
@@ -182,7 +182,7 @@ fn strike(
                 continue;
             };
             let hit = aimed.map(|Aimed { pos, part, state }| {
-                let rule = match creative && !content.is_grave(state) {
+                let rule = match creative && content.is_mineable(state) {
                     true => Ok(f32::INFINITY),
                     false => hit_damage(&content, state, item, seconds),
                 };
@@ -262,7 +262,9 @@ fn land_hits(
             pos,
             whole,
             state,
+            hit.item,
             &mut rng.0,
+            &mut commands,
         ) {
             if let Some(cut) = &cut
                 && let Ok((mut inventory, _)) = carriers.get_mut(player)
@@ -310,8 +312,9 @@ fn land_hits(
 }
 
 /// Breaks the part `state` of the block `whole` at `pos`, giving what it
-/// drops to who mined it, and returns whether it broke: in survival what
-/// it drops has to fit in their inventory, or it stays put.
+/// drops to who mined it with `held` in hand, and returns whether it broke:
+/// in survival what it drops has to fit in their inventory, or it stays
+/// put.
 fn break_block(
     content: &Content,
     voxels: &mut Voxels,
@@ -319,10 +322,12 @@ fn break_block(
     pos: IVec3,
     whole: VoxelBlock,
     state: BlockState,
+    held: Option<ItemState>,
     rng: &mut u64,
+    commands: &mut Commands,
 ) -> bool {
     if let Some((inventory, mode)) = &mut carrier
-        && !harvest(**mode, inventory, content, state, rng)
+        && harvest(**mode, inventory, content, state, held, rng).is_err()
     {
         return false;
     }
@@ -333,7 +338,9 @@ fn break_block(
         voxels,
         carrier.map(|(inventory, mode)| (inventory.into_inner(), *mode)),
         pos,
+        held,
         rng,
+        commands,
     );
     true
 }
@@ -343,17 +350,24 @@ fn harvest_resting(
     voxels: &mut Voxels,
     mut carrier: Option<(&mut Inventory, GameMode)>,
     pos: IVec3,
+    held: Option<ItemState>,
     rng: &mut u64,
+    commands: &mut Commands,
 ) {
     // What rested on it and needed it (a flower on grass, a wire on a
     // wall) breaks with it, into the same inventory if it fits.
-    // (Otherwise `support` breaks it, giving nothing.)
     for pos in around(pos) {
         if let Some(resting) = unsupported(content, voxels, pos) {
-            if let Some((inventory, mode)) = &mut carrier {
-                harvest(*mode, inventory, content, resting, rng);
-            }
+            // What didn't fit, or `None` with nobody to carry it.
+            let left = carrier.as_mut().map(|(inventory, mode)| {
+                harvest(*mode, inventory, content, resting, held, rng)
+                    .err()
+                    .unwrap_or_default()
+            });
             voxels.set(pos, BlockState::AIR);
+            // That's lost, unless it `drops_unsupported`.
+            let drops = || left.unwrap_or_else(|| rolled(content, resting, held, rng));
+            leave_drops(content, resting, drops, pos, commands);
         }
     }
 }

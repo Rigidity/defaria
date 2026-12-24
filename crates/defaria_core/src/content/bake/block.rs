@@ -10,7 +10,7 @@ use super::{
     fill::{fill, fill_name, in_state, template_props, title_case},
     fluid::fluid_box,
     look::look,
-    material::{HAND, needed_tool},
+    material::{HAND, check_amount, needed_tool},
     mix::{Attributes, Numbers},
     parts::{Part, parts},
     property::{check_count, combinations, connection_rule, corner_rule, properties},
@@ -152,6 +152,23 @@ pub(super) fn add_block(
     {
         return Err(format!("no model this block uses has a slot `{slot}`"));
     }
+    if block.grave && block.mineable {
+        return Err("a `grave` needs `mineable: false`: mining it would lose what it holds".into());
+    }
+    for (is, what) in [
+        (block.support.is_some(), "have `support`"),
+        (block.replaceable, "be `replaceable`"),
+    ] {
+        if block.grave && is {
+            return Err(format!(
+                "a `grave` can't {what}: it would lose what it holds"
+            ));
+        }
+    }
+    check_amount("fall_damage", block.fall_damage)?;
+    if block.drops_unsupported && block.support.is_none() {
+        return Err("`drops_unsupported` is for a block with `support`".into());
+    }
     let index = content.blocks.len();
     let first_state = content.states.len() as u16;
     let own_sounds = (block.sounds.as_ref())
@@ -239,6 +256,9 @@ pub(super) fn add_block(
         }),
         loads_chunks,
         grave: block.grave,
+        mineable: block.mineable,
+        fall_damage: block.fall_damage,
+        drops_unsupported: block.drops_unsupported,
         respawn: block.respawn,
         // Once the stats it names are in.
         contact: None,
@@ -342,6 +362,21 @@ pub(super) fn best_tools(content: &Content) -> HashMap<String, f32> {
     best
 }
 
+/// Checks that some item is the tool `needs` says, going by
+/// [`best_tools`].
+pub(in crate::content) fn check_some_tool(
+    needs: &BlockTool,
+    best: &HashMap<String, f32>,
+) -> Result<(), String> {
+    if (best.get(&needs.kind)).is_some_and(|&level| level >= needs.level) {
+        return Ok(());
+    }
+    Err(format!(
+        "no item is a `{}` of level {} or more",
+        needs.kind, needs.level
+    ))
+}
+
 /// Checks that some tool can mine every state of block `id`, going by
 /// [`best_tools`]: one that needs a kind or level no item has could never
 /// be broken.
@@ -350,7 +385,7 @@ pub(super) fn check_minable(
     content: &Content,
     best: &HashMap<String, f32>,
 ) -> Result<(), String> {
-    let Some(block) = content.block(id) else {
+    let Some(block) = content.block(id).filter(|block| block.mineable) else {
         return Ok(());
     };
     let first = block.first_state as usize;
@@ -358,13 +393,10 @@ pub(super) fn check_minable(
         let Some(needs) = &state.tool else {
             continue;
         };
-        if (best.get(&needs.kind)).is_none_or(|&level| level < needs.level) {
+        if let Err(error) = check_some_tool(needs, best) {
             return Err(in_state(
                 &state.values,
-                format!(
-                    "it can't be mined: no item is a `{}` of level {} or more",
-                    needs.kind, needs.level
-                ),
+                format!("it can't be mined: {error}"),
             ));
         }
     }

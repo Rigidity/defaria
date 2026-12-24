@@ -18,6 +18,16 @@ use crate::content::{
     schema::{BlockDef, TextureRef},
 };
 
+/// A `light`, if no level of it is too bright.
+pub(super) fn check_light(light: [u8; 3]) -> Result<[u8; 3], String> {
+    match light.iter().find(|&&level| level > MAX_LIGHT) {
+        Some(level) => Err(format!(
+            "light level {level} is too bright; the most is {MAX_LIGHT}"
+        )),
+        None => Ok(light),
+    }
+}
+
 /// Bakes one state of `def`, block number `block`, called `name`, with these
 /// numbers: each part's faces rotated and textured, one after the other.
 /// Textures for slots a part's model doesn't have are left out of that
@@ -35,12 +45,7 @@ pub(super) fn bake_state(
     content: &mut Content,
     textures: &Textures,
 ) -> Result<State, String> {
-    let light = look.light.unwrap_or_default();
-    if let Some(level) = light.iter().find(|&&level| level > MAX_LIGHT) {
-        return Err(format!(
-            "light level {level} is too bright; the most is {MAX_LIGHT}"
-        ));
-    }
+    let light = check_light(look.light.unwrap_or_default())?;
     let light_filter = def.light_filter;
     if light_filter > MAX_LIGHT {
         return Err(format!(

@@ -197,6 +197,38 @@ fn creative_players_and_empty_handed_ones_leave_no_grave() {
     assert_eq!(get(&mut app, GRAVE), Some(BlockState::AIR));
 }
 
+/// The gravestone is the planet's, called by its own name; on a planet
+/// with none, dying keeps everything.
+#[test]
+fn the_planet_says_what_a_grave_is() {
+    let mut app = app(None);
+    let mut content = defaria_core::testing::test_content(&[(
+        "blocks/urn.json5",
+        r#"{ name: "Urn", model: "fixture:cube", textures: { all: "fixture:crate_side" },
+             grave: true, mineable: false, item: false }"#,
+    )]);
+    let urn = content.default_state("test:urn").unwrap();
+    content.planets[0].grave = Some(urn);
+    app.insert_resource(content.clone());
+    let (player, mut client) = spawn_player(&mut app, ABOVE, &carried());
+    kill(&mut app, player);
+    assert_eq!(get(&mut app, GRAVE), Some(urn));
+    let at = format!("{} {} {}", GRAVE.x, GRAVE.y, GRAVE.z);
+    let told = format!("What you carried is in an urn at {at}: use it to take it back");
+    assert!(client.receive().iter().any(|message| matches!(
+        message,
+        ServerMessage::Chat(line) if line.text == told
+    )));
+
+    set(&mut app, &[(GRAVE, BlockState::AIR)]);
+    content.planets[0].grave = None;
+    app.insert_resource(content);
+    let (player, _client) = spawn_player(&mut app, ABOVE, &carried());
+    kill(&mut app, player);
+    assert_eq!(get(&mut app, GRAVE), Some(BlockState::AIR));
+    assert_eq!(totals(&inventory(&app, player)), totals(&carried()));
+}
+
 #[test]
 fn what_the_crafting_queue_took_goes_in_the_grave_too() {
     let mut app = app(None);

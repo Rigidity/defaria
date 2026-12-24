@@ -46,7 +46,8 @@ end
 "#;
 
 /// Nothing breaks logs; planks take what they'd take; a cobblestone, of
-/// level 1, takes a tenth from anything; glass breaks the script.
+/// level 1, takes a tenth from anything; glass breaks the script; and it
+/// would break bedrock, which nobody can mine.
 const RULES: &str = r#"
 function on_block_hit(block, player, hit)
     if hit.block.id == "fixture:log" then
@@ -55,6 +56,8 @@ function on_block_hit(block, player, hit)
         return hit.block.tool.level / 10
     elseif hit.block.id == "fixture:glass" then
         error("boom")
+    elseif hit.block.id == "test:bedrock" then
+        return 1
     end
 end
 "#;
@@ -70,6 +73,11 @@ fn content() -> &'static (Content, ScriptSources) {
                     "blocks/ice.json5",
                     r#"{ model: "fixture:cube", textures: { all: "fixture:glass" }, hardness: 1,
                          tool: { kind: "axe" }, script: "ice", block_entity: { data: {} } }"#,
+                ),
+                (
+                    "blocks/bedrock.json5",
+                    r#"{ model: "fixture:cube", textures: { all: "fixture:glass" }, hardness: 1,
+                         mineable: false }"#,
                 ),
                 (
                     "items/prybar.json5",
@@ -182,6 +190,16 @@ fn a_block_says_what_a_hit_does() {
         click(&mut app, player);
     }
     assert!(target(&mut app).0.is_air());
+}
+
+/// No script makes a hit break a block nobody can mine.
+#[test]
+fn scripts_cant_mine_what_cant_be_mined() {
+    let (mut app, player) = app("test:bedrock", None);
+    assert_eq!(click(&mut app, player), None);
+    let (block, damage) = target(&mut app);
+    assert!(!block.is_air());
+    assert_eq!(damage, 0);
 }
 
 /// The item in hand's `on_hit` gets the block and what the hit would do,

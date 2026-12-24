@@ -464,3 +464,64 @@ fn blocks_need_their_materials_tools() {
         assert!(errors(&bad).contains(error), "{fields}: {}", errors(&bad));
     }
 }
+
+/// What a block says of mining it, landing on it and losing its support:
+/// one nobody can mine needs no tool that could, its shapes neither; and
+/// each mistake is an error naming the field.
+#[test]
+fn blocks_say_who_can_mine_them_and_how_they_break() {
+    let look = r#"model: "fixture:cube", textures: { all: "fixture:crate_side" }"#;
+    let load = |fields: &str| {
+        crate::content::Content::from_mods(crate::testing::test_mods(&[(
+            "blocks/odd.json5",
+            &format!("{{ {look}, {fields} }}"),
+        )]))
+    };
+    let content =
+        load(r#"mineable: false, tool: { kind: "nothing" }, fall_damage: 0.5, tags: ["cuttable"]"#);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    // Itself, and the slab made of it.
+    for id in ["test:odd", "fixture:slab(test:odd)"] {
+        let odd = content.default_state(id).unwrap();
+        assert!(!content.is_mineable(odd), "{id}");
+        assert_eq!(content.block_of(odd).fall_damage, 0.5, "{id}");
+    }
+    let content = load("hardness: 1");
+    let odd = content.default_state("test:odd").unwrap();
+    assert!(content.is_mineable(odd));
+    let block = content.block_of(odd);
+    assert_eq!((block.fall_damage, block.drops_unsupported), (1.0, false));
+    for (fields, error) in [
+        (
+            r#"tool: { kind: "nothing" }"#,
+            "it can't be mined: no item is a `nothing` of level 0 or more",
+        ),
+        (
+            "grave: true",
+            "a `grave` needs `mineable: false`: mining it would lose what it holds",
+        ),
+        (
+            r#"grave: true, mineable: false, support: { blocks: [{ block: "fixture:stone" }] }"#,
+            "a `grave` can't have `support`: it would lose what it holds",
+        ),
+        (
+            "grave: true, mineable: false, replaceable: true",
+            "a `grave` can't be `replaceable`: it would lose what it holds",
+        ),
+        (
+            "fall_damage: -1",
+            "`fall_damage` must be a number of at least 0, not -1",
+        ),
+        (
+            "drops_unsupported: true",
+            "`drops_unsupported` is for a block with `support`",
+        ),
+    ] {
+        let content = load(fields);
+        assert!(
+            content.errors.iter().any(|e| e.ends_with(error)),
+            "{fields}: {:#?}",
+            content.errors
+        );
+    }
+}

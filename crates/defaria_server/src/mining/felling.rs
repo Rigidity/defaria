@@ -9,6 +9,8 @@ use defaria_core::{content::Feature, durability::durability, inventory::ItemStac
 pub(super) struct Cut {
     pub share: u16,
     pub wear: u32,
+    /// What it's cut with.
+    held: Option<ItemState>,
     others: Vec<IVec3>,
 }
 
@@ -95,6 +97,7 @@ pub(super) fn plan(
     Some(Cut {
         share,
         wear: wear.min(u32::MAX.into()) as u32,
+        held: hit.item,
         others,
     })
 }
@@ -118,7 +121,7 @@ impl Cut {
             if state.is_air() {
                 continue;
             }
-            for (item, count) in content.roll_drops(state, rng) {
+            for (item, count) in content.roll_drops_with(state, self.held, rng) {
                 if let Some(rest) = inventory.add(content, ItemStack::new(item, count)) {
                     drop_item(commands, rest, pos.as_dvec3() + 0.5, default());
                 }
@@ -129,7 +132,9 @@ impl Cut {
                 voxels,
                 Some((inventory, GameMode::Survival)),
                 pos,
+                self.held,
                 rng,
+                commands,
             );
             effects.write(BlockEffect {
                 pos,

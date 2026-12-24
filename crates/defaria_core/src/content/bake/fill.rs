@@ -105,6 +105,12 @@ pub fn title_case(id: &str) -> String {
         .unwrap_or_default()
 }
 
+/// `noun`, in lower case, after `a` or `an`: "an axe".
+pub fn with_article(noun: &str) -> String {
+    let vowel = noun.starts_with(['a', 'e', 'i', 'o', 'u']);
+    format!("{} {noun}", if vowel { "an" } else { "a" })
+}
+
 /// Names the state an error is about, if the block has properties.
 pub(super) fn in_state(values: &[(String, String)], error: String) -> String {
     if values.is_empty() {
@@ -137,6 +143,12 @@ mod tests {
         )]);
         let block = content.block("test:x").unwrap();
         assert_eq!(content.state(block.default_state()).name, "Rock");
+    }
+
+    #[test]
+    fn nouns_take_their_article() {
+        assert_eq!(with_article("gravestone"), "a gravestone");
+        assert_eq!(with_article("axe"), "an axe");
     }
 
     #[test]

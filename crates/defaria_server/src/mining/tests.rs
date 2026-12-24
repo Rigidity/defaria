@@ -3,6 +3,7 @@ use std::time::Duration;
 use bevy::ecs::system::RunSystemOnce;
 
 use super::*;
+use crate::dropped_item::DroppedItem;
 use defaria_core::{
     block_edit::crosshair_target,
     content::{GameSound, block, fixture, grass},
@@ -64,7 +65,12 @@ fn app_with(content: Content, step: Duration) -> App {
 
 /// A `kind` of the fixture's tools with a head of `head`.
 fn tool(kind: &str, head: &str) -> ItemState {
-    let item = fixture().item(&format!("fixture:{kind}")).unwrap();
+    tool_in(fixture(), kind, head)
+}
+
+/// [`tool`], in `content`: a test's own blocks move the numbers of items.
+fn tool_in(content: &Content, kind: &str, head: &str) -> ItemState {
+    let item = content.item(&format!("fixture:{kind}")).unwrap();
     item.state(&[("head", &format!("fixture:{head}"))]).unwrap()
 }
 
@@ -688,6 +694,88 @@ fn a_plant_that_doesnt_fit_breaks_without_its_item() {
     assert_eq!(count(&mut app, daisy), 0);
 }
 
+/// What rests on a block mined goes in the inventory if it fits; one that
+/// `drops_unsupported` and doesn't is left lying where it was, what the
+/// tool that mined it gives.
+#[test]
+fn what_drops_unsupported_is_left_lying_if_it_doesnt_fit() {
+    let content = test_content(&[(
+        "patches/fixture/blocks/tuft.json5",
+        r#"{ drops_unsupported: true, weight: 1000,
+             drops: [{ item: "fixture:tuft", tool: { kind: "shovel" } }] }"#,
+    )]);
+    let tuft = item_for_block(&content, block("tuft")).unwrap();
+    let mut app = app_with(content, Duration::from_secs_f32(STEP));
+    let player = local(&mut app);
+    app.world_mut()
+        .entity_mut(player)
+        .insert(Inventory::new().with_max_weight(500.0));
+    set(&mut app, SOIL + IVec3::Y, block("tuft"));
+    dig_the_ground(&mut app);
+    assert_eq!(at(&mut app, SOIL), BlockState::AIR);
+    assert_eq!(count(&mut app, tuft), 0);
+    assert_eq!(at(&mut app, SOIL + IVec3::Y), BlockState::AIR);
+    let mut dropped = app.world_mut().query::<&DroppedItem>();
+    let [dropped] = dropped.iter(app.world()).collect::<Vec<_>>()[..] else {
+        panic!("one dropped item")
+    };
+    assert_eq!(dropped.stack, ItemStack::one(tuft));
+}
+
+/// One that fits is only in the inventory, and one a creative player breaks
+/// is nowhere: neither is left lying as well.
+#[test]
+fn what_drops_unsupported_isnt_left_lying_if_it_fits_or_in_creative() {
+    let content = test_content(&[(
+        "patches/fixture/blocks/tuft.json5",
+        r#"{ drops_unsupported: true, drops: [{ item: "fixture:tuft" }] }"#,
+    )]);
+    let tuft = item_for_block(&content, block("tuft")).unwrap();
+    for (mode, gives) in [(GameMode::Survival, 1), (GameMode::Creative, 0)] {
+        let mut app = app_with(content.clone(), Duration::from_secs_f32(STEP));
+        let player = local(&mut app);
+        app.world_mut().entity_mut(player).insert(mode);
+        set(&mut app, SOIL + IVec3::Y, block("tuft"));
+        dig_the_ground(&mut app);
+        assert_eq!(at(&mut app, SOIL + IVec3::Y), BlockState::AIR, "{mode:?}");
+        assert_eq!(count(&mut app, tuft), gives, "{mode:?}");
+        let mut dropped = app.world_mut().query::<&DroppedItem>();
+        assert_eq!(dropped.iter(app.world()).count(), 0, "{mode:?}");
+    }
+}
+
+/// Those drops are rolled once: a chance of one is no smaller for it not
+/// fitting.
+#[test]
+fn what_is_left_lying_is_what_was_rolled() {
+    let content = test_content(&[(
+        "patches/fixture/blocks/tuft.json5",
+        r#"{ drops_unsupported: true, weight: 1000,
+             drops: [{ item: "fixture:tuft", chance: 0.5 }] }"#,
+    )]);
+    let shovel = tool("shovel", "iron");
+    let mut outcomes = [0, 0];
+    for seed in 0..12 {
+        // What the ground gives is rolled first, then the tuft.
+        let mut rng = seed;
+        content.roll_drops_with(grass(), Some(shovel), &mut rng);
+        let gives = content.roll_drops_with(block("tuft"), Some(shovel), &mut rng);
+        let mut app = app_with(content.clone(), Duration::from_secs_f32(STEP));
+        app.insert_resource(DropRng(seed));
+        let player = local(&mut app);
+        app.world_mut()
+            .entity_mut(player)
+            .insert(Inventory::new().with_max_weight(500.0));
+        set(&mut app, SOIL + IVec3::Y, block("tuft"));
+        dig_the_ground(&mut app);
+        let mut dropped = app.world_mut().query::<&DroppedItem>();
+        let dropped = dropped.iter(app.world()).count();
+        assert_eq!(dropped, gives.len(), "seed {seed}");
+        outcomes[dropped] += 1;
+    }
+    assert!(outcomes[0] > 0 && outcomes[1] > 0, "{outcomes:?}");
+}
+
 /// A block on the one mined that doesn't need support (a log on the
 /// grass) stays, and isn't harvested.
 #[test]
@@ -751,6 +839,71 @@ fn creative_players_break_at_once() {
     run(&mut app, 1, false);
     assert_eq!(click(&mut app, 1), [(0, Blocked)]);
     assert_eq!(whys(&mut app), [Why::Never]);
+}
+
+/// A block that says it can't be mined isn't, by any tool nor in creative,
+/// though its material needs only a pickaxe.
+#[test]
+fn what_cant_be_mined_isnt() {
+    let content = test_content(&[(
+        "blocks/bedrock.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+             hardness: 0.1, made_of: "fixture:stone", mineable: false }"#,
+    )]);
+    let bedrock = content.default_state("test:bedrock").unwrap();
+    let pickaxe = tool_in(&content, "pickaxe", "iron");
+    let mut app = app_with(content, Duration::from_secs_f32(STEP));
+    set(&mut app, STONE, bedrock);
+    hold(&mut app, pickaxe);
+    assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
+    let player = local(&mut app);
+    app.world_mut()
+        .entity_mut(player)
+        .insert(GameMode::Creative);
+    assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
+    assert_eq!(whys(&mut app), [Why::Never, Why::Never]);
+    assert_eq!(at(&mut app, STONE), bedrock);
+}
+
+/// Mining gives the drops that take a tool only with it in hand.
+#[test]
+fn the_tool_in_hand_decides_some_drops() {
+    let content = test_content(&[
+        (
+            "blocks/hive.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                 drops: [{ item: "honey", tool: { kind: "axe" } }] }"#,
+        ),
+        ("items/honey.json5", "{}"),
+    ]);
+    let hive = content.default_state("test:hive").unwrap();
+    let honey = content.default_item("test:honey").unwrap();
+    let axe = tool_in(&content, "axe", "iron");
+    let mut app = app_with(content, Duration::from_secs_f32(STEP));
+    set(&mut app, STONE, hive);
+    assert_eq!(click(&mut app, EVERY), [(0, Broken)]);
+    assert_eq!(count(&mut app, honey), 0, "by hand");
+    set(&mut app, STONE, hive);
+    hold(&mut app, axe);
+    assert_eq!(click(&mut app, EVERY), [(0, Broken)]);
+    assert_eq!(count(&mut app, honey), 1, "with an axe");
+}
+
+/// What rests on a block mined goes by the tool that mined it too.
+#[test]
+fn the_tool_in_hand_decides_what_a_resting_block_drops() {
+    for (kind, gives) in [("shovel", 1), ("axe", 0)] {
+        let content = test_content(&[(
+            "patches/fixture/blocks/daisy.json5",
+            &format!(r#"{{ drops: [{{ item: "fixture:glass", tool: {{ kind: "{kind}" }} }}] }}"#),
+        )]);
+        let mut app = app_with(content, Duration::from_secs_f32(STEP));
+        set(&mut app, SOIL + IVec3::Y, block("daisy"));
+        dig_the_ground(&mut app);
+        assert_eq!(at(&mut app, SOIL + IVec3::Y), BlockState::AIR);
+        let glass = item_for_block(fixture(), block("glass")).unwrap();
+        assert_eq!(count(&mut app, glass), gives, "{kind}");
+    }
 }
 
 /// Puts these in the player's hotbar, from the first slot, one of each
@@ -1210,6 +1363,26 @@ mod trees {
         }
     }
 
+    /// Every log of a stem felled drops by the axe in hand, not only the
+    /// one hit.
+    #[test]
+    fn every_log_felled_drops_by_the_tool_in_hand() {
+        let mut app = tree(4, "iron");
+        let content = test_content(&[(
+            "patches/fixture/blocks/log.json5",
+            r#"{ drops: [{ item: "fixture:glass", tool: { kind: "axe" } }] }"#,
+        )]);
+        app.insert_resource(content);
+        for _ in 0..2 {
+            click(&mut app, EVERY);
+        }
+        for y in 0..4 {
+            assert!(at(&mut app, STONE.with_y(y)).is_air(), "{y}");
+        }
+        let glass = item_for_block(fixture(), block("glass")).unwrap();
+        assert_eq!(count(&mut app, glass), 4);
+    }
+
     #[test]
     fn a_wire_on_another_log_is_harvested_too() {
         let mut app = tree(4, "iron");
@@ -1265,7 +1438,6 @@ mod trees {
 
     #[test]
     fn only_extra_logs_overflow_to_the_ground() {
-        use crate::dropped_item::DroppedItem;
         let mut app = tree(4, "iron");
         let player = local(&mut app);
         let axe = tool("axe", "iron");

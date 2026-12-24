@@ -65,6 +65,32 @@ giving their own rules, once gear is designed (#439).
 **When to revisit.** With the first thing worn or carried that changes
 one of the numbers.
 
+## Blocks say who mines them, what falls on them and what they leave (2026-12-23)
+
+**Context.** Gravestones were the only block nobody could mine, by name in
+the engine, and the one used was the first any mod had. Drops took no
+account of the tool, falls none of what's landed on, and light in hand
+only came from a block.
+
+**Decision.** Each is a field any mod can use: a block's `mineable`,
+`fall_damage` and `drops_unsupported`, a drop's `tool`, an item's `light`
+and a planet's `grave`. A gravestone has to say `mineable: false` itself.
+
+`drops_unsupported` is off unless a block says otherwise, and none of the
+base game's does. With dropped items it could be the rule, but digging
+with a full inventory, or a script changing the ground, would leave tufts
+and flowers lying about, where they've always gone. What a player mines the
+ground from under is still theirs, if it fits, either way.
+
+**What's wrong with it.** A drop can ask for a tool, but not for there
+being none ("this with shears, else that"): both come with the shears.
+Nothing in the base game uses any of these yet but its gravestone. What a
+player is told of their gravestone names it as its block does, but the
+rest of the sentence is in Rust, as are the engine's other notices.
+
+**When to revisit.** With the first block that should give one thing or
+another by the tool, or lamps and signs worth picking up again.
+
 ## The drill is a tool that heats up (2026-12-23)
 
 **Context.** The other half of #478: the designer liked the prototype's
@@ -4872,7 +4898,8 @@ load, next to the connection check; and `support` naming a side, for
 hanging and climbing plants.
 
 **When to revisit.** With dropped items, or with the first plant that
-hangs or climbs.
+hangs or climbs. (Since then, a block can leave its drops with
+`drops_unsupported`: see "Blocks say who mines them".)
 
 ## Fluid flow on faces is a flow map from the amounts (2026-11-26)
 

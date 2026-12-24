@@ -78,8 +78,8 @@ pub enum Blocked {
     Kind,
     /// It needs a higher level of the kind of tool in hand.
     Level,
-    /// It can't be mined at all: a gravestone, which goes once it's
-    /// emptied and would lose what it holds.
+    /// It can't be mined at all (`mineable: false`): a gravestone, which
+    /// goes once it's emptied and would lose what it holds.
     Never,
     /// The hit would break it, but the player can't carry what it gives.
     Full,
@@ -104,7 +104,7 @@ pub fn hit_rule(
     state: BlockState,
     held: Option<ItemState>,
 ) -> Result<f32, Blocked> {
-    if content.is_grave(state) {
+    if !content.is_mineable(state) {
         return Err(Blocked::Never);
     }
     let Some(needs) = &content.state(state).tool else {

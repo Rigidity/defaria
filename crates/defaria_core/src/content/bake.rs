@@ -144,18 +144,20 @@ use super::{
     support,
 };
 use block::add_block;
+pub(super) use block::check_some_tool;
 use categories::add_categories;
 use conduit::add_networks;
 use item::add_items;
 pub(super) use item::check_interval;
 use material::material;
+pub(super) use material::needed_tool;
 pub(super) use material::{check_amount, check_tool_kind};
 use model::model;
 use parse::{Patches, is_patch, parse_file, read_patch};
 pub use texture::MAX_TILES;
 use texture::{Textures, image_path, template};
 
-pub use fill::title_case;
+pub use fill::{title_case, with_article};
 pub(super) use mix::Mix;
 pub(super) use model::rotation;
 pub use shape::{shaped_id, shaped_parts};
@@ -337,6 +339,9 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             block_entity: None,
             loads_chunks: None,
             grave: false,
+            mineable: true,
+            fall_damage: 1.0,
+            drops_unsupported: false,
             respawn: false,
             contact: None,
             script: None,
@@ -526,7 +531,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         {
             report(
                 &def.file,
-                drops::bake(index, drops, &def.namespace, &mut content),
+                drops::bake(index, drops, &def.namespace, &best, &mut content),
             );
         }
     }
