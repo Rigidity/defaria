@@ -7,6 +7,7 @@ use bevy::state::app::StatesPlugin;
 
 use super::*;
 use crate::settings::SettingsPlugin;
+use defaria_core::effect::SoundAt;
 use defaria_core::{
     content::{block, fixture},
     effect::BlockEffect,
@@ -409,11 +410,12 @@ mod playing {
         assert_eq!(settings.volume, Volume::Linear(0.5));
     }
 
-    /// What the server says was heard plays the sound that `plays` it:
-    /// the test mod's for a pickup (over the fixture's, loaded first),
-    /// the fixture's for eating.
+    /// What the server says was heard plays: for the engine's own events,
+    /// the sound that `plays` it, the test mod's for a pickup (over the
+    /// fixture's, loaded first) and the fixture's for eating. One that
+    /// isn't there plays nothing.
     #[test]
-    fn game_sounds_play_what_plays_them() {
+    fn sounds_from_the_server_play() {
         let content = test_content(&[
             ("sounds/ring.ogg", BYTES),
             (
@@ -421,20 +423,21 @@ mod playing {
                 r#"{ files: ["ring"], plays: ["pickup"] }"#,
             ),
         ]);
+        let game = |event| SoundAt::game(&content, event, Vec3::ONE).unwrap();
+        let nowhere = SoundAt {
+            at: Vec3::ONE,
+            sound: content.sounds.len() as u32,
+        };
+        let heard = [game(GameSound::Pickup), game(GameSound::Eat), nowhere];
         let mut app = chunk_app(content, Duration::from_millis(50));
         app.add_plugins(StatesPlugin)
             .init_state::<GameState>()
             .add_message::<FromServer>()
             .add_plugins((SettingsPlugin, SoundPlugin));
         app.update();
-        for sound in [GameSound::Pickup, GameSound::Eat] {
+        for sound in heard {
             app.world_mut()
-                .write_message(FromServer(ServerMessage::Sound(
-                    defaria_core::effect::SoundAt {
-                        at: Vec3::ONE,
-                        sound,
-                    },
-                )));
+                .write_message(FromServer(ServerMessage::Sound(sound)));
         }
         app.update();
         let log = app.world().resource::<SoundLog>().total().clone();

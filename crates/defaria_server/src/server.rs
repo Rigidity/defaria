@@ -38,6 +38,7 @@ use defaria_core::{
     },
     mining::{HitBlocked, Mining},
     net::{ClientMessage, MachineContents, PlayerState, ServerLink, ServerMessage, Transfer},
+    physics::Body,
     player::{Look, MovedByInputs, player},
     recipe::RecipeProgress,
     replication::{Kind, Replicated},
@@ -963,50 +964,59 @@ fn send_block_effects(
     }
 }
 
+/// The most particle effects a client is sent a frame, and the most
+/// sounds: a lava flow meeting the sea reacts in many places at once, and
+/// many scripted blocks may act on one tick.
+const SHOWN_PER_FRAME: usize = 16;
+
 /// Lets each client hear the sounds in the chunks it has (see
-/// `defaria_core::effect`).
-fn send_sounds(mut sounds: MessageReader<SoundAt>, mut connections: Query<&mut Connection>) {
-    for sound in sounds.read() {
-        let chunk = ChunkCoord::split(sound.at.floor().as_ivec3()).0.0;
-        for mut connection in &mut connections {
-            if connection.sent.contains(&chunk) {
-                connection.send(ServerMessage::Sound(*sound));
-            }
-        }
-    }
+/// `defaria_core::effect`), as [`send_nearest`] picks them.
+fn send_sounds(
+    mut sounds: MessageReader<SoundAt>,
+    connections: Query<(&mut Connection, Option<&Body>)>,
+) {
+    let sounds = sounds.read().map(|sound| (sound.at, sound.sound, *sound));
+    send_nearest(sounds, connections, ServerMessage::Sound);
 }
 
-/// The most particle effects a client is sent a frame: a lava flow
-/// meeting the sea reacts in many places at once.
-const PARTICLES_PER_FRAME: usize = 16;
-
-/// Shows each client the particle effects in the chunks it has, one per
-/// voxel and effect a frame, and at most [`PARTICLES_PER_FRAME`], the
-/// nearest its player first.
+/// Shows each client the particle effects in the chunks it has, as
+/// [`send_nearest`] picks them.
 fn send_particles(
     mut effects: MessageReader<ParticlesAt>,
-    mut connections: Query<&mut Connection>,
+    connections: Query<(&mut Connection, Option<&Body>)>,
+) {
+    let effects = (effects.read()).map(|effect| (effect.at, effect.effect, *effect));
+    send_nearest(effects, connections, ServerMessage::Particles);
+}
+
+/// Sends each client a frame's things seen or heard, each given with where
+/// it is and which of its kind it is: those in the chunks it has, one of
+/// a kind per voxel, and at most [`SHOWN_PER_FRAME`], the nearest its
+/// player first (so its tool breaking comes before what's farther off).
+fn send_nearest<T: Copy>(
+    things: impl Iterator<Item = (Vec3, u32, T)>,
+    mut connections: Query<(&mut Connection, Option<&Body>)>,
+    message: impl Fn(T) -> ServerMessage,
 ) {
     let mut seen = HashSet::new();
-    let effects: Vec<ParticlesAt> = effects
-        .read()
-        .filter(|effect| seen.insert((effect.at.floor().as_ivec3(), effect.effect)))
-        .copied()
+    let things: Vec<(Vec3, T)> = things
+        .filter(|&(at, kind, _)| seen.insert((at.floor().as_ivec3(), kind)))
+        .map(|(at, _, thing)| (at, thing))
         .collect();
-    if effects.is_empty() {
+    if things.is_empty() {
         return;
     }
-    for mut connection in &mut connections {
-        let chunk_of = |effect: &ParticlesAt| ChunkCoord::split(effect.at.floor().as_ivec3()).0.0;
-        let mut shown: Vec<&ParticlesAt> = (effects.iter())
-            .filter(|effect| connection.sent.contains(&chunk_of(effect)))
+    for (mut connection, body) in &mut connections {
+        let chunk = |at: Vec3| ChunkCoord::split(at.floor().as_ivec3()).0.0;
+        let mut shown: Vec<&(Vec3, T)> = (things.iter())
+            .filter(|(at, _)| connection.sent.contains(&chunk(*at)))
             .collect();
-        // The nearest to the player's chunk, if there are too many.
-        if let Some(center) = connection.center {
-            shown.sort_by_key(|effect| (chunk_of(effect) - center).length_squared());
+        if let Some(body) = body {
+            let distance = |at: Vec3| at.as_dvec3().distance_squared(body.position);
+            shown.sort_by(|(a, _), (b, _)| distance(*a).total_cmp(&distance(*b)));
         }
-        for effect in shown.into_iter().take(PARTICLES_PER_FRAME) {
-            connection.send(ServerMessage::Particles(*effect));
+        for &&(_, thing) in shown.iter().take(SHOWN_PER_FRAME) {
+            connection.send(message(thing));
         }
     }
 }
@@ -1077,43 +1087,47 @@ mod tests {
 
     use super::*;
 
-    /// Particle effects go to the clients that have their chunk, once per
-    /// voxel and effect, and at most [`PARTICLES_PER_FRAME`], the nearest
-    /// first.
+    /// Particle effects and sounds go to the clients that have their
+    /// chunk, once per voxel and kind, and at most [`SHOWN_PER_FRAME`] of
+    /// each, the nearest first.
     #[test]
-    fn particle_effects_go_nearest_first_up_to_the_limit() {
-        use defaria_core::effect::ParticlesAt;
+    fn particles_and_sounds_go_nearest_first_up_to_the_limit() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_message::<ParticlesAt>()
-            .add_systems(Update, send_particles);
+            .add_message::<SoundAt>()
+            .add_systems(Update, (send_particles, send_sounds));
         let (mut client, server) = link();
         let mut connection = Connection::new(server);
-        connection.center = Some(IVec3::ZERO);
-        for x in 0..30 {
-            connection.sent.insert(IVec3::new(x, 0, 0));
+        connection.sent.extend((0..4).map(|x| IVec3::new(x, 0, 0)));
+        let body = Body::new(bevy::math::DVec3::ZERO, bevy::math::DVec3::ONE, 0.0);
+        app.world_mut().spawn((connection, body));
+        // Every other voxel, far to near (many to a chunk), a repeat, one
+        // in a chunk it doesn't have, and the nearest voxel's of another
+        // kind.
+        let voxels = (0..25).rev().map(|i| (i * 2, 0));
+        for (x, kind) in voxels.chain([(6, 0), (-1, 0), (0, 1)]) {
+            let at = Vec3::new(x as f32 + 0.5, 0.5, 0.5);
+            app.world_mut()
+                .write_message(ParticlesAt { at, effect: kind });
+            app.world_mut().write_message(SoundAt { at, sound: kind });
         }
-        app.world_mut().spawn(connection);
-        let at = |chunk: i32| ParticlesAt {
-            at: Vec3::new(chunk as f32 * 16.0 + 0.5, 0.5, 0.5),
-            effect: 0,
-        };
-        // Far to near, a repeat, and one in a chunk it doesn't have.
-        for chunk in (0..25).rev() {
-            app.world_mut().write_message(at(chunk));
-        }
-        app.world_mut().write_message(at(3));
-        app.world_mut().write_message(at(-1));
         app.update();
-        let got: Vec<i32> = client
-            .receive()
+        let (mut particles, mut sounds) = (Vec::new(), Vec::new());
+        for message in client.receive() {
+            match message {
+                ServerMessage::Particles(ParticlesAt { at, effect }) => {
+                    particles.push((at.x as i32, effect));
+                }
+                ServerMessage::Sound(SoundAt { at, sound }) => sounds.push((at.x as i32, sound)),
+                _ => {}
+            }
+        }
+        let nearest: Vec<(i32, u32)> = [(0, 0), (0, 1)]
             .into_iter()
-            .filter_map(|message| match message {
-                ServerMessage::Particles(effect) => Some((effect.at.x / 16.0).floor() as i32),
-                _ => None,
-            })
+            .chain((1..SHOWN_PER_FRAME as i32 - 1).map(|i| (i * 2, 0)))
             .collect();
-        assert_eq!(got, (0..PARTICLES_PER_FRAME as i32).collect::<Vec<_>>());
+        assert_eq!((&particles, &sounds), (&nearest, &nearest));
     }
 
     /// A block effect goes to the clients that have its chunk, and only

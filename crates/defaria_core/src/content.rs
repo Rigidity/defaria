@@ -1669,6 +1669,12 @@ impl Content {
         self.sound_bytes.get(path)
     }
 
+    /// The particle effect with id `id`, as an index into
+    /// [`Content::particles`].
+    pub fn particle_effect(&self, id: &str) -> Option<u32> {
+        self.particle_index.get(id).map(|&index| index as u32)
+    }
+
     /// The sound with id `id`, as an index into [`Content::sounds`].
     pub fn sound(&self, id: &str) -> Option<u32> {
         self.sound_index.get(id).copied()

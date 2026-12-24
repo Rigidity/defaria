@@ -130,10 +130,8 @@ fn eat(
         commands.entity(entity).remove::<Eating>();
         if inventory.remove(eating.item, 1) {
             if let Some(body) = body {
-                sounds.write(SoundAt {
-                    at: body.position.as_vec3() + Vec3::Y * MOUTH,
-                    sound: GameSound::Eat,
-                });
+                let at = body.position.as_vec3() + Vec3::Y * MOUTH;
+                sounds.write_batch(SoundAt::game(&content, GameSound::Eat, at));
             }
             for (id, amount) in &food.feeds {
                 if let Some(stat) = stats.get_mut(id) {

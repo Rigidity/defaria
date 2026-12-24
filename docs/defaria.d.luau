@@ -229,6 +229,8 @@ declare world: {
 		properties: { [string]: any }?,
 		data: { [string]: Plain }?
 	) -> boolean,
+	play_sound: (id: string, place: vector | Block) -> (),
+	show_particles: (id: string, place: vector | Block) -> (),
 	faces: { Face },
 }
 

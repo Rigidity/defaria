@@ -21,7 +21,7 @@ pub use world::{ScriptWorld, WorldCall};
 use crate::block_edit::DropRng;
 use defaria_core::{
     content::{Content, Direction, ItemState},
-    effect::BlockEffect,
+    effect::{BlockEffect, ParticlesAt, SoundAt},
     game_mode::GameMode,
     identity::PlayerId,
     script::api::{BlockRef, Op, current_serial, world_op},
@@ -29,8 +29,16 @@ use defaria_core::{
 
 pub(super) fn plugin(app: &mut App) {
     player::plugin(app);
-    // Mining's too, which apps with scripts may not have.
-    app.init_resource::<DropRng>().add_message::<BlockEffect>();
+    script_world_needs(app);
+}
+
+/// Adds what a [`ScriptWorld`] can't do without, whatever other features
+/// the app has.
+pub(crate) fn script_world_needs(app: &mut App) {
+    app.init_resource::<DropRng>()
+        .add_message::<BlockEffect>()
+        .add_message::<SoundAt>()
+        .add_message::<ParticlesAt>();
 }
 
 /// The handle a hook on the block at `pos` gets: a [`MachineRef`] for a

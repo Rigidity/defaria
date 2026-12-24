@@ -153,6 +153,8 @@ fn sounds_play_for_game_events() {
         GameSound::Drop,
         GameSound::Eat,
         GameSound::ToolBreak,
+        GameSound::Blocked,
+        GameSound::Overheat,
     ] {
         assert!(fixture.game_sound(event).is_some(), "{event:?}");
     }

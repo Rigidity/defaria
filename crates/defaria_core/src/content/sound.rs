@@ -3,8 +3,8 @@
 //! varied a little, what blocks sound like (`sounds` on materials and
 //! blocks), and what the engine's own events sound like (a sound's
 //! `plays`, [`GameSound`](super::GameSound)). Clients play them
-//! (`defaria_client::sound`); the server only says where an event was
-//! heard (`effect::SoundAt`).
+//! (`defaria_client::sound`); for the engine's events and what scripts
+//! play, the server says which was heard and where (`effect::SoundAt`).
 
 use std::collections::BTreeSet;
 

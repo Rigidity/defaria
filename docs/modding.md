@@ -2701,7 +2701,8 @@ shows, a puff each time, where the two met. It's only for show: what
 ## Particles
 
 `particles/<name>.json5`: a burst of particles, which other files name
-to show something happening (a reaction's `particles`). Each particle is
+to show something happening (a reaction's `particles`) and scripts show
+with [`world.show_particles`](scripting.md#the-world). Each particle is
 a small square of one of the colours that faces the camera, flies out
 from where the burst is, falls (or rises) and shrinks away at the end of
 its life. Players see a burst when it happens in their range.
@@ -2725,7 +2726,8 @@ its life. Players see a burst when it happens in their range.
 ## Sounds
 
 `sounds/<name>.json5`: a sound effect, which blocks and materials name
-(see [Sounds](#sounds) under blocks). Its files are Ogg Vorbis
+(see [Sounds](#sounds) under blocks) and scripts play with
+[`world.play_sound`](scripting.md#the-world). Its files are Ogg Vorbis
 (`.ogg`) files in the mod's `sounds/` folder beside it; each time it
 plays, one of them is picked at random, and its pitch is varied a
 little, so a run of footsteps doesn't sound mechanical.

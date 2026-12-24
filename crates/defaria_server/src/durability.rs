@@ -39,16 +39,15 @@ pub struct ToolBroke {
 
 /// A tool breaking is heard where its player is.
 fn sound_broken_tools(
+    content: Res<Content>,
     mut broke: MessageReader<ToolBroke>,
     players: Query<&Body>,
     mut sounds: MessageWriter<SoundAt>,
 ) {
     for broke in broke.read() {
         if let Ok(body) = players.get(broke.player) {
-            sounds.write(SoundAt {
-                at: body.position.as_vec3() + Vec3::Y,
-                sound: GameSound::ToolBreak,
-            });
+            let at = body.position.as_vec3() + Vec3::Y;
+            sounds.write_batch(SoundAt::game(&content, GameSound::ToolBreak, at));
         }
     }
 }

@@ -8,11 +8,12 @@
 //! broken, placed and each blow of mining) and for footsteps: every
 //! player drawn (the local one and other players' replicas) steps every
 //! [`STRIDE`] blocks it walks on the ground, sounding like the block
-//! under its feet. And the engine's own events: those the server says
-//! were heard somewhere (`defaria_core::effect::SoundAt`: an item picked
-//! up or thrown, eating, a tool breaking), and a button clicked, which
-//! plays where the player is, not from a place. Each plays the sound
-//! whose `plays` names it, if any.
+//! under its feet. And those the server says were heard somewhere
+//! (`defaria_core::effect::SoundAt`): the engine's own events (an item
+//! picked up or thrown, eating, a tool breaking) and what mods' scripts
+//! play. A button clicked, another of the engine's events, plays where the
+//! player is, not from a place. An event plays the sound whose `plays`
+//! names it, if any.
 //!
 //! Every sound file loads as the content does, and plays only once it's
 //! been checked to decode ([`decodes`]): Bevy's decoder panics on a file
@@ -84,11 +85,7 @@ impl Plugin for SoundPlugin {
             .add_systems(
                 Update,
                 (
-                    (
-                        sounds_of_block_effects,
-                        game_sounds_from_the_server,
-                        footsteps,
-                    ),
+                    (sounds_of_block_effects, sounds_from_the_server, footsteps),
                     // Only with Bevy's audio (not headless, nor in tests).
                     (
                         load_sound_files.run_if(resource_changed::<Content>),
@@ -277,20 +274,16 @@ fn sounds_of_block_effects(
     }
 }
 
-/// The sound of what the server says was heard somewhere (an item
-/// picked up, a tool breaking): the sound that `plays` it, if any.
-fn game_sounds_from_the_server(
+/// The sounds the server says were heard somewhere (an item picked up,
+/// a script's).
+fn sounds_from_the_server(
     mut messages: MessageReader<FromServer>,
-    content: Res<Content>,
     mut sounds: MessageWriter<PlaySound>,
 ) {
     for FromServer(message) in messages.read() {
-        let ServerMessage::Sound(heard) = message else {
-            continue;
-        };
-        if let Some(sound) = content.game_sound(heard.sound) {
+        if let ServerMessage::Sound(heard) = message {
             sounds.write(PlaySound {
-                sound,
+                sound: heard.sound,
                 at: Some(heard.at),
             });
         }
