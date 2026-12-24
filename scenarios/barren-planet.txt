@@ -19,29 +19,36 @@ time set midnight
 wait 2
 screenshot target/scenarios/barren-planet/2-midnight.png
 wait 1
-# A small shelter over the start, and a player in survival beside it.
+# The hollow nearest the start: its dead trunk over the steps down, then a
+# player in survival in the sun by it, under its roof, and in an air plant.
 time set noon
-fill 56 60 56 72 60 72 stone[rock=barren:dark_rock]
-fill 60 64 60 68 64 68 stone[rock=barren:dark_rock]
-fill 60 61 60 60 63 68 stone[rock=barren:dark_rock]
-camera 70.5 62.62 64.5 90 0
-wait 2
+camera 58.5 27 120 200 -14
+settle
+screenshot target/scenarios/barren-planet/3-hollow.png
+wait 1
 hold MouseLeft 1                   # lock the cursor
 wait 1
 hold KeyC 1                        # survival
-wait 60
+wait 1
+camera 69.5 24 128.5 180 0
+wait 120
 stat barren:air 100
 wait 600                           # ten seconds in the sun
 stat barren:air                    # about 94
-screenshot target/scenarios/barren-planet/3-in-the-sun.png
+screenshot target/scenarios/barren-planet/4-in-the-sun.png
 wait 1
-camera 64.5 62.62 64.5 90 0
+camera 69.5 14.7 149.5 180 -10
 wait 60
 stat barren:air 100
 wait 600                           # and ten under the roof
 stat barren:air                    # about 98.6
-screenshot target/scenarios/barren-planet/4-in-the-shade.png
+screenshot target/scenarios/barren-planet/5-in-the-hollow.png
 wait 1
+camera 71.5 14.7 154.5 60 -20
+wait 60
+stat barren:air 20
+wait 300                           # five in an air plant
+stat barren:air                    # about 49
 planet defaria:home
 wait 10
 settle
