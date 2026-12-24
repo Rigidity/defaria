@@ -6,12 +6,12 @@
 //!
 //! As many streaks as the heaviest rain has are spawned once it first
 //! rains in a world (and again if its look changes), each in a box around
-//! the camera; those past how many the
-//! rain calls for are hidden. Each falls at the look's speed; one that
-//! falls below the box, into anything that dims the sky's light (the
-//! ground, a roof, water) or out of it sideways as the camera moves,
-//! starts again from the top of the box somewhere new, and is shown only
-//! while it's under open sky: full sky light, or a chunk that isn't
+//! the camera; those past how many the rain calls for are hidden. Each
+//! falls at the look's speed; one that falls below the box, or into
+//! anything that dims the sky's light (the ground, a roof, water), starts
+//! again from the top of the box somewhere new, and one the camera leaves
+//! behind comes back in from the opposite side ([`around`]). They're shown
+//! only while they're under open sky: full sky light, or a chunk that isn't
 //! loaded (the empty sky above the land). They face the camera, turning
 //! only about the vertical, and take the sky light's colour.
 
@@ -129,8 +129,8 @@ fn spawn_drops(
 }
 
 /// Moves the streaks down, starts again those that have landed or fallen
-/// out of the box, keeps the rest around the camera as it moves, and shows as many as the rain calls for of those under open
-/// sky.
+/// out of the box, keeps the rest around the camera as it moves, and shows
+/// as many as the rain calls for of those under open sky.
 fn fall(
     time: Res<Time>,
     clouds: Res<Clouds>,
