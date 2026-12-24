@@ -17,10 +17,12 @@
 //!   What's on its way to a slot group counts against the group's room
 //!   when the solver sends more ([`route_into`](super::route_into)).
 //! - **Arriving:** at the end of its last tube it goes into its taker's
-//!   slot group. If it no longer fits there, or the network changed under
-//!   it (a tube broken, placed or blocked), it's sent on to its taker
-//!   again, or another that takes it, from where it is; with nowhere to
-//!   go it waits where it is, and tries again each tick.
+//!   slot group, by a port that still takes it ([`takes`]). If it no longer
+//!   fits there, or the network or the machine changed under it (a tube
+//!   broken, placed or blocked; the machine gone, or another in its
+//!   place), it's sent on to its taker again if that still takes it, or
+//!   another that does, from where it is; with nowhere to go it waits
+//!   where it is, and tries again each tick.
 //! - **Breaks and freezes:** an item in a tube that's broken falls out as
 //!   a dropped item, there. A frozen network (one reaching into an
 //!   unloaded chunk) holds its items where they are.
@@ -42,13 +44,13 @@ use bevy::{
 use crate::{
     block_entity::{BlockEntities, BlockEntityChanged},
     dropped_item::drop_item,
-    machine::MachinePorts,
-    network::Networks,
+    machine::{MachinePortRef, MachinePorts},
+    network::{NetworkId, Networks, Port},
     streaming::{ChunkUnloaded, ChunksSaving, SavedEntities},
 };
 use defaria_core::{
     block_entity::Value,
-    content::{Content, Direction, Solver},
+    content::{Content, Direction, ItemState, Solver},
     inventory::{
         ItemStack,
         saved::{load_stack, save_stack},
@@ -277,18 +279,52 @@ fn search(
     None
 }
 
-/// Whether `ahead`, from `tube`, is still a path along the network to the
-/// tube of `to`, which still takes items there.
-fn still_goes(
-    networks: &Networks,
-    ports: &MachinePorts,
-    tube: IVec3,
-    ahead: &[IVec3],
-    to: Destination,
-) -> bool {
-    let Some(network) = networks.at(tube) else {
+/// Whether `port` takes `item`: it's an item port that takes, its filter
+/// passes the item, and its slot group has a use for it
+/// ([`Content::slot_group_takes`]). Not whether there's room.
+fn takes(content: &Content, port: &MachinePortRef, item: ItemState) -> bool {
+    let (Some(group), Some(machine)) = (port.slots, content.machine(port.state)) else {
         return false;
     };
+    port.role.takes()
+        && (port.filter)
+            .and_then(|filter| machine.filters.get(filter))
+            .is_none_or(|filter| filter.passes(item))
+        && content.slot_group_takes(machine, group, item)
+}
+
+/// The port at `to`'s face on network `id`, if it's indexed.
+fn port_at(ports: &MachinePorts, id: NetworkId, to: Destination) -> Option<&MachinePortRef> {
+    (ports.on(id).iter()).find(|port| port.pos == to.machine && port.face == to.face)
+}
+
+/// Whether `to` still takes `item` from network `id`: its face is joined
+/// to the network, and the port there still leads to its slot group and
+/// takes the item. A joined face with no port indexed is a machine's
+/// whose chunk isn't loaded: what's there isn't known, so items stay
+/// bound for it, and wait at the edge of the loaded world.
+fn still_takes(
+    content: &Content,
+    networks: &Networks,
+    ports: &MachinePorts,
+    id: NetworkId,
+    to: Destination,
+    item: ItemState,
+) -> bool {
+    let face = Port {
+        pos: to.machine,
+        face: to.face,
+    };
+    networks
+        .get(id)
+        .is_some_and(|network| network.ports().contains(&face))
+        && port_at(ports, id, to)
+            .is_none_or(|port| port.slots == Some(to.group) && takes(content, port, item))
+}
+
+/// Whether `ahead`, from `tube`, is still a path along the network to the
+/// tube of `to`.
+fn still_goes(networks: &Networks, tube: IVec3, ahead: &[IVec3], to: Destination) -> bool {
     let mut at = tube;
     for &next in ahead {
         if !networks.links(at).any(|pos| pos == next) {
@@ -297,12 +333,6 @@ fn still_goes(
         at = next;
     }
     at == to.tube()
-        && ports.on(network).iter().any(|port| {
-            port.pos == to.machine
-                && port.face == to.face
-                && port.slots == Some(to.group)
-                && port.role.takes()
-        })
 }
 
 /// Moves every item in a tube on by a network tick: through its tube, on
@@ -315,7 +345,6 @@ pub(super) fn move_carried(
     map: Res<ChunkMap>,
     networks: Res<Networks>,
     ports: Res<MachinePorts>,
-    index: Res<BlockEntities>,
     mut slots: Query<&mut Slots, Without<crate::simulation::Frozen>>,
     mut carried: Query<(Entity, &mut Carried, &mut Transform)>,
     frozen: Option<Res<crate::simulation::FrozenChunks>>,
@@ -376,11 +405,11 @@ pub(super) fn move_carried(
         {
             continue;
         }
-        if item
-            .to
-            .is_none_or(|to| !still_goes(&networks, &ports, item.tube, &item.ahead, to))
-        {
-            reroute(&tubes, &ports, &index, &slots, &mut item);
+        if item.to.is_none_or(|to| {
+            !still_takes(&content, &networks, &ports, network, to, item.stack.item)
+                || !still_goes(&networks, item.tube, &item.ahead, to)
+        }) {
+            reroute(&tubes, &ports, network, &slots, &mut item);
         }
         let Some((_, speed)) = tube(&content, &networks, item.tube) else {
             continue;
@@ -419,7 +448,7 @@ pub(super) fn move_carried(
                     pass_on(&mut item);
                 }
                 (None, Some(to)) => {
-                    if deliver(&content, &index, &mut slots, to, &item.stack) {
+                    if deliver(&content, &ports, network, &mut slots, to, &item.stack) {
                         waiting.remove(&item.tube);
                         tubes.leave(item.tube);
                         freed.0.insert(item.tube, left);
@@ -464,16 +493,23 @@ fn pass_on(item: &mut Carried) {
     item.along = 0.0;
 }
 
-/// Puts an item into its destination's slot group, if it's still there
-/// and takes it. Whether it went in.
+/// Puts an item into its destination's slot group, if the port there
+/// takes it and there's room. Whether it went in.
 fn deliver(
     content: &Content,
-    index: &BlockEntities,
+    ports: &MachinePorts,
+    network: NetworkId,
     slots: &mut Query<&mut Slots, Without<crate::simulation::Frozen>>,
     to: Destination,
     stack: &ItemStack,
 ) -> bool {
-    let Some(mut slots) = index.get(to.machine).and_then(|e| slots.get_mut(e).ok()) else {
+    let Some(entity) = port_at(ports, network, to)
+        .filter(|port| port.slots == Some(to.group) && takes(content, port, stack.item))
+        .and_then(|port| port.entity)
+    else {
+        return false;
+    };
+    let Ok(mut slots) = slots.get_mut(entity) else {
         return false;
     };
     let Some(group) = slots.0.get(to.group) else {
@@ -487,60 +523,44 @@ fn deliver(
     true
 }
 
-/// Finds an item somewhere to go from where it is: its own destination if
-/// that's still joined, or else the first taker on its network (by the
-/// order they're listed) that takes it and has room, by a path from its
-/// tube. With none, it has nowhere to go for now.
+/// Finds an item on `network` somewhere to go from where it is: its own
+/// destination if that still takes it, or else the first taker on the
+/// network (by the order they're listed) that takes it and has room, by a
+/// path from its tube. With none, it has nowhere to go for now.
 fn reroute(
     tubes: &Tubes,
     ports: &MachinePorts,
-    index: &BlockEntities,
+    network: NetworkId,
     slots: &Query<&mut Slots, Without<crate::simulation::Frozen>>,
     item: &mut Carried,
 ) {
     let (content, networks) = (tubes.content, tubes.networks);
-    let room = |pos: IVec3| tubes.clear(pos);
-    let Some(network) = networks.at(item.tube) else {
-        return;
-    };
-    let mut choices: Vec<Destination> = Vec::new();
-    if let Some(to) = item.to {
-        choices.push(to);
-    }
-    for port in ports.on(network) {
-        let Some(group) = port.slots else { continue };
-        if !port.role.takes() {
-            continue;
-        }
-        let machine = content.machine(port.state);
-        let passes = machine.is_some_and(|machine| {
-            port.filter
-                .and_then(|filter| machine.filters.get(filter))
-                .is_none_or(|filter| filter.passes(item.stack.item))
-                && content.slot_group_takes(machine, group, item.stack.item)
-        });
-        let fits = index
-            .get(port.pos)
-            .and_then(|entity| slots.get(entity).ok())
-            .and_then(|slots| slots.0.get(group))
-            .is_some_and(|group| group.room_for(content, &item.stack) > 0);
-        if passes && fits {
-            choices.push(Destination {
-                machine: port.pos,
-                face: port.face,
-                group,
-            });
-        }
-    }
-    for to in choices {
-        if let Some(path) = path(networks, item.tube, to.tube(), room) {
+    let kind = item.stack.item;
+    let own = (item.to).filter(|&to| still_takes(content, networks, ports, network, to, kind));
+    let others = ports.on(network).iter().filter_map(|port| {
+        let group = port.slots.filter(|_| takes(content, port, kind))?;
+        let there = slots.get(port.entity?).ok()?;
+        let fits = there.0.get(group)?.room_for(content, &item.stack) > 0;
+        fits.then_some(Destination {
+            machine: port.pos,
+            face: port.face,
+            group,
+        })
+    });
+    let found = own.into_iter().chain(others).find_map(|to| {
+        let path = path(networks, item.tube, to.tube(), |pos| tubes.clear(pos))?;
+        Some((to, path))
+    });
+    match found {
+        Some((to, path)) => {
             item.to = Some(to);
             item.ahead = path[1..].to_vec();
-            return;
+        }
+        None => {
+            item.to = None;
+            item.ahead.clear();
         }
     }
-    item.to = None;
-    item.ahead.clear();
 }
 
 /// An item in a tube that's broken (or replaced by anything that isn't a

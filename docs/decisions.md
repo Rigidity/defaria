@@ -2895,10 +2895,12 @@ A tube holds at most its `capacity` (rounded, at least 1) of items; an
 item whose next tube is full waits at the end of its own, and a port
 sends only into the room its tube has. What's on its way to a slot group
 counts against its room when the solver sends more. At the end it goes
-into its taker's group; if it doesn't fit, or its path no longer holds
-(checked each tick, against the networks and the machines' ports), it's
-routed again from where it is, to its taker or the first other one that
-takes it and has room, or waits. An item that leaves a tube carries how
+into its taker's group; if it doesn't fit, or its path or its taker no
+longer holds (checked each tick, against the networks and the machines'
+ports: the face still joined, and the port there still taking the item),
+it's routed again from where it is, to its taker if that still takes it
+or the first other one that does and has room, or waits. A taker whose
+chunk isn't loaded still holds while its face is joined. An item that leaves a tube carries how
 far it got into the tick over to the next, and to the item that next
 leaves into the tube it freed, so a line keeps its tubes' rate exactly.
 Designer's decisions: an item in a broken tube falls out as a dropped
