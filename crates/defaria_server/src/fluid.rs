@@ -58,8 +58,8 @@ use defaria_core::{
     content::{BlockState, Content},
     effect::ParticlesAt,
     world::{
-        CHUNK_SIZE, Chunk, ChunkCoord, FluidChanged, PropertiesUpdated, VoxelChanged, VoxelFluid,
-        Voxels,
+        CHUNK_SIZE, Chunk, ChunkCoord, FluidCause, FluidChanged, PropertiesUpdated, VoxelChanged,
+        VoxelFluid, Voxels,
     },
 };
 use flow::{AROUND, Cell, CellView, Cells, Simulation};
@@ -462,7 +462,7 @@ fn wake_around_edits(
 ) {
     let set = fluid_changes
         .read()
-        .filter(|change| !change.by_flow)
+        .filter(|change| change.cause == FluidCause::Set)
         .map(|change| change.pos);
     // Edits come in runs (a `fill`, an explosion): looked up a chunk at a
     // time.
@@ -489,7 +489,9 @@ fn note_displaced_fluid(
         .chain(updates.read().map(|update| (update.pos, update.displaced)));
     let replaced = fluid_changes.read().map(|change| {
         let replaced = match (change.before, change.after) {
-            (Some(before), Some(after)) if !change.by_flow && before.kind != after.kind => {
+            (Some(before), Some(after))
+                if change.cause == FluidCause::Set && before.kind != after.kind =>
+            {
                 Some(before)
             }
             _ => None,
