@@ -649,6 +649,15 @@ impl MachineMix {
                         burns.power
                     ));
                 }
+                // Every block has these, whole or cut, so they say nothing
+                // of what burns.
+                if ["hardness", "weight"].contains(&burns.stat.as_str()) {
+                    return Err(format!(
+                        "machine `burns.stat` is `{}`, which every item has; name one of their \
+                         `stats`",
+                        burns.stat
+                    ));
+                }
                 let names: Vec<&str> = slots.iter().map(|group| group.name.as_str()).collect();
                 Ok(Burns {
                     stat: burns.stat.clone(),

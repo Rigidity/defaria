@@ -438,11 +438,12 @@ handle is the machine's own **machine handle**, `m`: everything a
 | `tank:pour(target, n?)` | Pours up to `n` into the voxel `target`: a face (`"up"`) or a block handle, next to the machine. Into air, or onto the same fluid, as much as the voxel holds (a block). |
 | `tank:draw(target, n?)` | Takes up to `n` of the fluid in the voxel `target`, if the tank takes it. A voxel it empties becomes air. |
 
-**Slots** hold items, up to 64 of one item each (one of a unique item):
+**Slots** hold items, up to 64 of one item each unless the group gives a
+`size` (one of a unique item):
 
 | | |
 |---|---|
-| `slots.name`, `#slots` | Its name, and how many slots it has. |
+| `slots.name`, `slots.size`, `#slots` | Its name, how many of an item each slot holds, and how many slots it has. |
 | `slots:get(i)` | What slot `i` (counting from 1) holds, `{ id, name, state, count }`, or nil. |
 | `slots:count(id?)` | How many items it holds, of item `id` or in all. |
 | `slots:move(i, to, n?)` | Moves up to `n` (all it can, if left out) out of slot `i` into another of the machine's slot groups (a group or its name), onto slots of the same kind first. |

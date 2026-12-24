@@ -82,6 +82,7 @@ function on_tick(m)
     local first = m.slots.output:get(1)
     m.data.first = if first then first.id else ""
     m.data.slots = #m.slots.output
+    m.data.sizes = m.slots.input.size * 1000 + m.slots.output.size
     m.data.ports = #m.ports
 end
 "#;
@@ -208,7 +209,7 @@ fn mods() -> Vec<ModFiles> {
     let mover = machine_file(
         "mover",
         &format!(
-            "{PORTS}, energy: {{ capacity: 10, max_in: 10 }}, tanks: {{ a: {{ capacity: 4 }}, b: {{ capacity: 4, accepts: [\"fixture:water\"] }} }}, slots: {{ input: 1, output: 2 }}"
+            "{PORTS}, energy: {{ capacity: 10, max_in: 10 }}, tanks: {{ a: {{ capacity: 4 }}, b: {{ capacity: 4, accepts: [\"fixture:water\"] }} }}, slots: {{ input: 1, output: {{ count: 2, size: 20 }} }}"
         ),
         "drawn: 0, moved: 0, poured: 0, items: 0",
     );
@@ -580,6 +581,7 @@ fn tanks_and_slots_move_what_they_hold_and_nothing_more() {
     assert_eq!(int(&app, at, "items"), 12);
     assert_eq!(data(&app, at)["first"], Value::Text("fixture:stone".into()));
     assert_eq!(int(&app, at, "slots"), 2);
+    assert_eq!(int(&app, at, "sizes"), 64_020);
     assert_eq!(int(&app, at, "ports"), 2);
 }
 

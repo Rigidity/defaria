@@ -29,11 +29,14 @@ so were the names of the stats it burns by (`fuel`) and pipes check
 - *A fluid's `temperature` and a conduit's `max_temperature`* are fields of
   theirs, so they're no use as a block's stats, to the engine.
 
-**What's wrong with it.** An upgrade in a machine can't change its speed,
-since the numbers belong to the block. A slot shrunk by a mod's change
+**What's wrong with it.** The recipe book shows a recipe's own time and
+energy, not what they come to in a machine with a `speed` or `energy`; a
+player learns those from its description or by watching it. An upgrade in
+a machine can't change its speed, since the numbers belong to the block. A slot shrunk by a mod's change
 keeps what it has, over its size.
 
-**When to revisit.** When machines can be upgraded, or made of materials
+**When to revisit.** When the base game has two machines that run the
+same recipes at different speeds, when machines can be upgraded, or made of materials
 that should matter to how fast they work.
 
 ## Collecting items fills empty hotbar slots (2026-12-23)
@@ -3239,12 +3242,11 @@ part in a machine.
 **What's wrong with it.** Two ways of holding items: a crate holds 9×64
 of anything, so 576 gold blocks (about 2,300 on the weight scale, four times what a
 player carries) as easily as 576 pebbles,
-while the player is limited by weight. One slot size for every machine
-and item.
+while the player is limited by weight. (A slot group can say its own
+`size` since 2026-12-23, the same for every item.)
 
-**What should replace it.** Once #87 settles the weight scale: a slot
-size per machine (or per group) in the `machine` definition, and
-possibly a weight limit on storage blocks (crates) as well as slots.
+**What should replace it.** Once #87 settles the weight scale, possibly a
+weight limit on storage blocks (crates) as well as slots.
 
 ## Machine ports are worked out from the state, and indexed whole (2026-11-26)
 

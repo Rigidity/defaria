@@ -86,6 +86,7 @@ export type SlotItem = {
 
 declare class Slots
 	name: string
+	size: number
 	function get(self, i: number): SlotItem?
 	function count(self, id: string?): number
 	function move(self, i: number, to: Slots | string, n: number?): number

@@ -720,6 +720,10 @@ fn a_burning_machine_names_its_fuel_and_power() {
             r#"{ slots: { fuel: 1 }, energy: { capacity: 100 }, burns: { stat: "feul", power: 20 } }"#,
             "`burns.stat` names `feul`, a stat no item has",
         ),
+        (
+            r#"{ slots: { fuel: 1 }, energy: { capacity: 100 }, burns: { stat: "weight", power: 20 } }"#,
+            "`burns.stat` is `weight`, which every item has",
+        ),
     ] {
         let content = test_mod(&[("blocks/thing.json5", &block(machine)), TWIG]);
         assert!(

@@ -340,8 +340,8 @@ impl<W: Fn(IVec3) -> Option<BlockState>> Pass<'_, W> {
                     network.capacity += more;
                 }
                 // Anything about it may have changed that a solver reads
-                // (a stat of its metal), even with the same capacity and
-                // throughput.
+                // (how hot a fluid it carries), even with the same capacity
+                // and throughput.
                 if have != want {
                     self.networks.revision += 1;
                 }

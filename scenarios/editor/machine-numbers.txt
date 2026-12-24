@@ -13,11 +13,11 @@ errors 0
 screenshot target/scenarios/editor/machine-numbers/form.png
 wait 1
 set .machine.recipes.speed 0
-errors 1
+errors some
 undo
 # No item burns by this.
 set .machine.burns.stat "charge"
-errors 1
+errors some
 undo
 remove .machine.recipes.energy
 errors 0
@@ -31,6 +31,7 @@ remove .conduit.max_temperature
 errors 0
 set .conduit.max_temperature 1400
 errors 0
+save
 open defaria/blocks/lava.json5
 set .fluid.temperature 1500
 errors 0

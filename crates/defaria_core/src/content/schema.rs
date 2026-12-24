@@ -1363,7 +1363,8 @@ pub struct EmitsDef {
 #[serde(deny_unknown_fields)]
 pub struct BurnsDef {
     /// The stat of an item (or of the block it places) that says it burns
-    /// here, and for how many seconds: the base game's is `fuel`.
+    /// here, and for how many seconds: the base game's is `fuel`. One of
+    /// its `stats`, not `hardness` or `weight`.
     pub stat: String,
     /// The slot group it burns from. Left out, the machine's only group.
     #[serde(default)]

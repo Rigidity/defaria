@@ -802,10 +802,10 @@ fn a_conduit_changed_in_place_keeps_its_network() {
 }
 
 /// A conduit changed in place into one with the same capacity and
-/// throughput but other stats changes the networks' revision, so what's
-/// worked out from its stats is worked out again.
+/// throughput but another `max_temperature` changes the networks'
+/// revision, so a network's limits are worked out again.
 #[test]
-fn a_conduit_changed_only_in_its_stats_is_a_change() {
+fn a_conduit_changed_only_in_what_it_carries_is_a_change() {
     let content = test_mod(&[
         (
             "networks/fluid.json5",
@@ -816,8 +816,7 @@ fn a_conduit_changed_only_in_its_stats_is_a_change() {
             r#"{
                 model: "quad", textures: { all: "a" },
                 properties: { connect: { connections: true } },
-                stats: { shine: 1 },
-                conduit: { network: "fluid", capacity: 1, throughput: 1 },
+                conduit: { network: "fluid", capacity: 1, throughput: 1, max_temperature: 1000 },
             }"#,
         ),
         (
@@ -825,15 +824,18 @@ fn a_conduit_changed_only_in_its_stats_is_a_change() {
             r#"{
                 model: "quad", textures: { all: "a" },
                 properties: { connect: { connections: true } },
-                stats: { shine: 2 },
-                conduit: { network: "fluid", capacity: 1, throughput: 1 },
+                conduit: { network: "fluid", capacity: 1, throughput: 1, max_temperature: 300 },
             }"#,
         ),
     ]);
     assert!(content.errors.is_empty(), "{:?}", content.errors);
     let warm = content.default_state("test:warm").unwrap();
     let cool = content.default_state("test:cool").unwrap();
-    assert_eq!(content.conduit(warm), content.conduit(cool));
+    let size = |state| {
+        let conduit = content.conduit(state).unwrap();
+        (conduit.capacity, conduit.throughput)
+    };
+    assert_eq!(size(warm), size(cool));
     let mut app = app_with(content);
     insert_chunk(&mut app, IVec3::ZERO, Chunk::default());
     app.update();

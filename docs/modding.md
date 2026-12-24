@@ -1334,6 +1334,9 @@ network, and the conduits joined to each other form a network.
   game's pipes: blocks of fluid; wires: energy; tubes: items). Each is an
   [attribute](#hardness-weight-and-stats), so it can come from the block's
   materials' stats. A network's capacity is the sum of its conduits'.
+- **`max_temperature`**, for a conduit of a fluid network, is the hottest
+  fluid it carries, in kelvin, an attribute too. Left out, any (see
+  [Fluid networks](#fluid-networks)).
 
 A network follows the connection properties: two conduits are on the same
 network when their sides facing each other are both joined. A conduit's
@@ -1923,7 +1926,8 @@ catches up on time its chunk was unloaded.
 
 `burns` needs the machine's `energy`, a `power` of at least 20 (a watt a
 network tick), the slot group to be there and some item to have the stat;
-any of them missing is an error.
+any of them missing is an error. The stat is one of an item's own `stats`,
+not its `hardness` or `weight`.
 
 Every number of `energy` and `tanks` is an [attribute](#hardness-weight-and-stats), so a machine of better metal
 can hold more. Names of tanks and slot groups are lowercase letters,

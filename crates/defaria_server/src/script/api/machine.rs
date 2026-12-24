@@ -105,7 +105,8 @@ pub struct TankRef {
 
 /// `m.slots[name]`: one of a machine's slot groups.
 ///
-/// - `name`, `#slots` (how many slots);
+/// - `name`, `size` (how many of an item each slot holds), `#slots` (how
+///   many slots);
 /// - `slots:get(i)`: what slot `i` (from 1) holds, `{ id, name, state,
 ///   count }`, or nil;
 /// - `slots:count(id?)`: how many items it holds in all, or of item `id`;
@@ -243,6 +244,10 @@ impl UserData for TankRef {
 impl UserData for SlotsRef {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
         fields.add_field_method_get("name", |_, slots| Ok(slots.name.clone()));
+        fields.add_field_method_get("size", |lua, slots| {
+            let args = (slots.name.as_str(), "size");
+            world_op(lua, slots.serial, Op::Slots, slots.pos, args)
+        });
     }
 
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
@@ -511,7 +516,10 @@ impl Call<'_, '_, '_> {
                     .as_deref()
                     .and_then(|s| s.group(&name))
                     .ok_or_else(|| no_slots(&name))?;
-                lua.pack(group.slots.len())?
+                match lua.unpack::<Option<String>>(arg())?.as_deref() {
+                    Some("size") => lua.pack(group.size)?,
+                    _ => lua.pack(group.slots.len())?,
+                }
             }
             Op::SlotGet => {
                 let name: String = lua.unpack(arg())?;

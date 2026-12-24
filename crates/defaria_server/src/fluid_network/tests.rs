@@ -461,6 +461,71 @@ fn a_pump_reaches_as_far_as_it_says() {
     }
 }
 
+/// In a wide pond it looks through eight voxels for each block of its
+/// reach and no more: 64 for a pump that doesn't say.
+#[test]
+fn a_pump_looks_through_so_many_voxels() {
+    for (reach, voxels) in [(2, 13), (3, 24), (8, 64)] {
+        let mut app = app(None);
+        let stone = block("fixture:stone");
+        let (from, to) = (IVec3::new(-12, Y - 1, -12), IVec3::new(12, Y, 12));
+        fill(&mut app, from, to, stone);
+        let water = block("fixture:water");
+        fill(
+            &mut app,
+            from + IVec3::new(1, 1, 1),
+            to - IVec3::new(1, 0, 1),
+            water,
+        );
+        let front = IVec3::new(0, Y, 0);
+        let drawn = app
+            .world_mut()
+            .run_system_once(move |mut world: Voxels| {
+                let mut tank = tank(1_000_000);
+                world::draw(&mut world, fixture(), front, 1_000_000, reach, &mut tank)
+            })
+            .unwrap();
+        assert_eq!(drawn, voxels * FULL_FLUID as u64, "{reach}");
+    }
+}
+
+/// A pump placed in the world reaches as far as its own block says.
+#[test]
+fn a_placed_pump_uses_its_own_reach() {
+    let content = test_content(&[(
+        "blocks/sipper.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" },
+             properties: { facing: ["east", "west"] },
+             machine: { facing: "facing", pump: { rate: 1000, reach: 2 },
+                        tanks: { fluid: { capacity: 100 } } } }"#,
+    )]);
+    let sipper = content.default_state("test:sipper").unwrap();
+    let mut app = app_with(content, None);
+    let stone = block("fixture:stone");
+    let (from, to) = (IVec3::new(-10, Y - 1, -1), IVec3::new(11, Y + 1, 1));
+    fill(&mut app, from, to, stone);
+    let front = IVec3::new(-8, Y, 0);
+    fill(
+        &mut app,
+        front,
+        front + IVec3::X * 6,
+        block("fixture:water"),
+    );
+    let pump = front - IVec3::X;
+    set(&mut app, &[(pump, sipper)]);
+    // Within the first ticks it draws, before much more flows to it: with
+    // the usual reach it'd have all seven voxels.
+    let drawn = (0..20).find_map(|_| {
+        app.update();
+        Some(tanks_at(&app, pump).total(WATER)).filter(|&drawn| drawn > 0)
+    });
+    let voxel = FULL_FLUID as u64;
+    assert!(
+        drawn.is_some_and(|drawn| (3 * voxel..5 * voxel).contains(&drawn)),
+        "{drawn:?}"
+    );
+}
+
 /// An outlet pours a tank out into a pit, all of it, and the network
 /// refuses lava while it holds water.
 #[test]

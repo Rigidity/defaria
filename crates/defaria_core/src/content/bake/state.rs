@@ -88,9 +88,9 @@ pub(super) fn bake_state(
     }
     state.fluid = fluid;
     // A shape made of a block weighs its share of a whole one, burns for
-    // its share of the block's time in any machine that burns it, and leaves the rest of its voxel to
-    // fluid: the share its models' boxes fill, or for models of faces, its
-    // collision boxes.
+    // its share of the block's time in any machine that burns it, and
+    // leaves the rest of its voxel to fluid: the share its models' boxes
+    // fill, or for models of faces, its collision boxes.
     if def.cut {
         let boxes: Option<Vec<BlockBox>> = parts
             .iter()
