@@ -415,7 +415,10 @@ mod tests {
         motion.velocity = DVec3::ZERO;
         let tick = world.resource::<Prediction>().tick - 3;
         world.write_message(FromServer(ServerMessage::Moved { tick, motion }));
-        world.write_message(FromServer(ServerMessage::Planet("test:light".into())));
+        world.write_message(FromServer(ServerMessage::Planet {
+            id: "test:light".into(),
+            visit: 1,
+        }));
         app.update();
         assert_eq!(app.world().resource::<Prediction>().corrections, 1);
         // The three steps, and the frame's own.

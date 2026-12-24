@@ -363,9 +363,11 @@ fn update_awaiting(mut commands: Commands, map: Res<ChunkMap>, touched: Option<R
 
 /// Sends what the local player does: a use (which the server's steps act
 /// on, so the client's is claimed here), holding the break button, and
-/// its hotbar when they change.
+/// its hotbar when they change. A planet the player arrives on doesn't
+/// know which buttons are held, so it's told.
 fn send_intents(
     mut connection: Option<ResMut<ServerConnection>>,
+    mut messages: MessageReader<FromServer>,
     mut joined: ResMut<Joined>,
     mut edits: Option<ResMut<crate::edit_prediction::PredictedEdits>>,
     prediction: Option<Res<crate::prediction::Prediction>>,
@@ -395,11 +397,15 @@ fn send_intents(
         action.claim();
     }
     let holding = mining.is_some_and(|mining| mining.holding);
-    if holding != *last_holding {
+    let arrived = (messages.read())
+        .filter(|FromServer(message)| matches!(message, ServerMessage::Planet { .. }))
+        .count()
+        > 0;
+    if arrived || holding != *last_holding {
         *last_holding = holding;
         connection.0.send(ClientMessage::Mining(holding));
     }
-    if holding_use.0 != *last_holding_use {
+    if arrived || holding_use.0 != *last_holding_use {
         *last_holding_use = holding_use.0;
         connection.0.send(ClientMessage::HoldingUse(holding_use.0));
     }
@@ -525,6 +531,57 @@ mod tests {
         server.send(ServerMessage::UnderTheLand(ChunkCoord(IVec3::X)));
         app.update();
         assert!(under(&app, IVec3::ZERO));
+    }
+
+    /// Buttons held are sent once, and again to a planet the player
+    /// arrives on, which doesn't know of them; so is one let go just as
+    /// they arrive, which that planet may have been told was held.
+    #[test]
+    fn held_buttons_are_sent_again_on_another_planet() {
+        let (mut app, mut server) = client();
+        let world = app.world_mut();
+        let mut player = world.query_filtered::<Entity, With<LocalPlayer>>();
+        let player = player.single(world).unwrap();
+        world.entity_mut(player).insert((
+            Mining {
+                holding: true,
+                ..default()
+            },
+            HoldingUse(true),
+        ));
+        let held = |app: &mut App, server: &mut ServerLink| -> Vec<ClientMessage> {
+            app.update();
+            app.update();
+            (server.receive().into_iter())
+                .filter(|message| {
+                    matches!(
+                        message,
+                        ClientMessage::Mining(_) | ClientMessage::HoldingUse(_)
+                    )
+                })
+                .collect()
+        };
+        let both = [ClientMessage::Mining(true), ClientMessage::HoldingUse(true)];
+        assert_eq!(held(&mut app, &mut server), both);
+        assert_eq!(held(&mut app, &mut server), []);
+        server.send(ServerMessage::Planet {
+            id: "fixture:masses".into(),
+            visit: 1,
+        });
+        assert_eq!(held(&mut app, &mut server), both);
+        assert_eq!(held(&mut app, &mut server), []);
+        server.send(ServerMessage::Planet {
+            id: "fixture:home".into(),
+            visit: 2,
+        });
+        let world = app.world_mut();
+        world.get_mut::<Mining>(player).unwrap().holding = false;
+        world.get_mut::<HoldingUse>(player).unwrap().0 = false;
+        let neither = [
+            ClientMessage::Mining(false),
+            ClientMessage::HoldingUse(false),
+        ];
+        assert_eq!(held(&mut app, &mut server), neither);
     }
 
     fn state(hotbar: Hotbar, active: usize, hand: u32, game_mode: GameMode) -> ServerMessage {

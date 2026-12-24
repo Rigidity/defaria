@@ -4,6 +4,8 @@
 //! stopping, one with chunk loaders starting with the world, and machines
 //! on a planet that stopped catching up when it's back. And a planet of
 //! weaker gravity, where client and server agree on how the player jumps.
+//! What's drawn by the planet's own clock, an open screen and a held
+//! button all survive the trip as they should.
 
 use std::time::{Duration, Instant};
 
@@ -570,4 +572,103 @@ fn a_hot_tool_is_as_hot_on_the_next_planet() {
     let mut players = world.query::<&ToolHeats>();
     let venting = players.single(world).unwrap().of(drill).venting;
     assert!((900.0..1000.0).contains(&venting), "{venting}");
+}
+
+/// What the client draws on a planet goes by that planet's clock, though
+/// it started long after the one the player came from: a dropped item
+/// falls there as the server has it fall, and again back home.
+#[test]
+fn what_moves_is_drawn_by_the_clock_of_the_planet_arrived_on() {
+    use defaria_client::replication::{DrawnPose, Playback};
+    use defaria_server::dropped_item::DroppedItem;
+    let folder = temp_folder("planets-playback");
+    let mut app = game(&folder);
+    // Home has run a thousand seconds longer than any other planet.
+    world_of(&mut app, HOME)
+        .resource_mut::<Time<Virtual>>()
+        .advance_by(Duration::from_secs(1000));
+    let ahead = |app: &App| {
+        let playback = app.world().resource::<Playback>();
+        let server = server_world(app).resource::<Time>().elapsed_secs_f64();
+        playback.time.expect("nothing to draw came") - server
+    };
+    for planet in [HOME, MASSES, HOME] {
+        if planet_of_player(&app) != planet {
+            go(&mut app, planet);
+        }
+        // One on the way down, seen by the client.
+        let from = client_feet(&mut app) + DVec3::new(0.0, 8.0, 0.0);
+        run_more(
+            &mut app,
+            &format!("drop {} {} {} lamp\nwait 25", from.x, from.y, from.z),
+        );
+        let behind = -ahead(&app);
+        assert!((0.0..0.5).contains(&behind), "{behind} behind on {planet}");
+        let world = app.world_mut();
+        let mut drawn = world.query::<&DrawnPose>();
+        let drawn = drawn.single(world).unwrap().0.feet;
+        let world = server(&mut app);
+        let mut items = world.query_filtered::<(Entity, &Body), With<DroppedItem>>();
+        let (item, body) = items.single(world).unwrap();
+        let fallen = from.y - body.position.y;
+        assert!(fallen > 1.0, "it fell only {fallen} on {planet}");
+        assert!(
+            from.y - drawn.y > fallen / 4.0,
+            "drawn at {drawn}, fallen {fallen} from {from} on {planet}"
+        );
+        world.despawn(item);
+    }
+}
+
+/// Sent to another planet with a machine's screen open, the player's
+/// screen closes: the machine isn't there.
+#[test]
+fn a_machines_screen_closes_on_the_way_to_another_planet() {
+    use defaria_client::machine_screen::MachineScreen;
+    let folder = temp_folder("planets-screen");
+    let mut app = game(&folder);
+    run_more(
+        &mut app,
+        "camera 64.5 70.5 92.5 0 0\n\
+         settle\n\
+         fill 60 66 84 68 74 92 air\n\
+         fill 64 70 89 64 70 89 electric_furnace[facing=south]\n\
+         wait 2\n\
+         hold MouseLeft 1\n\
+         wait 1\n\
+         hold MouseRight 1\n\
+         wait 3",
+    );
+    let open = |app: &mut App| {
+        let world = app.world_mut();
+        world.query::<&MachineScreen>().iter(world).count()
+    };
+    assert_eq!(open(&mut app), 1, "the furnace's screen opened");
+    go(&mut app, MASSES);
+    assert_eq!(open(&mut app), 0, "and went with the furnace");
+}
+
+/// Buttons held on the way to another planet are held there too, without
+/// letting go and pressing again.
+#[test]
+fn held_buttons_are_held_on_the_next_planet() {
+    use defaria_core::{mining::Mining, use_action::HoldingUse};
+    let folder = temp_folder("planets-held");
+    let mut app = game(&folder);
+    let held = |app: &mut App| {
+        let world = server(app);
+        let mut players = world.query::<(&Mining, &HoldingUse)>();
+        let (mining, using) = players.single(world).unwrap();
+        (mining.holding, using.0)
+    };
+    // The first click only locks the cursor.
+    run_more(
+        &mut app,
+        "hold MouseLeft 1\nwait 2\npress MouseLeft\npress MouseRight\nwait 3",
+    );
+    assert_eq!(held(&mut app), (true, true));
+    go(&mut app, MASSES);
+    assert_eq!(held(&mut app), (true, true), "still held");
+    run_more(&mut app, "release MouseLeft\nrelease MouseRight\nwait 3");
+    assert_eq!(held(&mut app), (false, false), "let go");
 }

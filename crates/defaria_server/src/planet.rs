@@ -78,13 +78,15 @@ pub struct SaveEverywhere(pub bool);
 /// What a client asked one planet's server that it won't ask the next:
 /// the levels of distant land it wants, whether mining switches its tools,
 /// and which of its changes to its hotbar were taken. And how hot the
-/// player's tools are, which it goes on counting.
+/// player's tools are, which it goes on counting, and which of its visits
+/// to a planet this is ([`ServerMessage::Planet`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Arrival {
     pub far_levels: u8,
     pub switch_tools: SwitchTools,
     pub hand: u32,
     pub heats: ToolHeats,
+    pub visit: u32,
 }
 
 /// The players arriving from another planet, by id, with what their
@@ -140,6 +142,7 @@ fn arrive(
             continue;
         };
         connection.hand = arrival.hand;
+        connection.visit = arrival.visit;
         commands
             .entity(entity)
             .insert((arrival.switch_tools, arrival.heats));
@@ -184,6 +187,7 @@ fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departure> 
         switch_tools: entity.get().copied().unwrap_or_default(),
         hand: entity.get::<Connection>()?.hand,
         heats: entity.get().cloned().unwrap_or_default(),
+        visit: entity.get::<Connection>()?.visit.wrapping_add(1),
     };
     // What the client has of this planet goes: the chunks on the world's
     // stream, the rest on the other, each after what came before it.

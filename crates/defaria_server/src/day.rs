@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use crate::{
     fluid::SeaBalance,
     network::TICK,
-    server::Connection,
+    server::{Connection, SendSystems},
     streaming::{BeforeChunkSave, ChunksSaving, SaveOnExit, WorldSource},
     worldgen::TerrainSettings,
 };
@@ -32,7 +32,9 @@ impl Plugin for DayPlugin {
             .add_systems(FixedUpdate, advance_time)
             .add_systems(Update, save_time.after(BeforeChunkSave))
             .add_systems(SaveOnExit, save_time.after(BeforeChunkSave))
-            .add_systems(Last, (send_time, send_planet));
+            // The planet before anything on it: its entities are drawn by
+            // its clock.
+            .add_systems(Last, (send_time, send_planet.before(SendSystems)));
     }
 }
 
@@ -93,7 +95,11 @@ fn send_planet(content: Res<Content>, mut connections: Query<&mut Connection, Ad
         return;
     };
     for mut connection in &mut connections {
-        connection.send(ServerMessage::Planet(planet.id.clone()));
+        let visit = connection.visit;
+        connection.send(ServerMessage::Planet {
+            id: planet.id.clone(),
+            visit,
+        });
     }
 }
 

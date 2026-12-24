@@ -170,6 +170,9 @@ pub struct Connection {
     /// The last of the client's changes to its hotbar and slot taken
     /// ([`PlayerState::hand`]).
     pub(crate) hand: u32,
+    /// How many planets the client has been on before this one
+    /// ([`ServerMessage::Planet`]).
+    pub(crate) visit: u32,
     /// The machine whose screen the client has open, and what it was last
     /// sent of it.
     machine: Option<(IVec3, MachineContents)>,
@@ -212,6 +215,7 @@ impl Connection {
             sent: HashSet::new(),
             state: None,
             hand: 0,
+            visit: 0,
             machine: None,
             settled: None,
             loaded: None,

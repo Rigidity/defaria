@@ -281,16 +281,21 @@ pub fn show_machine_contents(
     }
 }
 
-/// The screen closes when the server says so: its machine went.
+/// The screen closes when the server says so: its machine went, or the
+/// player did, to another planet. One opened since stays open.
 pub fn close_on_server(
     mut commands: Commands,
     mut messages: MessageReader<FromServer>,
     screens: Query<Entity, With<MachineScreen>>,
 ) {
-    if messages
-        .read()
-        .any(|FromServer(message)| matches!(message, ServerMessage::CloseScreen))
-    {
+    let close = (messages.read())
+        .filter_map(|FromServer(message)| match message {
+            ServerMessage::OpenScreen { .. } => Some(false),
+            ServerMessage::CloseScreen | ServerMessage::Planet { .. } => Some(true),
+            _ => None,
+        })
+        .last();
+    if close == Some(true) {
         for screen in &screens {
             commands.entity(screen).try_despawn();
         }
