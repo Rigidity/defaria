@@ -119,8 +119,8 @@ pub fn player_table(lua: &Lua, player: &PlayerView) -> mlua::Result<Table> {
                         world_op(lua, serial, Op::Player, IVec3::ZERO, args)
                     }
                     "give" | "take" | "count" | "items" | "damage" | "teleport" | "tell"
-                    | "complete" | "find_clue" | "knows_clue" | "heat_tool" | "change_stat"
-                    | "learn" | "wear_tool" | "quest_done" | "notify" => {
+                    | "complete" | "progress" | "find_clue" | "knows_clue" | "heat_tool"
+                    | "change_stat" | "learn" | "wear_tool" | "quest_done" | "notify" => {
                         let id = id.clone();
                         let method = lua.create_function(
                             move |lua, (_, args): (mlua::Value, MultiValue)| {

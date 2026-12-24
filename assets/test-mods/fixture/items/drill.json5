@@ -16,5 +16,7 @@
     steady: true,
     heat: { heating: 0.22, cooling: 0.8, hot: 0.5, speed: 1.9, vent: 2 },
   },
+  // Not what every tool sounds like.
+  sounds: { break: "glass", overheat: "stone" },
   category: "tools",
 }

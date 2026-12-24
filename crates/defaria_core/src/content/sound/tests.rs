@@ -231,3 +231,74 @@ fn planets_name_their_rain_and_ambience() {
     );
     assert_eq!(planet.ambience[0].when.above, Some(40.0));
 }
+
+/// An item's own sounds play in place of the ones every item has, which
+/// play for what it leaves out; each must be there, and for something the
+/// item does.
+#[test]
+fn items_have_sounds_of_their_own() {
+    let food = r#"food: { feeds: { health: 5 } }"#;
+    let tool = r#"tool: { kind: "pickaxe", damage: 1, durability: 10 }"#;
+    let plays = r#"{ files: [], plays: ["eat", "tool_break", "overheat"] }"#;
+    let content = sounding(&[
+        ("sounds/all.json5", plays),
+        ("items/bread.json5", &format!("{{ {food} }}")),
+        (
+            "items/soup.json5",
+            &format!(r#"{{ {food}, sounds: {{ eat: "thud" }} }}"#),
+        ),
+        (
+            "items/pick.json5",
+            &format!(r#"{{ {tool}, unique: true, sounds: {{ break: "rock" }} }}"#),
+        ),
+        // A block's own item, too.
+        (
+            "items/plain.json5",
+            &format!(r#"{{ {food}, sounds: {{ eat: "thud" }} }}"#),
+        ),
+    ]);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    for (item, event, sound) in [
+        ("bread", GameSound::Eat, "all"),
+        ("soup", GameSound::Eat, "thud"),
+        ("plain", GameSound::Eat, "thud"),
+        ("soup", GameSound::ToolBreak, "all"),
+        ("pick", GameSound::ToolBreak, "rock"),
+        ("pick", GameSound::Overheat, "all"),
+    ] {
+        let state = content.default_item(&format!("test:{item}")).unwrap();
+        assert_eq!(
+            content.item_sound(state, event),
+            content.sound(&format!("test:{sound}")),
+            "{item} {event:?}"
+        );
+    }
+
+    for (does, sounds, error) in [
+        (food, r#"eat: "nope""#, "`sounds.eat`: no sound `test:nope`"),
+        (
+            tool,
+            r#"eat: "thud""#,
+            "`sounds.eat` is only for an item with `food`",
+        ),
+        // One that never wears.
+        (
+            r#"tool: { kind: "pickaxe", damage: 1 }"#,
+            r#"break: "thud""#,
+            "`sounds.break` is only for an item with a `tool` that has `durability`",
+        ),
+        (
+            tool,
+            r#"overheat: "thud""#,
+            "`sounds.overheat` is only for an item with a `tool` that has `heat`",
+        ),
+    ] {
+        let text = format!("{{ {does}, unique: true, sounds: {{ {sounds} }} }}");
+        let content = sounding(&[("items/odd.json5", &text)]);
+        assert!(
+            (content.errors.iter()).any(|e| e.contains("items/odd.json5: ") && e.contains(error)),
+            "{text}: {:#?}",
+            content.errors
+        );
+    }
+}

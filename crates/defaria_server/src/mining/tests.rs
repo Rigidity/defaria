@@ -1030,7 +1030,8 @@ fn drill_app_at(fps: usize, items: &[ItemState]) -> (App, ItemState) {
         r#"{ texture: "fixture:moss", unique: true, tool: {
              kind: ["pickaxe", "shovel"], damage: 0.3, interval: 0.1, level: 2,
              durability: 540, wear: 0.3, steady: true,
-             heat: { heating: 0.22, cooling: 0.8, hot: 0.5, speed: 1.9, vent: 2 } } }"#,
+             heat: { heating: 0.22, cooling: 0.8, hot: 0.5, speed: 1.9, vent: 2 } },
+             sounds: { overheat: "fixture:stone" } }"#,
     )]);
     let drill = content.default_item("test:drill").unwrap();
     let mut app = app_with(content, Duration::from_secs_f64(1.0 / fps as f64));
@@ -1089,7 +1090,9 @@ fn a_drill_is_faster_hot_and_wears_the_same() {
     }
     // Over the top.
     let mut clanks = 0;
-    let overheat = fixture().game_sound(GameSound::Overheat).unwrap();
+    // (This drill has a sound of its own for it.)
+    let overheat = fixture().sound("fixture:stone").unwrap();
+    assert_ne!(fixture().game_sound(GameSound::Overheat), Some(overheat));
     for _ in 0..FPS {
         set(&mut app, STONE, stone);
         run(&mut app, 1, true);

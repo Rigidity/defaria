@@ -23,6 +23,7 @@ use crate::content::{
         Attribute, BlockDef, FluidContainerDef, ItemAction, ItemDef, ItemToolDef, MendsDef,
         TextureRef, ToolHeatDef,
     },
+    sound::{ItemSounds, item_sounds},
     stat::bake_food,
 };
 
@@ -180,6 +181,13 @@ fn block_item(
         .and_then(|file| Some((file.def.food.as_ref()?, &file.namespace)))
         .map(|(food, namespace)| bake_food(food, namespace, content))
         .transpose()?;
+    let sounds = file
+        .map(|file| {
+            let sounds = &file.def.sounds;
+            item_sounds(sounds, food.as_ref(), None, false, &file.namespace, content)
+        })
+        .transpose()?
+        .unwrap_or_default();
     let file_tags = file.map_or(&[][..], |file| &file.def.tags[..]);
     let tags = item_tags(block_def.def.tags.iter().chain(file_tags))?;
     push_item(
@@ -196,6 +204,7 @@ fn block_item(
             .transpose()?,
         food,
         None,
+        sounds,
         tags,
         states,
         content,
@@ -317,6 +326,18 @@ fn standalone_item(
         .map(|script| qualify(script, &def.namespace))
         .transpose()
         .map_err(|error| format!("`script`: {error}"))?;
+    let food = (item_def.food.as_ref())
+        .map(|food| bake_food(food, &def.namespace, content))
+        .transpose()?;
+    let tool = item_def.tool.as_ref().map(bake_tool).transpose()?;
+    let sounds = item_sounds(
+        &item_def.sounds,
+        food.as_ref(),
+        tool.as_ref(),
+        (item_def.tool.as_ref()).is_some_and(|tool| tool.durability.is_some()),
+        &def.namespace,
+        content,
+    )?;
     push_item(
         &def.id,
         properties,
@@ -327,10 +348,9 @@ fn standalone_item(
         script,
         fluid_capacity(item_def.fluid_container)?,
         item_def.light.map(check_light).transpose()?,
-        (item_def.food.as_ref())
-            .map(|food| bake_food(food, &def.namespace, content))
-            .transpose()?,
-        item_def.tool.as_ref().map(bake_tool).transpose()?,
+        food,
+        tool,
+        sounds,
         item_tags(&item_def.tags)?,
         states,
         content,
@@ -567,6 +587,7 @@ fn push_item(
     light: Option<[u8; 3]>,
     food: Option<Food>,
     tool: Option<Tool>,
+    sounds: ItemSounds,
     tags: Vec<String>,
     states: Vec<ItemStateInfo>,
     content: &mut Content,
@@ -586,6 +607,7 @@ fn push_item(
         light,
         food,
         tool,
+        sounds,
         tags,
         // Filled once recipes are baked (`teaches`).
         teaches: Vec::new(),

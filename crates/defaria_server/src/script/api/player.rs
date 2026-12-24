@@ -15,7 +15,7 @@ use super::{PlayerView, player_table};
 use crate::{
     clue::FindClue,
     durability::ToolBroke,
-    quest::complete_script_goal,
+    quest::{complete_script_goal, progress_script_goal},
     script::storage::PlayerScriptData,
     server::Connection,
     spawn::put_player,
@@ -91,6 +91,12 @@ pub enum PlayerAction {
     Complete {
         quest: String,
         goal: String,
+    },
+    /// Move a quest's `script` goal (checked to be one) on by `count`.
+    Progress {
+        quest: String,
+        goal: String,
+        count: u32,
     },
     /// Find a clue, by its index in `Content::clues`.
     FindClue(usize),
@@ -397,6 +403,14 @@ impl ScriptPlayers<'_, '_> {
                     .map_err(|error| mlua::Error::runtime(format!("`player:complete`: {error}")))?;
                 self.act(entity, PlayerAction::Complete { quest, goal })?
             }
+            "progress" => {
+                let quest: String = lua.unpack(arg())?;
+                let goal: String = lua.unpack(arg())?;
+                let count = count(lua, arg())?;
+                crate::quest::script_goal(content, &quest, &goal)
+                    .map_err(|error| mlua::Error::runtime(format!("`player:progress`: {error}")))?;
+                self.act(entity, PlayerAction::Progress { quest, goal, count })?
+            }
             "find_clue" => {
                 let id: String = lua.unpack(arg())?;
                 let clue = clue_index(content, &id, "find_clue")?;
@@ -678,6 +692,20 @@ fn item_state(
         .ok_or_else(|| mlua::Error::runtime(format!("item `{id}` has no such state")))
 }
 
+/// Moves a player's quests on, marking them changed only if `change` says
+/// it did, so a goal met already isn't sent again.
+fn change_quests(
+    mut log: Mut<QuestLog>,
+    change: impl FnOnce(&mut QuestLog) -> Result<bool, String>,
+) {
+    match change(log.bypass_change_detection()) {
+        Ok(true) => log.set_changed(),
+        Ok(false) => {}
+        // Checked when it was asked; the content is the same.
+        Err(error) => warn!("{error}"),
+    }
+}
+
 /// Does what scripts asked for players this frame: damage (a `Damage`),
 /// moving them (`put_player`), telling them (a chat line, a notice),
 /// completing quests' goals, finding clues (a `FindClue`), heating and
@@ -729,11 +757,17 @@ fn apply_player_actions(
                 }
             }
             PlayerAction::Complete { quest, goal } => {
-                if let Ok(mut log) = logs.get_mut(entity)
-                    && let Err(error) = complete_script_goal(&mut log, &content, &quest, &goal)
-                {
-                    // Checked when it was asked; the content is the same.
-                    warn!("{error}");
+                if let Ok(log) = logs.get_mut(entity) {
+                    change_quests(log, |log| {
+                        complete_script_goal(log, &content, &quest, &goal)
+                    });
+                }
+            }
+            PlayerAction::Progress { quest, goal, count } => {
+                if let Ok(log) = logs.get_mut(entity) {
+                    change_quests(log, |log| {
+                        progress_script_goal(log, &content, &quest, &goal, count)
+                    });
                 }
             }
             PlayerAction::FindClue(clue) => {

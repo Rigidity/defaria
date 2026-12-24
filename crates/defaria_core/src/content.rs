@@ -100,7 +100,7 @@ pub use sky::{
     MAX_DAY, MAX_MOONS, MAX_SKY_PLANETS, MAX_STARS, Moon, Sky, SkyBodies, SkyBody, SkyColors,
     SkyPlanet, Stars,
 };
-pub use sound::{BlockSound, BlockSounds, MAX_PITCH, Sound};
+pub use sound::{BlockSound, BlockSounds, ItemSounds, MAX_PITCH, Sound};
 pub use stat::{Activity, AtLimit, Food, Heals, StatKind};
 pub use state_name::StateName;
 pub use structure::Structure;
@@ -1066,6 +1066,8 @@ pub struct Item {
     pub food: Option<Food>,
     /// What it is as a tool, if it's one.
     pub tool: Option<Tool>,
+    /// What it sounds like, where every item doesn't sound the same.
+    pub sounds: ItemSounds,
     /// Groups it's in: its file's `tags`, and for a block's item its
     /// block's.
     pub tags: Vec<String>,
@@ -1683,6 +1685,14 @@ impl Content {
     /// The sound `event` plays, if a sound `plays` it.
     pub fn game_sound(&self, event: GameSound) -> Option<u32> {
         self.game_sounds.get(&event).copied()
+    }
+
+    /// The sound `event` plays when it's `item` it happens to: the item's
+    /// own, or the one every item has ([`game_sound`](Self::game_sound)).
+    pub fn item_sound(&self, item: ItemState, event: GameSound) -> Option<u32> {
+        (self.item_of(item))
+            .and_then(|item| item.sounds.get(event))
+            .or_else(|| self.game_sound(event))
     }
 
     /// The mods' files whose scripts load on `side`, in load order.

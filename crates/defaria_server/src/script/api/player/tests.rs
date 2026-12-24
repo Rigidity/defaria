@@ -91,6 +91,23 @@ function on_use(block, player)
 end
 "#;
 
+const SURVEYOR: &str = r#"
+function on_use(block, player)
+    player:progress("fixture:prospect", "surveyed", 2)
+    storage.wrong = 0
+    for _, ask in {
+        function() player:progress("fixture:prospect", "nope", 1) end,
+        function() player:progress("fixture:nope", "surveyed", 1) end,
+        function() player:progress("fixture:prospect", "surveyed", -1) end,
+        function() player:progress("fixture:prospect", "surveyed", 0.5) end,
+    } do
+        if not pcall(ask) then
+            storage.wrong += 1
+        end
+    end
+end
+"#;
+
 const CLUES: &str = r#"
 function on_use(block, player)
     storage.before = player:knows_clue("fixture:plaque")
@@ -186,6 +203,11 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ("scripts/carer.luau", CARER),
         ("blocks/idler.json5", &block.replace("SCRIPT", "idler")),
         ("scripts/idler.luau", IDLER),
+        (
+            "blocks/surveyor.json5",
+            &block.replace("SCRIPT", "surveyor"),
+        ),
+        ("scripts/surveyor.luau", SURVEYOR),
         ("blocks/harmer.json5", &block.replace("SCRIPT", "harmer")),
         ("scripts/harmer.luau", HARMER),
         ("blocks/greedy.json5", &block.replace("SCRIPT", "greedy")),
@@ -760,6 +782,37 @@ fn asking_for_nothing_new_changes_nothing() {
     app.world_mut().resource_mut::<Changes>().0 = 0;
     use_block(&mut app, "test:idler");
     assert_eq!(stored(&app, "idled"), Plain::Bool(true));
+    assert_eq!(app.world().resource::<Changes>().0, 0);
+}
+
+/// `player:progress` moves a script's goal on by so many as the frame
+/// ends, up to its count, and names a goal that's there.
+#[test]
+fn scripts_move_a_goal_on() {
+    let (mut app, ada, _client) = app();
+    let quest = content().quest("fixture:prospect").unwrap();
+    let after = (quest.after.iter()).map(|&i| content().quests[i].id.clone());
+    let log = QuestLog {
+        done: after.collect(),
+        ..default()
+    };
+    app.world_mut().entity_mut(ada).insert(log);
+    for far in [2, 4, 5] {
+        use_block(&mut app, "test:surveyor");
+        assert_eq!(stored(&app, "wrong"), Plain::Int(4));
+        let log = app.world().get::<QuestLog>(ada).unwrap();
+        assert_eq!(log.progress(quest, 2), far);
+    }
+    // Met: asking for more isn't a change, to send again.
+    #[derive(Resource, Default)]
+    struct Changes(usize);
+    let note = |changed: Query<(), Changed<QuestLog>>, mut changes: ResMut<Changes>| {
+        changes.0 += changed.iter().count();
+    };
+    app.init_resource::<Changes>().add_systems(Last, note);
+    app.update();
+    app.world_mut().resource_mut::<Changes>().0 = 0;
+    use_block(&mut app, "test:surveyor");
     assert_eq!(app.world().resource::<Changes>().0, 0);
 }
 

@@ -941,7 +941,7 @@ relative path.
   `world.play_sound`, and the engine's events a sound `plays`
   (`content::GameSound`, through `SoundAt::game`: an item picked up or
   thrown, food eaten, a tool breaking; a button's click is the client's
-  own). Something new that should sound writes a `SoundAt`, of a sound
+  own; `SoundAt::item` where the item may have its own `sounds`). Something new that should sound writes a `SoundAt`, of a sound
   mod data names or a new `GameSound`'s. It counts each in the `SoundLog`, which is
   all headless runs and tests get (no `AudioPlugin`; the `sounds`
   command prints it). `crates/defaria_client/src/music.rs` plays a
