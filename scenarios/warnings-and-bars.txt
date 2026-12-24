@@ -1,0 +1,56 @@
+# What the test mods' stats and items warn with: hunger's bar pulses and
+# the screen flashes its colour as it gets low (`warns`), health's bar dims
+# and brightens (its frame too, as an empty bar has nothing else to show),
+# being hurt flashes the player's own red (`flash`), and the
+# hand lamp's slot shows how charged it is (`bar`), which using it drains.
+# Run: cargo headless scenarios/warnings-and-bars.txt
+mods test-mods                   # the engine's test content
+camera 41.5 102.56 41.5 0 -20    # on the platform
+wait 5
+fill 36 100 36 46 100 46 stone   # a platform in the air, its top at 101
+wait 2
+give hand_lamp 1
+hotbar 1 hand_lamp
+hold MouseLeft 1                 # lock the cursor
+wait 1
+hold KeyC 1                      # survival
+wait 60
+stat hunger 26
+wait 70
+screenshot target/scenarios/warnings-and-bars/0-charged.png
+wait 1
+stat hunger 24                   # low: the screen flashes, its bar pulses
+wait 3
+screenshot target/scenarios/warnings-and-bars/1-hungry-flash.png
+wait 27
+screenshot target/scenarios/warnings-and-bars/2-hungry-pulse.png
+wait 15
+screenshot target/scenarios/warnings-and-bars/3-hungry-pulse.png
+wait 15
+health 60                        # hurt
+wait 3
+screenshot target/scenarios/warnings-and-bars/4-hurt.png
+wait 30
+health 12                        # little left
+wait 45
+screenshot target/scenarios/warnings-and-bars/5-low-health.png
+wait 1
+hold MouseRight 1                # 40 of 100 charge, less 15
+wait 10
+screenshot target/scenarios/warnings-and-bars/6-drained.png
+wait 1
+hold MouseRight 1
+wait 10
+hold MouseRight 1                # none
+wait 10
+hold MouseRight 1                # full again
+wait 10
+stat hunger 0                    # none: its bar's frame still pulses
+wait 45
+screenshot target/scenarios/warnings-and-bars/7-starving.png
+wait 1
+hold KeyE 1
+wait 20
+cursor 400 675                   # over the lamp, on the hotbar
+wait 3
+screenshot target/scenarios/warnings-and-bars/8-inventory.png

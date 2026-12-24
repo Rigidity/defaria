@@ -155,6 +155,23 @@ works. Wear sent on its own, if inventories get big enough for it to show.
 
 **When to revisit.** After the designer has played it.
 
+## A stat's warning is a colour and a level; how it pulses is the engine's (2026-12-23)
+
+A stat, and health, say when they warn the player (`warns`) and in what
+colour, and a player what the screen flashes as they're hurt
+(`health.flash`). How fast a warning's bar pulses, how far it dims with no
+colour, and how long and how solidly the screen flashes are constants in
+`crates/defaria_client/src/stats_hud.rs`, the same for every stat, so
+warnings read alike. Health's own bar colour and name are the UI's too
+(`UiTheme::health`), as health is the engine's own stat.
+
+A warning is only seen. If one should be heard, a stat's `warns` could name
+a sound, played as the flash starts.
+
+An item's `bar` shows one number of its `data`, along the bottom of its
+slot. An item with two worth showing would need a list, which no item
+wants yet.
+
 ## Blocks' own particles are data; the bits every block throws aren't (2026-12-23)
 
 A block or material names the particle effects it's hit and broken with

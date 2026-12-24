@@ -10,7 +10,7 @@ use super::{
     Content, ItemState,
     bake::hex_color,
     qualify,
-    schema::{AtLimitDef, FoodDef, StatDef},
+    schema::{AtLimitDef, FoodDef, StatDef, StatWarnsDef},
 };
 use crate::stats::HEALTH;
 
@@ -39,6 +39,54 @@ pub struct StatKind {
     /// Health comes back only while it's above `above`, using `cost` of
     /// it for each health.
     pub heals: Option<Heals>,
+    /// When its bar warns the player.
+    pub warns: Option<StatWarns>,
+}
+
+/// When a stat's bar warns the player, and how.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StatWarns {
+    pub below: Option<f32>,
+    pub above: Option<f32>,
+    /// What its bar pulses, and the screen flashes as it starts to.
+    pub flash: Option<Color>,
+}
+
+impl StatWarns {
+    /// Whether it warns at `value`.
+    pub fn at(&self, value: f32) -> bool {
+        self.below.is_some_and(|below| value < below)
+            || self.above.is_some_and(|above| value > above)
+    }
+}
+
+/// Bakes the `warns` of a stat, whose most is `max`, in the field `field`.
+pub fn bake_warns(field: &str, def: &StatWarnsDef, max: f32) -> Result<StatWarns, String> {
+    if def.below.is_none() && def.above.is_none() {
+        return Err(format!("`{field}` needs a `below` or an `above`"));
+    }
+    if let Some(below) = def.below
+        && !(below > 0.0 && below <= max)
+    {
+        return Err(format!(
+            "`{field}.below` must be more than 0, to `max`, not {below}"
+        ));
+    }
+    if let Some(above) = def.above
+        && !(0.0..max).contains(&above)
+    {
+        return Err(format!(
+            "`{field}.above` must be from 0 to below `max`, not {above}"
+        ));
+    }
+    let flash = (def.flash.as_ref())
+        .map(|flash| hex_color(&format!("{field}.flash"), flash))
+        .transpose()?;
+    Ok(StatWarns {
+        below: def.below,
+        above: def.above,
+        flash,
+    })
 }
 
 /// What a stat at none, or at its most, does to the player.
@@ -173,6 +221,9 @@ pub fn bake_stat(id: &str, def: &StatDef) -> Result<StatKind, String> {
     };
     let at_none = at_limit("at_none", &def.at_none)?;
     let at_most = at_limit("at_most", &def.at_most)?;
+    let warns = (def.warns.as_ref())
+        .map(|warns| bake_warns("warns", warns, def.max))
+        .transpose()?;
     Ok(StatKind {
         id: id.into(),
         name: def.name.clone(),
@@ -185,6 +236,7 @@ pub fn bake_stat(id: &str, def: &StatDef) -> Result<StatKind, String> {
         at_none,
         at_most,
         heals: def.heals,
+        warns,
     })
 }
 
@@ -349,6 +401,32 @@ mod tests {
         }
     }
 
+    /// A stat warns under one amount, over another, or either, and not at
+    /// all unless it says.
+    #[test]
+    fn a_stat_warns_past_what_it_says() {
+        let warns = |warns: &str| {
+            let text = format!(r##"{{ name: "X", max: 10, color: "#000000"{warns} }}"##);
+            let content = content(&[("stats/x.json5", &text)]);
+            assert!(content.errors.is_empty(), "{:#?}", content.errors);
+            let warns = content.stat("test:x").unwrap().warns;
+            warns.map(|warns| [0.0, 2.0, 5.0, 8.0, 10.0].map(|value| warns.at(value)))
+        };
+        assert_eq!(warns(""), None);
+        assert_eq!(
+            warns(", warns: { below: 2 }"),
+            Some([true, false, false, false, false])
+        );
+        assert_eq!(
+            warns(", warns: { above: 8 }"),
+            Some([false, false, false, false, true])
+        );
+        assert_eq!(
+            warns(", warns: { below: 3, above: 5 }"),
+            Some([true, true, false, true, true])
+        );
+    }
+
     #[test]
     fn a_bad_stat_is_reported_and_left_out() {
         for (text, error) in [
@@ -395,6 +473,22 @@ mod tests {
             (
                 r##"{ name: "X", max: 10, start: -1, color: "#000000" }"##,
                 "`start` must be from 0 to `max`, not -1",
+            ),
+            (
+                r##"{ name: "X", max: 10, color: "#000000", warns: { flash: "#ffffff" } }"##,
+                "`warns` needs a `below` or an `above`",
+            ),
+            (
+                r##"{ name: "X", max: 10, color: "#000000", warns: { below: 11 } }"##,
+                "`warns.below` must be more than 0, to `max`, not 11",
+            ),
+            (
+                r##"{ name: "X", max: 10, color: "#000000", warns: { above: 10 } }"##,
+                "`warns.above` must be from 0 to below `max`, not 10",
+            ),
+            (
+                r##"{ name: "X", max: 10, color: "#000000", warns: { below: 1, flash: "red" } }"##,
+                "`warns.flash`: `red` isn't a hex color",
             ),
         ] {
             let content = content(&[("stats/x.json5", text)]);

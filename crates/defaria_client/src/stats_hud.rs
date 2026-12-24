@@ -9,7 +9,12 @@
 //!
 //! The server sends the player's stats when they change
 //! (`ServerMessage::Stats`), which this puts on the local player; losing
-//! health flashes the screen red for a moment.
+//! health flashes the screen for a moment, red unless the player's rules
+//! say otherwise (`health.flash`). A stat that `warns`
+//! (`content::StatWarns`) has its bar pulse while it does, and flashes the
+//! screen in its colour as it starts to.
+
+use std::f32::consts::TAU;
 
 use bevy::prelude::*;
 
@@ -19,17 +24,22 @@ use crate::{
     ui::{Bar, UiTheme, bar},
 };
 use defaria_core::{
-    content::Content,
+    content::{Content, StatWarns},
     game_mode::GameMode,
     net::ServerMessage,
     player::LocalPlayer,
     stats::{HEALTH, Stats},
 };
 
-/// How long the screen flashes red when the player is hurt, in seconds.
+/// How long the screen flashes when the player is hurt, or a stat starts
+/// to warn, in seconds.
 const FLASH_TIME: f32 = 0.4;
-/// How red it starts.
+/// How solid the flash starts.
 const FLASH_ALPHA: f32 = 0.3;
+/// How many times a second the bar of a stat that warns pulses.
+const PULSES: f32 = 1.0;
+/// How much of its colour a bar that pulses no other keeps at its dimmest.
+const DIMMEST: f32 = 0.35;
 
 pub struct StatsHudPlugin;
 
@@ -37,11 +47,16 @@ impl Plugin for StatsHudPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Stats>()
             .register_type::<StatBar>()
-            .register_type::<HurtFlash>()
+            .register_type::<ScreenFlash>()
             .add_systems(Startup, spawn_flash)
             .add_systems(
                 Update,
-                (take_stats, build_stat_bars, (show_stats, fade_flash)).chain(),
+                (
+                    take_stats,
+                    build_stat_bars,
+                    (show_stats, pulse_bars, fade_flash),
+                )
+                    .chain(),
             );
     }
 }
@@ -55,17 +70,46 @@ pub struct StatBar(pub String);
 #[derive(Component, Debug, Clone)]
 struct StatLabel(String);
 
-/// The red over the screen when the player is hurt: seconds left of it.
+/// A [`StatBar`] whose stat warns: when, and the bar's own colour, which it
+/// pulses from.
+#[derive(Component, Debug, Clone, Copy)]
+struct WarningBar {
+    warns: StatWarns,
+    color: Color,
+}
+
+/// The colour over the screen when the player is hurt or a stat starts to
+/// warn: seconds left of it, and which.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
-pub struct HurtFlash(pub f32);
+pub struct ScreenFlash {
+    pub left: f32,
+    pub color: Color,
+}
 
-/// The stats with a bar, in order, as their id, name and colour: health,
-/// then each the content defines.
-fn stat_bars(theme: &UiTheme, content: &Content) -> Vec<(String, String, Color)> {
-    std::iter::once((HEALTH.to_string(), "Health".to_string(), theme.health))
-        .chain((content.stats.iter()).map(|kind| (kind.id.clone(), kind.name.clone(), kind.color)))
-        .collect()
+/// A stat with a bar.
+struct ShownStat {
+    id: String,
+    name: String,
+    color: Color,
+    warns: Option<StatWarns>,
+}
+
+/// The stats with a bar, in order: health, then each the content defines.
+fn stat_bars(theme: &UiTheme, content: &Content) -> Vec<ShownStat> {
+    let health = ShownStat {
+        id: HEALTH.to_string(),
+        name: "Health".to_string(),
+        color: theme.health,
+        warns: content.health_warns(),
+    };
+    let others = content.stats.iter().map(|kind| ShownStat {
+        id: kind.id.clone(),
+        name: kind.name.clone(),
+        color: kind.color,
+        warns: kind.warns,
+    });
+    std::iter::once(health).chain(others).collect()
 }
 
 /// What a stat's bar says: how much, of how much. Shown in whole
@@ -94,33 +138,35 @@ fn build_stat_bars(
         let columns = stats.len().max(2) as f32;
         let width = (hotbar_width(&theme) - (columns - 1.0) * theme.slot_gap) / columns;
         commands.entity(row).with_children(|row| {
-            for (id, name, color) in stats {
-                spawn_stat_bar(row, &theme, id, name, color, width);
+            for stat in stats {
+                spawn_stat_bar(row, &theme, stat, width);
             }
         });
     }
 }
 
-fn spawn_stat_bar(
-    row: &mut ChildSpawnerCommands,
-    theme: &UiTheme,
-    id: String,
-    name: String,
-    color: Color,
-    width: f32,
-) {
+fn spawn_stat_bar(row: &mut ChildSpawnerCommands, theme: &UiTheme, stat: ShownStat, width: f32) {
+    let ShownStat {
+        id,
+        name,
+        color,
+        warns,
+    } = stat;
     let shown = Bar {
         fraction: 1.0,
         color,
         vertical: false,
     };
-    row.spawn((
+    let mut spawned = row.spawn((
         Name::new(name),
         StatBar(id.clone()),
         bar(theme, shown, width, ABOVE_HOTBAR_HEIGHT),
         Pickable::IGNORE,
-    ))
-    .with_child((
+    ));
+    if let Some(warns) = warns {
+        spawned.insert(WarningBar { warns, color });
+    }
+    spawned.with_child((
         // Centred over the bar.
         Node {
             position_type: PositionType::Absolute,
@@ -146,29 +192,84 @@ fn spawn_stat_bar(
 }
 
 /// Puts the stats the server sent on the local player, flashing the
-/// screen when health went down.
+/// screen when health went down, or one starts to warn in a colour.
 fn take_stats(
     mut commands: Commands,
     mut messages: MessageReader<FromServer>,
+    theme: Res<UiTheme>,
+    content: Res<Content>,
     player: Option<Single<(Entity, Option<&Stats>), With<LocalPlayer>>>,
-    mut flashes: Query<&mut HurtFlash>,
+    mut flashes: Query<&mut ScreenFlash>,
 ) {
     let Some(player) = player else {
         return;
     };
     let (entity, had) = player.into_inner();
-    let mut health = had.map(Stats::health);
+    let mut had = had.cloned();
     for FromServer(message) in messages.read() {
         let ServerMessage::Stats(stats) = message else {
             continue;
         };
-        if health.is_some_and(|before| stats.health() < before) {
+        let color = (had.as_ref()).and_then(|had| flashed(&theme, &content, had, stats));
+        if let Some(color) = color {
             for mut flash in &mut flashes {
-                flash.0 = FLASH_TIME;
+                *flash = ScreenFlash {
+                    left: FLASH_TIME,
+                    color,
+                };
             }
         }
-        health = Some(stats.health());
+        had = Some(stats.clone());
         commands.entity(entity).insert(stats.clone());
+    }
+}
+
+/// What the screen flashes as a player's stats go from `before` to `now`,
+/// if it does: the colour of a stat that starts to warn, or else, if
+/// they're hurt, health's.
+fn flashed(theme: &UiTheme, content: &Content, before: &Stats, now: &Stats) -> Option<Color> {
+    let starts = |id: &str, warns: Option<StatWarns>| {
+        let warns = warns?;
+        let at = |stats: &Stats| stats.get(id).map(|stat| warns.at(stat.value));
+        (at(before) == Some(false) && at(now) == Some(true)).then_some(warns.flash?)
+    };
+    starts(HEALTH, content.health_warns())
+        .or_else(|| (content.stats.iter()).find_map(|kind| starts(&kind.id, kind.warns)))
+        .or_else(|| {
+            let hurt = now.health() < before.health();
+            hurt.then(|| content.hurt_flash().unwrap_or(theme.health))
+        })
+}
+
+/// The bar of a stat that's warning pulses, its frame too, which is all
+/// that shows of one at none; any other is its own colour.
+fn pulse_bars(
+    time: Res<Time>,
+    theme: Res<UiTheme>,
+    player: Option<Single<&Stats, With<LocalPlayer>>>,
+    mut bars: Query<(&StatBar, &WarningBar, &mut Bar, &mut BorderColor)>,
+) {
+    let Some(stats) = player else {
+        return;
+    };
+    let along = 0.5 - 0.5 * (time.elapsed_secs_wrapped() * PULSES * TAU).cos();
+    for (StatBar(id), warning, mut bar, mut frame) in &mut bars {
+        let warns = (stats.get(id)).is_some_and(|stat| warning.warns.at(stat.value));
+        let (color, edge) = if warns {
+            let flash = warning.warns.flash;
+            let to = flash.unwrap_or_else(|| Color::BLACK.mix(&warning.color, DIMMEST));
+            let lit = flash.unwrap_or(warning.color);
+            (
+                warning.color.mix(&to, along),
+                theme.slot_edge.mix(&lit, along),
+            )
+        } else {
+            (warning.color, theme.slot_edge)
+        };
+        frame.set_if_neq(BorderColor::all(edge));
+        if bar.color != color {
+            bar.color = color;
+        }
     }
 }
 
@@ -216,8 +317,8 @@ fn show_stats(
 
 fn spawn_flash(mut commands: Commands) {
     commands.spawn((
-        Name::new("Hurt flash"),
-        HurtFlash::default(),
+        Name::new("Screen flash"),
+        ScreenFlash::default(),
         Node {
             position_type: PositionType::Absolute,
             width: percent(100),
@@ -231,16 +332,12 @@ fn spawn_flash(mut commands: Commands) {
     ));
 }
 
-/// The red fades as the flash runs out.
-fn fade_flash(
-    time: Res<Time>,
-    theme: Res<UiTheme>,
-    mut flashes: Query<(&mut HurtFlash, &mut BackgroundColor)>,
-) {
+/// The colour fades as the flash runs out.
+fn fade_flash(time: Res<Time>, mut flashes: Query<(&mut ScreenFlash, &mut BackgroundColor)>) {
     for (mut flash, mut color) in &mut flashes {
-        flash.0 = (flash.0 - time.delta_secs()).max(0.0);
-        let alpha = FLASH_ALPHA * flash.0 / FLASH_TIME;
-        color.set_if_neq(BackgroundColor(theme.health.with_alpha(alpha)));
+        flash.left = (flash.left - time.delta_secs()).max(0.0);
+        let alpha = FLASH_ALPHA * flash.left / FLASH_TIME;
+        color.set_if_neq(BackgroundColor(flash.color.with_alpha(alpha)));
     }
 }
 
@@ -306,7 +403,7 @@ mod tests {
 
     fn flash(app: &mut App) -> f32 {
         let world = app.world_mut();
-        world.query::<&HurtFlash>().single(world).unwrap().0
+        world.query::<&ScreenFlash>().single(world).unwrap().left
     }
 
     /// The health bar shows what the server sent, in survival; and losing
@@ -371,6 +468,112 @@ mod tests {
         app.insert_resource(content);
         app.update();
         assert_eq!(bars(&mut app), [(HEALTH.into(), theme.health)]);
+    }
+
+    /// The fixture's hunger: its bar pulses while it's low, in its flash's
+    /// colour, and the screen flashes that as it gets there, once.
+    #[test]
+    fn a_low_stat_warns() {
+        let content = defaria_core::content::fixture();
+        let hunger = content.stat("fixture:hunger").unwrap();
+        let flash_color = hunger.warns.unwrap().flash.unwrap();
+        let with = |health: f32, amount: f32| {
+            let values = [(HEALTH.to_string(), health), (hunger.id.clone(), amount)];
+            Stats::with_values(&values.into(), content)
+        };
+        let (mut app, _) = app();
+        let color = |app: &mut App| {
+            let world = app.world_mut();
+            (world.query::<(&StatBar, &Bar)>().iter(world))
+                .find(|(stat, _)| stat.0 == hunger.id)
+                .map(|(_, bar)| bar.color)
+                .unwrap()
+        };
+        let screen = |app: &mut App| {
+            let world = app.world_mut();
+            *world.query::<&ScreenFlash>().single(world).unwrap()
+        };
+        // The most its colour gets from its own in a second of it.
+        let pulse = |app: &mut App| {
+            let colors = (0..10).map(|_| {
+                app.update();
+                let off = color(app).to_linear().to_vec4() - hunger.color.to_linear().to_vec4();
+                off.length()
+            });
+            colors.fold(0.0, f32::max)
+        };
+        send(&mut app, with(100.0, 25.0));
+        assert_eq!(pulse(&mut app), 0.0);
+        assert_eq!(screen(&mut app).left, 0.0);
+        send(&mut app, with(100.0, 24.0));
+        let shown = screen(&mut app);
+        assert!(shown.left > 0.0);
+        assert_eq!(shown.color, flash_color);
+        assert!(pulse(&mut app) > 0.1);
+        send(&mut app, with(100.0, 23.0));
+        assert_eq!(screen(&mut app).left, 0.0, "only as it starts");
+        // Fed again, and hurt as it gets low: its warning is what shows.
+        send(&mut app, with(100.0, 25.0));
+        send(&mut app, with(95.0, 24.0));
+        assert_eq!(screen(&mut app).color, flash_color);
+        // Hurt, in health's own colour, whatever hunger's at.
+        send(&mut app, with(90.0, 22.0));
+        assert_eq!(Some(screen(&mut app).color), content.hurt_flash());
+        // At none, the bar's empty: its frame pulses.
+        let frame = |app: &mut App| {
+            let world = app.world_mut();
+            (world.query::<(&StatBar, &BorderColor)>().iter(world))
+                .find(|(stat, _)| stat.0 == hunger.id)
+                .map(|(_, frame)| *frame)
+                .unwrap()
+        };
+        let still = BorderColor::all(UiTheme::default().slot_edge);
+        send(&mut app, with(90.0, 0.0));
+        let frames = (0..10).map(|_| {
+            app.update();
+            frame(&mut app)
+        });
+        assert!(frames.filter(|&frame| frame != still).count() > 5);
+        send(&mut app, with(90.0, 80.0));
+        assert_eq!(pulse(&mut app), 0.0, "fed");
+        assert_eq!(frame(&mut app), still);
+    }
+
+    /// Health warns too, and with no colour of its own only its bar does,
+    /// dimmer; hurt, the screen flashes the bar's red unless told another.
+    #[test]
+    fn health_warns_as_its_player_says() {
+        let theme = UiTheme::default();
+        let flash_of = |patch: &str| {
+            let content = defaria_core::testing::test_content(&[(
+                "patches/fixture/players/human.json5",
+                patch,
+            )]);
+            let stats =
+                |health: f32| Stats::with_values(&[(HEALTH.to_string(), health)].into(), &content);
+            let flash = |from, to| flashed(&theme, &content, &stats(from), &stats(to));
+            [flash(50.0, 30.0), flash(30.0, 15.0), flash(15.0, 40.0)]
+        };
+        let hex = |text: &str| Some(Color::from(Srgba::hex(text).unwrap()));
+        let red = Some(theme.health);
+        assert_eq!(
+            flash_of(r#"{ health: { flash: null, warns: { below: 20 } } }"#),
+            [red, red, None]
+        );
+        assert_eq!(
+            flash_of(
+                r##"{ health: { flash: "#102030", warns: { below: 20, flash: "#ffffff" } } }"##
+            ),
+            [hex("#102030"), hex("#ffffff"), None]
+        );
+        let (mut app, _) = app();
+        send(&mut app, with_health(10.0));
+        let mut dimmest = f32::MAX;
+        for _ in 0..10 {
+            app.update();
+            dimmest = dimmest.min(health_bar(&mut app).0.color.to_linear().red);
+        }
+        assert!(dimmest < theme.health.to_linear().red * 0.6, "{dimmest}");
     }
 
     #[test]

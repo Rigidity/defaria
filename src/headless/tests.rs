@@ -19,6 +19,7 @@ mod game_mode;
 mod grave;
 mod identity;
 mod inventory_screen;
+mod item_bar;
 mod joining;
 mod light;
 mod machine_screen;

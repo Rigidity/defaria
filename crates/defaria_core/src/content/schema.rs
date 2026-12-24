@@ -3191,6 +3191,32 @@ pub struct PlayerHealthDef {
     /// How it comes back on its own. Left out, it doesn't.
     #[serde(default)]
     pub regen: Option<RegenDef>,
+    /// What the screen flashes as they're hurt, as `#rrggbb`. Default the
+    /// health bar's red.
+    #[serde(default)]
+    pub flash: Option<String>,
+    /// When its bar warns the player that it's low. Left out, it doesn't.
+    #[serde(default)]
+    pub warns: Option<StatWarnsDef>,
+}
+
+/// When a stat's bar warns the player, by pulsing: while it's `below` one
+/// amount, `above` another, or either.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StatWarnsDef {
+    /// It warns below this, more than 0 to the stat's `max`.
+    #[serde(default)]
+    pub below: Option<f32>,
+    /// It warns above this, from 0 to less than the stat's `max`: for one
+    /// that builds up (radiation).
+    #[serde(default)]
+    pub above: Option<f32>,
+    /// The colour its bar pulses, as `#rrggbb`, which the whole screen
+    /// flashes once too as it starts to. Left out, the bar dims and
+    /// brightens, and the screen doesn't flash.
+    #[serde(default)]
+    pub flash: Option<String>,
 }
 
 /// How a player's health comes back, while the stats that say (`heals`)
@@ -3275,6 +3301,9 @@ pub struct StatDef {
     /// that comes back. Default: it has no say in health.
     #[serde(default)]
     pub heals: Option<HealsDef>,
+    /// When its bar warns the player. Left out, it doesn't.
+    #[serde(default)]
+    pub warns: Option<StatWarnsDef>,
 }
 
 /// How a stat lets health come back: only while it's above `above`,
@@ -3598,6 +3627,10 @@ pub struct ItemDef {
     /// scripts read and change (`item.data`): a table of plain values.
     #[serde(default)]
     pub data: Option<BTreeMap<String, crate::block_entity::Value>>,
+    /// A bar on the item's slot for a number in its `data`: how charged it
+    /// is, say.
+    #[serde(default)]
+    pub bar: Option<ItemBarDef>,
     /// How hard each state is. Left out, the block it places' (for a
     /// block's item, the state it places), or 0.
     #[serde(default)]
@@ -3663,6 +3696,23 @@ pub struct ItemDef {
     /// join in.
     #[serde(default)]
     pub tags: Vec<String>,
+}
+
+/// A bar along the bottom of an item's slot, for a number in its `data`,
+/// which its tooltip says too.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ItemBarDef {
+    /// The name in the item's `data` of the number it shows.
+    pub data: String,
+    /// What the number is when the bar's full, more than 0.
+    pub max: f32,
+    /// The bar's colour, as `#rrggbb`.
+    pub color: String,
+    /// What the tooltip calls it. Default `data`'s name, `Charge` for
+    /// `charge`.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// Changes the item states whose properties match `when`: every variant

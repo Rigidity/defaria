@@ -3,7 +3,9 @@
 //! shows how full it is, in a gauge down its left edge in the fluid's
 //! color, and says what it holds in its tooltip. A tool that wears says how
 //! much is left in its tooltip, and once worn shows it in a bar along its
-//! bottom, green to red. The pointer can hover it (a
+//! bottom, green to red. An item with a `bar` (`content::ItemBar`) shows the
+//! number of its data it's for in one there too, above that, and in its
+//! tooltip. The pointer can hover it (a
 //! lighter frame, and the item's name as a tooltip) and click it. A
 //! selected slot has a gold frame.
 //!
@@ -16,7 +18,7 @@ use bevy::{picking::hover::Hovered, prelude::*};
 use super::fluid::{fluid_color, fluid_name, format_fluid};
 use super::{ItemIcon, Tooltip, UiTheme, UiWidgetSystems, icon::show_icons};
 use defaria_core::{
-    content::{BlockState, Content, ItemState},
+    content::{BlockState, Content, ItemBar, ItemState},
     durability::Durability,
     fluid_container,
     inventory::{Inventory, ItemStack},
@@ -30,7 +32,7 @@ impl Plugin for SlotPlugin {
             .register_type::<OwnTooltip>()
             .add_systems(
                 PostUpdate,
-                (show_slot_items, style_slots)
+                (show_slot_items, show_slot_numbers, style_slots)
                     .before(show_icons)
                     .in_set(UiWidgetSystems),
             );
@@ -38,7 +40,7 @@ impl Plugin for SlotPlugin {
 }
 
 /// What a slot shows, and whether it's the selected one.
-#[derive(Component, Reflect, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Component, Reflect, Debug, Clone, Copy, Default, PartialEq)]
 #[reflect(Component)]
 #[require(Hovered, Tooltip)]
 pub struct ItemSlot {
@@ -56,6 +58,8 @@ pub struct ItemSlot {
     pub fluid: Option<SlotFluid>,
     /// For a tool that wears, how much is left.
     pub durability: Option<Durability>,
+    /// For an item with a `bar`, the number it shows.
+    pub number: Option<f32>,
 }
 
 /// What a fluid container in a slot holds, to show.
@@ -145,6 +149,33 @@ pub fn wear_color(durability: Durability) -> Color {
 pub fn durability_text(durability: Durability) -> String {
     let (left, most) = durability.uses();
     format!("Durability: {left} of {most}")
+}
+
+/// The bar along an [`ItemSlot`]'s bottom for a number in its item's data,
+/// above the [`SlotWear`] when that shows.
+#[derive(Component, Debug, Clone, Copy)]
+struct SlotNumber;
+
+/// How much of a [`SlotNumber`] is filled.
+#[derive(Component, Debug, Clone, Copy)]
+struct SlotNumberFill;
+
+/// The number of its data that `stack`'s item shows a bar of, if it has
+/// one.
+pub fn slot_number(content: &Content, stack: &ItemStack) -> Option<f32> {
+    let bar = content.item_of(stack.item)?.bar.as_ref()?;
+    let value = stack.data.table(content, stack.item)?.get(&bar.data)?;
+    // A script can divide by zero.
+    (value.as_number().map(|number| number as f32)).filter(|number| number.is_finite())
+}
+
+/// The tooltip's line for an item's bar at `number`, to a tenth.
+pub fn bar_text(bar: &ItemBar, number: f32) -> String {
+    let short = |value: f32| {
+        let text = format!("{value:.1}");
+        text.trim_end_matches(".0").to_owned()
+    };
+    format!("{}: {} of {}", bar.name, short(number), short(bar.max))
 }
 
 /// The fluid gauge down an [`ItemSlot`]'s left edge, shown for a fluid
@@ -245,34 +276,41 @@ pub fn item_slot(theme: &UiTheme, slot: ItemSlot) -> impl Bundle {
                     Pickable::IGNORE,
                 )],
             ),
-            (
-                SlotWear,
-                Node {
-                    display: Display::None,
-                    position_type: PositionType::Absolute,
-                    left: px(4),
-                    right: px(4),
-                    bottom: px(2),
-                    height: px(3),
-                    ..default()
-                },
-                BackgroundColor(GAUGE_TRACK),
-                Pickable::IGNORE,
-                children![(
-                    SlotWearFill,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(0),
-                        top: px(0),
-                        bottom: px(0),
-                        width: percent(100),
-                        ..default()
-                    },
-                    BackgroundColor(Color::NONE),
-                    Pickable::IGNORE,
-                )],
-            )
+            slot_bar(SlotWear, SlotWearFill),
+            slot_bar(SlotNumber, SlotNumberFill),
         ],
+    )
+}
+
+/// A bar along a slot's bottom, hidden until there's something to show:
+/// `track`, and the part of it that's filled, `fill`.
+fn slot_bar(track: impl Component, fill: impl Component) -> impl Bundle {
+    (
+        track,
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            left: px(4),
+            right: px(4),
+            bottom: px(2),
+            height: px(3),
+            ..default()
+        },
+        BackgroundColor(GAUGE_TRACK),
+        Pickable::IGNORE,
+        children![(
+            fill,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                top: px(0),
+                bottom: px(0),
+                width: percent(100),
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+            Pickable::IGNORE,
+        )],
     )
 }
 
@@ -314,6 +352,9 @@ fn show_slot_items(
         let durability = slot.durability.filter(|_| slot.item.is_some());
         if let Some(durability) = durability {
             text = format!("{text}\n{}", durability_text(durability));
+        }
+        if let Some((bar, number)) = shown_number(&content, slot) {
+            text = format!("{text}\n{}", bar_text(bar, number));
         }
         if !own && tooltip.0 != text {
             tooltip.0 = text;
@@ -368,6 +409,50 @@ fn show_slot_items(
                 };
                 if text.0 != count {
                     text.0 = count;
+                }
+            }
+        }
+    }
+}
+
+/// The bar a slot's item has, and the number it shows, if it shows one.
+fn shown_number<'a>(content: &'a Content, slot: &ItemSlot) -> Option<(&'a ItemBar, f32)> {
+    let bar = content.item_of(slot.item?)?.bar.as_ref()?;
+    Some((bar, slot.number?))
+}
+
+/// Shows each changed slot's number, if its item has a bar for one.
+fn show_slot_numbers(
+    content: Res<Content>,
+    slots: Query<(&ItemSlot, &Children), Changed<ItemSlot>>,
+    mut bars: Query<(&mut Node, &Children), (With<SlotNumber>, Without<SlotNumberFill>)>,
+    mut fills: Query<(&mut Node, &mut BackgroundColor), With<SlotNumberFill>>,
+) {
+    for (slot, children) in &slots {
+        let shown = shown_number(&content, slot);
+        let worn = slot
+            .durability
+            .is_some_and(|durability| durability.is_worn());
+        for &child in children {
+            let Ok((mut node, bar)) = bars.get_mut(child) else {
+                continue;
+            };
+            let display = if shown.is_some() {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            let bottom = px(if worn { 6 } else { 2 });
+            if (node.display, node.bottom) != (display, bottom) {
+                (node.display, node.bottom) = (display, bottom);
+            }
+            let Some((shown, number)) = shown else {
+                continue;
+            };
+            for &fill in bar {
+                if let Ok((mut node, mut color)) = fills.get_mut(fill) {
+                    node.width = percent((number / shown.max).clamp(0.0, 1.0) * 100.0);
+                    color.set_if_neq(BackgroundColor(shown.color));
                 }
             }
         }
@@ -523,7 +608,10 @@ mod tests {
 #[cfg(test)]
 mod gauge_tests {
     use super::*;
-    use defaria_core::content::{block, fixture};
+    use defaria_core::{
+        block_entity::Value,
+        content::{block, fixture},
+    };
 
     /// A fluid container's slot shows a gauge filled as far as it's full,
     /// and says what it holds in its tooltip; other items show none.
@@ -647,5 +735,60 @@ mod gauge_tests {
         app.update();
         assert_eq!(shown(&app), Display::None);
         assert!(!tooltip(&app).contains("Durability"));
+    }
+
+    /// An item with a bar shows its number of the copy's data in it and in
+    /// the tooltip, clear of a worn tool's.
+    #[test]
+    fn a_slot_shows_its_items_number() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(fixture().clone())
+            .init_resource::<UiTheme>()
+            .add_plugins(SlotPlugin);
+        let lamp = fixture().default_item("fixture:hand_lamp").unwrap();
+        let mut stack = ItemStack::new(lamp, 1);
+        assert_eq!(slot_number(fixture(), &stack), Some(40.0), "as it starts");
+        let table = [("charge".to_owned(), Value::Float(62.5))].into();
+        stack.data.set_table(fixture(), lamp, table);
+        assert_eq!(slot_number(fixture(), &stack), Some(62.5));
+        // Not a number any more: a script's own doing.
+        for other in [Value::Bool(true), Value::Float(f64::NAN)] {
+            let table = [("charge".to_owned(), other)].into();
+            stack.data.set_table(fixture(), lamp, table);
+            assert_eq!(slot_number(fixture(), &stack), None);
+        }
+
+        let theme = UiTheme::default();
+        let slot = app
+            .world_mut()
+            .spawn(item_slot(&theme, ItemSlot::item(lamp)))
+            .id();
+        let mut show = |number, durability| {
+            *app.world_mut().get_mut::<ItemSlot>(slot).unwrap() = ItemSlot {
+                number,
+                durability,
+                ..ItemSlot::item(lamp)
+            };
+            app.update();
+            let bar = app.world().get::<Children>(slot).unwrap()[4];
+            let fill = app.world().get::<Children>(bar).unwrap()[0];
+            let node = app.world().get::<Node>(bar).unwrap();
+            (
+                (node.display != Display::None).then_some(node.bottom),
+                app.world().get::<Node>(fill).unwrap().width,
+                app.world().get::<Tooltip>(slot).unwrap().0.clone(),
+            )
+        };
+        assert_eq!(show(None, None).0, None);
+        let (at, width, tooltip) = show(Some(62.5), None);
+        assert_eq!((at, width), (Some(px(2)), percent(62.5)));
+        assert!(tooltip.ends_with("\nCharge: 62.5 of 100"), "{tooltip}");
+        // More than it's full at fills it.
+        assert_eq!(show(Some(250.0), None).1, percent(100));
+        assert_eq!(show(Some(-3.0), None).1, percent(0));
+        let worn = Durability { left: 1, most: 2 };
+        assert_eq!(show(Some(10.0), Some(worn)).0, Some(px(6)));
+        assert_eq!(show(None, Some(worn)).0, None);
     }
 }

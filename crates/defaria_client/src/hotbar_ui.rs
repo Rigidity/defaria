@@ -19,7 +19,7 @@ use bevy::{
 use crate::{
     input::actions::Actions,
     session::GameState,
-    ui::slot::hotbar_fluid,
+    ui::slot::{hotbar_fluid, slot_number},
     ui::{ItemSlot, PointerTravel, UiTheme, item_slot, playing, typing},
 };
 use defaria_core::{
@@ -274,6 +274,7 @@ fn show_hotbar(
         }
         let item = hotbar.0[index];
         let count = item.map_or(0, |item| inventory.count(item));
+        let in_hand = item.and_then(|item| inventory.in_hand(item));
         slot.set_if_neq(ItemSlot {
             item,
             count,
@@ -282,9 +283,9 @@ fn show_hotbar(
             faded: false,
             fluid: item.and_then(|item| hotbar_fluid(&content, &inventory, item)),
             // The copy in hand's.
-            durability: item
-                .and_then(|item| inventory.in_hand(item))
+            durability: in_hand
                 .and_then(|stack| defaria_core::durability::durability(&content, stack)),
+            number: in_hand.and_then(|stack| slot_number(&content, stack)),
         });
     }
 }
@@ -488,6 +489,7 @@ mod tests {
                 faded: false,
                 fluid: None,
                 durability: None,
+                number: None,
             }
         )));
         let stone = content.default_item("fixture:stone").unwrap();
@@ -501,6 +503,7 @@ mod tests {
                 faded: false,
                 fluid: None,
                 durability: None,
+                number: None,
             }
         )));
         // Each kind is in one slot at most: slot 2 lost the dirt.
@@ -516,6 +519,7 @@ mod tests {
                 faded: false,
                 fluid: None,
                 durability: None,
+                number: None,
             }
         )));
     }

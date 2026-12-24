@@ -1013,7 +1013,9 @@ relative path.
   after every physics step and hurts them on landing. Their client is
   sent them as they change (`ServerMessage::Stats`), and they're saved
   in the player's file. `crates/defaria_client/src/stats_hud.rs` draws a
-  bar of each above the hotbar (`hotbar_ui::AboveHotbar`), and
+  bar of each above the hotbar (`hotbar_ui::AboveHotbar`), which pulses
+  while the stat `warns` (`content::StatWarns`), and flashes the screen
+  (`ScreenFlash`) as one starts to or the player's hurt, and
   `crates/defaria_client/src/death.rs` is the death screen. Something
   new that hurts a player writes a `Damage`.
   `crates/defaria_server/src/grave.rs`: a survival player who dies
