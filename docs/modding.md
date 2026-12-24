@@ -2441,7 +2441,7 @@ Hand Lamp does its charge:
   name: "Hand Lamp",
   unique: true,
   data: { charge: 40 },
-  bar: { data: "charge", max: 100, color: "#ffd75a" },
+  bar: { data: "charge", max: 100, color: "#4fc3ff" },
   script: "hand_lamp",
 }
 ```

@@ -33,7 +33,7 @@ set .name "Torchlight"
 set .texture "bucket"
 set .unique true
 set .data { charge: 40 }
-set .bar { data: "charge", max: 100, color: "#ffd75a" }
+set .bar { data: "charge", max: 100, color: "#4fc3ff" }
 errors 0
 wait 2
 screenshot target/scenarios/editor/warnings-and-bars/item.png
