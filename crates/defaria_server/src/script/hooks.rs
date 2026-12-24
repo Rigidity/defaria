@@ -22,7 +22,8 @@
 //! ordinary edits, so they relight, remesh and save like any other, and
 //! the hooks they cause run on the next tick. A block's hooks are called
 //! with [`Caller::Block`], so an error disables that voxel's script, until
-//! the scripts reload or another block is placed there; an item's with
+//! the scripts reload or another block is placed there (but `on_broken`'s
+//! with [`Caller::Gone`], disabling nothing); an item's with
 //! [`Caller::Item`], disabling that item's.
 
 use std::{
@@ -591,8 +592,9 @@ fn run_block_hooks(
 }
 
 /// Calls one block hook, if the block there (or, for `on_broken`, the one
-/// that was) still defines it. `false` if it has to wait: the block's
-/// block entity, with its `data`, isn't there yet.
+/// that was) still defines it, and the player who used it, if one did, is
+/// still playing. `false` if it has to wait: the block's block entity, with
+/// its `data`, isn't there yet.
 pub(super) fn run_block_hook(
     world: &mut ScriptWorld,
     runtime: &mut ScriptRuntime,
@@ -617,6 +619,16 @@ pub(super) fn run_block_hook(
         && !world.has_block_entity(pos)
     {
         return false;
+    }
+    // A script couldn't act on a player who's left since: that's an error,
+    // which would disable the block for everyone.
+    if let Hook::Used {
+        player: Some(player),
+        ..
+    } = hook
+        && world.players.has_left(&player)
+    {
+        return true;
     }
     let caller = Caller::Block(pos);
     // A scheduled tick runs once, and only while it's still the voxel's:
@@ -648,9 +660,14 @@ pub(super) fn run_block_hook(
             })
         }
         Hook::Broken { before, .. } => {
-            world.call::<_, ()>(runtime, caller, script, name, Some(pos), |lua, content| {
-                Ok((block(lua)?, state_info(lua, content, before)?))
-            })
+            let caller = Caller::Gone(pos);
+            let result =
+                world.call::<_, ()>(runtime, caller, script, name, Some(pos), |lua, content| {
+                    Ok((block(lua)?, state_info(lua, content, before)?))
+                });
+            // The next block broken there is another.
+            runtime.enable(caller);
+            result
         }
         Hook::NeighbourChanged { face, .. } => {
             world.call::<_, ()>(runtime, caller, script, name, Some(pos), |lua, _| {

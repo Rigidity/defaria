@@ -147,6 +147,17 @@ impl ScriptPlayers<'_, '_> {
             .map(|(entity, ..)| entity)
     }
 
+    /// Whether the player `view` was of has left since, so a script handed
+    /// them can't act on them. (A test's player without an id hasn't.)
+    pub(in crate::script) fn has_left(&self, view: &PlayerView) -> bool {
+        view.id.is_some_and(|id| {
+            !self
+                .players
+                .iter()
+                .any(|(_, player, ..)| player == Some(&id))
+        })
+    }
+
     /// Player `id`'s script data, if they're playing.
     pub(super) fn script_data(&mut self, id: PlayerId) -> Option<Mut<'_, PlayerScriptData>> {
         (self.players.iter_mut())

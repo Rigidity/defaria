@@ -19,6 +19,7 @@ use defaria_core::{
     content::load::{ModFiles, order},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
+    identity::PlayerId,
     inventory::{Inventory, ItemStack},
     script::{ScriptSettings, Side, source::ScriptSources},
     testing::{chunk_app, insert_chunk, test_mods},
@@ -167,6 +168,25 @@ function on_neighbour_changed(block)
 end
 "#;
 
+const CRUMBLER: &str = r#"
+function on_broken(block, old)
+    error("boom")
+end
+"#;
+
+/// Says it's gone.
+const MOURNED: &str = r#"
+function on_broken(block, old)
+    log.info("gone")
+end
+"#;
+
+const GIVER: &str = r#"
+function on_use(block, player)
+    player:give("fixture:stick", 1)
+end
+"#;
+
 fn block_file(script: &str, extra: &str) -> String {
     format!(
         r#"{{ model: "fixture:cube", textures: {{ all: "fixture:lamp" }}, script: "{script}", {extra} }}"#
@@ -215,6 +235,12 @@ fn mods() -> Vec<ModFiles> {
         ("blocks/peeker.json5", &peeker),
         ("blocks/spoiler.json5", &spoiler),
         ("blocks/toggler.json5", &toggler),
+        ("blocks/crumbler.json5", &block_file("crumbler", "")),
+        ("blocks/mourned.json5", &block_file("mourned", "")),
+        ("blocks/giver.json5", &block_file("giver", "")),
+        ("scripts/crumbler.luau", CRUMBLER),
+        ("scripts/mourned.luau", MOURNED),
+        ("scripts/giver.luau", GIVER),
         ("items/wand.json5", r#"{ script: "wand" }"#),
         ("scripts/switch.luau", SWITCH),
         ("scripts/marker.luau", MARKER),
@@ -585,6 +611,74 @@ fn an_error_disables_only_that_voxel_until_another_block_is_placed() {
     );
     place(&mut app, AT, state("fixture:planks", &[]));
     assert!(!disabled(&app, AT));
+}
+
+/// A block's `on_broken` that fails is no fault of the block put there.
+#[test]
+fn an_error_breaking_a_block_doesnt_disable_the_next_one_there() {
+    let mut app = app();
+    place(&mut app, AT, state("test:crumbler", &[]));
+    place(&mut app, AT, state("test:switch", &[]));
+    assert!(!disabled(&app, AT));
+    use_block(&mut app, AT);
+    assert_eq!(get(&mut app, AT), state("test:switch", &[("lit", "true")]));
+}
+
+/// Nor does an error in the block put there keep the last one's
+/// `on_broken`, still waiting its turn, from running.
+#[test]
+fn a_disabled_block_doesnt_stop_the_on_broken_of_the_last_one_there() {
+    let mut app = app();
+    let row: Vec<IVec3> = (0..10).map(|x| AT.with_x(x)).collect();
+    let last = row[9];
+    for &pos in &row {
+        place(&mut app, pos, state("test:mourned", &[]));
+    }
+    let gone = |app: &App| {
+        let lines = app.world().resource::<ScriptRuntime>().log_lines();
+        lines.iter().filter(|line| line.message == "gone").count()
+    };
+    // Room for one hook a tick, so they wait their turns.
+    app.world_mut()
+        .resource_mut::<HookSettings>()
+        .steps_per_tick = 1;
+    for &pos in &row {
+        set(&mut app, pos, state("test:crumbler", &[]));
+    }
+    frames(&mut app, 2);
+    assert!((1..9).contains(&gone(&app)), "{} are gone", gone(&app));
+    let mut runtime = app.world_mut().resource_mut::<ScriptRuntime>();
+    let failed = runtime.call_with::<_, ()>(Caller::Block(last), "test:crumbler", "on_broken", ());
+    assert!(failed.is_err() && disabled(&app, last));
+    frames(&mut app, 10);
+    assert_eq!(gone(&app), 10);
+    assert!(disabled(&app, last));
+}
+
+/// A player who leaves between using a block and its hook doesn't fail it.
+#[test]
+fn a_block_used_by_a_player_who_left_isnt_disabled() {
+    let mut app = app();
+    place(&mut app, AT, state("test:giver", &[]));
+    let id = PlayerId([5; 32]);
+    let used = BlockUsed {
+        pos: AT,
+        player: Some(PlayerView {
+            id: Some(id),
+            ..player()
+        }),
+    };
+    app.world_mut().write_message(used);
+    frames(&mut app, 2);
+    assert!(!disabled(&app, AT));
+    // One still there gets the stick.
+    let playing = app.world_mut().spawn((id, Inventory::new())).id();
+    app.world_mut().write_message(used);
+    frames(&mut app, 2);
+    assert!(!disabled(&app, AT));
+    let stick = content().default_item("fixture:stick").unwrap();
+    let inventory = app.world().get::<Inventory>(playing).unwrap();
+    assert_eq!(inventory.count(stick), 1);
 }
 
 #[test]
