@@ -61,6 +61,7 @@ const JOURNAL: &str = r#"
 -- touches the same table.
 function on_use(item, player)
     player:take("fixture:stick", 1)
+    storage.read = item.data.pages
     item.data.pages += 1
     for _, journal in player:items("test:journal") do
         if journal.data == item.data then
@@ -526,12 +527,14 @@ fn the_player_api_gives_and_lists_items_with_data() {
     );
 }
 
-/// A journal the player doesn't carry (the hotbar names it) still has
+/// A journal a creative player uses without carrying one still has
 /// `data`: what the item starts with, kept nowhere.
 #[test]
 fn using_an_item_not_carried_gets_its_starting_data() {
     let (mut app, ada, _client) = app();
+    *app.world_mut().get_mut::<GameMode>(ada).unwrap() = GameMode::Creative;
     use_journal(&mut app, ada);
+    assert_eq!(stored(&app, "read"), Plain::Int(0));
     assert!(
         !app.world()
             .resource::<ScriptRuntime>()

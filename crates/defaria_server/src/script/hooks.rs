@@ -673,7 +673,8 @@ pub(super) fn state_info(
 }
 
 /// Calls the `on_use` of the items used, and uses one up (in survival)
-/// for each that returns `true`.
+/// for each that returns `true`. A use whose player has none by then does
+/// nothing: they left, or an earlier use took the last.
 pub(super) fn run_item_hooks(
     mut uses: MessageReader<ItemUsed>,
     mut runtime: ResMut<ScriptRuntime>,
@@ -687,6 +688,9 @@ pub(super) fn run_item_hooks(
         let Some(kind) = world.content.item_state(used.item).map(|info| info.item) else {
             continue;
         };
+        if !world.players.has_one(used.player, used.item) {
+            continue;
+        }
         let origin = used.view.target.map(|(pos, _)| pos);
         // A unique item's copy (the latest) has its `data` in its table,
         // kept when the hook returns, as a block's is.
