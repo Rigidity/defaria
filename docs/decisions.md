@@ -28,12 +28,12 @@ numbers are the scripts' and the blocks' `stats`: `cooling` on a fluid,
   loading on average, rather than by a migration.
 
 **What's wrong with it.** Every machine that should run hot has to name
-this script, so it can't have another. A speed's reason is shown
-while the machine stands idle too. A wire or a tube leaves
-no room for fluid, so its side sheds as air even under water, where more
-water can't help, whatever the message says; and stairs leave too little
-for a flooded one to cool. Air is the same everywhere, on every planet, and doesn't warm up in
-a closed room.
+this script, so it can't have another. A speed's reason is shown while
+the machine stands idle too. A wire or a tube leaves no room for fluid,
+so its side sheds as air even under water, where more water can't help,
+whatever the message says; and stairs leave too little for a flooded one
+to cool. Air is the same everywhere, on every planet, and doesn't warm
+up in a closed room.
 
 **What should replace it.** If it's fun, a cooling rule in the engine
 that any machine turns on in its definition, with each planet's air as

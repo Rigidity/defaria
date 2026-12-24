@@ -1,8 +1,9 @@
-// Makes electricity from the sky: up to 200 W in open sky by day,
-// less the less sky light falls on its top, the dimmer the day (under a
-// tenth at night) or the harder it rains (60% in the heaviest), and none
-// roofed over. Its script (scripts/solar_panel.luau) does that, says why
-// it's weak when looked at, and counts what it's made in its data. Wires join it on its sides and bottom.
+// Makes electricity from the sky: up to 200 W in open sky by day, less
+// the less sky light falls on its top, the dimmer the day (under a
+// tenth at night) or the harder it rains (60% in the heaviest), and
+// none roofed over. Its script (scripts/solar_panel.luau) does that,
+// says why it's weak when looked at, and counts what it's made in its
+// data. Wires join it on its sides and bottom.
 {
   name: "Solar Panel",
   model: "cube",

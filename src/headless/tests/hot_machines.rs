@@ -223,8 +223,9 @@ fn a_closed_in_generator_burns_slowly() {
     assert_eq!(energy.stored, burnt * 50);
 }
 
-/// A furnace from a world saved before heat slowed it goes on as it was until its first random tick,
-/// which finds it closed in. Nothing it holds is lost.
+/// A furnace from a world saved before heat slowed it goes on as it was
+/// until its first random tick, which finds it closed in. Nothing it holds
+/// is lost.
 #[test]
 fn a_furnace_from_an_older_world_finds_its_speed() {
     let mut app = game();
