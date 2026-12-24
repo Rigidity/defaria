@@ -4,7 +4,14 @@
 
 use super::*;
 use crate::dropped_item::drop_item;
-use defaria_core::{content::Feature, durability::durability, inventory::ItemStack};
+use defaria_core::{
+    content::{
+        Feature,
+        schema::{FelledLogsDef, SneakingCutDef, TooWornDef},
+    },
+    durability::durability,
+    inventory::ItemStack,
+};
 
 pub(super) struct Cut {
     pub share: u16,
@@ -44,7 +51,7 @@ pub(super) fn plan(
     hit: &IncomingHit,
     left: u16,
 ) -> Option<Cut> {
-    if hit.creative || player.sneaking || hit.damage <= 0.0 {
+    if hit.creative || hit.damage <= 0.0 {
         return None;
     }
     let stem = voxels.trees_at(hit.pos).find(|stem| stem.is_log(hit.pos))?;
@@ -52,6 +59,14 @@ pub(super) fn plan(
         return None;
     };
     let felling = tree.felling.as_ref()?;
+    let fells = match felling.sneaking {
+        SneakingCutDef::Log => !player.sneaking,
+        SneakingCutDef::Tree => true,
+        SneakingCutDef::Only => player.sneaking,
+    };
+    if !fells {
+        return None;
+    }
     let item = hit.item?;
     let aimed = content.state(hit.state);
     if aimed.block != content.state(tree.log).block || !content.tool(item)?.is(&felling.tool) {
@@ -60,29 +75,60 @@ pub(super) fn plan(
     let available = durability(content, inventory.in_hand(item)?);
     let hardness = aimed.hardness;
     let target = cost(content, hit, hit.state, left)?;
-    let mut total = target;
+    // Each other log, with what cutting it costs.
     let mut others = Vec::new();
     // All original positions, including below the cut and across gaps.
     // A missing chunk means we can't price the tree. Cut just this log.
     for y in 0..stem.height {
         let pos = stem.root + IVec3::Y * y;
         let state = voxels.get(pos)?;
-        if pos != hit.pos && voxels.trees_at(pos).any(|owner| owner == stem) {
+        let falls = match felling.logs {
+            FelledLogsDef::All => pos != hit.pos,
+            FelledLogsDef::Above => pos.y > hit.pos.y,
+        };
+        if falls && voxels.trees_at(pos).any(|owner| owner == stem) {
             // An updated axis or connection can change a state without
             // replacing the log. Never bypass a different tool requirement.
             let log = content.state(state);
             if log.block != aimed.block || log.tool != aimed.tool {
                 return None;
             }
-            others.push(pos);
-            total += cost(content, hit, state, FULL_DAMAGE - voxels.damage(pos)[0])?;
+            let wear = cost(content, hit, state, FULL_DAMAGE - voxels.damage(pos)[0])?;
+            others.push((pos, (wear as f64 * f64::from(felling.wear)).round() as u64));
         }
     }
-    if others.is_empty() || available.is_some_and(|d| total > u64::from(d.left)) {
+    let total = |others: &[(IVec3, u64)]| {
+        (others.iter()).fold(target, |total, (_, wear)| total.saturating_add(*wear))
+    };
+    let mut total_wear = total(&others);
+    // The most a hit that doesn't finish the cut may wear the tool.
+    let mut most = u64::MAX;
+    if let Some(left) = available.map(|d| u64::from(d.left))
+        && total_wear > left
+    {
+        match felling.too_worn {
+            TooWornDef::Log => return None,
+            // It breaks as the tree falls, not before.
+            TooWornDef::Tree => most = left.saturating_sub(1),
+            TooWornDef::Part => {
+                // The lower of two as near, so it's the same every time.
+                others.sort_by_key(|(pos, _)| {
+                    let away = (*pos - hit.pos).abs();
+                    (away.element_sum(), pos.to_array())
+                });
+                while total_wear > left {
+                    others.pop()?;
+                    total_wear = total(&others);
+                }
+            }
+        }
+    }
+    if others.is_empty() {
         return None;
     }
     let factor = 1.0 + felling.cost * others.len() as f32;
-    let share = damage_share(hit.damage, hardness * factor).min(FULL_DAMAGE.div_ceil(2));
+    let share =
+        damage_share(hit.damage, hardness * factor).min(FULL_DAMAGE.div_ceil(felling.min_hits));
     if share == 0 {
         return None;
     }
@@ -90,15 +136,15 @@ pub(super) fn plan(
     // hit has been saved the axe owes it still. On the finishing swing
     // charge all outstanding hits, including the other logs, exactly once.
     let wear = if share >= left {
-        total
+        total_wear
     } else {
-        target - cost(content, hit, hit.state, left - share)?
+        (target - cost(content, hit, hit.state, left - share)?).min(most)
     };
     Some(Cut {
         share,
         wear: wear.min(u32::MAX.into()) as u32,
         held: hit.item,
-        others,
+        others: others.into_iter().map(|(pos, _)| pos).collect(),
     })
 }
 

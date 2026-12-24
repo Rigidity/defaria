@@ -8,8 +8,8 @@
 use super::{
     BlockState, Content, block_state, matcher,
     schema::{
-        CrownDef, FeatureDef, FellingDef, PoolDef, RockDef, RockFormDef, StateDef, TopDef, TreeDef,
-        VeinDef,
+        CrownDef, FeatureDef, FelledLogsDef, FellingDef, PoolDef, RockDef, RockFormDef,
+        SneakingCutDef, StateDef, TooWornDef, TopDef, TreeDef, VeinDef,
     },
 };
 
@@ -19,6 +19,11 @@ use super::{
 pub const MAX_TREE_REACH: i32 = 8;
 /// The tallest a tree's trunk may be.
 pub const MAX_TRUNK: i32 = 64;
+/// The most a tree's `min_hits` may be.
+pub const MAX_FELLING_HITS: u32 = 100;
+/// The most a tree's felling may wear a tool for each log, against mining
+/// it.
+pub const MAX_FELLING_WEAR: f32 = 10.0;
 /// The most blocks a vein may have.
 pub const MAX_VEIN_SIZE: i32 = 64;
 /// The furthest a vein's blocks may be from where it starts, each way:
@@ -133,13 +138,21 @@ pub struct Tree {
     pub forms: Vec<TreeForm>,
 }
 
-/// How a tree's whole stem is cut at once: the kind of tool that does it,
-/// and the extra hardness of each log beyond the first, as a fraction of
-/// one's.
+/// How a tree's whole stem is cut at once (see [`FellingDef`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Felling {
+    /// The kind of tool that does it.
     pub tool: String,
+    /// The extra hardness of each log beyond the first, as a fraction of
+    /// one's.
     pub cost: f32,
+    pub sneaking: SneakingCutDef,
+    pub too_worn: TooWornDef,
+    pub logs: FelledLogsDef,
+    /// 1 to [`MAX_FELLING_HITS`].
+    pub min_hits: u16,
+    /// The share of its ordinary wear each log beyond the first costs.
+    pub wear: f32,
 }
 
 impl Tree {
@@ -403,9 +416,24 @@ fn bake_felling(def: &FellingDef) -> Result<Felling, String> {
     if !(0.0..=1.0).contains(&def.cost) {
         return Err("`felling.cost` must be between 0 and 1".into());
     }
+    if !(1..=MAX_FELLING_HITS).contains(&def.min_hits) {
+        return Err(format!(
+            "`felling.min_hits` must be between 1 and {MAX_FELLING_HITS}"
+        ));
+    }
+    if !(0.0..=MAX_FELLING_WEAR).contains(&def.wear) {
+        return Err(format!(
+            "`felling.wear` must be between 0 and {MAX_FELLING_WEAR}"
+        ));
+    }
     Ok(Felling {
         tool: def.tool.clone(),
         cost: def.cost,
+        sneaking: def.sneaking,
+        too_worn: def.too_worn,
+        logs: def.logs,
+        min_hits: def.min_hits as u16,
+        wear: def.wear,
     })
 }
 
@@ -478,6 +506,11 @@ mod tests {
             (r#"tool:"axe",cost:NaN"#, "`felling.cost`"),
             (r#"tool:"axe""#, "`cost`"),
             (r#"cost:0.3"#, "`tool`"),
+            (r#"tool:"axe",cost:0,min_hits:0"#, "`felling.min_hits`"),
+            (r#"tool:"axe",cost:0,min_hits:101"#, "`felling.min_hits`"),
+            (r#"tool:"axe",cost:0,wear:-1"#, "`felling.wear`"),
+            (r#"tool:"axe",cost:0,wear:11"#, "`felling.wear`"),
+            (r#"tool:"axe",cost:0,sneaking:"crouch""#, "crouch"),
         ] {
             let errors = errors_with(&format!("felling:{{{felling}}}"));
             assert!(
@@ -503,7 +536,17 @@ mod tests {
         for name in ["oak", "birch", "spruce"] {
             let tree = tree(fixture(), &format!("fixture:{name}"));
             let felling = tree.felling.expect("it's felled");
-            assert_eq!((felling.tool.as_str(), felling.cost), ("axe", 0.3));
+            // The rest as they are for a tree that doesn't say.
+            let expected = Felling {
+                tool: "axe".into(),
+                cost: 0.3,
+                sneaking: SneakingCutDef::Log,
+                too_worn: TooWornDef::Log,
+                logs: FelledLogsDef::All,
+                min_hits: 2,
+                wear: 1.0,
+            };
+            assert_eq!(felling, expected);
             assert_eq!(tree.leaf_decay, 60);
         }
     }

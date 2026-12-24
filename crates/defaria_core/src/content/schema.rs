@@ -2797,6 +2797,66 @@ pub struct FellingDef {
     /// Extra hardness per additional log, as a fraction of one log: 0
     /// to 1.
     pub cost: f32,
+    /// What the cut of a sneaking player does.
+    #[serde(default)]
+    pub sneaking: SneakingCutDef,
+    /// What a tool does that hasn't the durability left to pay for every
+    /// log.
+    #[serde(default)]
+    pub too_worn: TooWornDef,
+    /// Which of the tree's logs come down.
+    #[serde(default)]
+    pub logs: FelledLogsDef,
+    /// The fewest hits it takes, however good the tool: 1 to 100. Left
+    /// out, 2.
+    #[serde(default = "two")]
+    pub min_hits: u32,
+    /// How much each additional log wears the tool, as a share of what
+    /// mining it on its own would: 0 for nothing, up to 10. Left out, 1.
+    #[serde(default = "default_one")]
+    pub wear: f32,
+}
+
+fn two() -> u32 {
+    2
+}
+
+/// What the cut of a sneaking player does to a tree that can be felled.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SneakingCutDef {
+    /// It cuts the one log, as if the tree weren't felled.
+    #[default]
+    Log,
+    /// It fells the tree, as standing does.
+    Tree,
+    /// Only a sneaking player fells the tree: standing cuts one log.
+    Only,
+}
+
+/// What a tool too worn to pay for every log of a tree does.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TooWornDef {
+    /// It cuts the one log.
+    #[default]
+    Log,
+    /// It cuts as many logs as it can pay for, those nearest the cut
+    /// first.
+    Part,
+    /// It fells the whole tree, and breaks.
+    Tree,
+}
+
+/// Which logs of a tree come down when it's felled.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum FelledLogsDef {
+    /// All of them, below the cut too.
+    #[default]
+    All,
+    /// The one cut and those higher up, leaving a stump.
+    Above,
 }
 
 /// One form of a tree.

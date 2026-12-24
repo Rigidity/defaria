@@ -1666,4 +1666,135 @@ mod trees {
             assert_eq!(wear(&mut app), [if hits == 1 { 1500 } else { 6000 }]);
         }
     }
+
+    /// The test mods with a tree felled by `felling`'s rules, `cost` 0, and
+    /// an axe that wears 1.5 of its 9 uses a hit and does `damage`: 1
+    /// breaks a log.
+    fn ruled(felling: &str, damage: f32) -> Content {
+        let tree = format!(
+            r#"{{ type:"tree", log:{{block:"fixture:log"}}, leaves:{{block:"fixture:leaves"}},
+            felling:{{tool:"axe",cost:0,{felling}}},
+            forms:[{{trunk:[4,4],crown:{{layers:[]}}}}] }}"#
+        );
+        let content = test_content(&[
+            (
+                "items/axe.json5",
+                &format!(
+                    r#"{{texture:"fixture:moss",unique:true,
+                    tool:{{kind:"axe",damage:{damage},durability:9,wear:1.5}}}}"#
+                ),
+            ),
+            ("features/tree.json5", &tree),
+        ]);
+        assert_eq!(content.errors, [""; 0]);
+        content
+    }
+
+    /// Hits the second log up of a tree of 6 felled by `felling`'s rules,
+    /// `hits` times, with an axe that has `uses` of 9 left: which logs
+    /// stand, what the hits wore the axe and whether it's still there.
+    fn chop(felling: &str, sneaking: bool, uses: f32, hits: usize) -> (Vec<i32>, u32, bool) {
+        chop_with(1.0, felling, sneaking, uses, hits)
+    }
+
+    /// [`chop`] with an axe that does `damage`.
+    fn chop_with(
+        damage: f32,
+        felling: &str,
+        sneaking: bool,
+        uses: f32,
+        hits: usize,
+    ) -> (Vec<i32>, u32, bool) {
+        let content = ruled(felling, damage);
+        let mut app = app_with(content.clone(), Duration::from_secs_f32(STEP));
+        app.add_plugins(DurabilityPlugin);
+        plant(&mut app, STONE - IVec3::Y, 6, "test:tree");
+        let axe = content.default_item("test:axe").unwrap();
+        hold(&mut app, axe);
+        let player = local(&mut app);
+        let mut inv = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        durability::wear(&content, &mut inv, axe, durability::wear_units(9.0 - uses));
+        sneak(&mut app, sneaking);
+        for _ in 0..hits {
+            click(&mut app, EVERY);
+        }
+        let standing = (-1..5)
+            .filter(|&y| !at(&mut app, STONE + IVec3::Y * y).is_air())
+            .collect();
+        let worn = wear(&mut app).iter().sum();
+        (standing, worn, count(&mut app, axe) == 1)
+    }
+
+    /// What stands once only the log hit is cut.
+    const ONE_CUT: [i32; 5] = [-1, 1, 2, 3, 4];
+
+    #[test]
+    fn a_tree_says_what_a_sneaking_players_cut_does() {
+        for (rule, sneaking, whole) in [
+            ("log", false, true),
+            ("log", true, false),
+            ("tree", false, true),
+            ("tree", true, true),
+            ("only", false, false),
+            ("only", true, true),
+        ] {
+            let felling = format!(r#"sneaking:"{rule}""#);
+            // One hit cuts a log; a whole tree takes another.
+            let first = chop(&felling, sneaking, 9.0, 1).0;
+            assert_eq!(first == ONE_CUT, !whole, "{rule} {sneaking}: {first:?}");
+            let second = chop(&felling, sneaking, 9.0, 2).0;
+            assert_eq!(second.is_empty(), whole, "{rule} {sneaking}: {second:?}");
+        }
+    }
+
+    #[test]
+    fn a_tree_says_what_a_tool_too_worn_for_it_does() {
+        // Six logs cost 9 uses. 6 or 7.4 pay for four: the one hit, the two
+        // beside it and the nearest left.
+        let (log, part, tree) = (
+            r#"too_worn:"log""#,
+            r#"too_worn:"part""#,
+            r#"too_worn:"tree""#,
+        );
+        assert_eq!(chop(log, false, 6.0, 1), (ONE_CUT.into(), 1500, true));
+        assert_eq!(chop(part, false, 7.4, 2), (vec![3, 4], 6000, true));
+        assert_eq!(chop(part, false, 6.0, 2), (vec![3, 4], 6000, false));
+        // Of the two as near, the lower goes first.
+        assert_eq!(chop(part, false, 3.0, 2), (vec![1, 2, 3, 4], 3000, false));
+        // One that pays for the log hit alone cuts just that.
+        assert_eq!(chop(part, false, 2.0, 1), (ONE_CUT.into(), 1500, true));
+        assert_eq!(chop(tree, false, 2.0, 2), (vec![], 9000, false));
+        // Even one that would break before it was through the log it hits.
+        let (standing, _, whole) = chop_with(0.4, tree, false, 2.0, 2);
+        assert_eq!((standing.len(), whole), (6, true));
+        let (standing, _, whole) = chop_with(0.4, tree, false, 2.0, 3);
+        assert_eq!((standing.len(), whole), (0, false));
+        // With enough left it's the same whatever the tree says.
+        for rule in [log, part, tree] {
+            assert_eq!(chop(rule, false, 9.0, 2), (vec![], 9000, false), "{rule}");
+        }
+    }
+
+    #[test]
+    fn a_tree_says_which_logs_fall_in_how_many_hits_and_what_they_wear() {
+        assert_eq!(
+            chop(r#"logs:"above""#, false, 9.0, 2),
+            (vec![-1], 5 * 1500, true)
+        );
+        for hits in [1, 2, 3, 5] {
+            let rule = format!("min_hits:{hits}");
+            assert_eq!(chop(&rule, false, 9.0, hits).0, [0; 0], "{hits}");
+            if hits > 1 {
+                assert_eq!(chop(&rule, false, 9.0, hits - 1).0.len(), 6, "{hits}");
+            }
+        }
+        // The log hit costs its own whatever the others do.
+        assert_eq!(chop("wear:0", false, 9.0, 2), (vec![], 1500, true));
+        assert_eq!(
+            chop("wear:0.5", false, 9.0, 2),
+            (vec![], 1500 + 5 * 750, true)
+        );
+        // Too much for the axe at twice the wear, so it's one log.
+        assert_eq!(chop("wear:2", false, 9.0, 1), (ONE_CUT.into(), 1500, true));
+    }
 }

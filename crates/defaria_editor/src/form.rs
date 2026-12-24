@@ -1235,6 +1235,35 @@ mod tests {
         assert_eq!(value, tree(blocks));
     }
 
+    /// Each of a tree's felling rules is added from the menu as the
+    /// default it had when left out, so adding one changes nothing by
+    /// itself.
+    #[test]
+    fn felling_rules_are_added_as_their_defaults() {
+        let tree = |rule: &str| {
+            Json::parse(&format!(
+                r#"{{ type: "tree", log: {{ block: "log", properties: {{}} }},
+                leaves: {{ block: "leaves", properties: {{}} }}, leaf_decay: 60, forms: [],
+                felling: {{ tool: "axe", cost: 0.3{rule} }} }}"#
+            ))
+            .unwrap()
+        };
+        for (field, default) in [
+            ("sneaking", r#""log""#),
+            ("too_worn", r#""log""#),
+            ("logs", r#""all""#),
+            ("min_hits", "2"),
+            ("wear", "1.0"),
+        ] {
+            let mut value = tree("");
+            assert!(
+                click_each(DefKind::Features, &mut value, &["+ Add field", field]),
+                "{field}"
+            );
+            assert_eq!(value, tree(&format!(", {field}: {default}")), "{field}");
+        }
+    }
+
     /// Drawing the form of every definition under `assets/`, with
     /// every fold open and its references resolved, leaves it as it was: showing a file never
     /// changes it.
