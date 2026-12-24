@@ -148,3 +148,111 @@ impl Content {
         self.is_ship_seat(state) || self.launch_pad(state).is_some()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        content::{TEST_MODS_DIR, block, fixture},
+        testing::test_mods,
+    };
+
+    #[test]
+    fn a_launch_pads_size_and_colors_are_checked() {
+        let bake = |size: u32, height: u32, color: &str| {
+            let def = format!(
+                "{{ max_size: {size}, height: {height}, \
+                 outline: {{ ship: \"{color}\", problem: \"#ff0000\" }} }}"
+            );
+            LaunchPad::bake(&json5::from_str(&def).unwrap())
+        };
+        let pad = bake(1, 32, "#00ff00").unwrap();
+        assert_eq!((pad.max_size, pad.height), (1, 32));
+        assert_ne!(pad.ship_color, pad.problem_color);
+        let error = bake(0, 5, "#00ff00").unwrap_err();
+        assert_eq!(error, "`max_size` must be 1 to 32, not 0");
+        let error = bake(5, 33, "#00ff00").unwrap_err();
+        assert_eq!(error, "`height` must be 1 to 32, not 33");
+        assert!(bake(5, 5, "green").unwrap_err().contains("outline.ship"));
+    }
+
+    #[test]
+    fn a_ship_part_does_something_and_burns_a_fluid() {
+        let part = |def: &str| {
+            let def: ShipPartDef = json5::from_str(def).unwrap();
+            let mix = ShipMix::new(&def, "fixture", &[], fixture())?;
+            Ok::<_, String>(mix.value(&[], &[], fixture()))
+        };
+        assert!(part("{}").unwrap_err().contains("it does nothing"));
+        let thruster = |fuel: &str| {
+            part(&format!(
+                "{{ thruster: {{ lift: 20, burn: 0.5, fuel: \"{fuel}\" }} }}"
+            ))
+        };
+        let water = thruster("water").unwrap().thruster.unwrap();
+        assert_eq!((water.lift, water.burn), (20.0, 0.5));
+        assert_eq!(water.fuel, ["fixture:water"]);
+        // Every fluid with the tag.
+        let any = thruster("#tankable").unwrap().thruster.unwrap();
+        assert!(any.fuel.len() > 1 && any.fuel.contains(&"fixture:water".into()));
+        assert!(thruster("stone").unwrap_err().starts_with("`thruster`: `fuel`"));
+        assert!(thruster("#nothing").is_err());
+    }
+
+    /// The fixture's thruster lifts by its metal.
+    #[test]
+    fn a_thrusters_lift_can_come_from_its_material() {
+        let lift = |metal: &str| {
+            let state = fixture()
+                .block_state("fixture:thruster", &[("metal", metal)])
+                .unwrap();
+            let part = fixture().ship_part(state).unwrap();
+            part.thruster.as_ref().unwrap().lift
+        };
+        let hardness = |metal: &str| fixture().material(metal).unwrap().stats["hardness"];
+        for metal in ["fixture:iron", "fixture:copper"] {
+            assert_eq!(lift(metal), 50.0 * hardness(metal));
+        }
+        assert_ne!(lift("fixture:iron"), lift("fixture:copper"));
+        assert!(fixture().ship_part(block("planks")).is_none());
+    }
+
+    #[test]
+    fn a_launch_pad_does_nothing_else() {
+        let pad = r##"{
+            model: "fixture:cube",
+            textures: { all: "fixture:stone" },
+            launch_pad: { max_size: 5, height: 5, outline: { ship: "#ffffff", problem: "#ff0000" } },
+            ship: { seat: true },
+        }"##;
+        let content = Content::from_mods(test_mods(&[("blocks/both.json5", pad)]));
+        let errors = content.errors.join("\n");
+        assert!(
+            errors.contains("a `launch_pad` can't be a `ship` part or a `machine`"),
+            "{errors}"
+        );
+        assert!(content.default_state("test:both").is_none());
+    }
+
+    /// The trial ships load on top of the base game with no errors, a new
+    /// world still starts at home, and the base game alone has none of it.
+    #[test]
+    fn the_trial_ships_load_cleanly_and_leave_the_base_game_alone() {
+        use crate::content::{MODS_DIR, TRIAL_MODS_DIR};
+        let trial = Content::load(TRIAL_MODS_DIR);
+        assert!(trial.errors.is_empty(), "{:#?}", trial.errors);
+        assert_eq!(trial.planet().unwrap().id, "defaria:home");
+        let ours: Vec<&str> = (trial.planets.iter())
+            .map(|planet| planet.id.as_str())
+            .filter(|id| id.starts_with("ship:"))
+            .collect();
+        assert_eq!(ours, ["ship:far", "ship:near", "ship:yard"]);
+        assert!(trial.planet().unwrap().space.is_some());
+        for folder in [MODS_DIR, TEST_MODS_DIR] {
+            assert!(Content::load(folder).default_state("ship:thruster").is_none());
+        }
+        let base = Content::load(MODS_DIR);
+        assert!(base.planets.iter().all(|planet| planet.space.is_none()));
+        assert!(base.states.iter().all(|state| state.ship.is_none()));
+    }
+}

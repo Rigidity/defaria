@@ -108,6 +108,46 @@ survey tool to say so. The look goes with the redesigned UI (#631).
 
 **When to revisit.** With #631, and when a planet is mostly underground.
 
+## A ship is added up on its pad, and tried in a mod of its own (2026-12-24)
+
+**Context.** The first step of ships (#489): a player builds one on a
+launch pad and learns whether it would fly, before anything does. The
+design is the assistant's proposal with its recommended answers, which the
+designer can still change.
+
+**Decision.**
+
+- *Blocks add up.* Weight, lift, fuel and life support are totals, so
+  where a part goes doesn't matter, beyond the cabin having to be closed
+  in. Nothing has to be piped or wired aboard.
+- *The parts are data* (`ship`, `launch_pad`, a planet's `space`). The
+  engine has the rule for what's joined, what closes a cabin and what a
+  trip burns, with every number in it from a mod.
+- *Both sides find the ship.* The server finds it, weighs what only it
+  knows (what crates and tanks hold, and what players carry) and sends a
+  small report. The client finds it again, from its own copy of the
+  blocks, to outline it, rather than being sent every block. Both look
+  again four times a second while they need to, rather than following each
+  edit.
+- *The pilot is whoever has the screen open*, wherever they stand, so a
+  ship can be checked from outside with the weight of its pilot's pack.
+- *The content is a trial*, the mod `ship` in `assets/trial-mods/`, which
+  only `--mods trial-mods` loads, with borrowed images and placeholder
+  names and numbers.
+
+**What's wrong with it.** Items in tubes and fluid in pipes aboard aren't
+weighed, so they'd fly free. The rule for a trip's fuel is the engine's: a
+mod can change its numbers, not its shape. A cabin is closed by sides that
+are covered whole, so a door, once there is one, needs a way to count. A
+ship over 32 blocks long, wide or high can't be. Words the screen says
+("add a thruster") are the engine's, like the rest of the UI's.
+
+**What should replace it.** Launching (#490) has to move what's in tubes
+and pipes, so weigh them then. A fuel rule in data once a second system
+wants another.
+
+**When to revisit.** When the designer has tried it, and with #490.
+
 ## Saves are synced to the disk, off the frame, and failures are told (2026-12-24)
 
 **Context.** Files were written beside the old one and renamed over it, but

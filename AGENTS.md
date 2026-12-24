@@ -421,7 +421,9 @@ made of and what a new player starts with are data too (`planets/`,
 `features/`, `kits/`), and server commands take a block with no mod to be the first
 mod's that has one so named. Content the base game doesn't have yet
 belongs in the test mods, not in the base game, unless the user asks for
-it there.
+it there. Content the user wants to try out first is a mod in
+`assets/trial-mods/`, on top of the live base game ("Trial mods" in
+`docs/modding.md`): a change to the base game can break it.
 
 Mods hot reload in the windowed game's dev builds (`src/mod_reload.rs`):
 images and scripts reload through the asset server, and any other change
@@ -1115,6 +1117,18 @@ relative path.
   the clouds in and out (`Clouds`), which grey the sky (`sky`) and hide
   what's in it (`sky_bodies`); `crates/defaria_client/src/rain.rs` draws
   the raindrops, as the planet's `look` has them (`content::RainLook`).
+- Ships on launch pads: `crates/defaria_core/src/ship.rs` finds the ship
+  on a pad (`find`: what's joined to its seat, its cabin's air and the
+  gaps in it), and has what one adds up to (`ShipStats`) and the trips
+  that allows (`trips`); what blocks do on one, and pads, are
+  `crates/defaria_core/src/content/ship.rs` (a block's `ship` and
+  `launch_pad`), and where planets are is a planet's `space`.
+  `crates/defaria_server/src/ship.rs` opens its screen on using a pad or
+  a seat, weighs what's aboard (`Ships::report`) and sends it as it
+  changes (`ServerMessage::Ship`).
+  `crates/defaria_client/src/ship_screen.rs` is the screen, and
+  `crates/defaria_client/src/ship_outline.rs` outlines the ship and
+  what's wrong with it, through walls. Nothing launches yet.
 - `crates/defaria_server/src/light.rs` (and `crates/defaria_server/src/light/`): block and sky light
   spreading; the levels (`Light`, `ChunkLight`) are
   `crates/defaria_core/src/light.rs`. `crates/defaria_server/src/light/sky.rs`

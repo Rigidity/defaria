@@ -2223,6 +2223,39 @@ mod tests {
         assert_eq!(content.grave(), None);
     }
 
+    /// Where a planet is for ships is within bounds, and it's called by its
+    /// id unless it says.
+    #[test]
+    fn a_planet_may_have_a_place_in_space() {
+        let with = |fields: &str| {
+            load(&planet_with(
+                "  player",
+                &format!("\"fixture:human\",\n  {fields}"),
+            ))
+        };
+        let mine = |content: &Content| {
+            let planet = content.planets.iter().find(|p| p.id == "test:mine");
+            planet.map(|planet| (planet.name.clone(), planet.space))
+        };
+        let space = Space {
+            orbit: 3.5,
+            climb: 0.0,
+        };
+        let content = with("name: \"My World\"");
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        assert_eq!(mine(&content).unwrap().0, "My World");
+        assert_eq!(mine(&with("")).unwrap().0, "Mine");
+        for (space, field) in [
+            ("{ orbit: -1, climb: 2 }", "orbit"),
+            ("{ orbit: 1, climb: 10001 }", "climb"),
+        ] {
+            let error = bake_space(json5::from_str(space).unwrap()).unwrap_err();
+            assert!(error.contains(&format!("`space.{field}` must be")), "{error}");
+        }
+        let def = json5::from_str("{ orbit: 3.5, climb: 0 }").unwrap();
+        assert_eq!(bake_space(def), Ok(space));
+    }
+
     /// A planet's gravity is the engine's unless it says, within bounds, and
     /// goes with the planet the world is on.
     #[test]
