@@ -3574,20 +3574,28 @@ leaf_decay: 60,
 
 | Field | Default | Meaning |
 |---|---|---|
-| `felling` | not felled | Lets one cut take the whole stem. `tool` is the kind of tool that does it (any but `"hand"`), and `cost` the extra fraction of a log's hardness for each other log still on the stem, from 0 to 1. Both are needed. Normal mining rules and hit scripts still apply. |
+| `felling` | not felled | Lets one cut take the whole stem: see below. Normal mining rules and hit scripts still apply. |
 | `leaf_decay` | `0` | World ticks (20 per second) for unsupported leaves to fall. 0 keeps them. |
 
 Both terrain and `world.place_feature` record which parts belong
 to the tree. Ordinary placement never joins a tree. Items and recipes
 see the same blocks either way.
 
-Chop any trunk log of a tree with `felling` in survival to take all
-remaining logs, even across a gap. At a `cost` of 0.3, four logs take 1.9
-times the hardness of one. A fresh multi-log cut
-takes at least two swings. Sneak to cut one at normal speed. Creative,
-a tool too worn to pay for the remaining stem, or a stem reaching an
-unloaded chunk also cuts just one. Logs go to the player as usual. Extra
-drops that won't fit land on the ground.
+`felling` says how the tree comes down:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `tool` | needed | The kind of tool that fells it, any but `"hand"`. |
+| `cost` | needed | The extra fraction of a log's hardness for each other log coming down, from 0 to 1. At 0.3, four logs take 1.9 times the hardness of one. |
+| `sneaking` | `"log"` | What a sneaking player's cut does: `"log"` cuts one log at normal speed, `"tree"` fells the tree as standing does, and `"only"` makes sneaking the one way to fell it (standing cuts one log). |
+| `too_worn` | `"log"` | What a tool does that hasn't the [durability](#items) left to pay for every log: `"log"` cuts one log, `"part"` cuts as many as it can pay for, those nearest the cut first, and `"tree"` fells the whole tree and breaks. |
+| `logs` | `"all"` | Which logs come down: `"all"` of those left, below the cut and across gaps too, or the one cut and those higher up (`"above"`), leaving a stump. |
+| `min_hits` | `2` | The fewest hits it takes from an uncracked log, however good the tool, 1 to 100. |
+| `wear` | `1` | What each other log wears the tool, as a share of what mining it on its own would, 0 to 10. |
+
+Chop any trunk log of the tree in survival. Creative, a stem of one log
+and a stem reaching an unloaded chunk cut just the one. Logs go to the
+player as usual. Extra drops that won't fit land on the ground.
 
 Cracks stay on the aimed log. Each swing uses the current tool, sneak
 state and remaining damage. Felling spends the wear of the ordinary

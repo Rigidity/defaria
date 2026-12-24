@@ -1,0 +1,19 @@
+// An oak with felling rules of its own: only a sneaking player fells it,
+// down to the cut, in at least three hits, and a worn tool takes the logs
+// it can pay for. No planet grows it.
+{
+  type: "tree",
+  log: { block: "log", properties: { wood: "oak", axis: "y" } },
+  leaves: { block: "leaves", properties: { wood: "oak" } },
+  felling: {
+    tool: "axe",
+    cost: 0.1,
+    sneaking: "only",
+    too_worn: "part",
+    logs: "above",
+    min_hits: 3,
+    wear: 0.5,
+  },
+  leaf_decay: 100,
+  forms: [{ trunk: [6, 8], crown: { layers: [[-3, 2], [-2, 3], [-1, 3], [0, 2], [1, 1]] } }],
+}
