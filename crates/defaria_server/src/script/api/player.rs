@@ -27,7 +27,7 @@ use defaria_core::{
     clue::ClueLog,
     content::{Content, ItemState, matcher::item_matches, schema::MatcherDef},
     durability::{Wore, most, wear, wear_units},
-    game_mode::{GameMode, use_up},
+    game_mode::{self, GameMode, use_up},
     hotbar::{ActiveSlot, Hotbar},
     identity::PlayerId,
     inventory::{Inventory, ItemStack},
@@ -152,6 +152,15 @@ impl ScriptPlayers<'_, '_> {
         (self.players.iter_mut())
             .find(|(_, player, ..)| *player == Some(&id))
             .and_then(|(_, _, _, data, ..)| data)
+    }
+
+    /// Whether `player` is playing and has `item` to use
+    /// ([`game_mode::has_one`]: always in creative).
+    pub fn has_one(&self, player: Entity, item: ItemState) -> bool {
+        let Ok((_, _, inventory, _, mode, ..)) = self.players.get(player) else {
+            return false;
+        };
+        game_mode::has_one(mode.copied().unwrap_or_default(), inventory, item)
     }
 
     /// Uses up one `item` that `player` used, in survival: whether they

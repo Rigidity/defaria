@@ -14,12 +14,15 @@ use crate::{
     },
 };
 use defaria_core::{
+    block_edit::Hit,
     block_entity::Value,
     content::load::{ModFiles, order},
     game_mode::GameMode,
+    hotbar::{ActiveSlot, Hotbar},
     inventory::{Inventory, ItemStack},
     script::{ScriptSettings, Side, source::ScriptSources},
     testing::{chunk_app, insert_chunk, test_mods},
+    use_action::{Use, UseAction},
     world::{Chunk, ChunkCoord, Voxels},
 };
 
@@ -471,6 +474,97 @@ fn using_an_item_runs_on_use_and_uses_one_up_in_survival() {
     frames(&mut app, 2);
     let inventory = app.world().get::<Inventory>(player_entity).unwrap();
     assert_eq!(inventory.count(wand), 1);
+}
+
+/// A player in `mode` carrying `count` wands, with wands in hand.
+fn wand_holder(app: &mut App, mode: GameMode, count: u32) -> Entity {
+    let wand = content().default_item("test:wand").unwrap();
+    let mut inventory = Inventory::new();
+    if count > 0 {
+        let wands = ItemStack::new(wand, count);
+        assert!(inventory.add(content(), wands).is_none());
+    }
+    let mut hotbar = Hotbar::default();
+    hotbar.0[0] = Some(wand);
+    (app.world_mut())
+        .spawn((inventory, mode, hotbar, ActiveSlot(0), UseAction::default()))
+        .id()
+}
+
+/// `player` right clicks the block at `pos`: whether the item in hand
+/// claimed the use.
+fn right_click(app: &mut App, player: Entity, pos: IVec3) -> bool {
+    app.world_mut()
+        .entity_mut(player)
+        .insert(UseAction(Some(Use {
+            eyes: Transform::default(),
+            target: Some(Hit {
+                block: pos,
+                normal: IVec3::Y,
+                shape_box: 0,
+                at: Vec3::new(0.5, 1.0, 0.5),
+            }),
+            sneak: false,
+        })));
+    app.update();
+    let action = app.world().get::<UseAction>(player).unwrap();
+    action.pending().is_none()
+}
+
+/// A hotbar slot names its item after the last is gone, which is then
+/// nothing to use: the click is left for later steps.
+#[test]
+fn an_item_the_player_has_none_left_of_isnt_used() {
+    let planks = state("fixture:planks", &[]);
+    let glass = state("fixture:glass", &[]);
+    let mut app = app();
+    let (first, second) = (AT, AT + IVec3::X * 2);
+    place(&mut app, first, planks);
+    place(&mut app, second, planks);
+    let player = wand_holder(&mut app, GameMode::Survival, 1);
+    assert!(right_click(&mut app, player, first));
+    frames(&mut app, 2);
+    assert_eq!(get(&mut app, first), glass);
+    assert!(!right_click(&mut app, player, second), "none left to use");
+    frames(&mut app, 2);
+    assert_eq!(get(&mut app, second), planks);
+}
+
+/// Creative uses an item without having one.
+#[test]
+fn creative_uses_an_item_it_has_none_of() {
+    let mut app = app();
+    place(&mut app, AT, state("fixture:planks", &[]));
+    let player = wand_holder(&mut app, GameMode::Creative, 0);
+    assert!(right_click(&mut app, player, AT));
+    frames(&mut app, 2);
+    assert_eq!(get(&mut app, AT), state("fixture:glass", &[]));
+}
+
+/// Uses waiting for the same tick each need an item of their own: the
+/// last one isn't used twice.
+#[test]
+fn two_uses_before_a_tick_dont_share_the_last_item() {
+    let mut app = app();
+    let planks = state("fixture:planks", &[]);
+    let (first, second) = (AT, AT + IVec3::X * 2);
+    place(&mut app, first, planks);
+    place(&mut app, second, planks);
+    let player_entity = wand_holder(&mut app, GameMode::Survival, 1);
+    for pos in [first, second] {
+        app.world_mut().write_message(ItemUsed {
+            player: player_entity,
+            item: content().default_item("test:wand").unwrap(),
+            view: PlayerView {
+                mode: GameMode::Survival,
+                target: Some((pos, Some(Direction::Up))),
+                ..player()
+            },
+        });
+    }
+    frames(&mut app, 2);
+    assert_eq!(get(&mut app, first), state("fixture:glass", &[]));
+    assert_eq!(get(&mut app, second), planks);
 }
 
 #[test]
