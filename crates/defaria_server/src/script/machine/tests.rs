@@ -703,45 +703,52 @@ fn a_slow_burner_gets_as_much_from_its_fuel() {
     assert_eq!(stored(&app, OVEN_AT), 200);
 }
 
-/// A slow machine goes by its recipe, or its fire, on every tick, over
-/// what else calls it active or not (a pump does, just before), so it
-/// doesn't blink on the ticks it does no work.
+/// A slow machine goes by its recipe on every tick, over what else calls
+/// it active or not, so it doesn't blink on the ticks it does no work.
 #[test]
-fn a_slow_machine_doesnt_blink() {
+fn a_slow_furnace_doesnt_blink() {
     let mut app = app();
-    let boiler = v(8, 4, 4);
-    set(
-        &mut app,
-        &[
-            (OVEN_AT, block("test:crawler")),
-            (boiler, block("test:boiler")),
-        ],
-    );
-    let (oven_entity, boiler_entity) = (entity(&app, OVEN_AT), entity(&app, boiler));
+    set(&mut app, &[(OVEN_AT, block("test:crawler"))]);
+    let e = entity(&app, OVEN_AT);
     ticks(&mut app, 2);
     let stays = |app: &mut App, wanted: bool| {
         for tick in 0..8 {
-            for e in [oven_entity, boiler_entity] {
-                app.world_mut().entity_mut(e).insert(MachineActive(!wanted));
-            }
+            app.world_mut().entity_mut(e).insert(MachineActive(!wanted));
             ticks(app, 1);
-            for e in [oven_entity, boiler_entity] {
-                let active = app.world().get::<MachineActive>(e).unwrap().0;
-                assert_eq!(active, wanted, "{e} on tick {tick}");
-            }
+            let active = app.world().get::<MachineActive>(e).unwrap().0;
+            assert_eq!(active, wanted, "tick {tick}");
         }
     };
     stays(&mut app, false);
-    let mut energy = app
-        .world_mut()
-        .get_mut::<EnergyBuffer>(oven_entity)
-        .unwrap();
-    energy.stored = 100_000;
+    app.world_mut().get_mut::<EnergyBuffer>(e).unwrap().stored = 100_000;
     put(&mut app, OVEN_AT, "input", iron_ore(), 1);
-    let kindling = content().default_item("test:kindling").unwrap();
-    put(&mut app, boiler, "fuel", kindling, 1);
     ticks(&mut app, 4);
     stays(&mut app, true);
+}
+
+/// A slow burner whose buffer is all but full, drained as fast as it
+/// makes, has room for its next tick of burning only by the time it comes:
+/// it stays lit until then.
+#[test]
+fn a_slow_burner_with_a_full_buffer_doesnt_blink() {
+    let mut app = app();
+    set(&mut app, &[(OVEN_AT, block("test:boiler"))]);
+    let e = entity(&app, OVEN_AT);
+    let kindling = content().default_item("test:kindling").unwrap();
+    put(&mut app, OVEN_AT, "fuel", kindling, 5);
+    ticks(&mut app, 8);
+    // A tick of burning makes 5 J, every fourth tick: 25 W.
+    let mut energy = app.world_mut().get_mut::<EnergyBuffer>(e).unwrap();
+    energy.stored = energy.capacity - 7;
+    for tick in 0..40 {
+        let mut energy = app.world_mut().get_mut::<EnergyBuffer>(e).unwrap();
+        energy.drain(crate::network::per_tick(25, tick));
+        ticks(&mut app, 1);
+        assert!(
+            app.world().get::<MachineActive>(e).unwrap().0,
+            "tick {tick}"
+        );
+    }
 }
 
 /// The speed is saved with the machine, and a machine saved without one
