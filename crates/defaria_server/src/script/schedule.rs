@@ -14,11 +14,15 @@
 //! `block:schedule` puts a tick in its chunk's [`ScheduledTicks`] at
 //! once, for the block in the voxel then (`ScriptWorld`). Each tick's
 //! [`HookSystems::Collect`] first drops the ticks of voxels that became
-//! other blocks since, then queues the hooks of those that are due, which
-//! run with the other block hooks, within their budget; a tick stays in
-//! its chunk, saved with it, until its hook runs and takes it
-//! (`ScriptWorld::take_scheduled`), so none is lost to a chunk unloading
-//! or the game saving while it waits. A tick that came due while its chunk was
+//! other blocks since (a script's own changes drop them at once), then
+//! queues the hooks of those that are due, which run with the other block
+//! hooks, within their budget; a tick stays in its chunk, saved with it,
+//! until its hook runs and takes it (`ScriptWorld::take_scheduled`), so
+//! none is lost to a chunk unloading or the game saving while it waits. One whose hook can't run, as its
+//! script didn't load or an error disabled it, or whose hook fails, stays
+//! in its chunk too, and runs once the scripts reload or the world is
+//! opened again: a block that keeps asking for its next tick carries on
+//! once its script is fixed. A tick that came due while its chunk was
 //! unloaded runs once the chunk loads, with no catch-up of the time it
 //! missed (see "Scheduled ticks" in `docs/decisions.md`).
 
@@ -26,11 +30,12 @@ use std::collections::BTreeSet;
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
-use super::hooks::{Hook, HookSystems, PendingHooks};
+use super::hooks::{Hook, HookSystems, PendingHooks, rebuild_index};
 use crate::streaming::ChunkEdited;
 use defaria_core::{
     content::Content,
     day::WorldTime,
+    script::ScriptsReloaded,
     world::{Chunk, ChunkCoord, ChunkMap, VoxelChanged},
 };
 
@@ -45,6 +50,14 @@ pub(super) fn plugin(app: &mut App) {
         .add_message::<ChunkEdited>()
         .add_observer(load_scheduled)
         .add_message::<crate::simulation::ChunkThawed>()
+        .add_systems(
+            Update,
+            queue_reloaded
+                .run_if(on_message::<ScriptsReloaded>)
+                // Never a frame ahead of the index, which would still say
+                // a script that loads now didn't.
+                .before(rebuild_index),
+        )
         .add_systems(
             FixedUpdate,
             (drop_replaced, queue_thawed, queue_due)
@@ -87,13 +100,30 @@ impl ScheduledTicks {
     }
 
     /// Takes the voxel's tick at `local` if it's the one due at `due`.
-    pub fn take(&mut self, local: IVec3, due: u64) -> bool {
+    pub fn take(&mut self, local: IVec3, due: u64) -> Option<Scheduled> {
         let index = Chunk::index_of(local) as u16;
-        let taken = self.0.get(&index).is_some_and(|tick| tick.due == due);
-        if taken {
-            self.0.remove(&index);
+        self.0.get(&index).filter(|tick| tick.due == due)?;
+        self.0.remove(&index)
+    }
+
+    /// Drops the voxel's tick at `local`, if it has one: its block is gone.
+    pub fn drop_at(&mut self, local: IVec3) {
+        self.0.remove(&(Chunk::index_of(local) as u16));
+    }
+
+    /// Puts back a tick taken from the voxel at `local`, whose hook
+    /// failed, unless the hook asked for another. It isn't queued, so the
+    /// hook doesn't run again until the ticks are queued afresh.
+    pub fn put_back(&mut self, local: IVec3, tick: Scheduled) {
+        self.0.entry(Chunk::index_of(local) as u16).or_insert(tick);
+    }
+
+    /// Queues them all, those of the chunk at `coord`.
+    fn queue_all(&self, queue: &mut ScheduleQueue, coord: ChunkCoord) {
+        for (&index, tick) in &self.0 {
+            let pos = coord.origin() + Chunk::position_of(index as usize);
+            queue.0.insert((tick.due, pos.to_array()));
         }
-        taken
     }
 }
 
@@ -121,31 +151,26 @@ fn load_scheduled(
     commands.entity(add.entity).insert(ticks);
 }
 
-/// The scheduled tick of the voxel at `pos`, if its chunk is loaded.
-fn entry<'a>(
-    map: &ChunkMap,
-    chunks: &'a mut Query<&mut ScheduledTicks>,
-    pos: IVec3,
-) -> Option<(Mut<'a, ScheduledTicks>, u16)> {
-    let (coord, local) = ChunkCoord::split(pos);
-    let ticks = chunks.get_mut(map.get(coord)?).ok()?;
-    Some((ticks, Chunk::index_of(local) as u16))
-}
-
-/// Drops the scheduled ticks of voxels that became another block.
+/// Drops the scheduled ticks of voxels that became another block: that
+/// hold another now, whatever they were in between, since a hook may put a
+/// block there and ask for its tick at once.
 fn drop_replaced(
     mut changes: MessageReader<VoxelChanged>,
     content: Res<Content>,
     map: Res<ChunkMap>,
-    mut chunks: Query<&mut ScheduledTicks>,
+    mut chunks: Query<(&Chunk, &mut ScheduledTicks)>,
     mut edited: MessageWriter<ChunkEdited>,
 ) {
     for change in changes.read() {
-        let Some((mut ticks, index)) = entry(&map, &mut chunks, change.pos) else {
+        let (coord, local) = ChunkCoord::split(change.pos);
+        let Some((chunk, mut ticks)) =
+            (map.get(coord)).and_then(|chunk| chunks.get_mut(chunk).ok())
+        else {
             continue;
         };
-        let after = content.state(change.after).block;
-        if ticks.0.get(&index).is_some_and(|tick| tick.block != after) {
+        let index = Chunk::index_of(local) as u16;
+        let now = content.state(chunk.at(local)).block;
+        if ticks.0.get(&index).is_some_and(|tick| tick.block != now) {
             ticks.0.remove(&index);
             edited.write(ChunkEdited { pos: change.pos });
         }
@@ -198,11 +223,15 @@ fn queue_thawed(
         let Some(ticks) = map.get(thawed.0).and_then(|chunk| chunks.get(chunk).ok()) else {
             continue;
         };
-        let origin = thawed.0.origin();
-        for (&index, tick) in &ticks.0 {
-            let pos = origin + Chunk::position_of(index as usize);
-            queue.0.insert((tick.due, pos.to_array()));
-        }
+        ticks.queue_all(&mut queue, thawed.0);
+    }
+}
+
+/// Queues again every scheduled tick once the scripts have reloaded: those
+/// whose hook couldn't run, or failed, wait for that.
+fn queue_reloaded(chunks: Query<(&ChunkCoord, &ScheduledTicks)>, mut queue: ResMut<ScheduleQueue>) {
+    for (&coord, ticks) in &chunks {
+        ticks.queue_all(&mut queue, coord);
     }
 }
 

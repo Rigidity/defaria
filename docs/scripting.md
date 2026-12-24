@@ -510,7 +510,7 @@ end
   wants to keep ticking asks again in its `on_scheduled`.
 - It's the block's that was there when it was asked for: when the voxel
   becomes another block (another state of the same block doesn't count),
-  it's dropped.
+  or a script breaks it, it's dropped.
 - A hook can schedule its own block and the six next to it, as it can
   change them.
 - They're saved with the world. One that comes due while its chunk isn't
@@ -519,6 +519,10 @@ end
 - They run with the other block hooks, within their budget, on the tick
   they're due or as soon after as the budget allows; those due on the
   same tick run in order of position.
+- One whose `on_scheduled` can't run, because an error disabled the block's
+  script or it didn't load, waits until the scripts reload or the world is
+  opened again, and so does one whose `on_scheduled` fails: it runs again
+  then, so a block that keeps asking carries on once its script is fixed.
 
 ## Machines
 

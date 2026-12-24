@@ -318,6 +318,12 @@ impl ScriptIndex {
             .map(|hooks| hooks.script.as_str())
     }
 
+    /// Whether `state`'s block has a script that isn't there or didn't
+    /// load, so what hooks it defines isn't known.
+    fn script_failed(&self, content: &Content, state: BlockState) -> bool {
+        content.block_of(state).script.is_some() && self.block(content, state).is_none()
+    }
+
     /// Whether using `state` calls its script's `on_use`.
     pub fn is_usable(&self, content: &Content, state: BlockState) -> bool {
         self.block_hook(content, state, ON_USE).is_some()
@@ -350,7 +356,7 @@ impl ScriptIndex {
     }
 }
 
-fn rebuild_index(
+pub(super) fn rebuild_index(
     // Left out in apps with scripts but no content, such as reloading's
     // tests: there's nothing to index.
     content: Option<Res<Content>>,
@@ -612,12 +618,19 @@ pub(super) fn run_block_hook(
     {
         return false;
     }
+    let caller = Caller::Block(pos);
     // A scheduled tick runs once, and only while it's still the voxel's:
-    // not if the voxel became another block or asked for another since.
-    if let Hook::Scheduled { due, .. } = hook
-        && !world.take_scheduled(pos, due)
-    {
-        return true;
+    // not if the voxel became another block or asked for another since. One
+    // that can't run now is left for when the scripts reload.
+    let mut tick = None;
+    if let Hook::Scheduled { due, .. } = hook {
+        if runtime.is_disabled(caller) || index.script_failed(&world.content, state) {
+            return true;
+        }
+        tick = world.take_scheduled(pos, due);
+        if tick.is_none() {
+            return true;
+        }
     }
     let Some(script) = script else {
         return true;
@@ -626,9 +639,8 @@ pub(super) fn run_block_hook(
     // block that's there now.
     let machine = name != ON_BROKEN && world.content.machine(state).is_some();
     let block = |lua: &Lua| handle(lua, pos, machine);
-    let caller = Caller::Block(pos);
     // Errors are logged, and disable the caller, in the runtime.
-    let _ = match hook {
+    let result = match hook {
         Hook::Used { player, .. } => {
             world.call::<_, ()>(runtime, caller, script, name, Some(pos), |lua, _| {
                 let player = player.map(|p| player_table(lua, &p)).transpose()?;
@@ -651,6 +663,11 @@ pub(super) fn run_block_hook(
             })
         }
     };
+    if let Some(tick) = tick
+        && result.is_err()
+    {
+        world.put_back_scheduled(pos, tick);
+    }
     true
 }
 
