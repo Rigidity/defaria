@@ -542,8 +542,8 @@ impl Call<'_, '_, '_> {
     /// `world.place_feature(id, pos)`: grows feature `id` from `pos` (the
     /// voxel above the ground) as the terrain would, as ordinary edits,
     /// into air and replaceable blocks without fluid or a block entity
-    /// only, and says how many blocks it placed. A tree whose trunk hasn't
-    /// room all the way up places nothing. At most [`MAX_FEATURES`] a
+    /// only, and says how many blocks it placed. A tree without room for its
+    /// whole trunk, or for every log of a shape of its own, places nothing. At most [`MAX_FEATURES`] a
     /// call, within [`MAX_FEATURE_REACH`] of the call's origin, and a step
     /// a block.
     fn place_feature(&mut self, lua: &Lua, id: &str, pos: IVec3) -> mlua::Result<usize> {
@@ -576,7 +576,7 @@ impl Call<'_, '_, '_> {
                 stem.grown_at = Some(self.time);
                 (blocks, Some(stem))
             }
-            defaria_core::content::Feature::Block(state) => (vec![(pos, *state)], None),
+            defaria_core::content::Feature::Block(state) => (vec![(pos, *state, true)], None),
             defaria_core::content::Feature::Structure(_) => {
                 return Err(mlua::Error::runtime(format!(
                     "`{id}` is a structure, which scripts can't place yet"
@@ -599,8 +599,8 @@ impl Call<'_, '_, '_> {
             }
         };
         charge_steps(lua, blocks.len() as u64)?;
-        if let Some((_, state)) =
-            (blocks.iter()).find(|(_, state)| content.block_of(*state).has_block_entity())
+        if let Some((_, state, _)) =
+            (blocks.iter()).find(|(_, state, _)| content.block_of(*state).has_block_entity())
         {
             return Err(mlua::Error::runtime(format!(
                 "`{id}` places `{}`, which has a block entity: only placing it makes one",
@@ -617,22 +617,21 @@ impl Call<'_, '_, '_> {
                     && !content.block_of(there).has_block_entity()
             })
         };
-        // A tree grows only with room for its whole trunk (and a block
+        // A tree grows only with room for all its logs (and a block
         // feature only into room): never in water, nor through a ceiling.
-        let rooted = blocks
-            .iter()
-            .filter(|(at, _)| stem.as_ref().is_none_or(|stem| stem.is_log(*at)))
-            .all(|&(at, state)| room(self.voxels, at, state));
+        let rooted = (blocks.iter())
+            .filter(|(.., log)| *log)
+            .all(|&(at, state, _)| room(self.voxels, at, state));
         if !rooted {
             return Ok(0);
         }
         let mut placed = 0;
-        for (at, state) in blocks {
+        for (at, state, log) in blocks {
             // Keep the first crown's leaf and both supports, even if
             // that leaf is replaceable by ordinary placement.
             if let Some(stem) = &stem
-                && !stem.is_log(at)
-                && self.voxels.trees_at(at).any(|other| !other.is_log(at))
+                && !log
+                && self.voxels.tree_parts_at(at).any(|(_, log)| !log)
             {
                 self.voxels.mark_tree(at, stem);
                 if let Some(edited) = self.edited.as_deref_mut() {
@@ -645,7 +644,11 @@ impl Call<'_, '_, '_> {
                 if let Some(stem) = &stem
                     && self.voxels.get(at) == Some(state)
                 {
-                    self.voxels.mark_tree(at, stem);
+                    if log {
+                        self.voxels.mark_log(at, stem);
+                    } else {
+                        self.voxels.mark_tree(at, stem);
+                    }
                 }
                 placed += 1;
             }

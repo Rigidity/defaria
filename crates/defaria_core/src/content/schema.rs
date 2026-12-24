@@ -2865,10 +2865,18 @@ pub enum FelledLogsDef {
     Above,
 }
 
-/// One form of a tree.
-#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+/// One form of a tree: an upright trunk with a crown, `{ trunk, crown }`,
+/// or a shape saved in a structure, `{ structure }`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TreeFormDef {
+    Trunk(TrunkFormDef),
+    Structure(StructureFormDef),
+}
+
+/// A tree with an upright trunk and a crown around it.
+#[derive(JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct TreeFormDef {
+pub struct TrunkFormDef {
     /// How likely this form is, against the others'.
     #[serde(default = "one")]
     pub weight: u32,
@@ -2878,6 +2886,98 @@ pub struct TreeFormDef {
     /// What's on top of the trunk.
     #[serde(default)]
     pub top: TopDef,
+}
+
+/// A tree in a shape saved in a structure, branches, bends and all.
+#[derive(JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StructureFormDef {
+    /// How likely this form is, against the others'.
+    #[serde(default = "one")]
+    pub weight: u32,
+    /// The structure it's in, made only of the tree's `log` and `leaves`
+    /// blocks (in any of their states, so a branch can lie on its side)
+    /// and air, which is left out. Its bottom layer stands on the ground.
+    #[schemars(extend("x-ref" = "structures"))]
+    pub structure: String,
+    /// Where in the structure's bottom layer the tree grows from, `[x, z]`:
+    /// a log. Left out, its middle.
+    #[serde(default)]
+    pub root: Option<[u32; 2]>,
+    /// Whether each tree is turned one of four ways. On by default.
+    #[serde(default = "yes")]
+    pub turn: bool,
+}
+
+/// A tree's form as written, before it's told which it is.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TreeFormMap {
+    #[serde(default = "one")]
+    weight: u32,
+    trunk: Option<[i32; 2]>,
+    crown: Option<CrownDef>,
+    top: Option<TopDef>,
+    structure: Option<String>,
+    root: Option<[u32; 2]>,
+    turn: Option<bool>,
+}
+
+impl TryFrom<TreeFormMap> for TreeFormDef {
+    type Error = String;
+
+    fn try_from(form: TreeFormMap) -> Result<Self, String> {
+        // A field of a form it isn't.
+        let stray = |fields: &[(&str, bool)], with: &str| {
+            (fields.iter().find(|(_, written)| *written)).map_or(Ok(()), |(field, _)| {
+                Err(format!("a form with `{with}` has no `{field}`"))
+            })
+        };
+        let weight = form.weight;
+        if let Some(structure) = form.structure {
+            stray(
+                &[
+                    ("trunk", form.trunk.is_some()),
+                    ("crown", form.crown.is_some()),
+                    ("top", form.top.is_some()),
+                ],
+                "structure",
+            )?;
+            return Ok(Self::Structure(StructureFormDef {
+                weight,
+                structure,
+                root: form.root,
+                turn: form.turn.unwrap_or(true),
+            }));
+        }
+        let (trunk, crown) = match (form.trunk, form.crown) {
+            (Some(trunk), Some(crown)) => (trunk, crown),
+            (None, None) => {
+                return Err("a form needs a `trunk` and a `crown`, or a `structure`".into());
+            }
+            (None, _) => return Err("missing field `trunk`".into()),
+            (_, None) => return Err("missing field `crown`".into()),
+        };
+        stray(
+            &[("root", form.root.is_some()), ("turn", form.turn.is_some())],
+            "trunk",
+        )?;
+        Ok(Self::Trunk(TrunkFormDef {
+            weight,
+            trunk,
+            crown,
+            top: form.top.unwrap_or_default(),
+        }))
+    }
+}
+
+impl Forms for TreeFormDef {
+    const EXPECTING: &'static str = "a tree's form: `{ trunk, crown }` or `{ structure }`";
+
+    fn from_map<'de, A: MapAccess<'de>>(access: A) -> Result<Self, A::Error> {
+        let form: TreeFormMap = map(access)?;
+        form.try_into().map_err(de::Error::custom)
+    }
 }
 
 /// A tree's crown.
@@ -3715,7 +3815,8 @@ deserialize_forms!(
     SupportsDef,
     FeatureChoiceDef,
     CountDef,
-    SlotGroupDef
+    SlotGroupDef,
+    TreeFormDef
 );
 
 /// The JSON Schema of a type read in several forms ([`Forms`]): any one of
@@ -3765,6 +3866,8 @@ schema_forms! {
         |g| [g.subschema_for::<String>(), g.subschema_for::<Vec<GrowDef>>()];
     CountDef => "How many: a number, or `[min, max]` for one picked between them.":
         |g| [g.subschema_for::<u32>(), g.subschema_for::<(u32, u32)>()];
+    TreeFormDef => "One form of a tree: an upright trunk with a crown, or a shape saved in a structure.":
+        |g| [g.subschema_for::<TrunkFormDef>(), g.subschema_for::<StructureFormDef>()];
     SlotGroupDef => "A group of a machine's slots: how many, or `{ count, size, label }` to say how many of an item each holds and what the group is called.":
         |g| [g.subschema_for::<u32>(), g.subschema_for::<SlotGroupSpec>()];
     MachineRecipesDef => "A machine's `recipes`: a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy }`.":

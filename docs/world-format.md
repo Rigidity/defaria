@@ -670,7 +670,13 @@ Its list holds the feature id, root x, y and z in world coordinates,
 trunk height (1 to 64), and a list of voxel indices in increasing
 order. Script-grown trees append their growth tick, so a new tree at
 the same root cannot support leaves beyond its own crown. Terrain
-trees and earlier records have no tick. A voxel shared by two crowns
+trees and earlier records have no tick. A tree in a shape of its own
+(from a structure) ends with another list: how far its leaves may be from
+a log and stay up (1 to 255), how far sideways its logs are from its root
+(0 to 8), and the voxel indices of those of its parts that are logs; its
+height is its highest log's over the root, and one more. A tree with an
+upright trunk, whose logs are those in the root's column, has no such
+list. A voxel shared by two crowns
 occurs in both lists. Replacing a block removes its membership.
 The existing format 10 entity list
 carries these records, so old chunks stay readable. Unmarked logs

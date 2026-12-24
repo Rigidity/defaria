@@ -5,11 +5,14 @@
 //! places, veins, which `worldgen::veins` puts in the ground, and pools,
 //! which `worldgen::pools` sinks into it.
 
+use bevy::math::IVec3;
+
 use super::{
     BlockState, Content, block_state, matcher,
     schema::{
         CrownDef, FeatureDef, FelledLogsDef, FellingDef, PoolDef, RockDef, RockFormDef,
-        SneakingCutDef, StateDef, TooWornDef, TopDef, TreeDef, VeinDef,
+        SneakingCutDef, StateDef, StructureFormDef, TooWornDef, TopDef, TreeDef, TreeFormDef,
+        TrunkFormDef, VeinDef,
     },
 };
 
@@ -130,6 +133,11 @@ pub struct Tree {
     pub id: String,
     pub log: BlockState,
     pub leaves: BlockState,
+    /// Every state its logs may be in: `log`, and where a form says each
+    /// block's own (a structure's), any of that block's.
+    pub logs: Vec<BlockState>,
+    /// Every state its leaves may be in, likewise.
+    pub leaf_states: Vec<BlockState>,
     /// How its whole stem is cut at once, if it can be.
     pub felling: Option<Felling>,
     /// Ticks until its last unsupported leaves fall; zero keeps them.
@@ -169,15 +177,94 @@ impl Tree {
 pub struct TreeForm {
     /// How likely it is, against the tree's other forms. At least 1.
     pub weight: u64,
+    pub shape: TreeShape,
+}
+
+/// The shape of a tree's form.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TreeShape {
+    Trunk(Trunk),
+    Structure(ShapedTree),
+}
+
+/// A trunk straight up, with a crown.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Trunk {
     /// The trunk's height: from the first to the second, both included.
     pub trunk: (i32, i32),
     pub crown: Crown,
     pub top: Top,
 }
 
+/// A block of a shaped tree: where it is from the root, its state, and
+/// whether it's a log.
+pub type ShapedPart = (IVec3, BlockState, bool);
+
+/// A tree whose every block is said.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShapedTree {
+    /// Its blocks turned 0 to 3 quarter turns clockwise about the root:
+    /// only the first, if it isn't turned.
+    pub turned: Vec<Vec<ShapedPart>>,
+    pub limbs: Limbs,
+}
+
+/// Where a shaped tree's logs are, and how its leaves hang on them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limbs {
+    /// Its highest log's height over the root, and one more.
+    pub height: i32,
+    /// How far sideways its logs are from the root, at most.
+    pub reach: u8,
+    /// How far its leaves may be from a log of their own tree and stay up:
+    /// a step more than the furthest from its nearest, so a gap in a
+    /// branch doesn't strip it. At least 1.
+    pub hold: u8,
+}
+
+impl Limbs {
+    /// Those of the tree of `parts`.
+    pub fn of(parts: &[ShapedPart]) -> Self {
+        let logs = || parts.iter().filter(|part| part.2).map(|part| part.0);
+        let furthest = (parts.iter().filter(|part| !part.2))
+            .filter_map(|leaf| logs().map(|log| apart(leaf.0, log)).min())
+            .max();
+        let sideways = |log: IVec3| log.x.abs().max(log.z.abs());
+        Self {
+            height: logs().map(|log| log.y).max().unwrap_or(0) + 1,
+            reach: logs().map(sideways).max().unwrap_or(0) as u8,
+            hold: (furthest.unwrap_or(0) + 1).min(u8::MAX.into()) as u8,
+        }
+    }
+}
+
+/// How many blocks apart two are, on the axis they're furthest apart on.
+pub fn apart(a: IVec3, b: IVec3) -> i32 {
+    (a - b).abs().max_element()
+}
+
+impl ShapedTree {
+    fn reach(&self) -> i32 {
+        (self.turned[0].iter())
+            .map(|(pos, ..)| pos.x.abs().max(pos.z.abs()))
+            .max()
+            .unwrap_or(0)
+    }
+}
+
 impl TreeForm {
-    /// The most blocks its leaves reach sideways from the trunk.
+    /// The most blocks it reaches sideways from its root.
     pub fn reach(&self) -> i32 {
+        match &self.shape {
+            TreeShape::Trunk(trunk) => trunk.reach(),
+            TreeShape::Structure(shaped) => shaped.reach(),
+        }
+    }
+}
+
+impl Trunk {
+    /// The most blocks its leaves reach sideways from the trunk.
+    fn reach(&self) -> i32 {
         let crown = match &self.crown {
             Crown::Layers(layers) => layers.iter().map(|&(_, radius)| radius).max().unwrap_or(0),
             Crown::Tiers {
@@ -349,56 +436,23 @@ fn bake_tree(id: &str, def: &TreeDef, namespace: &str, content: &Content) -> Res
     if def.forms.is_empty() {
         return Err("`forms` is empty: a tree needs a form".into());
     }
-    let forms = (def.forms.iter().enumerate())
+    let (log, leaves) = (state("log", &def.log)?, state("leaves", &def.leaves)?);
+    let forms: Vec<TreeForm> = (def.forms.iter().enumerate())
         .map(|(i, form)| {
             let at = |error: String| format!("`forms` {}: {error}", i + 1);
-            if form.weight == 0 {
+            let (weight, shape) = match form {
+                TreeFormDef::Trunk(form) => (form.weight, bake_trunk(form).map(TreeShape::Trunk)),
+                TreeFormDef::Structure(form) => (
+                    form.weight,
+                    bake_shaped(form, namespace, content, log, leaves).map(TreeShape::Structure),
+                ),
+            };
+            if weight == 0 {
                 return Err(at("a `weight` of 0".into()));
             }
-            let trunk = range(form.trunk, 1, MAX_TRUNK).map_err(|e| at(format!("`trunk` {e}")))?;
-            let crown = match &form.crown {
-                CrownDef::Layers(layers) => {
-                    for &[y, radius] in layers {
-                        if !(0..=MAX_TREE_REACH).contains(&radius) {
-                            return Err(at(format!(
-                                "a layer's radius of {radius}: it's 0 to {MAX_TREE_REACH}"
-                            )));
-                        }
-                        if !(-MAX_TRUNK..=MAX_TRUNK).contains(&y) {
-                            return Err(at(format!(
-                                "a layer's `y` of {y}: it's -{MAX_TRUNK} to {MAX_TRUNK}"
-                            )));
-                        }
-                    }
-                    Crown::Layers(layers.iter().map(|&[y, radius]| (y, radius)).collect())
-                }
-                CrownDef::Tiers(tiers) => {
-                    let lowest = range(tiers.lowest, 0, MAX_TRUNK)
-                        .map_err(|e| at(format!("`lowest` {e}")))?;
-                    let most = MAX_TREE_REACH - tiers.wider_from.is_some() as i32;
-                    if !(1..=most).contains(&tiers.widest) {
-                        return Err(at(format!(
-                            "`widest` of {}: it's 1 to {most}",
-                            tiers.widest
-                        )));
-                    }
-                    Crown::Tiers {
-                        lowest,
-                        widest: tiers.widest,
-                        wider_from: tiers.wider_from,
-                    }
-                }
-            };
-            let top = match form.top {
-                TopDef::None => Top::None,
-                TopDef::Cross => Top::Cross,
-                TopDef::Spire => Top::Spire,
-            };
             Ok(TreeForm {
-                weight: form.weight.into(),
-                trunk,
-                crown,
-                top,
+                weight: weight.into(),
+                shape: shape.map_err(at)?,
             })
         })
         .collect::<Result<_, String>>()?;
@@ -407,14 +461,135 @@ fn bake_tree(id: &str, def: &TreeDef, namespace: &str, content: &Content) -> Res
         .map(|script| super::qualify(script, namespace))
         .transpose()
         .map_err(|error| format!("`script`: {error}"))?;
+    // Shaped forms' blocks are told apart by which block they are.
+    let shaped = (forms.iter()).any(|form| !matches!(form.shape, TreeShape::Trunk(_)));
+    let (log_block, leaf_block) = (content.state(log).block, content.state(leaves).block);
+    if shaped && log_block == leaf_block {
+        return Err("`log` and `leaves` are the same block, which only a `trunk` can be".into());
+    }
+    let states = |state: BlockState, block: usize| match shaped {
+        true => content.blocks[block].states().collect(),
+        false => vec![state],
+    };
     Ok(Tree {
+        logs: states(log, log_block),
+        leaf_states: states(leaves, leaf_block),
         felling,
         leaf_decay: def.leaf_decay,
         script,
         id: id.into(),
-        log: state("log", &def.log)?,
-        leaves: state("leaves", &def.leaves)?,
+        log,
+        leaves,
         forms,
+    })
+}
+
+fn bake_trunk(form: &TrunkFormDef) -> Result<Trunk, String> {
+    let trunk = range(form.trunk, 1, MAX_TRUNK).map_err(|e| format!("`trunk` {e}"))?;
+    let crown = match &form.crown {
+        CrownDef::Layers(layers) => {
+            for &[y, radius] in layers {
+                if !(0..=MAX_TREE_REACH).contains(&radius) {
+                    return Err(format!(
+                        "a layer's radius of {radius}: it's 0 to {MAX_TREE_REACH}"
+                    ));
+                }
+                if !(-MAX_TRUNK..=MAX_TRUNK).contains(&y) {
+                    return Err(format!(
+                        "a layer's `y` of {y}: it's -{MAX_TRUNK} to {MAX_TRUNK}"
+                    ));
+                }
+            }
+            Crown::Layers(layers.iter().map(|&[y, radius]| (y, radius)).collect())
+        }
+        CrownDef::Tiers(tiers) => {
+            let lowest = range(tiers.lowest, 0, MAX_TRUNK).map_err(|e| format!("`lowest` {e}"))?;
+            let most = MAX_TREE_REACH - tiers.wider_from.is_some() as i32;
+            if !(1..=most).contains(&tiers.widest) {
+                return Err(format!("`widest` of {}: it's 1 to {most}", tiers.widest));
+            }
+            Crown::Tiers {
+                lowest,
+                widest: tiers.widest,
+                wider_from: tiers.wider_from,
+            }
+        }
+    };
+    let top = match form.top {
+        TopDef::None => Top::None,
+        TopDef::Cross => Top::Cross,
+        TopDef::Spire => Top::Spire,
+    };
+    Ok(Trunk { trunk, crown, top })
+}
+
+/// A tree's shape from a structure made of its `log` and `leaves` blocks.
+fn bake_shaped(
+    form: &StructureFormDef,
+    namespace: &str,
+    content: &Content,
+    log: BlockState,
+    leaves: BlockState,
+) -> Result<ShapedTree, String> {
+    let id = super::qualify(&form.structure, namespace)
+        .map_err(|error| format!("`structure`: {error}"))?;
+    let structure = (content.structure(&id))
+        .ok_or_else(|| format!("`structure`: there's no structure `{id}`"))?;
+    if !structure.block_entities.is_empty() {
+        return Err(format!(
+            "`{id}` has block entities, which a tree's blocks can't"
+        ));
+    }
+    let size = structure.size;
+    let root = match form.root {
+        None => IVec3::new(size.x / 2, 0, size.z / 2),
+        Some([x, z]) if x < size.x as u32 && z < size.z as u32 => IVec3::new(x as i32, 0, z as i32),
+        Some([x, z]) => {
+            return Err(format!(
+                "a `root` of [{x}, {z}]: `{id}` is {} by {} blocks, counted from 0",
+                size.x, size.z
+            ));
+        }
+    };
+    let block = |state: BlockState| content.state(state).block;
+    let mut parts: Vec<ShapedPart> = Vec::new();
+    for &(pos, state) in &structure.blocks {
+        if state.is_air() {
+            continue;
+        }
+        let is_log = block(state) == block(log);
+        if !is_log && block(state) != block(leaves) {
+            return Err(format!(
+                "`{id}` has `{}` at {pos}: a tree is only its `log` and `leaves` blocks",
+                content.block_of(state).id
+            ));
+        }
+        let offset = pos - root;
+        if offset.x.abs().max(offset.z.abs()) > MAX_TREE_REACH {
+            return Err(format!(
+                "`{id}` reaches further than {MAX_TREE_REACH} blocks from its `root`"
+            ));
+        }
+        parts.push((offset, state, is_log));
+    }
+    if !parts.iter().any(|part| part.0 == IVec3::ZERO && part.2) {
+        return Err(format!(
+            "`{id}` has no log at its `root`, [{}, {}] of its bottom layer",
+            root.x, root.z
+        ));
+    }
+    let turns = if form.turn { 4 } else { 1 };
+    let turned = (0..turns).map(|turns: u8| {
+        (parts.iter())
+            .map(|&(pos, state, log)| {
+                let pos = (0..turns).fold(pos, |p, _| IVec3::new(-p.z, p.y, p.x));
+                (pos, content.turned(state, turns), log)
+            })
+            .collect()
+    });
+    Ok(ShapedTree {
+        limbs: Limbs::of(&parts),
+        turned: turned.collect(),
     })
 }
 
@@ -471,13 +646,23 @@ mod tests {
         }
     }
 
+    fn trunk(form: &TreeForm) -> &Trunk {
+        match &form.shape {
+            TreeShape::Trunk(trunk) => trunk,
+            other => panic!("{other:?}"),
+        }
+    }
+
     #[test]
     fn the_fixture_trees_name_their_blocks_and_forms() {
         let spruce = tree(fixture(), "fixture:spruce");
         let log = [("wood", "fixture:spruce"), ("axis", "y")];
         assert_eq!(spruce.log, block_with("log", &log));
         assert_eq!(spruce.forms.len(), 1);
-        assert_eq!(spruce.forms[0].top, Top::Spire);
+        assert_eq!(trunk(&spruce.forms[0]).top, Top::Spire);
+        // With only trunks, every log and leaf is in the one state.
+        assert_eq!(spruce.logs, [spruce.log]);
+        assert_eq!(spruce.leaf_states, [spruce.leaves]);
         assert_eq!(spruce.reach(), 3);
         let oak = tree(fixture(), "fixture:oak");
         assert_eq!(oak.forms.len(), 2);
@@ -565,8 +750,132 @@ mod tests {
         );
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
         let mine = tree(&content, "test:mine");
-        assert_eq!(mine.forms[0].crown, Crown::Layers(vec![(-1, 2), (0, 1)]));
+        assert_eq!(
+            trunk(&mine.forms[0]).crown,
+            Crown::Layers(vec![(-1, 2), (0, 1)])
+        );
         assert_eq!(mine.forms[0].weight, 1);
+    }
+
+    /// A tree with one form, `form`, beside a structure `bent`: a trunk
+    /// that steps east and a branch west, on its side, with a leaf at its
+    /// end and one over the trunk.
+    fn shaped(form: &str, structure: &str) -> Content {
+        let tree = format!(
+            r#"{{ type: "tree", log: {{ block: "fixture:log" }}, leaves: {{ block: "fixture:leaves" }},
+                forms: [{form}] }}"#
+        );
+        Content::from_mods(test_mods(&[
+            ("features/mine.json5", &tree),
+            ("structures/bent.json5", structure),
+        ]))
+    }
+
+    const BENT: &str = r#"{
+        key: { ".": "air", "|": "fixture:log[axis=y]", "-": "fixture:log[axis=x]",
+               "o": "fixture:leaves" },
+        layers: [["..|."], ["o-|."], ["  .|"], ["   o"]],
+    }"#;
+
+    #[test]
+    fn a_tree_takes_its_shape_from_a_structure() {
+        let content = shaped("{ structure: \"bent\", weight: 3 }", BENT);
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        let mine = tree(&content, "test:mine");
+        assert_eq!(mine.forms[0].weight, 3);
+        let TreeShape::Structure(shape) = &mine.forms[0].shape else {
+            panic!("{mine:?}");
+        };
+        // The root is the bottom layer's middle; air is left out.
+        let log = |axis| {
+            let log = content.block("fixture:log").unwrap();
+            log.state(&[("axis", axis)]).unwrap()
+        };
+        let leaves = content.default_state("fixture:leaves").unwrap();
+        let parts = [
+            (IVec3::ZERO, log("y"), true),
+            (IVec3::new(-2, 1, 0), leaves, false),
+            (IVec3::new(-1, 1, 0), log("x"), true),
+            (IVec3::new(0, 1, 0), log("y"), true),
+            (IVec3::new(1, 2, 0), log("y"), true),
+            (IVec3::new(1, 3, 0), leaves, false),
+        ];
+        assert_eq!(shape.turned[0], parts);
+        let limbs = Limbs {
+            height: 3,
+            reach: 1,
+            hold: 2,
+        };
+        assert_eq!(shape.limbs, limbs);
+        assert_eq!(mine.reach(), 2);
+        // Turned, east goes south, and a log on its side with it.
+        assert_eq!(shape.turned.len(), 4);
+        assert_eq!(shape.turned[1][2], (IVec3::new(0, 1, -1), log("z"), true));
+        assert_eq!(shape.turned[1][4], (IVec3::new(0, 2, 1), log("y"), true));
+        assert_eq!(shape.turned[2][2], (IVec3::new(1, 1, 0), log("x"), true));
+        // Any of its blocks' states may be in it.
+        assert_eq!(mine.logs.len(), 9);
+        assert!(mine.logs.contains(&log("z")));
+
+        let still = shaped("{ structure: \"bent\", root: [2, 0], turn: false }", BENT);
+        let TreeShape::Structure(shape) = &tree(&still, "test:mine").forms[0].shape else {
+            panic!();
+        };
+        assert_eq!(shape.turned, [parts]);
+    }
+
+    #[test]
+    fn a_shape_that_isnt_a_tree_is_an_error() {
+        let wide = r#"{ key: { "|": "fixture:log" }, layers: [["||||||||||||"]] }"#;
+        let stone = r#"{ key: { "|": "fixture:log", "s": "fixture:stone" }, layers: [["s|"]] }"#;
+        for (form, structure, error) in [
+            (r#"{ structure: "gone" }"#, BENT, "there's no structure"),
+            (
+                r#"{ structure: "bent", root: [0, 0] }"#,
+                BENT,
+                "no log at its `root`",
+            ),
+            (
+                r#"{ structure: "bent", root: [4, 0] }"#,
+                BENT,
+                "a `root` of [4, 0]",
+            ),
+            (
+                r#"{ structure: "bent", weight: 0 }"#,
+                BENT,
+                "a `weight` of 0",
+            ),
+            (
+                r#"{ structure: "bent", trunk: [1, 2] }"#,
+                BENT,
+                "has no `trunk`",
+            ),
+            (r#"{ structure: "bent" }"#, wide, ""),
+            (
+                r#"{ structure: "bent", root: [0, 0] }"#,
+                wide,
+                "reaches further than 8",
+            ),
+            (r#"{ structure: "bent" }"#, stone, "`fixture:stone`"),
+            ("{ trunk: [1, 2] }", BENT, "missing field `crown`"),
+            (
+                "{ trunk: [1, 2], crown: { layers: [] }, turn: true }",
+                BENT,
+                "has no `turn`",
+            ),
+            ("{}", BENT, "a form needs"),
+            ("{ structur: \"bent\" }", BENT, "structur"),
+        ] {
+            let errors = shaped(form, structure).errors;
+            if error.is_empty() {
+                assert!(errors.is_empty(), "{form}: {errors:?}");
+            } else {
+                assert!(
+                    errors.iter().any(|e| e.contains(error)),
+                    "{form}: {errors:?}"
+                );
+            }
+        }
     }
 
     /// A form reaches as far as its widest layer or tier, and a top's

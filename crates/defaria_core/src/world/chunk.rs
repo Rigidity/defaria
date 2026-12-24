@@ -68,20 +68,37 @@ pub struct Chunk {
     pub trees: Vec<TreePiece>,
 }
 
-/// A tree feature instance. Its trunk is one upright column, even when
-/// the feature uses a sideways-facing log state.
+/// A tree feature instance. The trunk of most is one upright column, even
+/// when the feature uses a sideways-facing log state. A shaped tree's
+/// logs are wherever its pieces say ([`TreePiece::logs`]).
 #[derive(Reflect, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Stem {
     pub feature: String,
     pub root: IVec3,
+    /// How tall its trunk is, or how high a shaped tree's highest log is
+    /// over its root, and one more.
     pub height: i32,
+    /// For a shaped tree, how far its leaves may be from one of its logs
+    /// and stay up. 0 for a tree with an upright trunk, whose leaves hang
+    /// from the trunk level with them.
+    pub hold: u8,
+    /// How far sideways a shaped tree's logs are from its root, at most. 0
+    /// for an upright trunk.
+    pub reach: u8,
     /// Scripted growth uses the same tick that seeded the crown.
     /// Terrain trees have no growth tick, even in newly loaded chunks.
     pub grown_at: Option<u64>,
 }
 
 impl Stem {
-    pub fn is_log(&self, pos: IVec3) -> bool {
+    /// Whether its logs are wherever its pieces say, rather than one
+    /// upright column.
+    pub fn is_shaped(&self) -> bool {
+        self.hold > 0
+    }
+
+    /// Whether `pos` is in the column of an upright trunk.
+    pub(super) fn in_trunk(&self, pos: IVec3) -> bool {
         self.root.xz() == pos.xz() && (0..self.height).contains(&pos.y.saturating_sub(self.root.y))
     }
 }
@@ -91,6 +108,20 @@ impl Stem {
 pub struct TreePiece {
     pub stem: Stem,
     pub parts: std::collections::BTreeSet<u16>,
+    /// Which of `parts` are logs, if it's a shaped tree. Empty for one
+    /// with an upright trunk, whose logs are those in its column.
+    pub logs: std::collections::BTreeSet<u16>,
+}
+
+impl TreePiece {
+    /// Whether the part at world position `pos`, voxel `index` here, is a
+    /// log.
+    pub fn is_log(&self, index: u16, pos: IVec3) -> bool {
+        match self.stem.is_shaped() {
+            true => self.logs.contains(&index),
+            false => self.stem.in_trunk(pos),
+        }
+    }
 }
 
 /// How damaged the block in a voxel is, as a share of
@@ -497,6 +528,26 @@ impl Chunk {
             .map(|piece| &piece.stem)
     }
 
+    /// The trees the voxel at world position `pos`, in this chunk, is part
+    /// of, each with whether it's one of its logs.
+    pub fn tree_parts_at(&self, pos: IVec3) -> impl Iterator<Item = (&Stem, bool)> {
+        let index = Self::index_of(super::ChunkCoord::split(pos).1) as u16;
+        (self.trees.iter())
+            .filter(move |piece| piece.parts.contains(&index))
+            .map(move |piece| (&piece.stem, piece.is_log(index, pos)))
+    }
+
+    /// Makes the voxel at `local` one of `stem`'s logs. A tree with an
+    /// upright trunk knows its own.
+    pub fn mark_log(&mut self, local: IVec3, stem: &Stem) {
+        self.mark_tree(local, stem);
+        if stem.is_shaped()
+            && let Some(piece) = self.trees.iter_mut().find(|p| p.stem == *stem)
+        {
+            piece.logs.insert(Self::index_of(local) as u16);
+        }
+    }
+
     pub fn mark_tree(&mut self, local: IVec3, stem: &Stem) {
         let index = Self::index_of(local) as u16;
         // A new planting had room for the whole stem. On leaves in
@@ -510,6 +561,7 @@ impl Chunk {
                     && piece.stem.grown_at != stem.grown_at
                 {
                     piece.parts.remove(&index);
+                    piece.logs.remove(&index);
                 }
                 !piece.parts.is_empty()
             });
@@ -520,6 +572,7 @@ impl Chunk {
             self.trees.push(TreePiece {
                 stem: stem.clone(),
                 parts: [index].into(),
+                logs: default(),
             });
         }
     }
@@ -527,6 +580,7 @@ impl Chunk {
     fn forget_tree(&mut self, index: usize) {
         self.trees.retain_mut(|tree| {
             tree.parts.remove(&(index as u16));
+            tree.logs.remove(&(index as u16));
             !tree.parts.is_empty()
         });
     }

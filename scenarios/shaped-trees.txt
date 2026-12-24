@@ -1,0 +1,40 @@
+# Trees with shapes of their own, on the test mods' planet of them: bent
+# oaks, in a structure's shape turned each way. Their branches should
+# join their trunks, none should be cut off at a chunk's edge, and one
+# felled with an axe should go whole, branches and all, its leaves after
+# it.
+# Run: cargo headless scenarios/shaped-trees.txt
+mods test-mods
+planet fixture:trees
+camera 84 32 72 0 -12
+settle
+screenshot target/scenarios/shaped-trees/0-forest.png
+wait 1
+camera 84 29.5 63 32 -14
+settle
+screenshot target/scenarios/shaped-trees/1-bent-oak.png
+wait 1
+camera 72 28 42 -40 -5
+settle
+screenshot target/scenarios/shaped-trees/2-oaks.png
+wait 1
+# Fell that one, in survival, with an axe.
+give axe[head=iron] 1
+hotbar 1 axe[head=iron]
+camera 79.5 25.5 36.5 0 0
+wait 2
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+hold Digit1 1
+wait 30
+hold MouseLeft 200
+wait 2
+hold KeyC 1
+wait 1
+camera 72 28 42 -40 -5
+wait 6
+screenshot target/scenarios/shaped-trees/3-felled.png
+wait 240
+screenshot target/scenarios/shaped-trees/4-decayed.png
+wait 1

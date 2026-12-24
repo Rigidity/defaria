@@ -54,19 +54,82 @@ impl Voxels<'_, '_> {
             .flat_map(move |chunk| chunk.trees_at(local))
     }
 
+    /// The trees the voxel at `pos` is part of, each with whether it's one
+    /// of its logs.
+    pub fn tree_parts_at(&self, pos: IVec3) -> impl Iterator<Item = (&super::Stem, bool)> {
+        self.entity(ChunkCoord::split(pos).0)
+            .and_then(|entity| self.chunks.get(entity).ok())
+            .into_iter()
+            .flat_map(move |chunk| chunk.tree_parts_at(pos))
+    }
+
+    /// Whether the voxel at `pos` is one of `stem`'s logs.
+    pub fn is_log_of(&self, stem: &super::Stem, pos: IVec3) -> bool {
+        self.tree_parts_at(pos)
+            .any(|(owner, log)| log && owner == stem)
+    }
+
+    /// The logs `stem` still has in the loaded chunks, from the lowest up,
+    /// if it's a shaped tree, and the chunks it may have more in, which
+    /// aren't loaded.
+    pub fn logs_of(&self, stem: &super::Stem) -> (Vec<IVec3>, Vec<ChunkCoord>) {
+        let reach = IVec3::new(stem.reach.into(), 0, stem.reach.into());
+        let min = ChunkCoord::split(stem.root - reach).0.0;
+        let top = IVec3::Y * (stem.height - 1);
+        let max = ChunkCoord::split(stem.root + top + reach).0.0;
+        let (mut logs, mut missing) = (Vec::new(), Vec::new());
+        for x in min.x..=max.x {
+            for y in min.y..=max.y {
+                for z in min.z..=max.z {
+                    let coord = ChunkCoord(IVec3::new(x, y, z));
+                    let Some(trees) = self.trees(coord) else {
+                        missing.push(coord);
+                        continue;
+                    };
+                    for piece in trees.iter().filter(|piece| piece.stem == *stem) {
+                        logs.extend(
+                            (piece.logs.iter())
+                                .map(|&log| coord.origin() + Chunk::position_of(log as usize)),
+                        );
+                    }
+                }
+            }
+        }
+        logs.sort_unstable_by_key(|pos| (pos.y, pos.x, pos.z));
+        (logs, missing)
+    }
+
+    /// Records a log grown by a feature: see [`Self::mark_tree`].
+    pub fn mark_log(&mut self, pos: IVec3, stem: &super::Stem) {
+        self.mark_part(pos, stem, true);
+    }
+
     /// Records a part grown by a feature, never an ordinary placement.
     pub fn mark_tree(&mut self, pos: IVec3, stem: &super::Stem) {
+        self.mark_part(pos, stem, false);
+    }
+
+    fn mark_part(&mut self, pos: IVec3, stem: &super::Stem, log: bool) {
         let (coord, local) = ChunkCoord::split(pos);
         if let Some(mut chunk) = self.entity(coord).and_then(|e| self.chunks.get_mut(e).ok()) {
             // A new crown can claim an existing leaf without setting
             // its voxel. Cancel any deadline left by the previous cut.
             if let Some(changes) = &mut self.tree_changes
-                && !stem.is_log(pos)
+                && !(if stem.is_shaped() {
+                    log
+                } else {
+                    stem.in_trunk(pos)
+                })
                 && chunk.trees_at(local).next().is_some()
             {
                 changes.write(super::TreeChange::LeafSupported(pos));
             }
-            chunk.bypass_change_detection().mark_tree(local, stem);
+            let chunk = chunk.bypass_change_detection();
+            if log {
+                chunk.mark_log(local, stem);
+            } else {
+                chunk.mark_tree(local, stem);
+            }
         }
     }
 
@@ -221,7 +284,7 @@ impl Voxels<'_, '_> {
         }
         let before = chunk.at(local);
         if let Some(changes) = &mut self.tree_changes {
-            for stem in chunk.trees_at(local).filter(|stem| stem.is_log(pos)) {
+            for (stem, _) in chunk.tree_parts_at(pos).filter(|(_, log)| *log) {
                 changes.write(super::TreeChange::StemCut(stem.clone()));
             }
         }

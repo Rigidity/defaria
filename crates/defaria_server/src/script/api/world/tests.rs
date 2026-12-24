@@ -33,6 +33,13 @@ function on_use(block)
 end
 "#;
 
+/// Grows a tree with branches, in the shape of a structure.
+const BENDER: &str = r#"
+function on_use(block)
+    storage.placed = world.place_feature("fixture:bent_oak", block.pos)
+end
+"#;
+
 const GREEDY: &str = r#"
 function on_use(block)
     for i = 1, 5 do
@@ -186,6 +193,8 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ("blocks/robber.json5", &block.replace("SCRIPT", "robber")),
         ("scripts/robber.luau", ROBBER),
         ("scripts/planter.luau", PLANTER),
+        ("blocks/bender.json5", &block.replace("SCRIPT", "bender")),
+        ("scripts/bender.luau", BENDER),
         ("scripts/greedy.luau", GREEDY),
         ("scripts/far.luau", FAR),
         ("blocks/distant.json5", &block.replace("SCRIPT", "distant")),
@@ -359,6 +368,38 @@ fn regrowing_a_narrower_oak_only_supports_the_new_crown() {
             assert!(voxels.trees_at(shared).eq([current]));
         })
         .unwrap();
+}
+
+/// A shaped tree grows from a script too, its logs known for its own, and
+/// only with room for every one of them.
+#[test]
+fn a_placed_shaped_tree_needs_room_for_its_branches() {
+    let mut app = app();
+    use_at(&mut app, "test:bender");
+    assert_eq!(stored(&app, "placed"), Plain::Int(110));
+    let logs = app
+        .world_mut()
+        .run_system_once(|voxels: Voxels| {
+            let stem = voxels.trees_at(AT).next().unwrap();
+            let (logs, missing) = voxels.logs_of(stem);
+            assert!(missing.is_empty() && logs.iter().all(|log| voxels.is_log_of(stem, *log)));
+            logs
+        })
+        .unwrap();
+    assert_eq!(logs.len(), 18);
+    // Stone where its furthest log goes.
+    let furthest = logs
+        .iter()
+        .max_by_key(|log| (**log - AT).xz().abs().max_element());
+    let furthest = *furthest.unwrap();
+    let mut app = self::app();
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            voxels.set(furthest, state("fixture:stone"));
+        })
+        .unwrap();
+    use_at(&mut app, "test:bender");
+    assert_eq!(stored(&app, "placed"), Plain::Int(0));
 }
 
 #[test]

@@ -501,6 +501,8 @@ fn save_tree(piece: &TreePiece) -> Value {
         feature,
         root,
         height,
+        hold,
+        reach,
         grown_at,
     } = &piece.stem;
     let mut fields = vec![
@@ -513,6 +515,11 @@ fn save_tree(piece: &TreePiece) -> Value {
     ];
     if let Some(tick) = grown_at {
         fields.push(Value::Int(tick.cast_signed()));
+    }
+    if piece.stem.is_shaped() {
+        let logs = piece.logs.iter().map(|&i| Value::Int(i.into()));
+        let limbs = [*hold, *reach].map(|n| Value::Int(n.into()));
+        fields.push(Value::List(limbs.into_iter().chain(logs).collect()));
     }
     Value::List(fields)
 }
@@ -532,10 +539,23 @@ fn load_tree(data: Value, chunk: &Chunk) -> Option<TreePiece> {
     else {
         return None;
     };
-    let grown_at = match rest {
-        [] => None,
-        [Int(tick)] => Some(tick.cast_unsigned()),
+    let (grown_at, shape) = match rest {
+        [] => (None, None),
+        [Int(tick)] => (Some(tick.cast_unsigned()), None),
+        [List(shape)] => (None, Some(shape)),
+        [Int(tick), List(shape)] => (Some(tick.cast_unsigned()), Some(shape)),
         _ => return None,
+    };
+    let (hold, reach, logs) = match shape.map(Vec::as_slice) {
+        None => (0, 0, &[][..]),
+        Some([Int(hold), Int(reach), logs @ ..]) if *hold > 0 => (
+            u8::try_from(*hold).ok()?,
+            u8::try_from(*reach)
+                .ok()
+                .filter(|&reach| i32::from(reach) <= defaria_core::content::MAX_TREE_REACH)?,
+            logs,
+        ),
+        Some(_) => return None,
     };
     let root = IVec3::new(
         (*x).try_into().ok()?,
@@ -561,14 +581,29 @@ fn load_tree(data: Value, chunk: &Chunk) -> Option<TreePiece> {
             parts.insert(i as u16);
         }
     }
+    let mut standing = std::collections::BTreeSet::new();
+    for index in logs {
+        let Int(i) = index else { return None };
+        let i = u16::try_from(*i).ok()?;
+        if usize::from(i) >= CHUNK_VOLUME {
+            return None;
+        }
+        // Only of what's still part of it.
+        if parts.contains(&i) {
+            standing.insert(i);
+        }
+    }
     (!parts.is_empty()).then(|| TreePiece {
         stem: Stem {
             feature: id.clone(),
             grown_at,
             root,
             height,
+            hold,
+            reach,
         },
         parts,
+        logs: standing,
     })
 }
 
@@ -698,6 +733,8 @@ mod tests {
         chunk.set_at(pos, block("leaves"));
         for grown_at in [None, Some(0), Some(42)] {
             let stem = Stem {
+                hold: 0,
+                reach: 0,
                 feature: "fixture:oak".into(),
                 root: IVec3::ZERO,
                 height: 6,
@@ -711,6 +748,97 @@ mod tests {
             assert_eq!(fields.len(), if grown_at.is_some() { 7 } else { 6 });
             assert_eq!(load_tree(saved, &chunk).unwrap().stem, stem);
             assert_eq!(chunk.trees.len(), 1);
+        }
+    }
+
+    /// A shaped tree is saved with which of its parts are logs. One with a
+    /// trunk is written as it always was.
+    #[test]
+    fn a_shaped_tree_is_saved_with_its_logs() {
+        for grown_at in [None, Some(7)] {
+            let stem = Stem {
+                feature: "fixture:bent".into(),
+                root: IVec3::new(3, 2, 3),
+                height: 4,
+                hold: 3,
+                reach: 1,
+                grown_at,
+            };
+            let mut chunk = Chunk::default();
+            let (log, branch, leaf) = (stem.root, IVec3::new(4, 5, 3), IVec3::new(5, 5, 3));
+            for pos in [log, branch] {
+                chunk.set_at(pos, block("log"));
+                chunk.mark_log(pos, &stem);
+            }
+            chunk.set_at(leaf, block("leaves"));
+            chunk.mark_tree(leaf, &stem);
+            let names = names();
+            let (read, _) = decode(&encode(&chunk, 5, &names), &names).unwrap();
+            assert_eq!(read.trees, chunk.trees);
+            let parts: Vec<bool> = [log, branch, leaf]
+                .map(|pos| read.tree_parts_at(pos).next().unwrap().1)
+                .into();
+            assert_eq!(parts, [true, true, false]);
+
+            let mut trunk = Chunk::default();
+            trunk.set_at(log, block("log"));
+            trunk.mark_log(
+                log,
+                &Stem {
+                    hold: 0,
+                    reach: 0,
+                    ..stem
+                },
+            );
+            let Value::List(fields) = save_tree(&trunk.trees[0]) else {
+                unreachable!()
+            };
+            assert_eq!(fields.len(), 6 + usize::from(grown_at.is_some()));
+        }
+    }
+
+    /// What a shaped tree adds to its record is read only if it's whole. A
+    /// log that's gone since is left out.
+    #[test]
+    fn a_shaped_trees_broken_record_is_left_out() {
+        use Value::{Int, List};
+        let stem = Stem {
+            feature: "fixture:bent".into(),
+            root: IVec3::new(3, 2, 3),
+            height: 4,
+            hold: 3,
+            reach: 1,
+            grown_at: None,
+        };
+        let mut chunk = Chunk::default();
+        chunk.set_at(stem.root, block("log"));
+        chunk.mark_log(stem.root, &stem);
+        let List(fields) = save_tree(&chunk.trees[0]) else {
+            unreachable!()
+        };
+        let log = i64::from(*chunk.trees[0].logs.first().unwrap());
+        let read = |shape: Vec<Value>| {
+            let mut fields = fields.clone();
+            *fields.last_mut().unwrap() = List(shape);
+            load_tree(List(fields), &chunk)
+        };
+        let whole = read(vec![Int(3), Int(1), Int(log)]).unwrap();
+        assert_eq!(whole, chunk.trees[0]);
+        let gone = read(vec![Int(3), Int(1), Int(log), Int(log + 1)]).unwrap();
+        assert_eq!(gone, chunk.trees[0]);
+        let reach = i64::from(defaria_core::content::MAX_TREE_REACH);
+        for broken in [
+            vec![],
+            vec![Int(3)],
+            vec![Int(0), Int(1), Int(log)],
+            vec![Int(256), Int(1), Int(log)],
+            vec![Int(3), Int(-1), Int(log)],
+            vec![Int(3), Int(reach + 1), Int(log)],
+            vec![Int(3), Int(1), Int(-1)],
+            vec![Int(3), Int(1), Int(CHUNK_VOLUME as i64)],
+            vec![Int(3), Int(1), Value::Text("log".into())],
+        ] {
+            assert!(read(broken.clone()).is_none(), "{broken:?}");
         }
     }
 
