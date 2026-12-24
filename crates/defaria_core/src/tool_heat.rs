@@ -187,8 +187,8 @@ pub fn pace(
 mod tests {
     use super::*;
     use crate::{
-        mining::{CREATIVE_REPEAT, HIT_INTERVAL},
-        testing::test_content,
+        mining::CREATIVE_REPEAT,
+        testing::{HAND_INTERVAL, test_content},
     };
 
     /// Heats fully in 4 seconds of work, cools in 1, vents for 2, and is
@@ -270,7 +270,7 @@ mod tests {
         assert_eq!(at(1.0, 0.5, true), Some(CREATIVE_REPEAT));
         assert_eq!(
             pace(&content, None, None, false).unwrap().seconds,
-            HIT_INTERVAL
+            HAND_INTERVAL
         );
     }
 }

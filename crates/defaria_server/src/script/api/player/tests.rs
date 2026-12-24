@@ -20,8 +20,7 @@ use defaria_core::{
     physics::Body,
     player::player,
     script::{Caller, ScriptRuntime, ScriptSettings, Side, source::ScriptSources},
-    stats::MAX_HEALTH,
-    testing::{chunk_app, insert_chunk, test_mods},
+    testing::{MAX_HEALTH, chunk_app, insert_chunk, test_mods},
     world::{Chunk, Voxels},
 };
 

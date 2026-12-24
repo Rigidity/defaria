@@ -1,6 +1,6 @@
-//! Fall damage: a player who lands after falling more than [`SAFE_FALL`]
-//! blocks is hurt [`DAMAGE_PER_BLOCK`] for each block (or part of one)
-//! past it, so a fall of about 39 blocks kills a player with full health.
+//! Fall damage: a player who lands after falling further than is safe is
+//! hurt for each block (or part of one) past it, as the planet's player
+//! says (its `fall`, [`FallRules`]).
 //!
 //! How far a player fell is from the highest it was since it last stood,
 //! could fly (in creative) or was in a fluid, to where it landed: so a
@@ -12,15 +12,12 @@
 use bevy::prelude::*;
 
 use super::{Damage, DamageCause};
-use defaria_core::{fluid::FluidView, physics::Body, player::Player};
-
-/// The farthest a player falls unhurt, in blocks.
-pub const SAFE_FALL: f64 = 5.0;
-/// Health a fall takes for each block past [`SAFE_FALL`].
-pub const DAMAGE_PER_BLOCK: f32 = 3.0;
-/// How much of the body must be under a fluid for it to break a fall: a
-/// puddle doesn't, a pool half a block deep does.
-pub const FLUID_DEPTH: f64 = 0.25;
+use defaria_core::{
+    content::{Content, FallRules},
+    fluid::FluidView,
+    physics::Body,
+    player::Player,
+};
 
 /// How far a player has fallen, since it last stood, flew or was in a
 /// fluid, and the falls it landed from that haven't hurt it yet.
@@ -45,13 +42,24 @@ impl Fall {
     }
 
     /// Follows the player through a physics step that left it as `body`
-    /// and `player` are, in the world `fluids` sees.
-    pub fn after_step(&mut self, body: &Body, player: &Player, fluids: &FluidView) {
+    /// and `player` are, in the world `fluids` sees, by `rules`. Where
+    /// falls don't hurt, it only forgets.
+    pub fn after_step(
+        &mut self,
+        body: &Body,
+        player: &Player,
+        fluids: &FluidView,
+        rules: Option<&FallRules>,
+    ) {
+        let Some(rules) = rules else {
+            self.reset();
+            return;
+        };
         let y = body.position.y;
         let aabb = body.aabb();
         let in_fluid = fluids
             .immersion(body.position.x, body.position.z, aabb.min.y, aabb.max.y)
-            .is_some_and(|(_, depth)| depth >= FLUID_DEPTH);
+            .is_some_and(|(_, depth)| depth >= rules.fluid);
         // A creative player isn't hurt by falls, and one that switches to
         // survival mid-air falls from there.
         if player.flying || player.can_fly || in_fluid {
@@ -85,29 +93,33 @@ impl Fall {
 }
 
 /// The health a fall of `distance` blocks takes.
-pub fn fall_damage(distance: f64) -> f32 {
+pub fn fall_damage(rules: &FallRules, distance: f64) -> f32 {
     // A fall of a whole number of blocks, give or take rounding (feet
     // put somewhere in `f32`), counts as that many.
-    let past = (distance - SAFE_FALL - 1e-3).ceil().max(0.0);
-    past as f32 * DAMAGE_PER_BLOCK
+    let past = (distance - rules.safe - 1e-3).ceil().max(0.0);
+    past as f32 * rules.damage
 }
 
 /// Hurts each player for the falls it landed from.
 pub(super) fn hurt_by_falls(
+    content: Res<Content>,
     mut players: Query<(Entity, &mut Fall)>,
     mut damage: MessageWriter<Damage>,
 ) {
+    let Some(rules) = &content.player_rules().fall else {
+        return;
+    };
     for (entity, mut fall) in &mut players {
         if fall.landed.is_empty() {
             continue;
         }
         for distance in fall.take_landed() {
-            let amount = fall_damage(distance);
+            let amount = fall_damage(rules, distance);
             if amount > 0.0 {
                 damage.write(Damage {
                     target: entity,
                     amount,
-                    cause: DamageCause::Fall,
+                    cause: DamageCause::Fall(rules.death.clone()),
                 });
             }
         }
@@ -120,11 +132,16 @@ mod tests {
 
     use super::*;
     use defaria_core::{
-        content::{FULL_FLUID, block},
+        content::{FULL_FLUID, block, fixture},
         physics::STEP,
         player::tests::{app as player_app, floor, spawn},
         world::{Chunk, ChunkCoord, ChunkMap, VoxelFluid},
     };
+
+    /// The fixture's player's: 5 blocks are safe, and each past them takes 3.
+    fn rules() -> FallRules {
+        fixture().player_rules().fall.clone().unwrap()
+    }
 
     #[test]
     fn falls_past_five_blocks_hurt_a_block_at_a_time() {
@@ -140,7 +157,11 @@ mod tests {
             (38.0, 99.0),
             (38.5, 102.0),
         ] {
-            assert_eq!(fall_damage(distance), damage, "a fall of {distance}");
+            assert_eq!(
+                fall_damage(&rules(), distance),
+                damage,
+                "a fall of {distance}"
+            );
         }
     }
 
@@ -171,13 +192,15 @@ mod tests {
         player
     }
 
-    /// Follows `player`'s fall through the step just taken.
-    fn follow(app: &mut App, player: Entity) {
+    /// Follows `player`'s fall through the step just taken, by the
+    /// fixture's player's rules but breaking in `fluid` of its body.
+    fn follow(app: &mut App, player: Entity, fluid: f64) {
+        let rules = FallRules { fluid, ..rules() };
         app.world_mut()
             .run_system_once(
                 move |fluids: FluidView, mut players: Query<(&Body, &Player, &mut Fall)>| {
                     let (body, state, mut fall) = players.get_mut(player).unwrap();
-                    fall.after_step(body, state, &fluids);
+                    fall.after_step(body, state, &fluids, Some(&rules));
                 },
             )
             .unwrap();
@@ -185,14 +208,14 @@ mod tests {
 
     /// A player dropped from `height` blocks above the floor of
     /// [`world`]`(water)`, stepped until it's landed: how far it fell,
-    /// each time it landed.
-    fn drop(height: f64, water: u16) -> Vec<f64> {
+    /// each time it landed, where `fluid` of its body breaks a fall.
+    fn drop(height: f64, water: u16, fluid: f64) -> Vec<f64> {
         let mut app = world(water);
         let player = survivor(&mut app, DVec3::new(0.5, TOP as f64 + height, 0.5));
         let mut landed = Vec::new();
         for _ in 0..300 {
             app.update();
-            follow(&mut app, player);
+            follow(&mut app, player, fluid);
             landed.extend(
                 app.world_mut()
                     .get_mut::<Fall>(player)
@@ -207,20 +230,80 @@ mod tests {
 
     #[test]
     fn a_fall_is_measured_from_where_it_started_to_where_it_landed() {
-        let landed = drop(10.0, 0);
+        let landed = drop(10.0, 0, 0.25);
         assert_eq!(landed.len(), 1, "{landed:?}");
         // From where it was after the first step, which spawning it took.
         assert!((landed[0] - 10.0).abs() < 0.01, "{landed:?}");
     }
 
     /// A block of water breaks a fall onto the floor under it; a film too
-    /// shallow to swim in doesn't.
+    /// shallow to swim in doesn't, unless the player's falls say so much
+    /// is enough.
     #[test]
     fn water_breaks_a_fall_but_a_film_doesnt() {
-        assert_eq!(drop(30.0, 1000), Vec::<f64>::new());
-        let landed = drop(10.0, 100);
+        assert_eq!(drop(30.0, 1000, 0.25), Vec::<f64>::new());
+        let landed = drop(10.0, 100, 0.25);
         assert_eq!(landed.len(), 1, "{landed:?}");
         assert!((landed[0] - 10.0).abs() < 0.01, "{landed:?}");
+        assert_eq!(drop(10.0, 100, 0.03), Vec::<f64>::new());
+    }
+
+    /// How falls hurt, and what's said of one that kills, is the planet's
+    /// player's; with no `fall`, they don't, and aren't followed.
+    #[test]
+    fn falls_hurt_as_the_player_says() {
+        #[derive(Resource, Default)]
+        struct Hurts(Vec<(f32, DamageCause)>);
+        let hurts = |fall: &str| {
+            let content = defaria_core::testing::test_content(&[(
+                "patches/fixture/players/human.json5",
+                &format!("{{ fall: {fall} }}"),
+            )]);
+            let mut app = App::new();
+            app.insert_resource(content)
+                .init_resource::<Hurts>()
+                .add_message::<Damage>()
+                .add_systems(
+                    Update,
+                    (
+                        hurt_by_falls,
+                        |mut damage: MessageReader<Damage>, mut hurts: ResMut<Hurts>| {
+                            hurts.0 = (damage.read())
+                                .map(|damage| (damage.amount, damage.cause.clone()))
+                                .collect();
+                        },
+                    )
+                        .chain(),
+                );
+            let mut fall = Fall::default();
+            fall.land(4.0);
+            app.world_mut().spawn(fall);
+            app.update();
+            app.world_mut().remove_resource::<Hurts>().unwrap().0
+        };
+        let death = "{player} shattered";
+        assert_eq!(
+            hurts(&format!(r#"{{ safe: 2, damage: 10, death: "{death}" }}"#)),
+            [(20.0, DamageCause::Fall(death.into()))]
+        );
+        assert_eq!(
+            DamageCause::Fall(death.into()).death_message("Ada"),
+            "Ada shattered"
+        );
+        assert_eq!(hurts("null"), []);
+
+        let mut app = world(0);
+        let player = survivor(&mut app, DVec3::new(0.5, 200.0, 0.5));
+        app.update();
+        app.world_mut()
+            .run_system_once(
+                move |fluids: FluidView, mut players: Query<(&Body, &Player, &mut Fall)>| {
+                    let (body, state, mut fall) = players.get_mut(player).unwrap();
+                    fall.after_step(body, state, &fluids, None);
+                    assert_eq!(*fall, Fall::default());
+                },
+            )
+            .unwrap();
     }
 
     /// Going up and down by hand, as `after_step` sees it: a jump on flat
@@ -236,7 +319,7 @@ mod tests {
             body.position.y = y;
             body.on_ground = on_ground;
             world.get_mut::<Player>(player).unwrap().flying = flying;
-            follow(app, player);
+            follow(app, player, 0.25);
             app.world_mut()
                 .get_mut::<Fall>(player)
                 .unwrap()

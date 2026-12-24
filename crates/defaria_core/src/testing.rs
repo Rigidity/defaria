@@ -102,6 +102,14 @@ pub fn temp_folder(name: &str) -> std::path::PathBuf {
     path
 }
 
+/// The most health the fixture's player has, and the most weight they
+/// carry (`players/human.json5` in the test mods).
+pub const MAX_HEALTH: f32 = 100.0;
+pub const MAX_WEIGHT: f32 = 500.0;
+/// Their bare hand's damage and seconds between hits.
+pub const HAND_DAMAGE: f32 = 0.2;
+pub const HAND_INTERVAL: f32 = 0.25;
+
 /// How many of each item the fixture's kit (`kits/kit.json5` in the test
 /// mods) gives a new player.
 pub const KIT_COUNT: u32 = 32;

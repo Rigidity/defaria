@@ -46,9 +46,6 @@ use crate::{
     world::{FLUID_STEPS, VoxelBlock, VoxelFluid, Voxels, filled, fluid_step, fluid_surface},
 };
 
-/// How far away, in blocks, you can break or place.
-pub const REACH: f32 = 8.0;
-
 /// A block a ray ran into.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Hit {
@@ -244,10 +241,11 @@ pub fn fluid_shape<'c>(
 }
 
 /// The block or fluid under the crosshair of a camera at `transform`,
-/// within [`REACH`], aiming at fluid.
+/// within the player's reach, aiming at fluid.
 pub fn fluid_target(transform: &Transform, content: &Content, voxels: &Voxels) -> Option<Hit> {
     let ray = Ray3d::new(transform.translation, transform.forward());
-    raycast(ray, REACH, |pos| match voxels.get_with_fluid(pos) {
+    let reach = content.player_rules().reach;
+    raycast(ray, reach, |pos| match voxels.get_with_fluid(pos) {
         Some((state, partial)) => fluid_shape(content, state, partial, &around(voxels, pos)),
         None => Cow::Borrowed(&[][..]),
     })
@@ -265,20 +263,23 @@ fn camera_ray(transform: &Transform) -> Ray3d {
     Ray3d::new(transform.translation, transform.forward())
 }
 
-/// The block under the crosshair of a camera at `transform`, within
-/// [`REACH`].
+/// The block under the crosshair of a camera at `transform`, within the
+/// player's reach ([`Content::player_rules`]).
 pub fn crosshair_target(transform: &Transform, content: &Content, voxels: &Voxels) -> Option<Hit> {
-    raycast(camera_ray(transform), REACH, |pos| {
+    let reach = content.player_rules().reach;
+    raycast(camera_ray(transform), reach, |pos| {
         target_at(content, voxels, pos).boxes
     })
 }
 
 /// The first block under the crosshair of a camera at `transform`, within
-/// [`REACH`], that a thing lying in the world could be behind: the first
-/// box the ray meets that collides (`Content::collision`), so a plant or
-/// a tuft, which it passes through, doesn't hide what lies in it.
+/// the player's reach, that a thing lying in the world could be behind:
+/// the first box the ray meets that collides (`Content::collision`), so a
+/// plant or a tuft, which it passes through, doesn't hide what lies in
+/// it.
 pub fn solid_target(transform: &Transform, content: &Content, voxels: &Voxels) -> Option<Hit> {
-    raycast(camera_ray(transform), REACH, |pos| {
+    let reach = content.player_rules().reach;
+    raycast(camera_ray(transform), reach, |pos| {
         voxels.get(pos).map_or(Cow::Borrowed(&[][..]), |state| {
             if content.reads_around(state) {
                 content.collision(state, &around(voxels, pos))

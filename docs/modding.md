@@ -64,6 +64,7 @@ assets/mods/<folder>/
   planets/           worlds: their ground, seas, land, sky, weather, and the features they place
   structures/        saved boxes of blocks that structure features place
   kits/              what a new player starts with
+  players/           the rules players play by: health, reach, falls
   cracks/            the cracks drawn on a block being mined
   stats/             survival stats beside health
   patches/           changes to other mods' definitions, see Patches
@@ -834,9 +835,10 @@ stats: { capacity: { base: 500, stat: "conductivity", materials: { metal: 1 }, d
 Weights are on a gameplay scale, not real masses: they're there to
 decide how much a player carries, so the range is squeezed (gold isn't
 eight times stone) and small things weigh more than their size would
-say. A player carries at most **500** (in survival; creative has no
-limit), a hard limit: what doesn't fit is refused. Gear and bags will
-raise it. Against that:
+say. The base game's player carries at most **500** (its
+[`max_weight`](#players); in survival, as creative has no limit), a hard
+limit: what doesn't fit is refused. Gear and bags will raise it. Against
+that:
 
 | What | Weight |
 |---|---|
@@ -1465,7 +1467,8 @@ a time, so a block takes as many either way. Each half of a voxel of two
 A block that needs a tool takes damage only from one of that kind, of its
 level or more: a hand, another tool or too low a level does nothing at
 all. One that needs none breaks by hand or with anything held, each hit
-taking 0.2 off its hardness. (A creative player breaks any block at once.)
+taking what the player's [`hand`](#players) does (0.2) off its hardness.
+(A creative player breaks any block at once.)
 
 Which tool a block needs comes from what it's made of:
 
@@ -2058,7 +2061,8 @@ kind:
   out per state like `stats`, whose stat is `tool_damage`:
   `{ materials: { head: 1 }, default: 0.35 }` is the head material's, or
   0.35 for one without it.
-- **`interval`**: seconds between hits (default 0.25), 0.05 to 5.
+- **`interval`**: seconds between hits, 0.05 to 5 (default: a bare
+  [hand's](#players), 0.25).
 - **`level`**: what it counts as against the level a block needs
   (default 0). An attribute, whose stat is `tool_level`.
 - **`durability`**: how much use it has in it (see below). An attribute,
@@ -2772,7 +2776,9 @@ reported, naming the field, and left out.
 A planet also picks, by id, what a new player starts with there
 (**`kit`**, from [`kits/`](#kits)) and the cracks drawn on a block
 being mined (**`cracks`**, from [`cracks/`](#cracks)). Left out, new
-players start with nothing, and mining shows no cracks. Naming one
+players start with nothing, and mining shows no cracks. The rules players
+play by there, their health, reach and the like, are its **`player`**,
+from [`players/`](#players), which it has to name. Naming one
 that isn't there is an error, and the planet doesn't load. A server
 tells the clients that join which planet its world is on. Its
 **`atmosphere`** (air, temperature, radiation changing players' stats)
@@ -2783,6 +2789,7 @@ is under [Hazards](#hazards), and its **`music`** under
 // planets/home.json5
 {
   kit: "kit",                       // what new players start with (kits/)
+  player: "human",                  // the rules players play by (players/)
   cracks: "mining",                 // the cracks drawn as blocks are mined (cracks/)
   sky: { ... },                     // its days and colours, below
   weather: { ... },                 // optional: how it rains, below
@@ -3692,6 +3699,45 @@ names it in its `kit`.
 has `count` (default 1) of each. `properties` are the item's, as in a
 recipe's outputs.
 
+## Players
+
+`players/<name>.json5`: the rules a player plays by, on a planet that
+names it in its `player`. Every planet names one; several can name the
+same.
+
+```json5
+// players/human.json5
+{
+  health: { max: 100, regen: { delay: 8, rate: 1 } },
+  max_weight: 500,
+  reach: 8,
+  hand: { damage: 0.2, interval: 0.25 },
+  fall: { safe: 5, damage: 3, fluid: 0.25, death: "{player} hit the ground too hard" },
+}
+```
+
+- **`health`**: `max` is the most they have, and what they start and
+  respawn with. `regen` is how it comes back on its own: `delay` seconds
+  after they were last hurt, `rate` of it a second, once a second (while
+  the [stats](#stats) with `heals` let it). Left out, it doesn't.
+- **`max_weight`**: the most a survival player carries, on the scale of
+  items' [weights](#weight).
+- **`reach`**: how far from their eyes they break, place, use and pick
+  things up, in blocks, over 0 to 32.
+- **`hand`**: mining with nothing in hand, or a block that needs no tool
+  with anything: how much hardness each hit takes (`damage`), and the
+  seconds between hits (`interval`, 0.05 to 5), which is also a
+  [tool](#items)'s that doesn't say.
+- **`fall`**: how falls hurt a survival player: not at all up to `safe`
+  blocks, then `damage` health for each block, or part of one, past it. A
+  fluid breaks a fall once `fluid` of their body is under it, from 0 (any)
+  to 1 (all). `death` is what everyone is told if one kills them,
+  `{player}` their name (default `"{player} died"`). Left out, falls don't
+  hurt.
+
+A player who was saved with more health than their planet's `max` comes
+back with `max`. How a player moves is the engine's.
+
 ## Cracks
 
 `cracks/<name>.json5`: the images drawn over a block being mined, on a
@@ -3746,8 +3792,8 @@ with the player.
   moving), `jumping` each jump, `mining` each second of hits that damage a block (a
   hit counts for the time to the next).
   Negative drains it. Each is 0 unless given.
-- `heals`: health comes back on its own (a point a second, once the
-  player hasn't been hurt for 8 seconds) only while this stat is above
+- `heals`: health comes back on its own (as the player's
+  [`regen`](#players) says) only while this stat is above
   `above`, each point using `cost` of it: the player has to be fed to
   heal. With several such stats, all must be above. With none, health
   comes back for free. Default: the stat has no say in health.

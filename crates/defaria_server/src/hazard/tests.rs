@@ -11,8 +11,8 @@ use defaria_core::{
     day::WorldTime,
     net::{ClientLink, link},
     player::{Look, player},
-    stats::MAX_HEALTH,
     stats::Stats,
+    testing::MAX_HEALTH,
     world::VoxelBlock,
     world::Voxels,
 };

@@ -984,6 +984,10 @@ relative path.
   item in hand (`crates/defaria_client/src/input/dropping.rs`), Ctrl+Q
   the stack, and dragging an entry out of the inventory screen's panel
   throws it (`ClientMessage::Drop`).
+- The rules players play by: `crates/defaria_core/src/content/player.rs`
+  is `players/` in a mod (health, healing, carry weight, reach, bare
+  hands, falls), which each planet names. Read them only through
+  `Content::player_rules`.
 - Stats: `crates/defaria_core/src/stats.rs` is a player's `Stats` (a
   value and a most of health, the engine's own, and of each stat mods
   define in `stats/`, `content::StatKind`: hunger, temperature and the

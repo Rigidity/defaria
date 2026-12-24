@@ -1,7 +1,7 @@
 //! Parses the definition files and resolves the references between them,
 //! in dependency order: categories, network kinds, materials, textures,
-//! models, blocks (the shapes' with them), items, recipes, reactions, features, biomes, planets,
-//! kits, stats, quests and clues.
+//! models, blocks (the shapes' with them), items, recipes, reactions,
+//! features, biomes, players, planets, kits, stats, quests and clues.
 //!
 //! Each definition that fails is reported once, naming its file, and left
 //! out; definitions referring to it then fail with "no such …".
@@ -135,6 +135,7 @@ use super::{
     machine::{bake_machine_items, check_tank_fluids},
     next,
     planet::{bake_biome, bake_planet},
+    player::check_player,
     quest::bake_quests,
     reaction::bake_reaction,
     recipe::bake_recipe,
@@ -146,8 +147,9 @@ use block::add_block;
 use categories::add_categories;
 use conduit::add_networks;
 use item::add_items;
-pub(super) use material::check_tool_kind;
+pub(super) use item::check_interval;
 use material::material;
+pub(super) use material::{check_amount, check_tool_kind};
 use model::model;
 use parse::{Patches, is_patch, parse_file, read_patch};
 pub use texture::MAX_TILES;
@@ -188,6 +190,7 @@ struct Defs {
     biomes: Vec<Def<BiomeDef>>,
     planets: Vec<Def<PlanetDef>>,
     kits: Vec<Def<KitDef>>,
+    players: Vec<Def<PlayerDef>>,
     cracks: Vec<Def<CracksDef>>,
     stats: Vec<Def<StatDef>>,
     quests: Vec<Def<QuestDef>>,
@@ -366,6 +369,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         crack_sets,
         cracks: Vec::new(),
         kits: BTreeMap::new(),
+        players: BTreeMap::new(),
         stats: Vec::new(),
         quests: Vec::new(),
         clues: Vec::new(),
@@ -606,7 +610,16 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             Err(error) => report(&def.file, Err(error)),
         }
     }
-    // A planet's kit and cracks load after it, so they're checked now.
+    for def in &defs.players {
+        match check_player(&def.def) {
+            Ok(()) => {
+                content.players.insert(def.id.clone(), def.def.clone());
+            }
+            Err(error) => report(&def.file, Err(error)),
+        }
+    }
+    // A planet's kit, player and cracks load after it, so they're checked
+    // now.
     let mut kept = Vec::new();
     for (planet, def) in std::mem::take(&mut content.planets).into_iter().zip(
         defs.planets
@@ -620,6 +633,10 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
                     .kit
                     .as_ref()
                     .filter(|id| !content.kits.contains_key(*id)),
+            ),
+            (
+                "player",
+                Some(&planet.player).filter(|id| !content.players.contains_key(*id)),
             ),
             (
                 "cracks",

@@ -300,7 +300,8 @@ pub enum ServerMessage {
     /// command sets it. The client counts on from it in between.
     Time(u64),
     /// The world's planet, by id: sent as the client joins, which plays
-    /// with that planet's sky, kit and cracks (`Content::set_planet`).
+    /// with that planet's sky, player's rules, kit and cracks
+    /// (`Content::set_planet`).
     Planet(String),
     /// How hard it's raining (`weather::Weather::rain`, 0 for not at
     /// all): sent as the client joins and whenever it changes.

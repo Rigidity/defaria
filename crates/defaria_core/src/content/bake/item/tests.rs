@@ -297,8 +297,9 @@ fn tools() {
     assert_eq!((pick.durability, pick.wear), (Some(100 * each), each / 2));
     let multi = tool("test:multi");
     assert!(multi.is("pickaxe") && multi.is("shovel") && !multi.is("axe"));
-    // The defaults.
-    assert_eq!((multi.level, multi.interval), (0.0, 0.25));
+    // The defaults: it hits as often as a bare hand.
+    let hand = content.player_rules().hand.interval;
+    assert_eq!((multi.level, multi.interval), (0.0, hand));
     assert_eq!((multi.durability, multi.wear), (None, each));
 
     for (tool, error) in [

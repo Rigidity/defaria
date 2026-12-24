@@ -24,8 +24,8 @@ use defaria_core::{
     net::{ClientLink, ServerMessage, link},
     player::player,
     script::{ScriptSettings, Side, source::ScriptSources},
-    stats::{MAX_HEALTH, Stats},
-    testing::{chunk_app, insert_chunk, test_mods},
+    stats::Stats,
+    testing::{MAX_HEALTH, chunk_app, insert_chunk, test_mods},
     world::Chunk,
 };
 
@@ -166,7 +166,7 @@ fn players_joining_leaving_and_dying_are_heard() {
     app.world_mut().write_message(Damage {
         target: ada,
         amount: 2.0 * MAX_HEALTH,
-        cause: DamageCause::Fall,
+        cause: DamageCause::Fall("{player} hit the ground too hard".into()),
     });
     frames(&mut app, 3);
     assert_eq!(stored(&app, "died"), Some(Value::Int(1)));
@@ -179,7 +179,7 @@ fn on_damage_changes_or_cancels_damage() {
     app.world_mut().write_message(Damage {
         target: ada,
         amount: 30.0,
-        cause: DamageCause::Fall,
+        cause: DamageCause::Fall("{player} hit the ground too hard".into()),
     });
     frames(&mut app, 2);
     assert_eq!(stored(&app, "cause"), Some(Value::Text("fall".into())));
@@ -293,7 +293,7 @@ fn damage_that_isnt_taken_isnt_asked_about() {
     app.world_mut().write_message(Damage {
         target: ada,
         amount: 30.0,
-        cause: DamageCause::Fall,
+        cause: DamageCause::Fall("{player} hit the ground too hard".into()),
     });
     frames(&mut app, 2);
     assert_eq!(stored(&app, "cause"), None);

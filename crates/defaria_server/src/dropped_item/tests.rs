@@ -297,6 +297,27 @@ fn only_using_the_item_itself_picks_it_up() {
     assert_eq!(held(&app), 0);
 }
 
+/// How far off the server lets a player pick something up is their reach,
+/// and a little: one with a longer reach than the fixture's takes an item
+/// from where [`only_using_the_item_itself_picks_it_up`] can't.
+#[test]
+fn picking_up_goes_by_the_players_reach() {
+    let mut app = app(None);
+    let mut content = app.world_mut().resource_mut::<Content>();
+    content.players.get_mut("fixture:human").unwrap().reach = 12.0;
+    let player = player_at(&mut app, DVec3::new(4.5, 45.0, 14.5), Inventory::new());
+    drop(
+        &mut app,
+        ItemStack::new(lamp(), 1),
+        DVec3::new(4.5, 45.0, 2.5),
+    );
+    let on_it = Vec3::new(4.5, 45.1, 2.5);
+    use_at(&mut app, player, Vec3::new(4.5, 46.62, 4.5), on_it);
+    app.update();
+    let held = app.world().get::<Inventory>(player).unwrap().count(lamp());
+    assert_eq!(held, 1);
+}
+
 /// One left lying long enough is gone.
 #[test]
 fn items_go_after_their_lifetime() {

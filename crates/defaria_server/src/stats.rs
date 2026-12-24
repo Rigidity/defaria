@@ -6,9 +6,10 @@
 //!   fall ([`fall`]) or a command, and later creatures, lava, the cold. It
 //!   takes health from a survival player who's alive; creative players
 //!   aren't hurt.
-//! - **Health comes back** on its own, [`REGEN_AMOUNT`] every
-//!   [`REGEN_INTERVAL`] seconds once a survival player hasn't been hurt
-//!   for [`REGEN_DELAY`], while they're fed: while each stat with
+//! - **Health comes back** on its own, as the planet's player says (its
+//!   `health.regen`): its `rate` a second, taken once each
+//!   [`REGEN_INTERVAL`], once a survival player hasn't been hurt
+//!   for its `delay`, while they're fed: while each stat with
 //!   `heals` (hunger) is above its `above`, which each health uses
 //!   `cost` of. With no such stat, it comes back for free.
 //! - **Mods' stats** (`stats/`, `content::StatKind`) change by their
@@ -47,13 +48,9 @@ use defaria_core::{
 use exertion::Exertion;
 use fall::Fall;
 
-/// Seconds after being hurt before health starts coming back.
-pub const REGEN_DELAY: f32 = 8.0;
-/// Seconds between each [`REGEN_AMOUNT`] of health coming back.
+/// Seconds between each time health comes back, that many seconds' worth
+/// at once, so a client is sent it at most this often.
 pub const REGEN_INTERVAL: f32 = 1.0;
-/// Health that comes back each [`REGEN_INTERVAL`]: from nothing to full
-/// in under two minutes.
-pub const REGEN_AMOUNT: f32 = 1.0;
 /// Seconds between each change of the mods' stats: each changes by its
 /// `rate` (a second's worth) at once, so a client is sent them at most
 /// this often.
@@ -157,8 +154,9 @@ impl HazardChanges {
 /// What took a player's health, which says how they died.
 #[derive(Reflect, Debug, Clone, PartialEq, Eq)]
 pub enum DamageCause {
-    /// Landing too hard.
-    Fall,
+    /// Landing too hard: the planet's player's `fall.death`, with
+    /// `{player}` for the player's name.
+    Fall(String),
     /// A server command (`health`).
     Command,
     /// A mod's stat at none: its `at_none.death`, with `{player}` for the
@@ -178,7 +176,7 @@ impl DamageCause {
     /// script's own words.
     pub fn name(&self) -> &str {
         match self {
-            DamageCause::Fall => "fall",
+            DamageCause::Fall(_) => "fall",
             DamageCause::Command => "command",
             DamageCause::Stat(_) => "stat",
             DamageCause::Contact(_) => "contact",
@@ -189,9 +187,8 @@ impl DamageCause {
     /// How someone called `name` died of it, to tell everyone.
     pub fn death_message(&self, name: &str) -> String {
         match self {
-            DamageCause::Fall => format!("{name} hit the ground too hard"),
             DamageCause::Command => format!("{name} died"),
-            DamageCause::Stat(death) | DamageCause::Contact(death) => {
+            DamageCause::Fall(death) | DamageCause::Stat(death) | DamageCause::Contact(death) => {
                 death.replace("{player}", name)
             }
             DamageCause::Script(how) => format!("{name} {how}"),
@@ -220,7 +217,7 @@ pub struct Hurt {
     pub since: f32,
     /// What hurt them last: what they die of, if they die.
     pub cause: Option<DamageCause>,
-    /// Seconds toward the next [`REGEN_AMOUNT`] of health.
+    /// Seconds toward the next time health comes back.
     regen: f32,
 }
 
@@ -369,11 +366,15 @@ fn regenerate(
     mut players: Query<(&mut Stats, &mut Hurt, Option<&GameMode>), Without<Dead>>,
 ) {
     let dt = time.delta_secs();
+    let regen = content.player_rules().health.regen;
     for (mut stats, mut hurt, mode) in &mut players {
         hurt.since += dt;
+        let Some(regen) = regen else {
+            continue;
+        };
         let health = stats.health_stat();
         let healing = mode.is_some_and(|mode| !mode.is_creative())
-            && hurt.since >= REGEN_DELAY
+            && hurt.since >= regen.delay
             && health.value < health.max
             && fed(&content, &stats);
         if !healing {
@@ -387,7 +388,7 @@ fn regenerate(
         {
             hurt.regen -= REGEN_INTERVAL;
             // What came back, which may be less than a whole point.
-            let gained = stats.health_mut().change(REGEN_AMOUNT);
+            let gained = stats.health_mut().change(regen.rate * REGEN_INTERVAL);
             for (id, heals) in healers(&content) {
                 if let Some(stat) = stats.get_mut(id) {
                     stat.change(-heals.cost * gained);
@@ -606,8 +607,13 @@ mod tests {
         net::{ClientLink, link},
         physics::Body,
         player::{Look, player, start_pose},
-        stats::MAX_HEALTH,
+        testing::MAX_HEALTH,
     };
+
+    /// The fixture's player's wait before health comes back, and how much
+    /// does a second.
+    const REGEN_DELAY: f32 = 8.0;
+    const REGEN_RATE: f32 = 1.0;
 
     /// An app with stats and a survival player connected to a client.
     fn app() -> (App, Entity, ClientLink) {
@@ -641,7 +647,7 @@ mod tests {
         app.world_mut().write_message(Damage {
             target: player,
             amount,
-            cause: DamageCause::Fall,
+            cause: DamageCause::Fall("{player} hit the ground too hard".into()),
         });
         app.update();
     }
@@ -681,7 +687,7 @@ mod tests {
             app.update();
         }
         let healed = health(&app, player);
-        assert_eq!(healed, MAX_HEALTH - 10.0 + 3.0 * REGEN_AMOUNT);
+        assert_eq!(healed, MAX_HEALTH - 10.0 + 3.0 * REGEN_RATE);
         hurt(&mut app, player, 1.0);
         for _ in 0..frames(REGEN_DELAY - 0.5) {
             app.update();
@@ -711,7 +717,7 @@ mod tests {
             app.update();
         }
         let healed = health(&app, player) - 50.0;
-        assert_eq!(healed, 4.0 * REGEN_AMOUNT, "fed");
+        assert_eq!(healed, 4.0 * REGEN_RATE, "fed");
         // Half a hunger each, and the rate's 0.05 a second for 12 seconds.
         let used = 60.0 - hunger(&app, player);
         assert!((used - (2.0 + 0.6)).abs() < 0.11, "{used}");
@@ -735,6 +741,25 @@ mod tests {
             health(&app, player) > 50.0,
             "no stat feeds health: for free"
         );
+    }
+
+    /// How health comes back is the planet's player's: its wait and rate,
+    /// and with no `regen`, it doesn't.
+    #[test]
+    fn health_comes_back_as_the_player_says() {
+        for (regen, healed) in [("{ delay: 2, rate: 4 }", 12.0), ("null", 0.0)] {
+            let (mut app, player, _client) = app();
+            app.insert_resource(defaria_core::testing::test_content(&[(
+                "patches/fixture/players/human.json5",
+                &format!("{{ health: {{ regen: {regen} }} }}"),
+            )]));
+            hurt(&mut app, player, 50.0);
+            // The wait, three seconds of healing, and half of another.
+            for _ in 0..55 {
+                app.update();
+            }
+            assert_eq!(health(&app, player), 50.0 + healed, "{regen}");
+        }
     }
 
     /// At no health the player dies: they and everyone are told how. Dead,

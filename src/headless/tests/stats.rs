@@ -13,7 +13,8 @@ use defaria_core::{content::Content, game_mode::GameMode, inventory::Inventory};
 use defaria_core::{
     physics::Body,
     player::{LocalPlayer, Player, start_pose},
-    stats::{MAX_HEALTH, Stats},
+    stats::Stats,
+    testing::MAX_HEALTH,
 };
 use defaria_server::{inventory::player::NewPlayerMode, stats::Dead};
 

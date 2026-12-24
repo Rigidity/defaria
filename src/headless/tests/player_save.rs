@@ -4,11 +4,11 @@ use bevy::prelude::*;
 use defaria_core::{
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
-    inventory::{Inventory, player::*},
+    inventory::Inventory,
     player::{LocalPlayer, Look, START_POSITION, START_TARGET},
     save::{DataFolder, WorldFolder},
     streaming::StreamingSettings,
-    testing::temp_folder,
+    testing::{MAX_WEIGHT, temp_folder},
 };
 use defaria_server::{inventory::player::KeepSavedPlayer, save::player as file};
 
@@ -83,7 +83,7 @@ fn the_player_is_saved_with_the_world() {
         first.4
     );
     // Back in survival, with survival's weight limit.
-    assert_eq!(second.0.max_weight, Some(PLAYER_MAX_WEIGHT));
+    assert_eq!(second.0.max_weight, Some(MAX_WEIGHT));
     let id = LocalIdentity::load(Some(&data)).identity.id;
     assert!(file::path(&folder, id).exists());
 }

@@ -5,6 +5,7 @@
 // home, so it isn't the planet worlds start on).
 {
   kit: "kit",
+  player: "human",
   cracks: "mining",
   // Days of 20 minutes, starting at noon: the old sky all day, and dark
   // blue nights.
