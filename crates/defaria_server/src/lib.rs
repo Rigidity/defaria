@@ -49,6 +49,7 @@ pub mod support;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod tool_heat;
+pub mod warnings;
 pub mod weather;
 pub mod worldgen;
 pub mod wrench;

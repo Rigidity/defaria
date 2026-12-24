@@ -77,7 +77,7 @@ use defaria_core::{
     day::WorldTime,
     light::{ChunkLight, LightTable},
     player::{EYE_HEIGHT, Player},
-    save::{NewWorldPlanet, PlanetToPlay, WorldFolder},
+    save::{NewWorldPlanet, PlanetToPlay, WorldFolder, WorldRefused},
     world::{
         AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, DamageChanged, FluidChanged,
         PropertiesUpdated, RemeshChunks, VoxelChanged, spawn_chunk,
@@ -619,6 +619,10 @@ fn distance_squared(centers: &[Center], chunk: IVec3) -> i64 {
 /// keeping that one's sea balance and weather; or one in memory without
 /// a folder, which starts at its planet's `start`, its sea where its
 /// planet puts it.
+///
+/// A world that can't be opened isn't played: nothing in its folder is
+/// written ([`WorldFolder`] goes, so nothing else saves there either), the
+/// app stops, and [`WorldRefused`] says why.
 fn open_world(
     mut commands: Commands,
     folder: Option<Res<WorldFolder>>,
@@ -627,9 +631,10 @@ fn open_world(
     mut settings: ResMut<TerrainSettings>,
     mut content: ResMut<Content>,
     light: Res<LightTable>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     // Chunks generated without a planet would be saved as air for good,
-    // so a world isn't saved unless one loaded. A new world is on the
+    // so a world isn't opened unless one loaded. A new world is on the
     // first planet loaded, or the one asked for.
     let asked = new_planet.and_then(|planet| {
         let found = content.planets.iter().any(|p| p.id == planet.0);
@@ -643,7 +648,7 @@ fn open_world(
     });
     let first = asked.or_else(|| content.planets.first().map(|planet| planet.id.clone()));
     if first.is_none() {
-        error!("no mod has a planet that loaded: the world is air, and won't be saved");
+        error!("no mod has a planet that loaded: the world is air");
     }
     let to_play = to_play.map(|planet| planet.0.clone());
     // The content may come from a client that played on another planet:
@@ -659,16 +664,24 @@ fn open_world(
     let mut sea = 0;
     let mut weather = None;
     let mut world = None;
-    let folder = folder.zip(first).and_then(|(folder, first)| {
-        let opened =
-            defaria_core::save::open_world(&folder.0, settings.seed, &first).and_then(|info| {
-                // A world is on its own planets, or isn't played as it is.
-                let begins = info.planet.clone().unwrap_or(first);
-                let playing = to_play.clone().unwrap_or_else(|| begins.clone());
-                content.bypass_change_detection().set_planet(&playing)?;
-                let planet = defaria_core::save::open_planet(&folder.0, &playing)?;
-                Ok((info, begins, planet))
-            });
+    let folder = folder.and_then(|folder| {
+        // Checked before anything is written.
+        let opened = defaria_core::save::check_world(
+            &folder.0,
+            &content,
+            first.as_deref(),
+            to_play.as_deref(),
+        )
+        .and_then(|()| {
+            let first = first.unwrap_or_default();
+            let info = defaria_core::save::open_world(&folder.0, settings.seed, &first)?;
+            // A world is on its own planets, or isn't played.
+            let begins = info.planet.clone().unwrap_or(first);
+            let playing = to_play.clone().unwrap_or_else(|| begins.clone());
+            content.bypass_change_detection().set_planet(&playing)?;
+            let planet = defaria_core::save::open_planet(&folder.0, &playing)?;
+            Ok((info, begins, planet))
+        });
         match opened {
             Ok((info, begins, (planet_folder, planet))) => {
                 info!(
@@ -686,7 +699,10 @@ fn open_world(
                 Some(planet_folder)
             }
             Err(error) => {
-                error!("{error}; playing a world that won't be saved");
+                error!("can't open the world in {}: {error}", folder.0.display());
+                commands.remove_resource::<WorldFolder>();
+                commands.insert_resource(WorldRefused(error));
+                exit.write(AppExit::error());
                 None
             }
         }

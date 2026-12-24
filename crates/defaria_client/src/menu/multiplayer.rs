@@ -233,7 +233,7 @@ fn server_row(list: &mut ChildSpawnerCommands, theme: &UiTheme, server: SavedSer
 }
 
 /// Text that wraps rather than widening the panel.
-fn wrapped(theme: &UiTheme, text: impl Into<String>) -> impl Bundle {
+pub(super) fn wrapped(theme: &UiTheme, text: impl Into<String>) -> impl Bundle {
     (
         Text::new(text),
         theme.text_font(),
@@ -556,7 +556,7 @@ fn error_page(
 }
 
 /// `text` with its first letter a capital, as a sentence on its own.
-fn capitalized(text: &str) -> String {
+pub(super) fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),

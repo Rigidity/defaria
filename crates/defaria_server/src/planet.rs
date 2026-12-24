@@ -5,14 +5,16 @@
 //! players' files shared.
 //!
 //! A player moves to another planet by leaving this one's app
-//! ([`Departures`], which the `planet` command asks for): they're saved,
-//! as being on the new planet with no position there (so they arrive
-//! where new players do), their client is told to drop what it has of
-//! this planet (its chunks, the entities it sees and the distant land,
+//! ([`Departures`], which the `planet` command asks for, and
+//! `defaria::planets` acts on once the other planet is open: one that
+//! can't be opened leaves the player where they are). [`send_off`] saves
+//! them, as being on the new planet with no position there (so they
+//! arrive where new players do), tells their client to drop what it has
+//! of this planet (its chunks, the entities it sees and the distant land,
 //! each on the stream it came by, so nothing of this planet arrives
-//! after), and their connection goes, in [`Departed`], for
-//! `defaria::planets` to hand to the new planet's app, with what the
-//! client asked of this one that it won't ask again ([`Arrival`]).
+//! after), and returns their connection, for the new planet's app, with
+//! what the client asked of this one that it won't ask again
+//! ([`Arrival`]).
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
@@ -34,7 +36,6 @@ pub struct PlanetPlugin;
 impl Plugin for PlanetPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Departures>()
-            .init_resource::<Departed>()
             .init_resource::<Arrivals>()
             .init_resource::<SaveEverywhere>()
             // Before what their clients sent on the way is taken, which is
@@ -45,15 +46,13 @@ impl Plugin for PlanetPlugin {
                     .in_set(ReceiveSystems)
                     .after(crate::server::accept)
                     .before(crate::server::receive),
-            )
-            // After everything else of the frame was sent, so it's the
-            // last the client hears of this planet.
-            .add_systems(Last, depart.after(crate::server::send_status));
+            );
     }
 }
 
 /// Players to send to another planet at the end of the frame: each by
-/// entity, and the planet, by id.
+/// entity, and the planet, by id. `defaria::planets` takes them, opens
+/// the planet and has [`send_off`] send them.
 #[derive(Resource, Debug, Default)]
 pub struct Departures(pub Vec<(Entity, String)>);
 
@@ -65,11 +64,6 @@ pub struct Departure {
     pub to: String,
     pub arrival: Arrival,
 }
-
-/// The players who left for another planet, for `defaria::planets` to
-/// take and hand on.
-#[derive(Resource, Default)]
-pub struct Departed(pub Vec<Departure>);
 
 /// Whether the `save` command ran here: `defaria::planets` saves the
 /// world's other planets too, and clears it.
@@ -168,18 +162,11 @@ fn arrive(
     }
 }
 
-/// Sends the players in [`Departures`] on: saved, their clients told to
-/// drop this planet, and their connections in [`Departed`].
-fn depart(world: &mut World) {
-    let asked = std::mem::take(&mut world.resource_mut::<Departures>().0);
-    for (entity, to) in asked {
-        if let Some(departure) = send_off(world, entity, to) {
-            world.resource_mut::<Departed>().0.push(departure);
-        }
-    }
-}
-
-fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departure> {
+/// Sends the player `entity` on to planet `to`: saved, their client told
+/// to drop this planet, and their connection returned. None if they've
+/// gone. Run between frames, after everything else of the last was sent,
+/// so it's the last the client hears of this planet.
+pub fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departure> {
     let mut saved = world.query::<Saved>();
     let player = saved.get(world, entity).ok()?;
     let id = *player.0;

@@ -14,6 +14,10 @@
 //! saves the world and stops it; `say` talks to the players; `op` lets a
 //! player run commands too (the world's `ops.json5`).
 //!
+//! A world that can't be opened (its files are damaged or a newer
+//! version's, or no mod has the planet it's on) stops it from starting,
+//! with an error saying why, before it writes anything there.
+//!
 //! Its key is the world's `server.pem`, made the first time, so clients
 //! that remember it know it's the same server after a restart.
 //!
@@ -34,7 +38,7 @@ use std::{
 use bevy::{app::TerminalCtrlCHandlerPlugin, log::LogPlugin, prelude::*};
 use defaria_core::{
     content::{Content, ModsFolder},
-    save::{PlanetToPlay, WorldFolder},
+    save::{PlanetToPlay, WorldFolder, check_world},
     streaming::StreamingSettings,
 };
 use defaria_server::{
@@ -69,16 +73,7 @@ pub fn run(settings: DedicatedSettings) -> AppExit {
         .world
         .clone()
         .or_else(|| Some(settings.data.clone()?.join("server-world")));
-    let identity = match &folder {
-        Some(folder) => match server_identity(Some(folder)) {
-            Ok(identity) => identity,
-            Err(error) => {
-                eprintln!("{error}");
-                return AppExit::error();
-            }
-        },
-        None => Identity::generate(),
-    };
+    let world = folder.clone();
     let build: BuildPlanet = Box::new(move |app: &mut App, planet: Option<&str>| {
         if let Some(mods) = &settings.mods {
             app.insert_resource(ModsFolder(mods.clone()));
@@ -117,6 +112,21 @@ pub fn run(settings: DedicatedSettings) -> AppExit {
         crate::server::build_server(app);
     });
     let mut planets = Planets::start(build);
+    // Before anything is written in its folder, the server's key included.
+    let content = planets.first().world().resource::<Content>();
+    if let Some(folder) = &world
+        && let Err(error) = check_world(folder, content, None, None)
+    {
+        error!("can't open the world in {}: {error}", folder.display());
+        return AppExit::error();
+    }
+    let identity = match server_identity(world.as_deref()) {
+        Ok(identity) => identity,
+        Err(error) => {
+            error!("{error}");
+            return AppExit::error();
+        }
+    };
     // What clients are sent: every `both` mod. One that can't be sent
     // (too big, a file with an odd name) stops the server, rather than
     // turn every client away.

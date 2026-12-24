@@ -7,7 +7,9 @@
 //! saved servers, to add, edit and join ([`multiplayer`]); **Quit** quits.
 //!
 //! Playing a world puts its folder in [`WorldFolder`] and starts playing;
-//! whoever runs the server (`defaria::integrated`) opens it from there.
+//! whoever runs the server (`defaria::integrated`) opens it from there. If
+//! it can't be opened, the menu comes back and says why; and if some of the
+//! mods didn't load, a page says so before a world is played ([`warning`]).
 //! Each page is a screen of its own ([`MenuPage`]), replaced by the next;
 //! Escape doesn't close it. Its buttons take a left click once it's been
 //! open a moment ([`MenuClick`]).
@@ -16,6 +18,7 @@
 //! if the server went, says why.
 
 pub mod multiplayer;
+pub mod warning;
 
 use bevy::{
     ecs::system::SystemParam,
@@ -24,9 +27,10 @@ use bevy::{
 };
 use defaria_core::{
     content::Content,
-    save::{self, SavedWorld, WorldFolder},
+    save::{self, SavedWorld, WorldFolder, WorldRefused},
 };
 
+use self::warning::PlayAnyway;
 use crate::{
     connecting::ConnectStatus,
     session::{GameState, WorldsFolder},
@@ -67,6 +71,10 @@ pub enum MenuPage {
     Connecting,
     /// Why connecting to a server failed, or why it went.
     ConnectError,
+    /// Why a world couldn't be opened.
+    WorldRefused,
+    /// Some of the mods didn't load, before playing a world.
+    ModErrors,
 }
 
 /// How tall the world list is at most, in logical pixels, before it
@@ -106,14 +114,20 @@ fn spawn_menu_camera(mut commands: Commands) {
 
 /// The menu's first page: the main menu, or, back from a server, the
 /// Multiplayer screen (or why the server went); or, connecting already
-/// (`--connect`), how that's going.
+/// (`--connect`), how that's going; or, if a world couldn't be opened, why.
 fn open_first_page(
     mut commands: Commands,
     theme: Res<UiTheme>,
     pages: Query<Entity, With<MenuPage>>,
     mut status: ResMut<ConnectStatus>,
     folder: Option<Res<defaria_core::save::DataFolder>>,
+    refused: Option<Res<WorldRefused>>,
 ) {
+    if let Some(refused) = refused {
+        commands.remove_resource::<WorldRefused>();
+        warning::refused_page(&mut commands, &theme, &pages, &refused.0);
+        return;
+    }
     let folder = folder.as_deref().map(|folder| folder.0.as_path());
     match &*status {
         ConnectStatus::Idle => main_menu(&mut commands, &theme, &pages),
@@ -491,12 +505,40 @@ fn create_world(
     mut errors: Query<&mut Text, With<MenuError>>,
     mut next: ResMut<NextState<GameState>>,
     content: Res<Content>,
+    theme: Res<UiTheme>,
+    pages: Query<Entity, With<MenuPage>>,
 ) {
     if !menu.counts(&click) {
         return;
     }
     let name = names.iter().next().map_or("", |field| field.value.as_str());
     let seed = save::seed_from_text(seeds.iter().next().map_or("", |field| field.value.as_str()));
+    if !content.errors.is_empty() {
+        let name = name.to_owned();
+        let then = PlayAnyway::New { name, seed };
+        warning::mod_errors_page(&mut commands, &theme, &pages, &content.errors, then);
+        return;
+    }
+    match create(folder.as_deref(), &content, name, seed) {
+        Ok(world) => {
+            commands.insert_resource(WorldFolder(world));
+            next.set(GameState::Playing);
+        }
+        Err(error) => {
+            for mut text in &mut errors {
+                text.0 = format!("Can't create it: {error}");
+            }
+        }
+    }
+}
+
+/// Creates a world in the worlds' folder, and returns its own.
+fn create(
+    folder: Option<&WorldsFolder>,
+    content: &Content,
+    name: &str,
+    seed: u64,
+) -> Result<std::path::PathBuf, String> {
     let created = match folder {
         // The first planet loaded, the base game's: the screen doesn't
         // offer others yet.
@@ -506,32 +548,30 @@ fn create_world(
         },
         None => Err("there's nowhere to save worlds".into()),
     };
-    match created {
-        Ok(world) => {
-            commands.insert_resource(WorldFolder(world));
-            next.set(GameState::Playing);
-        }
-        Err(error) => {
-            error!("{error}");
-            for mut text in &mut errors {
-                text.0 = format!("Can't create it: {error}");
-            }
-        }
-    }
+    created.inspect_err(|error| error!("{error}"))
 }
 
-/// Plays the world a world list entry names.
+/// Plays the world a world list entry names, warning first if some of the
+/// mods didn't load.
 fn play_world(
     click: On<PointerClick>,
     menu: MenuClick,
     mut commands: Commands,
     entries: Query<&WorldEntry>,
     mut next: ResMut<NextState<GameState>>,
+    content: Res<Content>,
+    theme: Res<UiTheme>,
+    pages: Query<Entity, With<MenuPage>>,
 ) {
     if !menu.counts(&click) {
         return;
     }
     if let Ok(WorldEntry(world)) = entries.get(click.entity) {
+        if !content.errors.is_empty() {
+            let then = PlayAnyway::World(world.folder.clone());
+            warning::mod_errors_page(&mut commands, &theme, &pages, &content.errors, then);
+            return;
+        }
         commands.insert_resource(WorldFolder(world.folder.clone()));
         next.set(GameState::Playing);
     }

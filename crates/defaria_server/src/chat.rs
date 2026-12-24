@@ -77,6 +77,15 @@ pub fn broadcast(world: &mut World, line: ChatLine) {
     }
 }
 
+/// The line that tells one player something went wrong: `text`.
+pub fn refusal(text: impl Into<String>) -> ServerMessage {
+    ServerMessage::Chat(ChatLine {
+        kind: ChatKind::Refused,
+        from: None,
+        text: text.into(),
+    })
+}
+
 fn log_line(line: &ChatLine) {
     match &line.from {
         Some(from) => info!("<{from}> {}", line.text),
@@ -105,20 +114,13 @@ fn relay_chat(
             })
             .collect();
         for text in texts {
-            let refusal = |text: &str| {
-                ServerMessage::Chat(ChatLine {
-                    kind: ChatKind::Refused,
-                    from: None,
-                    text: text.into(),
-                })
-            };
             if !allowance.0.take() {
                 connection.send(refusal("you're sending too fast; wait a moment"));
                 continue;
             }
             let text = clean_text(&text);
             if text.chars().count() > MAX_MESSAGE {
-                connection.send(refusal(&format!(
+                connection.send(refusal(format!(
                     "that message is too long: at most {MAX_MESSAGE} characters"
                 )));
                 continue;
