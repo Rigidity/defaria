@@ -1,31 +1,32 @@
 //! Players, as the server's hooks reach them: a player table's methods
-//! (`player:give`, `:take`, `:count`, `:damage`, `:teleport`, `:tell`,
-//! `:complete`, `:find_clue`, `:knows_clue`, `:heat_tool`) and
-//! `player.stats`, and `world.players()`. Each finds its player by id
-//! among those playing, so any hook can act on any player it's handed or
-//! finds. The inventory changes at once, within its weight limit (so
-//! `give` can say how many fit); damage, moving and telling are what
-//! happens to a player as the frame ends ([`PlayerActions`]), as the
-//! engine's own would, and so are completing a quest's goal and finding
-//! a clue, and heating a tool.
+//! (`player:give`, `:take`, `:damage`, `:tell` and the rest, in
+//! [`ScriptPlayers::op`]), `player.stats` and `player.item`, and
+//! `world.players()`. Each finds its player by id among those playing, so
+//! any hook can act on any player it's handed or finds. The inventory
+//! changes at once, within its weight limit (so `give` can say how many
+//! fit); the rest of what a script does to a player ([`PlayerAction`])
+//! happens as the frame ends ([`PlayerActions`]), as the engine's own
+//! would.
 
-use bevy::{ecs::system::SystemParam, math::DVec3, prelude::*};
+use bevy::{ecs::system::SystemParam, math::DVec3, platform::collections::HashMap, prelude::*};
 use mlua::{Lua, MultiValue, Table, Value};
 
 use super::{PlayerView, player_table};
 use crate::{
     clue::FindClue,
+    durability::ToolBroke,
     quest::complete_script_goal,
     script::storage::PlayerScriptData,
     server::Connection,
     spawn::put_player,
-    stats::{Damage, DamageCause},
+    stats::{Damage, DamageCause, Dead},
     tool_heat::ToolHeated,
 };
 use defaria_core::{
     chat::{ChatKind, ChatLine, MAX_MESSAGE, clean_text},
     clue::ClueLog,
     content::{Content, ItemState, matcher::item_matches, schema::MatcherDef},
+    durability::{Wore, most, wear, wear_units},
     game_mode::{GameMode, use_up},
     hotbar::{ActiveSlot, Hotbar},
     identity::PlayerId,
@@ -33,8 +34,9 @@ use defaria_core::{
     net::ServerMessage,
     player::{Look, Player, eyes},
     quest::QuestLog,
+    recipe_knowledge::RecipeKnowledge,
     script::api::matcher_from_lua,
-    stats::Stats,
+    stats::{HEALTH, Stats},
     tool_heat::ToolHeats,
 };
 
@@ -43,6 +45,7 @@ pub(in crate::script) fn plugin(app: &mut App) {
         .add_message::<Damage>()
         .add_message::<FindClue>()
         .add_message::<ToolHeated>()
+        .add_message::<ToolBroke>()
         .add_systems(PostUpdate, apply_player_actions);
 }
 
@@ -57,6 +60,8 @@ type PlayerParts = (
     Option<&'static Stats>,
     Option<(&'static Transform, &'static Player, &'static Look)>,
     Option<&'static ClueLog>,
+    Option<&'static QuestLog>,
+    Option<(&'static Hotbar, &'static ActiveSlot)>,
 );
 
 /// The players hooks reach: by id, those playing.
@@ -92,6 +97,22 @@ pub enum PlayerAction {
     /// Heat what's in their hand by this much, or cool it by one less than
     /// 0, if it's a tool that heats up.
     HeatTool(f32),
+    /// Change stat `stat` (health's or a mod's, checked to be there) by
+    /// `amount`, in survival.
+    ChangeStat {
+        stat: String,
+        amount: f32,
+    },
+    /// Learn these recipes, by id, in survival.
+    Learn(Vec<String>),
+    /// Wear the tool in their hand by this much (`durability::wear`), in
+    /// survival.
+    WearTool(u32),
+    /// Show them a notice at the top of the screen.
+    Notify {
+        heading: String,
+        title: String,
+    },
 }
 
 /// The most of an item a script makes at once (`give`, `world.drop`): a
@@ -102,6 +123,14 @@ const MAX_NEW_ITEMS: u32 = 1 << 16;
 /// The longest a damage's cause may be, in characters: it's part of the
 /// death message everyone's told.
 const MAX_CAUSE: usize = 100;
+
+/// The longest a notice's heading and title may each be, in characters: a
+/// line at the top of the screen.
+const MAX_NOTICE: usize = 64;
+
+/// The most notices a player's sent a frame, whichever scripts they're
+/// from; more are dropped, as they'd wait too long to be news.
+const MAX_NOTICES: usize = 4;
 
 impl ScriptPlayers<'_, '_> {
     /// The playing player with this id (64 hex digits), if any.
@@ -116,7 +145,7 @@ impl ScriptPlayers<'_, '_> {
     pub(super) fn script_data(&mut self, id: PlayerId) -> Option<Mut<'_, PlayerScriptData>> {
         (self.players.iter_mut())
             .find(|(_, player, ..)| *player == Some(&id))
-            .and_then(|(.., data, _, _, _, _)| data)
+            .and_then(|(_, _, _, data, ..)| data)
     }
 
     /// Uses up one `item` that `player` used, in survival: whether they
@@ -208,10 +237,26 @@ impl ScriptPlayers<'_, '_> {
         Ok(Some((entity, entries)))
     }
 
+    /// Player `id` and what's in their hand: the item their active hotbar
+    /// slot names, how many they have or the unique copy they'd use. None
+    /// if nothing is, or a survival player has none left.
+    pub(super) fn in_hand(&self, id: &str) -> Option<(Entity, ItemStack)> {
+        let entity = self.find(id)?;
+        let (_, _, inventory, _, mode, .., hand) = self.players.get(entity).ok()?;
+        let (hotbar, active) = hand?;
+        let item = hotbar.item(*active)?;
+        let count = inventory.map_or(0, |inventory| inventory.count(item));
+        if count == 0 && !mode.is_none_or(|mode| mode.is_creative()) {
+            return None;
+        }
+        let copy = inventory.and_then(|inventory| inventory.in_hand(item).cloned());
+        Some((entity, copy.unwrap_or_else(|| ItemStack::new(item, count))))
+    }
+
     /// `world.players()`: a table for every player playing, in id order.
     pub(super) fn list(&self, lua: &Lua) -> mlua::Result<Value> {
         let mut views: Vec<PlayerView> = (self.players.iter())
-            .filter_map(|(_, id, _, _, mode, _, body, _)| Some((*id?, mode, body)))
+            .filter_map(|(_, id, _, _, mode, _, body, ..)| Some((*id?, mode, body)))
             .map(|(id, mode, body)| PlayerView {
                 id: Some(id),
                 pos: body.map_or(Vec3::ZERO, |(t, p, l)| eyes(t, p, l).translation),
@@ -244,13 +289,14 @@ impl ScriptPlayers<'_, '_> {
         let Some(entity) = self.find(&id) else {
             return match what.as_str() {
                 // Someone who's left has nothing to read.
-                "stats" | "count" | "knows_clue" => Ok(Value::Nil),
+                "stats" | "count" | "knows_clue" | "quest_done" => Ok(Value::Nil),
                 _ => Err(mlua::Error::runtime(format!(
                     "`player:{what}`: that player isn't playing"
                 ))),
             };
         };
-        let Ok((_, _, inventory, _, _, stats, _, clues)) = self.players.get_mut(entity) else {
+        let Ok((_, _, inventory, _, _, stats, _, clues, quests, _)) = self.players.get_mut(entity)
+        else {
             return Ok(Value::Nil);
         };
         Ok(match what.as_str() {
@@ -367,6 +413,64 @@ impl ScriptPlayers<'_, '_> {
                     return Err(mlua::Error::runtime("`player:heat_tool` takes a number"));
                 }
                 self.act(entity, PlayerAction::HeatTool(amount))?
+            }
+            "change_stat" => {
+                let stat: String = lua.unpack(arg())?;
+                let amount: f32 = lua.unpack(arg())?;
+                if stat != HEALTH && content.stat(&stat).is_none() {
+                    return Err(mlua::Error::runtime(format!(
+                        "`player:change_stat`: there's no stat `{stat}`"
+                    )));
+                }
+                if !amount.is_finite() {
+                    return Err(mlua::Error::runtime("`player:change_stat` takes a number"));
+                }
+                self.act(entity, PlayerAction::ChangeStat { stat, amount })?
+            }
+            "learn" => {
+                let id: String = lua.unpack(arg())?;
+                // A recipe file's, every combination it makes, or one's.
+                let recipes: Vec<String> = (content.recipes.iter())
+                    .filter(|recipe| recipe.id == id || recipe.template() == id)
+                    .map(|recipe| recipe.id.clone())
+                    .collect();
+                if recipes.is_empty() {
+                    return Err(mlua::Error::runtime(format!(
+                        "`player:learn`: there's no recipe `{id}`"
+                    )));
+                }
+                self.act(entity, PlayerAction::Learn(recipes))?
+            }
+            "wear_tool" => {
+                let uses: f32 = lua.unpack(arg())?;
+                if !(uses.is_finite() && uses >= 0.0) {
+                    return Err(mlua::Error::runtime(
+                        "`player:wear_tool` takes a number of uses, 0 or more",
+                    ));
+                }
+                self.act(entity, PlayerAction::WearTool(wear_units(uses)))?
+            }
+            "quest_done" => {
+                let id: String = lua.unpack(arg())?;
+                let quest = content.quest(&id).ok_or_else(|| {
+                    mlua::Error::runtime(format!("`player:quest_done`: there's no quest `{id}`"))
+                })?;
+                Value::Boolean(quests.is_some_and(|log| log.is_done(quest)))
+            }
+            "notify" => {
+                let heading: String = lua.unpack(arg())?;
+                let title: String = lua.unpack(arg())?;
+                let (heading, title) = (clean_text(&heading), clean_text(&title));
+                if [&heading, &title]
+                    .iter()
+                    .any(|text| text.chars().count() > MAX_NOTICE)
+                {
+                    return Err(mlua::Error::runtime(format!(
+                        "`player:notify` takes a heading and a title of at most {MAX_NOTICE} \
+                         characters"
+                    )));
+                }
+                self.act(entity, PlayerAction::Notify { heading, title })?
             }
             _ => return Err(mlua::Error::runtime(format!("a player has no `{what}`"))),
         })
@@ -575,8 +679,10 @@ fn item_state(
 }
 
 /// Does what scripts asked for players this frame: damage (a `Damage`),
-/// moving them (`put_player`), telling them (a chat line), completing
-/// quests' goals, finding clues (a `FindClue`) and heating tools.
+/// moving them (`put_player`), telling them (a chat line, a notice),
+/// completing quests' goals, finding clues (a `FindClue`), heating and
+/// wearing tools, changing stats and learning recipes. The last four leave
+/// a creative player as they are, but for a tool's heat.
 fn apply_player_actions(
     mut actions: ResMut<PlayerActions>,
     mut damage: MessageWriter<Damage>,
@@ -587,8 +693,15 @@ fn apply_player_actions(
     mut find: MessageWriter<FindClue>,
     mut heats: Query<(&mut ToolHeats, &Hotbar, &ActiveSlot)>,
     mut heated: MessageWriter<ToolHeated>,
+    mut stats: Query<&mut Stats, Without<Dead>>,
+    mut knowledge: Query<&mut RecipeKnowledge>,
+    mut tools: Query<(&mut Inventory, &Hotbar, &ActiveSlot)>,
+    mut broke: MessageWriter<ToolBroke>,
+    modes: Query<&GameMode>,
     mut commands: Commands,
 ) {
+    let survival = |entity| modes.get(entity).is_ok_and(|mode| !mode.is_creative());
+    let mut notices: HashMap<Entity, usize> = HashMap::new();
     for (entity, action) in actions.0.drain(..) {
         match action {
             PlayerAction::Damage { amount, cause } => {
@@ -640,6 +753,62 @@ fn apply_player_actions(
                         heat,
                         overheated: was <= 0.0 && heat.venting > 0.0,
                     });
+                }
+            }
+            // Losing health is being hurt: `on_damage` hears of it, and
+            // it's what they died of.
+            PlayerAction::ChangeStat { stat, amount } if stat == HEALTH && amount < 0.0 => {
+                damage.write(Damage {
+                    target: entity,
+                    amount: -amount,
+                    cause: DamageCause::Script("died".into()),
+                });
+            }
+            PlayerAction::ChangeStat { stat, amount } => {
+                if survival(entity)
+                    && let Ok(mut stats) = stats.get_mut(entity)
+                    && let Some(stat) = stats.bypass_change_detection().get_mut(&stat)
+                    // (Only then marked changed, so stats that are full
+                    // already aren't sent again.)
+                    && stat.change(amount) != 0.0
+                {
+                    stats.set_changed();
+                }
+            }
+            PlayerAction::Learn(recipes) => {
+                // Creative knows every recipe, and what it learned would
+                // stay for survival (as analysing an item goes).
+                if survival(entity)
+                    && let Ok(mut knowledge) = knowledge.get_mut(entity)
+                    && recipes.iter().any(|id| !knowledge.learned.contains(id))
+                {
+                    knowledge.learned.extend(recipes);
+                }
+            }
+            PlayerAction::WearTool(amount) => {
+                if survival(entity)
+                    && amount > 0
+                    && let Ok((mut inventory, hotbar, active)) = tools.get_mut(entity)
+                    && let Some(item) = hotbar.item(*active)
+                    // (Left alone if it isn't there or doesn't wear, so it
+                    // isn't sent again.)
+                    && inventory.in_hand(item).is_some()
+                    && most(&content, item).is_some()
+                    && wear(&content, &mut inventory, item, amount) == Some(Wore::Broke)
+                {
+                    broke.write(ToolBroke {
+                        player: entity,
+                        item,
+                    });
+                }
+            }
+            PlayerAction::Notify { heading, title } => {
+                let sent = notices.entry(entity).or_default();
+                *sent += 1;
+                if *sent <= MAX_NOTICES
+                    && let Ok(mut connection) = connections.get_mut(entity)
+                {
+                    connection.send(ServerMessage::Notice { heading, title });
                 }
             }
         }

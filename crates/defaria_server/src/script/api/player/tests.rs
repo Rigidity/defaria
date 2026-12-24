@@ -117,6 +117,55 @@ function on_use(block, player)
 end
 "#;
 
+const CARER: &str = r#"
+function on_use(block, player)
+    local held = player.item
+    storage.held = if held then held.id else "nothing"
+    storage.count = if held then held.count else -1
+    player:change_stat("health", 20)
+    player:change_stat("fixture:hunger", -25)
+    player:learn("fixture:split_planks")
+    player:wear_tool(5)
+    storage.done = player:quest_done("fixture:waystone")
+    for i = 1, 6 do
+        player:notify("Signal found", "Relay " .. i)
+    end
+    local weather = world.weather()
+    storage.raining = weather.raining
+    storage.rain = weather.rain
+    -- What can't be asked for.
+    storage.wrong = 0
+    for _, ask in {
+        function() player:change_stat("fixture:nope", 1) end,
+        function() player:change_stat("health", 0 / 0) end,
+        function() player:learn("fixture:nope") end,
+        function() player:wear_tool(-1) end,
+        function() player:quest_done("fixture:nope") end,
+        function() player:notify("Long", string.rep("x", 65)) end,
+    } do
+        if not pcall(ask) then
+            storage.wrong += 1
+        end
+    end
+end
+"#;
+
+/// Changes that change nothing for Ada, in full health with no tool.
+const IDLER: &str = r#"
+function on_use(block, player)
+    player:change_stat("health", 5)
+    player:wear_tool(1)
+    storage.idled = true
+end
+"#;
+
+const HARMER: &str = r#"
+function on_use(block, player)
+    player:change_stat("health", -30)
+    player:wear_tool(1e9)
+end
+"#;
+
 const GREEDY: &str = r#"
 function on_use(block, player)
     player:give("fixture:axe", 4294967295)
@@ -133,6 +182,12 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ("blocks/bad.json5", &block.replace("SCRIPT", "bad")),
         ("scripts/rewarder.luau", REWARDER),
         ("scripts/bad.luau", BAD),
+        ("blocks/carer.json5", &block.replace("SCRIPT", "carer")),
+        ("scripts/carer.luau", CARER),
+        ("blocks/idler.json5", &block.replace("SCRIPT", "idler")),
+        ("scripts/idler.luau", IDLER),
+        ("blocks/harmer.json5", &block.replace("SCRIPT", "harmer")),
+        ("scripts/harmer.luau", HARMER),
         ("blocks/greedy.json5", &block.replace("SCRIPT", "greedy")),
         ("blocks/scribe.json5", &block.replace("SCRIPT", "scribe")),
         ("blocks/lister.json5", &block.replace("SCRIPT", "lister")),
@@ -552,6 +607,160 @@ fn scripts_find_and_check_clues() {
             .is_disabled(Caller::Block(AT)),
         "asking of a clue that isn't there"
     );
+}
+
+/// Puts `stack` in Ada's inventory and hand.
+fn hold(app: &mut App, ada: Entity, stack: ItemStack) {
+    let mut hotbar = Hotbar::default();
+    hotbar.assign(0, Some(stack.item));
+    let mut ada = app.world_mut().entity_mut(ada);
+    ada.insert((hotbar, ActiveSlot(0)));
+    let mut inventory = ada.get_mut::<Inventory>().unwrap();
+    assert!(inventory.add(content(), stack).is_none());
+}
+
+/// How worn Ada's copy of `item` is, if she still has one.
+fn wear_of(app: &App, ada: Entity, item: ItemState) -> Option<u32> {
+    let inventory = app.world().get::<Inventory>(ada).unwrap();
+    inventory.in_hand(item).map(|stack| stack.data.wear)
+}
+
+/// Scripts read what's in a player's hand, whether they've done a quest
+/// and the weather, change their stats, teach them recipes, wear their
+/// tool and show them notices, so many a frame. In creative, only the
+/// reading and the notices do anything.
+#[test]
+fn scripts_care_for_a_player() {
+    for mode in [GameMode::Survival, GameMode::Creative] {
+        let (mut app, ada, mut client) = app();
+        let pickaxe = content().default_item("fixture:pickaxe").unwrap();
+        hold(&mut app, ada, ItemStack::one(pickaxe));
+        app.insert_resource(defaria_core::weather::Weather {
+            rain: 0.5,
+            until: None,
+        });
+        let waystone = content().quest("fixture:waystone").unwrap();
+        let log = QuestLog {
+            done: [waystone.id.clone()].into(),
+            ..default()
+        };
+        app.world_mut()
+            .entity_mut(ada)
+            .insert((log, RecipeKnowledge::default(), mode));
+        let mut stats = app.world_mut().get_mut::<Stats>(ada).unwrap();
+        stats.health_mut().value = 50.0;
+        client.receive();
+        use_block(&mut app, "test:carer");
+        let failed = (app.world().resource::<ScriptRuntime>()).is_disabled(Caller::Block(AT));
+        assert!(!failed);
+        assert_eq!(stored(&app, "held"), Plain::Text("fixture:pickaxe".into()));
+        assert_eq!(stored(&app, "count"), Plain::Int(1));
+        assert_eq!(stored(&app, "done"), Plain::Bool(true));
+        assert_eq!(stored(&app, "raining"), Plain::Bool(true));
+        assert_eq!(stored(&app, "rain"), Plain::Float(0.5));
+        assert_eq!(stored(&app, "wrong"), Plain::Int(6));
+
+        let survival = !mode.is_creative();
+        let stats = app.world().get::<Stats>(ada).unwrap();
+        let health = if survival { 70.0 } else { 50.0 };
+        assert_eq!(stats.health(), health, "{mode:?}");
+        let hunger = stats.get("fixture:hunger").unwrap();
+        let lost = hunger.max - hunger.value;
+        assert!(
+            (lost - if survival { 25.0 } else { 0.0 }).abs() < 0.1,
+            "{lost}"
+        );
+        let knowledge = app.world().get::<RecipeKnowledge>(ada).unwrap();
+        let split: Vec<_> = (content().recipes.iter())
+            .filter(|recipe| recipe.template() == "fixture:split_planks")
+            .map(|recipe| recipe.id.clone())
+            .collect();
+        assert!(split.len() > 1, "a combination for each wood");
+        let learned = if survival { split.len() } else { 0 };
+        assert_eq!(knowledge.learned.len(), learned);
+        assert!(knowledge.learned.iter().all(|id| split.contains(id)));
+        let worn = if survival { wear_units(5.0) } else { 0 };
+        assert_eq!(wear_of(&app, ada, pickaxe), Some(worn));
+        let notices: Vec<(String, String)> = (client.receive().into_iter())
+            .filter_map(|message| match message {
+                ServerMessage::Notice { heading, title } => Some((heading, title)),
+                _ => None,
+            })
+            .collect();
+        let first = (1..=MAX_NOTICES).map(|i| ("Signal found".into(), format!("Relay {i}")));
+        assert_eq!(notices, first.collect::<Vec<_>>());
+    }
+}
+
+/// Losing health to a script is being hurt, and dying of it; wearing a
+/// tool past its durability breaks it, saying so. Nothing's in hand, and
+/// nothing to wear, once it has.
+#[test]
+fn scripts_hurt_a_player_and_break_their_tool() {
+    let (mut app, ada, _client) = app();
+    let pickaxe = content().default_item("fixture:pickaxe").unwrap();
+    hold(&mut app, ada, ItemStack::one(pickaxe));
+    #[derive(Resource, Default)]
+    struct Broke(Vec<ToolBroke>);
+    let note = |mut broke: MessageReader<ToolBroke>, mut noted: ResMut<Broke>| {
+        noted.0.extend(broke.read());
+    };
+    app.init_resource::<Broke>().add_systems(Last, note);
+    let health = |app: &App| app.world().get::<Stats>(ada).unwrap().health();
+    use_block(&mut app, "test:harmer");
+    assert_eq!(health(&app), MAX_HEALTH - 30.0);
+    assert_eq!(wear_of(&app, ada, pickaxe), None);
+    let broke = ToolBroke {
+        player: ada,
+        item: pickaxe,
+    };
+    assert_eq!(app.world().resource::<Broke>().0, [broke]);
+    app.insert_resource(defaria_core::weather::Weather::default());
+    use_block(&mut app, "test:carer");
+    assert_eq!(stored(&app, "held"), Plain::Text("nothing".into()));
+    assert_eq!(app.world().resource::<Broke>().0.len(), 1);
+
+    for _ in 0..4 {
+        use_block(&mut app, "test:harmer");
+    }
+    assert_eq!(health(&app), 0.0);
+    assert!(app.world().get::<Dead>(ada).is_some());
+    // The dead aren't healed.
+    use_block(&mut app, "test:carer");
+    assert_eq!(health(&app), 0.0);
+}
+
+/// What a script asks for that changes nothing (healing at full health,
+/// wearing a tool the hotbar names but they've none of) isn't a change,
+/// so nothing's sent to their client again.
+#[test]
+fn asking_for_nothing_new_changes_nothing() {
+    let (mut app, ada, _client) = app();
+    let pickaxe = content().default_item("fixture:pickaxe").unwrap();
+    let mut hotbar = Hotbar::default();
+    hotbar.assign(0, Some(pickaxe));
+    (app.world_mut().entity_mut(ada)).insert((hotbar, ActiveSlot(0)));
+    app.update();
+    // How often their stats were marked changed with nothing different
+    // (hunger goes down by itself), and their inventory at all.
+    #[derive(Resource, Default)]
+    struct Changes(usize);
+    let note = |stats: Single<&Stats, Changed<Stats>>,
+                mut last: Local<Option<Stats>>,
+                mut changes: ResMut<Changes>| {
+        changes.0 += usize::from(last.as_ref() == Some(*stats));
+        *last = Some(stats.clone());
+    };
+    let note_inventory = |changed: Query<(), Changed<Inventory>>, mut changes: ResMut<Changes>| {
+        changes.0 += changed.iter().count();
+    };
+    app.init_resource::<Changes>()
+        .add_systems(Last, (note, note_inventory));
+    app.update();
+    app.world_mut().resource_mut::<Changes>().0 = 0;
+    use_block(&mut app, "test:idler");
+    assert_eq!(stored(&app, "idled"), Plain::Bool(true));
+    assert_eq!(app.world().resource::<Changes>().0, 0);
 }
 
 /// `player:heat_tool` heats what's in their hand as the frame ends, if it

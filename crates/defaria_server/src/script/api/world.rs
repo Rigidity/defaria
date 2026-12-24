@@ -33,6 +33,7 @@ use defaria_core::{
     content::{BlockState, Content},
     day::WorldTime,
     effect::{BlockEffect, BlockEffectKind, ParticlesAt, SoundAt},
+    inventory::ItemStack,
     light::{ChunkLight, Light},
     machine::{EnergyBuffer, MachineActive, Slots, Tanks},
     mining::FULL_DAMAGE,
@@ -41,6 +42,7 @@ use defaria_core::{
         api::{Op, ScriptMod, WorldView, read, table_to_lua, with_world},
         charge_steps,
     },
+    weather::Weather,
     world::{ChunkCoord, ChunkMap, Damage, VoxelBlock, VoxelFluid, Voxels},
 };
 
@@ -64,6 +66,8 @@ pub(super) type MachineParts = (
 pub struct ScriptWorld<'w, 's> {
     pub content: Res<'w, Content>,
     time: Res<'w, WorldTime>,
+    /// Left out in apps with no weather, such as some tests.
+    weather: Option<Res<'w, Weather>>,
     pub voxels: Voxels<'w, 's>,
     block_entities: Res<'w, BlockEntities>,
     data: Query<'w, 's, &'static mut BlockData>,
@@ -140,6 +144,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
         let ScriptWorld {
             content,
             time,
+            weather,
             voxels,
             block_entities,
             data,
@@ -162,6 +167,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
         WorldCall(RefCell::new(Call {
             content,
             time: time.ticks,
+            weather: weather.as_deref().copied(),
             voxels,
             block_entities,
             data,
@@ -306,6 +312,7 @@ pub(super) struct Call<'a, 'w, 's> {
     pub(super) content: &'a Content,
     /// The world's time as the call began.
     time: u64,
+    weather: Option<Weather>,
     pub(super) voxels: &'a mut Voxels<'w, 's>,
     pub(super) block_entities: &'a BlockEntities,
     data: &'a mut Query<'w, 's, &'static mut BlockData>,
@@ -362,12 +369,23 @@ impl Call<'_, '_, '_> {
                 let what = args
                     .get(1)
                     .and_then(|what| what.as_string()?.to_str().ok().map(|s| s.to_string()));
-                if what.as_deref() == Some("items") {
-                    return self.items(lua, args);
+                match what.as_deref() {
+                    Some("items") => return self.items(lua, args),
+                    Some("item") => return self.item_in_hand(lua, args),
+                    _ => {}
                 }
                 return self.players.op(lua, self.content, args);
             }
             Op::Players => return self.players.list(lua),
+            Op::Weather => {
+                let Some(weather) = self.weather else {
+                    return Ok(Value::Nil);
+                };
+                let table = lua.create_table()?;
+                table.raw_set("raining", weather.raining())?;
+                table.raw_set("rain", weather.rain)?;
+                return Ok(Value::Table(table));
+            }
             Op::PlayerData => {
                 let id: String = lua.unpack(args.into_iter().next().unwrap_or(Value::Nil))?;
                 return self.player_table(lua, &id);
@@ -787,26 +805,42 @@ impl Call<'_, '_, '_> {
         };
         let list = lua.create_table()?;
         for stack in entries {
-            let item = super::item_table(lua, self.content, stack.item)?;
-            item.raw_set("count", stack.count)?;
-            if let Some(data) = stack.data.table(self.content, stack.item)
-                && let Some(copy) = stack.data.copy
-                && defaria_core::inventory::model::is_unique(self.content, stack.item)
-            {
-                let kept = Kept::Item(player, copy);
-                let table = match self.kept(&kept) {
-                    Some(table) => table,
-                    None => {
-                        let table = table_to_lua(lua, data)?;
-                        self.tables.push((kept, table.clone()));
-                        table
-                    }
-                };
-                item.raw_set("data", table)?;
-            }
-            list.raw_push(item)?;
+            list.raw_push(self.carried(lua, player, &stack)?)?;
         }
         Ok(Value::Table(list))
+    }
+
+    /// `player.item`: what's in their hand, as `player:items()` lists it,
+    /// or nil.
+    fn item_in_hand(&mut self, lua: &Lua, args: MultiValue) -> mlua::Result<Value> {
+        let id: String = lua.unpack(args.into_iter().next().unwrap_or(Value::Nil))?;
+        let Some((player, stack)) = self.players.in_hand(&id) else {
+            return Ok(Value::Nil);
+        };
+        Ok(Value::Table(self.carried(lua, player, &stack)?))
+    }
+
+    /// `stack`, which `player` carries, as an item table with `count` and
+    /// a unique copy's `data`.
+    fn carried(&mut self, lua: &Lua, player: Entity, stack: &ItemStack) -> mlua::Result<Table> {
+        let item = super::item_table(lua, self.content, stack.item)?;
+        item.raw_set("count", stack.count)?;
+        if let Some(data) = stack.data.table(self.content, stack.item)
+            && let Some(copy) = stack.data.copy
+            && defaria_core::inventory::model::is_unique(self.content, stack.item)
+        {
+            let kept = Kept::Item(player, copy);
+            let table = match self.kept(&kept) {
+                Some(table) => table,
+                None => {
+                    let table = table_to_lua(lua, data)?;
+                    self.tables.push((kept, table.clone()));
+                    table
+                }
+            };
+            item.raw_set("data", table)?;
+        }
+        Ok(item)
     }
 
     /// The running mod's `storage`, the same table each time in a call,

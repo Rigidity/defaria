@@ -39,7 +39,7 @@ pub struct Recipe {
     pub outputs: Vec<RecipeOutput>,
     /// The worn tool a `hand` recipe mends, if it's a repair.
     pub repair: Option<Repair>,
-    /// Only learned by analysing an item that teaches it
+    /// Only learned by analysing an item that teaches it, or from a script
     /// (`recipe_knowledge`), never from its ingredients.
     pub hidden: bool,
     /// How long it takes, in network ticks (at least 1).
@@ -337,8 +337,8 @@ pub(super) fn check_recipe_machines(content: &Content) -> (Vec<String>, Vec<Stri
             "no machine runs recipes tagged `{tags}`, and they aren't `{HAND}` recipes"
         ));
     }
-    // A hidden recipe only an item teaches: one nothing teaches can't be
-    // learned at all.
+    // A hidden recipe no item teaches is likely a mistake, though a script
+    // may teach it.
     let taught: BTreeSet<&str> = (content.items.iter())
         .flat_map(|item| item.teaches.iter().map(String::as_str))
         .collect();
@@ -349,7 +349,7 @@ pub(super) fn check_recipe_machines(content: &Content) -> (Vec<String>, Vec<Stri
     untaught.dedup();
     for file in untaught {
         warnings.push(format!(
-            "recipe `{file}` is hidden, but no item `teaches` it, so it can't be learned"
+            "recipe `{file}` is hidden, but no item `teaches` it, so only a script can teach it"
         ));
     }
     (errors, warnings)

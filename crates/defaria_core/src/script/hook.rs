@@ -40,6 +40,16 @@ pub const ON_PLAYER_DIED: &str = "on_player_died";
 pub const ON_DAMAGE: &str = "on_damage";
 /// A player mined a block (a main script's).
 pub const ON_BLOCK_MINED: &str = "on_block_mined";
+/// A player placed a block (a main script's).
+pub const ON_BLOCK_PLACED: &str = "on_block_placed";
+/// A player made something by hand (a main script's).
+pub const ON_CRAFTED: &str = "on_crafted";
+/// A player's tool wore through (a main script's).
+pub const ON_TOOL_BROKE: &str = "on_tool_broke";
+/// A player ate something (a main script's).
+pub const ON_ITEM_EATEN: &str = "on_item_eaten";
+/// A player who died came back (a main script's).
+pub const ON_PLAYER_RESPAWNED: &str = "on_player_respawned";
 /// A player said something (a main script's): `false` drops it.
 pub const ON_CHAT: &str = "on_chat";
 /// A player finished a quest (a main script's).
@@ -72,8 +82,31 @@ pub const ALL: &[&str] = &[
     ON_CHAT,
     ON_QUEST_DONE,
     ON_CLUE_FOUND,
+    ON_BLOCK_PLACED,
+    ON_CRAFTED,
+    ON_TOOL_BROKE,
+    ON_ITEM_EATEN,
+    ON_PLAYER_RESPAWNED,
     ON_JOIN,
     ON_MESSAGE,
+];
+
+/// The mod-wide hooks, which only a mod's main script has.
+pub const MAIN: &[&str] = &[
+    ON_PLAYER_JOINED,
+    ON_PLAYER_LEFT,
+    ON_PLAYER_DIED,
+    ON_PLAYER_RESPAWNED,
+    ON_BLOCK_HIT,
+    ON_BLOCK_MINED,
+    ON_BLOCK_PLACED,
+    ON_CRAFTED,
+    ON_TOOL_BROKE,
+    ON_ITEM_EATEN,
+    ON_DAMAGE,
+    ON_CHAT,
+    ON_QUEST_DONE,
+    ON_CLUE_FOUND,
 ];
 
 /// Whether `name` is a hook the engine calls.
@@ -143,6 +176,9 @@ mod tests {
         for hook in ALL {
             assert!(is_hook(hook));
             assert!(hook.starts_with("on_"));
+        }
+        for hook in MAIN {
+            assert!(is_hook(hook), "{hook}");
         }
         assert!(!is_hook("on_used"));
         assert!(!is_hook("use"));

@@ -25,10 +25,15 @@ impl Plugin for DurabilityPlugin {
                 Update,
                 (wear_tools, sound_broken_tools)
                     .chain()
+                    .in_set(DurabilitySystems)
                     .after(MiningSystems),
             );
     }
 }
+
+/// Where hits wear the tools they're made with.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DurabilitySystems;
 
 /// A player's tool wore through and is gone.
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]

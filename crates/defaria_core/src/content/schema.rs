@@ -1117,9 +1117,9 @@ pub struct RecipeDef {
     /// outputs. Its inputs are what mending it takes.
     #[serde(default)]
     pub repair: Option<RecipeRepairDef>,
-    /// Only learned by analysing an item that `teaches` it, never from its
-    /// ingredients: an extra or shortcut recipe found in ruins. Default
-    /// false.
+    /// Only learned by analysing an item that `teaches` it (or from a
+    /// script's `player:learn`), never from its ingredients: an extra or
+    /// shortcut recipe found in ruins. Default false.
     #[serde(default)]
     pub hidden: bool,
     /// How long it takes, in seconds.

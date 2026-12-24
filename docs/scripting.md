@@ -252,6 +252,7 @@ variable and using it in a later call is an error.
 | `world.show_particles(id, place)` | On the server, shows a burst of the particle effect `id` (from a mod's `particles/`) at `place`, to every player near enough to have the world there: one of an effect in a block at once, and at most 16 bursts a frame, the nearest. Counts towards the same 16 a hook as `world.play_sound`. On a client, an error. |
 | `world.players()` | Every player playing, as [player](#players-and-items) tables, in order of their ids. On a client, nil. |
 | `world.time()` | The world's time: `{ ticks, day, time, daylight }`. `ticks` count 20 a second of play (they stop while the game is paused, and only go forward), `day` is which day it is from 1, `time` the time of day from 0 up to 1 (0 midnight, 0.5 noon), and `daylight` how bright the sky's light is then, 0 to 1 (the luminance of the planet's sky light colour; see "Days and the sky" in `docs/modding.md`). Something that runs on sunlight goes by `daylight` as well as its sky light level, which is the same by night as by day: `light.sky / 15 * world.time().daylight`. |
+| `world.weather()` | The planet's weather now: `{ raining, rain }`, whether it's raining and how hard, from 0 to 1 (see "Weather" in `docs/modding.md`). It rains only on what's open to the sky: check the block's `light.sky` too. On a client, nil. |
 | `world.faces` | The six faces' names: `up`, `down`, `north`, `south`, `east`, `west`. |
 
 ### Players and items
@@ -271,6 +272,7 @@ On the server, a hook can act on any player it's handed, or finds with
 | | |
 |---|---|
 | `player.stats` | Their stats by id, each `{ value, max }`: `player.stats.health.value`, and a mod's (`stats/`) by its id, `player.stats["defaria:hunger"]`. Read-only. |
+| `player.item` | What's in their hand (the item their hotbar slot names), as `player:items()` lists it: `{ id, name, state, count, data }`. Nil with nothing there, or none left in survival; in creative, `count` may be 0. Read as it's asked for, so it's nil once a hook takes the last one. |
 | `player:give(id, count, properties?, data?)` | Puts `count` of item `id` (in its default state, or with some properties set: `{ metal = "defaria:copper" }`; each copy of a unique item with `data`, if given, rather than the item's own) in their inventory, as many as its weight limit lets in (survival has one, creative none), at most 65,536 at once. Returns how many went in. |
 | `player:take(what, count, when?)` | Takes `count` of what a matcher matches (written as for [`block:is`](#blocks): an item id, a `#tag`, a table or a list), or of item `what` with the property values `when`: all of them, or none if they don't have that many, the latest first. Returns whether it did. |
 | `player:items(what?, when?)` | What they carry (of what a matcher, or an item and `when`, matches; all of it without one), a list of `{ id, name, state, count, data }`: `data` is a unique copy's own table, changed as a block's `data` is (kept if the hook succeeds). |
@@ -281,13 +283,20 @@ On the server, a hook can act on any player it's handed, or finds with
 | `player:complete(quest, goal)` | Completes the `script` goal named `goal` of quest `quest` (an id: `"defaria:first_light"`), for what a quest's data can't say (see "Quests" in `modding.md`). Naming a quest or a goal that isn't there is an error; completing a goal of a quest that isn't open for them yet does nothing. |
 | `player:find_clue(clue)` | They find clue `clue` (an id: `"fixture:plaque"`; see "Clues" in `modding.md`), for what a clue's `read` and `analyse` can't say: powering a structure, going somewhere, a quest's end. It goes in their journal, with a notice, if it's new. Naming a clue that isn't there is an error. |
 | `player:knows_clue(clue)` | Whether they've found clue `clue`. Naming a clue that isn't there is an error. |
+| `player:change_stat(stat, amount)` | Changes a stat by `amount`, within its most: `player:change_stat("health", 20)` heals them, `player:change_stat("mymod:warmth", 5)` warms them, and a negative amount takes away. In survival, if they're alive. Taking health hurts them as `player:damage` does, so `on_damage` hears it. A stat hurts at its `at_none` or `at_most` only if it's still there once its own `rate` has moved it, checked once a second: one a script fills that drains by itself never hurts, so use `player:damage` for that. A stat that isn't there is an error. |
+| `player:learn(recipe)` | They learn a recipe, as [analysing](modding.md#items) an item that `teaches` it would: a recipe file's id for every combination it makes (`"defaria:smelt_ore"`), or one recipe's. In survival (creative knows them all). A recipe that isn't there is an error. |
+| `player:wear_tool(uses)` | Wears the tool in their hand by that many uses of its [durability](modding.md#items), breaking it at the end of it. In survival; does nothing to what doesn't wear. |
+| `player:quest_done(quest)` | Whether they've finished quest `quest` (an id). A quest that isn't there is an error. |
+| `player:notify(heading, title)` | Shows them a notice at the top of the screen, as a quest done has: `player:notify("Signal found", "Relay Nine")`. Each is at most 64 characters. A player is shown two at a time for a few seconds each, so keep it for what matters (`player:tell` for the rest): more than 4 in a frame, or once 8 are waiting, aren't shown. |
 | `player:heat_tool(amount)` | Heats what's in their hand by `amount` (1 is from cold to overheating), or cools it by one below 0: a block that's hard on drills, a coolant. Does nothing to an item that doesn't [heat up](modding.md#tools-that-heat-up), or to one that's venting. |
 
-The inventory changes at once. Damage, moving, telling, completing
-goals, finding clues and heating tools happen as the frame ends, in the order they were asked for, if the player is still
-there. Unlike `data`, what a hook does to players stands even if the
+The inventory changes at once. The rest (damage, moving, telling,
+completing goals, changing stats, wearing tools) happens as the frame
+ends, in the order it was asked for, if the player is still there: but
+for damage (and health lost to `change_stat`), which is taken the frame
+after, so healing asked for in the same hook comes before it. Unlike `data`, what a hook does to players stands even if the
 hook fails afterwards, as a message it sent does. A player who's left can't be acted on: their methods are an error,
-and `stats`, `count` and `knows_clue` are nil.
+and `stats`, `item`, `count`, `knows_clue` and `quest_done` are nil.
 
 
 ### Data
@@ -504,7 +513,12 @@ block or item names its scripts:
 | `on_player_joined(player)` | A player joined. |
 | `on_player_left(player)` | A player left. Their table can be read, but they can't be acted on. |
 | `on_player_died(player)` | A player's health ran out (not for one who left dead and joins again). |
+| `on_player_respawned(player)` | A player who died came back, with a new player's stats. (The ground may still be loading where they are.) |
 | `on_block_mined(block, player, old)` | A player mined a block: `block` is the voxel now, `old` what was there (`{ id, name, state }`). It can change the block and the six next to it, as a block's hook can. Not called for what broke with it. |
+| `on_block_placed(block, player, placed)` | A player placed a block: `block` is the voxel now, `placed` the block they put there (`{ id, name, state }`), which is the half they added where the voxel holds two. It can change the block and the six next to it. Not called for what scripts and features place. |
+| `on_crafted(player, item, count)` | A player made `count` of `item` (`{ id, name, state }`) by hand, once it's in their inventory: what they asked for, not what was made on the way to it. Called each time a recipe finishes (ten times for ten asked for at once), for each kind of item it gives. |
+| `on_tool_broke(player, item)` | The tool in a player's hand wore through and is gone. |
+| `on_item_eaten(player, item)` | A player ate one of a food, after it fed them. |
 | `on_block_hit(block, player, hit)` | A player's hit is about to land on a block, any block: return how much hardness it takes off ([Hits](#hits)). |
 | `on_damage(player, amount, cause)` | A player is about to be hurt: `cause` is `"fall"`, `"command"`, `"stat"` (a mod's stat at none or at its most, such as hunger), `"contact"` (a block or fluid's `contact`, such as lava) or what a script's `player:damage` said. Return how much it should be (nothing leaves it as it is, 0 or less cancels it). |
 | `on_chat(player, text)` | A player said something. Return `false` to drop it; anything else lets it through. |

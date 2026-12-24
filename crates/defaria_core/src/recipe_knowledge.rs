@@ -2,11 +2,11 @@
 //!
 //! - A player's [`RecipeKnowledge`] is what they've carried (every item
 //!   state that's been in their inventory, by saved name) and the recipes
-//!   they've learned otherwise (by analysing an item). It's saved with
-//!   them and only grows.
+//!   they've learned otherwise (by analysing an item, or from a script).
+//!   It's saved with them and only grows.
 //! - A recipe is known ([`known_recipes`]) once each of its item inputs is
 //!   something they've carried, or that a recipe they know makes (unless
-//!   it's `hidden`, which only analysing an item teaches): worked
+//!   it's `hidden`, which is only learned otherwise): worked
 //!   out to a fixpoint, so carrying stone opens the stone pickaxe once
 //!   sticks are known to be makeable from logs carried before. Fluid and
 //!   energy inputs don't count against it.

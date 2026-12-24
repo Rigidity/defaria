@@ -319,6 +319,9 @@ pub enum ServerMessage {
     /// The player read a block that holds clue `id` (found just now or
     /// before): the client opens the journal at it.
     ReadClue(String),
+    /// A script tells the player something at the top of their screen, as
+    /// a quest done is told (`player:notify`): what happened, and to what.
+    Notice { heading: String, title: String },
     /// The ids of the recipes the player knows (`recipe_knowledge`): as
     /// it joins, and when they change.
     KnownRecipes(Vec<String>),
@@ -967,6 +970,10 @@ mod tests {
             }),
             ServerMessage::Clues(crate::clue::ClueLog(["fixture:plaque".to_string()].into())),
             ServerMessage::ReadClue("fixture:plaque".into()),
+            ServerMessage::Notice {
+                heading: "Signal found".into(),
+                title: "Relay Nine".into(),
+            },
         ];
         for message in server {
             // Chat, command replies and the time must arrive (a time
