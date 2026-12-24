@@ -67,6 +67,11 @@ pub const MAX_CAVE_DEPTH: u32 = 1024;
 /// The most a 3D noise may be squashed, or stretched (its inverse).
 pub const MAX_SQUASH: f32 = 64.0;
 
+/// The weakest and strongest a planet's gravity may be: a jump takes about
+/// six seconds with the least, and goes a third of a block up with the
+/// most.
+pub const GRAVITY: (f32, f32) = (0.1, 4.0);
+
 /// A planet, baked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planet {
@@ -76,6 +81,8 @@ pub struct Planet {
     pub kit: Option<String>,
     /// The gravestone put where a survival player dies here.
     pub grave: Option<BlockState>,
+    /// What the engine's gravity is multiplied by here.
+    pub gravity: f32,
     /// The rules players play by here, by id (in [`Content::players`]).
     pub player: String,
     /// The cracks drawn on a block being mined here, by id (in
@@ -535,6 +542,13 @@ impl Content {
             .unwrap_or(&super::player::NO_PLANET)
     }
 
+    /// What gravity is multiplied by on the world's planet: 1 with none.
+    /// Both sides move players by it.
+    pub fn gravity(&self) -> f64 {
+        self.planet()
+            .map_or(1.0, |planet| f64::from(planet.gravity))
+    }
+
     /// The crack images the world's planet names, as asset paths: none
     /// if it names none. What [`Self::cracks`] is kept as.
     pub(super) fn planets_cracks(&self) -> Vec<String> {
@@ -613,6 +627,13 @@ pub fn bake_planet(
         .map(|grave| grave_block(grave, namespace, content))
         .transpose()
         .map_err(|error| format!("`grave`: {error}"))?;
+    let gravity = def.gravity.unwrap_or(1.0);
+    let (weakest, strongest) = GRAVITY;
+    if !(weakest..=strongest).contains(&gravity) {
+        return Err(format!(
+            "`gravity` must be from {weakest} to {strongest}, not {gravity}"
+        ));
+    }
     let atmosphere = super::hazard::bake_atmosphere(&def.atmosphere, namespace, content)?;
     let mut biomes = def
         .biomes
@@ -696,6 +717,7 @@ pub fn bake_planet(
         kit,
         grave,
         player,
+        gravity,
         cracks,
         sky,
         weather,
@@ -2164,6 +2186,32 @@ mod tests {
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
         content.set_planet("test:mine").unwrap();
         assert_eq!(content.grave(), None);
+    }
+
+    /// A planet's gravity is the engine's unless it says, within bounds, and
+    /// goes with the planet the world is on.
+    #[test]
+    fn a_planet_has_its_own_gravity() {
+        assert_eq!(fixture().gravity(), 1.0);
+        // The fixture's home doesn't say, so it goes in beside another field.
+        let with = |gravity: &str| {
+            planet_with(
+                "  player",
+                &format!("\"fixture:human\",\n  gravity: {gravity}"),
+            )
+        };
+        for gravity in ["0.05", "4.5", "-1"] {
+            let content = load(&with(gravity));
+            let errors = content.errors.join("\n");
+            let error = format!("`gravity` must be from 0.1 to 4, not {gravity}");
+            assert!(errors.contains(&error), "{errors}");
+        }
+        let mut content = load(&with("0.5"));
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        content.set_planet("test:mine").unwrap();
+        assert_eq!(content.gravity(), 0.5);
+        content.set_planet("fixture:home").unwrap();
+        assert_eq!(content.gravity(), 1.0);
     }
 
     /// The planets in a planet's sky are the loaded mods' others: one no

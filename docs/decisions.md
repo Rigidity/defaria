@@ -614,7 +614,7 @@ only with none that near on the water's top.
 - The numbers (most health, the safe fall, damage a block, regeneration)
   are data now, a `players/` file each planet names (see "What a player
   can do is data, by planet"), but gear can't raise the most or soften a
-  landing yet, and a planet's gravity doesn't change falls.
+  landing yet.
 - Health comes back for free. With hunger it should cost food.
 - Dying costs nothing: what the player carried stays with them, since
   there are no dropped items to leave behind. And they respawn where new
@@ -4364,14 +4364,18 @@ them.
 
 **What's wrong with it.** Sneaking only lowers the eyes (to 1.3); the
 box stays 1.75 tall, so the player can't sneak under a gap a block and
-a half high. The numbers are the same on every planet.
+a half high. But for gravity, a multiplier each planet can set (and falls
+hurt by), the numbers are the same on every planet: the jump's speed too,
+so where gravity is over about 1.3 a jump doesn't get up a block, and the
+player needs slabs or stairs.
 
 **What should replace it.** Shrink the player's box while sneaking, when
-there's room to stand back up. If a planet's gravity should change how
-the player moves, move `MoveTuning` into planet data.
+there's room to stand back up. If more of how the player moves should
+differ by planet than its gravity, move `MoveTuning` into planet data.
 
 **When to revisit.** After the designer's playtest, when sneaking under
-low gaps matters, or when a planet should feel heavier or lighter.
+low gaps matters, or when a planet should move the player in some way
+gravity alone doesn't.
 
 ## Physics is precise far away, but drawing isn't (2026-11-24)
 

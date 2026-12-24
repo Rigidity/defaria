@@ -4,6 +4,8 @@
 {
   kit: "kit",
   player: "human",
+  // Light enough to jump up onto more of them.
+  gravity: 0.8,
   // Where a survival player dies, holding what they carried.
   grave: "gravestone",
   cracks: "mining",

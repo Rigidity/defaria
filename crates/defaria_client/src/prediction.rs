@@ -27,6 +27,7 @@ use defaria_core::{
 use crate::{
     net::{FromServer, ReceiveSystems, SendSystems, ServerConnection},
     session::GameState,
+    sky::HearPlanet,
 };
 
 /// The most inputs sent at once: those the server hasn't applied yet, up
@@ -61,7 +62,11 @@ impl Plugin for PredictionPlugin {
             )
             .add_systems(
                 PreUpdate,
-                reconcile.in_set(ReconcileSystems).after(ReceiveSystems),
+                // Stepping again needs the planet the server steps on.
+                reconcile
+                    .in_set(ReconcileSystems)
+                    .after(ReceiveSystems)
+                    .after(HearPlanet),
             )
             .add_systems(
                 RunFixedMainLoop,
@@ -373,5 +378,49 @@ mod tests {
         prediction.applied(5);
         assert_eq!(prediction.batch().len(), MAX_SENT);
         assert!(prediction.teleport.is_none());
+    }
+
+    /// Told of the planet it's on and where its player is there at once, the
+    /// client steps the player again by that planet's gravity.
+    #[test]
+    fn steps_taken_again_go_by_the_planet_just_heard_of() {
+        use bevy::state::app::StatesPlugin;
+        use defaria_core::{
+            content::Content,
+            player::tests::{FRAME, app, floor, spawn},
+        };
+
+        let mut app = app(IVec3::new(8, 8, 8), FRAME, floor(-12));
+        app.add_plugins(StatesPlugin)
+            .init_state::<GameState>()
+            .add_message::<FromServer>()
+            .add_plugins((crate::sky::SkyPlugin, PredictionPlugin));
+        let mut content = app.world_mut().resource_mut::<Content>();
+        let mut light = content.planets[0].clone();
+        light.id = "test:light".into();
+        light.gravity = 0.4;
+        content.planets.push(light);
+        let player = spawn(&mut app, DVec3::new(8.5, 28.0, 8.5));
+        for _ in 0..6 {
+            app.update();
+        }
+
+        // At rest higher up, three steps ago.
+        let world = app.world_mut();
+        let mut motion = Motion::of(
+            world.get::<Body>(player).unwrap(),
+            world.get::<Player>(player).unwrap(),
+        );
+        motion.feet.y = 29.0;
+        motion.velocity = DVec3::ZERO;
+        let tick = world.resource::<Prediction>().tick - 3;
+        world.write_message(FromServer(ServerMessage::Moved { tick, motion }));
+        world.write_message(FromServer(ServerMessage::Planet("test:light".into())));
+        app.update();
+        assert_eq!(app.world().resource::<Prediction>().corrections, 1);
+        // The three steps, and the frame's own.
+        let fallen = -app.world().get::<Body>(player).unwrap().velocity.y;
+        let expected = 4.0 * 0.4 * defaria_core::feel::FEEL.moving.gravity / 60.0;
+        assert!((fallen - expected).abs() < 0.02, "{fallen}, not {expected}");
     }
 }

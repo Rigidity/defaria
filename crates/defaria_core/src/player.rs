@@ -648,8 +648,10 @@ fn move_player(
             } * move_speed;
             drift(velocity.y, target / SWIM.response, 1.0 / SWIM.response, dt)
         } else {
-            let decay = MOVE.gravity / MOVE.terminal_speed;
-            drift(velocity.y, -MOVE.gravity, decay, dt)
+            // The planet's changes how fast a fall gets faster, not the
+            // speed it levels off at.
+            let gravity = MOVE.gravity * fluids.content.gravity();
+            drift(velocity.y, -gravity, gravity / MOVE.terminal_speed, dt)
         };
     }
 
@@ -1128,6 +1130,60 @@ pub mod tests {
         }
         assert!((peak - (6.0 - SIZE.y)).abs() < 1e-9, "{peak}");
         assert!(body(&app, player).on_ground, "back down within 0.2 s");
+    }
+
+    /// The planet's gravity makes falls and jumps slower or faster, but a
+    /// long fall levels off at the same speed.
+    #[test]
+    fn a_planets_gravity_pulls_harder_or_less() {
+        // The time to fall 4 blocks, the jump's peak and the fastest fall.
+        let on = |gravity: f32| {
+            let mut app = app(IVec3::new(8, 8, 8), FRAME, floor(-12));
+            let mut content = fixture().clone();
+            for planet in &mut content.planets {
+                planet.gravity = gravity;
+            }
+            app.insert_resource(content);
+            let player = spawn(&mut app, DVec3::new(8.5, -8.0, 8.5));
+            let mut steps = 0;
+            while !body(&app, player).on_ground {
+                run(&mut app, STEP.as_secs_f64());
+                steps += 1;
+                assert!(steps < 1000, "it never landed");
+            }
+            hold(&mut app, &[KeyCode::Space]);
+            run(&mut app, 0.1);
+            hold(&mut app, &[]);
+            let mut peak: f64 = 0.0;
+            for _ in 0..180 {
+                run(&mut app, STEP.as_secs_f64());
+                peak = peak.max(body(&app, player).position.y + 12.0);
+            }
+            let mut falling = app.world_mut().get_mut::<Body>(player).unwrap();
+            falling.teleport(DVec3::new(8.5, 30.0, 8.5));
+            falling.velocity.y = -MOVE.terminal_speed;
+            run(&mut app, 0.1);
+            (steps, peak, -body(&app, player).velocity.y)
+        };
+        let (steps, peak, fastest) = on(1.0);
+        let (light_steps, light_peak, light_fastest) = on(0.5);
+        let (heavy_steps, heavy_peak, heavy_fastest) = on(2.0);
+        assert!(
+            heavy_steps < steps && steps < light_steps,
+            "{heavy_steps} {steps} {light_steps}"
+        );
+        // Twice as high at half the gravity, near enough.
+        assert!(
+            (1.9..2.1).contains(&(light_peak / peak)),
+            "{light_peak} {peak}"
+        );
+        assert!(
+            (0.45..0.55).contains(&(heavy_peak / peak)),
+            "{heavy_peak} {peak}"
+        );
+        for fastest in [fastest, light_fastest, heavy_fastest] {
+            assert!((fastest - MOVE.terminal_speed).abs() < 1e-6, "{fastest}");
+        }
     }
 
     /// A jump peaks at about 1.3 blocks: onto a block, not a block and a

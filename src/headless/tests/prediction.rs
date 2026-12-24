@@ -9,7 +9,7 @@ use defaria_client::{
     prediction::{Correction, Prediction},
 };
 use defaria_core::{
-    content::{BlockState, block},
+    content::{BlockState, Content, block},
     physics::Body,
     player::LocalPlayer,
     world::Voxels,
@@ -69,6 +69,43 @@ fn the_player_moves_at_once_and_agrees_with_the_server() {
         server.position
     );
     assert_eq!(corrections(&game), before, "the client was put right");
+}
+
+/// On a planet that pulls less, over the same connection, a jump and the
+/// long way down agree just as well.
+#[test]
+fn the_player_agrees_with_the_server_under_weaker_gravity() {
+    let mut game = test_multiplayer_over(
+        1,
+        Conditions {
+            delay: 6,
+            loss: 0.25,
+        },
+    );
+    let apps = game.clients.iter_mut().chain([&mut game.server]);
+    for app in apps {
+        for planet in &mut app.world_mut().resource_mut::<Content>().planets {
+            planet.gravity = 0.4;
+        }
+    }
+    game.settle();
+    game.run(
+        0,
+        "camera 64.5 66 88.5 0 0\nwait 2\nsettle\nhold ShiftLeft 300\nwait 60",
+    );
+    let ground = client_body(&mut game, 0);
+    assert!(ground.on_ground, "it landed");
+    let before = corrections(&game);
+    let mut peak = 0.0_f64;
+    game.run_watching(0, "hold Space 2\nwait 150", |game| {
+        let up = client_body(game, 0).position.y - ground.position.y;
+        peak = peak.max(up);
+    });
+    assert!(peak > 2.0, "it jumped {peak}");
+    assert_eq!(corrections(&game), before, "the client was put right");
+    let (client, server) = (client_body(&mut game, 0), server_body(&mut game));
+    assert!(client.on_ground, "it landed again");
+    assert!(client.position.distance(server.position) < 1e-3);
 }
 
 /// The server moves the player itself (as a push would): the client takes
