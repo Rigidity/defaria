@@ -557,8 +557,18 @@ loader costs in survival.
   At most 4, so a mod can't make one load a player's area.
 - *Free, and creative only.* The base game's loader has no recipe and
   costs nothing to run. No fuel or energy cost until survival's
-  economy says what one should be; giving it a cost later is the
-  machine part of the block, not a change to loading.
+  economy says what one should be; giving it a cost is the machine part
+  of the block and `while_active`, not a change to loading.
+- *One that costs something keeps its own chunk* (`while_active`,
+  2026-12-23). Idle, a loader could keep nothing loaded, but then it
+  could never start again by itself: its block entity, the battery beside
+  it and the wire to it would all be gone. So its own chunk stays, which
+  costs the player nothing (but keeps its planet running, if nobody's on
+  it), and idle loaders count towards the cap. It waits ten seconds
+  (`IDLE_SECONDS`) before letting go of the rest, or power that flickers
+  would load and unload the patch over and over. The ten seconds are the
+  engine's for now: a field of `loads_chunks` should replace them if a mod
+  wants others.
 - *Placeholder look.* The base game's loader is drawn from the stone and
   log-bark images in palettes of its own, until it has art.
 
@@ -568,10 +578,10 @@ loaders load. Breaking a loading one doesn't wake an idle one until that
 one's chunk loads again. A free loader with no recipe means survival has
 no way to keep a base running.
 
-**What should replace it.** A loader that shows whether it loads (an
-`active` state, as machines' `active_state`), told to its placer; a
-recipe and a running cost once survival has machines; and a cap per
-player on a server (#49) rather than per world.
+**What should replace it.** A loader that shows whether it loads, told
+to its placer; a recipe and a running cost (`while_active`) once survival
+has machines; and a cap per player on a server (#49) rather than per
+world.
 
 **When to revisit.** When the base game gets machines or survival
 progression, and with multiplayer permissions (#49).

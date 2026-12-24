@@ -1,5 +1,6 @@
 //! [`MachineRef`]: a machine's handle on itself in its own hooks, a block
-//! handle with its energy buffer, tanks, slots, ports and active flag.
+//! handle with its energy buffer, tanks, slots, ports, active
+//! flag and status.
 //!
 //! Like block handles, the handles here are plain values that reach the
 //! machine through the call's world function (`world.rs`), and only for
@@ -22,7 +23,7 @@ use super::{
 use crate::fluid_network::world::{pour, take};
 use defaria_core::{
     inventory::ItemStack,
-    machine::{SlotGroup, Tank},
+    machine::{MachineStatus, SlotGroup, Tank},
     script::api::{
         Located, Op, add_block_fields, add_block_methods, current_serial, face_named, handle_pos,
         position, world_op,
@@ -37,7 +38,9 @@ use defaria_core::{
 /// - `m.ports`: its ports, a list of `{ face, kind, role, network,
 ///   frozen }`;
 /// - `m.active`, `m:set_active(on)`: whether it's working, which puts it
-///   in its `active_state`.
+///   in its `active_state`;
+/// - `m.status`, `m:set_status(text)`: what it says it's doing on its
+///   screen, or nil.
 ///
 /// [`BlockRef`]: defaria_core::script::api::BlockRef
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +127,7 @@ impl UserData for MachineRef {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
         add_block_fields(fields);
         fields.add_field_method_get("active", |lua, m| m.op(lua, Op::Active, ()));
+        fields.add_field_method_get("status", |lua, m| m.op(lua, Op::Status, ()));
         fields.add_field_method_get("ports", |lua, m| m.op(lua, Op::Ports, ()));
         fields.add_field_method_get("energy", |lua, m| {
             if m.op(lua, Op::Energy, "present")? != Value::Boolean(true) {
@@ -169,6 +173,9 @@ impl UserData for MachineRef {
         add_block_methods(methods);
         methods.add_method("set_active", |lua, m, on: bool| {
             m.op(lua, Op::SetActive, on)
+        });
+        methods.add_method("set_status", |lua, m, text: Option<String>| {
+            m.op(lua, Op::SetStatus, text)
         });
     }
 }
@@ -346,7 +353,8 @@ impl Call<'_, '_, '_> {
             .ok_or_else(|| mlua::Error::runtime("the machine isn't there any more"))?;
         let mut args = args.into_iter();
         let mut arg = move || args.next().unwrap_or(Value::Nil);
-        let Ok((energy, tanks, slots, ports, active)) = self.machines.get_mut(entity) else {
+        let Ok((energy, tanks, slots, ports, active, status)) = self.machines.get_mut(entity)
+        else {
             return Err(mlua::Error::runtime("the machine isn't there any more"));
         };
         let no_tank =
@@ -365,6 +373,15 @@ impl Call<'_, '_, '_> {
                     active.0 = on;
                 }
                 Value::Boolean(changed)
+            }
+            Op::Status => match status {
+                Some(status) if !status.0.is_empty() => lua.pack(status.0.as_str())?,
+                _ => Value::Nil,
+            },
+            Op::SetStatus => {
+                let text: Option<String> = lua.unpack(arg())?;
+                let new = MachineStatus::of(text.as_deref().unwrap_or_default());
+                Value::Boolean(status.is_some_and(|mut status| status.set_if_neq(new)))
             }
             Op::Ports => {
                 let list = lua.create_table()?;

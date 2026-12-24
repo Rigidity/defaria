@@ -32,7 +32,7 @@ use defaria_core::{
     inventory::{Inventory, transfer::transfer},
     light::ChunkLight,
     machine::{
-        Burning, EnergyBuffer, MachineActive, Slots, Tanks,
+        Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks,
         exchange::{into_machine_from, out_of_machine},
         has_screen,
     },
@@ -892,6 +892,7 @@ fn send_machine_contents(
         Option<&RecipeProgress>,
         Option<&MachineActive>,
         Option<&Burning>,
+        Option<&MachineStatus>,
     )>,
     mut connections: Query<&mut Connection>,
 ) {
@@ -903,7 +904,8 @@ fn send_machine_contents(
             .get(pos)
             .is_some_and(|state| content.machine(state).is_some());
         let parts = index.get(pos).and_then(|entity| parts.get(entity).ok());
-        let (true, Some((slots, tanks, energy, progress, active, burning))) = (machine, parts)
+        let (true, Some((slots, tanks, energy, progress, active, burning, status))) =
+            (machine, parts)
         else {
             connection.machine = None;
             connection.send(ServerMessage::CloseScreen);
@@ -916,6 +918,7 @@ fn send_machine_contents(
             progress: progress.cloned(),
             active: active.copied(),
             burning: burning.copied(),
+            status: status.cloned(),
         };
         if contents != last {
             connection.machine = Some((pos, contents.clone()));

@@ -9,7 +9,7 @@
 
 use super::{
     BlockState, Content, Direction, FULL_FLUID, Property, Recipe,
-    bake::{Mix, rotation},
+    bake::{Mix, rotation, title_case},
     check_namespace,
     matcher::item_states,
     offset_of, qualify,
@@ -216,6 +216,15 @@ pub struct TankSpec {
     pub capacity: u64,
     /// The ids of the fluid blocks it takes; empty for any.
     pub accepts: Vec<String>,
+    /// What its screen calls it, if not its name in title case.
+    pub label: Option<String>,
+}
+
+impl TankSpec {
+    /// What its machine's screen calls it.
+    pub fn display_name(&self) -> String {
+        self.label.clone().unwrap_or_else(|| title_case(&self.name))
+    }
 }
 
 /// A named group of a machine's item slots.
@@ -225,6 +234,15 @@ pub struct SlotGroupSpec {
     pub count: u32,
     /// How many of one item each of its slots holds.
     pub size: u32,
+    /// What its screen calls it, if not its name in title case.
+    pub label: Option<String>,
+}
+
+impl SlotGroupSpec {
+    /// What its machine's screen calls it.
+    pub fn display_name(&self) -> String {
+        self.label.clone().unwrap_or_else(|| title_case(&self.name))
+    }
 }
 
 impl Machine {
@@ -306,12 +324,16 @@ fn relative(face: PortFace) -> bool {
     )
 }
 
+/// A tank to bake per state: its name, capacity, the fluids it takes and
+/// its label.
+type TankMix = (String, Mix, Vec<String>, Option<String>);
+
 /// A block's `machine`, checked against its properties, to bake per
 /// state.
 pub(super) struct MachineMix {
     ports: Vec<PortMix>,
     energy: Option<[Mix; 6]>,
-    tanks: Vec<(String, Mix, Vec<String>)>,
+    tanks: Vec<TankMix>,
     slots: Vec<SlotGroupSpec>,
     /// Property index and value index of each `active_state` value.
     active: Vec<(usize, usize)>,
@@ -337,8 +359,10 @@ struct PortMix {
 }
 
 impl MachineMix {
+    /// `loads_while_active`: whether its block's `loads_chunks` says so.
     pub(super) fn new(
         def: &MachineDef,
+        loads_while_active: bool,
         namespace: &str,
         properties: &[Property],
         content: &Content,
@@ -381,7 +405,7 @@ impl MachineMix {
                 .map(|fluid| qualify(fluid, namespace))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|error| format!("machine tank `{name}` accepts: {error}"))?;
-            tanks.push((name.clone(), capacity, accepts));
+            tanks.push((name.clone(), capacity, accepts, tank.label.clone()));
         }
         let mut slots = Vec::new();
         for (name, group) in &def.slots {
@@ -403,6 +427,7 @@ impl MachineMix {
                 name: name.clone(),
                 count,
                 size,
+                label: group.label.clone(),
             });
         }
 
@@ -600,6 +625,13 @@ impl MachineMix {
             }
             active.push((p, v));
         }
+        if active.is_empty() && loads_while_active {
+            return Err(
+                "`loads_chunks.while_active` needs the machine to have an `active_state`, to \
+                 show that it loads"
+                    .into(),
+            );
+        }
         let sound = (def.sound.as_ref())
             .map(|sound| {
                 if active.is_empty() {
@@ -760,10 +792,11 @@ impl MachineMix {
         let tanks = self
             .tanks
             .iter()
-            .map(|(name, capacity, accepts)| TankSpec {
+            .map(|(name, capacity, accepts, label)| TankSpec {
                 name: name.clone(),
                 capacity: round(capacity.value(properties, index, content) * FULL_FLUID as f32),
                 accepts: accepts.clone(),
+                label: label.clone(),
             })
             .collect();
         let state = |index: &[usize]| BlockState(first_state + offset_of(properties, index) as u16);
@@ -810,7 +843,7 @@ impl MachineMix {
 fn machine_recipes(
     def: &MachineRecipesDef,
     machine: &MachineDef,
-    tanks: &[(String, Mix, Vec<String>)],
+    tanks: &[TankMix],
     slots: &[SlotGroupSpec],
 ) -> Result<MachineRecipes, String> {
     if def.tags.is_empty() {

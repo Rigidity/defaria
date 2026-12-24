@@ -418,7 +418,6 @@ fn numbers_for_people() {
         [0, 999, 1000, 4300, 10_000, 2_500_000].map(format_energy),
         ["0 J", "999 J", "1 kJ", "4.3 kJ", "10 kJ", "2.5 MJ"]
     );
-    assert_eq!(title_case("input"), "Input");
     let progress = |status, ticks| RecipeProgress {
         status,
         ticks,
@@ -725,6 +724,62 @@ fn a_scripted_machine_is_used_rather_than_opened() {
     );
     assert!(!is_open(&mut app));
     assert_eq!(used(&mut app), Some(Value::Int(1)));
+}
+
+/// A machine's screen calls its parts what their `label`s say, and shows
+/// what its script says it's doing, as it changes.
+#[test]
+fn the_screen_shows_labels_and_what_the_script_says() {
+    use defaria_core::content::load::order;
+    use defaria_core::script::{ScriptRuntime, ScriptSettings, ScriptSources, Side};
+    use defaria_server::script::ScriptIndex;
+    let mods = || {
+        test_mods(&[
+            (
+                "blocks/box.json5",
+                r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, script: "box",
+                     machine: { slots: { items: { count: 1, label: "Offerings" } },
+                                tanks: { waste: { capacity: 1, label: "Dregs" } } } }"#,
+            ),
+            (
+                "scripts/box.luau",
+                "function on_tick(m)\n\tm:set_status(if m.slots.items:count() > 0 then \"Pleased\" else \"Waiting\")\nend\n",
+            ),
+        ])
+    };
+    let content = Content::from_mods(mods());
+    assert!(content.errors.is_empty(), "{:?}", content.errors);
+    let mut app = test_game(Script::parse("camera 64.5 70.5 92.5 0 0\nwait 2").unwrap());
+    app.update();
+    let sources = ScriptSources::from_mods(&order(mods(), &mut Vec::new()));
+    let runtime = ScriptRuntime::new(Side::Server, sources, ScriptSettings::untimed());
+    let server = crate::headless::server(&mut app);
+    server.insert_resource(ScriptIndex::new(&content, &runtime));
+    server.insert_resource(runtime);
+    server.insert_resource(content.clone());
+    app.insert_resource(content);
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 60 66 84 68 74 92 air\n\
+         fill 64 70 89 64 70 89 test:box\n\
+         wait 2\n\
+         hold MouseLeft 1\n\
+         wait 1",
+    );
+    open(&mut app);
+    run_more(&mut app, "wait 10");
+    let texts = |app: &mut App| -> Vec<String> {
+        let mut texts = app.world_mut().query::<&Text>();
+        texts.iter(app.world()).map(|text| text.0.clone()).collect()
+    };
+    let shown = texts(&mut app);
+    for text in ["Offerings", "Dregs", "Waiting"] {
+        assert!(shown.iter().any(|shown| shown == text), "{text}: {shown:?}");
+    }
+    run_more(&mut app, "put 64 70 89 items 1 log\nwait 10");
+    let shown = texts(&mut app);
+    assert!(shown.iter().any(|shown| shown == "Pleased"), "{shown:?}");
 }
 
 /// The fixture and a test mod with a block whose item's script has

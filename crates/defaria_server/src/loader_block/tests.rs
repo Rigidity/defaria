@@ -13,12 +13,15 @@ use defaria_core::{
 use super::*;
 use crate::{
     block_entity::{BlockEntities, BlockEntityPlugin},
+    burner::BurnerPlugin,
     connections::ConnectionsPlugin,
     machine::MachinePlugin,
     network::{
         NetworkClock, NetworkCorePlugin, Networks,
         energy::{EnergyPlugin, EnergyReport},
     },
+    recipe::RecipePlugin,
+    simulation::{FrozenChunks, SimulationPlugin},
     streaming::finish_loads,
     testing::{HOME, move_loader, world_app},
 };
@@ -30,13 +33,25 @@ const LOADER: IVec3 = IVec3::new(8, 40, 8);
 const FAR: Vec3 = Vec3::new(100.0 * 16.0 + 8.0, 40.0, 8.0);
 
 fn app(folder: Option<&Path>, home: Vec3, settings: LoaderBlockSettings) -> App {
-    let mut app = world_app(fixture().clone())
+    app_with(fixture().clone(), folder, home, settings)
+}
+
+fn app_with(
+    content: Content,
+    folder: Option<&Path>,
+    home: Vec3,
+    settings: LoaderBlockSettings,
+) -> App {
+    let mut app = world_app(content)
         .plugins((
             BlockEntityPlugin,
             ConnectionsPlugin,
             NetworkCorePlugin,
             MachinePlugin,
             EnergyPlugin,
+            BurnerPlugin,
+            RecipePlugin,
+            SimulationPlugin,
             LoaderBlockPlugin,
         ))
         .resource(settings)
@@ -66,6 +81,13 @@ fn set(app: &mut App, voxels: &[(IVec3, BlockState)]) {
 fn loaded(app: &App, pos: IVec3) -> bool {
     let map = app.world().resource::<ChunkMap>();
     map.get(ChunkCoord::split(pos).0).is_some()
+}
+
+/// Whether the chunk with `pos` is loaded and simulated: one just out of
+/// reach may stay loaded a while, frozen.
+fn running(app: &App, pos: IVec3) -> bool {
+    let frozen = app.world().resource::<FrozenChunks>();
+    loaded(app, pos) && !frozen.contains(ChunkCoord::split(pos).0.0)
 }
 
 /// Steps `app` until `done`, finishing chunk loads as it goes.
@@ -253,24 +275,24 @@ fn loaders_past_the_cap_dont_load() {
 #[test]
 fn a_remembered_loader_takes_its_blocks_reach() {
     let folder = temp_folder("loader-reach");
+    let file = crate::testing::planet_folder(&folder);
     let mut app = app(Some(&folder), HOME, default());
     set(&mut app, &[(LOADER, block("chunk_loader"))]);
     app.world_mut().write_message(AppExit::Success);
     app.update();
     drop(app);
-    write(
-        &crate::testing::planet_folder(&folder),
-        &[(LOADER, Reach::round(2))],
-    )
-    .unwrap();
-    let mut app = self::app(Some(&folder), HOME, default());
-    until(&mut app, "took the block's reach", |_| {
-        read(&crate::testing::planet_folder(&folder)) == Ok(vec![(LOADER, Reach::round(1))])
-    });
-    app.update();
-    let mut query = app.world_mut().query::<(&LoaderBlock, &ChunkLoader)>();
-    let reaches: Vec<_> = query.iter(app.world()).map(|(_, l)| l.reach).collect();
-    assert_eq!(reaches, [Some(Reach::round(1))]);
+    // 0 is what an idle one that loaded `while_active` had.
+    for remembered in [2, 0] {
+        write(&file, &[(LOADER, Reach::round(remembered))]).unwrap();
+        let mut app = self::app(Some(&folder), HOME, default());
+        until(&mut app, "took the block's reach", |_| {
+            read(&file) == Ok(vec![(LOADER, Reach::round(1))])
+        });
+        app.update();
+        let mut query = app.world_mut().query::<(&LoaderBlock, &ChunkLoader)>();
+        let reaches: Vec<_> = query.iter(app.world()).map(|(_, l)| l.reach).collect();
+        assert_eq!(reaches, [Some(Reach::round(1))]);
+    }
 }
 
 /// A world that remembers more loaders than it may have loads only as
@@ -322,6 +344,205 @@ fn the_file_is_written_and_read_back() {
     }
 }
 
+/// A loader that loads only while its machine works: idle, its own chunk
+/// and no more; fed, its patch; out of power for a while, its own chunk
+/// again, where it can be fed again. The world opens with what it loaded
+/// last.
+#[test]
+fn a_loader_that_loads_while_active() {
+    let folder = temp_folder("loader-active");
+    let mut app = app(Some(&folder), HOME, default());
+    let above = LOADER + IVec3::Y * 16;
+    let file = crate::testing::planet_folder(&folder);
+    let (wire, generator) = (LOADER + IVec3::X, LOADER + IVec3::X * 2);
+    set(
+        &mut app,
+        &[
+            (LOADER, block("beacon")),
+            (generator, block("creative_generator")),
+        ],
+    );
+    move_loader(&mut app, FAR);
+    until(&mut app, "stopped", |app| !running(app, above));
+    assert!(running(&app, LOADER));
+    assert_eq!(read(&file), Ok(vec![(LOADER, Reach::round(0))]));
+
+    set(&mut app, &[(wire, block("wire"))]);
+    until(&mut app, "ran its patch", |app| running(app, above));
+    assert!(lit(&app, LOADER));
+    assert_eq!(read(&file), Ok(vec![(LOADER, Reach::round(1))]));
+
+    set(&mut app, &[(wire, BlockState::AIR)]);
+    until(&mut app, "ran out", |app| !lit(app, LOADER));
+    // Not at once: it may only have stopped for a moment.
+    ticks(&mut app, 100);
+    assert_eq!(read(&file), Ok(vec![(LOADER, Reach::round(1))]));
+    assert!(running(&app, above));
+    until(&mut app, "stopped again", |app| !running(app, above));
+    assert!(running(&app, LOADER));
+    assert_eq!(read(&file), Ok(vec![(LOADER, Reach::round(0))]));
+
+    set(&mut app, &[(wire, block("wire"))]);
+    until(&mut app, "ran again", |app| running(app, above));
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+    let mut app = app_far(&folder);
+    until(&mut app, "loaded the patch", |app| {
+        running(app, LOADER) && running(app, above)
+    });
+    ticks(&mut app, 20);
+    assert!(lit(&app, LOADER));
+    assert_eq!(loader_entities(&mut app), [LOADER]);
+}
+
+/// An idle loader opens idle: its patch doesn't load, nor does what the
+/// file says of one that reached further when it was written.
+#[test]
+fn an_idle_loader_opens_idle() {
+    let folder = temp_folder("loader-idle");
+    let file = crate::testing::planet_folder(&folder);
+    let mut app = app(Some(&folder), HOME, default());
+    set(&mut app, &[(LOADER, block("beacon"))]);
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+    assert_eq!(read(&file), Ok(vec![(LOADER, Reach::round(0))]));
+    let above = LOADER + IVec3::Y * 16;
+    let mut app = app_far(&folder);
+    until(&mut app, "opened", |app| running(app, LOADER));
+    for _ in 0..40 {
+        finish_loads(app.world_mut());
+        app.update();
+        assert!(!loaded(&app, above));
+    }
+    assert_eq!(read(&file), Ok(vec![(LOADER, Reach::round(0))]));
+    drop(app);
+    // Its mod made it reach less since: at most what it reaches now.
+    write(&file, &[(LOADER, Reach::round(2))]).unwrap();
+    let mut app = app_far(&folder);
+    until(&mut app, "took the block's reach", |_| {
+        read(&file) == Ok(vec![(LOADER, Reach::round(1))])
+    });
+    until(&mut app, "went idle", |_| {
+        read(&file) == Ok(vec![(LOADER, Reach::round(0))])
+    });
+}
+
+/// Time a loader works counts against the time it's idle, so power that
+/// flickers keeps it, and a trickle that works it now and then doesn't.
+#[test]
+fn a_trickle_of_power_doesnt_keep_a_loader_loading() {
+    let full = Reach::round(2);
+    let run = |loading: &mut Loading, every: usize, working: usize| {
+        for tick in 0..2000 {
+            loading.count(tick % every < working, 0.05, full);
+        }
+        loading.reach
+    };
+    let mut loading = Loading::new(Reach::round(0), Entity::PLACEHOLDER);
+    // At once, the first time.
+    assert!(loading.count(true, 0.05, full));
+    assert_eq!(loading.reach, full);
+    assert_eq!(run(&mut loading, 10, 8), full, "a flicker");
+    assert_eq!(run(&mut loading, 100, 1), Reach::round(0), "a trickle");
+    assert!(!loading.count(true, 0.05, full), "still too little");
+    assert_eq!(run(&mut loading, 1, 1), full, "fed again");
+}
+
+/// A loader can burn fuel: what it burns pays for what it uses, and it
+/// goes idle once it's out.
+#[test]
+fn a_loader_can_burn_fuel() {
+    use defaria_core::machine::Slots;
+    let content = defaria_core::testing::test_content(&[(
+        "blocks/brazier.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" },
+             properties: { lit: ["false", "true"] },
+             loads_chunks: { radius: 1, while_active: true },
+             machine: { slots: { fuel: 1 }, energy: { capacity: 500, use: 250 },
+                        burns: { stat: "fuel", power: 250 },
+                        active_state: { lit: "true" } } }"#,
+    )]);
+    let brazier = content.default_state("test:brazier").unwrap();
+    let log = content.default_item("fixture:log").unwrap();
+    let logs = defaria_core::inventory::ItemStack::new(log, 1);
+    let mut app = app_with(content.clone(), None, HOME, default());
+    set(&mut app, &[(LOADER, brazier)]);
+    let entity = (app.world().resource::<BlockEntities>().get(LOADER)).unwrap();
+    let mut slots = app.world_mut().get_mut::<Slots>(entity).unwrap();
+    assert!(slots.0[0].insert(&content, logs).is_none());
+    let reach = |app: &App| app.world().resource::<LoaderBlocks>().loaders[&LOADER].reach;
+    // Past the ten seconds an idle one waits: a log burns for fifteen.
+    ticks(&mut app, 280);
+    assert!(lit(&app, LOADER));
+    assert_eq!(reach(&app), Reach::round(1));
+    ticks(&mut app, 300);
+    assert!(!lit(&app, LOADER));
+    assert_eq!(reach(&app), Reach::round(0));
+}
+
+/// A recipe that's stuck partway, out of energy, doesn't keep a loader
+/// loading, though its machine still shows it.
+#[test]
+fn a_stuck_recipe_doesnt_keep_a_loader_loading() {
+    use defaria_core::machine::{EnergyBuffer, Slots};
+    let content = defaria_core::testing::test_content(&[
+        (
+            "blocks/altar.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" },
+                 properties: { lit: ["false", "true"] },
+                 loads_chunks: { radius: 1, while_active: true },
+                 machine: { slots: { input: 1, output: 1 },
+                            ports: [{ faces: ["up"], network: "fixture:electric", role: "consume" }],
+                            energy: { capacity: 200, max_in: 200 },
+                            recipes: "offering", active_state: { lit: "true" } } }"#,
+        ),
+        (
+            "recipes/offering.json5",
+            r#"{ tags: "offering", time: 100,
+                 inputs: [{ item: "fixture:log", count: 1 }, { energy: 10000 }],
+                 outputs: [{ item: "fixture:lamp", count: 1 }] }"#,
+        ),
+    ]);
+    let altar = content.default_state("test:altar").unwrap();
+    let log = content.default_item("fixture:log").unwrap();
+    let logs = defaria_core::inventory::ItemStack::new(log, 1);
+    let mut app = app_with(content.clone(), None, HOME, default());
+    set(&mut app, &[(LOADER, altar)]);
+    let entity = (app.world().resource::<BlockEntities>().get(LOADER)).unwrap();
+    let mut slots = app.world_mut().get_mut::<Slots>(entity).unwrap();
+    assert!(slots.0[0].insert(&content, logs).is_none());
+    app.world_mut()
+        .get_mut::<EnergyBuffer>(entity)
+        .unwrap()
+        .stored = 200;
+    let reach = |app: &App| app.world().resource::<LoaderBlocks>().loaders[&LOADER].reach;
+    // Two seconds of its hundred, on what it has.
+    ticks(&mut app, 20);
+    assert_eq!(reach(&app), Reach::round(1));
+    ticks(&mut app, 300);
+    assert!(lit(&app, LOADER), "partway through");
+    assert_eq!(reach(&app), Reach::round(0));
+}
+
+/// Only a machine that shows it's working can load `while_active`.
+#[test]
+fn only_a_machine_loads_while_active() {
+    for (machine, error) in [
+        ("", "only for a block with a `machine`"),
+        ("machine: { slots: { items: 1 } },", "an `active_state`"),
+    ] {
+        let idol = format!(
+            r#"{{ model: "fixture:cube", textures: {{ all: "fixture:machine_side" }}, {machine}
+                 loads_chunks: {{ radius: 1, while_active: true }} }}"#
+        );
+        let mods = defaria_core::testing::test_mods(&[("blocks/idol.json5", idol.as_str())]);
+        let errors = Content::from_mods(mods).errors;
+        assert!(errors.iter().any(|e| e.contains(error)), "{errors:#?}");
+    }
+}
+
 /// The block's `loads_chunks` is baked into what it reaches, and only
 /// loader blocks have it.
 #[test]
@@ -329,7 +550,10 @@ fn loader_blocks_say_what_they_reach() {
     let content: &Content = fixture();
     assert_eq!(
         content.loads_chunks(block("chunk_loader")),
-        Some(Reach::round(1))
+        Some(content::LoadsChunks {
+            reach: Reach::round(1),
+            while_active: false
+        })
     );
     assert!(content.block_of(block("chunk_loader")).has_block_entity());
     assert_eq!(content.loads_chunks(block("stone")), None);

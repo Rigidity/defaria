@@ -53,6 +53,7 @@ fn base_machines_have_their_ports_and_stores() {
             name: "fluid".into(),
             capacity: 16 * FULL_FLUID as u64,
             accepts: vec!["fixture:water".into(), "fixture:lava".into()],
+            label: None,
         }]
     );
     assert!(machine.ports.iter().all(|p| p.tank == Some(0)));
@@ -65,6 +66,7 @@ fn base_machines_have_their_ports_and_stores() {
             name: "items".into(),
             count: 9,
             size: 64,
+            label: None,
         }]
     );
     let roles: Vec<_> = machine.ports.iter().map(|p| (p.face, p.role)).collect();
@@ -581,6 +583,26 @@ fn behaviour_mistakes_are_reported() {
             content.errors
         );
     }
+}
+
+/// A slot group and a tank are called their names in title case, or what
+/// their `label` says.
+#[test]
+fn a_machines_parts_can_be_labelled() {
+    let content = test_mod(&[(
+        "blocks/vat.json5",
+        r#"{ model: "quad", textures: { all: "a" }, machine: {
+             slots: { a: 1, seed_bed: { count: 2 }, z: { count: 1, label: "Off cuts" } },
+             tanks: { waste_water: { capacity: 1 }, x: { capacity: 1, label: "Clean Water" } },
+           } }"#,
+    )]);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let vat = content.default_state("test:vat").unwrap();
+    let machine = content.machine(vat).unwrap();
+    let slots: Vec<_> = machine.slots.iter().map(|g| g.display_name()).collect();
+    let tanks: Vec<_> = machine.tanks.iter().map(|t| t.display_name()).collect();
+    assert_eq!(slots, ["A", "Seed bed", "Off cuts"]);
+    assert_eq!(tanks, ["Waste water", "Clean Water"]);
 }
 
 /// Something to burn, for a second.

@@ -26,7 +26,7 @@ use defaria_core::{
     },
     inventory::ItemStack,
     light::{ChunkLight, Light},
-    machine::{EnergyBuffer, Slots, Tanks},
+    machine::{EnergyBuffer, MachineStatus, Slots, Tanks},
     script::{ScriptSettings, Side, source::ScriptSources},
     testing::{chunk_app, insert_chunk, test_mods, unload_chunk},
     world::{Chunk, ChunkCoord, ChunkMap, Voxels},
@@ -148,6 +148,23 @@ function on_recipe_finished(m, recipe)
 end
 "#;
 
+const TALKER: &str = r#"
+-- Says what it's doing, and stops saying it.
+function on_tick(m)
+    m.data.ticks += 1
+    if m.data.ticks == 1 then
+        m.data.none = m.status == nil
+        m.data.changed = m:set_status("  Too\ndark\u{202E}  ")
+        m.data.again = m:set_status("Too dark")
+        m.data.said = m.status
+    elseif m.data.ticks == 10 then
+        m:set_status(string.rep("é", 100))
+    elseif m.data.ticks == 20 then
+        m:set_status(nil)
+    end
+end
+"#;
+
 const CHARGER: &str = r#"
 -- Only a block hook: it doesn't act over time, so its machine catches up.
 function on_use(m)
@@ -228,6 +245,7 @@ fn mods() -> Vec<ModFiles> {
         "energy: { capacity: 100 }",
         "seconds: 0, calls: 0",
     );
+    let talker = machine_file("talker", "slots: { a: 1 }", "ticks: 0");
     let charger = machine_file(
         "charger",
         "energy: { capacity: 1000, generate: 100 }",
@@ -240,6 +258,8 @@ fn mods() -> Vec<ModFiles> {
         ("scripts/wrecker.luau", WRECKER),
         ("blocks/ghost.json5", &ghost),
         ("scripts/ghost.luau", GHOST),
+        ("blocks/talker.json5", &talker),
+        ("scripts/talker.luau", TALKER),
         ("blocks/charger.json5", &charger),
         ("scripts/charger.luau", CHARGER),
         ("blocks/catcher.json5", &catcher),
@@ -421,6 +441,40 @@ fn the_index_knows_machines_hooks() {
         &ScriptRuntime::new(Side::Server, Default::default(), default()),
     );
     assert!(!none.any_tick());
+}
+
+/// A script says what its machine's doing, on one line and cut to a
+/// length that fits its screen, until it takes it back; it's saved. A
+/// machine with no script has none.
+#[test]
+fn a_script_sets_its_machines_status() {
+    let mut app = app();
+    let at = v(4, 4, 4);
+    set(&mut app, &[(at, block("test:talker"))]);
+    ticks(&mut app, 5);
+    let status = |app: &App| {
+        let entity = app.world().resource::<BlockEntities>().get(at).unwrap();
+        app.world().get::<MachineStatus>(entity).unwrap().clone()
+    };
+    let said = status(&app);
+    assert_eq!(said.0, "Too dark");
+    let data = data(&app, at);
+    assert_eq!(data["none"], Value::Bool(true));
+    assert_eq!(data["changed"], Value::Bool(true));
+    assert_eq!(data["again"], Value::Bool(false));
+    assert_eq!(data["said"], Value::Text("Too dark".into()));
+    let state = block("test:talker");
+    use defaria_core::block_entity::BlockEntityPart;
+    let load = |state| MachineStatus::load(&said.save(content()), 1, state, content());
+    assert_eq!(load(state), Some(said.clone()));
+    assert_eq!(load(block("fixture:crate")), None);
+    ticks(&mut app, 8);
+    assert_eq!(
+        status(&app).0,
+        "é".repeat(defaria_core::machine::MAX_STATUS)
+    );
+    ticks(&mut app, 12);
+    assert_eq!(status(&app), MachineStatus::default());
 }
 
 /// A script is told what a recipe took in the machine that ran it, not

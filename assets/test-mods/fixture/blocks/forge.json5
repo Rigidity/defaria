@@ -15,7 +15,7 @@
       { faces: ["up"], network: "item", role: "input", slots: "input" },
       { faces: ["down"], network: "item", role: "output", slots: "output" },
     ],
-    slots: { input: 1, fuel: { count: 1, size: 128 }, output: 1 },
+    slots: { input: 1, fuel: { count: 1, size: 128, label: "Logs" }, output: 1 },
     energy: { capacity: 500 },
     burns: { stat: "fuel", slots: "fuel", power: 250 },
     recipes: { tags: "smelting", speed: 0.5, energy: 0.8 },

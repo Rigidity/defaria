@@ -1668,10 +1668,36 @@ player is near enough to see it.
 }
 ```
 
+A [machine](#machines) can load chunks only while it works, with
+**`while_active: true`**. It needs an `active_state`, which shows players
+that it loads, and something that makes it work: `energy.use`, for power;
+`energy.use` and `burns` together, for fuel (`burns` alone stops once its
+buffer is full); a script that sets it active; or `recipes`, though one
+stuck without energy, or room for what it makes, isn't working.
+
+```json5
+loads_chunks: { radius: 2, while_active: true },
+machine: {
+  ports: [{ faces: ["down"], network: "electric", role: "consume" }],
+  energy: { capacity: 200, max_in: 200, use: 200 },  // 200 W
+  active_state: { lit: "true" },
+},
+```
+
+Ten seconds after it stops, it lets go of every chunk but its own: they
+stop running, and unload as chunks do that a player leaves. Its own stays
+loaded and running, so it starts again when it's fed, and loads the rest
+once it's worked for ten seconds. Working and stopping count against each
+other, so power that flickers keeps the chunks loaded, and too little
+power, working it now and then, doesn't. What feeds it with nobody near
+has to be in its own chunk, or loaded some other way: a generator in the
+next chunk along stops with the rest.
+
 It gets a block entity, and the world remembers where it is (see
 `loaders.json5` in `docs/world-format.md`), so its chunks load when the
 world starts. A world has at most 16 that load; one placed past that is
-placed, but doesn't load. A shape can't be made of it.
+placed, but doesn't load. An idle one counts too. A shape can't be made of
+it.
 
 ### Gravestones
 
@@ -1830,7 +1856,8 @@ Every field is optional; `machine: {}` is a machine with nothing.
 - **`slots`**: each group by name, with how many slots (1 to 256). A slot
   holds up to 64 of one item, or one of a `unique` item. `{ count, size }`
   gives slots that hold more or fewer, `size` 1 to 10000 of one item:
-  `slots: { items: { count: 4, size: 1000 } }`.
+  `slots: { items: { count: 4, size: 1000 } }`. A group or a tank can also
+  have a **`label`**, what the machine's screen calls it.
 - **`active_state`**: property values, other than their defaults, the
   machine has while working, set by the engine and undone when it stops. Its
   other properties (`facing`) stay as they are. A pump or outlet works
@@ -1876,8 +1903,11 @@ then its outputs and other groups; a group of more than four slots is
 a square-ish grid, and one more than three rows tall scrolls; parts too
 wide for the window wrap onto more lines), a bar per
 tank and one for its energy with their numbers under them, each under
-its name with the first letter capitalised (name them to read well:
-`input`, `fuel`). The player's items go into a recipe machine's input
+its `label` (`slots: { scrap: { count: 2, label: "Off cuts" } }`,
+`tanks: { waste: { capacity: 4, label: "Dirty water" } }`), or left out,
+its name with the first letter capitalised and spaces for `_`. Beside the
+machine's name is what its script says it's doing
+([`m:set_status`](scripting.md#machines)). The player's items go into a recipe machine's input
 slot groups (only what one of the recipes it runs takes; see
 [Recipes](#recipes)), or any group of another machine, and come out of
 any slot. Dropped on a slot, they go into that slot's group first (any

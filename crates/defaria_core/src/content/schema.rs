@@ -1047,8 +1047,9 @@ pub struct MachineDef {
     /// Its fluid tanks, by name.
     #[serde(default)]
     pub tanks: BTreeMap<String, TankDef>,
-    /// Its item slots: how many in each named group, or `{ count, size }`
-    /// for slots that hold more or less than 64.
+    /// Its item slots: how many in each named group, or `{ count, size,
+    /// label }` for slots that hold more or less than 64, or a group its
+    /// screen calls something else.
     #[serde(default)]
     pub slots: BTreeMap<String, SlotGroupDef>,
     /// The property values it has while it's working, such as
@@ -1092,11 +1093,12 @@ pub struct MachineDef {
     pub sound: Option<String>,
 }
 
-/// A group of a machine's slots: how many, or `{ count, size }`.
+/// A group of a machine's slots: how many, or `{ count, size, label }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotGroupDef {
     pub count: u32,
     pub size: Option<u32>,
+    pub label: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
@@ -1108,6 +1110,10 @@ struct SlotGroupSpec {
     /// item takes a slot of its own whatever the size.
     #[serde(default)]
     size: Option<u32>,
+    /// What the machine's screen calls the group. Left out, its name in
+    /// title case.
+    #[serde(default)]
+    label: Option<String>,
 }
 
 /// A machine's `pump`: how fast it draws, how far it reaches, and which
@@ -1492,6 +1498,10 @@ pub struct TankDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "blocks"))]
     pub accepts: Vec<String>,
+    /// What the machine's screen calls it. Left out, its name in title
+    /// case.
+    #[serde(default)]
+    pub label: Option<String>,
 }
 
 /// A block's block entity: what a new one starts with.
@@ -1511,6 +1521,12 @@ pub struct LoadsChunksDef {
     /// Chunks from its own: sideways (a circle, as a player's area is),
     /// and up and down. 0 is its own chunk alone.
     pub radius: i32,
+    /// For a machine: only while it's working. Idle for ten seconds, it
+    /// keeps only its own chunk running, so what feeds it there can start
+    /// it again, and it loads the rest once it's worked for ten more. The
+    /// machine needs an `active_state`. Default false.
+    #[serde(default)]
+    pub while_active: bool,
 }
 
 /// A block's `conduit`: the network kind it carries, and how much.
@@ -3675,7 +3691,7 @@ schema_forms! {
         |g| [g.subschema_for::<String>(), g.subschema_for::<Vec<GrowDef>>()];
     CountDef => "How many: a number, or `[min, max]` for one picked between them.":
         |g| [g.subschema_for::<u32>(), g.subschema_for::<(u32, u32)>()];
-    SlotGroupDef => "A group of a machine's slots: how many, or `{ count, size }` to say how many of an item each holds.":
+    SlotGroupDef => "A group of a machine's slots: how many, or `{ count, size, label }` to say how many of an item each holds and what the group is called.":
         |g| [g.subschema_for::<u32>(), g.subschema_for::<SlotGroupSpec>()];
     MachineRecipesDef => "A machine's `recipes`: a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy }`.":
         |g| [
@@ -3781,7 +3797,7 @@ impl Forms for CountDef {
 }
 
 impl Forms for SlotGroupDef {
-    const EXPECTING: &'static str = "how many slots, or `{ count, size }`";
+    const EXPECTING: &'static str = "how many slots, or `{ count, size, label }`";
 
     fn from_u64<E: de::Error>(value: u64) -> Result<Self, E> {
         Self::from_f64(value as f64)
@@ -3796,6 +3812,7 @@ impl Forms for SlotGroupDef {
             Ok(SlotGroupDef {
                 count: value as u32,
                 size: None,
+                label: None,
             })
         } else {
             Err(E::custom(format!(
@@ -3805,8 +3822,8 @@ impl Forms for SlotGroupDef {
     }
 
     fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
-        let SlotGroupSpec { count, size } = map(m)?;
-        Ok(SlotGroupDef { count, size })
+        let SlotGroupSpec { count, size, label } = map(m)?;
+        Ok(SlotGroupDef { count, size, label })
     }
 }
 

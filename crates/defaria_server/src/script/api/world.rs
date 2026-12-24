@@ -35,7 +35,7 @@ use defaria_core::{
     effect::{BlockEffect, BlockEffectKind, ParticlesAt, SoundAt},
     inventory::ItemStack,
     light::{ChunkLight, Light},
-    machine::{EnergyBuffer, MachineActive, Slots, Tanks},
+    machine::{EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks},
     mining::FULL_DAMAGE,
     script::{
         CallError, Caller, ScriptRuntime,
@@ -53,6 +53,7 @@ pub(super) type MachineParts = (
     Option<&'static mut Slots>,
     Option<&'static Ports>,
     Option<&'static mut MachineActive>,
+    Option<&'static mut MachineStatus>,
 );
 
 /// The world as hooks see it: blocks to read and change through

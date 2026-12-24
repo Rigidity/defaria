@@ -108,7 +108,9 @@ declare class Machine extends Block
 	slots: { [string]: Slots }
 	ports: { Port }
 	active: boolean
+	status: string?
 	function set_active(self, on: boolean): boolean
+	function set_status(self, text: string?): boolean
 end
 
 export type Item = {

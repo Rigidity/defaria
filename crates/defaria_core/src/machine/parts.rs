@@ -1,8 +1,8 @@
 //! The components a machine's block entity has, besides the server's
 //! ports: an [`EnergyBuffer`], [`Tanks`] and [`Slots`], each from its
-//! block's `machine`, and [`MachineActive`]. All but the active flag
-//! (which is worked out from the voxel's state) are saved with the block
-//! entity.
+//! block's `machine`, [`MachineStatus`] and [`MachineActive`]. All but the
+//! active flag (which is worked out from the voxel's state) are saved with
+//! the block entity.
 
 use std::collections::BTreeMap;
 
@@ -11,6 +11,7 @@ use bevy::prelude::*;
 use crate::{
     block_entity::{BlockEntityPart, Value},
     content::{BlockState, Content, EnergySpec, SlotGroupSpec, TankSpec},
+    identity::is_format,
     inventory::{
         ItemStack,
         model::is_unique,
@@ -60,6 +61,54 @@ impl BlockEntityPart for MachineActive {
 
     fn load(_: &Value, _: u32, state: BlockState, content: &Content) -> Option<Self> {
         Self::new(state, content)
+    }
+}
+
+/// The longest a machine's [`MachineStatus`] is, in characters: what fits
+/// beside the machine's name without making its screen wider.
+pub const MAX_STATUS: usize = 40;
+
+/// What a machine's script says it's doing (`m:set_status`), which its
+/// screen shows: empty for nothing. Only machines with a script have one.
+#[derive(
+    Component, Reflect, Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize,
+)]
+#[reflect(Component)]
+pub struct MachineStatus(pub String);
+
+impl MachineStatus {
+    /// `text` on one line, without characters that show nothing themselves,
+    /// cut to [`MAX_STATUS`] characters.
+    pub fn of(text: &str) -> Self {
+        let text: String = text.chars().filter(|&c| !is_format(c)).collect();
+        let words: Vec<&str> = text
+            .split(|c: char| c.is_whitespace() || c.is_control())
+            .filter(|word| !word.is_empty())
+            .collect();
+        let line: String = words.join(" ").chars().take(MAX_STATUS).collect();
+        Self(line.trim_end().into())
+    }
+}
+
+impl BlockEntityPart for MachineStatus {
+    const KEY: &'static str = "status";
+
+    fn new(state: BlockState, content: &Content) -> Option<Self> {
+        content.machine(state)?;
+        content.block_of(state).script.as_ref()?;
+        Some(Self::default())
+    }
+
+    fn save(&self, _: &Content) -> Value {
+        Value::Text(self.0.clone())
+    }
+
+    fn load(value: &Value, _: u32, state: BlockState, content: &Content) -> Option<Self> {
+        let new = Self::new(state, content)?;
+        Some(match value {
+            Value::Text(text) => Self::of(text),
+            _ => new,
+        })
     }
 }
 

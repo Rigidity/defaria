@@ -14,7 +14,9 @@
 //! - **Layout:** a row of the machine's slot groups (a recipe machine's
 //!   inputs, then its progress and status, then its outputs and any other
 //!   groups), a bar per tank in its fluid's color, and its energy, each
-//!   named, with its numbers under it; under that, the player's inventory
+//!   named (its `label`, or its name in title case), with its numbers
+//!   under it, and beside the machine's name what its script says it's
+//!   doing; under that, the player's inventory
 //!   as the inventory screen shows it, with how much they carry. A slot
 //!   group of more than four is a square-ish grid (nine is three by
 //!   three). The machine's part is at least as tall as three rows of
@@ -58,7 +60,9 @@ use crate::{
 use defaria_core::{
     content::{BlockState, Content},
     game_mode::item_for_block,
-    machine::{Burning, EnergyBuffer, MachineActive, Slots, Tanks, exchange::input_groups},
+    machine::{
+        Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks, exchange::input_groups,
+    },
     net::{ClientMessage, MachineContents, ServerMessage, Transfer},
     recipe::{RecipeProgress, RecipeStatus},
     settings::Action,
@@ -104,6 +108,7 @@ impl Plugin for MachineScreenPlugin {
                         show_energy,
                         show_progress,
                         show_burning,
+                        show_script_status,
                     ),
                 )
                     .chain(),
@@ -173,6 +178,11 @@ pub struct EnergyText;
 #[derive(Component, Debug, Clone, Copy)]
 pub struct StatusText;
 
+/// The line beside the machine's name saying what its script says it's
+/// doing ([`MachineStatus`]).
+#[derive(Component, Debug, Clone, Copy)]
+pub struct ScriptStatusText;
+
 /// The machine's half of the screen, where the player's items are dropped.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct MachinePanel;
@@ -184,7 +194,8 @@ pub struct SendsToMachine;
 
 /// The client's copy of the machine whose screen is open: the parts the
 /// server sends of it ([`Slots`], [`Tanks`], [`EnergyBuffer`],
-/// [`RecipeProgress`], [`MachineActive`]), as it sends them.
+/// [`RecipeProgress`], [`MachineActive`], [`Burning`],
+/// [`MachineStatus`]), as it sends them.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct MachineView;
 
@@ -234,6 +245,7 @@ pub fn show_machine_contents(
             progress,
             active,
             burning,
+            status,
         } = contents.clone();
         for view in &views {
             let mut view = commands.entity(view);
@@ -260,6 +272,10 @@ pub fn show_machine_contents(
             match burning {
                 Some(burning) => view.insert(burning),
                 None => view.remove::<Burning>(),
+            };
+            match status.clone() {
+                Some(status) => view.insert(status),
+                None => view.remove::<MachineStatus>(),
             };
         }
     }
@@ -316,14 +332,6 @@ fn tell_the_server_it_closed(
     if !replaced {
         to_server.write(ToServer(ClientMessage::CloseScreen(screen.pos)));
     }
-}
-
-/// `name` with its first letter in capitals: `input` is `Input`.
-pub fn title_case(name: &str) -> String {
-    let mut chars = name.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
 }
 
 /// What a machine in `state` is called: its item's name, or its block's id.
@@ -385,7 +393,7 @@ pub fn group_section(
             ));
         }
     };
-    section(row, theme, &title_case(name), |section| {
+    section(row, theme, name, |section| {
         if rows as f32 > MACHINE_ROWS {
             let height = MACHINE_ROWS * theme.slot_size + (MACHINE_ROWS - 1.0) * theme.slot_gap;
             let grid = Node {
@@ -460,7 +468,7 @@ pub fn spawn_machine_screen(
         .collect();
     let group = |row: &mut ChildSpawnerCommands, index: usize| {
         let spec = &machine.slots[index];
-        group_section(row, theme, &spec.name, index, spec.count as usize);
+        group_section(row, theme, &spec.display_name(), index, spec.count as usize);
     };
     let player = ListSource::Inventory(Owner::LocalPlayer);
     commands
@@ -497,7 +505,23 @@ pub fn spawn_machine_screen(
                 BorderColor::all(theme.panel_border),
             ))
             .with_children(|panel| {
-                panel.spawn((Text::new(name), theme.title_font(), TextColor(theme.text)));
+                panel.spawn((
+                    Node {
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        column_gap: px(28),
+                        ..default()
+                    },
+                    children![
+                        (Text::new(name), theme.title_font(), TextColor(theme.text)),
+                        (
+                            ScriptStatusText,
+                            Text::default(),
+                            theme.text_font(),
+                            TextColor(theme.text_dim),
+                        )
+                    ],
+                ));
                 panel
                     .spawn((
                         MachinePanel,
@@ -542,7 +566,7 @@ pub fn spawn_machine_screen(
                             group(row, index);
                         }
                         for (index, tank) in machine.tanks.iter().enumerate() {
-                            section(row, theme, &title_case(&tank.name), |section| {
+                            section(row, theme, &tank.display_name(), |section| {
                                 section.spawn((TankBar(index), level_bar(theme, NO_FLUID)));
                                 section.spawn((TankText(index), numbers_text(theme)));
                             });
@@ -707,11 +731,15 @@ pub fn show_tanks(
     mut bars: Query<(&TankBar, &mut Bar, &mut Tooltip)>,
     mut numbers: Query<(&TankText, &mut Text)>,
 ) {
-    let Some(tanks) = screen.and_then(|screen| machines.get(screen.machine).ok()) else {
+    let Some(screen) = screen else {
+        return;
+    };
+    let (Ok(tanks), Some(machine)) = (machines.get(screen.machine), content.machine(screen.state))
+    else {
         return;
     };
     for (&TankBar(index), mut bar, mut tooltip) in &mut bars {
-        let Some(tank) = tanks.0.get(index) else {
+        let (Some(tank), Some(spec)) = (tanks.0.get(index), machine.tanks.get(index)) else {
             continue;
         };
         bar.set_if_neq(Bar {
@@ -730,7 +758,7 @@ pub fn show_tanks(
             .map_or_else(|| "Empty".to_owned(), |id| fluid_name(&content, id));
         let text = format!(
             "{} tank: {fluid}\n{} of {}",
-            title_case(&tank.name),
+            spec.display_name(),
             format_fluid(tank.amount),
             format_fluid(tank.capacity)
         );
@@ -843,6 +871,21 @@ pub fn show_progress(
     for mut line in &mut lines {
         if line.0 != status {
             line.0.clone_from(&status);
+        }
+    }
+}
+
+/// Shows what the machine's script says it's doing.
+pub fn show_script_status(
+    screen: Option<Single<&MachineScreen>>,
+    machines: Query<&MachineStatus>,
+    mut lines: Query<&mut Text, With<ScriptStatusText>>,
+) {
+    let status = screen.and_then(|screen| machines.get(screen.machine).ok());
+    let status = status.map_or("", |status| status.0.as_str());
+    for mut line in &mut lines {
+        if line.0 != status {
+            line.0 = status.to_owned();
         }
     }
 }

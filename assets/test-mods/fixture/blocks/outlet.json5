@@ -29,6 +29,6 @@
     ports: [
       { faces: ["back", "left", "right", "up", "down"], network: "fluid", role: "input" },
     ],
-    tanks: { fluid: { capacity: 1 } },
+    tanks: { fluid: { capacity: 1, label: "Outflow" } },
   },
 }
