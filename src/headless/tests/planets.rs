@@ -5,6 +5,8 @@
 //! on a planet that stopped catching up when it's back. And a planet of
 //! weaker gravity, where client and server agree on how the player jumps.
 
+use std::time::{Duration, Instant};
+
 use bevy::{math::DVec3, prelude::*};
 use defaria_client::prediction::Prediction;
 use defaria_core::{
@@ -19,7 +21,9 @@ use defaria_core::{
     testing::temp_folder,
     world::ChunkMap,
 };
-use defaria_server::{block_entity::BlockEntities, save::player as file, server::Connection};
+use defaria_server::{
+    block_entity::BlockEntities, save::player as file, server::Connection, streaming::is_saving,
+};
 
 use super::mod_reload::copied_mods;
 use crate::{
@@ -51,6 +55,22 @@ fn running(app: &App) -> Vec<String> {
     let server = app.world().non_send::<IntegratedServer>();
     let planets = server.planets().unwrap();
     planets.running().map(str::to_owned).collect()
+}
+
+/// Steps the game until every running planet has written the chunks it was
+/// asked to save.
+fn finish_saving(app: &mut App) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let saving = |app: &App| {
+        let server = app.world().non_send::<IntegratedServer>();
+        let planets = server.planets().unwrap();
+        (planets.running()).any(|id| is_saving(planets.app(id).unwrap().world()))
+    };
+    while saving(app) {
+        assert!(Instant::now() < deadline, "the save never finished");
+        std::thread::sleep(Duration::from_millis(1));
+        app.update();
+    }
 }
 
 /// The planet the local player's server app plays.
@@ -210,6 +230,7 @@ fn a_player_moves_between_planets_each_saved_apart() {
             here.x, here.y, here.z
         ),
     );
+    finish_saving(&mut app);
     let (_, home) = open_planet(&folder, HOME).unwrap();
     let (masses_folder, masses) = open_planet(&folder, MASSES).unwrap();
     assert_eq!(
