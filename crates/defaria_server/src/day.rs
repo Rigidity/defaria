@@ -32,8 +32,8 @@ impl Plugin for DayPlugin {
             .add_systems(FixedUpdate, advance_time)
             .add_systems(Update, save_time.after(BeforeChunkSave))
             .add_systems(SaveOnExit, save_time.after(BeforeChunkSave))
-            // The planet before anything on it: its entities are drawn by
-            // its clock.
+            // The planet before the entities on it, which are drawn by its
+            // clock.
             .add_systems(Last, (send_time, send_planet.before(SendSystems)));
     }
 }

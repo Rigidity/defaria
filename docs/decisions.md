@@ -284,14 +284,14 @@ distant land, weather) assumed one world.
   their client sent drops for everything of the old planet on the
   streams it came by (so no stale chunk arrives after), and their
   connection handed over with what the client asked there (distant
-  land's levels). The client only sees the new planet's `Planet`
-  message, as it does on joining, and on it starts afresh what went by
-  the last planet: the clock replicas are drawn by (each planet's app
-  has its own), an open machine screen, and the held buttons it has
-  sent. Snapshots aren't reliable, so one of the old planet may come
-  after `Planet`; the message and snapshots carry which of the
-  connection's visits to a planet they're of (`visit`), which can't be
-  told from the id (going back to one) or from the clocks.
+  land's levels, the buttons it holds). The client only sees the new
+  planet's `Planet` message, as it does on joining, and on it starts
+  afresh what went by the last planet: the clock replicas are drawn by
+  (each planet's app has its own) and an open machine screen. Snapshots
+  aren't reliable, so one of the old planet may come after `Planet`; the
+  message and snapshots carry which of the connection's visits to a
+  planet they're of (`visit`), which can't be told from the id (going
+  back to one) or from the clocks.
 - *Which planets a world has* is every planet the loaded mods define;
   the first loaded (or the one a new world is asked for) is where it
   starts. A respawn point counts only on its planet.

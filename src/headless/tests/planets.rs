@@ -576,7 +576,7 @@ fn a_hot_tool_is_as_hot_on_the_next_planet() {
 
 /// What the client draws on a planet goes by that planet's clock, though
 /// it started long after the one the player came from: a dropped item
-/// falls there as the server has it fall, and again back home.
+/// falls there as the server has it fall, and so on each trip after.
 #[test]
 fn what_moves_is_drawn_by_the_clock_of_the_planet_arrived_on() {
     use defaria_client::replication::{DrawnPose, Playback};
@@ -592,7 +592,7 @@ fn what_moves_is_drawn_by_the_clock_of_the_planet_arrived_on() {
         let server = server_world(app).resource::<Time>().elapsed_secs_f64();
         playback.time.expect("nothing to draw came") - server
     };
-    for planet in [HOME, MASSES, HOME] {
+    for planet in [HOME, MASSES, HOME, MASSES] {
         if planet_of_player(&app) != planet {
             go(&mut app, planet);
         }
@@ -618,6 +618,34 @@ fn what_moves_is_drawn_by_the_clock_of_the_planet_arrived_on() {
         );
         world.despawn(item);
     }
+}
+
+/// A meal begun on one planet is finished on the next, the button held
+/// throughout.
+#[test]
+fn eating_goes_on_on_the_next_planet() {
+    use defaria_core::{inventory::Inventory, player::Player};
+    let folder = temp_folder("planets-eating");
+    let mut app = game(&folder);
+    let ration = defaria_core::content::fixture()
+        .default_item("fixture:ration")
+        .unwrap();
+    let rations = |app: &mut App| {
+        let world = server(app);
+        let mut players = world.query_filtered::<&Inventory, With<Player>>();
+        players.single(world).unwrap().count(ration)
+    };
+    // A ration takes a second and a half.
+    run_more(
+        &mut app,
+        "hold MouseLeft 1\nwait 2\ngive ration 3\nhotbar 1 ration\nstat hunger 40\n\
+         hold KeyC 1\nwait 5\npress MouseRight\nwait 20",
+    );
+    let had = rations(&mut app);
+    assert!(had >= 3, "{had} rations, and none eaten yet");
+    go(&mut app, MASSES);
+    run_more(&mut app, "wait 90");
+    assert_eq!(rations(&mut app), had - 1, "one eaten");
 }
 
 /// Sent to another planet with a machine's screen open, the player's
