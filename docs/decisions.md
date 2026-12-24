@@ -3,6 +3,42 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## What no mod defines is kept, and a world that can't open isn't played (2026-12-23)
+
+**Context.** A mod with an error loads without the broken files, and the
+world opened anyway: every item and block of theirs was dropped as its
+file was read, and gone from the save at the next autosave. A world the
+game couldn't open was played "without saving", but its players' files
+and mods' storage were still written.
+
+**Decision.**
+
+- *Refuse, don't play unsaved.* `save::check_world` runs before a server
+  starts and writes nothing. The menu, a dedicated server and a player
+  going to another planet are each told why.
+- *A missing item is one state, `ItemState::MISSING`,* outside
+  `Content::items`, with its saved name in `ItemData::missing`. So the
+  content, its fingerprint and the catalog are the same whatever a world
+  has in it.
+- *A missing block is air, with its name kept beside it* in the chunk
+  (`world::KeptVoxel`), on the server only. A placeholder block would need
+  a state for each name, in content both sides must agree on.
+- *Mods' load errors warn, not stop.* The menu lists them before a world is
+  opened, and the player may go on, since what's missing is kept.
+
+**What's wrong with it.** A missing block can't be seen, so a player can
+build over it (and lose it) without knowing, and water can run through
+where a wall was. A missing block's damage and scheduled ticks are lost,
+as is the fluid in a machine's tank if the fluid is gone, and what's in a
+slot group its block no longer has. A region file that can't be read is
+still played as fresh land, which nothing saves; the player is only told.
+`--world` in the windowed game opens the world without the warning about
+mods' errors, which are in the log.
+
+**When to revisit.** When players swap mods often enough that missing
+blocks should show. A placeholder drawn by the client, sent as a flag for
+each such voxel, would be enough.
+
 ## Machines say their own numbers and what they burn (2026-12-23)
 
 **Context.** How fast a machine runs recipes, how much its slots hold and

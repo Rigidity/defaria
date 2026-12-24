@@ -1140,7 +1140,15 @@ relative path.
   `crates/defaria_server/src/save/`): the store of saved chunks and the
   region, chunk and player formats, documented in
   `docs/world-format.md`. Keep the two in step, and bump a format's
-  version when it changes.
+  version when it changes. A world or planet that can't be opened is
+  refused before anything in it is written (`save::check_world`); the menu
+  says why (`crates/defaria_client/src/menu/warning.rs`, which also warns
+  of mods' load errors). What no loaded mod defines is kept and saved
+  again: items as `ItemState::MISSING` (`inventory::saved::restore`, which
+  everything that reads items uses), blocks and fluids beside their voxels
+  (`crates/defaria_core/src/world/kept.rs`).
+  `crates/defaria_server/src/warnings.rs` tells players in chat what went
+  wrong with the save.
 - `crates/defaria_core/src/script.rs` (and `crates/defaria_core/src/script/`):
   mod scripts (Luau, through `mlua`), the runtime both sides load every
   mod's `scripts/` into (`ScriptRuntime`, for a `Side`): the sandbox,

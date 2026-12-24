@@ -10,7 +10,12 @@ mods](#tests-and-the-test-mods)) has an example of every file kind below.
 Mods load once, at startup. A broken file is logged as an error naming the
 file (and the line, for syntax errors) and left out, along with anything
 that refers to it; everything else still loads. Unknown fields are errors,
-so a misspelt key never fails silently.
+so a misspelt key never fails silently. If there were errors, the game says
+so before it opens a world, and the player can go back or play anyway.
+
+What a world has of a mod that's gone, or didn't load, is kept: its blocks are
+air and its items are "Missing item"s until the mod is back, when they're
+themselves again (see `docs/world-format.md`).
 
 `cargo content-check` loads the mods as the game does and prints every
 error, without starting the game (`--mods test-mods`, or any folder of
