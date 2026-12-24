@@ -810,7 +810,8 @@ relative path.
   sides cool, and how long the next hit takes (`pace`);
   `crates/defaria_server/src/tool_heat.rs` heats them (`HitLanded`) and
   sends it (`ServerMessage::ToolHeat`);
-  `crates/defaria_client/src/tool_heat.rs` is the heat bar and the steam.
+  `crates/defaria_client/src/tool_heat.rs` is the heat bar and what comes
+  off it, as the tool's `look` and `words` have them (`content::HeatLook`).
 - `crates/defaria_server/src/connections.rs`: keeps blocks' connection properties (a pipe's
   joined sides) in step with their neighbours, after edits and on chunk
   load, through `Voxels::update`. Whether a neighbour takes a connection
@@ -1047,7 +1048,7 @@ relative path.
   fluid around each player. `crates/defaria_client/src/weather.rs` eases
   the clouds in and out (`Clouds`), which grey the sky (`sky`) and hide
   what's in it (`sky_bodies`); `crates/defaria_client/src/rain.rs` draws
-  the raindrops.
+  the raindrops, as the planet's `look` has them (`content::RainLook`).
 - `crates/defaria_server/src/light.rs` (and `crates/defaria_server/src/light/`): block and sky light
   spreading; the levels (`Light`, `ChunkLight`) are
   `crates/defaria_core/src/light.rs`. `crates/defaria_server/src/light/sky.rs`

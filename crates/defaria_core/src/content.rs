@@ -34,6 +34,7 @@ mod connect;
 mod drops;
 mod feature;
 pub mod hazard;
+mod heat;
 mod kind;
 pub use kind::{DefKind, manifest_schema};
 mod climate;
@@ -70,7 +71,7 @@ use std::{
 use bevy::{asset::io::file::FileAssetReader, platform::collections::HashMap, prelude::*};
 
 pub use bake::MAX_TILES;
-pub use climate::{Climate, overcast};
+pub use climate::{Climate, MAX_STREAKS, RainLook, overcast};
 pub use clue::Clue;
 pub use combine::{COMBINED, PART_SEPARATOR, split_axis};
 pub use connect::{CORNERS, Connections, Corners, Joins, Rule, SIDE_VALUES};
@@ -80,6 +81,7 @@ pub use feature::{
     MAX_TRUNK, POOL_REACH, Pool, ROCK_REACH, Rock, ShapedPart, ShapedTree, StructureFeature, Top,
     Tree, TreeForm, TreeShape, Trunk, VEIN_REACH, Vein, apart,
 };
+pub use heat::{HeatLook, MAX_SHAKE};
 pub use kit::Kit;
 pub use machine::{
     Burns, Emits, EnergySpec, FluidMover, Gauge, ItemFilter, MAX_PUMP_REACH, MAX_SLOT_SIZE,
@@ -89,7 +91,7 @@ pub use machine::{
 pub use next::vines;
 pub use next::{Around, NextPart, NextRule, Target};
 use palette::Palette;
-pub use particles::ParticleEffect;
+pub use particles::{ParticleEffect, Puffs};
 pub use place::Placement;
 pub use planet::{
     Biome, BiomeLand, Biomes, Caverns, Caves, Cliffs, Cover, Features, Ground, Grow, Knot,
@@ -653,12 +655,13 @@ pub struct Tool {
     pub heat: Option<ToolHeating>,
 }
 
-/// How a tool that heats up works hot.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// How a tool that heats up works hot, and how it looks.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ToolHeating {
     pub hot: f32,
     pub speed: f32,
     pub vent: f32,
+    pub look: HeatLook,
 }
 
 /// An item's state as a tool that heats up (see `tool_heat`).
@@ -1605,14 +1608,20 @@ impl Content {
                 .map(|&uses| wear_units(uses).max(1)),
             wear: wear_units(tool.wear),
             steady: tool.steady,
-            heat: tool.heat.map(|ToolHeating { hot, speed, vent }| HeatStats {
+            heat: tool.heat.as_ref().map(|heat| HeatStats {
                 heating: stats.get(TOOL_HEATING).copied().unwrap_or(0.0),
                 cooling: stats.get(TOOL_COOLING).copied().unwrap_or(0.0),
-                hot,
-                speed,
-                vent,
+                hot: heat.hot,
+                speed: heat.speed,
+                vent: heat.vent,
             }),
         })
+    }
+
+    /// How `item` looks as it heats up, if it's a tool that does.
+    pub fn heat_look(&self, item: ItemState) -> Option<&HeatLook> {
+        let heat = self.item_of(item)?.tool.as_ref()?.heat.as_ref()?;
+        Some(&heat.look)
     }
 
     pub fn item(&self, id: &str) -> Option<&Item> {

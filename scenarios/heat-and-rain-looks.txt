@@ -1,0 +1,41 @@
+# How a tool that heats up and a planet's rain look is data: the test
+# mods' drill ices up (white, then pale blue, then blue, with words to
+# match, and frost falling off it) rather than glowing red as the base
+# game's does (`drill.txt`), and it rains big slow embers on their planet
+# of lava pools.
+# Run: cargo headless scenarios/heat-and-rain-looks.txt
+mods test-mods
+planet fixture:pools
+camera 41.5 102.56 38.5 0 -20    # on the platform, facing the wall
+wait 5
+fill 30 100 10 52 100 46 stone   # a platform in the air, its top at 101
+fill 30 101 14 52 106 36 stone   # rock, far into the wall
+time set noon
+give drill 1
+hotbar 1 drill
+wait 2
+hold MouseLeft 1                 # lock the cursor
+wait 1
+hold KeyC 1                      # survival
+wait 60
+hold MouseLeft 60                # a second: warming up
+screenshot target/scenarios/heat-and-rain-looks/0-warming.png
+wait 1
+hold MouseLeft 100               # hot
+screenshot target/scenarios/heat-and-rain-looks/1-chilled.png
+wait 1
+camera 42.5 102.56 38.5 0 -20    # along the wall: the hole's out of reach
+hold MouseLeft 90
+screenshot target/scenarios/heat-and-rain-looks/2-icing-up.png
+wait 1
+camera 43.5 102.56 38.5 0 -20
+hold MouseLeft 70                # too far
+wait 6
+inspect ToolHeats
+screenshot target/scenarios/heat-and-rain-looks/3-frozen.png
+wait 1
+weather rain 1 600
+camera 41.5 102.56 42.5 180 5    # away from the wall, at the sky
+wait 540                         # clouded over
+screenshot target/scenarios/heat-and-rain-looks/4-embers.png
+wait 1

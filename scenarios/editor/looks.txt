@@ -1,0 +1,47 @@
+# The forms for how a tool that heats up and a planet's rain look: set,
+# removed and saved, checked by the loader, and the particle effects they
+# name followed by a rename.
+# Run: cargo editor --headless scenarios/editor/looks.txt
+wait 3
+errors 0
+open defaria/items/drill.json5
+remove .tool.heat.look
+remove .tool.heat.words
+errors 0
+set .tool.heat.look { warn: 0.7, vents: { particles: "steam", every: 0.5 } }
+set .tool.heat.look.colors { warming: "#8fd0ff", over: "#3060ff" }
+set .tool.heat.look.glow { color: "#a0e0ff", strength: 1 }
+set .tool.heat.look.shake [0, 3]
+set .tool.heat.words { warn: "Icing up" }
+errors 0
+wait 2
+screenshot target/scenarios/editor/looks/tool.png
+wait 1
+set .tool.heat.look.shake [0, 9]
+errors some
+undo
+set .tool.heat.look.vents.particles "no_such_effect"
+errors some
+undo
+errors 0
+save
+open defaria/planets/home.json5
+remove .weather.look
+errors 0
+set .weather.look { color: "#ff9040", size: [0.1, 0.3] }
+set .weather.look.count 200
+errors 0
+wait 2
+screenshot target/scenarios/editor/looks/rain.png
+wait 1
+set .weather.look.speed 0
+errors some
+undo
+errors 0
+save
+open defaria/particles/steam.json5
+rename mist
+open defaria/items/drill.json5
+expect .tool.heat.look.vents.particles "mist"
+errors 0
+unsaved 0

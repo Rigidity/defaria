@@ -2274,7 +2274,45 @@ tool: {
   [`plays: ["overheat"]`](#sounds-1) or its own (`sounds`), and does nothing for this many
   seconds, which leave it cold.
 
-A bar under the crosshair shows how hot it is. Each player keeps the heat
+A bar under the crosshair shows how hot it is, with a mark at `hot`. How
+that looks and what's said of it are the tool's, in its `heat`'s `look` and
+`words`. Everything in them is optional, and a tool with neither shows a
+plain white bar and nothing else:
+
+```json5
+// items/drill.json5: the metal glows red, and it lets off steam.
+heat: {
+  // ...as above
+  look: {
+    colors: { warming: "#73a6cc", hot: "#ffa626", over: "#ff4026" },
+    warn: 0.82,
+    glow: { color: "#ff400d", strength: 0.75 },
+    shake: [1, 2.5],
+    overheats: "steam_burst",
+    vents: { particles: "steam_wisp", every: 0.12 },
+  },
+  words: { hot: "Fast", warn: "Ease off", over: "Overheated" },
+},
+```
+
+- **`colors`**: the bar's, `#rrggbb`: `warming` from cold (default white),
+  `hot` from `hot` up (default `warming`'s) and `over` from `warn` up and
+  while it vents (default `hot`'s).
+- **`warn`**: the heat, 0 to 1, to warn from that it's about to overheat;
+  if that's below `hot`, from there. Left out, it doesn't.
+- **`glow`**: what the tool glows in hand, and how much of that `color` it
+  has at its hottest, `strength` (0 to 1). Left out, it doesn't glow.
+- **`shake`**: how hard a `steady` tool shakes held to a block, cold and at
+  its hottest, next to a steady tool that doesn't heat up: 0 to 5 each,
+  default `[1, 1]`.
+- **`overheats`**: a [particle effect](#particles) that comes off it as it
+  overheats.
+- **`vents`**: one that comes off it after that until it's vented, `every`
+  so many seconds (0.05 to 60).
+- **`words`**: what's said under the bar from `hot` up (`hot`), from `warn`
+  up (`warn`) and while it vents (`over`). Each left out says nothing.
+
+Only the player holding it sees all this. Each player keeps the heat
 of each kind of tool they've used (same item, same properties), so one put
 away cools, or vents, as it would in hand; mining switches to one that's
 venting only when no other tool in the hotbar works. Heat isn't saved, and does
@@ -2817,7 +2855,8 @@ shows, a puff each time, where the two met. It's only for show: what
 ## Particles
 
 `particles/<name>.json5`: a burst of particles, which other files name
-to show something happening (a reaction's `particles`) and scripts show
+to show something happening (a reaction's `particles`, a tool
+[overheating](#tools-that-heat-up)) and scripts show
 with [`world.show_particles`](scripting.md#the-world). Each particle is
 a small square of one of the colours that faces the camera, flies out
 from where the burst is, falls (or rises) and shrinks away at the end of
@@ -3147,8 +3186,19 @@ weather: {
   strength: [0.4, 1],               // how hard a rain falls: from, to (each more than 0, at most 1)
   gloom: 0.55,                      // optional: how much the heaviest rain greys and darkens the sky, 0 (default) to 1
   sound: "loops/rain",              // optional: the rain's sound, looped while it rains
+  // Optional, as is each of these: how the rain looks falling.
+  look: {
+    color: "#b8c7e6",               // a streak's, in full daylight; default a pale tint of the fluid's `view` colour
+    opacity: 0.55,                  // how solid it is, 0 to 1
+    speed: 22,                      // blocks a second, 0.1 to 60
+    size: [0.03, 0.7],              // how wide and long, in blocks: 0.005 to 1, and 0.005 to 4
+    count: 700,                     // how many around the camera in the heaviest rain, 0 to 2000
+  },
 }
 ```
+
+The numbers in `look` there are its defaults. It changes nothing but
+the look: how much falls is `rate`'s.
 
 What the world's weather is now, and when it next changes, is saved
 with it (`docs/world-format.md`); the same world plays the same weather

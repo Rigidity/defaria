@@ -1,11 +1,13 @@
 //! Raindrops: thin streaks falling around the camera while it rains,
 //! as many as the rain is hard ([`Clouds::rain`]), only where they're
 //! under open sky. They're how rain looks, apart from the water it adds
-//! to the world, which the server makes (`fluid::rain` there).
+//! to the world, which the server makes (`fluid::rain` there). Their
+//! colour, size, speed and number are the planet's ([`RainLook`]).
 //!
-//! A fixed set of [`MAX_DROPS`] streaks is spawned once it first rains
-//! in a world, each in a box around the camera; those past how many the
-//! rain calls for are hidden. Each falls at [`FALL_SPEED`]; one that
+//! As many streaks as the heaviest rain has are spawned once it first
+//! rains in a world (and again if its look changes), each in a box around
+//! the camera; those past how many the
+//! rain calls for are hidden. Each falls at the look's speed; one that
 //! falls below the box, into anything that dims the sky's light (the
 //! ground, a roof, water) or out of it sideways as the camera moves,
 //! starts again from the top of the box somewhere new, and is shown only
@@ -17,16 +19,12 @@ use bevy::prelude::*;
 
 use crate::{session::GameState, weather::Clouds};
 use defaria_core::{
-    content::MAX_LIGHT,
+    content::{Content, MAX_LIGHT, RainLook},
     light::{ChunkLight, SKY, SkyLight},
     perlin::splitmix64,
     world::{ChunkCoord, ChunkMap},
 };
 
-/// The most streaks drawn, in the heaviest rain.
-pub const MAX_DROPS: usize = 700;
-/// How fast they fall, in blocks a second.
-pub const FALL_SPEED: f32 = 22.0;
 /// How far from the camera they fall, along each horizontal axis.
 pub const AROUND: f32 = 14.0;
 /// How far above and below the camera.
@@ -34,10 +32,6 @@ pub const ABOVE: f32 = 12.0;
 pub const BELOW: f32 = 8.0;
 /// How far from the camera across streaks keep, in blocks.
 pub const CLEAR: f32 = 2.0;
-/// A streak's width and length.
-const SIZE: Vec2 = Vec2::new(0.03, 0.7);
-/// A streak's colour in full white sky light.
-const COLOR: Color = Color::srgba(0.72, 0.78, 0.9, 0.55);
 
 pub struct RainPlugin;
 
@@ -63,30 +57,49 @@ pub struct Raindrop {
     pub open: bool,
 }
 
-/// The streaks' shared material, once they're spawned.
+/// The look the streaks were spawned with, and their shared material, if
+/// anything's drawn.
 #[derive(Resource)]
-struct DropLook(Handle<StandardMaterial>);
+struct DropLook {
+    look: RainLook,
+    material: Option<Handle<StandardMaterial>>,
+}
+
+/// How rain looks on the world's planet, if it rains there.
+fn rain_look(content: &Content) -> Option<RainLook> {
+    Some(content.planet()?.weather.as_ref()?.look)
+}
 
 /// Spawns the streaks, the first time it rains in a world, spread
-/// through the box around the camera.
+/// through the box around the camera. Should the rain's look change (other
+/// content, another planet), those of the old one go and new ones come.
 fn spawn_drops(
     mut commands: Commands,
     clouds: Res<Clouds>,
-    drops: Query<(), With<Raindrop>>,
+    content: Res<Content>,
+    old: Option<Res<DropLook>>,
+    drops: Query<Entity, With<Raindrop>>,
     cameras: Query<&GlobalTransform, With<Camera3d>>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut dice: Local<Dice>,
 ) {
-    if clouds.rain <= 0.0 || !drops.is_empty() {
+    let Some(look) = rain_look(&content).filter(|_| clouds.rain > 0.0) else {
         return;
+    };
+    let there = !drops.is_empty() || look.count == 0;
+    if there && old.is_some_and(|old| old.look == look) {
+        return;
+    }
+    for drop in &drops {
+        commands.entity(drop).despawn();
     }
     let Some(camera) = cameras.iter().next().map(GlobalTransform::translation) else {
         return;
     };
     let looks = meshes.zip(materials).map(|(mut meshes, mut materials)| {
         let material = materials.add(StandardMaterial {
-            base_color: COLOR,
+            base_color: look.color,
             unlit: true,
             fog_enabled: false,
             double_sided: true,
@@ -94,10 +107,13 @@ fn spawn_drops(
             alpha_mode: AlphaMode::Blend,
             ..default()
         });
-        commands.insert_resource(DropLook(material.clone()));
-        (meshes.add(Rectangle::from_size(SIZE)), material)
+        (meshes.add(Rectangle::from_size(look.size)), material)
     });
-    for index in 0..MAX_DROPS {
+    commands.insert_resource(DropLook {
+        look,
+        material: looks.as_ref().map(|(_, material)| material.clone()),
+    });
+    for index in 0..look.count {
         let at = camera + dice.in_box(-BELOW, ABOVE);
         let mut drop = commands.spawn((
             Name::new("Raindrop"),
@@ -118,23 +134,27 @@ fn spawn_drops(
 fn fall(
     time: Res<Time>,
     clouds: Res<Clouds>,
+    look: Option<Res<DropLook>>,
     cameras: Query<&GlobalTransform, With<Camera3d>>,
     map: Res<ChunkMap>,
     lights: Query<&ChunkLight>,
     mut drops: Query<(&mut Raindrop, &mut Transform, &mut Visibility)>,
     mut dice: Local<Dice>,
 ) {
-    let Some(camera) = cameras.iter().next().map(GlobalTransform::translation) else {
+    let (Some(camera), Some(look)) = (
+        cameras.iter().next().map(GlobalTransform::translation),
+        look.map(|spawned| spawned.look),
+    ) else {
         return;
     };
-    let shown = (clouds.rain * MAX_DROPS as f32).round() as usize;
+    let shown = (clouds.rain * look.count as f32).round() as usize;
     let open_sky = |at: Vec3| {
         let (coord, local) = ChunkCoord::split(at.floor().as_ivec3());
         map.get(coord)
             .and_then(|chunk| lights.get(chunk).ok())
             .is_none_or(|light| light.at(local).get(SKY) == MAX_LIGHT)
     };
-    let fell = FALL_SPEED * time.delta_secs();
+    let fell = look.speed * time.delta_secs();
     for (mut drop, mut transform, mut visibility) in &mut drops {
         if drop.index >= shown {
             visibility.set_if_neq(Visibility::Hidden);
@@ -168,8 +188,11 @@ fn color_drops(
     let (Some(look), Some(materials)) = (look, materials.as_deref_mut()) else {
         return;
     };
+    let Some(material) = &look.material else {
+        return;
+    };
     let light = sky.map_or(LinearRgba::WHITE, |sky| sky.0.to_linear());
-    let base = COLOR.to_linear();
+    let base = look.look.color.to_linear();
     let color = Color::from(LinearRgba::new(
         base.red * light.red,
         base.green * light.green,
@@ -177,9 +200,9 @@ fn color_drops(
         base.alpha,
     ));
     if materials
-        .get(&look.0)
+        .get(material)
         .is_some_and(|material| material.base_color != color)
-        && let Some(mut material) = materials.get_mut(&look.0)
+        && let Some(mut material) = materials.get_mut(material)
     {
         material.base_color = color;
     }
@@ -283,12 +306,13 @@ mod tests {
         let mut app = app(0.5, sky_lit());
         app.update();
         let first = shown(&mut app);
-        assert_eq!(first.len(), MAX_DROPS / 2);
+        let count = rain_look(fixture()).unwrap().count;
+        assert_eq!(first.len(), count / 2);
         for _ in 0..40 {
             app.update();
         }
         let later = shown(&mut app);
-        assert_eq!(later.len(), MAX_DROPS / 2);
+        assert_eq!(later.len(), count / 2);
         for at in &later {
             let away = *at - Vec3::new(8.0, 4.0, 8.0);
             assert!(away.x.abs() <= AROUND && away.z.abs() <= AROUND, "{at}");
@@ -317,5 +341,50 @@ mod tests {
 
     fn app_dry() -> App {
         app(0.0, sky_lit())
+    }
+
+    /// The streaks are as many, as fast and as big as the planet's `look`
+    /// says, and are made again for another planet's.
+    #[test]
+    fn rain_looks_as_its_planet_says() {
+        let mut app = app(1.0, sky_lit());
+        app.update();
+        let fell = |app: &mut App| {
+            let drops = |app: &mut App| {
+                let mut drops = app.world_mut().query::<(Entity, &Transform)>();
+                drops
+                    .iter(app.world())
+                    .filter(|(drop, _)| app.world().get::<Raindrop>(*drop).is_some())
+                    .map(|(drop, at)| (drop, at.translation.y))
+                    .collect::<Vec<_>>()
+            };
+            let before = drops(app);
+            app.update();
+            let after = drops(app);
+            // Most only fell; a few started again.
+            let mut falls: Vec<f32> = (before.iter().zip(&after))
+                .map(|((a, from), (b, to))| {
+                    assert_eq!(a, b, "the same streaks");
+                    from - to
+                })
+                .collect();
+            falls.sort_by(f32::total_cmp);
+            (falls.len(), falls[falls.len() / 2])
+        };
+        let home = rain_look(fixture()).unwrap();
+        let (count, fall) = fell(&mut app);
+        assert_eq!(count, home.count);
+        assert!((fall - home.speed * 0.05).abs() < 1e-3, "{fall}");
+
+        let mut content = fixture().clone();
+        content.set_planet("fixture:pools").unwrap();
+        let pools = rain_look(&content).unwrap();
+        assert_ne!(pools, home);
+        app.insert_resource(content);
+        app.update();
+        let (count, fall) = fell(&mut app);
+        assert_eq!(count, pools.count);
+        assert!((fall - pools.speed * 0.05).abs() < 1e-3, "{fall}");
+        assert_eq!(app.world().resource::<DropLook>().look, pools);
     }
 }

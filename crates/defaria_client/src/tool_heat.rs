@@ -1,8 +1,9 @@
 //! How hot the tool in the local player's hand is (see
 //! `defaria_core::tool_heat`): a bar under the crosshair while it isn't
 //! cold, with a mark where it starts to work faster and a word on what to
-//! do about it, and steam off it as it vents. (The hand shows it too, in
-//! `hand`: it shakes harder and glows.)
+//! do about it, and what comes off it as it overheats and vents. (The hand
+//! shows it too, in `hand`: it shakes harder and glows.) The colours, words
+//! and particles are the tool's ([`HeatLook`]).
 //!
 //! The server says how hot a tool is after each hit
 //! ([`ServerMessage::ToolHeat`]), which this puts on the local player, and
@@ -11,20 +12,21 @@
 use bevy::prelude::*;
 
 use crate::{
-    fly_camera::EyeView, hotbar_ui::HotbarInput, net::FromServer, particles::Burst,
-    session::GameState, ui::UiTheme,
+    fly_camera::EyeView,
+    hotbar_ui::HotbarInput,
+    net::FromServer,
+    particles::{Burst, effect_burst},
+    session::GameState,
+    ui::UiTheme,
 };
 use defaria_core::{
-    content::{Content, HeatStats},
+    content::{Content, HeatLook, HeatStats},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     net::ServerMessage,
     player::LocalPlayer,
     tool_heat::{ToolHeat, ToolHeats, cool_tools},
 };
-
-/// The heat it's time to ease off from, before the tool overheats.
-const WARN: f32 = 0.82;
 
 /// The bar, in pixels, and how far under the middle of the screen it is:
 /// under the mining hint.
@@ -36,13 +38,6 @@ const MARK: f32 = 3.0;
 /// The line around it, so it shows how full it is in the dark too.
 const EDGE: f32 = 1.0;
 const EDGE_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.45);
-
-const WARMING: Color = Color::srgb(0.45, 0.65, 0.8);
-const HOT: Color = Color::srgb(1.0, 0.65, 0.15);
-const TOO_HOT: Color = Color::srgb(1.0, 0.25, 0.15);
-
-/// How often a venting tool lets off steam, in seconds.
-const STEAM_EVERY: f32 = 0.12;
 
 pub struct ToolHeatPlugin;
 
@@ -56,7 +51,7 @@ impl Plugin for ToolHeatPlugin {
             .add_systems(OnEnter(GameState::Playing), spawn_bar)
             .add_systems(
                 Update,
-                (take_heat, cool_tools, (show_heat, steam).after(HotbarInput))
+                (take_heat, cool_tools, (show_heat, vent).after(HotbarInput))
                     .chain()
                     .run_if(in_state(GameState::Playing)),
             );
@@ -131,7 +126,7 @@ fn spawn_bar(mut commands: Commands, theme: Res<UiTheme>) {
                         height: percent(100),
                         ..default()
                     },
-                    BackgroundColor(WARMING),
+                    BackgroundColor(Color::NONE),
                     Pickable::IGNORE,
                 ));
                 bar.spawn((
@@ -163,15 +158,15 @@ fn spawn_bar(mut commands: Commands, theme: Res<UiTheme>) {
 
 /// What the bar says of a tool as hot as `heat`: its colour, and the word
 /// under it.
-pub fn heat_look(stats: &HeatStats, heat: &ToolHeat) -> (Color, &'static str) {
+pub fn shown_heat<'a>(look: &'a HeatLook, stats: &HeatStats, heat: &ToolHeat) -> (Color, &'a str) {
     if heat.venting > 0.0 {
-        (TOO_HOT, "Overheated")
-    } else if heat.heat >= WARN.max(stats.hot) {
-        (TOO_HOT, "Ease off")
-    } else if heat.heat >= stats.hot && stats.speed > 1.0 {
-        (HOT, "Fast")
+        (look.over, &look.words.over)
+    } else if (look.warn).is_some_and(|warn| heat.heat >= warn.max(stats.hot)) {
+        (look.over, &look.words.warn)
+    } else if heat.heat >= stats.hot {
+        (look.hot, &look.words.hot)
     } else {
-        (WARMING, "")
+        (look.warming, "")
     }
 }
 
@@ -183,16 +178,17 @@ type Holding = (
     Option<&'static GameMode>,
 );
 
-/// The tool in hand and how hot it is, if it heats up and isn't cold. In
-/// creative it makes no difference, so isn't said.
-fn in_hand(
-    content: &Content,
+/// The tool in hand, how it looks and how hot it is, if it heats up and
+/// isn't cold. In creative it makes no difference, so isn't said.
+fn in_hand<'a>(
+    content: &'a Content,
     (heats, hotbar, active, mode): (&ToolHeats, &Hotbar, &ActiveSlot, Option<&GameMode>),
-) -> Option<(HeatStats, ToolHeat)> {
+) -> Option<(&'a HeatLook, HeatStats, ToolHeat)> {
     let item = hotbar.item(*active)?;
     let stats = content.tool(item)?.heat?;
     let heat = heats.of(item);
-    (heat.heat > 0.0 && !mode.is_some_and(|mode| mode.is_creative())).then_some((stats, heat))
+    let shows = heat.heat > 0.0 && !mode.is_some_and(|mode| mode.is_creative());
+    shows.then_some((content.heat_look(item)?, stats, heat))
 }
 
 fn show_heat(
@@ -210,10 +206,10 @@ fn show_heat(
             None => Visibility::Hidden,
         });
     }
-    let Some((stats, heat)) = held else {
+    let Some((look, stats, heat)) = held else {
         return;
     };
-    let (color, word) = heat_look(&stats, &heat);
+    let (color, word) = shown_heat(look, &stats, &heat);
     let share = |of: f32| percent(of * 100.0);
     for (mut node, mut background) in &mut fills {
         if node.width != share(heat.heat) {
@@ -233,43 +229,40 @@ fn show_heat(
     }
 }
 
-/// Steam comes off the tool in hand while it vents: a puff as it
-/// overheats, then a little at a time.
-fn steam(
+/// Particles come off the tool in hand as it overheats, and then every so
+/// often while it vents, as its look says.
+fn vent(
     time: Res<Time>,
     content: Res<Content>,
     players: Query<Holding, With<LocalPlayer>>,
     views: Query<&GlobalTransform, With<EyeView>>,
-    // Seconds since the last of it, while it vents.
+    // Seconds since the last of what it vents, while it does.
     mut since: Local<Option<f32>>,
     mut bursts: MessageWriter<Burst>,
 ) {
     let venting = (players.iter().next())
         .and_then(|holding| in_hand(&content, holding))
-        .is_some_and(|(_, heat)| heat.venting > 0.0);
-    let (true, Some(eyes)) = (venting, views.iter().next()) else {
+        .filter(|(_, _, heat)| heat.venting > 0.0);
+    let (Some((look, ..)), Some(eyes)) = (venting, views.iter().next()) else {
         *since = None;
         return;
     };
-    let started = since.is_none();
-    let waited = since.unwrap_or(STEAM_EVERY) + time.delta_secs();
-    if waited < STEAM_EVERY {
-        *since = Some(waited);
-        return;
+    let effect = match (*since, look.vents) {
+        (None, _) => {
+            *since = Some(0.0);
+            look.overheats
+        }
+        (Some(waited), vents) => {
+            let waited = waited + time.delta_secs();
+            let due = vents.filter(|vents| waited >= vents.every);
+            *since = Some(if due.is_some() { 0.0 } else { waited });
+            due.map(|vents| vents.effect)
+        }
+    };
+    if let Some(effect) = effect.and_then(|effect| content.particles.get(effect as usize)) {
+        let at = eyes.translation() + eyes.forward() * 0.7 + eyes.right() * 0.35 - eyes.up() * 0.25;
+        bursts.write(effect_burst(effect, at));
     }
-    *since = Some(0.0);
-    bursts.write(Burst {
-        at: eyes.translation() + eyes.forward() * 0.7 + eyes.right() * 0.35 - eyes.up() * 0.25,
-        spread: Vec3::splat(0.06),
-        ring: 0.0,
-        count: if started { 12 } else { 2 },
-        colors: vec![Color::srgb(0.9, 0.9, 0.9), Color::srgb(0.75, 0.75, 0.78)],
-        speed: 0.3,
-        lift: 0.8,
-        gravity: -0.5,
-        life: 0.5,
-        size: 0.06,
-    });
 }
 
 #[cfg(test)]
@@ -283,20 +276,28 @@ mod tests {
         testing::{chunk_app, test_content},
     };
 
+    fn playing(content: Content) -> App {
+        let mut app = chunk_app(content, Duration::from_millis(100));
+        app.add_plugins((StatesPlugin, ToolHeatPlugin))
+            .init_resource::<UiTheme>()
+            .insert_state(GameState::Playing);
+        app
+    }
+
     /// The bar shows what the server says, cools on its own, names what to
     /// do, and is there only for a hot tool in hand, in survival.
     #[test]
     fn the_bar_says_how_hot_the_tool_in_hand_is() {
         let content = test_content(&[(
             "items/borer.json5",
-            r#"{ texture: "fixture:moss", tool: { kind: "pickaxe", damage: 0.1, interval: 0.1,
-                 heat: { heating: 0.2, cooling: 1, hot: 0.5, speed: 2, vent: 1 } } }"#,
+            r##"{ texture: "fixture:moss", tool: { kind: "pickaxe", damage: 0.1, interval: 0.1,
+                 heat: { heating: 0.2, cooling: 1, hot: 0.5, speed: 2, vent: 1,
+                         look: { colors: { warming: "#0000ff", hot: "#00ff00", over: "#ff0000" },
+                                 warn: 0.8 },
+                         words: { hot: "Quick", warn: "Careful", over: "Boom" } } } }"##,
         )]);
         let borer = content.default_item("test:borer").unwrap();
-        let mut app = chunk_app(content, Duration::from_millis(100));
-        app.add_plugins((StatesPlugin, ToolHeatPlugin))
-            .init_resource::<UiTheme>()
-            .insert_state(GameState::Playing);
+        let mut app = playing(content);
         let mut hotbar = Hotbar::default();
         hotbar.assign(0, Some(borer));
         app.world_mut().spawn((
@@ -330,12 +331,12 @@ mod tests {
         let some = |word: &str| Some(word.to_string());
         assert_eq!(shown(&mut app, None), None);
         assert_eq!(shown(&mut app, Some((0.3, 0.0))), some(""));
-        assert_eq!(shown(&mut app, Some((0.6, 0.0))), some("Fast"));
-        assert_eq!(shown(&mut app, Some((0.9, 0.0))), some("Ease off"));
+        assert_eq!(shown(&mut app, Some((0.6, 0.0))), some("Quick"));
+        assert_eq!(shown(&mut app, Some((0.9, 0.0))), some("Careful"));
         // It cools by itself, a tenth a frame.
         shown(&mut app, None);
-        assert_eq!(shown(&mut app, None), some("Fast"));
-        assert_eq!(shown(&mut app, Some((1.0, 1.0))), some("Overheated"));
+        assert_eq!(shown(&mut app, None), some("Quick"));
+        assert_eq!(shown(&mut app, Some((1.0, 1.0))), some("Boom"));
         app.world_mut().entity_mut(player).insert(ActiveSlot(1));
         assert_eq!(shown(&mut app, None), None);
         app.world_mut()
@@ -345,10 +346,116 @@ mod tests {
         app.world_mut()
             .entity_mut(player)
             .insert(GameMode::Survival);
-        assert_eq!(shown(&mut app, None), some("Overheated"));
+        assert_eq!(shown(&mut app, None), some("Boom"));
         for _ in 0..10 {
             app.update();
         }
         assert_eq!(shown(&mut app, None), None, "vented");
+    }
+
+    /// The words and colours are the tool's own, by how hot it is; one that
+    /// doesn't warn goes on as it is until it overheats.
+    #[test]
+    fn a_tools_look_says_what_its_heat_is_shown_as() {
+        let look = |look: &str| {
+            let content = test_content(&[(
+                "items/saw.json5",
+                &format!(
+                    r##"{{ texture: "fixture:moss", tool: {{ kind: "axe", damage: 1, heat: {{
+                         heating: 1, cooling: 1, hot: 0.5, vent: 1, look: {{ {look} }},
+                         words: {{ hot: "Cold", warn: "Icing", over: "Frozen" }} }} }} }}"##
+                ),
+            )]);
+            let saw = content.default_item("test:saw").unwrap();
+            let stats = content.tool(saw).unwrap().heat.unwrap();
+            let look = content.heat_look(saw).unwrap();
+            [(0.4, 0.0), (0.5, 0.0), (0.9, 0.0), (1.0, 1.0)].map(|(heat, venting)| {
+                let heat = ToolHeat {
+                    item: saw,
+                    heat,
+                    venting,
+                    working: 0.0,
+                };
+                let (color, word) = shown_heat(look, &stats, &heat);
+                (color.to_srgba().to_u8_array_no_alpha(), word.to_owned())
+            })
+        };
+        let (blue, cyan, white) = ([0, 0, 255], [0, 255, 255], [255; 3]);
+        let colors = r##"colors: { warming: "#0000ff", hot: "#00ffff", over: "#ffffff" }"##;
+        let shown = look(&format!("{colors}, warn: 0.8"));
+        let of = |color: [u8; 3], word: &str| (color, word.to_owned());
+        assert_eq!(
+            shown,
+            [
+                of(blue, ""),
+                of(cyan, "Cold"),
+                of(white, "Icing"),
+                of(white, "Frozen")
+            ]
+        );
+        assert_eq!(look(colors)[2], of(cyan, "Cold"), "it never warns");
+        // Below where it's hot, it warns from there.
+        assert_eq!(look("warn: 0.1")[0], of(white, ""));
+        assert_eq!(look("warn: 0.1")[1], of(white, "Icing"));
+    }
+
+    /// As it overheats one effect comes off it, then the other over and
+    /// over until it's vented; a tool that names none gives none off.
+    #[test]
+    fn what_comes_off_a_venting_tool_is_its_own() {
+        let bursts = |look: &str| {
+            let content = test_content(&[
+                (
+                    "particles/puff.json5",
+                    r##"{ count: 9, colors: ["#ffffff"], life: 1, size: 0.1 }"##,
+                ),
+                (
+                    "particles/wisp.json5",
+                    r##"{ count: 1, colors: ["#ffffff"], life: 1, size: 0.1 }"##,
+                ),
+                (
+                    "items/borer.json5",
+                    &format!(
+                        r#"{{ texture: "fixture:moss", tool: {{ kind: "pickaxe", damage: 0.1,
+                             heat: {{ heating: 0.2, cooling: 1, vent: 1, look: {{ {look} }} }} }} }}"#
+                    ),
+                ),
+            ]);
+            let borer = content.default_item("test:borer").unwrap();
+            let mut app = playing(content);
+            let mut hotbar = Hotbar::default();
+            hotbar.assign(0, Some(borer));
+            app.world_mut().spawn((
+                local_player_at(Transform::default()),
+                hotbar,
+                ActiveSlot(0),
+                GameMode::Survival,
+            ));
+            app.world_mut().spawn((EyeView, GlobalTransform::default()));
+            app.update();
+            let mut read = app
+                .world()
+                .resource::<Messages<Burst>>()
+                .get_cursor_current();
+            app.world_mut()
+                .write_message(FromServer(ServerMessage::ToolHeat(ToolHeat {
+                    item: borer,
+                    heat: 1.0,
+                    venting: 1.0,
+                    working: 0.0,
+                })));
+            let mut counts = Vec::new();
+            for _ in 0..15 {
+                app.update();
+                let messages = app.world().resource::<Messages<Burst>>();
+                counts.extend(read.read(messages).map(|burst| burst.count));
+            }
+            counts
+        };
+        // Every fourth tenth of a second of the one it vents.
+        let both = r#"overheats: "puff", vents: { particles: "wisp", every: 0.35 }"#;
+        assert_eq!(bursts(both), [9, 1, 1]);
+        assert_eq!(bursts(r#"overheats: "puff""#), [9]);
+        assert!(bursts("").is_empty());
     }
 }

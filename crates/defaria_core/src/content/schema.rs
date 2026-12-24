@@ -2138,6 +2138,40 @@ pub struct WeatherDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "sounds"))]
     pub sound: Option<String>,
+    /// How the rain looks falling.
+    #[serde(default)]
+    pub look: RainLookDef,
+}
+
+/// How a planet's rain looks: streaks that fall around the camera.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct RainLookDef {
+    /// A streak's colour in full daylight, as `#rrggbb`. Default a pale
+    /// tint of the `fluid`'s `view` colour.
+    pub color: Option<String>,
+    /// How solid a streak is, 0 (not there) to 1. Default 0.55.
+    pub opacity: f32,
+    /// How fast they fall, in blocks a second, 0.1 to 60. Default 22.
+    pub speed: f32,
+    /// How wide and how long a streak is, in blocks: 0.005 to 1, and 0.005
+    /// to 4. Default `[0.03, 0.7]`.
+    pub size: [f32; 2],
+    /// How many fall around the camera in the heaviest rain, 0 to 2000.
+    /// Default 700.
+    pub count: usize,
+}
+
+impl Default for RainLookDef {
+    fn default() -> Self {
+        Self {
+            color: None,
+            opacity: 0.55,
+            speed: 22.0,
+            size: [0.03, 0.7],
+            count: 700,
+        }
+    }
 }
 
 /// What a planet's ground is made of, from the top down.
@@ -3695,10 +3729,114 @@ pub struct ToolHeatDef {
     pub speed: f32,
     /// Seconds it vents for once it overheats, 0.1 to 60.
     pub vent: f32,
+    /// How it looks as it heats up. Left out, there's only its bar, in
+    /// white.
+    #[serde(default)]
+    pub look: HeatLookDef,
+    /// What's said under its bar. Left out, nothing.
+    #[serde(default)]
+    pub words: HeatWordsDef,
 }
 
 fn default_hot() -> f32 {
     0.5
+}
+
+/// How a tool that heats up looks, to the player holding it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HeatLookDef {
+    /// The colours of its heat bar.
+    #[serde(default)]
+    pub colors: HeatColorsDef,
+    /// The heat it warns from that it's about to overheat, 0 to 1. Below
+    /// `hot`, it's from there. Left out, it never warns.
+    #[serde(default)]
+    pub warn: Option<f32>,
+    /// What it glows as it heats up. Left out, it doesn't.
+    #[serde(default)]
+    pub glow: Option<GlowDef>,
+    /// How hard a `steady` one shakes while it's held to a block, cold and
+    /// at its hottest, next to a steady tool that doesn't heat up: 0 (not
+    /// at all) to 5 each. Default `[1, 1]`.
+    #[serde(default = "even_shake")]
+    pub shake: [f32; 2],
+    /// A particle effect (`particles/`) that comes off it as it overheats.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "particles"))]
+    pub overheats: Option<String>,
+    /// What comes off it after that, for as long as it vents.
+    #[serde(default)]
+    pub vents: Option<VentsDef>,
+}
+
+impl Default for HeatLookDef {
+    fn default() -> Self {
+        Self {
+            colors: HeatColorsDef::default(),
+            warn: None,
+            glow: None,
+            shake: even_shake(),
+            overheats: None,
+            vents: None,
+        }
+    }
+}
+
+fn even_shake() -> [f32; 2] {
+    [1.0, 1.0]
+}
+
+/// The colours of a tool's heat bar, as `#rrggbb`.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HeatColorsDef {
+    /// While it warms up. Default white.
+    #[serde(default)]
+    pub warming: Option<String>,
+    /// From `hot` up. Default `warming`'s.
+    #[serde(default)]
+    pub hot: Option<String>,
+    /// From `warn` up, and while it vents. Default `hot`'s.
+    #[serde(default)]
+    pub over: Option<String>,
+}
+
+/// What a tool glows as it heats up: not at all cold, and most at its
+/// hottest.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GlowDef {
+    /// As `#rrggbb`.
+    pub color: String,
+    /// How much of its colour that is at its hottest, 0 to 1 (all of it).
+    pub strength: f32,
+}
+
+/// What comes off a tool while it vents.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct VentsDef {
+    /// The particle effect (`particles/`).
+    #[schemars(extend("x-ref" = "particles"))]
+    pub particles: String,
+    /// Seconds between one burst of it and the next, 0.05 to 60.
+    pub every: f32,
+}
+
+/// What's said under a tool's heat bar. Each left out says nothing.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HeatWordsDef {
+    /// From `hot` up.
+    #[serde(default)]
+    pub hot: String,
+    /// From the look's `warn` up.
+    #[serde(default)]
+    pub warn: String,
+    /// While it vents.
+    #[serde(default)]
+    pub over: String,
 }
 
 /// `mends` on an item: using it (right click) on a damaged block of the

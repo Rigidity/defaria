@@ -176,7 +176,7 @@ use item::add_items;
 pub(super) use item::check_interval;
 use material::material;
 pub(super) use material::needed_tool;
-pub(super) use material::{check_amount, check_tool_kind};
+pub(super) use material::{check_amount, check_tool_kind, hex_color};
 use model::model;
 use parse::{Patches, is_patch, parse_file, read_patch};
 pub use texture::MAX_TILES;
@@ -443,6 +443,18 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     add_networks(&defs.networks, &mut content);
     // Before materials and blocks, which name them.
     add_sounds(&defs.sounds, &dirs, &sound_files, &mut content, &mut report);
+    // Before what they come off.
+    for def in &defs.particles {
+        match super::particles::bake_particles(&def.id, &def.def) {
+            Ok(effect) => {
+                content
+                    .particle_index
+                    .insert(def.id.clone(), content.particles.len());
+                content.particles.push(effect);
+            }
+            Err(error) => report(&def.file, Err(error)),
+        }
+    }
     for def in &defs.materials {
         let result = material(def).and_then(|mut material| {
             if let Some(sounds) = &def.def.sounds {
@@ -592,17 +604,6 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
                 &def.file,
                 bake_machine_items(machine, index, &def.namespace, &mut content),
             );
-        }
-    }
-    for def in &defs.particles {
-        match super::particles::bake_particles(&def.id, &def.def) {
-            Ok(effect) => {
-                content
-                    .particle_index
-                    .insert(def.id.clone(), content.particles.len());
-                content.particles.push(effect);
-            }
-            Err(error) => report(&def.file, Err(error)),
         }
     }
     for def in &defs.reactions {

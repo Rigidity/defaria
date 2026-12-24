@@ -316,7 +316,7 @@ mod tests {
         wake_around_edits, wake_loaded_chunks,
     };
     use defaria_core::{
-        content::{Climate, block, fixture},
+        content::{Climate, RainLook, block, fixture},
         light::Light,
         testing::{chunk_app, insert_chunk},
         world::Chunk,
@@ -334,6 +334,7 @@ mod tests {
             strength: 1.0..=1.0,
             gloom: 0.0,
             sound: None,
+            look: RainLook::default(),
         });
         content
     }
