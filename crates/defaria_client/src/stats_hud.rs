@@ -512,6 +512,10 @@ mod tests {
         assert!(pulse(&mut app) > 0.1);
         send(&mut app, with(100.0, 23.0));
         assert_eq!(screen(&mut app).left, 0.0, "only as it starts");
+        // Fed again, and hurt as it gets low: its warning is what shows.
+        send(&mut app, with(100.0, 25.0));
+        send(&mut app, with(95.0, 24.0));
+        assert_eq!(screen(&mut app).color, flash_color);
         // Hurt, in health's own colour, whatever hunger's at.
         send(&mut app, with(90.0, 22.0));
         assert_eq!(Some(screen(&mut app).color), content.hurt_flash());

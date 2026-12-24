@@ -165,7 +165,8 @@ struct SlotNumberFill;
 pub fn slot_number(content: &Content, stack: &ItemStack) -> Option<f32> {
     let bar = content.item_of(stack.item)?.bar.as_ref()?;
     let value = stack.data.table(content, stack.item)?.get(&bar.data)?;
-    Some(value.as_number()? as f32)
+    // A script can divide by zero.
+    (value.as_number().map(|number| number as f32)).filter(|number| number.is_finite())
 }
 
 /// The tooltip's line for an item's bar at `number`, to a tenth.
@@ -275,61 +276,41 @@ pub fn item_slot(theme: &UiTheme, slot: ItemSlot) -> impl Bundle {
                     Pickable::IGNORE,
                 )],
             ),
-            (
-                SlotWear,
-                Node {
-                    display: Display::None,
-                    position_type: PositionType::Absolute,
-                    left: px(4),
-                    right: px(4),
-                    bottom: px(2),
-                    height: px(3),
-                    ..default()
-                },
-                BackgroundColor(GAUGE_TRACK),
-                Pickable::IGNORE,
-                children![(
-                    SlotWearFill,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(0),
-                        top: px(0),
-                        bottom: px(0),
-                        width: percent(100),
-                        ..default()
-                    },
-                    BackgroundColor(Color::NONE),
-                    Pickable::IGNORE,
-                )],
-            ),
-            (
-                SlotNumber,
-                Node {
-                    display: Display::None,
-                    position_type: PositionType::Absolute,
-                    left: px(4),
-                    right: px(4),
-                    bottom: px(2),
-                    height: px(3),
-                    ..default()
-                },
-                BackgroundColor(GAUGE_TRACK),
-                Pickable::IGNORE,
-                children![(
-                    SlotNumberFill,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(0),
-                        top: px(0),
-                        bottom: px(0),
-                        width: percent(0),
-                        ..default()
-                    },
-                    BackgroundColor(Color::NONE),
-                    Pickable::IGNORE,
-                )],
-            )
+            slot_bar(SlotWear, SlotWearFill),
+            slot_bar(SlotNumber, SlotNumberFill),
         ],
+    )
+}
+
+/// A bar along a slot's bottom, hidden until there's something to show:
+/// `track`, and the part of it that's filled, `fill`.
+fn slot_bar(track: impl Component, fill: impl Component) -> impl Bundle {
+    (
+        track,
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            left: px(4),
+            right: px(4),
+            bottom: px(2),
+            height: px(3),
+            ..default()
+        },
+        BackgroundColor(GAUGE_TRACK),
+        Pickable::IGNORE,
+        children![(
+            fill,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                top: px(0),
+                bottom: px(0),
+                width: percent(100),
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+            Pickable::IGNORE,
+        )],
     )
 }
 
@@ -456,12 +437,18 @@ fn show_slot_numbers(
             let Ok((mut node, bar)) = bars.get_mut(child) else {
                 continue;
             };
+            let display = if shown.is_some() {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            let bottom = px(if worn { 6 } else { 2 });
+            if (node.display, node.bottom) != (display, bottom) {
+                (node.display, node.bottom) = (display, bottom);
+            }
             let Some((shown, number)) = shown else {
-                node.display = Display::None;
                 continue;
             };
-            node.display = Display::Flex;
-            node.bottom = px(if worn { 6 } else { 2 });
             for &fill in bar {
                 if let Ok((mut node, mut color)) = fills.get_mut(fill) {
                     node.width = percent((number / shown.max).clamp(0.0, 1.0) * 100.0);
@@ -766,9 +753,11 @@ mod gauge_tests {
         stack.data.set_table(fixture(), lamp, table);
         assert_eq!(slot_number(fixture(), &stack), Some(62.5));
         // Not a number any more: a script's own doing.
-        let table = [("charge".to_owned(), Value::Bool(true))].into();
-        stack.data.set_table(fixture(), lamp, table);
-        assert_eq!(slot_number(fixture(), &stack), None);
+        for other in [Value::Bool(true), Value::Float(f64::NAN)] {
+            let table = [("charge".to_owned(), other)].into();
+            stack.data.set_table(fixture(), lamp, table);
+            assert_eq!(slot_number(fixture(), &stack), None);
+        }
 
         let theme = UiTheme::default();
         let slot = app
