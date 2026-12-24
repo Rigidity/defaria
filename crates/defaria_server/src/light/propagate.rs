@@ -119,9 +119,10 @@ const SOURCE: u8 = 2;
 /// spread back into it.
 const CHANGED: u8 = 4;
 /// An addition of sky light from outside the loaded chunks, into a top
-/// layer. Dropped if a chunk has loaded above by the time it runs: queued
-/// before that chunk loaded, it's out of date (and the chunk loading took
-/// the outside sky away).
+/// layer. Dropped if a chunk has loaded above by the time it runs, or the
+/// sky no longer shines there (a roof opened and closed again): queued
+/// before that, it's out of date (and what covered the voxel took the
+/// outside sky away, which runs first).
 const OUTSIDE: u8 = 8;
 /// An addition's bits 4 to 6: 1 + the [`DIRECTIONS`] index it's
 /// travelling in, for light stepping in from a neighbour (or the sky
@@ -464,8 +465,9 @@ impl LightQueue {
     ///
     /// Work left over keeps until the next call, with edits queued in
     /// between: light stepping into a chunk from the one beside it is taken
-    /// again from the voxel it came from when it's spread, so light queued
-    /// before that voxel went dark doesn't come back.
+    /// again from the voxel it came from when it's spread, and the sky above
+    /// the loaded chunks is asked again whether it shines there, so light
+    /// queued before that voxel or the sky went dark doesn't come back.
     pub fn run_for(
         &mut self,
         store: &mut impl ChunkStore,
@@ -491,9 +493,11 @@ impl LightQueue {
                 && let Some(coord) = nearest(additions, near)
             {
                 let mut nodes = additions.remove(&coord).unwrap_or_default();
-                if store.is_loaded(coord + IVec3::Y) {
-                    nodes.retain(|node| node.flags & OUTSIDE == 0);
-                }
+                let covered = store.is_loaded(coord + IVec3::Y);
+                nodes.retain(|node| {
+                    let pos = Chunk::position_of(node.index as usize);
+                    node.flags & OUTSIDE == 0 || !covered && sky.shines_into(coord, pos.x, pos.z)
+                });
                 retake_from_neighbours(&mut nodes, coord, channel, store, table);
                 let mut fill = Fill::new(coord, channel, table, sky, removals, additions);
                 store.with_chunk(coord, |chunk, light| fill.add(nodes, chunk, light));
