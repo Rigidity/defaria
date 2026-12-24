@@ -234,28 +234,33 @@ fn show_heat(
 fn vent(
     time: Res<Time>,
     content: Res<Content>,
-    players: Query<Holding, With<LocalPlayer>>,
+    players: Query<(Holding, &ToolHeats), With<LocalPlayer>>,
     views: Query<&GlobalTransform, With<EyeView>>,
-    // Seconds since the last of what it vents, while it does.
-    mut since: Local<Option<f32>>,
+    // The tools venting that have been seen to, and the seconds since the
+    // last of what each vents: so one put away and taken out again goes on
+    // as it was.
+    mut seen: Local<Vec<(ItemState, f32)>>,
     mut bursts: MessageWriter<Burst>,
 ) {
-    let venting = (players.iter().next())
-        .and_then(|holding| in_hand(&content, holding))
-        .filter(|(_, _, heat)| heat.venting > 0.0);
-    let (Some((look, ..)), Some(eyes)) = (venting, views.iter().next()) else {
-        *since = None;
+    let Some((holding, heats)) = players.iter().next() else {
         return;
     };
-    let effect = match (*since, look.vents) {
-        (None, _) => {
-            *since = Some(0.0);
+    seen.retain(|&(item, _)| heats.of(item).venting > 0.0);
+    let venting = in_hand(&content, holding).filter(|(_, _, heat)| heat.venting > 0.0);
+    let (Some((look, _, heat)), Some(eyes)) = (venting, views.iter().next()) else {
+        return;
+    };
+    let effect = match seen.iter_mut().find(|(item, _)| *item == heat.item) {
+        None => {
+            seen.push((heat.item, 0.0));
             look.overheats
         }
-        (Some(waited), vents) => {
-            let waited = waited + time.delta_secs();
-            let due = vents.filter(|vents| waited >= vents.every);
-            *since = Some(if due.is_some() { 0.0 } else { waited });
+        Some((_, waited)) => {
+            *waited += time.delta_secs();
+            let due = look.vents.filter(|vents| *waited >= vents.every);
+            if due.is_some() {
+                *waited = 0.0;
+            }
             due.map(|vents| vents.effect)
         }
     };
@@ -457,5 +462,51 @@ mod tests {
         assert_eq!(bursts(both), [9, 1, 1]);
         assert_eq!(bursts(r#"overheats: "puff""#), [9]);
         assert!(bursts("").is_empty());
+    }
+
+    /// Putting a venting tool away and taking it out again doesn't
+    /// overheat it again; another that's venting overheats as it's seen to.
+    #[test]
+    fn a_tool_overheats_once_however_its_held() {
+        let borer = r##"{ texture: "fixture:moss", tool: { kind: "pickaxe", damage: 0.1,
+            heat: { heating: 0.2, cooling: 1, vent: 10, look: { overheats: "puff" } } } }"##;
+        let content = test_content(&[
+            (
+                "particles/puff.json5",
+                r##"{ count: 9, colors: ["#ffffff"], life: 1, size: 0.1 }"##,
+            ),
+            ("items/one.json5", borer),
+            ("items/two.json5", borer),
+        ]);
+        let tools = ["one", "two"].map(|id| content.default_item(&format!("test:{id}")).unwrap());
+        let mut app = playing(content);
+        let mut hotbar = Hotbar::default();
+        hotbar.assign(0, Some(tools[0]));
+        hotbar.assign(1, Some(tools[1]));
+        app.world_mut().spawn((
+            local_player_at(Transform::default()),
+            hotbar,
+            ActiveSlot(0),
+            GameMode::Survival,
+        ));
+        app.world_mut().spawn((EyeView, GlobalTransform::default()));
+        app.update();
+        let player = local(&mut app);
+        let mut read = (app.world().resource::<Messages<Burst>>()).get_cursor_current();
+        for item in tools {
+            app.world_mut()
+                .write_message(FromServer(ServerMessage::ToolHeat(ToolHeat {
+                    item,
+                    heat: 1.0,
+                    venting: 10.0,
+                    working: 0.0,
+                })));
+        }
+        let counts = [0, 2, 0, 1, 0, 1].map(|slot| {
+            app.world_mut().entity_mut(player).insert(ActiveSlot(slot));
+            app.update();
+            read.read(app.world().resource::<Messages<Burst>>()).count()
+        });
+        assert_eq!(counts, [1, 0, 0, 1, 0, 0]);
     }
 }

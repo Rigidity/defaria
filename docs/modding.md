@@ -2306,7 +2306,7 @@ heat: {
   its hottest, next to a steady tool that doesn't heat up: 0 to 5 each,
   default `[1, 1]`.
 - **`overheats`**: a [particle effect](#particles) that comes off it as it
-  overheats.
+  overheats, once.
 - **`vents`**: one that comes off it after that until it's vented, `every`
   so many seconds (0.05 to 60).
 - **`words`**: what's said under the bar from `hot` up (`hot`), from `warn`

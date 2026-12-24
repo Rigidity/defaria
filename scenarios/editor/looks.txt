@@ -15,6 +15,16 @@ set .tool.heat.look.shake [0, 3]
 set .tool.heat.words { warn: "Icing up" }
 errors 0
 wait 2
+click 277 403         # folds what's above the heat, from the bottom...
+wait 20
+click 277 340
+wait 20
+click 277 233
+wait 20
+click 277 150
+wait 20
+click 295 452         # ...and unfolds that
+wait 20
 screenshot target/scenarios/editor/looks/tool.png
 wait 1
 set .tool.heat.look.shake [0, 9]

@@ -3,11 +3,13 @@
 //! (`crate::stats::Stats`); the server changes them
 //! (`defaria_server::stats`) and the HUD shows a bar of each.
 
-use bevy::color::{Color, Srgba};
+use bevy::color::Color;
 
 pub use super::schema::{ActivityDef as Activity, HealsDef as Heals};
 use super::{
-    Content, ItemState, qualify,
+    Content, ItemState,
+    bake::hex_color,
+    qualify,
     schema::{AtLimitDef, FoodDef, StatDef},
 };
 use crate::stats::HEALTH;
@@ -163,8 +165,7 @@ pub fn bake_stat(id: &str, def: &StatDef) -> Result<StatKind, String> {
             ));
         }
     }
-    let color = Srgba::hex(&def.color)
-        .map_err(|_| format!("`color`: `{}` isn't a hex color", def.color))?;
+    let color = hex_color("color", &def.color)?;
     let at_limit = |field: &str, def: &Option<AtLimitDef>| {
         (def.as_ref())
             .map(|def| bake_at_limit(field, def))
@@ -177,7 +178,7 @@ pub fn bake_stat(id: &str, def: &StatDef) -> Result<StatKind, String> {
         name: def.name.clone(),
         max: def.max,
         start,
-        color: color.into(),
+        color,
         order: def.order,
         rate: def.rate,
         activity,
@@ -261,7 +262,7 @@ mod tests {
                 cost: 2.0
             })
         );
-        assert_eq!(warmth.color, Srgba::hex("#ff8000").unwrap().into());
+        assert_eq!(warmth.color, hex_color("color", "#ff8000").unwrap());
     }
 
     /// What a food leaves is an item, of any file, in its default state.

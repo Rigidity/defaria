@@ -792,4 +792,55 @@ mod tests {
         assert!(middle.translation.distance(rest.translation) > 0.01);
         assert!(middle.rotation.angle_between(rest.rotation) > 0.3);
     }
+
+    /// What's in hand glows as its look says, the more the hotter, and
+    /// only if it does; the arm never.
+    #[test]
+    fn a_hot_tool_glows_as_its_look_says() {
+        use defaria_core::testing::test_content;
+
+        let tint = |look: &str, heat: f32| {
+            let content = test_content(&[(
+                "items/borer.json5",
+                &format!(
+                    r#"{{ texture: "fixture:moss", tool: {{ kind: "pickaxe", damage: 0.1,
+                         heat: {{ heating: 0.2, cooling: 1, vent: 1, look: {{ {look} }} }} }} }}"#
+                ),
+            )]);
+            let borer = content.default_item("test:borer").unwrap();
+            let (mut app, player) = app();
+            app.init_resource::<ChunkMap>()
+                .init_resource::<Assets<StandardMaterial>>();
+            let material = |app: &mut App| {
+                let mut materials = (app.world_mut()).resource_mut::<Assets<StandardMaterial>>();
+                materials.add(StandardMaterial::default())
+            };
+            let (arm, held) = (material(&mut app), material(&mut app));
+            let mut hands = app.world_mut().query::<&mut Hand>();
+            let mut hand = hands.single_mut(app.world_mut()).unwrap();
+            (hand.arm, hand.held) = (Some(arm.clone()), Some(held.clone()));
+            let mut hotbar = Hotbar::default();
+            hotbar.assign(0, Some(borer));
+            let mut heats = ToolHeats::default();
+            heats.add(&content, borer, heat);
+            app.world_mut().entity_mut(player).insert((hotbar, heats));
+            app.insert_resource(content);
+            app.update();
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            assert_eq!(
+                materials.get(&arm).unwrap().base_color.to_linear(),
+                ARM_COLOR.to_linear()
+            );
+            materials.get(&held).unwrap().base_color.to_srgba()
+        };
+        let glow = r##"glow: { color: "#0000ff", strength: 0.8 }"##;
+        assert_eq!(tint(glow, 0.0), Srgba::WHITE);
+        assert_eq!(tint("", 0.5), Srgba::WHITE);
+        // A quarter of it at half as hot.
+        let half = tint(glow, 0.5);
+        assert!(
+            (half.red - 0.8).abs() < 1e-3 && half.blue > 0.999,
+            "{half:?}"
+        );
+    }
 }

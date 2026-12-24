@@ -2151,12 +2151,12 @@ pub struct RainLookDef {
     /// tint of the `fluid`'s `view` colour.
     pub color: Option<String>,
     /// How solid a streak is, 0 (not there) to 1. Default 0.55.
-    pub opacity: f32,
+    pub opacity: f64,
     /// How fast they fall, in blocks a second, 0.1 to 60. Default 22.
-    pub speed: f32,
+    pub speed: f64,
     /// How wide and how long a streak is, in blocks: 0.005 to 1, and 0.005
     /// to 4. Default `[0.03, 0.7]`.
-    pub size: [f32; 2],
+    pub size: [f64; 2],
     /// How many fall around the camera in the heaviest rain, 0 to 2000.
     /// Default 700.
     pub count: usize,
@@ -3761,7 +3761,8 @@ pub struct HeatLookDef {
     /// at all) to 5 each. Default `[1, 1]`.
     #[serde(default = "even_shake")]
     pub shake: [f32; 2],
-    /// A particle effect (`particles/`) that comes off it as it overheats.
+    /// A particle effect (`particles/`) that comes off it as it overheats,
+    /// once.
     #[serde(default)]
     #[schemars(extend("x-ref" = "particles"))]
     pub overheats: Option<String>,

@@ -53,7 +53,7 @@ impl Plugin for RainPlugin {
 #[require(Transform, Visibility)]
 pub struct Raindrop {
     pub index: usize,
-    /// Whether it's under open sky where it is now.
+    /// Whether it's under open sky where it is now, down to its end.
     pub open: bool,
 }
 
@@ -154,6 +154,9 @@ fn fall(
             .and_then(|chunk| lights.get(chunk).ok())
             .is_none_or(|light| light.at(local).get(SKY) == MAX_LIGHT)
     };
+    // Where a long streak has landed: its lower end, but for the half block
+    // that even a slab's roof hides.
+    let end = Vec3::Y * (look.size.y / 2.0 - 0.5).max(0.0);
     let fell = look.speed * time.delta_secs();
     for (mut drop, mut transform, mut visibility) in &mut drops {
         if drop.index >= shown {
@@ -162,12 +165,12 @@ fn fall(
         }
         let mut at = transform.translation - Vec3::Y * fell;
         let away = at - camera;
-        let landed = drop.open && !open_sky(at);
+        let landed = drop.open && !open_sky(at - end);
         if landed || away.y < -BELOW || away.x.abs() > AROUND || away.z.abs() > AROUND {
             // Again from the top, somewhere new.
             at = camera + dice.in_box(ABOVE - 2.0, ABOVE);
         }
-        drop.open = open_sky(at);
+        drop.open = open_sky(at - end);
         let facing = camera - at;
         transform.translation = at;
         transform.rotation = Quat::from_rotation_y(facing.x.atan2(facing.z));
@@ -264,6 +267,8 @@ mod tests {
                 rain,
                 told: true,
             })
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
             .add_plugins(RainPlugin);
         app.world_mut().spawn((
             Camera3d::default(),
@@ -371,7 +376,26 @@ mod tests {
             falls.sort_by(f32::total_cmp);
             (falls.len(), falls[falls.len() / 2])
         };
+        // How big the streaks are drawn, and in what colour.
+        let drawn = |app: &mut App| {
+            let mut drops =
+                (app.world_mut()).query::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>();
+            let (mesh, material) = drops.iter(app.world()).next().unwrap();
+            let meshes = app.world().resource::<Assets<Mesh>>();
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            let bounds = meshes.get(mesh).unwrap().compute_aabb().unwrap();
+            let color = materials.get(material).unwrap().base_color;
+            (bounds.half_extents.truncate() * 2.0, color.to_srgba())
+        };
+        let looks = |app: &mut App, look: RainLook| {
+            let (size, color) = drawn(app);
+            assert!((size - look.size).length() < 1e-5, "{size}");
+            let off =
+                Vec4::from(color.to_f32_array()) - Vec4::from(look.color.to_srgba().to_f32_array());
+            assert!(off.length() < 1e-4, "{color:?}");
+        };
         let home = rain_look(fixture()).unwrap();
+        looks(&mut app, home);
         let (count, fall) = fell(&mut app);
         assert_eq!(count, home.count);
         assert!((fall - home.speed * 0.05).abs() < 1e-3, "{fall}");
@@ -382,9 +406,38 @@ mod tests {
         assert_ne!(pools, home);
         app.insert_resource(content);
         app.update();
+        looks(&mut app, pools);
         let (count, fall) = fell(&mut app);
         assert_eq!(count, pools.count);
         assert!((fall - pools.speed * 0.05).abs() < 1e-3, "{fall}");
         assert_eq!(app.world().resource::<DropLook>().look, pools);
+    }
+
+    /// However long they are, no streak hangs through a roof.
+    #[test]
+    fn long_streaks_stop_at_a_roof() {
+        // Open sky above y 8 alone: a roof a block thick under it.
+        let mut light = ChunkLight::default();
+        for (x, y, z) in (0..16 * 8 * 16).map(|i| (i % 16, 8 + i / 16 % 8, i / 128)) {
+            light.set_at(IVec3::new(x, y, z), Light::new(MAX_LIGHT, [0; 3]));
+        }
+        let mut app = app(1.0, light);
+        let mut content = fixture().clone();
+        let id = content.planet().unwrap().id.clone();
+        let planet = content.planets.iter_mut().find(|planet| planet.id == id);
+        let look = &mut planet.unwrap().weather.as_mut().unwrap().look;
+        (look.size, look.speed) = (Vec2::new(0.1, 4.0), 5.0);
+        app.insert_resource(content);
+        let mut seen = 0;
+        for _ in 0..60 {
+            app.update();
+            for at in shown(&mut app) {
+                if (0.0..16.0).contains(&at.x) && (0.0..16.0).contains(&at.z) && at.y < 16.0 {
+                    seen += 1;
+                    assert!(at.y - 2.0 >= 7.0, "{at} reaches under the roof");
+                }
+            }
+        }
+        assert!(seen > 0);
     }
 }

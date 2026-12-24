@@ -96,9 +96,9 @@ const PALER: f32 = 0.7;
 /// Bakes the `look` of a planet's rain, of a fluid that's `view_color`
 /// from inside.
 fn bake_look(def: &RainLookDef, view_color: Color) -> Result<RainLook, String> {
-    let number = |field: &str, value: f32, least: f32, most: f32| {
+    let number = |field: &str, value: f64, least: f64, most: f64| {
         if (least..=most).contains(&value) {
-            Ok(value)
+            Ok(value as f32)
         } else {
             Err(format!(
                 "`weather.look.{field}` of {value}: it's {least} to {most}"
