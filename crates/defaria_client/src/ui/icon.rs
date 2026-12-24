@@ -15,7 +15,10 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 
-use crate::voxel_material::BlockTiles;
+use crate::{
+    block_texture::{TILE_SIZE, placeholder},
+    voxel_material::BlockTiles,
+};
 use defaria_core::content::{Content, ItemState};
 
 pub struct IconPlugin;
@@ -29,13 +32,17 @@ impl Plugin for IconPlugin {
     }
 }
 
-/// Every item's icon image, by [`ItemState`]. Empty images until the block
-/// texture's tiles have been built.
+/// Every item's icon image, by [`ItemState`], and that of
+/// [`ItemState::MISSING`]. Empty images until the block texture's tiles
+/// have been built.
 #[derive(Resource, Debug, Clone)]
-pub struct ItemIcons(pub Vec<Handle<Image>>);
+pub struct ItemIcons(pub Vec<Handle<Image>>, Handle<Image>);
 
 impl ItemIcons {
     pub fn get(&self, item: ItemState) -> Option<&Handle<Image>> {
+        if item == ItemState::MISSING {
+            return Some(&self.1);
+        }
         self.0.get(item.0 as usize)
     }
 }
@@ -44,7 +51,10 @@ impl FromWorld for ItemIcons {
     fn from_world(world: &mut World) -> Self {
         let count = world.resource::<Content>().item_states.len();
         let images = world.resource::<Assets<Image>>();
-        Self((0..count).map(|_| images.reserve_handle()).collect())
+        Self(
+            (0..count).map(|_| images.reserve_handle()).collect(),
+            images.reserve_handle(),
+        )
     }
 }
 
@@ -70,6 +80,14 @@ fn draw_icons(
         if let Err(error) = images.insert(handle, icon_image(pixels)) {
             error!("can't store the icon of {}: {error}", item.name);
         }
+    }
+    let missing = raster::IconPixels {
+        size: TILE_SIZE,
+        data: placeholder(),
+        flat: true,
+    };
+    if let Err(error) = images.insert(&icons.1, icon_image(missing)) {
+        error!("can't store the icon of missing items: {error}");
     }
 }
 

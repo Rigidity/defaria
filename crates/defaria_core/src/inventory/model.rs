@@ -30,9 +30,9 @@ use crate::{
 
 /// What sets one copy of an item apart from another of the same state:
 /// the fluid a container holds (see `fluid_container`), how worn a tool
-/// is (see `durability`), and a unique item's own table, which scripts
-/// read and write (`item.data`). Stacks
-/// only merge when their data is equal (their [`ItemData::copy`] aside).
+/// is (see `durability`), a unique item's own table, which scripts
+/// read and write (`item.data`), and what an item no mod defines was.
+/// Stacks only merge when their data is equal (their [`ItemData::copy`] aside).
 #[derive(Reflect, Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ItemData {
     /// What a fluid container holds; `None` empty (never an amount of 0).
@@ -44,6 +44,10 @@ pub struct ItemData {
     /// starts with (`Item::data`, which [`ItemData::table`] reads).
     #[serde(with = "crate::net::flat_table")]
     pub table: Option<std::collections::BTreeMap<String, crate::block_entity::Value>>,
+    /// The name it was saved under, for an item no loaded mod defines
+    /// ([`ItemState::MISSING`]): the rest is then as it was saved, to go
+    /// back to the item once a mod defines it again.
+    pub missing: Option<String>,
     /// Which copy of a unique item it is, while it's in an inventory
     /// (given as it goes in, [`Inventory::add`]): what a script's handle
     /// on it holds to, however the inventory changes around it. Never
@@ -54,7 +58,10 @@ pub struct ItemData {
 
 impl PartialEq for ItemData {
     fn eq(&self, other: &Self) -> bool {
-        self.fluid == other.fluid && self.wear == other.wear && self.table == other.table
+        self.fluid == other.fluid
+            && self.wear == other.wear
+            && self.table == other.table
+            && self.missing == other.missing
     }
 }
 
@@ -71,9 +78,7 @@ impl ItemData {
                 fluid: fluid.to_owned(),
                 amount,
             }),
-            wear: 0,
-            table: None,
-            copy: None,
+            ..default()
         }
     }
 
@@ -117,8 +122,12 @@ impl ItemData {
     }
 
     /// What this data adds to one item's weight: its fluid,
-    /// at the fluid's block's weight per full block.
+    /// at the fluid's block's weight per full block. A missing item weighs
+    /// nothing, whatever it holds.
     pub fn weight(&self, content: &Content) -> f32 {
+        if self.missing.is_some() {
+            return 0.0;
+        }
         self.fluid.as_ref().map_or(0.0, |held| {
             let per_block = content
                 .default_state(&held.fluid)

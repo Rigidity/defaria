@@ -306,6 +306,7 @@ fn entry_slot(content: &Content, source: ListSource, stack: &ItemStack) -> ItemS
         fluid: slot_fluid(content, stack),
         durability: defaria_core::durability::durability(content, stack),
         number: slot_number(content, stack),
+        missing: stack.data.missing.clone(),
         ..ItemSlot::item(stack.item)
     }
 }

@@ -5,6 +5,11 @@
 //! (`Content::saved_item_name`), with `fluid` and `amount` for a fluid
 //! container holding some, `data` for a unique item whose data a script
 //! changed, and `wear` for a worn tool.
+//!
+//! An item no loaded mod defines isn't lost: it's read as
+//! [`ItemState::MISSING`], with everything saved of it in its data, saved
+//! again as it was, and itself once a mod defines it again ([`restore`],
+//! which players' files are read with too).
 
 use std::collections::BTreeMap;
 
@@ -12,7 +17,8 @@ use bevy::prelude::*;
 
 use crate::{
     block_entity::Value,
-    content::Content,
+    content::{Content, ItemState},
+    fluid::FluidAmount,
     fluid_container::saved_data,
     inventory::{
         ItemStack,
@@ -20,9 +26,49 @@ use crate::{
     },
 };
 
+/// The item saved as `name`, and its data, with what was saved of each:
+/// the fluid it held, its table and its wear. One no loaded mod defines
+/// (or whose material or fluid none does) is [`ItemState::MISSING`], with
+/// all of it kept. `what` says where it was, in the log.
+pub fn restore(
+    content: &Content,
+    name: &str,
+    fluid: Option<FluidAmount>,
+    table: Option<BTreeMap<String, Value>>,
+    wear: u32,
+    what: &str,
+) -> (ItemState, ItemData) {
+    let known = content.saved_item_as_it_was(name).filter(|_| {
+        // A container's fluid is part of what it is.
+        (fluid.as_ref()).is_none_or(|held| content.default_state(&held.fluid).is_some())
+    });
+    let Some(item) = known else {
+        warn!("{what} has `{name}`, which no mod that loaded defines; it's kept until one does");
+        let data = ItemData {
+            fluid,
+            wear,
+            table,
+            missing: Some(name.to_owned()),
+            copy: None,
+        };
+        return (ItemState::MISSING, data);
+    };
+    let mut data = fluid.map_or_else(ItemData::default, |held| {
+        saved_data(content, item, &held.fluid, held.amount).unwrap_or_else(|error| {
+            warn!("{what} has `{name}` with fluid, but {error}; it's lost");
+            ItemData::default()
+        })
+    });
+    if is_unique(content, item) {
+        data.table = table;
+    }
+    data.wear = crate::durability::loaded_wear(content, item, wear);
+    (item, data)
+}
+
 /// `stack`'s saved form, or `None` if its item has no saved name.
 pub fn save_stack(content: &Content, stack: &ItemStack) -> Option<Value> {
-    let name = content.saved_item_name(stack.item)?;
+    let name = (stack.data.missing.clone()).or_else(|| content.saved_item_name(stack.item))?;
     let mut table = BTreeMap::new();
     table.insert("item".to_string(), Value::Text(name));
     table.insert("count".to_string(), Value::Int(stack.count as i64));
@@ -39,46 +85,33 @@ pub fn save_stack(content: &Content, stack: &ItemStack) -> Option<Value> {
     Some(Value::Table(table))
 }
 
-/// Reads back what [`save_stack`] saved: `None` if it isn't a saved
-/// stack's form, `Some(None)` for an empty one (`{}`, or a count of 0) or
-/// one whose item isn't there any more (`what` says where it was, in the
-/// log). A container's fluid that doesn't fit any more is lost, saying
-/// so.
+/// Reads back what [`save_stack`] saved ([`restore`]): `None` if it isn't a
+/// saved stack's form, `Some(None)` for an empty one (`{}`, or a count of
+/// 0). `what` says where it was, in the log.
 pub fn load_stack(content: &Content, value: &Value, what: &str) -> Option<Option<ItemStack>> {
     let saved = value.as_table()?;
-    let Some(Value::Text(item)) = saved.get("item") else {
+    let Some(Value::Text(name)) = saved.get("item") else {
         return Some(None);
     };
     let count = u32::try_from(saved.get("count")?.as_int()?).ok()?;
-    let Some(state) = content.saved_item(item) else {
-        warn!("{what} held `{item}`, which isn't there any more");
-        return Some(None);
-    };
-    let mut data = match saved.get("fluid") {
-        None => ItemData::default(),
-        Some(Value::Text(fluid)) => {
-            let amount = u64::try_from(saved.get("amount")?.as_int()?).ok()?;
-            saved_data(content, state, fluid, amount).unwrap_or_else(|error| {
-                warn!("{what} held `{item}` with fluid, but {error}; it's lost");
-                ItemData::default()
-            })
-        }
+    let fluid = match saved.get("fluid") {
+        None => None,
+        Some(Value::Text(fluid)) => Some(FluidAmount {
+            fluid: fluid.clone(),
+            amount: u64::try_from(saved.get("amount")?.as_int()?).ok()?,
+        }),
         Some(_) => return None,
     };
-    if let Some(Value::Table(table)) = saved.get("data")
-        && is_unique(content, state)
-    {
-        data.table = Some(table.clone());
+    let table = saved.get("data").and_then(Value::as_table).cloned();
+    let wear = match saved.get("wear") {
+        None => 0,
+        Some(wear) => u32::try_from(wear.as_int()?).ok()?,
+    };
+    if count == 0 {
+        return Some(None);
     }
-    if let Some(wear) = saved.get("wear") {
-        let wear = u32::try_from(wear.as_int()?).ok()?;
-        data.wear = crate::durability::loaded_wear(content, state, wear);
-    }
-    Some((count > 0).then_some(ItemStack {
-        item: state,
-        data,
-        count,
-    }))
+    let (item, data) = restore(content, name, fluid, table, wear, what);
+    Some(Some(ItemStack { item, data, count }))
 }
 
 #[cfg(test)]
@@ -107,5 +140,97 @@ mod tests {
         // New: no `wear` at all.
         let saved = save_stack(content, &ItemStack::one(pickaxe)).unwrap();
         assert!(!saved.as_table().unwrap().contains_key("wear"));
+    }
+
+    /// Items whose mod is gone keep what they were, how many and their
+    /// data, through any number of loads and saves, and are themselves
+    /// again once the mod is back.
+    #[test]
+    fn items_no_mod_defines_are_kept_until_one_does() {
+        let with = crate::testing::test_content(&[
+            (
+                "items/plain.json5",
+                r#"{ name: "Plain", texture: "fixture:moss", weight: 1 }"#,
+            ),
+            (
+                "items/unique.json5",
+                r#"{ name: "Unique", texture: "fixture:moss", weight: 1, unique: true,
+                    data: { songs: 0 } }"#,
+            ),
+        ]);
+        let without = fixture();
+        let table = BTreeMap::from([("songs".to_string(), Value::Int(3))]);
+        let plain = ItemStack::new(with.default_item("test:plain").unwrap(), 40);
+        let mut unique = ItemStack::one(with.default_item("test:unique").unwrap());
+        unique.data.table = Some(table);
+        for stack in [plain, unique] {
+            let saved = save_stack(&with, &stack).unwrap();
+            let kept = load_stack(without, &saved, "here").unwrap().unwrap();
+            assert_eq!((kept.item, kept.count), (ItemState::MISSING, stack.count));
+            assert_eq!(save_stack(without, &kept).unwrap(), saved);
+            assert_eq!(load_stack(&with, &saved, "here"), Some(Some(stack)));
+        }
+    }
+
+    /// An item of a material that's gone, a worn tool and a container of a
+    /// fluid that's gone are kept as they were too, not turned into the
+    /// default or emptied.
+    #[test]
+    fn items_of_what_is_gone_are_kept() {
+        let content = fixture();
+        let stack = |fields: &[(&str, Value)]| {
+            Value::Table(
+                (fields.iter())
+                    .map(|(name, value)| (name.to_string(), value.clone()))
+                    .collect(),
+            )
+        };
+        let text = |text: &str| Value::Text(text.into());
+        for saved in [
+            stack(&[
+                ("item", text("fixture:log[wood=gone:wood]")),
+                ("count", Value::Int(3)),
+            ]),
+            stack(&[
+                ("item", text("gone:drill")),
+                ("count", Value::Int(1)),
+                ("wear", Value::Int(1_234)),
+            ]),
+            stack(&[
+                ("item", text("fixture:bucket")),
+                ("count", Value::Int(1)),
+                ("fluid", text("gone:slime")),
+                ("amount", Value::Int(500)),
+            ]),
+        ] {
+            let kept = load_stack(content, &saved, "here").unwrap().unwrap();
+            assert_eq!(kept.item, ItemState::MISSING, "{saved:?}");
+            assert_eq!(save_stack(content, &kept).unwrap(), saved);
+        }
+        // A plain value that changed is only the default.
+        let changed = stack(&[
+            ("item", text("fixture:lamp[size=huge]")),
+            ("count", Value::Int(1)),
+        ]);
+        let lamp = load_stack(content, &changed, "here").unwrap().unwrap();
+        assert_eq!(lamp, ItemStack::one(content.default_item("fixture:lamp").unwrap()));
+    }
+
+    /// Missing items count together only with what they were, and weigh
+    /// nothing.
+    #[test]
+    fn missing_items_merge_only_with_their_own_kind() {
+        let content = fixture();
+        let missing = |name: &str, count| {
+            let (item, data) = restore(content, name, None, None, 0, "here");
+            ItemStack { item, data, count }
+        };
+        let mut inventory = crate::inventory::Inventory::new().with_max_weight(1.0);
+        for (name, count) in [("gone:a", 2), ("gone:b", 5), ("gone:a", 3)] {
+            assert_eq!(inventory.add(content, missing(name, count)), None);
+        }
+        let counts: Vec<u32> = inventory.entries().iter().map(|entry| entry.count).collect();
+        assert_eq!(counts, [5, 5]);
+        assert_eq!(inventory.weight(content), 0.0);
     }
 }

@@ -1083,6 +1083,14 @@ impl BakedFace {
 )]
 pub struct ItemState(pub u32);
 
+impl ItemState {
+    /// An item no loaded mod defines, kept until one does: which it was is
+    /// in its data (`ItemData::missing`). It's no state of any content, so
+    /// it has no name or weight, does nothing and is in no filter, recipe
+    /// or catalog.
+    pub const MISSING: Self = Self(u32::MAX);
+}
+
 /// An item and the range of [`ItemState`]s it owns.
 #[derive(Debug, Clone)]
 pub struct Item {
@@ -1757,6 +1765,20 @@ impl Content {
         )
     }
 
+    /// The item state saved as `name`, as [`Content::saved_item`], but none
+    /// for one that names a material or fluid its item doesn't come in (the
+    /// mod with that one is gone, say): it isn't the default state, and may
+    /// be itself again.
+    pub fn saved_item_as_it_was(&self, name: &str) -> Option<ItemState> {
+        if let Ok(parsed) = StateName::parse(name)
+            && let Some(item) = self.item(&parsed.id)
+            && value_gone(&item.properties, &parsed)
+        {
+            return None;
+        }
+        self.saved_item(name)
+    }
+
     /// The bytes of the image at asset path `path`, if they're in memory
     /// (a mod a server sent) rather than on disk.
     pub fn image_bytes(&self, path: &str) -> Option<&Arc<[u8]>> {
@@ -1812,6 +1834,16 @@ impl Content {
         paths.dedup();
         paths
     }
+}
+
+/// Whether `name` gives one of `properties` a material or fluid it doesn't
+/// have.
+pub fn value_gone(properties: &[Property], name: &StateName) -> bool {
+    name.pairs().iter().any(|(key, value)| {
+        (properties.iter())
+            .filter(|property| property.materials || property.fluids)
+            .any(|property| property.name == *key && !property.values.iter().any(|v| v == value))
+    })
 }
 
 /// Checks a mod id: lowercase ASCII letters, digits and `_`.

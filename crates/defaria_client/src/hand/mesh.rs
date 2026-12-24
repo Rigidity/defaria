@@ -23,7 +23,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 
-use crate::block_texture::TILE_SIZE;
+use crate::block_texture::{TILE_SIZE, placeholder};
 use crate::ui::icon::raster::shade;
 use defaria_core::content::{BakedFace, Content, ItemState};
 
@@ -59,9 +59,13 @@ impl Textured {
 /// How `item` is drawn as a thing in the world, from the block texture's
 /// `tiles`: an item with a texture of its own is that tile [`extruded`];
 /// one that places a block is the block's model ([`block`]), and `true`
-/// says so. `None` for one with neither, or whose tiles aren't there.
-/// (The same rule as item icons.)
+/// says so. An item no mod defines is the [`placeholder`] tile. `None` for
+/// one with neither, or whose tiles aren't there. (The same rule as item
+/// icons.)
 pub fn item(content: &Content, tiles: &[Vec<u8>], item: ItemState) -> Option<(Textured, bool)> {
+    if item == ItemState::MISSING {
+        return Some((extruded(&placeholder())?, false));
+    }
     let info = content.item_states.get(item.0 as usize)?;
     if let Some(layer) = info.texture {
         Some((extruded(tiles.get(layer as usize)?)?, false))

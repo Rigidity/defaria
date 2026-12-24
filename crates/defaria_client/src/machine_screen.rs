@@ -725,6 +725,7 @@ pub fn show_slots(
             durability: stack
                 .and_then(|stack| defaria_core::durability::durability(&content, stack)),
             number: stack.and_then(|stack| slot_number(&content, stack)),
+            missing: stack.and_then(|stack| stack.data.missing.clone()),
             ..default()
         });
     }

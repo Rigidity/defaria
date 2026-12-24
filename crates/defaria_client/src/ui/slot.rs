@@ -40,7 +40,7 @@ impl Plugin for SlotPlugin {
 }
 
 /// What a slot shows, and whether it's the selected one.
-#[derive(Component, Reflect, Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Component, Reflect, Debug, Clone, Default, PartialEq)]
 #[reflect(Component)]
 #[require(Hovered, Tooltip)]
 pub struct ItemSlot {
@@ -60,6 +60,8 @@ pub struct ItemSlot {
     pub durability: Option<Durability>,
     /// For an item with a `bar`, the number it shows.
     pub number: Option<f32>,
+    /// For an item no loaded mod defines, the name it was saved under.
+    pub missing: Option<String>,
 }
 
 /// What a fluid container in a slot holds, to show.
@@ -343,9 +345,12 @@ fn show_slot_items(
 ) {
     for (slot, children, mut tooltip, own) in &mut slots {
         // Its name, property values and description.
-        let mut text = (slot.item)
-            .and_then(|item| content.item_tooltip(item))
-            .unwrap_or_default();
+        let mut text = match &slot.missing {
+            Some(name) => missing_text(name),
+            None => (slot.item)
+                .and_then(|item| content.item_tooltip(item))
+                .unwrap_or_default(),
+        };
         if let Some(fluid) = slot.fluid.filter(|_| slot.item.is_some()) {
             text = format!("{text}\n{}", fluid.describe(&content));
         }
@@ -490,6 +495,11 @@ fn style_slots(
         };
         border.set_if_neq(BorderColor::all(color));
     }
+}
+
+/// The tooltip of an item no loaded mod defines, saved as `name`.
+fn missing_text(name: &str) -> String {
+    format!("Missing item\n{name}\nKept as it was until a mod that has it loads")
 }
 
 /// What a slot showing `stack` shows of its fluid: `None` if it isn't a
@@ -652,6 +662,34 @@ mod gauge_tests {
         app.update();
         assert_eq!(shown(&app), Display::None);
         assert_eq!(app.world().get::<Tooltip>(slot).unwrap().0, "Bucket");
+    }
+
+    /// An item no loaded mod defines shows a picture of its own and says
+    /// which it was.
+    #[test]
+    fn a_missing_item_says_what_it_was() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .insert_resource(fixture().clone())
+            .init_resource::<UiTheme>()
+            .add_plugins((SlotPlugin, IconPlugin));
+        let missing = ItemSlot {
+            missing: Some("gone:drill[head=gone:tin]".into()),
+            ..ItemSlot::item(ItemState::MISSING)
+        };
+        let slot = app
+            .world_mut()
+            .spawn(item_slot(&UiTheme::default(), missing))
+            .id();
+        app.update();
+        let tooltip = &app.world().get::<Tooltip>(slot).unwrap().0;
+        assert!(tooltip.contains("gone:drill[head=gone:tin]"), "{tooltip}");
+        let icons = app.world().resource::<ItemIcons>();
+        let icon = icons.get(ItemState::MISSING).unwrap().clone();
+        assert!(!icons.0.contains(&icon));
+        let mut shown = app.world_mut().query::<(&ItemIcon, &ImageNode)>();
+        assert!(shown.iter(app.world()).any(|(_, node)| node.image == icon));
     }
 
     /// A tool's tooltip tells its versions apart: its name (which gives
