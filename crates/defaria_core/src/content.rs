@@ -109,7 +109,7 @@ pub use sky::{
     SkyPlanet, Stars,
 };
 pub use sound::{BlockSound, BlockSounds, ItemSounds, MAX_PITCH, Sound};
-pub use stat::{Activity, AtLimit, Food, Heals, StatKind};
+pub use stat::{Activity, AtLimit, Food, Heals, StatKind, StatWarns};
 pub use state_name::StateName;
 pub use structure::Structure;
 pub use support::{Support, SupportBy, SupportSide};
@@ -1097,6 +1097,8 @@ pub struct Item {
     /// What a copy's data starts as (a unique item's `data`), empty for
     /// none.
     pub data: std::collections::BTreeMap<String, crate::block_entity::Value>,
+    /// The bar its slot shows, for a number in its data.
+    pub bar: Option<ItemBar>,
     /// Index into [`Content::categories`]; `None` for an item in none.
     pub category: Option<usize>,
     /// What using it does, besides placing its block.
@@ -1120,6 +1122,18 @@ pub struct Item {
     /// The recipes analysing it teaches, by id: every combination of the
     /// recipe files its `teaches` names.
     pub teaches: Vec<String>,
+}
+
+/// A bar an item's slot shows, for a number in its data.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemBar {
+    /// The number's name in the item's data.
+    pub data: String,
+    /// What it's called, to show.
+    pub name: String,
+    /// What the number is when the bar's full.
+    pub max: f32,
+    pub color: Color,
 }
 
 impl Item {
@@ -1562,6 +1576,19 @@ impl Content {
     #[cfg(any(test, feature = "test-support"))]
     pub fn forget_block(&mut self, id: &str) -> bool {
         self.block_index.remove(id).is_some()
+    }
+
+    /// When health's bar warns the player, on the planet they're on.
+    pub fn health_warns(&self) -> Option<StatWarns> {
+        let health = &self.player_rules().health;
+        // Checked as it loaded.
+        stat::bake_warns("health.warns", health.warns.as_ref()?, health.max).ok()
+    }
+
+    /// What the screen flashes as the player's hurt, if they say.
+    pub fn hurt_flash(&self) -> Option<Color> {
+        let flash = self.player_rules().health.flash.as_ref()?;
+        bake::hex_color("health.flash", flash).ok()
     }
 
     /// The stat (`stats/`) with this id.

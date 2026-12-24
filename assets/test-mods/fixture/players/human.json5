@@ -1,8 +1,10 @@
 // The rules a player plays by: the engine's own numbers when they became
 // data. See "Players" in docs/modding.md.
 {
-  // From nothing to full in under two minutes, once left alone.
-  health: { max: 100, regen: { delay: 8, rate: 1 } },
+  // From nothing to full in under two minutes, once left alone. The screen
+  // flashes a darker red than the bar's when they're hurt, and the bar dims
+  // and brightens when there's little left.
+  health: { max: 100, regen: { delay: 8, rate: 1 }, flash: "#a01020", warns: { below: 20 } },
   // About 250 stone, or a few kinds of block and the tools to work them.
   max_weight: 500,
   reach: 8,

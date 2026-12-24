@@ -2431,6 +2431,30 @@ inventory or machine slot holding the copy. Any other item can't have
 different from its item's isn't used up by crafting by hand, as a
 filled bucket isn't.
 
+`bar` shows one number of an item's `data` in a bar along the bottom of
+its slot (above a worn tool's), and in its tooltip, as the test mods'
+Hand Lamp does its charge:
+
+```json5
+// items/hand_lamp.json5
+{
+  name: "Hand Lamp",
+  unique: true,
+  data: { charge: 40 },
+  bar: { data: "charge", max: 100, color: "#ffd75a" },
+  script: "hand_lamp",
+}
+```
+
+- `data`: the name of the number in the item's `data`, which has to have
+  it. It follows each copy's own as scripts change it; a copy whose script
+  made it something else shows no bar.
+- `max`: what the number is when the bar's full, more than 0. Scripts may
+  go past it: the bar stays full, and the tooltip says the number.
+- `color`: the bar's colour, `#rrggbb`.
+- `name`: what the tooltip calls it. Default `data`'s name, `Charge` for
+  `charge`.
+
 Items have properties as blocks do, plain or material, and every
 combination is a separate item state: an item carries its property values
 in the hotbar and the inventory. `{property}` works in the name and the
@@ -4043,7 +4067,10 @@ same.
 - **`health`**: `max` is the most they have, and what they start and
   respawn with. `regen` is how it comes back on its own: `delay` seconds
   after they were last hurt, `rate` of it a second, once a second (while
-  the [stats](#stats) with `heals` let it). Left out, it doesn't.
+  the [stats](#stats) with `heals` let it). Left out, it doesn't. `flash`
+  is what the screen flashes as they're hurt, `#rrggbb` (default the
+  health bar's red), and `warns` when health's bar warns them, as a
+  [stat's](#stats) does.
 - **`max_weight`**: the most a survival player carries, on the scale of
   items' [weights](#weight).
 - **`reach`**: how far from their eyes they break, place, use and pick
@@ -4134,6 +4161,12 @@ with the player.
   at its most. Its `start` has to be short of whichever it has, or a
   player could start hurting: one with `at_most` needs one below `max`,
   and one with `at_none` one above 0.
+- `warns`: when its bar warns the player, by pulsing: while it's under
+  `below`, over `above` (for one that builds up), or either. `flash` is
+  the colour it pulses, `#rrggbb`, which the whole screen flashes once
+  too as the warning starts. Without one the bar dims and brightens, and
+  the screen doesn't flash. Default: it doesn't warn. The test mods'
+  hunger has `warns: { below: 25, flash: "#ffe08a" }`.
 
 ```json5
 // stats/radiation.json5: soaked up from the planet, and slowly shed
@@ -4143,6 +4176,7 @@ with the player.
   start: 0,
   color: "#9bd64a",
   rate: -0.1,
+  warns: { above: 70, flash: "#d8ff7a" },
   at_most: { damage: 2, death: "{player} died of radiation" },
 }
 ```

@@ -4,8 +4,9 @@
 
 pub use super::schema::{FallDef as FallRules, PlayerDef as PlayerRules};
 use super::{
-    bake::{check_amount, check_interval},
+    bake::{check_amount, check_interval, hex_color},
     schema::{HandDef, PlayerHealthDef},
+    stat::bake_warns,
 };
 
 /// The furthest a player may reach, in blocks: every frame looks for what's
@@ -18,6 +19,8 @@ pub(super) static NO_PLANET: PlayerRules = PlayerRules {
     health: PlayerHealthDef {
         max: 1.0,
         regen: None,
+        flash: None,
+        warns: None,
     },
     max_weight: 0.0,
     reach: 0.0,
@@ -37,6 +40,12 @@ pub(super) fn check_player(def: &PlayerRules) -> Result<(), String> {
     if let Some(regen) = def.health.regen {
         check_amount("health.regen.delay", regen.delay)?;
         check_amount("health.regen.rate", regen.rate)?;
+    }
+    if let Some(flash) = &def.health.flash {
+        hex_color("health.flash", flash)?;
+    }
+    if let Some(warns) = &def.health.warns {
+        bake_warns("health.warns", warns, max)?;
     }
     check_amount("max_weight", def.max_weight)?;
     if !(def.reach > 0.0 && def.reach <= MAX_REACH) {
@@ -108,6 +117,35 @@ mod tests {
         let saved = [(HEALTH.to_string(), 90.0)].into();
         let health = Stats::with_values(&saved, &content).health_stat();
         assert_eq!((health.value, health.max), (40.0, 40.0));
+    }
+
+    /// What the screen flashes as another player's hurt, and when their
+    /// health warns them, checked as the content loads.
+    #[test]
+    fn a_player_says_how_being_hurt_looks() {
+        let content = with_player("{ health: { flash: null, warns: null } }");
+        assert_eq!((content.hurt_flash(), content.health_warns()), (None, None));
+        let content = with_player(r##"{ health: { flash: "#00ff00", warns: { below: 30 } } }"##);
+        assert_eq!(
+            content.hurt_flash(),
+            Some(bevy::color::Srgba::rgb(0.0, 1.0, 0.0).into())
+        );
+        let warns = content.health_warns().unwrap();
+        assert_eq!((warns.below, warns.above, warns.flash), (Some(30.0), None, None));
+        for (health, error) in [
+            (r#"{ flash: "red" }"#, "`health.flash`: `red` isn't a hex color"),
+            (
+                "{ warns: { below: 200 } }",
+                "`health.warns.below` must be more than 0, to `max`, not 200",
+            ),
+        ] {
+            let content = with_player(&format!("{{ health: {health} }}"));
+            assert!(
+                content.errors.iter().any(|e| e.ends_with(error)),
+                "{:#?}",
+                content.errors
+            );
+        }
     }
 
     /// Another player's bare hand: what it does to what needs no tool, and

@@ -8,7 +8,7 @@ use super::{
     Def, Defs,
     categories::category,
     fill::{fill, fill_description, fill_name, in_state, template_props, title_case},
-    material::{check_amount, check_tool_kind},
+    material::{check_amount, check_tool_kind, hex_color},
     mix::{Attributes, Numbers},
     property::{check_count, combinations, properties},
     state::check_light,
@@ -16,13 +16,13 @@ use super::{
     when::{When, all_whens},
 };
 use crate::content::{
-    Block, BlockState, Content, FULL_FLUID, Food, Item, ItemStateInfo, Mends, Property, State,
+    Block, BlockState, Content, FULL_FLUID, Food, Item, ItemBar, ItemStateInfo, Mends, Property, State,
     TOOL_COOLING, TOOL_DAMAGE, TOOL_DURABILITY, TOOL_HEATING, TOOL_LEVEL, Tool, ToolHeating,
     check_name,
     heat::bake_look,
     qualify,
     schema::{
-        Attribute, BlockDef, FluidContainerDef, ItemAction, ItemDef, ItemToolDef, MendsDef,
+        Attribute, BlockDef, FluidContainerDef, ItemAction, ItemBarDef, ItemDef, ItemToolDef, MendsDef,
         TextureRef, ToolHeatDef,
     },
     sound::{ItemSounds, item_sounds},
@@ -172,6 +172,9 @@ fn block_item(
     }
     let unique = file.and_then(|file| file.def.unique).unwrap_or(false);
     let data = item_data(unique, file.and_then(|file| file.def.data.clone()))?;
+    let bar = (file.and_then(|file| file.def.bar.as_ref()))
+        .map(|bar| item_bar(bar, &data))
+        .transpose()?;
     let script = file
         .and_then(|file| Some((file.def.script.as_ref()?, &file.namespace)))
         .map(|(script, namespace)| qualify(script, namespace))
@@ -197,6 +200,7 @@ fn block_item(
         properties,
         unique,
         data,
+        bar,
         action,
         category,
         script,
@@ -322,6 +326,9 @@ fn standalone_item(
     }
     let unique = item_def.unique.unwrap_or(false);
     let data = item_data(unique, item_def.data.clone())?;
+    let bar = (item_def.bar.as_ref())
+        .map(|bar| item_bar(bar, &data))
+        .transpose()?;
     let script = item_def
         .script
         .as_ref()
@@ -347,6 +354,7 @@ fn standalone_item(
         properties,
         unique,
         data,
+        bar,
         item_def.action,
         category,
         script,
@@ -582,11 +590,34 @@ fn item_data(
     }
 }
 
+/// Bakes an item's `bar`, for a number its copies start with in `data`.
+fn item_bar(
+    def: &ItemBarDef,
+    data: &std::collections::BTreeMap<String, crate::block_entity::Value>,
+) -> Result<ItemBar, String> {
+    let name = &def.data;
+    match data.get(name) {
+        Some(value) if value.as_number().is_some() => {}
+        Some(_) => return Err(format!("`bar.data`: `{name}` in `data` isn't a number")),
+        None => return Err(format!("`bar.data`: there's no `{name}` in the item's `data`")),
+    }
+    if !(def.max.is_finite() && def.max > 0.0) {
+        return Err(format!("`bar.max` must be more than 0, not {}", def.max));
+    }
+    Ok(ItemBar {
+        data: name.clone(),
+        name: def.name.clone().unwrap_or_else(|| title_case(name)),
+        max: def.max,
+        color: hex_color("bar.color", &def.color)?,
+    })
+}
+
 fn push_item(
     id: &str,
     properties: Vec<Property>,
     unique: bool,
     data: std::collections::BTreeMap<String, crate::block_entity::Value>,
+    bar: Option<ItemBar>,
     action: Option<ItemAction>,
     category: Option<usize>,
     script: Option<String>,
@@ -607,6 +638,7 @@ fn push_item(
         state_count: states.len() as u32,
         unique,
         data,
+        bar,
         category,
         action,
         script,

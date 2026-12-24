@@ -14,7 +14,7 @@ use bevy::prelude::*;
 
 use super::search::ItemQuery;
 use crate::{
-    ui::slot::slot_fluid,
+    ui::slot::{slot_fluid, slot_number},
     ui::{ItemSlot, UiTheme, item_slot, scroll_panel},
 };
 use defaria_core::inventory::{Inventory, ItemStack, model::ItemData};
@@ -305,6 +305,7 @@ fn entry_slot(content: &Content, source: ListSource, stack: &ItemStack) -> ItemS
         count: shown_count(source, stack),
         fluid: slot_fluid(content, stack),
         durability: defaria_core::durability::durability(content, stack),
+        number: slot_number(content, stack),
         ..ItemSlot::item(stack.item)
     }
 }

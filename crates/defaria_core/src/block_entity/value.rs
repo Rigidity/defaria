@@ -60,6 +60,15 @@ impl Value {
         }
     }
 
+    /// As a number, whole or not.
+    pub fn as_number(&self) -> Option<f64> {
+        match self {
+            Self::Int(value) => Some(*value as f64),
+            Self::Float(value) => Some(*value),
+            _ => None,
+        }
+    }
+
     pub fn as_table(&self) -> Option<&BTreeMap<String, Value>> {
         match self {
             Self::Table(table) => Some(table),

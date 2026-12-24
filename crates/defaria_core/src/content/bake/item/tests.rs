@@ -502,3 +502,46 @@ fn only_unique_items_have_data() {
         journal.data
     );
 }
+
+/// An item's `bar` shows a number its `data` starts with, called what the
+/// number is unless it says.
+#[test]
+fn an_items_bar_is_for_a_number_in_its_data() {
+    let with = |item: &str| {
+        content(&[(
+            "items/lamp.json5",
+            &format!(r#"{{ texture: "a", unique: true, data: {{ charge_left: 2.5, on: true }}, {item} }}"#),
+        )])
+    };
+    let lamp = with(r##"bar: { data: "charge_left", max: 5, color: "#ffffff" }"##);
+    assert!(lamp.errors.is_empty(), "{}", errors(&lamp));
+    let bar = lamp.item("test:lamp").unwrap().bar.as_ref().unwrap();
+    assert_eq!((&*bar.data, &*bar.name, bar.max), ("charge_left", "Charge Left", 5.0));
+    let lamp = with(r##"bar: { data: "charge_left", name: "Power", max: 5, color: "#ffffff" }"##);
+    let bar = lamp.item("test:lamp").unwrap().bar.as_ref().unwrap();
+    assert_eq!(bar.name, "Power");
+
+    for (bar, error) in [
+        (
+            r##"{ data: "power", max: 5, color: "#ffffff" }"##,
+            "`bar.data`: there's no `power` in the item's `data`",
+        ),
+        (
+            r##"{ data: "on", max: 5, color: "#ffffff" }"##,
+            "`bar.data`: `on` in `data` isn't a number",
+        ),
+        (
+            r##"{ data: "charge_left", max: 0, color: "#ffffff" }"##,
+            "`bar.max` must be more than 0, not 0",
+        ),
+        (
+            r#"{ data: "charge_left", max: 5, color: "red" }"#,
+            "`bar.color`: `red` isn't a hex color",
+        ),
+    ] {
+        let bad = with(&format!("bar: {bar}"));
+        let all = errors(&bad);
+        assert!(all.contains(error), "{bar}: {all}");
+        assert!(bad.item("test:lamp").is_none());
+    }
+}

@@ -12,5 +12,7 @@
   // Health comes back only while above half, using half a hunger for
   // each health.
   heals: { above: 50, cost: 0.5 },
+  // Its bar pulses once it's low, and the screen flashes as it gets there.
+  warns: { below: 25, flash: "#ffe08a" },
   at_none: { damage: 1, death: "{player} starved" },
 }

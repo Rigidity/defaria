@@ -1,0 +1,47 @@
+# The forms for what warns the player and what an item's slot shows: a
+# stat's and a player's `warns`, the player's `flash` and an item's `bar`,
+# set, removed and saved, and checked by the loader.
+# Run: cargo editor --headless scenarios/editor/warnings-and-bars.txt
+wait 3
+errors 0
+open defaria/players/human.json5
+set .health.flash "#8a2be2"
+set .health.warns { below: 25 }
+errors 0
+set .health.warns.above 200
+errors some
+remove .health.warns.above
+errors 0
+save
+new defaria stats thirst
+set .name "Thirst"
+set .max 100
+set .color "#4aa3e0"
+set .warns { below: 30 }
+set .warns.flash "#bfe6ff"
+errors 0
+wait 2
+screenshot target/scenarios/editor/warnings-and-bars/stat.png
+wait 1
+remove .warns.below
+errors some
+undo
+errors 0
+save
+new defaria items torchlight
+set .name "Torchlight"
+set .texture "stone"
+set .unique true
+set .data { charge: 40 }
+set .bar { data: "charge", max: 100, color: "#ffd75a" }
+errors 0
+wait 2
+screenshot target/scenarios/editor/warnings-and-bars/item.png
+wait 1
+set .bar.data "power"
+errors some
+undo
+set .bar.name "Power left"
+errors 0
+save
+unsaved 0

@@ -51,7 +51,7 @@ use crate::{
         screen::{INVENTORY_ROWS, WeightLabel},
     },
     net::{FromServer, ToServer},
-    ui::slot::slot_fluid,
+    ui::slot::{slot_fluid, slot_number},
     ui::{
         Bar, ItemSlot, NO_FLUID, PointerTravel, Tooltip, UiScreen, UiTheme, bar, fluid_color,
         fluid_name, format_fluid, item_slot, scroll::Scrollable, scroll_panel, typing,
@@ -719,6 +719,7 @@ pub fn show_slots(
             fluid: stack.and_then(|stack| slot_fluid(&content, stack)),
             durability: stack
                 .and_then(|stack| defaria_core::durability::durability(&content, stack)),
+            number: stack.and_then(|stack| slot_number(&content, stack)),
             ..default()
         });
     }
