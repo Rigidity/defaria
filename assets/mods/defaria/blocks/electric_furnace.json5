@@ -1,7 +1,8 @@
 // Smelts with electricity: ore into ingots, sand into glass (`smelting`
 // recipes). Its front faces you as you place it; wires join
 // its back, and tubes put items in through its top and take them out of
-// its bottom. It glows while it works.
+// its bottom. It glows while it works. It runs hot: how fast it works
+// goes by how well its sides are cooled (scripts/hot_machine.luau).
 {
   name: "Electric Furnace",
   properties: {
@@ -31,6 +32,9 @@
   made_of: "iron",
   weight: 4,
   category: "machines",
+  // The percentage of its usual speed that fluid around it takes it to.
+  stats: { top_speed: 150 },
+  script: "hot_machine",
   machine: {
     facing: "facing",
     ports: [

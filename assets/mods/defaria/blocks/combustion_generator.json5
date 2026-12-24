@@ -3,7 +3,10 @@
 // seconds, as the furnace burns it for heat. Its front faces you as you
 // place it; wires join its back, and tubes put fuel in through its top.
 // It glows while it burns, and waits (keeping what's burning) while its
-// buffer is full.
+// buffer is full. It runs hot: with its sides closed in it burns slower
+// (scripts/hot_machine.luau), making less power from the same fuel for
+// longer. Cooling takes it no further than its usual speed, which makes
+// all that its wire carries.
 {
   name: "Combustion Generator",
   properties: {
@@ -33,6 +36,7 @@
   made_of: "iron",
   weight: 4,
   category: "machines",
+  script: "hot_machine",
   machine: {
     facing: "facing",
     ports: [

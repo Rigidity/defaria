@@ -3,6 +3,43 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Hot machines and rain-dimmed panels are a trial, in scripts (2026-12-23)
+
+**Context.** Whether machines shaped by where they stand are fun (#483)
+is for playing to say, before the engine commits to a cooling rule.
+
+**Decision.** The electric furnace and the combustion generator share a
+script (`hot_machine.luau`) that adds up what their six sides shed and
+sets their speed by it, and the solar panel's makes less in rain. The
+numbers are the scripts' and the blocks' `stats`: `cooling` on a fluid,
+`top_speed` on a machine.
+
+- *A generator's speed is how fast it burns*, so its power and its fuel
+  go together and a log is worth the same shut in or not. Cooling takes
+  it to its usual speed and no further, since that's already all a copper
+  wire carries.
+- *All six sides are looked at every 2 seconds* as well as when a
+  neighbour changes, because flowing fluid is no neighbour's change to a
+  script.
+- *What covers a side is its shape* (`block:covers`), so glass and leaves
+  shut it as stone does, and a machine shuts its neighbour's whether or
+  not it's running.
+- *Machines in older worlds start at a random tick*, a minute after
+  loading on average, rather than by a migration.
+
+**What's wrong with it.** Every machine that should run hot has to name
+this script, so it can't have another. A speed's reason is shown while
+the machine stands idle too. A wire or a tube leaves no room for fluid,
+so its side sheds as air even under water, where more water can't help,
+whatever the message says; and stairs leave too little for a flooded one
+to cool. Air is the same everywhere, on every planet, and doesn't warm
+up in a closed room.
+
+**What should replace it.** If it's fun, a cooling rule in the engine
+that any machine turns on in its definition, with each planet's air as
+data, told when fluid beside it changes; #483 has the plan. If it isn't,
+the script and the stats go, and nothing in the engine knows.
+
 ## A script sets its machine's speed, and the line under the crosshair says why (2026-12-23)
 
 **Context.** How well a machine works can depend on where it stands

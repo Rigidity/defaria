@@ -22,6 +22,8 @@
   textures: { all: "lava" },
   light: [15, 10, 4],
   weight: 3,
+  // Cools no hot machine (scripts/hot_machine.luau).
+  stats: { cooling: 0 },
   category: "natural",
   // It burns a survival player in it: four health a second.
   contact: { damage: 4, death: "{player} tried to swim in lava" },

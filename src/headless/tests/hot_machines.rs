@@ -1,0 +1,326 @@
+//! The base game's machines that go by where they stand: the electric
+//! furnace and the combustion generator, as fast as their sides are
+//! cooled (`scripts/hot_machine.luau`), and the solar panel, by the sky
+//! over it (`scripts/solar_panel.luau`).
+
+use bevy::prelude::*;
+use defaria_client::looked_at::LookedAtText;
+use defaria_core::{
+    machine::{Burning, EnergyBuffer, MachineSpeed, MachineStatus, Slots},
+    recipe::RecipeProgress,
+};
+use defaria_server::block_entity::{BlockData, BlockEntities};
+
+use crate::headless::{Script, run_more, server, server_world, settle, test_game};
+
+/// Where the machine under test goes, high in open air.
+const AT: IVec3 = IVec3::new(40, 120, 40);
+
+/// The base game, the player hovering south of [`AT`] and looking at it.
+fn game() -> App {
+    let script = "mods mods\ncamera 40.5 120.5 44.5 0 0\nwait 2";
+    let mut app = test_game(Script::parse(script).unwrap());
+    settle(&mut app);
+    app
+}
+
+fn part<T: Component + Clone>(app: &App, pos: IVec3) -> T {
+    let world = server_world(app);
+    let entity = world.resource::<BlockEntities>().get(pos).unwrap();
+    world.get::<T>(entity).unwrap().clone()
+}
+
+/// The speed of the machine at [`AT`] as a percentage, and what it says.
+fn speed(app: &App) -> (f64, String) {
+    let speed: MachineSpeed = part(app, AT);
+    let status: MachineStatus = part(app, AT);
+    (speed.factor() * 100.0, status.0)
+}
+
+/// What the line under the crosshair says.
+fn looked_at(app: &mut App) -> String {
+    let mut lines = app
+        .world_mut()
+        .query_filtered::<&Text, With<LookedAtText>>();
+    lines.single(app.world()).unwrap().0.clone()
+}
+
+fn too_hot(percent: u32) -> (f64, String) {
+    let says = format!("Too hot: {percent}%. Open a side or add water");
+    (percent.into(), says)
+}
+
+/// Each side a block covers slows a furnace by a quarter, whatever the
+/// block, down to a quarter speed and no slower; wires and tubes cover
+/// none, and air alone never takes it past its usual speed.
+#[test]
+fn closed_sides_slow_a_furnace() {
+    let mut app = game();
+    run_more(
+        &mut app,
+        "fill 40 120 40 40 120 40 electric_furnace\nwait 3",
+    );
+    assert_eq!(speed(&app), (100.0, String::new()));
+    // Conduits on two sides, the ground and one machine: still enough.
+    run_more(
+        &mut app,
+        "fill 40 120 39 40 120 39 wire\n\
+         fill 40 121 40 40 121 40 tube\n\
+         fill 40 119 40 40 119 40 stone\n\
+         fill 41 120 40 41 120 40 combustion_generator\n\
+         wait 3",
+    );
+    assert_eq!(speed(&app), (100.0, String::new()));
+    run_more(
+        &mut app,
+        "fill 39 120 40 39 120 40 electric_furnace\nwait 3",
+    );
+    assert_eq!(speed(&app), too_hot(75));
+    assert_eq!(looked_at(&mut app), too_hot(75).1);
+    run_more(&mut app, "fill 40 121 40 40 121 40 glass\nwait 3");
+    assert_eq!(speed(&app), too_hot(50));
+    run_more(&mut app, "fill 40 120 39 40 120 39 stone\nwait 3");
+    assert_eq!(speed(&app), too_hot(25));
+    run_more(&mut app, "fill 40 120 41 40 120 41 stone\nwait 3");
+    assert_eq!(speed(&app), too_hot(25));
+    // Opened up again, it works as it did. A block that fills only one
+    // side of its space closes the machine's if it's the one against it.
+    run_more(
+        &mut app,
+        "fill 39 119 39 41 121 41 air\n\
+         fill 40 120 40 40 120 40 electric_furnace\nwait 3",
+    );
+    assert_eq!(speed(&app), (100.0, String::new()));
+    run_more(
+        &mut app,
+        "fill 40 120 39 40 120 39 stone\n\
+         fill 40 119 40 40 119 40 stone\nwait 3",
+    );
+    for (half, wanted) in [("west", too_hot(75)), ("east", (100.0, String::new()))] {
+        let slab = format!("vertical_slab(stone)[half={half}]");
+        run_more(
+            &mut app,
+            &format!("fill 41 120 40 41 120 40 {slab}\nwait 3"),
+        );
+        assert_eq!(speed(&app), wanted, "{half}");
+    }
+}
+
+/// Water cools a side three times as well as air, once it half fills its
+/// space, and takes a furnace to one and a half times its usual speed at
+/// most, and a generator no further than its usual one. Oil cools less,
+/// and lava not at all. It's noticed within a couple of seconds, though
+/// fluid flowing up doesn't count as a neighbour changing.
+#[test]
+fn fluid_cools_better_than_air() {
+    let mut app = game();
+    // A furnace in a stone box, but for the side to the east.
+    let boxed = |machine: &str| {
+        format!(
+            "fill 38 118 38 43 122 42 stone\n\
+             fill 40 120 40 40 120 40 {machine}\n\
+             fill 41 120 40 41 120 40 air\nwait 3"
+        )
+    };
+    run_more(&mut app, &boxed("electric_furnace"));
+    assert_eq!(speed(&app), too_hot(25));
+    run_more(&mut app, "pour 41 120 40 water 0.4\nwait 150");
+    assert_eq!(speed(&app), too_hot(25), "not half full");
+    run_more(&mut app, "pour 41 120 40 water 0.7\nwait 150");
+    assert_eq!(speed(&app), too_hot(75));
+    // A second side of water: 150%, and a third no more.
+    run_more(&mut app, "fill 40 121 40 40 121 40 water\nwait 150");
+    assert_eq!(speed(&app), (150.0, "Well cooled: 150%".into()));
+    run_more(&mut app, "fill 40 120 41 40 120 41 water\nwait 150");
+    assert_eq!(speed(&app).0, 150.0);
+
+    run_more(&mut app, &boxed("combustion_generator"));
+    run_more(
+        &mut app,
+        "fill 41 120 40 41 120 40 water\n\
+         fill 40 121 40 40 121 40 water\nwait 150",
+    );
+    assert_eq!(speed(&app), (100.0, String::new()));
+
+    for (fluid, percent) in [("oil", 40), ("lava", 25)] {
+        run_more(&mut app, &boxed("electric_furnace"));
+        run_more(
+            &mut app,
+            &format!("fill 41 120 40 41 120 40 {fluid}\nwait 150"),
+        );
+        assert_eq!(speed(&app), too_hot(percent), "{fluid}");
+    }
+}
+
+/// How fast a furnace is changes how long an ingot takes and what it
+/// draws meanwhile, not what each costs.
+#[test]
+fn an_ingot_costs_the_same_at_any_speed() {
+    let mut app = game();
+    // How far a furnace gets with a lump, 6 kJ over 240 ticks, in 6
+    // seconds: 120 ticks at its usual speed.
+    let mut smelt = |around: &str| {
+        run_more(
+            &mut app,
+            &format!(
+                "fill 37 117 37 43 123 43 air\nwait 2\n{around}\
+                 fill 40 120 40 40 120 40 electric_furnace\nwait 150"
+            ),
+        );
+        let entity = server_world(&app).resource::<BlockEntities>().get(AT);
+        let mut buffer = server(&mut app)
+            .get_mut::<EnergyBuffer>(entity.unwrap())
+            .unwrap();
+        buffer.stored = buffer.capacity;
+        run_more(
+            &mut app,
+            "put 40 120 40 input 1 ore_lump[metal=iron]\nwait 360",
+        );
+        let progress: RecipeProgress = part(&app, AT);
+        let energy: EnergyBuffer = part(&app, AT);
+        assert_eq!(
+            energy.capacity - energy.stored,
+            u64::from(progress.ticks) * 25
+        );
+        progress.ticks
+    };
+    for (around, ticks) in [
+        ("", 120),
+        ("fill 38 118 38 42 122 42 stone\n", 30),
+        (
+            "fill 39 118 38 41 119 42 stone\n\
+             fill 38 120 39 39 120 41 stone\n\
+             fill 41 120 39 42 120 41 stone\n",
+            90,
+        ),
+        (
+            "fill 37 117 37 43 123 43 stone\nfill 38 118 38 42 122 42 water\n",
+            180,
+        ),
+    ] {
+        let ran = smelt(around);
+        assert!(ran.abs_diff(ticks) <= 3, "{ran}, not {ticks}: {around}");
+    }
+}
+
+/// A closed-in generator burns its fuel more slowly, making less power
+/// for longer: as much from each piece of fuel.
+#[test]
+fn a_closed_in_generator_burns_slowly() {
+    let mut app = game();
+    run_more(
+        &mut app,
+        "fill 38 118 38 42 122 42 stone\n\
+         fill 40 120 40 40 120 40 combustion_generator\nwait 3\n\
+         put 40 120 40 fuel 1 log\nwait 480",
+    );
+    assert_eq!(speed(&app), too_hot(25));
+    // 8 seconds at 250 W.
+    let energy: EnergyBuffer = part(&app, AT);
+    assert!(energy.stored.abs_diff(2000) <= 100, "{}", energy.stored);
+    let burning: Burning = part(&app, AT);
+    let burnt = u64::from(burning.total - burning.left);
+    assert_eq!(energy.stored, burnt * 50);
+}
+
+/// A furnace from a world saved before heat slowed it goes on as it was
+/// until its first random tick, which finds it closed in. Nothing it holds
+/// is lost.
+#[test]
+fn a_furnace_from_an_older_world_finds_its_speed() {
+    let mut app = game();
+    run_more(
+        &mut app,
+        "fill 38 118 38 42 122 42 stone\n\
+         fill 40 120 40 40 120 40 electric_furnace\nwait 3\n\
+         put 40 120 40 input 5 ore_lump[metal=iron]\nwait 3",
+    );
+    // As it would load: nothing set by the script, and no look to come.
+    let world = server(&mut app);
+    let entity = world.resource::<BlockEntities>().get(AT).unwrap();
+    world
+        .entity_mut(entity)
+        .insert((MachineSpeed::default(), MachineStatus::default()));
+    world
+        .query::<&mut defaria_server::script::schedule::ScheduledTicks>()
+        .iter_mut(world)
+        .for_each(|mut ticks| *ticks = default());
+    run_more(&mut app, "wait 200");
+    assert_eq!(speed(&app), (100.0, String::new()));
+    run_more(&mut app, "random-ticks 4096\nwait 120\nrandom-ticks 1");
+    assert_eq!(speed(&app), too_hot(25));
+    let slots: Slots = part(&app, AT);
+    assert_eq!(slots.group("input").unwrap().total(), 5);
+    // And from then on it looks for itself: the water's found with no
+    // block beside it changing.
+    run_more(
+        &mut app,
+        "fill 41 120 40 41 120 40 air\nwait 3\npour 41 120 40 water 1\nwait 150",
+    );
+    assert_eq!(speed(&app), too_hot(75));
+}
+
+/// A solar panel makes 200 W in open sky at noon, 60% of it in the
+/// heaviest rain and a tenth or so at night, and says why to whoever
+/// looks at it.
+#[test]
+fn a_panel_makes_less_in_rain_and_at_night_and_says_why() {
+    let mut app = game();
+    run_more(
+        &mut app,
+        "time set noon\nweather clear\n\
+         fill 40 120 40 40 120 40 solar_panel\nwait 10",
+    );
+    // What it makes in two seconds, in watts.
+    let watts = |app: &mut App| {
+        let made = |app: &App| {
+            let data: BlockData = part(app, AT);
+            data.0["made"].as_int().unwrap()
+        };
+        let before = made(app);
+        // Emptied first, so it always has room.
+        let entity = server_world(app).resource::<BlockEntities>().get(AT);
+        server(app)
+            .get_mut::<EnergyBuffer>(entity.unwrap())
+            .unwrap()
+            .stored = 0;
+        run_more(app, "wait 120");
+        (made(app) - before) / 2
+    };
+    let near = |watts: i64, wanted: i64| assert!((watts - wanted).abs() <= 6, "{watts}, {wanted}");
+    near(watts(&mut app), 200);
+    assert_eq!(looked_at(&mut app), "");
+
+    run_more(&mut app, "weather rain 1 600\nwait 10");
+    near(watts(&mut app), 120);
+    assert_eq!(looked_at(&mut app), "Raining: 60%");
+    run_more(&mut app, "weather rain 0.5 600\nwait 10");
+    near(watts(&mut app), 160);
+    assert_eq!(looked_at(&mut app), "Raining: 80%");
+
+    run_more(&mut app, "weather clear\ntime set midnight\nwait 10");
+    near(watts(&mut app), 16);
+    let says = looked_at(&mut app);
+    assert!(says.starts_with("Night: ") && says.ends_with('%'), "{says}");
+
+    run_more(
+        &mut app,
+        "time set noon\nfill 40 121 40 40 121 40 stone\nwait 10",
+    );
+    assert_eq!(watts(&mut app), 0);
+    assert_eq!(looked_at(&mut app), "Covered: 0%");
+
+    // It says what holds it back most.
+    run_more(&mut app, "fill 40 121 40 40 121 40 leaves\nwait 10");
+    let says = looked_at(&mut app);
+    assert!(says.starts_with("Shaded: "), "{says}");
+    run_more(
+        &mut app,
+        "fill 40 121 40 40 121 40 air\ntime set 17:30\nwait 10",
+    );
+    let says = looked_at(&mut app);
+    assert!(says.starts_with("Low sun: "), "{says}");
+    run_more(&mut app, "time set midnight\nweather rain 1 600\nwait 10");
+    let says = looked_at(&mut app);
+    assert!(says.starts_with("Night: "), "{says}");
+}

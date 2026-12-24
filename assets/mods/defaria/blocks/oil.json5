@@ -18,5 +18,8 @@
   double_sided: true,
   textures: { all: "oil" },
   weight: 1,
+  // Cools a hot machine (scripts/hot_machine.luau) better than air, and
+  // worse than water.
+  stats: { cooling: 40 },
   category: "natural",
 }
