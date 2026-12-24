@@ -112,6 +112,9 @@ pub(super) fn add_block(
         if block.rotate.is_some() || block.variants.iter().any(|v| v.rotate.is_some()) {
             return Err("a fluid can't be rotated".into());
         }
+        if block.gives_off.is_some() || block.variants.iter().any(|v| v.gives_off.is_some()) {
+            return Err("a fluid can't have `gives_off`".into());
+        }
         if !block.parts.is_empty() {
             return Err("a fluid has no `parts`: it's drawn as a box as high as it's full".into());
         }
@@ -184,6 +187,8 @@ pub(super) fn add_block(
         .map(|sounds| crate::content::sound::block_sounds(sounds, &def.namespace, content))
         .transpose()?
         .unwrap_or_default();
+    let own_particles =
+        crate::content::particles::block_particles(&block.particles, &def.namespace, content)?;
     let mut states = Vec::with_capacity(count);
     for (value_index, values, look, parts) in &looks {
         let template = look.name.or(block.name.as_deref());
@@ -228,10 +233,15 @@ pub(super) fn add_block(
                     .map(|(_, (_, value))| value.as_str());
                 // What the block leaves out, its materials', in the order
                 // of its properties, after what it's `made_of`.
-                state.sounds = (any_of.into_iter())
+                (state.sounds, state.particles) = (any_of.into_iter())
                     .chain(materials)
                     .filter_map(|value| content.materials.get(value))
-                    .fold(own_sounds, |sounds, material| sounds.or(material.sounds));
+                    .fold(
+                        (own_sounds, own_particles),
+                        |(sounds, particles), material| {
+                            (sounds.or(material.sounds), particles.or(material.particles))
+                        },
+                    );
                 state.conduit = conduit
                     .as_ref()
                     .map(|conduit| conduit.value(&properties, value_index, values, content))

@@ -1,0 +1,43 @@
+# The forms for the particles that come off blocks: a block's and a
+# material's `particles`, and a block's and a variant's `gives_off`, set,
+# removed and saved, checked by the loader, and followed by a rename.
+# Run: cargo editor --headless scenarios/editor/block-particles.txt
+wait 3
+errors 0
+new defaria particles soot
+set .count 4
+set .life 1
+set .size 0.1
+errors 0
+save
+open defaria/blocks/stone_bricks.json5
+set .particles.break "soot"
+set .gives_off { particles: "soot", every: 0.5 }
+set .gives_off.at [0.5, 1.1, 0.5]
+errors 0
+wait 2
+screenshot target/scenarios/editor/block-particles/block.png
+wait 1
+set .gives_off.every 0
+errors some
+undo
+set .particles.hit "no_such_effect"
+errors some
+remove .particles.hit
+errors 0
+remove .gives_off.at
+errors 0
+save
+open defaria/materials/oak.json5
+set .particles { break: "soot", hit: "soot" }
+errors 0
+save
+open defaria/particles/soot.json5
+rename ash
+open defaria/blocks/stone_bricks.json5
+expect .particles.break "ash"
+expect .gives_off { particles: "ash", every: 0.5 }
+open defaria/materials/oak.json5
+expect .particles { break: "ash", hit: "ash" }
+errors 0
+unsaved 0

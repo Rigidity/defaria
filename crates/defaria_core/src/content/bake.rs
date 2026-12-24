@@ -460,6 +460,8 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             if let Some(sounds) = &def.def.sounds {
                 material.sounds = super::sound::block_sounds(sounds, &def.namespace, &content)?;
             }
+            material.particles =
+                super::particles::block_particles(&def.def.particles, &def.namespace, &content)?;
             content.materials.insert(def.id.clone(), material);
             Ok(())
         });

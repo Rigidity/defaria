@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::when::When;
-use crate::content::schema::{BlockDef, Render, TextureRef};
+use crate::content::schema::{BlockDef, GivesOffDef, Render, TextureRef};
 
 /// A block state's look: the block's own, with every matching variant
 /// applied in order. The name, model and rotation are replaced; textures
@@ -14,6 +14,7 @@ pub(super) struct Look<'d> {
     pub(super) rotate: Option<[i32; 3]>,
     pub(super) light: Option<[u8; 3]>,
     pub(super) render: Option<Render>,
+    pub(super) gives_off: Option<&'d GivesOffDef>,
     pub(super) textures: BTreeMap<&'d str, &'d TextureRef>,
 }
 
@@ -24,6 +25,7 @@ pub(super) fn look<'d>(block: &'d BlockDef, whens: &[When], index: &[usize]) -> 
         rotate: block.rotate,
         light: block.light,
         render: block.render,
+        gives_off: block.gives_off.as_ref(),
         textures: block
             .textures
             .iter()
@@ -37,6 +39,7 @@ pub(super) fn look<'d>(block: &'d BlockDef, whens: &[When], index: &[usize]) -> 
             look.rotate = variant.rotate.or(look.rotate);
             look.light = variant.light.or(look.light);
             look.render = variant.render.or(look.render);
+            look.gives_off = variant.gives_off.as_ref().or(look.gives_off);
             look.textures.extend(
                 variant
                     .textures

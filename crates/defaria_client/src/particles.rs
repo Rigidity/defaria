@@ -10,14 +10,19 @@
 //! This module also turns what the server shows (`defaria_core::effect`)
 //! into bursts: a mod's particle effect (`particles/`, such as a
 //! reaction's steam) as its file says, and of blocks: bits of the block, coloured by its
-//! texture ([`block_colors`]), fly off when one is hit or broken, and
-//! a puff of them when one is placed or mended.
+//! texture ([`block_colors`]), or the effect its `particles` name, fly off
+//! when one is hit or broken, and a puff of bits when one is placed or
+//! mended. [`emitters`] has blocks that give off particles all the time do so.
+
+pub mod emitters;
 
 use std::collections::VecDeque;
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
 use crate::{lighting::lit_color, net::FromServer, session::GameState, voxel_material::BlockTiles};
+use emitters::Emitters;
+
 use defaria_core::{
     content::{BlockState, Content, ParticleEffect},
     effect::{BlockEffect, BlockEffectKind},
@@ -29,6 +34,8 @@ use defaria_core::{
 
 /// The most particles alive at once.
 pub const MAX_PARTICLES: usize = 2000;
+/// How much longer than its burst's `life` a particle lives, at most.
+const LONGEST_LIFE: f32 = 1.5;
 /// How many particle materials are kept for reuse before they're
 /// forgotten (each colour in each light is one).
 const MAX_MATERIALS: usize = 512;
@@ -41,11 +48,15 @@ impl Plugin for ParticlePlugin {
             .add_message::<Burst>()
             .init_resource::<ParticleLooks>()
             .init_resource::<Alive>()
-            .add_systems(OnExit(GameState::Playing), forget)
+            .init_resource::<Emitters>()
+            .add_systems(OnExit(GameState::Playing), (forget, emitters::forget))
             .add_systems(
                 Update,
                 (
                     show_block_effects,
+                    (emitters::find, emitters::choose, emitters::give_off)
+                        .chain()
+                        .run_if(in_state(GameState::Playing)),
                     spawn_bursts,
                     (move_particles, face_the_camera).chain(),
                 )
@@ -57,6 +68,10 @@ impl Plugin for ParticlePlugin {
 /// A burst of particles to spawn this frame.
 #[derive(Message, Debug, Clone, PartialEq)]
 pub struct Burst {
+    /// Whether those that start inside an opaque block only come out of it
+    /// into the open, rather than on through the blocks beside it: for what
+    /// blocks give off, which would rise through floors.
+    pub kept_in: bool,
     /// The middle of the box they start in.
     pub at: Vec3,
     /// Half the size of that box, each way.
@@ -90,6 +105,8 @@ pub struct Particle {
     pub age: f32,
     pub life: f32,
     pub size: f32,
+    /// See [`Burst::kept_in`].
+    pub kept_in: bool,
 }
 
 /// The square every particle is drawn on, and a material per colour
@@ -201,6 +218,7 @@ fn show_block_effects(
 /// The burst a mod's particle effect makes at `at`.
 pub fn effect_burst(effect: &ParticleEffect, at: Vec3) -> Burst {
     Burst {
+        kept_in: false,
         at,
         spread: Vec3::splat(effect.spread),
         ring: 0.0,
@@ -214,8 +232,26 @@ pub fn effect_burst(effect: &ParticleEffect, at: Vec3) -> Burst {
     }
 }
 
+/// As [`effect_burst`], of an effect that comes off a block of `state`: in
+/// its texture's colours, if the effect has none of its own.
+fn block_effect_burst(
+    content: &Content,
+    tiles: &[Vec<u8>],
+    effect: &ParticleEffect,
+    state: BlockState,
+    at: Vec3,
+    rng: &mut Dice,
+) -> Burst {
+    let mut burst = effect_burst(effect, at);
+    if burst.colors.is_empty() {
+        burst.colors = block_colors(content, tiles, state, 8, rng);
+    }
+    burst
+}
+
 /// The burst a block effect makes, if it makes one, seen from `eye`: a hit
-/// that does nothing makes none.
+/// that does nothing makes none. One broken, or hit, is as the block's
+/// `particles` say, or bits of it.
 fn block_burst(
     content: &Content,
     tiles: &[Vec<u8>],
@@ -224,19 +260,36 @@ fn block_burst(
     rng: &mut Dice,
 ) -> Option<Burst> {
     let middle = effect.pos.as_vec3() + Vec3::splat(0.5);
+    let own = content.state(effect.state).particles;
+    let own = match effect.kind {
+        BlockEffectKind::Hit => own.hit,
+        BlockEffectKind::Broken => own.broken,
+        _ => None,
+    };
+    let own = own.and_then(|own| content.particles.get(own as usize));
+    // The face of the block toward the eye, and across it.
+    let toward = eye - middle;
+    let axis = toward.abs().max_position();
+    let mut face = Vec3::ZERO;
+    face[axis] = toward[axis].signum();
+    if let Some(own) = own {
+        let mut burst = block_effect_burst(content, tiles, own, effect.state, middle, rng);
+        if effect.kind == BlockEffectKind::Hit {
+            burst.at += face * 0.56;
+            burst.spread[axis] = 0.0;
+        }
+        return Some(burst);
+    }
     let mut colors = || block_colors(content, tiles, effect.state, 8, rng);
     Some(match effect.kind {
         BlockEffectKind::Blocked => return None,
         BlockEffectKind::Hit => {
             // Chips, just off the face of the block toward the eye, across
             // it.
-            let toward = eye - middle;
-            let axis = toward.abs().max_position();
-            let mut face = Vec3::ZERO;
-            face[axis] = toward[axis].signum();
             let mut spread = Vec3::splat(0.4);
             spread[axis] = 0.0;
             Burst {
+                kept_in: false,
                 at: middle + face * 0.56,
                 spread,
                 ring: 0.0,
@@ -250,6 +303,7 @@ fn block_burst(
             }
         }
         BlockEffectKind::Broken => Burst {
+            kept_in: false,
             at: middle,
             spread: Vec3::splat(0.35),
             ring: 0.0,
@@ -262,6 +316,7 @@ fn block_burst(
             size: 0.14,
         },
         BlockEffectKind::Placed | BlockEffectKind::Mended => Burst {
+            kept_in: false,
             // Around its foot, outward.
             at: middle - Vec3::Y * 0.4,
             spread: Vec3::Y * 0.08,
@@ -292,8 +347,13 @@ fn spawn_bursts(
     map: Res<ChunkMap>,
     lights: Query<&ChunkLight>,
     blocks: Query<&Chunk>,
+    particles: Query<(), With<Particle>>,
     mut rng: Local<Dice>,
 ) {
+    // Those that have gone don't count toward the most.
+    if !bursts.is_empty() {
+        alive.0.retain(|&particle| particles.contains(particle));
+    }
     let rng = &mut *rng;
     let (mut meshes, mut materials) = (meshes, materials);
     let sky = sky.map_or(Color::WHITE, |sky| sky.0).to_linear();
@@ -341,8 +401,9 @@ fn spawn_bursts(
                 velocity,
                 gravity: burst.gravity,
                 age: 0.0,
-                life: burst.life * rng.between(1.0, 1.5),
+                life: burst.life * rng.between(1.0, LONGEST_LIFE),
                 size: burst.size,
+                kept_in: burst.kept_in,
             };
             let start = burst.at + offset;
             let lit = lit_color(sky, light_near(start.floor().as_ivec3(), light_at)).to_linear();
@@ -460,10 +521,22 @@ fn move_particles(
             continue;
         }
         particle.velocity.y -= particle.gravity * dt;
-        let next = transform.translation + particle.velocity * dt;
+        let at = transform.translation;
+        let inside = solid(at);
+        if inside && particle.kept_in {
+            // Not on into the next block: along it instead, to an open side.
+            for axis in 0..3 {
+                let mut next = at;
+                next[axis] += particle.velocity[axis] * dt;
+                if next.floor() != at.floor() && solid(next) {
+                    particle.velocity[axis] = 0.0;
+                }
+            }
+        }
+        let next = at + particle.velocity * dt;
         // Comes to rest against a block it meets, but one that starts in
         // a block (the block just placed) flies out of it.
-        if solid(next) && !solid(transform.translation) {
+        if solid(next) && !inside {
             particle.velocity = Vec3::ZERO;
         } else {
             transform.translation = next;

@@ -15,6 +15,7 @@ use super::{
 use crate::content::{
     BakedFace, BlockBox, Content, Direction, FULL_FLUID, MAX_LIGHT, Model, NextPart, SideTexture,
     State, StatePart, Vertex,
+    particles::bake_gives_off,
     schema::{BlockDef, TextureRef},
 };
 
@@ -56,6 +57,9 @@ pub(super) fn bake_state(
         .map(|fluid| bake_fluid(fluid, namespace, content))
         .transpose()?;
     let fluid_room = fluid_room(def)?;
+    let gives_off = (look.gives_off)
+        .map(|def| bake_gives_off(def, look.rotate.unwrap_or_default(), namespace, content))
+        .transpose()?;
     let mut state = State {
         block,
         name,
@@ -69,6 +73,7 @@ pub(super) fn bake_state(
         stats: numbers.stats,
         fluid_room,
         replaceable: def.replaceable,
+        gives_off,
         ..default()
     };
     for part in parts {

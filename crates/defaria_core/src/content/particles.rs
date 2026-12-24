@@ -4,7 +4,12 @@
 
 use bevy::prelude::*;
 
-use super::{Content, bake::hex_color, qualify, schema::ParticlesDef};
+use super::{
+    Content,
+    bake::{hex_color, rotation},
+    qualify,
+    schema::{BlockParticlesDef, GivesOffDef, ParticlesDef},
+};
 
 /// A particle effect, baked: how many particles, in what colours, and how
 /// they move (see [`ParticlesDef`]).
@@ -13,6 +18,7 @@ pub struct ParticleEffect {
     /// Its file's id.
     pub id: String,
     pub count: usize,
+    /// None: those of the block it comes off.
     pub colors: Vec<Color>,
     pub spread: f32,
     pub speed: f32,
@@ -32,9 +38,6 @@ pub fn bake_particles(id: &str, def: &ParticlesDef) -> Result<ParticleEffect, St
             "`count` is {}; it must be 1 to {MAX_COUNT}",
             def.count
         ));
-    }
-    if def.colors.is_empty() {
-        return Err("`colors` is empty; give at least one".into());
     }
     let colors = def
         .colors
@@ -110,9 +113,80 @@ pub fn bake_puffs(
     Ok(Puffs { effect, every })
 }
 
+/// The effects that come off a block (or a material's blocks), by their
+/// index in [`Content::particles`]. None: bits of its texture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BlockParticles {
+    /// As it's broken.
+    pub broken: Option<u32>,
+    /// With each hit that damages it.
+    pub hit: Option<u32>,
+}
+
+impl BlockParticles {
+    /// These, with `other`'s for what these leave out.
+    pub fn or(self, other: BlockParticles) -> BlockParticles {
+        BlockParticles {
+            broken: self.broken.or(other.broken),
+            hit: self.hit.or(other.hit),
+        }
+    }
+}
+
+/// Bakes a material's or block's `particles`.
+pub fn block_particles(
+    def: &BlockParticlesDef,
+    namespace: &str,
+    content: &Content,
+) -> Result<BlockParticles, String> {
+    let find = |field: &str, id: &Option<String>| {
+        (id.as_ref())
+            .map(|id| effect_ref(&format!("particles.{field}"), id, namespace, content))
+            .transpose()
+    };
+    Ok(BlockParticles {
+        broken: find("break", &def.broken)?,
+        hit: find("hit", &def.hit)?,
+    })
+}
+
+/// Particles a block gives off for as long as it's there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GivesOff {
+    pub puffs: Puffs,
+    /// Where they come off, from the block's low corner, as it's turned.
+    pub at: Vec3,
+}
+
+/// How far from the block's low corner, each way, [`GivesOff::at`] may be.
+const REACH: std::ops::RangeInclusive<f32> = -1.0..=2.0;
+
+/// Bakes the `gives_off` of a block turned by `rotate`, from mod
+/// `namespace`.
+pub fn bake_gives_off(
+    def: &GivesOffDef,
+    rotate: [i32; 3],
+    namespace: &str,
+    content: &Content,
+) -> Result<GivesOff, String> {
+    let puffs = bake_puffs("gives_off", &def.particles, def.every, namespace, content)?;
+    if let Some(at) = def.at.iter().find(|at| !REACH.contains(at)) {
+        let (least, most) = REACH.into_inner();
+        return Err(format!(
+            "`gives_off.at` has {at}; it must be from {least} to {most}"
+        ));
+    }
+    let middle = Vec3::splat(0.5);
+    Ok(GivesOff {
+        puffs,
+        at: rotation(rotate)? * (Vec3::from(def.at) - middle) + middle,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::{BlockState, Direction, test_mod};
 
     fn def() -> ParticlesDef {
         ParticlesDef {
@@ -135,14 +209,14 @@ mod tests {
             effect.colors[1],
             Color::from(Srgba::hex("#808080").unwrap())
         );
+        // None: those of the block it comes off.
+        let colors = vec![];
+        let plain = bake_particles("test:bits", &ParticlesDef { colors, ..def() }).unwrap();
+        assert!(plain.colors.is_empty());
         for bad in [
             ParticlesDef { count: 0, ..def() },
             ParticlesDef {
                 count: MAX_COUNT + 1,
-                ..def()
-            },
-            ParticlesDef {
-                colors: vec![],
                 ..def()
             },
             ParticlesDef {
@@ -156,6 +230,141 @@ mod tests {
             },
         ] {
             assert!(bake_particles("test:bad", &bad).is_err(), "{bad:?}");
+        }
+    }
+
+    /// A test mod with effects, and what names them.
+    fn mod_with(extra: &[(&str, &str)]) -> Content {
+        let mut files = vec![
+            ("particles/dust.json5", "{ count: 4, life: 1, size: 0.1 }"),
+            ("particles/chips.json5", "{ count: 2, life: 1, size: 0.1 }"),
+            (
+                "materials/chalk.json5",
+                r##"{ palette: ["#000000", "#ffffff"], hardness: 1, weight: 1,
+                     particles: { break: "dust", hit: "chips" } }"##,
+            ),
+        ];
+        files.extend_from_slice(extra);
+        test_mod(&files)
+    }
+
+    fn effect(content: &Content, id: &str) -> Option<u32> {
+        Some(content.particle_effect(&format!("test:{id}")).unwrap())
+    }
+
+    /// A block's own particles, then its materials' for what it leaves
+    /// out, then none.
+    #[test]
+    fn blocks_break_into_their_own_then_their_materials() {
+        let content = mod_with(&[(
+            "blocks/bust.json5",
+            r#"{ model: "quad", textures: { all: "a" }, particles: { break: "chips" },
+                 properties: { rock: { materials: ["chalk", "grey"] } } }"#,
+        )]);
+        assert!(content.errors.is_empty(), "{:?}", content.errors);
+        let of = |rock: &str| {
+            let state = content.block_state("test:bust", &[("rock", rock)]).unwrap();
+            content.state(state).particles
+        };
+        let chips = effect(&content, "chips");
+        assert_eq!(
+            of("test:chalk"),
+            BlockParticles {
+                broken: chips,
+                hit: chips
+            }
+        );
+        assert_eq!(
+            of("test:grey"),
+            BlockParticles {
+                broken: chips,
+                hit: None
+            }
+        );
+    }
+
+    /// What a state gives off is its last matching variant's, else its
+    /// block's, from a point that turns with it.
+    #[test]
+    fn a_state_gives_off_its_variants_particles_where_its_turned_to() {
+        let content = mod_with(&[(
+            "blocks/stack.json5",
+            r#"{ model: "quad", textures: { all: "a" },
+                 properties: { lit: ["no", "yes"], facing: ["north", "west"] },
+                 gives_off: { particles: "dust", every: 2 },
+                 variants: [
+                   { when: { lit: "yes" },
+                     gives_off: { particles: "chips", every: 0.5, at: [0.5, 1.25, 0] } },
+                   { when: { facing: "west" }, rotate: [0, 90, 0] },
+                 ] }"#,
+        )]);
+        assert!(content.errors.is_empty(), "{:?}", content.errors);
+        let of = |lit: &str, facing: &str| {
+            let values = [("lit", lit), ("facing", facing)];
+            let state = content.block_state("test:stack", &values).unwrap();
+            content.state(state).gives_off.unwrap()
+        };
+        let plain = of("no", "north");
+        assert_eq!(Some(plain.puffs.effect), effect(&content, "dust"));
+        assert_eq!((plain.puffs.every, plain.at), (2.0, Vec3::splat(0.5)));
+        let lit = of("yes", "north");
+        assert_eq!(Some(lit.puffs.effect), effect(&content, "chips"));
+        assert_eq!((lit.puffs.every, lit.at), (0.5, Vec3::new(0.5, 1.25, 0.0)));
+        // North turned to face west.
+        assert_eq!(of("yes", "west").at, Vec3::new(0.0, 1.25, 0.5));
+        assert_eq!(content.state(BlockState::AIR).gives_off, None);
+    }
+
+    /// A slab that gives off particles needs its voxel to itself.
+    #[test]
+    fn what_gives_off_particles_is_no_half() {
+        let content = mod_with(&[
+            (
+                "models/low.json5",
+                r#"{ boxes: [{ from: [0, 0, 0], to: [1, 0.5, 1] }] }"#,
+            ),
+            (
+                "blocks/slab.json5",
+                r#"{ model: "low", textures: { all: "a" }, properties: { lit: ["no", "yes"] },
+                     variants: [{ when: { lit: "yes" },
+                                  gives_off: { particles: "dust", every: 1 } }] }"#,
+            ),
+        ]);
+        assert!(content.errors.is_empty(), "{:?}", content.errors);
+        let half = |lit: &str| {
+            let state = content.block_state("test:slab", &[("lit", lit)]).unwrap();
+            content.half(state)
+        };
+        assert_eq!(half("no"), Some(Direction::Down));
+        assert_eq!(half("yes"), None);
+    }
+
+    /// Mistakes say which field they're in.
+    #[test]
+    fn mistakes_in_a_blocks_particles_are_reported() {
+        let block =
+            |fields: &str| format!(r#"{{ model: "quad", textures: {{ all: "a" }}, {fields} }}"#);
+        for (fields, expected) in [
+            (
+                r#"particles: { hit: "none" }"#,
+                "`particles.hit`: no particle effect `test:none`",
+            ),
+            (
+                r#"gives_off: { particles: "none", every: 1 }"#,
+                "`gives_off.particles`: no particle effect `test:none`",
+            ),
+            (
+                r#"gives_off: { particles: "dust", every: 0 }"#,
+                "`gives_off.every`",
+            ),
+            (
+                r#"gives_off: { particles: "dust", every: 1, at: [0, 3, 0] }"#,
+                "`gives_off.at` has 3",
+            ),
+        ] {
+            let content = mod_with(&[("blocks/odd.json5", &block(fields))]);
+            let errors = content.errors.join("\n");
+            assert!(errors.contains(expected), "{expected}: {errors}");
         }
     }
 }
