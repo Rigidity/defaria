@@ -1889,7 +1889,8 @@ Every field is optional; `machine: {}` is a machine with nothing.
 - **`active_state`**: property values, other than their defaults, the
   machine has while working, set by the engine and undone when it stops. Its
   other properties (`facing`) stay as they are. A pump or outlet works
-  while it moves fluid.
+  while it moves fluid, unless it has `recipes`, or `burns` fuel and has no
+  `energy.use`: then it works while it runs a recipe or burns.
 - **`sound`**: a [sound](#sounds-1) it makes while it works, looped from
   where it is (see [Looped sounds](#looped-sounds)). It needs an
   `active_state`, which is how everyone sees it's working.

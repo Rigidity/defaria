@@ -737,9 +737,10 @@ fn a_slow_burner_with_a_full_buffer_doesnt_blink() {
     let kindling = content().default_item("test:kindling").unwrap();
     put(&mut app, OVEN_AT, "fuel", kindling, 5);
     ticks(&mut app, 8);
-    // A tick of burning makes 5 J, every fourth tick: 25 W.
+    // A tick of burning makes 5 J, every fourth tick: 25 W. After
+    // each there's room for 2 J more, and for 7 J by the next.
     let mut energy = app.world_mut().get_mut::<EnergyBuffer>(e).unwrap();
-    energy.stored = energy.capacity - 7;
+    energy.stored = energy.capacity - 2;
     for tick in 0..40 {
         let mut energy = app.world_mut().get_mut::<EnergyBuffer>(e).unwrap();
         energy.drain(crate::network::per_tick(25, tick));

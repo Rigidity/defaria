@@ -134,9 +134,9 @@ pub fn run_recipes(
     for (block, mut progress, slots, tanks, energy, active, speed) in &mut machines {
         let ticks = clock.work(speed);
         if ticks == 0 {
-            // Between a slow machine's ticks of work it's as active as it
-            // was, said again over what else says so (its pump);
-            // a stopped one isn't, however far its recipe got.
+            // Between a slow machine's ticks of work it's active while it
+            // has a recipe under way; a stopped one isn't, however far its
+            // recipe got.
             let stopped = speed.is_some_and(|speed| speed.is_stopped());
             if let Some(mut active) = active {
                 active.set_if_neq(MachineActive(!stopped && progress.recipe.is_some()));

@@ -540,7 +540,7 @@ fn a_slow_burning_pump_doesnt_blink() {
             "blocks/steam_pump.json5",
             r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" },
                  properties: { facing: ["north", "south", "east", "west"] },
-                 machine: { facing: "facing", pump: { rate: 1, reach: 8 },
+                 machine: { facing: "facing", pump: { rate: 3, reach: 8 },
                             tanks: { fluid: { capacity: 1 } }, slots: { fuel: 1 },
                             energy: { capacity: 10000 }, burns: { stat: "fuel", power: 100 } } }"#,
         ),
@@ -565,7 +565,9 @@ fn a_slow_burning_pump_doesnt_blink() {
     let mut slots = app.world_mut().get_mut::<Slots>(entity).unwrap();
     slots.0[0].insert(&content, ItemStack::new(kindling, 1));
     run(&mut app, 1.0);
-    for tick in 0..12 {
+    // Two seconds: some of the ticks it tries to pump on aren't ones it
+    // burns on.
+    for tick in 0..40 {
         app.update();
         assert!(active_at(&app, at), "tick {tick}");
     }
