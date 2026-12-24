@@ -794,6 +794,29 @@ pub struct BlockShapeDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "categories"))]
     pub category: Option<String>,
+    /// How each block is cut into it. Left out, only recipes of their own
+    /// make its blocks.
+    #[serde(default)]
+    pub recipe: Option<ShapeRecipeDef>,
+}
+
+/// A shape's `recipe`: every block the shape is made from is cut into it
+/// this way, each combination of materials into the same. A recipe file
+/// that also makes one of its blocks from the block it's cut from replaces
+/// it there, for the tags they share (unless the file's is `hidden`).
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ShapeRecipeDef {
+    /// Who makes it, as a recipe's: `hand` for the player.
+    pub tags: OneOrMany,
+    /// How many of the block it takes. Default 1.
+    #[serde(default)]
+    pub takes: Option<u32>,
+    /// How many of the shape's blocks it makes. Default 1.
+    #[serde(default)]
+    pub makes: Option<u32>,
+    /// How long it takes, in seconds.
+    pub time: f32,
 }
 
 /// Some of an item, as a block drops it or a recipe gives it: `count` of
@@ -3247,8 +3270,9 @@ pub struct ItemDef {
     /// where that isn't what every item sounds like.
     #[serde(default)]
     pub sounds: ItemSoundsDef,
-    /// Recipe files (ids, every combination of their materials) that
-    /// analysing it teaches: using it (right click) learns them.
+    /// Recipes that analysing it teaches: using it (right click) learns
+    /// them. Each is a recipe file's id, for every combination of its
+    /// materials, or a block a shape's `recipe` makes (`slab(planks)`).
     #[serde(default)]
     #[schemars(extend("x-ref" = "recipes"))]
     pub teaches: Vec<String>,

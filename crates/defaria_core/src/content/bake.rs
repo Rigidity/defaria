@@ -30,7 +30,8 @@ mod texture;
 mod when;
 
 /// Item `id`'s `teaches`: the recipes of each recipe file it names (in
-/// mod `namespace`), each of which must be one. Using an item that
+/// mod `namespace`), or shape's block (`slab(stone)`), each of which must
+/// be one. Using an item that
 /// teaches analyses it, so it can't also place a block, be eaten, or have
 /// a script or an action of its own on use.
 fn teaches(
@@ -572,6 +573,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             Err(error) => report(&def.file, Err(error)),
         }
     }
+    shape::add_shape_recipes(&defs, &mut content, &mut report);
     for def in &defs.items {
         report(
             &def.file,

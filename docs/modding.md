@@ -1941,6 +1941,8 @@ every other mod's blocks, without either listing the other's:
     },
   },
   model: "slab_{half}",
+  // How a block is cut into it: one into two, by hand, in half a second.
+  recipe: { tags: "hand", takes: 1, makes: 2, time: 0.5 },
 }
 
 // blocks/planks.json5 (in part)
@@ -1980,6 +1982,22 @@ tags: ["cuttable"],
   its variants'). The shape's
   models and rules are the shape's mod's; the textures and materials
   are the block's.
+- **`recipe`** cuts each block into the shape, as a [recipe](#recipes)
+  would: by whoever makes its `tags`, `takes` of the block (default 1)
+  into `makes` of the shape's (default 1), in `time` seconds. Each
+  material makes its own (oak planks make oak slabs), whatever the
+  block's `shaped: false` properties. So a block another mod tags
+  `cuttable` can be cut without a recipe of its own. It takes nothing but
+  the block: for anything else (energy, say), or for one block to be cut
+  another way, write a recipe file that gives the shaped block
+  (`slab(planks)`). A file that makes it from the same block replaces the
+  shape's recipe for the items it gives and the tags it shares; one with
+  other tags, one that makes it from something else (a slab turned on its
+  side) or only by `chance`, and a `hidden` one are more ways to make it. Left out, a shape's
+  blocks have only the recipes files give them. The recipe's id is its block's
+  (`defaria:slab(defaria:planks)[wood=defaria:oak]`), which is how an
+  item `teaches` it: `teaches: ["slab(planks)"]`. If files replace it for
+  every material, there's none with that id to teach: name the files.
 - Only a plain block can be shaped: not a fluid, a conduit or a machine,
   not `replaceable`, and with no `block_entity`, `script`, `support`,
   `parts` or property the engine sets. Each block a shape can't be made
@@ -2231,7 +2249,7 @@ its left edge, in the fluid's color, and says what it holds in its
 tooltip. A container acts on the containers in the inventory, in
 creative too; the hotbar names the kind, and the click picks which one.
 
-`teaches` lists recipe files that analysing the item teaches, for
+`teaches` lists recipes that analysing the item teaches, for
 [hidden recipes](#crafting).
 
 `script` names a [Luau script](scripting.md) whose `on_use` hook runs
@@ -2533,6 +2551,10 @@ Each combination is its own recipe, with an id of the file's and its
 materials: `defaria:smelt_ore[ore=defaria:iron]`. A recipe none of whose
 combinations work is an error.
 
+Slabs, stairs and the like need no recipes of their own: their
+[shape](#shapes)'s `recipe` makes one for each block and material. Those
+come after every mod's files, in load order.
+
 Once everything has loaded, a recipe machine that can't run any recipe
 with its tags is an error naming the block and why for each recipe:
 none with them at all, items or fluids with no input or output slot group or
@@ -2589,7 +2611,8 @@ only analysing an item that teaches it does, or a script
 ([`player:learn`](scripting.md#players-and-items)). That's for extra or
 shortcut recipes ruins and wrecks hold, never ones the game needs. An
 item teaches recipes with **`teaches`**, a list of recipe files (every
-combination of their materials):
+combination of their materials) and of blocks a shape's `recipe` makes
+(`slab(planks)`):
 
 ```json5
 // recipes/split_planks.json5: six planks from a log rather than four.

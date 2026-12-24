@@ -22,4 +22,6 @@
     { when: { facing: "west" }, rotate: [0, 90, 0] },
     { when: { facing: "east" }, rotate: [0, 270, 0] },
   ],
+  // Three blocks cut into four, by hand: a stair is three quarters of one.
+  recipe: { tags: "hand", takes: 3, makes: 4, time: 1 },
 }

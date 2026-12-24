@@ -314,7 +314,11 @@ pub fn uses_in(file: &FileRef, schema: Node, value: &Json) -> Vec<Use> {
             key,
             patch: false,
         };
-        let shaped = matches!(kind, RefKind::Def(DefKind::Blocks | DefKind::Items));
+        // A recipe a shape makes has the id of the block it gives.
+        let shaped = matches!(
+            kind,
+            RefKind::Def(DefKind::Blocks | DefKind::Items | DefKind::Recipes)
+        );
         match shaped_parts(text).filter(|_| shaped) {
             Some((shape, block)) => {
                 let span = |part: &str| {
@@ -591,6 +595,12 @@ mod tests {
             }"#,
         )
         .unwrap();
+        // The recipe a shape makes is a use of the shape and the block.
+        std::fs::write(
+            root.join("fixture/items/probe3.json5"),
+            r#"{ texture: "stick", teaches: ["slab(stone)"] }"#,
+        )
+        .unwrap();
         let index = RefIndex::build(&Project::scan(&root), &BTreeMap::new());
         let paths = |file: &str, target: &str| -> Vec<String> {
             index
@@ -627,6 +637,9 @@ mod tests {
             [".goals[0].mine.block"]
         );
         assert_eq!(paths(prospect, "clues/plaque.json5"), [".goals[1].clue"]);
+        let probe3 = "items/probe3.json5";
+        assert_eq!(paths(probe3, "shapes/slab.json5"), [".teaches[0]"]);
+        assert_eq!(paths(probe3, "blocks/stone.json5"), [".teaches[0]"]);
         std::fs::remove_dir_all(root).unwrap();
     }
 
