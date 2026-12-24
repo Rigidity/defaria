@@ -31,7 +31,7 @@
 //! Nothing is made or lost: an item is taken out of one slot as it's
 //! spawned and put in another as it's despawned, or dropped.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 use bevy::{
     math::DVec3,
@@ -44,13 +44,15 @@ use crate::{
     dropped_item::drop_item,
     machine::MachinePorts,
     network::Networks,
-    save::player::ItemNames,
     streaming::{ChunkUnloaded, ChunksSaving, SavedEntities},
 };
 use defaria_core::{
     block_entity::Value,
     content::{Content, Direction, Solver},
-    inventory::ItemStack,
+    inventory::{
+        ItemStack,
+        saved::{load_stack, save_stack},
+    },
     machine::Slots,
     network::TICKS_PER_SECOND,
     replication::{Kind, Replicated},
@@ -585,10 +587,9 @@ pub(super) fn record_carried(
     if saving.unloading.is_empty() && !saving.loaded {
         return;
     }
-    let names = ItemNames::new(&content);
     let mut by_chunk: HashMap<IVec3, Vec<SavedEntity>> = HashMap::new();
     for item in &carried {
-        let Some(data) = save(&names, item) else {
+        let Some(data) = save(&content, item) else {
             continue;
         };
         let chunk = ChunkCoord::split(item.tube).0.0;
@@ -629,14 +630,14 @@ fn read_ivec(value: Option<&Value>) -> Option<IVec3> {
     (xyz.len() == 3).then_some(IVec3::new(n(0)?, n(1)?, n(2)?))
 }
 
-/// An item in a tube's saved form: what it is, where and where it's
-/// going (its path is worked out again).
-fn save(names: &ItemNames, item: &Carried) -> Option<Value> {
-    let mut table = BTreeMap::new();
-    table.insert(
-        "item".into(),
-        Value::Text(names.name(item.stack.item)?.to_owned()),
-    );
+/// An item in a tube's saved form: its stack's ([`save_stack`]) but for
+/// the count, which is always one, with where it is and where it's going
+/// (its path is worked out again).
+fn save(content: &Content, item: &Carried) -> Option<Value> {
+    let Some(Value::Table(mut table)) = save_stack(content, &item.stack) else {
+        return None;
+    };
+    table.remove("count");
     table.insert("tube".into(), ivec(item.tube));
     table.insert("behind".into(), ivec(item.behind));
     table.insert("along".into(), Value::Float(item.along.into()));
@@ -650,25 +651,20 @@ fn save(names: &ItemNames, item: &Carried) -> Option<Value> {
 
 /// An item in a tube from its saved form; `None` (with a warning) for one
 /// that can't be read or whose item no mod defines.
-fn load(names: &ItemNames, data: &Value) -> Option<Carried> {
+fn load(content: &Content, data: &Value) -> Option<Carried> {
     let Value::Table(table) = data else {
         warn!("dropped a saved item in a tube that isn't a table");
         return None;
     };
-    let name = match table.get("item") {
-        Some(Value::Text(name)) => name.as_str(),
-        _ => {
-            warn!("dropped a saved item in a tube that doesn't say what it is");
-            return None;
-        }
-    };
-    let Some(item) = names.item(name) else {
-        warn!("dropped a saved `{name}` in a tube: no mod defines it");
+    let mut stack = table.clone();
+    stack.insert("count".into(), Value::Int(1));
+    let Some(Some(stack)) = load_stack(content, &Value::Table(stack), "a tube") else {
+        warn!("dropped a saved item in a tube that can't be read, or that no mod defines");
         return None;
     };
     let (Some(tube), Some(behind)) = (read_ivec(table.get("tube")), read_ivec(table.get("behind")))
     else {
-        warn!("dropped a saved `{name}` in a tube that doesn't say where it is");
+        warn!("dropped a saved item in a tube that doesn't say where it is");
         return None;
     };
     let along = match table.get("along") {
@@ -692,7 +688,7 @@ fn load(names: &ItemNames, data: &Value) -> Option<Carried> {
         _ => None,
     };
     Some(Carried {
-        stack: ItemStack::one(item),
+        stack,
         tube,
         behind,
         along,
@@ -717,13 +713,12 @@ pub(super) fn spawn_saved_carried(
     if !saved.0.iter().any(|entity| entity.kind == KIND) {
         return;
     }
-    let names = ItemNames::new(&content);
     for entity in std::mem::take(&mut saved.bypass_change_detection().0) {
         if entity.kind != KIND {
             saved.bypass_change_detection().0.push(entity);
             continue;
         }
-        if let Some(item) = load(&names, &entity.data) {
+        if let Some(item) = load(&content, &entity.data) {
             // Saved again as the chunk next saves; kept until then.
             saved.bypass_change_detection().0.push(entity);
             spawn_carried(&mut commands, item);

@@ -1441,7 +1441,8 @@ For a matcher or a rule:
   or replaced, by anyone: a player, a script, flowing fluid), it breaks,
   on the same frame, and so does anything resting on it in turn. A
   player who mines that block in survival gets its item too, if it
-  fits; broken any other way, it gives nothing, unless it says
+  fits, and a script's `block:destroy({ drops = true })` leaves it lying
+  there; broken any other way, it gives nothing, unless it says
   `drops_unsupported`, below. A block a script or a
   scenario's `fill` puts where it can't rest breaks the same way, once
   the commands of that frame have run (so a later `fill` on the same

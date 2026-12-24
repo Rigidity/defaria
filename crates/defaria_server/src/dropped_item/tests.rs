@@ -2,7 +2,7 @@
 //! picked up by using them, going after their lifetime, and being saved
 //! with their chunk.
 
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 use bevy::{ecs::system::RunSystemOnce, math::DVec3, time::TimeUpdateStrategy};
 
@@ -10,6 +10,7 @@ use super::*;
 use crate::testing::{HOME, move_loader, world_app};
 use defaria_core::{
     content::{ItemState, block, fixture},
+    inventory::model::ItemData,
     testing::temp_folder,
     world::Voxels,
 };
@@ -369,6 +370,12 @@ fn items_are_saved_with_their_chunk() {
     fluid.data = ItemData::holding("fixture:water", 500);
     let mut worn = ItemStack::one(fixture().default_item("fixture:pickaxe").unwrap());
     worn.data.wear = 12;
+    // A unique item's own data, as a script (or `player:give`) left it.
+    let sword = fixture().default_item("fixture:sword").unwrap();
+    let mut written = ItemStack::one(sword);
+    let table = BTreeMap::from([("title".to_string(), Value::Text("First".into()))]);
+    written.data.set_table(fixture(), sword, table);
+    assert!(written.data.table.is_some());
     {
         let mut app = app(Some(&folder));
         drop(
@@ -378,9 +385,10 @@ fn items_are_saved_with_their_chunk() {
         );
         drop(&mut app, fluid.clone(), DVec3::new(10.5, 45.0, 10.5));
         drop(&mut app, worn.clone(), DVec3::new(12.5, 45.0, 4.5));
+        drop(&mut app, written.clone(), DVec3::new(6.5, 45.0, 10.5));
         frames(&mut app, 30);
         let before = items(&mut app);
-        assert_eq!(before.len(), 3);
+        assert_eq!(before.len(), 4);
         move_loader(&mut app, away);
         assert!(items(&mut app).is_empty(), "gone with the chunk");
         move_loader(&mut app, HOME);
@@ -394,11 +402,15 @@ fn items_are_saved_with_their_chunk() {
         .folder(Some(&folder))
         .build();
     let after = items(&mut app);
-    assert_eq!(after.len(), 3, "after a restart");
+    assert_eq!(after.len(), 4, "after a restart");
     assert!(after.iter().any(|(_, stack)| *stack == fluid));
     assert!(
         after.iter().any(|(_, stack)| *stack == worn),
         "its wear kept"
+    );
+    assert!(
+        after.iter().any(|(_, stack)| *stack == written),
+        "its data kept"
     );
     assert!(
         after

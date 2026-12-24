@@ -1146,6 +1146,16 @@ fn save_on_exit(
     info!("saved the world ({written} regions written)");
 }
 
+/// Whether a save asked for ([`SaveNow`]) hasn't started, or one is still
+/// being written to disk, in the background. For tests that read the
+/// files.
+#[cfg(any(test, feature = "test-support"))]
+pub fn is_saving(world: &World) -> bool {
+    let writing =
+        (world.resource::<Chunks>().flush.as_ref()).is_some_and(|task| !task.is_finished());
+    writing || world.resource::<SaveNow>().chunks
+}
+
 /// Blocks until every chunk load started so far has finished, so the
 /// next update picks them all up, as if the background threads always
 /// kept up. For tests whose answer shouldn't depend on how fast the

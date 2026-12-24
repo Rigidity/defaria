@@ -4,7 +4,7 @@
 
 use crate::{
     block_edit::DropRng,
-    dropped_item::drop_item,
+    dropped_item::drop_block,
     simulation::{ChunkThawed, FrozenChunks},
 };
 use bevy::{
@@ -14,7 +14,6 @@ use bevy::{
 use defaria_core::{
     content::{BlockState, Content, Feature, MAX_TREE_REACH, MAX_TRUNK},
     day::WorldTime,
-    inventory::ItemStack,
     perlin::splitmix64,
     world::{Chunk, ChunkCoord, Stem, TreeChange, VoxelChanged, Voxels},
 };
@@ -272,14 +271,7 @@ fn decay(
             continue;
         };
         voxels.set(pos, BlockState::AIR);
-        for (item, count) in content.roll_drops(state, &mut rng.0) {
-            drop_item(
-                &mut commands,
-                ItemStack::new(item, count),
-                pos.as_dvec3() + 0.5,
-                default(),
-            );
-        }
+        drop_block(&mut commands, &content, pos, state, &mut rng.0);
     }
 }
 

@@ -14,17 +14,24 @@ use bevy::prelude::*;
 use mlua::{Lua, MultiValue, Table};
 
 pub use machine::{EnergyRef, MachineRef, SlotsRef, TankRef};
-pub(super) use player::plugin;
 pub use player::{PlayerAction, PlayerActions, ScriptPlayers};
 pub use value::{MAX_DATA_BYTES, table_from_lua};
 pub use world::{ScriptWorld, WorldCall};
 
+use crate::block_edit::DropRng;
 use defaria_core::{
     content::{Content, Direction, ItemState},
+    effect::BlockEffect,
     game_mode::GameMode,
     identity::PlayerId,
     script::api::{BlockRef, Op, current_serial, world_op},
 };
+
+pub(super) fn plugin(app: &mut App) {
+    player::plugin(app);
+    // Mining's too, which apps with scripts may not have.
+    app.init_resource::<DropRng>().add_message::<BlockEffect>();
+}
 
 /// The handle a hook on the block at `pos` gets: a [`MachineRef`] for a
 /// machine, a [`BlockRef`] for anything else.

@@ -70,6 +70,8 @@ pub enum Op {
     Players,
     PlaceFeature,
     Find,
+    Drop,
+    Destroy,
     // A machine's own handle's, in its own hooks, which only the server
     // makes (`defaria_server::script::api::machine`).
     Active,
@@ -91,7 +93,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 42] = [
+    const ALL: [Op; 44] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
@@ -118,6 +120,8 @@ impl Op {
         Op::Players,
         Op::PlaceFeature,
         Op::Find,
+        Op::Drop,
+        Op::Destroy,
         Op::Active,
         Op::SetActive,
         Op::Ports,
@@ -156,6 +160,8 @@ impl Op {
                     | Op::Player
                     | Op::Players
                     | Op::PlaceFeature
+                    | Op::Drop
+                    | Op::Destroy
             )
     }
 
@@ -172,6 +178,8 @@ impl Op {
             Op::Player => "a player's methods",
             Op::Players => "world.players",
             Op::PlaceFeature => "world.place_feature",
+            Op::Drop => "world.drop",
+            Op::Destroy => "block:destroy",
             _ => "a machine's handle",
         }
     }
@@ -705,6 +713,18 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
             let pos = super::block::position(lua, MultiValue::from_vec(vec![Value::Vector(pos)]))?;
             world_op(lua, current_serial(lua), Op::PlaceFeature, pos, id)
         })?,
+    )?;
+    table.raw_set(
+        "drop",
+        lua.create_function(
+            |lua, (id, at, count, properties, data): (Value, Value, Value, Value, Value)| {
+                let at = super::block::place(at)?;
+                let voxel = at.floor().as_ivec3();
+                let at = mlua::Vector::new(at.x, at.y, at.z);
+                let args = (at, id, count, properties, data);
+                world_op(lua, current_serial(lua), Op::Drop, voxel, args)
+            },
+        )?,
     )?;
     table.raw_set(
         "find",

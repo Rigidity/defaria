@@ -94,9 +94,10 @@ pub enum PlayerAction {
     HeatTool(f32),
 }
 
-/// The most `give` puts in at once: a unique item is an entry per copy,
-/// so a bigger count could take all the server's memory.
-const MAX_GIVE: u32 = 1 << 16;
+/// The most of an item a script makes at once (`give`, `world.drop`): a
+/// unique item is an entry per copy in an inventory, so a bigger count
+/// could take all the server's memory.
+const MAX_NEW_ITEMS: u32 = 1 << 16;
 
 /// The longest a damage's cause may be, in characters: it's part of the
 /// death message everyone's told.
@@ -268,26 +269,8 @@ impl ScriptPlayers<'_, '_> {
                 Value::Table(table)
             }
             "give" => {
-                let id = arg();
-                let count = count(lua, arg())?;
-                let properties = arg();
-                let data: Option<mlua::Table> = lua.unpack(arg())?;
-                if count > MAX_GIVE {
-                    return Err(mlua::Error::runtime(format!(
-                        "`player:give` gives at most {MAX_GIVE} at once"
-                    )));
-                }
-                let item = item_state(lua, content, id, arg_values(lua, properties)?.as_ref())?;
-                let mut stack = ItemStack::new(item, count);
-                if let Some(data) = data {
-                    if !defaria_core::inventory::model::is_unique(content, item) {
-                        return Err(mlua::Error::runtime(
-                            "`player:give`: only a unique item has `data`",
-                        ));
-                    }
-                    let table = super::table_from_lua(&data, "item.data")?;
-                    stack.data.set_table(content, item, table);
-                }
+                let stack = new_stack(lua, content, "player:give", arg)?;
+                let count = stack.count;
                 let mut inventory = inventory.ok_or_else(no_inventory)?;
                 let refused = inventory.add(content, stack);
                 Value::Integer((count - refused.map_or(0, |stack| stack.count)) as i64)
@@ -405,6 +388,38 @@ fn clue_index(content: &Content, id: &str, method: &str) -> mlua::Result<usize> 
     content
         .clue_index(id)
         .ok_or_else(|| mlua::Error::runtime(format!("`player:{method}`: there's no clue `{id}`")))
+}
+
+/// The items a script makes with `what` (`player:give`), from its
+/// arguments: an item's id, how many, the properties set and, for a unique
+/// item, its `data`.
+pub(super) fn new_stack(
+    lua: &Lua,
+    content: &Content,
+    what: &str,
+    mut arg: impl FnMut() -> Value,
+) -> mlua::Result<ItemStack> {
+    let id = arg();
+    let count = count(lua, arg())?;
+    let properties = arg();
+    let data: Option<Table> = lua.unpack(arg())?;
+    if count > MAX_NEW_ITEMS {
+        return Err(mlua::Error::runtime(format!(
+            "`{what}` takes at most {MAX_NEW_ITEMS} at once"
+        )));
+    }
+    let item = item_state(lua, content, id, arg_values(lua, properties)?.as_ref())?;
+    let mut stack = ItemStack::new(item, count);
+    if let Some(data) = data {
+        if !defaria_core::inventory::model::is_unique(content, item) {
+            return Err(mlua::Error::runtime(format!(
+                "`{what}`: only a unique item has `data`"
+            )));
+        }
+        let table = super::table_from_lua(&data, "item.data")?;
+        stack.data.set_table(content, item, table);
+    }
+    Ok(stack)
 }
 
 fn no_inventory() -> mlua::Error {
