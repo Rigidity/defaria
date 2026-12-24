@@ -5126,7 +5126,8 @@ fog (whose falloff tinted it red).
 It isn't in the way of placing a block, as players are: the block goes
 where it lies, and it comes out on top of that, or of what's stacked on
 it, so filling a tunnel sends what lay in it up through the rock. Putting
-it out at the nearest open side instead would keep it at hand. One
+it out at the nearest open side instead would keep it at hand. (A block
+beside it that only its edge is in does push it aside.) One
 reaching into a chunk that isn't loaded holds still until it is.
 
 **Shortcut.** Every replicated entity goes in every snapshot, twenty a

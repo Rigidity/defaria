@@ -565,3 +565,37 @@ fn an_item_doesnt_rise_into_an_unloaded_chunk() {
     let now = items(&mut app)[0].0;
     assert!((now.y - 16.0).abs() < 1e-3, "on top of the block: {now}");
 }
+
+/// Walls built beside one that reaches a little into them push it aside,
+/// rather than up through what's over it; one placed over it puts it on
+/// top.
+#[test]
+fn an_item_only_rises_out_of_a_block_over_its_middle() {
+    let set = |app: &mut App, blocks: &[IVec3]| {
+        let entity = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(IVec3::ZERO));
+        let mut chunk = app.world_mut().get_mut::<Chunk>(entity.unwrap()).unwrap();
+        for pos in blocks {
+            chunk.put(*pos, block("stone"));
+        }
+    };
+    // In a tunnel two high, over the edges of both blocks beside it.
+    let mut app = one_chunk(DVec3::new(8.95, 4.0, 8.05));
+    let roof: Vec<IVec3> = (6..16).map(|y| IVec3::new(8, y, 8)).collect();
+    set(&mut app, &roof);
+    let walls = [(9, 8), (8, 7), (9, 7)].map(|(x, z)| [4, 5].map(|y| IVec3::new(x, y, z)));
+    set(&mut app, walls.as_flattened());
+    frames(&mut app, 30);
+    let now = items(&mut app)[0].0;
+    let beside = DVec3::new(9.0 - SIZE / 2.0, 4.0, 8.0 + SIZE / 2.0);
+    assert!(now.distance(beside) < 1e-3, "beside the walls: {now}");
+
+    let mut app = one_chunk(DVec3::new(8.95, 4.0, 8.05));
+    set(&mut app, &[IVec3::new(8, 4, 8)]);
+    frames(&mut app, 30);
+    let now = items(&mut app)[0].0;
+    let on_top = DVec3::new(8.95, 5.0, 8.05);
+    assert!(now.distance(on_top) < 1e-3, "on the block: {now}");
+}

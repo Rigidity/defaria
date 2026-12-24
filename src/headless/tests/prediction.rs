@@ -3,18 +3,19 @@
 //! when the server moves the player itself the client follows, gliding;
 //! and a block the server won't place goes again.
 
-use bevy::{ecs::system::RunSystemOnce, prelude::*};
+use bevy::{ecs::system::RunSystemOnce, math::DVec3, prelude::*};
 use defaria_client::{
     edit_prediction::PredictedEdits,
     prediction::{Correction, Prediction},
 };
 use defaria_core::{
-    content::{BlockState, Content, block},
+    content::{BlockState, Content, block, fixture},
+    inventory::ItemStack,
     physics::Body,
     player::LocalPlayer,
     world::Voxels,
 };
-use defaria_server::server::PlayerInputs;
+use defaria_server::{dropped_item::drop_item, server::PlayerInputs};
 
 use crate::headless::{Conditions, Multiplayer, test_multiplayer, test_multiplayer_over};
 
@@ -191,6 +192,32 @@ fn a_placed_block_shows_at_once() {
     assert_eq!(voxel(&mut game.server, placed), Some(block("stone")));
     assert_eq!(voxel(&mut game.clients[0], placed), Some(block("stone")));
     assert_eq!(edits(&game, 0), (0, 0));
+}
+
+/// A block goes where a dropped item lies, at once and on the server,
+/// and the item comes out on top of it.
+#[test]
+fn a_block_is_placed_over_an_item() {
+    let (mut game, placed) = over_a_stone();
+    // Beside where the player's looking, so it isn't the item that's used.
+    let at = placed.as_dvec3() + DVec3::new(0.2, 0.0, 0.5);
+    let lamp = ItemStack::one(fixture().default_item("fixture:lamp").unwrap());
+    let world = game.server.world_mut();
+    let item = drop_item(&mut world.commands(), lamp, at, DVec3::ZERO);
+    world.flush();
+    game.run(0, "wait 30");
+    let lies = |game: &Multiplayer| game.server.world().get::<Body>(item).unwrap().position;
+    assert!(lies(&game).distance(at) < 1e-3, "{}", lies(&game));
+    game.run(0, "hold MouseRight 1\nwait 1");
+    assert_eq!(voxel(&mut game.clients[0], placed), Some(block("stone")));
+    assert_eq!(voxel(&mut game.server, placed), Some(BlockState::AIR));
+    assert_eq!(edits(&game, 0).0, 1, "waiting for the server");
+    game.run(0, "wait 30");
+    assert_eq!(voxel(&mut game.server, placed), Some(block("stone")));
+    assert_eq!(voxel(&mut game.clients[0], placed), Some(block("stone")));
+    assert_eq!(edits(&game, 0), (0, 0), "not rolled back");
+    let on_top = at + DVec3::Y;
+    assert!(lies(&game).distance(on_top) < 1e-3, "{}", lies(&game));
 }
 
 /// A block placed where the server won't have it (another player stands
