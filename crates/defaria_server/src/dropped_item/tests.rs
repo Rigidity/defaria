@@ -24,6 +24,12 @@ fn app(folder: Option<&std::path::Path>) -> App {
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
         50,
     )));
+    // The world settled in real time, which leaves part of a physics step
+    // over, a different part each run. Dropping it makes the same frames
+    // run the same steps every time.
+    app.world_mut()
+        .resource_mut::<Time<Fixed>>()
+        .discard_overstep(Duration::MAX);
     app.world_mut()
         .run_system_once(|mut voxels: Voxels| {
             for x in 0..16 {
