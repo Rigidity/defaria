@@ -72,7 +72,8 @@ pub struct Layout {
     pub blocks: Vec<IVec3>,
     /// The voxels of its cabin's air; none if it isn't closed in.
     pub cabin: Vec<IVec3>,
-    /// Voxels that, filled, would close the cabin.
+    /// Voxels that, filled, would close the cabin: air, or a block that
+    /// leaves a side open, such as a slab.
     pub gaps: Vec<IVec3>,
     /// Blocks outside the space that are joined to the ship.
     pub in_the_way: Vec<IVec3>,
@@ -372,7 +373,7 @@ impl Air<'_> {
         (0..way.len()).rev().find_map(|i| {
             let pos = way[i];
             let along = pos - if i > 0 { way[i - 1] } else { seat };
-            if along == IVec3::ZERO || !self.space.contains(pos) || self.ship[self.space.index(pos)] {
+            if along == IVec3::ZERO || !self.space.contains(pos) {
                 return None;
             }
             let around = (Direction::ALL.iter())

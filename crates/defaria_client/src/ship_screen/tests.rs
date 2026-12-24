@@ -1,0 +1,161 @@
+use defaria_core::content::fixture;
+
+use super::*;
+
+/// The proposal's first ship, fuelled, at the fixture's home.
+fn stats() -> ShipStats {
+    ShipStats {
+        blocks: 50,
+        loose: 0,
+        hull: 71.0,
+        cargo: 16.0,
+        carried: 100.0,
+        lift: 300.0,
+        burn: 0.01,
+        fuel: 16.0,
+        fuel_room: 0.0,
+        fuel_weight: 1.0,
+        travellers: 1,
+        life_support: 1,
+    }
+}
+
+fn report(stats: ShipStats) -> ShipReport {
+    ShipReport {
+        problems: stats.problems(1.0),
+        stats: Some(stats),
+    }
+}
+
+fn pair(lines: &[Line], name: &str) -> (String, Tone) {
+    (lines.iter())
+        .find_map(|line| match line {
+            Line::Pair(left, right, tone) if left == name => Some((right.clone(), *tone)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no {name} in {lines:#?}"))
+}
+
+fn note(words: &str, tone: Tone) -> Line {
+    Line::Note(words.into(), tone)
+}
+
+#[test]
+fn a_ship_that_flies_says_where_to() {
+    let report = report(stats());
+    assert_eq!(
+        verdict(fixture(), &report),
+        ("Ready to fly".into(), Tone::Good)
+    );
+    let lines = lines(fixture(), &report);
+    assert!(!lines.contains(&Line::Heading("Fix first".into())));
+    let plain = |words: &str| (words.to_owned(), Tone::Plain);
+    assert_eq!(
+        pair(&lines, "Weight, of what it lifts here"),
+        plain("187 of 300")
+    );
+    assert_eq!(
+        pair(&lines, "Fuel, of what its tanks hold"),
+        plain("16,000 L of 16,000 L")
+    );
+    assert_eq!(
+        pair(&lines, "Travellers, of its life support"),
+        plain("1 of 1")
+    );
+    assert_eq!(
+        pair(&lines, "Rock World"),
+        ("5,610 L of fuel".into(), Tone::Good)
+    );
+    assert_eq!(
+        pair(&lines, "Masses"),
+        ("78,540 L of fuel".into(), Tone::Bad)
+    );
+    // (78.54 − 16) ÷ (1 − 0.42) blocks, none of which its tanks hold.
+    let short = "  107,828 L short: add tanks for 107,828 L of it";
+    assert_eq!(lines.last(), Some(&note(short, Tone::Bad)));
+}
+
+#[test]
+fn what_is_short_is_said_in_plain_words() {
+    let heavy = report(ShipStats {
+        lift: 150.0,
+        hull: 67.0,
+        travellers: 2,
+        ..stats()
+    });
+    let (words, _) = verdict(fixture(), &heavy);
+    assert_eq!(words, "Can't fly");
+    let lines = lines(fixture(), &heavy);
+    let first = [
+        Line::Heading("Fix first".into()),
+        note("33 too heavy: add a thruster or unload", Tone::Bad),
+        note(
+            "Life support for 1, but 2 would travel: add more",
+            Tone::Bad,
+        ),
+    ];
+    assert_eq!(lines[..3], first);
+    assert_eq!(
+        pair(&lines, "Weight, of what it lifts here"),
+        ("183 of 150".into(), Tone::Bad)
+    );
+}
+
+/// Being stuck there is a warning: it still flies.
+#[test]
+fn not_coming_back_is_a_warning() {
+    let report = report(ShipStats {
+        fuel: 6.0,
+        fuel_room: 10.0,
+        ..stats()
+    });
+    let (words, _) = verdict(fixture(), &report);
+    assert_eq!(words, "Ready to fly");
+    let lines = lines(fixture(), &report);
+    let warned = lines.iter().any(|line| {
+        matches!(line, Line::Note(words, Tone::Warning)
+            if words.starts_with("  Warning: it couldn't come back as it is: it'd be"))
+    });
+    assert!(warned, "{lines:#?}");
+}
+
+#[test]
+fn an_empty_ship_needs_fuel() {
+    let report = report(ShipStats {
+        fuel: 0.0,
+        cargo: 0.0,
+        fuel_room: 16.0,
+        loose: 3,
+        ..stats()
+    });
+    let (words, _) = verdict(fixture(), &report);
+    assert_eq!(words, "Needs fuel");
+    let lines = lines(fixture(), &report);
+    // 171 × 0.03 ÷ (1 − 0.03).
+    assert!(lines.contains(&note("  5,289 L short", Tone::Bad)), "{lines:#?}");
+    let loose = "3 other blocks here aren't joined to the seat, and would stay";
+    assert!(lines.contains(&note(loose, Tone::Warning)));
+}
+
+/// With no ship to add up, only what's wrong is said.
+#[test]
+fn a_pad_with_no_ship_says_only_why() {
+    let report = ShipReport {
+        problems: vec![Problem::NoSeat],
+        stats: None,
+    };
+    assert_eq!(
+        lines(fixture(), &report),
+        [
+            Line::Heading("Fix first".into()),
+            note(&problem_words(&Problem::NoSeat), Tone::Bad),
+        ]
+    );
+}
+
+#[test]
+fn weights_never_read_as_lifted_when_they_are_not() {
+    assert_eq!((up(150.4), down(150.4)), ("151".into(), "150".into()));
+    // What adding up floats leaves over isn't a unit.
+    assert_eq!((up(150.0001), down(149.9999)), ("150".into(), "150".into()));
+}

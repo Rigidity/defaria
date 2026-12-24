@@ -1,0 +1,13 @@
+// The seat a ship is flown from: a ship is what's joined to its one seat,
+// which has to be in a closed cabin.
+{
+  name: "Ship Seat",
+  description: "A ship is what's joined to its seat, which needs a closed cabin",
+  model: "defaria:slab_bottom",
+  textures: { all: "ship_seat" },
+  ship: { seat: true },
+  hardness: 1,
+  made_of: "defaria:iron",
+  weight: 4,
+  category: "defaria:machines",
+}

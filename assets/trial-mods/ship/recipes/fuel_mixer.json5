@@ -1,0 +1,10 @@
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "defaria:machine_casing" },
+    { item: "defaria:ingot", when: { metal: "copper" }, count: 2 },
+    { item: "defaria:pipe", count: 2 },
+  ],
+  outputs: [{ item: "fuel_mixer" }],
+  time: 3,
+}

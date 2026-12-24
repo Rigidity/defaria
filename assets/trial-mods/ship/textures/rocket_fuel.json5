@@ -1,0 +1,5 @@
+// Until it has art of its own: water's ripples in amber.
+{
+  layers: [{ image: "defaria:water", material: "rocket_fuel" }],
+  animation: { frame_time: 0.15, scroll: 0.6 },
+}

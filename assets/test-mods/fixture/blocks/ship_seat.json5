@@ -1,0 +1,10 @@
+// The seat a ship is flown from, half a block high.
+{
+  name: "Ship Seat",
+  model: "slab_bottom",
+  textures: { all: "thatch" },
+  ship: { seat: true },
+  hardness: 1,
+  weight: 4,
+  category: "machines",
+}

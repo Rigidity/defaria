@@ -1,0 +1,207 @@
+//! Ships on launch pads through the whole game: building one, using its
+//! pad and seat, and what the screen says and outlines as it's built.
+
+use bevy::{prelude::*, ui::UiGlobalTransform, window::CursorGrabMode, window::CursorOptions};
+use defaria_client::{
+    ship_outline::ShipOutline,
+    ship_screen::{Line, ShipScreen, Tone},
+    ui::UiButton,
+};
+
+use crate::headless::{Script, run_more, settle, test_game};
+
+/// A 5 by 5 pad in the air in front of the player, with a sealed ship on
+/// it: a box of planks on two thrusters and a tank, with a seat, life
+/// support and a crate inside, two thousand litres of fuel, and the player
+/// looking down at the pad's near edge.
+fn game() -> App {
+    let mut app = test_game(Script::parse("camera 64.5 72.5 93.5 0 -55\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 58 66 80 70 80 95 air\n\
+         fill 62 70 88 66 70 92 launch_pad\n\
+         fill 62 72 88 66 75 92 planks\n\
+         fill 63 73 89 65 74 91 air\n\
+         fill 63 71 90 63 71 90 thruster\n\
+         fill 65 71 90 65 71 90 thruster\n\
+         fill 64 71 90 64 71 90 tank\n\
+         fill 64 73 90 64 73 90 ship_seat\n\
+         fill 63 73 89 63 73 89 crate\n\
+         fill 65 73 91 65 73 91 life_support\n\
+         wait 2\n\
+         put 64 71 90 fluid water 2\n\
+         wait 2\n\
+         hold MouseLeft 1\n\
+         wait 1",
+    );
+    app
+}
+
+fn is_open(app: &mut App) -> bool {
+    let mut screens = app.world_mut().query::<&ShipScreen>();
+    screens.iter(app.world()).count() > 0
+}
+
+fn lines(app: &mut App) -> Vec<Line> {
+    let mut lines = app.world_mut().query::<&Line>();
+    lines.iter(app.world()).cloned().collect()
+}
+
+fn says(app: &mut App, words: &str) -> bool {
+    lines(app).iter().any(|line| match line {
+        Line::Heading(text) | Line::Note(text, _) => text.contains(words),
+        Line::Pair(left, right, _) => left.contains(words) || right.contains(words),
+    })
+}
+
+fn text_shown(app: &mut App, words: &str) -> bool {
+    let mut texts = app.world_mut().query::<&Text>();
+    texts.iter(app.world()).any(|text| text.0 == words)
+}
+
+#[test]
+fn the_pad_shows_the_ship_as_it_is_built() {
+    let mut app = game();
+    run_more(&mut app, "hold MouseRight 1\nwait 5");
+    assert!(is_open(&mut app), "the screen didn't open");
+    let mut cursors = app.world_mut().query::<&CursorOptions>();
+    let cursor = cursors.single(app.world()).unwrap().grab_mode;
+    assert_eq!(cursor, CursorGrabMode::None);
+    assert!(!says(&mut app, "Fix first"), "{:#?}", lines(&mut app));
+    assert!(says(&mut app, "Rock World"));
+    assert!(says(&mut app, "2,000 L"));
+    assert!(text_shown(&mut app, "Launching isn't built yet"));
+    let outline = app.world().resource::<ShipOutline>();
+    assert!(!outline.ship.lines.is_empty());
+    assert!(outline.problems.lines.is_empty());
+
+    // A hole in the cabin, while it's open: said and outlined.
+    run_more(&mut app, "fill 66 74 90 66 74 90 air\nwait 40");
+    assert!(says(&mut app, "The cabin has a gap (outlined)"));
+    assert!(text_shown(&mut app, "Can't fly"));
+    let outline = app.world().resource::<ShipOutline>();
+    assert_eq!(outline.problems.lines.len(), 12);
+    let middle = outline.problems.lines.iter().map(|(a, b)| (a + b) / 2.0);
+    let middle = middle.sum::<Vec3>() / 12.0;
+    assert!(middle.distance(Vec3::new(66.5, 74.5, 90.5)) < 0.01);
+
+    // Something in its crate, as it's put there.
+    let weight = |app: &mut App| {
+        (lines(app).iter())
+            .find_map(|line| match line {
+                Line::Pair(name, words, _) if name.starts_with("Weight") => Some(words.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let before = weight(&mut app);
+    run_more(&mut app, "put 63 73 89 items stone 20\nwait 40");
+    assert_ne!(weight(&mut app), before);
+
+    // The outline stays once it closes, until its pad goes.
+    run_more(&mut app, "hold KeyE 1\nwait 3");
+    assert!(!is_open(&mut app));
+    assert!(app.world().resource::<ShipOutline>().shown());
+    run_more(&mut app, "fill 62 70 88 66 70 92 air\nwait 40");
+    assert!(!app.world().resource::<ShipOutline>().shown());
+}
+
+#[test]
+fn a_ship_over_its_pads_limit_is_refused() {
+    let mut app = game();
+    // The fixture's pad is good for 6 blocks high: these go to 7.
+    run_more(
+        &mut app,
+        "fill 64 76 90 64 77 90 planks\nwait 2\nhold MouseRight 1\nwait 5",
+    );
+    assert!(says(&mut app, "outside the pad's space"));
+    assert!(text_shown(&mut app, "Can't fly"));
+    let outline = app.world().resource::<ShipOutline>();
+    assert_eq!(outline.problems.lines.len(), 12);
+}
+
+/// The screen closes when its pad goes, and with a machine's opened in its
+/// place there's never both.
+#[test]
+fn the_screen_closes_with_its_pad() {
+    let mut app = game();
+    run_more(&mut app, "hold MouseRight 1\nwait 5");
+    assert!(is_open(&mut app));
+    run_more(&mut app, "fill 62 70 88 66 70 92 air\nwait 40");
+    assert!(!is_open(&mut app));
+}
+
+/// Everything's in the window, words aren't squashed onto each other, and
+/// the outline's button works while Launch doesn't.
+#[test]
+fn the_screen_is_laid_out_in_the_window() {
+    let mut app = game();
+    run_more(
+        &mut app,
+        "fill 66 74 90 66 74 90 air\nwait 2\nhold MouseRight 1\nwait 5",
+    );
+    let world = app.world_mut();
+    let window = world.query::<&Window>().single(world).unwrap();
+    let size = window.physical_size().as_vec2();
+    let bounds = |node: &ComputedNode, at: &UiGlobalTransform| {
+        Rect::from_center_size(at.translation, node.size)
+    };
+    let mut buttons = world.query_filtered::<(&ComputedNode, &UiGlobalTransform, &Children), With<UiButton>>();
+    let found: Vec<(Rect, Entity)> = (buttons.iter(world))
+        .map(|(node, at, children)| (bounds(node, at), children[0]))
+        .collect();
+    let window = Rect::from_corners(Vec2::ZERO, size);
+    let mut at = Vec::new();
+    for (rect, label) in found {
+        assert!(
+            window.contains(rect.min) && window.contains(rect.max),
+            "{rect:?} in {window:?}"
+        );
+        at.push((world.get::<Text>(label).unwrap().0.clone(), rect.center()));
+    }
+    let mut shown: Vec<Rect> = (world.query::<(&Line, &ComputedNode, &UiGlobalTransform)>())
+        .iter(world)
+        .map(|(_, node, at)| bounds(node, at))
+        .collect();
+    shown.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+    assert!(shown.len() > 8, "{shown:?}");
+    for pair in shown.windows(2) {
+        assert!(pair[0].max.y <= pair[1].min.y + 0.5, "{pair:?} overlap");
+        assert!(pair[0].min.x >= 0.0 && pair[0].max.x <= size.x);
+    }
+
+    let button = |name: &str| at.iter().find(|(label, _)| label == name).unwrap().1;
+    let click = |app: &mut App, at: Vec2| {
+        let script = format!(
+            "cursor {} {}\nwait 2\nhold MouseLeft 1\nwait 3",
+            at.x, at.y
+        );
+        run_more(app, &script);
+    };
+    click(&mut app, button("Hide outline"));
+    assert!(!app.world().resource::<ShipOutline>().shown());
+    assert!(text_shown(&mut app, "Show outline"));
+    // The same button, with other words on it.
+    click(&mut app, button("Hide outline"));
+    assert!(app.world().resource::<ShipOutline>().shown());
+    // Launch is there to say what's coming, and does nothing.
+    click(&mut app, button("Launch"));
+    assert!(is_open(&mut app));
+}
+
+#[test]
+fn problems_read_as_bad() {
+    let mut app = game();
+    run_more(
+        &mut app,
+        "fill 64 73 90 64 73 90 air\nwait 2\nhold MouseRight 1\nwait 5",
+    );
+    let seat = lines(&mut app)
+        .into_iter()
+        .find(|line| matches!(line, Line::Note(..)));
+    assert!(
+        matches!(&seat, Some(Line::Note(words, Tone::Bad)) if words.contains("no seat")),
+        "{seat:?}"
+    );
+}

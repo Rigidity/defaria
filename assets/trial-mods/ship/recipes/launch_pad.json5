@@ -1,0 +1,10 @@
+// A 5 by 5 pad takes 39 iron ingots and 13 smooth stone.
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "defaria:ingot", when: { metal: "iron" }, count: 3 },
+    { item: "defaria:smooth_stone" },
+  ],
+  outputs: [{ item: "launch_pad", count: 2 }],
+  time: 1,
+}

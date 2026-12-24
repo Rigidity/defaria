@@ -2,6 +2,9 @@
 // with boulders, outcrops, spires and arches all over it. See "Rock
 // formations" in docs/modding.md.
 {
+  name: "Rock World",
+  // The nearest for ships from home.
+  space: { orbit: 11, climb: 2 },
   kit: "kit",
   player: "human",
   // Light enough to jump up onto more of them.
