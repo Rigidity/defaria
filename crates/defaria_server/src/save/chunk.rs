@@ -731,7 +731,7 @@ fn load_tree(data: Value, chunk: &Chunk, kept: &HashMap<usize, KeptVoxel>) -> Op
         if i >= CHUNK_VOLUME {
             return None;
         }
-        if !chunk.get_index(i).is_air() || kept.get(&i).is_some_and(|k| !k.block.is_empty()) {
+        if !chunk.get_index(i).is_air() || kept.get(&i).is_some_and(KeptVoxel::has_block) {
             parts.insert(i as u16);
         }
     }

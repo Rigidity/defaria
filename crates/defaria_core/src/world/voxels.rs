@@ -619,6 +619,37 @@ mod tests {
         (app, entity)
     }
 
+    /// Changing a property of a block of a material no loaded mod defines
+    /// (which shows in its default one) keeps its name; replacing it
+    /// doesn't.
+    #[test]
+    fn a_property_changing_keeps_what_no_mod_defines() {
+        let (pos, content) = (IVec3::new(4, 4, 4), fixture());
+        let log = |axis: &str| {
+            content
+                .block_state("fixture:log", &[("axis", axis)])
+                .unwrap()
+        };
+        let missing = KeptVoxel {
+            block: vec!["fixture:log[axis=y,wood=gone:ebony]".into()],
+            ..default()
+        };
+        let mut chunk = Chunk::default();
+        chunk.set_at(pos, log("y"));
+        chunk.keep_at(pos, missing.clone());
+        let (mut app, _) = voxels_app(chunk);
+        let (turned, stone) = (log("x"), block("stone"));
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                assert!(voxels.update(pos, turned));
+                assert_eq!(voxels.get(pos), Some(turned));
+                assert_eq!(voxels.kept(pos), Some(&missing));
+                voxels.set(pos, stone);
+                assert_eq!(voxels.kept(pos), None);
+            })
+            .unwrap();
+    }
+
     /// Where there are [`FlowRedraws`], fluid flow draws differently notes
     /// its chunks there rather than marking them changed; fluid set by
     /// anything else marks them at once, as does flow without them.

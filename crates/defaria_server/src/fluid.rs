@@ -58,7 +58,8 @@ use defaria_core::{
     content::{BlockState, Content, FULL_FLUID},
     effect::ParticlesAt,
     world::{
-        CHUNK_SIZE, Chunk, ChunkCoord, FluidCause, FluidChanged, PropertiesUpdated, VoxelChanged,
+        CHUNK_SIZE, Chunk, ChunkCoord, FluidCause, FluidChanged, KeptVoxel, PropertiesUpdated,
+        VoxelChanged,
         VoxelFluid, Voxels,
     },
 };
@@ -271,7 +272,7 @@ impl Cells for WorldCells<'_, '_> {
     /// block pushes none aside and nothing counts it as displaced. Where
     /// there's a block no mod defines, nothing forms: it would be lost.
     fn place(&mut self, pos: IVec3, block: BlockState) {
-        if (self.voxels.kept(pos)).is_none_or(|kept| kept.block.is_empty()) {
+        if !self.voxels.kept(pos).is_some_and(KeptVoxel::has_block) {
             self.voxels.set(pos, block);
         }
     }
@@ -804,7 +805,7 @@ mod tests {
     use defaria_core::{
         content::{FULL_FLUID, block, block_with, fixture},
         testing::{chunk_app, insert_chunk},
-        world::{ChunkMap, FLUID_STEPS, KeptVoxel},
+        world::{ChunkMap, FLUID_STEPS},
     };
 
     /// The flow systems alone, on chunks spawned by the test.

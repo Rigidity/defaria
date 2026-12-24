@@ -251,6 +251,27 @@ fn a_planet_that_cant_be_opened_keeps_the_player_where_they_are() {
     assert_eq!(planet_of_player(&mut app), MASSES);
 }
 
+/// The same for one that turns out not to open once its server's building
+/// (a file is where its regions go).
+#[test]
+fn a_planet_that_fails_as_it_opens_keeps_the_player_where_they_are() {
+    let folder = temp_folder("refused-travel-late");
+    let mut app = game(&folder, Script::parse("wait 1").unwrap());
+    let planet = planet_folder(&folder, MASSES);
+    std::fs::create_dir_all(&planet).unwrap();
+    std::fs::write(planet.join("regions"), "not a folder").unwrap();
+    let before = contents(&planet);
+    run_more(&mut app, &format!("wait 1\nplanet {MASSES}\nwait 10"));
+    assert_eq!(state(&app), GameState::Playing);
+    assert_eq!(planet_of_player(&mut app), HOME);
+    let said = refusals(&app);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains(MASSES), "{said:?}");
+    let running = app.world().non_send::<IntegratedServer>();
+    assert_eq!(running.planets().unwrap().running().count(), 1);
+    assert_eq!(contents(&planet), before);
+}
+
 /// A player who left the game on a planet that can't be opened now comes
 /// back on the world's first, and is told why.
 #[test]
@@ -270,6 +291,11 @@ fn a_player_on_a_planet_that_cant_be_opened_is_told() {
     assert!(
         said.iter()
             .any(|line| line.contains(MASSES) && line.contains(HOME)),
+        "{said:?}"
+    );
+    // Where the server keeps the world isn't the players' to know.
+    assert!(
+        !said.iter().any(|line| line.contains("refused-join")),
         "{said:?}"
     );
 }

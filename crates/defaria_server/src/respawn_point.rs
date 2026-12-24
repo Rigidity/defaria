@@ -27,7 +27,7 @@ use defaria_core::{
     physics::{Aabb, Shapes, WorldShapes, collides},
     player::{Look, SIZE},
     use_action::{UseAction, UseStep},
-    world::{Chunk, ChunkCoord, ChunkMap, Voxels},
+    world::{Chunk, ChunkCoord, ChunkMap, KeptVoxel, Voxels},
 };
 
 pub struct RespawnPointPlugin;
@@ -172,7 +172,7 @@ fn check_respawn_points(
             continue;
         }
         put_at_start(&mut player);
-        let missing = (chunk.kept_at(local)).is_some_and(|kept| !kept.block.is_empty());
+        let missing = chunk.kept_at(local).is_some_and(KeptVoxel::has_block);
         let text = if missing {
             "Your respawn point is from a mod that isn't loaded; you're back where you started \
              until it is"

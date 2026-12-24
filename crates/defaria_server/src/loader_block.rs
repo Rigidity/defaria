@@ -42,7 +42,7 @@ use defaria_core::{
     recipe::{RecipeProgress, RecipeStatus},
     save::write_atomically,
     streaming::{MAX_LOADER_RADIUS, Reach},
-    world::{Chunk, ChunkCoord, ChunkMap},
+    world::{Chunk, ChunkCoord, ChunkMap, KeptVoxel},
 };
 
 use crate::{
@@ -360,7 +360,7 @@ fn check_remembered(
         .collect::<Vec<_>>();
     for pos in gone {
         let kept = chunk.kept_at(ChunkCoord::split(pos).1);
-        if kept.is_some_and(|kept| !kept.block.is_empty()) {
+        if kept.is_some_and(KeptVoxel::has_block) {
             warn!("the chunk loader at {pos} doesn't load: no mod that loaded defines it");
             if let Some(loading) = loaders.loaders.remove(&pos) {
                 commands.entity(loading.entity).try_despawn();

@@ -187,7 +187,9 @@ pub(super) fn reclaim(
 }
 
 /// Gives what networks held when the world was saved back to them, once
-/// they're known: a wire built where one's pipe was isn't on it.
+/// they're known. A wire built where one's pipe was isn't on it, nor is a
+/// pipe built where a missing mod's was: what that held moves to those
+/// left as they're saved.
 fn give_back_saved(
     remembered: &mut RememberedConduits,
     networks: &Networks,
@@ -197,17 +199,22 @@ fn give_back_saved(
     if remembered.fluid.is_empty() {
         return;
     }
-    remembered.fluid.retain(|(pos, held)| {
+    let mut fluid = std::mem::take(&mut remembered.fluid);
+    fluid.retain(|(pos, held)| {
         let pipe = (networks.state(*pos)).is_some_and(|state| is_fluid_conduit(content, state));
         let Some(id) = networks.at(*pos).filter(|_| pipe) else {
             return true;
         };
+        if remembered.had_missing(*pos) {
+            return true;
+        }
         let net = nets.get_mut(id);
         for amount in held {
             net.add(&amount.fluid, amount.amount);
         }
         false
     });
+    remembered.fluid = fluid;
 }
 
 fn reclaim_pending(

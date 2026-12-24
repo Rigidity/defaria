@@ -1745,6 +1745,20 @@ fn a_loaded_tank_shows_what_it_holds() {
     assert_eq!(look(&mut app), full);
 }
 
+/// A pipe keeps a fluid no loaded mod defines, by its name, and saves it
+/// again.
+#[test]
+fn a_pipe_keeps_a_fluid_no_mod_defines() {
+    use defaria_core::block_entity::BlockEntityPart;
+    let held = PipeFluid(vec![FluidAmount {
+        fluid: "gone:slime".into(),
+        amount: 70,
+    }]);
+    let saved = held.save(fixture());
+    let loaded = PipeFluid::load(&saved, PipeFluid::VERSION, block("fixture:pipe"), fixture());
+    assert_eq!(loaded, Some(held));
+}
+
 /// A gauge shows the tank it names, not the machine's first.
 #[test]
 fn a_gauge_shows_the_tank_it_names() {

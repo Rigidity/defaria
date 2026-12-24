@@ -22,8 +22,9 @@ and mods' storage were still written.
   has in it.
 - *A missing block is air, with its name kept beside it* in the chunk
   (`world::KeptVoxel`), on the server only; one of a missing material
-  shows as its block's default one. Only players take its place: scripts,
-  growing trees and reactions of fluids leave it. Missing conduits stay in
+  shows as its block's default one. Building there takes its place, but
+  scripts' `set`, growing trees and reactions of fluids leave it, and what
+  rests on it (a wire, a plant) stays. Missing conduits stay in
   `conduits.json5` and chunk loaders in `loaders.json5` too, so a pipe
   network holds what it held once they're back. A placeholder block would
   need a state for each name, in content both sides must agree on.
@@ -37,7 +38,9 @@ other half of a double slab, or a block standing in a missing fluid.
 Items in a missing tube hang in the air where it was. A player whose
 planet can't be opened as they join is put on the world's first, and loses
 where they were (not what they carry). Hotbar slots that name missing
-items are emptied. A missing block's damage and scheduled ticks are lost,
+items are emptied. Whatever breaks what shows in a missing block's voxel
+(a player, a script's `destroy`, a leaf of a missing wood decaying) takes
+it for good. A missing block's damage and scheduled ticks are lost,
 and what's in a slot group its block no longer has. A world opened with a
 mod taken out, rather than one that failed to load, says so only in the
 log. A region file that can't be read is still played as fresh land, which

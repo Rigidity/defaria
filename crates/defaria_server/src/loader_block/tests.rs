@@ -316,6 +316,23 @@ fn loaders_past_the_cap_dont_load() {
     assert_eq!(state, Some(block("chunk_loader")));
 }
 
+/// One no loaded mod defines counts towards the cap, or the world would
+/// have more than it may once its mod is back.
+#[test]
+fn a_missing_loader_counts_towards_the_cap() {
+    let folder = temp_folder("loader-missing-cap");
+    let mut app = app(Some(&folder), HOME, LoaderBlockSettings { max: 1 });
+    app.world_mut()
+        .resource_mut::<LoaderBlocks>()
+        .missing
+        .insert(LOADER + IVec3::X, Reach::round(1));
+    set(&mut app, &[(LOADER, block("chunk_loader"))]);
+    assert!(loader_entities(&mut app).is_empty());
+    // Built where the missing one was, it takes its place.
+    set(&mut app, &[(LOADER + IVec3::X, block("chunk_loader"))]);
+    assert_eq!(loader_entities(&mut app), [LOADER + IVec3::X]);
+}
+
 /// A remembered loader whose block now reaches otherwise (its mod
 /// changed) takes the block's reach, in the file too.
 #[test]

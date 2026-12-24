@@ -12,7 +12,8 @@
 //!   is broken, and so is anything resting on it in turn. That's the same
 //!   frame for edits made in `Update`, and across chunk borders, as long
 //!   as both chunks are loaded. A block whose support is in a chunk that
-//!   isn't loaded is left alone.
+//!   isn't loaded is left alone, as is one resting on a block no loaded
+//!   mod defines, which is there again once its mod is.
 //! - Broken this way, it gives nothing, except that a player mining the
 //!   block it rests on in survival gets its item too (in `mining`,
 //!   through [`unsupported`]), and one whose block says
@@ -33,7 +34,7 @@ use defaria_core::{
     game_mode::rolled,
     inventory::ItemStack,
     mining::MiningSystems,
-    world::{PropertiesUpdated, RemeshChunks, VoxelChanged, Voxels},
+    world::{KeptVoxel, PropertiesUpdated, RemeshChunks, VoxelChanged, Voxels},
 };
 
 pub struct SupportPlugin;
@@ -93,11 +94,17 @@ fn note_edits(
 }
 
 /// The block at `pos`, if it needs support and the block on the side it
-/// rests on doesn't give it. `None` while either isn't loaded.
+/// rests on doesn't give it. `None` while either isn't loaded, or what it
+/// rests on is a block no loaded mod defines
+/// ([`KeptVoxel`]).
 pub fn unsupported(content: &Content, voxels: &Voxels, pos: IVec3) -> Option<BlockState> {
     let block = voxels.get(pos)?;
     let side = content.support_side(block)?;
-    let on = voxels.get(pos + side.normal())?;
+    let under = pos + side.normal();
+    let on = voxels.get(under)?;
+    if voxels.kept(under).is_some_and(KeptVoxel::has_block) {
+        return None;
+    }
     (!content.supports(block, on)).then_some(block)
 }
 
@@ -210,6 +217,34 @@ mod tests {
         edit(&mut app, &[(ground, dirt)]);
         assert_eq!(at(&mut app, tuft), block("tuft"));
         // Sand doesn't.
+        edit(&mut app, &[(ground, sand())]);
+        assert_eq!(at(&mut app, tuft), BlockState::AIR);
+    }
+
+    /// What rests on a block no loaded mod defines, which shows as air,
+    /// stays through edits beside it, and all that rests on that in turn;
+    /// building something there that doesn't hold it breaks it.
+    #[test]
+    fn what_rests_on_a_missing_block_stays() {
+        let mut app = app();
+        let ground = IVec3::new(3, 4, 3);
+        let tuft = ground + IVec3::Y;
+        edit(&mut app, &[(ground, grass()), (tuft, block("tuft"))]);
+        app.world_mut()
+            .run_system_once(move |mut chunks: Query<(&ChunkCoord, &mut Chunk)>| {
+                let (_, mut chunk) = (chunks.iter_mut())
+                    .find(|(coord, _)| coord.0 == IVec3::ZERO)
+                    .unwrap();
+                chunk.set_at(ground, BlockState::AIR);
+                let block = vec!["gone:ground".into()];
+                chunk.keep_at(ground, KeptVoxel { block, ..default() });
+            })
+            .unwrap();
+        for side in [IVec3::X, IVec3::Y] {
+            edit(&mut app, &[(tuft + side, block("stone"))]);
+            edit(&mut app, &[(tuft + side, BlockState::AIR)]);
+            assert_eq!(at(&mut app, tuft), block("tuft"));
+        }
         edit(&mut app, &[(ground, sand())]);
         assert_eq!(at(&mut app, tuft), BlockState::AIR);
     }

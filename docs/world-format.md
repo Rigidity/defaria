@@ -212,8 +212,8 @@ Where the planet's chunk loader blocks (blocks with `loads_chunks`) are,
 so their chunks load as the world opens (and the planet with them), before anyone goes near. There's
 no file until one is placed. It's written (through `loaders.json5.tmp`)
 whenever a loader is placed or broken, or one that loads `while_active`
-starts or stops, and lists only those that load:
-at most 16 on a planet.
+starts or stops, and lists only those that load, and those that did
+whose block no loaded mod defines: at most 16 on a planet.
 
 ```json5
 {
@@ -266,10 +266,12 @@ copy of its share in its block entity (`pipe`, below) is dropped as its
 chunk loads if the pipe is remembered, since its network has the
 fluid; a pipe the file doesn't list gives its copy to its network. A
 state that isn't there any more is read as its block's default, or left
-out if it's no longer a conduit; one no loaded mod defines is on no
+out if it's no longer a conduit; one of a material no loaded mod defines
+is read and written back as its block's default one until its chunk loads
+with that mod; one no loaded mod defines is on no
 network, but stays in the file until something is put in its place, so
 its network has what it held once a mod defines it again. If that's the
-conduit its fluid is saved at, the fluid moves to the nearest left. A
+conduit its fluid is saved at, the fluid moves to the nearest left, or is lost with the last. A
 file the server can't read, or of a newer format, is ignored (the networks are built from the chunks as
 they load, as if it weren't there) and written over at the next save.
 The code is in `crates/defaria_server/src/network/remembered.rs`.
@@ -394,7 +396,7 @@ what the quest asks for now counts as all of it. Format 10 added a tool's
 `wear`, and format 11 `recipes`; an earlier file's player has carried
 nothing, and knows what their inventory opens once they join. An item
 or recipe no mod defines any more is kept, and counts again if the mod
-does. Format 12 added `clues`; an earlier file's player has found none.
+does. So is the value of a stat none does. Format 12 added `clues`; an earlier file's player has found none.
 A clue no mod defines any more is kept, unseen, and comes back if the
 mod does. Format 13 added `planet` and `respawn_planet`; an earlier
 file's are the planet the world starts on. A player sent to another

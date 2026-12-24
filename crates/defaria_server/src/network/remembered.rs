@@ -18,7 +18,9 @@
 //! are saved (autosaves and exits), with what fluid networks hold, and
 //! read as the world opens, so a line between two loaders' patches works
 //! before anyone goes near its middle. The chunks it lists are known
-//! until they load.
+//! until they load. Those no loaded mod defines are on no network, but
+//! are kept by name and written back, with what their network held, until
+//! something is built in their place.
 
 use std::{
     collections::VecDeque,
@@ -36,7 +38,7 @@ use defaria_core::{
     content::{BlockState, Content, Direction, StateName},
     fluid::FluidAmount,
     save::write_atomically,
-    world::{Chunk, ChunkCoord, ChunkMap},
+    world::{Chunk, ChunkCoord, ChunkMap, KeptVoxel},
 };
 
 use super::Networks;
@@ -85,6 +87,12 @@ impl RememberedConduits {
     /// isn't loaded.
     pub fn has(&self, pos: IVec3) -> bool {
         (self.chunks.get(&ChunkCoord::split(pos).0.0)).is_some_and(|c| c.contains_key(&pos))
+    }
+
+    /// Whether a conduit no loaded mod defines was at `pos` when the
+    /// conduits were last saved, though something may be built there now.
+    pub fn had_missing(&self, pos: IVec3) -> bool {
+        self.gone.iter().any(|(at, _)| *at == pos)
     }
 
     /// How many conduits are remembered.
@@ -220,7 +228,9 @@ pub struct SavedConduits {
 /// Reads `conduits.json5` from `folder`: nothing if there's no file. A
 /// file that can't be read, or is newer than this build, is an error.
 /// States that aren't there any more are read as their block's default,
-/// as chunks are, and conduits no mod defines are kept by name.
+/// as chunks are (one of a material no mod defines as of its default one,
+/// which is what's written back until its chunk loads), and conduits no
+/// mod defines are kept by name.
 pub fn read(folder: &Path, content: &Content) -> Result<SavedConduits, String> {
     let path = folder.join(CONDUITS_FILE);
     let text = match std::fs::read_to_string(&path) {
@@ -370,7 +380,8 @@ pub fn save_conduits(
     let still_there = |pos| {
         let (coord, local) = ChunkCoord::split(pos);
         let chunk = map.get(coord).and_then(|chunk| chunks.get(chunk).ok());
-        networks.at(pos).is_none() && chunk.is_none_or(|c| c.kept_at(local).is_some())
+        let kept = |chunk: &Chunk| chunk.kept_at(local).is_some_and(KeptVoxel::has_block);
+        networks.at(pos).is_none() && chunk.is_none_or(kept)
     };
     let pipe = |pos| (networks.state(pos)).is_some_and(|state| is_fluid_conduit(&content, state));
     remembered.drop_gone(still_there, pipe);

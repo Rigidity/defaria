@@ -21,6 +21,14 @@ pub struct KeptVoxel {
     pub fluid: Option<(String, u16)>,
 }
 
+impl KeptVoxel {
+    /// Whether there's a block here that no loaded mod defines (or two
+    /// halves, or one of a material none does), not only a fluid.
+    pub fn has_block(&self) -> bool {
+        !self.block.is_empty()
+    }
+}
+
 /// The [`KeptVoxel`]s of a chunk: each kind of them once, and which each
 /// voxel has.
 #[derive(Debug, Clone, PartialEq, Eq)]

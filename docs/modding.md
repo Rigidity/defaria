@@ -4506,7 +4506,7 @@ runs, and editing a mod takes effect without restarting:
 - Mods that no longer define a block or item they did (a mod or a file
   moved away, a branch switched) reload all the same, and the chat
   warns which ones went: the world comes back with them missing (their
-  blocks are air, their items a picture of nothing), and has them again
+  blocks are air, their items checkered "Missing item"s), and has them again
   once they're defined again. Blocks of a deleted material look like the
   property's default until then (plain stone, rather than marble), and
   items of it are missing.

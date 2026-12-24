@@ -40,10 +40,12 @@ fn the_file_is_written_and_read_back() {
         joined: vec![IVec3::new(4, -1, 0)],
         fluid: vec![(
             IVec3::new(0, -100, 1_000_000),
-            vec![FluidAmount {
-                fluid: "fixture:water".into(),
-                amount: 1234,
-            }],
+            [("fixture:water", 1234), ("gone:slime", 56)]
+                .map(|(fluid, amount)| FluidAmount {
+                    fluid: fluid.into(),
+                    amount,
+                })
+                .into(),
         )],
         gone: vec![(IVec3::new(2, 2, 3), "gone:pipe[metal=gone:tin]".into())],
     };
@@ -266,7 +268,18 @@ fn a_pipe_line_keeps_its_volume_through_its_middle_unloading() {
 /// copies of it too. One that something was built over isn't.
 #[test]
 fn pipes_no_mod_defines_come_back_with_their_water() {
-    let folder = temp_folder("remembered-gone");
+    missing_pipes_come_back("remembered-gone", "wire");
+}
+
+/// A pipe built where a missing one was doesn't get what its network
+/// held.
+#[test]
+fn a_pipe_built_over_a_missing_one_leaves_its_water() {
+    missing_pipes_come_back("remembered-gone-pipe", "pipe");
+}
+
+fn missing_pipes_come_back(name: &str, built_over: &str) {
+    let folder = temp_folder(name);
     let with = test_content(&[(
         "blocks/pipe.json5",
         r#"{
@@ -304,10 +317,14 @@ fn pipes_no_mod_defines_come_back_with_their_water() {
     assert!(!loaded(&app, line(2)));
     ticks(&mut app, 5);
     exit(app);
-    // One built over: that their water is saved at, on a wire's network now.
+    // One built over: that their water is saved at, on another network now.
     let mut app = self::app(Some(&folder), HOME);
-    set(&mut app, &[(line(2), block("wire"))]);
+    set(&mut app, &[(line(2), block(built_over))]);
     ticks(&mut app, 5);
+    let nets =
+        (app.world()).resource::<crate::network::NetworkMap<crate::fluid_network::FluidNet>>();
+    assert!(nets.iter().all(|(_, net)| net.total() == 0));
+    assert_eq!(water(&mut app), Some(5000), "still remembered");
     exit(app);
     let saved = read(&crate::testing::planet_folder(&folder), &with).unwrap();
 
@@ -320,7 +337,7 @@ fn pipes_no_mod_defines_come_back_with_their_water() {
     assert_eq!(nets.get(network).unwrap().total(), 5000);
     assert!(remembered(&app).fluid.is_empty());
     assert_eq!(water(&mut app), Some(5000), "and nowhere else");
-    assert_eq!(saved.conduits.len(), 12, "the wire and those left");
+    assert_eq!(saved.conduits.len(), 12, "the one built and those left");
 }
 
 /// What a network of a missing mod's conduits held moves off one that's
