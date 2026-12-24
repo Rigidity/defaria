@@ -2,6 +2,8 @@
 // dimensions, solid deep down and thinning out upwards into floating
 // masses and arches. See "The land's shape" in docs/modding.md.
 {
+  // A long way for ships.
+  space: { orbit: 50, climb: 2 },
   kit: "kit",
   player: "human",
   // Where a survival player dies, holding what they carried.

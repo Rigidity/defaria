@@ -1,0 +1,6 @@
+{
+  tags: ["fuel_mixing"],
+  inputs: [{ item: "defaria:charcoal" }, { energy: 2000 }],
+  outputs: [{ fluid: "rocket_fuel", amount: 1 }],
+  time: 4,
+}

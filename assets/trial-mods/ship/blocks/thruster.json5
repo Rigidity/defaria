@@ -1,0 +1,13 @@
+// Lifts 150 where gravity is home's, and burns a block of fuel for every
+// 100 of the ship's weight and each step of the trip.
+{
+  name: "Thruster",
+  description: "Lifts 150, and burns rocket fuel from the ship's tanks",
+  model: "defaria:cube",
+  textures: { all: "thruster_side", down: "thruster_nozzle" },
+  ship: { thruster: { lift: 150, burn: 0.01, fuel: "#rocket_fuel" } },
+  hardness: 2,
+  made_of: "defaria:iron",
+  weight: 4,
+  category: "defaria:machines",
+}

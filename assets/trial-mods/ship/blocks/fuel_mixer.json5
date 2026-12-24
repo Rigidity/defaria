@@ -1,0 +1,43 @@
+// Makes rocket fuel from charcoal and electricity: a block of it from each
+// lump, so a tankful is 16. Wires join its back, tubes put charcoal in
+// through its top, and pipes take the fuel from its sides and bottom.
+{
+  name: "Fuel Mixer",
+  description: "Makes rocket fuel from charcoal and electricity",
+  properties: {
+    // Facing you: the opposite of the way you look.
+    facing: {
+      values: ["north", "south", "east", "west"],
+      place: { from: "look", values: { north: "south", south: "north", east: "west", west: "east" } },
+    },
+  },
+  model: "defaria:cube",
+  textures: {
+    side: "defaria:fluid_port",
+    up: "defaria:item_port",
+    down: "defaria:fluid_port",
+    north: "fuel_mixer_front",
+    south: "defaria:energy_port",
+  },
+  variants: [
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+  ],
+  hardness: 2,
+  made_of: "defaria:iron",
+  weight: 4,
+  category: "defaria:machines",
+  machine: {
+    facing: "facing",
+    ports: [
+      { faces: ["back"], network: "defaria:electric", role: "consume" },
+      { faces: ["up"], network: "defaria:item", role: "input" },
+      { faces: ["left", "right", "down"], network: "defaria:fluid", role: "output" },
+    ],
+    energy: { capacity: 10000, max_in: 1000 },
+    slots: { charcoal: 1 },
+    tanks: { fuel: { capacity: 4, accepts: "rocket_fuel" } },
+    recipes: "fuel_mixing",
+  },
+}

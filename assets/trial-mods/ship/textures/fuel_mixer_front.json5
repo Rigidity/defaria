@@ -1,0 +1,6 @@
+// Until it has art of its own: an outlet's front in amber.
+{
+  layers: [
+    { image: "defaria:outlet_front", palette: ["#4a2408", "#6b360e", "#8c4a16", "#ac6020", "#c8782e", "#dc9242", "#ecae60", "#f8ca86"] },
+  ],
+}

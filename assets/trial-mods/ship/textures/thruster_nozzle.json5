@@ -1,0 +1,2 @@
+// Until it has art of its own: the furnace's firebox in copper, cold.
+{ layers: [{ image: "defaria:furnace_front", material: "defaria:copper" }] }

@@ -1,0 +1,22 @@
+// What thrusters burn. Tanks, pipes and buckets take it as they do water.
+{
+  name: "Rocket Fuel",
+  render: "translucent",
+  double_sided: true,
+  light_filter: 1,
+  fluid: {
+    rate: 12,
+    speed: 12,
+    fall: 1,
+    film: 0.0625,
+    ripple: 0.005,
+    move_speed: 0.5,
+    view: { color: "#8a3a10", distance: 8 },
+    temperature: 293,
+  },
+  textures: { all: "rocket_fuel" },
+  weight: 1,
+  category: "defaria:natural",
+  // `tankable` is what the base game's tank holds.
+  tags: ["tankable", "rocket_fuel"],
+}

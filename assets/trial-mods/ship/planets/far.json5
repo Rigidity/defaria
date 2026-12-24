@@ -1,0 +1,43 @@
+// A placeholder destination 40 steps from home, which a first ship can't
+// carry the fuel for. Grass, with nothing on it.
+{
+  name: "Far World (placeholder)",
+  space: { orbit: 50, climb: 2 },
+  gravity: 1,
+  player: "defaria:human",
+  grave: "defaria:gravestone",
+  cracks: "defaria:mining",
+  sky: {
+    day: 1440,
+    start: 0.3,
+    colors: [
+      { time: 0.2, color: "#070b1c", light: "#505a78" },
+      { time: 0.3, color: "#9fc6e6", light: "#ffffff" },
+      { time: 0.7, color: "#9fc6e6", light: "#ffffff" },
+      { time: 0.8, color: "#070b1c", light: "#505a78" },
+    ],
+    star: { color: "#fff1c2", size: 8 },
+    stars: { count: 900, color: "#e6ebff", size: 0.35 },
+  },
+  ground: {
+    top: { block: "defaria:soil", properties: { soil: "defaria:dirt", turf: "defaria:grass" } },
+    soil: { block: "defaria:soil", properties: { soil: "defaria:dirt", turf: "none" } },
+    depth: 3,
+    rock: { block: "defaria:stone" },
+    shore: { block: "defaria:soil", properties: { soil: "defaria:sand", turf: "none" } },
+  },
+  sea: { fluid: { block: "defaria:water" }, level: -64, area: 16777216 },
+  // Low hills.
+  shape: {
+    type: "land",
+    height: 20,
+    hills: { scale: 200, octaves: 2, height: 14 },
+    continents: { scale: 900, octaves: 2, height: [[-1, 0, 0], [1, 0, 0]], mountains: [[-1, 0, 0], [1, 0, 0]] },
+    erosion: { scale: 500, octaves: 2, ruggedness: [[-1, 0, 0], [1, 0, 0]] },
+    peaks: { scale: 300, octaves: 2, height: [[0, 0, 0], [1, 0, 0]] },
+    rock_line: 200,
+    cliff: 4,
+    calm: { radius: 200, edge: 300 },
+  },
+  features: [],
+}

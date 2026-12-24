@@ -1,0 +1,12 @@
+// Keeps one traveller alive on a trip.
+{
+  name: "Life Support",
+  description: "Keeps one traveller alive on a trip",
+  model: "defaria:cube",
+  textures: { side: "life_support_side", end: "defaria:machine_top" },
+  ship: { life_support: 1 },
+  hardness: 2,
+  made_of: "defaria:iron",
+  weight: 4,
+  category: "defaria:machines",
+}
