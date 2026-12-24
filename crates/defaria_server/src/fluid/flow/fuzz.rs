@@ -5,8 +5,9 @@
 //! the sea gives and takes in), every scene settles, and (levelling whole
 //! bodies) [`might_move`] wakes exactly the cells that would move.
 //!
-//! `FUZZ_N` sets how many scenes (200 by default), `FUZZ_START` the first,
-//! and `FUZZ_SEED` runs one scene by its seed, as a failure prints it:
+//! `FUZZ_N` sets how many scenes (200 by default, and as many with a pump
+//! and an outlet), `FUZZ_START` the first, and `FUZZ_SEED` runs one scene by
+//! its seed, as a failure prints it (with `FUZZ_MACHINES`, one with a pump):
 //! `FUZZ_N=6000 cargo nextest run -p defaria_server flow::fuzz`.
 
 use std::collections::HashMap;
@@ -298,8 +299,55 @@ fn wakes_agree(grid: &Grid, like: &Simulation, seed: u64, tick: usize) {
     );
 }
 
-/// Runs the scene `seed` makes until it settles, checking as it goes.
-fn run(seed: u64) {
+/// A pump and an outlet of water, joined by a tank, as in the game: they
+/// change cells between ticks, whatever step is under way.
+struct Moving {
+    rng: Rng,
+    pump: IVec3,
+    outlet: IVec3,
+    tank: u64,
+}
+
+impl Moving {
+    fn new(seed: u64, open: &[IVec3]) -> Self {
+        // (Its own dice, so scenes are the same with and without it.)
+        let mut rng = Rng(!seed);
+        let (pump, outlet) = (rng.pick(open), rng.pick(open));
+        Self {
+            rng,
+            pump,
+            outlet,
+            tank: 0,
+        }
+    }
+}
+
+/// Runs the pump and the outlet for a tick, a random amount each, now and
+/// then somewhere else.
+fn machine(grid: &mut Grid, sim: &mut Simulation, moving: &mut Moving, open: &[IVec3]) {
+    if moving.rng.below(50) == 0 {
+        (moving.pump, moving.outlet) = (moving.rng.pick(open), moving.rng.pick(open));
+    }
+    let most = moving.rng.below(200) as u16 + 1;
+    if let Some(Cell::Fluid(WATER, amount, room)) = grid.cell(moving.pump) {
+        let taken = amount.min(most);
+        grid.set(moving.pump, super::fill(WATER, amount - taken, room));
+        moving.tank += u64::from(taken);
+        sim.wake_around(grid, moving.pump);
+    }
+    let cell = grid.cell(moving.outlet);
+    let room = super::room(WATER, cell).unwrap_or(0);
+    let poured = room.min(most).min(moving.tank.min(1000) as u16);
+    if poured > 0 {
+        grid.set(moving.outlet, super::added(WATER, cell, poured));
+        moving.tank -= u64::from(poured);
+        sim.wake_around(grid, moving.outlet);
+    }
+}
+
+/// Runs the scene `seed` makes until it settles, checking as it goes; with
+/// `machines`, a pump and an outlet move fluid in it for a while.
+fn run(seed: u64, machines: bool) {
     let mut rng = Rng(seed);
     let (mut grid, open) = scene(&mut rng);
     if open.is_empty() {
@@ -329,6 +377,7 @@ fn run(seed: u64) {
     for pos in fluid_cells(&grid) {
         sim.wake(&grid, pos);
     }
+    let mut moving = Moving::new(seed, &open);
     let mut expected = total(&grid);
     let (mut from_sea, mut into_sea) = (0, 0);
     let mut reacted = 0;
@@ -350,11 +399,14 @@ fn run(seed: u64) {
         if sim.active() == 0 && edits.is_empty() && tick > check_until {
             break;
         }
+        if machines && tick < 300 {
+            machine(&mut grid, &mut sim, &mut moving, &open);
+        }
         let report = sim.tick(&mut grid, fluids, seconds, budget);
         reacted += report.reacted;
         (from_sea, into_sea) = (from_sea + report.from_seas, into_sea + report.into_seas);
         assert_eq!(
-            total(&grid) + reacted + into_sea,
+            total(&grid) + moving.tank + reacted + into_sea,
             expected + from_sea,
             "seed {seed:#x}, tick {tick}: fluid made or lost"
         );
@@ -398,19 +450,23 @@ fn run(seed: u64) {
 /// nothing woken.
 #[test]
 fn a_body_levelled_from_a_film_levels_on() {
-    run(0x93e737f63e3);
+    run(0x93e737f63e3, false);
 }
 
 #[test]
 fn random_scenes_conserve_settle_and_wake_what_moves() {
     let var = |name: &str| std::env::var(name).ok();
     if let Some(seed) = var("FUZZ_SEED") {
-        run(u64::from_str_radix(seed.trim_start_matches("0x"), 16).expect("a hex seed"));
+        run(
+            u64::from_str_radix(seed.trim_start_matches("0x"), 16).expect("a hex seed"),
+            var("FUZZ_MACHINES").is_some(),
+        );
         return;
     }
     let n: u64 = var("FUZZ_N").and_then(|n| n.parse().ok()).unwrap_or(200);
     let start: u64 = var("FUZZ_START").and_then(|n| n.parse().ok()).unwrap_or(0);
     for i in start..start + n {
-        run(0xC0FFEE ^ (i * 0x9E37_79B9));
+        run(0xC0FFEE ^ (i * 0x9E37_79B9), false);
+        run(0xBEEF ^ (i * 0x9E37_79B9), true);
     }
 }

@@ -1251,23 +1251,16 @@ fn finish_step(
         change(&*cells, &mut step.changes, pos, cell);
     }
     // A cell something else changed since the step began (a film drying
-    // up, say) takes the step's change on top of that one, if it can; if
-    // any can't, the step is dropped and goes again. (Dropping a big step
-    // for any change in it starved a sea's breach: some film always dried.)
-    let mut writes = Vec::with_capacity(step.changes.len());
-    for (&pos, &(was, now)) in &step.changes {
-        let current = cells.cell(pos);
-        let Some(merged) = (if current == was {
-            Some(now)
-        } else {
-            on_top(was, now, current)
-        }) else {
-            next.extend(step.cells);
-            bodies.extend(step.bodies);
-            return;
-        };
-        writes.push((pos, current, merged));
-    }
+    // up, a pump drawing from it) takes the step's change on top of that
+    // one, if it can; if any can't, the step is dropped and goes again.
+    // (Dropping a big step for any change in it starved a sea's breach:
+    // some film always dried.)
+    let mut shifted = Vec::new();
+    let Some(writes) = merge(cells, &step.changes, &mut shifted) else {
+        next.extend(step.cells);
+        bodies.extend(step.bodies);
+        return;
+    };
     for (pos, current, now) in writes {
         if current != Some(now) {
             cells.set(pos, now);
@@ -1278,6 +1271,7 @@ fn finish_step(
             changed.push(pos);
         }
     }
+    changed.extend(shifted);
     report.from_seas += levelled.from_seas;
     report.into_seas += levelled.into_seas;
     bodies.extend(levelled.waiting);
@@ -1289,31 +1283,156 @@ fn finish_step(
         .sum::<u64>();
 }
 
+/// `changes` made on top of the cells as they are now: each cell, what it
+/// holds now, and what to set it to. `None` if they can't be, or if what's
+/// short went further than this looks (through an opening to a cell two or
+/// more below, as from a pond's thin top cell).
+///
+/// Both changes' amounts are kept. Where something took fluid that the step
+/// moves on (a pump, from a cell it falls out of), or filled the room it
+/// moves into (an outlet), the step moves that much less: what's short
+/// comes off a cell beside or below that the step put fluid in, and what
+/// doesn't fit stays in one beside or above that it took fluid from (up or
+/// down a fall, past the cells that passed on as much as they got). Those
+/// cells are pushed onto `shifted`.
+fn merge(
+    cells: &impl CellView,
+    changes: &Changes,
+    shifted: &mut Vec<IVec3>,
+) -> Option<Vec<(IVec3, Option<Cell>, Cell)>> {
+    let mut writes = Vec::with_capacity(changes.len());
+    // The cells that would hold less than none, or more than their room.
+    let mut wrong = Vec::new();
+    for (&pos, &(was, now)) in changes {
+        let current = cells.cell(pos);
+        let sum = if current == was {
+            Sum::of(now)?
+        } else {
+            on_top(was, now, current)?
+        };
+        if sum.off() != 0 {
+            wrong.push((pos, sum));
+        } else {
+            writes.push((pos, current, sum.cell()?));
+        }
+    }
+    if wrong.is_empty() {
+        return Some(writes);
+    }
+    // Rare, so only now are the cells found by where they are.
+    let index: HashMap<IVec3, usize> = (writes.iter().enumerate())
+        .map(|(i, &(pos, ..))| (pos, i))
+        .collect();
+    wrong.sort_unstable_by_key(|(pos, _)| (pos.y, pos.x, pos.z));
+    for (pos, mut sum) in wrong {
+        // Fluid only moves down and sideways, so what's short went below
+        // or beside, and what doesn't fit came from above or beside.
+        let down = if sum.off() < 0 {
+            IVec3::NEG_Y
+        } else {
+            IVec3::Y
+        };
+        let open = |pos: IVec3| !matches!(cells.cell(pos), None | Some(Cell::Closed));
+        let column = (1..)
+            .map(|n| pos + down * n)
+            .take_while(|at| changes.contains_key(at));
+        let beside = SIDES.map(|side| pos + side);
+        // (Round a corner only if there's a way: not through a wall.)
+        let round = beside
+            .into_iter()
+            .filter(|&at| open(at) || open(pos + down))
+            .map(|at| at + down);
+        for at in column.chain(beside).chain(round) {
+            let Some(&i) = index.get(&at) else {
+                continue;
+            };
+            let (at, _, there) = &mut writes[i];
+            let (was, now) = changes[at];
+            let moved = Sum::of(now)?.amount - Sum::of(was?)?.amount;
+            let mut other = Sum::of(*there)?;
+            if other.kind.is_some() && other.kind != sum.kind {
+                continue;
+            }
+            // Less of what the step moved there, at most all of it.
+            let back = if sum.off() < 0 {
+                sum.off().max(-other.amount).max(-moved.max(0))
+            } else {
+                sum.off()
+                    .min(other.room - other.amount)
+                    .min((-moved).max(0))
+            };
+            other.kind = sum.kind;
+            other.amount += back;
+            sum.amount -= back;
+            *there = other.cell()?;
+            shifted.push(*at);
+            if sum.off() == 0 {
+                break;
+            }
+        }
+        writes.push((pos, cells.cell(pos), sum.cell()?));
+    }
+    Some(writes)
+}
+
+/// A cell's fluid as a sum of changes to it, which may come to less than
+/// none or more than the cell's `room`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Sum {
+    kind: Option<BlockState>,
+    amount: i32,
+    room: i32,
+}
+
+impl Sum {
+    fn of(cell: Cell) -> Option<Self> {
+        let (kind, amount, room) = match cell {
+            Cell::Open(room) => (None, 0, room),
+            Cell::Fluid(kind, amount, room) => (Some(kind), amount, room),
+            Cell::Closed => return None,
+        };
+        Some(Self {
+            kind,
+            amount: amount as i32,
+            room: room as i32,
+        })
+    }
+
+    /// How much it is over its room, or if it's less than none, below.
+    fn off(self) -> i32 {
+        self.amount - self.amount.clamp(0, self.room)
+    }
+
+    /// The cell holding it, if one can.
+    fn cell(self) -> Option<Cell> {
+        if self.off() != 0 {
+            return None;
+        }
+        match self.kind {
+            Some(kind) => Some(fill(kind, self.amount as u16, self.room as u16)),
+            None => Some(Cell::Open(self.room as u16)),
+        }
+    }
+}
+
 /// The change from `was` to `now` made on top of the cell as it is now,
 /// `current`, keeping both changes' amounts: if all three hold the same
-/// fluid (or none) in the same room, and the sum fits.
-fn on_top(was: Option<Cell>, now: Cell, current: Option<Cell>) -> Option<Cell> {
-    let parts = |cell: Cell| match cell {
-        Cell::Open(room) => Some((None, 0, room)),
-        Cell::Fluid(kind, amount, room) => Some((Some(kind), amount as i32, room)),
-        Cell::Closed => None,
-    };
-    let (was, now, current) = (parts(was?)?, parts(now)?, parts(current?)?);
-    let room = now.2;
-    if was.2 != room || current.2 != room {
+/// fluid (or none) in the same room.
+fn on_top(was: Option<Cell>, now: Cell, current: Option<Cell>) -> Option<Sum> {
+    let (was, now, current) = (Sum::of(was?)?, Sum::of(now)?, Sum::of(current?)?);
+    if was.room != now.room || current.room != now.room {
         return None;
     }
-    let mut kinds = [was.0, now.0, current.0].into_iter().flatten();
+    let mut kinds = [was.kind, now.kind, current.kind].into_iter().flatten();
     let kind = kinds.next();
     if kinds.any(|other| Some(other) != kind) {
         return None;
     }
-    let amount = current.1 + now.1 - was.1;
-    match (kind, amount) {
-        (_, 0) => Some(Cell::Open(room)),
-        (Some(kind), 1..) if amount <= room as i32 => Some(Cell::Fluid(kind, amount as u16, room)),
-        _ => None,
-    }
+    Some(Sum {
+        kind,
+        amount: current.amount + now.amount - was.amount,
+        room: now.room,
+    })
 }
 
 /// Sets the cell at `pos` to `cell` in `changes` over `world`.
@@ -1703,6 +1822,127 @@ pub mod tests {
             sim.tick(&mut grid, fluids, 0.01, usize::MAX);
         }
         assert_eq!((grid.amount(IVec3::Y), grid.amount(IVec3::ZERO)), (0, 510));
+    }
+
+    /// A pump that takes fluid a step under way lets fall, or an outlet
+    /// that fills the room it falls into, doesn't throw the step away
+    /// either: that much less falls, however long the fall.
+    #[test]
+    fn a_step_moves_less_where_its_fluid_or_room_is_taken() {
+        // How many cells fall, 500 in each; what's changed under way, if
+        // anything, and to what; and what each cell holds once the step
+        // ends, from the bottom.
+        let cases: [(i32, Option<(i32, u16)>, &[u16]); 6] = [
+            (1, None, &[500, 0]),
+            // 300 pumped out as it falls.
+            (1, Some((1, 200)), &[200, 0]),
+            // 700 poured in under it.
+            (1, Some((0, 700)), &[1000, 200]),
+            (3, None, &[500, 500, 500, 0]),
+            (3, Some((3, 200)), &[200, 500, 500, 0]),
+            (3, Some((0, 700)), &[1000, 500, 500, 200]),
+        ];
+        let mut took = 0;
+        for (falling, change, expected) in cases {
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::Y * falling);
+            let mut sim = Simulation::default();
+            for y in 1..=falling {
+                pour(&mut grid, &mut sim, IVec3::Y * y, WATER, 500);
+            }
+            // Until the step has worked out what every cell does.
+            let mut ticks = 0;
+            let worked_out = |sim: &Simulation| {
+                let step = sim.queues[&WATER].step.as_ref();
+                step.is_some_and(|step| step.changes.len() == falling as usize + 1)
+            };
+            while !worked_out(&sim) {
+                sim.tick(&mut grid, fluids, 0.001, usize::MAX);
+                ticks += 1;
+            }
+            if let Some((y, amount)) = change {
+                grid.set(IVec3::Y * y, Cell::Fluid(WATER, amount, FULL_FLUID));
+            }
+            let holds = |grid: &Grid| -> Vec<u16> {
+                (0..=falling).map(|y| grid.amount(IVec3::Y * y)).collect()
+            };
+            // Until it ends, as soon as with nothing changed.
+            let before = holds(&grid);
+            while holds(&grid) == before {
+                sim.tick(&mut grid, fluids, 0.001, usize::MAX);
+                ticks += 1;
+            }
+            assert_eq!(holds(&grid), expected, "{falling} falling, {change:?}");
+            match change {
+                None => took = ticks,
+                Some(_) => assert_eq!(ticks, took, "{falling} falling, {change:?}"),
+            }
+        }
+    }
+
+    /// Fluid a step can't move as planned never goes through a wall: the
+    /// step is dropped rather than leaving it in water past one.
+    #[test]
+    fn what_doesnt_fit_stays_on_its_side_of_a_wall() {
+        let water = |amount| Cell::Fluid(WATER, amount, FULL_FLUID);
+        let mut grid = Grid::default();
+        // Under a ceiling and beside a wall, with water on top of the wall.
+        let (here, past) = (IVec3::ZERO, IVec3::new(1, 1, 0));
+        grid.cells.insert(here, water(900));
+        grid.cells.insert(past, water(500));
+        let mut changes = Changes::default();
+        changes.insert(here, (Some(Cell::OPEN), water(300)));
+        changes.insert(past, (Some(water(700)), water(300)));
+        assert_eq!(merge(&grid, &changes, &mut Vec::new()), None);
+        // With the ceiling gone, there's a way between them.
+        grid.cells.insert(IVec3::Y, Cell::OPEN);
+        let writes = merge(&grid, &changes, &mut Vec::new()).unwrap();
+        let now = |pos| writes.iter().find(|write| write.0 == pos).unwrap().2;
+        assert_eq!((now(here), now(past)), (water(1000), water(300)));
+    }
+
+    /// A pump drawing from a thin fall doesn't hold up the same fluid
+    /// elsewhere: a drop far away falls as fast as with no pump.
+    #[test]
+    fn a_pump_in_a_fall_doesnt_slow_other_flow() {
+        let lands_after = |pumped: u16| {
+            let mut grid = Grid::default();
+            let (spring, pump) = (IVec3::new(0, 9, 0), IVec3::new(0, 5, 0));
+            grid.open(IVec3::ZERO, spring);
+            let far = IVec3::new(100, 0, 0);
+            grid.open(far, far + IVec3::Y * 60);
+            let mut sim = Simulation::default();
+            pour(&mut grid, &mut sim, far + IVec3::Y * 60, WATER, 500);
+            for tick in 0.. {
+                // In drops, with gaps between them.
+                if tick % 9 == 0 {
+                    let here = (grid.amount(spring) + 120).min(FULL_FLUID);
+                    pour(&mut grid, &mut sim, spring, WATER, here);
+                }
+                // As pumps run, a tick in three.
+                if tick % 3 == 0 {
+                    let left = grid.amount(pump).saturating_sub(pumped);
+                    grid.set(pump, fill(WATER, left, FULL_FLUID));
+                    sim.wake_around(&grid, pump);
+                }
+                sim.tick(&mut grid, fluids, 1.0 / 60.0, usize::MAX);
+                if grid.amount(far) > 0 {
+                    return tick;
+                }
+                assert!(tick < 5_000, "never landed");
+            }
+            unreachable!()
+        };
+        let unpumped = lands_after(0);
+        for pumped in [10, 60, 1000] {
+            // (Within a step's three ticks: when in them a step ends depends
+            // on how many cells it has.)
+            let landed = lands_after(pumped);
+            assert!(
+                landed <= unpumped + 3,
+                "{pumped} pumped: {landed}, not {unpumped}"
+            );
+        }
     }
 
     /// A slab put in a cell a step under way let water fall into changes
