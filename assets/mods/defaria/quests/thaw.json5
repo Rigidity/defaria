@@ -1,0 +1,5 @@
+{
+  line: "Relay Nine", title: "Break the seal",
+  text: "Right-click the Thaw Log, then L. Read the pod if the log is lost. Pull two Loose Scrap blocks from beside the steps with left click. Craft a Scrap Mattock in E.",
+  goals: [{ have: "mattock", text: "Carry a Scrap Mattock" }],
+}

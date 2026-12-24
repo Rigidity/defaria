@@ -1,0 +1,17 @@
+# New game, no teleport or supplies.
+hold KeyC 1
+wait 45
+inspect Look
+inspect Body
+screenshot target/scenarios/wake/pod.png
+wait 1
+hold MouseLeft 1
+wait 5
+hold MouseRight 1
+wait 10
+clues
+quests
+hold KeyL 1
+wait 20
+screenshot target/scenarios/wake/log.png
+wait 1

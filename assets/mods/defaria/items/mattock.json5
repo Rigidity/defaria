@@ -1,0 +1,7 @@
+{
+  name: "Scrap Mattock",
+  description: "Cuts rubble and ore. Good for 96 blocks.",
+  texture: { texture: "pickaxe", materials: { head: "echo", handle: "iron" } },
+  unique: true, weight: 1, category: "tools",
+  tool: { kind: "pickaxe", speed: 4, level: 1, durability: 96 },
+}

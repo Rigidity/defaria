@@ -80,6 +80,15 @@ impl Start {
     /// The start on `terrain`: [`start_pose`]'s, or, where its column is
     /// under the sea, the middle of the nearest dry column at its height.
     pub fn on(terrain: &Terrain) -> Self {
+        if let Some(pos) = terrain.start_feet {
+            return Self {
+                feet: pos.as_dvec3() + DVec3::new(0.5, 0., 0.5),
+                look: Look {
+                    yaw: 0.,
+                    pitch: -0.18,
+                },
+            };
+        }
         let start = Self::default();
         let column = start.feet.floor().as_ivec3().xz();
         if terrain.dry(column.x, column.y) {
@@ -251,12 +260,22 @@ fn place_on_ground(
         // With no ground within reach, they wait until there is (they
         // fall meanwhile, unhurt).
         let at = body.position.floor().as_ivec3();
-        let from = dropped_from(body.position, terrain.map(|t| t.top(at.x, at.z)));
+        let from = dropped_from(
+            body.position,
+            terrain
+                .filter(|t| t.start_feet.is_none_or(|feet| feet.xz() != at.xz()))
+                .map(|t| t.top(at.x, at.z)),
+        );
+        // Client inputs during loading carry the default surface look.
+        // Send the site orientation when the room is actually ready.
+        let site_look = terrain
+            .filter(|t| t.start_feet.is_some_and(|p| p.xz() == at.xz()))
+            .map(|t| Start::on(t).look);
         if let Ground::At(feet) = find_ground(&shapes, is_fluid, from) {
             commands
                 .entity(entity)
                 .queue(move |mut entity: EntityWorldMut| {
-                    put_player(&mut entity, feet, false, None);
+                    put_player(&mut entity, feet, false, site_look);
                 });
         }
     }
@@ -396,6 +415,47 @@ mod tests {
             "placed: {feet}, top {top}"
         );
         assert!(feet.y >= top as f64, "at {feet}, under the top at {top}");
+    }
+
+    #[test]
+    fn placement_keeps_the_player_inside_the_start_room_and_turns_the_client() {
+        use defaria_core::content::{StartSite, StructureFeature};
+        let mut content = fixture().clone();
+        let hut = StructureFeature {
+            id: "fixture:hut".into(),
+            structure: std::sync::Arc::new(content.structure("fixture:hut").unwrap().clone()),
+            sink: 0,
+            turn: false,
+        };
+        let site = StartSite {
+            feet: IVec3::new(0, -8, 0),
+            rooms: vec![(IVec3::new(-2, -9, -1), vec![hut])],
+        };
+        for planet in &mut content.planets {
+            planet.start_site = Some(site.clone());
+        }
+        let terrain = Terrain::new(
+            crate::worldgen::TerrainSettings::default().seed,
+            content.planet().unwrap(),
+        );
+        let start = Start::on(&terrain);
+        let mut app = crate::testing::world_app(content)
+            .plugins(SpawnPlugin)
+            .home(start.feet.as_vec3())
+            .build();
+        let id = app
+            .world_mut()
+            .spawn((
+                defaria_core::player::player(start.feet, Look::default()),
+                PlaceOnGround,
+            ))
+            .id();
+        app.update();
+        let world = app.world();
+        assert!(world.get::<PlaceOnGround>(id).is_none());
+        assert_eq!(world.get::<Look>(id), Some(&start.look));
+        assert_eq!(world.get::<Body>(id).unwrap().position, start.feet);
+        assert!(world.get::<TurnClient>(id).is_some());
     }
 
     /// The fixture's `planet` and its terrain, and a world of it loaded

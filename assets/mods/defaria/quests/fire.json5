@@ -1,0 +1,6 @@
+{
+  line: "Relay Nine", title: "Daylight",
+  text: "Mine the rubble under the lamps. Hold jump to climb. Gather six stone and a log for a furnace. Look in the side rooms for ore. Smelt it with wood or Emberseed.",
+  after: ["thaw"],
+  goals: [{ have: "ingot", text: "Smelt your first ingot" }],
+}

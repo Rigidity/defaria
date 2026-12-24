@@ -66,6 +66,7 @@ fn content() -> &'static Content {
                 r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, tags: ["fuel"] }"#.into(),
             ),
             ("items/charcoal.json5", r#"{ tags: ["fuel"] }"#.into()),
+            ("blocks/wheel.json5", ends("output").replace("machine: {",r#"machine: { flow_drive: "fixture:water","#)),
             ("blocks/chute.json5", ends("output")),
             ("blocks/hold.json5", ends("input")),
         ];
@@ -788,6 +789,53 @@ fn line(app: &mut App, start: IVec3, len: i32) -> Line {
     }
     set(app, to, state("test:hold"));
     Line { from, to, tubes }
+}
+
+#[test]
+fn only_adjacent_flow_starts_the_feeder_and_it_coasts_to_a_stop() {
+    use crate::fluid::FluidMotion;
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 1);
+    set(&mut app, line.from, state("test:wheel"));
+    fill(&mut app, line.from, ItemStack::new(planks(), 20));
+    let pulse = |app: &mut App, offset: IVec3, kind: &str| {
+        app.world_mut()
+            .write_message(FluidMotion(line.from + offset, state(kind)));
+        run_ticks(app, 10);
+    };
+    // Rain and evaporation use flow redraws but are not transfers.
+    app.world_mut()
+        .write_message(defaria_core::world::FluidChanged {
+            pos: line.from + IVec3::Y,
+            by_flow: true,
+            before: None,
+            after: Some(defaria_core::world::VoxelFluid::full(state(
+                "fixture:water",
+            ))),
+        });
+    pulse(&mut app, IVec3::Y, "fixture:lava");
+    pulse(&mut app, IVec3::Y * 2, "fixture:water");
+    assert_eq!(held(&app, &[line.from], planks()), 20);
+    pulse(&mut app, IVec3::Y, "fixture:water");
+    let spinning = |app: &App| {
+        let entity = app
+            .world()
+            .resource::<BlockEntities>()
+            .get(line.from)
+            .unwrap();
+        app.world().get::<MachineActive>(entity).unwrap().0
+    };
+    run_ticks(&mut app, 28);
+    assert!(spinning(&app));
+    run_ticks(&mut app, 12);
+    assert!(!spinning(&app));
+    let sent = held(&app, &[line.to], planks());
+    assert!((1..20).contains(&sent));
+    run_ticks(&mut app, 30);
+    assert_eq!(held(&app, &[line.to], planks()), sent);
+    assert_eq!(held(&app, &[line.from, line.to], planks()), 20);
+    pulse(&mut app, -IVec3::Y, "fixture:water");
+    assert!(spinning(&app));
 }
 
 fn carried(app: &mut App) -> Vec<transit::Carried> {

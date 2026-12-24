@@ -1,0 +1,6 @@
+{
+  name: "Loose Scrap",
+  model: "cube", textures: { side: "crate_side", end: "machine_top" },
+  hardness: 0.25, weight: 0.5, category: "machines",
+  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
+}

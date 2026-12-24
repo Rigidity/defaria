@@ -18,7 +18,7 @@
   },
   model: "cube",
   // The cube's north face is the front; it turns to face `facing`.
-  textures: { all: "furnace_side", north: "furnace_front" },
+  textures: { all: "furnace_side", up: "item_port", down: "item_port", south: "item_port", north: "furnace_front" },
   variants: [
     { when: { lit: "true" }, textures: { north: "furnace_front_lit" }, light: [13, 9, 5] },
     { when: { facing: "south" }, rotate: [0, 180, 0] },
@@ -31,6 +31,11 @@
   category: "tools",
   machine: {
     facing: "facing",
+    ports: [
+      { faces: ["up"], network: "item", role: "input", slots: "input" },
+      { faces: ["back"], network: "item", role: "input", slots: "fuel" },
+      { faces: ["down"], network: "item", role: "output", slots: "output" },
+    ],
     slots: { input: 1, fuel: 1, output: 1 },
     // Joules: a second of its burning.
     energy: { capacity: 500 },

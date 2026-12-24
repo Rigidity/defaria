@@ -1,0 +1,8 @@
+// Keep the steps intact when mining through the slide.
+{
+  name: "Vault Tread",
+  model: "cube", textures: { side: "machine_side", end: "machine_top" },
+  hardness: 14, weight: 5, category: "building",
+  tool: { kind: "pickaxe", level: 1 },
+  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
+}

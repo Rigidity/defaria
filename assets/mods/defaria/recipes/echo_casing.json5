@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "ingot", when: { metal: "echo" }, count: 5 }],
+  outputs: [{ item: "machine_casing" }],
+  time: 3,
+}

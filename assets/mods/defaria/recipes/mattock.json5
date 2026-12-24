@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "scrap", count: 2 }],
+  outputs: [{ item: "mattock", count: 1 }],
+  time: 2,
+}

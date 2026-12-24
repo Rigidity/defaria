@@ -1,0 +1,8 @@
+{
+  name: "Packed Rubble", model: "cube",
+  textures: { all: { texture: "cobblestone", materials: { rock: "stone" } } },
+  hardness: 1, weight: 1, category: "natural",
+  tool: { kind: "pickaxe", level: 0 },
+  drops: [{ item: "stone" }],
+  sounds: { all: "stone", step: "stone_step" },
+}

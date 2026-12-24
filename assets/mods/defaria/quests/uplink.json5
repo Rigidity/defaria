@@ -1,0 +1,5 @@
+{
+  line: "Relay Nine", title: "Bring the relay back",
+  text: "Use five Rusk or Echofoil ingots for a casing. Add a furnace and one Nacrevein ingot for a generator. Wire its back to the socket above the cryopod (sneak to attach wire). Add fuel and use the lit relay.",
+  goals: [{ script: "read", text: "Read the powered relay" }],
+}

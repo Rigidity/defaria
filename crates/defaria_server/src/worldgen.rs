@@ -168,6 +168,8 @@ impl TerrainBlocks {
 /// Answers "what voxel is at this world position?" for the whole world.
 /// Shared with the tasks that generate chunks.
 pub struct Terrain {
+    pub(crate) start_feet: Option<IVec3>,
+    start_rooms: Vec<Placed>,
     seed: u64,
     blocks: TerrainBlocks,
     density: Density,
@@ -251,7 +253,9 @@ impl Terrain {
             }
             Shape::Masses(masses) => (Density::masses(seed, masses), i32::MAX),
         };
-        Self {
+        let mut terrain = Self {
+            start_feet: None,
+            start_rooms: Vec::new(),
             seed,
             forests: forests(seed, planet.shape.height(), &features),
             settlements: (planet.structures.as_ref())
@@ -274,7 +278,31 @@ impl Terrain {
             blocks: TerrainBlocks::new(planet, biomes, &features),
             grounds: Cache::new(GROUNDS_KEPT),
             plans: Cache::new(PLANS_KEPT),
+        };
+        if generator >= 6
+            && let Some(site) = &planet.start_site
+        {
+            let column = crate::spawn::Start::on(&terrain).feet.floor().as_ivec3();
+            let anchor = IVec3::new(
+                column.x,
+                terrain.top(column.x, column.z).max(planet.sea.level + 1),
+                column.z,
+            );
+            terrain.start_feet = Some(anchor + site.feet);
+            let mut rng = seed ^ 0xb71c_324e;
+            for (offset, choices) in &site.rooms {
+                let index =
+                    (defaria_core::perlin::splitmix64(&mut rng) % choices.len() as u64) as usize;
+                let structure = choices[index].structure.clone();
+                terrain.start_rooms.push(Placed {
+                    min: anchor + *offset,
+                    size: structure.size,
+                    turns: 0,
+                    structure,
+                });
+            }
         }
+        terrain
     }
 
     /// The biome of a `masses` column at `(x, z)`, which has none of the
@@ -287,11 +315,19 @@ impl Terrain {
 
     /// The structures reaching into the columns from `min` to `max`.
     fn settled(&self, min: IVec2, max: IVec2) -> Vec<Placed> {
-        self.settlements
+        let mut placed = self
+            .settlements
             .as_ref()
             .map_or_else(Vec::new, |settlements| {
                 settlements.reaching(min, max, |x, z| self.top_height(x, z))
-            })
+            });
+        placed.extend(
+            self.start_rooms
+                .iter()
+                .filter(|room| room.reaches(min, max))
+                .cloned(),
+        );
+        placed
     }
 
     /// Every structure reaching into the columns from `min` to `max`,
@@ -2246,9 +2282,8 @@ mod tests {
         assert!(ore >= 500, "only {ore} ore");
     }
 
-    /// The base game's placeholder ores are all there, in the rock around
-    /// the start, as dense as their placements mean them to be: coal the
-    /// densest between its depths, then iron and copper, and gold rare.
+    /// All five ores generate near the start, with Emberseed the most
+    /// plentiful and Vesper the rarest within their respective depth bands.
     #[test]
     fn the_base_game_has_its_ores() {
         let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
@@ -2272,11 +2307,16 @@ mod tests {
                 n as f32 / (128.0 * 128.0 * (deep - shallow) as f32)
             })
             .collect();
-        let [coal, copper, iron, gold] = density[..] else {
+        let [emberseed, nacrevein, rusk, vesper, echofoil] = density[..] else {
             panic!("{named:?}");
         };
         assert!(
-            coal > iron && iron > copper && copper > 2.0 * gold && gold > 0.0002,
+            emberseed > rusk
+                && rusk > nacrevein
+                && nacrevein > 2.0 * vesper
+                && vesper > 0.0002
+                && echofoil > vesper
+                && echofoil < nacrevein,
             "{named:?}: {density:?}"
         );
     }
@@ -3195,6 +3235,31 @@ mod tests {
             place: vec![(feature, 1)],
         });
         planet
+    }
+
+    #[test]
+    fn a_start_room_is_buried_at_spawn_only_in_new_worlds() {
+        let mut planet = planet_of(fixture().structure("fixture:hut").unwrap().clone(), 1);
+        let feature = planet.structures.take().unwrap().place.remove(0).0;
+        planet.start_site = Some(defaria_core::content::StartSite {
+            feet: IVec3::new(0, -8, 0),
+            rooms: vec![(IVec3::new(-2, -9, -1), vec![feature])],
+        });
+        for seed in [1, 27, 110] {
+            let terrain = Terrain::new(seed, &planet);
+            let at = crate::spawn::Start::on(&terrain).feet.floor().as_ivec3();
+            assert_eq!(Some(at), terrain.start_feet);
+            assert_eq!(terrain.start_rooms.len(), 1);
+            for (pos, state) in terrain.start_rooms[0].blocks() {
+                let (coord, local) = ChunkCoord::split(pos);
+                assert_eq!(terrain.chunk(coord).at(local), state);
+            }
+            assert!(
+                Terrain::with_generator(seed, 5, &planet)
+                    .start_feet
+                    .is_none()
+            );
+        }
     }
 
     /// Huts stand on the ground, a layer sunk into it, wholly inside

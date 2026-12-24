@@ -8,6 +8,16 @@
   grave: "gravestone",
   // Mining shows the cracks in cracks/mining.json5.
   cracks: "mining",
+  kit: "wake",
+  start_site: {
+    feet: [0, -8, 15],
+    rooms: [
+      { offset: [-4, -9, 9], choices: ["thaw"] },
+      { offset: [-1, -9, 0], choices: ["rise", "fall"] },
+      { offset: [-9, -9, 11], choices: ["drift", "west_cut"] },
+      { offset: [5, -9, 11], choices: ["cut", "fault"] },
+    ],
+  },
   // A day and its night take 24 minutes: an hour of the clock a minute.
   // A new world starts in the morning. Long nights, lit dimly blue, and
   // short warm sunrises and sunsets between them and the day.
@@ -126,7 +136,7 @@
   // What's placed on the land: ore in the rock, pools of lava and oil,
   // rock formations, tufts of grass and loose stones on its top, and trees.
   features: [
-    // PLACEHOLDER ores for the content pass, in 16-block cells of
+    // Stable ore IDs in 16-block cells of
     // columns: coal near the top and densest (about 1 in 130 voxels of
     // rock between its depths), copper and iron deeper (about 1 in 360
     // and 1 in 280), gold rare and deepest (about 1 in 1400).
@@ -134,6 +144,7 @@
     { feature: "copper_ore", placement: { type: "depth", depth: [10, 70], cell: 16, count: 4 } },
     { feature: "iron_ore", placement: { type: "depth", depth: [24, 110], cell: 16, count: 9 } },
     { feature: "gold_ore", placement: { type: "depth", depth: [60, 160], cell: 16, count: 5 } },
+    { feature: "echo_ore", placement: { type: "depth", depth: [8, 48], cell: 16, count: 3 } },
     // PLACEHOLDER pools for the content pass, none within 96 blocks of
     // the start: pockets of lava deep down, about one in each 96-block
     // square, and now and then a small pool of it on the surface, about

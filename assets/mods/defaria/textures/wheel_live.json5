@@ -1,0 +1,1 @@
+{ layers: [{ image: "crate_side", material: "oak" }, { image: "port", material: "copper" }] }

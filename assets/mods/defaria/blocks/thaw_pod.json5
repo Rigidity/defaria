@@ -1,0 +1,9 @@
+{
+  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
+  name: "Open Cryopod",
+  model: "cube",
+  textures: { side: "solar_panel_top", end: "blue_lamp" },
+  light: [5, 9, 12],
+  category: "machines",
+  hardness: 3, weight: 4,
+}

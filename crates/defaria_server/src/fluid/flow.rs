@@ -134,6 +134,10 @@ pub trait CellView {
 
 /// A grid of cells that fluid flows through.
 pub trait Cells: CellView {
+    /// A committed transfer touched this cell, even if it was refilled
+    /// to the same level in this step.
+    fn moved(&mut self, _pos: IVec3, _kind: BlockState) {}
+
     /// Sets a cell to [`Cell::Open`] or [`Cell::Fluid`].
     fn set(&mut self, pos: IVec3, cell: Cell);
 
@@ -1269,6 +1273,13 @@ fn finish_step(
         writes.push((pos, current, merged));
     }
     for (pos, current, now) in writes {
+        if current != Some(now) || !quiet.contains(&pos) {
+            if let Cell::Fluid(kind, _, _) = now {
+                cells.moved(pos, kind);
+            } else if let Some(Cell::Fluid(kind, _, _)) = current {
+                cells.moved(pos, kind);
+            }
+        }
         if current != Some(now) {
             cells.set(pos, now);
         }
@@ -1439,6 +1450,7 @@ pub mod tests {
     #[derive(Default, Clone)]
     pub struct Grid {
         pub cells: HashMap<IVec3, Cell>,
+        pub movement: HashSet<(IVec3, BlockState)>,
         pub unloaded: HashSet<IVec3>,
         /// The fluids that react, and how.
         pub reactions: Vec<(BlockState, BlockState, Reaction)>,
@@ -1463,6 +1475,9 @@ pub mod tests {
     }
 
     impl Cells for Grid {
+        fn moved(&mut self, pos: IVec3, kind: BlockState) {
+            self.movement.insert((pos, kind));
+        }
         fn set(&mut self, pos: IVec3, cell: Cell) {
             assert!(
                 !self.unloaded.contains(&pos),
@@ -1571,6 +1586,20 @@ pub mod tests {
         settle(&mut grid, &mut sim, 100);
         assert_eq!(grid.amount(IVec3::ZERO), 700);
         assert_eq!(grid.total(WATER), 700);
+    }
+
+    #[test]
+    fn falling_and_refilling_counts_as_movement() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::Y * 2);
+        let mut sim = Simulation::default();
+        for y in [1, 2] {
+            pour(&mut grid, &mut sim, IVec3::Y * y, WATER, FULL_FLUID / 2);
+        }
+        sim.tick(&mut grid, fluids, 0.1, usize::MAX);
+        assert_eq!(grid.amount(IVec3::ZERO), FULL_FLUID / 2);
+        assert_eq!(grid.amount(IVec3::Y), FULL_FLUID / 2);
+        assert!(grid.movement.contains(&(IVec3::Y, WATER)));
     }
 
     /// A cell falls at most `fall` a step.

@@ -1,11 +1,7 @@
-// PLACEHOLDER for the content pass: a stand-in ore until the designer
-// decides the first planet's ores (#305). Near-black lumps with a glossy
-// highlight, so they show on dark rock. A fuel, not a metal: mined, it
-// gives coal (items/coal.json5).
 {
-  name: "Coal",
+  name: "Emberseed",
   tags: ["ore"],
-  palette: ["#000000", "#0e0e12", "#1c1c22", "#9a9aa8"],
+  palette: ["#161420", "#362636", "#85404a", "#ff783e"],
   hardness: 1.2,
   // What's made of it needs a pickaxe.
   tool: { kind: "pickaxe" },

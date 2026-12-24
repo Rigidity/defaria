@@ -94,7 +94,8 @@ pub use place::Placement;
 pub use planet::{
     Biome, BiomeLand, Biomes, Caverns, Caves, Cliffs, Cover, Features, Ground, Grow, Knot,
     LAND_CLIMATE, Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Music, Noise, Noise3, Overhangs, Planet,
-    PlanetBiome, Plateaus, Pools, Ring, Rivers, Rocks, Sea, Shape, Structures, Track, Trees, Veins,
+    PlanetBiome, Plateaus, Pools, Ring, Rivers, Rocks, Sea, Shape, StartSite, Structures, Track,
+    Trees, Veins,
 };
 pub use player::{FallRules, PlayerRules};
 pub use quest::{Goal, GoalKind, Quest, Reach};
@@ -2089,7 +2090,7 @@ mod tests {
     }
 
     /// The base game, from `assets/mods`, loads with no errors, with a
-    /// planet and cracks, and no kit: new players start with nothing.
+    /// planet, cracks and just the opening log in the starting kit.
     #[test]
     fn the_base_game_loads_cleanly() {
         let content = Content::load(MODS_DIR);
@@ -2098,7 +2099,8 @@ mod tests {
         assert_eq!(content.planet().unwrap().id, "defaria:home");
         assert_eq!(content.cracks.len(), 10);
         assert_eq!(content.cracks[0], "mods/defaria/images/cracks/stage_0.png");
-        assert!(content.kit().is_none());
+        let log = content.item("defaria:record").unwrap().default_state();
+        assert_eq!(content.kit().unwrap().hotbar, [(log, 1)]);
     }
 
     /// With nothing but bare hands, a new player of the base game can get a

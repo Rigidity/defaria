@@ -205,9 +205,15 @@ pub struct FluidSim {
     displaced: Vec<(IVec3, BlockState, u16)>,
 }
 
+/// Movement in a committed step. A change in amount alone may just be
+/// rain or evaporation, and a steady stream can have no change at all.
+#[derive(Message)]
+pub struct FluidMotion(pub IVec3, pub BlockState);
+
 /// The loaded world as cells for flow.
 #[derive(SystemParam)]
 pub struct WorldCells<'w, 's> {
+    motion: Option<ResMut<'w, Messages<FluidMotion>>>,
     voxels: Voxels<'w, 's>,
     content: Res<'w, Content>,
     /// Where reactions show their particles; none in tests without it.
@@ -257,6 +263,12 @@ impl CellView for FluidView<'_, '_> {
 }
 
 impl Cells for WorldCells<'_, '_> {
+    fn moved(&mut self, pos: IVec3, kind: BlockState) {
+        if let Some(motion) = &mut self.motion {
+            motion.write(FluidMotion(pos, kind));
+        }
+    }
+
     fn set(&mut self, pos: IVec3, cell: Cell) {
         let fluid = match cell {
             Cell::Open(_) => None,

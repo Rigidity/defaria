@@ -1,0 +1,41 @@
+# Power the actual landing site on the default seed. Sneak to wire its face.
+hold KeyC 1
+wait 45
+hold MouseLeft 1
+wait 5
+hold MouseRight 1
+wait 10
+camera 64.7 8.65 105.5 180 0
+wait 15
+screenshot target/scenarios/relay/off.png
+wait 1
+hold MouseRight 1
+wait 15
+give wire 3
+wait 5
+hotbar 1 wire
+wait 5
+press ShiftLeft
+wait 5
+hold MouseRight 1
+wait 5
+release ShiftLeft
+wait 15
+network 64 8 108
+screenshot target/scenarios/relay/wire.png
+wait 1
+fill 64 7 107 64 7 107 combustion_generator
+fill 64 7 108 64 7 108 wire
+wait 10
+put 64 7 107 fuel 2 log
+wait 80
+network 64 8 108
+camera 64.8 8.65 105.5 180 0
+hotbar 1 none
+wait 10
+hold MouseRight 1
+wait 15
+clues
+quests
+screenshot target/scenarios/relay/end.png
+wait 1

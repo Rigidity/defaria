@@ -4419,3 +4419,30 @@ are in use; your own reloaded content waits until you leave.
   can't (`NaN`, `Infinity`).
 - Drops can't ask for a tool yet (#299), and they go into the inventory
   rather than falling as items (#301).
+
+### Start sites and flow-driven output
+
+From generator 6, a planet may set `start_site`. The anchor is the
+first air voxel over the usual dry starting column (at least a block
+above sea level). `feet` and each room's minimum corner are signed
+[x, y, z] offsets in blocks from that anchor. Players face north.
+Each room picks one structure feature uniformly from its nonempty
+`choices` using the world seed, in list order. Layout is explicit, so
+the feature's random rotation and sink are ignored. Later rooms
+overwrite earlier blocks. Leave spaces to preserve terrain, use air
+to clear it, provide a floor and headroom at the feet and check the
+exit against hills and water. See the home planet for a working site.
+
+```json5
+start_site: {
+  feet: [0, -8, 15],
+  rooms: [{ offset: [-4, -9, 9], choices: ["thaw"] }],
+}
+```
+
+An item machine may set `flow_drive: "water"` to allow sending items
+only while that fluid moves against any face and for two seconds
+afterwards. A change by the flow simulation in either direction counts.
+Still water and direct edits alone do nothing. The drive controls
+`active_state`, so use a dedicated feeder without other controllers
+of that state. Receiving items and items already travelling are unaffected.

@@ -1,0 +1,61 @@
+# Survival on the default seed. Use the inventory and mine to daylight.
+hold KeyC 1
+wait 15
+hold MouseLeft 1
+hold KeyW 26
+wait 12
+mouse -142 60
+wait 3
+inspect Body
+inspect Look
+hold MouseLeft 55
+wait 10
+inspect Inventory
+hold KeyE 1
+wait 8
+screenshot target/scenarios/escape/salvage.png
+wait 1
+cursor 395 173
+wait 4
+hold MouseLeft 1
+wait 145
+quests
+wait 1
+# Assign the completed tool and take it in hand.
+cursor 395 435
+wait 4
+hold Digit2 1
+wait 4
+hold KeyE 1
+wait 4
+hold Digit2 1
+wait 4
+mouse 142 -185
+hold KeyW 53
+wait 5
+# Aim up the stairwell. Break the slide in stages.
+mouse 0 -225
+wait 3
+hold MouseLeft 95
+press KeyW
+press Space
+wait 42
+release Space
+wait 40
+hold MouseLeft 95
+press Space
+wait 60
+release Space
+wait 45
+hold MouseLeft 95
+press Space
+wait 190
+release Space
+release KeyW
+wait 40
+inspect Body
+inspect Inventory
+mouse 0 420
+wait 5
+screenshot target/scenarios/escape/day.png
+wait 1

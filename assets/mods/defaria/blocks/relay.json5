@@ -1,0 +1,26 @@
+// The bearing can be read while the relay draws 20 W.
+{
+  name: "Bearing Relay",
+  description: "Use while powered to read the last bearing.",
+  script: "relay",
+  properties: {
+    lit: ["false", "true"],
+  },
+  model: "cube",
+  textures: { all: "energy_port" },
+  variants: [
+    { when: { lit: "true" }, textures: { all: "green_lamp" }, light: [15, 14, 12] },
+  ],
+  hardness: 4,
+  weight: 1,
+  category: "lighting",
+  sounds: { break: "glass_break", place: "glass", hit: "glass", step: "stone_step" },
+  machine: {
+    ports: [
+      { faces: ["up", "down", "north", "south", "east", "west"], network: "electric", role: "consume" },
+    ],
+    // A second's worth of light in hand; joules and watts.
+    energy: { capacity: 20, max_in: 20, use: 20 },
+    active_state: { lit: "true" },
+  },
+}

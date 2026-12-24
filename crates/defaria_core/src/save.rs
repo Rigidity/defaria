@@ -33,7 +33,8 @@ pub const WORLD_FORMAT: u32 = 8;
 /// played without saving, as a newer format is. Bumped whenever a planet
 /// would generate differently: see "The generator's version" in
 /// `docs/decisions.md`. 2 added caves; 3 biomes; 4 rivers and plateaus; 5 biomes' features.
-pub const GENERATOR: u32 = 5;
+/// Version 6 adds authored sites around the start.
+pub const GENERATOR: u32 = 6;
 /// The world's settings file, in its folder.
 pub const WORLD_FILE: &str = "world.json5";
 /// The folder of region files, in each planet's ([`planet_folder`]).
