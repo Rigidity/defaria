@@ -78,11 +78,6 @@ fn burn_fuel(
 ) {
     for (block, mut burning, mut slots, mut energy, progress, active, speed) in &mut machines {
         let ticks = clock.work(speed);
-        // Between a slow machine's ticks of work it stays as it was, lit
-        // or not; a stopped one goes out below, making nothing.
-        if ticks == 0 && !speed.is_some_and(|speed| speed.is_stopped()) {
-            continue;
-        }
         let Some(burns) = voxels
             .get(block.pos)
             .and_then(|state| content.machine(state))
@@ -91,6 +86,11 @@ fn burn_fuel(
             continue;
         };
         let wants = wants_energy(&content, progress);
+        // Between a slow machine's ticks of work it's lit if it'll burn on
+        // the next; a stopped one is out.
+        let waiting = ticks == 0
+            && !speed.is_some_and(|speed| speed.is_stopped())
+            && would_burn(&content, burns, &burning, &slots, &energy, wants);
         let (mut new_burning, mut new_slots, mut new_energy) = (*burning, slots.clone(), *energy);
         let made: u64 = (0..ticks)
             .map(|_| {
@@ -114,7 +114,7 @@ fn burn_fuel(
             && energy.uses == 0
             && let Some(mut active) = active
         {
-            active.set_if_neq(MachineActive(made > 0));
+            active.set_if_neq(MachineActive(made > 0 || waiting));
         }
     }
 }

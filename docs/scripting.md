@@ -419,7 +419,7 @@ handle is the machine's own **machine handle**, `m`: everything a
 | `m.slots` | Its slot groups by name: `m.slots.input` (below). |
 | `m.ports` | Its ports, a list of `{ face, kind, role, network, frozen }`: the face (`"north"`), the network kind's id, the role (`"produce"`), the id of the network joined to it or nil, and whether that network is frozen. |
 | `m.active` | Whether it's working. |
-| `m:set_active(on)` | Sets it working or not, which puts its block in its `active_state` (or back). A recipe machine, or one with `energy.use`, sets this itself every tick it works, over the script's. Returns whether it changed. |
+| `m:set_active(on)` | Sets it working or not, which puts its block in its `active_state` (or back). A recipe machine, or one with `energy.use`, sets this itself every tick, over the script's. Returns whether it changed. |
 | `m.status` | What it last said it's doing, or nil. |
 | `m:set_status(text)` | Says what it's doing, such as `"Too dark"`, beside its name on its screen, if it has one (it has slots, tanks or `recipes`), and under the crosshair of whoever looks at it: one line, cut to 40 characters. It's kept, and saved, until it's set again; nil takes it back. Shown as well as what the engine says of a recipe machine. Returns whether it changed. |
 | `m.speed` | How many times as fast as usual it works: 1 until the script sets it. Nil for a machine with no `recipes` and no `burns`, which has no speed. |

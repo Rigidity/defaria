@@ -300,6 +300,13 @@ fn mods() -> Vec<ModFiles> {
         r#"energy: { capacity: 100000 }, slots: { fuel: 1 }, burns: { stat: "fuel", power: 100 }"#,
         "wanted: 0.25",
     );
+    let refiner = machine_file(
+        "governor",
+        &format!(
+            r#"{PORTS}, energy: {{ capacity: 100000, max_in: 1000, use: 20 }}, slots: {{ input: 1, output: 1 }}, recipes: "smelting""#
+        ),
+        "wanted: 0.5",
+    );
     let speedless = machine_file("speedless", "slots: { a: 1 }", "");
     let wrecker = machine_file("wrecker", "", "");
     let ghost = machine_file("ghost", "slots: { store: 1 }", "");
@@ -309,6 +316,7 @@ fn mods() -> Vec<ModFiles> {
         ("blocks/racer.json5", &governor(1.5)),
         ("blocks/stopped.json5", &governor(0.0)),
         ("blocks/boiler.json5", &boiler),
+        ("blocks/refiner.json5", &refiner),
         (
             "items/kindling.json5",
             r#"{ name: "Kindling", texture: "fixture:glass", stats: { fuel: 1 } }"#,
@@ -701,6 +709,30 @@ fn a_slow_burner_gets_as_much_from_its_fuel() {
         .insert(MachineSpeed::of(1.5).unwrap());
     ticks(&mut app, 60);
     assert_eq!(stored(&app, OVEN_AT), 200);
+}
+
+/// A slow machine that has another reason to be active (here, energy it
+/// uses all the time) goes by its recipe on every tick, as at its usual
+/// speed, rather than blinking between the two.
+#[test]
+fn a_slow_machine_doesnt_blink() {
+    let mut app = app();
+    set(&mut app, &[(OVEN_AT, block("test:refiner"))]);
+    let e = entity(&app, OVEN_AT);
+    app.world_mut().get_mut::<EnergyBuffer>(e).unwrap().stored = 100_000;
+    ticks(&mut app, 2);
+    let active = |app: &mut App| -> Vec<bool> {
+        (0..6)
+            .map(|_| {
+                ticks(app, 1);
+                app.world().get::<MachineActive>(e).unwrap().0
+            })
+            .collect()
+    };
+    assert_eq!(active(&mut app), [false; 6], "nothing to smelt");
+    put(&mut app, OVEN_AT, "input", iron_ore(), 1);
+    ticks(&mut app, 2);
+    assert_eq!(active(&mut app), [true; 6]);
 }
 
 /// The speed is saved with the machine, and a machine saved without one

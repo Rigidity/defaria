@@ -2664,7 +2664,7 @@ waits where it is, and goes on when it can. When every tick has run, the
 outputs go in, or it waits until they fit, and the next recipe starts
 straight away. The machine is in its `active_state` while it holds a
 recipe, running or waiting for energy or room, so it doesn't blink while
-power is short. Whatever put the inputs in its slots
+power is short, unless its script has stopped it (`m:set_speed(0)`). Whatever put the inputs in its slots
 and tanks (a player, a tube, a pipe, a script), it runs on them the same.
 
 ## Crafting
