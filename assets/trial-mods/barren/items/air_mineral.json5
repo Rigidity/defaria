@@ -1,0 +1,9 @@
+// PLACEHOLDER for the designer. Fills a canister better than anything at
+// home does.
+{
+  name: "Air Mineral",
+  description: "Fills air canisters",
+  texture: "air_mineral",
+  weight: 0.25,
+  category: "defaria:materials",
+}

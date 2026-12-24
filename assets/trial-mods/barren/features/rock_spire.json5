@@ -1,0 +1,9 @@
+// PLACEHOLDER. Spires, seen from far off.
+{
+  type: "rock",
+  block: { block: "defaria:stone", properties: { rock: "dark_rock" } },
+  form: "spire",
+  size: [2, 4],
+  height: [10, 22],
+  rough: 0.45,
+}

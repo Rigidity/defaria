@@ -1,0 +1,9 @@
+// PLACEHOLDER. Boulders, dark on the pale ground.
+{
+  type: "rock",
+  block: { block: "defaria:stone", properties: { rock: "dark_rock" } },
+  form: "boulder",
+  size: [1, 4],
+  height: [2, 6],
+  rough: 0.35,
+}

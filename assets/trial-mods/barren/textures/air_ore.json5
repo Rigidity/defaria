@@ -1,0 +1,7 @@
+// PLACEHOLDER: the base game's ore flecks, pale blue, in the dark rock.
+{
+  layers: [
+    { image: "defaria:stone", material: "dark_rock" },
+    { image: "defaria:ore_overlay", palette: ["#2f6f86", "#58b4cc", "#a6e6f0", "#e8fcff"] },
+  ],
+}

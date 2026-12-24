@@ -1,0 +1,12 @@
+// PLACEHOLDER for the designer. The damp soil air plants live in. Dug up,
+// it dries out to the ground around it, so it stays where it is.
+{
+  name: "Damp Soil",
+  model: "defaria:cube",
+  textures: { all: "grove_soil" },
+  made_of: "pale_crust",
+  hardness: 0.5,
+  weight: 1.5,
+  category: "defaria:natural",
+  drops: [{ item: "defaria:soil", properties: { soil: "pale_crust", turf: "none" } }],
+}

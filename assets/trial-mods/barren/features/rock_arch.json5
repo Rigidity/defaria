@@ -1,0 +1,9 @@
+// PLACEHOLDER. Arches: shade to stop under.
+{
+  type: "rock",
+  block: { block: "defaria:stone", properties: { rock: "dark_rock" } },
+  form: "arch",
+  size: [2, 4],
+  height: [8, 16],
+  rough: 0.25,
+}

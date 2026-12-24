@@ -1,0 +1,4 @@
+// PLACEHOLDER: the base game's bark, bleached.
+{
+  layers: [{ image: "defaria:log_side", palette: ["#8f867a", "#b3aa9c", "#cfc7ba", "#e6e0d5"] }],
+}

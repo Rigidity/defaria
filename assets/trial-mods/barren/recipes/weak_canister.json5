@@ -1,0 +1,8 @@
+// PLACEHOLDER. Two weak canisters from an ingot of any metal and leaves of
+// any wood, by hand: all from home.
+{
+  tags: ["hand"],
+  inputs: [{ item: "defaria:ingot" }, { item: "defaria:leaves", count: 4 }],
+  outputs: [{ item: "weak_canister", count: 2 }],
+  time: 2,
+}

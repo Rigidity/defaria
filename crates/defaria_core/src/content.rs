@@ -120,6 +120,10 @@ pub const MODS_DIR: &str = "mods";
 /// and scenarios play with instead of the base game (see "Tests and the
 /// test mods" in `docs/modding.md`).
 pub const TEST_MODS_DIR: &str = "test-mods";
+/// The trial mods' folder, relative to `assets/`: the base game (a link to
+/// it) with content the designer is trying out on top (see "Trial mods" in
+/// `docs/modding.md`).
+pub const TRIAL_MODS_DIR: &str = "trial-mods";
 /// The id of the block that's nothing at all. Not defined by any mod.
 pub const AIR: &str = "air";
 /// The brightest light level, in each colour channel and the sky's.
@@ -2141,6 +2145,24 @@ mod tests {
         assert_eq!(content.cracks.len(), 10);
         assert_eq!(content.cracks[0], "mods/defaria/images/cracks/stage_0.png");
         assert!(content.kit().is_none());
+    }
+
+    /// The trial mods load with no errors on top of the base game, and a
+    /// new world still starts on the base game's planet. The base game on
+    /// its own has nothing of theirs.
+    #[test]
+    fn the_trial_mods_load_cleanly_and_leave_the_base_game_alone() {
+        let trial = Content::load(TRIAL_MODS_DIR);
+        assert!(trial.errors.is_empty(), "{:#?}", trial.errors);
+        assert_eq!(trial.planet().unwrap().id, "defaria:home");
+        let planets: Vec<_> = trial.planets.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(planets, ["defaria:home", "barren:barren"]);
+
+        let base = Content::load(MODS_DIR);
+        let planets: Vec<_> = base.planets.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(planets, ["defaria:home"]);
+        assert!(base.planet().unwrap().atmosphere.is_empty());
+        assert!(!base.stats.iter().any(|stat| stat.id == "barren:air"));
     }
 
     /// With nothing but bare hands, a new player of the base game can get a

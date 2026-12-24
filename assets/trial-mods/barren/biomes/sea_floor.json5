@@ -1,0 +1,10 @@
+// PLACEHOLDER. Dead sea floors: low, pale and flat.
+{
+  climate: { inland: [-1, 0] },
+  ground: {
+    top: { block: "defaria:soil", properties: { soil: "pale_crust", turf: "none" } },
+    soil: { block: "defaria:soil", properties: { soil: "pale_crust", turf: "none" } },
+    depth: 4,
+  },
+  land: { height: -8, hills: 0.5, rugged: 0, plateaus: 0.5 },
+}

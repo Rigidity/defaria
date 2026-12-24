@@ -1,0 +1,8 @@
+// PLACEHOLDER. Two canisters from an ingot of any metal and the barren
+// planet's mineral, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "defaria:ingot" }, { item: "air_mineral", count: 2 }],
+  outputs: [{ item: "canister", count: 2 }],
+  time: 2,
+}

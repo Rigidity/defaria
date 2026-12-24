@@ -4431,6 +4431,21 @@ freely without breaking them. The `fixture` mod isn't loaded in play;
 `mods test-mods` runs on it. Change it when a test needs something new,
 not to follow the base game.
 
+### Trial mods
+
+`assets/trial-mods/` holds content the designer is trying out before it
+goes in the base game: each trial is a mod of its own beside a link to the
+base game (`defaria`, a symbolic link to `assets/mods/defaria`, so it's
+never a copy), which it adds to with new files and `patches/`. Nothing
+loads it but `--mods trial-mods` (`cargo run -- --mods trial-mods`) or a
+scenario whose first line is `mods trial-mods`. Play a trial in a new
+world: its blocks and items are gone from a world opened without it.
+
+- `barren`: the barren planet (#492), a second planet of long hot days
+  and thin air. `/planet barren:barren` goes there and
+  `/planet defaria:home` comes back; `scenarios/barren-planet.txt` shows
+  it.
+
 ## Multiplayer
 
 A server sends its mods to the clients that join it, so a player needs

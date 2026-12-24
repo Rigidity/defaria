@@ -1,0 +1,12 @@
+// PLACEHOLDER for the designer. The planet's rock: darker and browner than
+// stone, to stand out from the pale ground. It works as stone does.
+{
+  name: "Dark Rock",
+  tags: ["rock"],
+  palette: ["#241f20", "#383132", "#4b4243", "#5f5553"],
+  hardness: 1.5,
+  tool: { kind: "pickaxe" },
+  weight: 2,
+  stats: { tool_damage: 0.7, tool_level: 1, tool_durability: 390 },
+  sounds: { all: "defaria:stone", step: "defaria:stone_step" },
+}

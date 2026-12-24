@@ -1,0 +1,4 @@
+// PLACEHOLDER: the ore's flecks alone.
+{
+  layers: [{ image: "defaria:ore_overlay", palette: ["#2f6f86", "#58b4cc", "#a6e6f0", "#e8fcff"] }],
+}

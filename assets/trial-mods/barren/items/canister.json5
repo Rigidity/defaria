@@ -1,0 +1,10 @@
+// PLACEHOLDER. Made from this planet's mineral: half of a player's air.
+{
+  name: "Air Canister",
+  description: "Half of your air: hold right click",
+  texture: "canister",
+  weight: 1,
+  category: "defaria:tools",
+  food: { feeds: { air: 50 }, time: 1 },
+  sounds: { eat: "defaria:pickup" },
+}

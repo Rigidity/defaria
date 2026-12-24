@@ -1,0 +1,50 @@
+# The trial barren planet (assets/trial-mods, #492): the land at sunrise,
+# noon and night, then a player in survival whose air runs out in the
+# midday sun, and shade.
+# Run: cargo headless scenarios/barren-planet.txt
+mods trial-mods
+planet barren:barren
+wait 5
+camera 64 56 92 0 -10              # over the start, looking north
+settle
+time set 06:20
+wait 2
+screenshot target/scenarios/barren-planet/0-sunrise.png
+wait 1
+time set noon
+wait 2
+screenshot target/scenarios/barren-planet/1-noon.png
+wait 1
+time set midnight
+wait 2
+screenshot target/scenarios/barren-planet/2-midnight.png
+wait 1
+# A small shelter over the start, and a player in survival beside it.
+time set noon
+fill 56 60 56 72 60 72 stone[rock=barren:dark_rock]
+fill 60 64 60 68 64 68 stone[rock=barren:dark_rock]
+fill 60 61 60 60 63 68 stone[rock=barren:dark_rock]
+camera 70.5 62.62 64.5 90 0
+wait 2
+hold MouseLeft 1                   # lock the cursor
+wait 1
+hold KeyC 1                        # survival
+wait 60
+stat barren:air 100
+wait 600                           # ten seconds in the sun
+stat barren:air                    # about 94
+screenshot target/scenarios/barren-planet/3-in-the-sun.png
+wait 1
+camera 64.5 62.62 64.5 90 0
+wait 60
+stat barren:air 100
+wait 600                           # and ten under the roof
+stat barren:air                    # about 98.6
+screenshot target/scenarios/barren-planet/4-in-the-shade.png
+wait 1
+planet defaria:home
+wait 10
+settle
+stat barren:air 20
+wait 300
+stat barren:air                    # about 70: home fills it

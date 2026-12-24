@@ -1,0 +1,12 @@
+// PLACEHOLDER. Air: full at home, and running out on the barren planet by
+// its `atmosphere` (planets/barren.json5). It has no `rate` of its own, so
+// each planet says what its air does; home fills it again
+// (patches/defaria/planets/home.json5). At none, a player with full health
+// has 50 seconds.
+{
+  name: "Air",
+  max: 100,
+  color: "#6fd0e8",
+  order: 2,
+  at_none: { damage: 2, death: "{player} ran out of air" },
+}

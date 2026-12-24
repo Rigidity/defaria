@@ -1,0 +1,7 @@
+// PLACEHOLDER. Iron, the base game's ore, in this planet's rock.
+{
+  type: "vein",
+  block: { block: "defaria:stone", properties: { rock: "dark_rock", ore: "defaria:iron" } },
+  size: [5, 14],
+  replaces: { block: "defaria:stone", when: { ore: "none" } },
+}

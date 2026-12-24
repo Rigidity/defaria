@@ -1,0 +1,11 @@
+// PLACEHOLDER. Made at home, for the way here: a quarter of a player's
+// air. It's food to the engine: hold right click.
+{
+  name: "Weak Air Canister",
+  description: "A quarter of your air: hold right click",
+  texture: "weak_canister",
+  weight: 1,
+  category: "defaria:tools",
+  food: { feeds: { air: 25 }, time: 1 },
+  sounds: { eat: "defaria:pickup" },
+}

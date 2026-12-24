@@ -1,0 +1,2 @@
+// A hollow (structures/hollow.json5), its room under the ground.
+{ type: "structure", structure: "hollow", sink: 6 }
