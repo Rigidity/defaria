@@ -553,11 +553,12 @@ fn a_loader_can_burn_fuel() {
 fn a_stuck_recipe_doesnt_keep_a_loader_loading() {
     // A hundred seconds of work, two of them on what it has; and one,
     // whose output's taken up meanwhile.
-    stuck_partway("time: 100", 10000, false);
-    stuck_partway("time: 1", 100, true);
+    stuck_partway("time: 100", 10000, false, false);
+    stuck_partway("time: 100", 10000, false, true);
+    stuck_partway("time: 1", 100, true, false);
 }
 
-fn stuck_partway(time: &str, energy: u64, full: bool) {
+fn stuck_partway(time: &str, energy: u64, full: bool, stopped: bool) {
     use defaria_core::machine::{EnergyBuffer, Slots};
     let recipe = format!(
         r#"{{ tags: "offering", {time},
@@ -599,8 +600,13 @@ fn stuck_partway(time: &str, energy: u64, full: bool) {
     }
     ticks(&mut app, 5);
     assert_eq!(reach(&app), Reach::round(1));
+    if stopped {
+        app.world_mut().entity_mut(entity).insert(defaria_core::machine::MachineSpeed::of(0.0).unwrap());
+    }
     ticks(&mut app, 300);
     assert_eq!(lit(&app, LOADER), full);
+    let progress = app.world().get::<RecipeProgress>(entity).unwrap();
+    assert!(progress.recipe.is_some() && progress.ticks > 0);
     assert_eq!(reach(&app), Reach::round(0));
 }
 
