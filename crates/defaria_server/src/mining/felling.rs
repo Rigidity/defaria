@@ -10,16 +10,55 @@ use defaria_core::{
         schema::{FelledLogsDef, SneakingCutDef, TooWornDef},
     },
     durability::durability,
+    game_mode,
     inventory::ItemStack,
+    world::Stem,
 };
 
 pub(super) struct Cut {
     pub share: u16,
     pub wear: u32,
-    /// What it's cut with.
-    held: Option<ItemState>,
-    others: Vec<IVec3>,
+    pub stem: Stem,
+    pub others: Vec<IVec3>,
 }
+
+/// A tree about to come down, all of it at once.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fell {
+    /// The hit that finished it.
+    pub hit: IncomingHit,
+    pub stem: Stem,
+    /// The logs that come down, the one hit first. None is a tree that
+    /// stays up.
+    pub logs: Vec<IVec3>,
+    /// How much it wears the tool in hand.
+    pub wear: u32,
+    pub drops: FelledDrops,
+    /// What the log hit drops, rolled already, as it had to fit in the
+    /// player's inventory.
+    pub(super) rolled: Vec<ItemStack>,
+}
+
+/// Where the logs of a felled tree go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FelledDrops {
+    /// To the player, and in the world what doesn't fit.
+    #[default]
+    Player,
+    /// In the world, where each log was.
+    World,
+    /// Nowhere.
+    None,
+}
+
+/// The trees this frame's hits fell, before they come down: what
+/// [`FellFilter`] changes.
+#[derive(Resource, Debug, Default)]
+pub struct IncomingFells(pub Vec<Fell>);
+
+/// Where scripts change the trees about to come down (`script::fell`).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FellFilter;
 
 /// What chopping the remaining fraction of one log normally costs.
 /// Count full hits arithmetically, even for a very weak modded tool.
@@ -50,6 +89,7 @@ pub(super) fn plan(
     player: &Player,
     hit: &IncomingHit,
     left: u16,
+    coming: &[Fell],
 ) -> Option<Cut> {
     if hit.creative || hit.damage <= 0.0 {
         return None;
@@ -86,7 +126,9 @@ pub(super) fn plan(
             FelledLogsDef::All => pos != hit.pos,
             FelledLogsDef::Above => pos.y > hit.pos.y,
         };
-        if falls && voxels.trees_at(pos).any(|owner| owner == stem) {
+        // Another player's, by a hit this frame.
+        let taken = || coming.iter().any(|fell| fell.logs.contains(&pos));
+        if falls && voxels.trees_at(pos).any(|owner| owner == stem) && !taken() {
             // An updated axis or connection can change a state without
             // replacing the log. Never bypass a different tool requirement.
             let log = content.state(state);
@@ -143,49 +185,125 @@ pub(super) fn plan(
     Some(Cut {
         share,
         wear: wear.min(u32::MAX.into()) as u32,
-        held: hit.item,
+        stem: stem.clone(),
         others: others.into_iter().map(|(pos, _)| pos).collect(),
     })
 }
 
-impl Cut {
-    /// The aimed log has already passed the normal inventory check.
-    /// Extra logs that won't fit drop in the world.
-    pub fn fell(
-        &self,
-        content: &Content,
-        voxels: &mut Voxels,
-        inventory: &mut Inventory,
-        rng: &mut u64,
-        commands: &mut Commands,
-        effects: &mut MessageWriter<BlockEffect>,
-    ) {
-        for &pos in &self.others {
-            let Some(state) = voxels.get(pos) else {
-                continue;
+/// Brings down the trees felled this frame, as the scripts left them.
+pub(super) fn fell_trees(
+    content: Res<Content>,
+    mut fells: ResMut<IncomingFells>,
+    mut inventories: Query<&mut Inventory>,
+    mut commands: Commands,
+    mut voxels: Voxels,
+    mut rng: ResMut<DropRng>,
+    mut mined: MessageWriter<BlockMined>,
+    mut landed: MessageWriter<HitLanded>,
+    mut effects: MessageWriter<BlockEffect>,
+) {
+    for fell in fells.0.drain(..) {
+        let Fell {
+            hit,
+            stem,
+            logs,
+            wear,
+            drops,
+            mut rolled,
+        } = fell;
+        let Ok(mut inventory) = inventories.get_mut(hit.player) else {
+            continue;
+        };
+        let log = content.state(hit.state).block;
+        // A script may have made some of them another block itself.
+        let still = |pos, state| {
+            content.state(state).block == log && voxels.trees_at(pos).any(|owner| *owner == stem)
+        };
+        // The log hit may be half of its voxel.
+        let aimed = voxels.block(hit.pos).and_then(|whole| {
+            let state = *whole.parts().get(hit.part)?;
+            still(hit.pos, state).then_some((whole, state))
+        });
+        let logs: Vec<(IVec3, BlockState)> = (logs.into_iter())
+            .filter_map(|pos| {
+                let state = match aimed {
+                    Some((_, state)) if pos == hit.pos => state,
+                    _ => voxels.get(pos).filter(|&state| still(pos, state))?,
+                };
+                Some((pos, state))
+            })
+            .collect();
+        for &(pos, state) in &logs {
+            let stacks = if pos == hit.pos {
+                std::mem::take(&mut rolled)
+            } else {
+                game_mode::rolled(&content, state, hit.item, &mut rng.0)
             };
-            if state.is_air() {
-                continue;
-            }
-            for (item, count) in content.roll_drops_with(state, self.held, rng) {
-                if let Some(rest) = inventory.add(content, ItemStack::new(item, count)) {
-                    drop_item(commands, rest, pos.as_dvec3() + 0.5, default());
+            for stack in stacks {
+                let rest = match drops {
+                    FelledDrops::Player => inventory.add(&content, stack),
+                    FelledDrops::World => Some(stack),
+                    FelledDrops::None => None,
+                };
+                if let Some(rest) = rest {
+                    drop_item(&mut commands, rest, pos.as_dvec3() + 0.5, default());
                 }
             }
-            voxels.set(pos, BlockState::AIR);
+            match aimed {
+                // The other half stays.
+                Some((whole, _)) if pos == hit.pos => {
+                    voxels.set(pos, content.without(whole, state));
+                }
+                _ => {
+                    voxels.set(pos, BlockState::AIR);
+                }
+            }
             harvest_resting(
-                content,
-                voxels,
-                Some((inventory, GameMode::Survival)),
+                &content,
+                &mut voxels,
+                Some((&mut inventory, GameMode::Survival)),
                 pos,
-                self.held,
-                rng,
-                commands,
+                hit.item,
+                &mut rng.0,
+                &mut commands,
             );
+        }
+        let cut_the_one_hit = logs.iter().any(|&(pos, _)| pos == hit.pos);
+        for &(pos, state) in logs.iter().filter(|(pos, _)| *pos != hit.pos) {
             effects.write(BlockEffect {
                 pos,
                 state,
                 kind: BlockEffectKind::Broken,
+            });
+        }
+        if cut_the_one_hit {
+            mined.write(BlockMined {
+                player: hit.player,
+                pos: hit.pos,
+                old: hit.state,
+            });
+        }
+        let does_something = !logs.is_empty() || wear > 0;
+        // (Nothing to show where a script took it away itself.)
+        if let Some((_, state)) = aimed {
+            effects.write(BlockEffect {
+                pos: hit.pos,
+                state,
+                kind: if cut_the_one_hit {
+                    BlockEffectKind::Broken
+                } else if does_something {
+                    BlockEffectKind::Hit
+                } else {
+                    BlockEffectKind::Blocked
+                },
+            });
+        }
+        if does_something {
+            landed.write(HitLanded {
+                player: hit.player,
+                item: hit.item,
+                wear,
+                seconds: hit.seconds,
             });
         }
     }

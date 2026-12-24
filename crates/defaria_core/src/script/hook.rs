@@ -17,6 +17,11 @@ pub const ON_BROKEN: &str = "on_broken";
 pub const ON_HIT: &str = "on_hit";
 /// [`ON_HIT`] for any block (a main script's).
 pub const ON_BLOCK_HIT: &str = "on_block_hit";
+/// A player is about to fell a tree: its own script's. What it returns
+/// says what comes down, or that nothing does.
+pub const ON_FELL: &str = "on_fell";
+/// [`ON_FELL`] for any tree (a main script's).
+pub const ON_TREE_FELL: &str = "on_tree_fell";
 /// The block on one face of a block changed.
 pub const ON_NEIGHBOUR_CHANGED: &str = "on_neighbour_changed";
 /// A block's random tick.
@@ -68,6 +73,8 @@ pub const ALL: &[&str] = &[
     ON_BROKEN,
     ON_HIT,
     ON_BLOCK_HIT,
+    ON_FELL,
+    ON_TREE_FELL,
     ON_NEIGHBOUR_CHANGED,
     ON_RANDOM_TICK,
     ON_SCHEDULED,
@@ -98,6 +105,7 @@ pub const MAIN: &[&str] = &[
     ON_PLAYER_DIED,
     ON_PLAYER_RESPAWNED,
     ON_BLOCK_HIT,
+    ON_TREE_FELL,
     ON_BLOCK_MINED,
     ON_BLOCK_PLACED,
     ON_CRAFTED,

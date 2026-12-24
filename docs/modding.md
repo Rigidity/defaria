@@ -3576,6 +3576,7 @@ leaf_decay: 60,
 |---|---|---|
 | `felling` | not felled | Lets one cut take the whole stem: see below. Normal mining rules and hit scripts still apply. |
 | `leaf_decay` | `0` | World ticks (20 per second) for unsupported leaves to fall. 0 keeps them. |
+| `script` | none | The [script](#scripts) whose `on_fell` has the last word as the tree is felled: which logs come down, what that costs the tool and where they go, or that it stays up. See "Felling trees" in [scripting.md](scripting.md#felling-trees). |
 
 Both terrain and `world.place_feature` record which parts belong
 to the tree. Ordinary placement never joins a tree. Items and recipes

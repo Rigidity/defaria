@@ -11,8 +11,8 @@ mod value;
 mod world;
 
 pub use block::{
-    BlockRef, Located, add_block_fields, add_block_methods, face_named, handle_pos, position,
-    vector,
+    BlockRef, Located, add_block_fields, add_block_methods, face_named, handle_pos, place,
+    position, vector,
 };
 pub use matcher::from_lua as matcher_from_lua;
 pub use value::{from_lua, table_to_lua, to_lua};

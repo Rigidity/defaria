@@ -2784,6 +2784,12 @@ pub struct TreeDef {
     /// Zero (the default) keeps them.
     #[serde(default)]
     pub leaf_decay: u32,
+    /// The script whose `on_fell` is asked what happens as a player fells
+    /// it, in the mod's `scripts/`. See "Felling trees" in
+    /// `docs/scripting.md`.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "scripts"))]
+    pub script: Option<String>,
     /// Its forms, one picked for each tree by their weights.
     pub forms: Vec<TreeFormDef>,
 }

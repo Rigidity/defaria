@@ -1594,19 +1594,13 @@ mod trees {
         }
     }
 
-    #[test]
-    fn two_players_finishing_together_drop_and_pay_once() {
-        let mut app = tree(4, "iron");
-        click(&mut app, EVERY);
-        let player = local(&mut app);
-        let axe = tool("axe", "iron");
+    /// Another survival player, with `axe` in hand.
+    fn joined_by(app: &mut App, content: &Content, eyes: Transform, axe: ItemState) -> Entity {
         let mut inventory = Inventory::new();
-        inventory.add(fixture(), ItemStack::one(axe));
+        inventory.add(content, ItemStack::one(axe));
         let mut hotbar = Hotbar::default();
         hotbar.assign(0, Some(axe));
-        let eyes = local_eyes(&mut app);
-        let other = app
-            .world_mut()
+        app.world_mut()
             .spawn((
                 local_player_at(eyes),
                 inventory,
@@ -1614,7 +1608,47 @@ mod trees {
                 ActiveSlot(0),
                 GameMode::Survival,
             ))
-            .id();
+            .id()
+    }
+
+    /// A log only comes down, and is paid for, by one of two hits on
+    /// different logs of a tree in one frame.
+    #[test]
+    fn two_players_felling_parts_of_a_tree_pay_for_their_own() {
+        let content = ruled(r#"logs:"above""#, 1.0);
+        let mut app = app_with(content.clone(), Duration::from_secs_f32(STEP));
+        app.add_plugins(DurabilityPlugin);
+        plant(&mut app, STONE - IVec3::Y, 6, "test:tree");
+        let axe = content.default_item("test:axe").unwrap();
+        hold(&mut app, axe);
+        let player = local(&mut app);
+        // The other aims a log lower, and is asked after.
+        let eyes = local_eyes(&mut app);
+        let lower =
+            Transform::from_translation(eyes.translation - Vec3::Y).with_rotation(eyes.rotation);
+        let other = joined_by(&mut app, &content, lower, axe);
+        for _ in 0..2 {
+            click(&mut app, EVERY);
+        }
+        let log = item_for_block(&content, content.default_state("fixture:log").unwrap()).unwrap();
+        let logs = [player, other].map(|id| app.world().get::<Inventory>(id).unwrap().count(log));
+        assert_eq!(logs.iter().sum::<u32>(), 6, "{logs:?}");
+        // Each hit log costs a hit and a half's wear, and so does each
+        // other: nobody pays for one they didn't get.
+        let mut worn = wear(&mut app);
+        worn.sort();
+        let mut own: Vec<u32> = logs.iter().map(|n| n * 1500).filter(|n| *n > 0).collect();
+        own.sort();
+        assert_eq!(worn, own);
+    }
+
+    #[test]
+    fn two_players_finishing_together_drop_and_pay_once() {
+        let mut app = tree(4, "iron");
+        click(&mut app, EVERY);
+        let player = local(&mut app);
+        let eyes = local_eyes(&mut app);
+        let other = joined_by(&mut app, fixture(), eyes, tool("axe", "iron"));
         click(&mut app, EVERY);
         let log = item_for_block(fixture(), block("log")).unwrap();
         let logs = [player, other].map(|id| app.world().get::<Inventory>(id).unwrap().count(log));
