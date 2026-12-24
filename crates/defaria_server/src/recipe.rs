@@ -17,7 +17,8 @@
 //!
 //! A machine whose script changed its speed ([`MachineSpeed`]) does that
 //! many ticks' work on a network tick: none on some while it's slow, more
-//! than one while it's fast.
+//! than one while it's fast. A stopped one isn't active, and keeps how far
+//! its recipe got.
 //!
 //! `RecipeProgress` (in `defaria_core::recipe`) is the block entity part
 //! that keeps which recipe is running and how far it's got, saved with
@@ -133,6 +134,13 @@ pub fn run_recipes(
     for (block, mut progress, slots, tanks, energy, active, speed) in &mut machines {
         let ticks = clock.work(speed);
         if ticks == 0 {
+            // Between a slow machine's ticks of work it stays as it was; a
+            // stopped one isn't working, however far its recipe got.
+            if speed.is_some_and(|speed| speed.is_stopped())
+                && let Some(mut active) = active
+            {
+                active.set_if_neq(MachineActive(false));
+            }
             continue;
         }
         let mut new = progress.clone();

@@ -483,10 +483,11 @@ fn a_loader_can_burn_fuel() {
 }
 
 /// A recipe that's stuck partway, out of energy, doesn't keep a loader
-/// loading, though its machine still shows it.
+/// loading, though its machine still shows it. Nor does one whose machine
+/// a script has stopped, which doesn't.
 #[test]
 fn a_stuck_recipe_doesnt_keep_a_loader_loading() {
-    use defaria_core::machine::{EnergyBuffer, Slots};
+    use defaria_core::machine::{EnergyBuffer, MachineSpeed, Slots};
     let content = defaria_core::testing::test_content(&[
         (
             "blocks/altar.json5",
@@ -508,22 +509,34 @@ fn a_stuck_recipe_doesnt_keep_a_loader_loading() {
     let altar = content.default_state("test:altar").unwrap();
     let log = content.default_item("fixture:log").unwrap();
     let logs = defaria_core::inventory::ItemStack::new(log, 1);
-    let mut app = app_with(content.clone(), None, HOME, default());
-    set(&mut app, &[(LOADER, altar)]);
-    let entity = (app.world().resource::<BlockEntities>().get(LOADER)).unwrap();
-    let mut slots = app.world_mut().get_mut::<Slots>(entity).unwrap();
-    assert!(slots.0[0].insert(&content, logs).is_none());
-    app.world_mut()
-        .get_mut::<EnergyBuffer>(entity)
-        .unwrap()
-        .stored = 200;
-    let reach = |app: &App| app.world().resource::<LoaderBlocks>().loaders[&LOADER].reach;
-    // Two seconds of its hundred, on what it has.
-    ticks(&mut app, 20);
-    assert_eq!(reach(&app), Reach::round(1));
-    ticks(&mut app, 300);
-    assert!(lit(&app, LOADER), "partway through");
-    assert_eq!(reach(&app), Reach::round(0));
+    for stopped in [false, true] {
+        let mut app = app_with(content.clone(), None, HOME, default());
+        set(&mut app, &[(LOADER, altar)]);
+        let entity = (app.world().resource::<BlockEntities>().get(LOADER)).unwrap();
+        let mut slots = app.world_mut().get_mut::<Slots>(entity).unwrap();
+        assert!(slots.0[0].insert(&content, logs.clone()).is_none());
+        app.world_mut()
+            .get_mut::<EnergyBuffer>(entity)
+            .unwrap()
+            .stored = 200;
+        let reach = |app: &App| app.world().resource::<LoaderBlocks>().loaders[&LOADER].reach;
+        // Two seconds of its hundred, on what it has.
+        ticks(&mut app, 20);
+        assert_eq!(reach(&app), Reach::round(1));
+        if stopped {
+            app.world_mut()
+                .entity_mut(entity)
+                .insert(MachineSpeed::of(0.0).unwrap());
+        }
+        ticks(&mut app, 300);
+        assert_eq!(lit(&app, LOADER), !stopped);
+        let progress = app.world().get::<RecipeProgress>(entity).unwrap();
+        assert!(
+            progress.recipe.is_some() && progress.ticks > 0,
+            "partway through"
+        );
+        assert_eq!(reach(&app), Reach::round(0));
+    }
 }
 
 /// Only a machine that shows it's working can load `while_active`.

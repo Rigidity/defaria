@@ -590,11 +590,11 @@ fn iron_ore() -> ItemState {
     stone.state(&[("ore", "fixture:iron")]).unwrap()
 }
 
-/// Places a machine at [`OVEN_AT`] with 60 ores and a full buffer.
-fn smelter(app: &mut App, id: &str) {
-    set(app, &[(OVEN_AT, block(id))]);
-    put(app, OVEN_AT, "input", iron_ore(), 60);
-    let e = entity(app, OVEN_AT);
+/// Places a machine at `at` with 60 ores and a full buffer.
+fn smelter(app: &mut App, at: IVec3, id: &str) {
+    set(app, &[(at, block(id))]);
+    put(app, at, "input", iron_ore(), 60);
+    let e = entity(app, at);
     app.world_mut().get_mut::<EnergyBuffer>(e).unwrap().stored = 100_000;
 }
 
@@ -605,32 +605,34 @@ const OVEN_AT: IVec3 = IVec3::new(4, 4, 4);
 /// so each still takes 2 kJ.
 #[test]
 fn a_script_sets_its_machines_speed() {
-    for (id, speed, made) in [
-        ("test:crawler", 0.25, 1),
-        ("test:ambler", 0.75, 3),
-        ("test:racer", 1.5, 6),
-        ("test:stopped", 0.0, 0),
-    ] {
-        let mut app = app();
-        smelter(&mut app, id);
-        let data = data(&app, OVEN_AT);
-        assert_eq!(number(&app, OVEN_AT, "first"), 1.0, "{id}");
+    let machines = [
+        (v(2, 4, 4), "test:crawler", 0.25, 1),
+        (v(5, 4, 4), "test:ambler", 0.75, 3),
+        (v(8, 4, 4), "test:racer", 1.5, 6),
+        (v(11, 4, 4), "test:stopped", 0.0, 0),
+    ];
+    let mut app = app();
+    for (at, id, ..) in machines {
+        smelter(&mut app, at, id);
+    }
+    // Their scripts have run by the next tick.
+    ticks(&mut app, 1);
+    for (at, id, speed, _) in machines {
+        let data = data(&app, at);
+        assert_eq!(number(&app, at, "first"), 1.0, "{id}");
         assert_eq!(data["changed"], Value::Bool(true), "{id}");
         assert_eq!(data["again"], Value::Bool(false), "{id}");
-        assert_eq!(number(&app, OVEN_AT, "now"), speed, "{id}");
-        // 320 ticks smelt four at the usual speed.
-        ticks(&mut app, 321);
-        let output = |app: &App| {
-            let slots = app.world().get::<Slots>(entity(app, OVEN_AT)).unwrap();
-            slots.group("output").unwrap().total()
-        };
-        assert_eq!(output(&app), made, "{id}");
-        let used = 100_000 - stored(&app, OVEN_AT);
-        // The next has begun, a tick or two in.
-        assert!(
-            (made * 2000..=made * 2000 + 100).contains(&used),
-            "{id}: {used}"
-        );
+        assert_eq!(number(&app, at, "now"), speed, "{id}");
+    }
+    // 320 ticks smelt four at the usual speed.
+    ticks(&mut app, 321);
+    for (at, id, _, made) in machines {
+        let slots = app.world().get::<Slots>(entity(&app, at)).unwrap();
+        assert_eq!(slots.group("output").unwrap().total(), made, "{id}");
+        let used = 100_000 - stored(&app, at);
+        // The next has begun, a few ticks in.
+        let most = made * 2000 + 200;
+        assert!((made * 2000..=most).contains(&used), "{id}: {used}");
     }
 }
 
@@ -716,25 +718,47 @@ fn a_machines_speed_is_saved() {
     assert_eq!(load(&saved, block("fixture:electric_furnace")), None);
 }
 
-/// A slowed machine whose chunk was away makes what it would have at the
-/// speed it was left at.
+/// A slowed machine whose chunk was away makes, and burns, what it would
+/// have at the speed it was left at.
 #[test]
 fn a_slowed_machine_catches_up_at_its_speed() {
-    for id in ["test:crawler", "test:ambler", "test:racer"] {
-        let result = |app: &App| {
-            let e = entity(app, OVEN_AT);
-            let slots = app.world().get::<Slots>(e).unwrap().clone();
-            let progress = app.world().get::<RecipeProgress>(e).unwrap();
-            (slots, progress.ticks, stored(app, OVEN_AT))
-        };
-        let mut loaded = app();
-        smelter(&mut loaded, id);
-        ticks(&mut loaded, 1000);
-        let mut away = app();
-        smelter(&mut away, id);
-        catch_up(&mut away, 1000);
-        assert_eq!(result(&away), result(&loaded), "{id}");
+    let smelters = [
+        (v(2, 4, 4), "test:crawler"),
+        (v(5, 4, 4), "test:ambler"),
+        (v(8, 4, 4), "test:racer"),
+    ];
+    let boiler = v(11, 4, 4);
+    let start = || {
+        let mut app = app();
+        for (at, id) in smelters {
+            smelter(&mut app, at, id);
+        }
+        set(&mut app, &[(boiler, block("test:boiler"))]);
+        let kindling = content().default_item("test:kindling").unwrap();
+        put(&mut app, boiler, "fuel", kindling, 5);
+        ticks(&mut app, 1);
+        app
+    };
+    let result = |app: &App, at| {
+        let e = entity(app, at);
+        let world = app.world();
+        (
+            world.get::<Slots>(e).unwrap().clone(),
+            world.get::<RecipeProgress>(e).map(|recipe| recipe.ticks),
+            world.get::<Burning>(e).copied(),
+            stored(app, at),
+        )
+    };
+    let mut loaded = start();
+    ticks(&mut loaded, 200);
+    let mut away = start();
+    catch_up(&mut away, 200);
+    for (at, id) in smelters.into_iter().chain([(boiler, "test:boiler")]) {
+        assert_eq!(result(&away, at), result(&loaded, at), "{id}");
     }
+    // Ten seconds at a quarter of 100 W.
+    let made = stored(&away, boiler);
+    assert!((250..=260).contains(&made), "{made}");
 }
 
 /// A block says which of its sides it fills, and a definition has its

@@ -113,4 +113,19 @@ mod tests {
         }
         assert_eq!(per_tick(20, 3), 1);
     }
+
+    /// The work a machine asks for energy for ahead of a tick is the work
+    /// it does on it.
+    #[test]
+    fn the_next_ticks_work_is_the_next_ticks() {
+        let at = |ticks| NetworkClock { ticks, ..default() };
+        for speed in [0.0, 0.25, 0.75, 1.0, 1.5] {
+            let speed = MachineSpeed::of(speed);
+            for tick in 1..50 {
+                let ahead = at(tick).next_work(speed.as_ref());
+                assert_eq!(ahead, at(tick + 1).work(speed.as_ref()), "{speed:?} {tick}");
+            }
+        }
+        assert_eq!(at(3).next_work(None), 1);
+    }
 }
