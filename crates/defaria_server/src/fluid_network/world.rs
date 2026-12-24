@@ -152,7 +152,9 @@ pub fn take(
 /// Runs the pumps and outlets for this network tick. One is active
 /// ([`MachineActive`], which puts it in its `active_state`) while it moves
 /// fluid: on a tick it moves none, it stops, but a tick its rate leaves
-/// nothing to move (a slow one, between its units) leaves it as it was.
+/// nothing to move (a slow one, between its units) leaves it as it was. A
+/// machine that burns fuel too is active as it burns, and one with recipes
+/// as it runs them, which they say.
 pub(super) fn run_pumps_and_outlets(
     clock: Res<NetworkClock>,
     content: Res<Content>,
@@ -176,6 +178,9 @@ pub(super) fn run_pumps_and_outlets(
             continue;
         };
         let target = block.pos + side.normal();
+        // As `burn_fuel` has it: one that uses energy up isn't its to say.
+        let burns = machine.burns.is_some() && machine.energy.is_none_or(|energy| energy.uses == 0);
+        let says_itself = machine.recipes.is_some() || burns;
         let (mut wanted, mut moved) = (false, false);
         let pump = machine.pump.map(|pump| (pump.mover, Some(pump.reach)));
         let outlet = machine.outlet.map(|mover| (mover, None));
@@ -196,6 +201,7 @@ pub(super) fn run_pumps_and_outlets(
         }
         if let Some(mut active) = active
             && wanted
+            && !says_itself
         {
             active.set_if_neq(MachineActive(moved));
         }
