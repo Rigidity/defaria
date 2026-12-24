@@ -128,8 +128,8 @@ fn spawn_drops(
     }
 }
 
-/// Moves the streaks down, starts again those that have landed or left
-/// the box, and shows as many as the rain calls for of those under open
+/// Moves the streaks down, starts again those that have landed or fallen
+/// out of the box, keeps the rest around the camera as it moves, and shows as many as the rain calls for of those under open
 /// sky.
 fn fall(
     time: Res<Time>,
@@ -164,12 +164,14 @@ fn fall(
             continue;
         }
         let mut at = transform.translation - Vec3::Y * fell;
-        let away = at - camera;
         let landed = drop.open && !open_sky(at - end);
-        if landed || away.y < -BELOW || away.x.abs() > AROUND || away.z.abs() > AROUND {
-            // Again from the top, somewhere new.
-            at = camera + dice.in_box(ABOVE - 2.0, ABOVE);
-        }
+        at = camera
+            + if landed || at.y - camera.y < -BELOW {
+                // Again from the top, somewhere new.
+                dice.in_box(ABOVE - 2.0, ABOVE)
+            } else {
+                around(at - camera)
+            };
         drop.open = open_sky(at - end);
         let facing = camera - at;
         transform.translation = at;
@@ -180,6 +182,25 @@ fn fall(
             Visibility::Hidden
         });
     }
+}
+
+/// Where a streak `away` from the camera goes: where it is, or, once the
+/// camera's moved so that it's out of the box to a side or above, back in
+/// from the opposite side. Starting those again from the top would leave
+/// none around a player outrunning slow rain.
+fn around(away: Vec3) -> Vec3 {
+    let within = |at: f32, low: f32, high: f32| {
+        if (low..=high).contains(&at) {
+            at
+        } else {
+            low + (at - low).rem_euclid(high - low)
+        }
+    };
+    Vec3::new(
+        within(away.x, -AROUND, AROUND),
+        within(away.y, -BELOW, ABOVE),
+        within(away.z, -AROUND, AROUND),
+    )
 }
 
 /// Lights the streaks as the sky's light does the world.
@@ -418,6 +439,51 @@ mod tests {
         assert_eq!(app.world().resource::<DropLook>().look, pools);
     }
 
+    /// Rain that falls slowly stays around a camera that outruns it, to the
+    /// side or down.
+    #[test]
+    fn slow_rain_keeps_up_with_the_camera() {
+        for step in [Vec3::X, Vec3::NEG_Z, Vec3::NEG_Y] {
+            // Loaded chunks are left behind, so there's open sky all around.
+            let mut app = app(1.0, sky_lit());
+            set_look(&mut app, |look| look.speed = 1.0);
+            let world = app.world_mut();
+            let camera = (world.query_filtered::<Entity, With<Camera3d>>())
+                .single(world)
+                .unwrap();
+            let mut at = Vec3::new(8.0, 4.0, 8.0);
+            for _ in 0..100 {
+                at += step * 0.5;
+                (app.world_mut().entity_mut(camera)).insert(GlobalTransform::from_translation(at));
+                app.update();
+            }
+            let drops = shown(&mut app);
+            for drop in &drops {
+                let away = *drop - at;
+                assert!(away.x.abs() <= AROUND && away.z.abs() <= AROUND, "{away}");
+                assert!((-BELOW..=ABOVE).contains(&away.y), "{away}");
+            }
+            // Spread as they started: about a quarter in each quarter of
+            // the box's height, and half to each side.
+            let share = |of: &dyn Fn(Vec3) -> bool| {
+                drops.iter().filter(|&&drop| of(drop - at)).count() as f32 / drops.len() as f32
+            };
+            let level = share(&|away| away.y.abs() < 2.5);
+            assert!((0.15..0.35).contains(&level), "{step}: {level}");
+            let ahead = share(&|away| away.dot(step) > if step.y == 0.0 { 0.0 } else { -2.0 });
+            assert!((0.4..0.6).contains(&ahead), "{step}: {ahead}");
+        }
+    }
+
+    /// Changes how the rain of the planet being played looks.
+    fn set_look(app: &mut App, change: impl Fn(&mut RainLook)) {
+        let mut content = fixture().clone();
+        let id = content.planet().unwrap().id.clone();
+        let planet = content.planets.iter_mut().find(|planet| planet.id == id);
+        change(&mut planet.unwrap().weather.as_mut().unwrap().look);
+        app.insert_resource(content);
+    }
+
     /// However long they are, no streak hangs through a roof.
     #[test]
     fn long_streaks_stop_at_a_roof() {
@@ -427,12 +493,9 @@ mod tests {
             light.set_at(IVec3::new(x, y, z), Light::new(MAX_LIGHT, [0; 3]));
         }
         let mut app = app(1.0, light);
-        let mut content = fixture().clone();
-        let id = content.planet().unwrap().id.clone();
-        let planet = content.planets.iter_mut().find(|planet| planet.id == id);
-        let look = &mut planet.unwrap().weather.as_mut().unwrap().look;
-        (look.size, look.speed) = (Vec2::new(0.1, 4.0), 5.0);
-        app.insert_resource(content);
+        set_look(&mut app, |look| {
+            (look.size, look.speed) = (Vec2::new(0.1, 4.0), 5.0);
+        });
         // Those whose ends are in the chunk: what's under it isn't loaded.
         let mut seen = 0;
         for _ in 0..60 {
