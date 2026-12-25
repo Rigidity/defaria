@@ -1,6 +1,6 @@
 // PLACEHOLDER for the content pass: a stand-in ore until the designer
 // decides the first planet's ores (#305). Near-black lumps with a glossy
-// highlight, so they show on dark rock. A fuel, not a metal: mined, it
+// highlight, so they show on dark rock. A fuel, not a metal: split by hand, it
 // gives coal (items/coal.json5).
 {
   name: "Coal",

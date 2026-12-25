@@ -265,38 +265,26 @@ fn every_base_wood_has_a_tree_for_its_saplings() {
     }
 }
 
-/// The base game's rock drops itself; ore in it drops what's in it, not
-/// the rock: a lump of metal ore, or one or two lumps of coal.
+/// Mining keeps both the host rock and the vein, even for coal.
 #[test]
-fn base_ores_drop_what_is_in_them() {
+fn base_ores_drop_one_placeable_block() {
     let content = Content::load(crate::content::MODS_DIR);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
     let stone = content.block("defaria:stone").unwrap();
-    let rock = |ore: &str| {
-        stone
+    for ore in [
+        crate::content::NONE,
+        "defaria:iron",
+        "defaria:copper",
+        "defaria:gold",
+        "defaria:coal",
+    ] {
+        let state = stone
             .state(&[("rock", "defaria:stone"), ("ore", ore)])
-            .unwrap()
-    };
-    let item = |id: &str, values: &[(&str, &str)]| content.item(id).unwrap().state(values).unwrap();
-    let plain = item("defaria:stone", &[("rock", "defaria:stone")]);
-    assert_eq!(
-        content.roll_drops(rock(crate::content::NONE), &mut 0),
-        [(plain, 1)]
-    );
-    for metal in ["defaria:iron", "defaria:copper", "defaria:gold"] {
-        let lump = item("defaria:ore_lump", &[("metal", metal)]);
-        assert_eq!(
-            content.roll_drops(rock(metal), &mut 0),
-            [(lump, 1)],
-            "{metal}"
-        );
-    }
-    let coal = content.default_item("defaria:coal").unwrap();
-    for seed in 0..20 {
-        let drops = content.roll_drops(rock("defaria:coal"), &mut { seed });
-        assert!(
-            matches!(drops[..], [(item, 1 | 2)] if item == coal),
-            "{drops:?}"
-        );
+            .unwrap();
+        let drops = content.roll_drops(state, &mut 0);
+        let &[(item, 1)] = drops.as_slice() else {
+            panic!("{ore}: {drops:?}")
+        };
+        assert_eq!(content.item_state(item).unwrap().block, Some(state));
     }
 }

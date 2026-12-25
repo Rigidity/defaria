@@ -813,7 +813,50 @@ fn items_teach_hidden_recipes() {
     );
 }
 
-/// The base game's furnace smelts a lump of each metal's ore into its ingot.
+/// Only refining takes intact ore. In particular, crafting missing
+/// ingredients must never silently cut an ore block into plain stone.
+#[test]
+fn base_rocky_ore_is_only_split_by_hand() {
+    let content = Content::load(crate::content::MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    for ore in [
+        "defaria:iron",
+        "defaria:copper",
+        "defaria:gold",
+        "defaria:coal",
+    ] {
+        let block = item(&content, "defaria:stone", &[("ore", ore)]);
+        let uses: Vec<_> = content
+            .recipes
+            .iter()
+            .filter(|r| r.inputs.iter().any(|input| input.takes(block)))
+            .collect();
+        let &[recipe] = uses.as_slice() else {
+            panic!("{ore}: {uses:?}")
+        };
+        assert!(recipe.has_tag(HAND));
+        assert_eq!(recipe.ticks, TICKS_PER_SECOND);
+        assert_eq!(
+            recipe.inputs,
+            [RecipeInput::Item {
+                items: vec![block],
+                count: 1,
+                keep: false
+            }]
+        );
+        let output = if ore == "defaria:coal" {
+            ItemOutput {
+                max: 2,
+                ..ItemOutput::exactly(content.default_item("defaria:coal").unwrap(), 1)
+            }
+        } else {
+            ItemOutput::exactly(item(&content, "defaria:ore_lump", &[("metal", ore)]), 1)
+        };
+        assert_eq!(recipe.outputs, [RecipeOutput::Item(output)]);
+    }
+}
+
+/// Existing loose stacks and saved furnace jobs keep their ids.
 #[test]
 fn the_base_game_smelts_ore_into_ingots() {
     let content = Content::load(crate::content::MODS_DIR);
@@ -823,6 +866,8 @@ fn the_base_game_smelts_ore_into_ingots() {
             .recipe(&format!("defaria:smelt_ore_lump[metal={metal}]"))
             .unwrap();
         let lump = |metal: &str| item(&content, "defaria:ore_lump", &[("metal", metal)]);
+        assert!(recipe.has_tag("smelting"));
+        assert_eq!((recipe.uses(), recipe.ticks), (6000, 12 * TICKS_PER_SECOND));
         assert!(recipe.inputs[0].takes(lump(metal)));
         assert!(!recipe.inputs[0].takes(lump(if metal == "defaria:iron" {
             "defaria:gold"

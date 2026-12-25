@@ -1,7 +1,7 @@
-// PLACEHOLDER for the content pass. A lump of metal ore, as mining an ore
-// out of the rock gives it: a furnace smelts it into an ingot.
+// Metal freed from its rock. Keep its id, properties and smelt
+// recipe so saved stacks and running furnaces still work.
 {
-  name: "{metal} Ore",
+  name: "{metal} Chunk",
   description: "Smelts into an ingot",
   properties: { metal: { materials: "#metal", default: "iron" } },
   texture: { texture: "ore_lump", materials: { metal: "{metal}" } },

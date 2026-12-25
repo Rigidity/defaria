@@ -1,0 +1,7 @@
+// Free the same one or two pieces of fuel a vein used to drop.
+{
+  tags: ["hand"],
+  inputs: [{ item: "stone", when: { ore: "coal" } }],
+  outputs: [{ item: "coal", count: [1, 2] }],
+  time: 1,
+}
