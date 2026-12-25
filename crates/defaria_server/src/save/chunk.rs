@@ -386,7 +386,15 @@ pub fn encode(chunk: &Chunk, ticks: u64, names: &StateNames) -> Vec<u8> {
     let mut damaged: Vec<(usize, Damage)> = chunk.damaged().collect();
     damaged.sort_unstable();
     write_varint(&mut payload, damaged.len() as u64);
-    for (index, [low, high]) in damaged {
+    for (index, [mut low, mut high]) in damaged {
+        // The high half of two, shown alone while its low one is gone.
+        let pos = Chunk::position_of(index);
+        if let Some([below, _]) = chunk.kept_at(pos).map(|kept| kept.block.as_slice())
+            && chunk.halves_at(pos).is_none()
+            && names.state(below).is_air()
+        {
+            (low, high) = (0, low);
+        }
         write_varint(&mut payload, index as u64);
         write_varint(&mut payload, low.into());
         write_varint(&mut payload, high.into());
@@ -1160,6 +1168,10 @@ mod tests {
         assert_eq!(loaded.block_at(IVec3::new(1, 2, 3)), VoxelBlock::One(top));
         // Its own damage, not the one that's gone's.
         assert_eq!(loaded.damage_at(IVec3::new(1, 2, 3)), [700, 0]);
+        let again = encode(&loaded, 0, &StateNames::new(&changed));
+        let back = decode_chunk(&again, &names).unwrap();
+        assert_eq!(back.block_at(IVec3::new(1, 2, 3)), both);
+        assert_eq!(back.damage_at(IVec3::new(1, 2, 3)), [0, 700]);
         let mut swapped = content.clone();
         for state in &mut swapped.states {
             if state.half == Some(Direction::Down) {

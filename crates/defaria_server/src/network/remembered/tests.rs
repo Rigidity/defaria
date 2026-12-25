@@ -268,17 +268,23 @@ fn a_pipe_line_keeps_its_volume_through_its_middle_unloading() {
 /// copies of it too. One that something was built over isn't.
 #[test]
 fn pipes_no_mod_defines_come_back_with_their_water() {
-    missing_pipes_come_back("remembered-gone", "wire");
+    missing_pipes_come_back("remembered-gone", "wire", 12);
+}
+
+/// The same with a block that's no conduit where one was.
+#[test]
+fn a_wall_built_over_a_missing_pipe_takes_its_place() {
+    missing_pipes_come_back("remembered-gone-wall", "stone", 11);
 }
 
 /// A pipe built where a missing one was doesn't get what its network
 /// held.
 #[test]
 fn a_pipe_built_over_a_missing_one_leaves_its_water() {
-    missing_pipes_come_back("remembered-gone-pipe", "pipe");
+    missing_pipes_come_back("remembered-gone-pipe", "pipe", 12);
 }
 
-fn missing_pipes_come_back(name: &str, built_over: &str) {
+fn missing_pipes_come_back(name: &str, built_over: &str, conduits: usize) {
     let folder = temp_folder(name);
     let with = test_content(&[(
         "blocks/pipe.json5",
@@ -337,7 +343,7 @@ fn missing_pipes_come_back(name: &str, built_over: &str) {
     assert_eq!(nets.get(network).unwrap().total(), 5000);
     assert!(remembered(&app).fluid.is_empty());
     assert_eq!(water(&mut app), Some(5000), "and nowhere else");
-    assert_eq!(saved.conduits.len(), 12, "the one built and those left");
+    assert_eq!(saved.conduits.len(), conduits);
 }
 
 /// What a network of a missing mod's conduits held moves off one that's

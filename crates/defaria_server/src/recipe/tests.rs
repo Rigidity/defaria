@@ -13,7 +13,7 @@ use crate::{
     network::{NetworkClock, NetworkCorePlugin, energy::EnergyPlugin},
 };
 use defaria_core::{
-    block_entity::BlockEntityPart,
+    block_entity::{BlockEntityPart, Value},
     content::{BlockState, ItemState, block, block_with, fixture},
     testing::{chunk_app, insert_chunk, test_content},
     world::{Chunk, Voxels},
@@ -449,12 +449,77 @@ fn progress_round_trips_through_its_saved_form() {
         RecipeProgress::load(&idle.save(content), 1, state, content),
         Some(idle.clone())
     );
-    // A recipe that's gone is dropped, inputs and all.
-    let mut gone = furnace.progress.clone();
-    gone.recipe = Some("fixture:nothing".into());
-    let loaded = RecipeProgress::load(&gone.save(content), 1, state, content).unwrap();
-    assert_eq!(loaded, idle);
     assert_eq!(RecipeProgress::load(&saved, 2, state, content), None);
+}
+
+/// A machine whose recipe no loaded mod defines keeps it, as it has taken
+/// its inputs, and runs others meanwhile. Once its mod is back it goes on
+/// with it, after what it's running then.
+#[test]
+fn a_recipe_no_mod_defines_is_gone_on_with_once_its_back() {
+    let with = fixture();
+    let state = block("electric_furnace");
+    let furnace = || {
+        let mut furnace = Held::new("electric_furnace");
+        furnace.put("input", ore(STONE, IRON), 1);
+        furnace.energy().stored = 10_000;
+        furnace
+    };
+    let mut before = furnace();
+    before.run(40);
+    let saved = before.progress.save(with);
+    let id = before.progress.recipe.clone().unwrap();
+    // Named otherwise, no recipe has its id.
+    let Value::Table(mut table) = saved else {
+        panic!("{saved:?}")
+    };
+    table.insert("recipe".into(), Value::Text("gone:smelting".into()));
+    let load = |value: &Value| RecipeProgress::load(value, 1, state, with).unwrap();
+    let mut without = furnace();
+    without.progress = load(&Value::Table(table));
+    let missing = Some(("gone:smelting".to_owned(), 40));
+    assert_eq!(without.progress.recipe, None);
+    assert_eq!(without.progress.missing, missing);
+    without.run(20);
+    assert_eq!(without.progress.recipe.as_ref(), Some(&id), "another runs");
+    let kept = without.progress.save(with);
+    assert_eq!(load(&kept).missing, missing, "saved beside it");
+    without.run(200);
+    assert_eq!(without.progress.recipe, None);
+    assert_eq!(without.progress.missing, missing, "after it's done");
+
+    // Its mod back, while it's idle and while another's running.
+    let named = |value: Value| {
+        let Value::Table(mut table) = value else {
+            panic!("{value:?}")
+        };
+        let missing = [
+            ("recipe", Value::Text(id.clone())),
+            ("ticks", Value::Int(40)),
+        ];
+        let missing = missing.map(|(key, value)| (key.to_owned(), value));
+        table.insert("missing".into(), Value::Table(missing.into()));
+        Value::Table(table)
+    };
+    let idle = load(&named(without.progress.save(with)));
+    assert_eq!((idle.recipe.as_ref(), idle.ticks), (Some(&id), 40));
+    assert_eq!(idle.missing, None);
+    let mut busy = furnace();
+    busy.progress = load(&named(kept));
+    assert_eq!(busy.progress.missing, Some((id, 40)));
+    busy.group("input").slots[0] = None;
+    while busy.progress.missing.is_some() {
+        busy.run(1);
+    }
+    assert!(
+        (40..=41).contains(&busy.progress.ticks),
+        "{:?}",
+        busy.progress
+    );
+    assert_eq!(
+        busy.progress.save(with),
+        load(&busy.progress.save(with)).save(with)
+    );
 }
 
 /// The registry knows the part, so `inspect RecipeProgress` shows it.

@@ -222,10 +222,25 @@ mod tests {
     }
 
     /// What rests on a block no loaded mod defines, which shows as air,
-    /// stays through edits beside it, and all that rests on that in turn;
-    /// building something there that doesn't hold it breaks it.
+    /// stays through edits beside it; building something there that doesn't
+    /// hold it breaks it. One on a fluid none defines breaks.
     #[test]
     fn what_rests_on_a_missing_block_stays() {
+        let slime = Some(("gone:slime".to_owned(), 500));
+        let block_only = vec!["gone:ground".to_owned()];
+        for (block, fluid, stays) in [(block_only, None, true), (vec![], slime, false)] {
+            rests_on_missing(
+                KeptVoxel {
+                    block,
+                    fluid,
+                    ..default()
+                },
+                stays,
+            );
+        }
+    }
+
+    fn rests_on_missing(missing: KeptVoxel, stays: bool) {
         let mut app = app();
         let ground = IVec3::new(3, 4, 3);
         let tuft = ground + IVec3::Y;
@@ -236,14 +251,13 @@ mod tests {
                     .find(|(coord, _)| coord.0 == IVec3::ZERO)
                     .unwrap();
                 chunk.set_at(ground, BlockState::AIR);
-                let block = vec!["gone:ground".into()];
-                chunk.keep_at(ground, KeptVoxel { block, ..default() });
+                chunk.keep_at(ground, missing.clone());
             })
             .unwrap();
         for side in [IVec3::X, IVec3::Y] {
             edit(&mut app, &[(tuft + side, block("stone"))]);
             edit(&mut app, &[(tuft + side, BlockState::AIR)]);
-            assert_eq!(at(&mut app, tuft), block("tuft"));
+            assert_eq!(at(&mut app, tuft) == block("tuft"), stays);
         }
         edit(&mut app, &[(ground, sand())]);
         assert_eq!(at(&mut app, tuft), BlockState::AIR);

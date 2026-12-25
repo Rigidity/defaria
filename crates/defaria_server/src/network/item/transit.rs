@@ -608,13 +608,11 @@ pub(super) fn spill_broken_tubes(
     mut count: CountChanges,
     mut commands: Commands,
 ) {
-    let tubes: HashSet<IVec3> = carried.iter().map(|(_, item)| item.tube).collect();
     let broken: HashSet<IVec3> = changes
         .read()
         .filter(|change| {
-            let item_tube = (content.conduit(change.after))
-                .is_some_and(|c| content.networks[c.network].solver == Solver::Item);
-            tubes.contains(&change.pos) && !item_tube
+            !(content.conduit(change.after))
+                .is_some_and(|c| content.networks[c.network].solver == Solver::Item)
         })
         .map(|change| change.pos)
         .collect();

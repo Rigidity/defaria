@@ -316,7 +316,7 @@ player and on any server.
   ],
   // Their stats, by id: how much of each they have: `health`, and those
   // mods define (`stats/`) by their ids. One left out is at its `start`
-  // (health is full); one no mod defines any more is dropped. At no health
+  // (health is full); one no mod defines any more is kept, and saved again. At no health
   // they're dead, and join dead.
   stats: { health: 65, "defaria:hunger": 40 },
   // What each mod's scripts keep for them (`player.data`), by mod id: a
@@ -767,8 +767,9 @@ fluid (divided by capacity) in `pipe`: when the chunk loads, a pipe
 holds to its network; either way it's emptied. A machine's ports and whether it's working aren't saved: they're worked
 out from the voxel's state. A tank or slot group the block doesn't have
 any more is dropped, as are slots past a group's count; items no mod defines
-are kept. A running recipe that doesn't exist any more is dropped, and
-the inputs it took with it.
+are kept. A running recipe no loaded mod defines is kept beside what the
+machine runs next, as `missing: { recipe, ticks }`, since it has taken its
+inputs, and goes on once a mod defines it again.
 
 A voxel holds a fluid (a block with `fluid` set, such as water) in a layer
 of its own, beside its block: a voxel of water alone is air with water in

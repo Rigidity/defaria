@@ -1493,7 +1493,7 @@ For a matcher or a rule:
   what it replaced). A wire filled into the air breaks so, and leaves
   no network.
 - It isn't checked while the block it rests on is in a chunk that isn't
-  loaded, nor when chunks load: terrain only grows plants where they
+  loaded, or is one no loaded mod defines, nor when chunks load: terrain only grows plants where they
   stand.
 - With **`drops_unsupported: true`** beside its `support`, what it
   [`drops`](#drops) is left lying where it was when it loses its support.
@@ -4187,8 +4187,8 @@ with the player.
 }
 ```
 
-A player's stats are saved by id; one a mod no longer defines is dropped,
-and a new one starts at its `start`.
+A player's stats are saved by id; one no loaded mod defines keeps its
+value until one does, and a new one starts at its `start`.
 
 ### Hazards
 

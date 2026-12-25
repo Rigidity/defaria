@@ -26,7 +26,8 @@ and mods' storage were still written.
   scripts' `set`, growing trees and reactions of fluids leave it, and what
   rests on it (a wire, a plant) stays. Missing conduits stay in
   `conduits.json5` and chunk loaders in `loaders.json5` too, so a pipe
-  network holds what it held once they're back. A placeholder block would
+  network holds what it held once they're back, and a machine partway
+  through a missing recipe goes on with it then. A placeholder block would
   need a state for each name, in content both sides must agree on.
 - *Mods' load errors warn, not stop.* The menu lists them before a world is
   opened, and the player may go on, since what's missing is kept.
@@ -35,7 +36,9 @@ and mods' storage were still written.
 build over it (and lose it) without knowing, and water can run through
 where a wall was. Breaking what does show in its voxel loses it too: the
 other half of a double slab, or a block standing in a missing fluid.
-Items in a missing tube hang in the air where it was. A player whose
+A player
+who left standing on a missing floor falls as they join, and may die of
+it (their things are in a gravestone below). Items in a missing tube hang in the air where it was. A player whose
 planet can't be opened as they join is put on the world's first, and loses
 where they were (not what they carry). Hotbar slots that name missing
 items are emptied. Whatever breaks what shows in a missing block's voxel
