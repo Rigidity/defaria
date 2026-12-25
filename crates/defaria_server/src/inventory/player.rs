@@ -44,7 +44,7 @@ use defaria_core::{
     player::{Look, Player},
     quest::QuestLog,
     recipe_knowledge::RecipeKnowledge,
-    save::WorldFolder,
+    save::{WorldFiles, WorldFolder},
     stats::Stats,
     streaming::StreamingSettings,
 };
@@ -55,6 +55,7 @@ impl Plugin for PlayerInventoryPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LeftPlayers>()
             .init_resource::<NewPlayerMode>()
+            .init_resource::<WorldFiles>()
             .add_observer(equip_new_player)
             .add_observer(save_leaving_player)
             .add_systems(SaveOnExit, save_players);
@@ -104,7 +105,7 @@ fn equip_new_player(
     add: On<Add<Player>>,
     ids: Query<(&PlayerId, Option<&Name>)>,
     content: Res<Content>,
-    folder: Option<Res<WorldFolder>>,
+    (folder, files): (Option<Res<WorldFolder>>, Res<WorldFiles>),
     source: Option<Res<WorldSource>>,
     left: Res<LeftPlayers>,
     mode: Res<NewPlayerMode>,
@@ -121,7 +122,8 @@ fn equip_new_player(
                 }
                 Some(left.file.clone())
             }
-            None => folder.and_then(|folder| match file::read(&folder.0, *id) {
+            // It may be waiting to be written, by a planet that's stopped.
+            None => folder.and_then(|folder| match file::read_latest(&files, &folder.0, *id) {
                 Ok(saved) => saved,
                 Err(error) => {
                     let name = name.map_or("a player", Name::as_str);
@@ -421,11 +423,15 @@ pub(crate) fn saved_player(
 
 /// Keeps player `id`'s file: in memory, for when they come back this run,
 /// and in the world's folder, if it has one.
-fn keep(left: &mut LeftPlayers, folder: Option<&WorldFolder>, id: PlayerId, saved: PlayerFile) {
-    if let Some(folder) = folder
-        && let Err(error) = file::write(&folder.0, id, &saved)
-    {
-        error!("{error}");
+fn keep(
+    left: &mut LeftPlayers,
+    files: &WorldFiles,
+    folder: Option<&WorldFolder>,
+    id: PlayerId,
+    saved: PlayerFile,
+) {
+    if let Some(folder) = folder {
+        file::write(files, &folder.0, id, &saved);
     }
     let left_player = LeftPlayer {
         file: saved,
@@ -441,6 +447,7 @@ fn save_leaving_player(
     players: Query<(Saved, Has<KeepSavedPlayer>)>,
     content: Res<Content>,
     folder: Option<Res<WorldFolder>>,
+    files: Res<WorldFiles>,
     mut left: ResMut<LeftPlayers>,
 ) {
     let Ok((player, keep_saved)) = players.get(remove.entity) else {
@@ -453,7 +460,7 @@ fn save_leaving_player(
         return;
     }
     let saved = saved_player(player, &content);
-    keep(&mut left, folder.as_deref(), id, saved);
+    keep(&mut left, &files, folder.as_deref(), id, saved);
 }
 
 /// Saves every player every autosave, and when the server stops. Runs
@@ -463,6 +470,7 @@ fn save_players(
     mut exits: MessageReader<AppExit>,
     settings: Option<Res<StreamingSettings>>,
     folder: Option<Res<WorldFolder>>,
+    files: Res<WorldFiles>,
     content: Res<Content>,
     players: Query<Saved, Without<KeepSavedPlayer>>,
     mut since_save: Local<f32>,
@@ -484,9 +492,7 @@ fn save_players(
     for player in &players {
         let id = *player.0;
         let saved = saved_player(player, &content);
-        if let Err(error) = file::write(&folder.0, id, &saved) {
-            error!("{error}");
-        }
+        file::write(&files, &folder.0, id, &saved);
     }
 }
 
@@ -508,7 +514,8 @@ mod tests {
             .insert_resource(fixture().clone())
             .add_plugins(crate::inventory::InventoryPlugin);
         if let Some(folder) = folder {
-            app.insert_resource(WorldFolder(folder));
+            app.insert_resource(WorldFolder(folder))
+                .insert_resource(WorldFiles::at_once());
         }
         app
     }
@@ -732,6 +739,30 @@ mod tests {
         assert_eq!(saved.respawn_planet.as_deref(), Some("fixture:elsewhere"));
     }
 
+    /// One whose file is still waiting to be written, as it was by a planet
+    /// that's stopped since, comes back as it has them, not as the disk does.
+    #[test]
+    fn a_player_comes_back_as_the_file_waiting_to_be_written_has_them() {
+        let folder = temp_folder("players-waiting");
+        let mut app = app(Some(folder.clone()));
+        let id = PlayerId([6; 32]);
+        let saved = |slot| {
+            save(
+                &Inventory::new(),
+                &Hotbar::default(),
+                ActiveSlot(slot),
+                GameMode::Creative,
+                fixture(),
+            )
+        };
+        file::write(&WorldFiles::at_once(), &folder, id, &saved(4));
+        let files = WorldFiles::default();
+        file::write(&files, &folder, id, &saved(7));
+        app.insert_resource(files);
+        let player = join(&mut app, Some(id));
+        assert_eq!(app.world().get::<ActiveSlot>(player), Some(&ActiveSlot(7)));
+    }
+
     /// One whose file can't be read, come from another planet, plays with
     /// what they came with, and still isn't saved over it. Once they've
     /// left, their file is tried again.
@@ -766,14 +797,14 @@ mod tests {
         assert!(world.resource::<LeftPlayers>().0.is_empty());
 
         file::write(
+            &WorldFiles::at_once(),
             &folder,
             id,
             &PlayerFile {
                 active_slot: 7,
                 ..file
             },
-        )
-        .unwrap();
+        );
         let player = join(&mut app, Some(id));
         assert!(app.world().get::<KeepSavedPlayer>(player).is_none());
         assert_eq!(app.world().get::<ActiveSlot>(player), Some(&ActiveSlot(7)));

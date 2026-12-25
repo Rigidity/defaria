@@ -21,6 +21,7 @@ use defaria_core::{
     day::{WorldTime, clock},
     net::ServerMessage,
     network::TICKS_PER_SECOND,
+    save::WorldFiles,
     weather::Weather,
 };
 
@@ -29,6 +30,7 @@ pub struct DayPlugin;
 impl Plugin for DayPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ClockSet>()
+            .init_resource::<WorldFiles>()
             .add_systems(FixedUpdate, advance_time)
             .add_systems(Update, save_time.after(BeforeChunkSave))
             .add_systems(SaveOnExit, save_time.after(BeforeChunkSave))
@@ -115,6 +117,7 @@ fn save_time(
     sea: Option<Res<SeaBalance>>,
     weather: Option<Res<Weather>>,
     content: Res<Content>,
+    files: Res<WorldFiles>,
 ) {
     if !saving.loaded {
         return;
@@ -129,24 +132,21 @@ fn save_time(
     let Some(planet) = content.planet() else {
         return;
     };
-    let saved = defaria_core::save::save_world_info(
+    defaria_core::save::save_world_info(
+        &files,
         world,
         settings.seed,
         settings.generator,
         start,
         world_time.ticks,
-    )
-    .and_then(|()| {
-        defaria_core::save::save_planet_info(
-            folder,
-            &planet.id,
-            sea.map_or(0, |sea| sea.0),
-            weather.map_or_else(Weather::default, |weather| *weather),
-        )
-    });
-    if let Err(error) = saved {
-        error!("{error}");
-    }
+    );
+    defaria_core::save::save_planet_info(
+        &files,
+        folder,
+        &planet.id,
+        sea.map_or(0, |sea| sea.0),
+        weather.map_or_else(Weather::default, |weather| *weather),
+    );
 }
 
 /// What the `time` command says: which day it is and the time of day.

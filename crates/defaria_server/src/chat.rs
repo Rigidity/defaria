@@ -86,6 +86,15 @@ pub fn refusal(text: impl Into<String>) -> ServerMessage {
     })
 }
 
+/// The line that tells one player something happened: `text`.
+pub fn notice(text: impl Into<String>) -> ServerMessage {
+    ServerMessage::Chat(ChatLine {
+        kind: ChatKind::Notice,
+        from: None,
+        text: text.into(),
+    })
+}
+
 fn log_line(line: &ChatLine) {
     match &line.from {
         Some(from) => info!("<{from}> {}", line.text),

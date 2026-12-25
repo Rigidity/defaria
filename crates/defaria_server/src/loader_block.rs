@@ -40,7 +40,7 @@ use defaria_core::{
     content::{self, BlockState, Content},
     machine::MachineActive,
     recipe::{RecipeProgress, RecipeStatus},
-    save::write_atomically,
+    save::WorldFiles,
     streaming::{MAX_LOADER_RADIUS, Reach},
     world::{Chunk, ChunkCoord, ChunkMap, KeptVoxel},
 };
@@ -68,6 +68,7 @@ impl Plugin for LoaderBlockPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LoaderBlockSettings>()
             .init_resource::<LoaderBlocks>()
+            .init_resource::<WorldFiles>()
             .register_type::<LoaderBlock>()
             .register_block_entity_part::<LoadsChunks>()
             .add_observer(start_loading)
@@ -150,7 +151,7 @@ pub struct LoaderBlocks {
     missing: HashMap<IVec3, Reach>,
     /// Where the world's `loaders.json5` goes; none for a world in
     /// memory.
-    folder: Option<PathBuf>,
+    folder: Option<(PathBuf, WorldFiles)>,
 }
 
 impl LoaderBlocks {
@@ -173,10 +174,9 @@ impl LoaderBlocks {
         self.loaders.keys().copied()
     }
 
-    /// Writes them to the world's folder, if it has one, saying so in the
-    /// log if it can't.
+    /// Writes them to the world's folder, if it has one.
     fn write(&self) {
-        let Some(folder) = &self.folder else {
+        let Some((folder, files)) = &self.folder else {
             return;
         };
         let mut loaders = (self.loaders.iter())
@@ -184,9 +184,7 @@ impl LoaderBlocks {
             .chain(self.missing.iter().map(|(pos, reach)| (*pos, *reach)))
             .collect::<Vec<_>>();
         loaders.sort_by_key(|(pos, _)| pos.to_array());
-        if let Err(error) = write(folder, &loaders) {
-            error!("{error}");
-        }
+        write(files, folder, &loaders);
     }
 }
 
@@ -386,11 +384,12 @@ fn forget(loaders: &mut LoaderBlocks, commands: &mut Commands, pos: IVec3) {
 fn open_loaders(
     source: Option<Res<WorldSource>>,
     settings: Res<LoaderBlockSettings>,
+    files: Res<WorldFiles>,
     mut loaders: ResMut<LoaderBlocks>,
     mut commands: Commands,
 ) {
     let folder = source.and_then(|source| source.folder.clone());
-    loaders.folder = folder.clone();
+    loaders.folder = folder.clone().map(|folder| (folder, files.clone()));
     let Some(folder) = folder else {
         return;
     };
@@ -467,9 +466,9 @@ pub fn read(folder: &Path) -> Result<Vec<(IVec3, Reach)>, String> {
         .collect()
 }
 
-/// Writes `loaders` as the loaders the world in `folder` remembers.
-pub fn write(folder: &Path, loaders: &[(IVec3, Reach)]) -> Result<(), String> {
-    let path = folder.join(LOADERS_FILE);
+/// Writes `loaders`, with `files`, as the loaders the world in `folder`
+/// remembers.
+pub fn write(files: &WorldFiles, folder: &Path, loaders: &[(IVec3, Reach)]) {
     let file = LoadersFile {
         format: LOADERS_FORMAT,
         loaders: (loaders.iter())
@@ -479,13 +478,11 @@ pub fn write(folder: &Path, loaders: &[(IVec3, Reach)]) -> Result<(), String> {
             })
             .collect(),
     };
-    let text = json5::to_string(&file).map_err(|error| format!("{}: {error}", path.display()))?;
-    let text = format!(
-        "// Where the world's chunk loader blocks are; see docs/world-format.md.\n{text}\n"
+    files.put_json5(
+        folder.join(LOADERS_FILE),
+        "Where the world's chunk loader blocks are; see docs/world-format.md.",
+        &file,
     );
-    std::fs::create_dir_all(folder)
-        .and_then(|()| write_atomically(&path, text.as_bytes()))
-        .map_err(|error| format!("can't write {}: {error}", path.display()))
 }
 
 #[cfg(test)]

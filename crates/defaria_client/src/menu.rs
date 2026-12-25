@@ -27,7 +27,7 @@ use bevy::{
 };
 use defaria_core::{
     content::Content,
-    save::{self, SavedWorld, WorldFolder, WorldRefused},
+    save::{self, SavedWorld, WorldFolder, WorldRefused, WorldUnsaved},
 };
 
 use crate::{
@@ -72,6 +72,8 @@ pub enum MenuPage {
     ConnectError,
     /// Why a world couldn't be opened.
     WorldRefused,
+    /// The world just left wasn't all saved.
+    WorldUnsaved,
     /// Some of the mods didn't load, before playing a world.
     ModErrors,
 }
@@ -116,7 +118,8 @@ fn spawn_menu_camera(mut commands: Commands) {
 
 /// The menu's first page: the main menu, or, back from a server, the
 /// Multiplayer screen (or why the server went); or, connecting already
-/// (`--connect`), how that's going; or, if a world couldn't be opened, why.
+/// (`--connect`), how that's going; or, if a world couldn't be opened, or
+/// all saved, why.
 fn open_first_page(
     mut commands: Commands,
     theme: Res<UiTheme>,
@@ -124,10 +127,17 @@ fn open_first_page(
     mut status: ResMut<ConnectStatus>,
     folder: Option<Res<defaria_core::save::DataFolder>>,
     refused: Option<Res<WorldRefused>>,
+    unsaved: Option<Res<WorldUnsaved>>,
 ) {
+    commands.remove_resource::<WorldRefused>();
+    commands.remove_resource::<WorldUnsaved>();
+    let unsaved = unsaved.as_ref().map(|unsaved| unsaved.0.as_str());
     if let Some(refused) = refused {
-        commands.remove_resource::<WorldRefused>();
-        warning::refused_page(&mut commands, &theme, &pages, &refused.0);
+        warning::refused_page(&mut commands, &theme, &pages, &refused.0, unsaved);
+        return;
+    }
+    if let Some(unsaved) = unsaved {
+        warning::unsaved_page(&mut commands, &theme, &pages, unsaved);
         return;
     }
     let folder = folder.as_deref().map(|folder| folder.0.as_path());

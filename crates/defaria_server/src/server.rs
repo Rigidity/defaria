@@ -173,6 +173,9 @@ pub struct Connection {
     /// How many planets the client has been on before this one
     /// ([`ServerMessage::Planet`]).
     pub(crate) visit: u32,
+    /// The player's been told that the world can't be saved, and not yet
+    /// that it can again (`warnings`).
+    pub(crate) told_unsaved: bool,
     /// The machine whose screen the client has open, and what it was last
     /// sent of it.
     machine: Option<(IVec3, MachineContents)>,
@@ -216,6 +219,7 @@ impl Connection {
             state: None,
             hand: 0,
             visit: 0,
+            told_unsaved: false,
             machine: None,
             settled: None,
             loaded: None,

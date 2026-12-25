@@ -1136,7 +1136,11 @@ relative path.
   machine's tanks, through `fluid_network::world`'s `take` and `pour`.
   How much one holds is `crates/defaria_core/src/fluid_container.rs`.
 - `crates/defaria_core/src/save.rs`: the worlds' folders on disk, the
-  world list and `world.json5`; `crates/defaria_server/src/save.rs` (and
+  world list and `world.json5`, and `save/files.rs` `WorldFiles`, through
+  which a running server writes a world's files but its regions, off the
+  frame (never write one in a system yourself: the disk takes
+  milliseconds; `docs/world-format.md` lists the exceptions);
+  `crates/defaria_server/src/save.rs` (and
   `crates/defaria_server/src/save/`): the store of saved chunks and the
   region, chunk and player formats, documented in
   `docs/world-format.md`. Keep the two in step, and bump a format's

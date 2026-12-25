@@ -35,6 +35,7 @@ use defaria_core::{
     content::{BlockState, Content, Direction, FULL_FLUID},
     far::{self, Tile, TileCells},
     net::{ClientMessage, ServerMessage},
+    save::WorldFiles,
     streaming::StreamingSettings,
     world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap, VoxelChanged, VoxelFluid},
 };
@@ -51,6 +52,7 @@ pub struct FarPlugin;
 impl Plugin for FarPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BuiltChunks>()
+            .init_resource::<WorldFiles>()
             .add_systems(PostStartup, built::open_built)
             .add_systems(
                 Update,

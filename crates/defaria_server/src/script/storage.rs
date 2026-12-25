@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::streaming::{BeforeChunkSave, ChunksSaving, SaveOnExit};
 use defaria_core::{
     block_entity::Value,
-    save::{WorldFolder, write_atomically},
+    save::{WorldFiles, WorldFolder},
 };
 
 /// A table of plain values, as `data` keeps them.
@@ -29,6 +29,7 @@ pub const STORAGE_FORMAT: u32 = 1;
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<ScriptStorage>()
         .init_resource::<LastSaved>()
+        .init_resource::<WorldFiles>()
         .register_type::<PlayerScriptData>()
         .add_systems(Startup, load_storage)
         .add_systems(Update, save_storage.after(BeforeChunkSave))
@@ -74,18 +75,17 @@ pub fn read(folder: &Path) -> Result<BTreeMap<String, Table>, String> {
     Ok(file.mods)
 }
 
-/// Writes the `storage` of the world in `folder`, replacing the old file
-/// whole.
-pub fn write(folder: &Path, mods: &BTreeMap<String, Table>) -> Result<(), String> {
-    let path = folder.join(STORAGE_FILE);
+/// Writes the `storage` of the world in `folder`, with `files`.
+pub fn write(files: &WorldFiles, folder: &Path, mods: &BTreeMap<String, Table>) {
     let file = StorageFile {
         format: STORAGE_FORMAT,
         mods: mods.clone(),
     };
-    let text = json5::to_string(&file).map_err(|error| format!("{}: {error}", path.display()))?;
-    let text = format!("// Mods' scripts' storage; see docs/world-format.md.\n{text}\n");
-    write_atomically(&path, text.as_bytes())
-        .map_err(|error| format!("can't write {}: {error}", path.display()))
+    files.put_json5(
+        folder.join(STORAGE_FILE),
+        "Mods' scripts' storage; see docs/world-format.md.",
+        &file,
+    );
 }
 
 /// What the storage file holds: what was read or last written (empty
@@ -129,6 +129,7 @@ fn save_storage(
     storage: Res<ScriptStorage>,
     keep: Option<Res<KeepSavedStorage>>,
     mut last: ResMut<LastSaved>,
+    files: Res<WorldFiles>,
 ) {
     if !saving.is_some_and(|saving| saving.loaded) || keep.is_some() {
         return;
@@ -139,10 +140,8 @@ fn save_storage(
     if last.0 == storage.0 {
         return;
     }
-    match write(&folder.0, &storage.0) {
-        Ok(()) => last.0 = storage.0.clone(),
-        Err(error) => error!("{error}"),
-    }
+    write(&files, &folder.0, &storage.0);
+    last.0 = storage.0.clone();
 }
 
 #[cfg(test)]

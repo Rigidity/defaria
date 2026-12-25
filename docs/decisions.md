@@ -3,6 +3,39 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Saves are synced to the disk, off the frame, and failures are told (2026-12-24)
+
+**Context.** Files were written beside the old one and renamed over it, but
+never synced, so a power cut could leave the new name on an empty file. A
+save that failed was only logged, and a planet with nobody on it was dropped
+even if its last save had failed, with what it held.
+
+**Decision.**
+
+- *Every file is synced before it's renamed*, which takes this Mac's disk
+  about 6 ms a file. Regions were written in the background already; the
+  others go through `WorldFiles`, which the frame only puts text in.
+- *A world's planets share one `WorldFiles`*, as each writes the same
+  players' files: with a queue each, an older copy could land last.
+- *What can't be written waits in memory* for the next save. Players hear of
+  it once and once it's over, whichever planet they're on.
+- *A planet stops in two steps*: its last frame saves it, and its app is kept,
+  not running, until that's written. Writing it in that frame would hold up
+  those playing on other planets by its every region.
+- *A volume that can't sync is written to all the same*, as before: some
+  network ones can't, and their worlds have to stay playable.
+- *The folder isn't synced after the rename.* A power cut may then bring back
+  the old file, whole, which is the save before.
+
+**What's wrong with it.** Files are written one by one, so a power cut
+between two leaves some from this save and some from the last. Leaving a
+world that can't be saved still leaves it: the menu says what's lost, but
+the player can't stay and make room on the disk.
+
+**When to revisit.** When a world has so many regions that writing them takes
+a good part of the time between autosaves: they could be synced several at a
+time.
+
 ## What no mod defines is kept, and a world that can't open isn't played (2026-12-23)
 
 **Context.** A mod with an error loads without the broken files, and the

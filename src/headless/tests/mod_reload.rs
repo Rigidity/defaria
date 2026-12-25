@@ -7,15 +7,18 @@
 use std::{path::Path, time::Duration};
 
 use bevy::prelude::*;
-use defaria_client::{chat::ChatLog, session::GameState};
+use defaria_client::{chat::ChatLog, menu::MenuPage, session::GameState};
 use defaria_core::{
     content::{BlockState, Content, TEST_MODS_DIR, assets_dir},
+    identity::PlayerId,
     player::{LocalPlayer, Look},
-    save::{DataFolder, WorldFolder},
+    save::{DataFolder, WorldFolder, WorldUnsaved},
     testing::{temp_folder, test_mods},
     world::{Chunk, ChunkCoord},
 };
+use defaria_server::save::player as file;
 
+use super::menus::{page, state};
 use crate::{
     headless::{Script, runner::ScriptRunner, server, server_world, test_game},
     mod_reload::{WatchMods, reload_content},
@@ -230,6 +233,60 @@ fn a_reload_that_removes_blocks_warns() {
             .resource::<Content>()
             .block("fixture:bluebell")
             .is_none()
+    );
+}
+
+/// A world that isn't all saved as a reload restarts it says so in the
+/// chat, and not on the menu later.
+#[test]
+fn a_reload_that_cant_save_says_so() {
+    let mut app = game_on_disk("mod-reload-unsaved");
+    build_the_scene(&mut app);
+    let id = {
+        let world = server(&mut app);
+        *world.query::<&PlayerId>().single(world).unwrap()
+    };
+    let folder = app.world().resource::<WorldFolder>().0.clone();
+    let path = file::path(&folder, id);
+    // Where they are, to come back near the stone.
+    play_until(&mut app, "save", |_| path.exists());
+    // A folder where their file is written first.
+    let mut blocked = path.into_os_string();
+    blocked.push(".tmp");
+    std::fs::create_dir_all(&blocked).unwrap();
+    let content = with_a_first_block();
+    let new = content.default_state(STONE).unwrap();
+    reload_content(app.world_mut(), content).unwrap();
+    until_reloaded(&mut app, new);
+    assert!(chat_says(&app, "Not all of this world was saved"));
+    std::fs::remove_dir(&blocked).unwrap();
+    let mut next = app.world_mut().resource_mut::<NextState<GameState>>();
+    next.set(GameState::Menu);
+    play_frames(&mut app, 3);
+    assert_eq!(state(&app), GameState::Menu);
+    assert_eq!(page(&mut app), Some(MenuPage::Main));
+    assert!(!app.world().contains_resource::<WorldUnsaved>());
+}
+
+/// A world that a reload can neither save nor open again goes to the menu,
+/// which says both.
+#[test]
+fn a_reload_that_cant_save_or_open_says_both() {
+    let mut app = game_on_disk("mod-reload-unopened");
+    build_the_scene(&mut app);
+    // A folder where the world's file is written first, as it's saved and as
+    // it's opened.
+    let folder = app.world().resource::<WorldFolder>().0.clone();
+    std::fs::create_dir(folder.join("world.json5.tmp")).unwrap();
+    reload_content(app.world_mut(), with_a_first_block()).unwrap();
+    play_until(&mut app, "", |app| state(app) == GameState::Menu);
+    play_frames(&mut app, 3);
+    assert_eq!(page(&mut app), Some(MenuPage::WorldRefused));
+    let world = app.world_mut();
+    let mut texts = world.query::<&Text>();
+    assert!(
+        (texts.iter(world)).any(|text| text.starts_with("It wasn't all saved before that")),
+        "the page says what's lost"
     );
 }
 

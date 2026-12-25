@@ -9,7 +9,7 @@ use defaria_client::{
     chat::ChatLog,
     inventory_screen::list::ListEntry,
     menu::{MenuPage, WorldEntry, warning::RefusedText},
-    net::ToServer,
+    net::{ServerConnection, ToServer},
     session::{GameState, WorldsFolder},
 };
 use defaria_core::{
@@ -19,7 +19,8 @@ use defaria_core::{
     machine::Slots,
     net::ClientMessage,
     save::{
-        DataFolder, WORLD_FILE, WorldFolder, create_world, open_planet, open_world, planet_folder,
+        DataFolder, WORLD_FILE, WorldFolder, WorldRefused, WorldUnsaved, create_world, open_planet,
+        open_world, planet_folder,
     },
     testing::temp_folder,
     world::{VoxelBlock, Voxels},
@@ -241,6 +242,32 @@ fn a_dedicated_server_refuses_a_world_it_cant_open() {
     }
 }
 
+/// A dedicated server that couldn't save all of the world as it stopped
+/// exits with an error.
+#[test]
+fn a_dedicated_server_that_cant_save_exits_with_an_error() {
+    let folder = temp_folder("unsaved-dedicated");
+    let (mut planets, _listener) = dedicated::start(DedicatedSettings {
+        port: Some(0),
+        world: Some(folder.clone()),
+        radius: Some(2),
+        simulation: None,
+        data: None,
+        mods: Some(defaria_core::content::TEST_MODS_DIR.into()),
+    })
+    .unwrap();
+    planets.update(None);
+    // A folder where the world's file is written first.
+    let blocked = folder.join("world.json5.tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    planets.stop();
+    assert!(dedicated::exit_with(&planets, AppExit::Success).is_error());
+    std::fs::remove_dir(&blocked).unwrap();
+    planets.stop();
+    let exit = dedicated::exit_with(&planets, AppExit::Success);
+    assert_eq!(exit, AppExit::Success);
+}
+
 /// Going to a planet that can't be opened leaves the player where they
 /// are, with why in the chat, and that planet's folder as it was. Once
 /// it can be, they can go.
@@ -326,6 +353,103 @@ fn a_player_on_a_planet_that_cant_be_opened_is_told() {
         !said.iter().any(|line| line.contains("refused-join")),
         "{said:?}"
     );
+}
+
+/// A world that can't be saved as it's left says so on the menu.
+fn a_world_left_unsaved(name: &str, threaded: bool) {
+    let folder = temp_folder(name);
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    app.insert_resource(WorldFolder(folder.clone()))
+        .insert_resource(DataFolder(folder.with_extension("data")));
+    if threaded {
+        app.insert_resource(ServerThread);
+    }
+    let start = std::time::Instant::now();
+    while !folder.join(WORLD_FILE).exists() && start.elapsed().as_secs() < 60 {
+        app.update();
+    }
+    // A folder where the world's file is written first.
+    std::fs::create_dir(folder.join("world.json5.tmp")).unwrap();
+    let mut next = app.world_mut().resource_mut::<NextState<GameState>>();
+    next.set(GameState::Menu);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(state(&app), GameState::Menu);
+    assert_eq!(page(&mut app), Some(MenuPage::WorldUnsaved));
+    let world = app.world_mut();
+    let mut text = world.query_filtered::<&Text, With<RefusedText>>();
+    let text = &text.single(world).unwrap().0;
+    assert!(text.contains("world.json5: "), "{text}");
+}
+
+#[test]
+fn a_world_left_unsaved_is_told_on_the_menu() {
+    a_world_left_unsaved("left-unsaved", false);
+}
+
+#[test]
+fn a_world_left_unsaved_on_a_thread_is_told_on_the_menu() {
+    a_world_left_unsaved("left-unsaved-thread", true);
+}
+
+/// So does one whose server, on its own thread, had stopped for the host's
+/// `/stop` before the client saw the connection close.
+#[test]
+fn a_world_stopped_unsaved_on_a_thread_is_told_on_the_menu() {
+    let folder = temp_folder("stopped-unsaved-thread");
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    app.insert_resource(WorldFolder(folder.clone()))
+        .insert_resource(DataFolder(folder.with_extension("data")))
+        .insert_resource(ServerThread);
+    let start = std::time::Instant::now();
+    while !folder.join(WORLD_FILE).exists() && start.elapsed().as_secs() < 60 {
+        app.update();
+    }
+    std::fs::create_dir(folder.join("world.json5.tmp")).unwrap();
+    let mut connection = app.world_mut().resource_mut::<ServerConnection>();
+    connection.0.send(ClientMessage::Command {
+        id: 1,
+        line: "stop".into(),
+    });
+    // No frame of the client's until the server has gone, and then the end
+    // of one, so that's what sees it first.
+    while !app.world().non_send::<IntegratedServer>().thread_finished() {
+        assert!(start.elapsed().as_secs() < 60, "it never stopped");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.world_mut().run_schedule(Last);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(state(&app), GameState::Menu);
+    assert_eq!(page(&mut app), Some(MenuPage::WorldUnsaved));
+}
+
+/// A world that wasn't all saved as it restarted, and then couldn't be
+/// opened, has the menu say both, once.
+#[test]
+fn a_world_unsaved_and_refused_is_told_of_both() {
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    app.update();
+    let world = app.world_mut();
+    world.insert_resource(WorldUnsaved("a.json5: no room".into()));
+    world.insert_resource(WorldRefused("no mod has it".into()));
+    let mut next = world.resource_mut::<NextState<GameState>>();
+    next.set(GameState::Menu);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(page(&mut app), Some(MenuPage::WorldRefused));
+    let world = app.world_mut();
+    let texts: Vec<String> = (world.query::<&Text>().iter(world))
+        .map(|text| text.0.clone())
+        .collect();
+    for said in ["No mod has it", "(a.json5: no room)"] {
+        assert!(texts.iter().any(|text| text.contains(said)), "{texts:?}");
+    }
+    assert!(!world.contains_resource::<WorldRefused>());
+    assert!(!world.contains_resource::<WorldUnsaved>());
 }
 
 /// A region that can't be read is told to those playing, once.

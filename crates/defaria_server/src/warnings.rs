@@ -2,13 +2,18 @@
 //! read: the parts of it that can't be ([`Trouble`]), and what
 //! [`Warnings::tell`] has for one player as they join. Those playing hear of
 //! parts as they're found, several at once in one line, and whoever joins
-//! later hears of them all.
+//! later hears of them all. And that it can't be written ([`SaveFailure`]):
+//! each player once, whichever planets they go to, until it can again.
 
 use bevy::{platform::collections::HashMap, prelude::*};
-use defaria_core::identity::PlayerId;
+use defaria_core::{
+    identity::PlayerId,
+    net::ServerMessage,
+    save::{SaveFailure, WorldFiles},
+};
 
 use crate::{
-    chat::refusal,
+    chat::{notice, refusal},
     save::{Outcome, Trouble},
     server::{Connection, SendSystems},
     streaming::WorldSource,
@@ -37,6 +42,9 @@ pub struct Warnings {
     told: usize,
     /// Seconds until they're told of the rest.
     gathering: f32,
+    /// What the last save of another of the world's planets couldn't write,
+    /// which `defaria::planets` puts here: there may be nobody there to hear.
+    pub elsewhere: Option<SaveFailure>,
 }
 
 impl Warnings {
@@ -70,13 +78,25 @@ impl Warnings {
 fn send_warnings(
     time: Res<Time>,
     source: Option<Res<WorldSource>>,
+    files: Option<Res<WorldFiles>>,
     mut warnings: ResMut<Warnings>,
     mut players: Query<(&PlayerId, &mut Connection)>,
 ) {
-    let found = source.map_or_else(Vec::new, |source| source.store.take_troubles());
+    let store = source.as_ref().map(|source| &source.store);
+    let found = store.map_or_else(Vec::new, |store| store.take_troubles());
     let warnings = warnings.bypass_change_detection();
+    let failure = (store.and_then(|store| store.failure()))
+        .or_else(|| files?.failure())
+        .or_else(|| warnings.elsewhere.clone());
     let due = warnings.gather(found, time.delta_secs());
     for (id, mut connection) in &mut players {
+        if connection.told_unsaved != failure.is_some() {
+            connection.told_unsaved = failure.is_some();
+            connection.send(match &failure {
+                Some(failure) => cant_save(failure),
+                None => notice("The world is saved again."),
+            });
+        }
         let troubles = if connection.is_added() {
             for text in warnings.waiting.remove(id).unwrap_or_default() {
                 connection.send(refusal(text));
@@ -100,6 +120,14 @@ fn send_warnings(
     if due {
         warnings.told = warnings.troubles.len();
     }
+}
+
+/// What players are told when a save couldn't write `failure`.
+fn cant_save(failure: &SaveFailure) -> ServerMessage {
+    refusal(format!(
+        "This world can't be saved ({failure}). It's tried again with every autosave; what \
+         changes until then is lost if the game closes."
+    ))
 }
 
 /// What players are told of `troubles`: a line for each kind of outcome.
@@ -139,7 +167,7 @@ mod tests {
     use std::time::Duration;
 
     use bevy::time::TimeUpdateStrategy;
-    use defaria_core::net::{ClientLink, ServerMessage, link};
+    use defaria_core::net::{ClientLink, link};
 
     use super::*;
     use Outcome::{ChunkStartsOver, LeftAlone, RegionStartsOver};
@@ -230,6 +258,58 @@ mod tests {
             app.update();
         }
         assert_eq!((told(&mut early), told(&mut last)), (1, 1));
+    }
+
+    /// Players are told once that the world can't be saved, and once that it
+    /// can again; those who join meanwhile are told as they do.
+    #[test]
+    fn players_are_told_when_the_world_cant_be_saved() {
+        let folder = defaria_core::testing::temp_folder("warn-unsaved");
+        let blocked = folder.join("a.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+        let files = WorldFiles::at_once();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Warnings>()
+            .insert_resource(files.clone())
+            .add_systems(Last, send_warnings);
+        let join = |app: &mut App, id: u8| {
+            let (client, server) = link();
+            app.world_mut()
+                .spawn((PlayerId([id; 32]), Connection::new(server)));
+            client
+        };
+        let told = |client: &mut ClientLink| -> Vec<String> {
+            let messages = client.receive().into_iter();
+            messages
+                .filter_map(|message| match message {
+                    ServerMessage::Chat(line) => Some(line.text),
+                    _ => None,
+                })
+                .collect()
+        };
+        let save = |app: &mut App| {
+            files.put(folder.join("a"), "a".into());
+            app.update();
+        };
+        let mut early = join(&mut app, 1);
+        app.update();
+        assert!(told(&mut early).is_empty());
+        save(&mut app);
+        let lines = told(&mut early);
+        assert!(
+            lines.len() == 1 && lines[0].contains("can't be saved (a: "),
+            "{lines:?}"
+        );
+        let mut late = join(&mut app, 2);
+        save(&mut app);
+        assert!(told(&mut early).is_empty(), "not again");
+        assert_eq!(told(&mut late), lines);
+        std::fs::remove_dir(&blocked).unwrap();
+        save(&mut app);
+        for client in [&mut early, &mut late] {
+            assert_eq!(told(client), ["The world is saved again."]);
+        }
     }
 
     #[test]

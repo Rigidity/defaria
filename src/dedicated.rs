@@ -16,7 +16,8 @@
 //!
 //! A world that can't be opened (its files are damaged or a newer
 //! version's, or no mod has the planet it's on) stops it from starting,
-//! with an error saying why, before it writes anything there.
+//! with an error saying why, before it writes anything there. One that
+//! can't all be saved as it stops makes it exit with an error too.
 //!
 //! Its key is the world's `server.pem`, made the first time, so clients
 //! that remember it know it's the same server after a restart.
@@ -103,7 +104,19 @@ pub fn run(settings: DedicatedSettings) -> AppExit {
     };
     // The world's saved; tell the players.
     listener.close();
-    exit
+    exit_with(&planets, exit)
+}
+
+/// What the program exits with once `planets` have stopped, with `exit`: an
+/// error if the world wasn't all saved.
+pub(crate) fn exit_with(planets: &Planets, exit: AppExit) -> AppExit {
+    match planets.save_failure() {
+        Some(failure) => {
+            error!("the world wasn't all saved: {failure}");
+            AppExit::error()
+        }
+        None => exit,
+    }
 }
 
 /// Builds the server's apps and listens for clients, or says why it can't:

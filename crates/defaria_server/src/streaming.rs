@@ -77,7 +77,7 @@ use defaria_core::{
     day::WorldTime,
     light::{ChunkLight, LightTable},
     player::{EYE_HEIGHT, Player},
-    save::{NewWorldPlanet, PlanetToPlay, WorldFolder, WorldRefused},
+    save::{NewWorldPlanet, PlanetToPlay, SaveFailure, WorldFiles, WorldFolder, WorldRefused},
     world::{
         AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, DamageChanged, FluidChanged,
         PropertiesUpdated, RemeshChunks, VoxelChanged, spawn_chunk,
@@ -94,6 +94,7 @@ impl Plugin for StreamingPlugin {
             .init_resource::<StreamingStatus>()
             .init_resource::<ChunksSaving>()
             .init_resource::<SaveNow>()
+            .init_resource::<WorldFiles>()
             .add_message::<BlockEntityChanged>()
             .add_message::<ChunkEdited>()
             .add_message::<ChunkUnloaded>()
@@ -133,10 +134,12 @@ impl Plugin for StreamingPlugin {
                     plan_exit_save.before(BeforeChunkSave),
                     save_on_exit.after(BeforeChunkSave),
                 ),
-            );
-        app.world_mut()
-            .resource_mut::<MainScheduleOrder>()
-            .insert_after(Last, SaveOnExit);
+            )
+            .init_schedule(WriteFiles)
+            .add_systems(WriteFiles, write_files);
+        let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
+        order.insert_after(Last, SaveOnExit);
+        order.insert_after(SaveOnExit, WriteFiles);
     }
 }
 
@@ -144,6 +147,65 @@ impl Plugin for StreamingPlugin {
 /// frame (it's the frame's end: the app stops after it).
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SaveOnExit;
+
+/// Runs after [`SaveOnExit`], so it sees every file put this frame.
+#[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+struct WriteFiles;
+
+/// While it's here, what's saved as the app exits is written in the
+/// background instead of before it goes on, so a planet nobody's on stops
+/// without holding up those played (`defaria::planets`). The app isn't to
+/// go before that's done, which [`exit_saved`] says.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct ExitInBackground;
+
+/// Has the files put in [`WorldFiles`] this frame written, in the
+/// background, or, as the game exits, before it goes on.
+fn write_files(
+    mut exits: MessageReader<AppExit>,
+    background: Option<Res<ExitInBackground>>,
+    files: Res<WorldFiles>,
+) {
+    if exits.read().count() > 0 && background.is_none() {
+        files.flush();
+    } else {
+        files.flush_in_background();
+    }
+}
+
+/// How saving `world`, whose app exited with [`ExitInBackground`] and hasn't
+/// run since, went: none while it's still being written, and an error if
+/// something of the planet it plays couldn't be. (What's the whole world's,
+/// such as players' files, the other planets' servers go on trying to
+/// write.)
+pub fn exit_saved(world: &World) -> Option<Result<(), SaveFailure>> {
+    let files = world.resource::<WorldFiles>();
+    if is_writing(world) {
+        return None;
+    }
+    let source = world.resource::<WorldSource>();
+    if let Some(failure) = source.store.failure() {
+        return Some(Err(failure));
+    }
+    match &source.folder {
+        Some(folder) if files.is_waiting_in(folder) => files.failure().map(Err),
+        _ => Some(Ok(())),
+    }
+}
+
+/// Whether what `world` saved is still being written, in the background.
+fn is_writing(world: &World) -> bool {
+    let regions = world.resource::<Chunks>().flush.as_ref();
+    regions.is_some_and(|task| !task.is_finished()) || world.resource::<WorldFiles>().is_writing()
+}
+
+/// What the last save of the world `world` plays couldn't write, if there
+/// was anything. It's kept, and tried again by the next.
+pub fn save_failure(world: &World) -> Option<SaveFailure> {
+    let store = world.get_resource::<WorldSource>().map(|w| &w.store);
+    let files = world.get_resource::<WorldFiles>();
+    (store.and_then(|store| store.failure())).or_else(|| files?.failure())
+}
 
 /// Save now rather than at the next autosave (the `save` command): the
 /// loaded chunks, and the players. Each is cleared once it's done.
@@ -674,7 +736,16 @@ fn open_world(
         )
         .and_then(|()| {
             let first = first.unwrap_or_default();
-            let info = defaria_core::save::open_world(&folder.0, settings.seed, &first)?;
+            // Another planet of a world that's open: its first's server
+            // writes the file, and may be about to.
+            let open = match &to_play {
+                Some(_) => defaria_core::save::read_open_world(&folder.0)?,
+                None => None,
+            };
+            let info = match open {
+                Some(info) => info,
+                None => defaria_core::save::open_world(&folder.0, settings.seed, &first)?,
+            };
             // A world is on its own planets, or isn't played.
             let begins = info.planet.clone().unwrap_or(first);
             let playing = to_play.clone().unwrap_or_else(|| begins.clone());
@@ -1116,9 +1187,21 @@ fn autosave(
     for (&coord, loaded) in chunks.loaded.iter_mut() {
         loaded.save(coord, &source.store, &data, true, time.ticks);
     }
+    flush_in_background(&mut chunks, &source);
+}
+
+/// Writes the store to disk on another thread, after the flush under way
+/// if there's one.
+fn flush_in_background(chunks: &mut Chunks, source: &WorldSource) {
+    let before = chunks.flush.take();
     let store = source.store.clone();
     chunks.flush = Some(IoTaskPool::get().spawn(async move {
-        store.flush();
+        if let Some(before) = before {
+            before.await;
+        }
+        let start = std::time::Instant::now();
+        let written = store.flush();
+        debug!("wrote {written} regions in {:?}", start.elapsed());
     }));
 }
 
@@ -1130,9 +1213,11 @@ pub(crate) fn plan_exit_save(mut exits: MessageReader<AppExit>, mut saving: ResM
     };
 }
 
-/// Saves everything when the game exits, and waits for it to be written.
+/// Saves everything when the game exits, and waits for it to be written
+/// (but with [`ExitInBackground`]).
 fn save_on_exit(
     saving: Res<ChunksSaving>,
+    background: Option<Res<ExitInBackground>>,
     time: Res<WorldTime>,
     mut block_entity_changes: MessageReader<BlockEntityChanged>,
     source: Option<Res<WorldSource>>,
@@ -1152,11 +1237,15 @@ fn save_on_exit(
             chunk.edited = true;
         }
     }
-    if let Some(task) = chunks.flush.take() {
-        block_on(task);
-    }
     for (&coord, loaded) in chunks.loaded.iter_mut() {
         loaded.save(coord, &source.store, &data, false, time.ticks);
+    }
+    if background.is_some() {
+        flush_in_background(&mut chunks, &source);
+        return;
+    }
+    if let Some(task) = chunks.flush.take() {
+        block_on(task);
     }
     let written = source.store.flush();
     info!("saved the world ({written} regions written)");
@@ -1167,9 +1256,7 @@ fn save_on_exit(
 /// files.
 #[cfg(any(test, feature = "test-support"))]
 pub fn is_saving(world: &World) -> bool {
-    let writing =
-        (world.resource::<Chunks>().flush.as_ref()).is_some_and(|task| !task.is_finished());
-    writing || world.resource::<SaveNow>().chunks
+    is_writing(world) || world.resource::<SaveNow>().chunks
 }
 
 /// Blocks until every chunk load started so far has finished, so the
@@ -1669,6 +1756,44 @@ mod tests {
         assert_eq!(get(&mut app, pos), Some(block("red_lamp")));
         let seed = app.world().resource::<TerrainSettings>().seed;
         assert_eq!(seed, TerrainSettings::default().seed);
+    }
+
+    /// An exit in the background saves everything without waiting for the
+    /// disk, and says when it has it; any other exit waits.
+    #[test]
+    fn an_exit_in_the_background_doesnt_wait_for_the_disk() {
+        let folder = temp_folder("exit-background");
+        let mut app = app(Some(&folder), Vec3::new(8.0, 40.0, 8.0));
+        let pos = IVec3::new(5, 50, 5);
+        let exit = |app: &mut App| {
+            app.world_mut().write_message(AppExit::Success);
+            app.update();
+            app.world().resource::<Chunks>().flush.is_some()
+        };
+        let on_disk = || {
+            let (coord, local) = ChunkCoord::split(pos);
+            let folder = crate::testing::planet_folder(&folder);
+            let (saved, _) = WorldStore::new(Some(&folder), fixture()).load(coord.0)?;
+            Some(saved.at(local))
+        };
+        set(&mut app, pos, block("blue_lamp"));
+        app.insert_resource(ExitInBackground);
+        assert!(exit(&mut app), "handed to another thread");
+        let start = std::time::Instant::now();
+        let saved = loop {
+            match exit_saved(app.world()) {
+                Some(saved) => break saved,
+                None => assert!(start.elapsed().as_secs() < 60, "never written"),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        assert_eq!(saved, Ok(()));
+        assert_eq!(on_disk(), Some(block("blue_lamp")));
+
+        app.world_mut().remove_resource::<ExitInBackground>();
+        set(&mut app, pos, block("red_lamp"));
+        assert!(!exit(&mut app), "written before it goes on");
+        assert_eq!(on_disk(), Some(block("red_lamp")));
     }
 
     /// Without the terrain's blocks, nothing is written to the world: what

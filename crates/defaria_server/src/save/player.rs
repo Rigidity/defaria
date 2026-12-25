@@ -13,7 +13,6 @@ use std::{io, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use super::write_atomically;
 use defaria_core::{
     clue::ClueLog,
     game_mode::GameMode,
@@ -21,6 +20,7 @@ use defaria_core::{
     player::{Look, MAX_PITCH},
     quest::QuestLog,
     recipe_knowledge::RecipeKnowledge,
+    save::WorldFiles,
 };
 
 /// The player file format this build writes. 2 added the fluid in a
@@ -174,7 +174,21 @@ pub struct SavedFluid {
 /// read or is newer than this build.
 pub fn read(folder: &Path, id: PlayerId) -> Result<Option<PlayerFile>, String> {
     let path = path(folder, id);
-    let text = match std::fs::read_to_string(&path) {
+    parse(&path, std::fs::read_to_string(&path))
+}
+
+/// [`read`], as it was last put in `files` if it isn't written yet.
+pub fn read_latest(
+    files: &WorldFiles,
+    folder: &Path,
+    id: PlayerId,
+) -> Result<Option<PlayerFile>, String> {
+    let path = path(folder, id);
+    parse(&path, files.read(&path))
+}
+
+fn parse(path: &Path, text: io::Result<String>) -> Result<Option<PlayerFile>, String> {
+    let text = match text {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("can't read {}: {error}", path.display())),
@@ -191,18 +205,13 @@ pub fn read(folder: &Path, id: PlayerId) -> Result<Option<PlayerFile>, String> {
     Ok(Some(file))
 }
 
-/// Writes player `id`'s file in the world in `folder`, replacing the old
-/// one whole.
-pub fn write(folder: &Path, id: PlayerId, file: &PlayerFile) -> Result<(), String> {
-    let path = path(folder, id);
-    if let Some(players) = path.parent() {
-        std::fs::create_dir_all(players)
-            .map_err(|error| format!("can't create {}: {error}", players.display()))?;
-    }
-    let text = json5::to_string(file).map_err(|error| format!("{}: {error}", path.display()))?;
-    let text = format!("// A player in a Defaria world; see docs/world-format.md.\n{text}\n");
-    write_atomically(&path, text.as_bytes())
-        .map_err(|error| format!("can't write {}: {error}", path.display()))
+/// Writes player `id`'s file in the world in `folder`, with `files`.
+pub fn write(files: &WorldFiles, folder: &Path, id: PlayerId, file: &PlayerFile) {
+    files.put_json5(
+        path(folder, id),
+        "A player in a Defaria world; see docs/world-format.md.",
+        file,
+    );
 }
 
 #[cfg(test)]
@@ -283,7 +292,7 @@ mod tests {
             },
             clues: ClueLog(["fixture:plaque".to_string()].into()),
         };
-        write(&folder, id, &file).unwrap();
+        write(&WorldFiles::at_once(), &folder, id, &file);
         assert_eq!(read(&folder, id), Ok(Some(file)));
         assert!(
             folder

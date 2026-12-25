@@ -43,6 +43,10 @@ pub fn test_game(script: Script) -> App {
 /// fails, failing the run, fails the test.
 pub fn run_more(app: &mut App, script: &str) {
     let script = Script::parse(script).unwrap();
+    assert!(
+        script.mods.is_none() && script.planet.is_none(),
+        "the game's world is made: `command planet` goes to another"
+    );
     let mut runner = app.world_mut().resource_mut::<ScriptRunner>();
     runner.goes_on = true;
     runner.commands.extend(script.commands);

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::streaming::{ChunksSaving, WorldSource};
 use defaria_core::{
-    save::write_atomically,
+    save::WorldFiles,
     world::{ChunkCoord, VoxelChanged},
 };
 
@@ -78,17 +78,19 @@ pub(super) fn note_built(mut changes: MessageReader<VoxelChanged>, mut built: Re
 
 /// Writes the file with the loaded chunks' saves (autosaves, and as the
 /// game stops), if it's changed.
-pub(super) fn save_built(saving: Res<ChunksSaving>, mut built: ResMut<BuiltChunks>) {
+pub(super) fn save_built(
+    saving: Res<ChunksSaving>,
+    mut built: ResMut<BuiltChunks>,
+    files: Res<WorldFiles>,
+) {
     if !saving.loaded || !built.dirty {
         return;
     }
     let Some(folder) = &built.folder else {
         return;
     };
-    match write(folder, &built.chunks) {
-        Ok(()) => built.dirty = false,
-        Err(error) => error!("{error}"),
-    }
+    write(&files, folder, &built.chunks);
+    built.dirty = false;
 }
 
 /// `built.json5`.
@@ -122,23 +124,21 @@ pub fn read(folder: &Path) -> Result<HashSet<IVec3>, String> {
     Ok(file.chunks.into_iter().map(IVec3::from_array).collect())
 }
 
-/// Writes `chunks` as those the world in `folder` has had blocks changed
-/// in.
-pub fn write(folder: &Path, chunks: &HashSet<IVec3>) -> Result<(), String> {
-    let path = folder.join(BUILT_FILE);
+/// Writes `chunks`, with `files`, as those the world in `folder` has had
+/// blocks changed in.
+pub fn write(files: &WorldFiles, folder: &Path, chunks: &HashSet<IVec3>) {
     let mut chunks: Vec<[i32; 3]> = chunks.iter().map(|coord| coord.to_array()).collect();
     chunks.sort();
     let file = BuiltFile {
         format: BUILT_FORMAT,
         chunks,
     };
-    let text = json5::to_string(&file).map_err(|error| format!("{}: {error}", path.display()))?;
-    let text = format!(
-        "// The chunks the world's blocks have changed in, for its distant land; see\n// docs/world-format.md.\n{text}\n"
+    files.put_json5(
+        folder.join(BUILT_FILE),
+        "The chunks the world's blocks have changed in, for its distant land; see\n\
+         // docs/world-format.md.",
+        &file,
     );
-    std::fs::create_dir_all(folder)
-        .and_then(|()| write_atomically(&path, text.as_bytes()))
-        .map_err(|error| format!("can't write {}: {error}", path.display()))
 }
 
 #[cfg(test)]
@@ -152,7 +152,7 @@ mod tests {
         let folder = defaria_core::testing::temp_folder("built-chunks");
         assert!(read(&folder).unwrap().is_empty());
         let chunks: HashSet<IVec3> = [IVec3::new(1, -2, 3), IVec3::new(-40, 5, 0)].into();
-        write(&folder, &chunks).unwrap();
+        write(&WorldFiles::at_once(), &folder, &chunks);
         assert_eq!(read(&folder).unwrap(), chunks);
         std::fs::write(folder.join(BUILT_FILE), "{ format: 99, chunks: [] }").unwrap();
         assert!(read(&folder).unwrap_err().contains("newer"));
