@@ -100,7 +100,8 @@ fn until_running(app: &mut App, planets: &[&str]) {
 /// that goes is known once it isn't [`stopping`].
 fn leave_masses(app: &mut App) {
     // Not settling, which could take longer than it runs on.
-    run_more(app, &format!("planet {HOME}\nwait 1"));
+    // (`command`, as a script's first line `planet` is its world's.)
+    run_more(app, &format!("command planet {HOME}\nwait 1"));
     until(app, "stopping", |app| stopping(app, MASSES));
 }
 
@@ -171,7 +172,11 @@ fn a_planet_gone_to_as_it_stops_runs_on() {
     go(&mut app, MASSES);
     server(&mut app).insert_resource(SameApp);
     leave_masses(&mut app);
-    run_more(&mut app, &format!("planet {MASSES}\nwait 5\nsettle"));
+    // At once: it's gone as soon as it's written.
+    run_more(
+        &mut app,
+        &format!("command planet {MASSES}\nwait 5\nsettle"),
+    );
     assert_eq!(planet_of_player(&app), MASSES);
     let world = server(&mut app);
     assert!(world.contains_resource::<SameApp>());

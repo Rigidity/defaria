@@ -298,13 +298,13 @@ fn restart_with_new_content(world: &mut World) {
 }
 
 /// Play started again though the world wasn't all saved as it stopped: the
-/// chat says so, as there's no menu to.
+/// chat says so, as there's no menu to. ([`WorldUnsaved`] stays until play
+/// stops: if the server can't open the world after all, the menu says both.)
 fn tell_of_unsaved(world: &mut World) {
-    // One that couldn't be opened again goes to the menu, which says so too.
     if !world.contains_non_send::<IntegratedServer>() {
         return;
     }
-    if let Some(WorldUnsaved(reason)) = world.remove_resource::<WorldUnsaved>() {
+    if let Some(WorldUnsaved(reason)) = world.get_resource::<WorldUnsaved>() {
         let text = format!(
             "Not all of this world was saved as it restarted ({reason}): some of what changed \
              since the last save is lost"

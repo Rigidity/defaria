@@ -592,7 +592,13 @@ fn stop_server_on_exit(world: &mut World) {
 /// which can bring the client here before [`step_server`] sees why.
 fn stop_server(world: &mut World) {
     if let Some(mut server) = world.remove_non_send::<IntegratedServer>() {
-        server.stop().note(world);
+        let ended = server.stop();
+        // What a reload left unsaved (`mod_reload`) was told in the chat,
+        // unless the world then couldn't be opened, when the menu says both.
+        if ended.refused.is_none() && !world.contains_resource::<WorldRefused>() {
+            world.remove_resource::<WorldUnsaved>();
+        }
+        ended.note(world);
     }
     leave_the_server(world);
     world.remove_resource::<ServerConnection>();
