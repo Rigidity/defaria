@@ -176,10 +176,10 @@ impl Planets {
         }
     }
 
-    /// Keeps the world locked, by `lock`, until these are gone. (One in memory
-    /// has none.)
-    pub fn hold(&mut self, lock: Option<WorldLock>) {
-        self.lock = lock;
+    /// Keeps the world locked, by `lock`, until these are gone: for a
+    /// dedicated server's. (The game's own has a client, which holds it.)
+    pub fn hold(&mut self, lock: WorldLock) {
+        self.lock = Some(lock);
     }
 
     /// Whether `planet` is stopping: saved, and written in the background.

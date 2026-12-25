@@ -49,7 +49,11 @@ use bevy::{
     app::MainScheduleOrder, ecs::schedule::ScheduleLabel, prelude::*, time::TimeUpdateStrategy,
 };
 use defaria_client::{
-    content_swap::swap_content, net::ServerConnection, pause::Paused, session::GameState,
+    content_swap::swap_content,
+    map::{CloseTheMap, SaveMapOnExit},
+    net::ServerConnection,
+    pause::Paused,
+    session::GameState,
 };
 use defaria_core::{
     content::Content,
@@ -86,14 +90,16 @@ pub struct IntegratedServerPlugin;
 impl Plugin for IntegratedServerPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(GameState::Playing), start_server)
-            .add_systems(OnExit(GameState::Playing), stop_server)
+            // Once the client's done writing in the world's folder, as the
+            // lock on it goes with the server.
+            .add_systems(OnExit(GameState::Playing), stop_server.after(CloseTheMap))
             .add_systems(Update, pause_with_the_player)
             .add_systems(Last, step_server.in_set(StepServer))
             .init_schedule(StopServerOnExit)
             .add_systems(StopServerOnExit, stop_server_on_exit);
         app.world_mut()
             .resource_mut::<MainScheduleOrder>()
-            .insert_after(Last, StopServerOnExit);
+            .insert_after(SaveMapOnExit, StopServerOnExit);
     }
 }
 
@@ -120,6 +126,10 @@ pub struct IntegratedServer {
     running: Running,
     /// The client's player.
     local: PlayerId,
+    /// Keeps other games out of the world, if it's in a folder: until the
+    /// client's left it, not only until the server's stopped, as the client
+    /// writes there too (its map). Last, so the server's gone first.
+    _lock: Option<WorldLock>,
 }
 
 enum Running {
@@ -241,13 +251,12 @@ struct Threaded {
 }
 
 impl Threaded {
-    fn spawn(build: BuildPlanet, lock: Option<WorldLock>, joining: Joining) -> Self {
+    fn spawn(build: BuildPlanet, joining: Joining) -> Self {
         let (stop, stopping) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("integrated server".into())
             .spawn(move || {
                 let mut planets = Planets::start(build);
-                planets.hold(lock);
                 planets.join(joining);
                 run_until_stopped(&mut planets, &stopping);
                 Ended::of(&planets)
@@ -412,10 +421,9 @@ pub fn start_server(world: &mut World) {
         in_process: true,
     };
     let running = if threaded {
-        Running::Thread(Threaded::spawn(build, lock, joining))
+        Running::Thread(Threaded::spawn(build, joining))
     } else {
         let mut planets = Planets::start(build);
-        planets.hold(lock);
         planets.join(joining);
         Running::InStep(Box::new(planets))
     };
@@ -423,6 +431,7 @@ pub fn start_server(world: &mut World) {
     world.insert_non_send(IntegratedServer {
         running,
         local: host,
+        _lock: lock,
     });
 }
 

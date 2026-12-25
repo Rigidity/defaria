@@ -1171,7 +1171,8 @@ relative path.
   frame (never write one in a system yourself: the disk takes
   milliseconds; `docs/world-format.md` lists the exceptions), and
   `save/lock.rs` `WorldLock`, which keeps a world to one game or server
-  at a time (`Planets` holds it);
+  at a time (`IntegratedServer` holds it, or a dedicated server's
+  `Planets`);
   `crates/defaria_server/src/save.rs` (and
   `crates/defaria_server/src/save/`): the store of saved chunks and the
   region, chunk and player formats, documented in

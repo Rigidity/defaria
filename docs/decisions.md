@@ -11,8 +11,9 @@ player.
 
 **Decision.** Whoever plays a world has the system lock its `world.lock`
 (`save::WorldLock`), from before anything in it is written until its planets
-are gone. The lock is the system's rather than the file's being there, so a
-crash can't leave a world locked, and nobody has to delete a file to play.
+are gone, and its client has left it, which keeps its map there. The lock is
+the system's rather than the file's being there, so a crash can't leave a
+world locked, and nobody has to delete a file to play.
 
 **What's wrong with it.** A volume that can't lock files, as some network
 ones can't, is played without, with only a warning in the log. An older build

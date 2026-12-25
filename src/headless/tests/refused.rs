@@ -509,12 +509,15 @@ fn a_world_stopped_unsaved_on_a_thread_is_told_on_the_menu() {
         assert!(start.elapsed().as_secs() < 60, "it never stopped");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+    // The client may still save its map there.
+    assert!(WorldLock::take(&folder).is_err(), "let go of too soon");
     app.world_mut().run_schedule(Last);
     for _ in 0..3 {
         app.update();
     }
     assert_eq!(state(&app), GameState::Menu);
     assert_eq!(page(&mut app), Some(MenuPage::WorldUnsaved));
+    WorldLock::take(&folder).unwrap();
 }
 
 /// A world that wasn't all saved as it restarted, and then couldn't be

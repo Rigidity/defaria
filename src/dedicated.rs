@@ -180,7 +180,7 @@ pub(crate) fn start(settings: DedicatedSettings) -> Result<(Planets, Listener), 
         let lock = check_world(folder, content, None, None)
             .and_then(|()| WorldLock::take(folder))
             .map_err(|error| format!("can't open the world in {}: {error}", folder.display()))?;
-        planets.hold(Some(lock));
+        planets.hold(lock);
     }
     let content = planets.first().world().resource::<Content>();
     let identity = server_identity(world.as_deref())?;
