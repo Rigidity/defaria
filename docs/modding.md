@@ -2661,10 +2661,10 @@ rest wait.
 All that's moved on a network is capped by its **throughput**: its
 weakest conduit's (in the base game a copper wire passes 4000 W, an
 iron one 680 W), so one iron wire anywhere limits the whole network. A
-frozen network moves nothing, so its batteries keep their charge. A mod can add a kind on any of
-them, a steam network on the `fluid` solver say, and conduits on it join
-only each other. The test mods' kinds are `electric`, `fluid` and
-`item`, with wires, pipes and tubes.
+frozen network moves nothing, so its batteries keep their charge. A mod
+can add a kind on any of them, a steam network on the `fluid` solver
+say, and conduits on it join only each other. The test mods' kinds are
+`electric`, `fluid` and `item`, with wires, pipes and tubes.
 
 On an `item` network, items travel through the tubes from one
 machine's slots to another's, one at a time, and you see them go: a
