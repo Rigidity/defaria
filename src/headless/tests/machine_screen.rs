@@ -1168,7 +1168,7 @@ fn a_second_button_cannot_redirect_a_drag() {
     run_more(
         &mut app,
         &format!(
-            "cursor {} {}\nwait 2\npress MouseLeft\nwait 1\ncursor {} {}\nwait 2\npress MouseRight\nwait 1\ncursor {} {}\nwait 2\nrelease MouseLeft\nwait 1\nrelease MouseRight\nwait 3",
+            "cursor {} {}\nwait 2\npress MouseLeft\nwait 1\ncursor {} {}\nwait 2\npress MouseRight\nwait 1\ncursor {} {}\nwait 2\npress MouseMiddle\nwait 1\nrelease MouseLeft\nwait 1\nrelease MouseRight\nrelease MouseMiddle\nwait 3",
             from.x, from.y, over.x, over.y, to.x, to.y
         ),
     );

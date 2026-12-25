@@ -169,7 +169,7 @@ fn click_entry(
         return;
     }
     // The end of a drag that came back where it started isn't a click.
-    if !travel.is_click() {
+    if !travel.is_click(click.button) {
         return;
     }
     let shift = crate::machine_screen::shift(&keys);
@@ -239,7 +239,7 @@ fn drop_on(
     travel: Res<PointerTravel>,
 ) {
     if drop.entity != drop.original_event_target()
-        || travel.is_click()
+        || travel.is_click(drop.button)
         || drop.button == PointerButton::Middle
     {
         return;
@@ -352,7 +352,7 @@ fn end_drag(
     let Some(current) = dragging.0.take() else {
         return;
     };
-    if current.taken || travel.is_click() {
+    if current.taken || travel.is_click(drag.button) {
         return;
     }
     if let Source::Entry(entry) = &current.source

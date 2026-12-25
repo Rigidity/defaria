@@ -911,7 +911,7 @@ pub fn click_machine_slot(
     let Ok(&MachineSlot { group, index }) = slots.get(click.entity) else {
         return;
     };
-    if click.button == PointerButton::Middle || !travel.is_click() {
+    if click.button == PointerButton::Middle || !travel.is_click(click.button) {
         return;
     }
     let Some(screen) = screen else {
@@ -967,7 +967,7 @@ pub fn click_player_entry(
     };
     if !lists.contains(parent.parent())
         || click.button == PointerButton::Middle
-        || !travel.is_click()
+        || !travel.is_click(click.button)
     {
         return;
     }

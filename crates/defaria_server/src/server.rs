@@ -367,20 +367,12 @@ fn apply_intents(
         Option<&mut Mining>,
         Option<&mut SwitchTools>,
         Option<&mut HoldingUse>,
-        Option<&mut Hotbar>,
         Option<&mut ActiveSlot>,
         Option<&mut GameMode>,
     )>,
 ) {
-    for (
-        mut connection,
-        mut mining,
-        mut switches,
-        mut holding_use,
-        mut hotbar,
-        mut active,
-        mut mode,
-    ) in &mut players
+    for (mut connection, mut mining, mut switches, mut holding_use, mut active, mut mode) in
+        &mut players
     {
         let mut hand = connection.hand;
         for message in &connection.inbox {
@@ -403,14 +395,10 @@ fn apply_intents(
                     }
                 }
                 ClientMessage::Hand {
-                    slots,
                     active: slot,
                     change,
+                    ..
                 } => {
-                    if let Some(hotbar) = &mut hotbar {
-                        let edited = hotbar.edited(slots);
-                        hotbar.set_if_neq(edited);
-                    }
                     if let (Some(active), Some(slot)) = (&mut active, slot) {
                         active.set_if_neq(*slot);
                     }
@@ -445,6 +433,12 @@ fn apply_transfers(
 ) {
     for (connection, mut inventory, mode, mut hotbar) in &mut players {
         for message in &connection.inbox {
+            // A withdrawal can bind a shortcut. Apply edits in inbox order
+            // so a later edit still wins if both arrive on the same frame.
+            if let ClientMessage::Hand { slots, .. } = message {
+                let edited = hotbar.edited(slots);
+                hotbar.set_if_neq(edited);
+            }
             let ClientMessage::Transfer(transfer_message) = message else {
                 continue;
             };

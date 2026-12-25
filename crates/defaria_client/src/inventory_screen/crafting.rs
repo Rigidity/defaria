@@ -639,7 +639,7 @@ fn click_recipe(
     let Ok(entry) = entries.get(click.entity) else {
         return;
     };
-    if !travel.is_click() {
+    if !travel.is_click(click.button) {
         return;
     }
     let unique = content
@@ -664,7 +664,7 @@ fn click_queue(
     let Ok(&QueueSlot(job)) = slots.get(click.entity) else {
         return;
     };
-    if !travel.is_click() || click.button == PointerButton::Middle {
+    if !travel.is_click(click.button) || click.button == PointerButton::Middle {
         return;
     }
     let all = shift(&keys) || click.button == PointerButton::Secondary;

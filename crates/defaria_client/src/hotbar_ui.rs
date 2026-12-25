@@ -230,7 +230,7 @@ fn click_slot(
     let (Ok(&HotbarSlot(index)), Some(player)) = (slots.get(click.entity), player) else {
         return;
     };
-    if !travel.is_click() {
+    if !travel.is_click(click.button) {
         return;
     }
     let (mut hotbar, mut active) = player.into_inner();
