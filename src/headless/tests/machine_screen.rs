@@ -1152,3 +1152,32 @@ fn a_hotbar_transfer_uses_the_held_stack_with_its_data() {
     expected.data = defaria_core::inventory::model::ItemData::holding("fixture:water", 500);
     assert_eq!(slots.0[0].slots[0], Some(expected));
 }
+
+#[test]
+fn a_second_button_cannot_redirect_a_drag() {
+    use super::inventory_screen::{hotbar, hotbar_slot_at};
+    let mut app = game();
+    run_more(&mut app, "fill 64 70 89 64 70 89 crate\nwait 3");
+    open(&mut app);
+    let bar = hotbar(&mut app);
+    let sand = bar.0[3].unwrap();
+    let log = bar.0[5].unwrap();
+    let from = entry_at(&mut app, sand);
+    let over = hotbar_slot_at(&mut app, 5);
+    let to = slot_at(&mut app, 0, 0);
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 2\npress MouseLeft\nwait 1\ncursor {} {}\nwait 2\npress MouseRight\nwait 1\ncursor {} {}\nwait 2\nrelease MouseLeft\nwait 1\nrelease MouseRight\nwait 3",
+            from.x, from.y, over.x, over.y, to.x, to.y
+        ),
+    );
+    assert_eq!(carried(&mut app, log), 32);
+    assert_eq!(carried(&mut app, sand), 0);
+    let server = crate::headless::server_world(&app);
+    let machine = server.resource::<BlockEntities>().get(FURNACE).unwrap();
+    assert_eq!(
+        server.get::<Slots>(machine).unwrap().0[0].slots[0],
+        Some(ItemStack::new(sand, 32))
+    );
+}
