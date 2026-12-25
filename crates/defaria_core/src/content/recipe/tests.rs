@@ -464,6 +464,16 @@ fn recipe_machines_that_cant_run_are_errors() {
             "{errors}"
         );
     }
+    let (errors, _) = block(
+        r#"{slots:{input:1,output:1},recipes:"mixing"}"#,
+        r#"{tags:"mixing",inputs:[{item:"fixture:glass",count:26},{item:"fixture:glass",count:26}],outputs:[{item:"fixture:planks"}],time:1}"#,
+    );
+    assert!(errors.contains("takes items needing 2 slots"), "{errors}");
+    let (errors, _) = block(
+        r#"{slots:{input:1,output:1,extra:{count:1,size:2}},recipes:{tags:"mixing",outputs:["output","extra"]}}"#,
+        r#"{tags:"mixing",inputs:[{item:"fixture:planks"}],outputs:[{item:"fixture:glass",count:52}],time:1}"#,
+    );
+    assert!(errors.contains("gives items needing 3 slots"), "{errors}");
     // More kinds of item, or of fluid, than slots or tanks to hold them
     // apart.
     let (errors, _) = block(

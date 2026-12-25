@@ -1288,3 +1288,31 @@ fn a_fuel_fired_machine_shows_time_and_asks_for_fuel() {
         "15 s\nleft"
     );
 }
+
+#[test]
+fn a_crate_explains_weight_and_count_limits_as_it_fills() {
+    let mut app = game();
+    run_more(
+        &mut app,
+        "fill 64 70 89 64 70 89 crate\nwait 4\nput 64 70 89 items 49 stone\nwait 3",
+    );
+    open(&mut app);
+    let tip = |app: &mut App, index: usize| {
+        let world = app.world_mut();
+        world
+            .query::<(&MachineSlot, &Tooltip)>()
+            .iter(world)
+            .find(|(at, _)| at.index == index)
+            .unwrap()
+            .1
+            .0
+            .clone()
+    };
+    assert!(tip(&mut app, 0).contains("Limit at 50 · weight limit 100"));
+    run_more(
+        &mut app,
+        "put 64 70 89 items 1 stone\nput 64 70 89 items 100 log\nwait 5",
+    );
+    assert!(tip(&mut app, 0).contains("Full at 50 · weight limit 100"));
+    assert!(tip(&mut app, 1).ends_with("Full at 100"));
+}

@@ -551,26 +551,32 @@ fn too_many_kinds(
     machine: &Machine,
     spec: &MachineRecipes,
 ) -> Option<String> {
-    // The lightest permitted alternative in the biggest slot gives a
-    // lower bound on the slots needed.
-    let slots_for = |groups: &[usize], count: u32, items: &[ItemState]| {
-        let size = groups
-            .iter()
-            .map(|&group| machine.slots[group].size)
-            .max()
-            .unwrap_or(1);
-        let capacity = items
-            .iter()
-            .map(|&item| {
-                crate::machine::SlotGroup::capacity(
-                    content,
-                    &crate::inventory::ItemStack::one(item),
-                    size,
-                )
-            })
-            .max()
-            .unwrap_or(1);
-        count.div_ceil(capacity)
+    // Try the lightest alternative in each group, using larger slots
+    // first. Stop as soon as this kind has enough room.
+    let slots_for = |groups: &[usize], mut count: u32, items: &[ItemState]| {
+        let mut sizes: Vec<_> = groups.iter().map(|&group| &machine.slots[group]).collect();
+        sizes.sort_unstable_by_key(|group| std::cmp::Reverse(group.size));
+        let mut needed = 0;
+        for group in sizes {
+            let capacity = items
+                .iter()
+                .map(|&item| {
+                    crate::machine::SlotGroup::capacity(
+                        content,
+                        &crate::inventory::ItemStack::one(item),
+                        group.size,
+                    )
+                })
+                .max()
+                .unwrap_or(1);
+            let used = group.count.min(count.div_ceil(capacity));
+            count = count.saturating_sub(used * capacity);
+            needed += used;
+            if count == 0 {
+                return needed;
+            }
+        }
+        needed + 1
     };
     let slots =
         |groups: &[usize]| -> u32 { groups.iter().map(|&group| machine.slots[group].count).sum() };
@@ -587,30 +593,33 @@ fn too_many_kinds(
 
     // Item inputs that can't share a slot (none of their items in common)
     // need slots of their own.
-    let items: Vec<(&Vec<ItemState>, u32)> = recipe
-        .inputs
-        .iter()
-        .filter_map(|input| match input {
-            RecipeInput::Item { items, count, .. } => Some((items, *count)),
-            RecipeInput::Fluid { .. } | RecipeInput::Energy(_) => None,
-        })
-        .collect();
+    let mut counts: BTreeMap<&[ItemState], u32> = BTreeMap::new();
+    for input in &recipe.inputs {
+        if let RecipeInput::Item { items, count, .. } = input {
+            *counts.entry(items).or_default() += count;
+        }
+    }
+    let items: Vec<_> = counts.into_iter().collect();
     let apart = items.iter().enumerate().all(|(i, (a, _))| {
         items[i + 1..]
             .iter()
             .all(|(b, _)| !a.iter().any(|item| b.binary_search(item).is_ok()))
     });
-    if apart {
-        let needed: u32 = items
-            .iter()
-            .map(|(items, count)| slots_for(&spec.input_slots, *count, items))
-            .sum();
-        if needed > slots(&spec.input_slots) {
-            return Some(format!(
-                "takes items needing {needed} slots, more than the machine's input slots ({})",
-                slots(&spec.input_slots)
-            ));
-        }
+    let needs = items
+        .iter()
+        .map(|(items, count)| slots_for(&spec.input_slots, *count, items));
+    // Overlapping alternatives may share a slot, but every individual
+    // requirement must fit, including repeated inputs of the same kind.
+    let needed = if apart {
+        needs.sum()
+    } else {
+        needs.max().unwrap_or_default()
+    };
+    if needed > slots(&spec.input_slots) {
+        return Some(format!(
+            "takes items needing {needed} slots, more than the machine's input slots ({})",
+            slots(&spec.input_slots)
+        ));
     }
     let mut outputs: BTreeMap<ItemState, u32> = BTreeMap::new();
     for output in &recipe.outputs {

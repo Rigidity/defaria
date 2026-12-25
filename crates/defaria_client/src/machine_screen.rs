@@ -732,10 +732,10 @@ pub fn show_slots(
             .and_then(|group| group.slots.get(at.index))
             .and_then(Option::as_ref);
         slot.set_if_neq(ItemSlot {
-            weight_limit: stack.and_then(|stack| {
+            slot_limit: stack.and_then(|stack| {
                 let group = &held.0[at.group];
                 let cap = group.slot_size(&content, stack);
-                (cap < group.size
+                ((cap < group.size || stack.count >= cap)
                     && !defaria_core::inventory::model::is_unique(&content, stack.item))
                 .then_some((cap, group.size))
             }),

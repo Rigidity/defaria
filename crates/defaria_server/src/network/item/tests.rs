@@ -201,7 +201,7 @@ fn full_destinations_take_nothing() {
     let stone = item("fixture:stone", &[]);
     let mut groups = [
         group(9, &[(planks(), 100)]),
-        group(1, &[(stone, 64)]),
+        group(1, &[(stone, 32)]),
         group(1, &[]),
     ];
     let ends = [
@@ -214,7 +214,7 @@ fn full_destinations_take_nothing() {
     assert_eq!(groups[2].total(), 64);
     assert_eq!(route(content(), &mut groups, &ends, &mut cursor, 64), 0);
     assert_eq!(count(&groups, planks()), 100);
-    assert_eq!(count(&groups, stone), 64);
+    assert_eq!(count(&groups, stone), 32);
     assert_eq!(groups[0].total(), 36);
 }
 
@@ -304,7 +304,7 @@ fn routing_never_makes_or_loses_items() {
     ];
     let mut groups = [
         group(9, &[(kinds[0], 300), (kinds[1], 70), (kinds[3], 1)]),
-        group(3, &[(kinds[2], 100)]),
+        group(4, &[(kinds[2], 100)]),
         group(2, &[(kinds[1], 10)]),
         group(4, &[]),
         group(1, &[]),
