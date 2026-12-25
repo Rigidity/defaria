@@ -8,14 +8,19 @@
 //! - It's kept in tiles ([`tile`]), read as they're wanted and written in
 //!   the background ([`store`]): in a world's own folder in single
 //!   player, and in the data folder, by the server's key, on a server.
-//! - Anything shows it with a [`MapView`] ([`draw`]); [`minimap`] is one.
+//! - Past what's explored, it shows the distant land the server sends,
+//!   where the player has it on, fainter ([`distant`]).
+//! - Anything shows it with a [`MapView`] ([`draw`]): the [`minimap`], and
+//!   the map [`screen`] (M).
 //!
 //! It shows land and nothing else: it doesn't point out what's on it,
 //! which players are to find for themselves.
 
+pub mod distant;
 pub mod draw;
 pub mod explore;
 pub mod minimap;
+pub mod screen;
 pub mod store;
 pub mod surface;
 pub mod tile;
@@ -36,7 +41,9 @@ use crate::{
     connecting::ConnectStatus,
     net::{ChunksOfVisit, FromServer, ReceiveSystems},
     session::GameState,
+    ui::typing,
 };
+use distant::DistantMap;
 use draw::{MapImages, MapView};
 use explore::Exploring;
 use store::WorldMap;
@@ -59,20 +66,37 @@ impl Plugin for MapPlugin {
         app.register_type::<MapView>()
             .register_type::<minimap::Minimap>()
             .register_type::<minimap::PlayerArrow>()
+            .register_type::<draw::OnMap>()
+            .register_type::<screen::MapScreen>()
+            .register_type::<screen::MapCanvas>()
+            .register_type::<screen::MapBar>()
+            .register_type::<screen::MapPointerText>()
             .init_resource::<WorldMap>()
             .init_resource::<MapOf>()
             .init_resource::<Exploring>()
             .init_resource::<MapImages>()
+            .init_resource::<DistantMap>()
+            .init_resource::<screen::MapZoom>()
             .add_systems(Startup, minimap::spawn_minimap)
             .add_systems(
                 PreUpdate,
-                (open_the_planets_map, explore::note_chunks)
+                (
+                    open_the_planets_map,
+                    screen::close_on_another_planet,
+                    explore::note_chunks,
+                    distant::note_distant_land,
+                )
                     .chain()
                     .after(ReceiveSystems),
             )
             .add_systems(
                 Update,
-                (update_the_map, explore::explore.run_if(chunks_are_the_maps))
+                (
+                    update_the_map,
+                    explore::explore.run_if(chunks_are_the_maps),
+                    distant::map_distant_land,
+                    screen::toggle_map.run_if(not(typing)),
+                )
                     .chain()
                     .run_if(in_state(GameState::Playing)),
             )
@@ -81,8 +105,11 @@ impl Plugin for MapPlugin {
                 PostUpdate,
                 (
                     minimap::follow_the_player,
+                    minimap::point_the_arrows,
+                    screen::say_where_the_pointer_is,
                     draw::add_sheets,
                     draw::show_maps,
+                    draw::place_on_maps,
                 )
                     .chain()
                     .before(bevy::ui::UiSystems::Prepare)
@@ -162,12 +189,14 @@ fn close_the_map(
     mut map: ResMut<WorldMap>,
     mut images: ResMut<MapImages>,
     mut exploring: ResMut<Exploring>,
+    mut distant: ResMut<DistantMap>,
 ) {
     map.save_now();
     *map = WorldMap::default();
     of.0 = None;
     images.forget();
     exploring.forget();
+    distant.forget();
 }
 
 /// The game stopping while in a world.

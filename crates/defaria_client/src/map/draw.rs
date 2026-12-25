@@ -12,6 +12,7 @@ use bevy::{
 };
 
 use super::{
+    distant::DistantMap,
     store::WorldMap,
     tile::{TILE_SIZE, paint},
 };
@@ -63,9 +64,9 @@ pub struct MapImages {
 
 struct Painted {
     image: Handle<Image>,
-    /// The versions of the tile and those north and west of it, which its
-    /// edges are shaded by.
-    of: [Option<u32>; 3],
+    /// The versions of the tile, those north and west of it, which its
+    /// edges are shaded by, and the distant land there.
+    of: [Option<u32>; 4],
     painted: u32,
     shown: u32,
 }
@@ -116,6 +117,48 @@ pub fn place_in_view(view: &MapView, size: Vec2, block: DVec2) -> Vec2 {
     size / 2.0 + ((block - view.center) * f64::from(view.zoom)).as_vec2()
 }
 
+/// The block `offset` logical pixels from the middle of `view`: the other
+/// way round from [`place_in_view`].
+pub fn block_at(view: &MapView, offset: Vec2) -> DVec2 {
+    view.center + offset.as_dvec2() / f64::from(view.zoom)
+}
+
+/// A child of a [`MapView`] that stays over a place on the map, with its
+/// middle there: put at the view's top left, and moved from there.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
+#[reflect(Component)]
+#[require(UiTransform, Visibility)]
+pub struct OnMap(pub DVec2);
+
+/// Puts what's [`OnMap`] where its view has it, hidden until the view has
+/// a size.
+pub fn place_on_maps(
+    views: Query<(&MapView, &ComputedNode, &Children)>,
+    mut placed: Query<(&OnMap, &ComputedNode, &mut UiTransform, &mut Visibility)>,
+) {
+    for (view, node, children) in &views {
+        let size = inner_size(node);
+        let mut placed = placed.iter_many_mut(children);
+        while let Some(child) = placed.fetch_next() {
+            // Its other children go where they like.
+            let Ok((on_map, own, mut transform, mut visibility)) = child else {
+                continue;
+            };
+            if size.min_element() <= 0.0 {
+                visibility.set_if_neq(Visibility::Hidden);
+                continue;
+            }
+            visibility.set_if_neq(Visibility::Inherited);
+            let half = own.size() * own.inverse_scale_factor() / 2.0;
+            let at = place_in_view(view, size, on_map.0) - half;
+            let translation = Val2::px(at.x, at.y);
+            if transform.translation != translation {
+                transform.translation = translation;
+            }
+        }
+    }
+}
+
 /// Gives each new view its sheet, under whatever else is in it.
 pub fn add_sheets(mut commands: Commands, views: Query<Entity, Added<MapView>>) {
     for view in &views {
@@ -144,6 +187,7 @@ pub fn add_sheets(mut commands: Commands, views: Query<Entity, Added<MapView>>) 
 pub fn show_maps(
     mut commands: Commands,
     mut map: ResMut<WorldMap>,
+    distant: Res<DistantMap>,
     mut images: ResMut<MapImages>,
     mut assets: ResMut<Assets<Image>>,
     views: Query<(&MapView, &ComputedNode, &Children, &InheritedVisibility)>,
@@ -205,7 +249,8 @@ pub fn show_maps(
             for x in first.x..=last.x {
                 let tile = IVec2::new(x, z);
                 map.want(tile);
-                let Some(image) = images.painted(tile, &map, &mut assets, &mut paints, frame)
+                let Some(image) =
+                    images.painted(tile, (&map, &distant), &mut assets, &mut paints, frame)
                 else {
                     if let Some((node, _)) = sheet.tiles.remove(&tile) {
                         commands.entity(node).despawn();
@@ -258,16 +303,18 @@ impl MapImages {
     fn painted(
         &mut self,
         tile: IVec2,
-        map: &WorldMap,
+        (map, distant): (&WorldMap, &DistantMap),
         assets: &mut Assets<Image>,
         paints: &mut usize,
         frame: u32,
     ) -> Option<Handle<Image>> {
-        let neighbours = [tile, tile - IVec2::Y, tile - IVec2::X].map(|tile| map.get(tile));
-        let [Some((data, _)), north, west] = neighbours else {
+        let known = [tile, tile - IVec2::Y, tile - IVec2::X].map(|tile| map.get(tile));
+        let far = distant.get(tile);
+        if known[0].is_none() && far.is_none() {
             return None;
-        };
-        let of = neighbours.map(|known| known.map(|(_, version)| version));
+        }
+        let [here, north, west] = known.map(|known| known.map(|(_, version)| version));
+        let of = [here, north, west, far.map(|(_, version)| version)];
         let before = self.images.get_mut(&tile);
         let due = match &before {
             Some(painted) => {
@@ -282,11 +329,8 @@ impl MapImages {
             });
         }
         *paints -= 1;
-        let pixels = paint(
-            data,
-            north.map(|(tile, _)| tile),
-            west.map(|(tile, _)| tile),
-        );
+        let [here, north, west] = known.map(|known| known.map(|(tile, _)| tile));
+        let pixels = paint(here, north, west, |x, z| far?.0.color(x, z));
         let image = match before {
             Some(painted) => {
                 let image = painted.image.clone();
@@ -331,6 +375,7 @@ mod tests {
         assert_eq!(place_in_view(&view, size, view.center), size / 2.0);
         let east = view.center + DVec2::X * 40.0;
         assert_eq!(place_in_view(&near, size, east), Vec2::new(60.0, 40.0));
+        assert_eq!(block_at(&near, Vec2::new(10.0, 0.0)), east);
     }
     /// A map with a view of its first tile, and nothing on it.
     fn viewing() -> (App, Entity) {
@@ -339,6 +384,7 @@ mod tests {
             .init_asset::<Image>()
             .init_resource::<WorldMap>()
             .init_resource::<MapImages>()
+            .init_resource::<DistantMap>()
             .add_systems(Update, (add_sheets, show_maps).chain());
         let view = MapView {
             center: DVec2::splat(10.0),
@@ -478,6 +524,31 @@ mod tests {
             app.update();
             assert_eq!(nodes(&mut app), before);
         }
+    }
+
+    /// What's on the map goes over its place, once the map has a size.
+    #[test]
+    fn whats_on_the_map_goes_over_its_place() {
+        let mut app = App::new();
+        app.add_systems(Update, place_on_maps);
+        let view = MapView {
+            center: DVec2::new(100.0, -50.0),
+            zoom: 2.0,
+        };
+        let view = app.world_mut().spawn((view, node(0.0))).id();
+        let on_map = OnMap(DVec2::new(110.0, -45.0));
+        let marker = (app.world_mut())
+            .spawn((on_map, node(8.0), ChildOf(view)))
+            .id();
+        app.update();
+        let hidden = |app: &App| app.world().get::<Visibility>(marker) == Some(&Visibility::Hidden);
+        assert!(hidden(&app));
+        app.world_mut().entity_mut(view).insert(node(200.0));
+        app.update();
+        assert!(!hidden(&app));
+        // 10 blocks east and 5 south of the middle, less half its size.
+        let at = app.world().get::<UiTransform>(marker).unwrap().translation;
+        assert_eq!(at, Val2::px(100.0 + 20.0 - 4.0, 100.0 + 10.0 - 4.0));
     }
 
     /// The map's middle is the middle of what's inside its border.

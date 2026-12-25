@@ -145,24 +145,35 @@ impl MapTile {
 /// of it is lightened or darkened, and the most it is.
 const RELIEF: f32 = 0.07;
 const MOST_RELIEF: f32 = 0.24;
+/// How solid distant land is, of 255: fainter than what's explored.
+const DISTANT_ALPHA: u8 = 120;
 
 /// The tile as an image: sRGB RGBA8, clear where nothing's known, with
 /// slopes facing north and west lightened and those facing away darkened.
-/// `north` and `west` are the tiles there, for the edges.
-pub fn paint(tile: &MapTile, north: Option<&MapTile>, west: Option<&MapTile>) -> Vec<u8> {
+/// `north` and `west` are the tiles there, for the edges. `distant` gives
+/// the colour of distant land in a column, shown where nothing's explored.
+pub fn paint(
+    tile: Option<&MapTile>,
+    north: Option<&MapTile>,
+    west: Option<&MapTile>,
+    distant: impl Fn(i32, i32) -> Option<[u8; 3]>,
+) -> Vec<u8> {
     let height = |x: i32, z: i32| {
         let top = match (x, z) {
             (_, -1) => north?.top(x, TILE_SIZE - 1),
             (-1, _) => west?.top(TILE_SIZE - 1, z),
-            _ => tile.top(x, z),
+            _ => tile?.top(x, z),
         };
         top.map(|top| f32::from(top.height))
     };
     let mut pixels = Vec::with_capacity(COLUMNS * 4);
     for z in 0..TILE_SIZE {
         for x in 0..TILE_SIZE {
-            let Some(top) = tile.top(x, z) else {
-                pixels.extend([0; 4]);
+            let Some(top) = tile.and_then(|tile| tile.top(x, z)) else {
+                pixels.extend(match distant(x, z) {
+                    Some([r, g, b]) => [r, g, b, DISTANT_ALPHA],
+                    None => [0; 4],
+                });
                 continue;
             };
             let here = f32::from(top.height);
@@ -263,13 +274,19 @@ mod tests {
         };
         tile.set(4, 4, hill);
         let red = |pixels: &[u8], x: i32, z: i32| pixels[column_index(x, z) * 4];
-        let pixels = paint(&tile, None, None);
+        let pixels = paint(Some(&tile), None, None, |_, _| None);
         assert_eq!(pixels.len(), COLUMNS * 4);
         assert_eq!(pixels[column_index(20, 20) * 4 + 3], 0);
         assert_eq!(red(&pixels, 0, 0), 100);
         assert!(red(&pixels, 4, 4) > 100);
         assert!(red(&pixels, 4, 5) < 100 && red(&pixels, 5, 4) < 100);
-        let pixels = paint(&tile, Some(&flat(14)), None);
+        let far = |x, _| (x > 60).then_some([7; 3]);
+        let pixels = paint(Some(&tile), Some(&flat(14)), None, far);
         assert!(red(&pixels, 0, 0) < 100);
+        // Distant land only where nothing's explored.
+        let at = |x, z| &pixels[column_index(x, z) * 4..][..4];
+        assert_eq!(at(61, 0), [7, 7, 7, DISTANT_ALPHA]);
+        assert_eq!(at(60, 0), [0; 4]);
+        assert_eq!(paint(None, None, None, far)[..4], [0; 4]);
     }
 }

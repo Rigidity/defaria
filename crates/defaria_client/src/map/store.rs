@@ -17,7 +17,7 @@ use bevy::{
 };
 use defaria_core::save::write_replacing;
 
-use super::tile::{MapTile, TileError};
+use super::tile::{MapTile, TILE_SIZE, TileError, Top};
 
 /// Tiles in memory past which those not wanted lately are dropped (each
 /// takes about 80 KB).
@@ -169,6 +169,15 @@ impl WorldMap {
     pub fn get(&self, coord: IVec2) -> Option<(&MapTile, u32)> {
         let kept = self.tiles.get(&coord)?;
         Some((&kept.tile, kept.version))
+    }
+
+    /// The top of the land at `column` (`x` and `z`), if it's been explored
+    /// and its tile is in memory.
+    pub fn top(&self, column: IVec2) -> Option<Top> {
+        let size = IVec2::splat(TILE_SIZE);
+        let place = column.rem_euclid(size);
+        let (tile, _) = self.get(column.div_euclid(size))?;
+        tile.top(place.x, place.y)
     }
 
     /// Whether a tile may still come: it's being read, or has a file that
