@@ -52,6 +52,8 @@ declare class Block
 	-- Breaks it as mining does, what it gives left lying with `drops`.
 	function destroy(self, options: { drops: boolean? }?): boolean
 	function schedule(self, ticks: number): boolean
+	-- Ticks until its `on_scheduled` runs, or nil if none is coming.
+	function scheduled(self): number?
 	function is(self, matcher: Matcher): boolean
 end
 

@@ -62,6 +62,7 @@ pub enum Op {
     Fluid,
     Time,
     Schedule,
+    Scheduled,
     Storage,
     PlayerData,
     Is,
@@ -98,7 +99,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 49] = [
+    const ALL: [Op; 50] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
@@ -117,6 +118,7 @@ impl Op {
         Op::Fluid,
         Op::Time,
         Op::Schedule,
+        Op::Scheduled,
         Op::Storage,
         Op::PlayerData,
         Op::Is,
@@ -165,6 +167,7 @@ impl Op {
                     | Op::SetDamage
                     | Op::Data
                     | Op::Schedule
+                    | Op::Scheduled
                     | Op::Storage
                     | Op::PlayerData
                     | Op::Player
@@ -186,6 +189,7 @@ impl Op {
             Op::SetDamage => "block:set_damage",
             Op::Data => "block.data",
             Op::Schedule => "block:schedule",
+            Op::Scheduled => "block:scheduled",
             Op::Storage => "storage",
             Op::PlayerData => "player.data",
             Op::Player => "a player's methods",

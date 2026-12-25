@@ -554,6 +554,17 @@ impl Call<'_, '_, '_> {
                 }
                 Value::Boolean(true)
             }
+            Op::Scheduled => {
+                let (coord, local) = ChunkCoord::split(pos);
+                (self.map.get(coord))
+                    .and_then(|chunk| self.schedules.get(chunk).ok())
+                    .and_then(|ticks| ticks.get(local))
+                    // One of a block that's since gone is about to be dropped.
+                    .filter(|tick| tick.block == info.block)
+                    .map_or(Value::Nil, |tick| {
+                        Value::Integer(tick.due.saturating_sub(self.time) as i64)
+                    })
+            }
             _ => unreachable!("{op:?} is a read or a machine's"),
         })
     }
@@ -562,9 +573,11 @@ impl Call<'_, '_, '_> {
     /// voxel above the ground) as the terrain would, as ordinary edits,
     /// into air and replaceable blocks without fluid or a block entity
     /// only, and says how many blocks it placed. A tree without room for its
-    /// whole trunk, or for every log of a shape of its own, places nothing. At most [`MAX_FEATURES`] a
-    /// call, within [`MAX_FEATURE_REACH`] of the call's origin, and a step
-    /// a block.
+    /// whole trunk, or for every log of a shape of its own, places nothing,
+    /// and nor does one that reaches into land that isn't loaded, which
+    /// would grow with part of its crown missing. At most
+    /// [`MAX_FEATURES`] a call, within [`MAX_FEATURE_REACH`] of the call's
+    /// origin, and a step a block.
     fn place_feature(&mut self, lua: &Lua, id: &str, pos: IVec3) -> mlua::Result<usize> {
         if self.features >= MAX_FEATURES {
             return Err(mlua::Error::runtime(format!(
@@ -649,7 +662,8 @@ impl Call<'_, '_, '_> {
         let rooted = (blocks.iter())
             .filter(|(.., log)| *log)
             .all(|&(at, state, _)| room(self.voxels, at, state));
-        if !rooted {
+        let loaded = (blocks.iter()).all(|&(at, ..)| self.voxels.get(at).is_some());
+        if !rooted || !loaded {
             return Ok(0);
         }
         let mut placed = 0;

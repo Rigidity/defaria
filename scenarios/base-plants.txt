@@ -2,8 +2,8 @@
 # in the sky: flowers of every kind on grass, mushrooms on stone and a
 # dead bush on sand, a sapling of each wood, mossy stone beside bare
 # stone, a wall of stained glass and the four lamps. Random ticks sped
-# up, the saplings grow into their trees and the moss creeps over the
-# stone; then the lamps at night.
+# up, the moss creeps over the stone; two days on, the saplings have
+# grown into their trees; then the lamps at night.
 # Run: cargo headless scenarios/base-plants.txt
 camera 32 54 64 0 -25                                     # south of it, looking north
 settle
@@ -47,15 +47,26 @@ wait 3
 screenshot target/scenarios/base-plants/1-flowers.png
 wait 1
 camera 32 54 64 0 -25
-random-ticks 256                                          # they grow fast
+random-ticks 256                                          # moss grows fast
 wait 240
 random-ticks 1
+time set noon                                             # a fifth of a day on: too soon for any
 wait 2
-screenshot target/scenarios/base-plants/2-grown.png
+screenshot target/scenarios/base-plants/2-saplings-wait.png
+wait 1
+time set midnight                                         # and two days more, half a day at a time
+wait 2
+time set noon
+wait 2
+time set midnight
+wait 2
+time set noon
+wait 20
+screenshot target/scenarios/base-plants/3-grown.png
 wait 1
 time set midnight
 wait 10
 camera 34 50 38 -55 -25                                   # at the lamps
 wait 3
-screenshot target/scenarios/base-plants/3-lamps-at-night.png
+screenshot target/scenarios/base-plants/4-lamps-at-night.png
 wait 1

@@ -106,6 +106,11 @@ impl ScheduledTicks {
         self.0.remove(&index)
     }
 
+    /// The voxel's tick at `local`, if it has one.
+    pub fn get(&self, local: IVec3) -> Option<Scheduled> {
+        self.0.get(&(Chunk::index_of(local) as u16)).copied()
+    }
+
     /// Drops the voxel's tick at `local`, if it has one: its block is gone.
     pub fn drop_at(&mut self, local: IVec3) {
         self.0.remove(&(Chunk::index_of(local) as u16));
