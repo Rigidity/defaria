@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use bevy::{
-    platform::collections::HashMap,
+    platform::collections::{HashMap, HashSet},
     prelude::*,
     tasks::{Task, futures::check_ready},
 };
@@ -36,11 +36,11 @@ use crate::{
 };
 use defaria_core::{
     content::Content,
-    far::{Child, FarTaskTimer, Tile, TileCells},
+    far::{Child, FarTaskTimer, MAX_LEVELS, Tile, TileCells},
     light::MAX_LIGHT,
     net::{ClientMessage, ServerMessage},
     streaming::{StreamingStatus, StreamingStatusSystems},
-    world::{CHUNK_SIZE, ChunkMap},
+    world::{CHUNK_SIZE, ChunkCoord, ChunkMap},
 };
 
 pub struct FarLandPlugin;
@@ -49,6 +49,8 @@ impl Plugin for FarLandPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FarTiles>()
             .init_resource::<RetiringTiles>()
+            .init_resource::<CoverageChanges>()
+            .add_observer(chunk_undrawn)
             .init_resource::<FarLevels>()
             .init_resource::<AskedFor>()
             .register_type::<FarTile>()
@@ -103,6 +105,37 @@ pub struct FarTiles(pub HashMap<Tile, Entity>);
 /// [`RETIRE_SECONDS`] have passed, or [`MAX_RETIRE_SECONDS`].
 #[derive(Resource, Default)]
 pub struct RetiringTiles(pub HashMap<Tile, (Entity, f32)>);
+
+/// A piece can change coverage only if the land in its own volume
+/// changed. Missing intermediate levels are allowed, so visit every
+/// ancestor, even where there's no tile at the next level.
+#[derive(Resource, Default)]
+struct CoverageChanges(HashSet<Tile>);
+
+impl CoverageChanges {
+    fn include(&mut self, mut tile: Tile) {
+        while tile.level <= MAX_LEVELS {
+            self.0.insert(tile);
+            tile.coord = tile.coord.div_euclid(IVec3::splat(2));
+            tile.level += 1;
+        }
+    }
+}
+
+/// Remember the position before despawn takes the chunk coordinate with it.
+fn chunk_undrawn(
+    removed: On<Remove<Meshed>>,
+    coords: Query<&ChunkCoord>,
+    tiles: Res<FarTiles>,
+    retiring: Res<RetiringTiles>,
+    mut changes: ResMut<CoverageChanges>,
+) {
+    if (!tiles.0.is_empty() || !retiring.0.is_empty())
+        && let Ok(coord) = coords.get(removed.entity)
+    {
+        changes.include(Tile::of_chunk(1, coord.0));
+    }
+}
 
 /// The least a dropped tile not yet covered is still drawn.
 pub const RETIRE_SECONDS: f32 = 2.0;
@@ -197,6 +230,7 @@ fn receive_far_land(
     mut tiles: ResMut<FarTiles>,
     mut retiring: ResMut<RetiringTiles>,
     mut levels: ResMut<FarLevels>,
+    mut changes: ResMut<CoverageChanges>,
     timer: Option<Res<FarTaskTimer>>,
     time: Res<Time>,
     content: Res<Content>,
@@ -213,6 +247,8 @@ fn receive_far_land(
                 let mut entities = Vec::new();
                 for data in column {
                     let tile = data.tile;
+                    // A waiting tile also changes the search through missing levels.
+                    changes.include(tile);
                     let old: Vec<Entity> = (tiles.0.remove(&tile))
                         .into_iter()
                         .chain(retiring.0.remove(&tile).map(|(entity, _)| entity))
@@ -250,6 +286,8 @@ fn receive_far_land(
             ServerMessage::FarDrop(tile) => {
                 if let Some(entity) = tiles.0.remove(tile) {
                     retiring.0.insert(*tile, (entity, time.elapsed_secs()));
+                    // It may already be completely covered.
+                    changes.0.insert(*tile);
                 }
             }
             ServerMessage::FarLevels(now) => {
@@ -410,20 +448,18 @@ fn hide_covered_pieces(
     meshed: Query<(), (With<FarPieces>, Without<FarWaiting>)>,
     // Not the tiles replaced, which only draw until their replacements
     // show.
-    far: Query<(Entity, &FarTile, &FarPieces, Has<FarMeshTask>), Without<Replaced>>,
+    far: Query<(&FarTile, &FarPieces, Has<FarMeshTask>), Without<Replaced>>,
     mut visibility: Query<&mut Visibility>,
     content: Res<Content>,
     faces: Res<ModelFaces>,
     mut shared: Local<Option<Arc<Content>>>,
-    // What can change what covers what.
-    (newly_drawn, newly_meshed, mut undrawn, mut shown): (
-        Query<(), Added<Meshed>>,
-        Query<(), Changed<FarPieces>>,
-        RemovedComponents<Meshed>,
+    mut changes: ResMut<CoverageChanges>,
+    (newly_drawn, newly_meshed, mut shown): (
+        Query<&ChunkCoord, Added<Meshed>>,
+        Query<&FarTile, Changed<FarPieces>>,
         RemovedComponents<FarWaiting>,
     ),
     (timer, status): (Option<Res<FarTaskTimer>>, Option<Res<StreamingStatus>>),
-    mut again: Local<bool>,
     (fading, children, materials, material): (
         Query<&Fade>,
         Query<&Children>,
@@ -434,17 +470,20 @@ fn hide_covered_pieces(
     if content.is_changed() {
         *shared = None;
     }
-    // Only when what covers what may have changed: a tile that went last
-    // time uncovers what it covered.
-    let changed = std::mem::take(&mut *again)
-        || tiles.is_changed()
-        || !retiring.0.is_empty()
-        || !newly_drawn.is_empty()
-        || !newly_meshed.is_empty()
-        || undrawn.read().count() > 0
-        || shown.read().count() > 0;
-    if !changed {
+    if tiles.0.is_empty() && retiring.0.is_empty() {
+        changes.0.clear();
         return;
+    }
+    for coord in &newly_drawn {
+        changes.include(Tile::of_chunk(1, coord.0));
+    }
+    for tile in &newly_meshed {
+        changes.include(tile.tile);
+    }
+    for entity in shown.read() {
+        if let Ok((tile, ..)) = far.get(entity) {
+            changes.include(tile.tile);
+        }
     }
     // Dropped a while ago, with what replaces it come: gone, covered or
     // not, before anything is worked out from it.
@@ -459,16 +498,27 @@ fn hide_covered_pieces(
         .collect();
     for &(tile, entity) in &timed_out {
         retiring.0.remove(&tile);
+        changes.include(tile);
         commands.entity(entity).despawn();
     }
     let mut gone = Vec::new();
     // Each piece to show or not, and when what covers it started fading
     // in, if it's fading in.
     let mut shows: Vec<(Entity, bool, Option<f32>)> = Vec::new();
-    for (entity, tile, pieces, meshing) in &far {
-        if timed_out.iter().any(|&(_, gone)| gone == entity) {
+    let tile_at = |tile: Tile| {
+        tiles
+            .0
+            .get(&tile)
+            .copied()
+            .or_else(|| retiring.0.get(&tile).map(|&(entity, _)| entity))
+    };
+    for changed in changes.0.drain() {
+        let Some(entity) = tile_at(changed) else {
             continue;
-        }
+        };
+        let Ok((tile, pieces, meshing)) = far.get(entity) else {
+            continue;
+        };
         // Drawn finer: by a drawn chunk, a meshed finer tile, or where
         // there's no finer tile, by what's finer still under it all.
         fn drawn_finer(
@@ -502,9 +552,6 @@ fn hide_covered_pieces(
                 },
             }
         }
-        let tile_at = |tile: Tile| {
-            (tiles.0.get(&tile).copied()).or(retiring.0.get(&tile).map(|&(entity, _)| entity))
-        };
         let covered: [bool; 8] = std::array::from_fn(|piece| {
             drawn_finer(tile.tile.child(piece), &map, &drawn, &tile_at, &meshed)
         });
@@ -573,7 +620,6 @@ fn hide_covered_pieces(
             _ => {}
         }
     }
-    let went = !gone.is_empty();
     for (tile, entity) in gone {
         if retiring
             .0
@@ -581,10 +627,11 @@ fn hide_covered_pieces(
             .is_some_and(|&(retired, _)| retired == entity)
         {
             retiring.0.remove(&tile);
+            // Its ancestors saw it this frame. Recheck them on the next.
+            changes.include(tile);
             commands.entity(entity).despawn();
         }
     }
-    *again = !timed_out.is_empty() || went;
 }
 
 /// Fades in each chunk drawn for the first time over distant land that's
@@ -814,6 +861,19 @@ mod tests {
             app.world().get::<FarPieces>(entity),
             Some(FarPieces::Eighths(_))
         )
+    }
+
+    #[test]
+    fn a_change_reaches_only_its_ancestors_even_across_missing_levels() {
+        let mut changes = CoverageChanges::default();
+        let chunk = IVec3::new(-33, -1, 17);
+        for _ in 0..2 {
+            changes.include(Tile::of_chunk(1, chunk));
+        }
+        assert_eq!(changes.0.len(), MAX_LEVELS as usize);
+        for level in 1..=MAX_LEVELS {
+            assert!(changes.0.contains(&Tile::of_chunk(level, chunk)));
+        }
     }
 
     /// A level 1 tile with land in it is drawn whole at the tile's place
@@ -1176,6 +1236,10 @@ mod tests {
         mesh(&mut app);
         assert!(split(&app, coarse) && !visible(&app, coarse, 0));
         assert!((1..8).all(|p| visible(&app, coarse, p)));
+        // Despawning one of the four chunks uncovers the level 2 tile,
+        // even with no level 1 tile and no other changes that frame.
+        defaria_core::testing::unload_chunk(&mut app, IVec3::ZERO);
+        assert!(visible(&app, coarse, 0));
     }
 
     /// A sea cell is lit as the voxel at its bottom is, whatever its size:
