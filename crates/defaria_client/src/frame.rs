@@ -5,7 +5,8 @@
 //! clickable. Its title is a pill on its top line, with a button to close
 //! it at the other end, and it's in two halves with a line between: what
 //! the menu is about on the left, and on the right, usually, what the
-//! player carries (`inventory_screen::carried`).
+//! player carries (`inventory_screen::carried`). A search box in a half
+//! searches that half.
 //!
 //! A menu spawns its root with [`frame_root`] and, in it, a [`frame`].
 
@@ -13,6 +14,7 @@ use bevy::{prelude::*, ui_widgets::Activate};
 
 use crate::{
     hotbar_ui::hotbar_height,
+    inventory_screen::search::SearchArea,
     ui::{ItemIcon, UiButton, UiScreen, UiTheme, button::button_node},
 };
 use defaria_core::content::ItemState;
@@ -111,7 +113,9 @@ pub fn frame(
         extra,
     ))
     .with_children(|frame| {
-        frame.spawn(half(LEFT_COLUMNS)).with_children(left);
+        frame
+            .spawn((half(LEFT_COLUMNS), SearchArea))
+            .with_children(left);
         frame.spawn((
             Node {
                 width: px(theme.panel_edge),
@@ -120,7 +124,9 @@ pub fn frame(
             },
             BackgroundColor(theme.slot_edge),
         ));
-        frame.spawn(half(RIGHT_COLUMNS)).with_children(right);
+        frame
+            .spawn((half(RIGHT_COLUMNS), SearchArea))
+            .with_children(right);
         title_pill(frame, theme, &title);
         close_button(frame, theme, title.close);
     });

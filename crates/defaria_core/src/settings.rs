@@ -41,6 +41,8 @@ pub struct Settings {
     pub switch_tools: bool,
     /// How big the interface is.
     pub interface_size: InterfaceSize,
+    /// How what the player carries is sorted.
+    pub sort_items: SortItems,
     /// Whether the HUD shows the frames drawn a second.
     pub show_frame_rate: bool,
     /// Whether the HUD shows where the player is, as the voxel its feet
@@ -76,6 +78,23 @@ impl InterfaceSize {
     pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
 }
 
+/// How what the player carries is sorted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+#[serde(rename_all = "snake_case")]
+pub enum SortItems {
+    /// By category, each under its heading.
+    #[default]
+    Kind,
+    /// The stacks that weigh the most first.
+    Heaviest,
+    /// The kinds that arrived last first.
+    Newest,
+}
+
+impl SortItems {
+    pub const ALL: [Self; 3] = [Self::Kind, Self::Heaviest, Self::Newest];
+}
+
 /// The render distances a player may pick, in chunks.
 pub const RENDER_DISTANCES: std::ops::RangeInclusive<i32> = 6..=48;
 /// The simulation distances a player may pick, in chunks.
@@ -91,6 +110,7 @@ impl Default for Settings {
             simulation_distance: crate::streaming::StreamingSettings::default().simulation,
             switch_tools: true,
             interface_size: InterfaceSize::default(),
+            sort_items: SortItems::default(),
             show_frame_rate: false,
             show_coordinates: true,
             show_direction: true,
@@ -190,6 +210,7 @@ impl Settings {
             distant_land: self.distant_land.min(crate::far::MAX_LEVELS),
             switch_tools: self.switch_tools,
             interface_size: self.interface_size,
+            sort_items: self.sort_items,
             show_frame_rate: self.show_frame_rate,
             show_coordinates: self.show_coordinates,
             show_direction: self.show_direction,
@@ -223,6 +244,7 @@ mod tests {
             distant_land: 2,
             switch_tools: false,
             interface_size: InterfaceSize::Small,
+            sort_items: SortItems::Newest,
             show_frame_rate: true,
             show_coordinates: false,
             show_direction: false,

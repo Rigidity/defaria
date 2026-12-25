@@ -1,5 +1,7 @@
-# Searching the inventory screen: click the search box, type a filter and
-# a word (both lists narrow), then something that matches nothing.
+# Searching the inventory screen: click the catalog's search box, type a
+# filter and a word (it narrows), then something that matches nothing.
+# Then what the player carries: sorted by weight, searched, and an item
+# picked.
 # Run: cargo headless scenarios/inventory-search.txt
 mods test-mods                                            # the engine's test content
 camera 64 56 92 0 -37.9          # the start's view, flying
@@ -25,3 +27,19 @@ wait 1
 type zzz
 wait 2
 screenshot target/scenarios/inventory-search/2-nothing.png
+wait 1
+cursor 750 143                   # sort what's carried by weight
+wait 1
+hold MouseLeft 1
+wait 2
+cursor 972 143                   # its own search box
+wait 1
+hold MouseLeft 1
+wait 1
+type stone
+wait 2
+cursor 706 195                   # the first of what's left, picked
+wait 1
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/inventory-search/3-carried.png

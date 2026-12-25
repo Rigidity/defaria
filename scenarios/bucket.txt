@@ -70,12 +70,12 @@ give bucket 2 water 1
 give bucket 1 lava 0.4
 hold KeyE 1
 wait 3
-cursor 438 90                                             # the search box
+cursor 972 143                                            # the box that searches them
 wait 1
 hold MouseLeft 1
 wait 1
 type bucket
 wait 3
-cursor 758 171                                            # over a bucket of water
+cursor 758 217                                            # over a bucket of water
 wait 30
 screenshot target/scenarios/bucket/3-inventory.png

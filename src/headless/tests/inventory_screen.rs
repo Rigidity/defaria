@@ -4,6 +4,7 @@
 use bevy::prelude::*;
 use defaria_client::inventory_screen::screen::*;
 use defaria_client::inventory_screen::{
+    carried::{ItemButton, PickedItem, SortButton},
     list::{ItemList, ListSource, Owner},
     search::SearchBox,
 };
@@ -21,13 +22,14 @@ use defaria_client::{
     hotbar_ui::HotbarSlot,
     inventory_screen::{
         gesture::{CATALOG_BATCH, CATALOG_HALF},
-        list::ListEntry,
+        list::{ListEntry, sorted_entries},
     },
 };
 use defaria_core::{
     content::ItemState,
     hotbar::{ActiveSlot, Hotbar},
     player::Player,
+    settings::SortItems,
     testing::KIT_COUNT as STARTING_COUNT,
 };
 
@@ -497,7 +499,7 @@ fn shown(app: &mut App, source: ListSource) -> (Vec<String>, Vec<Entity>) {
 /// What the player's list should show, from the model.
 fn expected(app: &mut App) -> Vec<String> {
     let content = app.world().resource::<Content>().clone();
-    let entries = defaria_client::inventory_screen::list::sorted_entries(&inventory(app));
+    let entries = sorted_entries(&content, &inventory(app), SortItems::Kind);
     defaria_client::inventory_screen::list::sections(&content, entries)
         .into_iter()
         .flat_map(|section| {
@@ -623,8 +625,18 @@ fn heading_texts(app: &mut App) -> Vec<String> {
         .collect()
 }
 
-/// Typing in the search box narrows both lists as you type, with the
-/// screen staying open and the game's keys typed rather than acted on
+/// Where the search box of the left half is, and of the right.
+fn search_boxes(app: &mut App) -> [Vec2; 2] {
+    let mut boxes = app
+        .world_mut()
+        .query_filtered::<&UiGlobalTransform, With<SearchBox>>();
+    let mut at: Vec<Vec2> = (boxes.iter(app.world()).map(|at| at.translation)).collect();
+    at.sort_by(|a, b| a.x.total_cmp(&b.x));
+    at.try_into().unwrap()
+}
+
+/// Typing in a search box narrows the list in its half as you type, with
+/// the screen staying open and the game's keys typed rather than acted on
 /// (a digit over an entry doesn't put it in the hotbar); a search that
 /// matches nothing says so; and the next time the screen opens it's
 /// cleared.
@@ -634,13 +646,9 @@ fn searching_narrows_the_lists() {
     let catalog = ListSource::Catalog;
     let mine = ListSource::Inventory(Owner::LocalPlayer);
     let all = entries_of(&mut app, catalog).len();
-    let at = {
-        let mut boxes = app
-            .world_mut()
-            .query_filtered::<&UiGlobalTransform, With<SearchBox>>();
-        boxes.single(app.world()).unwrap().translation
-    };
-    run_more(&mut app, &click("MouseLeft", at));
+    let all_mine = entries_of(&mut app, mine).len();
+    let [left, right] = search_boxes(&mut app);
+    run_more(&mut app, &click("MouseLeft", left));
     run_more(&mut app, "type stone\nwait 2");
     let content = app.world().resource::<Content>().clone();
     let named = |items: &[ItemState], word: &str| {
@@ -654,9 +662,7 @@ fn searching_narrows_the_lists() {
     };
     let stones = entries_of(&mut app, catalog);
     assert!(!stones.is_empty() && stones.len() < all && named(&stones, "stone"));
-    let carried = entries_of(&mut app, mine);
-    assert_eq!(carried.len(), 2, "stone and stone slab");
-    assert!(named(&carried, "stone"));
+    assert_eq!(entries_of(&mut app, mine).len(), all_mine);
 
     // With the pointer over an entry, a digit is typed: the hotbar
     // stays as it was.
@@ -673,6 +679,14 @@ fn searching_narrows_the_lists() {
     );
     run_more(&mut app, "hold Backspace 1\nwait 2");
 
+    // The other box narrows what the player carries.
+    run_more(&mut app, &click("MouseLeft", right));
+    run_more(&mut app, "type stone\nwait 2");
+    let carried = entries_of(&mut app, mine);
+    assert_eq!(carried.len(), 2, "stone and stone slab");
+    assert!(named(&carried, "stone"));
+    assert_eq!(entries_of(&mut app, catalog).len(), stones.len());
+
     // Erased back to nothing, the player's list widens in place, in
     // order; then narrow it again.
     run_more(&mut app, &"hold Backspace 1\nwait 1\n".repeat(5));
@@ -686,15 +700,53 @@ fn searching_narrows_the_lists() {
     assert_eq!(entries_of(&mut app, mine).len(), 1);
 
     run_more(&mut app, "type zzz\nwait 2");
-    assert!(entries_of(&mut app, catalog).is_empty());
     assert!(entries_of(&mut app, mine).is_empty());
-    assert_eq!(
-        heading_texts(&mut app),
-        ["No items match", "No items match"]
-    );
+    assert!(heading_texts(&mut app).contains(&"No items match".to_owned()));
 
     run_more(&mut app, "hold Escape 1\nwait 2\nhold KeyE 1\nwait 3");
     assert_eq!(entries_of(&mut app, catalog).len(), all);
+}
+
+/// In survival, clicking an item picks it, and its button drops one; the
+/// sort chosen, and the pick, are there the next time the screen opens.
+#[test]
+fn a_picked_item_is_dropped_and_the_sort_lasts() {
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    let open = "hold KeyE 1\nwait 3";
+    run_more(&mut app, "hold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 2");
+    run_more(&mut app, open);
+    let content = app.world().resource::<Content>().clone();
+    let stone = content.default_item("fixture:stone").unwrap();
+    let before = inventory(&mut app).count(stone);
+    let at = mine_at(&mut app, stone);
+    run_more(&mut app, &click("MouseLeft", at));
+    assert_eq!(inventory(&mut app).count(stone), before, "only picked");
+    let at = button_at(&mut app, |button: &ItemButton| !button.all);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 2");
+    assert_eq!(inventory(&mut app).count(stone), before - 1);
+
+    let sorted = |button: &SortButton| button.0 == SortItems::Heaviest;
+    let at = button_at(&mut app, sorted);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "hold Escape 1\nwait 2");
+    run_more(&mut app, open);
+    let heaviest = sorted_entries(&content, &inventory(&mut app), SortItems::Heaviest);
+    let heaviest: Vec<String> = (heaviest.iter())
+        .map(|stack| content.item_name(stack.item).unwrap().to_owned())
+        .collect();
+    let mine = ListSource::Inventory(Owner::LocalPlayer);
+    assert_eq!(shown(&mut app, mine).0, heaviest, "and no headings");
+    let picked = app.world().resource::<PickedItem>();
+    assert!(picked.0.as_ref().is_some_and(|stack| stack.item == stone));
+}
+
+/// Where the one button `is` is true of is.
+fn button_at<B: Component>(app: &mut App, is: impl Fn(&B) -> bool) -> Vec2 {
+    let mut buttons = app.world_mut().query::<(&B, &UiGlobalTransform)>();
+    let mut found = buttons.iter(app.world()).filter(|(button, _)| is(button));
+    found.next().expect("the button").1.translation
 }
 
 #[test]

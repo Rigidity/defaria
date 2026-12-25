@@ -1,7 +1,8 @@
 //! Searching items: what's typed in a screen's search box ([`SearchBox`]),
 //! parsed into an [`ItemQuery`], and whether an item matches it. Typing in
-//! a search box sets the filter ([`ListFilter`]) of every item list on the
-//! same screen, so any screen with lists can have one.
+//! a search box sets the filter ([`ListFilter`]) of every item list in the
+//! same [`SearchArea`] (each half of a menu's frame is one), or on the same
+//! screen outside any, so any screen with lists can have one.
 //!
 //! A query is words separated by spaces, and an item matches when every
 //! word does:
@@ -30,7 +31,9 @@ pub struct SearchPlugin;
 
 impl Plugin for SearchPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<SearchBox>().add_observer(search_lists);
+        app.register_type::<SearchBox>()
+            .register_type::<SearchArea>()
+            .add_observer(search_lists);
     }
 }
 
@@ -39,27 +42,31 @@ impl Plugin for SearchPlugin {
 #[reflect(Component)]
 pub struct SearchBox;
 
-/// Typing in a search box narrows the lists on its screen to what
-/// matches.
+/// Part of a screen whose search box searches only the lists in it.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct SearchArea;
+
+/// Typing in a search box narrows the lists in its area to what matches.
 fn search_lists(
     change: On<ValueChange<String>>,
     boxes: Query<(), With<SearchBox>>,
-    screens: Query<(), With<UiScreen>>,
+    areas: Query<(), Or<(With<SearchArea>, With<UiScreen>)>>,
     parents: Query<&ChildOf>,
     mut lists: Query<(Entity, &mut ListFilter)>,
 ) {
     if !boxes.contains(change.source) {
         return;
     }
-    let Some(screen) = parents
+    let Some(area) = parents
         .iter_ancestors(change.source)
-        .find(|&entity| screens.contains(entity))
+        .find(|&entity| areas.contains(entity))
     else {
         return;
     };
     let query = ItemQuery::parse(&change.value);
     for (list, mut filter) in &mut lists {
-        if parents.iter_ancestors(list).any(|entity| entity == screen) {
+        if parents.iter_ancestors(list).any(|entity| entity == area) {
             filter.set_if_neq(ListFilter(query.clone()));
         }
     }

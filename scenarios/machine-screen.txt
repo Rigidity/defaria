@@ -44,7 +44,7 @@ hold MouseLeft 1                                          # all of its ore to th
 wait 2
 release ShiftLeft
 wait 1
-cursor 862 171                                            # the player's sand
+cursor 862 217                                            # the player's sand
 wait 1
 hold MouseLeft 1                                          # one into the furnace
 wait 2

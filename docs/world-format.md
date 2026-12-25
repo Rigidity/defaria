@@ -529,6 +529,8 @@ format version: settings are added with defaults.
                       // to the first item in the hotbar that can
   interface_size: "large", // "small", "medium" or "large" (as big as fits the
                            // window)
+  sort_items: "kind", // how what you carry is sorted: "kind", "heaviest"
+                      // or "newest"
   show_frame_rate: false,  // the HUD's readouts: the frames drawn a second,
   show_coordinates: true,  // the voxel the player's feet are in,
   show_direction: true,    // and the nearest of eight compass directions

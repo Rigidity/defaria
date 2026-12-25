@@ -40,7 +40,11 @@ use bevy::{
 use crate::{
     frame::{FrameTitle, LEFT_COLUMNS, frame, frame_root},
     input::actions::Actions,
-    inventory_screen::{gesture::amount_of as amount, list::ListEntry, screen::carried},
+    inventory_screen::{
+        carried::{ItemUse, carried},
+        gesture::amount_of as amount,
+        list::ListEntry,
+    },
     net::{FromServer, ToServer},
     ui::slot::{slot_fluid, slot_number},
     ui::{
@@ -531,7 +535,8 @@ pub fn spawn_machine_screen(
         ));
     };
     // Clicks go to the machine, not another list.
-    let right = |half: &mut ChildSpawnerCommands| carried(half, theme, None, SendsToMachine);
+    let right =
+        |half: &mut ChildSpawnerCommands| carried(half, theme, None, ItemUse::Put, SendsToMachine);
     commands
         .spawn((
             Name::new(format!("{name} screen")),
