@@ -1119,7 +1119,7 @@ pub mod tests {
     }
 
     /// Jumps like the test mods' player's, and one two blocks high.
-    const JUMPS: [(f32, f32); 2] = [(1.3, 0.30326), (2.25, 0.34)];
+    const JUMPS: [(f32, f32); 2] = [(1.3, 0.30326), (2.25, 0.32)];
 
     /// Jumping under a low ceiling bumps the head and comes straight back
     /// down, rather than sticking to it.

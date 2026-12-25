@@ -4066,7 +4066,7 @@ same.
   health: { max: 100, regen: { delay: 8, rate: 1 } },
   max_weight: 500,
   reach: 8,
-  jump: { height: 2.25, rise: 0.34 },
+  jump: { height: 2.25, rise: 0.32 },
   hand: { damage: 0.2, interval: 0.25 },
   fall: { safe: 6, damage: 3, fluid: 0.25, death: "{player} hit the ground too hard" },
 }
