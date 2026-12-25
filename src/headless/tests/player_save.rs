@@ -1,7 +1,9 @@
 //! The player saved with the world, by their install's id.
 
 use bevy::prelude::*;
+use defaria_client::{chat::ChatLog, session::GameState};
 use defaria_core::{
+    content::{Content, fixture},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     inventory::Inventory,
@@ -13,7 +15,7 @@ use defaria_core::{
 use defaria_server::{inventory::player::KeepSavedPlayer, save::player as file};
 
 use crate::{
-    headless::{HeadlessPlugin, Script, default_plugins},
+    headless::{HeadlessPlugin, Script, default_plugins, run_more, server, settle, test_game},
     identity::LocalIdentity,
 };
 
@@ -127,5 +129,46 @@ fn an_unreadable_player_file_is_kept() {
     let server = crate::headless::server(&mut app);
     let mut kept = server.query_filtered::<(), With<KeepSavedPlayer>>();
     assert_eq!(kept.iter(server).count(), 1);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
+}
+
+/// Nor does going to another planet, or anything there: they're told as
+/// they join, go on as they are, and leaving still leaves the file alone.
+#[test]
+fn an_unreadable_player_file_is_kept_across_planets() {
+    let folder = temp_folder("player-newer-travels");
+    let data = temp_folder("player-newer-travels-data");
+    let id = LocalIdentity::load(Some(&data)).identity.id;
+    let path = file::path(&folder, id);
+    let newer = "{ format: 99, active_slot: 0, hotbar: [], inventory: [] }";
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, newer).unwrap();
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    app.insert_resource(WorldFolder(folder.clone()))
+        .insert_resource(DataFolder(data));
+    settle(&mut app);
+    let told = |app: &App| {
+        let log = app.world().resource::<ChatLog>();
+        let lines = log.lines.iter().map(|(line, _)| line.text.as_str());
+        lines.filter(|text| text.contains("saved of you")).count()
+    };
+    assert_eq!(told(&app), 1);
+    for planet in ["fixture:masses", "fixture:home"] {
+        run_more(
+            &mut app,
+            &format!("give glass 3\nwait 1\nplanet {planet}\nwait 5\nsettle\nsave\nwait 5"),
+        );
+        let server = server(&mut app);
+        assert_eq!(server.resource::<Content>().planet().unwrap().id, planet);
+        let mut kept = server.query_filtered::<&Inventory, With<KeepSavedPlayer>>();
+        let glass = fixture().default_item("fixture:glass").unwrap();
+        assert!(kept.single(server).unwrap().count(glass) >= 3);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), newer, "{planet}");
+    }
+    assert_eq!(told(&app), 1, "not again on another planet");
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Menu);
+    app.update();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
 }

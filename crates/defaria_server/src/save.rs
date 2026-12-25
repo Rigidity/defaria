@@ -12,10 +12,12 @@
 //! that then replaces the old one, so a crash mid-write leaves the old file
 //! whole. A region that can't safely be read (its file is in a newer
 //! format, or the disk won't give it up) is played but never written, so
-//! what's in its file isn't lost. A store with no folder keeps everything
-//! in memory instead: edits
-//! survive their chunks unloading but not the game closing. Headless runs
-//! use one, so scenarios always start from the same world.
+//! what's in its file isn't lost. A chunk that's damaged is copied to a
+//! file of its own before it's generated again, and if it can't be, its
+//! region isn't written either. A store with no folder keeps everything in
+//! memory instead: edits survive their chunks unloading but not the game
+//! closing. Headless runs use one, so scenarios always start from the same
+//! world.
 //!
 //! Each saved chunk's surface leaf (where the sky stops in its columns,
 //! `light::surface`) is kept beside it, worked out when it's encoded, so
@@ -63,20 +65,34 @@ struct Region {
     /// Whether it holds saves its file doesn't have yet.
     dirty: bool,
     /// Whether its file mustn't be written: it couldn't be read, or holds
-    /// something newer than this build reads. Saves to it stay in memory.
+    /// something newer than this build reads, or a damaged chunk that
+    /// couldn't be copied. Saves to it stay in memory.
     read_only: bool,
+    /// The chunks found damaged since it was read, each copied beside the
+    /// region's file.
+    damaged: HashSet<u16>,
 }
 
-/// A region whose file couldn't be read, for players to be told
+/// A part of the world that couldn't be read, for players to be told
 /// (`warnings`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RegionTrouble {
-    /// The file's name.
+pub struct Trouble {
+    /// The name of its file: the region's, or the copy of a damaged chunk.
     pub file: String,
-    /// Whether the file is left as it is, so nothing in the region is
-    /// saved; if not, it was damaged and moved aside, and the region
+    pub outcome: Outcome,
+}
+
+/// What becomes of a part of the world that couldn't be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// The region's file is left as it is, so nothing in it is saved.
+    LeftAlone,
+    /// The region's file was damaged and moved aside, and the region
     /// starts over.
-    pub kept: bool,
+    RegionStartsOver,
+    /// One chunk was damaged and copied to a file of its own, and is
+    /// generated again.
+    ChunkStartsOver,
 }
 
 /// The saved chunks of one world. See the module docs.
@@ -91,8 +107,8 @@ pub struct WorldStore {
     /// The regions with files: there when the store opened, or written
     /// since.
     on_disk: Mutex<HashSet<IVec3>>,
-    /// The regions that couldn't be read since they were last taken.
-    troubles: Mutex<Vec<RegionTrouble>>,
+    /// What couldn't be read since these were last taken.
+    troubles: Mutex<Vec<Trouble>>,
 }
 
 impl WorldStore {
@@ -115,17 +131,62 @@ impl WorldStore {
         }
     }
 
-    /// The regions found since this was last called whose files couldn't
-    /// be read.
-    pub fn take_troubles(&self) -> Vec<RegionTrouble> {
+    /// The parts of the world found since this was last called that
+    /// couldn't be read.
+    pub fn take_troubles(&self) -> Vec<Trouble> {
         std::mem::take(&mut self.troubles.lock().unwrap())
     }
 
-    fn trouble(&self, coord: IVec3, kept: bool) {
-        self.troubles.lock().unwrap().push(RegionTrouble {
-            file: region::file_name(coord),
-            kept,
-        });
+    fn trouble(&self, file: String, outcome: Outcome) {
+        let mut troubles = self.troubles.lock().unwrap();
+        troubles.push(Trouble { file, outcome });
+    }
+
+    /// Copies the chunk at `coord`, whose saved form `blob` can't be read,
+    /// to a file of its own beside its region's, before the chunk that's
+    /// generated in its place is saved over it: once, unless a copy of it
+    /// is there from before. If it can't be, its region isn't saved, so it
+    /// isn't lost.
+    fn keep_damaged(&self, coord: IVec3, blob: &[u8], error: &str) {
+        let Some(dir) = &self.regions_dir else {
+            return;
+        };
+        let (region_coord, index) = region::split(coord);
+        let region = self.region(region_coord);
+        // Held while it's written, as two threads may load it at once.
+        let mut region = region.lock().unwrap();
+        if !region.damaged.insert(index) {
+            return;
+        }
+        let file = format!("c.{}.{}.{}", coord.x, coord.y, coord.z);
+        let path = dir.join(&file);
+        let same = |copy: &Path| std::fs::read(copy).is_ok_and(|copy| copy == blob);
+        let copy = broken_names(&path)
+            .find(|copy| !copy.exists() || same(copy))
+            .expect("there are names without end");
+        let kept = copy.exists() || {
+            let written = write_atomically(&copy, blob);
+            if let Err(error) = &written {
+                error!("can't write {}: {error}", copy.display());
+            }
+            written.is_ok()
+        };
+        if kept {
+            error!(
+                "chunk {coord} is damaged ({error}); kept a copy as {}, and it will be \
+                 generated again",
+                copy.display()
+            );
+            let name = copy.file_name().unwrap_or_default().to_string_lossy();
+            self.trouble(name.into_owned(), Outcome::ChunkStartsOver);
+        } else {
+            error!(
+                "chunk {coord} is damaged ({error}) and can't be copied, so its part of the \
+                 world won't be saved"
+            );
+            region.read_only = true;
+            self.trouble(region::file_name(region_coord), Outcome::LeftAlone);
+        }
     }
 
     /// The heights (region coordinates) of the regions saved in the
@@ -198,7 +259,7 @@ impl WorldStore {
                     "can't read {} ({error}); this part of the world won't be saved",
                     path.display()
                 );
-                self.trouble(coord, true);
+                self.trouble(region::file_name(coord), Outcome::LeftAlone);
                 return (default(), default(), true);
             }
         };
@@ -208,7 +269,7 @@ impl WorldStore {
                  won't be saved, so it isn't lost",
                 path.display()
             );
-            self.trouble(coord, true);
+            self.trouble(region::file_name(coord), Outcome::LeftAlone);
             return (default(), default(), true);
         }
         match region::decode(&data) {
@@ -222,7 +283,7 @@ impl WorldStore {
                          of the world won't be saved, so they aren't lost",
                         path.display()
                     );
-                    self.trouble(coord, true);
+                    self.trouble(region::file_name(coord), Outcome::LeftAlone);
                 }
                 let chunks = chunks
                     .into_iter()
@@ -233,29 +294,20 @@ impl WorldStore {
             Err(error) => {
                 // Keep the broken file for whoever wants to rescue it,
                 // without replacing one kept before.
-                let backup = (0..)
-                    .map(|n| {
-                        let mut name = path.as_os_str().to_owned();
-                        name.push(if n == 0 {
-                            ".broken".into()
-                        } else {
-                            format!(".broken.{n}")
-                        });
-                        name
-                    })
-                    .find(|name| !Path::new(name).exists())
-                    .unwrap();
+                let backup = broken_names(&path)
+                    .find(|name| !name.exists())
+                    .expect("there are names without end");
                 error!(
                     "{} is damaged ({error}); moved it to {} and starting the region over",
                     path.display(),
-                    PathBuf::from(&backup).display()
+                    backup.display()
                 );
                 if let Err(error) = std::fs::rename(&path, &backup) {
                     error!("can't move it, so this part of the world won't be saved: {error}");
-                    self.trouble(coord, true);
+                    self.trouble(region::file_name(coord), Outcome::LeftAlone);
                     return (default(), default(), true);
                 }
-                self.trouble(coord, false);
+                self.trouble(region::file_name(coord), Outcome::RegionStartsOver);
                 default()
             }
         }
@@ -275,7 +327,7 @@ impl WorldStore {
                 // Its region is read-only (see `read_region`).
                 Err(_) if chunk::is_newer(&blob) => None,
                 Err(error) => {
-                    error!("chunk {coord} is damaged and will be generated again: {error}");
+                    self.keep_damaged(coord, &blob, &error);
                     None
                 }
             },
@@ -363,6 +415,11 @@ impl WorldStore {
         let (path, blobs, leaves) = {
             let mut region = region.lock().unwrap();
             let region = &mut *region;
+            if region.read_only {
+                // Since this began, by a damaged chunk that can't be copied.
+                region.dirty = true;
+                return false;
+            }
             for (index, chunk, blob, leaf) in encoded {
                 // Unless it was saved again while this was encoding.
                 if let Some(Stored::Chunk(current, _)) = region.chunks.get(&index)
@@ -432,6 +489,19 @@ impl WorldStore {
     pub fn regions_held(&self) -> usize {
         self.regions.lock().unwrap().len()
     }
+}
+
+/// The names a damaged file at `path` is kept under, in the order they're
+/// tried: `.broken` after its own, then `.broken.1` and on.
+fn broken_names(path: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    (0..).map(move |n| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".broken");
+        if n > 0 {
+            name.push(format!(".{n}"));
+        }
+        name.into()
+    })
 }
 
 #[cfg(test)]
@@ -570,11 +640,11 @@ mod tests {
         let store = WorldStore::new(Some(&folder), fixture());
         assert_eq!(store.load(IVec3::ZERO).map(|(chunk, _)| chunk), None);
         assert!(folder.join("regions/r.0.0.0.dfr.broken").exists());
-        let trouble = |kept| RegionTrouble {
+        let trouble = Trouble {
             file: "r.0.0.0.dfr".into(),
-            kept,
+            outcome: Outcome::RegionStartsOver,
         };
-        assert_eq!(store.take_troubles(), [trouble(false)]);
+        assert_eq!(store.take_troubles(), [trouble]);
         assert_eq!(store.take_troubles(), [], "told once");
         // Damaged again: the first backup is kept.
         std::fs::write(&path, b"more garbage").unwrap();
@@ -586,6 +656,96 @@ mod tests {
             (first.as_slice(), second.as_slice()),
             (&b"garbage"[..], &b"more garbage"[..])
         );
+    }
+
+    /// The world in `folder` with a chunk at `coord` whose saved form can't
+    /// be read (`blob`), beside one that can.
+    fn with_a_damaged_chunk(folder: &Path, coord: IVec3, blob: &[u8]) {
+        let store = WorldStore::new(Some(folder), fixture());
+        store.save(coord, chunk_with(sand()), 0);
+        store.save(coord + IVec3::X, chunk_with(block("lamp")), 0);
+        store.flush();
+        let (region, index) = region::split(coord);
+        let path = folder.join(REGIONS_DIR).join(region::file_name(region));
+        let (chunks, leaves) = region::decode(&std::fs::read(&path).unwrap()).unwrap();
+        let mut chunks: HashMap<u16, Arc<[u8]>> = (chunks.into_iter())
+            .map(|(index, chunk)| (index, chunk.into()))
+            .collect();
+        chunks.insert(index, blob.into());
+        std::fs::write(&path, region::encode(&chunks, &leaves)).unwrap();
+    }
+
+    /// A chunk that can't be read is copied to a file of its own, once,
+    /// before what's generated in its place is saved over it.
+    #[test]
+    fn a_damaged_chunk_is_copied_before_its_replaced() {
+        let folder = temp_folder("damaged-chunk");
+        let coord = IVec3::new(-3, 2, 5);
+        let copy = |name: &str| std::fs::read(folder.join(REGIONS_DIR).join(name));
+        let damaged = [chunk::CHUNK_FORMAT, 1, 2, 3];
+        with_a_damaged_chunk(&folder, coord, &damaged);
+        // Read again by another session, before anything's saved there.
+        for _ in 0..2 {
+            let store = WorldStore::new(Some(&folder), fixture());
+            assert!(store.load(coord).is_none());
+            assert!(store.load_if_saved(coord).is_none());
+            let trouble = Trouble {
+                file: "c.-3.2.5.broken".into(),
+                outcome: Outcome::ChunkStartsOver,
+            };
+            assert_eq!(store.take_troubles(), [trouble], "told once");
+            assert_eq!(copy("c.-3.2.5.broken").unwrap(), damaged);
+            assert!(copy("c.-3.2.5.broken.1").is_err());
+        }
+        let store = WorldStore::new(Some(&folder), fixture());
+        store.load(coord);
+        store.save(coord, chunk_with(block("stone")), 0);
+        assert_eq!(store.flush(), 1);
+        let load = |coord| {
+            let store = WorldStore::new(Some(&folder), fixture());
+            store.load(coord).map(|(chunk, _)| chunk)
+        };
+        assert_eq!(load(coord), Some(chunk_with(block("stone"))));
+        assert_eq!(load(coord + IVec3::X), Some(chunk_with(block("lamp"))));
+        assert_eq!(copy("c.-3.2.5.broken").unwrap(), damaged);
+        // Damaged otherwise later: the first copy stays.
+        with_a_damaged_chunk(&folder, coord, &[chunk::CHUNK_FORMAT, 9]);
+        assert_eq!(load(coord), None);
+        assert_eq!(copy("c.-3.2.5.broken").unwrap(), damaged);
+        assert_eq!(copy("c.-3.2.5.broken.1").unwrap(), [chunk::CHUNK_FORMAT, 9]);
+    }
+
+    /// With no way to copy it, its region isn't saved.
+    #[test]
+    fn a_damaged_chunk_that_cant_be_copied_is_left() {
+        let folder = temp_folder("damaged-chunk-left");
+        let coord = IVec3::new(1, 2, 3);
+        let damaged = [chunk::CHUNK_FORMAT, 1, 2, 3];
+        with_a_damaged_chunk(&folder, coord, &damaged);
+        // A folder where the copy is written first.
+        std::fs::create_dir(folder.join(REGIONS_DIR).join("c.1.2.3.broken.tmp")).unwrap();
+        let store = WorldStore::new(Some(&folder), fixture());
+        assert!(store.load(coord).is_none());
+        let troubles = store.take_troubles();
+        assert_eq!(troubles.len(), 1);
+        assert_eq!(troubles[0].outcome, Outcome::LeftAlone);
+        let path = folder.join(REGIONS_DIR).join("r.0.0.0.dfr");
+        let before = std::fs::read(&path).unwrap();
+        store.save(coord, chunk_with(block("stone")), 0);
+        assert_eq!(store.flush(), 0);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+
+        // Found while the region is being written.
+        let store = WorldStore::new(Some(&folder), fixture());
+        store.save(coord + IVec3::Y, chunk_with(sand()), 0);
+        let region = store.region(IVec3::ZERO);
+        assert!(!store.flush_region(IVec3::ZERO, &region, || {
+            assert!(store.load(coord).is_none());
+            store.save(coord, chunk_with(block("stone")), 0);
+        }));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let kept = store.load(coord + IVec3::Y).map(|(chunk, _)| chunk);
+        assert_eq!(kept, Some(chunk_with(sand())), "in memory");
     }
 
     /// A chunk saved again while a flush is encoding keeps its newer copy,
@@ -662,7 +822,9 @@ mod tests {
             Some(chunk_with(sand()))
         );
         assert_eq!(store.flush(), 0);
-        assert!(matches!(&store.take_troubles()[..], [region] if region.kept));
+        assert!(
+            matches!(&store.take_troubles()[..], [region] if region.outcome == Outcome::LeftAlone)
+        );
         assert_eq!(std::fs::read(&path).unwrap(), newer);
         assert!(!folder.join("regions/r.0.0.0.dfr.broken").exists());
         // Saves to it stay in memory: it isn't forgotten while they're there.
@@ -692,7 +854,9 @@ mod tests {
 
         let store = WorldStore::new(Some(&folder), fixture());
         assert_eq!(store.load(IVec3::ZERO).map(|(chunk, _)| chunk), None);
-        assert!(matches!(&store.take_troubles()[..], [region] if region.kept));
+        assert!(
+            matches!(&store.take_troubles()[..], [region] if region.outcome == Outcome::LeftAlone)
+        );
         store.save(IVec3::ZERO, chunk_with(sand()), 0);
         assert_eq!(store.flush(), 0);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -720,7 +884,9 @@ mod tests {
             Some(chunk_with(block("lamp")))
         );
         assert_eq!(store.load(a).map(|(chunk, _)| chunk), None);
-        assert!(matches!(&store.take_troubles()[..], [region] if region.kept));
+        assert!(
+            matches!(&store.take_troubles()[..], [region] if region.outcome == Outcome::LeftAlone)
+        );
         store.save(a, chunk_with(sand()), 0);
         assert_eq!(store.flush(), 0);
         assert_eq!(std::fs::read(&path).unwrap(), newer);

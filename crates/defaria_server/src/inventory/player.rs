@@ -31,6 +31,7 @@ use crate::{
     spawn::{PlaceOnGround, put_player},
     stats::Dead,
     streaming::{SaveOnExit, WorldSource},
+    warnings::Warnings,
 };
 use defaria_core::{
     clue::ClueLog,
@@ -76,13 +77,26 @@ impl Default for NewPlayerMode {
 /// who they are when they come back, before their files (which a world in
 /// memory hasn't got).
 #[derive(Resource, Debug, Default)]
-pub struct LeftPlayers(pub HashMap<PlayerId, PlayerFile>);
+pub struct LeftPlayers(pub HashMap<PlayerId, LeftPlayer>);
 
-/// A player whose file couldn't be read: they play as a new player, and
-/// their file isn't saved over (it may be from a newer build, or only
-/// unreadable for now, and still hold their things).
+/// A player who left, or is on their way from another planet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeftPlayer {
+    pub file: PlayerFile,
+    /// Whether they're a [`KeepSavedPlayer`], and still are here.
+    pub keep_saved: bool,
+}
+
+/// A player whose file couldn't be read: they play as a new player, on
+/// every planet they go to until they leave, and their file isn't saved
+/// over (it may be from a newer build, or only unreadable for now, and
+/// still hold their things).
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct KeepSavedPlayer;
+
+/// What a player whose file can't be read is told as they join.
+const UNREADABLE: &str = "What this world saved of you can't be read, so you start as a new player. \
+     It's left as it is, and what you carry from here on isn't saved.";
 
 /// Gives each player what they had as they appear: what they had when
 /// they were last saved, or a new player's.
@@ -94,19 +108,28 @@ fn equip_new_player(
     source: Option<Res<WorldSource>>,
     left: Res<LeftPlayers>,
     mode: Res<NewPlayerMode>,
+    mut warnings: Option<ResMut<Warnings>>,
     mut commands: Commands,
 ) {
     let entity = add.entity;
     let planets = WhichPlanet::new(&content, source.as_deref());
     let saved = match ids.get(entity) {
         Ok((id, name)) => match left.0.get(id) {
-            Some(saved) => Some(saved.clone()),
+            Some(left) => {
+                if left.keep_saved {
+                    commands.entity(entity).insert(KeepSavedPlayer);
+                }
+                Some(left.file.clone())
+            }
             None => folder.and_then(|folder| match file::read(&folder.0, *id) {
                 Ok(saved) => saved,
                 Err(error) => {
                     let name = name.map_or("a player", Name::as_str);
                     error!("{error}; {name} starts as a new player, and isn't saved over it");
                     commands.entity(entity).insert(KeepSavedPlayer);
+                    if let Some(warnings) = &mut warnings {
+                        warnings.tell(*id, UNREADABLE.into());
+                    }
                     None
                 }
             }),
@@ -404,21 +427,31 @@ fn keep(left: &mut LeftPlayers, folder: Option<&WorldFolder>, id: PlayerId, save
     {
         error!("{error}");
     }
-    left.0.insert(id, saved);
+    let left_player = LeftPlayer {
+        file: saved,
+        keep_saved: false,
+    };
+    left.0.insert(id, left_player);
 }
 
-/// A player who leaves is saved as they go.
+/// A player who leaves is saved as they go, but for a [`KeepSavedPlayer`],
+/// whose file is tried again when they're back.
 fn save_leaving_player(
     remove: On<Remove<PlayerId>>,
-    players: Query<Saved, Without<KeepSavedPlayer>>,
+    players: Query<(Saved, Has<KeepSavedPlayer>)>,
     content: Res<Content>,
     folder: Option<Res<WorldFolder>>,
     mut left: ResMut<LeftPlayers>,
 ) {
-    let Ok(player) = players.get(remove.entity) else {
+    let Ok((player, keep_saved)) = players.get(remove.entity) else {
         return;
     };
     let id = *player.0;
+    if keep_saved {
+        // What they came from another planet with, if they did.
+        left.0.remove(&id);
+        return;
+    }
     let saved = saved_player(player, &content);
     keep(&mut left, folder.as_deref(), id, saved);
 }
@@ -671,10 +704,13 @@ mod tests {
                 fixture(),
             )
         };
-        app.world_mut()
-            .resource_mut::<LeftPlayers>()
-            .0
-            .insert(id, file);
+        app.world_mut().resource_mut::<LeftPlayers>().0.insert(
+            id,
+            LeftPlayer {
+                file,
+                keep_saved: false,
+            },
+        );
         let player = join(&mut app, Some(id));
         app.update();
         let world = app.world();
@@ -690,10 +726,57 @@ mod tests {
         let world = app.world_mut();
         world.entity_mut(player).remove::<PlaceOnGround>();
         world.despawn(player);
-        let saved = app.world().resource::<LeftPlayers>().0[&id].clone();
+        let saved = app.world().resource::<LeftPlayers>().0[&id].file.clone();
         assert_eq!(saved.planet, Some(here));
         assert_eq!(saved.respawn, Some([1, 2, 3]));
         assert_eq!(saved.respawn_planet.as_deref(), Some("fixture:elsewhere"));
+    }
+
+    /// One whose file can't be read, come from another planet, plays with
+    /// what they came with, and still isn't saved over it. Once they've
+    /// left, their file is tried again.
+    #[test]
+    fn a_player_come_from_another_planet_keeps_an_unreadable_file() {
+        let folder = temp_folder("players-unreadable-arrives");
+        let mut app = app(Some(folder.clone()));
+        let id = PlayerId([6; 32]);
+        let path = file::path(&folder, id);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{ format: 99 }").unwrap();
+        let mode = GameMode::Creative;
+        let file = save(
+            &Inventory::new(),
+            &Hotbar::default(),
+            ActiveSlot(4),
+            mode,
+            fixture(),
+        );
+        let arriving = LeftPlayer {
+            file: file.clone(),
+            keep_saved: true,
+        };
+        (app.world_mut().resource_mut::<LeftPlayers>().0).insert(id, arriving);
+        let player = join(&mut app, Some(id));
+        let world = app.world_mut();
+        assert!(world.get::<KeepSavedPlayer>(player).is_some());
+        assert_eq!(world.get::<ActiveSlot>(player), Some(&ActiveSlot(4)));
+        world.despawn(player);
+        world.flush();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ format: 99 }");
+        assert!(world.resource::<LeftPlayers>().0.is_empty());
+
+        file::write(
+            &folder,
+            id,
+            &PlayerFile {
+                active_slot: 7,
+                ..file
+            },
+        )
+        .unwrap();
+        let player = join(&mut app, Some(id));
+        assert!(app.world().get::<KeepSavedPlayer>(player).is_none());
+        assert_eq!(app.world().get::<ActiveSlot>(player), Some(&ActiveSlot(7)));
     }
 
     /// A player who leaves is kept, and comes back as they were: what they

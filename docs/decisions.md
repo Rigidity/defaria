@@ -46,7 +46,9 @@ missing wood decaying) takes it for good. A missing block's damage and
 scheduled ticks are lost, and what's in a slot group its block no longer
 has. A world opened with a mod taken out, rather than one that failed to
 load, says so only in the log. A region file that can't be read is still
-played as fresh land, which nothing saves; the player is only told.
+played as fresh land, which nothing saves; the player is only told. A
+damaged chunk is copied to a `.broken` file and generated again, but nothing
+in the game reads the copy back or clears it away.
 `--world` in the windowed game opens the world without the warning about
 mods' errors, which are in the log.
 

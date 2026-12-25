@@ -380,9 +380,10 @@ the old file; a player who joins gets what it says. A player without one
 players start, in survival (creative in headless runs and tests), with a new player's inventory and hotbar. A client keeps
 which way its player looks, so a player who joins is turned the way
 their file says by a message of its own. A player's file that can't be
-read (newer than the build, or damaged) is reported and left alone: that
-player starts as a new player, and nothing is saved over the file while
-they play. The name is only for reading: who a player is is the file's
+read (newer than the build, or damaged) is reported, to them in the chat
+too, and left alone: that player starts as a new player, and nothing is
+saved over the file while they play, on any planet. It's tried again when
+they next join. The name is only for reading: who a player is is the file's
 name.
 
 Format 3 moved the file from the world's `player.json5` to
@@ -612,7 +613,11 @@ All numbers little-endian.
 
 Chunks that aren't in the table have never been saved, and are generated when
 they're loaded. A region file that's damaged is renamed to `<name>.broken`
-(and logged), and the region starts over.
+(and logged), and the region starts over. A chunk whose blob is damaged is
+generated again, and the blob first copied to `c.<x>.<y>.<z>.broken` in the
+same folder (the chunk's coordinates, in chunks; `.broken.1` and on if
+another is there); if it can't be copied, the region isn't saved. Players
+are told of both in the chat.
 
 A chunk's **surface leaf** says where the sky stops in each of its 16×16
 columns, for the surface tracker (`crates/defaria_server/src/light/surface.rs`),
@@ -740,7 +745,8 @@ A **value** is a tag byte and what it says follows:
 | 5 | list | varint count, then that many values |
 | 6 | table | varint count, then that many string keys, each followed by a value |
 
-Lists and tables nest at most 32 deep.
+Lists and tables nest at most 80 deep: a script's data 32, a mod file's 64,
+and a few more around an item's.
 
 The parts the base game saves:
 

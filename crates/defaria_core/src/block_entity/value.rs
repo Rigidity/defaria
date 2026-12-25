@@ -12,10 +12,16 @@ use std::collections::BTreeMap;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-/// How deep lists and tables can nest in a plain value: a saved one
-/// deeper is an error when it's read, so damaged data can't overflow the
-/// stack, and a script can't keep or send one deeper.
+/// How deep lists and tables can nest in a plain value a script keeps or
+/// sends: one deeper is an error.
 pub const MAX_DEPTH: usize = 32;
+
+/// How deep they can nest in a saved chunk: one deeper is an error when
+/// it's read, so damaged data can't overflow the stack. It's well over
+/// what's ever written, as an error loses the whole chunk: mods' files
+/// give blocks and items data up to 64 deep, and what holds an item (a
+/// machine's slots) wraps it in a few more.
+pub const MAX_SAVED_DEPTH: usize = 80;
 
 /// A plain value. In mod files it's written as JSON5: `true`, `3`, `0.5`,
 /// `"text"`, `[...]` or `{ key: ... }`.

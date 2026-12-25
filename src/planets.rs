@@ -370,7 +370,7 @@ impl Planets {
             world
                 .resource_mut::<LeftPlayers>()
                 .0
-                .insert(id, departure.file);
+                .insert(id, departure.player);
             world
                 .resource_mut::<Arrivals>()
                 .0
