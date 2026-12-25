@@ -39,6 +39,7 @@ pub mod pause;
 pub mod prediction;
 pub mod quest_screen;
 pub mod rain;
+pub mod readouts;
 pub mod recipe_book;
 pub mod replication;
 pub mod script;

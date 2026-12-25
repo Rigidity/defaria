@@ -117,7 +117,10 @@ impl Plugin for ClientPlugin {
             defaria_client::far::FarLandPlugin,
             defaria_client::item_target::ItemTargetPlugin,
             defaria_client::hand::HandPlugin,
-            defaria_client::noclip_hud::NoclipHudPlugin,
+            (
+                defaria_client::readouts::ReadoutsPlugin,
+                defaria_client::noclip_hud::NoclipHudPlugin,
+            ),
             defaria_client::notice::NoticePlugin,
             defaria_client::journal::JournalPlugin,
             defaria_client::music::MusicPlugin,

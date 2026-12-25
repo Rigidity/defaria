@@ -1,0 +1,291 @@
+//! The readouts at the top left of the HUD: the frame rate, where the
+//! local player is and which way it faces, each shown or not by its own
+//! setting (`defaria_core::settings`, on the pause menu).
+//!
+//! They're lines of one column ([`HudCorner`]), which other modules may
+//! add lines of their own to (`noclip_hud`): a line not shown takes no
+//! room.
+
+use bevy::{math::DVec3, prelude::*, time::Real};
+
+use crate::{settings::PlayerSettings, ui::UiTheme};
+use defaria_core::{
+    physics::Body,
+    player::{LocalPlayer, Look},
+    settings::Settings,
+};
+
+/// How often the frame rate shown changes, in seconds: it's the mean over
+/// that long, so it can be read.
+const FRAME_RATE_PERIOD: f32 = 0.5;
+
+pub struct ReadoutsPlugin;
+
+impl Plugin for ReadoutsPlugin {
+    fn build(&self, app: &mut App) {
+        app.register_type::<Readout>()
+            .init_resource::<FrameRate>()
+            // Before `Startup`, when others add their lines.
+            .add_systems(PreStartup, spawn_corner)
+            .add_systems(Update, (measure_frame_rate, show_readouts).chain());
+    }
+}
+
+/// The column at the top left of the HUD.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct HudCorner;
+
+/// A line saying one thing, hidden while its setting's off or there's no
+/// local player.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+#[reflect(Component)]
+pub enum Readout {
+    FrameRate,
+    Coordinates,
+    Direction,
+}
+
+impl Readout {
+    /// Every readout, from the top down.
+    pub const ALL: [Readout; 3] = [Readout::FrameRate, Readout::Coordinates, Readout::Direction];
+
+    fn is_on(self, settings: &Settings) -> bool {
+        match self {
+            Readout::FrameRate => settings.show_frame_rate,
+            Readout::Coordinates => settings.show_coordinates,
+            Readout::Direction => settings.show_direction,
+        }
+    }
+}
+
+/// The frames drawn a second, by the real clock.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct FrameRate {
+    /// The mean over the last whole [`FRAME_RATE_PERIOD`]; `None` until
+    /// there's been one.
+    pub shown: Option<f32>,
+    frames: u32,
+    seconds: f32,
+}
+
+impl FrameRate {
+    /// Counts a frame that took `seconds`.
+    fn count(&mut self, seconds: f32) {
+        self.frames += 1;
+        self.seconds += seconds;
+        if self.seconds >= FRAME_RATE_PERIOD {
+            self.shown = Some(self.frames as f32 / self.seconds);
+            self.frames = 0;
+            self.seconds = 0.0;
+        }
+    }
+}
+
+/// The voxel a player's feet at `feet` are in, as the readout says it.
+pub fn coordinates_text(feet: DVec3) -> String {
+    let voxel = feet.floor().as_i64vec3();
+    format!("X {}  Y {}  Z {}", voxel.x, voxel.y, voxel.z)
+}
+
+/// The nearest eighth of a turn to a look's `yaw`: north is -Z, east +X,
+/// as blocks' directions are.
+pub fn direction_text(yaw: f32) -> &'static str {
+    const EIGHTHS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+    // Yaw turns left (anticlockwise from above), a compass right.
+    let eighths = (-yaw / std::f32::consts::FRAC_PI_4).round();
+    EIGHTHS[eighths.rem_euclid(8.0) as usize % 8]
+}
+
+/// A line of the [`HudCorner`], not shown yet.
+pub fn corner_line(theme: &UiTheme, text: impl Into<String>) -> impl Bundle {
+    (
+        Text::new(text),
+        theme.text_font(),
+        TextColor(theme.text),
+        TextShadow {
+            offset: Vec2::splat(1.0),
+            ..default()
+        },
+        Node {
+            display: Display::None,
+            ..default()
+        },
+        Pickable::IGNORE,
+    )
+}
+
+/// Shows a line, or hides it and gives its room up.
+pub fn show_line(node: &mut Mut<Node>, on: bool) {
+    let display = if on { Display::Flex } else { Display::None };
+    if node.display != display {
+        node.display = display;
+    }
+}
+
+fn spawn_corner(mut commands: Commands, theme: Res<UiTheme>) {
+    commands
+        .spawn((
+            Name::new("HUD corner"),
+            HudCorner,
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(theme.slot_gap * 2.0),
+                left: px(theme.slot_gap * 2.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(theme.slot_gap),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|corner| {
+            for readout in Readout::ALL {
+                corner.spawn((readout, corner_line(&theme, "")));
+            }
+        });
+}
+
+/// Counts every frame, shown or not, so it's right as soon as it's turned
+/// on.
+fn measure_frame_rate(time: Res<Time<Real>>, mut rate: ResMut<FrameRate>) {
+    rate.count(time.delta_secs());
+}
+
+fn show_readouts(
+    settings: Res<PlayerSettings>,
+    rate: Res<FrameRate>,
+    player: Option<Single<(&Body, &Look), With<LocalPlayer>>>,
+    mut lines: Query<(&Readout, &mut Text, &mut Node)>,
+) {
+    for (readout, mut text, mut node) in &mut lines {
+        let said = match &player {
+            Some(player) if readout.is_on(&settings.0) => {
+                let (body, look) = **player;
+                match readout {
+                    Readout::FrameRate => rate.shown.map(|rate| format!("{rate:.0} FPS")),
+                    Readout::Coordinates => Some(coordinates_text(body.position)),
+                    Readout::Direction => Some(format!("Facing {}", direction_text(look.yaw))),
+                }
+            }
+            _ => None,
+        };
+        show_line(&mut node, said.is_some());
+        if let Some(said) = said
+            && text.0 != said
+        {
+            text.0 = said;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use defaria_core::player::local_player;
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_8, PI, TAU};
+
+    /// Each eighth of a turn has its name, whichever way round and however
+    /// many times the player has turned, and reaches a sixteenth of a turn
+    /// to either side.
+    #[test]
+    fn directions_go_by_eighths_of_a_turn() {
+        // Turning left from north: west comes first.
+        let left = ["N", "NW", "W", "SW", "S", "SE", "E", "NE"];
+        for (i, name) in left.into_iter().enumerate() {
+            let yaw = i as f32 * FRAC_PI_4;
+            for turns in [-3.0, 0.0, 2.0] {
+                for off in [-0.9, 0.0, 0.9] {
+                    let yaw = yaw + turns * TAU + off * FRAC_PI_8;
+                    assert_eq!(direction_text(yaw), name, "{yaw}");
+                }
+            }
+        }
+        // The same north and east as the look's own.
+        for (yaw, towards, name) in [
+            (0.0, Vec3::NEG_Z, "N"),
+            (-FRAC_PI_2, Vec3::X, "E"),
+            (PI, Vec3::Z, "S"),
+        ] {
+            let ahead = Look { yaw, pitch: 0.0 }.rotation() * Vec3::NEG_Z;
+            assert!(ahead.abs_diff_eq(towards, 1e-5), "{ahead}");
+            assert_eq!(direction_text(yaw), name);
+        }
+    }
+
+    /// Coordinates are the voxel's, rounded down below zero too.
+    #[test]
+    fn coordinates_are_the_voxel_the_feet_are_in() {
+        assert_eq!(
+            coordinates_text(DVec3::new(12.9, 64.0, -0.1)),
+            "X 12  Y 64  Z -1"
+        );
+    }
+
+    /// The frame rate is the mean over each half second, and changes only
+    /// that often.
+    #[test]
+    fn the_frame_rate_is_a_mean() {
+        let mut rate = FrameRate::default();
+        for _ in 0..4 {
+            rate.count(0.1);
+        }
+        assert_eq!(rate.shown, None);
+        rate.count(0.11);
+        let first = rate.shown.unwrap();
+        assert!((first - 5.0 / 0.51).abs() < 1e-3, "{first}");
+        rate.count(0.02);
+        assert_eq!(rate.shown, Some(first));
+        rate.count(0.6);
+        assert!((rate.shown.unwrap() - 2.0 / 0.62).abs() < 1e-3);
+    }
+
+    fn line(app: &mut App, which: Readout) -> Option<String> {
+        let mut lines = app.world_mut().query::<(&Readout, &Text, &Node)>();
+        let (_, text, node) = lines
+            .iter(app.world())
+            .find(|(readout, ..)| **readout == which)
+            .unwrap();
+        (node.display != Display::None).then(|| text.0.clone())
+    }
+
+    /// Each readout goes by its own setting, follows the player, and is
+    /// gone without one.
+    #[test]
+    fn each_readout_has_its_own_setting() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<UiTheme>()
+            .init_resource::<PlayerSettings>()
+            .add_plugins(ReadoutsPlugin);
+        app.world_mut().resource_mut::<FrameRate>().shown = Some(59.6);
+        let show = |app: &mut App, on: [bool; 3]| {
+            let settings = &mut app.world_mut().resource_mut::<PlayerSettings>().0;
+            [
+                settings.show_frame_rate,
+                settings.show_coordinates,
+                settings.show_direction,
+            ] = on;
+            app.update();
+            Readout::ALL.map(|readout| line(app, readout))
+        };
+        assert_eq!(show(&mut app, [true; 3]), [None, None, None], "no player");
+        let player = app
+            .world_mut()
+            .spawn(local_player(DVec3::new(3.5, 70.0, -8.5), Look::default()))
+            .id();
+        let texts = ["60 FPS", "X 3  Y 70  Z -9", "Facing N"].map(|text| Some(text.to_owned()));
+        assert_eq!(show(&mut app, [true; 3]), texts);
+        for only in 0..3 {
+            let on = std::array::from_fn(|i| i == only);
+            let shown = show(&mut app, on);
+            for i in 0..3 {
+                assert_eq!(shown[i], texts[i].clone().filter(|_| i == only));
+            }
+        }
+        app.world_mut().get_mut::<Look>(player).unwrap().yaw = -FRAC_PI_4;
+        app.world_mut().get_mut::<Body>(player).unwrap().position.x = -20.5;
+        let [_, coordinates, direction] = show(&mut app, [true; 3]);
+        assert_eq!(coordinates.unwrap(), "X -21  Y 70  Z -9");
+        assert_eq!(direction.unwrap(), "Facing NE");
+    }
+}

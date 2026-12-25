@@ -39,6 +39,14 @@ pub struct Settings {
     /// Whether mining a block that what's in hand can't damage switches to
     /// the first item in the hotbar that can (see [`crate::mining`]).
     pub switch_tools: bool,
+    /// Whether the HUD shows the frames drawn a second.
+    pub show_frame_rate: bool,
+    /// Whether the HUD shows where the player is, as the voxel its feet
+    /// are in.
+    pub show_coordinates: bool,
+    /// Whether the HUD shows which way the player faces, to the nearest
+    /// eighth of a turn.
+    pub show_direction: bool,
     /// The keys and buttons the player has rebound (see [`bindings`]):
     /// only those, the rest are the defaults.
     pub bindings: Bindings,
@@ -58,6 +66,9 @@ impl Default for Settings {
             render_distance: crate::streaming::StreamingSettings::default().surface,
             simulation_distance: crate::streaming::StreamingSettings::default().simulation,
             switch_tools: true,
+            show_frame_rate: false,
+            show_coordinates: true,
+            show_direction: true,
             bindings: Bindings::default(),
         }
     }
@@ -150,13 +161,13 @@ impl Settings {
             volume: level(self.volume, defaults.volume),
             music: level(self.music, defaults.music),
             distant_land: self.distant_land.min(crate::far::MAX_LEVELS),
-            switch_tools: self.switch_tools,
             render_distance,
             simulation_distance: self
                 .simulation_distance
                 .clamp(*SIMULATION_DISTANCES.start(), *SIMULATION_DISTANCES.end())
                 .min(render_distance),
             bindings: self.bindings.checked(),
+            ..self
         }
     }
 }
@@ -178,6 +189,9 @@ mod tests {
             music: 0.1,
             distant_land: 2,
             switch_tools: false,
+            show_frame_rate: true,
+            show_coordinates: false,
+            show_direction: false,
             render_distance: 12,
             simulation_distance: 4,
             bindings: Bindings::default(),
