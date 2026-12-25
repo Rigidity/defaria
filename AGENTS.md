@@ -873,6 +873,11 @@ relative path.
   and the tracked quest on the HUD; `crates/defaria_client/src/notice.rs`
   the notices at the top of the screen (a quest done, a clue found, a
   script's `player:notify`).
+- HUD readouts: `crates/defaria_client/src/readouts.rs` is the column at
+  the top left (`HudCorner`): the frame rate, the coordinates and the way
+  the player faces, each with a setting of its own
+  (`settings::ToggleButton` on the pause menu). A new line there is a
+  `corner_line` added to the column, as `noclip_hud`'s is.
 - Clues: `crates/defaria_core/src/content/clue.rs` bakes `clues/` in a
   mod (with the blocks reading finds each in, the items analysing does,
   and their links); `crates/defaria_core/src/clue.rs` is a player's

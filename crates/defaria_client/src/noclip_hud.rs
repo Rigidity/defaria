@@ -1,14 +1,17 @@
-//! A line at the top left of the HUD while the local player flies
+//! A line at the top left of the HUD (under the `readouts`) while the local player flies
 //! through blocks ([`Player::noclip`], N while flying in creative), so
 //! it's clear why walls don't stop it.
 
 use bevy::prelude::*;
 
-use crate::ui::UiTheme;
+use crate::{
+    readouts::{HudCorner, corner_line, show_line},
+    ui::UiTheme,
+};
 use defaria_core::player::{LocalPlayer, Player};
 
 /// What the line says.
-pub const NOCLIP_TEXT: &str = "Flying through blocks (N)";
+pub const NOCLIP_TEXT: &str = "Flying through blocks (N to stop)";
 
 pub struct NoclipHudPlugin;
 
@@ -25,25 +28,15 @@ impl Plugin for NoclipHudPlugin {
 #[reflect(Component)]
 pub struct NoclipLabel;
 
-fn spawn_label(mut commands: Commands, theme: Res<UiTheme>) {
-    commands.spawn((
+fn spawn_label(
+    mut commands: Commands,
+    theme: Res<UiTheme>,
+    corner: Single<Entity, With<HudCorner>>,
+) {
+    commands.entity(*corner).with_child((
         Name::new("Noclip label"),
         NoclipLabel,
-        Text::new(NOCLIP_TEXT),
-        theme.text_font(),
-        TextColor(Color::WHITE),
-        TextShadow {
-            offset: Vec2::splat(1.0),
-            ..default()
-        },
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(theme.slot_gap * 2.0),
-            left: px(theme.slot_gap * 2.0),
-            ..default()
-        },
-        Visibility::Hidden,
-        Pickable::IGNORE,
+        corner_line(&theme, NOCLIP_TEXT),
     ));
 }
 
@@ -51,30 +44,24 @@ fn spawn_label(mut commands: Commands, theme: Res<UiTheme>) {
 /// the menus, where there's no local player.
 fn show_label(
     players: Query<&Player, With<LocalPlayer>>,
-    mut labels: Query<&mut Visibility, With<NoclipLabel>>,
+    mut labels: Query<&mut Node, With<NoclipLabel>>,
 ) {
     let on = players.iter().any(|player| player.noclip);
-    let wanted = if on {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    };
-    for mut visibility in &mut labels {
-        visibility.set_if_neq(wanted);
+    for mut node in &mut labels {
+        show_line(&mut node, on);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{readouts::ReadoutsPlugin, settings::PlayerSettings};
     use bevy::math::DVec3;
     use defaria_core::player::{Look, local_player};
 
-    fn shown(app: &mut App) -> Visibility {
-        let mut labels = app
-            .world_mut()
-            .query_filtered::<&Visibility, With<NoclipLabel>>();
-        *labels.single(app.world()).unwrap()
+    fn shown(app: &mut App) -> bool {
+        let mut labels = app.world_mut().query_filtered::<&Node, With<NoclipLabel>>();
+        labels.single(app.world()).unwrap().display != Display::None
     }
 
     /// The line shows while the local player flies through blocks, and
@@ -84,20 +71,21 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<UiTheme>()
-            .add_plugins(NoclipHudPlugin);
+            .init_resource::<PlayerSettings>()
+            .add_plugins((ReadoutsPlugin, NoclipHudPlugin));
         app.update();
-        assert_eq!(shown(&mut app), Visibility::Hidden, "no player");
+        assert!(!shown(&mut app), "no player");
         let player = app
             .world_mut()
             .spawn(local_player(DVec3::ZERO, Look::default()))
             .id();
         app.update();
-        assert_eq!(shown(&mut app), Visibility::Hidden);
+        assert!(!shown(&mut app));
         app.world_mut().get_mut::<Player>(player).unwrap().noclip = true;
         app.update();
-        assert_eq!(shown(&mut app), Visibility::Inherited);
+        assert!(shown(&mut app));
         app.world_mut().get_mut::<Player>(player).unwrap().noclip = false;
         app.update();
-        assert_eq!(shown(&mut app), Visibility::Hidden);
+        assert!(!shown(&mut app));
     }
 }

@@ -1,7 +1,7 @@
 //! The player's settings (`defaria_core::settings`), read from the data
 //! folder as the game starts and written back whenever they change, and
-//! the controls that change them: the volume, the music's and distant
-//! land, on the pause menu.
+//! the controls that change them: the volume, the music's, distant land
+//! and what's on or off ([`ToggleButton`]), on the pause menu.
 
 use bevy::{
     picking::{events::PointerClick, pointer::PointerButton},
@@ -21,7 +21,7 @@ impl Plugin for SettingsPlugin {
         app.register_type::<VolumeLabel>()
             .register_type::<MusicLabel>()
             .register_type::<DistantLandLabel>()
-            .register_type::<SwitchToolsButton>()
+            .register_type::<ToggleButton>()
             .register_type::<PlayerSettings>()
             .init_resource::<PlayerSettings>()
             .add_systems(PreStartup, load_settings)
@@ -32,7 +32,7 @@ impl Plugin for SettingsPlugin {
                     show_the_volume,
                     show_the_music,
                     show_distant_land,
-                    show_switch_tools,
+                    show_toggles,
                 )
                     .run_if(resource_changed::<PlayerSettings>),
             );
@@ -59,10 +59,53 @@ pub struct MusicLabel;
 #[reflect(Component)]
 pub struct DistantLandLabel;
 
-/// The button showing whether mining switches tools.
-#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+/// The button of a setting that's on or off, which it shows and turns.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
-pub struct SwitchToolsButton;
+pub enum ToggleButton {
+    /// Whether mining switches to a tool that works.
+    SwitchTools,
+    /// The HUD's readouts (`readouts`).
+    FrameRate,
+    Coordinates,
+    Direction,
+}
+
+impl ToggleButton {
+    /// Every one, in the order the pause menu has them.
+    pub const ALL: [ToggleButton; 4] = [
+        ToggleButton::SwitchTools,
+        ToggleButton::FrameRate,
+        ToggleButton::Coordinates,
+        ToggleButton::Direction,
+    ];
+
+    /// What it's called on the button, and by its [`Name`].
+    pub fn name(self) -> &'static str {
+        match self {
+            ToggleButton::SwitchTools => "Auto-switch tools",
+            ToggleButton::FrameRate => "Show FPS",
+            ToggleButton::Coordinates => "Show coordinates",
+            ToggleButton::Direction => "Show direction",
+        }
+    }
+
+    /// The setting it turns.
+    pub fn setting(self, settings: &mut Settings) -> &mut bool {
+        match self {
+            ToggleButton::SwitchTools => &mut settings.switch_tools,
+            ToggleButton::FrameRate => &mut settings.show_frame_rate,
+            ToggleButton::Coordinates => &mut settings.show_coordinates,
+            ToggleButton::Direction => &mut settings.show_direction,
+        }
+    }
+
+    /// What the button says: `Auto-switch tools: on`.
+    pub fn text(self, settings: &Settings) -> String {
+        let on = *self.setting(&mut settings.clone());
+        format!("{}: {}", self.name(), if on { "on" } else { "off" })
+    }
+}
 
 fn load_settings(folder: Option<Res<DataFolder>>, mut settings: ResMut<PlayerSettings>) {
     let Some(folder) = folder else {
@@ -151,28 +194,46 @@ pub fn distant_land_text(levels: u8) -> String {
     }
 }
 
-/// A button showing whether mining switches to a tool that works, which
-/// turns it on and off, for a menu.
-pub fn switch_tools_button(panel: &mut ChildSpawnerCommands, theme: &UiTheme, on: bool) {
+/// Every setting that's on or off, as buttons two to a row, so they stay
+/// short enough for a small window.
+pub fn toggle_rows(panel: &mut ChildSpawnerCommands, theme: &UiTheme, settings: &Settings) {
+    panel
+        .spawn(Node {
+            display: Display::Grid,
+            grid_template_columns: RepeatedGridTrack::flex(2, 1.0),
+            column_gap: px(10),
+            row_gap: px(10),
+            ..default()
+        })
+        .with_children(|rows| {
+            for toggle in ToggleButton::ALL {
+                toggle_button(rows, theme, toggle, settings);
+            }
+        });
+}
+
+/// A button showing whether a setting is on, which turns it on and off,
+/// for a menu.
+fn toggle_button(
+    panel: &mut ChildSpawnerCommands,
+    theme: &UiTheme,
+    toggle: ToggleButton,
+    settings: &Settings,
+) {
     panel
         .spawn((
-            Name::new("Auto-switch tools"),
-            SwitchToolsButton,
-            button(theme, switch_tools_text(on)),
+            Name::new(toggle.name()),
+            toggle,
+            button(theme, toggle.text(settings)),
         ))
         .observe(
-            |click: On<PointerClick>, mut settings: ResMut<PlayerSettings>| {
+            move |click: On<PointerClick>, mut settings: ResMut<PlayerSettings>| {
                 if click.button == PointerButton::Primary {
-                    settings.0.switch_tools = !settings.0.switch_tools;
+                    let on = toggle.setting(&mut settings.0);
+                    *on = !*on;
                 }
             },
         );
-}
-
-/// Whether mining switches tools as the pause menu shows it:
-/// `Auto-switch tools: on`.
-pub fn switch_tools_text(on: bool) -> String {
-    format!("Auto-switch tools: {}", if on { "on" } else { "off" })
 }
 
 /// A row of a setting: its `label` between a button named `names[0]`
@@ -237,14 +298,14 @@ fn show_distant_land(
     }
 }
 
-fn show_switch_tools(
+fn show_toggles(
     settings: Res<PlayerSettings>,
-    buttons: Query<&Children, With<SwitchToolsButton>>,
+    buttons: Query<(&ToggleButton, &Children)>,
     mut labels: Query<&mut Text>,
 ) {
-    for children in &buttons {
+    for (toggle, children) in &buttons {
         if let Ok(mut text) = labels.get_mut(children[0]) {
-            text.0 = switch_tools_text(settings.0.switch_tools);
+            text.0 = toggle.text(&settings.0);
         }
     }
 }
@@ -291,7 +352,7 @@ mod tests {
                 volume_row(panel, &UiTheme::default(), 0.8);
                 music_row(panel, &UiTheme::default(), 0.5);
                 distant_land_row(panel, &UiTheme::default(), 0);
-                switch_tools_button(panel, &UiTheme::default(), true);
+                toggle_rows(panel, &UiTheme::default(), &Settings::default());
             });
         app.update();
         let named = |app: &mut App, name: &str| {
@@ -368,14 +429,19 @@ mod tests {
         let mut label = app.world_mut().query_filtered::<&Text, With<MusicLabel>>();
         assert_eq!(label.single(app.world()).unwrap().0, "Music off");
 
-        // Switching tools, off and on.
-        let button = named(&mut app, "Auto-switch tools");
-        for on in [false, true] {
-            click(&mut app, button, PointerButton::Primary);
-            assert_eq!(app.world().resource::<PlayerSettings>().0.switch_tools, on);
-            let label = app.world().get::<Children>(button).unwrap()[0];
-            let text = &app.world().get::<Text>(label).unwrap().0;
-            assert_eq!(*text, switch_tools_text(on));
+        // Each toggle turns its own setting, and says so.
+        for toggle in ToggleButton::ALL {
+            let button = named(&mut app, toggle.name());
+            let mut expected = app.world().resource::<PlayerSettings>().0.clone();
+            for _ in 0..2 {
+                let on = toggle.setting(&mut expected);
+                *on = !*on;
+                let says = format!("{}: {}", toggle.name(), if *on { "on" } else { "off" });
+                click(&mut app, button, PointerButton::Primary);
+                assert_eq!(app.world().resource::<PlayerSettings>().0, expected);
+                let label = app.world().get::<Children>(button).unwrap()[0];
+                assert_eq!(app.world().get::<Text>(label).unwrap().0, says);
+            }
         }
     }
 

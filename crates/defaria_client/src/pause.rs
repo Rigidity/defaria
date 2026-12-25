@@ -2,8 +2,8 @@
 //! (a screen, so the cursor's free); Escape again or **Resume** closes it,
 //! and **Main menu** leaves the world (the server saves it) for the main
 //! menu, or on a server **Disconnect** leaves it for the Multiplayer
-//! screen. It has the volume, the music's and distant land too
-//! (`settings`), and **Controls** opens the Controls screen in its place
+//! screen. It has the volume, the music's, distant land and what's on or
+//! off too (`settings`), and **Controls** opens the Controls screen in its place
 //! (`controls_screen`). The pause key (Escape unless rebound) opens it.
 //!
 //! While it or the Controls screen is open the player is [`Paused`], which the server is told: a
@@ -22,7 +22,7 @@ use crate::{
     input::actions::Actions,
     net::ToServer,
     session::GameState,
-    settings::{PlayerSettings, distant_land_row, music_row, switch_tools_button, volume_row},
+    settings::{PlayerSettings, distant_land_row, music_row, toggle_rows, volume_row},
     ui::{UiScreen, UiTheme, button, playing, screen::CloseOnEscapeSystems, typing},
 };
 
@@ -154,7 +154,7 @@ pub fn spawn_pause_menu(
                 volume_row(panel, theme, settings.volume);
                 music_row(panel, theme, settings.music);
                 distant_land_row(panel, theme, settings.distant_land);
-                switch_tools_button(panel, theme, settings.switch_tools);
+                toggle_rows(panel, theme, settings);
                 panel
                     .spawn((Name::new("Controls"), button(theme, "Controls")))
                     .observe(open_controls);
