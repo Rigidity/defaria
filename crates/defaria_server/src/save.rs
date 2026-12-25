@@ -802,7 +802,9 @@ mod tests {
             Some(chunk_with(sand()))
         );
         assert_eq!(store.flush(), 0);
-        assert!(matches!(&store.take_troubles()[..], [region] if region.kept));
+        assert!(
+            matches!(&store.take_troubles()[..], [region] if region.outcome == Outcome::LeftAlone)
+        );
         assert_eq!(std::fs::read(&path).unwrap(), newer);
         assert!(!folder.join("regions/r.0.0.0.dfr.broken").exists());
         // Saves to it stay in memory: it isn't forgotten while they're there.
@@ -832,7 +834,9 @@ mod tests {
 
         let store = WorldStore::new(Some(&folder), fixture());
         assert_eq!(store.load(IVec3::ZERO).map(|(chunk, _)| chunk), None);
-        assert!(matches!(&store.take_troubles()[..], [region] if region.kept));
+        assert!(
+            matches!(&store.take_troubles()[..], [region] if region.outcome == Outcome::LeftAlone)
+        );
         store.save(IVec3::ZERO, chunk_with(sand()), 0);
         assert_eq!(store.flush(), 0);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -860,7 +864,9 @@ mod tests {
             Some(chunk_with(block("lamp")))
         );
         assert_eq!(store.load(a).map(|(chunk, _)| chunk), None);
-        assert!(matches!(&store.take_troubles()[..], [region] if region.kept));
+        assert!(
+            matches!(&store.take_troubles()[..], [region] if region.outcome == Outcome::LeftAlone)
+        );
         store.save(a, chunk_with(sand()), 0);
         assert_eq!(store.flush(), 0);
         assert_eq!(std::fs::read(&path).unwrap(), newer);

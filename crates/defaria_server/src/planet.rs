@@ -23,7 +23,7 @@ use crate::{
     food::Eating,
     inventory::player::{KeepSavedPlayer, LeftPlayer, LeftPlayers, Saved, saved_player},
     mining::SwitchTools,
-    save::player::{self as file, PlayerFile},
+    save::player as file,
     server::{Connection, Joining, ReceiveSystems, movement::PlayerInputs, replication::Interest},
 };
 use defaria_core::{
