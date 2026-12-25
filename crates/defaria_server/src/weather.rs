@@ -5,7 +5,7 @@
 //! in `world.json5` beside the time (`day`), sent to every client when
 //! it changes and as they join, and read and set by the `weather`
 //! command ([`report`], [`set`]). What rain does to the world is
-//! `fluid::rain`.
+//! `fluid::soak`, and to lava `fluid::rain`.
 
 use bevy::prelude::*;
 
@@ -173,6 +173,8 @@ mod tests {
             strength: 0.5..=1.0,
             gloom: 0.5,
             sound: None,
+            puddles: None,
+            hollows: None,
             look: RainLook::default(),
         });
         content

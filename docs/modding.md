@@ -3289,6 +3289,17 @@ weather: {
   strength: [0.4, 1],               // how hard a rain falls: from, to (each more than 0, at most 1)
   gloom: 0.55,                      // optional: how much the heaviest rain greys and darkens the sky, 0 (default) to 1
   sound: "loops/rain",              // optional: the rain's sound, looped while it rains
+  // Optional: the puddles it leaves on level ground.
+  puddles: {
+    cover: 0.12,                    // the share of the level ground under them at the most, more than 0 to 1
+    after: 0.15,                    // how much rain covers that much, in blocks deep, 0.001 to 10
+    spacing: 7,                     // about how far apart they are, in blocks, 2 to 64
+  },
+  // Optional: how it gathers in hollows, dips walled in all round.
+  hollows: {
+    depth: 0.5,                     // how deep it fills one, in blocks: at least the fluid's `film`, at most 1
+    floor: 64,                      // the most blocks its floor may have (64 is 8 by 8), 1 to 256
+  },
   // Optional, as is each of these: how the rain looks falling.
   look: {
     color: "#b8c7e6",               // a streak's, in full daylight; default a pale tint of the fluid's `view` colour
@@ -3305,22 +3316,30 @@ the look: how much falls is `rate`'s.
 
 What the world's weather is now, and when it next changes, is saved
 with it (`docs/world-format.md`); the same world plays the same weather
-every time. Rain falls as real fluid, around each player: drops of
-`fluid`, `rate` times the rain's strength a second on each column under
-open sky, land on whatever's highest in the column (the ground, a roof,
-a puddle), falling through leaves and what nothing collides with (a
-torch, a flower). They stay only where they'd come to rest: on level
-ground, more than two steps from anywhere lower, as a film too thin to
-spread (less than the fluid's `film`), and on the floor of a hollow of
-at most 64 voxels (8 by 8, say), which fills up to a block deep. Slabs, stairs
-and other blocks that take part of their voxel hold none, nor wall a
-hollow in, nor does the ground within two steps of them. The rest (on a
-slope, a pond, the sea) soaks away. Films dry up as any do, though less
-the harder it rains (not at all in the heaviest). What rain makes is counted: the `fluids` command says it,
-as `made: rained`. While it rains the sky and sky light grey and darken
-by `gloom` times its strength, the star, moons, planets and stars fade
-behind the clouds, and raindrops fall around the camera. Its `sound` loops while
-it rains, as loud as the rain is hard, and quieter under cover: as
+every time.
+
+What rain leaves lying is real fluid, and goes by how much has fallen on
+the whole planet, so it's the same wherever anyone stood. `rate` times the
+rain's strength, a second, makes the land wetter; it dries again at the
+fluid's `evaporation`, slower at night and in the rain. Under open sky
+(rain falls through leaves, and what nothing collides with, such as a
+torch or a flower):
+
+- `puddles` spread over level ground, more than two steps from anywhere
+  lower, and shrink as it dries: patches of a film just too thin to
+  spread (less than the fluid's `film`), the same ones each time.
+- `hollows` rise by as much as has fallen, up to `depth`. They don't dry
+  up, and what's taken from one comes back only as more rain falls.
+
+Slabs, stairs and other blocks that take part of their voxel hold none,
+nor wall a hollow in, nor does the ground within two steps of them. On
+slopes, ponds and the sea, rain soaks away. On a fluid it reacts with
+(lava), it lands as drops, near players. What rain makes is counted: the
+`fluids` command says it, as `made: rained`.
+
+While it rains the sky and sky light grey and darken by `gloom` times its
+strength, the star, moons, planets and stars fade behind the clouds, and
+raindrops fall around the camera. Its `sound` loops while it rains, as loud as the rain is hard, and quieter under cover: as
 loud as the sky light at the eyes is of full, but at least 0.3 under a
 roof with open sky within 12 blocks above, and silent deeper under
 cover than that.

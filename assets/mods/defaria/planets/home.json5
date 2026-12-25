@@ -55,6 +55,11 @@
     wet: [180, 600],
     strength: [0.4, 1],
     gloom: 0.55,
+    // Puddles over up to an eighth of the level ground, after five minutes
+    // of the heaviest rain; gone about ten minutes into a dry day.
+    puddles: { cover: 0.12, after: 0.15, spacing: 7 },
+    // Dips swell, but only halfway.
+    hollows: { depth: 0.5, floor: 64 },
     // Heard while it rains, quieter under cover.
     sound: "loops/rain",
     // Thin pale streaks, falling fast.

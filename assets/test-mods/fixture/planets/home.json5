@@ -57,6 +57,8 @@
     strength: [1, 1],
     gloom: 0.5,
     sound: "rain",
+    puddles: { cover: 0.25, after: 0.1, spacing: 6 },
+    hollows: { depth: 0.5, floor: 64 },
   },
   // Plains, rolling hills everywhere, and away from the start, lowlands,
   // plateaus and mountains. Each curve's knots are [x, y, slope].

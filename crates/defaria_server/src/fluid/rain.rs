@@ -1,18 +1,13 @@
-//! Rain: while it's raining (`weather::Weather`), drops of the planet's
-//! rain fluid (`weather` in its `planets/` file, a `Climate`) land on
-//! the ground under open sky around each player, as much as its `rate`
-//! and the rain's strength say. That's fluid made from nothing, so it's
-//! counted ([`FluidStats::rained`]), as evaporation counts what it takes.
+//! Rain on fluids it reacts with (lava): while it's raining
+//! (`weather::Weather`), drops of the planet's rain fluid (`weather` in its
+//! `planets/` file, a `Climate`) fall around each player, as much as its
+//! `rate` and the rain's strength say, and those that touch one land and
+//! react with it, however little there is of it. That's fluid made from
+//! nothing, so it's counted ([`FluidStats::rained`]). The rest are let go,
+//! made and counted nowhere: what rain leaves lying on the land is
+//! [`soak`](super::soak)'s.
 //!
-//! A drop stays only where it would come to rest (see [`puddle`]): as a
-//! film on level ground, too thin to spread, or on the floor of a hollow,
-//! which fills a block deep. What lands anywhere else (a slope, beside an
-//! edge, a pond, the sea), and what a film or a hollow has no more room
-//! for, is let go, made and counted nowhere: it soaks into the ground. So
-//! rain leaves almost nothing for flow to do, however hard and long it
-//! rains.
-//!
-//! Rain falls only within [`RainSettings::radius`] of a player (as hard
+//! They fall only within [`RainSettings::radius`] of a player (as hard
 //! where two players' squares overlap as anywhere), a drop
 //! ([`RainSettings::drop`]) at a time on a column picked at random, and
 //! never more than [`MAX_DROPS_PER_TICK`] a tick.
@@ -21,16 +16,15 @@
 //! (or, where it is, on the voxel above it) under open sky: the voxel
 //! above the first thing in the column has full sky light. It falls
 //! through what nothing collides with (a torch, a tuft) and through
-//! leaves, onto the ground under them. On a fluid it reacts with (lava),
-//! it lands however little there is of it. Only loaded chunks are
+//! leaves, onto the ground under them. Only loaded chunks are
 //! searched, from a few chunks above the player down to well below it.
 
 use bevy::prelude::*;
 
 use super::{
     FluidStats, WorldCells,
-    flow::{AROUND, Cell, CellView},
-    puddle::{self, Rest},
+    flow::CellView,
+    soak::{lies_on, touches_reacting},
 };
 use defaria_core::{
     content::{BlockState, Content, FULL_FLUID, MAX_LIGHT},
@@ -45,7 +39,7 @@ use defaria_core::{
 /// The most drops that land in one fixed tick, all players together.
 pub const MAX_DROPS_PER_TICK: usize = 64;
 /// How many chunks above a player's a drop's column is searched from.
-const CHUNKS_ABOVE: i32 = 8;
+pub(super) const CHUNKS_ABOVE: i32 = 8;
 /// How many chunks below a player's it's searched down to.
 const CHUNKS_BELOW: i32 = 24;
 
@@ -75,9 +69,9 @@ impl Default for RainSettings {
 pub struct Rainfall {
     owed: f64,
     dice: u64,
-    /// Where rain has landed on a fluid it reacts with, or made a hollow's
-    /// fluid deep enough to level, for [`wake_rained`] to wake flow around.
-    wake: Vec<IVec3>,
+    /// Where rain has landed on a fluid it reacts with, or raised a
+    /// hollow's, for [`wake_rained`] to wake flow around.
+    pub(super) wake: Vec<IVec3>,
 }
 
 impl Default for Rainfall {
@@ -157,83 +151,65 @@ pub(super) fn rain(
         if earlier {
             continue;
         }
-        let Some(landing) = landing(column, player.y, &content, &map, &lights, &cells.voxels)
-        else {
+        let near = player.y.div_euclid(CHUNK_SIZE as i32);
+        let Some(landed) = landing(
+            column,
+            searched(column, near, &map),
+            &content,
+            &map,
+            &lights,
+            &cells.voxels,
+        ) else {
             continue;
         };
-        let landed = fall_onto(
+        stats.rained += u64::from(fall_onto(
             &mut cells,
-            &content,
-            landing,
+            landed,
             climate.fluid,
             settings.drop,
             &mut rainfall.wake,
-        );
-        stats.rained += u64::from(landed);
+        ));
     }
 }
 
-/// Puts a drop, `amount` of `kind`, where it lands: on whatever's in the
-/// voxel at `landing`, as much of it as stays there (see [`puddle`]).
-/// Returns how much that is. It's written as flow writes, so the chunks
-/// it's drawn in are redrawn and resent within flow's budget, not at once.
-/// Flow is woken around it (`wake`, by [`wake_rained`]) only if it has
-/// something to do: it's in a hollow, deep enough to level, or touches a
-/// fluid it reacts with (lava).
+/// The heights a drop on `column` falls through near chunk height `near`,
+/// from the highest chunk loaded there.
+fn searched(column: IVec2, near: i32, map: &ChunkMap) -> impl Iterator<Item = i32> + use<> {
+    let size = CHUNK_SIZE as i32;
+    let chunk = column.div_euclid(IVec2::splat(size));
+    let top = (near - CHUNKS_BELOW..=near + CHUNKS_ABOVE)
+        .rev()
+        .find(|&y| {
+            map.get(ChunkCoord(IVec3::new(chunk.x, y, chunk.y)))
+                .is_some()
+        });
+    let bottom = (near - CHUNKS_BELOW) * size;
+    top.into_iter()
+        .flat_map(move |top| (bottom..(top + 1) * size).rev())
+}
+
+/// Puts a drop, `amount` of `kind`, on the voxel at `landed`, if it touches
+/// a fluid it reacts with there. Returns how much of it landed. It's
+/// written as flow writes, so the chunks it's drawn in are redrawn and
+/// resent within flow's budget, not at once, and flow is woken around it
+/// (`wake`, by [`wake_rained`]) to react.
 fn fall_onto(
     cells: &mut WorldCells,
-    content: &Content,
-    landing: IVec3,
+    landed: IVec3,
     kind: BlockState,
     amount: u16,
     wake: &mut Vec<IVec3>,
 ) -> u16 {
-    // Into what's there, if it has room for rain (a puddle), or onto it (the
-    // ground, or a puddle in a hollow that's full to the voxel's top).
-    let has_room = |pos: IVec3| {
-        cells
-            .voxels
-            .room_for(pos, kind)
-            .is_some_and(|room| room > 0)
-    };
-    let pos = if has_room(landing) {
-        landing
-    } else {
-        landing + IVec3::Y
-    };
-    // Out of the simulation's reach, it couldn't react or level.
-    if cells.cell(pos).is_none() {
+    let pos = lies_on(landed, kind, &cells.voxels);
+    // (Out of the simulation's reach, it couldn't react.)
+    if cells.cell(pos).is_none() || !touches_reacting(&*cells, kind, pos) {
         return 0;
     }
-    let reacts = (AROUND.iter())
-        .filter_map(|&offset| match cells.cell(pos + offset)? {
-            Cell::Fluid(other, ..) => Some(other),
-            _ => None,
-        })
-        .any(|other| content.reaction(kind, other).is_some());
-    let film = (content.state(kind).fluid.as_ref()).map_or(0, |fluid| fluid.film);
     let held = cells.voxels.fluid_amount(pos);
-    let most = if reacts {
-        FULL_FLUID
-    } else {
-        match puddle::rest(&*cells, kind, pos) {
-            Some(Rest::Hollow) => FULL_FLUID,
-            // Once, so the films of a sheet start as deep as each other,
-            // and give flow nothing to level.
-            Some(Rest::Film) if held == 0 => film.saturating_sub(1),
-            Some(Rest::Film) | None => 0,
-        }
-    };
-    let added = amount
-        .min(most.saturating_sub(held))
-        .min(cells.voxels.room_for(pos, kind).unwrap_or(0));
-    if added == 0 {
-        return 0;
-    }
-    cells
-        .voxels
-        .flow_fluid(pos, VoxelFluid::of(kind, held + added));
-    if reacts || held + added >= film {
+    let added = amount.min(cells.voxels.room_for(pos, kind).unwrap_or(0));
+    if added > 0 {
+        let fluid = VoxelFluid::of(kind, held + added);
+        cells.voxels.flow_fluid(pos, fluid);
         wake.push(pos);
     }
     added
@@ -254,54 +230,43 @@ pub(super) fn wake_rained(
     }
 }
 
-/// Where a drop on `column` lands: the highest voxel in it that isn't
-/// empty air and doesn't let rain through, if the first thing it meets
-/// from above (that or what it fell through) has full sky light above
-/// it. Rain falls through what nothing collides with (a torch, a tuft)
-/// and through what dims light without stopping it (leaves), so it
-/// lands on the ground under them. None if the column isn't loaded near
-/// `height`, or is under something.
-fn landing(
+/// Where a drop on `column` lands, falling through the voxels at
+/// `heights`, from the highest: the first that isn't empty air and doesn't
+/// let rain through, if the first thing it meets from above (that or what
+/// it fell through) has full sky light above it. Rain falls through what
+/// nothing collides with (a torch, a tuft) and through what dims light
+/// without stopping it (leaves), so it lands on the ground under them.
+/// None if one of them isn't loaded, or it's under something.
+pub(super) fn landing(
     column: IVec2,
-    height: i32,
+    heights: impl IntoIterator<Item = i32>,
     content: &Content,
     map: &ChunkMap,
     lights: &Query<&ChunkLight>,
     voxels: &Voxels,
 ) -> Option<IVec3> {
-    let size = CHUNK_SIZE as i32;
-    let near = height.div_euclid(size);
-    let chunk_of =
-        |y: i32| ChunkCoord(IVec3::new(column.x, y, column.y).div_euclid(IVec3::splat(size)));
-    let top = (near - CHUNKS_BELOW..=near + CHUNKS_ABOVE)
-        .rev()
-        .find(|&y| map.get(chunk_of(y * size)).is_some())?;
     let open_sky = |pos: IVec3| {
         let (coord, local) = ChunkCoord::split(pos);
         map.get(coord)
             .and_then(|entity| lights.get(entity).ok())
             .is_some_and(|light| light.at(local).get(SKY) == MAX_LIGHT)
     };
-    let bottom = (near - CHUNKS_BELOW) * size;
     let mut met = false;
-    let mut y = top * size + size - 1;
-    while y >= bottom {
+    for y in heights {
         let pos = IVec3::new(column.x, y, column.y);
         let (block, fluid) = voxels.get_with_fluid(pos)?;
-        if block != BlockState::AIR || fluid.is_some() {
-            // The first thing in the column must be under open sky.
-            if !met && !open_sky(pos + IVec3::Y) {
-                return None;
-            }
-            met = true;
-            let state = content.state(block);
-            let lets_through =
-                fluid.is_none() && (state.collision.is_empty() || state.light_filter > 0);
-            if !lets_through {
-                return Some(pos);
-            }
+        if block == BlockState::AIR && fluid.is_none() {
+            continue;
         }
-        y -= 1;
+        // The first thing in the column must be under open sky.
+        if !met && !open_sky(pos + IVec3::Y) {
+            return None;
+        }
+        met = true;
+        let state = content.state(block);
+        if fluid.is_some() || !(state.collision.is_empty() || state.light_filter > 0) {
+            return Some(pos);
+        }
     }
     None
 }
@@ -334,6 +299,8 @@ mod tests {
             strength: 1.0..=1.0,
             gloom: 0.0,
             sound: None,
+            puddles: None,
+            hollows: None,
             look: RainLook::default(),
         });
         content
@@ -434,147 +401,28 @@ mod tests {
         app.world().resource::<FluidStats>().rained
     }
 
-    /// Rain lands on the floor under open sky, a film at the most, and every
-    /// drop of it that stays is counted.
+    /// The first drop on lava reacts with it, though it's thinner than a
+    /// film: it boils off, turning the lava to stone.
     #[test]
-    fn rain_adds_counted_water() {
-        let mut app = app(1.0, IVec3::new(8, 3, 8), 4);
-        insert_chunk(&mut app, IVec3::ZERO, floor(&[], None));
-        run(&mut app, 5.0);
-        let (total, voxels) = water(&app);
-        // 0.01 a second on each of 81 columns, for about 5 seconds, less
-        // what fell on a column that had its film already.
-        assert!((2000..=4000).contains(&total), "{total}");
-        assert_eq!(total, rained(&app));
-        for (pos, amount) in &voxels {
-            assert_eq!(pos.y, 3, "on the floor: {pos}");
-            // Around the player, and no further: a film doesn't spread.
-            assert!(
-                (4..=12).contains(&pos.x) && (4..=12).contains(&pos.z),
-                "{pos}"
-            );
-            assert_eq!(*amount, 50, "a drop, and no more, at {pos}");
-        }
-    }
-
-    /// How thick the fixture's water has to be to spread.
-    fn film() -> u16 {
-        let water = fixture().state(block("water"));
-        water.fluid.as_ref().unwrap().film
-    }
-
-    /// Rain on a hillside (steps a block high, some wide enough to hold a
-    /// film) never gives flow anything to do, however long it falls, and
-    /// stays only on the wide steps, back from their edges.
-    #[test]
-    fn rain_on_a_hillside_never_flows() {
-        let mut chunk = Chunk::filled(BlockState::AIR);
-        let mut light = ChunkLight::default();
-        // Steps down towards the east: a wide one, then narrow ones.
-        let height = |x: i32| if x < 8 { 8 } else { 8 - (x - 6) / 2 };
-        for x in 0..16 {
-            for z in 0..16 {
-                for y in 0..16 {
-                    let at = IVec3::new(x, y, z);
-                    if y <= height(x) {
-                        chunk.set(x as usize, y as usize, z as usize, block("stone"));
-                    } else {
-                        light.set_at(at, Light::new(MAX_LIGHT, [0; 3]));
-                    }
-                }
-            }
-        }
-        let mut app = app(1.0, IVec3::new(8, 9, 8), 7);
+    fn the_first_drop_on_lava_reacts() {
+        // On one column, a drop every five seconds.
+        let pool = IVec3::new(8, 2, 8);
+        let mut app = app(1.0, IVec3::new(8, 3, 8), 0);
+        let (mut chunk, light) = floor(&[], None);
+        chunk.set(8, 2, 8, BlockState::AIR);
+        chunk.fill_fluid_at(pool, block("lava"));
         insert_chunk(&mut app, IVec3::ZERO, (chunk, light));
-        for second in 0..60 {
-            run(&mut app, 1.0);
-            let active = app.world().resource::<FluidSim>().sim.active();
-            assert_eq!(active, 0, "after {second} seconds");
-        }
-        let (total, voxels) = water(&app);
-        assert!(total > 0);
-        assert_eq!(total, rained(&app));
-        for (pos, amount) in voxels {
-            assert!(pos.y == 9 && pos.x < 6, "back from the edge: {pos}");
-            assert!(amount < film(), "{amount} at {pos}");
-        }
-    }
-
-    /// No rain lands under a roof, or when it isn't raining, or on a
-    /// planet where it never does.
-    #[test]
-    fn rain_falls_only_from_open_sky() {
-        let roof: Vec<IVec2> = (0..16)
-            .flat_map(|x| (0..16).map(move |z| IVec2::new(x, z)))
-            .collect();
-        let mut app = app(1.0, IVec3::new(8, 3, 8), 4);
-        insert_chunk(&mut app, IVec3::ZERO, floor(&roof, None));
-        run(&mut app, 3.0);
-        // On the roof, but never under it.
-        let (_, voxels) = water(&app);
-        assert!(voxels.iter().all(|(pos, _)| pos.y == 6), "{voxels:?}");
-        assert!(rained(&app) > 0);
-
-        let mut dry = app_with_floor(0.0);
-        run(&mut dry, 3.0);
-        assert_eq!(rained(&dry), 0);
-
-        let mut never = app_with_floor(1.0);
-        never
-            .world_mut()
-            .resource_mut::<Content>()
-            .planets
-            .first_mut()
-            .unwrap()
-            .weather = None;
-        run(&mut never, 3.0);
-        assert_eq!(rained(&never), 0);
-    }
-
-    fn app_with_floor(strength: f32) -> App {
-        let mut app = app(strength, IVec3::new(8, 3, 8), 4);
-        insert_chunk(&mut app, IVec3::ZERO, floor(&[], None));
-        app
-    }
-
-    /// Rain falling into a hollow collects there: the drops add up until
-    /// there's enough to spread, and the puddle levels across its floor.
-    #[test]
-    fn rain_fills_a_hollow() {
-        let middle = IVec2::new(8, 8);
-        let mut app = app(1.0, IVec3::new(8, 3, 8), 1);
-        insert_chunk(&mut app, IVec3::ZERO, floor(&[], Some(middle)));
-        // 0.01 a second on 9 columns: a ninth of a block deep in about
-        // 11 seconds, over the hollow's floor.
-        run(&mut app, 30.0);
-        let (total, voxels) = water(&app);
-        assert_eq!(total, rained(&app));
-        assert!(total > 2000, "{total}");
-        let floor: Vec<u16> = voxels
-            .iter()
-            .filter(|(pos, _)| pos.y == 1)
-            .map(|(_, amount)| *amount)
-            .collect();
-        assert_eq!(floor.len(), 9, "the whole floor is wet: {voxels:?}");
-        let (low, high) = (floor.iter().min().unwrap(), floor.iter().max().unwrap());
-        assert!(high - low <= 60, "level: {floor:?}");
-        // It all stayed in the hollow.
-        assert!(voxels.iter().all(|(pos, _)| pos.y <= 2), "{voxels:?}");
-    }
-
-    /// A hollow's floor fills a block deep and no further, though there's
-    /// room over it: what lands on it then would lie on water.
-    #[test]
-    fn a_hollow_fills_a_block_deep() {
-        let mut app = app(1.0, IVec3::new(8, 3, 8), 1);
-        insert_chunk(&mut app, IVec3::ZERO, floor(&[], Some(IVec2::new(8, 8))));
-        // 9 blocks of room, at 0.09 a second, and as much again.
-        run(&mut app, 200.0);
-        let full = 9 * u64::from(FULL_FLUID);
-        let (total, voxels) = water(&app);
-        assert!(voxels.iter().all(|(pos, _)| pos.y == 1), "{voxels:?}");
-        assert_eq!((total, rained(&app)), (full, full));
-        assert_eq!(app.world().resource::<FluidSim>().sim.active(), 0);
+        run(&mut app, 7.0);
+        assert_eq!(rained(&app), 50, "one drop");
+        assert_eq!(water(&app), (0, vec![]), "no water, and no lava");
+        let stats = app.world().resource::<FluidStats>();
+        assert_eq!(stats.reacted, u64::from(FULL_FLUID) + 50);
+        let entity = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(IVec3::ZERO));
+        let chunk = app.world().get::<Chunk>(entity.unwrap()).unwrap();
+        assert_eq!(chunk.at(pool), block("stone"));
     }
 
     /// Rain lands nowhere in chunks out of the simulation's reach, not even
@@ -601,119 +449,8 @@ mod tests {
             let before = held(&app);
             run(&mut app, 5.0);
             assert_eq!(held(&app), before, "{frozen}");
-            assert!(rained(&app) > 0, "it rains in the other");
+            // (On the lava, if that's in reach.)
+            assert_eq!(rained(&app) > 0, frozen == IVec3::X);
         }
-    }
-
-    /// Rain on the sea, full water at its surface just under its level
-    /// (12 on the fixture's planet), is let go.
-    #[test]
-    fn rain_on_the_sea_is_let_go() {
-        let water = block("water");
-        let mut chunk = Chunk::filled(BlockState::AIR);
-        let mut light = ChunkLight::default();
-        for x in 0..16 {
-            for z in 0..16 {
-                for y in 0..10 {
-                    chunk.set(x, y, z, block("stone"));
-                }
-                for y in 10..12 {
-                    chunk.fill_fluid_at(IVec3::new(x as i32, y, z as i32), water);
-                }
-                for y in 12..16 {
-                    light.set_at(
-                        IVec3::new(x as i32, y, z as i32),
-                        Light::new(MAX_LIGHT, [0; 3]),
-                    );
-                }
-            }
-        }
-        let mut app = app(1.0, IVec3::new(8, 12, 8), 4);
-        insert_chunk(&mut app, IVec3::ZERO, (chunk, light));
-        run(&mut app, 3.0);
-        assert_eq!(rained(&app), 0);
-    }
-
-    /// The first drop on lava reacts with it, though it's thinner than a
-    /// film: it boils off, turning the lava to stone.
-    #[test]
-    fn the_first_drop_on_lava_reacts() {
-        // On one column, a drop every five seconds.
-        let pool = IVec3::new(8, 2, 8);
-        let mut app = app(1.0, IVec3::new(8, 3, 8), 0);
-        let (mut chunk, light) = floor(&[], None);
-        chunk.set(8, 2, 8, BlockState::AIR);
-        chunk.fill_fluid_at(pool, block("lava"));
-        insert_chunk(&mut app, IVec3::ZERO, (chunk, light));
-        run(&mut app, 7.0);
-        assert_eq!(rained(&app), 50, "one drop");
-        assert_eq!(water(&app), (0, vec![]), "no water, and no lava");
-        let stats = app.world().resource::<FluidStats>();
-        assert_eq!(stats.reacted, u64::from(FULL_FLUID) + 50);
-        let entity = app
-            .world()
-            .resource::<ChunkMap>()
-            .get(ChunkCoord(IVec3::ZERO));
-        let chunk = app.world().get::<Chunk>(entity.unwrap()).unwrap();
-        assert_eq!(chunk.at(pool), block("stone"));
-    }
-
-    /// Rain falls through leaves and what nothing collides with (a
-    /// daisy) to the ground, but not through glass.
-    #[test]
-    fn rain_falls_through_leaves_and_plants_but_not_glass() {
-        let (mut chunk, light) = floor(&[], None);
-        // A sheet of leaves over the west half, daisies under it and in
-        // the east, and a glass roof over a quarter, big enough for films
-        // to stay on its middle.
-        for x in 0..16 {
-            for z in 0..16 {
-                chunk.set(x, 3, z, block("daisy"));
-                if x < 8 {
-                    chunk.set(x, 6, z, block("leaves"));
-                }
-                if x >= 8 && z >= 8 {
-                    chunk.set(x, 6, z, block("glass"));
-                }
-            }
-        }
-        let mut app = app(1.0, IVec3::new(8, 3, 8), 7);
-        insert_chunk(&mut app, IVec3::ZERO, (chunk, light));
-        run(&mut app, 3.0);
-        let (total, voxels) = water(&app);
-        assert!(total > 0);
-        assert_eq!(total, rained(&app));
-        // On the ground under the leaves and daisies, and on the glass,
-        // never on the leaves or under the glass.
-        let on = |y: i32| voxels.iter().filter(move |(pos, _)| pos.y == y);
-        assert!(on(3).any(|(pos, _)| pos.x < 8), "under the leaves");
-        assert!(on(7).count() > 0, "on the glass");
-        assert!(on(7).all(|(pos, _)| pos.x >= 8 && pos.z >= 8));
-        assert!(voxels.iter().all(|(pos, _)| pos.y == 3 || pos.y == 7));
-        assert!(
-            !on(3).any(|(pos, _)| pos.x >= 8 && pos.z >= 8),
-            "under the glass"
-        );
-    }
-
-    /// Two players together get the rain one would: it doesn't fall
-    /// twice as hard between them.
-    #[test]
-    fn rain_is_as_hard_however_many_stand_together() {
-        let rained_with = |players: usize| {
-            let mut app = app_with_floor(1.0);
-            for _ in 1..players {
-                app.world_mut().spawn((
-                    Player::default(),
-                    Transform::from_translation(Vec3::new(8.5, 3.5, 8.5)),
-                ));
-            }
-            run(&mut app, 5.0);
-            rained(&app)
-        };
-        let (one, two) = (rained_with(1), rained_with(2));
-        assert!(one > 0);
-        let ratio = two as f64 / one as f64;
-        assert!((0.8..1.25).contains(&ratio), "{one} {two}");
     }
 }

@@ -8,9 +8,9 @@ use std::ops::RangeInclusive;
 use bevy::prelude::*;
 
 use super::{
-    BlockState,
+    BlockState, FULL_FLUID,
     bake::hex_color,
-    schema::{RainLookDef, WeatherDef},
+    schema::{HollowsDef, PuddlesDef, RainLookDef, WeatherDef},
 };
 use crate::network::TICKS_PER_SECOND;
 
@@ -37,6 +37,26 @@ pub struct RainLook {
     pub count: usize,
 }
 
+/// The puddles rain leaves on a planet's level ground, baked.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Puddles {
+    /// The share of the level ground under them at the most.
+    pub cover: f32,
+    /// How much rain, in blocks deep, it takes to cover that.
+    pub after: f64,
+    /// About how far apart they are, in blocks.
+    pub spacing: f32,
+}
+
+/// How rain gathers in a planet's hollows, baked.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hollows {
+    /// How deep rain fills one, in thousandths of a block.
+    pub depth: u16,
+    /// The most voxels its floor may have.
+    pub floor: usize,
+}
+
 /// A planet's weather, baked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Climate {
@@ -56,6 +76,10 @@ pub struct Climate {
     /// The rain's sound, looped while it rains, by its index in
     /// [`Content::sounds`](super::Content::sounds).
     pub sound: Option<u32>,
+    /// The puddles it leaves, if any.
+    pub puddles: Option<Puddles>,
+    /// How it gathers in hollows, if it does.
+    pub hollows: Option<Hollows>,
     /// How the rain looks falling.
     pub look: RainLook,
 }
@@ -127,12 +151,63 @@ fn bake_look(def: &RainLookDef, view_color: Color) -> Result<RainLook, String> {
     })
 }
 
+fn bake_puddles(def: &PuddlesDef) -> Result<Puddles, String> {
+    let &PuddlesDef {
+        cover,
+        after,
+        spacing,
+    } = def;
+    if !(cover > 0.0 && cover <= 1.0) {
+        return Err(format!(
+            "`weather.puddles.cover` of {cover}: it's more than 0 and at most 1"
+        ));
+    }
+    if !(0.001..=10.0).contains(&after) {
+        return Err(format!(
+            "`weather.puddles.after` of {after}: it's 0.001 to 10 blocks of rain"
+        ));
+    }
+    if !(2.0..=64.0).contains(&spacing) {
+        return Err(format!(
+            "`weather.puddles.spacing` of {spacing}: it's 2 to 64 blocks"
+        ));
+    }
+    Ok(Puddles {
+        cover: cover as f32,
+        after,
+        spacing: spacing as f32,
+    })
+}
+
+/// Bakes `hollows`, for rain that's a film under `film` deep: less than
+/// that wouldn't gather, but dry up as films do.
+fn bake_hollows(def: &HollowsDef, film: u16) -> Result<Hollows, String> {
+    let &HollowsDef { depth, floor } = def;
+    let units = (depth * f64::from(FULL_FLUID)).round();
+    if !(units >= f64::from(film.max(1)) && depth <= 1.0) {
+        return Err(format!(
+            "`weather.hollows.depth` of {depth}: it's at least the fluid's `film` and at most 1"
+        ));
+    }
+    if !(1..=256).contains(&floor) {
+        return Err(format!(
+            "`weather.hollows.floor` of {floor}: it's 1 to 256 blocks"
+        ));
+    }
+    Ok(Hollows {
+        depth: units as u16,
+        floor,
+    })
+}
+
 /// Bakes a planet's `weather`, its rain being `fluid`, which is
-/// `view_color` from inside, and sounding like `sound`.
+/// `view_color` from inside and spreads from `film` deep, and sounding
+/// like `sound`.
 pub fn bake_climate(
     def: &WeatherDef,
     fluid: BlockState,
     view_color: Color,
+    film: u16,
     sound: Option<u32>,
 ) -> Result<Climate, String> {
     if !(def.rate > 0.0 && def.rate <= MAX_RATE) {
@@ -169,6 +244,10 @@ pub fn bake_climate(
         strength: soft as f32..=hard as f32,
         gloom: def.gloom as f32,
         sound,
+        puddles: def.puddles.as_ref().map(bake_puddles).transpose()?,
+        hollows: (def.hollows.as_ref())
+            .map(|hollows| bake_hollows(hollows, film))
+            .transpose()?,
         look: bake_look(&def.look, view_color)?,
     })
 }
@@ -190,13 +269,22 @@ mod tests {
             strength: [0.5, 1.0],
             gloom: 0.4,
             sound: None,
+            puddles: Some(PuddlesDef {
+                cover: 0.2,
+                after: 0.1,
+                spacing: 8.0,
+            }),
+            hollows: Some(HollowsDef {
+                depth: 0.5,
+                floor: 64,
+            }),
             look: RainLookDef::default(),
         }
     }
 
     #[test]
     fn spells_and_strengths_are_picked_between_their_two() {
-        let climate = bake_climate(&def(), BlockState::AIR, Color::BLACK, None).unwrap();
+        let climate = bake_climate(&def(), BlockState::AIR, Color::BLACK, 62, None).unwrap();
         assert_eq!(climate.dry, 1200..=2400);
         assert_eq!(climate.spell(false, 0.0), 1200);
         assert_eq!(climate.spell(false, 1.0), 2400);
@@ -211,7 +299,7 @@ mod tests {
             let mut def = def();
             change(&mut def);
             assert_eq!(
-                bake_climate(&def, BlockState::AIR, Color::BLACK, None).unwrap_err(),
+                bake_climate(&def, BlockState::AIR, Color::BLACK, 62, None).unwrap_err(),
                 error
             );
         };
@@ -230,6 +318,26 @@ mod tests {
              more than the second",
         );
         fails(|def| def.gloom = 2.0, "`weather.gloom` of 2: it's 0 to 1");
+        fails(
+            |def| def.puddles.as_mut().unwrap().cover = 0.0,
+            "`weather.puddles.cover` of 0: it's more than 0 and at most 1",
+        );
+        fails(
+            |def| def.puddles.as_mut().unwrap().after = 0.0,
+            "`weather.puddles.after` of 0: it's 0.001 to 10 blocks of rain",
+        );
+        fails(
+            |def| def.puddles.as_mut().unwrap().spacing = 1.0,
+            "`weather.puddles.spacing` of 1: it's 2 to 64 blocks",
+        );
+        fails(
+            |def| def.hollows.as_mut().unwrap().depth = 0.06,
+            "`weather.hollows.depth` of 0.06: it's at least the fluid's `film` and at most 1",
+        );
+        fails(
+            |def| def.hollows.as_mut().unwrap().floor = 0,
+            "`weather.hollows.floor` of 0: it's 1 to 256 blocks",
+        );
         fails(
             |def| def.look.color = Some("wet".into()),
             "`weather.look.color`: `wet` isn't a hex color",
@@ -254,7 +362,7 @@ mod tests {
     fn rain_looks_as_it_says_or_like_its_fluid() {
         let mut def = def();
         let look = |def: &WeatherDef| {
-            bake_climate(def, BlockState::AIR, Color::srgb(1.0, 0.0, 0.0), None)
+            bake_climate(def, BlockState::AIR, Color::srgb(1.0, 0.0, 0.0), 62, None)
                 .unwrap()
                 .look
         };

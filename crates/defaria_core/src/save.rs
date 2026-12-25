@@ -334,6 +334,7 @@ fn move_into_planet(folder: &Path, planet: &str, info: &WorldInfo) -> Result<(),
             planet: planet.into(),
             sea: info.sea,
             weather: info.weather,
+            soaked: None,
         }
         .write(&target)?;
     }
@@ -346,7 +347,7 @@ pub const PLANETS_DIR: &str = "planets";
 /// A planet's file, in its folder: [`PlanetInfo`].
 pub const PLANET_FILE: &str = "planet.json5";
 /// The `planet.json5` format this build writes.
-pub const PLANET_FORMAT: u32 = 1;
+pub const PLANET_FORMAT: u32 = 2;
 
 /// The planet a server app plays, of its world's (`defaria::planets`
 /// runs one app a planet). Without it, the world's own: the planet it
@@ -390,6 +391,10 @@ pub struct PlanetInfo {
     /// not yet played starts dry.
     #[serde(default)]
     pub weather: Option<crate::weather::Weather>,
+    /// How much rain its land has had (`weather::Soaked`), once it's been
+    /// played: one not yet played, or saved before format 2, has had none.
+    #[serde(default)]
+    pub soaked: Option<crate::weather::Soaked>,
 }
 
 impl PlanetInfo {
@@ -403,9 +408,15 @@ impl PlanetInfo {
                 .map_or(String::new(), |until| format!(", until: {until}"));
             format!("  weather: {{ rain: {}{until} }},\n", weather.rain)
         });
+        let soaked = self.soaked.map_or(String::new(), |soaked| {
+            format!(
+                "  soaked: {{ fallen: {:.6}, wet: {:.6} }},\n",
+                soaked.fallen, soaked.wet
+            )
+        });
         format!(
             "// A planet of a Defaria world. Its chunks are in regions/; see docs/world-format.md.\n\
-             {{\n  format: {},\n  planet: \"{}\",\n{sea}{weather}}}\n",
+             {{\n  format: {},\n  planet: \"{}\",\n{sea}{weather}{soaked}}}\n",
             self.format, self.planet
         )
     }
@@ -450,25 +461,29 @@ pub fn open_planet(world: &Path, planet: &str) -> Result<(PathBuf, PlanetInfo), 
         planet: planet.into(),
         sea: None,
         weather: None,
+        soaked: None,
     };
     info.write(&folder)?;
     Ok((folder, info))
 }
 
 /// Writes the `planet.json5` of `planet` in its `folder`, with its sea's
-/// balance and weather (the server's, as it saves), with `files`.
+/// balance, weather and how wet its land is (the server's, as it saves),
+/// with `files`.
 pub fn save_planet_info(
     files: &WorldFiles,
     folder: &Path,
     planet: &str,
     sea: i64,
     weather: crate::weather::Weather,
+    soaked: crate::weather::Soaked,
 ) {
     let info = PlanetInfo {
         format: PLANET_FORMAT,
         planet: planet.into(),
         sea: Some(sea),
         weather: Some(weather),
+        soaked: Some(soaked),
     };
     files.put(folder.join(PLANET_FILE), info.to_json5());
 }
@@ -914,7 +929,11 @@ mod tests {
             until: Some(20_000),
         };
         let files = WorldFiles::at_once();
-        save_planet_info(&files, &folder, "a:home", -6_789, rain);
+        let soaked = crate::weather::Soaked {
+            fallen: 1.25,
+            wet: 0.125,
+        };
+        save_planet_info(&files, &folder, "a:home", -6_789, rain, soaked);
         let (moon, _) = open_planet(&world, "b:moon").unwrap();
         save_planet_info(
             &files,
@@ -922,9 +941,11 @@ mod tests {
             "b:moon",
             5,
             crate::weather::Weather::default(),
+            crate::weather::Soaked::default(),
         );
         let (_, info) = open_planet(&world, "a:home").unwrap();
         assert_eq!((info.sea, info.weather), (Some(-6_789), Some(rain)));
+        assert_eq!(info.soaked, Some(soaked));
         let (_, info) = open_planet(&world, "b:moon").unwrap();
         assert_eq!(info.sea, Some(5));
         let played: Vec<String> = played_planets(&world)

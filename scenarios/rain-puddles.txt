@@ -1,0 +1,28 @@
+# Rain wets the land alike near the player and far: over the test mods'
+# land in heavy rain, puddles spread everywhere the view reaches, well past
+# the simulation's edge, and are there at once in land that loads after.
+# Run: cargo headless scenarios/rain-puddles.txt
+mods test-mods
+camera 8 75 8 0 -30                 # high over the start, looking north
+time set noon
+settle
+screenshot target/scenarios/rain-puddles/0-dry.png
+wait 1
+weather rain 1 40
+wait 1200                           # as wet as it gets, and a pass over all of it
+timing
+wait 1200
+timing
+screenshot target/scenarios/rain-puddles/1-near.png
+inspect FluidStats
+wait 1
+camera 8 75 -192 0 -30              # further than was simulated
+settle
+wait 60
+screenshot target/scenarios/rain-puddles/2-far.png
+wait 1
+camera 8 75 -900 0 -30              # further than was loaded
+settle
+wait 120
+screenshot target/scenarios/rain-puddles/3-loaded-after.png
+inspect FluidStats

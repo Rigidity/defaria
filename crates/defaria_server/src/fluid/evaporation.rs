@@ -19,7 +19,8 @@
 //! nothing that dims it. Films dry as much slower at night as the
 //! planet's daylight is dimmer (`day::daylight`), and as much slower
 //! in the rain as it's raining hard (`weather::Weather`): not at all in
-//! the heaviest.
+//! the heaviest. The puddles rain leaves stay until the land has dried
+//! that far ([`Soaking::keeps`]), so they go alike everywhere.
 
 use std::collections::VecDeque;
 
@@ -28,7 +29,7 @@ use bevy::{
     prelude::*,
 };
 
-use super::{FluidStats, FluidView, WorldCells, flow::Cell, flow::CellView};
+use super::{FluidStats, FluidView, WorldCells, flow::Cell, flow::CellView, soak::Soaking};
 use defaria_core::{
     content::{BlockState, Content, FULL_FLUID, Fluid, MAX_LIGHT},
     day::WorldTime,
@@ -194,6 +195,7 @@ pub(super) fn evaporate(
     mut cells: WorldCells,
     map: Res<ChunkMap>,
     lights: Query<&ChunkLight>,
+    soaking: Option<Res<Soaking>>,
 ) {
     let open_sky = |pos: IVec3| {
         let (coord, local) = ChunkCoord::split(pos + IVec3::Y);
@@ -211,7 +213,11 @@ pub(super) fn evaporate(
         let Some((kind, amount, fluid)) = film(&cells, &cells.content, pos) else {
             continue;
         };
-        if open_sky(pos) {
+        let had = (cells.voxels)
+            .chunk(ChunkCoord::split(pos).0)
+            .map_or_else(Default::default, |chunk| chunk.rain);
+        let kept = (soaking.as_ref()).is_some_and(|soaking| soaking.keeps(kind, pos, had));
+        if !kept && open_sky(pos) {
             let lost = films.lose(kind, fluid, speed).min(amount);
             stats.evaporated += lost as u64;
             if lost == amount {

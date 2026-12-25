@@ -3,19 +3,14 @@
 //! thin (see [`flow`](super::flow)), down a ledge at a time in ever
 //! thinner films, each a step of flow for every voxel around it. Rain
 //! that did that on every slope kept thousands of voxels flowing for as
-//! long as it fell (#616), so [`rain`](super::rain) lets it go instead:
-//! it soaks into the ground.
+//! long as it fell (#616), so [`soak`](super::soak) leaves it only here,
+//! where it gives flow nothing to do.
 
-use bevy::{platform::collections::HashSet, prelude::*};
+use bevy::{platform::collections::HashMap, prelude::*};
 
 use defaria_core::content::{BlockState, FULL_FLUID};
 
 use super::flow::{Cell, CellView, NEAR_SIDES, SIDES};
-
-/// The most voxels a hollow's floor may have (8 by 8, say): a dip with more
-/// is open ground. (To move into the planet's `weather`, see
-/// `docs/decisions.md`.)
-pub const MOST_HOLLOW: usize = 64;
 
 /// How rain stays where it's landed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,10 +22,114 @@ pub enum Rest {
     Hollow,
 }
 
+/// A hollow, as it was when it was found.
+#[derive(Debug)]
+pub struct Hollow {
+    /// The voxels of its floor.
+    pub floor: Vec<IVec3>,
+    /// How much of the fluid they held together.
+    pub held: u32,
+}
+
+/// Looks for hollows of one fluid, remembering what it's found: every
+/// voxel of a layer that `kind` could spread through is in the same
+/// hollow, or none, so a chunk's ground is looked over about once.
+/// (Rain filling a hollow changes none of it.)
+#[derive(Debug)]
+pub struct HollowSearch {
+    /// The most voxels a hollow's floor may have: a dip with more is open
+    /// ground.
+    floor: usize,
+    /// Which of `found` each voxel looked at is in, if any.
+    known: HashMap<IVec3, Option<usize>>,
+    found: Vec<Hollow>,
+    /// Whether a search found what would be a hollow, but for land beside
+    /// it that isn't loaded, so nobody can say yet.
+    pub cut_short: bool,
+}
+
+impl HollowSearch {
+    /// Finds hollows with at most `floor` voxels in theirs; none, if that's
+    /// 0.
+    pub fn new(floor: usize) -> Self {
+        Self {
+            floor,
+            known: HashMap::new(),
+            found: Vec::new(),
+            cut_short: false,
+        }
+    }
+
+    /// The hollow found to have `pos` in its floor, if one was.
+    pub fn at(&self, pos: IVec3) -> Option<&Hollow> {
+        self.found.get((*self.known.get(&pos)?)?)
+    }
+
+    /// Whether `pos`, which `kind` can lie in, is in a hollow: walled in on
+    /// its level, all round, within [`Self::floor`] voxels, none of which
+    /// `kind` could get away through.
+    fn holds(&mut self, cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
+        if self.floor == 0 {
+            return false;
+        }
+        if let Some(&known) = self.known.get(&pos) {
+            return known.is_some();
+        }
+        let mut seen = vec![pos];
+        let mut next = 0;
+        let mut unloaded = false;
+        let held = 'search: loop {
+            let Some(&at) = seen.get(next) else {
+                self.cut_short |= unloaded;
+                break !unloaded;
+            };
+            next += 1;
+            for beside in SIDES.map(|side| at + side) {
+                if seen.contains(&beside) {
+                    continue;
+                }
+                // (A hollow's whole floor is known at once, so one known
+                // that this reaches isn't in any.)
+                if self.known.contains_key(&beside) {
+                    break 'search false;
+                }
+                match side(cells, kind, beside) {
+                    Side::Wall => {}
+                    Side::Drop => break 'search false,
+                    Side::Unloaded => unloaded = true,
+                    Side::Ground if seen.len() >= self.floor => break 'search false,
+                    Side::Ground => seen.push(beside),
+                }
+            }
+        };
+        let hollow = held.then_some(self.found.len());
+        self.known.extend(seen.iter().map(|&at| (at, hollow)));
+        if held {
+            let amount = |&at: &IVec3| match cells.cell(at) {
+                Some(Cell::Fluid(_, amount, _)) => u32::from(amount),
+                _ => 0,
+            };
+            self.found.push(Hollow {
+                held: seen.iter().map(amount).sum(),
+                floor: seen,
+            });
+        }
+        held
+    }
+}
+
 /// How the fluid `kind` would stay at `pos`; `None` if it would run off,
-/// or would lie on more fluid (a pond, or the sea), or part of what's around isn't loaded.
-pub fn rest(cells: &impl CellView, kind: BlockState, pos: IVec3) -> Option<Rest> {
-    if in_hollow(cells, kind, pos) {
+/// or would lie on more fluid (a pond, or the sea), or part of what's
+/// around isn't loaded.
+pub fn rest(
+    cells: &impl CellView,
+    kind: BlockState,
+    pos: IVec3,
+    hollows: &mut HollowSearch,
+) -> Option<Rest> {
+    if !matches!(side(cells, kind, pos), Side::Ground) {
+        None
+    } else if hollows.holds(cells, kind, pos) {
         Some(Rest::Hollow)
     } else if on_level_ground(cells, kind, pos) {
         Some(Rest::Film)
@@ -47,8 +146,10 @@ enum Side {
     Ground,
     /// `kind` could get away through it: it would fall out of it, or into
     /// what fluid is under it, or run through what a block leaves of it
-    /// (over a slab), or it isn't loaded.
+    /// (over a slab).
     Drop,
+    /// It isn't loaded, or what's under it isn't.
+    Unloaded,
 }
 
 fn side(cells: &impl CellView, kind: BlockState, pos: IVec3) -> Side {
@@ -57,53 +158,27 @@ fn side(cells: &impl CellView, kind: BlockState, pos: IVec3) -> Side {
         Some(Cell::Fluid(k, _, FULL_FLUID)) if k == kind => {}
         Some(Cell::Closed) => return Side::Wall,
         Some(Cell::Fluid(k, ..)) if k != kind => return Side::Wall,
+        None => return Side::Unloaded,
         _ => return Side::Drop,
     }
     match cells.cell(pos - IVec3::Y) {
         Some(Cell::Closed) => Side::Ground,
+        None => Side::Unloaded,
         _ => Side::Drop,
     }
 }
 
-/// Whether a film of `kind` on the ground at `pos` stays there: nothing
+/// Whether a film of `kind` at `pos`, on the ground, stays there: nothing
 /// within two steps of it is lower. (Two, since a film spreads onto a voxel
 /// beside a drop, to run off there.)
 fn on_level_ground(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
-    matches!(side(cells, kind, pos), Side::Ground)
-        && (SIDES.iter().chain(&NEAR_SIDES))
-            .all(|&offset| matches!(side(cells, kind, pos + offset), Side::Wall | Side::Ground))
-}
-
-/// Whether `pos` is in a hollow: walled in on its level, all round, within
-/// [`MOST_HOLLOW`] voxels, none of which `kind` would fall out of.
-fn in_hollow(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
-    if !matches!(side(cells, kind, pos), Side::Ground) {
-        return false;
-    }
-    let mut seen = HashSet::from([pos]);
-    let mut waiting = vec![pos];
-    while let Some(at) = waiting.pop() {
-        for next in SIDES.map(|side| at + side) {
-            if seen.contains(&next) {
-                continue;
-            }
-            match side(cells, kind, next) {
-                Side::Wall => {}
-                Side::Drop => return false,
-                Side::Ground if seen.len() == MOST_HOLLOW => return false,
-                Side::Ground => {
-                    seen.insert(next);
-                    waiting.push(next);
-                }
-            }
-        }
-    }
-    true
+    (SIDES.iter().chain(&NEAR_SIDES))
+        .all(|&offset| matches!(side(cells, kind, pos + offset), Side::Wall | Side::Ground))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{rest as rest_in, *};
     use crate::fluid::flow::{
         Cells, Plan, Simulation, might_move,
         tests::{Grid, LAVA, WATER, fluids},
@@ -116,6 +191,11 @@ mod tests {
         let mut grid = Grid::default();
         grid.open(IVec3::new(-size, 1, -size), IVec3::new(size, 4, size));
         grid
+    }
+
+    /// [`rest_in`] alone, hollows having at most 64 in their floors.
+    fn rest(cells: &Grid, kind: BlockState, pos: IVec3) -> Option<Rest> {
+        rest_in(cells, kind, pos, &mut HollowSearch::new(64))
     }
 
     fn at(x: i32, y: i32, z: i32) -> IVec3 {
@@ -168,24 +248,6 @@ mod tests {
         assert_eq!(rest(&grid, WATER, at(1, 1, 1)), None);
     }
 
-    /// A ring of blocks round some of a sea, or of a pond, is no hollow:
-    /// rain in it would run off through the water under it.
-    #[test]
-    fn a_ring_on_the_water_holds_nothing() {
-        let mut grid = field(10);
-        for x in -10..=10 {
-            for z in -10..=10 {
-                let water = Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID);
-                grid.cells.insert(at(x, 1, z), water);
-                if x.abs().max(z.abs()) == 2 {
-                    grid.cells.insert(at(x, 2, z), Cell::Closed);
-                }
-            }
-        }
-        assert_eq!(rest(&grid, WATER, at(0, 2, 0)), None);
-        assert_eq!(rest(&grid, WATER, at(6, 2, 0)), None);
-    }
-
     #[test]
     fn a_hollow_with_a_way_out_holds_a_film_at_most() {
         let mut grid = field(10);
@@ -214,6 +276,24 @@ mod tests {
         grid.cells
             .insert(at(1, 0, 0), Cell::Fluid(LAVA, 300, FULL_FLUID));
         assert_eq!(rest(&grid, WATER, at(0, 0, 0)), Some(Rest::Hollow));
+    }
+
+    /// A ring of blocks round some of a sea, or of a pond, is no hollow:
+    /// rain in it would run off through the water under it.
+    #[test]
+    fn a_ring_on_the_water_holds_nothing() {
+        let mut grid = field(10);
+        for x in -10..=10 {
+            for z in -10..=10 {
+                let water = Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID);
+                grid.cells.insert(at(x, 1, z), water);
+                if x.abs().max(z.abs()) == 2 {
+                    grid.cells.insert(at(x, 2, z), Cell::Closed);
+                }
+            }
+        }
+        assert_eq!(rest(&grid, WATER, at(0, 2, 0)), None);
+        assert_eq!(rest(&grid, WATER, at(6, 2, 0)), None);
     }
 
     #[test]
@@ -253,11 +333,17 @@ mod tests {
         grid
     }
 
-    /// Where `rest` says each open voxel of a hill would hold `how`.
+    /// Where rain would stay on a hill `how`, the same whether or not the
+    /// search remembers what it has found.
     fn resting(grid: &Grid, how: Rest) -> Vec<IVec3> {
+        let mut hollows = HollowSearch::new(64);
         let open = grid.cells.keys().copied();
-        open.filter(|&pos| rest(grid, WATER, pos) == Some(how))
-            .collect()
+        open.filter(|&pos| {
+            let found = rest_in(grid, WATER, pos, &mut hollows);
+            assert_eq!(found, rest(grid, WATER, pos), "{pos}");
+            found == Some(how)
+        })
+        .collect()
     }
 
     /// By flow's own rule, no film as thick as rain makes moves where

@@ -69,11 +69,24 @@ pub struct Chunk {
     /// Server-only membership, including overlaps between crowns.
     #[serde(skip)]
     pub trees: Vec<TreePiece>,
+    /// What of the planet's rain it has had so far. Server-only.
+    #[serde(skip)]
+    pub rain: RainHad,
     /// What its voxels hold that no loaded mod defines, if anything (see
     /// [`KeptVoxel`]). Not sent to clients.
     #[serde(skip)]
     #[reflect(ignore)]
     kept: Option<Box<Kept>>,
+}
+
+/// What of its planet's rain a chunk has had so far (see
+/// [`Soaked`](crate::weather::Soaked)), for the server to leave the rest as
+/// it gets to it: how far hollows have risen since the world began, and how
+/// far puddles have spread now, each in steps.
+#[derive(Reflect, Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct RainHad {
+    pub risen: u32,
+    pub spread: u8,
 }
 
 /// A tree feature instance. The trunk of most is one upright column, even
@@ -249,6 +262,7 @@ impl Chunk {
             halves: HashMap::new(),
             damage: HashMap::new(),
             trees: Vec::new(),
+            rain: RainHad::default(),
             kept: None,
         })
     }
@@ -264,6 +278,7 @@ impl Chunk {
             halves: HashMap::new(),
             damage: HashMap::new(),
             trees: Vec::new(),
+            rain: RainHad::default(),
             kept: None,
         }
     }

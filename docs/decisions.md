@@ -5422,52 +5422,64 @@ and time (and energy), with `teaches` unchanged.
 **When to revisit.** With the first ruins content, or a research
 machine.
 
-## Rain is drops near players, not a water cycle (2026-12-01)
+## What rain leaves is worked out, not dropped, and no water cycle (2026-12-01, 2026-12-25)
 
-**Decision.** Rain (#99) falls only within 48 blocks of each player
-(`RainSettings`), as drops of a twentieth of a block on columns picked at
-random, at most 64 drops a tick for every player together
-(`fluid::rain::MAX_DROPS_PER_TICK`). A drop lands on whatever's highest
-in its column under open sky (full sky light above the first thing in
-it): the ground, a roof, a puddle, falling through leaves and anything
-nothing collides with (torches, flowers). It's written as flow writes,
-so what it redraws waits for flow's redraw budget. Since #616 a drop
-stays only where it would come to rest (`fluid::puddle`): on level
-ground, nothing lower within two steps, as a film too thin to spread; or
-on the floor of a hollow of at most 64 voxels (`puddle::MOST_HOLLOW`),
-walled in by whole blocks (rain would run over a slab), up to a block
-deep. A film gets one drop, so those of a sheet start as deep as each
-other and give flow nothing to level. What lands anywhere else (a slope,
-by an edge, on a pond or the sea) is let go: it soaks into the ground,
-neither made nor counted. Before, it all flowed: drops ran down every
-slope a ledge at a time in ever thinner films, about 730 voxel steps
-each, which kept flow at its budget and redrew chunks for as long as it
-rained. Rain wakes flow now only in a hollow, or beside a fluid it
-reacts with. What rain makes is counted (`FluidStats::rained`), as
-evaporation counts what it takes; the two aren't linked (evaporation
-doesn't make clouds), but evaporation slows as hard as it rains, stopping in the heaviest, so light rain still
-gathers. The weather is one state for the whole world (dry, or raining
-at a strength), its spells picked from the world's seed and the time
-each was due (a jump in the time, `time set`, changes it once, from
-where it lands). The client eases the sky's grey in and out over 8
-seconds and draws streaks around the camera, as the planet's `look` has
-them. Gameplay
-daylight (`day::daylight`, solar panels) doesn't dim in the rain; only
-how the sky looks does.
+**Decision.** What rain (#99) leaves lying isn't drops that ran together.
+It's worked out from how much rain the planet's whole land has had
+(`weather::Soaked`, saved in `planet.json5`), so it's the same wherever
+anyone stood as it rained, near or far, simulated or not
+(`fluid::soak`, #617):
 
-**What's wrong with it.** Rain falls only near players, so land far
-from everyone stays dry (#617). It never runs off: a gutter, or a pond
-bigger than a hollow with a catchment above it, gets nothing from the
-slopes over it. Every film is drawn as a voxel of water, so level ground
-looks patchy with them, then flooded, in heavy rain (#617). Water
-collects on roofs as films, and glass counts as a roof. One weather for
-the whole world: no fronts, no biomes, no snow.
+- **Puddles** lie on level ground, nothing lower within two steps, where
+  a noise over the land is highest: a film just too thin to spread, more
+  of them the wetter the land is, up to the share the planet's
+  `weather.puddles` says. They're the same ones every time it rains.
+- **Hollows** (floors of at most `weather.hollows.floor` voxels, walled
+  in by whole blocks: rain would run over a slab) rise by what has fallen, up
+  to a `depth`.
+- Everything else (a slope, by an edge, a pond, the sea) keeps nothing:
+  the rain soaks into the ground, neither made nor counted.
 
-**What should replace it.** The hollow's size in the planet's `weather`,
-with how much of the land puddles cover (#617). Weather by region (fronts
-that move, a biome's own climate) when biomes arrive; a water cycle
-(evaporation feeding clouds) if it's ever worth it; rain over chunks
-loaded by chunk loaders too, if ponds there should fill.
+Each chunk remembers how much of the rain it's had (`Chunk::rain`, saved
+with it) and is given the rest when it's gone over: as it loads, and in a
+pass over every loaded chunk, spread over 20 seconds, each time the land
+is a step (a film's depth, or an eighth of the puddles) wetter or drier.
+So what somebody bails out of a hollow comes back only with more rain.
+A chunk with a hollow that may reach into land not loaded yet waits for it.
+The land dries as a film of the rain's fluid would, slower at night and
+in the rain, and its puddles shrink with it rather than thinning one by
+one. What's left and what dries is counted (`FluidStats::rained`,
+`evaporated`). It isn't an edit: a chunk nothing else touched isn't saved
+again for it, and is given it again when it loads, so those two counts can
+hold it twice.
+
+Before #616 rain was drops of a twentieth of a block that landed on every
+column within 48 blocks of a player and flowed. They ran down every slope
+a ledge at a time in ever thinner films, about 730 voxel steps each,
+which kept flow at its budget and redrew chunks for as long as it rained;
+they covered the land near players in films and filled its hollows to
+the brim, and left the land further off dry. Drops still fall there, but
+only those that touch a fluid the rain reacts with (lava) land
+(`fluid::rain`).
+
+The weather is one state for the whole world (dry, or raining at a
+strength), its spells picked from the world's seed and the time each was
+due (a jump in the time, `time set`, changes it once, from where it
+lands). The client eases the sky's grey in and out over 8 seconds and
+draws streaks around the camera, as the planet's `look` has them.
+Gameplay daylight (`day::daylight`, solar panels) doesn't dim in the
+rain; only how the sky looks does.
+
+**What's wrong with it.** Rain never runs off: a gutter, or a pond bigger
+than a hollow, gets nothing from the slopes over it, and hollows keep what
+they've gathered for good. The distant land drawn past the loaded chunks
+shows no puddles. Lava far from every player doesn't react with the rain.
+A planet nobody is on doesn't get wetter or drier. Glass counts as a roof.
+One weather for the whole world: no fronts, no biomes, no snow.
+
+**What should replace it.** Weather by region (fronts that move, a
+biome's own climate) when biomes have it, with a `Soaked` for each region;
+a water cycle (evaporation feeding clouds) if it's ever worth it.
 
 ## Flying through blocks isn't saved, and draws every chunk (2026-12-01)
 

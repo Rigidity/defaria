@@ -22,9 +22,9 @@ mod voxels;
 #[cfg(any(test, feature = "test-support"))]
 pub use chunk::split_fluid;
 pub use chunk::{
-    CHUNK_SIZE, CHUNK_VOLUME, Chunk, Damage, FLUID_STEPS, SavedEntity, Stem, TreePiece, VoxelBlock,
-    VoxelFluid, axis_of, filled, fluid_step, fluid_surface, offsets_within, sticky_step,
-    touching_offsets,
+    CHUNK_SIZE, CHUNK_VOLUME, Chunk, Damage, FLUID_STEPS, RainHad, SavedEntity, Stem, TreePiece,
+    VoxelBlock, VoxelFluid, axis_of, filled, fluid_step, fluid_surface, offsets_within,
+    sticky_step, touching_offsets,
 };
 pub use chunk_array::ChunkArray;
 pub use fluid_top::FluidTop;
@@ -197,6 +197,10 @@ pub enum FluidCause {
     Flowed,
     /// It thinned where it lies, drying up, and nothing around it moves.
     Dried,
+    /// Rain left it, or what rain left dried up. A chunk that hasn't been
+    /// saved since has it left there again as it loads
+    /// ([`RainHad`]), so it's no edit.
+    Rained,
 }
 
 /// The engine set some of a voxel's properties from the world around it,

@@ -78,8 +78,9 @@ use defaria_core::{
     light::{ChunkLight, LightTable},
     player::{EYE_HEIGHT, Player},
     save::{NewWorldPlanet, PlanetToPlay, SaveFailure, WorldFiles, WorldFolder, WorldRefused},
+    weather::Soaked,
     world::{
-        AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, DamageChanged, FluidChanged,
+        AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, DamageChanged, FluidCause, FluidChanged,
         PropertiesUpdated, RemeshChunks, VoxelChanged, spawn_chunk,
     },
 };
@@ -678,9 +679,9 @@ fn distance_squared(centers: &[Center], chunk: IVec3) -> i64 {
 
 /// Opens the world in [`WorldFolder`] (keeping its seed and time) and the
 /// planet of it this app plays ([`PlanetToPlay`], or the world's first),
-/// keeping that one's sea balance and weather; or one in memory without
-/// a folder, which starts at its planet's `start`, its sea where its
-/// planet puts it.
+/// keeping that one's sea balance, weather and how wet its land is; or one
+/// in memory without a folder, which starts at its planet's `start`, its
+/// sea where its planet puts it.
 ///
 /// A world that can't be opened isn't played: nothing in its folder is
 /// written ([`WorldFolder`] goes, so nothing else saves there either), the
@@ -725,6 +726,7 @@ fn open_world(
     let mut time = None;
     let mut sea = 0;
     let mut weather = None;
+    let mut soaked = None;
     let mut world = None;
     let folder = folder.and_then(|folder| {
         // Checked before anything is written.
@@ -765,6 +767,7 @@ fn open_world(
                 time = info.time;
                 sea = planet.sea.unwrap_or(0);
                 weather = planet.weather;
+                soaked = planet.soaked;
                 start = Some(begins);
                 world = Some(folder.0.clone());
                 Some(planet_folder)
@@ -813,11 +816,13 @@ fn open_world(
     });
     commands.insert_resource(crate::fluid::SeaBalance(sea));
     commands.insert_resource(weather.unwrap_or_default());
+    commands.insert_resource::<Soaked>(soaked.unwrap_or_default());
 }
 
 /// Marks the chunks of edited voxels for saving, including those whose
-/// fluid has moved, whose properties the engine updated, which are more or
-/// less damaged or whose block entities have changed.
+/// fluid has moved (but not what rain left, which they'd be given again),
+/// whose properties the engine updated, which are more or less damaged or
+/// whose block entities have changed.
 fn mark_edited_chunks(
     mut changes: MessageReader<VoxelChanged>,
     mut fluid_changes: MessageReader<FluidChanged>,
@@ -830,7 +835,11 @@ fn mark_edited_chunks(
     let changed = changes
         .read()
         .map(|change| change.pos)
-        .chain(fluid_changes.read().map(|change| change.pos))
+        .chain(
+            (fluid_changes.read())
+                .filter(|change| change.cause != FluidCause::Rained)
+                .map(|change| change.pos),
+        )
         .chain(updates.read().map(|update| update.pos))
         .chain(damages.read().map(|change| change.pos))
         .chain(block_entity_changes.read().map(|change| change.pos))
@@ -1683,7 +1692,33 @@ mod tests {
         assert_eq!(chunk.fluid_amount_at(local), 321);
     }
 
-    /// So does damage to a block.
+    /// What rain leaves doesn't mark its chunk edited: it's left again when
+    /// the chunk loads. But an edit after saves both.
+    #[test]
+    fn what_rain_leaves_isnt_an_edit() {
+        let mut app = app(None, Vec3::new(8.0, 40.0, 8.0));
+        let pos = IVec3::new(3, 50, -5);
+        let coord = ChunkCoord::split(pos).0.0;
+        let edited = |app: &App| app.world().resource::<Chunks>().loaded[&coord].edited;
+        assert!(!edited(&app));
+        let water = |amount| defaria_core::world::VoxelFluid::of(block("water"), amount);
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                assert!(voxels.rain_fluid(pos, water(61)));
+            })
+            .unwrap();
+        app.update();
+        assert!(!edited(&app));
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                assert!(voxels.set_fluid(pos, None));
+            })
+            .unwrap();
+        app.update();
+        assert!(edited(&app));
+    }
+
+    /// Damage to a block survives unloading as an edit.
     #[test]
     fn damage_survives_unloading() {
         let mut app = app(None, Vec3::new(8.0, 40.0, 8.0));

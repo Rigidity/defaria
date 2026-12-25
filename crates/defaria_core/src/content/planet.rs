@@ -690,7 +690,7 @@ pub fn bake_planet(
             let sound = (weather.sound.as_ref())
                 .map(|sound| super::sound::sound_ref("weather.sound", sound, namespace, content))
                 .transpose()?;
-            bake_climate(weather, fluid, rained.view_color, sound)
+            bake_climate(weather, fluid, rained.view_color, rained.film, sound)
         })
         .transpose()?;
     let ambience = (def.ambience.iter().enumerate())
@@ -2390,7 +2390,7 @@ mod tests {
             (
                 "        { feature",
                 r#""fixture:oak", form: 0.3 }"#,
-                "unknown field `form`, expected one of `feature`, `from`, `to` at line 97 column 35",
+                "unknown field `form`, expected one of `feature`, `from`, `to` at line 99 column 35",
             ),
             (
                 "    { feature",

@@ -22,7 +22,7 @@ use defaria_core::{
     net::ServerMessage,
     network::TICKS_PER_SECOND,
     save::WorldFiles,
-    weather::Weather,
+    weather::{Soaked, Weather},
 };
 
 pub struct DayPlugin;
@@ -106,9 +106,9 @@ fn send_planet(content: Res<Content>, mut connections: Query<&mut Connection, Ad
 }
 
 /// Writes the time to `world.json5`, and the planet's sea balance
-/// (`fluid::SeaBalance`) and weather (`weather`) to its `planet.json5`,
-/// whenever the chunks are saved (an autosave, the `save` command, or the
-/// game stopping).
+/// (`fluid::SeaBalance`), weather (`weather`) and how wet its land is
+/// (`weather::Soaked`) to its `planet.json5`, whenever the chunks are
+/// saved (an autosave, the `save` command, or the game stopping).
 fn save_time(
     saving: Res<ChunksSaving>,
     source: Option<Res<WorldSource>>,
@@ -116,6 +116,7 @@ fn save_time(
     world_time: Res<WorldTime>,
     sea: Option<Res<SeaBalance>>,
     weather: Option<Res<Weather>>,
+    soaked: Option<Res<Soaked>>,
     content: Res<Content>,
     files: Res<WorldFiles>,
 ) {
@@ -146,6 +147,7 @@ fn save_time(
         &planet.id,
         sea.map_or(0, |sea| sea.0),
         weather.map_or_else(Weather::default, |weather| *weather),
+        soaked.map_or_else(Soaked::default, |soaked| *soaked),
     );
 }
 
@@ -319,8 +321,8 @@ mod tests {
     }
 
     /// Saving the chunks writes the time to `world.json5`, and the sea's
-    /// balance and the weather to the planet's `planet.json5`, which open
-    /// with them again.
+    /// balance, the weather and how wet the land is to the planet's
+    /// `planet.json5`, which open with them again.
     #[test]
     fn the_time_the_sea_and_the_weather_are_saved_with_the_world() {
         let folder = temp_folder("day-save");
@@ -351,6 +353,11 @@ mod tests {
             until: Some(20_000),
         };
         app.world_mut().insert_resource(rain);
+        let soaked = Soaked {
+            fallen: 1.5,
+            wet: 0.25,
+        };
+        app.world_mut().insert_resource(soaked);
         app.world_mut().write_message(AppExit::Success);
         app.update();
         let info = defaria_core::save::open_world(&folder, 0, "fixture:home").unwrap();
@@ -358,6 +365,7 @@ mod tests {
         assert_eq!(saved, 12_345);
         let (_, planet) = defaria_core::save::open_planet(&folder, "fixture:home").unwrap();
         assert_eq!((planet.sea, planet.weather), (Some(-777), Some(rain)));
+        assert_eq!(planet.soaked, Some(soaked));
         // And it opens with it.
         let app = crate::testing::world_app(content_with_days(60))
             .plugins(DayPlugin)
@@ -367,6 +375,7 @@ mod tests {
         assert_eq!(app.world().resource::<WorldTime>().ticks, saved);
         assert_eq!(*app.world().resource::<SeaBalance>(), SeaBalance(-777));
         assert_eq!(*app.world().resource::<Weather>(), rain);
+        assert_eq!(*app.world().resource::<Soaked>(), soaked);
     }
 
     /// A world opens on the planet its `world.json5` names, which the

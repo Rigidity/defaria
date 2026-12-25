@@ -28,3 +28,17 @@ impl Weather {
         self.rain > 0.0
     }
 }
+
+/// How much rain a planet's land has had, everywhere alike, in blocks deep:
+/// what lies on it goes by this (`fluid::soak` on the server), so it's the
+/// same wherever anyone was as it rained. Saved with the planet.
+#[derive(Resource, Reflect, Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq)]
+#[reflect(Resource)]
+#[serde(deny_unknown_fields)]
+pub struct Soaked {
+    /// All that has ever fallen.
+    pub fallen: f64,
+    /// How much of it hasn't dried up, up to what covers the most of the
+    /// land with puddles (`content::Puddles::after`).
+    pub wet: f64,
+}

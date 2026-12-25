@@ -71,7 +71,7 @@ use std::{
 use bevy::{asset::io::file::FileAssetReader, platform::collections::HashMap, prelude::*};
 
 pub use bake::MAX_TILES;
-pub use climate::{Climate, MAX_STREAKS, RainLook, overcast};
+pub use climate::{Climate, Hollows, MAX_STREAKS, Puddles, RainLook, overcast};
 pub use clue::Clue;
 pub use combine::{COMBINED, PART_SEPARATOR, split_axis};
 pub use connect::{CORNERS, Connections, Corners, Joins, Rule, SIDE_VALUES};
