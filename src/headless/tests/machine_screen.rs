@@ -961,10 +961,14 @@ fn machine_drags_conserve_stacks_in_both_modes() {
     for item in [sand, logs, plain] {
         pack.add(&content, ItemStack::new(item, 9));
     }
-    run_more(&mut app, "fill 60 68 84 68 68 94 stone\nwait 3");
+    // Put the feet above the floor before switching off flight.
+    run_more(
+        &mut app,
+        "camera 64.5 70.95 92.5 0 0\nwait 2\nfill 60 68 84 68 68 94 stone\nwait 3",
+    );
     for mode in [GameMode::Creative, GameMode::Survival] {
         if mode == GameMode::Survival {
-            run_more(&mut app, "hold KeyC 1\nwait 10");
+            run_more(&mut app, "hold KeyC 1\nwait 28");
         }
         let world = app.world_mut();
         assert_eq!(
