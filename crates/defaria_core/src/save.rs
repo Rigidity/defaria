@@ -602,9 +602,9 @@ pub fn delete_world(worlds: &Path, folder: &Path) -> Result<(), String> {
     if !real.join(WORLD_FILE).is_file() {
         return Err(format!("{shown} isn't a world (it has no {WORLD_FILE})"));
     }
-    // Let go of at once: a folder with an open file in it can't be renamed
-    // everywhere.
-    drop(WorldLock::take(&real)?);
+    // Not held while it goes: a folder with an open file in it can't be
+    // renamed everywhere.
+    WorldLock::check_free(&real)?;
     // Out of the list in one step, so a delete stopped partway (a file
     // held open) leaves no half a world there, and is finished next time.
     let name = real

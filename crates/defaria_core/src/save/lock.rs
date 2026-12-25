@@ -3,6 +3,7 @@
 
 use std::{
     fs::{File, OpenOptions, TryLockError},
+    io::ErrorKind,
     path::Path,
 };
 
@@ -31,7 +32,27 @@ impl WorldLock {
                 let mut options = OpenOptions::new();
                 options.create(true).truncate(false).write(true).open(&path)
             })
+            // One another user made (a server run as root) locks as well.
+            .or_else(|error| match error.kind() {
+                ErrorKind::PermissionDenied => File::open(&path).map_err(|_| error),
+                _ => Err(error),
+            })
             .map_err(|error| format!("can't write {}: {error}", path.display()))?;
+        Self::lock(file, &path)
+    }
+
+    /// Says so if the world in `folder` is being played. Makes no file, so a
+    /// world can be deleted from a full disk.
+    pub fn check_free(folder: &Path) -> Result<(), String> {
+        let path = folder.join(LOCK_FILE);
+        match File::open(&path) {
+            Ok(file) => Self::lock(file, &path).map(drop),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(format!("can't read {}: {error}", path.display())),
+        }
+    }
+
+    fn lock(file: File, path: &Path) -> Result<Self, String> {
         match file.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
@@ -60,9 +81,33 @@ mod tests {
         let lock = WorldLock::take(&folder).unwrap();
         let refused = WorldLock::take(&folder).unwrap_err();
         assert!(refused.contains("being played already"), "{refused}");
+        assert!(WorldLock::check_free(&folder).is_err());
         drop(lock);
         assert!(folder.join(LOCK_FILE).exists());
+        WorldLock::check_free(&folder).unwrap();
         WorldLock::take(&folder).unwrap();
+    }
+
+    /// Looking whether a world's being played makes no file.
+    #[test]
+    fn a_world_never_played_is_free() {
+        let folder = temp_folder("world-lock-never");
+        WorldLock::check_free(&folder).unwrap();
+        assert!(!folder.join(LOCK_FILE).exists());
+    }
+
+    /// One whose file can't be written, as another user made it, is locked
+    /// all the same.
+    #[test]
+    fn a_lock_file_that_cant_be_written_still_locks() {
+        let folder = temp_folder("world-lock-read-only");
+        let path = folder.join(LOCK_FILE);
+        std::fs::write(&path, "").unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions).unwrap();
+        let _lock = WorldLock::take(&folder).unwrap();
+        assert!(WorldLock::take(&folder).is_err());
     }
 
     /// One that can't be locked for another reason says so.

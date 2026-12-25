@@ -22,8 +22,8 @@ use defaria_core::{
     machine::Slots,
     net::ClientMessage,
     save::{
-        DataFolder, LOCK_FILE, WORLD_FILE, WorldFolder, WorldRefused, WorldUnsaved, create_world,
-        open_planet, open_world, planet_folder,
+        DataFolder, LOCK_FILE, WORLD_FILE, WorldFolder, WorldLock, WorldRefused, WorldUnsaved,
+        create_world, open_planet, open_world, planet_folder,
     },
     testing::temp_folder,
     world::{VoxelBlock, Voxels},
@@ -48,8 +48,7 @@ use crate::{
 const HOME: &str = "fixture:home";
 const MASSES: &str = "fixture:masses";
 
-/// Everything in `folder`: each file's path and what it holds. But for the
-/// file that's locked while a world is played, which is always empty.
+/// Everything in `folder`: each file's path and what it holds.
 fn contents(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(folder).unwrap().flatten() {
@@ -57,7 +56,7 @@ fn contents(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         if path.is_dir() {
             found.push((path.clone(), Vec::new()));
             found.extend(contents(&path));
-        } else if entry.file_name() != LOCK_FILE {
+        } else {
             let data = std::fs::read(&path).unwrap();
             found.push((path, data));
         }
@@ -169,6 +168,9 @@ fn a_world_that_fails_as_it_opens(name: &str, threaded: bool) {
     assert_eq!(state(&app), GameState::Menu);
     assert_eq!(page(&mut app), Some(MenuPage::WorldRefused));
     assert!(!app.world().contains_non_send::<IntegratedServer>());
+    // Locked by then, and let go of.
+    WorldLock::take(&folder).unwrap();
+    std::fs::remove_file(folder.join(LOCK_FILE)).unwrap();
     assert_eq!(contents(&folder), before);
 }
 
@@ -291,6 +293,12 @@ fn a_world_being_played_is_refused(name: &str, threaded: bool) {
     assert!(!folder.join("server.pem").exists());
 
     exit(first);
+    assert_eq!(state(&second()), GameState::Playing);
+
+    // A dedicated server holds it as well.
+    let server = start_dedicated(&folder).unwrap();
+    assert_eq!(state(&second()), GameState::Menu);
+    drop(server);
     assert_eq!(state(&second()), GameState::Playing);
 }
 
