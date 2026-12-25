@@ -247,9 +247,7 @@ impl Threaded {
             .name("integrated server".into())
             .spawn(move || {
                 let mut planets = Planets::start(build);
-                if let Some(lock) = lock {
-                    planets.hold(lock);
-                }
+                planets.hold(lock);
                 planets.join(joining);
                 run_until_stopped(&mut planets, &stopping);
                 Ended::of(&planets)
@@ -417,9 +415,7 @@ pub fn start_server(world: &mut World) {
         Running::Thread(Threaded::spawn(build, lock, joining))
     } else {
         let mut planets = Planets::start(build);
-        if let Some(lock) = lock {
-            planets.hold(lock);
-        }
+        planets.hold(lock);
         planets.join(joining);
         Running::InStep(Box::new(planets))
     };

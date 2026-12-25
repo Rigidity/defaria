@@ -17,9 +17,9 @@
 //!
 //! A world that can't be opened (its files are damaged or a newer
 //! version's, no mod has the planet it's on, or another server or game has
-//! it open) stops it from starting,
-//! with an error saying why, before it writes anything there. One that
-//! can't all be saved as it stops makes it exit with an error too.
+//! it open) stops it from starting, with an error saying why, before it
+//! writes anything there. One that can't all be saved as it stops makes it
+//! exit with an error too.
 //!
 //! Its key is the world's `server.pem`, made the first time, so clients
 //! that remember it know it's the same server after a restart.
@@ -180,7 +180,7 @@ pub(crate) fn start(settings: DedicatedSettings) -> Result<(Planets, Listener), 
         let lock = check_world(folder, content, None, None)
             .and_then(|()| WorldLock::take(folder))
             .map_err(|error| format!("can't open the world in {}: {error}", folder.display()))?;
-        planets.hold(lock);
+        planets.hold(Some(lock));
     }
     let content = planets.first().world().resource::<Content>();
     let identity = server_identity(world.as_deref())?;
