@@ -181,11 +181,20 @@ pub struct FlowRedraws(pub bevy::platform::collections::HashSet<ChunkCoord>);
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FluidChanged {
     pub pos: IVec3,
-    /// Whether flow moved it, rather than something else setting it. Flow
-    /// wakes the fluid around what it moves itself.
-    pub by_flow: bool,
+    pub cause: FluidCause,
     pub before: Option<VoxelFluid>,
     pub after: Option<VoxelFluid>,
+}
+
+/// What changed the fluid in a voxel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FluidCause {
+    /// Something set it: a bucket, a pump, a command.
+    Set,
+    /// Flow moved it, and wakes the fluid around what it moves itself.
+    Flowed,
+    /// It thinned where it lies, drying up, and nothing around it moves.
+    Dried,
 }
 
 /// The engine set some of a voxel's properties from the world around it,

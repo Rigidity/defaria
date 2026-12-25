@@ -5,7 +5,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 
 use super::{
     CHUNK_SIZE, Chunk, ChunkCache, ChunkCoord, ChunkMap, Damage, DamageChanged, FlowRedraws,
-    FluidChanged, PropertiesUpdated, VoxelBlock, VoxelChanged, VoxelFluid,
+    FluidCause, FluidChanged, PropertiesUpdated, VoxelBlock, VoxelChanged, VoxelFluid,
 };
 use crate::content::{BlockState, Content, FULL_FLUID};
 
@@ -417,15 +417,22 @@ impl Voxels<'_, '_> {
     /// remeshed only if it's drawn differently (see
     /// [`Chunk::set_fluid_at`]). Sends [`FluidChanged`] if it changed.
     pub fn set_fluid(&mut self, pos: IVec3, fluid: Option<VoxelFluid>) -> bool {
-        self.change_fluid(pos, fluid, false)
+        self.change_fluid(pos, fluid, FluidCause::Set)
     }
 
     /// [`Voxels::set_fluid`], for flow moving fluid.
     pub fn flow_fluid(&mut self, pos: IVec3, fluid: Option<VoxelFluid>) -> bool {
-        self.change_fluid(pos, fluid, true)
+        self.change_fluid(pos, fluid, FluidCause::Flowed)
     }
 
-    fn change_fluid(&mut self, pos: IVec3, fluid: Option<VoxelFluid>, by_flow: bool) -> bool {
+    /// [`Voxels::set_fluid`], for a film thinning as it dries up. The
+    /// chunks that show it are redrawn within flow's budget too.
+    pub fn dry_fluid(&mut self, pos: IVec3, fluid: Option<VoxelFluid>) -> bool {
+        self.change_fluid(pos, fluid, FluidCause::Dried)
+    }
+
+    fn change_fluid(&mut self, pos: IVec3, fluid: Option<VoxelFluid>, cause: FluidCause) -> bool {
+        let by_flow = cause != FluidCause::Set;
         // (How what's above lies now, to tell whether that changes.)
         let lay_above = self.lies_on_its_own(pos + IVec3::Y);
         let (coord, local) = ChunkCoord::split(pos);
@@ -461,7 +468,7 @@ impl Voxels<'_, '_> {
         self.redraw_above(pos, lay_above, by_flow);
         self.fluid_changes.write(FluidChanged {
             pos,
-            by_flow,
+            cause,
             before,
             after: fluid,
         });

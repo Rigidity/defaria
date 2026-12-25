@@ -228,7 +228,7 @@ pub(super) fn evaporate(
                 kind,
                 amount: amount - lost,
             };
-            cells.voxels.flow_fluid(pos, Some(thinner));
+            cells.voxels.dry_fluid(pos, Some(thinner));
         }
         films.note(pos);
     }
@@ -439,6 +439,39 @@ mod tests {
             app.world().resource::<FluidStats>().evaporated,
             FULL_FLUID as u64
         );
+    }
+
+    /// A film is drawn as low as fluid gets, so a chunk with one drying up
+    /// isn't redrawn (and so sent again) while it does.
+    #[test]
+    fn a_drying_film_isnt_redrawn_until_its_gone() {
+        #[derive(Resource, Default)]
+        struct Redrawn(u32);
+
+        let mut app = app();
+        app.add_plugins(crate::fluid::quiet::QuietPlugin)
+            .init_resource::<Redrawn>()
+            .add_systems(
+                Last,
+                |chunks: Query<(), Changed<Chunk>>, mut redrawn: ResMut<Redrawn>| {
+                    redrawn.0 += chunks.iter().count() as u32;
+                },
+            );
+        let film = IVec3::new(8, 1, 8);
+        let (chunk, light) = floor(&[(film, block("water"), 60)], &[]);
+        insert_chunk(&mut app, IVec3::ZERO, (chunk, light));
+        run(&mut app, 3.0);
+        let before = amount(&app, film);
+        app.world_mut().resource_mut::<Redrawn>().0 = 0;
+        run(&mut app, 30.0);
+        let after = amount(&app, film);
+        assert!(0 < after && after < before, "{before} to {after}");
+        assert_eq!(app.world().resource::<Redrawn>().0, 0);
+        // Going, it is.
+        app.insert_resource(EvaporationSpeed(100.0));
+        run(&mut app, VISIT_SECONDS * 3.0);
+        assert_eq!(amount(&app, film), 0);
+        assert!(app.world().resource::<Redrawn>().0 > 0);
     }
 
     /// At night a film dries as much slower as the daylight is dimmer:
