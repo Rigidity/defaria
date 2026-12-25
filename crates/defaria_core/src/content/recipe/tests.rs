@@ -381,6 +381,14 @@ fn recipe_machines_that_cant_run_are_errors() {
         errors.contains("`test:r` makes 50 J a tick, more than the machine's buffer holds (10 J)"),
         "{errors}"
     );
+    let (errors, _) = block(
+        r#"{energy:{capacity:500,generate:20},slots:{input:1,output:1,fuel:1},burns:{stat:"fuel",heat_stat:"grade",slots:"fuel",power:100},recipes:"smelting"}"#,
+        r#"{tags:"smelting",inputs:[{item:"fixture:planks"}],outputs:[{item:"fixture:glass"}],time:1}"#,
+    );
+    assert!(
+        errors.contains("only fuel can supply its energy"),
+        "{errors}"
+    );
     // Fluids its tanks don't take.
     let melt = r#"{ tags: "melting", inputs: [{ fluid: "fixture:lava", amount: 1 }], outputs: [{ fluid: "fixture:water", amount: 1 }], time: 1 }"#;
     let (errors, _) = block(

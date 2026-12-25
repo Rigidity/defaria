@@ -88,6 +88,8 @@ pub struct RecipeFinished {
 pub struct Holdings {
     /// Heat available from the burner. None for other machines.
     pub heat: Option<u32>,
+    /// Highest heat a queued fuel could supply if we asked for it.
+    pub queued_heat: u32,
     pub slots: Option<Slots>,
     pub tanks: Option<Tanks>,
     pub energy: Option<EnergyBuffer>,
@@ -99,6 +101,21 @@ pub struct Holdings {
 }
 
 impl Holdings {
+    pub(crate) fn available_fuel(
+        content: &Content,
+        burns: &defaria_core::content::Burns,
+        slots: &Slots,
+    ) -> u32 {
+        slots.0[burns.slots]
+            .slots
+            .iter()
+            .flatten()
+            .filter(|stack| content.burn_seconds(&burns.stat, stack.item).is_some())
+            .map(|stack| burns.heat(content, stack.item))
+            .max()
+            .unwrap_or_default()
+    }
+
     fn stored(&self) -> u64 {
         self.energy.map_or(0, |energy| energy.stored)
     }
@@ -124,6 +141,7 @@ impl Holdings {
 
 /// Runs every recipe machine for a network tick.
 pub fn run_recipes(
+    voxels: defaria_core::world::Voxels,
     content: Res<Content>,
     mut report: ResMut<EnergyReport>,
     mut finished: MessageWriter<RecipeFinished>,
@@ -159,6 +177,13 @@ pub fn run_recipes(
             tanks: tanks.as_deref().cloned(),
             energy: energy.as_deref().copied(),
             heat: burning.map(|fire| fire.heat),
+            queued_heat: burning
+                .zip(slots.as_deref())
+                .and_then(|(_, slots)| {
+                    let burns = content.machine(voxels.get(block.pos)?)?.burns.as_ref()?;
+                    Some(Holdings::available_fuel(&content, burns, slots))
+                })
+                .unwrap_or_default(),
             ..default()
         };
         step(&content, &mut new, &mut holdings, &mut rng.0);
@@ -252,6 +277,7 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
     }
     let mut status = RecipeStatus::Idle;
     let mut cost = 0;
+    let mut reachable = false;
     for recipe in content.recipes_of(&progress.spec.tags) {
         if !could_take(recipe, &progress.spec, holdings) {
             continue;
@@ -273,7 +299,14 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
         }
         let first = share(progress.spec.uses(recipe), 0, ticks);
         if let Some(wait) = holdings.waiting_for(recipe, first) {
-            if !matches!(status, RecipeStatus::NoEnergy | RecipeStatus::NeedsHeat(_)) {
+            // A hot job lacking fuel must not prevent a second input
+            // from starting an ordinary job with the fuel available.
+            let can_heat =
+                recipe.min_heat <= holdings.queued_heat.max(holdings.heat.unwrap_or_default());
+            if !matches!(status, RecipeStatus::NoEnergy | RecipeStatus::NeedsHeat(_))
+                || (!reachable && can_heat)
+            {
+                reachable = can_heat;
                 status = wait;
                 cost = first;
             }

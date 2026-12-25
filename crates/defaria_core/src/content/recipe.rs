@@ -289,6 +289,7 @@ pub(super) fn check_recipe_machines(content: &Content) -> (Vec<String>, Vec<Stri
     for block in &content.blocks {
         let mut problems = BTreeSet::new();
         let mut runs_one = false;
+        let mut mixed_heat = false;
         let mut tags = None;
         for offset in 0..block.state_count {
             let state = BlockState(block.first_state + offset);
@@ -298,6 +299,21 @@ pub(super) fn check_recipe_machines(content: &Content) -> (Vec<String>, Vec<Stri
             let Some(spec) = &machine.recipes else {
                 continue;
             };
+            // A heat level describes all the energy in the burner.
+            // Untagged power cannot be mixed into a graded fire.
+            if machine
+                .burns
+                .as_ref()
+                .is_some_and(|b| b.heat_stat.is_some())
+                && (machine
+                    .energy
+                    .is_some_and(|e| e.max_in > 0 || e.generate > 0 || e.max_generate > 0)
+                    || content
+                        .recipes_of(&spec.tags)
+                        .any(|recipe| recipe.generates() > 0))
+            {
+                mixed_heat = true;
+            }
             tags = Some(spec.tags.as_slice());
             for recipe in content.recipes_of(&spec.tags) {
                 match cannot_run(content, recipe, machine, spec) {
@@ -311,6 +327,12 @@ pub(super) fn check_recipe_machines(content: &Content) -> (Vec<String>, Vec<Stri
         let Some(tags) = tags else {
             continue;
         };
+        if mixed_heat {
+            errors.push(format!(
+                "block `{}` uses `heat_stat`, so only fuel can supply its energy",
+                block.id
+            ));
+        }
         run.extend(tags.iter().map(String::as_str));
         let kind = tags
             .iter()

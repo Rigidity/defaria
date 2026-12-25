@@ -2040,10 +2040,13 @@ catches up on time its chunk was unloaded.
 
 A recipe can require a hotter fuel with `min_heat`, a whole number
 (default 0) on a machine recipe that uses energy. Machines without
-`burns` ignore it. A burner can set `heat_stat: "heat"` to read the
-fuel's `stats.heat` as a whole number, rounding down. Missing or
+`burns` ignore it. A burner can set `heat_stat: "fuel_heat"` to read the
+fuel's `stats.fuel_heat` as a whole number, rounding down. With this option
+the recipe machine's only energy source must be its fuel. Incoming
+power, automatic or scripted generation and energy outputs from recipes
+would mix ungraded energy into the fire. Missing or
 negative values give ordinary heat (0). For example, charcoal has
-`stats: { fuel: 5, heat: 1 }` and metal smelting has `min_heat: 1`.
+`stats: { fuel: 5, fuel_heat: 1 }` and metal smelting has `min_heat: 1`.
 Two logs burn for 30 seconds directly, or make three charcoal worth
 15 seconds in total. Smelting one ingot takes 12 seconds.
 

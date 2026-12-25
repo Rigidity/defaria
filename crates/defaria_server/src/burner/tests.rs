@@ -155,8 +155,7 @@ impl Held {
                     &mut self.burning,
                     &mut self.slots,
                     &mut self.energy,
-                    wants,
-                    0,
+                    wants.then_some(Demand::default()),
                 )
             })
             .sum()
@@ -233,8 +232,7 @@ fn a_machine_burns_a_stat_of_its_own() {
                 &mut burning,
                 &mut slots,
                 &mut energy,
-                true,
-                0,
+                Some(Demand::default()),
             )
         })
         .sum();
@@ -311,7 +309,7 @@ fn a_hearth_burns_while_it_smelts() {
     hearth.put("fuel", kindling(), 5);
     let mut holdings = Holdings::default();
     for _ in 0..200 {
-        let wants = wants_energy(content(), Some(&progress));
+        let wants = demand(content(), Some(&progress)).is_some();
         hearth.burn(1, wants);
         holdings.slots = Some(hearth.slots.clone());
         holdings.energy = Some(hearth.energy);
@@ -322,7 +320,7 @@ fn a_hearth_burns_while_it_smelts() {
     assert_eq!(hearth.fuel(), 5);
     hearth.put("input", ore(), 2);
     for _ in 0..400 {
-        let wants = wants_energy(content(), Some(&progress));
+        let wants = demand(content(), Some(&progress)).is_some();
         hearth.burn(1, wants);
         holdings.slots = Some(hearth.slots.clone());
         holdings.energy = Some(hearth.energy);
@@ -640,4 +638,105 @@ fn electric_heat_is_independent_of_fuel() {
     );
     assert_eq!(slots.group("output").unwrap().total(), 1);
     assert_eq!(energy.stored, 0);
+}
+
+#[test]
+fn hot_fuel_never_upgrades_a_cool_balance_and_partial_payments_resume() {
+    let mut h = Held::new("hearth");
+    let coke = content().default_item("test:coke").unwrap();
+    h.put("fuel", coke, 1);
+    let tick = |h: &mut Held| {
+        burn(
+            content(),
+            &h.burns,
+            &mut h.burning,
+            &mut h.slots,
+            &mut h.energy,
+            Some(Demand {
+                payment: 25,
+                heat: 0,
+            }),
+        )
+    };
+    h.energy.stored = 50;
+    assert_eq!(tick(&mut h), 0);
+    assert_eq!(h.fuel(), 1);
+    h.energy.drain(30);
+    assert_eq!(tick(&mut h), 25);
+    assert_eq!(h.energy.stored, 25);
+    assert_eq!(h.burning.heat, 1);
+    assert_eq!(h.burning.paused[0].stored, 20);
+    h.burning.left = 0;
+    h.energy.drain(20);
+    assert_eq!(tick(&mut h), 0);
+    assert_eq!(h.energy.stored, 25);
+    assert_eq!(h.burning.heat, 0);
+    assert!(h.burning.paused.is_empty());
+}
+
+#[test]
+fn a_live_hearth_leaves_wood_alone_and_lights_hot_fuel() {
+    let mut app = app();
+    let at = IVec3::new(2, 2, 2);
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| assert!(voxels.set(at, state("hearth"))))
+        .unwrap();
+    app.update();
+    app.update();
+    let entity = app.world().resource::<BlockEntities>().get(at).unwrap();
+    let coke = content().default_item("test:coke").unwrap();
+    let put = |app: &mut App, group: &str, item, count| {
+        let mut slots = app.world_mut().get_mut::<Slots>(entity).unwrap();
+        assert!(
+            slots
+                .group_mut(group)
+                .unwrap()
+                .insert(content(), ItemStack::new(item, count))
+                .is_none()
+        );
+    };
+    put(&mut app, "input", coke, 1);
+    put(&mut app, "fuel", kindling(), 1);
+    ticks(&mut app, 10);
+    assert_eq!(
+        app.world().get::<RecipeProgress>(entity).unwrap().status,
+        RecipeStatus::NeedsHeat(1)
+    );
+    let count = |app: &App, name: &str| {
+        app.world()
+            .get::<Slots>(entity)
+            .unwrap()
+            .group(name)
+            .unwrap()
+            .total()
+    };
+    assert_eq!((count(&app, "input"), count(&app, "fuel")), (1, 1));
+    put(&mut app, "fuel", coke, 2);
+    ticks(&mut app, 50);
+    assert_eq!(
+        (
+            count(&app, "input"),
+            count(&app, "fuel"),
+            count(&app, "output")
+        ),
+        (0, 1, 1)
+    );
+}
+
+#[test]
+fn a_cooler_job_can_start_while_another_waits_for_hot_fuel() {
+    let mut hearth = Held::new("hearth");
+    hearth.slots.group_mut("input").unwrap().slots.push(None);
+    let mut progress = RecipeProgress::new(state("hearth"), content()).unwrap();
+    let coke = content().default_item("test:coke").unwrap();
+    hearth.put("input", coke, 1);
+    hearth.put("input", content().default_item("test:peat").unwrap(), 1);
+    hearth.put("fuel", kindling(), 1);
+    advance(&mut hearth, &mut progress, 100);
+    assert_eq!(hearth.slots.group("output").unwrap().total(), 1);
+    assert_eq!(
+        hearth.slots.group("input").unwrap().slots[0],
+        Some(ItemStack::one(coke))
+    );
+    assert_eq!(progress.status, RecipeStatus::NeedsHeat(1));
 }

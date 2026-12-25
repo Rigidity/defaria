@@ -7,5 +7,5 @@
   upright_in_hand: true,
   weight: 0.2,
   category: "materials",
-  stats: { fuel: 5, heat: 1 },
+  stats: { fuel: 5, fuel_heat: 1 },
 }

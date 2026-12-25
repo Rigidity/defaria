@@ -79,7 +79,7 @@ fn burn_fuel(
         else {
             continue;
         };
-        let wants = wants_energy(&content, progress);
+
         let (mut new_burning, mut new_slots, mut new_energy) =
             (burning.clone(), slots.clone(), *energy);
         let made = burn(
@@ -88,8 +88,7 @@ fn burn_fuel(
             &mut new_burning,
             &mut new_slots,
             &mut new_energy,
-            wants,
-            required_heat(&content, progress),
+            demand(&content, progress),
         );
         report.generated += made;
         burning.set_if_neq(new_burning);
@@ -106,30 +105,29 @@ fn burn_fuel(
     }
 }
 
-/// Whether a machine has a use for energy now, so lights more fuel: one
-/// without recipes always (it gives what it makes away), a recipe
-/// machine while its recipe needs some.
-pub fn wants_energy(content: &Content, progress: Option<&RecipeProgress>) -> bool {
-    progress.is_none_or(|progress| {
-        progress.energy_need(content) > 0
-            || matches!(
-                progress.status,
-                defaria_core::recipe::RecipeStatus::NeedsHeat(_)
-            )
-    })
+/// Required heat and the next recipe payment. Generators burn as long
+/// as they have room. Idle recipe machines never light new fuel.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Demand {
+    heat: u32,
+    payment: u64,
 }
 
-/// Until a recipe starts it advertises its heat via the waiting status.
-pub(crate) fn required_heat(content: &Content, progress: Option<&RecipeProgress>) -> u32 {
-    let Some(progress) = progress else { return 0 };
-    if let defaria_core::recipe::RecipeStatus::NeedsHeat(level) = progress.status {
-        return level;
-    }
-    progress
-        .recipe
-        .as_deref()
-        .and_then(|id| content.recipe(id))
-        .map_or(0, |recipe| recipe.min_heat)
+pub(crate) fn demand(content: &Content, progress: Option<&RecipeProgress>) -> Option<Demand> {
+    let Some(progress) = progress else {
+        return Some(Demand::default());
+    };
+    let payment = progress.energy_need(content);
+    let heat = match progress.status {
+        defaria_core::recipe::RecipeStatus::NeedsHeat(heat) => heat,
+        _ if payment == 0 => return None,
+        _ => progress
+            .recipe
+            .as_deref()
+            .and_then(|id| content.recipe(id))
+            .map_or(0, |recipe| recipe.min_heat),
+    };
+    Some(Demand { heat, payment })
 }
 
 /// What the next tick of the fuel burning makes: its share of `power`.
@@ -138,39 +136,41 @@ pub fn next_share(burns: &Burns, burning: &Burning) -> u64 {
 }
 
 /// One network tick of a machine burning fuel by `burns`: lights the next
-/// fuel in its fuel slots if none is burning and it `wants` energy and
+/// fuel in its fuel slots if none is burning and it needs energy and
 /// has room for it, then burns a tick of what's burning, if the buffer
 /// has room for the tick's share. Returns the energy it made.
-pub fn burn(
+pub(crate) fn burn(
     content: &Content,
     burns: &Burns,
     burning: &mut Burning,
     slots: &mut Slots,
     energy: &mut EnergyBuffer,
-    wants: bool,
-    required: u32,
+    demand: Option<Demand>,
 ) -> u64 {
-    // An interrupted fire owns its stored heat too. Never upgrade wood's
-    // buffer by lighting a hotter fuel over it.
-    if !burning.is_lit()
-        && wants
-        && energy.stored == 0
-        && burning.paused.last().is_some_and(|f| f.heat >= required)
-    {
-        let fire = burning.paused.pop().unwrap();
-        burning.left = fire.left;
-        burning.total = fire.total;
-        burning.heat = fire.heat;
-        energy.stored = fire.stored;
-        if energy.stored > 0 {
-            return 0;
+    let required = demand.unwrap_or_default().heat;
+    if burning.heat < required || !burning.is_lit() {
+        let Some(demand) = demand else { return 0 };
+        // Spend a sufficient buffer before lighting a new item. When a
+        // hotter fire ends with less than one payment, combine that
+        // remainder with the next eligible cooler fire at its lower grade.
+        while !burning.is_lit() && burning.heat >= required {
+            if demand.payment > 0 && energy.stored >= demand.payment {
+                return 0;
+            }
+            let Some(fire) = burning.paused.last_mut().filter(|f| f.heat >= required) else {
+                break;
+            };
+            burning.heat = fire.heat;
+            fire.stored -= energy.fill(fire.stored);
+            if fire.stored > 0 {
+                return 0;
+            }
+            let fire = burning.paused.pop().unwrap();
+            burning.left = fire.left;
+            burning.total = fire.total;
         }
     }
-    let too_cool = burning.heat < required;
-    if too_cool || !burning.is_lit() {
-        if !wants || (!too_cool && energy.room() < per_tick(burns.power, 0)) {
-            return 0;
-        }
+    if burning.heat < required || !burning.is_lit() {
         let Some(group) = slots.0.get_mut(burns.slots) else {
             return 0;
         };
@@ -184,7 +184,9 @@ pub fn burn(
         else {
             return 0;
         };
-        if too_cool && (burning.is_lit() || energy.stored > 0) {
+        if heat > burning.heat && (burning.is_lit() || energy.stored > 0) {
+            // A hotter replacement cannot upgrade even a fraction of
+            // a payment left over from ordinary fuel.
             burning.paused.push(PausedFire {
                 left: burning.left,
                 total: burning.total,
@@ -192,6 +194,8 @@ pub fn burn(
                 stored: energy.stored,
             });
             energy.stored = 0;
+        } else if energy.room() < per_tick(burns.power, 0) {
+            return 0;
         }
         group.take(index, 1);
         let total = (seconds * TICKS_PER_SECOND as f32).round().max(1.0) as u32;

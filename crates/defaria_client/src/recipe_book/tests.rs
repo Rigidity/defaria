@@ -109,7 +109,7 @@ fn shared_smelting_recipes_distinguish_fire_from_power() {
     assert_eq!(descriptions(content, &recipe, "another").len(), 1);
     let forge = rows.iter().find(|row| row.starts_with("Forge")).unwrap();
     assert!(
-        forge.contains("fuel") && forge.ends_with("(6 s)"),
+        forge.contains("hot fuel") && forge.ends_with("(6 s)"),
         "{forge}"
     );
     assert!(!forge.contains(" J") && !forge.contains(" W"));

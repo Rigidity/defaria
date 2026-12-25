@@ -51,7 +51,7 @@ use defaria_core::{
 use crate::{
     block_edit::DropRng,
     block_entity::{BlockEntity, BlockEntityChanged, BlockEntitySystems, SavedParts},
-    burner::{burn, required_heat, wants_energy},
+    burner::{burn, demand},
     machine::Ports,
     network::{NetworkSystems, per_tick},
     recipe::{Holdings, step},
@@ -333,17 +333,16 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
             &mut holdings.slots,
             &mut holdings.energy,
         ) {
-            let wants = wants_energy(content, recipe.as_ref());
             worked = burn(
                 content,
                 burns,
                 burning,
                 slots,
                 buffer,
-                wants,
-                required_heat(content, recipe.as_ref()),
+                demand(content, recipe.as_ref()),
             ) > 0;
             holdings.heat = Some(burning.heat);
+            holdings.queued_heat = Holdings::available_fuel(content, burns, slots);
         }
         if let Some(buffer) = &mut holdings.energy {
             if buffer.generate > 0 && buffer.room() > 0 {
