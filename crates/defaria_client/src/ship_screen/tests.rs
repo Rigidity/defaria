@@ -344,3 +344,21 @@ fn weights_never_read_as_lifted_when_they_are_not() {
     // What adding up floats leaves over isn't a unit.
     assert_eq!((up(150.0001), down(149.9999)), ("150".into(), "150".into()));
 }
+
+#[test]
+fn the_minimap_makes_room_for_the_screen() {
+    let mut app = App::new();
+    app.add_systems(Update, clear_corner);
+    let corner = app.world_mut().spawn((HudCorner, Visibility::default()));
+    let corner = corner.id();
+    let shown = |app: &mut App| {
+        app.update();
+        app.world().get::<Visibility>(corner) == Some(&Visibility::Inherited)
+    };
+    assert!(shown(&mut app));
+    let screen = app.world_mut().spawn(ShipScreen { pos: IVec3::ZERO });
+    let screen = screen.id();
+    assert!(!shown(&mut app));
+    app.world_mut().despawn(screen);
+    assert!(shown(&mut app));
+}
