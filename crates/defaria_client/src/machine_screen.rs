@@ -692,11 +692,12 @@ pub(crate) fn fuel_only(content: &Content, machine: &Machine) -> bool {
 }
 
 /// What the status line says for `progress`.
-pub fn status_text(progress: &RecipeProgress, fuel: bool) -> String {
+pub fn status_text(progress: &RecipeProgress, fire: Option<&Burning>) -> String {
     match progress.status {
         RecipeStatus::Idle => "Idle".to_owned(),
         RecipeStatus::Running => format!("{}%", (progress.fraction() * 100.0).floor()),
-        RecipeStatus::NoEnergy if fuel => "Needs fuel".to_owned(),
+        RecipeStatus::NoEnergy if fire.is_some_and(Burning::is_lit) => "Heating up".to_owned(),
+        RecipeStatus::NoEnergy if fire.is_some() => "Needs fuel".to_owned(),
         RecipeStatus::NoEnergy => "Needs energy".to_owned(),
         RecipeStatus::OutputFull => "Output full".to_owned(),
     }
@@ -866,18 +867,18 @@ pub fn show_burning(
 pub fn show_progress(
     content: Res<Content>,
     screen: Option<Single<&MachineScreen>>,
-    machines: Query<&RecipeProgress>,
+    machines: Query<(&RecipeProgress, Option<&Burning>)>,
     mut bars: Query<(&mut Bar, &mut Tooltip), With<ProgressBar>>,
     mut lines: Query<&mut Text, With<StatusText>>,
 ) {
     let Some(screen) = screen else { return };
-    let Ok(progress) = machines.get(screen.machine) else {
+    let Ok((progress, fire)) = machines.get(screen.machine) else {
         return;
     };
     let fuel = content
         .machine(screen.state)
         .is_some_and(|machine| fuel_only(&content, machine));
-    let status = status_text(progress, fuel);
+    let status = status_text(progress, fire.filter(|_| fuel));
     for (mut bar, mut tooltip) in &mut bars {
         let wanted = progress.fraction();
         if bar.fraction != wanted {

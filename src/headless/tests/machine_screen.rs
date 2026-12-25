@@ -407,16 +407,25 @@ fn numbers_for_people() {
         ..default()
     };
     assert_eq!(
-        status_text(&progress(RecipeStatus::Running, 20), false),
+        status_text(&progress(RecipeStatus::Running, 20), None),
         "25%"
     );
-    assert_eq!(status_text(&progress(RecipeStatus::Idle, 0), false), "Idle");
+    assert_eq!(status_text(&progress(RecipeStatus::Idle, 0), None), "Idle");
+    let fire = defaria_core::machine::Burning {
+        left: 1,
+        total: 10,
+        ..default()
+    };
     assert_eq!(
-        status_text(&progress(RecipeStatus::NoEnergy, 3), false),
+        status_text(&progress(RecipeStatus::NoEnergy, 3), Some(&fire)),
+        "Heating up"
+    );
+    assert_eq!(
+        status_text(&progress(RecipeStatus::NoEnergy, 3), None),
         "Needs energy"
     );
     assert_eq!(
-        status_text(&progress(RecipeStatus::OutputFull, 80), false),
+        status_text(&progress(RecipeStatus::OutputFull, 80), None),
         "Output full"
     );
 }
