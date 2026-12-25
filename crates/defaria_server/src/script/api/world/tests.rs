@@ -18,7 +18,7 @@ use defaria_core::{
     mining::FULL_DAMAGE,
     physics::Body,
     script::{Caller, ScriptRuntime, ScriptSettings, Side, source::ScriptSources},
-    testing::{chunk_app, insert_chunk, test_mods},
+    testing::{chunk_app, insert_chunk, test_mods, unload_chunk},
     world::{Chunk, ChunkCoord, ChunkMap, KeptVoxel, VoxelBlock, Voxels},
 };
 
@@ -630,6 +630,21 @@ fn a_tree_without_room_for_its_trunk_places_nothing() {
         assert_eq!(stored(&app, "placed"), Plain::Int(0), "{blocked}");
         assert_eq!(stored(&app, "logs"), Plain::Int(0), "{blocked}");
     }
+}
+
+/// Its crown would be in a chunk that isn't loaded, as those around a
+/// sapling may not be yet when its own loads.
+#[test]
+fn a_tree_reaching_into_unloaded_land_waits_for_it() {
+    let mut app = app();
+    let root = AT + IVec3::Y * 9;
+    unload_chunk(&mut app, IVec3::Y);
+    use_at(&mut app, "test:pair");
+    assert_eq!(get(&mut app, root), BlockState::AIR);
+    insert_chunk(&mut app, IVec3::Y, Chunk::default());
+    use_at(&mut app, "test:pair");
+    assert_eq!(get(&mut app, root), state("fixture:log"));
+    assert_eq!(get(&mut app, root + IVec3::Y * 3), state("test:soft"));
 }
 
 #[test]
