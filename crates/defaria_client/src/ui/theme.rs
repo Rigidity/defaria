@@ -53,6 +53,8 @@ pub struct UiTheme {
     /// What's picked: a slot's frame and its moon, a row's frame.
     pub slot_selected: Color,
     pub slot_selected_fill: Color,
+    /// Text on something filled with `slot_selected`.
+    pub text_on_selected: Color,
     /// The part of a slot's ring that isn't filled.
     pub ring_track: Color,
     pub text: Color,
@@ -71,6 +73,11 @@ pub struct UiTheme {
     pub energy: Color,
     /// A bar of how far along something is.
     pub progress: Color,
+    /// Words saying there's enough of something, that some has to be made
+    /// first, and that there isn't.
+    pub enough: Color,
+    pub made_first: Color,
+    pub missing: Color,
     /// The player's health bar, and the flash when they're hurt.
     pub health: Color,
     /// The colours a waypoint may have, which their files number: add to
@@ -124,6 +131,7 @@ impl Default for UiTheme {
             slot_hovered: paper,
             slot_selected: amber,
             slot_selected_fill: Color::srgba_u8(58, 51, 80, 240),
+            text_on_selected: ink,
             ring_track: Color::srgb_u8(48, 51, 86),
             text: paper,
             text_dim: Color::srgb_u8(157, 159, 187),
@@ -138,6 +146,9 @@ impl Default for UiTheme {
             field_focused: amber,
             energy: Color::srgb_u8(255, 224, 138),
             progress: Color::srgb_u8(139, 212, 139),
+            enough: Color::srgb_u8(139, 212, 139),
+            made_first: Color::srgb_u8(232, 160, 84),
+            missing: Color::srgb_u8(240, 112, 102),
             health: Color::srgb_u8(224, 72, 64),
             waypoints: [
                 Color::srgb(0.95, 0.35, 0.3),

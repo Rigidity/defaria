@@ -1,9 +1,13 @@
 //! Crafting from the inventory screen in survival, through the whole game:
-//! clicking a recipe queues it on the server, which makes its missing
-//! ingredients first and the item after, and clicking the queue cancels.
+//! clicking a recipe picks it, and its button queues it on the server,
+//! which makes its missing ingredients first and the item after; clicking
+//! the queue cancels.
 
 use bevy::{prelude::*, ui::UiGlobalTransform};
-use defaria_client::inventory_screen::crafting::{CraftQueue, QueueSlot, RecipeEntry};
+use defaria_client::inventory_screen::{
+    crafting::{CraftQueue, QueueSlot, RecipeEntry, ShowButton, ShowRecipes},
+    recipe_details::{MakeButton, PickedRecipe},
+};
 use defaria_core::{
     content::{Content, ItemState},
     hotbar::Hotbar,
@@ -39,6 +43,13 @@ fn recipe_at(app: &mut App, id: &str) -> Vec2 {
         .translation
 }
 
+/// Where the one button that's `wanted` is.
+fn button_at<B: Component + PartialEq>(app: &mut App, wanted: B) -> Vec2 {
+    let mut buttons = app.world_mut().query::<(&B, &UiGlobalTransform)>();
+    let mut found = buttons.iter(app.world()).filter(|(b, _)| **b == wanted);
+    found.next().expect("the button").1.translation
+}
+
 fn queue_slot_at(app: &mut App) -> Vec2 {
     let mut slots = app.world_mut().query::<(&QueueSlot, &UiGlobalTransform)>();
     let mut found: Vec<(u32, Vec2)> = slots
@@ -65,10 +76,11 @@ fn crafting() -> App {
     app
 }
 
-/// Clicking a pickaxe makes the sticks it needs from planks, then the
-/// pickaxe, over their recipes' time; the queue shows it meanwhile.
+/// Clicking a pickaxe only picks it; its button makes the sticks it needs
+/// from planks, then the pickaxe, over their recipes' time; the queue shows
+/// it meanwhile.
 #[test]
-fn clicking_a_recipe_crafts_it() {
+fn picking_a_recipe_and_its_button_craft_it() {
     let mut app = crafting();
     run_more(&mut app, "hotbar 1 none\nhotbar 2 none\nwait 2");
     let planks = item(&app, "fixture:planks", &[("wood", "fixture:oak")]);
@@ -80,6 +92,12 @@ fn clicking_a_recipe_crafts_it() {
     );
     let before = inventory(&mut app);
     let at = recipe_at(&mut app, PICKAXE);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    let picked = app.world().resource::<PickedRecipe>().0.clone();
+    assert_eq!(picked.as_deref(), Some(PICKAXE));
+    assert_eq!(inventory(&mut app), before, "only picked");
+    let at = button_at(&mut app, MakeButton::One);
     run_more(&mut app, &click("MouseLeft", at));
     run_more(&mut app, "wait 3");
     // Taken at once: two planks for the sticks.
@@ -100,6 +118,29 @@ fn clicking_a_recipe_crafts_it() {
         .unwrap();
     assert_eq!(bar.0[..2], [Some(pickaxe), Some(sticks)]);
     assert!(app.world().resource::<CraftQueue>().0.is_empty());
+}
+
+/// Clicking the picked recipe again makes one, and a button over the grid
+/// chooses to see only what can be made.
+#[test]
+fn clicking_again_crafts_and_the_buttons_choose_what_shows() {
+    let mut app = crafting();
+    let at = recipe_at(&mut app, PICKAXE);
+    let queued = |app: &App| -> Vec<u32> {
+        let queue = app.world().resource::<CraftQueue>();
+        queue.0.iter().map(|view| view.count).collect()
+    };
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    assert!(queued(&app).is_empty(), "only picked");
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    assert_eq!(queued(&app), [1]);
+    let at = button_at(&mut app, ShowButton(ShowRecipes::CanMake));
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    let shows = *app.world().resource::<ShowRecipes>();
+    assert_eq!(shows, ShowRecipes::CanMake);
 }
 
 /// Right click queues five; clicking the queue cancels the last, and
