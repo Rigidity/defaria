@@ -423,7 +423,8 @@ mod tests {
         assert_eq!(app.world().resource::<Prediction>().corrections, 1);
         // The three steps, and the frame's own.
         let fallen = -app.world().get::<Body>(player).unwrap().velocity.y;
-        let expected = 4.0 * 0.4 * defaria_core::feel::FEEL.moving.gravity / 60.0;
+        let jump = app.world().resource::<Content>().player_rules().jump;
+        let expected = 4.0 * 0.4 * jump.launch().gravity / 60.0;
         assert!((fallen - expected).abs() < 0.02, "{fallen}, not {expected}");
     }
 }

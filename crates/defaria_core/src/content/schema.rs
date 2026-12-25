@@ -1768,8 +1768,8 @@ pub struct PlanetDef {
     pub grave: Option<String>,
     /// How hard players and dropped items are pulled down here, from 0.1 to
     /// 4. At 0.5 a fall speeds up half as fast and hurts as one of half the
-    /// height, and a jump goes about twice as high; over 1.3, a jump no
-    /// longer gets up a block, nor a swimmer out onto one. Default 1.
+    /// height, and a jump goes about twice as high; at 2, half as high, as
+    /// does a swimmer climbing out. Default 1.
     #[serde(default)]
     pub gravity: Option<f32>,
     pub sky: SkyDef,
@@ -3176,6 +3176,7 @@ pub struct PlayerDef {
     /// How far from their eyes a player breaks, places, uses and picks
     /// things up, in blocks, over 0 to 32.
     pub reach: f32,
+    pub jump: JumpDef,
     pub hand: HandDef,
     /// How falls hurt a survival player. Left out, they don't.
     #[serde(default)]
@@ -3228,6 +3229,22 @@ pub struct RegenDef {
     pub delay: f32,
     /// How much comes back each second from then on, once a second.
     pub rate: f32,
+}
+
+/// How a player jumps. Its height and time together set how hard they're
+/// pulled down, so how quickly they fall too: a high jump that's over
+/// quickly falls quickly.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct JumpDef {
+    /// How high it goes, in blocks, 0.1 to 32, where the planet's
+    /// `gravity` is 1. A little over what it should clear: 2.25 gets up two
+    /// blocks reliably. They climb out of a fluid onto a side as high.
+    pub height: f32,
+    /// Seconds to the top, 0.1 to 3: coming down again takes about as long.
+    /// A low hop needs a short one, or its player drifts down from every
+    /// ledge.
+    pub rise: f32,
 }
 
 /// Mining by hand: with nothing held, or on a block that needs no tool,

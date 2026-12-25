@@ -1,4 +1,5 @@
-# The player's feel (crates/defaria_core/src/feel.rs): a jump's arc, and
+# The player's feel (crates/defaria_core/src/feel.rs, and the test mods'
+# player's `jump`): a jump's arc, and
 # walking and sprinting speeds, printed for comparing a retune. On a
 # platform in the air, in survival: `inspect Body` every four frames
 # through a standing jump (its position's y over a floor at 101 is the

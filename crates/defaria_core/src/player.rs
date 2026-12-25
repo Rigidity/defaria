@@ -3,7 +3,8 @@
 //!
 //! - **WASD** moves relative to where you face; looking up or down doesn't
 //!   change the direction.
-//! - **Space** jumps; held, it jumps again on landing. **Double-tap Space**
+//! - **Space** jumps, as high as the player's rules say (`jump` in
+//!   `players/`, in a mod); held, it jumps again on landing. **Double-tap Space**
 //!   to start or stop flying. Landing on the ground stops flying too.
 //! - **Shift** sneaks: slower, and you don't walk off edges. Flying, Space
 //!   rises and Shift sinks.
@@ -23,7 +24,7 @@
 //!   and the eyes low, so it fits through a gap a block high. It stands
 //!   up again once it stops and there's room.
 //!
-//! Every number the body, its movement and swimming use is in
+//! Every other number the body, its movement and swimming use is in
 //! [`FEEL`](crate::feel::FEEL), to retune together.
 //!
 //! The player is an entity of its own, [`LocalPlayer`] for the one this
@@ -80,8 +81,6 @@ pub const SNEAK_EYE_HEIGHT: f64 = BODY.sneak_eye_height;
 /// The tallest step the player walks up without jumping: a slab, not a
 /// block.
 pub const STEP_HEIGHT: f64 = BODY.step_height;
-/// The jump's speed straight up, in blocks per second.
-pub const JUMP_SPEED: f64 = MOVE.jump_speed;
 /// Two presses of Space within this many seconds start or stop flying.
 pub const DOUBLE_TAP: f32 = 0.35;
 /// Swimming's numbers.
@@ -598,9 +597,10 @@ fn move_player(
         boost *= 1.0 - (1.0 - move_speed) * (depth * 2.0).min(1.0);
     }
     let mut velocity = body.velocity;
+    let launch = fluids.content.player_rules().jump.launch();
     player.jumped = !player.flying && body.on_ground && jump && swim.is_none();
     if player.jumped {
-        velocity.y = JUMP_SPEED;
+        velocity.y = launch.speed;
         if player.sprinting {
             velocity += forward * MOVE.sprint_jump_boost;
         }
@@ -650,7 +650,7 @@ fn move_player(
         } else {
             // The planet's changes how fast a fall gets faster, not the
             // speed it levels off at.
-            let gravity = MOVE.gravity * fluids.content.gravity();
+            let gravity = launch.gravity * fluids.content.gravity();
             drift(velocity.y, -gravity, gravity / MOVE.terminal_speed, dt)
         };
     }
@@ -674,11 +674,17 @@ fn move_player(
     }
     let before = body.position;
     body.advance(motion, velocity, shapes);
-    // Swimming up into a wall climbs out over it.
+    // Swimming up into a wall climbs it, and out over it as a jump would.
     let moved = body.position - before;
     let blocked = (moved.xz() - motion.xz()).length() > 1e-6;
-    if immersion.is_some_and(|(_, depth)| depth > 0.0) && jump && blocked {
-        body.velocity.y = body.velocity.y.max(SWIM.climb_out);
+    if let Some((_, depth)) = immersion.filter(|&(_, depth)| depth > 0.0 && jump && blocked) {
+        let under = depth > 0.999;
+        let climb = if under {
+            SWIM.climb.min(launch.speed)
+        } else {
+            launch.speed
+        };
+        body.velocity.y = body.velocity.y.max(climb);
     }
     if player.flying && body.on_ground {
         player.flying = false;
@@ -746,7 +752,7 @@ pub mod tests {
 
     use super::*;
     use crate::{
-        content::{BlockState, block, fixture},
+        content::{BlockState, Content, JumpRules, block, fixture},
         physics::{PhysicsPlugin, STEP},
         testing::insert_chunk,
         world::{CHUNK_VOLUME, Chunk, ChunkCoord, ChunkMap},
@@ -1104,16 +1110,34 @@ pub mod tests {
         assert!(jump > sprint + 0.5, "{jump} vs {sprint}");
     }
 
+    /// The fixture, its player jumping `height` blocks up in `rise`
+    /// seconds.
+    fn with_jump(height: f32, rise: f32) -> Content {
+        let mut content = fixture().clone();
+        content.players.get_mut("fixture:human").unwrap().jump = JumpRules { height, rise };
+        content
+    }
+
+    /// Jumps like the test mods' player's, and one two blocks high.
+    const JUMPS: [(f32, f32); 2] = [(1.3, 0.30326), (2.25, 0.34)];
+
     /// Jumping under a low ceiling bumps the head and comes straight back
     /// down, rather than sticking to it.
     #[test]
     fn ceilings_stop_jumps() {
+        for (height, rise) in JUMPS {
+            jump_under_a_ceiling(with_jump(height, rise));
+        }
+    }
+
+    fn jump_under_a_ceiling(content: Content) {
         // Floor top at 4, ceiling from 6: a little above the head.
         let world = |pos: IVec3| match pos.y {
             ..4 | 6 => block("stone"),
             _ => BlockState::AIR,
         };
         let mut app = app(IVec3::new(8, 8, 8), FRAME, world);
+        app.insert_resource(content);
         let player = spawn(&mut app, DVec3::new(8.5, 4.0, 8.5));
         run(&mut app, 0.1);
         hold(&mut app, &[KeyCode::Space]);
@@ -1186,24 +1210,59 @@ pub mod tests {
         }
     }
 
-    /// A jump peaks at about 1.3 blocks: onto a block, not a block and a
-    /// half.
+    /// A jump goes as high as the player's rules say, in as long.
     #[test]
-    fn jumps_clear_a_block_not_a_block_and_a_half() {
-        let mut app = app(IVec3::new(8, 8, 8), FRAME, floor(4));
-        let player = spawn(&mut app, DVec3::new(8.5, 4.0, 8.5));
-        run(&mut app, 0.1);
-        hold(&mut app, &[KeyCode::Space]);
-        let mut peak: f64 = 0.0;
-        let mut jumps = 0;
-        for _ in 0..30 {
-            run(&mut app, STEP.as_secs_f64());
-            peak = peak.max(body(&app, player).position.y - 4.0);
-            jumps += self::player(&app, player).jumped as u32;
+    fn jumps_go_as_the_players_rules_say() {
+        for (height, rise) in JUMPS {
+            let mut app = app(IVec3::new(8, 8, 8), FRAME, floor(4));
+            app.insert_resource(with_jump(height, rise));
+            let player = spawn(&mut app, DVec3::new(8.5, 4.0, 8.5));
+            run(&mut app, 0.1);
+            hold(&mut app, &[KeyCode::Space]);
+            let (mut peak, mut at): (f64, usize) = (0.0, 0);
+            let mut jumps = 0;
+            for step in 1..=30 {
+                run(&mut app, STEP.as_secs_f64());
+                let up = body(&app, player).position.y - 4.0;
+                if up > peak {
+                    (peak, at) = (up, step);
+                }
+                jumps += self::player(&app, player).jumped as u32;
+            }
+            // Sampled a step at a time, it's a hair under the top.
+            let height = f64::from(height);
+            assert!((height - 0.005..=height + 1e-6).contains(&peak), "{peak}");
+            let took = at as f64 * STEP.as_secs_f64();
+            assert!((took - f64::from(rise)).abs() < 0.02, "{took}");
+            // Half a second: the one jump, said by the step that made it.
+            assert_eq!(jumps, 1);
         }
-        assert!((1.27..=1.31).contains(&peak), "{peak}");
-        // Half a second: the one jump, said by the step that made it.
-        assert_eq!(jumps, 1);
+    }
+
+    /// Running at a wall with jump held, over one a little lower than the
+    /// jump, and not one half a block higher: two blocks but not two and a
+    /// half for a jump of 2.25.
+    #[test]
+    fn jumps_clear_walls_their_height_and_no_higher() {
+        // Heading north to a wall from z = 5 on, `halves` half blocks high.
+        let gets_up = |(height, rise), halves: i32| {
+            let world = move |pos: IVec3| match (pos.y, pos.z) {
+                (y, _) if y < 4 => block("stone"),
+                (y, ..5) if y < 4 + halves / 2 => block("stone"),
+                (y, ..5) if y == 4 + halves / 2 && halves % 2 == 1 => block("slab(stone)"),
+                _ => BlockState::AIR,
+            };
+            let mut app = app(IVec3::new(8, 8, 8), FRAME, world);
+            app.insert_resource(with_jump(height, rise));
+            let player = spawn(&mut app, DVec3::new(8.5, 4.0, 8.5));
+            run(&mut app, 0.1);
+            hold(&mut app, &[KeyCode::KeyW, KeyCode::Space]);
+            run(&mut app, 2.0);
+            body(&app, player).position.z < 4.5
+        };
+        let [low, high] = JUMPS;
+        assert_eq!([2, 3].map(|halves| gets_up(low, halves)), [true, false]);
+        assert_eq!([4, 5].map(|halves| gets_up(high, halves)), [true, false]);
     }
 
     /// Walking climbs a slab, then a block on from the slab (half a block
@@ -1609,27 +1668,48 @@ pub mod tests {
         })
     }
 
-    /// Swimming up against the side of a pool, its top a block above the
-    /// water, climbs out onto it.
+    /// Swimming up against the side of a pool climbs out onto it, as high
+    /// above the water as a jump gets up, going up the wall underwater no
+    /// faster for a higher jump.
     #[test]
     fn swimming_into_a_wall_climbs_out() {
-        // Water below 12 for z under 12, and stone up to 13 beyond.
-        let mut app = app(IVec3::new(8, 8, 8), FRAME, |pos: IVec3| {
-            if pos.y < 0 || (pos.z >= 12 && pos.y < 13) {
-                block("stone")
-            } else if pos.y < 12 {
-                block("water")
-            } else {
-                BlockState::AIR
+        for ((height, rise), blocks, out) in [
+            (JUMPS[0], 1, true),
+            (JUMPS[0], 2, false),
+            (JUMPS[1], 2, true),
+            (JUMPS[1], 3, false),
+            // A slow jump, under gentle gravity.
+            ((1.3, 0.8), 1, true),
+            ((1.3, 0.8), 2, false),
+        ] {
+            // Water below 12 for z under 12, and stone past it beyond.
+            let mut app = app(IVec3::new(8, 8, 8), FRAME, |pos: IVec3| {
+                if pos.y < 0 || (pos.z >= 12 && pos.y < 12 + blocks) {
+                    block("stone")
+                } else if pos.y < 12 {
+                    block("water")
+                } else {
+                    BlockState::AIR
+                }
+            });
+            app.insert_resource(with_jump(height, rise));
+            let player = spawn(&mut app, DVec3::new(8.5, 1.0, 8.5));
+            // Facing +Z.
+            app.world_mut().get_mut::<Look>(player).unwrap().yaw = std::f32::consts::PI;
+            hold(&mut app, &[KeyCode::Space, KeyCode::KeyW]);
+            let mut fastest: f64 = 0.0;
+            for _ in 0..480 {
+                run(&mut app, STEP.as_secs_f64());
+                let body = body(&app, player);
+                if body.position.y + SIZE.y < 12.0 {
+                    fastest = fastest.max(body.velocity.y);
+                }
             }
-        });
-        let player = spawn(&mut app, DVec3::new(8.5, 8.0, 8.5));
-        // Facing +Z.
-        app.world_mut().get_mut::<Look>(player).unwrap().yaw = std::f32::consts::PI;
-        hold(&mut app, &[KeyCode::Space, KeyCode::KeyW]);
-        run(&mut app, 6.0);
-        let feet = body(&app, player).position;
-        assert!(feet.z > 12.3 && feet.y >= 13.0, "{feet}");
+            assert!((SWIM.rise..=SWIM.climb).contains(&fastest), "{fastest}");
+            let feet = body(&app, player).position;
+            let got_out = feet.z > 12.3 && feet.y >= f64::from(12 + blocks);
+            assert_eq!(got_out, out, "{blocks} blocks, jumping {height}: {feet}");
+        }
     }
 
     /// A long fall into deep water slows to a sink rather than hitting the

@@ -1,6 +1,6 @@
 //! How the player feels: every number for the body, its movement and the
-//! way the view moves with it, in [`FEEL`], so a playtest's retuning is a
-//! change to one line here.
+//! way the view moves with it but for the jump, in [`FEEL`], so a
+//! playtest's retuning is a change to one line here.
 //!
 //! What the numbers must keep true (checked as the code builds, and by
 //! `player`'s tests):
@@ -9,11 +9,12 @@
 //!   enough under two tall that a two-high room fits it standing on
 //!   something thin, such as a bedroll.
 //! - It steps up a slab (half a block) but not a full block.
-//! - A jump clears a block, and not a block and a half.
 //! - There's room above the eyes for the hand (`hand::MAX_REACH`).
 //!
 //! `player` moves the body by these, `view_bob` sways the view and `fov`
-//! widens it. Swimming's own numbers are [`FEEL`]'s `swim`.
+//! widens it. Swimming's own numbers are [`FEEL`]'s `swim`. How high a jump
+//! goes and how long it takes, and so how hard the player is pulled down,
+//! are the player's rules instead, in a mod (`content::JumpRules`).
 
 /// How the player moves in one situation: the speed it settles at with a
 /// key held, and how quickly it gets there or stops. Velocity closes
@@ -74,14 +75,9 @@ pub struct MoveTuning {
     pub sprint_flying: f64,
     /// Sneaking multiplies walking speed by this.
     pub sneak: f64,
-    /// Falling: how fast the fall gains speed from rest, in blocks a
-    /// second a second, and the speed it levels off at. A planet's own
-    /// `gravity` multiplies the first (`Content::gravity`).
-    pub gravity: f64,
+    /// The speed a fall levels off at. How fast it gets faster is the
+    /// player's jump's (`content::JumpRules::launch`).
     pub terminal_speed: f64,
-    /// The jump's speed straight up. With the gravity above it peaks
-    /// about 1.3 blocks up (a test measures it).
-    pub jump_speed: f64,
     /// A sprinting jump's push forward.
     pub sprint_jump_boost: f64,
 }
@@ -139,11 +135,11 @@ pub struct SwimTuning {
     pub pose_height: f64,
     /// How high the eyes are above the feet then.
     pub pose_eye_height: f64,
-    /// Swimming up against a wall pushes up this fast while any of the
-    /// body is in the fluid: enough to climb out onto a side a block
-    /// above the surface, where gravity is no more than a jump gets up a
-    /// block in.
-    pub climb_out: f64,
+    /// Swimming up against a wall, wholly under, goes up it this fast, or
+    /// as fast as a jump if that's slower.
+    /// Once some of the body is out it's as fast as a jump, so it climbs
+    /// out onto a side as high above the surface as a jump gets up.
+    pub climb: f64,
 }
 
 /// Everything in one place.
@@ -154,9 +150,6 @@ pub struct Feel {
     pub view: ViewTuning,
     pub swim: SwimTuning,
 }
-
-/// The jump's speed, which climbing out of a fluid shares.
-const JUMP_SPEED: f64 = 8.773;
 
 /// The player's feel. Provisional until the designer's playtest (#477).
 pub const FEEL: Feel = Feel {
@@ -185,9 +178,7 @@ pub const FEEL: Feel = Feel {
         sprint: 1.4,
         sprint_flying: 2.0,
         sneak: 0.35,
-        gravity: 27.0,
         terminal_speed: 60.0,
-        jump_speed: JUMP_SPEED,
         sprint_jump_boost: 3.0,
     },
     view: ViewTuning {
@@ -212,7 +203,7 @@ pub const FEEL: Feel = Feel {
         sprint_response: 0.35,
         pose_height: 0.7,
         pose_eye_height: 0.5,
-        climb_out: JUMP_SPEED,
+        climb: 8.8,
     },
 };
 
