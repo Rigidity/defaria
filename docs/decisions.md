@@ -16,8 +16,9 @@ to be found by leads in the world, not by looking at a map.
   costs the server and the network nothing but `ServerMessage::ChunksOf`,
   which says which planet the chunks that follow are of.
 - *Only land within `EXPLORE_RADIUS` (23) chunks goes on it*, about as
-  far as the land is drawn in full: it holds what the player could see,
-  and distant land, which starts just inside that, isn't on it.
+  far as the land is drawn in full: it holds what the player could see up
+  close. Distant land starts just inside that, so there's no gap where
+  both are shown.
 - *Nothing on it is pointed out*: no icons for structures, clues or ores.
 - *It's the highest block that covers a quarter of its square*, by the
   average colour of its texture, with fluids tinting what's under them.

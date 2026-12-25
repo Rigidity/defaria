@@ -22,7 +22,10 @@ pub mod tile;
 
 use std::path::{Path, PathBuf};
 
-use bevy::{camera::visibility::VisibilitySystems, prelude::*};
+use bevy::{
+    app::MainScheduleOrder, camera::visibility::VisibilitySystems, ecs::schedule::ScheduleLabel,
+    prelude::*,
+};
 use defaria_core::{
     net::ServerMessage,
     save::{DataFolder, WorldFolder, planet_folder_name},
@@ -44,6 +47,11 @@ pub const WORLD_MAPS: &str = "map";
 pub const SERVER_MAPS: &str = "maps";
 
 pub struct MapPlugin;
+
+/// Runs after [`Last`], so it sees an [`AppExit`] sent anywhere in the frame
+/// the game stops after.
+#[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+struct SaveMapOnExit;
 
 impl Plugin for MapPlugin {
     fn build(&self, app: &mut App) {
@@ -80,7 +88,10 @@ impl Plugin for MapPlugin {
                     .before(VisibilitySystems::VisibilityPropagate),
             )
             .add_systems(OnExit(GameState::Playing), close_the_map)
-            .add_systems(Last, save_on_exit);
+            .init_schedule(SaveMapOnExit)
+            .add_systems(SaveMapOnExit, save_on_exit);
+        let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
+        order.insert_after(Last, SaveMapOnExit);
     }
 }
 

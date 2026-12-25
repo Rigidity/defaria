@@ -104,6 +104,23 @@ fn the_huds_corner_stacks_what_it_shows() {
     }
 }
 
+/// The game stopping while in a world saves the map too, whatever part of
+/// the frame it's told to in.
+#[test]
+fn the_map_is_saved_as_the_game_stops() {
+    let folder = temp_folder("map-stops").join("world");
+    let mut app = test_game(Script::parse("settle\nwait 60").unwrap());
+    app.insert_resource(WorldFolder(folder.clone()));
+    let started = std::time::Instant::now();
+    while app.should_exit().is_none() {
+        assert!(started.elapsed().as_secs() < 60, "it never stopped");
+        app.update();
+    }
+    let maps = folder.join(WORLD_MAPS).join(planet_folder_name(HOME));
+    let tiles = std::fs::read_dir(&maps).map_or(0, |files| files.count());
+    assert!(tiles > 0, "nothing in {}", maps.display());
+}
+
 /// The map follows what's built and dug, is each planet's own, and is on
 /// disk once the world's left, to come back with it.
 #[test]

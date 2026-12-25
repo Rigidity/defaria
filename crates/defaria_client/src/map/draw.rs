@@ -47,8 +47,8 @@ pub struct MapSheet {
     tiles: HashMap<IVec2, (Entity, Handle<Image>)>,
     /// Which map's tiles these are ([`MapImages::map`]).
     map: u32,
-    /// The zoom its tiles are placed for.
-    zoom: f32,
+    /// How many of the screen's pixels a tile is across, for its zoom.
+    across: f32,
 }
 
 /// The images of the tiles, as last painted.
@@ -126,7 +126,7 @@ pub fn add_sheets(mut commands: Commands, views: Query<Entity, Added<MapView>>) 
                     position_type: PositionType::Absolute,
                     left: px(0),
                     top: px(0),
-                    // Scaled about its middle: with no size, its corner.
+                    // What's in it goes from its corner.
                     width: px(0),
                     height: px(0),
                     ..default()
@@ -169,11 +169,15 @@ pub fn show_maps(
         let margin = (last - first).max(IVec2::splat(32));
         let corners =
             first.cmpge(sheet.origin).all() && last.cmple(sheet.origin + margin * 3).all();
-        if !corners || sheet.map != images.map || sheet.zoom != view.zoom {
+        // How many of the screen's pixels there are to a logical one, and a
+        // tile across.
+        let pixel = node.inverse_scale_factor();
+        let across = TILE_SIZE as f32 * view.zoom / pixel;
+        if !corners || sheet.map != images.map || sheet.across != across {
             // Started again, from a new corner, so its places stay small.
             sheet.origin = first - margin;
             sheet.map = images.map;
-            sheet.zoom = view.zoom;
+            sheet.across = across;
             for (_, (tile, _)) in sheet.tiles.drain() {
                 commands.entity(tile).despawn();
             }
@@ -182,7 +186,6 @@ pub fn show_maps(
         let corner = (origin * TILE_SIZE).as_dvec2();
         // On whole pixels of the screen, as every tile's edges are at any
         // zoom: between them, what's behind shows through where they meet.
-        let pixel = node.inverse_scale_factor();
         let at = (place_in_view(view, size, corner) / pixel).round() * pixel;
         let moved = UiTransform {
             translation: Val2::px(at.x, at.y),
@@ -219,14 +222,16 @@ pub fn show_maps(
                     continue;
                 }
                 let node = {
-                    let across = TILE_SIZE as f32 * view.zoom;
-                    let at = (tile - origin).as_vec2() * across;
+                    // Each edge on a whole pixel, so the next tile's is the same.
+                    let edge = |tile: IVec2| ((tile - origin).as_vec2() * across).round() * pixel;
+                    let at = edge(tile);
+                    let size = edge(tile + 1) - at;
                     let node = Node {
                         position_type: PositionType::Absolute,
                         left: px(at.x),
                         top: px(at.y),
-                        width: px(across),
-                        height: px(across),
+                        width: px(size.x),
+                        height: px(size.y),
                         ..default()
                     };
                     commands
@@ -373,26 +378,33 @@ mod tests {
         let (mut app, view) = viewing();
         change_the_first_tile(&mut app);
         (app.world_mut().resource_mut::<WorldMap>()).change(IVec2::X, |_| true);
-        for zoom in [1.0, 2.0, 0.5] {
+        // At a scale that makes a tile no whole number of pixels too.
+        for (zoom, scale) in [(1.0, 1.0), (2.0, 1.0), (0.5, 1.0), (1.0, 1.2)] {
             let center = DVec2::splat(10.0);
+            let node = ComputedNode {
+                inverse_scale_factor: 1.0 / scale,
+                ..node(4000.0)
+            };
             app.world_mut()
                 .entity_mut(view)
-                .insert((node(4000.0), MapView { center, zoom }));
+                .insert((node, MapView { center, zoom }));
             app.update();
             app.update();
             let mut tiles = app.world_mut().query_filtered::<&Node, With<ImageNode>>();
-            let mut lefts: Vec<(f32, f32)> = (tiles.iter(app.world()))
+            // Their edges, in pixels of the screen.
+            let mut edges: Vec<(f32, f32)> = (tiles.iter(app.world()))
                 .map(|node| match (node.left, node.width) {
-                    (Val::Px(left), Val::Px(width)) => (left, width),
+                    (Val::Px(left), Val::Px(width)) => (left * scale, (left + width) * scale),
                     other => panic!("{other:?}"),
                 })
                 .collect();
-            lefts.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let [(left, width), (next, _)] = lefts[..] else {
-                panic!("{lefts:?}");
+            edges.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let [(left, right), (next, _)] = edges[..] else {
+                panic!("{edges:?}");
             };
-            assert_eq!(width, 128.0 * zoom);
-            assert_eq!(left + width, next);
+            assert!((right - next).abs() < 0.01, "{edges:?}");
+            assert!((right - right.round()).abs() < 0.01, "{edges:?}");
+            assert!(((right - left) - 128.0 * zoom * scale).abs() < 1.0);
         }
         let mut sheets = app
             .world_mut()
