@@ -75,8 +75,9 @@ a server killed (or a power cut) between two leaves some from this save and
 some from the last: what a player moved to or from a crate can then be in
 both or in neither. It can too where a region couldn't be written and the
 player's file could (holding the players back would lose all they do for one
-bad region), and where a chunk unloaded while a save was being written, which
-it then goes out with. Leaving a world that can't be saved still leaves it:
+bad region), where a chunk unloaded while a save was being written, which it
+then goes out with, and where a machine's `on_catch_up` ran in the frame of
+the save, which nothing puts before it. Leaving a world that can't be saved still leaves it:
 the menu says what's lost, but the player can't stay and make room on the
 disk.
 

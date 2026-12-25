@@ -80,13 +80,15 @@ fn until_running(app: &mut App, planets: &[&str]) {
     run_more(app, "wait 2");
 }
 
-/// Leaves [`MASSES`] for [`HOME`], and plays on until it's tried to stop: how
-/// that goes is known once it isn't [`stopping`].
+/// Leaves [`MASSES`] for [`HOME`], and plays on until it's tried to stop, with
+/// [`HOME`] saved too: how that goes is known once it isn't [`stopping`].
 fn leave_masses(app: &mut App) {
     // Not settling, which could take longer than it runs on.
     // (`command`, as a script's first line `planet` is its world's.)
     run_more(app, &format!("command planet {HOME}\nwait 1"));
     until(app, "stopping", |app| stopping(app, MASSES));
+    let home = *world_of(app, HOME).resource::<SaveNow>();
+    assert_eq!(home, SaveNow::WithAnother);
 }
 
 /// How many of the chat's lines say `text`.
@@ -266,6 +268,17 @@ fn planets_are_saved_together() {
     let saved = WorldStore::new(Some(&planet_folder(&folder, MASSES)), &content);
     let (saved, _) = saved.load(chunk.0).expect("the chunk was saved");
     assert_eq!(saved.at(local), lamp);
+
+    // Both due in the same frame, they're saved once.
+    run_more(&mut app, "wait 2");
+    for planet in [HOME, MASSES] {
+        *world_of(&mut app, planet).resource_mut::<SaveNow>() = SaveNow::Now;
+    }
+    app.update();
+    for planet in [HOME, MASSES] {
+        let asked = *world_of(&mut app, planet).resource::<SaveNow>();
+        assert_eq!(asked, SaveNow::No, "{planet}");
+    }
 }
 
 /// Another planet opens without writing the world's file, which the first

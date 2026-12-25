@@ -217,10 +217,10 @@ pub enum SaveNow {
     /// At least [`SECONDS_BETWEEN_SAVES`] after the last: a player left, for
     /// good or for another planet.
     Soon,
-    /// The `save` command.
-    Now,
     /// Another of the world's planets is saved ([`ChunksSaving::leads`]).
     WithAnother,
+    /// The `save` command.
+    Now,
 }
 
 impl SaveNow {
@@ -1012,7 +1012,7 @@ pub(crate) fn plan_saves(
     let due = match *save_now {
         SaveNow::No => settings.autosave_seconds,
         SaveNow::Soon => settings.autosave_seconds.min(SECONDS_BETWEEN_SAVES),
-        SaveNow::Now | SaveNow::WithAnother => 0.0,
+        SaveNow::WithAnother | SaveNow::Now => 0.0,
     };
     let autosave = chunks.since_save >= due && chunks.flush.is_none();
     let leads = autosave && *save_now != SaveNow::WithAnother;

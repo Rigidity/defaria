@@ -100,6 +100,16 @@ impl Planet {
         self.idle = 0.0;
     }
 
+    /// Has it saved as another planet is, but for one that's just been as it
+    /// stops.
+    fn save_with_another(&mut self) {
+        if !self.stopping
+            && let Some(mut save) = self.app.world_mut().get_resource_mut::<SaveNow>()
+        {
+            save.ask(SaveNow::WithAnother);
+        }
+    }
+
     /// Has it go on after a frame that saved and stopped it: that exit isn't
     /// a new one.
     fn go_on(&mut self) {
@@ -499,12 +509,12 @@ impl Planets {
             .map(|planet| planet.app.world().get_resource::<ChunksSaving>())
             .map(|saving| saving.is_some_and(|saving| saving.leads))
             .collect();
-        for (index, planet) in self.planets.iter_mut().enumerate() {
-            let asked = (leads.iter().enumerate()).any(|(other, leads)| *leads && other != index);
-            if asked && let Some(mut save) = planet.app.world_mut().get_resource_mut::<SaveNow>() {
-                save.ask(SaveNow::WithAnother);
-            }
+        if !leads.contains(&true) {
+            return;
         }
+        // Not those due in the same frame, which are saved already.
+        let others = (self.planets.iter_mut().zip(leads)).filter(|(_, leads)| !leads);
+        others.for_each(|(planet, _)| planet.save_with_another());
     }
 
     /// Passes what was said on each planet to the others.
@@ -581,12 +591,13 @@ impl Planets {
     /// Stops the planets (but the first) that have had no players or
     /// chunk loaders for [`IDLE_SECONDS`], over a few frames. One that can't
     /// be saved runs on, holding what couldn't be, and is tried again after
-    /// as long.
+    /// as long. The others are saved with one that stops.
     fn stop_idle(&mut self, seconds: f32) {
         // A world in memory keeps a planet's chunks only while it runs.
         if self.folder.is_none() {
             return;
         }
+        let mut saved = false;
         let mut index = 1;
         while index < self.planets.len() {
             let planet = &mut self.planets[index];
@@ -615,7 +626,11 @@ impl Planets {
             planet.idle = if busy { 0.0 } else { planet.idle + seconds };
             if planet.idle >= IDLE_SECONDS {
                 planet.begin_to_stop();
+                saved = true;
             }
+        }
+        if saved {
+            (self.planets.iter_mut()).for_each(Planet::save_with_another);
         }
     }
 }
