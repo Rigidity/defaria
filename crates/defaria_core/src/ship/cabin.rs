@@ -5,7 +5,8 @@
 //! cheapest to fill of all that parts the pilot from the outside is the
 //! gaps. The fewest blocks alone would wall the pilot in where they sit, so
 //! leaving out what's plainly part of the room (it's in sight of the pilot,
-//! with the ship on most sides of it) costs too.
+//! with the ship on most sides of it) costs too. A cabin's second room is
+//! out of sight, so an open one is closed off at its doorway.
 
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
@@ -20,9 +21,8 @@ const FILL: u32 = 10;
 /// rather than wrapped around the pilot's head.
 const SIDE: u32 = 1;
 /// What it costs to leave out a voxel in the pilot's sight, by how many of
-/// its sides there's some of the ship on: one in a room with a wall or its
-/// roof missing, or with both. Under a roof that sticks out, there are three
-/// at most.
+/// its sides there's some of the ship on: five in a room with a wall or its
+/// roof missing, four with both, but three under a roof that sticks out.
 const LEAVE_OUT: [u32; 7] = [0, 0, 0, 0, 7, 10, 10];
 /// More than everything else together.
 const NEVER: u32 = 1 << 24;
@@ -131,9 +131,14 @@ impl<'a> Air<'a> {
     /// out; nothing if the ship is hardly around it.
     fn gaps(&self, seat: IVec3, air: &[IVec3]) -> Gaps {
         let head = seat + IVec3::Y;
-        let filled = self.cut(seat, air);
+        let around = self.around();
+        // Walls no higher than the seat don't make a cabin.
+        if around[self.space.index(head)].count_ones() < 2 {
+            return Gaps::default();
+        }
+        let filled = self.cut(seat, air, &around);
         let cabin = self.flood(head, |pos| filled[self.space.index(pos)]);
-        // Two walls and a floor don't make a cabin.
+        // Nor do two walls and a floor.
         let sides = 6 * cabin.reached.len();
         let open = cabin.ways_out.len();
         let between = (cabin.reached.iter())
@@ -197,11 +202,11 @@ impl<'a> Air<'a> {
     }
 
     /// Which voxels, by [`Space::index`], are cheapest to fill of all that
-    /// keep the pilot's `air` from getting out of the pad's space.
-    fn cut(&self, seat: IVec3, air: &[IVec3]) -> Vec<bool> {
+    /// keep the pilot's `air` from getting out of the pad's space. The ship's
+    /// `around` each on these sides.
+    fn cut(&self, seat: IVec3, air: &[IVec3], around: &[u8]) -> Vec<bool> {
         let head = seat + IVec3::Y;
         let pilot = [head, seat];
-        let around = self.around();
         // Nothing can be built past the pad's space, but if the pilot's at
         // its edge, nothing else would do.
         let at_edge = pilot
@@ -288,14 +293,18 @@ impl<'a> Air<'a> {
         around
     }
 
-    /// Whether none of the ship is between the voxels at `eye` and `pos`.
+    /// Whether the voxel at `pos` is in sight from `eye`, in the same room:
+    /// not through one of the ship's blocks, nor a doorway or a hole a block
+    /// wide.
     fn sees(&self, eye: IVec3, pos: IVec3) -> bool {
         let step = pos - eye;
         let steps = step.abs().max_element();
         (1..steps).all(|i| {
             // The nearest voxel to the line, that far along it.
-            let along = (2 * i * step + steps).div_euclid(IVec3::splat(2 * steps));
-            !self.is_ship(eye + along)
+            let at = eye + (2 * i * step + steps).div_euclid(IVec3::splat(2 * steps));
+            let narrow = (IVec3::AXES.iter())
+                .any(|&side| self.is_ship(at + side) && self.is_ship(at - side));
+            !self.is_ship(at) && !narrow
         })
     }
 }
@@ -344,8 +353,7 @@ impl Flow {
             if depths[sink] == NONE {
                 return depths.into_iter().map(|depth| depth != NONE).collect();
             }
-            let mut next = self.last.clone();
-            while self.push(source, sink, u32::MAX, &depths, &mut next) > 0 {}
+            self.fill(source, sink, &depths);
         }
     }
 
@@ -368,35 +376,45 @@ impl Flow {
         depths
     }
 
-    /// Sends up to `most` from `node` to the `sink`, each arc a step deeper.
-    /// `next` is the first arc from each node that may still take more.
-    fn push(
-        &mut self,
-        node: usize,
-        sink: usize,
-        most: u32,
-        depths: &[u32],
-        next: &mut [u32],
-    ) -> u32 {
-        if node == sink {
-            return most;
-        }
-        let mut sent = 0;
-        while next[node] != NONE {
-            let arc = next[node] as usize;
-            let Arc { to, room, before } = self.arcs[arc];
-            if room > 0 && depths[to as usize] == depths[node] + 1 {
-                let room = room.min(most - sent);
-                let part = self.push(to as usize, sink, room, depths, next);
-                self.arcs[arc].room -= part;
-                self.arcs[arc ^ 1].room += part;
-                sent += part;
-                if sent == most {
-                    return sent;
+    /// Sends what it can from the `source` to the `sink`, along arcs that
+    /// each lead a step deeper.
+    fn fill(&mut self, source: usize, sink: usize, depths: &[u32]) {
+        // The first arc from each node that may still take more.
+        let mut next = self.last.clone();
+        // The arcs taken to get to the `node`: a loop rather than recursion,
+        // as a winding cabin makes for thousands.
+        let mut path: Vec<usize> = Vec::new();
+        let mut node = source;
+        loop {
+            if node == sink {
+                let most = path.iter().map(|&arc| self.arcs[arc].room).min();
+                let most = most.unwrap_or(0);
+                for &arc in &path {
+                    self.arcs[arc].room -= most;
+                    self.arcs[arc ^ 1].room += most;
+                }
+                // On from the first that's full.
+                let full = path.iter().position(|&arc| self.arcs[arc].room == 0);
+                path.truncate(full.unwrap_or(0));
+            } else if next[node] == NONE {
+                // Nowhere from here: back, and past the arc that led here.
+                let Some(arc) = path.pop() else {
+                    return;
+                };
+                let from = self.arcs[arc ^ 1].to as usize;
+                next[from] = self.arcs[arc].before;
+            } else {
+                let arc = next[node] as usize;
+                let Arc { to, room, before } = self.arcs[arc];
+                if room > 0 && depths[to as usize] == depths[node] + 1 {
+                    path.push(arc);
+                } else {
+                    next[node] = before;
                 }
             }
-            next[node] = before;
+            node = path
+                .last()
+                .map_or(source, |&arc| self.arcs[arc].to as usize);
         }
-        sent
     }
 }
