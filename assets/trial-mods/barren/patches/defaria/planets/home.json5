@@ -1,0 +1,4 @@
+// Home's air is good: it fills an empty player in ten seconds.
+{
+  atmosphere: [{ stat: "barren:air", rate: 10 }],
+}

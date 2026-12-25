@@ -1,0 +1,12 @@
+// A TRIAL, waiting for the designer to play it (#492): the barren planet's
+// first slice, plan A, "the long day". Everything here is a placeholder:
+// names, colours (the base game's images in other palettes) and numbers.
+// It sits on top of the base game (`defaria`, a link to assets/mods), and
+// only `--mods trial-mods` loads it. See docs/decisions.md.
+{
+  id: "barren",
+  name: "Barren Planet (trial)",
+  version: "0.1.0",
+  description: "A second planet of long hot days and thin air, to try out.",
+  dependencies: ["defaria"],
+}

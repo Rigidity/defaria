@@ -1,0 +1,12 @@
+// PLACEHOLDER for the designer. The rock that holds the mineral canisters
+// are filled from: something only this planet has.
+{
+  name: "Air Mineral Ore",
+  model: "defaria:cube",
+  textures: { all: "air_ore" },
+  hardness: 2.5,
+  made_of: "dark_rock",
+  weight: 2,
+  category: "defaria:natural",
+  drops: [{ item: "air_mineral", count: [1, 2] }],
+}

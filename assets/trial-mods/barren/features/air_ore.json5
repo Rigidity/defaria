@@ -1,0 +1,7 @@
+// PLACEHOLDER. The air mineral, in small clusters.
+{
+  type: "vein",
+  block: { block: "air_ore" },
+  size: [3, 8],
+  replaces: { block: "defaria:stone", when: { ore: "none" } },
+}

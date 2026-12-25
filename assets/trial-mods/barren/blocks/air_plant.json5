@@ -1,0 +1,21 @@
+// PLACEHOLDER for the designer. A glowing plant that gives off air:
+// standing in it fills an empty player in about 17 seconds. It lives only
+// in the damp soil of the hollows it's found in (structures/hollow.json5),
+// so it can't be carried about as air without end. Giving air to a whole
+// room, and growing at home, need the engine (docs/decisions.md).
+{
+  name: "Air Plant",
+  description: "Stand in it to breathe. Lives only in damp soil",
+  model: "defaria:cross",
+  render: "cutout",
+  textures: { all: "air_plant" },
+  light: [2, 9, 8],
+  hardness: 0.05,
+  weight: 0.1,
+  fluid_room: 1,
+  category: "defaria:natural",
+  support: [{ block: "grove_soil" }],
+  gives_off: { particles: "breath", every: 1.2, at: [0.5, 0.6, 0.5] },
+  contact: { stats: { air: 6 } },
+  sounds: { all: "defaria:leaves", step: "defaria:soil_step" },
+}

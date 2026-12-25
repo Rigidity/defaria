@@ -1,0 +1,4 @@
+// PLACEHOLDER: the base game's soil, dark and damp.
+{
+  layers: [{ image: "defaria:soil", palette: ["#14201f", "#1f302d", "#2b423c", "#38564c"] }],
+}

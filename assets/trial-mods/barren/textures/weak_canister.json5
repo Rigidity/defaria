@@ -1,0 +1,4 @@
+// PLACEHOLDER: the base game's battery, in copper's colours.
+{
+  layers: [{ image: "defaria:battery_side", material: "defaria:copper" }],
+}

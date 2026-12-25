@@ -1,0 +1,4 @@
+// PLACEHOLDER: the base game's battery, in the air mineral's colours.
+{
+  layers: [{ image: "defaria:battery_side", palette: ["#1f4a5a", "#3a7f94", "#6fc0d2", "#d2f6fc"] }],
+}

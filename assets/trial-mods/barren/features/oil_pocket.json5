@@ -1,0 +1,10 @@
+// PLACEHOLDER. Sealed pockets of the base game's oil, this planet's fluid.
+{
+  type: "pool",
+  fluid: { block: "defaria:oil" },
+  size: [3, 7],
+  depth: [3, 6],
+  lobes: [2, 5],
+  gap: [0, 1],
+  rim: { block: "defaria:stone", properties: { rock: "dark_rock" } },
+}

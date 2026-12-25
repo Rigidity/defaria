@@ -4437,6 +4437,36 @@ freely without breaking them. The `fixture` mod isn't loaded in play;
 `mods test-mods` runs on it. Change it when a test needs something new,
 not to follow the base game.
 
+### Trial mods
+
+`assets/trial-mods/` holds content the designer is trying out before it
+goes in the base game: each trial is a mod of its own beside a link to the
+base game (`defaria`, a symbolic link to `assets/mods/defaria`, so it's
+never a copy), which it adds to with new files and `patches/`. The game
+loads it only with `--mods trial-mods` (`cargo run -- --mods trial-mods`)
+or in a scenario whose first line is `mods trial-mods`. Play a trial in a
+new world: its blocks and items are gone from a world opened without it.
+
+- **It follows the base game.** Unlike the test mods, a trial sits on the
+  live base game, so renaming or removing something it uses there fails
+  the trial's own tests: change the trial too. Once a trial is decided,
+  delete it and its tests, or move it into the base game.
+- **Editing the base game through the link edits the real one.** Its
+  definitions hot reload in a trial, but its images, sounds and scripts
+  don't: the changes are reported at the real path, not the link's. Run
+  the game without `--mods` to tune those, or restart. A trial's own
+  files reload as any mod's do.
+- **The content editor opens the folder, but not headless.**
+  `cargo editor --headless` copies the mods first, and can't copy a link.
+
+The trials there are now:
+
+- `barren`: the barren planet (#492), a second planet of long hot days
+  and thin air. `/planet barren:barren` goes there and
+  `/planet defaria:home` comes back. To start equipped, `/give` yourself
+  `barren:weak_canister`, `barren:canister` and tools.
+  `scenarios/barren-planet.txt` shows it.
+
 ## Multiplayer
 
 A server sends its mods to the clients that join it, so a player needs

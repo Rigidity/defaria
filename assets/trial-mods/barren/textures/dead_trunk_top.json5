@@ -1,0 +1,7 @@
+// PLACEHOLDER: the base game's cut log, bleached.
+{
+  layers: [
+    { image: "defaria:log_top", palette: ["#8a7f70", "#aba092", "#c7bdae", "#ddd5c8"] },
+    { image: "defaria:log_top_bark", palette: ["#8f867a", "#b3aa9c", "#cfc7ba", "#e6e0d5"] },
+  ],
+}

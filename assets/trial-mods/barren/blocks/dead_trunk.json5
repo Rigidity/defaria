@@ -1,0 +1,14 @@
+// PLACEHOLDER for the designer. A tree dead for ages, standing over each
+// hollow: it says where there's air, and that something once lived here.
+// Dry enough to break by hand, so a player with nothing can have its sticks
+// (and the loose stones around) for their first tools.
+{
+  name: "Dead Trunk",
+  model: "defaria:cube",
+  textures: { side: "dead_trunk_side", end: "dead_trunk_top" },
+  hardness: 1,
+  weight: 1,
+  category: "defaria:natural",
+  drops: [{ item: "defaria:stick", count: [2, 4] }],
+  sounds: { break: "defaria:wood_break", place: "defaria:wood_place", hit: "defaria:wood_hit", step: "defaria:wood_step" },
+}

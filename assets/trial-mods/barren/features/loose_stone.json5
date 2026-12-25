@@ -1,0 +1,3 @@
+// PLACEHOLDER. The base game's loose stones, of this planet's rock: a first
+// tool's head for a player who arrives, or comes back, with nothing.
+{ type: "block", block: "defaria:loose_stone", properties: { rock: "dark_rock" } }

@@ -420,7 +420,9 @@ made of and what a new player starts with are data too (`planets/`,
 `features/`, `kits/`), and server commands take a block with no mod to be the first
 mod's that has one so named. Content the base game doesn't have yet
 belongs in the test mods, not in the base game, unless the user asks for
-it there.
+it there. Content the user wants to try out first is a mod in
+`assets/trial-mods/`, on top of the live base game ("Trial mods" in
+`docs/modding.md`): a change to the base game can break it.
 
 Mods hot reload in the windowed game's dev builds (`src/mod_reload.rs`):
 images and scripts reload through the asset server, and any other change

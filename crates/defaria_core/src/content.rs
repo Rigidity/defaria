@@ -120,6 +120,10 @@ pub const MODS_DIR: &str = "mods";
 /// and scenarios play with instead of the base game (see "Tests and the
 /// test mods" in `docs/modding.md`).
 pub const TEST_MODS_DIR: &str = "test-mods";
+/// The trial mods' folder, relative to `assets/`: the base game (a link to
+/// it) with content the designer is trying out on top (see "Trial mods" in
+/// `docs/modding.md`).
+pub const TRIAL_MODS_DIR: &str = "trial-mods";
 /// The id of the block that's nothing at all. Not defined by any mod.
 pub const AIR: &str = "air";
 /// The brightest light level, in each colour channel and the sky's.
@@ -2166,6 +2170,57 @@ mod tests {
         assert_eq!(content.cracks.len(), 10);
         assert_eq!(content.cracks[0], "mods/defaria/images/cracks/stage_0.png");
         assert!(content.kit().is_none());
+    }
+
+    /// The trial barren planet's air stays where it's found: air plants
+    /// stand in the damp soil of its hollows alone, and that soil isn't
+    /// given to whoever digs it up. And a player with nothing can break
+    /// what their first tools are made from.
+    #[test]
+    fn the_barren_planets_air_cant_be_carried_off() {
+        let trial = Content::load(TRIAL_MODS_DIR);
+        let plant = trial.default_state("barren:air_plant").unwrap();
+        let soil = trial.default_state("barren:grove_soil").unwrap();
+        for index in 0..trial.states.len() {
+            let on = BlockState(index as u16);
+            assert_eq!(
+                trial.supports(plant, on),
+                on == soil,
+                "an air plant on {}",
+                trial.state(on).name
+            );
+        }
+        let soil_item = trial.default_item("barren:grove_soil").unwrap();
+        for state in &trial.states {
+            let drops = state.drops.iter().flatten();
+            assert!(!drops.map(|drop| drop.output.item).any(|i| i == soil_item));
+        }
+        assert!(trial.state(soil).drops.is_some(), "it would give itself");
+        for block in ["barren:dead_trunk", "defaria:loose_stone"] {
+            let state = trial.default_state(block).unwrap();
+            assert!(
+                crate::mining::hit_rule(&trial, state, None).is_ok(),
+                "{block}"
+            );
+        }
+    }
+
+    /// The trial mods load with no errors on top of the base game, and a
+    /// new world still starts on the base game's planet. The base game on
+    /// its own has nothing of theirs.
+    #[test]
+    fn the_trial_mods_load_cleanly_and_leave_the_base_game_alone() {
+        let trial = Content::load(TRIAL_MODS_DIR);
+        assert!(trial.errors.is_empty(), "{:#?}", trial.errors);
+        assert_eq!(trial.planet().unwrap().id, "defaria:home");
+        let planets: Vec<_> = trial.planets.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(planets, ["defaria:home", "barren:barren"]);
+
+        let base = Content::load(MODS_DIR);
+        let planets: Vec<_> = base.planets.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(planets, ["defaria:home"]);
+        assert!(base.planet().unwrap().atmosphere.is_empty());
+        assert!(!base.stats.iter().any(|stat| stat.id == "barren:air"));
     }
 
     /// With nothing but bare hands, a new player of the base game can get a

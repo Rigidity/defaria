@@ -5749,3 +5749,43 @@ what's not loaded under the land dark rather than as sky.
 
 **When to revisit.** If long straight caves become common, or the extra
 chunks cost too much.
+
+## The barren planet is a trial, in a mod of its own (2026-12-24)
+
+**Context.** The barren planet (#492) needs playing before its design is
+settled, and before the base game takes on a second planet and a stat for
+air.
+
+**Decision.** Its first slice is a mod, `barren`, in
+`assets/trial-mods/`, which only `--mods trial-mods` loads, on top of a
+link to the base game. It's data alone, built from what the engine has:
+
+- Air is a stat, which the planet's `atmosphere` drains: slowly
+  everywhere, and four times as fast in the hot hours where sky light is
+  15 (straight under the sky). A patch gives home's planet an
+  `atmosphere` that fills it.
+- Canisters are food that feeds the stat.
+- An air plant feeds it by `contact`, and stands only in the soil of the
+  hollows it's found in, so it can't be carried off as endless air.
+- The hollows are structures sunk into the ground.
+
+**What's wrong with it.** The Air bar shows at home too, always full. Only
+blocks that dim sky light are shade: glass, pipes, wires and plants
+overhead aren't. Nothing on the screen says whether a player is in the sun
+but how fast the bar falls, as rocks and roofs cast no shadow on the ground
+beside them, and the bar has no name. An air plant gives
+air only to who stands in it, not to a room, and can't grow in caves
+(`surface` features go on the land's top alone). Nothing blows in the wind.
+The planet has to have a sea, so its is 4096 blocks down. And the link to
+the base game trips two tools: its images, sounds and scripts don't hot
+reload through it (in a dev build on Linux, whose file watcher follows
+links, even the normal game's may stop), and the content editor's headless
+mode can't copy it.
+
+**What should replace it.** Once it's been played: the planet in the base
+game, with its own names and art. Engine work it would want: a stat that
+hides its bar while full, features on caves' floors, air given to players
+nearby (plants, a machine), something to show a player they're in the sun,
+and weather that isn't a fluid (dust).
+
+**When to revisit.** When the designer has played it.

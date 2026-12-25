@@ -1,0 +1,4 @@
+// PLACEHOLDER: the base game's fern in glowing blue-green.
+{
+  layers: [{ image: "defaria:fern", palette: ["#0f5a5c", "#1f9a8c", "#5fe0c0", "#c8fff0"] }],
+}

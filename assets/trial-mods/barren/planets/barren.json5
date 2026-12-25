@@ -1,0 +1,122 @@
+// A TRIAL of the barren planet (#492), plan A, "the long day": thin air
+// runs out slowly everywhere, and four times as fast in the midday sun.
+// Mine and build under cover by day, and cross the land by night.
+// Everything here is a placeholder to tune by playing.
+{
+  // The same rules as at home: only the planet differs.
+  player: "defaria:human",
+  grave: "defaria:gravestone",
+  cracks: "defaria:mining",
+  // A jump clears two blocks, and falls hurt past 8 blocks rather than 5.
+  gravity: 0.6,
+  // A full player (100) has 12 minutes of air at night, or anywhere but
+  // straight under the sky, and 3 in the hot hours in the open. Sky light
+  // is 15 only there, so whatever dims it overhead is shade: rock, soil,
+  // leaves, a slab, but not glass, pipes or plants.
+  atmosphere: [
+    { stat: "air", rate: -0.1389 },
+    { stat: "air", rate: -0.4167, when: { time: [0.3, 0.7], sky_light: [15, 15] } },
+  ],
+  // 40 minutes, the middle 16 of them hot. The air's too thin to colour
+  // the sky: it's nearly black, with stars at noon. The light says when
+  // the sun is dangerous: cool in the morning and evening, and a harsh
+  // warm white in the hot hours.
+  sky: {
+    day: 2400,
+    // Only for a world that starts here, not for a visitor from home: the
+    // world's time goes on, so a new world's is before dawn here.
+    start: 0.25,
+    colors: [
+      { time: 0.22, color: "#04040a", light: "#3c4664" },
+      { time: 0.245, color: "#0b0812", light: "#6a6478" },
+      { time: 0.265, color: "#12101c", light: "#c2c8de" },
+      { time: 0.29, color: "#12121e", light: "#d2dcf2" },
+      { time: 0.3, color: "#1a1412", light: "#fff4d8" },
+      { time: 0.7, color: "#1a1412", light: "#fff4d8" },
+      { time: 0.71, color: "#12121e", light: "#d2dcf2" },
+      { time: 0.735, color: "#12101c", light: "#c2c8de" },
+      { time: 0.755, color: "#0b0812", light: "#6a6478" },
+      { time: 0.78, color: "#04040a", light: "#3c4664" },
+    ],
+    tilt: 15,
+    star: { color: "#fff6dc", size: 11 },
+    // Home, blue, in the evening and night sky.
+    planets: [{ planet: "defaria:home", color: "#6fb0e0", size: 5, period: 1.03, phase: 0.6 }],
+    stars: { count: 1400, color: "#eef0ff", size: 0.35 },
+  },
+  ground: {
+    top: { block: "defaria:soil", properties: { soil: "pale_dust", turf: "none" } },
+    soil: { block: "defaria:soil", properties: { soil: "pale_dust", turf: "none" } },
+    depth: 3,
+    rock: { block: "defaria:stone", properties: { rock: "dark_rock" } },
+    shore: { block: "defaria:soil", properties: { soil: "pale_crust", turf: "none" } },
+  },
+  // No water. A planet has to have a sea, so this one's is far under the
+  // deepest cave, where nothing reaches it.
+  sea: { fluid: { block: "defaria:oil" }, level: -4096, area: 16777216 },
+  shape: {
+    type: "land",
+    height: 20,
+    hills: { scale: 130, octaves: 3, height: 12 },
+    // Wide low basins (the sea floors), and higher land.
+    continents: {
+      scale: 900,
+      octaves: 4,
+      height: [[-1, -36, 0], [-0.3, -18, 0], [0.15, 4, 50], [0.6, 24, 0], [1, 30, 0]],
+      mountains: [[0.05, 0, 0], [0.45, 1, 0]],
+    },
+    erosion: { scale: 500, octaves: 3, ruggedness: [[-0.5, 1, 0], [0, 0, 0]] },
+    peaks: { scale: 300, octaves: 4, height: [[0, -10, 0], [0.6, 15, 60], [1, 90, 200]] },
+    // The tops of the highlands are bare dark rock.
+    rock_line: 28,
+    cliff: 3,
+    calm: { radius: 160, edge: 200 },
+    overhangs: { scale: 44, squash: 3, octaves: 3, depth: 16 },
+    cliffs: { step: 16, ledge: 0.7, scale: 160 },
+    // Dry canyons, down to 40 blocks deep.
+    rivers: { scale: 560, octaves: 3, width: 0.03, banks: 0.05, bed: -22, reach: 46 },
+    // Flat-topped highlands, 40 blocks up.
+    plateaus: { scale: 420, octaves: 2, threshold: 0.25, edge: 0.06, height: 40 },
+    // Somewhere to be by day: dry tunnels, and larger caverns than home's.
+    caves: {
+      depth: 128,
+      tunnels: { scale: 72, squash: 1.6, octaves: 2, width: 0.11 },
+      caverns: { scale: 90, squash: 2, octaves: 2, threshold: 0.5, below: 30 },
+    },
+  },
+  features: [
+    // Richer than home: about half as much ore again in all, gold most.
+    { feature: "air_ore", placement: { type: "depth", depth: [6, 70], cell: 16, count: 5 } },
+    { feature: "coal_ore", placement: { type: "depth", depth: [4, 50], cell: 16, count: 6 } },
+    { feature: "copper_ore", placement: { type: "depth", depth: [10, 90], cell: 16, count: 7 } },
+    { feature: "iron_ore", placement: { type: "depth", depth: [16, 120], cell: 16, count: 12 } },
+    { feature: "gold_ore", placement: { type: "depth", depth: [40, 128], cell: 16, count: 6 } },
+    { feature: "oil_pocket", placement: { type: "pools", depth: [24, 110], cell: 96, count: 1.5, clearing: 48 } },
+    { feature: "rock_boulder", placement: { type: "rocks", cell: 64, count: 1.2, clearing: 24 } },
+    { feature: "rock_arch", placement: { type: "rocks", cell: 160, count: 1, clearing: 24 } },
+    { feature: "rock_spire", placement: { type: "rocks", cell: 256, count: 1, clearing: 48 } },
+    // Enough for a first tool, about two in each 16 by 16.
+    { feature: "loose_stone", placement: { type: "surface", chance: 0.008 } },
+    // Shade and air: a hollow somewhere in each square of 288 blocks, but
+    // where the ground there is bare rock. So most are a minute's walk
+    // apart or so, a third of a player's air at noon.
+    { feature: "hollow", placement: { type: "structures", cell: 288, chance: 1 } },
+  ],
+  biomes: {
+    climate: {},
+    blend: 0.15,
+    list: ["sea_floor", "highland"],
+  },
+  // The wind gets up as the sun gets dangerous, and drops as it's safe.
+  ambience: [
+    { sound: "defaria:loops/wind", when: { time: [0.3, 0.7], sky_light: [12, 15] } },
+    { sound: "defaria:loops/cave", when: { sky_light: [0, 2] } },
+  ],
+  music: {
+    silence: [180, 420],
+    tracks: [
+      { sound: "defaria:music/ice_shine_bells", when: { time: [0.7, 0.3], sky_light: [8, 15] } },
+      { sound: "defaria:music/dungeon_ambience", when: { sky_light: [0, 7] } },
+    ],
+  },
+}

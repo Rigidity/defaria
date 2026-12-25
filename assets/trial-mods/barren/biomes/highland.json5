@@ -1,0 +1,6 @@
+// PLACEHOLDER. Higher land: dusty, with more of the dark flat-topped
+// highlands, and rugged country with overhangs.
+{
+  climate: { inland: [0, 1] },
+  land: { height: 4, plateaus: 1.4 },
+}

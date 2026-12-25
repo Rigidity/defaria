@@ -1,0 +1,11 @@
+// PLACEHOLDER for the designer. The higher land's ground: the crust's
+// colours, a little darker and browner.
+{
+  name: "Pale Dust",
+  tags: ["soil"],
+  palette: ["#857a6c", "#9d9182", "#b2a696", "#c4b9a9"],
+  hardness: 0.5,
+  tool: { kind: "shovel" },
+  weight: 1.5,
+  sounds: { all: "defaria:soil", hit: "defaria:soil_hit", step: "defaria:sand_step" },
+}

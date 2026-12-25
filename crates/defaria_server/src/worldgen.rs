@@ -3253,6 +3253,49 @@ mod tests {
         }
     }
 
+    /// The trial barren planet, over many worlds: players start on ground
+    /// they can walk about on, and there's a hollow (shade and air plants,
+    /// `barren:hollow`) near enough to reach on foot in the hottest hours,
+    /// with a way in that isn't buried or up a cliff.
+    #[test]
+    fn the_barren_planet_has_air_within_reach_of_the_start() {
+        use defaria_core::content::{Content, TRIAL_MODS_DIR};
+        let trial = Content::load(TRIAL_MODS_DIR);
+        let planet = (trial.planets.iter())
+            .find(|planet| planet.id == "barren:barren")
+            .unwrap();
+        let start = defaria_core::player::start_pose().0.floor().as_ivec3().xz();
+        for seed in 0..40 {
+            let terrain = Terrain::new(seed, planet);
+            assert!(terrain.dry(start.x, start.y), "seed {seed}");
+            // No cliff or canyon at the start: nowhere a few steps away is
+            // more than a safe fall (8 blocks) up or down.
+            let top = terrain.top(start.x, start.y);
+            for (x, z) in [(-8, 0), (8, 0), (0, -8), (0, 8)] {
+                let there = terrain.top(start.x + x, start.y + z);
+                assert!((there - top).abs() <= 6, "seed {seed}: {top}, {there}");
+            }
+            let hollows = terrain.structures(start - 600, start + 600);
+            let nearest = (hollows.iter())
+                .map(|hollow| {
+                    // The middle of the steps' top, and the ground there.
+                    let out = hollow
+                        .structure
+                        .turned_pos(IVec3::new(5, 6, 14), hollow.turns);
+                    let out = hollow.min + out;
+                    (out, terrain.top(out.x, out.z))
+                })
+                // The way out is cleared four blocks up, and a drop from it
+                // is climbed a block or two at a time.
+                .filter(|(out, ground)| (-3..=4).contains(&(ground - out.y)))
+                .map(|(out, _)| out.xz().as_vec2().distance(start.as_vec2()))
+                .min_by(f32::total_cmp);
+            // Three minutes of air, at 4.6 blocks a second, is 830 blocks.
+            let nearest = nearest.unwrap_or(f32::MAX);
+            assert!(nearest < 400.0, "seed {seed}: {nearest}");
+        }
+    }
+
     /// A structure sunk deep reaches the all-rock chunks below the
     /// ground, which are otherwise filled without looking at voxels.
     #[test]

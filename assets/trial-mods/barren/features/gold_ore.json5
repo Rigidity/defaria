@@ -1,0 +1,7 @@
+// PLACEHOLDER. Gold, the base game's ore, in this planet's rock.
+{
+  type: "vein",
+  block: { block: "defaria:stone", properties: { rock: "dark_rock", ore: "defaria:gold" } },
+  size: [3, 8],
+  replaces: { block: "defaria:stone", when: { ore: "none" } },
+}
