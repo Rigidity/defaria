@@ -170,19 +170,19 @@ impl BlockEntityPart for RecipeProgress {
         if let Some(missing) = table.get("missing") {
             progress.missing = saved(missing.as_table()?)?;
         }
-        if let Some((id, ticks)) = saved(table)?
-            && !progress.run(&id, ticks, content)
-        {
-            // With another kept already, the first stays: only one can be.
+        let gone = saved(table)?.filter(|(recipe, ticks)| !progress.run(recipe, *ticks, content));
+        // The one kept goes first, which leaves room to keep the other.
+        if progress.recipe.is_none() {
+            progress.resume(content);
+        }
+        if let Some((id, ticks)) = gone {
+            // With another kept still, that one stays: only one can be.
             if progress.missing.is_none() {
                 warn!("a machine was running `{id}`, which no mod that loaded has; it's kept");
                 progress.missing = Some((id, ticks));
             } else {
                 warn!("a machine was running `{id}`, which no mod that loaded has; it's lost");
             }
-        }
-        if progress.recipe.is_none() {
-            progress.resume(content);
         }
         Some(progress)
     }

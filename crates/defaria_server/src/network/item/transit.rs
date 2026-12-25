@@ -608,6 +608,10 @@ pub(super) fn spill_broken_tubes(
     mut count: CountChanges,
     mut commands: Commands,
 ) {
+    if carried.is_empty() {
+        changes.clear();
+        return;
+    }
     let broken: HashSet<IVec3> = changes
         .read()
         .filter(|change| {

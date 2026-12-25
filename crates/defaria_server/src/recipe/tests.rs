@@ -504,13 +504,27 @@ fn a_recipe_no_mod_defines_is_gone_on_with_once_its_back() {
     let idle = load(&named(without.progress.save(with)));
     assert_eq!((idle.recipe.as_ref(), idle.ticks), (Some(&id), 40));
     assert_eq!(idle.missing, None);
+    // Back as the mod of the one it ran meanwhile goes: that's kept instead.
+    let Value::Table(mut swapped) = named(kept.clone()) else {
+        unreachable!("`named` makes tables")
+    };
+    let other = ("gone:other".to_owned(), 20);
+    swapped.insert("recipe".into(), Value::Text(other.0.clone()));
+    swapped.insert("ticks".into(), Value::Int(other.1.into()));
+    let swapped = load(&Value::Table(swapped));
+    assert_eq!((swapped.recipe.as_ref(), swapped.ticks), (Some(&id), 40));
+    assert_eq!(swapped.missing, Some(other));
     let mut busy = furnace();
     busy.progress = load(&named(kept));
     assert_eq!(busy.progress.missing, Some((id, 40)));
     busy.group("input").slots[0] = None;
-    while busy.progress.missing.is_some() {
+    for _ in 0..200 {
+        if busy.progress.missing.is_none() {
+            break;
+        }
         busy.run(1);
     }
+    assert_eq!(busy.progress.missing, None);
     assert!(
         (40..=41).contains(&busy.progress.ticks),
         "{:?}",
