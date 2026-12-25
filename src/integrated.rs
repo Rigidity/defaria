@@ -166,13 +166,16 @@ impl IntegratedServer {
         matches!(self.running, Running::Thread(_))
     }
 
-    /// Saves the world and stops, waiting for it to.
-    fn stop(&mut self) {
+    /// Saves the world and stops, waiting for it to. Returns why a server
+    /// on its own thread couldn't open it, if it couldn't and this is the
+    /// first to hear.
+    fn stop(&mut self) -> Option<String> {
         match &mut self.running {
-            Running::InStep(planets) => planets.stop(),
-            Running::Thread(thread) => {
-                thread.stop();
+            Running::InStep(planets) => {
+                planets.stop();
+                None
             }
+            Running::Thread(thread) => thread.stop(),
         }
     }
 }
@@ -376,14 +379,19 @@ pub fn start_server(world: &mut World) {
 /// The world couldn't be opened: back to the menu, which says why
 /// ([`WorldRefused`]), or, with [`ExitOnRefusal`], out of the game.
 fn refuse_world(world: &mut World, reason: String) {
+    note_refusal(world, reason);
+    if let Some(mut next) = world.get_resource_mut::<NextState<GameState>>() {
+        next.set(GameState::Menu);
+    }
+}
+
+/// [`refuse_world`], for a client on its way to the menu already.
+fn note_refusal(world: &mut World, reason: String) {
     error!("can't open the world: {reason}");
     if world.contains_resource::<ExitOnRefusal>() {
         world.write_message(AppExit::error());
     }
     world.insert_resource(WorldRefused(reason));
-    if let Some(mut next) = world.get_resource_mut::<NextState<GameState>>() {
-        next.set(GameState::Menu);
-    }
 }
 
 /// Connects to the server at `address` (normalized, as the server list
@@ -533,10 +541,14 @@ fn stop_server_on_exit(world: &mut World) {
 }
 
 /// Leaving the world: the server saves it (as it does when the game
-/// exits) and goes, and so does the connection to it.
+/// exits) and goes, and so does the connection to it. One on its own
+/// thread that couldn't open the world closes the connection as it goes,
+/// which can bring the client here before [`step_server`] sees why.
 fn stop_server(world: &mut World) {
-    if let Some(mut server) = world.remove_non_send::<IntegratedServer>() {
-        server.stop();
+    if let Some(mut server) = world.remove_non_send::<IntegratedServer>()
+        && let Some(reason) = server.stop()
+    {
+        note_refusal(world, reason);
     }
     leave_the_server(world);
     world.remove_resource::<ServerConnection>();

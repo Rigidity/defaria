@@ -172,6 +172,34 @@ fn a_world_that_fails_as_it_opens_goes_back_to_the_menu_from_a_thread() {
     a_world_that_fails_as_it_opens("refused-late-thread", true);
 }
 
+/// So it is when the client leaves for the menu before it hears why, as it
+/// does if it sees the connection close first.
+#[test]
+fn a_world_that_fails_as_the_client_leaves_says_why() {
+    let folder = temp_folder("refused-leaving");
+    open_world(&folder, 1, HOME).unwrap();
+    let planet = planet_folder(&folder, HOME);
+    std::fs::create_dir_all(&planet).unwrap();
+    std::fs::write(planet.join("regions"), "not a folder").unwrap();
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    settle(&mut app);
+    let go = |app: &mut App, to: GameState| {
+        let mut next = app.world_mut().resource_mut::<NextState<GameState>>();
+        next.set(to);
+        app.update();
+    };
+    // In from the menu, as the game's first frame takes long enough for
+    // the server to be done within it.
+    go(&mut app, GameState::Menu);
+    app.insert_resource(WorldFolder(folder))
+        .insert_resource(ServerThread);
+    go(&mut app, GameState::Playing);
+    assert!(app.world().contains_non_send::<IntegratedServer>());
+    go(&mut app, GameState::Menu);
+    assert_eq!(state(&app), GameState::Menu);
+    assert_eq!(page(&mut app), Some(MenuPage::WorldRefused));
+}
+
 /// A headless run of a world that can't be opened ends with an error,
 /// rather than waiting at a menu nobody's at.
 #[test]
