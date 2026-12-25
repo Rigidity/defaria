@@ -47,6 +47,11 @@ pub struct UiTheme {
     pub panel_border: Color,
     /// Behind a screen, over the world.
     pub backdrop: Color,
+    /// Behind the pause menu and the screens from it, and the stars there.
+    pub space: Color,
+    pub far_star: Color,
+    /// The orbits on the star chart.
+    pub orbit: Color,
     pub slot: Color,
     pub slot_edge: Color,
     pub slot_hovered: Color,
@@ -126,6 +131,9 @@ impl Default for UiTheme {
             panel: ink.with_alpha(0.98),
             panel_border: line,
             backdrop: Color::srgba_u8(8, 9, 20, 115),
+            space: ink,
+            far_star: paper,
+            orbit: dim_line,
             slot: Color::srgba_u8(27, 30, 59, 217),
             slot_edge: dim_line,
             slot_hovered: paper,

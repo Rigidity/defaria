@@ -188,17 +188,39 @@ fn title_pill(frame: &mut ChildSpawnerCommands, theme: &UiTheme, title: &FrameTi
     });
 }
 
+/// A key, as it's named, in a ring.
+pub fn key_pill(theme: &UiTheme, key: impl Into<String>) -> impl Bundle {
+    (
+        Node {
+            // As wide as it's tall, or wider for a long name.
+            min_width: px(20),
+            height: px(20),
+            padding: UiRect::horizontal(px(4)),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::MAX,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BorderColor::all(theme.text_dim),
+        Pickable::IGNORE,
+        children![dim_label(theme, key)],
+    )
+}
+
+/// Words in the dim colour, that the pointer passes through.
+pub fn dim_label(theme: &UiTheme, text: impl Into<String>) -> impl Bundle {
+    (
+        Text::new(text),
+        theme.text_font(),
+        TextColor(theme.text_dim),
+        Pickable::IGNORE,
+    )
+}
+
 /// The button that closes the menu, saying which key does too.
 fn close_button(frame: &mut ChildSpawnerCommands, theme: &UiTheme, title: &FrameTitle) {
     let word = if title.back { "back" } else { "close" };
-    let label = |text: String| {
-        (
-            Text::new(text),
-            theme.text_font(),
-            TextColor(theme.text_dim),
-            Pickable::IGNORE,
-        )
-    };
     frame
         .spawn((
             Name::new("Close"),
@@ -214,25 +236,7 @@ fn close_button(frame: &mut ChildSpawnerCommands, theme: &UiTheme, title: &Frame
             },
             BackgroundColor(theme.button),
             BorderColor::all(theme.button_edge),
-            children![
-                (
-                    Node {
-                        // As wide as it's tall, or wider for a long name.
-                        min_width: px(20),
-                        height: px(20),
-                        padding: UiRect::horizontal(px(4)),
-                        border: UiRect::all(px(1)),
-                        border_radius: BorderRadius::MAX,
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    BorderColor::all(theme.text_dim),
-                    Pickable::IGNORE,
-                    children![label(title.close.clone())],
-                ),
-                label(word.into()),
-            ],
+            children![key_pill(theme, title.close.clone()), dim_label(theme, word),],
         ))
         .observe(close_its_screen);
 }

@@ -1,0 +1,15 @@
+// The star system the game is set in, as the pause menu's chart draws it.
+// Its five planets, from the hot one nearest the star to the icy one
+// furthest out; only the second can be played yet, so the rest have no
+// `planet`. See "Star systems" in docs/modding.md.
+{
+  // The star as home's sky has it.
+  star: "#fff1c2",
+  orbits: [
+    { at: 0.62, size: 0.75 },
+    { planet: "home", at: 0.15 },
+    { at: 0.9 },
+    { at: 0.36, size: 1.35 },
+    { at: 0.11, size: 1.1 },
+  ],
+}

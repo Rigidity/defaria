@@ -21,6 +21,7 @@ impl Plugin for ButtonPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<UiButton>()
             .register_type::<Prominent>()
+            .register_type::<Plain>()
             .add_systems(PostUpdate, style_buttons.in_set(UiWidgetSystems));
     }
 }
@@ -37,6 +38,12 @@ pub struct UiButton;
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct Prominent;
+
+/// On a [`UiButton`]: only its words, in the picked colour while the
+/// pointer's on it. For a menu that's a list of them ([`plain_button`]).
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct Plain;
 
 /// A button's layout, to change some of (`Node { flex_grow: 1.0,
 /// ..button_node(theme) }`) and insert over the [`button`]'s.
@@ -63,6 +70,27 @@ pub fn button(theme: &UiTheme, label: impl Into<String>) -> impl Bundle {
             theme.text_font(),
             TextColor(theme.text),
             // Picking finds the button itself.
+            Pickable::IGNORE,
+        )],
+    )
+}
+
+/// A [`Plain`] button showing `label` in the big font, ready to spawn.
+pub fn plain_button(theme: &UiTheme, label: impl Into<String>) -> impl Bundle {
+    (
+        UiButton,
+        Plain,
+        Node {
+            padding: UiRect::vertical(px(theme.button_padding / 2.0)),
+            ..default()
+        },
+        BackgroundColor(Color::NONE),
+        BorderColor::all(Color::NONE),
+        children![(
+            Text::new(label),
+            theme.big_font(),
+            TextColor(theme.text),
+            TextLayout::no_wrap(),
             Pickable::IGNORE,
         )],
     )
@@ -102,6 +130,16 @@ fn prominent_colors(theme: &UiTheme, hovered: bool, pressed: bool) -> (Color, Co
     (fill, edge, theme.text_on_selected)
 }
 
+/// [`button_colors`] for a [`Plain`] one.
+fn plain_colors(theme: &UiTheme, hovered: bool, pressed: bool) -> (Color, Color, Color) {
+    let text = if hovered || pressed {
+        theme.slot_selected
+    } else {
+        theme.text
+    };
+    (Color::NONE, Color::NONE, text)
+}
+
 fn style_buttons(
     theme: Res<UiTheme>,
     mut buttons: Query<
@@ -110,6 +148,7 @@ fn style_buttons(
             Has<Pressed>,
             Has<InteractionDisabled>,
             Has<Prominent>,
+            Has<Plain>,
             &mut BackgroundColor,
             &mut BorderColor,
             &Children,
@@ -118,10 +157,12 @@ fn style_buttons(
     >,
     mut labels: Query<&mut TextColor>,
 ) {
-    for (hovered, pressed, disabled, prominent, mut background, mut border, children) in
+    for (hovered, pressed, disabled, prominent, plain, mut background, mut border, children) in
         &mut buttons
     {
-        let (fill, edge, text) = if prominent && !disabled {
+        let (fill, edge, text) = if plain && !disabled {
+            plain_colors(&theme, hovered.get(), pressed)
+        } else if prominent && !disabled {
             prominent_colors(&theme, hovered.get(), pressed)
         } else {
             button_colors(&theme, hovered.get(), pressed, disabled)
@@ -178,5 +219,12 @@ mod tests {
             .remove::<(InteractionDisabled, Pressed)>();
         app.update();
         assert_eq!(look(&app), (theme.slot_selected, theme.text_on_selected));
+        // A plain one is only its words, lit while the pointer's on it.
+        app.world_mut().entity_mut(button).insert(Plain);
+        app.update();
+        assert_eq!(look(&app), (Color::NONE, theme.slot_selected));
+        app.world_mut().entity_mut(button).insert(Hovered(false));
+        app.update();
+        assert_eq!(look(&app), (Color::NONE, theme.text));
     }
 }

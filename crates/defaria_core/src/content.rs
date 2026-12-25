@@ -59,6 +59,7 @@ pub(crate) mod stat;
 mod state_name;
 pub mod structure;
 mod support;
+mod system;
 pub mod watch;
 
 use std::{
@@ -113,6 +114,7 @@ pub use stat::{Activity, AtLimit, Food, Heals, StatKind, StatWarns};
 pub use state_name::StateName;
 pub use structure::Structure;
 pub use support::{Support, SupportBy, SupportSide};
+pub use system::{MAX_ORBITS, Orbit, StarSystem};
 
 /// The mods folder, relative to `assets/`.
 pub const MODS_DIR: &str = "mods";
@@ -1270,6 +1272,8 @@ pub struct Content {
     /// Which of [`Self::planets`] the world is on: the first, until a
     /// world says.
     world_planet: usize,
+    /// The star systems (`systems/`), in load order.
+    pub systems: Vec<StarSystem>,
     /// Sets of crack images drawn on a block being mined, as asset paths,
     /// by id; a planet picks one.
     pub crack_sets: BTreeMap<String, Vec<String>>,

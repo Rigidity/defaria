@@ -1,8 +1,9 @@
 //! The pause menu: Escape while playing, with no screen open, opens it
 //! (a screen, so the cursor's free); Escape again or **Resume** closes it,
-//! and **Main menu** leaves the world (the server saves it) for the main
-//! menu, or on a server **Disconnect** leaves it for the Multiplayer
-//! screen. The pause key (Escape unless rebound) opens it.
+//! and **Save and leave** leaves the world (the server saves it) for the
+//! main menu, or on a server **Disconnect** leaves it for the Multiplayer
+//! screen. The pause key (Escape unless rebound) opens it. It hides the
+//! world behind the star chart (`star_chart`).
 //!
 //! **Settings** (`settings_screen`) and **Controls** (`controls_screen`)
 //! open in its place. They're [`FromPauseMenu`]: closing one, by its
@@ -13,27 +14,32 @@
 //! player is (see `defaria_server::server::PauseWithPlayers`).
 
 use bevy::{
+    ecs::system::SystemParam,
     picking::{events::PointerClick, pointer::PointerButton},
     prelude::*,
     ui_widgets::Activate,
 };
-use defaria_core::{net::ClientMessage, settings::Action};
+use defaria_core::{net::ClientMessage, save::WorldFolder, settings::Action};
 
 use crate::{
     connecting::ConnectStatus,
     controls_screen::{Rebinding, spawn_controls_screen},
-    frame::CloseButton,
+    frame::{CloseButton, dim_label, key_pill},
     input::actions::Actions,
     net::ToServer,
     session::GameState,
     settings::PlayerSettings,
     settings_screen::spawn_settings_screen,
+    star_chart::{StarChart, star_sky},
     ui::{
-        UiScreen, UiTheme, button, playing,
+        UiScreen, UiTheme, plain_button, playing,
         screen::{CloseOnEscapeSystems, StaysOnEscape},
         typing,
     },
 };
+
+/// How wide the menu's list is; the chart has the rest.
+const LIST_WIDTH: f32 = 340.0;
 
 pub struct PausePlugin;
 
@@ -97,11 +103,10 @@ fn open_pause_menu(
     actions: Actions,
     mut commands: Commands,
     theme: Res<UiTheme>,
-    status: Option<Res<ConnectStatus>>,
+    playing: Playing,
 ) {
     if actions.just_pressed(Action::Pause) {
-        let on_a_server = status.is_some_and(|status| status.is_on_a_server());
-        spawn_pause_menu(&mut commands, &theme, on_a_server);
+        spawn_pause_menu(&mut commands, &theme, &playing);
     }
 }
 
@@ -152,7 +157,7 @@ fn go_back(
     _: On<GoBack>,
     mut commands: Commands,
     theme: Res<UiTheme>,
-    status: Option<Res<ConnectStatus>>,
+    playing: Playing,
     rebinding: Option<Res<Rebinding>>,
     screens: Query<Entity, With<FromPauseMenu>>,
 ) {
@@ -162,19 +167,40 @@ fn go_back(
     }
     // The pause menu first, so no frame is without a screen (which would
     // lock the cursor) or unpaused.
-    let on_a_server = status.is_some_and(|status| status.is_on_a_server());
-    spawn_pause_menu(&mut commands, &theme, on_a_server);
+    spawn_pause_menu(&mut commands, &theme, &playing);
     for screen in &screens {
         commands.entity(screen).try_despawn();
     }
 }
 
-/// Spawns the pause menu: leaving says **Disconnect** `on_a_server`.
-pub fn spawn_pause_menu(commands: &mut Commands, theme: &UiTheme, on_a_server: bool) {
-    let leave_label = if on_a_server {
+/// Where the player is, as the pause menu says.
+#[derive(SystemParam)]
+pub struct Playing<'w> {
+    status: Option<Res<'w, ConnectStatus>>,
+    folder: Option<Res<'w, WorldFolder>>,
+}
+
+impl Playing<'_> {
+    fn on_a_server(&self) -> bool {
+        (self.status.as_ref()).is_some_and(|status| status.is_on_a_server())
+    }
+
+    /// The server's name, or the world's: none for a world kept in memory.
+    fn name(&self) -> Option<String> {
+        if let Some(ConnectStatus::Playing { server }) = self.status.as_deref() {
+            return Some(server.name.clone());
+        }
+        let folder = &self.folder.as_ref()?.0;
+        Some(folder.file_name()?.to_string_lossy().into_owned())
+    }
+}
+
+/// Spawns the pause menu: what to do down the left, over the star chart.
+fn spawn_pause_menu(commands: &mut Commands, theme: &UiTheme, playing: &Playing) {
+    let leave_label = if playing.on_a_server() {
         "Disconnect"
     } else {
-        "Main menu"
+        "Save and leave"
     };
     commands
         .spawn((
@@ -185,51 +211,88 @@ pub fn spawn_pause_menu(commands: &mut Commands, theme: &UiTheme, on_a_server: b
                 position_type: PositionType::Absolute,
                 width: percent(100),
                 height: percent(100),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
                 ..default()
             },
-            BackgroundColor(theme.backdrop),
         ))
         .with_children(|root| {
+            root.spawn(star_sky(theme));
             root.spawn((
                 Node {
                     flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Stretch,
-                    padding: UiRect::all(px(theme.panel_padding)),
-                    border: UiRect::all(px(theme.panel_edge)),
-                    border_radius: BorderRadius::all(px(theme.panel_radius)),
-                    row_gap: px(10),
-                    min_width: px(220),
+                    align_items: AlignItems::FlexStart,
+                    width: px(LIST_WIDTH),
+                    height: percent(100),
+                    flex_shrink: 0.0,
+                    padding: UiRect::axes(px(48), px(64)),
+                    row_gap: px(4),
                     ..default()
                 },
-                BackgroundColor(theme.panel),
-                BorderColor::all(theme.panel_border),
+                Pickable::IGNORE,
             ))
-            .with_children(|panel| {
-                panel.spawn((
-                    Text::new("Paused"),
-                    theme.title_font(),
-                    TextColor(theme.text),
-                    Node {
-                        align_self: AlignSelf::Center,
-                        ..default()
-                    },
-                ));
-                panel
-                    .spawn((Name::new("Resume"), button(theme, "Resume")))
-                    .observe(resume);
-                panel
-                    .spawn((Name::new("Settings"), button(theme, "Settings")))
-                    .observe(open_settings);
-                panel
-                    .spawn((Name::new("Controls"), button(theme, "Controls")))
-                    .observe(open_controls);
-                panel
-                    .spawn((Name::new(leave_label), button(theme, leave_label)))
-                    .observe(leave);
-            });
+            .with_children(|list| pause_list(list, theme, playing.name(), leave_label));
+            root.spawn((
+                Node {
+                    flex_grow: 1.0,
+                    height: percent(100),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                Pickable::IGNORE,
+                children![(StarChart, Pickable::IGNORE)],
+            ));
         });
+}
+
+fn pause_list(
+    list: &mut ChildSpawnerCommands,
+    theme: &UiTheme,
+    name: Option<String>,
+    leave_label: &'static str,
+) {
+    list.spawn((
+        Text::new("Paused"),
+        TextFont {
+            font_size: (theme.big_font_size * 1.5).into(),
+            ..theme.big_font()
+        },
+        TextColor(theme.text),
+        TextLayout::no_wrap(),
+    ));
+    // Always there, so what's under it stays put.
+    list.spawn((
+        Node {
+            width: percent(100),
+            height: px(20),
+            margin: UiRect::bottom(px(28)),
+            // A long name's cut off.
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        Pickable::IGNORE,
+        children![(
+            dim_label(theme, name.unwrap_or_default()),
+            TextLayout::no_wrap(),
+        )],
+    ));
+    list.spawn((Name::new("Resume"), plain_button(theme, "Resume")))
+        .observe(resume);
+    list.spawn((Name::new("Settings"), plain_button(theme, "Settings")))
+        .observe(open_settings);
+    list.spawn((Name::new("Controls"), plain_button(theme, "Controls")))
+        .observe(open_controls);
+    list.spawn((Name::new(leave_label), plain_button(theme, leave_label)))
+        .observe(leave);
+    list.spawn((
+        Node {
+            margin: UiRect::top(auto()),
+            align_items: AlignItems::Center,
+            column_gap: px(8),
+            ..default()
+        },
+        Pickable::IGNORE,
+        children![key_pill(theme, "Esc"), dim_label(theme, "back to the game")],
+    ));
 }
 
 fn resume(click: On<PointerClick>, mut commands: Commands, menus: Query<Entity, With<PauseMenu>>) {

@@ -67,6 +67,7 @@ assets/mods/<folder>/
   features/          things the terrain generator puts in the world: blocks, trees, structures, veins, pools and rocks
   biomes/            kinds of land a planet's climate picks: their ground and shape
   planets/           worlds: their ground, seas, land, sky, weather, and the features they place
+  systems/           star systems: which planets go round a star, for the pause menu's chart
   structures/        saved boxes of blocks that structure features place
   kits/              what a new player starts with
   players/           the rules players play by: health, reach, falls
@@ -3713,6 +3714,44 @@ Where two trees meet, a trunk goes through leaves and the first tree
 keeps a voxel they both want; leaves fill only air and the `surface`
 feature, and
 nothing goes into the ground or the sea.
+
+## Star systems
+
+`systems/<name>.json5`: a star and the orbits round it. While the player
+is on one of its planets, the pause menu shows it as a chart, with where
+they are, the day and the time.
+
+```json5
+// systems/system.json5 (the test mods')
+{
+  star: "#ffd9a0",
+  orbits: [
+    { at: 0.6 },
+    { planet: "home", at: 0.1 },
+    { planet: "masses", at: 0.85, size: 1.5 },
+    { at: 0.4, size: 0.5 },
+  ],
+}
+```
+
+- `star`: the star's colour.
+- `orbits`: 1 to 12, the nearest the star first. The chart spreads them
+  evenly, so there's no distance to give. Each has:
+  - `planet`: the [planet](#planets) on it, by id, which has to be there,
+    and on no other orbit of the system. Left out, the chart shows a
+    dashed ring there and "Not visited": somewhere there's no planet to
+    play yet.
+  - `at`: how far round the star it's drawn, 0 to 1 clockwise from the
+    right (0.25 is under the star). It stays there.
+  - `size`: how big it's drawn, 0.5 to 2. Default 1. The planet the player
+    is on is drawn larger.
+
+A planet is drawn in the colours of its `ground.top`, `ground.shore` and
+`sea.fluid`, from their textures. The one the player is on has its sky's
+[moons](#days-and-the-sky) round it, as far round as they are in the sky.
+A planet in more than one system is shown in the first loaded. One in none
+has only stars behind the pause menu. The chart is all a system is for: it
+doesn't change a planet's sky.
 
 ## Features
 

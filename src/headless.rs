@@ -58,7 +58,7 @@
 //! `light` one anywhere;
 //! `inspect` looks in the client's
 //! world, then the server's. A run starts playing a world in
-//! memory; its pause menu's **Main menu** leads to a world list in a
+//! memory; its pause menu's **Save and leave** leads to a world list in a
 //! temporary folder of the run's own (never the player's saved worlds).
 //!
 //! # Script format

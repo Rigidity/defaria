@@ -115,7 +115,7 @@ fn a_world_that_cant_be_opened(name: &str, threaded: bool) {
 
     settle(&mut app);
     run_more(&mut app, "hold MouseLeft 1\nwait 1\nhold Escape 1\nwait 2");
-    click(&mut app, "Main menu");
+    click(&mut app, "Save and leave");
     click(&mut app, "Singleplayer");
     assert_eq!(count::<WorldEntry>(&mut app), 2);
     click(&mut app, "World: Damaged");
@@ -694,7 +694,7 @@ fn mods_that_didnt_load_are_warned_about_before_playing() {
     settle(&mut app);
     let leave = |app: &mut App| {
         run_more(app, "hold MouseLeft 1\nwait 1\nhold Escape 1\nwait 2");
-        click(app, "Main menu");
+        click(app, "Save and leave");
         click(app, "Singleplayer");
     };
     leave(&mut app);

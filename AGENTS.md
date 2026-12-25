@@ -1085,6 +1085,12 @@ relative path.
   the server last said and colours the sky and sky light by it;
   `crates/defaria_client/src/sky_bodies.rs` draws the star, moons and
   stars where the time puts them.
+- Star systems: `crates/defaria_core/src/content/system.rs` bakes
+  `systems/` in a mod (a star, and which planets are on the orbits round
+  it); `crates/defaria_client/src/star_chart.rs` draws the one the
+  player's in on the pause menu, over the far stars that the screens
+  opened from it have too, with two UI shaders
+  (`assets/shaders/star_chart.wesl` and `stars.wesl`).
 - Weather: `crates/defaria_core/src/weather.rs` is the world's
   `Weather` (how hard it's raining, and when that changes); a planet's
   `weather` (`crates/defaria_core/src/content/climate.rs`, a `Climate`)

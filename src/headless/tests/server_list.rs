@@ -49,7 +49,7 @@ fn at_the_servers(name: &str) -> (App, std::path::PathBuf) {
     app.insert_resource(DataFolder(data.clone()));
     settle(&mut app);
     run_more(&mut app, "hold MouseLeft 1\nwait 1\nhold Escape 1\nwait 2");
-    click(&mut app, "Main menu");
+    click(&mut app, "Save and leave");
     click(&mut app, "Multiplayer");
     assert_eq!(page(&mut app), Some(MenuPage::Servers));
     (app, data)

@@ -3,6 +3,23 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## The star chart doesn't know where players have been (2026-12-25)
+
+**Context.** The pause menu shows the star system as a chart (#631), from
+`systems/` in a mod. The base game has one planet of the five planned.
+
+**Decision.** An orbit with no planet is drawn as a dashed ring and says
+"Not visited", which is always true. One whose planet is there, but isn't
+where the player is, is drawn with nothing beside it.
+
+**What's wrong with it.** Once there's a second planet, it's drawn in full
+before anyone's been, and never says whether they have.
+
+**What should replace it.** The planets a player's been to, kept in their
+file and sent to their client, with the rest dashed until then.
+
+**When to revisit.** With the second planet (#485).
+
 ## A world is locked while it's played (2026-12-25)
 
 **Context.** Nothing stopped two games, or a game and a server, from playing

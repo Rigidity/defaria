@@ -174,8 +174,7 @@ fn main_menu(commands: &mut Commands, theme: &UiTheme, pages: &Query<Entity, Wit
 
 /// How long a page has to be open before its buttons take a click, so a
 /// quick second click on the button that opened it doesn't land on what's
-/// now in its place (the pause menu's **Main menu** is where **Quit**
-/// opens, and **Singleplayer** where the worlds are listed).
+/// now in its place (**Singleplayer** is where the worlds are listed).
 const CLICKS_AFTER: f32 = 0.4;
 
 /// When the page that's open opened, in real time.

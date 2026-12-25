@@ -51,6 +51,7 @@ pub mod settings_screen;
 pub mod sky;
 pub mod sky_bodies;
 pub mod sound;
+pub mod star_chart;
 pub mod stats_hud;
 pub mod surroundings;
 pub mod tool_heat;
