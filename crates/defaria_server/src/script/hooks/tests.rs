@@ -16,7 +16,10 @@ use crate::{
 use defaria_core::{
     block_edit::Hit,
     block_entity::Value,
-    content::load::{ModFiles, order},
+    content::{
+        MODS_DIR, assets_dir,
+        load::{ModFiles, order},
+    },
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     identity::PlayerId,
@@ -286,11 +289,27 @@ fn state(id: &str, values: &[(&str, &str)]) -> BlockState {
 /// The scripts and block entities over two empty chunks, (0, 0, 0) and
 /// the one above it, stepping 50 ms (three ticks) a frame.
 fn app() -> App {
-    let mut app = chunk_app(content().clone(), Duration::from_millis(50));
+    app_with(content().clone(), runtime())
+}
+
+/// The same, playing the base game.
+fn base_game() -> App {
+    let content = Content::load(MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let ids: Vec<String> = content.mods.iter().map(|m| m.id.clone()).collect();
+    let sources = ScriptSources::read(&assets_dir().join(MODS_DIR), MODS_DIR, &ids);
+    let runtime = ScriptRuntime::new(Side::Server, sources, ScriptSettings::untimed());
+    let errors = runtime.load_errors();
+    assert!(errors.is_empty(), "{errors:?}");
+    app_with(content, runtime)
+}
+
+fn app_with(content: Content, runtime: ScriptRuntime) -> App {
+    let mut app = chunk_app(content, Duration::from_millis(50));
     app.add_plugins(AssetPlugin::default())
         .insert_resource(ScriptSettings::untimed())
         .insert_resource(HookSettings::untimed())
-        .insert_resource(runtime())
+        .insert_resource(runtime)
         .add_plugins((BlockEntityPlugin, ScriptPlugin));
     for coord in [IVec3::ZERO, IVec3::Y] {
         insert_chunk(&mut app, coord, Chunk::default());
@@ -1108,6 +1127,54 @@ fn moss_used_on_stone_makes_it_mossy() {
     assert_eq!(get(&mut app, AT), state("fixture:mossy_stone", &[]));
     let inventory = app.world().get::<Inventory>(player_entity).unwrap();
     assert_eq!(inventory.count(moss), 0);
+}
+
+/// The base game's moss spares stone with ore in it, which would lose the
+/// ore: creeping from mossy stone, and used on it, which keeps the moss.
+/// Bare stone turns mossy both ways.
+#[test]
+fn the_base_games_moss_spares_ore() {
+    let mut app = base_game();
+    let content = app.world().resource::<Content>().clone();
+    let state = |id: &str, values: &[(&str, &str)]| content.block_state(id, values).unwrap();
+    let stone = state("defaria:stone", &[]);
+    let iron = state("defaria:stone", &[("ore", "defaria:iron")]);
+    let coal = state("defaria:stone", &[("ore", "defaria:coal")]);
+    let mossy = state("defaria:mossy_stone", &[]);
+
+    app.insert_resource(RandomTicks {
+        per_chunk: 4096,
+        ..default()
+    });
+    set(&mut app, AT + IVec3::X, stone);
+    set(&mut app, AT - IVec3::X, iron);
+    set(&mut app, AT + IVec3::Z, coal);
+    place(&mut app, AT, mossy);
+    frames(&mut app, 60);
+    let around = [IVec3::X, IVec3::NEG_X, IVec3::Z].map(|side| get(&mut app, AT + side));
+    assert_eq!(around, [mossy, iron, coal], "creeping");
+
+    let mut app = base_game();
+    let moss = content.default_item("defaria:moss").unwrap();
+    for (target, after, left) in [(iron, iron, 1), (coal, coal, 1), (stone, mossy, 0)] {
+        let mut inventory = Inventory::new();
+        inventory.add(&content, ItemStack::new(moss, 1));
+        let user = app.world_mut().spawn((inventory, GameMode::Survival)).id();
+        place(&mut app, AT, target);
+        app.world_mut().write_message(ItemUsed {
+            player: user,
+            item: moss,
+            view: PlayerView {
+                mode: GameMode::Survival,
+                target: Some((AT, Some(Direction::Up))),
+                ..player()
+            },
+        });
+        frames(&mut app, 2);
+        let inventory = app.world().get::<Inventory>(user).unwrap();
+        let held = inventory.count(moss);
+        assert_eq!((get(&mut app, AT), held), (after, left), "used");
+    }
 }
 
 /// Every script the fixture's blocks and items name is there and loads.
