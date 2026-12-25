@@ -42,6 +42,19 @@ impl Voxels<'_, '_> {
         self.map.get_cached(coord, &self.last)
     }
 
+    /// The chunk at `coord`, if it's loaded.
+    pub fn chunk(&self, coord: ChunkCoord) -> Option<&Chunk> {
+        self.chunks.get(self.entity(coord)?).ok()
+    }
+
+    /// Notes that the chunk at `coord` has had `rain`, which changes
+    /// nothing drawn.
+    pub fn had_rain(&mut self, coord: ChunkCoord, rain: super::RainHad) {
+        if let Some(mut chunk) = self.entity(coord).and_then(|e| self.chunks.get_mut(e).ok()) {
+            chunk.bypass_change_detection().rain = rain;
+        }
+    }
+
     pub fn trees(&self, coord: ChunkCoord) -> Option<&[super::TreePiece]> {
         Some(&self.chunks.get(self.entity(coord)?).ok()?.trees)
     }
@@ -437,6 +450,13 @@ impl Voxels<'_, '_> {
     /// chunks that show it are redrawn within flow's budget too.
     pub fn dry_fluid(&mut self, pos: IVec3, fluid: Option<VoxelFluid>) -> bool {
         self.change_fluid(pos, fluid, FluidCause::Dried)
+    }
+
+    /// [`Voxels::set_fluid`], for what rain leaves on the land, or what of
+    /// it dries. The chunks that show it are redrawn within flow's budget
+    /// too.
+    pub fn rain_fluid(&mut self, pos: IVec3, fluid: Option<VoxelFluid>) -> bool {
+        self.change_fluid(pos, fluid, FluidCause::Rained)
     }
 
     fn change_fluid(&mut self, pos: IVec3, fluid: Option<VoxelFluid>, cause: FluidCause) -> bool {

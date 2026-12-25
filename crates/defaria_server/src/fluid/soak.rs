@@ -1,0 +1,448 @@
+//! What rain leaves lying: puddles on level ground, and water in hollows
+//! (`puddles` and `hollows` of the planet's `weather`), wherever it's open
+//! to the sky.
+//!
+//! It isn't drops that ran together, but worked out from how much rain the
+//! whole planet's land has had ([`Soaked`]), so the land is the same
+//! wherever anyone stood while it rained, whether or not it's simulated:
+//!
+//! - **Puddles** are where a noise over the land is highest, a film deep,
+//!   more of them the wetter it is. They're the same ones every time.
+//! - **Hollows** (see [`puddle`](super::puddle)) rise by what has fallen,
+//!   all over their floor alike, up to a depth.
+//!
+//! Each loaded chunk remembers how much of that it's had ([`RainHad`],
+//! saved with it), and is given the rest when it's gone over: soon after it
+//! loads, and, a share at a time ([`PASS_SECONDS`]), each time the land has
+//! got a step wetter or drier ([`SPREADS`], a film's depth of rain). So
+//! water somebody took isn't put back but by rain that falls after. All of
+//! it is fluid made or gone, and counted ([`FluidStats::rained`] and
+//! [`FluidStats::evaporated`]).
+//!
+//! What's left gives flow nothing to do, but where a hollow somebody took
+//! from fills unevenly. Nor is it an edit: a chunk nothing else changed
+//! isn't saved again for it, but comes back as it was saved and is given
+//! the rest again (which is counted again too).
+
+use std::collections::VecDeque;
+
+use bevy::prelude::*;
+
+use defaria_core::{
+    content::{BlockState, Climate, Content, FULL_FLUID, Fluid, Puddles},
+    day::{WorldTime, daylight},
+    light::ChunkLight,
+    perlin::{Perlin, splitmix64},
+    weather::{Soaked, Weather},
+    world::{
+        AwaitingNeighbours, CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap, RainHad, VoxelFluid, Voxels,
+    },
+};
+
+use super::{
+    FluidStats, WorldCells,
+    evaporation::EvaporationSpeed,
+    flow::{AROUND, Cell, CellView, Reaction},
+    puddle::{HollowSearch, Rest, rest},
+    rain::{CHUNKS_ABOVE, Rainfall, landing},
+};
+use crate::worldgen::TerrainSettings;
+
+/// How many steps puddles spread in, from none to as many as there are.
+const SPREADS: u8 = 8;
+/// About how long going over every loaded chunk takes, in seconds, once the
+/// land is a step wetter or drier.
+const PASS_SECONDS: f32 = 20.0;
+/// The most chunks that have just loaded gone over in a tick.
+const LOADED_PER_TICK: usize = 16;
+
+/// The chunks waiting to be gone over, and where the planet's puddles are.
+#[derive(Resource, Debug, Default)]
+pub struct Soaking {
+    /// What a chunk that has had all the rain so far has had.
+    now: RainHad,
+    /// The rain's fluid.
+    fluid: BlockState,
+    patches: Option<Patches>,
+    /// Chunks just loaded, with those around them.
+    loaded: VecDeque<ChunkCoord>,
+    /// The rest of those that hadn't had what `passing` says, as the pass
+    /// under way began.
+    pass: VecDeque<ChunkCoord>,
+    passing: RainHad,
+    /// How many of `pass` are gone over a second, and are owed.
+    pace: f32,
+    owed: f32,
+}
+
+impl Soaking {
+    /// Whether a film of `kind` at `pos` is a puddle's, in a chunk that's
+    /// `had` that rain: they don't dry a film at a time, but as the chunk is
+    /// gone over.
+    pub fn keeps(&self, kind: BlockState, pos: IVec3, had: RainHad) -> bool {
+        kind == self.fluid
+            && had.spread > 0
+            && (self.patches.as_ref()).is_some_and(|patches| patches.from(pos.xz()) <= had.spread)
+    }
+}
+
+/// Where a planet's puddles are: the highest parts of a noise over it.
+#[derive(Debug)]
+struct Patches {
+    seed: u64,
+    puddles: Puddles,
+    noise: Perlin,
+    /// How high the noise is at least where puddles are, after each step
+    /// they've spread.
+    least: [f32; SPREADS as usize],
+}
+
+impl Patches {
+    /// How many places the noise is looked at, to find how high it is over
+    /// a share of the land.
+    const SAMPLES: usize = 4096;
+
+    fn new(seed: u64, puddles: Puddles) -> Self {
+        let noise = Perlin::new(seed ^ 0x9d2c_5680_ca3b_1f07);
+        // Spread evenly over all the noise there is before it repeats.
+        let mut heights: Vec<f32> = (0..Self::SAMPLES)
+            .map(|i| {
+                let at = |step: f64| ((i as f64 * step).fract() * 256.0) as f32;
+                noise.fbm(at(0.754_877_666), at(0.569_840_291), 2)
+            })
+            .collect();
+        heights.sort_by(|a, b| b.total_cmp(a));
+        let least = std::array::from_fn(|step| {
+            let share = puddles.cover * (step + 1) as f32 / f32::from(SPREADS);
+            match heights.get((share * Self::SAMPLES as f32) as usize) {
+                Some(&height) => height,
+                None => f32::NEG_INFINITY,
+            }
+        });
+        Self {
+            seed,
+            puddles,
+            noise,
+            least,
+        }
+    }
+
+    /// How many steps puddles have spread when they first reach `column`:
+    /// more than [`SPREADS`], if they never do.
+    fn from(&self, column: IVec2) -> u8 {
+        let at = (column.as_vec2() + 0.5) / self.puddles.spacing;
+        let height = self.noise.fbm(at.x, at.y, 2);
+        let steps = self.least.iter().take_while(|&&least| height < least);
+        steps.count() as u8 + 1
+    }
+}
+
+/// What a chunk that has had all of `soaked` has had.
+fn had(soaked: &Soaked, climate: &Climate, film: u16) -> RainHad {
+    let steps = |of: f64| (of * f64::from(FULL_FLUID) / f64::from(film.max(1))) as u32;
+    let spread = |puddles: Puddles| soaked.wet / puddles.after * f64::from(SPREADS);
+    RainHad {
+        risen: climate.hollows.map_or(0, |_| steps(soaked.fallen)),
+        spread: (climate.puddles).map_or(0, |puddles| spread(puddles) as u8),
+    }
+}
+
+/// Wets the land as it rains, and dries it as films dry.
+pub(super) fn soak(
+    time: Res<Time>,
+    world_time: Option<Res<WorldTime>>,
+    speed: Option<Res<EvaporationSpeed>>,
+    weather: Option<Res<Weather>>,
+    settings: Option<Res<TerrainSettings>>,
+    content: Res<Content>,
+    mut soaked: ResMut<Soaked>,
+    mut soaking: ResMut<Soaking>,
+) {
+    let climate = content.planet().and_then(|planet| planet.weather.as_ref());
+    let Some((climate, fluid)) =
+        climate.and_then(|climate| Some((climate, content.state(climate.fluid).fluid.as_ref()?)))
+    else {
+        return;
+    };
+    let rain = f64::from(weather.map_or(0.0, |weather| weather.rain));
+    let light = world_time.map_or(1.0, |now| daylight(&content, now.ticks));
+    let speed = speed.map_or(1.0, |speed| speed.0) * light;
+    let seconds = time.delta_secs_f64();
+    let fell = climate.rate * rain * seconds;
+    let dried = f64::from(fluid.evaporation * speed) * (1.0 - rain) * seconds;
+    let most = climate.puddles.map_or(0.0, |puddles| puddles.after);
+    let next = Soaked {
+        fallen: soaked.fallen + fell,
+        wet: (soaked.wet + fell - dried).clamp(0.0, most),
+    };
+    soaked.set_if_neq(next);
+
+    let seed = settings.map_or(0, |settings| settings.seed);
+    let made_for = soaking.patches.as_ref().map(|p| (p.seed, p.puddles));
+    if made_for != climate.puddles.map(|puddles| (seed, puddles)) {
+        soaking.patches = climate.puddles.map(|puddles| Patches::new(seed, puddles));
+    }
+    soaking.fluid = climate.fluid;
+    soaking.now = had(&soaked, climate, fluid.film);
+}
+
+/// Notes the chunks that have loaded, once those around them have.
+pub(super) fn note_loaded(
+    mut completed: RemovedComponents<AwaitingNeighbours>,
+    added: Query<&ChunkCoord, (Added<Chunk>, Without<AwaitingNeighbours>)>,
+    chunks: Query<&ChunkCoord, (With<Chunk>, Without<AwaitingNeighbours>)>,
+    mut soaking: ResMut<Soaking>,
+) {
+    let completed = completed.read().filter_map(|chunk| chunks.get(chunk).ok());
+    soaking.loaded.extend(added.iter().chain(completed));
+}
+
+/// Goes over the chunks that are due, leaving in each what of the rain it
+/// hasn't had.
+pub(super) fn go_over_chunks(
+    time: Res<Time>,
+    content: Res<Content>,
+    map: Res<ChunkMap>,
+    lights: Query<&'static ChunkLight>,
+    waiting: Query<&ChunkCoord, With<AwaitingNeighbours>>,
+    all: Query<&ChunkCoord, Without<AwaitingNeighbours>>,
+    mut soaking: ResMut<Soaking>,
+    mut rainfall: ResMut<Rainfall>,
+    mut stats: ResMut<FluidStats>,
+    mut cells: WorldCells,
+) {
+    let climate = content.planet().and_then(|planet| planet.weather.as_ref());
+    let Some((climate, fluid)) =
+        climate.and_then(|climate| Some((climate, content.state(climate.fluid).fluid.as_ref()?)))
+    else {
+        return;
+    };
+    let soaking = &mut *soaking;
+    let now = soaking.now;
+    let stale = |cells: &WorldCells, coord: ChunkCoord| {
+        (cells.voxels.chunk(coord)).is_some_and(|chunk| chunk.rain != now)
+    };
+    if soaking.pass.is_empty() && soaking.passing != now {
+        // In no order anyone could see.
+        let mut due: Vec<(u64, ChunkCoord)> = (all.iter())
+            .filter(|&&coord| stale(&cells, coord))
+            .map(|&coord| {
+                let [x, y, z] = coord.0.to_array().map(|n| u64::from(n.cast_unsigned()));
+                (splitmix64(&mut (x ^ y << 24 ^ z << 40)), coord)
+            })
+            .collect();
+        due.sort_unstable_by_key(|&(order, coord)| (order, coord.0.to_array()));
+        soaking.pace = due.len() as f32 / PASS_SECONDS;
+        soaking.owed = 0.0;
+        soaking.pass = due.into_iter().map(|(_, coord)| coord).collect();
+        soaking.passing = now;
+    }
+    let mut due = Vec::new();
+    while due.len() < LOADED_PER_TICK
+        && let Some(coord) = soaking.loaded.pop_front()
+    {
+        if stale(&cells, coord) {
+            due.push(coord);
+        }
+    }
+    soaking.owed += soaking.pace * time.delta_secs();
+    let share = (soaking.owed as usize).min(soaking.pass.len());
+    soaking.owed -= share as f32;
+    due.extend(soaking.pass.drain(..share));
+
+    for coord in due {
+        // (One whose neighbours have gone waits for them to load again.)
+        let gone = |entity| waiting.contains(entity);
+        if map.get(coord).is_none_or(gone) || !stale(&cells, coord) {
+            continue;
+        }
+        let mut land = Land {
+            coord,
+            climate,
+            fluid,
+            content: &content,
+            map: &map,
+            lights: &lights,
+            patches: soaking.patches.as_ref(),
+            cells: &mut cells,
+            wake: &mut rainfall.wake,
+        };
+        let (rained, dried) = land.go_over(now);
+        stats.rained += rained;
+        stats.evaporated += dried;
+    }
+}
+
+/// A chunk being gone over.
+struct Land<'a, 'w, 's, 'lw, 'ls> {
+    coord: ChunkCoord,
+    climate: &'a Climate,
+    fluid: &'a Fluid,
+    content: &'a Content,
+    map: &'a ChunkMap,
+    lights: &'a Query<'lw, 'ls, &'static ChunkLight>,
+    patches: Option<&'a Patches>,
+    cells: &'a mut WorldCells<'w, 's>,
+    wake: &'a mut Vec<IVec3>,
+}
+
+impl Land<'_, '_, '_, '_, '_> {
+    /// Leaves the rain in the chunk that it hasn't had of `now`, and takes
+    /// what has dried up. Returns how much it left and took.
+    fn go_over(&mut self, now: RainHad) -> (u64, u64) {
+        let Some(chunk) = self.cells.voxels.chunk(self.coord) else {
+            return (0, 0);
+        };
+        let before = chunk.rain;
+        // Rain lies on what's solid, not in it.
+        let solid = (chunk.voxels().uniform())
+            .is_some_and(|block| self.content.state(block).fluid_room == 0);
+        self.cells.voxels.had_rain(self.coord, now);
+        // (More than now, in a chunk saved after the world last was.)
+        let risen = now.risen.saturating_sub(before.risen);
+        if solid || (risen == 0 && before.spread == now.spread) {
+            return (0, 0);
+        }
+        let layers = self.layers();
+        let mut hollows = HollowSearch::new(self.climate.hollows.map_or(0, |h| h.floor));
+        let (mut left, mut dried) = (0, 0);
+        let origin = self.coord.origin();
+        let size = CHUNK_SIZE as i32;
+        for column in (0..size).flat_map(|z| (0..size).map(move |x| IVec2::new(x, z))) {
+            let column = origin.xz() + column;
+            let from = (self.patches).map_or(u8::MAX, |patches| patches.from(column));
+            let (was, is) = (from <= before.spread, from <= now.spread);
+            if was == is && risen == 0 {
+                continue;
+            }
+            let Some(pos) = self.lies(column, &layers) else {
+                continue;
+            };
+            let wetter = is && !was;
+            if risen > 0 || wetter {
+                left += u64::from(self.leave(pos, risen, wetter, &mut hollows));
+            }
+            if was && !is {
+                dried += u64::from(self.dry(pos));
+            }
+        }
+        (left, dried)
+    }
+
+    /// The chunks a drop falls through to this one, by height, from the
+    /// highest, but those of nothing but air.
+    fn layers(&self) -> Vec<i32> {
+        let y = self.coord.0.y;
+        (y..=y + CHUNKS_ABOVE)
+            .rev()
+            .filter(|&y| {
+                let above = (self.cells.voxels).chunk(ChunkCoord(self.coord.0.with_y(y)));
+                above.is_some_and(|chunk| {
+                    chunk.voxels().uniform() != Some(BlockState::AIR)
+                        || chunk.fluids().next().is_some()
+                })
+            })
+            .collect()
+    }
+
+    /// The voxel of this chunk that rain on `column` would lie in, if it's
+    /// in it.
+    fn lies(&self, column: IVec2, layers: &[i32]) -> Option<IVec3> {
+        let size = CHUNK_SIZE as i32;
+        let bottom = self.coord.origin().y;
+        let heights = (layers.iter())
+            .flat_map(|layer| (layer * size..(layer + 1) * size).rev())
+            // The ground under a chunk's lowest voxels is in the one below.
+            .chain([bottom - 1]);
+        let voxels = &self.cells.voxels;
+        let landed = landing(column, heights, self.content, self.map, self.lights, voxels)?;
+        let pos = lies_on(landed, self.climate.fluid, voxels);
+        (ChunkCoord::split(pos).0 == self.coord).then_some(pos)
+    }
+
+    /// Leaves rain at `pos`: `risen` steps more in a hollow, or a puddle on
+    /// level ground if there's one now (`wetter`). Returns how much.
+    fn leave(&mut self, pos: IVec3, risen: u32, wetter: bool, hollows: &mut HollowSearch) -> u16 {
+        let kind = self.climate.fluid;
+        let held = self.cells.voxels.fluid_amount(pos);
+        let film = self.fluid.film;
+        let more = match rest(&Loaded(self.cells), kind, pos, hollows) {
+            Some(Rest::Hollow) => {
+                let depth = self.climate.hollows.map_or(0, |hollows| hollows.depth);
+                let rise = risen.saturating_mul(film.into());
+                rise.min(depth.saturating_sub(held).into()) as u16
+            }
+            Some(Rest::Film) if wetter => film.saturating_sub(1).saturating_sub(held),
+            _ => 0,
+        };
+        // (Where it would react, drops land: see `rain`.)
+        if more == 0 || self.reacts(pos) {
+            return 0;
+        }
+        let fluid = VoxelFluid::of(kind, held + more);
+        self.cells.voxels.rain_fluid(pos, fluid);
+        // Level already, but in a hollow somebody took from, or part of
+        // which is in a chunk not gone over yet.
+        if held + more >= film && self.cells.cell(pos).is_some() {
+            self.wake.push(pos);
+        }
+        more
+    }
+
+    /// Takes the puddle at `pos`, dried up, if there's one: a film, not the
+    /// top of a pond. Returns how much.
+    fn dry(&mut self, pos: IVec3) -> u16 {
+        let kind = self.climate.fluid;
+        let voxels = &mut self.cells.voxels;
+        let is = |pos| (voxels.get_with_fluid(pos)?.1).filter(|fluid| fluid.kind == kind);
+        let film = is(pos).filter(|fluid| fluid.amount < self.fluid.film);
+        match film {
+            Some(film) if is(pos - IVec3::Y).is_none() => {
+                voxels.rain_fluid(pos, None);
+                film.amount
+            }
+            _ => 0,
+        }
+    }
+
+    /// Whether the rain at `pos` would touch a fluid it reacts with.
+    fn reacts(&self, pos: IVec3) -> bool {
+        touches_reacting(&Loaded(self.cells), self.climate.fluid, pos)
+    }
+}
+
+/// The loaded world, chunks out of the simulation's reach and all: rain
+/// lies in them as anywhere.
+struct Loaded<'a, 'w, 's>(&'a WorldCells<'w, 's>);
+
+impl CellView for Loaded<'_, '_, '_> {
+    fn cell(&self, pos: IVec3) -> Option<Cell> {
+        let (state, fluid) = self.0.voxels.get_with_fluid(pos)?;
+        Some(super::cell_of(&self.0.content, state, fluid))
+    }
+
+    fn reaction(&self, a: BlockState, b: BlockState) -> Option<Reaction> {
+        self.0.reaction(a, b)
+    }
+}
+
+/// Where rain that lands on the voxel at `landed` lies: in it, if there's
+/// room there with some of the same fluid (a puddle), or else over it.
+pub(super) fn lies_on(landed: IVec3, kind: BlockState, voxels: &Voxels) -> IVec3 {
+    let in_it = (voxels.fluid_amount(landed) > 0)
+        && (voxels.room_for(landed, kind)).is_some_and(|room| room > 0);
+    if in_it { landed } else { landed + IVec3::Y }
+}
+
+/// Whether `kind` at `pos` would touch a fluid it reacts with.
+pub(super) fn touches_reacting(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
+    AROUND.iter().any(|&offset| {
+        matches!(
+            cells.cell(pos + offset),
+            Some(Cell::Fluid(other, ..)) if cells.reaction(kind, other).is_some()
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests;

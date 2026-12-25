@@ -1049,8 +1049,10 @@ relative path.
   says how it rains there. `crates/defaria_server/src/weather.rs` takes
   turns of dry spells and rain, saves it in `world.json5`, sends it to
   clients (`ServerMessage::Weather`) and is the `weather` command;
-  `crates/defaria_server/src/fluid/rain.rs` drops the rain as counted
-  fluid around each player. `crates/defaria_client/src/weather.rs` eases
+  `crates/defaria_server/src/fluid/soak.rs` leaves its puddles and fills
+  hollows (counted fluid) by how much of it the planet's land has had
+  (`weather::Soaked`), the same near players and far;
+  `crates/defaria_server/src/fluid/rain.rs` drops it on lava near them. `crates/defaria_client/src/weather.rs` eases
   the clouds in and out (`Clouds`), which grey the sky (`sky`) and hide
   what's in it (`sky_bodies`); `crates/defaria_client/src/rain.rs` draws
   the raindrops, as the planet's `look` has them (`content::RainLook`).

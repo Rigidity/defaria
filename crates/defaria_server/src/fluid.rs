@@ -51,6 +51,7 @@ pub mod flow;
 pub mod puddle;
 pub mod quiet;
 pub mod rain;
+pub mod soak;
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 
@@ -58,6 +59,7 @@ use defaria_core::fluid::{FluidReader, FluidView};
 use defaria_core::{
     content::{BlockState, Content, FULL_FLUID},
     effect::ParticlesAt,
+    weather::Soaked,
     world::{
         CHUNK_SIZE, Chunk, ChunkCoord, FluidCause, FluidChanged, KeptVoxel, PropertiesUpdated,
         VoxelChanged, VoxelFluid, Voxels,
@@ -85,6 +87,9 @@ impl Plugin for FluidPlugin {
             .init_resource::<rain::RainSettings>()
             .register_type::<rain::RainSettings>()
             .init_resource::<rain::Rainfall>()
+            .init_resource::<Soaked>()
+            .register_type::<Soaked>()
+            .init_resource::<soak::Soaking>()
             .add_systems(
                 Update,
                 (
@@ -95,6 +100,7 @@ impl Plugin for FluidPlugin {
                     wake_loaded_chunks,
                     redraw_loaded_faces,
                     evaporation::note_films,
+                    soak::note_loaded,
                     redraw_flowed_chunks,
                 )
                     .chain()
@@ -105,6 +111,8 @@ impl Plugin for FluidPlugin {
             .add_systems(
                 FixedUpdate,
                 (
+                    soak::soak,
+                    soak::go_over_chunks,
                     rain::rain,
                     rain::wake_rained,
                     run_flow,

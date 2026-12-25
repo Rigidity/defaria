@@ -43,7 +43,9 @@ use defaria_core::{
         lacks_value, split_axis, value_gone,
     },
     mining::FULL_DAMAGE,
-    world::{CHUNK_VOLUME, Chunk, Damage, KeptVoxel, SavedEntity, Stem, TreePiece, VoxelFluid},
+    world::{
+        CHUNK_VOLUME, Chunk, Damage, KeptVoxel, RainHad, SavedEntity, Stem, TreePiece, VoxelFluid,
+    },
 };
 
 /// The chunk format this build writes.
@@ -368,12 +370,20 @@ pub fn encode(chunk: &Chunk, ticks: u64, names: &StateNames) -> Vec<u8> {
         write_varint(&mut payload, index as u64);
         write_varint(&mut payload, due);
     }
-    // Tree pieces use the existing named entity records. Older saves
-    // have none, so their player builds are never mistaken for trees.
+    // Tree pieces, and the rain it has had, use the existing named entity
+    // records. Older saves have none, so their player builds are never
+    // mistaken for trees, and they've had no rain.
+    let had_rain = chunk.rain != RainHad::default();
     write_varint(
         &mut payload,
-        (chunk.entities().len() + chunk.trees.len()) as u64,
+        (chunk.entities().len() + chunk.trees.len() + usize::from(had_rain)) as u64,
     );
+    if had_rain {
+        let RainHad { risen, spread } = chunk.rain;
+        write_text(&mut payload, "rain");
+        let steps = vec![Value::Int(risen.into()), Value::Int(spread.into())];
+        write_value(&mut payload, &Value::List(steps));
+    }
     for piece in &chunk.trees {
         write_text(&mut payload, "tree");
         write_value(&mut payload, &save_tree(piece));
@@ -621,6 +631,8 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
             if let Some(piece) = load_tree(data, &chunk, &kept) {
                 chunk.trees.push(piece);
             }
+        } else if kind == "rain" {
+            chunk.rain = load_rain(&data).ok_or("the rain it has had isn't two numbers")?;
         } else {
             chunk.push_entity(SavedEntity { kind, data });
         }
@@ -654,6 +666,19 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
         chunk.keep_at(Chunk::position_of(index), voxel);
     }
     Ok((chunk, ticks))
+}
+
+fn load_rain(data: &Value) -> Option<RainHad> {
+    match data {
+        Value::List(steps) => match steps.as_slice() {
+            &[Value::Int(risen), Value::Int(spread)] => Some(RainHad {
+                risen: risen.try_into().ok()?,
+                spread: spread.try_into().ok()?,
+            }),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 fn save_tree(piece: &TreePiece) -> Value {
@@ -914,6 +939,22 @@ mod tests {
             );
             assert_eq!(chunk.trees.len(), 1);
         }
+    }
+
+    /// What rain a chunk has had is saved with it, but not if it's none.
+    #[test]
+    fn the_rain_a_chunk_has_had_is_saved() {
+        let names = names();
+        let mut chunk = Chunk::default();
+        let dry = encode(&chunk, 5, &names);
+        chunk.rain = RainHad {
+            risen: 70_000,
+            spread: 8,
+        };
+        let wet = encode(&chunk, 5, &names);
+        assert_eq!(decode(&wet, &names).unwrap().0.rain, chunk.rain);
+        assert_ne!(dry, wet);
+        assert_eq!(decode(&dry, &names).unwrap().0.rain, RainHad::default());
     }
 
     /// A shaped tree is saved with which of its parts are logs. One with a

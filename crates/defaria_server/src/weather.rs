@@ -173,6 +173,8 @@ mod tests {
             strength: 0.5..=1.0,
             gloom: 0.5,
             sound: None,
+            puddles: None,
+            hollows: None,
             look: RainLook::default(),
         });
         content

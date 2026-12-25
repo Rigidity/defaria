@@ -2189,9 +2189,42 @@ pub struct WeatherDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "sounds"))]
     pub sound: Option<String>,
+    /// The puddles rain leaves on level ground. Left out, it leaves none.
+    #[serde(default)]
+    pub puddles: Option<PuddlesDef>,
+    /// How rain gathers in hollows. Left out, it doesn't.
+    #[serde(default)]
+    pub hollows: Option<HollowsDef>,
     /// How the rain looks falling.
     #[serde(default)]
     pub look: RainLookDef,
+}
+
+/// The puddles rain leaves on level ground: patches a film deep, which
+/// spread as it rains and shrink as they dry, the same ones each time.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PuddlesDef {
+    /// How much of the level ground is under them at the most, more than 0
+    /// to 1.
+    pub cover: f64,
+    /// How much rain it takes to cover that much, in blocks deep, 0.001 to
+    /// 10. It dries again at the fluid's `evaporation`.
+    pub after: f64,
+    /// About how far apart they are, in blocks, 2 to 64.
+    pub spacing: f64,
+}
+
+/// How rain gathers in hollows: dips walled in all round by whole blocks.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HollowsDef {
+    /// How deep rain fills one, in blocks, more than 0 to 1. A deeper one
+    /// is left as it is.
+    pub depth: f64,
+    /// The most blocks its floor may have, 1 to 256 (64 is 8 by 8, say): a
+    /// dip with more is open ground.
+    pub floor: usize,
 }
 
 /// How a planet's rain looks: streaks that fall around the camera.

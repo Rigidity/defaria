@@ -22,7 +22,7 @@ use defaria_core::{
     net::ServerMessage,
     network::TICKS_PER_SECOND,
     save::WorldFiles,
-    weather::Weather,
+    weather::{Soaked, Weather},
 };
 
 pub struct DayPlugin;
@@ -116,6 +116,7 @@ fn save_time(
     world_time: Res<WorldTime>,
     sea: Option<Res<SeaBalance>>,
     weather: Option<Res<Weather>>,
+    soaked: Option<Res<Soaked>>,
     content: Res<Content>,
     files: Res<WorldFiles>,
 ) {
@@ -146,6 +147,7 @@ fn save_time(
         &planet.id,
         sea.map_or(0, |sea| sea.0),
         weather.map_or_else(Weather::default, |weather| *weather),
+        soaked.map_or_else(Soaked::default, |soaked| *soaked),
     );
 }
 

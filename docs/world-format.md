@@ -25,7 +25,7 @@ world/
     3f9a…c2.json5      each player's things, and the planet they're on, by id
   planets/
     defaria.home/      each planet played, named by its id (`:` as `.`)
-      planet.json5     the planet's id, sea balance and weather
+      planet.json5     the planet's id, sea balance, weather and how wet it is
       loaders.json5    where its chunk loader blocks are
       built.json5      the chunks blocks have changed in, for distant land
       conduits.json5   every conduit of its networks, and their fluid
@@ -168,10 +168,11 @@ played, and again with the time whenever its chunks are saved.
 
 ```json5
 {
-  format: 1,          // this file's format
+  format: 2,          // this file's format
   planet: "defaria:home",  // whose folder this is, by id
   sea: -184000,       // what its sea holds over what it started with, once it's moved any
   weather: { rain: 0.6, until: 61000 },  // its weather, once it's been played
+  soaked: { fallen: 1.25, wet: 0.1 },    // how much rain its land has had, likewise
 }
 ```
 
@@ -181,7 +182,10 @@ a block (`fluid::SeaBalance`): it moves the sea's level, spread over
 the planet's `sea.area`. A planet with none (one not yet played) has
 its sea where the planet puts it. `weather` is how hard it's raining,
 `rain`, and the world's time that changes next, `until` (see format 7
-of `world.json5`); a planet without it starts dry. A folder whose file
+of `world.json5`); a planet without it starts dry. `soaked`
+(`weather::Soaked`, new in format 2; without it, none) is what of the
+rain lies on the land: how much has ever `fallen`, and how much of it is
+`wet` still, in blocks deep. A folder whose file
 names another planet, or is of a newer format, isn't opened: nobody can
 go to that planet, and nothing in the folder is written. The code is in
 `crates/defaria_core/src/save.rs`.
@@ -678,7 +682,7 @@ E ×     varint voxel index
 varint  S, the number of scheduled ticks
 S ×     varint voxel index, then varint the world tick it's due at
 varint  S, the number of entities saved with the chunk
-S ×     string kind (`item` or `tree`), then value: its data
+S ×     string kind (`item`, `tree` or `rain`), then value: its data
 varint  D, the number of voxels whose block is damaged
 D ×     varint voxel index, then varint damage of the block or its low
         half, then of its high half (0 to 65534)
@@ -706,6 +710,11 @@ always one), `pos` and `age`, with the voxel of its tube (`tube`), the
 one it came from (`behind`), how far through it is (`along`) and where
 it's going (`to`, `face` and `group`). Entities of a kind nothing reads
 are kept and saved again as they were.
+
+A `rain` entity records what of its planet's rain the chunk has had
+(`world::RainHad`), so it's given only the rest: a list of how far its
+hollows have risen since the world began and how far its puddles have
+spread, each in steps (`fluid::soak`). A chunk with none has had none.
 
 A `tree` entity records the part of one natural tree in this chunk.
 Its list holds the feature id, root x, y and z in world coordinates,

@@ -690,7 +690,7 @@ pub fn bake_planet(
             let sound = (weather.sound.as_ref())
                 .map(|sound| super::sound::sound_ref("weather.sound", sound, namespace, content))
                 .transpose()?;
-            bake_climate(weather, fluid, rained.view_color, sound)
+            bake_climate(weather, fluid, rained.view_color, rained.film, sound)
         })
         .transpose()?;
     let ambience = (def.ambience.iter().enumerate())
