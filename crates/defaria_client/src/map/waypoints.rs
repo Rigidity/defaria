@@ -1,9 +1,10 @@
 //! Waypoints: places the player has marked, each with a name and a colour,
 //! kept for the planet they're on beside its map's tiles.
 //!
-//! Only the player makes them ([`super::waypoint_editor`]); the game marks
-//! nothing by itself, so it never gives away where anything is. What shows
-//! them is [`super::markers`].
+//! Only the player makes them ([`super::waypoint_editor`]). All the game
+//! marks by itself is where they left their things ([`super::graves`]), so
+//! it never gives away what's to be found. What shows them is
+//! [`super::markers`].
 
 use std::{
     io,

@@ -1786,7 +1786,8 @@ A block with `grave: true` is a gravestone: a planet that names it in its
 ground nearest the spot, holding everything they carried: their
 inventory, with what their crafting queue had taken, fluid containers'
 fluid and unique items' data. They're told where it is, by its name in
-lower case. Anyone can use it (right click, without Shift) to take back
+lower case, and it's marked with its name on their map and in the world
+until it's empty. Anyone can use it (right click, without Shift) to take back
 as much as they can carry; once it's empty, it's gone. It has to be
 [`mineable: false`](#tools), and can't have `support` or be
 `replaceable`: it would lose what it holds.

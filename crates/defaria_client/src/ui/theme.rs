@@ -60,6 +60,8 @@ pub struct UiTheme {
     /// The colours a waypoint may have, which their files number: add to
     /// the end, so those saved keep theirs.
     pub waypoints: [Color; 8],
+    /// The markers of the player's gravestones.
+    pub grave: Color,
 }
 
 impl UiTheme {
@@ -117,6 +119,7 @@ impl Default for UiTheme {
                 Color::srgb(0.78, 0.45, 0.95),
                 Color::srgb(0.95, 0.95, 0.95),
             ],
+            grave: Color::srgb(0.6, 0.6, 0.66),
         }
     }
 }

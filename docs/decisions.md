@@ -27,8 +27,11 @@ to be found by leads in the world, not by looking at a map.
   squares of 8 blocks: too coarse to show what stands on it, which can be
   seen from further off in the world anyway. It isn't saved.
 - *Waypoints are the player's own*, in a file beside the tiles: the server
-  isn't told of them, and nothing marks a place for them. Two players of
-  one install share a server's.
+  isn't told of them. Two players of one install share a server's.
+- *Their gravestones are marked by themselves*, until they're emptied: the
+  one thing the game marks, as it's where the player has been and says
+  nothing of the world. The server keeps whose each is
+  (`graves.json5`), since only it knows when one goes.
 - *Up to 4 chunk columns are worked out and 2 tiles painted a frame*, and
   views only move the tiles' images.
 

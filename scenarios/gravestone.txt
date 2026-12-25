@@ -22,9 +22,23 @@ cursor 640 390                                            # the death screen's R
 wait 1
 hold MouseLeft 1
 wait 60
+hold KeyC 1                                               # creative, to fly
+wait 1
+camera 24.5 60 60.5 0 -25                                 # its marker, from further off, and on the maps
+wait 60
+screenshot target/scenarios/gravestone/1-marked.png
+wait 1
+hold KeyM 1
+wait 60
+screenshot target/scenarios/gravestone/2-on-the-map.png
+wait 1
+hold KeyM 1
+wait 5
 camera 24.5 41.56 22.2 180 -30                            # back, standing north of it, looking at it
+wait 1
+hold KeyC 1                                               # survival again
 wait 30
-screenshot target/scenarios/gravestone/1-gravestone.png
+screenshot target/scenarios/gravestone/3-gravestone.png
 hold MouseRight 1                                         # take it all back: it goes
 wait 10
-screenshot target/scenarios/gravestone/2-taken.png
+screenshot target/scenarios/gravestone/4-taken.png

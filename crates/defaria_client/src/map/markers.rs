@@ -1,19 +1,22 @@
-//! What shows the waypoints ([`super::waypoints`]): a small diamond of each
-//! one's colour, on the maps ([`OnMap`], the minimap keeping those off it
-//! at its edge) and over the place itself in the world, with how far it is
-//! and, near the crosshair, its name.
+//! What shows the waypoints ([`super::waypoints`]) and the player's
+//! gravestones ([`super::graves`]): a small diamond of each one's colour,
+//! on the maps ([`OnMap`], the minimap keeping those off it at its edge)
+//! and over the place itself in the world, with how far it is and, near
+//! the crosshair, its name.
 //!
 //! The map screen shows every one, those hidden faint, so they can be
 //! found and shown again; a setting turns the rest off.
 
 use bevy::{prelude::*, transform::helper::TransformHelper};
+use defaria_core::content::Content;
 
 use super::{
     draw::{HeldAtEdge, MapView, OnMap},
+    graves::Graves,
     minimap::Minimap,
     screen::MapCanvas,
     waypoint_editor::edit_on_click,
-    waypoints::{Waypoint, WaypointId, Waypoints},
+    waypoints::{WaypointId, Waypoints},
 };
 use crate::{fly_camera::EyeView, settings::PlayerSettings, ui::UiTheme};
 
@@ -33,10 +36,10 @@ const NEAREST: f32 = 4.0;
 /// How see-through a hidden waypoint's marker is on the map screen.
 const HIDDEN_ALPHA: f32 = 0.45;
 
-/// Everything of a waypoint that's shown somewhere.
-#[derive(Component, Reflect, Debug, Clone, Copy)]
+/// What shows a waypoint or a gravestone somewhere.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
-pub struct WaypointMarker(pub WaypointId);
+pub struct Marker;
 
 /// A marker over its place in the world.
 #[derive(Component, Reflect, Debug, Clone, Copy)]
@@ -141,103 +144,160 @@ fn text_under(theme: &UiTheme, text: String, color: Color, line: f32) -> impl Bu
     )
 }
 
-/// The middle of the top of a waypoint's block.
-fn place(waypoint: &Waypoint) -> Vec3 {
-    waypoint.block().as_vec3() + Vec3::new(0.5, 1.0, 0.5)
+/// What a marker shows: a waypoint, or one of the player's gravestones.
+struct Mark {
+    /// The waypoint, which can be clicked to change it.
+    waypoint: Option<WaypointId>,
+    name: String,
+    block: IVec3,
+    color: Color,
+    shown: bool,
 }
 
-/// Makes the markers again whenever the waypoints change, the setting does
-/// or a map opens.
+impl Mark {
+    /// The middle of the top of its block.
+    fn place(&self) -> Vec3 {
+        self.block.as_vec3() + Vec3::new(0.5, 1.0, 0.5)
+    }
+}
+
+/// Everything marked on the planet: gravestones last, over the rest.
+fn marks(
+    theme: &UiTheme,
+    waypoints: &Waypoints,
+    graves: &Graves,
+    content: Option<&Content>,
+) -> Vec<Mark> {
+    let waypoints = waypoints.iter().map(|(id, waypoint)| Mark {
+        waypoint: Some(id),
+        name: waypoint.name.clone(),
+        block: waypoint.block(),
+        color: theme.waypoint_color(waypoint.color),
+        shown: waypoint.shown,
+    });
+    // Called what the planet's own is.
+    let called = content
+        .and_then(|content| Some(content.state(content.grave()?).name.clone()))
+        .unwrap_or_default();
+    let graves = graves.0.iter().map(|&block| Mark {
+        waypoint: None,
+        name: called.clone(),
+        block,
+        color: theme.grave,
+        shown: true,
+    });
+    waypoints.chain(graves).collect()
+}
+
+/// Makes the markers again whenever what they show changes, the setting
+/// does or a map opens.
 pub fn make_markers(
     mut commands: Commands,
     theme: Res<UiTheme>,
-    waypoints: Res<Waypoints>,
+    (waypoints, graves): (Res<Waypoints>, Res<Graves>),
+    content: Option<Res<Content>>,
     settings: Res<PlayerSettings>,
     mut last_shown: Local<bool>,
     opened: Query<(), Added<MapView>>,
     maps: Query<(Entity, Has<Minimap>, Has<MapCanvas>), With<MapView>>,
     worlds: Query<Entity, With<WorldMarkers>>,
-    old: Query<Entity, With<WaypointMarker>>,
+    old: Query<Entity, With<Marker>>,
 ) {
     let shown = settings.0.show_waypoints;
-    if !waypoints.is_changed() && *last_shown == shown && opened.is_empty() {
+    let changed = waypoints.is_changed() || graves.is_changed();
+    if !changed && *last_shown == shown && opened.is_empty() {
         return;
     }
     *last_shown = shown;
     for marker in &old {
         commands.entity(marker).try_despawn();
     }
-    for (id, waypoint) in waypoints.iter() {
-        let on_map = OnMap(place(waypoint).xz().as_dvec2());
-        let color = theme.waypoint_color(waypoint.color);
+    for mark in marks(&theme, &waypoints, &graves, content.as_deref()) {
         for (map, minimap, canvas) in &maps {
-            if minimap && shown && waypoint.shown {
-                commands.spawn((
-                    WaypointMarker(id),
-                    ChildOf(map),
-                    at_a_point(),
-                    on_map,
-                    HeldAtEdge(SIZE),
-                    children![(
-                        around_the_middle(SIZE),
-                        Pickable::IGNORE,
-                        children![diamond(color)]
-                    )],
-                ));
+            if minimap && shown && mark.shown {
+                on_the_minimap(&mut commands, map, &mark);
             } else if canvas {
-                let alpha = if waypoint.shown { 1.0 } else { HIDDEN_ALPHA };
-                commands
-                    .spawn((
-                        Name::new(waypoint.name.clone()),
-                        WaypointMarker(id),
-                        ChildOf(map),
-                        at_a_point(),
-                        on_map,
-                    ))
-                    .with_children(|marker| {
-                        marker
-                            .spawn((
-                                around_the_middle(CLICK_SIZE),
-                                children![diamond(color.with_alpha(alpha))],
-                            ))
-                            .observe(edit_on_click(id));
-                        let text = theme.text.with_alpha(alpha);
-                        marker.spawn(text_under(&theme, waypoint.name.clone(), text, 0.0));
-                    });
+                on_the_map(&mut commands, map, &theme, &mark);
             }
         }
-        if !(shown && waypoint.shown) {
-            continue;
-        }
-        for world in &worlds {
-            let name = commands
-                .spawn(text_under(&theme, waypoint.name.clone(), theme.text, 1.0))
-                .id();
-            let distance = commands
-                .spawn(text_under(&theme, String::new(), theme.text, 0.0))
-                .id();
-            commands
-                .spawn((
-                    Name::new(waypoint.name.clone()),
-                    WaypointMarker(id),
-                    ChildOf(world),
-                    at_a_point(),
-                    // Until it's been put where it goes.
-                    Visibility::Hidden,
-                    InWorld {
-                        at: place(waypoint),
-                        name,
-                        distance,
-                    },
-                    children![(
-                        around_the_middle(SIZE),
-                        Pickable::IGNORE,
-                        children![diamond(color)]
-                    )],
-                ))
-                .add_children(&[name, distance]);
+        if shown && mark.shown {
+            for world in &worlds {
+                in_the_world(&mut commands, world, &theme, &mark);
+            }
         }
     }
+}
+
+fn on_the_minimap(commands: &mut Commands, map: Entity, mark: &Mark) {
+    commands.spawn((
+        Marker,
+        ChildOf(map),
+        at_a_point(),
+        OnMap(mark.place().xz().as_dvec2()),
+        HeldAtEdge(SIZE),
+        children![(
+            around_the_middle(SIZE),
+            Pickable::IGNORE,
+            children![diamond(mark.color)]
+        )],
+    ));
+}
+
+fn on_the_map(commands: &mut Commands, map: Entity, theme: &UiTheme, mark: &Mark) {
+    let alpha = if mark.shown { 1.0 } else { HIDDEN_ALPHA };
+    commands
+        .spawn((
+            Name::new(mark.name.clone()),
+            Marker,
+            ChildOf(map),
+            at_a_point(),
+            OnMap(mark.place().xz().as_dvec2()),
+        ))
+        .with_children(|marker| {
+            let mut area = marker.spawn((
+                around_the_middle(CLICK_SIZE),
+                children![diamond(mark.color.with_alpha(alpha))],
+            ));
+            match mark.waypoint {
+                Some(id) => {
+                    area.observe(edit_on_click(id));
+                }
+                None => {
+                    area.insert(Pickable::IGNORE);
+                }
+            }
+            let text = theme.text.with_alpha(alpha);
+            marker.spawn(text_under(theme, mark.name.clone(), text, 0.0));
+        });
+}
+
+fn in_the_world(commands: &mut Commands, world: Entity, theme: &UiTheme, mark: &Mark) {
+    let name = commands
+        .spawn(text_under(theme, mark.name.clone(), theme.text, 1.0))
+        .id();
+    let distance = commands
+        .spawn(text_under(theme, String::new(), theme.text, 0.0))
+        .id();
+    commands
+        .spawn((
+            Name::new(mark.name.clone()),
+            Marker,
+            ChildOf(world),
+            at_a_point(),
+            // Until it's been put where it goes.
+            Visibility::Hidden,
+            InWorld {
+                at: mark.place(),
+                name,
+                distance,
+            },
+            children![(
+                around_the_middle(SIZE),
+                Pickable::IGNORE,
+                children![diamond(mark.color)]
+            )],
+        ))
+        .add_children(&[name, distance]);
 }
 
 /// How a distance in blocks reads: `85 m`, or `1.2 km`.

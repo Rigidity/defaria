@@ -891,7 +891,8 @@ relative path.
   (`distant.rs`). `waypoints.rs` is the places the player has marked
   (`Waypoints`, a file beside the tiles), made and changed in
   `waypoint_editor.rs` (P, or a click on the map screen) and shown on the
-  maps and in the world by `markers.rs`. It points nothing out itself:
+  maps and in the world by `markers.rs`, as the player's gravestones are
+  (`graves.rs`, from `ServerMessage::Graves`). It points nothing else out:
   what's to be found is for players to find.
 - Clues: `crates/defaria_core/src/content/clue.rs` bakes `clues/` in a
   mod (with the blocks reading finds each in, the items analysing does,
@@ -1045,7 +1046,8 @@ relative path.
   `crates/defaria_server/src/grave.rs`: a survival player who dies
   leaves what they carried in the planet's gravestone (its `grave`, a
   block with `grave`; `GraveItems` in its block entity), which anyone takes back by using
-  it and which goes once emptied.
+  it and which goes once emptied; `grave/owners.rs` keeps whose each is
+  and tells their client.
   `crates/defaria_server/src/hazard.rs`: blocks' and fluids'
   `contact` and the planet's `atmosphere` (`content::hazard`) hurting
   and changing the stats of survival players.

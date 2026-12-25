@@ -3,7 +3,7 @@
 //! and takes it all with a right click, which empties it away.
 
 use bevy::prelude::*;
-use defaria_client::death::RespawnButton;
+use defaria_client::{death::RespawnButton, map::markers::InWorld};
 use defaria_core::{
     content::Content,
     inventory::Inventory,
@@ -64,6 +64,15 @@ fn dying_leaves_a_grave_to_take_back() {
     assert_eq!(carried(&mut app), (0, 0, true), "all of it left behind");
     assert_eq!(block_at(&mut app, GRAVE), "fixture:gravestone");
     assert!(grave_holds(&mut app).is_some_and(|stacks| stacks >= 2));
+    let marked = |app: &mut App| {
+        let mut markers = app.world_mut().query::<(&Name, &InWorld)>();
+        let markers = markers.iter(app.world());
+        markers
+            .map(|(name, marker)| (name.to_string(), marker.at))
+            .collect::<Vec<_>>()
+    };
+    let over = GRAVE.as_vec3() + Vec3::new(0.5, 1.0, 0.5);
+    assert_eq!(marked(&mut app), [("Gravestone".to_string(), over)]);
 
     // Respawn, far off at the start, then back to stand on the grave,
     // looking down at it, and take it all.
@@ -81,10 +90,17 @@ fn dying_leaves_a_grave_to_take_back() {
         ),
     );
     assert!(!carried(&mut app).2, "respawned");
+    // Its marker is the planet's it's on, and there again on coming back.
+    for (planet, markers) in [("fixture:masses", 0), ("fixture:home", 1)] {
+        run_more(&mut app, &format!("command planet {planet}\nwait 10"));
+        settle(&mut app);
+        assert_eq!(marked(&mut app).len(), markers, "on {planet}");
+    }
     run_more(
         &mut app,
         "camera 41.5 103.56 41.5 0 -89\nwait 60\nhold MouseRight 1\nwait 10",
     );
     assert_eq!(carried(&mut app), before, "taken back");
     assert_eq!(block_at(&mut app, GRAVE), "air", "emptied: gone");
+    assert_eq!(marked(&mut app), [], "and so is its marker");
 }
