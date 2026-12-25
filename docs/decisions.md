@@ -3397,10 +3397,10 @@ conservative pick; the other ways are keeping it all proportional (with
 fractions carried over ticks so small loads aren't rounded away),
 capping a recipe machine's demand at its recipe's rate plus a little
 headroom, or a priority set per machine. Everything moved on a network in a tick is
-capped by its *throughput*, its weakest conduit's: one iron wire (170 W)
-limits a copper network (1000 W) everywhere. An overloaded wire caps
-throughput; nothing burns out. No voltage tiers and no loss over
-distance.
+capped by its *throughput*, its weakest conduit's: one iron wire (680 W
+in the base game) limits a copper network (4000 W) everywhere. An
+overloaded wire caps throughput; nothing burns out. No voltage tiers and
+no loss over distance.
 
 Units are **joules and watts**, with game-scaled numbers rather than
 realistic ones (as Factorio does): #114's integer energy units are
@@ -3423,7 +3423,7 @@ keeps to its rates over both.
 
 **What's wrong with it.** A thin wire is a bottleneck for the whole
 network, not where it is, so a network that's one long copper trunk and
-one iron spur is limited to 170 W everywhere. Wires have nothing to do
+one iron spur is limited to 680 W everywhere. Wires have nothing to do
 with distance or layout, so where generators go doesn't matter. Batteries
 on one network don't even out between themselves, and a battery between
 two networks passes energy through in one tick. In a shortage the

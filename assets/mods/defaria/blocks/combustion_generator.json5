@@ -40,7 +40,7 @@
       { faces: ["back"], network: "electric", role: "produce" },
       { faces: ["up"], network: "item", role: "input" },
     ],
-    // Joules, and watts: it gives at most what a copper wire carries.
+    // Joules, and watts: four generators fill a copper wire.
     energy: { capacity: 10000, max_out: 1000 },
     slots: { fuel: 1 },
     // Watts while fuel burns: a log's 15 seconds make 15 kJ.

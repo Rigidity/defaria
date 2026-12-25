@@ -1351,8 +1351,8 @@ network, and the conduits joined to each other form a network.
   conduit: {
     network: "electric",                     // networks/electric.json5
     capacity: 0,                             // holds nothing
-    // 1000 for each unit of its metal's conductivity.
-    throughput: { base: 1000, stat: "conductivity", materials: { metal: 1 } },
+    // 4000 for each unit of its metal's conductivity.
+    throughput: { base: 4000, stat: "conductivity", materials: { metal: 1 } },
   },
   // ...model, parts and textures as for any block
 }
@@ -2659,12 +2659,12 @@ left by their room; in a shortage, those needs are served whole, the
 smallest first, until the power runs out, so some machines run and the
 rest wait.
 All that's moved on a network is capped by its **throughput**: its
-weakest conduit's (a copper wire passes 1000 W, an iron one 170 W), so
-one iron wire anywhere limits the whole network. A frozen network moves
-nothing, so its batteries keep their charge. A mod can add a kind on any of
-them, a steam network on the `fluid` solver say, and conduits on it join
-only each other. The test mods' kinds are `electric`, `fluid` and
-`item`, with wires, pipes and tubes.
+weakest conduit's (in the base game a copper wire passes 4000 W, an
+iron one 680 W), so one iron wire anywhere limits the whole network. A
+frozen network moves nothing, so its batteries keep their charge. A mod
+can add a kind on any of them, a steam network on the `fluid` solver
+say, and conduits on it join only each other. The test mods' kinds are
+`electric`, `fluid` and `item`, with wires, pipes and tubes.
 
 On an `item` network, items travel through the tubes from one
 machine's slots to another's, one at a time, and you see them go: a

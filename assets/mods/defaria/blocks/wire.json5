@@ -223,11 +223,12 @@
   hardness: { base: 0.2, materials: { metal: 1 } },
   weight: { base: 0.02, materials: { metal: 1 } },
   category: "building",
-  // A wire holds no energy; it passes 1000 units a second for each unit
-  // of its metal's conductivity (copper 1000, iron 170).
+  // A wire holds no energy; it passes 4000 units a second for each unit
+  // of its metal's conductivity (copper 4000, gold 2800, iron 680): in
+  // copper, all that four electric furnaces draw.
   conduit: {
     network: "electric",
     capacity: 0,
-    throughput: { base: 1000, stat: "conductivity", materials: { metal: 1 } },
+    throughput: { base: 4000, stat: "conductivity", materials: { metal: 1 } },
   },
 }
