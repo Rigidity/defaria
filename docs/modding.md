@@ -3292,12 +3292,13 @@ a puddle), falling through leaves and what nothing collides with (a
 torch, a flower). They stay only where they'd come to rest: on level
 ground, two steps or more from anywhere lower, as a film too thin to
 spread (less than the fluid's `film`), and in a hollow of up to 64
-voxels across its surface, which fills to its brim. The rest (on a
-slope, a pond, the sea) soaks away. Films dry up as any do, though less
-the harder it rains (not at all in the heaviest). What rain makes is
-counted: the `fluids` command says it, as `made: rained`. While it rains the sky and sky light grey and darken by
-`gloom` times its strength, the star, moons, planets and stars fade behind the
-clouds, and raindrops fall around the camera. Its `sound` loops while
+voxels across its surface, which fills to its brim (one with a slab in
+its wall holds none). The rest (on a slope, a pond, the sea) soaks away.
+Films dry up as any do, though less the harder it rains (not at all in
+the heaviest). What rain makes is counted: the `fluids` command says it,
+as `made: rained`. While it rains the sky and sky light grey and darken
+by `gloom` times its strength, the star, moons, planets and stars fade
+behind the clouds, and raindrops fall around the camera. Its `sound` loops while
 it rains, as loud as the rain is hard, and quieter under cover: as
 loud as the sky light at the eyes is of full, but at least 0.3 under a
 roof with open sky within 12 blocks above, and silent deeper under

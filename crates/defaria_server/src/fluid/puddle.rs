@@ -13,7 +13,8 @@ use defaria_core::content::{BlockState, FULL_FLUID};
 use super::flow::{Cell, CellView, SIDES};
 
 /// The most voxels across a hollow's surface: fluid with more around it is
-/// open ground, or a pond, which rain doesn't raise.
+/// open ground, or a pond, which rain doesn't raise. (To move into the
+/// planet's `weather`, see `docs/decisions.md`.)
 pub const MOST_HOLLOW: usize = 64;
 
 /// How rain stays where it's landed.
@@ -40,23 +41,23 @@ pub fn rest(cells: &impl CellView, kind: BlockState, pos: IVec3) -> Option<Rest>
 
 /// What a cell is to `kind` lying in the layer it's in.
 enum Side {
-    /// It holds `kind` back.
+    /// It holds `kind` back: a block, or another fluid.
     Wall,
     /// `kind` can lie in it: on the ground, or on a voxel full of itself.
     Ground,
     Pond,
-    /// `kind` would fall out of it, or it isn't loaded.
+    /// `kind` could get away through it: it would fall out of it, or run
+    /// through what a block leaves of it (over a slab), or it isn't loaded.
     Drop,
 }
 
 fn side(cells: &impl CellView, kind: BlockState, pos: IVec3) -> Side {
     match cells.cell(pos) {
-        None => return Side::Drop,
         Some(Cell::Open(FULL_FLUID)) => {}
         Some(Cell::Fluid(k, _, FULL_FLUID)) if k == kind => {}
-        // A block, one that takes part of its voxel (a slab, whose room is
-        // higher than the ground beside it), or another fluid.
-        Some(_) => return Side::Wall,
+        Some(Cell::Closed) => return Side::Wall,
+        Some(Cell::Fluid(k, ..)) if k != kind => return Side::Wall,
+        _ => return Side::Drop,
     }
     match cells.cell(pos - IVec3::Y) {
         Some(Cell::Closed) => Side::Ground,
@@ -106,7 +107,11 @@ fn in_hollow(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fluid::flow::tests::{Grid, LAVA, WATER};
+    use crate::fluid::flow::{
+        Cells, Plan, Simulation, might_move,
+        tests::{Grid, LAVA, WATER, fluids},
+    };
+    use defaria_core::perlin::splitmix64;
 
     /// Open air over a floor at y 0, `size` across each way from the
     /// origin.
@@ -194,5 +199,102 @@ mod tests {
         grid.cells
             .insert(at(1, 0, 0), Cell::Fluid(LAVA, 300, FULL_FLUID));
         assert_eq!(rest(&grid, WATER, at(0, 0, 0)), Some(Rest::Hollow));
+    }
+    #[test]
+    fn a_slab_holds_nothing_in() {
+        for room in [200, 500, 900] {
+            let mut grid = field(10);
+            dig(&mut grid, IVec2::ZERO, IVec2::new(2, 2));
+            // In the hollow's wall, where fluid would run over it.
+            grid.cells.insert(at(3, 0, 1), Cell::Open(room));
+            assert_ne!(rest(&grid, WATER, at(1, 0, 1)), Some(Rest::Hollow));
+            // And the same waterlogged.
+            grid.cells
+                .insert(at(3, 0, 1), Cell::Fluid(WATER, 100, room));
+            assert_ne!(rest(&grid, WATER, at(1, 0, 1)), Some(Rest::Hollow));
+        }
+    }
+
+    /// A hill of random steps, some with slabs on them and some not loaded,
+    /// under open air.
+    fn hill(dice: &mut u64) -> Grid {
+        let mut roll = |below: u64| splitmix64(dice) % below;
+        let mut grid = Grid::default();
+        let steep = 2 + roll(9);
+        for x in 0..14 {
+            for z in 0..14 {
+                let ground = if roll(steep) == 0 { roll(3) as i32 } else { 1 };
+                grid.open(at(x, ground + 1, z), at(x, 6, z));
+                if roll(40) == 0 {
+                    let room = [200, 500, 900][roll(3) as usize];
+                    grid.cells.insert(at(x, ground + 1, z), Cell::Open(room));
+                }
+                if roll(80) == 0 {
+                    grid.unloaded.insert(at(x, ground + 1, z));
+                }
+            }
+        }
+        grid
+    }
+
+    /// Where `rest` says each open voxel of a hill would hold `how`.
+    fn resting(grid: &Grid, how: Rest) -> Vec<IVec3> {
+        let open = grid.cells.keys().copied();
+        open.filter(|&pos| rest(grid, WATER, pos) == Some(how))
+            .collect()
+    }
+
+    /// By flow's own rule, no film as thick as rain makes moves where
+    /// `rest` says one stays, and flow keeps all that fills a hollow in it.
+    #[test]
+    fn what_rests_stays_put_when_it_flows() {
+        let water = fluids(WATER).unwrap();
+        let (mut films, mut hollows) = (0, 0);
+        for seed in 0..300 {
+            let mut dice = seed;
+            let dry = hill(&mut dice);
+
+            let mut wet = dry.clone();
+            let still = resting(&dry, Rest::Film);
+            for &pos in &still {
+                wet.set(pos, Cell::Fluid(WATER, water.film - 1, FULL_FLUID));
+            }
+            for &pos in &still {
+                let moves = might_move(&wet, water, pos, &mut Plan::default());
+                assert!(!moves, "seed {seed}: the film at {pos} moves");
+            }
+            films += still.len();
+
+            // A layer at a time, as rain fills them.
+            let mut full = dry;
+            let mut filled = Vec::new();
+            loop {
+                let more = resting(&full, Rest::Hollow);
+                let more: Vec<IVec3> = more
+                    .into_iter()
+                    .filter(|&pos| full.amount(pos) < FULL_FLUID)
+                    .collect();
+                if more.is_empty() {
+                    break;
+                }
+                for &pos in &more {
+                    full.set(pos, Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID));
+                }
+                filled.extend(more);
+            }
+            let mut sim = Simulation::default();
+            for &pos in &filled {
+                sim.wake_around(&full, pos);
+            }
+            for _ in 0..100 {
+                sim.tick(&mut full, fluids, 0.05, usize::MAX);
+            }
+            assert_eq!(sim.active(), 0, "seed {seed}");
+            for &pos in &filled {
+                assert_eq!(full.amount(pos), FULL_FLUID, "seed {seed}: {pos} leaks");
+            }
+            hollows += filled.len();
+        }
+        assert!(films > 1000 && hollows > 1000, "{films} {hollows}");
     }
 }

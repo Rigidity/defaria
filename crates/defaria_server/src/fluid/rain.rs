@@ -5,8 +5,8 @@
 //! counted ([`FluidStats::rained`]), as evaporation counts what it takes.
 //!
 //! A drop stays only where it would come to rest (see [`puddle`]): as a
-//! film on level ground, never deep enough to spread, or in a hollow,
-//! which fills to its brim. What lands anywhere else (a slope, beside an
+//! film on level ground, too thin to spread, or in a hollow, which fills to
+//! its brim. What lands anywhere else (a slope, beside an
 //! edge, a pond, the sea), and what a film or a hollow has no more room
 //! for, is let go, made and counted nowhere: it soaks into the ground. So
 //! rain leaves almost nothing for flow to do, however hard and long it
@@ -29,7 +29,7 @@ use bevy::prelude::*;
 
 use super::{
     FluidStats, WorldCells,
-    flow::AROUND,
+    flow::{AROUND, CellView},
     puddle::{self, Rest},
 };
 use defaria_core::{
@@ -201,6 +201,10 @@ fn fall_onto(
     } else {
         landing + IVec3::Y
     };
+    // Out of the simulation's reach, it couldn't react or level.
+    if cells.cell(pos).is_none() {
+        return 0;
+    }
     let fluid_at = |pos| Some(cells.voxels.get_with_fluid(pos)?.1?.kind);
     let reacts = AROUND
         .iter()
@@ -213,7 +217,10 @@ fn fall_onto(
     } else {
         match puddle::rest(&*cells, kind, pos) {
             Some(Rest::Hollow) => FULL_FLUID,
-            Some(Rest::Film) => film.saturating_sub(1),
+            // Once, so the films of a sheet are all as deep, and lie still
+            // beside each other too.
+            Some(Rest::Film) if held == 0 => film.saturating_sub(1),
+            Some(Rest::Film) => 0,
             None => 0,
         }
     };
@@ -554,6 +561,54 @@ mod tests {
         assert!(high - low <= 60, "level: {floor:?}");
         // It all stayed in the hollow.
         assert!(voxels.iter().all(|(pos, _)| pos.y <= 2), "{voxels:?}");
+    }
+
+    /// A hollow whose floor is under water already fills on, level, to its
+    /// brim, and no further: then the rain on it is let go.
+    #[test]
+    fn a_hollow_fills_to_its_brim() {
+        let middle = IVec2::new(8, 8);
+        let mut app = app(1.0, IVec3::new(8, 3, 8), 1);
+        let (mut chunk, light) = floor(&[], Some(middle));
+        for x in 7..=9 {
+            for z in 7..=9 {
+                chunk.fill_fluid_at(IVec3::new(x, 1, z), block("water"));
+            }
+        }
+        insert_chunk(&mut app, IVec3::ZERO, (chunk, light));
+        // A drop or two a column, none of them a film yet.
+        run(&mut app, 4.0);
+        let (_, voxels) = water(&app);
+        let top: Vec<u16> = (voxels.iter().filter(|(pos, _)| pos.y == 2))
+            .map(|(_, amount)| *amount)
+            .collect();
+        assert_eq!(top.len(), 9, "it spreads over the water: {voxels:?}");
+        let (low, high) = (top.iter().min().unwrap(), top.iter().max().unwrap());
+        assert!(high - low <= 60, "level, but for the last drop: {top:?}");
+
+        // 9 blocks of room, at 0.09 a second, and as much again.
+        run(&mut app, 200.0);
+        let (total, voxels) = water(&app);
+        assert!(voxels.iter().all(|(pos, _)| pos.y <= 2), "{voxels:?}");
+        assert_eq!(total, 18 * u64::from(FULL_FLUID), "to the brim");
+        assert_eq!(rained(&app), 9 * u64::from(FULL_FLUID));
+        assert_eq!(app.world().resource::<FluidSim>().sim.active(), 0);
+    }
+
+    /// Rain lands nowhere in chunks out of the simulation's reach, not even
+    /// on lava, which couldn't cool.
+    #[test]
+    fn no_rain_lands_in_a_frozen_chunk() {
+        let (mut chunk, light) = floor(&[], None);
+        for x in 4..8 {
+            chunk.set(x, 2, 8, BlockState::AIR);
+            chunk.fill_fluid_at(IVec3::new(x as i32, 2, 8), block("lava"));
+        }
+        let mut app = app(1.0, IVec3::new(8, 3, 8), 7);
+        app.insert_resource(crate::simulation::FrozenChunks::of([IVec3::ZERO]));
+        insert_chunk(&mut app, IVec3::ZERO, (chunk, light));
+        run(&mut app, 5.0);
+        assert_eq!(rained(&app), 0);
     }
 
     /// Rain on the sea, full water at its surface just under its level

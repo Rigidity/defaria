@@ -5422,7 +5422,9 @@ so what it redraws waits for flow's redraw budget. Since #616 a drop
 stays only where it would come to rest (`fluid::puddle`): on level
 ground, nothing lower within two steps, up to just under its fluid's
 `film`, so it never spreads; or in a hollow of at most 64 voxels
-(`puddle::MOST_HOLLOW`), up to its brim. What lands anywhere else (a
+(`puddle::MOST_HOLLOW`), up to its brim, if only whole blocks wall it in
+(rain would run over a slab). A film gets one drop, so the films of a
+sheet are all as deep and lie still beside each other. What lands anywhere else (a
 slope, by an edge, on a pond or the sea) is let go: it soaks into the
 ground, neither made nor counted. Before, it all flowed: drops ran down
 every slope a ledge at a time in ever thinner films, about 730 voxel
@@ -5448,10 +5450,11 @@ looks patchy with them, then flooded, in heavy rain (#617). Water
 collects on roofs as films, and glass counts as a roof. One weather for
 the whole world: no fronts, no biomes, no snow.
 
-**What should replace it.** Weather by region (fronts that move, a
-biome's own climate) when biomes arrive; a water cycle (evaporation
-feeding clouds) if it's ever worth it; rain over chunks loaded by chunk
-loaders too, if ponds there should fill.
+**What should replace it.** The hollow's size in the planet's `weather`,
+with how much of the land puddles cover (#617). Weather by region (fronts
+that move, a biome's own climate) when biomes arrive; a water cycle
+(evaporation feeding clouds) if it's ever worth it; rain over chunks
+loaded by chunk loaders too, if ponds there should fill.
 
 ## Flying through blocks isn't saved, and draws every chunk (2026-12-01)
 
