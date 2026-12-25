@@ -226,6 +226,7 @@ fn app_far(folder: &Path) -> App {
 fn a_loader_whose_block_is_gone_is_forgotten() {
     let folder = temp_folder("loader-gone");
     write(
+        &WorldFiles::at_once(),
         &crate::testing::planet_folder(&folder),
         &[(LOADER, Reach::round(1))],
     )
