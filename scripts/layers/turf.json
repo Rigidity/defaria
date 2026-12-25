@@ -1,0 +1,9 @@
+{
+  "source": "drafts/terrain/home-bluegreen-turf_1_top.png",
+  "layers": {
+    "turf": {
+      "key": "l",
+      "levels": [1, 7]
+    }
+  }
+}
