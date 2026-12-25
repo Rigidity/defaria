@@ -15,15 +15,15 @@ to be found by leads in the world, not by looking at a map.
   tiles of 128 by 128 columns (`docs/world-format.md`, "The map"), so it
   costs the server and the network nothing but `ServerMessage::ChunksOf`,
   which says which planet the chunks that follow are of.
-- *Only land within `EXPLORE_RADIUS` (10) chunks goes on it*, though many
-  more are loaded: it holds what the player has been near, and a high
-  render distance doesn't chart what they haven't.
+- *Only land within `EXPLORE_RADIUS` (23) chunks goes on it*, about as
+  far as the land is drawn in full: it holds what the player could see,
+  and distant land, which starts just inside that, isn't on it.
 - *Nothing on it is pointed out*: no icons for structures, clues or ores.
 - *It's the highest block that covers a quarter of its square*, by the
   average colour of its texture, with fluids tinting what's under them.
   Nothing in a mod says how it looks on the map.
 - *Up to 4 chunk columns are worked out and 2 tiles painted a frame*, and
-  views only move and scale the tiles' images.
+  views only move the tiles' images.
 
 **What's wrong with it.** Underground it still shows the land above, and
 what's under a wide roof or overhang never shows. What others change while

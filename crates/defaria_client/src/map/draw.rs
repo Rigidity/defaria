@@ -1,5 +1,5 @@
 //! Drawing the map: each tile an image, painted as it changes and shown by
-//! any number of [`MapView`]s, which only move and scale the images, so a
+//! any number of [`MapView`]s, which only move the images' nodes, so a
 //! map that's panned or followed costs next to nothing.
 
 use bevy::{
@@ -36,8 +36,10 @@ pub struct MapView {
     pub zoom: f32,
 }
 
-/// The node in a [`MapView`] its tiles are children of, which moves and
-/// scales them: a block a pixel, from the corner of the tile `origin`.
+/// The node in a [`MapView`] its tiles are children of, which moves them,
+/// from the corner of the tile `origin`. The tiles are as big as its zoom
+/// has them, rather than scaled: the UI softens a node's edges before it's
+/// scaled, so what's behind would show in lines between them.
 #[derive(Component, Default)]
 pub struct MapSheet {
     origin: IVec2,
@@ -45,6 +47,8 @@ pub struct MapSheet {
     tiles: HashMap<IVec2, (Entity, Handle<Image>)>,
     /// Which map's tiles these are ([`MapImages::map`]).
     map: u32,
+    /// The zoom its tiles are placed for.
+    zoom: f32,
 }
 
 /// The images of the tiles, as last painted.
@@ -165,10 +169,11 @@ pub fn show_maps(
         let margin = (last - first).max(IVec2::splat(32));
         let corners =
             first.cmpge(sheet.origin).all() && last.cmple(sheet.origin + margin * 3).all();
-        if !corners || sheet.map != images.map {
+        if !corners || sheet.map != images.map || sheet.zoom != view.zoom {
             // Started again, from a new corner, so its places stay small.
             sheet.origin = first - margin;
             sheet.map = images.map;
+            sheet.zoom = view.zoom;
             for (_, (tile, _)) in sheet.tiles.drain() {
                 commands.entity(tile).despawn();
             }
@@ -181,7 +186,6 @@ pub fn show_maps(
         let at = (place_in_view(view, size, corner) / pixel).round() * pixel;
         let moved = UiTransform {
             translation: Val2::px(at.x, at.y),
-            scale: Vec2::splat(view.zoom),
             ..UiTransform::IDENTITY
         };
         transform.set_if_neq(moved);
@@ -215,13 +219,14 @@ pub fn show_maps(
                     continue;
                 }
                 let node = {
-                    let at = ((tile - origin) * TILE_SIZE).as_vec2();
+                    let across = TILE_SIZE as f32 * view.zoom;
+                    let at = (tile - origin).as_vec2() * across;
                     let node = Node {
                         position_type: PositionType::Absolute,
                         left: px(at.x),
                         top: px(at.y),
-                        width: px(TILE_SIZE),
-                        height: px(TILE_SIZE),
+                        width: px(across),
+                        height: px(across),
                         ..default()
                     };
                     commands
@@ -360,6 +365,39 @@ mod tests {
             .iter(app.world())
             .map(|tile| tile.image.clone())
             .collect()
+    }
+
+    /// Zoomed, the tiles are bigger rather than scaled, and meet.
+    #[test]
+    fn zoomed_tiles_meet() {
+        let (mut app, view) = viewing();
+        change_the_first_tile(&mut app);
+        (app.world_mut().resource_mut::<WorldMap>()).change(IVec2::X, |_| true);
+        for zoom in [1.0, 2.0, 0.5] {
+            let center = DVec2::splat(10.0);
+            app.world_mut()
+                .entity_mut(view)
+                .insert((node(4000.0), MapView { center, zoom }));
+            app.update();
+            app.update();
+            let mut tiles = app.world_mut().query_filtered::<&Node, With<ImageNode>>();
+            let mut lefts: Vec<(f32, f32)> = (tiles.iter(app.world()))
+                .map(|node| match (node.left, node.width) {
+                    (Val::Px(left), Val::Px(width)) => (left, width),
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            lefts.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let [(left, width), (next, _)] = lefts[..] else {
+                panic!("{lefts:?}");
+            };
+            assert_eq!(width, 128.0 * zoom);
+            assert_eq!(left + width, next);
+        }
+        let mut sheets = app
+            .world_mut()
+            .query_filtered::<&UiTransform, With<MapSheet>>();
+        assert_eq!(sheets.single(app.world()).unwrap().scale, Vec2::ONE);
     }
 
     /// A view shows nothing of the last map once there's another.

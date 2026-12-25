@@ -20,10 +20,11 @@ use crate::{
     voxel_material::BlockTiles,
 };
 
-/// How far from the player land goes on the map, in chunks: well within
-/// the fog, so the map holds what the player could have seen, not all
-/// that's loaded.
-pub const EXPLORE_RADIUS: i32 = 10;
+/// How far from the player land goes on the map, in chunks: what they can
+/// see in full, and no further however much is loaded. Distant land starts
+/// within it (at 22, with the 24 chunks of land a player loads), so there's
+/// no gap between the two on the map.
+pub const EXPLORE_RADIUS: i32 = 23;
 /// The most chunk columns worked out a frame.
 const COLUMNS_A_FRAME: usize = 4;
 
