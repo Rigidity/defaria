@@ -4132,11 +4132,11 @@ hand: {
 They're in pixels of an item the hand holds, from the middle of its grip,
 where a tool's handle stands: X to the right, Y up, Z back towards the
 player. Each is within -5 to 5 across and up, and -5 to 32 back, which keeps
-the hand from reaching into a wall the player faces. The `hand` turns at the wrist, 4 back from the
-grip, as it swings, and takes what it holds with it; the `arm` follows
-behind, and should be long enough to leave the screen. With `empty_only`
-they show only while the player holds nothing. Without a `look`, the
-player sees only what they hold. An item with an icon is held by the end
+the hand from reaching into a wall the player faces. The `hand` turns at the
+wrist, 4 back from the grip, as it swings, and takes what it holds with it;
+the `arm` follows behind, and should be long enough to leave the screen.
+With `empty_only` they show only while the player holds nothing. Without a
+`look`, the player sees only what they hold. An item with an icon is held by the end
 of it nearest the bottom left corner, where a tool's handle is drawn (see
 [`flip_in_hand`](#items) for one drawn facing the other way).
 

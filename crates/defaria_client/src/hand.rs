@@ -1024,8 +1024,33 @@ mod tests {
         assert!(middle.wrist.transform_point(wrist).distance(wrist) < 1e-6);
     }
 
-    /// A tool is held near the end of its handle, wherever that is, its head above the hand and leaning forward, and its right
-    /// side turned forward.
+    /// The item in hand is held by the handle drawn on its own tile.
+    #[test]
+    fn the_held_item_is_held_by_its_own_handle() {
+        let (mut app, player) = app();
+        // A bar beside the diagonal, a pixel higher.
+        let mut tile = vec![0; 16 * 16 * 4];
+        for (x, up) in (2..14).map(|x| (x, x + 1)) {
+            tile[((15 - up) * 16 + x) * 4 + 3] = 255;
+        }
+        let tiles = vec![tile; fixture().textures.len()];
+        app.insert_resource(BlockTiles(tiles));
+        app.world_mut().get_mut::<ActiveSlot>(player).unwrap().0 = 1;
+        app.update();
+        let mut models = app
+            .world_mut()
+            .query_filtered::<&Transform, With<HeldModel>>();
+        let held = *models.single(app.world()).unwrap();
+        let handle = Handle {
+            end: 2.5,
+            aside: -0.5,
+        };
+        assert_eq!(held, item_held(handle));
+    }
+
+    /// A tool is held near the end of its handle, wherever that is, its
+    /// head above the hand and leaning forward, and its right side turned
+    /// forward.
     #[test]
     fn a_tool_is_held_by_its_handle() {
         for (end, aside) in [(0.0, 0.0), (1.0, -0.5), (4.0, 0.75)] {

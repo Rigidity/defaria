@@ -21,6 +21,7 @@
       arm: [
         { from: [-1.5, -1.5, 4], to: [1.5, 1.5, 32], color: "#5f7f8c" },
       ],
+      empty_only: false,
     },
   },
   // Further than 5 blocks hurts, so a fall of about 39 kills. A pool half
