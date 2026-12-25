@@ -85,7 +85,7 @@ pub fn mark_on_click(
     player: Single<&Body, With<LocalPlayer>>,
     canvases: Query<(&MapView, &ComputedNode, &UiGlobalTransform), With<MapCanvas>>,
 ) {
-    if click.button != PointerButton::Primary || !travel.is_click() {
+    if click.button != PointerButton::Primary || !travel.is_click(click.button) {
         return;
     }
     let Ok((view, node, at)) = canvases.get(click.entity) else {
@@ -109,7 +109,7 @@ pub fn edit_on_click(
     id: WaypointId,
 ) -> impl Fn(On<PointerClick>, Res<PointerTravel>, Commands, Res<UiTheme>, Res<Waypoints>) {
     move |mut click, travel, mut commands, theme, waypoints| {
-        if click.button != PointerButton::Primary || !travel.is_click() {
+        if click.button != PointerButton::Primary || !travel.is_click(click.button) {
             return;
         }
         click.propagate(false);
