@@ -141,6 +141,17 @@ fn a_built_ship_adds_up() {
     let water = fixture().state(block("water")).weight;
     assert_eq!(stats.fuel_weight, water);
     assert_eq!((stats.travellers, stats.life_support), (1, 2));
+
+    // Over the roof where a corner of it's gone, so joined to nothing.
+    let loose = VoxelBlock::One(block("stone"));
+    let air = VoxelBlock::One(BlockState::AIR);
+    set(
+        &mut app,
+        &[(IVec3::new(0, 5, 0), air), (IVec3::new(0, 6, 0), loose)],
+    );
+    let with = self::stats(&mut app, pilot);
+    assert_eq!((with.blocks, with.loose), (stats.blocks - 1, 1));
+    assert!((with.hull - (stats.hull - plank())).abs() < 1e-3);
 }
 
 #[test]

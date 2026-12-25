@@ -47,6 +47,9 @@ pub enum Problem {
     /// The cabin isn't closed in: this many gaps are outlined, or none if
     /// there's hardly a cabin at all.
     Gaps(u32),
+    /// The cabin is open where the pad's space ends, so nothing there would
+    /// close it.
+    AtEdge,
     /// Nothing lifts it.
     NoThruster,
     /// It's this much too heavy to lift off here.
@@ -250,7 +253,7 @@ impl Space {
 
         let air = Air::new(self, content, ship);
         let head = seat + IVec3::Y;
-        if air.covered[self.index(head)] == ALL_SIDES {
+        if air.ship[self.index(head)] {
             layout.problems.push(Problem::NoRoom);
             return;
         }
@@ -258,15 +261,22 @@ impl Space {
         if ways_out.is_empty() {
             layout.cabin = cabin;
         } else {
-            layout.gaps = air.gaps(head);
-            let gaps = layout.gaps.len() as u32;
-            layout.problems.push(Problem::Gaps(gaps));
+            let (gaps, beyond): (Vec<_>, Vec<_>) =
+                (air.gaps(seat).into_iter()).partition(|&gap| self.contains(gap));
+            let at_edge = !beyond.is_empty() || !self.contains(head);
+            if at_edge {
+                layout.problems.push(Problem::AtEdge);
+            }
+            if !gaps.is_empty() || !at_edge {
+                layout.problems.push(Problem::Gaps(gaps.len() as u32));
+            }
+            layout.gaps = gaps;
         }
     }
 }
 
-/// Every side, as [`bit`]s.
-const ALL_SIDES: u8 = 0b11_1111;
+/// Gaps in a cabin, in order, so it's the same ones every time.
+type Gaps = BTreeSet<[i32; 3]>;
 
 /// The bit for `side` in a set of a voxel's sides.
 fn bit(side: Direction) -> u8 {
@@ -285,6 +295,8 @@ struct Air<'a> {
     ship: Vec<bool>,
     /// Which sides of each voxel the ship covers, as [`bit`]s.
     covered: Vec<u8>,
+    /// On which sides of each voxel there's some of the ship, however far.
+    around: Vec<u8>,
 }
 
 impl<'a> Air<'a> {
@@ -297,10 +309,26 @@ impl<'a> Air<'a> {
                 false => 0,
             })
             .collect();
+        let mut around = vec![0; ship.len()];
+        for side in Direction::ALL {
+            let mut look = |pos: IVec3| {
+                let next = space.index(pos + side.normal());
+                if ship[next] || around[next] & bit(side) != 0 {
+                    around[space.index(pos)] |= bit(side);
+                }
+            };
+            // From the far end, so what's next has been looked at.
+            let positions: Vec<IVec3> = space.positions().collect();
+            match side.normal().element_sum() > 0 {
+                true => positions.iter().rev().for_each(|&pos| look(pos)),
+                false => positions.iter().for_each(|&pos| look(pos)),
+            }
+        }
         Self {
             space,
             ship,
             covered,
+            around,
         }
     }
 
@@ -349,56 +377,126 @@ impl<'a> Air<'a> {
         (reached, ways_out)
     }
 
-    /// What to fill to close in the cabin at `head`, the voxel over the
-    /// seat; nothing if the ship is hardly around it.
+    /// What to fill to close in the cabin over the `seat`; nothing if the
+    /// ship is hardly around it.
     ///
     /// The inside is what has the ship on most sides, near or far, and the
-    /// gaps are the last of it on the ways out.
-    fn gaps(&self, head: IVec3) -> Vec<IVec3> {
-        // Three, as in a wide hole in a wall with no corner post: what's
-        // over and under it, and the wall across the cabin. The seat's own
-        // has one more, or two walls and a floor would make a cabin.
-        if !self.space.contains(head) || self.sides(head) < 4 {
+    /// gaps are the last of it on the ways out. How many sides are most
+    /// depends on the hull: past a hole under a roof that sticks out, or in
+    /// a floor between tall engines, there's still ship on three. So it's
+    /// tried with more too, keeping those gaps that are pieces of a wall, if
+    /// that leaves fewer to fill.
+    fn gaps(&self, seat: IVec3) -> Vec<IVec3> {
+        let head = seat + IVec3::Y;
+        // Two walls and a floor don't make a cabin.
+        if !self.space.contains(head) || (self.sides(head) < 4 && self.sides(seat) < 5) {
             return Vec::new();
         }
-        let inside = |pos| self.space.contains(pos) && self.sides(pos) >= 3;
-        let (_, ways_out) = self.flood(head, inside);
-        // The seat needs the voxel over it. If that's where the inside
-        // ends, as under a missing roof, what's filled is one further out,
-        // and so is what's level with it.
-        let past_head = |pos: IVec3, side: Direction| {
-            ways_out.contains(&(head, side)) && (pos - head).dot(side.normal()) == 0
+        let pilot = [head, seat];
+        let touching = |gaps: &Gaps| -> usize {
+            (gaps.iter())
+                .map(|&gap| IVec3::from(gap))
+                .filter(|&gap| self.space.contains(gap))
+                .map(|gap| self.touching(gap))
+                .sum()
+        };
+        // Three, as in a wide hole in a wall with no corner post: what's
+        // over and under it, and the wall across the cabin.
+        let mut best = self.closing(3, pilot, &Gaps::new());
+        for least in [4, 5] {
+            let mut walls = self.closing(least, pilot, &Gaps::new());
+            loop {
+                let flat = |&gap: &[i32; 3]| self.is_flat(gap.into(), pilot, &walls);
+                let kept: Gaps = walls.iter().copied().filter(flat).collect();
+                if kept.len() == walls.len() {
+                    break;
+                }
+                walls = kept;
+            }
+            if walls.is_empty() {
+                continue;
+            }
+            let gaps = self.closing(3, pilot, &walls);
+            // As many can be a hole in a floor or what's under it, which
+            // touches far less of the ship.
+            if gaps.len() < best.len()
+                || (gaps.len() == best.len() && touching(&gaps) >= (3 * touching(&best)).max(1))
+            {
+                best = gaps;
+            }
+        }
+        best.into_iter().map(IVec3::from).collect()
+    }
+
+    /// What closes in the cabin of the `pilot` (the voxel over the seat, and
+    /// the seat's), its inside being what has the ship on at `least` so many
+    /// sides. The `walls` are filled already, and are among what's returned
+    /// if they're part of what closes it.
+    fn closing(&self, least: u32, pilot: [IVec3; 2], walls: &Gaps) -> Gaps {
+        let [head, _] = pilot;
+        let is_wall = |pos: IVec3| walls.contains(&pos.to_array());
+        let (_, mut ways_out) = self.flood(head, |pos| {
+            self.space.contains(pos)
+                && !is_wall(pos)
+                && (pilot.contains(&pos) || self.sides(pos) >= least)
+        });
+        ways_out.retain(|&(pos, side)| !is_wall(pos + side.normal()));
+        // The pilot needs their voxels. If that's where the inside ends, as
+        // under a missing roof, what's filled is one further out, and so is
+        // what's level with it.
+        let pilots: Vec<(IVec3, Direction)> = (ways_out.iter().copied())
+            .filter(|(pos, _)| pilot.contains(pos))
+            .collect();
+        let past_pilot = |pos: IVec3, side: Direction| {
+            (pilots.iter()).any(|&(from, out)| out == side && (pos - from).dot(side.normal()) == 0)
         };
         let ends: HashSet<IVec3> = (ways_out.iter())
-            .map(|&(pos, side)| match past_head(pos, side) {
+            .map(|&(pos, side)| match past_pilot(pos, side) {
                 true => pos + side.normal(),
                 false => pos,
             })
             .collect();
         // Less those behind others.
-        let (cabin, ways) =
-            self.flood(head, |pos| self.space.contains(pos) && !ends.contains(&pos));
+        let (cabin, ways) = self.flood(head, |pos| {
+            self.space.contains(pos)
+                && (pilot.contains(&pos) || !(ends.contains(&pos) || is_wall(pos)))
+        });
         let cabin: HashSet<IVec3> = cabin.into_iter().collect();
-        let gaps: BTreeSet<[i32; 3]> = (ways.into_iter())
+        (ways.into_iter())
             .map(|(pos, side)| pos + side.normal())
-            .map(|gap| self.back_from(gap, head, &cabin).to_array())
-            .collect();
-        gaps.into_iter().map(IVec3::from).collect()
+            .map(|gap| match is_wall(gap) {
+                true => gap,
+                false => self.back_from(gap, pilot, &cabin),
+            })
+            .map(|gap| gap.to_array())
+            .collect()
     }
 
-    /// `gap`, or the voxel before it on the way out if filling that closes
-    /// as much and has more of the ship right around it: a hole in a floor,
-    /// not the space between the thrusters under it.
-    fn back_from(&self, gap: IVec3, head: IVec3, cabin: &HashSet<IVec3>) -> IVec3 {
+    /// Whether `gap` is a piece of a wall, with others of the `gaps`: the
+    /// only ways on from it, but to them, are through the wall.
+    fn is_flat(&self, gap: IVec3, pilot: [IVec3; 2], gaps: &Gaps) -> bool {
+        if !self.space.contains(gap) || pilot.contains(&gap) {
+            return false;
+        }
+        let mut through = (Direction::ALL.into_iter())
+            .filter(|&side| self.passes(gap, side))
+            .map(|side| side.normal())
+            .filter(|&step| !gaps.contains(&(gap + step).to_array()))
+            .map(IVec3::abs);
+        match through.next() {
+            Some(axis) => through.all(|other| other == axis),
+            None => true,
+        }
+    }
+
+    /// `gap`, or the voxel before it on the way out if that leads straight
+    /// through to it, and has more of the ship right around it: a hole in a
+    /// floor, not the space between the thrusters under it.
+    fn back_from(&self, gap: IVec3, pilot: [IVec3; 2], cabin: &HashSet<IVec3>) -> IVec3 {
         let ways = |pos: IVec3| {
             (Direction::ALL.into_iter())
                 .filter(move |&side| self.passes(pos, side))
                 .map(move |side| pos + side.normal())
-        };
-        let touching = |pos: IVec3| {
-            (Direction::ALL.iter())
-                .filter(|side| self.ship[self.space.index(pos + side.normal())])
-                .count()
         };
         if !self.space.contains(gap) {
             return gap;
@@ -406,7 +504,10 @@ impl<'a> Air<'a> {
         let mut before = ways(gap).filter(|pos| cabin.contains(pos));
         match (before.next(), before.next()) {
             (Some(pos), None)
-                if pos != head && ways(pos).count() == 2 && touching(pos) > touching(gap) =>
+                if !pilot.contains(&pos)
+                    && ways(pos).count() == 2
+                    && ways(pos).sum::<IVec3>() == 2 * pos
+                    && self.touching(pos) > self.touching(gap) =>
             {
                 pos
             }
@@ -414,16 +515,16 @@ impl<'a> Air<'a> {
         }
     }
 
-    /// On how many of its sides there's some of the ship, however far.
-    fn sides(&self, pos: IVec3) -> usize {
+    /// How many of the voxels beside `pos` are the ship's.
+    fn touching(&self, pos: IVec3) -> usize {
         (Direction::ALL.iter())
-            .filter(|side| {
-                (1..)
-                    .map(|i| pos + side.normal() * i)
-                    .take_while(|&pos| self.space.contains(pos))
-                    .any(|pos| self.ship[self.space.index(pos)])
-            })
+            .filter(|side| self.ship[self.space.index(pos + side.normal())])
             .count()
+    }
+
+    /// On how many of its sides there's some of the ship, however far.
+    fn sides(&self, pos: IVec3) -> u32 {
+        self.around[self.space.index(pos)].count_ones()
     }
 }
 

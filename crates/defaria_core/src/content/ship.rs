@@ -167,7 +167,8 @@ mod tests {
         };
         let pad = bake(1, 32, "#00ff00").unwrap();
         assert_eq!((pad.max_size, pad.height), (1, 32));
-        assert_ne!(pad.ship_color, pad.problem_color);
+        let colors = [pad.ship_color, pad.problem_color].map(|color| color.to_srgba().to_hex());
+        assert_eq!(colors, ["#00FF00", "#FF0000"]);
         let error = bake(0, 5, "#00ff00").unwrap_err();
         assert_eq!(error, "`max_size` must be 1 to 32, not 0");
         let error = bake(5, 33, "#00ff00").unwrap_err();

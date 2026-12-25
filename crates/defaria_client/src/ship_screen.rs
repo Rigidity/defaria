@@ -561,6 +561,9 @@ pub fn problem_words(problem: &Problem) -> String {
         Problem::Gaps(0) => "The seat's in the open: build a closed cabin around it".into(),
         Problem::Gaps(1) => "The cabin has a gap (outlined)".into(),
         Problem::Gaps(gaps) => format!("The cabin has {gaps} gaps (outlined)"),
+        Problem::AtEdge => "The cabin is open at the edge of the pad's space, where nothing \
+                            can close it: build it further in"
+            .into(),
         Problem::NoThruster => "Nothing lifts it: add a thruster".into(),
         Problem::TooHeavy(over) => {
             format!(
