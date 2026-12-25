@@ -364,7 +364,7 @@ fn standalone_item(
         fluid_capacity(item_def.fluid_container)?,
         item_def.light.map(check_light).transpose()?,
         item_def.flip_in_hand,
-        item_def.upright_in_hand.unwrap_or(false),
+        item_def.upright_in_hand.unwrap_or(item_def.block.is_some()),
         food,
         tool,
         sounds,

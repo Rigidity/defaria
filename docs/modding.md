@@ -2228,7 +2228,8 @@ by the bottom of it, as a torch is, or lying on it if it's too wide to
 close a hand round, as a bucket is. Without it the hand holds the icon by
 its bottom left corner, tipped so the line to its top right stands up. An
 item that places a block, such as a plant, is held upright unless this is
-`false`; any other only if it's `true`.
+`false`; any other only if it's `true`. With `flip_in_hand` too, an upright
+icon is turned over left to right.
 
 `food` makes it something to eat. Right click with it in hand, held for
 `time` seconds (default 1.5), eats one: it's taken from the inventory,

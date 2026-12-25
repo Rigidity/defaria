@@ -3,7 +3,7 @@
 //! (`hand.look` in `players/`, `content::HandLook`), a block in hand is a
 //! small copy of its model, and an item its tile extruded a pixel deep,
 //! held by the end nearest its bottom left corner, where a tool's handle
-//! is ([`mesh`]).
+//! is, or by its bottom if it stands `upright_in_hand` ([`mesh`]).
 //!
 //! The hand is a child of the [`EyeView`], so it turns and bobs with the
 //! view. The [`Hand`] is the arm, and the [`Wrist`] under it the hand
@@ -1014,7 +1014,7 @@ mod tests {
         // An item can fill its tile between any two lines across its
         // handle, the first of them the end of it.
         for (from, to) in (0..=30).flat_map(|from| (from..=30).map(move |to| (from, to))) {
-            if from % 3 != 0 || to % 3 != 0 {
+            if from % 2 != 0 || to % 2 != 0 {
                 continue;
             }
             for (upright, rests) in [(false, false), (true, false), (true, true)] {

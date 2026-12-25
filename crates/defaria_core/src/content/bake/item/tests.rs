@@ -596,11 +596,12 @@ fn items_say_whether_they_stand_upright_in_hand() {
             "items/lever.json5",
             r#"{ texture: "b", upright_in_hand: false }"#,
         ),
+        ("items/seeds.json5", r#"{ texture: "b", block: "torch" }"#),
     ]);
     assert!(content.errors.is_empty(), "{}", errors(&content));
-    let upright = ["pick", "bucket", "torch", "lever"].map(|id| {
+    let upright = ["pick", "bucket", "torch", "lever", "seeds"].map(|id| {
         let item = content.item(&format!("test:{id}")).unwrap();
         item.upright_in_hand
     });
-    assert_eq!(upright, [false, true, true, false]);
+    assert_eq!(upright, [false, true, true, false, true]);
 }
