@@ -343,26 +343,27 @@ fn networks_list_their_machine_ports() {
     assert_eq!(part::<Ports>(&app, POS).unwrap().0[0].network, None);
 }
 
-/// How many frames rebuilt the machine ports index.
+/// How many frames changed the machine ports index.
 #[derive(Resource, Default)]
-struct Rebuilds(u32);
+struct IndexChanges(u32);
 
-/// The machine ports index is rebuilt when the networks or the machines
-/// change, not for every voxel that does.
+/// The machine ports index is marked changed when a network's ports are,
+/// not for every voxel, or conduit, that changes: item networks look for
+/// something to do again whenever it is.
 #[test]
-fn the_port_index_is_rebuilt_only_when_what_it_reads_changes() {
+fn the_port_index_changes_only_when_the_ports_do() {
     let mut app = app(None);
-    app.init_resource::<Rebuilds>().add_systems(
+    app.init_resource::<IndexChanges>().add_systems(
         Update,
-        (|index: Res<MachinePorts>, mut rebuilds: ResMut<Rebuilds>| {
-            rebuilds.0 += index.is_changed() as u32;
+        (|index: Res<MachinePorts>, mut changes: ResMut<IndexChanges>| {
+            changes.0 += index.is_changed() as u32;
         })
         .after(super::ports::index_ports),
     );
-    let rebuilds = |app: &App| app.world().resource::<Rebuilds>().0;
+    let changes = |app: &App| app.world().resource::<IndexChanges>().0;
     set(&mut app, POS, oven("north"));
     set(&mut app, POS + IVec3::Z, state("fixture:wire", &[]));
-    let before = rebuilds(&app);
+    let before = changes(&app);
     set(
         &mut app,
         POS + IVec3::new(4, 0, 0),
@@ -373,10 +374,12 @@ fn the_port_index_is_rebuilt_only_when_what_it_reads_changes() {
         POS + IVec3::new(0, 1, 0),
         state("fixture:stone", &[]),
     );
-    assert_eq!(rebuilds(&app), before);
-    // A second wire joins the network: rebuilt.
+    // A second wire, which joins the network to nothing more.
     set(&mut app, POS + IVec3::Z * 2, state("fixture:wire", &[]));
-    assert!(rebuilds(&app) > before);
+    assert_eq!(changes(&app), before);
+    // The wire at the machine goes, and its port with it.
+    set(&mut app, POS + IVec3::Z, BlockState::AIR);
+    assert!(changes(&app) > before);
 }
 
 #[test]

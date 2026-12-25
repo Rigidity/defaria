@@ -47,7 +47,7 @@ pub struct MachinePortRef {
 }
 
 /// The machine ports on each network, with their roles.
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, PartialEq)]
 pub struct MachinePorts {
     by_network: HashMap<NetworkId, Vec<MachinePortRef>>,
 }
@@ -132,7 +132,11 @@ pub(crate) fn index_ports(
         let (coord, local) = ChunkCoord::split(pos);
         Some(chunks.get(map.get(coord)?).ok()?.at(local))
     };
-    *index = MachinePorts::build(&networks, &content, world, |pos| entities.get(pos));
+    // (Most block entities that come and go, as chunks load, are on no
+    // network: only a real change marks the index changed.)
+    index.set_if_neq(MachinePorts::build(&networks, &content, world, |pos| {
+        entities.get(pos)
+    }));
     for (entity, mut ports) in &mut machines {
         let networks_now: Vec<Option<NetworkId>> = ports
             .0

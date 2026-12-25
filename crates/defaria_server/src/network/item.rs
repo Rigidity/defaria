@@ -27,26 +27,35 @@
 //! slot as it's sent and put in its taker's as it arrives (or dropped,
 //! if its tube is broken), so none are made or lost.
 //!
+//! A network with nothing it can send looks again only when something
+//! that may let it has changed ([`Changes`], and the items in its tubes),
+//! so one that's idle or full costs next to nothing, however big it is.
+//!
 //! Creative machines with `emits` ([`ItemSource`]) keep a slot group full
 //! of an item, out of nothing, for networks to carry away.
 
-use bevy::{platform::collections::HashMap, prelude::*};
+use bevy::{
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 
 use super::{
     NetworkAppExt, NetworkId, NetworkMap, NetworkState, NetworkSystems, Networks, Share,
     tick::{NetworkClock, NetworkTick, on_network_tick},
 };
+mod changes;
 pub mod transit;
 
 use crate::{
-    block_entity::{BlockEntities, RegisterBlockEntityPart},
+    block_entity::RegisterBlockEntityPart,
     machine::{MachinePortRef, MachinePorts},
     streaming::{BeforeChunkSave, SaveOnExit, UnloadChunks},
 };
+use changes::{Changes, CountChanges, Stamp};
 use defaria_core::{
     block_entity::{BlockEntityPart, Value},
-    content::{BlockState, Content, Direction, ItemFilter, Machine, PortRole, Solver},
-    inventory::ItemStack,
+    content::{BlockState, Content, Direction, ItemFilter, ItemState, Machine, PortRole, Solver},
+    inventory::{ItemStack, model::is_unique},
     machine::{SlotGroup, Slots},
     world::ChunkMap,
 };
@@ -61,6 +70,7 @@ impl Plugin for ItemNetworkPlugin {
     fn build(&self, app: &mut App) {
         app.add_network_state::<ItemRouting>()
             .init_resource::<ItemRates>()
+            .init_resource::<Changes>()
             .register_block_entity_part::<ItemSource>()
             .register_type::<transit::Carried>()
             .init_resource::<transit::Freed>()
@@ -78,7 +88,12 @@ impl Plugin for ItemNetworkPlugin {
             .add_systems(SaveOnExit, transit::record_carried.in_set(BeforeChunkSave))
             .add_systems(
                 FixedUpdate,
-                (transit::move_carried, move_items, emit_items)
+                (
+                    changes::count_changes,
+                    transit::move_carried,
+                    move_items,
+                    emit_items,
+                )
                     .chain()
                     // So items that arrive in a machine are there for its
                     // recipe on the same tick: recipes run in
@@ -214,22 +229,23 @@ fn move_items(
     networks: Res<Networks>,
     ports: Res<MachinePorts>,
     rates: Res<ItemRates>,
-    index: Res<BlockEntities>,
+    mut count: CountChanges,
+    mut idle: Local<HashMap<NetworkId, (Stamp, u64)>>,
     mut routing: ResMut<NetworkMap<ItemRouting>>,
     mut slots: Query<&mut Slots, Without<crate::simulation::Frozen>>,
-    carried: Query<&Carried>,
+    carried: Query<(Entity, &Carried)>,
     freed: Res<transit::Freed>,
     map: Res<ChunkMap>,
     mut commands: Commands,
 ) {
-    let mut tubes = Tubes {
-        content: &content,
-        networks: &networks,
-        map: &map,
-        counts: occupancy(carried.iter()),
-        jammed: transit::jammed(carried.iter()),
-    };
-    let incoming = transit::incoming(&index, carried.iter());
+    // (So it holds only networks there are.)
+    if networks.is_changed() {
+        idle.clear();
+    }
+    let tallies = transit::tallies(&networks, carried.iter());
+    let items = || carried.iter().map(|(_, item)| item);
+    // The tubes and what's in them, once a network needs them.
+    let mut tubes_now = None;
     let mut ids: Vec<NetworkId> = ports.iter().map(|(id, _)| id).collect();
     ids.sort();
     for id in ids {
@@ -248,9 +264,21 @@ fn move_items(
         // waited doesn't then move a burst.
         state.credit = (state.credit + step).min(step + 1000);
         let budget = ((state.credit / 1000) as u32).min(MAX_MOVES_PER_TICK);
-        if budget == 0 {
+        // Nothing it could send, and nothing's changed since.
+        let now = (count.changes.on(id), tallies.get(&id).copied().unwrap_or(0));
+        if budget == 0 || idle.get(&id) == Some(&now) {
             continue;
         }
+        let (tubes, incoming) = tubes_now.get_or_insert_with(|| {
+            let tubes = Tubes {
+                content: &content,
+                networks: &networks,
+                map: &map,
+                counts: occupancy(items()),
+                jammed: transit::jammed(items()),
+            };
+            (tubes, transit::incoming(&count.index, items()))
+        });
         let (keys, mut groups, mut endpoints) = gather(&content, ports.on(id), &slots);
         // A port sends only into the room its tube has.
         for endpoint in &mut endpoints {
@@ -273,6 +301,10 @@ fn move_items(
             &mut state.cursor,
             budget,
         );
+        if moves.is_empty() {
+            idle.insert(id, now);
+            continue;
+        }
         let mut sent = 0;
         for moved in moves {
             let (giver, taker) = (&endpoints[moved.giver], &endpoints[moved.taker]);
@@ -316,6 +348,7 @@ fn move_items(
                 && slots.0[index] != group
             {
                 slots.0[index] = group;
+                count.slots_of(entity);
             }
         }
     }
@@ -374,18 +407,20 @@ fn gather<'a>(
     slots: &Query<&mut Slots, Without<crate::simulation::Frozen>>,
 ) -> (Vec<(Entity, usize)>, Vec<SlotGroup>, Vec<Endpoint<'a>>) {
     let mut keys: Vec<(Entity, usize)> = Vec::new();
+    let mut known: HashMap<(Entity, usize), usize> = HashMap::new();
     let mut groups = Vec::new();
     let mut endpoints = Vec::new();
     for port in ports {
         let (Some(entity), Some(index)) = (port.entity, port.slots) else {
             continue;
         };
-        let group = match keys.iter().position(|&key| key == (entity, index)) {
-            Some(group) => group,
+        let group = match known.get(&(entity, index)) {
+            Some(&group) => group,
             None => {
                 let Some(group) = slots.get(entity).ok().and_then(|s| s.0.get(index)) else {
                     continue;
                 };
+                known.insert((entity, index), groups.len());
                 keys.push((entity, index));
                 groups.push(group.clone());
                 groups.len() - 1
@@ -456,6 +491,18 @@ pub fn route_into(
     if givers.is_empty() || takers.is_empty() {
         return moves;
     }
+    // Items found to go nowhere, for the rest of this call: room only goes
+    // as items are sent, so what nothing took, nothing will. But for a
+    // taker the giver was kept from: its own group's, or, for a store,
+    // other stores. (Room for a unique item is an empty slot, whatever its
+    // data, so one stands for them all, however many there are.)
+    struct Refused {
+        stack: ItemStack,
+        store: bool,
+        own: Option<usize>,
+    }
+    let mut refused: HashMap<ItemState, Vec<Refused>> = HashMap::new();
+    let taking: HashSet<usize> = takers.iter().map(|&t| endpoints[t].group).collect();
     let mut room: Vec<Option<u32>> = endpoints.iter().map(|endpoint| endpoint.room).collect();
     let passes = |endpoint: &Endpoint, stack: &ItemStack| {
         endpoint
@@ -473,26 +520,31 @@ pub fn route_into(
                 let Some(stack) = &groups[giver.group].slots[slot] else {
                     continue;
                 };
-                let one = ItemStack {
-                    count: 1,
-                    ..stack.clone()
-                };
-                if !passes(giver, &one) {
+                if !passes(giver, stack) {
+                    continue;
+                }
+                let store = giver.role == PortRole::Store;
+                let known = refused.get(&stack.item).into_iter().flatten();
+                if known.into_iter().any(|no| {
+                    (is_unique(content, stack.item) || no.stack.same_kind(stack))
+                        && (store || !no.store)
+                        && no.own.is_none_or(|own| own == giver.group)
+                }) {
                     continue;
                 }
                 // Inputs first, then stores.
-                for store in [false, true] {
+                for stores in [false, true] {
                     for t in 0..takers.len() {
                         let t = (cursor.taker + t) % takers.len();
                         let taker = &endpoints[takers[t]];
-                        if (taker.role == PortRole::Store) != store
+                        if (taker.role == PortRole::Store) != stores
                             || taker.group == giver.group
-                            || (giver.role == PortRole::Store && taker.role == PortRole::Store)
-                            || !passes(taker, &one)
+                            || (store && taker.role == PortRole::Store)
+                            || !passes(taker, stack)
                             || taker.machine.is_some_and(|(machine, index)| {
-                                !content.slot_group_takes(machine, index, one.item)
+                                !content.slot_group_takes(machine, index, stack.item)
                             })
-                            || rooms[taker.group].room_for(content, &one) == 0
+                            || rooms[taker.group].room_for(content, stack) == 0
                         {
                             continue;
                         }
@@ -512,6 +564,11 @@ pub fn route_into(
                         continue 'moves;
                     }
                 }
+                refused.entry(stack.item).or_default().push(Refused {
+                    stack: stack.clone(),
+                    store,
+                    own: Some(giver.group).filter(|own| taking.contains(own)),
+                });
             }
         }
         break;
