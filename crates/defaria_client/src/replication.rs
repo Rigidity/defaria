@@ -13,6 +13,10 @@
 //! newest snapshot it holds them there rather than guess, and the clock
 //! waits there too.
 //!
+//! Each planet's server has a clock of its own, so playback starts afresh
+//! on arriving on another, and snapshots of the planet left, which may
+//! come late, are ignored ([`Playback::visit`]).
+//!
 //! A player is drawn as a box as tall and wide as its body, turned the way
 //! it looks, lower while it sneaks and lying flat, head first, while it
 //! swims fast: placeholder art. A dropped item lies on the ground, each
@@ -107,6 +111,9 @@ struct Snapshots(VecDeque<(f64, Pose)>);
 #[derive(Resource, Debug, Default)]
 pub struct Playback {
     pub time: Option<f64>,
+    /// Which planet's clock it is, by the player's visit to it
+    /// ([`ServerMessage::Planet`]).
+    pub visit: u32,
     arrivals: Arrivals,
 }
 
@@ -377,7 +384,19 @@ fn take_entities(
                     commands.entity(entity).insert(HandLight(*light));
                 }
             }
-            ServerMessage::Snapshot { time, entities } => {
+            ServerMessage::Planet { visit, .. } if *visit != playback.visit => {
+                *playback = Playback {
+                    visit: *visit,
+                    ..default()
+                };
+            }
+            // (The guard is for one of the planet left, come late, or of
+            // the one arrived on, come before word of it.)
+            ServerMessage::Snapshot {
+                visit,
+                time,
+                entities,
+            } if *visit == playback.visit => {
                 playback.arrived(*time, now, elapsed);
                 for entity in entities {
                     // (One spawned this frame isn't there yet: it starts
@@ -782,6 +801,7 @@ mod tests {
         send(
             &mut app,
             [ServerMessage::Snapshot {
+                visit: 0,
                 time: 1.0,
                 entities: vec![EntityPose {
                     id: 7,
@@ -791,6 +811,57 @@ mod tests {
         );
         send(&mut app, [ServerMessage::Despawn(7)]);
         assert_eq!(replicas(&mut app), 0);
+    }
+
+    /// On another planet, whose clock is far behind the last one's, an
+    /// entity follows that planet's snapshots, and none of the last one's
+    /// that come late, though one there had the same id.
+    #[test]
+    fn a_planets_entities_go_by_its_own_clock() {
+        let mut app = app();
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(50),
+        ));
+        let spawn = |x| ServerMessage::Spawn {
+            id: 7,
+            kind: Kind::Player,
+            pose: pose(x),
+        };
+        let snapshot = |visit, time, x| ServerMessage::Snapshot {
+            visit,
+            time,
+            entities: vec![EntityPose {
+                id: 7,
+                pose: pose(x),
+            }],
+        };
+        let drawn = |app: &mut App| {
+            let world = app.world_mut();
+            let mut drawn = world.query::<&DrawnPose>();
+            drawn.single(world).unwrap().0.feet.x
+        };
+        send(&mut app, [spawn(100.0)]);
+        for i in 0..20 {
+            send(&mut app, [snapshot(0, 1000.0 + i as f64 * 0.05, 100.0)]);
+        }
+        let planet = ServerMessage::Planet {
+            id: "test:other".into(),
+            visit: 1,
+        };
+        // One of the new planet's before word of it does no harm.
+        send(&mut app, [snapshot(1, 0.95, 0.0)]);
+        send(&mut app, [ServerMessage::Despawn(7), planet, spawn(0.0)]);
+        for i in 0..20 {
+            // A block a second, with one of the last planet's after each.
+            let time = 1.0 + i as f64 * 0.05;
+            let late = snapshot(0, 1001.0 + i as f64 * 0.05, 100.0);
+            send(&mut app, [snapshot(1, time, time - 1.0), late]);
+        }
+        let x = drawn(&mut app);
+        assert!((0.8..0.95).contains(&x), "a little behind 0.95: {x}");
+        let playback = app.world().resource::<Playback>();
+        assert_eq!(playback.visit, 1);
+        assert!(close(playback.newest().unwrap(), 1.95));
     }
 
     /// Plays `seconds` of snapshots into `playback` at 60 frames a second

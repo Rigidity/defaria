@@ -276,9 +276,12 @@ pub enum ServerMessage {
     /// [`ServerMessage::Spawn`] if it has any, and when it changes.
     HandLight { id: u64, light: [u8; 3] },
     /// Where the replicated entities in the client's range were at `time`
-    /// (seconds of the server's clock). Not reliable: another follows
-    /// soon.
+    /// (seconds of the server's clock), on the planet of `visit` (see
+    /// [`ServerMessage::Planet`]). Not reliable: another follows soon, and
+    /// one may come after the player has gone to another planet, whose
+    /// clock is its own.
     Snapshot {
+        visit: u32,
         time: f64,
         entities: Vec<EntityPose>,
     },
@@ -301,8 +304,10 @@ pub enum ServerMessage {
     Time(u64),
     /// The world's planet, by id: sent as the client joins, which plays
     /// with that planet's sky, player's rules, kit and cracks
-    /// (`Content::set_planet`).
-    Planet(String),
+    /// (`Content::set_planet`), and as the player arrives on another.
+    /// `visit` counts the planets the connection has been on, from 0, to
+    /// tell this one's snapshots from the last one's.
+    Planet { id: String, visit: u32 },
     /// How hard it's raining (`weather::Weather::rain`, 0 for not at
     /// all): sent as the client joins and whenever it changes.
     Weather(f32),
@@ -936,6 +941,7 @@ mod tests {
                 pose,
             },
             ServerMessage::Snapshot {
+                visit: 2,
                 time: 12.5,
                 entities: vec![EntityPose { id: 42, pose }],
             },
@@ -962,7 +968,10 @@ mod tests {
                 }),
             }),
             ServerMessage::Time(86_400),
-            ServerMessage::Planet("fixture:home".into()),
+            ServerMessage::Planet {
+                id: "fixture:home".into(),
+                visit: 2,
+            },
             ServerMessage::Stats(crate::stats::Stats::new(crate::content::fixture())),
             ServerMessage::Died("Ada hit the ground too hard".into()),
             ServerMessage::Quests(crate::quest::QuestLog {

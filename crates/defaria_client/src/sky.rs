@@ -100,7 +100,7 @@ impl SkyClock {
 /// the client joins.
 fn hear_the_planet(mut messages: MessageReader<FromServer>, mut content: ResMut<Content>) {
     for message in messages.read() {
-        if let ServerMessage::Planet(id) = &message.0
+        if let ServerMessage::Planet { id, .. } = &message.0
             && content.planet().is_none_or(|planet| &planet.id != id)
             && let Err(error) = content.set_planet(id)
         {
@@ -263,7 +263,10 @@ mod tests {
         app.update();
         assert_ne!(colors(&app).0, [255, 0, 0]);
         app.world_mut()
-            .write_message(FromServer(ServerMessage::Planet("test:red".into())));
+            .write_message(FromServer(ServerMessage::Planet {
+                id: "test:red".into(),
+                visit: 0,
+            }));
         app.update();
         app.update();
         assert_eq!(colors(&app).0, [255, 0, 0]);

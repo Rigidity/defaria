@@ -281,16 +281,21 @@ pub fn show_machine_contents(
     }
 }
 
-/// The screen closes when the server says so: its machine went.
+/// The screen closes when the server says so: its machine went, or the
+/// player did, to another planet. One opened since stays open.
 pub fn close_on_server(
     mut commands: Commands,
     mut messages: MessageReader<FromServer>,
     screens: Query<Entity, With<MachineScreen>>,
 ) {
-    if messages
-        .read()
-        .any(|FromServer(message)| matches!(message, ServerMessage::CloseScreen))
-    {
+    let close = (messages.read())
+        .filter_map(|FromServer(message)| match message {
+            ServerMessage::OpenScreen { .. } => Some(false),
+            ServerMessage::CloseScreen | ServerMessage::Planet { .. } => Some(true),
+            _ => None,
+        })
+        .last();
+    if close == Some(true) {
         for screen in &screens {
             commands.entity(screen).try_despawn();
         }
@@ -1009,4 +1014,50 @@ pub fn drop_on_machine(
         drop.button == PointerButton::Primary,
     );
     send_to_machine(&mut to_server, entry, count, group);
+}
+
+#[cfg(test)]
+mod tests {
+    use defaria_core::content::BlockState;
+
+    use super::*;
+
+    /// Whether a screen that's open is still open after `messages` come in
+    /// one frame.
+    fn open_after(messages: &[ServerMessage]) -> bool {
+        let mut app = App::new();
+        app.add_message::<FromServer>()
+            .add_systems(Update, close_on_server);
+        let screen = MachineScreen {
+            machine: Entity::PLACEHOLDER,
+            pos: IVec3::ZERO,
+            state: BlockState::AIR,
+        };
+        let screen = app.world_mut().spawn(screen).id();
+        for message in messages {
+            app.world_mut().write_message(FromServer(message.clone()));
+        }
+        app.update();
+        app.world().get_entity(screen).is_ok()
+    }
+
+    /// A screen closes when its machine goes and when the player arrives
+    /// on another planet, unless it was opened after.
+    #[test]
+    fn a_screen_closes_unless_opened_since() {
+        let open = ServerMessage::OpenScreen {
+            pos: IVec3::ZERO,
+            state: BlockState::AIR,
+        };
+        let planet = ServerMessage::Planet {
+            id: "test:other".into(),
+            visit: 1,
+        };
+        assert!(open_after(&[]));
+        for closing in [ServerMessage::CloseScreen, planet] {
+            assert!(!open_after(std::slice::from_ref(&closing)));
+            assert!(!open_after(&[open.clone(), closing.clone()]));
+            assert!(open_after(&[closing, open.clone()]));
+        }
+    }
 }

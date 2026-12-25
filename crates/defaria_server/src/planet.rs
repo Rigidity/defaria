@@ -18,14 +18,15 @@ use bevy::{platform::collections::HashMap, prelude::*};
 
 use crate::{
     far::FarLand,
+    food::Eating,
     inventory::player::{KeepSavedPlayer, LeftPlayers, Saved, saved_player},
     mining::SwitchTools,
     save::player::{self as file, PlayerFile},
     server::{Connection, Joining, ReceiveSystems, movement::PlayerInputs, replication::Interest},
 };
 use defaria_core::{
-    content::Content, identity::PlayerId, net::ServerMessage, save::WorldFolder,
-    tool_heat::ToolHeats, world::ChunkCoord,
+    content::Content, identity::PlayerId, mining::Mining, net::ServerMessage, save::WorldFolder,
+    tool_heat::ToolHeats, use_action::HoldingUse, world::ChunkCoord,
 };
 
 pub struct PlanetPlugin;
@@ -77,14 +78,20 @@ pub struct SaveEverywhere(pub bool);
 
 /// What a client asked one planet's server that it won't ask the next:
 /// the levels of distant land it wants, whether mining switches its tools,
-/// and which of its changes to its hotbar were taken. And how hot the
-/// player's tools are, which it goes on counting.
+/// which of its changes to its hotbar were taken, and the buttons it
+/// holds, with what the player was eating. And how hot the player's tools
+/// are, which it goes on counting, and which of its visits to a planet
+/// this is ([`ServerMessage::Planet`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Arrival {
     pub far_levels: u8,
     pub switch_tools: SwitchTools,
     pub hand: u32,
     pub heats: ToolHeats,
+    pub mining: Mining,
+    pub holding_use: HoldingUse,
+    pub eating: Option<Eating>,
+    pub visit: u32,
 }
 
 /// The players arriving from another planet, by id, with what their
@@ -140,9 +147,16 @@ fn arrive(
             continue;
         };
         connection.hand = arrival.hand;
-        commands
-            .entity(entity)
-            .insert((arrival.switch_tools, arrival.heats));
+        connection.visit = arrival.visit;
+        commands.entity(entity).insert((
+            arrival.switch_tools,
+            arrival.heats,
+            arrival.mining,
+            arrival.holding_use,
+        ));
+        if let Some(eating) = arrival.eating {
+            commands.entity(entity).insert(eating);
+        }
         match far {
             Some(mut far) => *far = FarLand::asking(arrival.far_levels),
             None => {
@@ -184,6 +198,10 @@ fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departure> 
         switch_tools: entity.get().copied().unwrap_or_default(),
         hand: entity.get::<Connection>()?.hand,
         heats: entity.get().cloned().unwrap_or_default(),
+        mining: entity.get().copied().unwrap_or_default(),
+        holding_use: entity.get().copied().unwrap_or_default(),
+        eating: entity.get().copied(),
+        visit: entity.get::<Connection>()?.visit.wrapping_add(1),
     };
     // What the client has of this planet goes: the chunks on the world's
     // stream, the rest on the other, each after what came before it.
