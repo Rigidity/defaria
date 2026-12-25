@@ -420,6 +420,30 @@ fn a_missing_roof_is_outlined_where_it_goes() {
     assert_closes(&blocks);
 }
 
+/// Walls with no roof yet get a level one, however little of the floor the
+/// machines leave free.
+#[test]
+fn a_roof_over_machines_is_level_too() {
+    for (long, wide, free) in [(2, 2, 0), (2, 2, 1), (3, 3, 0), (3, 3, 4), (5, 4, 0)] {
+        for (x, z) in (1..=long).flat_map(|x| (1..=wide).map(move |z| (x, z))) {
+            let mut blocks = Blocks::default();
+            blocks.set([0, 0, 0], [6, 0, 6], block("launch_pad"));
+            blocks.set([0, 1, 0], [long + 1, 3, wide + 1], block("planks"));
+            blocks.set([1, 3, 1], [long, 3, wide], BlockState::AIR);
+            let floor = (1..=long).flat_map(|x| (1..=wide).map(move |z| [x, 2, z]));
+            for at in floor.take(free) {
+                blocks.one(at, BlockState::AIR);
+            }
+            blocks.one([x, 2, z], block("ship_seat"));
+            let gaps = blocks.ship().gaps;
+            let level = gaps.iter().all(|gap| gap.y == 4);
+            let size = (long * wide + 2 * (long + wide)) as usize;
+            assert!(level && gaps.len() == size, "seat at {x}, {z}: {gaps:?}");
+            assert_closes(&blocks);
+        }
+    }
+}
+
 /// Fills in every gap found, which leaves a cabin.
 #[track_caller]
 fn assert_closes(blocks: &Blocks) {
