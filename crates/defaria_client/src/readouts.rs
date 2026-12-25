@@ -268,8 +268,9 @@ mod tests {
             .init_resource::<PlayerSettings>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(FRAME))
             .add_plugins(ReadoutsPlugin);
-        // The first frame takes no time; then a little over a period.
-        for _ in 0..28 {
+        // Into the third period: the first has a frame that took no time,
+        // before the clock started.
+        for _ in 0..55 {
             app.update();
         }
         let show = |app: &mut App, on: [bool; 3]| {
