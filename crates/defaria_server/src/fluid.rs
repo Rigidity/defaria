@@ -59,8 +59,7 @@ use defaria_core::{
     effect::ParticlesAt,
     world::{
         CHUNK_SIZE, Chunk, ChunkCoord, FluidCause, FluidChanged, KeptVoxel, PropertiesUpdated,
-        VoxelChanged,
-        VoxelFluid, Voxels,
+        VoxelChanged, VoxelFluid, Voxels,
     },
 };
 use flow::{Cell, CellView, Cells, Simulation};
