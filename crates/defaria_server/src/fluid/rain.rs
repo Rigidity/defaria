@@ -424,4 +424,33 @@ mod tests {
         let chunk = app.world().get::<Chunk>(entity.unwrap()).unwrap();
         assert_eq!(chunk.at(pool), block("stone"));
     }
+
+    /// Rain lands nowhere in chunks out of the simulation's reach, not even
+    /// on lava, which couldn't cool, nor beside lava that's in reach.
+    #[test]
+    fn no_rain_lands_in_frozen_chunks() {
+        for frozen in [IVec3::ZERO, IVec3::X] {
+            let mut app = app(1.0, IVec3::new(16, 3, 8), 7);
+            app.insert_resource(crate::simulation::FrozenChunks::of([frozen]));
+            // A row of lava along the first's edge with the second, walled
+            // in on its own side.
+            let (mut chunk, light) = floor(&[], None);
+            for z in 0..16 {
+                chunk.set(14, 3, z, block("stone"));
+                chunk.fill_fluid_at(IVec3::new(15, 3, z as i32), block("lava"));
+            }
+            insert_chunk(&mut app, IVec3::ZERO, (chunk, light));
+            insert_chunk(&mut app, IVec3::X, floor(&[], None));
+            let held = |app: &App| -> Vec<_> {
+                let entity = app.world().resource::<ChunkMap>().get(ChunkCoord(frozen));
+                let chunk = app.world().get::<Chunk>(entity.unwrap()).unwrap();
+                chunk.fluids().collect()
+            };
+            let before = held(&app);
+            run(&mut app, 5.0);
+            assert_eq!(held(&app), before, "{frozen}");
+            // (On the lava, if that's in reach.)
+            assert_eq!(rained(&app) > 0, frozen == IVec3::X);
+        }
+    }
 }
