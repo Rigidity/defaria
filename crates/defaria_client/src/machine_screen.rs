@@ -927,7 +927,11 @@ pub fn click_machine_slot(
     to_server.write(ToServer(ClientMessage::Transfer(Transfer::OutOfMachine {
         group,
         index,
-        count,
+        stack: ItemStack {
+            count,
+            ..stack.clone()
+        },
+        bind: None,
     })));
 }
 

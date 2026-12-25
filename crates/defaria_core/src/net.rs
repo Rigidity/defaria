@@ -153,12 +153,13 @@ pub enum Transfer {
         count: u32,
         first: Option<usize>,
     },
-    /// Up to `count` out of slot `index` of the open machine's slot group
-    /// `group` to the player (`machine::exchange::out_of_machine`).
+    /// Take up to `stack.count` if the slot still holds that kind.
+    /// Bind the shortcut only if something reached the pack.
     OutOfMachine {
         group: usize,
         index: usize,
-        count: u32,
+        stack: ItemStack,
+        bind: Option<usize>,
     },
 }
 
