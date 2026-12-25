@@ -18,23 +18,23 @@ wait 5
 hold MouseRight 1
 wait 6
 inspect GameMode
-cursor 400 676
+cursor 432 680
 wait 2
 press MouseRight
 wait 2
 cursor 580 352
 wait 2
-cursor 450 184
+cursor 657 122
 wait 2
 release MouseRight
 wait 5
-cursor 400 676
+cursor 432 680
 wait 2
 press MouseLeft
 wait 2
 cursor 580 352
 wait 2
-cursor 534 184
+cursor 725 122
 wait 2
 release MouseLeft
 wait 5
@@ -42,23 +42,23 @@ wait 975
 inspect Slots
 screenshot target/scenarios/first-ingot/charcoal.png
 wait 1
-cursor 834 184
+cursor 1007 122
 wait 2
 press MouseLeft
 wait 2
 cursor 580 352
 wait 2
-cursor 520 676
+cursor 536 680
 wait 2
 release MouseLeft
 wait 5
-cursor 460 676
+cursor 484 680
 wait 2
 press MouseLeft
 wait 2
 cursor 580 352
 wait 2
-cursor 450 184
+cursor 657 122
 wait 2
 release MouseLeft
 wait 5
@@ -67,13 +67,13 @@ inspect RecipeProgress
 inspect Burning
 screenshot target/scenarios/first-ingot/wood.png
 wait 1
-cursor 520 676
+cursor 536 680
 wait 2
 press MouseLeft
 wait 2
 cursor 580 352
 wait 2
-cursor 534 184
+cursor 725 122
 wait 2
 release MouseLeft
 wait 5

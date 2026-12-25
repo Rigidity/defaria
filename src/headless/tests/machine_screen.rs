@@ -5,7 +5,8 @@ use bevy::prelude::*;
 use defaria_client::machine_screen::*;
 use defaria_client::{
     frame::LEFT_COLUMNS,
-    inventory_screen::list::ListEntry,
+    inventory_screen::{carried::ItemButton, list::ListEntry},
+    machine_screen::{makes::MakesRow, moving::TakeButton},
     ui::{Bar, ItemSlot, Tooltip, UiTheme},
 };
 use defaria_core::{
@@ -194,7 +195,7 @@ fn using_a_machine_opens_its_screen() {
     let mut tips = world.query_filtered::<&Tooltip, With<EnergyBar>>();
     assert_eq!(tips.single(world).unwrap().0, "Energy\n0 J of 10 kJ");
     let mut numbers = world.query_filtered::<&Text, With<EnergyText>>();
-    assert_eq!(numbers.single(world).unwrap().0, "0 J\nof 10 kJ");
+    assert_eq!(numbers.single(world).unwrap().0, "0 J of 10 kJ");
 
     run_more(&mut app, "hold KeyE 1\nwait 3");
     assert!(!is_open(&mut app));
@@ -392,7 +393,85 @@ fn the_screen_shows_progress_and_status() {
     let fraction = bars.single(world).unwrap().fraction;
     assert!(fraction > 0.0 && fraction < 1.0, "{fraction}");
     let mut lines = world.query_filtered::<&Text, With<StatusText>>();
-    assert!(lines.single(world).unwrap().0.ends_with('%'));
+    let line = &lines.single(world).unwrap().0;
+    assert!(line.contains(" of ") && line.ends_with(" s"), "{line}");
+}
+
+/// The list of what a machine makes: a click on what ore makes puts in the
+/// ore for one, Shift all of it, and it's marked while it's being made;
+/// the output's Take button takes it. What the furnace won't take is dim,
+/// and its Put buttons are off.
+#[test]
+fn a_row_of_what_it_makes_puts_in_what_it_takes() {
+    let mut app = game();
+    open(&mut app);
+    let (ore, stone) = (ore(&app), stone(&app));
+    let world = app.world_mut();
+    let mut rows = world.query::<(&MakesRow, &UiGlobalTransform)>();
+    let ready: Vec<_> = (rows.iter(world))
+        .filter(|(row, _)| row.recipes.iter().any(|id| id.contains("iron")))
+        .map(|(row, at)| (row.clone(), at.translation))
+        .collect();
+    let (row, at) = ready.iter().find(|(row, _)| row.enough == 30).unwrap();
+    run_more(&mut app, &click("MouseLeft", *at));
+    assert_eq!(input(&app), Some(ItemStack::new(ore, 1)), "{row:?}");
+    run_more(&mut app, &shift_click(*at));
+    assert_eq!(input(&app), Some(ItemStack::new(ore, 30)));
+    assert_eq!(carried(&mut app, ore), 0);
+
+    let faded = |app: &mut App, item| {
+        let mut entries = app.world_mut().query::<(&ListEntry, &ItemSlot)>();
+        let mut entries = entries.iter(app.world());
+        entries
+            .find(|(entry, _)| entry.stack.item == item)
+            .map(|(_, slot)| slot.faded)
+    };
+    let planks = app
+        .world()
+        .resource::<Content>()
+        .default_item("fixture:planks")
+        .unwrap();
+    assert_eq!(faded(&mut app, planks), Some(true));
+    let content = app.world().resource::<Content>().clone();
+    let soil = content.item("fixture:soil").unwrap();
+    let sand = soil.state(&[("soil", "fixture:sand")]).unwrap();
+    assert_eq!(faded(&mut app, sand), Some(false), "it smelts to glass");
+    let put_off = |app: &mut App| {
+        let mut buttons = app
+            .world_mut()
+            .query_filtered::<Has<bevy::ui::InteractionDisabled>, With<ItemButton>>();
+        buttons.iter(app.world()).collect::<Vec<bool>>()
+    };
+    let at = entry_at(&mut app, planks);
+    run_more(&mut app, &click("MouseLeft", at));
+    assert_eq!(put_off(&mut app), [true, true]);
+    let at = entry_at(&mut app, stone);
+    run_more(&mut app, &click("MouseLeft", at));
+    assert!(input(&app).unwrap().item == ore, "nothing else went in");
+
+    // Something in the output, as if it had smelted.
+    let take = |app: &mut App| {
+        let world = app.world_mut();
+        let mut buttons = world.query_filtered::<(
+            &UiGlobalTransform,
+            Has<bevy::ui::InteractionDisabled>,
+        ), With<TakeButton>>();
+        let (at, off) = buttons.single(world).unwrap();
+        (at.translation, off)
+    };
+    assert!(take(&mut app).1, "nothing to take");
+    run_more(&mut app, "put 64 70 89 output 5 glass\nwait 3");
+    let (at, off) = take(&mut app);
+    assert!(!off);
+    let glass = app
+        .world()
+        .resource::<Content>()
+        .default_item("fixture:glass")
+        .unwrap();
+    let had = carried(&mut app, glass);
+    run_more(&mut app, &click("MouseLeft", at));
+    assert_eq!(carried(&mut app, glass), had + 5);
+    assert!(take(&mut app).1);
 }
 
 #[test]
@@ -409,7 +488,7 @@ fn numbers_for_people() {
     };
     assert_eq!(
         status_text(&progress(RecipeStatus::Running, 20), None),
-        "25%"
+        "1 of 4 s"
     );
     assert_eq!(status_text(&progress(RecipeStatus::Idle, 0), None), "Idle");
     let fire = defaria_core::machine::Burning {
@@ -579,7 +658,7 @@ fn wide_machines_wrap_to_fit_the_window() {
     assert_eq!(list.x, columns * row - theme.slot_gap);
     assert!(list.y > 6.0 * row, "{list}");
     // The machine's part scrolls, since its parts don't fit even wrapped.
-    let mut machine = world.query_filtered::<&ComputedNode, With<MachinePanel>>();
+    let mut machine = world.query_filtered::<&ComputedNode, With<MachineParts>>();
     let node = machine.single(world).unwrap();
     assert!(defaria_client::ui::scroll::max_scroll(node) > 0.0);
 }

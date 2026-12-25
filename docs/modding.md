@@ -1984,13 +1984,17 @@ A machine with slots, tanks or `recipes` has a **screen**,
 which opens when the player uses it (right click) and is laid out from
 these fields: its slot groups (a recipe machine's inputs, its progress,
 then its outputs and other groups; a group of more than four slots is
-a square-ish grid, and one more than three rows tall scrolls; parts too
-wide for the window wrap onto more lines), a bar per
-tank and one for its energy with their numbers under them, each under
-its `label` (`slots: { scrap: { count: 2, label: "Off cuts" } }`,
+a square-ish grid, and one more than eight rows tall scrolls; parts too
+wide for the machine's half wrap onto more lines) and a bar per tank with
+its numbers under it, each under its `label`
+(`slots: { scrap: { count: 2, label: "Off cuts" } }`,
 `tanks: { waste: { capacity: 4, label: "Dirty water" } }`), or left out,
-its name with the first letter capitalised and spaces for `_`. Beside the
-machine's name is what its script says it's doing
+its name with the first letter capitalised and spaces for `_`. Under them
+are a line of its energy and, for a recipe machine, what it makes: a row
+for each thing, of the recipes the player [knows](#recipes), which puts in
+what it takes when it's clicked. A button takes everything out of an
+output, or out of any slot group of a machine without recipes. At the
+bottom is what the machine's script says it's doing
 ([`m:set_status`](scripting.md#machines)). The player's items go into a recipe machine's input
 slot groups (only what one of the recipes it runs takes; see
 [Recipes](#recipes)), or any group of another machine, and come out of

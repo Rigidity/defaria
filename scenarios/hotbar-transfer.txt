@@ -9,13 +9,13 @@ hold MouseLeft 1
 wait 1
 hold MouseRight 1
 wait 5
-cursor 580 676
+cursor 588 680
 wait 2
 press MouseLeft
 wait 2
 cursor 560 455
 wait 2
-cursor 490 214
+cursor 725 122
 wait 2
 release MouseLeft
 wait 4

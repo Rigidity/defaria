@@ -112,7 +112,7 @@ fn first_seen(known: Res<KnownByServer>, mut seen: ResMut<BookSeen>) {
 
 /// Which recipes are in the book: all in creative, or before the server
 /// says; otherwise those known.
-fn book_known<'a>(known: &'a KnownByServer, mode: Option<&GameMode>) -> Known<'a> {
+pub fn book_known<'a>(known: &'a KnownByServer, mode: Option<&GameMode>) -> Known<'a> {
     if mode.is_some_and(|mode| mode.is_creative()) {
         Known::All
     } else {

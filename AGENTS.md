@@ -1116,7 +1116,10 @@ relative path.
   the solvers. The parts but `Ports` are
   `crates/defaria_core/src/machine.rs` (and `machine/`), since the
   client is sent them. `crates/defaria_client/src/machine_screen.rs`: the screen
-  using a machine opens, laid out from its definition;
+  using a machine opens, laid out from its definition, with what a recipe
+  machine makes in a list whose rows put in what they take
+  (`machine_screen/makes.rs`) and buttons that empty slot groups
+  (`machine_screen/moving.rs`);
   `crates/defaria_core/src/machine/exchange.rs`: moving items between the player and a
   machine. Using a block (right click) is
   its step of a use (`use_action::UseStep::Screen`), before placing.
