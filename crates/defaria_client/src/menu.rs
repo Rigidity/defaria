@@ -20,6 +20,8 @@
 pub mod multiplayer;
 pub mod warning;
 
+use std::time::Duration;
+
 use bevy::{
     ecs::system::SystemParam,
     picking::{events::PointerClick, pointer::PointerButton},
@@ -32,10 +34,12 @@ use defaria_core::{
 
 use crate::{
     connecting::ConnectStatus,
+    frame::{PANEL, button_row, dim_label, panel},
     session::{GameState, WorldsFolder},
+    star_chart::{StarChart, list_and_chart, list_title, star_sky},
     ui::{
-        TextField, UiScreen, UiTheme, button, button_node, screen::StaysOnEscape, scroll_panel,
-        text_field,
+        Prominent, TextField, UiScreen, UiTheme, button, button_node, plain_button,
+        screen::StaysOnEscape, scroll_panel, text_field,
     },
 };
 
@@ -78,12 +82,8 @@ pub enum MenuPage {
     ModErrors,
 }
 
-/// How tall the world list is at most, in logical pixels, before it
-/// scrolls: about six worlds.
-const WORLD_LIST_HEIGHT: f32 = 270.0;
-
-/// How wide the pages' longer text is at most.
-const TEXT_WIDTH: f32 = 420.0;
+/// How wide the pages' text fields are: as wide as a page has room for.
+const FIELD_WIDTH: f32 = 440.0;
 
 /// The new world screen's name field.
 #[derive(Component, Debug, Clone, Copy)]
@@ -160,13 +160,16 @@ fn main_menu(commands: &mut Commands, theme: &UiTheme, pages: &Query<Entity, Wit
         "Defaria",
         |panel, theme| {
             panel
-                .spawn((Name::new("Singleplayer"), button(theme, "Singleplayer")))
+                .spawn((
+                    Name::new("Singleplayer"),
+                    plain_button(theme, "Singleplayer"),
+                ))
                 .observe(show_worlds);
             panel
-                .spawn((Name::new("Multiplayer"), button(theme, "Multiplayer")))
+                .spawn((Name::new("Multiplayer"), plain_button(theme, "Multiplayer")))
                 .observe(multiplayer::show_servers);
             panel
-                .spawn((Name::new("Quit"), button(theme, "Quit")))
+                .spawn((Name::new("Quit"), plain_button(theme, "Quit")))
                 .observe(quit);
         },
     );
@@ -203,8 +206,9 @@ fn quit(click: On<PointerClick>, menu: MenuClick, mut exit: MessageWriter<AppExi
     }
 }
 
-/// Despawns the page that's open, and opens `page`: a panel with its
-/// `title`, filled by `fill`. Returns its root.
+/// Despawns the page that's open, and opens `page`, filled by `fill`: a
+/// panel with its `title`, the same size for every page, over the far stars;
+/// or the main menu, a list beside the star chart. Returns its root.
 fn open_page(
     commands: &mut Commands,
     theme: &UiTheme,
@@ -233,35 +237,18 @@ fn open_page(
                 align_items: AlignItems::Center,
                 ..default()
             },
-            BackgroundColor(theme.backdrop),
         ))
         .with_children(|root| {
-            root.spawn((
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Stretch,
-                    padding: UiRect::all(px(theme.panel_padding)),
-                    border: UiRect::all(px(theme.panel_edge)),
-                    border_radius: BorderRadius::all(px(theme.panel_radius)),
-                    row_gap: px(10),
-                    min_width: px(260),
-                    ..default()
-                },
-                BackgroundColor(theme.panel),
-                BorderColor::all(theme.panel_border),
-            ))
-            .with_children(|panel| {
-                panel.spawn((
-                    Text::new(title),
-                    theme.title_font(),
-                    TextColor(theme.text),
-                    Node {
-                        align_self: AlignSelf::Center,
-                        ..default()
-                    },
-                ));
-                fill(panel, theme);
-            });
+            if page == MenuPage::Main {
+                let chart = StarChart { here: false };
+                list_and_chart(root, theme, chart, |list| {
+                    list_title(list, theme, title, String::new());
+                    fill(list, theme);
+                });
+                return;
+            }
+            root.spawn(star_sky(theme));
+            panel(root, theme, title, px(PANEL.y), |panel| fill(panel, theme));
         })
         .id()
 }
@@ -275,7 +262,7 @@ fn wrapped(theme: &UiTheme, text: impl Into<String>) -> impl Bundle {
         // Paths and the like have words too long for a line.
         TextLayout::linebreak(LineBreak::WordOrCharacter),
         Node {
-            max_width: px(TEXT_WIDTH),
+            max_width: percent(100),
             ..default()
         },
     )
@@ -326,50 +313,112 @@ fn worlds_page(
                     TextColor(theme.text_dim),
                 ));
             }
-            // As many as there are: the list scrolls.
-            let list = Node {
-                flex_direction: FlexDirection::Column,
-                row_gap: px(10),
-                max_height: px(WORLD_LIST_HEIGHT),
-                flex_grow: 1.0,
-                ..default()
-            };
-            if !none {
-                scroll_panel(panel, theme, list, 46.0, Name::new("World list"), |list| {
-                    for world in worlds {
-                        list.spawn(Node {
-                            column_gap: px(10),
-                            ..default()
-                        })
-                        .with_children(|row| {
-                            row.spawn((
-                                Name::new(format!("World: {}", world.name)),
-                                WorldEntry(world.clone()),
-                                button(theme, world.name.clone()),
-                            ))
-                            .insert(Node {
-                                flex_grow: 1.0,
-                                ..button_node(theme)
-                            })
-                            .observe(play_world);
-                            row.spawn((
-                                Name::new(format!("Delete: {}", world.name)),
-                                DeleteEntry(world.clone()),
-                                button(theme, "Delete"),
-                            ))
-                            .observe(ask_to_delete);
-                        });
-                    }
-                });
-            }
-            panel
-                .spawn((Name::new("New world"), button(theme, "New world")))
-                .observe(show_new_world);
-            panel
-                .spawn((Name::new("Back"), button(theme, "Back")))
-                .observe(back_to_main);
+            let list = list_node();
+            scroll_panel(panel, theme, list, 62.0, Name::new("World list"), |list| {
+                for world in worlds {
+                    world_row(list, theme, world);
+                }
+            });
+            button_row(panel, |row| {
+                row.spawn((Name::new("Back"), button(theme, "Back")))
+                    .observe(back_to_main);
+                let mut new = row.spawn((Name::new("New world"), button(theme, "New world")));
+                new.observe(show_new_world);
+                if none {
+                    new.insert(Prominent);
+                }
+            });
         },
     );
+}
+
+/// A page's list, which takes the room the rest of it leaves, and scrolls.
+fn list_node() -> Node {
+    Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: px(10),
+        height: percent(100),
+        flex_grow: 1.0,
+        ..default()
+    }
+}
+
+/// A row of a page's list: a button of two lines, its `name` and what's
+/// `under` it in small, with `extra` on it, for `beside` to add to. Returns
+/// the button.
+fn list_row(
+    list: &mut ChildSpawnerCommands,
+    theme: &UiTheme,
+    name: &str,
+    under: String,
+    extra: impl Bundle,
+    beside: impl FnOnce(&mut ChildSpawnerCommands),
+) -> Entity {
+    let mut entry = Entity::PLACEHOLDER;
+    list.spawn(Node {
+        column_gap: px(8),
+        align_items: AlignItems::Center,
+        flex_shrink: 0.0,
+        ..default()
+    })
+    .with_children(|row| {
+        entry = row
+            .spawn((extra, button(theme, name)))
+            // The second line is a level down, so the button doesn't colour
+            // it as its label.
+            .insert(Node {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::FlexStart,
+                flex_grow: 1.0,
+                border_radius: BorderRadius::all(px(theme.panel_radius)),
+                ..button_node(theme)
+            })
+            .with_children(|entry| {
+                entry
+                    .spawn((Node::default(), Pickable::IGNORE))
+                    .with_child(dim_label(theme, under));
+            })
+            .id();
+        beside(row);
+    });
+    entry
+}
+
+/// A world on the list, which plays it, and its **Delete**.
+fn world_row(list: &mut ChildSpawnerCommands, theme: &UiTheme, world: SavedWorld) {
+    let since = world.last_played.elapsed().unwrap_or_default();
+    let entry = list_row(
+        list,
+        theme,
+        &world.name,
+        format!("Played {}", ago(since)),
+        (
+            Name::new(format!("World: {}", world.name)),
+            WorldEntry(world.clone()),
+        ),
+        |row| {
+            row.spawn((
+                Name::new(format!("Delete: {}", world.name)),
+                DeleteEntry(world.clone()),
+                button(theme, "Delete"),
+            ))
+            .observe(ask_to_delete);
+        },
+    );
+    list.commands().entity(entry).observe(play_world);
+}
+
+/// How long ago something `since` ago was, in words: `3 hours ago`.
+fn ago(since: Duration) -> String {
+    let minutes = since.as_secs() / 60;
+    let (count, unit) = match minutes {
+        0 => return "just now".into(),
+        1..60 => (minutes, "minute"),
+        60..1440 => (minutes / 60, "hour"),
+        _ => (minutes / 1440, "day"),
+    };
+    let s = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{s} ago")
 }
 
 /// A world's **Delete**: a page naming it, to be sure. **Delete forever**
@@ -403,10 +452,6 @@ fn ask_to_delete(
                 )),
                 theme.text_font(),
                 TextColor(theme.text),
-                Node {
-                    max_width: px(360),
-                    ..default()
-                },
             ));
             panel.spawn((
                 MenuError,
@@ -414,18 +459,16 @@ fn ask_to_delete(
                 theme.text_font(),
                 TextColor(theme.text_dim),
             ));
-            // Cancel first, where the cursor is likely to be after
-            // clicking **Delete**, so a second click there keeps the world.
-            panel
-                .spawn((Name::new("Cancel"), button(theme, "Cancel")))
-                .observe(show_worlds);
-            panel
-                .spawn((
+            button_row(panel, |row| {
+                row.spawn((Name::new("Cancel"), button(theme, "Cancel")))
+                    .observe(show_worlds);
+                row.spawn((
                     Name::new("Delete forever"),
                     DeleteEntry(world.clone()),
                     button(theme, "Delete forever"),
                 ))
                 .observe(delete_world);
+            });
         },
     );
 }
@@ -506,13 +549,13 @@ fn show_new_world(
             panel.spawn((
                 Name::new("Name field"),
                 NameField,
-                text_field(theme, 240.0, "New World", 40),
+                text_field(theme, FIELD_WIDTH, "New World", 40),
             ));
             panel.spawn(label("Seed"));
             panel.spawn((
                 Name::new("Seed field"),
                 SeedField,
-                text_field(theme, 240.0, "Random", 40),
+                text_field(theme, FIELD_WIDTH, "Random", 40),
             ));
             panel.spawn((
                 MenuError,
@@ -520,12 +563,12 @@ fn show_new_world(
                 theme.text_font(),
                 TextColor(theme.text_dim),
             ));
-            panel
-                .spawn((Name::new("Create"), button(theme, "Create")))
-                .observe(create_world);
-            panel
-                .spawn((Name::new("Back"), button(theme, "Back")))
-                .observe(show_worlds);
+            button_row(panel, |row| {
+                row.spawn((Name::new("Back"), button(theme, "Back")))
+                    .observe(show_worlds);
+                row.spawn((Name::new("Create"), Prominent, button(theme, "Create")))
+                    .observe(create_world);
+            });
         },
     );
 }
@@ -623,5 +666,22 @@ fn play_world(
         && let Ok(WorldEntry(world)) = entries.get(click.entity)
     {
         play.ask(ToPlay::Saved(world.folder.clone()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn how_long_ago_reads_as_words() {
+        let ago = |minutes: u64| super::ago(Duration::from_secs(minutes * 60 + 30));
+        assert_eq!(ago(0), "just now");
+        assert_eq!(ago(1), "1 minute ago");
+        assert_eq!(ago(59), "59 minutes ago");
+        assert_eq!(ago(60), "1 hour ago");
+        assert_eq!(ago(60 * 24 - 1), "23 hours ago");
+        assert_eq!(ago(60 * 24), "1 day ago");
+        assert_eq!(ago(60 * 24 * 40), "40 days ago");
     }
 }

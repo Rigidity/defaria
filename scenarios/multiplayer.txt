@@ -12,23 +12,23 @@ cursor 100 369                     # Save and leave
 wait 30
 hold MouseLeft 1
 wait 3
-cursor 640 374                     # Multiplayer: no servers yet
+cursor 100 259                     # Multiplayer: no servers yet
 wait 30
 hold MouseLeft 1
 wait 3
 screenshot target/scenarios/multiplayer/0-no-servers.png
 wait 1
-cursor 640 366                     # Add server
+cursor 812 524                     # Add server
 wait 30
 hold MouseLeft 1
 wait 3
-cursor 640 300                     # its name
+cursor 640 245                     # its name
 wait 30
 hold MouseLeft 1
 wait 1
 type Home
 wait 1
-cursor 640 376                     # and address: nothing answers there
+cursor 640 321                     # and address: nothing answers there
 wait 30
 hold MouseLeft 1
 wait 1
@@ -36,44 +36,44 @@ type 127.0.0.1:1
 wait 2
 screenshot target/scenarios/multiplayer/1-add-server.png
 wait 1
-cursor 640 432                     # Add
+cursor 838 524                     # Add
 wait 30
 hold MouseLeft 1
 wait 3
-cursor 640 384                     # and another, at the usual port
+cursor 812 524                     # and another, at the usual port
 wait 30
 hold MouseLeft 1
 wait 3
-cursor 640 300
+cursor 640 245
 wait 30
 hold MouseLeft 1
 wait 1
 type LAN party
 wait 1
-cursor 640 376
+cursor 640 321
 wait 30
 hold MouseLeft 1
 wait 1
 type 192.168.1.20
 wait 2
-cursor 640 432
+cursor 838 524
 wait 30
 hold MouseLeft 1
 wait 3
 screenshot target/scenarios/multiplayer/2-servers.png
 wait 1
-cursor 759 361                     # Edit the second
+cursor 832 291                     # Edit the second
 wait 30
 hold MouseLeft 1
 wait 3
 screenshot target/scenarios/multiplayer/3-edit-server.png
 wait 1
-cursor 640 501                     # Back to the list
+cursor 446 524                     # Back to the list
 wait 30
 hold MouseLeft 1
 wait 3
 connect-timeout 2                  # rather than ten seconds
-cursor 605 295                     # join Home
+cursor 560 225                     # join Home
 wait 30
 hold MouseLeft 1
 wait 10

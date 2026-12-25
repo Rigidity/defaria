@@ -77,6 +77,60 @@ pub fn frame_root(theme: &UiTheme) -> impl Bundle {
     )
 }
 
+/// How big a small panel is, its edge included: the menu's pages.
+pub const PANEL: Vec2 = Vec2::new(480.0, 400.0);
+
+/// A small panel titled `title`, [`PANEL`] wide and `height` tall, filled by
+/// `fill` from the top down: for what there's too little of for a frame.
+pub fn panel(
+    root: &mut ChildSpawnerCommands,
+    theme: &UiTheme,
+    title: &str,
+    height: Val,
+    fill: impl FnOnce(&mut ChildSpawnerCommands),
+) {
+    root.spawn((
+        Node {
+            flex_direction: FlexDirection::Column,
+            width: px(PANEL.x),
+            height,
+            flex_shrink: 0.0,
+            row_gap: px(10),
+            padding: UiRect {
+                top: px(TOP_PADDING),
+                ..UiRect::all(px(PADDING))
+            },
+            border: UiRect::all(px(theme.panel_edge)),
+            border_radius: BorderRadius::all(px(theme.panel_radius)),
+            ..default()
+        },
+        BackgroundColor(theme.panel),
+        BorderColor::all(theme.panel_border),
+    ))
+    .with_children(|panel| {
+        fill(panel);
+        let title = FrameTitle {
+            name: title.into(),
+            ..default()
+        };
+        title_pill(panel, theme, &title);
+    });
+}
+
+/// A row of buttons at the bottom of a [`panel`]: the way back at its left,
+/// and what the panel's for at its right.
+pub fn button_row(panel: &mut ChildSpawnerCommands, fill: impl FnOnce(&mut ChildSpawnerCommands)) {
+    panel
+        .spawn(Node {
+            justify_content: JustifyContent::SpaceBetween,
+            column_gap: px(10),
+            margin: UiRect::top(auto()),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(fill);
+}
+
 /// The frame, titled `title`, with `left` and `right` filling its halves
 /// from the top down. `extra` goes on the frame's node.
 pub fn frame(

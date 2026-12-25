@@ -2,8 +2,9 @@
 //! screens opened from it have too), and a chart of the star system the
 //! player's in ([`StarChart`]): its star, the orbits round it, and where
 //! the player is, with the day and the time and its moons where they are
-//! in the sky. The system is mod data (`systems/`, see "Star systems" in
-//! `docs/modding.md`); a planet in none has no chart.
+//! in the sky. The main menu has it too, with nobody in it. The system is
+//! mod data (`systems/`, see "Star systems" in `docs/modding.md`); a
+//! planet in none has no chart.
 //!
 //! Two shaders draw them (`assets/shaders/stars.wesl` and
 //! `star_chart.wesl`). The chart's is told where everything goes, in the
@@ -22,7 +23,9 @@ use bevy::{
     shader::ShaderRef,
 };
 
-use crate::{pause::FromPauseMenu, sky::SkyClock, ui::UiTheme, voxel_material::BlockTiles};
+use crate::{
+    frame::dim_label, pause::FromPauseMenu, sky::SkyClock, ui::UiTheme, voxel_material::BlockTiles,
+};
 use defaria_core::{
     content::{BlockState, Content, MAX_MOONS, MAX_ORBITS, Planet, Sky, StarSystem},
     day,
@@ -30,6 +33,8 @@ use defaria_core::{
 
 /// How big the chart is, in the UI's pixels.
 pub const SIZE: Vec2 = Vec2::new(880.0, 560.0);
+/// How wide the list beside it is; the chart has the rest of the window.
+const LIST_WIDTH: f32 = 340.0;
 /// How far across the nearest and the furthest orbits reach from the star.
 const NEAREST: f32 = 110.0;
 const FURTHEST: f32 = 400.0;
@@ -73,10 +78,14 @@ pub struct StarSky;
 
 /// The chart of the star system the player's in, [`SIZE`] big. It fills
 /// itself in as it's spawned.
-#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[derive(Component, Reflect, Debug, Clone, Copy)]
 #[reflect(Component)]
 #[require(Node = chart_node())]
-pub struct StarChart;
+pub struct StarChart {
+    /// Whether to show where the player is and when. In the main menu
+    /// they're nowhere yet, and it's only the system.
+    pub here: bool,
+}
 
 /// The words saying the day and the time where the player is.
 #[derive(Component, Debug, Clone, Copy)]
@@ -89,6 +98,68 @@ fn chart_node() -> Node {
         flex_shrink: 0.0,
         ..default()
     }
+}
+
+/// Fills a screen's `root` with a list down its left, filled by `list`, and
+/// the star chart beside it, over the far stars.
+pub fn list_and_chart(
+    root: &mut ChildSpawnerCommands,
+    theme: &UiTheme,
+    chart: StarChart,
+    list: impl FnOnce(&mut ChildSpawnerCommands),
+) {
+    root.spawn(star_sky(theme));
+    root.spawn((
+        Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::FlexStart,
+            width: px(LIST_WIDTH),
+            height: percent(100),
+            flex_shrink: 0.0,
+            padding: UiRect::axes(px(48), px(64)),
+            row_gap: px(4),
+            ..default()
+        },
+        Pickable::IGNORE,
+    ))
+    .with_children(list);
+    root.spawn((
+        Node {
+            flex_grow: 1.0,
+            height: percent(100),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        Pickable::IGNORE,
+        children![(chart, Pickable::IGNORE)],
+    ));
+}
+
+/// The top of a [`list_and_chart`]'s list: its `title`, and `under` it in
+/// small, which has its room whether or not there's any.
+pub fn list_title(list: &mut ChildSpawnerCommands, theme: &UiTheme, title: &str, under: String) {
+    list.spawn((
+        Text::new(title),
+        TextFont {
+            font_size: (theme.big_font_size * 1.5).into(),
+            ..theme.big_font()
+        },
+        TextColor(theme.text),
+        TextLayout::no_wrap(),
+    ));
+    list.spawn((
+        Node {
+            width: percent(100),
+            height: px(20),
+            margin: UiRect::bottom(px(28)),
+            // Too long a line is cut off.
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        Pickable::IGNORE,
+        children![(dim_label(theme, under), TextLayout::no_wrap())],
+    ));
 }
 
 /// The far stars behind a screen, filling it. The first of its children,
@@ -182,8 +253,8 @@ struct Placed {
 }
 
 /// Where each of `system`'s orbits goes, the player being on planet
-/// `here`: evenly spread, the first [`NEAREST`] the star.
-fn layout(system: &StarSystem, here: &str) -> Vec<Placed> {
+/// `here`, if any: evenly spread, the first [`NEAREST`] the star.
+fn layout(system: &StarSystem, here: Option<&str>) -> Vec<Placed> {
     let gaps = (system.orbits.len() - 1) as f32;
     let apart = (FURTHEST - NEAREST) / gaps.max(1.0);
     (system.orbits.iter().enumerate())
@@ -196,7 +267,7 @@ fn layout(system: &StarSystem, here: &str) -> Vec<Placed> {
             let reach = Vec2::new(across, across * TILT);
             let kind = match orbit.planet.as_deref() {
                 None => Kind::NoPlanet,
-                Some(planet) if planet == here => Kind::Here,
+                planet if planet == here => Kind::Here,
                 Some(_) => Kind::Planet,
             };
             let radius = match kind {
@@ -354,8 +425,15 @@ fn block_color(content: &Content, tiles: &[Vec<u8>], state: BlockState) -> Optio
 
 /// All the chart's shader needs, of the world as it is. None on a planet
 /// in no system.
-fn chart(content: &Content, tiles: &[Vec<u8>], clock: &SkyClock, theme: &UiTheme) -> Option<Chart> {
+fn chart(
+    shows: StarChart,
+    content: &Content,
+    tiles: &[Vec<u8>],
+    clock: &SkyClock,
+    theme: &UiTheme,
+) -> Option<Chart> {
     let (here, system) = (content.planet()?, content.star_system()?);
+    let on = shows.here.then(|| here.id.clone());
     let linear = |color: Color| color.to_linear().to_vec4();
     let mut chart = Chart {
         size: SIZE,
@@ -367,7 +445,9 @@ fn chart(content: &Content, tiles: &[Vec<u8>], clock: &SkyClock, theme: &UiTheme
         here: linear(theme.slot_selected),
         ..default()
     };
-    for (i, (placed, orbit)) in (layout(system, &here.id).iter().zip(&system.orbits)).enumerate() {
+    for (i, (placed, orbit)) in
+        (layout(system, on.as_deref()).iter().zip(&system.orbits)).enumerate()
+    {
         chart.orbit[i] = placed.reach.extend(placed.kind as u32 as f32).extend(0.0);
         chart.disc[i] = placed.at.extend(placed.radius).extend(0.0);
         let planet =
@@ -415,6 +495,7 @@ fn put_the_stars_behind(add: On<Add<FromPauseMenu>>, mut commands: Commands, the
 fn draw_the_chart(
     add: On<Add<StarChart>>,
     mut commands: Commands,
+    charts: Query<&StarChart>,
     theme: Res<UiTheme>,
     content: Res<Content>,
     tiles: Option<Res<BlockTiles>>,
@@ -425,14 +506,20 @@ fn draw_the_chart(
     let (Some(here), Some(system)) = (content.planet(), content.star_system()) else {
         return;
     };
+    let Ok(&shows) = charts.get(add.entity) else {
+        return;
+    };
     let mut entity = commands.entity(add.entity);
     if let Some(mut materials) = materials
-        && let Some(chart) = chart(&content, tiles, &clock, &theme)
+        && let Some(chart) = chart(shows, &content, tiles, &clock, &theme)
     {
         entity.insert(MaterialNode(materials.add(ChartMaterial { chart })));
     }
+    if !shows.here {
+        return;
+    }
     entity.with_children(|chart| {
-        for placed in layout(system, &here.id) {
+        for placed in layout(system, Some(&here.id)) {
             let time = time_here(here, &clock);
             label(chart, &theme, &placed, here.sky.bodies.moons.len(), time);
         }
@@ -445,14 +532,14 @@ fn keep_the_chart(
     tiles: Option<Res<BlockTiles>>,
     clock: Res<SkyClock>,
     theme: Res<UiTheme>,
-    charts: Query<&MaterialNode<ChartMaterial>>,
+    charts: Query<(&StarChart, &MaterialNode<ChartMaterial>)>,
     materials: Option<ResMut<Assets<ChartMaterial>>>,
 ) {
     let (Some(tiles), Some(mut materials)) = (tiles, materials) else {
         return;
     };
-    for node in &charts {
-        if let Some(now) = chart(&content, &tiles.0, &clock, &theme)
+    for (&shows, node) in &charts {
+        if let Some(now) = chart(shows, &content, &tiles.0, &clock, &theme)
             && (materials.get(&node.0)).is_some_and(|material| material.chart != now)
             && let Some(mut material) = materials.get_mut(&node.0)
         {
@@ -498,7 +585,7 @@ mod tests {
     #[test]
     fn every_orbit_fits_on_the_chart() {
         for count in 1..=MAX_ORBITS {
-            let placed = layout(&system(count), "test:here");
+            let placed = layout(&system(count), Some("test:here"));
             assert_eq!(placed.len(), count);
             let chart = Rect::from_corners(Vec2::ZERO, SIZE);
             for orbit in &placed {
@@ -533,7 +620,7 @@ mod tests {
     fn moons_go_round_the_planet() {
         let sky = &fixture().planet().unwrap().sky;
         assert!(!sky.bodies.moons.is_empty(), "nothing to see");
-        let here = layout(&system(3), "test:here")[1];
+        let here = layout(&system(3), Some("test:here"))[1];
         assert_eq!(here.kind, Kind::Here);
         let (first, later) = (moons(sky, &here, 0.0), moons(sky, &here, 5_000.0));
         for ((at, radius, _), (then, ..)) in first.iter().zip(&later) {
