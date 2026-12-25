@@ -37,7 +37,7 @@ use defaria_core::{
 };
 
 use crate::{
-    lighting::lit_color, net::FromServer, session::GameState, ui::icon::ItemIcons,
+    hand::mesh, lighting::lit_color, net::FromServer, session::GameState, ui::icon::ItemIcons,
     voxel_material::BlockTiles,
 };
 
@@ -336,6 +336,7 @@ fn take_entities(
     mut materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut looks: ResMut<Looks>,
     icons: Option<Res<ItemIcons>>,
+    content: Option<Res<Content>>,
 ) {
     let (now, elapsed) = (time.elapsed_secs_f64(), time.delta_secs_f64());
     for FromServer(message) in messages.read() {
@@ -361,8 +362,13 @@ fn take_entities(
                     DespawnOnExit(GameState::Playing),
                 ));
                 if let (Some(meshes), Some(materials)) = (&mut meshes, &mut materials)
-                    && let Some((mesh, mut material)) =
-                        looks.of(*kind, meshes, materials, icons.as_deref())
+                    && let Some((mesh, mut material)) = looks.of(
+                        *kind,
+                        meshes,
+                        materials,
+                        icons.as_deref(),
+                        content.as_deref(),
+                    )
                 {
                     // Each item its own, lit by where it lies.
                     if matches!(kind, Kind::Item(_) | Kind::Carried(_))
@@ -443,6 +449,7 @@ impl Looks {
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
         icons: Option<&ItemIcons>,
+        content: Option<&Content>,
     ) -> Option<(Handle<Mesh>, Handle<StandardMaterial>)> {
         match kind {
             Kind::Player => Some(
@@ -458,6 +465,9 @@ impl Looks {
             ),
             Kind::Item(item) | Kind::Carried(item) => {
                 let icon = icons?.get(item)?.clone();
+                let alpha_mode = content.map_or(AlphaMode::Mask(0.5), |content| {
+                    mesh::alpha_mode(content, item)
+                });
                 let mesh = if matches!(kind, Kind::Item(_)) {
                     self.flat.get_or_insert_with(|| {
                         meshes.add(
@@ -477,7 +487,7 @@ impl Looks {
                     .or_insert_with(|| {
                         materials.add(StandardMaterial {
                             base_color_texture: Some(icon),
-                            alpha_mode: AlphaMode::Mask(0.5),
+                            alpha_mode,
                             unlit: true,
                             // The fog's StandardMaterial falloff tints
                             // them red up close; they're small, and
@@ -504,7 +514,7 @@ fn dropped_model(
     tiles: &[Vec<u8>],
     item: ItemState,
 ) -> Option<(Mesh, Image, bool)> {
-    let (built, is_block) = crate::hand::mesh::item(content, tiles, item)?;
+    let (built, is_block) = mesh::item(content, tiles, item)?;
     let image = built.image();
     let mesh = if is_block {
         built
@@ -568,7 +578,7 @@ fn shape_items(
                 Mesh3d(mesh.clone()),
                 MeshMaterial3d(materials.add(StandardMaterial {
                     base_color_texture: Some(image.clone()),
-                    alpha_mode: AlphaMode::Mask(0.5),
+                    alpha_mode: mesh::alpha_mode(&content, item),
                     unlit: true,
                     // As the icons': the fog tints StandardMaterial red
                     // up close.

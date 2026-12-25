@@ -420,7 +420,9 @@ fn hold_the_item(
             base_color: tint,
             base_color_texture: Some(texture),
             unlit: true,
-            alpha_mode: AlphaMode::Mask(0.5),
+            alpha_mode: item.map_or(AlphaMode::Mask(0.5), |item| {
+                mesh::alpha_mode(&content, item)
+            }),
             fog_enabled: false,
             ..default()
         });

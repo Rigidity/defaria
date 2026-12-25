@@ -5,8 +5,9 @@
 //! show, each shaded by a fixed amount (top brightest) the way the world's
 //! sun would. Faces are drawn into a depth buffer with nearest-texel
 //! sampling, [`SUPERSAMPLE`]² samples a pixel, so any model works, slabs
-//! and other partial shapes included. An item with its own texture shows
-//! that tile, flat.
+//! and other partial shapes included. A translucent block's (glass, water)
+//! blend, so what's behind the icon shows through it as the world does
+//! through the block. An item with its own texture shows that tile, flat.
 //!
 //! Every function here is plain data in, pixels out: sRGB RGBA8, rows top
 //! first.
@@ -14,7 +15,7 @@
 use bevy::prelude::*;
 
 use crate::block_texture::TILE_SIZE;
-use defaria_core::content::{BakedFace, Content, ItemStateInfo};
+use defaria_core::content::{BakedFace, Content, ItemStateInfo, Render};
 
 /// Width and height of a block icon, in pixels: at least the icon's size
 /// on a scale-2 (retina) window, so it's only ever scaled down.
@@ -48,9 +49,10 @@ pub fn item_icon(content: &Content, item: &ItemStateInfo, tiles: &[Vec<u8>]) -> 
             };
         }
     } else if let Some(block) = item.block {
+        let state = content.state(block);
         return IconPixels {
             size: BLOCK_ICON_SIZE,
-            data: block_icon(&content.state(block).faces, tiles, BLOCK_ICON_SIZE),
+            data: block_icon(&state.faces, state.render, tiles, BLOCK_ICON_SIZE),
             flat: false,
         };
     }
@@ -92,14 +94,19 @@ pub fn shade(normal: Vec3) -> f32 {
 }
 
 /// Draws `faces` (a block state's baked faces) in isometric view, `size`
-/// pixels square. Faces turned away from the viewer are skipped; the rest
-/// go through a depth buffer, so any shape draws right.
-pub fn block_icon(faces: &[BakedFace], tiles: &[Vec<u8>], size: u32) -> Vec<u8> {
+/// pixels square, as `render` says. Faces turned away from the viewer are
+/// skipped; the rest go through a depth buffer, so any shape draws right,
+/// or, translucent, blend over the ones behind them.
+pub fn block_icon(faces: &[BakedFace], render: Render, tiles: &[Vec<u8>], size: u32) -> Vec<u8> {
     let samples = size * SUPERSAMPLE;
     let count = (samples * samples) as usize;
+    let see_through = render == Render::Translucent;
     // Linear, premultiplied RGBA per sample, and nearness.
     let mut color = vec![Vec4::ZERO; count];
     let mut depth = vec![f32::NEG_INFINITY; count];
+    // A translucent block's, before they're blended: every sample of every
+    // face, where it is and how near.
+    let mut layers: Vec<(usize, f32, Vec4)> = Vec::new();
     for face in faces {
         if face.normal.dot(toward_viewer()) <= 1e-4 || face.vertices.len() < 3 {
             continue;
@@ -117,20 +124,38 @@ pub fn block_icon(faces: &[BakedFace], tiles: &[Vec<u8>], size: u32) -> Vec<u8> 
         for i in 1..points.len() - 1 {
             let triangle = [points[0], points[i], points[i + 1]];
             fill_triangle(triangle, samples, |index, uv, near| {
-                if near < depth[index] - 1e-5 {
+                let texel = sample(tile, uv);
+                let rgb = Vec3::from_array(std::array::from_fn(|c| to_linear(texel[c])));
+                let rgb = rgb * brightness;
+                if see_through {
+                    let alpha = texel[3] as f32 / 255.0;
+                    layers.push((index, near, (rgb * alpha).extend(alpha)));
                     return;
                 }
-                let texel = sample(tile, uv);
-                if texel[3] < 128 {
+                if near < depth[index] - SAME_DEPTH || texel[3] < 128 {
                     return;
                 }
                 depth[index] = near;
-                let rgb = Vec3::from_array(std::array::from_fn(|c| to_linear(texel[c])));
-                color[index] = (rgb * brightness).extend(1.0);
+                color[index] = rgb.extend(1.0);
             });
         }
     }
+    blend(layers, &mut color);
     downsample(&color, size)
+}
+
+/// How near each other two samples are to count as in the same place.
+const SAME_DEPTH: f32 = 1e-5;
+
+/// Blends each sample's `layers` (its index, nearness and premultiplied
+/// color) over `color`, the farthest first. Those in the same place, along
+/// the edge two triangles share, count once.
+fn blend(mut layers: Vec<(usize, f32, Vec4)>, color: &mut [Vec4]) {
+    layers.sort_by(|a, b| (a.0.cmp(&b.0)).then(a.1.total_cmp(&b.1)));
+    layers.dedup_by(|b, a| a.0 == b.0 && b.1 - a.1 < SAME_DEPTH);
+    for (index, _, over) in layers {
+        color[index] = over + color[index] * (1.0 - over.w);
+    }
 }
 
 /// Calls `plot(sample index, uv, nearness)` for each sample center inside
@@ -249,7 +274,10 @@ mod tests {
     }
 
     fn icon_of(state: BlockState, tiles: &[Vec<u8>]) -> Vec<u8> {
-        block_icon(&fixture().state(state).faces, tiles, BLOCK_ICON_SIZE)
+        {
+            let state = fixture().state(state);
+            block_icon(&state.faces, state.render, tiles, BLOCK_ICON_SIZE)
+        }
     }
 
     /// Rows of the icon with any opaque pixel in them.
@@ -345,10 +373,56 @@ mod tests {
         ];
         let s = BLOCK_ICON_SIZE;
         for faces in [[quad(0.2, 0), quad(0.8, 1)], [quad(0.8, 1), quad(0.2, 0)]] {
-            let icon = block_icon(&faces, &tiles, s);
+            let icon = block_icon(&faces, Render::Opaque, &tiles, s);
             // The middle of the icon is covered by both; blue is nearer.
             assert_eq!(pixel(&icon, s, s / 2, s / 2)[..3], [0, 0, 255]);
         }
+    }
+
+    /// A translucent block's icon is as see-through as its texture, evenly
+    /// over each face; an opaque or cut-out block's is solid.
+    #[test]
+    fn a_translucent_block_shows_whats_behind_its_icon() {
+        let half = solid_tiles(|_| [255, 255, 255, 128]);
+        let s = BLOCK_ICON_SIZE;
+        // The top, south and east faces, each at two places.
+        let spots = [(2, 2), (2, 1), (1, 4), (1, 5), (3, 4), (3, 5)];
+        let alphas = |name: &str| {
+            let icon = icon_of(block(name), &half);
+            spots.map(|(x, y)| pixel(&icon, s, x * s / 4, y * s / 8)[3])
+        };
+        assert_eq!(alphas("glass"), [128; 6]);
+        assert_eq!(alphas("water"), [128; 6]);
+        assert_eq!(alphas("stone"), [255; 6]);
+        assert_eq!(alphas("leaves"), [255; 6]);
+        // Every pixel well inside a face is the same: no line where its two
+        // triangles meet, nor between faces.
+        let icon = icon_of(block("glass"), &half);
+        for y in s / 4..s * 3 / 4 {
+            for x in s / 4..s * 3 / 4 {
+                assert_eq!(pixel(&icon, s, x, y)[3], 128, "at {x}, {y}");
+            }
+        }
+    }
+
+    /// Where translucent faces overlap, the nearer blends over the farther,
+    /// whichever is drawn first; a clear texel shows what's behind it.
+    #[test]
+    fn translucent_faces_blend_back_to_front() {
+        let red = Vec4::new(0.5, 0.0, 0.0, 0.5);
+        let blue = Vec4::new(0.0, 0.0, 0.5, 0.5);
+        for layers in [
+            vec![(0, 0.1, red), (0, 0.4, blue), (1, 0.2, red)],
+            vec![(1, 0.2, red), (0, 0.4, blue), (0, 0.1, red)],
+        ] {
+            let mut color = [Vec4::ZERO; 3];
+            blend(layers, &mut color);
+            assert_eq!(color[0], Vec4::new(0.25, 0.0, 0.5, 0.75));
+            assert_eq!(color[1..], [red, Vec4::ZERO]);
+        }
+        let mut color = [Vec4::ZERO];
+        blend(vec![(0, 0.1, red), (0, 0.4, Vec4::ZERO)], &mut color);
+        assert_eq!(color, [red]);
     }
 
     #[test]
