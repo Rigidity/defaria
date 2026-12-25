@@ -38,7 +38,7 @@ fn inventory(app: &mut App) -> Inventory {
     players.single(app.world()).unwrap().clone()
 }
 
-fn hotbar(app: &mut App) -> Hotbar {
+pub(super) fn hotbar(app: &mut App) -> Hotbar {
     let mut players = app
         .world_mut()
         .query_filtered::<&Hotbar, With<LocalPlayer>>();
@@ -81,7 +81,7 @@ fn mine_at(app: &mut App, item: ItemState) -> Vec2 {
     entry_at(app, ListSource::Inventory(Owner::LocalPlayer), item)
 }
 
-fn hotbar_slot_at(app: &mut App, index: usize) -> Vec2 {
+pub(super) fn hotbar_slot_at(app: &mut App, index: usize) -> Vec2 {
     let mut slots = app.world_mut().query::<(&HotbarSlot, &UiGlobalTransform)>();
     slots
         .iter(app.world())
@@ -135,7 +135,7 @@ fn click(button: &str, at: Vec2) -> String {
 }
 
 /// Pressing at `from`, moving to `to` and letting go there.
-fn drag(button: &str, from: Vec2, to: Vec2) -> String {
+pub(super) fn drag(button: &str, from: Vec2, to: Vec2) -> String {
     format!(
         "cursor {} {}\nwait 1\npress {button}\nwait 1\ncursor {} {}\nwait 1\ncursor {} {}\nwait 1\nrelease {button}\nwait 2",
         from.x,

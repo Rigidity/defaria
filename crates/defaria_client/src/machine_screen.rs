@@ -28,17 +28,14 @@
 //! - **Moving items:** as in the inventory (see `inventory::gesture`):
 //!   left click on an entry of the player's inventory moves one into the
 //!   machine's input groups, Shift moves them all, right click half;
-//!   dragging one onto the machine moves them all (half with the right
+//!   dragging from the pack or hotbar moves them all (half with the right
 //!   button), into the slot group it's dropped on first, if it's dropped
 //!   on a slot (any group but a recipe machine's outputs). The same clicks on a machine's slot move its items to the
 //!   player. Moves never make or lose items, and keep to the player's
 //!   weight limit and the slots' sizes ([`super::exchange`]).
 
 use bevy::{
-    picking::{
-        events::{PointerClick, PointerDragDrop},
-        pointer::PointerButton,
-    },
+    picking::{events::PointerClick, pointer::PointerButton},
     prelude::*,
 };
 
@@ -60,6 +57,7 @@ use crate::{
 use defaria_core::{
     content::{BlockState, Content},
     game_mode::item_for_block,
+    inventory::ItemStack,
     machine::{
         Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks, exchange::input_groups,
     },
@@ -94,7 +92,6 @@ impl Plugin for MachineScreenPlugin {
             .register_type::<BurnBar>()
             .add_observer(click_machine_slot)
             .add_observer(click_player_entry)
-            .add_observer(drop_on_machine)
             .add_observer(tell_the_server_it_closed)
             .add_systems(
                 Update,
@@ -934,17 +931,17 @@ pub fn click_machine_slot(
     })));
 }
 
-/// Asks to move up to `count` of `entry`'s kind from the player into the
+/// Asks to move up to `count` of `stack`'s kind from the player into the
 /// machine whose screen is open: into slot group `first` first, if one's
 /// chosen.
 pub fn send_to_machine(
     to_server: &mut MessageWriter<ToServer>,
-    entry: &ListEntry,
+    stack: &ItemStack,
     count: u32,
     first: Option<usize>,
 ) {
     to_server.write(ToServer(ClientMessage::Transfer(Transfer::IntoMachine {
-        kind: entry.stack.clone(),
+        kind: stack.clone(),
         count,
         first,
     })));
@@ -974,47 +971,7 @@ pub fn click_player_entry(
         return;
     }
     let count = amount(entry.stack.count, click.button, shift(&keys));
-    send_to_machine(&mut to_server, entry, count, None);
-}
-
-/// An entry of the player's inventory dropped on the machine's half of the
-/// screen goes in: all of it, or half with the right button. Dropped on
-/// one of its slots, it goes into that slot's group first.
-pub fn drop_on_machine(
-    drop: On<PointerDragDrop>,
-    entries: Query<&ListEntry>,
-    panels: Query<(), With<MachinePanel>>,
-    machine_slots: Query<&MachineSlot>,
-    parents: Query<&ChildOf>,
-    screen: Option<Single<&MachineScreen>>,
-    mut to_server: MessageWriter<ToServer>,
-) {
-    // A drop bubbles up; only the node it landed on counts.
-    if drop.entity != drop.original_event_target() {
-        return;
-    }
-    let Ok(entry) = entries.get(drop.dropped) else {
-        return;
-    };
-    if entry.source != ListSource::Inventory(Owner::LocalPlayer) {
-        return;
-    }
-    let under: Vec<Entity> = std::iter::once(drop.entity)
-        .chain(parents.iter_ancestors(drop.entity))
-        .collect();
-    let on_machine = under.iter().any(|&entity| panels.contains(entity));
-    let group = under
-        .iter()
-        .find_map(|&entity| machine_slots.get(entity).ok().map(|slot| slot.group));
-    if !on_machine || screen.is_none() {
-        return;
-    }
-    let count = amount(
-        entry.stack.count,
-        drop.button,
-        drop.button == PointerButton::Primary,
-    );
-    send_to_machine(&mut to_server, entry, count, group);
+    send_to_machine(&mut to_server, &entry.stack, count, None);
 }
 
 #[cfg(test)]

@@ -1,0 +1,28 @@
+# Drag all 32 sand from shortcut 4 onto an unpowered machine. The binding stays.
+mods test-mods
+camera 64.5 70.5 92.5 0 0
+settle
+fill 60 66 84 68 74 92 air
+fill 64 70 89 64 70 89 electric_furnace[facing=south]
+wait 4
+hold MouseLeft 1
+wait 1
+hold MouseRight 1
+wait 5
+cursor 580 676
+wait 2
+press MouseLeft
+wait 2
+cursor 560 455
+wait 2
+cursor 490 214
+wait 2
+release MouseLeft
+wait 4
+cursor 340 300
+wait 3
+inspect Slots
+inspect Inventory
+inspect Hotbar
+screenshot target/scenarios/hotbar-transfer/sand.png
+wait 1

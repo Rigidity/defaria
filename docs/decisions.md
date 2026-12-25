@@ -3278,8 +3278,10 @@ for big groups, scrolling only past what fits).
 machine's type takes it, even one this machine can't run, or one whose
 other inputs aren't there, so a furnace can still hold something it
 never starts on. Machines without recipes take anything in every group.
-A machine's slots can't be
-dragged, nor bound to the hotbar with the number keys. Fluid and energy
+Dragging between a machine and the pack or hotbar moves the carried
+stack, half with the right button. A hotbar shortcut stays bound when
+putting items in, even on a refused transfer. Dragging out onto the bar
+also binds the item. Number keys don't bind machine slots. Fluid and energy
 can't be moved by hand (no buckets or batteries in slots). One generated
 row is fine for a few groups but doesn't suit a machine with many (it
 wraps onto more lines, and scrolls once those don't fit), and a mod
@@ -3289,8 +3291,7 @@ beyond system order.
 
 **What should replace it.** Slot filters in the definition, for
 machines without recipes and for inputs narrower than their recipes;
-dragging
-and number keys on machine slots; item containers of fluid and energy;
+number keys on machine slots; item containers of fluid and energy;
 optional UI layouts in mod files (or from scripts, #118) that map onto
 the same widgets; and a single "use" event with a priority order once
 the wrench and block scripts need it.
