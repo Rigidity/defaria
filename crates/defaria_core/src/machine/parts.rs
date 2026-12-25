@@ -232,12 +232,24 @@ pub struct Burning {
     pub total: u32,
     /// Heat of this fire and the energy still in its buffer.
     pub heat: u32,
+    /// Uncredited fraction of one burn tick in a small buffer.
+    #[serde(skip)]
+    pub pending: u64,
     /// Cooler fires interrupted by hotter jobs, in increasing heat order.
     #[serde(skip)]
     pub paused: Vec<PausedFire>,
 }
 
 impl Burning {
+    /// Empty, extinguished fires cannot start even a free first tick.
+    pub fn available_heat(&self, stored: u64) -> u32 {
+        if self.is_lit() || stored > 0 || self.pending > 0 {
+            self.heat
+        } else {
+            0
+        }
+    }
+
     /// Whether it has fuel burning.
     pub fn is_lit(&self) -> bool {
         self.left > 0
@@ -267,6 +279,9 @@ impl BlockEntityPart for Burning {
 
     fn save(&self, _: &Content) -> Value {
         let mut table = BTreeMap::new();
+        if self.pending > 0 {
+            table.insert("pending".into(), Value::Int(self.pending as i64));
+        }
         if self.is_lit() || self.heat > 0 {
             table.insert("left".into(), Value::Int(self.left.into()));
             table.insert("total".into(), Value::Int(self.total.into()));
@@ -308,6 +323,11 @@ impl BlockEntityPart for Burning {
             if version == 2 {
                 fire.heat = number(table, "heat")?;
             }
+        }
+        if version == 2
+            && let Some(pending) = table.get("pending")
+        {
+            fire.pending = u64::try_from(pending.as_int()?).ok()?;
         }
         if version == 2
             && let Some(Value::List(saved)) = table.get("paused")

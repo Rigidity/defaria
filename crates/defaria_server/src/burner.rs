@@ -148,6 +148,16 @@ pub(crate) fn burn(
     demand: Option<Demand>,
 ) -> u64 {
     let required = demand.unwrap_or_default().heat;
+    if burning.pending > 0 {
+        let credited = energy.fill(burning.pending);
+        burning.pending -= credited;
+        if credited > 0
+            && demand.is_none_or(|d| d.heat <= burning.heat && d.payment <= energy.stored)
+        {
+            return 0;
+        }
+    }
+    let needs_partial = demand.is_some_and(|d| d.payment > energy.stored);
     if burning.heat < required || !burning.is_lit() {
         let Some(demand) = demand else { return 0 };
         // Spend a sufficient buffer before lighting a new item. When a
@@ -184,17 +194,17 @@ pub(crate) fn burn(
         else {
             return 0;
         };
-        if heat > burning.heat && (burning.is_lit() || energy.stored > 0) {
+        if heat > burning.heat && (burning.is_lit() || energy.stored > 0 || burning.pending > 0) {
             // A hotter replacement cannot upgrade even a fraction of
             // a payment left over from ordinary fuel.
             burning.paused.push(PausedFire {
                 left: burning.left,
                 total: burning.total,
                 heat: burning.heat,
-                stored: energy.stored,
+                stored: energy.stored + std::mem::take(&mut burning.pending),
             });
             energy.stored = 0;
-        } else if energy.room() < per_tick(burns.power, 0) {
+        } else if energy.room() < per_tick(burns.power, 0) && !needs_partial {
             return 0;
         }
         group.take(index, 1);
@@ -204,10 +214,12 @@ pub(crate) fn burn(
         burning.heat = heat;
     }
     let gain = next_share(burns, burning);
-    if energy.room() < gain {
+    // An outstanding payment may need less than a full tick to
+    // complete it. Keep the change until there is room again.
+    if energy.room() < gain && !needs_partial {
         return 0;
     }
-    energy.fill(gain);
+    burning.pending += gain - energy.fill(gain);
     burning.left -= 1;
     gain
 }

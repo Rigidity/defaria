@@ -307,27 +307,10 @@ fn a_hearth_burns_while_it_smelts() {
     let mut progress = RecipeProgress::new(state("hearth"), content()).unwrap();
     // Nothing to smelt: the fuel stays.
     hearth.put("fuel", kindling(), 5);
-    let mut holdings = Holdings::default();
-    for _ in 0..200 {
-        let wants = demand(content(), Some(&progress)).is_some();
-        hearth.burn(1, wants);
-        holdings.slots = Some(hearth.slots.clone());
-        holdings.energy = Some(hearth.energy);
-        step(content(), &mut progress, &mut holdings, &mut 0);
-        hearth.slots = holdings.slots.clone().unwrap();
-        hearth.energy = holdings.energy.unwrap();
-    }
+    advance(&mut hearth, &mut progress, 200);
     assert_eq!(hearth.fuel(), 5);
     hearth.put("input", ore(), 2);
-    for _ in 0..400 {
-        let wants = demand(content(), Some(&progress)).is_some();
-        hearth.burn(1, wants);
-        holdings.slots = Some(hearth.slots.clone());
-        holdings.energy = Some(hearth.energy);
-        step(content(), &mut progress, &mut holdings, &mut 0);
-        hearth.slots = holdings.slots.clone().unwrap();
-        hearth.energy = holdings.energy.unwrap();
-    }
+    advance(&mut hearth, &mut progress, 400);
     let output = hearth.slots.group("output").unwrap().slots[0].clone();
     assert_eq!(output, Some(ItemStack::new(ingot(), 1)));
     assert_eq!(hearth.fuel(), 0);
@@ -778,4 +761,45 @@ fn heat_does_not_reorder_electricity_requests() {
     };
     assert!(!step(content(), &mut progress, &mut holdings, &mut 0));
     assert_eq!(progress.energy_need(content()), 25);
+}
+
+#[test]
+fn a_partial_burn_payment_survives_a_reload() {
+    let mut h = Held::new("hearth");
+    h.energy.capacity = 25;
+    h.energy.stored = 5;
+    h.burning.heat = 1;
+    h.burning.paused.push(PausedFire {
+        left: 1,
+        total: 20,
+        stored: 0,
+        heat: 0,
+    });
+    let tick = |h: &mut Held| {
+        burn(
+            content(),
+            &h.burns,
+            &mut h.burning,
+            &mut h.slots,
+            &mut h.energy,
+            Some(Demand {
+                payment: 25,
+                heat: 0,
+            }),
+        )
+    };
+    assert_eq!(tick(&mut h), 25);
+    assert_eq!(h.energy.drain(25), 25);
+    assert_eq!(h.burning.pending, 5);
+    h.burning = Burning::load(
+        &h.burning.save(content()),
+        Burning::VERSION,
+        state("hearth"),
+        content(),
+    )
+    .unwrap();
+    assert_eq!(tick(&mut h), 0);
+    assert_eq!(h.energy.stored, 5);
+    assert_eq!(h.burning.pending, 0);
+    assert_eq!(h.burning.available_heat(0), 0);
 }

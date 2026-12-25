@@ -341,7 +341,7 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
                 buffer,
                 demand(content, recipe.as_ref()),
             ) > 0;
-            holdings.heat = Some(burning.heat);
+            holdings.heat = Some(burning.available_heat(buffer.stored));
             holdings.queued_heat = Holdings::available_fuel(content, burns, slots, burning);
         }
         if let Some(buffer) = &mut holdings.energy {

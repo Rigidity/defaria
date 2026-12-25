@@ -128,9 +128,9 @@ impl Holdings {
     fn waiting_for(&self, recipe: &Recipe, cost: u64) -> Option<RecipeStatus> {
         let short = self.stored() < cost;
         if recipe.min_heat > 0
-            && self
-                .heat
-                .is_some_and(|level| level < recipe.min_heat || short)
+            && self.heat.is_some_and(|level| {
+                level < recipe.min_heat || short || (cost == 0 && self.stored() == 0)
+            })
         {
             return Some(RecipeStatus::NeedsHeat(recipe.min_heat));
         }
@@ -179,7 +179,8 @@ pub fn run_recipes(
             slots: slots.as_deref().cloned(),
             tanks: tanks.as_deref().cloned(),
             energy: energy.as_deref().copied(),
-            heat: burning.map(|fire| fire.heat),
+            heat: burning
+                .map(|fire| fire.available_heat(energy.as_deref().map_or(0, |b| b.stored))),
             queued_heat: burning
                 .zip(slots.as_deref())
                 .and_then(|(fire, slots)| {
