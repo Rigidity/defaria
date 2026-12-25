@@ -6,11 +6,14 @@ use bevy::{math::DVec2, prelude::*};
 use defaria_client::{
     map::{
         WORLD_MAPS,
-        draw::MapView,
+        draw::{HeldAtEdge, MapView, OnMap},
+        markers::InWorld,
         minimap::Minimap,
-        screen::{MapCanvas, MapPointerText},
+        screen::{MapCanvas, MapPointerText, MapScreen},
         store::WorldMap,
         tile::{TILE_SIZE, Top},
+        waypoint_editor::WaypointEditor,
+        waypoints::{Waypoint, Waypoints},
     },
     quest_screen::QuestHud,
     readouts::HudCorner,
@@ -24,6 +27,7 @@ use defaria_core::{
     testing::temp_folder,
 };
 
+use super::menus::{click, count};
 use crate::headless::{Script, run_more, settle, test_game};
 
 const HOME: &str = "fixture:home";
@@ -279,4 +283,166 @@ fn the_map_screen_is_dragged_and_zoomed() {
     // It's of this planet, so going to another closes it.
     go_to(&mut app, MASSES);
     assert_eq!(view(&mut app), None);
+}
+
+/// P marks where the player is; a click on the map marks the land there,
+/// and one on a waypoint changes it. They're each planet's own, and come
+/// back with the world.
+#[test]
+fn waypoints_are_marked_changed_and_kept_by_planet() {
+    let folder = temp_folder("waypoints-e2e").join("world");
+    let play = || {
+        let mut app = test_game(Script::parse("wait 1").unwrap());
+        app.insert_resource(WorldFolder(folder.clone()))
+            .insert_resource(DataFolder(folder.with_extension("data")));
+        settle(&mut app);
+        run_more(&mut app, EXPLORED);
+        app
+    };
+    let waypoints = |app: &App| -> Vec<Waypoint> {
+        let waypoints = app.world().resource::<Waypoints>();
+        waypoints
+            .iter()
+            .map(|(_, waypoint)| waypoint.clone())
+            .collect()
+    };
+    let markers = |app: &mut App| {
+        let mut markers = app.world_mut().query::<&InWorld>();
+        markers.iter(app.world()).count()
+    };
+    let mut app = play();
+    run_more(
+        &mut app,
+        "camera 40.5 90 -12.5 0 0\nhold MouseLeft 1\nwait 2\nhold KeyP 1\nwait 3\n\
+         type Home\nwait 3\nhold Enter 1\nwait 3",
+    );
+    let marked = waypoints(&app);
+    assert_eq!(marked.len(), 1, "{marked:?}");
+    // The camera's the eyes; what's marked is at the feet.
+    assert_eq!(
+        (marked[0].name.as_str(), marked[0].at),
+        ("Home", [40, 88, -13])
+    );
+    assert_eq!(markers(&mut app), 1);
+    // It shows over its place, and not behind the player.
+    let seen = |app: &mut App| {
+        let mut markers = (app.world_mut()).query_filtered::<&InheritedVisibility, With<InWorld>>();
+        markers.single(app.world()).unwrap().get()
+    };
+    run_more(&mut app, "camera 40.5 90 10.5 0 0\nwait 3");
+    assert!(seen(&mut app), "it's straight ahead");
+    run_more(&mut app, "camera 40.5 90 10.5 180 0\nwait 3");
+    assert!(!seen(&mut app), "it's behind");
+    run_more(&mut app, "camera 40.5 90 -12.5 0 0\nwait 3");
+    settle(&mut app);
+    run_more(&mut app, EXPLORED);
+
+    // On the map, somewhere else, with no name typed.
+    run_more(
+        &mut app,
+        "hold KeyM 1\nwait 3\ncursor 600 310\nwait 2\nhold MouseLeft 1\nwait 3\n\
+         hold Enter 1\nwait 3",
+    );
+    let marked = waypoints(&app);
+    assert_eq!(marked.len(), 2);
+    assert_eq!(marked[1].name, "Waypoint 1");
+    let [x, y, z] = marked[1].at;
+    assert!(x < 40 && z < -13, "up and left of the player: {x} {z}");
+    let land = top(&app, x, z).expect("the land there's explored");
+    assert_eq!(y, i32::from(land.height) + 1);
+
+    // The pointer's on it still: a click opens it, not a new one.
+    run_more(
+        &mut app,
+        "hold MouseLeft 1\nwait 3\ntype !\nwait 3\nhold Enter 1\nwait 3",
+    );
+    let changed = waypoints(&app);
+    assert_eq!(changed.len(), 2);
+    assert_eq!(changed[1].name, "Waypoint 1!");
+    assert_eq!(changed[1].at, marked[1].at);
+
+    // The setting turns off all but the map screen's.
+    let on_maps = |app: &mut App| {
+        let mut held = app.world_mut().query::<(&OnMap, Has<HeldAtEdge>)>();
+        let held = held.iter(app.world()).map(|(_, held)| held);
+        let (minimap, screen): (Vec<_>, Vec<_>) = held.partition(|held| *held);
+        // The player's arrow is on each map too.
+        (minimap.len(), screen.len())
+    };
+    let (minimap, screen) = on_maps(&mut app);
+    assert_eq!(minimap, 2);
+    (app.world_mut().resource_mut::<PlayerSettings>().0).show_waypoints = false;
+    run_more(&mut app, "wait 2");
+    assert_eq!(markers(&mut app), 0);
+    assert_eq!(on_maps(&mut app), (0, screen));
+    (app.world_mut().resource_mut::<PlayerSettings>().0).show_waypoints = true;
+    run_more(&mut app, "wait 2");
+    assert_eq!(on_maps(&mut app), (minimap, screen));
+
+    // Escape goes back from a waypoint to the map, changing nothing.
+    let screens = |app: &mut App| (count::<MapScreen>(app), count::<WaypointEditor>(app));
+    run_more(&mut app, "hold MouseLeft 1\nwait 3\ntype ?\nwait 3");
+    assert_eq!(screens(&mut app), (1, 1));
+    run_more(&mut app, "hold Escape 1\nwait 3");
+    assert_eq!(screens(&mut app), (1, 0));
+    assert_eq!(waypoints(&app), changed);
+    run_more(&mut app, "hold Escape 1\nwait 3");
+    assert_eq!(screens(&mut app), (0, 0));
+
+    // One being made goes with the planet it's on.
+    run_more(&mut app, "hold KeyP 1\nwait 3");
+    assert_eq!(screens(&mut app), (0, 1));
+    go_to(&mut app, MASSES);
+    assert_eq!(screens(&mut app), (0, 0));
+    assert_eq!(waypoints(&app), []);
+    go_to(&mut app, HOME);
+    assert_eq!(waypoints(&app), changed);
+    drop(app);
+    assert_eq!(waypoints(&play()), changed);
+}
+
+/// The editor's buttons do as they say, and the name can still be typed
+/// after clicking one.
+#[test]
+fn a_waypoint_is_changed_with_the_editors_buttons() {
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    settle(&mut app);
+    let waypoints = |app: &App| -> Vec<Waypoint> {
+        let waypoints = app.world().resource::<Waypoints>();
+        (waypoints.iter().map(|(_, waypoint)| waypoint.clone())).collect()
+    };
+    run_more(
+        &mut app,
+        "camera 40.5 90 -12.5 0 0\nhold MouseLeft 1\nwait 2\nhold KeyP 1\nwait 3",
+    );
+    click(&mut app, "Cancel waypoint");
+    assert_eq!(count::<WaypointEditor>(&mut app), 0);
+    assert_eq!(waypoints(&app), []);
+
+    run_more(&mut app, "hold KeyP 1\nwait 3");
+    click(&mut app, "Waypoint colour 5");
+    click(&mut app, "Waypoint shown");
+    run_more(&mut app, "type Lake\nwait 3");
+    click(&mut app, "Save waypoint");
+    assert_eq!(count::<WaypointEditor>(&mut app), 0);
+    let lake = Waypoint {
+        name: "Lake".into(),
+        at: [40, 88, -13],
+        color: 4,
+        shown: false,
+    };
+    assert_eq!(waypoints(&app), [lake]);
+    let mut in_world = app.world_mut().query::<&InWorld>();
+    assert_eq!(in_world.iter(app.world()).count(), 0, "it's hidden");
+
+    // Hidden, it's on the map all the same, to change or remove.
+    run_more(&mut app, "hold KeyM 1\nwait 5");
+    // The bar's over the map: clicking it marks nothing.
+    click(&mut app, "Centre on me");
+    assert_eq!(count::<WaypointEditor>(&mut app), 0);
+    click(&mut app, "Lake");
+    assert_eq!(count::<WaypointEditor>(&mut app), 1);
+    click(&mut app, "Remove waypoint");
+    assert_eq!(count::<WaypointEditor>(&mut app), 0);
+    assert_eq!(waypoints(&app), []);
 }

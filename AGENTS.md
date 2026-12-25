@@ -887,7 +887,11 @@ relative path.
   `draw.rs` anything with a `MapView`, which only moves the tiles'
   images: the minimap (`minimap.rs`) and the map screen (M,
   `screen.rs`). Past what's explored it shows distant land
-  (`distant.rs`). It points nothing out: what's to be found is for players to find.
+  (`distant.rs`). `waypoints.rs` is the places the player has marked
+  (`Waypoints`, a file beside the tiles), made and changed in
+  `waypoint_editor.rs` (P, or a click on the map screen) and shown on the
+  maps and in the world by `markers.rs`. It points nothing out itself:
+  what's to be found is for players to find.
 - Clues: `crates/defaria_core/src/content/clue.rs` bakes `clues/` in a
   mod (with the blocks reading finds each in, the items analysing does,
   and their links); `crates/defaria_core/src/clue.rs` is a player's

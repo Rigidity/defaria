@@ -1,0 +1,48 @@
+# Waypoints: P marks where the player is, a click on the map marks a
+# place there, and they show on both maps and in the world, with their
+# names near the crosshair.
+# Run: cargo headless scenarios/waypoints.txt
+camera 64 90 92 0 -20              # the start, from above
+wait 5
+settle
+wait 200
+hold MouseLeft 1                   # lock the cursor, playing
+hold KeyP 1
+wait 5
+type Lookout
+wait 5
+screenshot target/scenarios/waypoints/0-new.png
+wait 1
+hold Enter 1
+wait 5
+camera 64 90 132 0 -5              # behind it, looking back at it
+wait 60
+screenshot target/scenarios/waypoints/1-in-the-world.png
+wait 1
+hold KeyM 1
+wait 60
+cursor 800 300
+wait 2
+hold MouseLeft 1                   # mark a place on the map
+wait 5
+type The hill
+wait 2
+hold Enter 1
+wait 5
+screenshot target/scenarios/waypoints/2-on-the-map.png
+wait 1
+hold MouseLeft 1                   # and change it
+wait 5
+screenshot target/scenarios/waypoints/3-changing.png
+wait 1
+hold Escape 1                      # back to the map
+wait 5
+hold Escape 1                      # and to the world
+wait 5
+camera 64 90 132 -40 -5            # both in view
+wait 60
+screenshot target/scenarios/waypoints/4-both.png
+wait 1
+timing
+wait 120
+timing

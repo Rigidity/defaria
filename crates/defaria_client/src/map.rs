@@ -12,18 +12,23 @@
 //!   where the player has it on, fainter ([`distant`]).
 //! - Anything shows it with a [`MapView`] ([`draw`]): the [`minimap`], and
 //!   the map [`screen`] (M).
+//! - On it are the places the player has marked ([`waypoints`]), which
+//!   show in the world too ([`markers`]).
 //!
-//! It shows land and nothing else: it doesn't point out what's on it,
-//! which players are to find for themselves.
+//! It shows land and what the player marks: it doesn't point out what's
+//! on the land, which players are to find for themselves.
 
 pub mod distant;
 pub mod draw;
 pub mod explore;
+pub mod markers;
 pub mod minimap;
 pub mod screen;
 pub mod store;
 pub mod surface;
 pub mod tile;
+pub mod waypoint_editor;
+pub mod waypoints;
 
 use std::path::{Path, PathBuf};
 
@@ -39,14 +44,16 @@ use defaria_core::{
 
 use crate::{
     connecting::ConnectStatus,
+    fly_camera::place_the_camera,
     net::{ChunksOfVisit, FromServer, ReceiveSystems},
     session::GameState,
-    ui::typing,
+    ui::{playing, typing},
 };
 use distant::DistantMap;
 use draw::{MapImages, MapView};
 use explore::Exploring;
 use store::WorldMap;
+use waypoints::Waypoints;
 
 /// In a world's folder, its maps in single player.
 pub const WORLD_MAPS: &str = "map";
@@ -67,6 +74,10 @@ impl Plugin for MapPlugin {
             .register_type::<minimap::Minimap>()
             .register_type::<minimap::PlayerArrow>()
             .register_type::<draw::OnMap>()
+            .register_type::<draw::HeldAtEdge>()
+            .register_type::<markers::WaypointMarker>()
+            .register_type::<markers::InWorld>()
+            .register_type::<waypoint_editor::WaypointEditor>()
             .register_type::<screen::MapScreen>()
             .register_type::<screen::MapCanvas>()
             .register_type::<screen::MapBar>()
@@ -77,7 +88,11 @@ impl Plugin for MapPlugin {
             .init_resource::<MapImages>()
             .init_resource::<DistantMap>()
             .init_resource::<screen::MapZoom>()
-            .add_systems(Startup, minimap::spawn_minimap)
+            .init_resource::<Waypoints>()
+            .add_systems(
+                Startup,
+                (minimap::spawn_minimap, markers::spawn_world_markers),
+            )
             .add_systems(
                 PreUpdate,
                 (
@@ -96,11 +111,19 @@ impl Plugin for MapPlugin {
                     explore::explore.run_if(chunks_are_the_maps),
                     distant::map_distant_land,
                     screen::toggle_map.run_if(not(typing)),
+                    waypoint_editor::mark_where_the_player_is
+                        .run_if(playing)
+                        .run_if(not(typing)),
+                    waypoint_editor::save_on_enter,
+                    waypoint_editor::focus_the_name,
+                    waypoint_editor::show_the_choices,
+                    waypoints::say_what_went_wrong,
                 )
                     .chain()
                     .run_if(in_state(GameState::Playing)),
             )
-            // Once the player has moved, in time for this frame's layout.
+            // Once the player and the camera have moved, in time for this
+            // frame's layout.
             .add_systems(
                 PostUpdate,
                 (
@@ -109,9 +132,12 @@ impl Plugin for MapPlugin {
                     screen::say_where_the_pointer_is,
                     draw::add_sheets,
                     draw::show_maps,
+                    markers::make_markers,
                     draw::place_on_maps,
+                    markers::place_in_the_world,
                 )
                     .chain()
+                    .after(place_the_camera)
                     .before(bevy::ui::UiSystems::Prepare)
                     .before(VisibilitySystems::VisibilityPropagate),
             )
@@ -151,6 +177,7 @@ fn open_the_planets_map(
     mut of: ResMut<MapOf>,
     mut map: ResMut<WorldMap>,
     mut images: ResMut<MapImages>,
+    mut waypoints: ResMut<Waypoints>,
     status: Option<Res<ConnectStatus>>,
     world: Option<Res<WorldFolder>>,
     data: Option<Res<DataFolder>>,
@@ -164,8 +191,10 @@ fn open_the_planets_map(
                 status.as_deref(),
                 world.as_ref().map(|folder| folder.0.as_path()),
                 data.as_ref().map(|folder| folder.0.as_path()),
-            );
-            map.go_to(folder.map(|folder| folder.join(planet_folder_name(id))));
+            )
+            .map(|folder| folder.join(planet_folder_name(id)));
+            *waypoints = Waypoints::open(folder.as_deref());
+            map.go_to(folder);
             images.forget();
         }
         of.0 = Some((id.clone(), *visit));
@@ -190,8 +219,10 @@ fn close_the_map(
     mut images: ResMut<MapImages>,
     mut exploring: ResMut<Exploring>,
     mut distant: ResMut<DistantMap>,
+    mut waypoints: ResMut<Waypoints>,
 ) {
     map.save_now();
+    *waypoints = Waypoints::default();
     *map = WorldMap::default();
     of.0 = None;
     images.forget();
@@ -222,6 +253,7 @@ mod tests {
                 .init_resource::<WorldMap>()
                 .init_resource::<MapImages>()
                 .init_resource::<ChunksOfVisit>()
+                .init_resource::<Waypoints>()
                 .add_message::<FromServer>()
                 .add_systems(Update, open_the_planets_map);
             let theirs = |app: &mut App| {

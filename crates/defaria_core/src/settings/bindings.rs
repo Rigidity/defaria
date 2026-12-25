@@ -47,6 +47,8 @@ pub enum Action {
     Quests,
     Journal,
     Map,
+    /// Mark where the player is on the map.
+    Waypoint,
     Chat,
     /// Open the chat line with a `/` typed, for a command.
     Command,
@@ -74,7 +76,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, in the order the Controls screen lists them.
-    pub const ALL: [Action; 29] = [
+    pub const ALL: [Action; 30] = [
         Action::Forward,
         Action::Back,
         Action::Left,
@@ -91,6 +93,7 @@ impl Action {
         Action::Quests,
         Action::Journal,
         Action::Map,
+        Action::Waypoint,
         Action::Chat,
         Action::Command,
         Action::GameMode,
@@ -138,6 +141,7 @@ impl Action {
             Action::Quests => "Quests",
             Action::Journal => "Journal",
             Action::Map => "Map",
+            Action::Waypoint => "Mark a waypoint",
             Action::Chat => "Chat",
             Action::Command => "Command",
             Action::GameMode => "Creative/survival",
@@ -174,6 +178,7 @@ impl Action {
             Action::Quests => Key(KeyCode::KeyJ),
             Action::Journal => Key(KeyCode::KeyL),
             Action::Map => Key(KeyCode::KeyM),
+            Action::Waypoint => Key(KeyCode::KeyP),
             Action::Chat => Key(KeyCode::KeyT),
             // Whichever key types a slash on the player's layout.
             Action::Command => Typed('/'),

@@ -51,7 +51,7 @@ pub use button::{UiButton, button, button_node};
 pub use fluid::{NO_FLUID, fluid_color, fluid_name, format_fluid};
 pub use icon::ItemIcon;
 pub use pointer::{DRAG_DISTANCE, PointerTravel, UiPointer};
-pub use screen::{UiScreen, playing};
+pub use screen::{OverOtherScreens, UiScreen, playing};
 pub use scroll::scroll_panel;
 pub use slot::{ItemSlot, OwnTooltip, SlotFluid, item_slot};
 pub use text_field::{TextField, text_field, text_field_holding, typing};

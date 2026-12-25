@@ -36,6 +36,7 @@ world/
   map/
     defaria.home/      the player's map of each planet, in single player
       t.0.-1.dfm       (see "The map" below)
+      waypoints.json5  the places they've marked there
 ```
 
 A world holds several planets: every planet the loaded mods define
@@ -471,7 +472,7 @@ player), until it's fixed.
 
 `settings.json5`: the player's settings, read as the game starts and
 written whenever they change (the pause menu's volume, music, distant
-land, tool switching, HUD readouts and minimap, and the Controls screen's bindings). Left out, a
+land, tool switching, HUD readouts, minimap and waypoints, and the Controls screen's bindings). Left out, a
 setting is its default; a file that doesn't parse is reported, and the
 defaults are used (and written over it at the next change). It has no
 format version: settings are added with defaults.
@@ -493,6 +494,7 @@ format version: settings are added with defaults.
   show_coordinates: true,  // the voxel the player's feet are in,
   show_direction: true,    // and the nearest of eight compass directions
   show_minimap: true,      // the HUD's minimap
+  show_waypoints: true,    // waypoints in the world and on the minimap
   bindings: {              // the actions rebound; the rest are the defaults
     jump: "KeyV",          // a KeyCode name (either side's Shift, Ctrl, Alt
     use: "MouseMiddle",    // or Super is the Left one), MouseLeft, MouseRight,
@@ -503,8 +505,8 @@ format version: settings are added with defaults.
 
 The actions are `forward`, `back`, `left`, `right`, `jump` (twice
 quickly: fly), `sneak`, `sprint`, `noclip`, `mine`, `use`, `drop`,
-`inventory`, `recipe_book`, `quests`, `journal`, `map`, `chat`, `command`,
-`game_mode`, `pause` and `hotbar_1` to `hotbar_9`
+`inventory`, `recipe_book`, `quests`, `journal`, `map`, `waypoint`, `chat`,
+`command`, `game_mode`, `pause` and `hotbar_1` to `hotbar_9`
 (`defaria_core::settings::bindings`). An unknown action or key is an
 error, as above; a function key, Enter, left click for `pause` or an
 action's default isn't kept. A single letter or digit is that key
@@ -594,8 +596,8 @@ folder, `map/<planet>/`; on a server, in the data folder,
 `maps/<the server's key fingerprint>/<planet>/`, so a server keeps its map
 when its address changes, and two players of one install share it. Planets'
 folders are named as they are in `planets/`. A world kept in memory keeps
-its map there too. Deleting the folder forgets what was explored, and
-nothing else.
+its map there too. Deleting the folder forgets what was explored and
+the player's waypoints, and nothing else.
 
 A file `t.<x>.<z>.dfm` is a tile of 128×128 columns of blocks, column
 `128x..128(x+1)` by `128z..128(z+1)`:
@@ -617,6 +619,26 @@ planet or the world, each through a temporary file: in the background, but
 as the world's left or the game stops. One that can't be made
 sense of is reported, and starts empty; one of a newer format, or that
 can't be read, is left alone and isn't written over.
+
+`waypoints.json5` is the places the player has marked on the planet,
+written as they change:
+
+```json5
+{
+  format: 1,
+  waypoints: [
+    {
+      name: "Home",      // at most 32 characters
+      at: [120, 71, -8], // the block it marks
+      color: 3,          // which of the theme's eight, from 0
+      shown: true,       // in the world and on the minimap; one that isn't
+    },                   // is on the map screen alone
+  ],
+}
+```
+
+One that can't be made sense of, or of another format, is reported and
+left alone; what's marked then lasts until the player leaves the planet.
 
 ## Chunks and regions
 
