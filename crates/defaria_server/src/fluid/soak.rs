@@ -396,7 +396,8 @@ impl Land<'_, '_, '_, '_, '_> {
                 let first = now.min(depth).saturating_sub(before);
                 // And what it lacks of that since, if somebody took it.
                 let since = now.saturating_sub(before) - first;
-                first + since.min(depth.saturating_sub(held + first))
+                let more = first + since.min(depth.saturating_sub(held + first));
+                more.min(self.share(pos, depth, hollows))
             }
             Some(Rest::Film) if wetter => film.saturating_sub(1).saturating_sub(held),
             _ => 0,
@@ -406,6 +407,18 @@ impl Land<'_, '_, '_, '_, '_> {
             return 0;
         }
         more.min(u32::from(FULL_FLUID).saturating_sub(held)) as u16
+    }
+
+    /// The most that each voxel of this chunk in the hollow at `pos` may be
+    /// given: an even share of what fills the whole of it to `depth`.
+    fn share(&self, pos: IVec3, depth: u32, hollows: &HollowSearch) -> u32 {
+        let Some(hollow) = hollows.at(pos) else {
+            return 0;
+        };
+        let here = |&&at: &&IVec3| ChunkCoord::split(at).0 == self.coord;
+        let here = hollow.floor.iter().filter(here).count() as u32;
+        let lacks = (depth * hollow.floor.len() as u32).saturating_sub(hollow.held);
+        lacks / here.max(1)
     }
 
     /// Leaves `more` rain at `pos`.

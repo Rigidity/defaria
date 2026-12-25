@@ -22,6 +22,15 @@ pub enum Rest {
     Hollow,
 }
 
+/// A hollow, as it was when it was found.
+#[derive(Debug)]
+pub struct Hollow {
+    /// The voxels of its floor.
+    pub floor: Vec<IVec3>,
+    /// How much of the fluid they held together.
+    pub held: u32,
+}
+
 /// Looks for hollows of one fluid, remembering what it's found: every
 /// voxel of a layer that `kind` could spread through is in the same
 /// hollow, or none, so a chunk's ground is looked over about once.
@@ -31,7 +40,9 @@ pub struct HollowSearch {
     /// The most voxels a hollow's floor may have: a dip with more is open
     /// ground.
     floor: usize,
-    known: HashMap<IVec3, bool>,
+    /// Which of `found` each voxel looked at is in, if any.
+    known: HashMap<IVec3, Option<usize>>,
+    found: Vec<Hollow>,
     /// Whether a search found what would be a hollow, but for land beside
     /// it that isn't loaded, so nobody can say yet.
     pub cut_short: bool,
@@ -44,8 +55,14 @@ impl HollowSearch {
         Self {
             floor,
             known: HashMap::new(),
+            found: Vec::new(),
             cut_short: false,
         }
+    }
+
+    /// The hollow found to have `pos` in its floor, if one was.
+    pub fn at(&self, pos: IVec3) -> Option<&Hollow> {
+        self.found.get((*self.known.get(&pos)?)?)
     }
 
     /// Whether `pos`, which `kind` can lie in, is in a hollow: walled in on
@@ -56,7 +73,7 @@ impl HollowSearch {
             return false;
         }
         if let Some(&known) = self.known.get(&pos) {
-            return known;
+            return known.is_some();
         }
         let mut seen = vec![pos];
         let mut next = 0;
@@ -71,8 +88,10 @@ impl HollowSearch {
                 if seen.contains(&beside) {
                     continue;
                 }
-                if let Some(&known) = self.known.get(&beside) {
-                    break 'search known;
+                // (A hollow's whole floor is known at once, so one known
+                // that this reaches isn't in any.)
+                if self.known.contains_key(&beside) {
+                    break 'search false;
                 }
                 match side(cells, kind, beside) {
                     Side::Wall => {}
@@ -83,7 +102,18 @@ impl HollowSearch {
                 }
             }
         };
-        self.known.extend(seen.into_iter().map(|at| (at, held)));
+        let hollow = held.then_some(self.found.len());
+        self.known.extend(seen.iter().map(|&at| (at, hollow)));
+        if held {
+            let amount = |&at: &IVec3| match cells.cell(at) {
+                Some(Cell::Fluid(_, amount, _)) => u32::from(amount),
+                _ => 0,
+            };
+            self.found.push(Hollow {
+                held: seen.iter().map(amount).sum(),
+                floor: seen,
+            });
+        }
         held
     }
 }

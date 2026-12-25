@@ -184,7 +184,7 @@ pub struct FluidStats {
     /// [`evaporation`]).
     pub evaporated: u64,
     /// Fluid rain has made since the start, in thousandths of a block
-    /// (see [`rain`]).
+    /// (see [`soak`] and [`rain`]).
     pub rained: u64,
     /// Fluid the sea gave since the start (to a cut breached from it,
     /// a pump), and took in (poured into it), in thousandths of a block

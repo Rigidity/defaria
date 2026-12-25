@@ -390,12 +390,46 @@ fn a_hollow_over_a_border_fills_as_deep() {
     let first = water(&mut app);
     assert_eq!(total(&first), 500 * 8, "its half, in all of it");
     assert_eq!(first.len(), 16);
+    // More rain tops its half up, and flows into the other too.
+    soak_to(
+        &mut app,
+        Soaked {
+            fallen: 10.0,
+            wet: 0.0,
+        },
+    );
     let mut entity = app.world_mut().entity_mut(late);
     entity.remove::<AwaitingNeighbours>();
     run(&mut app, 3.0);
     let both = water(&mut app);
-    assert_eq!(total(&both), 500 * 16);
+    // (A share is rounded down.)
+    assert!((500 * 16 - 16..=500 * 16).contains(&total(&both)));
     assert!(both.values().all(|amount| amount.abs_diff(500) <= 5));
+}
+
+/// Water that isn't rain's counts towards its depth too.
+#[test]
+fn a_hollow_with_water_in_it_fills_no_deeper() {
+    for (poured, after) in [(400, 500), (900, 900)] {
+        let mut app = app(Soaked::default(), hole(4));
+        run(&mut app, 1.0);
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                for i in 0..16 {
+                    let pos = IVec3::new(20 + i % 4, GROUND, 20 + i / 4);
+                    voxels.set_fluid(pos, VoxelFluid::of(block("water"), poured));
+                }
+            })
+            .unwrap();
+        let fallen = Soaked {
+            fallen: 5.0,
+            wet: 0.0,
+        };
+        soak_to(&mut app, fallen);
+        let filled = water(&mut app);
+        assert_eq!(filled.len(), 16);
+        assert!(filled.values().all(|&amount| amount == after), "{filled:?}");
+    }
 }
 
 /// A chunk with a hollow that reaches into land not loaded yet waits for
@@ -503,39 +537,42 @@ fn puddles_lie_under_leaves_and_grass_but_not_on_leaves() {
 
 /// Drops land there instead (`rain`), and react.
 #[test]
-fn no_puddle_lies_against_lava() {
-    let lava = IVec3::new(24, GROUND + 1, 24);
-    let mut app = bare_app(Soaked {
-        fallen: 0.0,
-        wet: 0.1,
+fn no_rain_is_left_against_lava() {
+    // In a corner of a hollow, on its floor; frozen, so it doesn't flow.
+    let lava = IVec3::new(20, GROUND, 20);
+    let dug = hole(4);
+    let wet = Soaked {
+        fallen: 5.0,
+        wet: 0.0,
+    };
+    let mut app = app(wet, |pos| {
+        let dug = dug(pos);
+        if pos == lava {
+            Some(block("lava"))
+        } else {
+            dug
+        }
     });
-    // On all the level ground, so beside the lava too.
-    let mut content = app.world().resource::<Content>().clone();
-    let climate = content.planets[0].weather.as_mut().unwrap();
-    climate.puddles.as_mut().unwrap().cover = 1.0;
-    app.insert_resource(content);
-    for chunk in chunks() {
-        // Walled in, but over it.
-        let put = |pos: IVec3| {
-            let from = pos - lava + IVec3::Y;
-            (from == IVec3::ZERO).then(|| block("lava"))
-        };
-        insert_chunk(&mut app, chunk, land(chunk, put));
-    }
+    app.insert_resource(FrozenChunks::of(chunks()));
     run(&mut app, 2.0);
-    let mut amounts = BTreeMap::new();
-    let mut chunks = app.world_mut().query::<(&ChunkCoord, &Chunk)>();
-    for (coord, chunk) in chunks.iter(app.world()) {
-        for (index, fluid) in chunk.fluids() {
-            let pos = coord.origin() + Chunk::position_of(index);
-            amounts.insert(pos.to_array(), fluid);
+    let held = app
+        .world_mut()
+        .run_system_once(|voxels: Voxels| -> Vec<(IVec3, VoxelFluid)> {
+            (0..16)
+                .map(|i| IVec3::new(20 + i % 4, GROUND, 20 + i / 4))
+                .filter_map(|pos| Some((pos, voxels.get_with_fluid(pos)?.1?)))
+                .collect()
+        })
+        .unwrap();
+    for (pos, fluid) in &held {
+        if *pos == lava {
+            assert_eq!(*fluid, VoxelFluid::of(block("lava"), FULL_FLUID).unwrap());
+        } else {
+            assert_eq!(*fluid, VoxelFluid::of(block("water"), 500).unwrap());
+            assert!((*pos - lava).abs().element_sum() > 1, "{pos} is beside it");
         }
     }
-    let lava = lava - IVec3::Y;
-    assert_eq!(amounts[&lava.to_array()].amount, FULL_FLUID);
-    assert!(!amounts.contains_key(&(lava + IVec3::Y).to_array()));
-    assert_eq!(stats(&app).reacted, 0);
-    assert!(amounts.len() > 1500, "and everywhere else");
+    assert_eq!(held.len(), 14, "all but the two beside it");
 }
 
 /// Going over the land costs a share of it a tick, none of it at once.
@@ -581,7 +618,7 @@ fn puddles_are_as_common_as_they_say() {
 }
 
 /// In a generated world: the land a player walks to is as wet as if they'd
-/// been there all along, and what rain left on it isn't an edit to save.
+/// been there all along.
 #[test]
 fn a_world_is_as_wet_where_nobody_was() {
     let here = Vec3::new(8.0, 40.0, 8.0);
