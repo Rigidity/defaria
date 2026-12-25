@@ -27,8 +27,14 @@ use crate::{
     server::{Connection, Joining, ReceiveSystems, movement::PlayerInputs, replication::Interest},
 };
 use defaria_core::{
-    content::Content, identity::PlayerId, mining::Mining, net::ServerMessage, save::WorldFolder,
-    tool_heat::ToolHeats, use_action::HoldingUse, world::ChunkCoord,
+    content::Content,
+    identity::PlayerId,
+    mining::Mining,
+    net::ServerMessage,
+    save::{WorldFiles, WorldFolder},
+    tool_heat::ToolHeats,
+    use_action::HoldingUse,
+    world::ChunkCoord,
 };
 
 pub struct PlanetPlugin;
@@ -36,6 +42,7 @@ pub struct PlanetPlugin;
 impl Plugin for PlanetPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Departures>()
+            .init_resource::<WorldFiles>()
             .init_resource::<Arrivals>()
             .init_resource::<SaveEverywhere>()
             // Before what their clients sent on the way is taken, which is
@@ -219,7 +226,7 @@ pub fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departu
     entity.despawn();
     if !keep_saved
         && let Some(folder) = world.get_resource::<WorldFolder>()
-        && let Err(error) = file::write(&folder.0, id, &file)
+        && let Err(error) = file::write(world.resource::<WorldFiles>(), &folder.0, id, &file)
     {
         error!("{error}");
     }

@@ -34,7 +34,7 @@ use defaria_core::{
     content::Content,
     day::WorldTime,
     identity::PlayerId,
-    save::{NewWorldPlanet, WorldFolder, WorldRefused, check_world},
+    save::{NewWorldPlanet, SaveFailure, WorldFiles, WorldFolder, WorldRefused, check_world},
 };
 use defaria_server::{
     chat::{ChatRelay, refusal},
@@ -43,7 +43,7 @@ use defaria_server::{
     planet::{Arrivals, Departures, SaveEverywhere, send_off},
     script::storage::{ScriptStorage, Table},
     server::{Connection, Incoming, Joining, PausedElsewhere},
-    streaming::{ChunkLoader, SaveNow},
+    streaming::{ChunkLoader, SaveNow, save_failure},
     warnings::Warnings,
 };
 
@@ -62,6 +62,16 @@ struct Planet {
     app: App,
     /// Seconds with no players or loaders.
     idle: f32,
+}
+
+impl Planet {
+    /// Has it go on after a frame that saved and stopped it: that exit isn't
+    /// a new one.
+    fn go_on(&mut self) {
+        if let Some(mut exits) = (self.app.world_mut()).get_resource_mut::<Messages<AppExit>>() {
+            exits.clear();
+        }
+    }
 }
 
 /// The server apps of the planets of a world being played.
@@ -197,6 +207,10 @@ impl Planets {
         (self.build)(&mut app, Some(planet));
         // The first planet counts the world's time; this one follows.
         app.insert_resource(FollowsClock);
+        // Both write the world's files, such as the players'.
+        if let Some(files) = self.first().world().get_resource::<WorldFiles>() {
+            app.insert_resource(files.clone());
+        }
         // Its first frame opens the planet, with the time and storage it
         // read: the world's are put in their place.
         app.update();
@@ -261,17 +275,8 @@ impl Planets {
     /// Runs a frame of every planet's app, `delta` long (or as long as
     /// they each measure, with `None`), then does what's between them.
     pub fn update(&mut self, delta: Option<Duration>) {
-        // Going on after `stop`: its exits aren't a new one.
         if std::mem::take(&mut self.stopped) {
-            for planet in &mut self.planets {
-                if let Some(mut exits) = planet
-                    .app
-                    .world_mut()
-                    .get_resource_mut::<Messages<AppExit>>()
-                {
-                    exits.clear();
-                }
-            }
+            self.planets.iter_mut().for_each(Planet::go_on);
         }
         for planet in &mut self.planets {
             if let Some(delta) = delta {
@@ -314,6 +319,7 @@ impl Planets {
         self.save_everywhere();
         self.pause();
         self.stop_idle(seconds);
+        self.pass_failures();
     }
 
     /// Whether the world's server has stopped (a planet's app was told
@@ -324,7 +330,14 @@ impl Planets {
             .find_map(|planet| planet.app.should_exit())
     }
 
-    /// Saves every planet and stops them.
+    /// What the last saves of the planets running couldn't write, if there
+    /// was anything.
+    pub fn save_failure(&self) -> Option<SaveFailure> {
+        (self.planets.iter()).find_map(|planet| save_failure(planet.app.world()))
+    }
+
+    /// Saves every planet and stops them. What couldn't be saved is
+    /// [`Self::save_failure`].
     /// (A test may go on updating it, as the game does after an exit it
     /// ignores; the planets go on with it.)
     pub fn stop(&mut self) {
@@ -516,8 +529,24 @@ impl Planets {
         }
     }
 
+    /// Has each planet's players told what couldn't be saved on the others.
+    fn pass_failures(&mut self) {
+        let failures: Vec<Option<SaveFailure>> = (self.planets.iter())
+            .map(|planet| save_failure(planet.app.world()))
+            .collect();
+        for (index, planet) in self.planets.iter_mut().enumerate() {
+            let elsewhere = (failures.iter().enumerate())
+                .filter(|(other, _)| *other != index)
+                .find_map(|(_, failure)| failure.clone());
+            if let Some(mut warnings) = planet.app.world_mut().get_resource_mut::<Warnings>() {
+                warnings.elsewhere = elsewhere;
+            }
+        }
+    }
+
     /// Stops the planets (but the first) that have had no players or
-    /// chunk loaders for [`IDLE_SECONDS`].
+    /// chunk loaders for [`IDLE_SECONDS`]. One that can't be saved stays,
+    /// holding what couldn't be, and is tried again after as long.
     fn stop_idle(&mut self, seconds: f32) {
         // A world in memory keeps a planet's chunks only while it runs.
         if self.folder.is_none() {
@@ -534,10 +563,20 @@ impl Planets {
                 index += 1;
                 continue;
             }
-            let mut planet = self.planets.remove(index);
-            info!("stopping planet {}, with nobody on it", planet.id);
             planet.app.world_mut().write_message(AppExit::Success);
             planet.app.update();
+            if let Some(failure) = save_failure(planet.app.world()) {
+                warn!(
+                    "not stopping {}, which can't be saved ({failure})",
+                    planet.id
+                );
+                planet.go_on();
+                planet.idle = 0.0;
+                index += 1;
+                continue;
+            }
+            info!("stopped planet {}, with nobody on it", planet.id);
+            self.planets.remove(index);
         }
     }
 }

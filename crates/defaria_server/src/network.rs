@@ -50,6 +50,7 @@ use crate::{
 };
 use defaria_core::{
     content::{BlockState, Content, Direction},
+    save::WorldFiles,
     world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap, PropertiesUpdated, VoxelChanged},
 };
 
@@ -78,6 +79,7 @@ impl Plugin for NetworkCorePlugin {
             .init_resource::<LoadedChunks>()
             .init_resource::<RememberedConduits>()
             .init_resource::<SavingFluid>()
+            .init_resource::<WorldFiles>()
             .add_observer(note_loaded_chunk)
             // Once the world's opened (its folder is known).
             .add_systems(PostStartup, remembered::open_conduits)

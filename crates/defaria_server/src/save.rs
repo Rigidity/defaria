@@ -40,7 +40,7 @@ use bevy::{
 };
 
 use chunk::StateNames;
-use defaria_core::save::{REGIONS_DIR, write_atomically};
+use defaria_core::save::{REGIONS_DIR, SaveFailure, write_atomically};
 use defaria_core::{content::Content, light::LightTable, world::Chunk};
 
 use crate::light::surface::Leaf;
@@ -109,6 +109,8 @@ pub struct WorldStore {
     on_disk: Mutex<HashSet<IVec3>>,
     /// What couldn't be read since these were last taken.
     troubles: Mutex<Vec<Trouble>>,
+    /// What the last flush couldn't write, if there was anything.
+    failure: Mutex<Option<SaveFailure>>,
 }
 
 impl WorldStore {
@@ -128,6 +130,7 @@ impl WorldStore {
             regions: default(),
             on_disk: Mutex::new(on_disk),
             troubles: default(),
+            failure: default(),
         }
     }
 
@@ -371,13 +374,26 @@ impl WorldStore {
             .iter()
             .map(|(coord, region)| (*coord, region.clone()))
             .collect();
-        regions
-            .into_iter()
-            .filter(|(coord, region)| self.flush_region(*coord, region, || {}))
-            .count()
+        let mut written = 0;
+        let mut failure = None;
+        for (coord, region) in regions {
+            match self.flush_region(coord, &region, || {}) {
+                Ok(wrote) => written += usize::from(wrote),
+                Err((path, error)) => SaveFailure::add(&mut failure, &path, &error),
+            }
+        }
+        *self.failure.lock().unwrap() = failure;
+        written
     }
 
-    /// Flushes one region; whether it wrote it. `while_encoding` runs while
+    /// What the last [`Self::flush`] couldn't write, if there was anything:
+    /// it's kept for the next.
+    pub fn failure(&self) -> Option<SaveFailure> {
+        self.failure.lock().unwrap().clone()
+    }
+
+    /// Flushes one region; whether it wrote it, or the file it couldn't
+    /// write and why. `while_encoding` runs while
     /// the region's chunks are being encoded, with its lock free (for
     /// tests, which save into it then).
     fn flush_region(
@@ -385,11 +401,11 @@ impl WorldStore {
         coord: IVec3,
         region: &Mutex<Region>,
         while_encoding: impl FnOnce(),
-    ) -> bool {
+    ) -> Result<bool, (PathBuf, io::Error)> {
         let unencoded: Vec<(u16, Arc<Chunk>, u64)> = {
             let mut region = region.lock().unwrap();
             if !region.dirty || region.read_only {
-                return false;
+                return Ok(false);
             }
             region.dirty = false;
             region
@@ -418,7 +434,7 @@ impl WorldStore {
             if region.read_only {
                 // Since this began, by a damaged chunk that can't be copied.
                 region.dirty = true;
-                return false;
+                return Ok(false);
             }
             for (index, chunk, blob, leaf) in encoded {
                 // Unless it was saved again while this was encoding.
@@ -439,7 +455,7 @@ impl WorldStore {
             }
             region.leaves.retain(|_, leaf| !leaf.is_empty());
             let Some(dir) = &self.regions_dir else {
-                return false;
+                return Ok(false);
             };
             let blobs: HashMap<u16, Arc<[u8]>> = region
                 .chunks
@@ -462,12 +478,11 @@ impl WorldStore {
         match result {
             Ok(()) => {
                 self.on_disk.lock().unwrap().insert(coord);
-                true
+                Ok(true)
             }
             Err(error) => {
-                error!("can't save {}: {error}", path.display());
                 region.lock().unwrap().dirty = true;
-                false
+                Err((path, error))
             }
         }
     }
@@ -739,13 +754,35 @@ mod tests {
         let store = WorldStore::new(Some(&folder), fixture());
         store.save(coord + IVec3::Y, chunk_with(sand()), 0);
         let region = store.region(IVec3::ZERO);
-        assert!(!store.flush_region(IVec3::ZERO, &region, || {
+        let flushed = store.flush_region(IVec3::ZERO, &region, || {
             assert!(store.load(coord).is_none());
             store.save(coord, chunk_with(block("stone")), 0);
-        }));
+        });
+        assert!(!flushed.unwrap());
         assert_eq!(std::fs::read(&path).unwrap(), before);
         let kept = store.load(coord + IVec3::Y).map(|(chunk, _)| chunk);
         assert_eq!(kept, Some(chunk_with(sand())), "in memory");
+    }
+
+    /// A region that can't be written keeps its saves, says why, and is
+    /// written by the next flush that can.
+    #[test]
+    fn a_region_that_cant_be_written_is_tried_again() {
+        let folder = temp_folder("region-unwritten");
+        // A folder where it's written first.
+        let blocked = folder.join(REGIONS_DIR).join("r.0.0.0.dfr.tmp");
+        std::fs::create_dir_all(&blocked).unwrap();
+        let store = WorldStore::new(Some(&folder), fixture());
+        store.save(IVec3::ONE, chunk_with(sand()), 0);
+        assert_eq!(store.flush(), 0);
+        assert_eq!(store.failure().unwrap().file, "r.0.0.0.dfr");
+        store.evict(|_| false);
+        std::fs::remove_dir(&blocked).unwrap();
+        assert_eq!(store.flush(), 1);
+        assert_eq!(store.failure(), None);
+        let reopened = WorldStore::new(Some(&folder), fixture());
+        let chunk = reopened.load(IVec3::ONE).map(|(chunk, _)| chunk);
+        assert_eq!(chunk, Some(chunk_with(sand())));
     }
 
     /// A chunk saved again while a flush is encoding keeps its newer copy,
@@ -758,9 +795,10 @@ mod tests {
         store.save(coord, chunk_with(sand()), 0);
         let (region_coord, _) = region::split(coord);
         let region = store.region(region_coord);
-        assert!(store.flush_region(region_coord, &region, || {
+        let flushed = store.flush_region(region_coord, &region, || {
             store.save(coord, chunk_with(block("lamp")), 0);
-        }));
+        });
+        assert!(flushed.unwrap());
         assert_eq!(
             store.load(coord).map(|(chunk, _)| chunk),
             Some(chunk_with(block("lamp")))

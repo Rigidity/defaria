@@ -9,8 +9,8 @@
 
 use std::time::{Duration, Instant};
 
-use bevy::{math::DVec3, prelude::*};
-use defaria_client::prediction::Prediction;
+use bevy::{ecs::system::RunSystemOnce, math::DVec3, prelude::*};
+use defaria_client::{chat::ChatLog, prediction::Prediction};
 use defaria_core::{
     content::{Content, ItemState},
     day::WorldTime,
@@ -19,12 +19,15 @@ use defaria_core::{
     machine::{EnergyBuffer, Slots},
     physics::Body,
     player::LocalPlayer,
-    save::{DataFolder, WorldFolder, open_planet, planet_folder},
+    save::{DataFolder, REGIONS_DIR, WorldFolder, open_planet, planet_folder},
     testing::temp_folder,
-    world::ChunkMap,
+    world::{ChunkCoord, ChunkMap, Voxels},
 };
 use defaria_server::{
-    block_entity::BlockEntities, save::player as file, server::Connection, streaming::is_saving,
+    block_entity::BlockEntities,
+    save::{player as file, region},
+    server::Connection,
+    streaming::is_saving,
 };
 
 use super::mod_reload::copied_mods;
@@ -79,6 +82,46 @@ fn finish_saving(app: &mut App) {
 fn planet_of_player(app: &App) -> String {
     let content = server_world(app).resource::<Content>();
     content.planet().unwrap().id.clone()
+}
+
+/// A planet left that can't be saved keeps running, holding what couldn't
+/// be, and players are told, wherever they are; once it can be, it's saved
+/// and stops.
+#[test]
+fn a_planet_that_cant_be_saved_keeps_running() {
+    let folder = temp_folder("planets-unsaved");
+    let mut app = game(&folder);
+    go(&mut app, MASSES);
+    let at = feet(&mut app).as_ivec3() + IVec3::new(2, 3, 0);
+    place(&mut app, at, "lamp");
+    // Folders where its region is written first.
+    let regions = planet_folder(&folder, MASSES).join(REGIONS_DIR);
+    let region = region::split(ChunkCoord::split(at).0.0).0;
+    let blocked = regions.join(format!("{}.tmp", region::file_name(region)));
+    std::fs::create_dir_all(&blocked).unwrap();
+    go(&mut app, HOME);
+    let idle = format!("wait {}", (IDLE_SECONDS as u32 + 1) * 60);
+    run_more(&mut app, &idle);
+    assert_eq!(running(&app), [HOME, MASSES]);
+    let told = |app: &App, text: &str| {
+        let log = app.world().resource::<ChatLog>();
+        (log.lines.iter())
+            .filter(|(line, _)| line.text.contains(text))
+            .count()
+    };
+    assert_eq!(told(&app, "This world can't be saved (r."), 1);
+    std::fs::remove_dir(&blocked).unwrap();
+    run_more(&mut app, &idle);
+    assert_eq!(running(&app), [HOME]);
+    assert_eq!(told(&app, "saved again"), 1);
+    go(&mut app, MASSES);
+    let block = server(&mut app)
+        .run_system_once(move |voxels: Voxels| voxels.get(at))
+        .unwrap();
+    let lamp = server_world(&app)
+        .resource::<Content>()
+        .default_state("fixture:lamp");
+    assert_eq!(block, lamp);
 }
 
 /// Whether `planet`'s app has a player on it.

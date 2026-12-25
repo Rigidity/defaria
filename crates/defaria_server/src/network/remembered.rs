@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use defaria_core::{
     content::{BlockState, Content, Direction, StateName},
     fluid::FluidAmount,
-    save::write_atomically,
+    save::WorldFiles,
     world::{Chunk, ChunkCoord, ChunkMap, KeptVoxel},
 };
 
@@ -274,8 +274,14 @@ pub fn read(folder: &Path, content: &Content) -> Result<SavedConduits, String> {
     Ok(saved)
 }
 
-/// Writes `saved` as the world in `folder`'s `conduits.json5`.
-pub fn write(folder: &Path, saved: &SavedConduits, content: &Content) -> Result<(), String> {
+/// Writes `saved`, with `files`, as the world in `folder`'s
+/// `conduits.json5`.
+pub fn write(
+    files: &WorldFiles,
+    folder: &Path,
+    saved: &SavedConduits,
+    content: &Content,
+) -> Result<(), String> {
     let path = folder.join(CONDUITS_FILE);
     let names = StateNames::new(content);
     let known = (saved.conduits.iter()).map(|&(pos, state)| (pos, names.name(state)));
@@ -310,9 +316,8 @@ pub fn write(folder: &Path, saved: &SavedConduits, content: &Content) -> Result<
     let text = format!(
         "// Every conduit of the world's networks, and what fluid networks hold; see docs/world-format.md.\n{text}\n"
     );
-    std::fs::create_dir_all(folder)
-        .and_then(|()| write_atomically(&path, text.as_bytes()))
-        .map_err(|error| format!("can't write {}: {error}", path.display()))
+    files.put(path, text);
+    Ok(())
 }
 
 /// What fluid networks hold, put in by the fluid solver just before the
@@ -368,6 +373,7 @@ pub fn save_conduits(
     content: Res<Content>,
     map: Res<ChunkMap>,
     chunks: Query<&Chunk>,
+    files: Res<WorldFiles>,
 ) {
     let fluid = std::mem::take(&mut fluid.0);
     if !saving.is_some_and(|saving| saving.loaded) {
@@ -404,7 +410,7 @@ pub fn save_conduits(
         fluid: fluid_left,
         gone: remembered.gone.clone(),
     };
-    if let Err(error) = write(&folder, &saved, &content) {
+    if let Err(error) = write(&files, &folder, &saved, &content) {
         error!("{error}");
     }
 }

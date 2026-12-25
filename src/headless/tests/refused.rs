@@ -328,6 +328,44 @@ fn a_player_on_a_planet_that_cant_be_opened_is_told() {
     );
 }
 
+/// A world that can't be saved as it's left says so on the menu.
+fn a_world_left_unsaved(name: &str, threaded: bool) {
+    let folder = temp_folder(name);
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    app.insert_resource(WorldFolder(folder.clone()))
+        .insert_resource(DataFolder(folder.with_extension("data")));
+    if threaded {
+        app.insert_resource(ServerThread);
+    }
+    let start = std::time::Instant::now();
+    while !folder.join(WORLD_FILE).exists() && start.elapsed().as_secs() < 60 {
+        app.update();
+    }
+    // A folder where the world's file is written first.
+    std::fs::create_dir(folder.join("world.json5.tmp")).unwrap();
+    let mut next = app.world_mut().resource_mut::<NextState<GameState>>();
+    next.set(GameState::Menu);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(state(&app), GameState::Menu);
+    assert_eq!(page(&mut app), Some(MenuPage::WorldUnsaved));
+    let world = app.world_mut();
+    let mut text = world.query_filtered::<&Text, With<RefusedText>>();
+    let text = &text.single(world).unwrap().0;
+    assert!(text.contains("world.json5: "), "{text}");
+}
+
+#[test]
+fn a_world_left_unsaved_is_told_on_the_menu() {
+    a_world_left_unsaved("left-unsaved", false);
+}
+
+#[test]
+fn a_world_left_unsaved_on_a_thread_is_told_on_the_menu() {
+    a_world_left_unsaved("left-unsaved-thread", true);
+}
+
 /// A region that can't be read is told to those playing, once.
 #[test]
 fn a_region_that_cant_be_read_is_told() {

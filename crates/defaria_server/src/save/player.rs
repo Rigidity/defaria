@@ -13,7 +13,6 @@ use std::{io, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use super::write_atomically;
 use defaria_core::{
     clue::ClueLog,
     game_mode::GameMode,
@@ -21,6 +20,7 @@ use defaria_core::{
     player::{Look, MAX_PITCH},
     quest::QuestLog,
     recipe_knowledge::RecipeKnowledge,
+    save::WorldFiles,
 };
 
 /// The player file format this build writes. 2 added the fluid in a
@@ -191,18 +191,18 @@ pub fn read(folder: &Path, id: PlayerId) -> Result<Option<PlayerFile>, String> {
     Ok(Some(file))
 }
 
-/// Writes player `id`'s file in the world in `folder`, replacing the old
-/// one whole.
-pub fn write(folder: &Path, id: PlayerId, file: &PlayerFile) -> Result<(), String> {
+/// Writes player `id`'s file in the world in `folder`, with `files`.
+pub fn write(
+    files: &WorldFiles,
+    folder: &Path,
+    id: PlayerId,
+    file: &PlayerFile,
+) -> Result<(), String> {
     let path = path(folder, id);
-    if let Some(players) = path.parent() {
-        std::fs::create_dir_all(players)
-            .map_err(|error| format!("can't create {}: {error}", players.display()))?;
-    }
     let text = json5::to_string(file).map_err(|error| format!("{}: {error}", path.display()))?;
     let text = format!("// A player in a Defaria world; see docs/world-format.md.\n{text}\n");
-    write_atomically(&path, text.as_bytes())
-        .map_err(|error| format!("can't write {}: {error}", path.display()))
+    files.put(path, text);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -283,7 +283,7 @@ mod tests {
             },
             clues: ClueLog(["fixture:plaque".to_string()].into()),
         };
-        write(&folder, id, &file).unwrap();
+        write(&WorldFiles::at_once(), &folder, id, &file).unwrap();
         assert_eq!(read(&folder, id), Ok(Some(file)));
         assert!(
             folder

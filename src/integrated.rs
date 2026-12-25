@@ -56,7 +56,7 @@ use defaria_core::{
     far::MAX_LEVELS,
     identity::PlayerId,
     net::link,
-    save::{NewWorldPlanet, PlanetToPlay, WorldFolder, WorldRefused, check_world},
+    save::{NewWorldPlanet, PlanetToPlay, WorldFolder, WorldRefused, WorldUnsaved, check_world},
     script::ScriptSettings,
     server_list::{Fingerprint, ServerList, normalize_address},
     streaming::StreamingSettings,
@@ -166,17 +166,52 @@ impl IntegratedServer {
         matches!(self.running, Running::Thread(_))
     }
 
-    /// Saves the world and stops, waiting for it to. Returns why a server
-    /// on its own thread couldn't open it, if it couldn't and this is the
-    /// first to hear.
-    fn stop(&mut self) -> Option<String> {
+    /// Saves the world and stops, waiting for it to. Returns how it went:
+    /// for one on its own thread, only the first time.
+    fn stop(&mut self) -> Ended {
         match &mut self.running {
             Running::InStep(planets) => {
                 planets.stop();
-                None
+                Ended {
+                    // Heard of the frame it was ([`step_server`]).
+                    refused: None,
+                    ..Ended::of(planets)
+                }
             }
             Running::Thread(thread) => thread.stop(),
         }
+    }
+}
+
+/// How a server that's stopped went, for the player to be told.
+#[derive(Debug, Default)]
+struct Ended {
+    /// Why it couldn't open the world, if it couldn't.
+    refused: Option<String>,
+    /// What of the world it couldn't save, if there was anything.
+    unsaved: Option<String>,
+}
+
+impl Ended {
+    fn of(planets: &Planets) -> Self {
+        Self {
+            refused: planets.refused().map(str::to_owned),
+            unsaved: planets.save_failure().map(|failure| failure.to_string()),
+        }
+    }
+
+    /// Has the menu say what went wrong, if anything did. Returns whether
+    /// the world couldn't be opened.
+    fn note(self, world: &mut World) -> bool {
+        if let Some(unsaved) = self.unsaved {
+            error!("the world wasn't all saved: {unsaved}");
+            world.insert_resource(WorldUnsaved(unsaved));
+        }
+        let refused = self.refused.is_some();
+        if let Some(reason) = self.refused {
+            note_refusal(world, reason);
+        }
+        refused
     }
 }
 
@@ -195,8 +230,8 @@ struct Threaded {
     /// Dropping it tells the server to save and stop: a channel rather
     /// than a flag, so the server's wait between frames ends at once.
     stop: Option<mpsc::Sender<()>>,
-    /// It returns why it couldn't open the world, if it couldn't.
-    thread: Option<JoinHandle<Option<String>>>,
+    /// It returns how it went.
+    thread: Option<JoinHandle<Ended>>,
 }
 
 impl Threaded {
@@ -208,7 +243,7 @@ impl Threaded {
                 let mut planets = Planets::start(build);
                 planets.join(joining);
                 run_until_stopped(&mut planets, &stopping);
-                planets.refused().map(str::to_owned)
+                Ended::of(&planets)
             })
             .expect("a thread for the server");
         Self {
@@ -225,10 +260,13 @@ impl Threaded {
 
     /// Tells the server to save and stop, and waits for it; a panic on
     /// its thread goes on here, as it would have with the server stepped
-    /// here. Returns why it couldn't open the world, if it couldn't.
-    fn stop(&mut self) -> Option<String> {
+    /// here. Returns how it went, the first time.
+    fn stop(&mut self) -> Ended {
         self.stop = None;
-        (self.thread.take()?.join()).unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        let Some(thread) = self.thread.take() else {
+            return Ended::default();
+        };
+        (thread.join()).unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
 }
 
@@ -380,6 +418,10 @@ pub fn start_server(world: &mut World) {
 /// ([`WorldRefused`]), or, with [`ExitOnRefusal`], out of the game.
 fn refuse_world(world: &mut World, reason: String) {
     note_refusal(world, reason);
+    back_to_the_menu(world);
+}
+
+fn back_to_the_menu(world: &mut World) {
     if let Some(mut next) = world.get_resource_mut::<NextState<GameState>>() {
         next.set(GameState::Menu);
     }
@@ -498,29 +540,33 @@ fn step_server(world: &mut World) {
     let Some(mut server) = world.remove_non_send::<IntegratedServer>() else {
         return;
     };
-    let (stopped, refused) = match &mut server.running {
+    let (stopped, ended) = match &mut server.running {
         Running::InStep(planets) => {
             planets.update(Some(delta));
-            let refused = planets.refused().map(str::to_owned);
-            (planets.should_exit().is_some(), refused)
+            let ended = Ended {
+                refused: planets.refused().map(str::to_owned),
+                // Known once it's stopped ([`stop_server`]).
+                unsaved: None,
+            };
+            (planets.should_exit().is_some(), ended)
         }
         Running::Thread(thread) => {
             let finished = thread.finished();
             // A panic there goes on here.
-            let refused = finished.then(|| thread.stop()).flatten();
-            (finished, refused)
+            let ended = finished.then(|| thread.stop());
+            (finished, ended.unwrap_or_default())
         }
     };
     world.insert_non_send(server);
-    if let Some(reason) = refused {
-        refuse_world(world, reason);
+    if ended.note(world) {
+        back_to_the_menu(world);
         return;
     }
     // Stopped (the host's `/stop`): back to the menu, which saves the
     // world as leaving does.
-    if stopped && let Some(mut next) = world.get_resource_mut::<NextState<GameState>>() {
+    if stopped {
         info!("the server stopped");
-        next.set(GameState::Menu);
+        back_to_the_menu(world);
     }
 }
 
@@ -535,7 +581,7 @@ fn stop_server_on_exit(world: &mut World) {
         return;
     }
     if let Some(mut server) = world.remove_non_send::<IntegratedServer>() {
-        server.stop();
+        server.stop().note(world);
         world.insert_non_send(server);
     }
 }
@@ -545,10 +591,8 @@ fn stop_server_on_exit(world: &mut World) {
 /// thread that couldn't open the world closes the connection as it goes,
 /// which can bring the client here before [`step_server`] sees why.
 fn stop_server(world: &mut World) {
-    if let Some(mut server) = world.remove_non_send::<IntegratedServer>()
-        && let Some(reason) = server.stop()
-    {
-        note_refusal(world, reason);
+    if let Some(mut server) = world.remove_non_send::<IntegratedServer>() {
+        server.stop().note(world);
     }
     leave_the_server(world);
     world.remove_resource::<ServerConnection>();

@@ -21,6 +21,10 @@ use serde::Deserialize;
 
 use crate::content::Content;
 
+pub use files::{SaveFailure, WorldFiles};
+
+mod files;
+
 /// The `world.json5` format this build writes. 2 keeps players by id, in
 /// `players/` (a format 1 world's `player.json5` is left alone, unread);
 /// 3 keeps the world's time; 4 the sea's balance; 5 names the world's
@@ -130,7 +134,7 @@ impl WorldInfo {
         )
     }
 
-    /// Writes it as `folder`'s `world.json5`.
+    /// Writes it as `folder`'s `world.json5`, at once.
     fn write(&self, folder: &Path) -> Result<(), String> {
         let path = folder.join(WORLD_FILE);
         write_atomically(&path, self.to_json5().as_bytes())
@@ -140,15 +144,16 @@ impl WorldInfo {
 
 /// Writes the world's `world.json5`, as this build's format, keeping the
 /// world's `seed`, `generator`, the planet it starts on and its `time`
-/// (the server's, as it saves).
+/// (the server's, as it saves), with `files`.
 pub fn save_world_info(
+    files: &WorldFiles,
     folder: &Path,
     seed: u64,
     generator: u32,
     planet: &str,
     time: u64,
-) -> Result<(), String> {
-    WorldInfo {
+) {
+    let info = WorldInfo {
         format: WORLD_FORMAT,
         seed,
         planet: Some(planet.into()),
@@ -156,14 +161,18 @@ pub fn save_world_info(
         generator: Some(generator),
         sea: None,
         weather: None,
-    }
-    .write(folder)
+    };
+    files.put(folder.join(WORLD_FILE), info.to_json5());
 }
 
 /// Why a world, or a planet of one, wasn't opened ([`check_world`]): put in
 /// a server app that refused to, which then stops, having written nothing.
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
 pub struct WorldRefused(pub String);
+
+/// What of the world just left couldn't be saved, for the menu to say.
+#[derive(Resource, Debug, Clone, PartialEq, Eq)]
+pub struct WorldUnsaved(pub String);
 
 /// Checks that the world in `folder` can be opened, and planet `playing`
 /// of it (or, with none, the one it starts on: `first` for a new world, if
@@ -392,7 +401,7 @@ impl PlanetInfo {
         )
     }
 
-    /// Writes it as `folder`'s `planet.json5`.
+    /// Writes it as `folder`'s `planet.json5`, at once.
     fn write(&self, folder: &Path) -> Result<(), String> {
         let path = folder.join(PLANET_FILE);
         write_atomically(&path, self.to_json5().as_bytes())
@@ -438,20 +447,21 @@ pub fn open_planet(world: &Path, planet: &str) -> Result<(PathBuf, PlanetInfo), 
 }
 
 /// Writes the `planet.json5` of `planet` in its `folder`, with its sea's
-/// balance and weather (the server's, as it saves).
+/// balance and weather (the server's, as it saves), with `files`.
 pub fn save_planet_info(
+    files: &WorldFiles,
     folder: &Path,
     planet: &str,
     sea: i64,
     weather: crate::weather::Weather,
-) -> Result<(), String> {
-    PlanetInfo {
+) {
+    let info = PlanetInfo {
         format: PLANET_FORMAT,
         planet: planet.into(),
         sea: Some(sea),
         weather: Some(weather),
-    }
-    .write(folder)
+    };
+    files.put(folder.join(PLANET_FILE), info.to_json5());
 }
 
 /// The planets of the world in `world` that have been played: those with
@@ -620,12 +630,29 @@ pub fn seed_from_text(text: &str) -> u64 {
 
 /// Writes `data` to a temporary file next to `path`, then moves it over
 /// `path`, so `path` is always either the old file or the new one.
+///
+/// It's synced to the disk before it's moved: otherwise a power cut just
+/// after could leave `path` empty or cut short, as the move can reach the
+/// disk before the data does. That takes the disk several milliseconds, so
+/// what a server writes as it runs goes through [`WorldFiles`].
 pub fn write_atomically(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut temp = path.as_os_str().to_owned();
     temp.push(".tmp");
     let temp = PathBuf::from(temp);
-    std::fs::write(&temp, data)?;
-    std::fs::rename(&temp, path)
+    let written = std::fs::File::create(&temp)
+        .and_then(|file| write_synced(file, data))
+        .and_then(|()| std::fs::rename(&temp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
+}
+
+/// Writes `data` to `file` and waits for the disk to have it.
+fn write_synced(mut file: std::fs::File, data: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    file.write_all(data)?;
+    file.sync_all()
 }
 
 /// A temporary file's name next to `path`, unique to this process and
@@ -652,7 +679,6 @@ fn temp_beside(path: &Path) -> PathBuf {
 /// A `secret` one is readable only by its owner from the start (on unix;
 /// on Windows the data folder's own per-user permissions keep it).
 pub fn write_temp(path: &Path, data: &[u8], secret: bool) -> io::Result<PathBuf> {
-    use std::io::Write;
     if let Some(folder) = path
         .parent()
         .filter(|folder| !folder.as_os_str().is_empty())
@@ -669,10 +695,9 @@ pub fn write_temp(path: &Path, data: &[u8], secret: bool) -> io::Result<PathBuf>
     }
     #[cfg(not(unix))]
     let _ = secret;
-    let written = options.open(&temp).and_then(|mut file| {
-        file.write_all(data)?;
-        file.sync_all()
-    });
+    let written = options
+        .open(&temp)
+        .and_then(|file| write_synced(file, data));
     match written {
         Ok(()) => Ok(temp),
         Err(error) => {
@@ -804,7 +829,7 @@ mod tests {
         let folder = temp_folder("info-time");
         let info = open_world(&folder, 42, "a:home").unwrap();
         assert_eq!(info.time, None);
-        save_world_info(&folder, 42, 1, "a:mars", 12_345).unwrap();
+        save_world_info(&WorldFiles::at_once(), &folder, 42, 1, "a:mars", 12_345);
         let info = open_world(&folder, 7, "a:home").unwrap();
         assert_eq!((info.seed, info.time), (42, Some(12_345)));
         // The planet it was saved on wins over the one asked for.
@@ -825,9 +850,16 @@ mod tests {
             rain: 0.75,
             until: Some(20_000),
         };
-        save_planet_info(&folder, "a:home", -6_789, rain).unwrap();
+        let files = WorldFiles::at_once();
+        save_planet_info(&files, &folder, "a:home", -6_789, rain);
         let (moon, _) = open_planet(&world, "b:moon").unwrap();
-        save_planet_info(&moon, "b:moon", 5, crate::weather::Weather::default()).unwrap();
+        save_planet_info(
+            &files,
+            &moon,
+            "b:moon",
+            5,
+            crate::weather::Weather::default(),
+        );
         let (_, info) = open_planet(&world, "a:home").unwrap();
         assert_eq!((info.sea, info.weather), (Some(-6_789), Some(rain)));
         let (_, info) = open_planet(&world, "b:moon").unwrap();

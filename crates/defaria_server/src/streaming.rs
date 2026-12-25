@@ -77,7 +77,7 @@ use defaria_core::{
     day::WorldTime,
     light::{ChunkLight, LightTable},
     player::{EYE_HEIGHT, Player},
-    save::{NewWorldPlanet, PlanetToPlay, WorldFolder, WorldRefused},
+    save::{NewWorldPlanet, PlanetToPlay, SaveFailure, WorldFiles, WorldFolder, WorldRefused},
     world::{
         AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, DamageChanged, FluidChanged,
         PropertiesUpdated, RemeshChunks, VoxelChanged, spawn_chunk,
@@ -94,6 +94,7 @@ impl Plugin for StreamingPlugin {
             .init_resource::<StreamingStatus>()
             .init_resource::<ChunksSaving>()
             .init_resource::<SaveNow>()
+            .init_resource::<WorldFiles>()
             .add_message::<BlockEntityChanged>()
             .add_message::<ChunkEdited>()
             .add_message::<ChunkUnloaded>()
@@ -133,10 +134,12 @@ impl Plugin for StreamingPlugin {
                     plan_exit_save.before(BeforeChunkSave),
                     save_on_exit.after(BeforeChunkSave),
                 ),
-            );
-        app.world_mut()
-            .resource_mut::<MainScheduleOrder>()
-            .insert_after(Last, SaveOnExit);
+            )
+            .init_schedule(WriteFiles)
+            .add_systems(WriteFiles, write_files);
+        let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
+        order.insert_after(Last, SaveOnExit);
+        order.insert_after(SaveOnExit, WriteFiles);
     }
 }
 
@@ -144,6 +147,34 @@ impl Plugin for StreamingPlugin {
 /// frame (it's the frame's end: the app stops after it).
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SaveOnExit;
+
+/// Runs after [`SaveOnExit`], so it sees every file put this frame.
+#[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+struct WriteFiles;
+
+/// Has the files put in [`WorldFiles`] this frame written, in the
+/// background, or, as the game exits, before it goes on.
+fn write_files(
+    mut exits: MessageReader<AppExit>,
+    files: Res<WorldFiles>,
+    mut writing: Local<Option<Task<()>>>,
+) {
+    if exits.read().count() > 0 {
+        files.flush();
+    } else if files.has_new() {
+        let files = files.clone();
+        // One still waiting to start is dropped: this writes its files too.
+        *writing = Some(IoTaskPool::get().spawn(async move { files.flush() }));
+    }
+}
+
+/// What the last save of the world `world` plays couldn't write, if there
+/// was anything. It's kept, and tried again by the next.
+pub fn save_failure(world: &World) -> Option<SaveFailure> {
+    let store = world.get_resource::<WorldSource>().map(|w| &w.store);
+    let files = world.get_resource::<WorldFiles>();
+    (store.and_then(|store| store.failure())).or_else(|| files?.failure())
+}
 
 /// Save now rather than at the next autosave (the `save` command): the
 /// loaded chunks, and the players. Each is cleared once it's done.
@@ -1169,7 +1200,9 @@ fn save_on_exit(
 pub fn is_saving(world: &World) -> bool {
     let writing =
         (world.resource::<Chunks>().flush.as_ref()).is_some_and(|task| !task.is_finished());
-    writing || world.resource::<SaveNow>().chunks
+    let files = world.resource::<WorldFiles>();
+    let files = files.has_new() || files.is_waiting() && files.failure().is_none();
+    writing || files || world.resource::<SaveNow>().chunks
 }
 
 /// Blocks until every chunk load started so far has finished, so the
