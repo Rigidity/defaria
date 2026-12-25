@@ -177,6 +177,14 @@ pub fn share(total: u64, tick: u32, ticks: u32) -> u64 {
 }
 
 impl Content {
+    /// Can this machine run the recipe in principle, irrespective of
+    /// what it currently holds? Used to list compatible machines.
+    pub fn can_run(&self, machine: &Machine, recipe: &Recipe) -> bool {
+        machine.recipes.as_ref().is_some_and(|spec| {
+            recipe.runs_on(&spec.tags) && cannot_run(self, recipe, machine, spec).is_none()
+        })
+    }
+
     /// The recipe saved as `id` (see [`Recipe::id`]).
     pub fn recipe(&self, id: &str) -> Option<&Recipe> {
         self.recipe_index.get(id).map(|&i| &self.recipes[i])

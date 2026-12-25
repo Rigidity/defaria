@@ -290,7 +290,7 @@ pub fn book<'a>(
     }
     let groups = groups
         .into_iter()
-        .map(|((_, tag), entries)| (group_name(&tag), entries))
+        .map(|((_, tag), entries)| (tag, entries))
         .collect();
     (groups, known_files, total)
 }
@@ -360,12 +360,16 @@ fn row_text(
                 format_fluid(*amount),
                 crate::ui::fluid::fluid_name(content, fluid)
             )),
-            RecipeInput::Energy(_) if fuel => takes.push("fuel".to_owned()),
-            RecipeInput::Energy(joules) => {
-                let cost = machine.map_or(*joules, |(spec, _)| spec.uses(recipe));
-                takes.push(format!("{cost} J"));
-            }
+            RecipeInput::Energy(_) => {}
         }
+    }
+    let cost = machine.map_or_else(|| recipe.uses(), |(spec, _)| spec.uses(recipe));
+    if cost > 0 {
+        takes.push(if fuel {
+            "burning fuel".to_owned()
+        } else {
+            format!("{cost} J")
+        });
     }
     let seconds = machine.map_or(recipe.ticks, |(spec, _)| spec.ticks(recipe)) as f32
         / TICKS_PER_SECOND as f32;
@@ -419,9 +423,9 @@ fn fill_book(
                     TextColor(theme.text_dim),
                 ));
             }
-            for (name, entries) in groups {
+            for (tag, entries) in groups {
                 list.spawn((
-                    Text::new(name),
+                    Text::new(group_name(&tag)),
                     theme.title_font(),
                     TextColor(theme.text),
                     Node {
@@ -430,7 +434,7 @@ fn fill_book(
                     },
                 ));
                 for entry in entries {
-                    for text in descriptions(&content, entry.recipe) {
+                    for text in descriptions(&content, entry.recipe, &tag) {
                         list.spawn(book_row(&theme, &entry, text));
                     }
                 }
@@ -441,7 +445,7 @@ fn fill_book(
 
 /// A shared recipe can have a fuel cost in one machine and an
 /// electrical cost in another. Give each its own row and tooltip.
-fn descriptions(content: &Content, recipe: &Recipe) -> Vec<String> {
+fn descriptions(content: &Content, recipe: &Recipe, tag: &str) -> Vec<String> {
     let mut machines = Vec::new();
     if recipe.uses() > 0 {
         for block in &content.blocks {
@@ -449,11 +453,9 @@ fn descriptions(content: &Content, recipe: &Recipe) -> Vec<String> {
             let Some(machine) = content.machine(state) else {
                 continue;
             };
-            let Some(spec) = machine
-                .recipes
-                .as_ref()
-                .filter(|spec| recipe.runs_on(&spec.tags))
-            else {
+            let Some(spec) = machine.recipes.as_ref().filter(|spec| {
+                spec.tags.iter().any(|t| t == tag) && content.can_run(machine, recipe)
+            }) else {
                 continue;
             };
             machines.push((

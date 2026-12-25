@@ -23,19 +23,18 @@ fn the_book_groups_what_is_known() {
     let all = ItemQuery::default();
     let (groups, known, total) = book(content, Known::All, &none, &all);
     assert_eq!(known, total);
-    assert_eq!(groups[0].0, "By hand");
+    assert_eq!(group_name(&groups[0].0), "By hand");
     assert!(
-        groups.iter().any(|(name, _)| name == "Smelting"),
+        groups
+            .iter()
+            .any(|(name, _)| group_name(name) == "Smelting"),
         "{:?}",
         ids(&groups)
     );
     let sticks: BTreeSet<String> = [STICKS.to_owned()].into();
     let (groups, known, total) = book(content, Known::Only(&sticks), &none, &all);
     assert_eq!((known, total > 1), (1, true));
-    assert_eq!(
-        ids(&groups),
-        [("By hand".to_owned(), vec![STICKS.to_owned()])]
-    );
+    assert_eq!(ids(&groups), [(HAND.to_owned(), vec![STICKS.to_owned()])]);
     assert_eq!(groups[0].1[0].more, 0);
     // Two woods' sticks: one row, one more.
     let two: BTreeSet<String> = [
@@ -94,7 +93,20 @@ fn groups_and_rows_read_well() {
 #[test]
 fn shared_smelting_recipes_distinguish_fire_from_power() {
     let content = fixture();
-    let rows = descriptions(content, content.recipe("fixture:smelt_sand").unwrap());
+    let mut recipe = content.recipe("fixture:smelt_sand").unwrap().clone();
+    recipe
+        .inputs
+        .retain(|input| !matches!(input, RecipeInput::Energy(_)));
+    recipe
+        .inputs
+        .extend([RecipeInput::Energy(500), RecipeInput::Energy(1000)]);
+    let rows = descriptions(content, &recipe, "smelting");
+    assert!(
+        rows.iter()
+            .all(|row| row.matches(" J").count() <= 1 && row.matches("fuel").count() <= 1)
+    );
+    recipe.tags.push("another".into());
+    assert_eq!(descriptions(content, &recipe, "another").len(), 1);
     let forge = rows.iter().find(|row| row.starts_with("Forge")).unwrap();
     assert!(
         forge.contains("fuel") && forge.ends_with("(6 s)"),
@@ -106,4 +118,24 @@ fn shared_smelting_recipes_distinguish_fire_from_power() {
             .any(|row| row.contains("1500 J") && row.ends_with("(3 s)")),
         "{rows:?}"
     );
+}
+
+#[test]
+fn a_burner_with_an_electrical_port_still_shows_power() {
+    use crate::machine_screen::fuel_only;
+    let content = fixture();
+    let machine = |name| {
+        content
+            .machine(content.default_state(name).unwrap())
+            .unwrap()
+    };
+    let mut forge = machine("fixture:forge").clone();
+    assert!(fuel_only(content, &forge));
+    forge.ports.extend(
+        machine("fixture:combustion_generator")
+            .ports
+            .iter()
+            .cloned(),
+    );
+    assert!(!fuel_only(content, &forge));
 }
