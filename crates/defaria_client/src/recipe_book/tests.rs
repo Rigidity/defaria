@@ -84,9 +84,26 @@ fn groups_and_rows_read_well() {
     assert_eq!(group_name("smelting"), "Smelting");
     assert_eq!(group_name("fuel_burning"), "Fuel burning");
     let content = fixture();
-    let text = row_text(content, content.recipe(STICKS).unwrap());
+    let text = row_text(content, content.recipe(STICKS).unwrap(), None);
     assert!(
         text.starts_with("4 Oak Stick from 2 Oak Planks ("),
         "{text}"
+    );
+}
+
+#[test]
+fn shared_smelting_recipes_distinguish_fire_from_power() {
+    let content = fixture();
+    let rows = descriptions(content, content.recipe("fixture:smelt_sand").unwrap());
+    let forge = rows.iter().find(|row| row.starts_with("Forge")).unwrap();
+    assert!(
+        forge.contains("fuel") && forge.ends_with("(6 s)"),
+        "{forge}"
+    );
+    assert!(!forge.contains(" J") && !forge.contains(" W"));
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("1500 J") && row.ends_with("(3 s)")),
+        "{rows:?}"
     );
 }

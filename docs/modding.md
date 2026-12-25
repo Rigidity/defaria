@@ -2030,7 +2030,9 @@ takes only fuel, and a player's items go into it after a recipe
 machine's inputs, though fuel one of its recipes takes (a log in a
 furnace) only when it's put on the fuel slot. The fuel group can't be
 one its recipes take from or put in. The screen shows a bar of what's
-left of the fuel burning. A machine without `recipes` (or `energy.use`)
+left of the fuel burning. With no energy port it hides the internal
+buffer. The recipe book lists fuel and electric versions separately,
+using each machine's own speed and cost. A machine without `recipes` (or `energy.use`)
 is in its `active_state` on the ticks it burns, not while its fuel
 waits; a recipe machine while it runs a recipe. What's burning is saved
 with the machine, and a machine off any network burns its fuel as it

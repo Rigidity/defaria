@@ -1,0 +1,15 @@
+# Search the book for ingots to compare the two furnaces.
+camera 48.5 82.5 47.5 0 -15
+settle
+hold MouseLeft 1
+wait 2
+hold KeyR 1
+wait 6
+cursor 550 150
+wait 2
+hold MouseLeft 1
+wait 2
+type ingot
+wait 8
+screenshot target/scenarios/furnace-book/recipes.png
+wait 2

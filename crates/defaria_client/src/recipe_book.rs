@@ -33,7 +33,9 @@ use crate::{
     },
 };
 use defaria_core::{
-    content::{Content, HAND, ItemState, Recipe, RecipeInput, RecipeOutput},
+    content::{
+        BlockState, Content, HAND, ItemState, MachineRecipes, Recipe, RecipeInput, RecipeOutput,
+    },
     crafting::input_name,
     game_mode::GameMode,
     network::TICKS_PER_SECOND,
@@ -321,7 +323,12 @@ fn items_of(recipe: &Recipe) -> impl Iterator<Item = ItemState> + '_ {
 
 /// What a recipe's row says beside its slots: what it makes (or mends),
 /// from what, and how long it takes.
-pub fn row_text(content: &Content, recipe: &Recipe) -> String {
+fn row_text(
+    content: &Content,
+    recipe: &Recipe,
+    machine: Option<(&MachineRecipes, bool)>,
+) -> String {
+    let fuel = machine.is_some_and(|(_, fuel)| fuel);
     let mut made: Vec<String> = Vec::new();
     for output in &recipe.outputs {
         match output {
@@ -331,6 +338,7 @@ pub fn row_text(content: &Content, recipe: &Recipe) -> String {
                 format_fluid(*amount),
                 crate::ui::fluid::fluid_name(content, fluid)
             )),
+            RecipeOutput::Energy(_) if fuel => {}
             RecipeOutput::Energy(joules) => made.push(format!("{} J", joules)),
         }
     }
@@ -352,10 +360,15 @@ pub fn row_text(content: &Content, recipe: &Recipe) -> String {
                 format_fluid(*amount),
                 crate::ui::fluid::fluid_name(content, fluid)
             )),
-            RecipeInput::Energy(joules) => takes.push(format!("{joules} J")),
+            RecipeInput::Energy(_) if fuel => takes.push("fuel".to_owned()),
+            RecipeInput::Energy(joules) => {
+                let cost = machine.map_or(*joules, |(spec, _)| spec.uses(recipe));
+                takes.push(format!("{cost} J"));
+            }
         }
     }
-    let seconds = recipe.ticks as f32 / TICKS_PER_SECOND as f32;
+    let seconds = machine.map_or(recipe.ticks, |(spec, _)| spec.ticks(recipe)) as f32
+        / TICKS_PER_SECOND as f32;
     format!(
         "{} from {} ({} s)",
         made.join(", "),
@@ -417,15 +430,52 @@ fn fill_book(
                     },
                 ));
                 for entry in entries {
-                    list.spawn(book_row(&theme, &content, &entry));
+                    for text in descriptions(&content, entry.recipe) {
+                        list.spawn(book_row(&theme, &entry, text));
+                    }
                 }
             }
         });
     }
 }
 
+/// A shared recipe can have a fuel cost in one machine and an
+/// electrical cost in another. Give each its own row and tooltip.
+fn descriptions(content: &Content, recipe: &Recipe) -> Vec<String> {
+    let mut machines = Vec::new();
+    if recipe.uses() > 0 {
+        for block in &content.blocks {
+            let state = BlockState(block.first_state);
+            let Some(machine) = content.machine(state) else {
+                continue;
+            };
+            let Some(spec) = machine
+                .recipes
+                .as_ref()
+                .filter(|spec| recipe.runs_on(&spec.tags))
+            else {
+                continue;
+            };
+            machines.push((
+                crate::machine_screen::machine_name(content, state),
+                spec,
+                crate::machine_screen::fuel_only(content, machine),
+            ));
+        }
+    }
+    if !machines.iter().any(|(_, _, fuel)| *fuel) {
+        return vec![row_text(content, recipe, None)];
+    }
+    machines
+        .into_iter()
+        .map(|(name, spec, fuel)| {
+            format!("{name} · {}", row_text(content, recipe, Some((spec, fuel))))
+        })
+        .collect()
+}
+
 /// A recipe's row: the slot of what it makes, then what it says.
-fn book_row(theme: &UiTheme, content: &Content, entry: &Entry) -> impl Bundle {
+fn book_row(theme: &UiTheme, entry: &Entry, mut text: String) -> impl Bundle {
     let recipe = entry.recipe;
     let item = recipe
         .item_outputs()
@@ -437,7 +487,6 @@ fn book_row(theme: &UiTheme, content: &Content, entry: &Entry) -> impl Bundle {
         count: item.map_or(0, |(_, count)| count),
         ..default()
     };
-    let mut text = row_text(content, recipe);
     if entry.more > 0 {
         text.push_str(&format!(", and {} more like it", entry.more));
     }

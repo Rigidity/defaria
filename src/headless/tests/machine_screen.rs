@@ -406,14 +406,17 @@ fn numbers_for_people() {
         total: 80,
         ..default()
     };
-    assert_eq!(status_text(&progress(RecipeStatus::Running, 20)), "25%");
-    assert_eq!(status_text(&progress(RecipeStatus::Idle, 0)), "Idle");
     assert_eq!(
-        status_text(&progress(RecipeStatus::NoEnergy, 3)),
+        status_text(&progress(RecipeStatus::Running, 20), false),
+        "25%"
+    );
+    assert_eq!(status_text(&progress(RecipeStatus::Idle, 0), false), "Idle");
+    assert_eq!(
+        status_text(&progress(RecipeStatus::NoEnergy, 3), false),
         "Needs energy"
     );
     assert_eq!(
-        status_text(&progress(RecipeStatus::OutputFull, 80)),
+        status_text(&progress(RecipeStatus::OutputFull, 80), false),
         "Output full"
     );
 }
@@ -1234,4 +1237,40 @@ fn withdrawals_and_shortcut_edits_follow_inbox_order() {
         assert_eq!(bar.0[0], expected);
         assert_eq!(pack.count(glass), change);
     }
+}
+
+#[test]
+fn a_fuel_fired_machine_shows_time_and_asks_for_fuel() {
+    let mut app = game();
+    run_more(
+        &mut app,
+        "fill 64 70 89 64 70 89 forge\nwait 3\nput 64 70 89 input 1 stone[ore=fixture:iron]\nwait 12",
+    );
+    open(&mut app);
+    let world = app.world_mut();
+    assert_eq!(world.query::<&EnergyBar>().iter(world).count(), 0);
+    assert_eq!(world.query::<&EnergyText>().iter(world).count(), 0);
+    assert_eq!(
+        world
+            .query_filtered::<&Text, With<StatusText>>()
+            .single(world)
+            .unwrap()
+            .0,
+        "Needs fuel"
+    );
+    run_more(&mut app, "put 64 70 89 fuel 1 log\nwait 20");
+    let world = app.world_mut();
+    let tip = world
+        .query_filtered::<&Tooltip, With<BurnBar>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(tip.0, "Burning\n15 s left");
+    assert_eq!(
+        world
+            .query_filtered::<&Text, With<BurnText>>()
+            .single(world)
+            .unwrap()
+            .0,
+        "15 s\nleft"
+    );
 }
