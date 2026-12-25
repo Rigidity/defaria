@@ -66,6 +66,9 @@ pub struct Soaking {
     patches: Option<Patches>,
     /// Chunks just loaded, with those around them.
     loaded: VecDeque<ChunkCoord>,
+    /// Those a hollow in which may reach into land that hasn't loaded:
+    /// they're gone over again once more has.
+    cut_short: Vec<ChunkCoord>,
     /// The rest of those that hadn't had what `passing` says, as the pass
     /// under way began.
     pass: VecDeque<ChunkCoord>,
@@ -194,7 +197,12 @@ pub(super) fn note_loaded(
     mut soaking: ResMut<Soaking>,
 ) {
     let completed = completed.read().filter_map(|chunk| chunks.get(chunk).ok());
+    let soaking = &mut *soaking;
+    let before = soaking.loaded.len();
     soaking.loaded.extend(added.iter().chain(completed));
+    if soaking.loaded.len() > before {
+        soaking.loaded.extend(soaking.cut_short.drain(..));
+    }
 }
 
 /// Goes over the chunks that are due, leaving in each what of the rain it
@@ -215,6 +223,7 @@ pub(super) fn go_over_chunks(
     let Some((climate, fluid)) =
         climate.and_then(|climate| Some((climate, content.state(climate.fluid).fluid.as_ref()?)))
     else {
+        soaking.loaded.clear();
         return;
     };
     let soaking = &mut *soaking;
@@ -267,9 +276,12 @@ pub(super) fn go_over_chunks(
             cells: &mut cells,
             wake: &mut rainfall.wake,
         };
-        let (rained, dried) = land.go_over(now);
-        stats.rained += rained;
-        stats.evaporated += dried;
+        if let Some((rained, dried)) = land.go_over(now) {
+            stats.rained += rained;
+            stats.evaporated += dried;
+        } else if !soaking.cut_short.contains(&coord) {
+            soaking.cut_short.push(coord);
+        }
     }
 }
 
@@ -288,45 +300,53 @@ struct Land<'a, 'w, 's, 'lw, 'ls> {
 
 impl Land<'_, '_, '_, '_, '_> {
     /// Leaves the rain in the chunk that it hasn't had of `now`, and takes
-    /// what has dried up. Returns how much it left and took.
-    fn go_over(&mut self, now: RainHad) -> (u64, u64) {
-        let Some(chunk) = self.cells.voxels.chunk(self.coord) else {
-            return (0, 0);
-        };
+    /// what has dried up. Returns how much it left and took; none, doing
+    /// nothing, if it can't tell yet what's a hollow
+    /// ([`HollowSearch::cut_short`]).
+    fn go_over(&mut self, now: RainHad) -> Option<(u64, u64)> {
+        let chunk = self.cells.voxels.chunk(self.coord)?;
         let before = chunk.rain;
         // Rain lies on what's solid, not in it.
         let solid = (chunk.voxels().uniform())
             .is_some_and(|block| self.content.state(block).fluid_room == 0);
-        self.cells.voxels.had_rain(self.coord, now);
         // (More than now, in a chunk saved after the world last was.)
-        let risen = now.risen.saturating_sub(before.risen);
-        if solid || (risen == 0 && before.spread == now.spread) {
-            return (0, 0);
+        let more_risen = now.risen > before.risen;
+        let (mut leaves, mut dries) = (Vec::new(), Vec::new());
+        if !solid && (more_risen || before.spread != now.spread) {
+            let layers = self.layers();
+            let mut hollows = HollowSearch::new(self.climate.hollows.map_or(0, |h| h.floor));
+            let origin = self.coord.origin();
+            let size = CHUNK_SIZE as i32;
+            for column in (0..size).flat_map(|z| (0..size).map(move |x| IVec2::new(x, z))) {
+                let column = origin.xz() + column;
+                let from = (self.patches).map_or(u8::MAX, |patches| patches.from(column));
+                let (was, is) = (from <= before.spread, from <= now.spread);
+                if was == is && !more_risen {
+                    continue;
+                }
+                let Some(pos) = self.lies(column, &layers) else {
+                    continue;
+                };
+                let wetter = is && !was;
+                if more_risen || wetter {
+                    let more = self.more(pos, [before.risen, now.risen], wetter, &mut hollows);
+                    leaves.extend((more > 0).then_some((pos, more)));
+                }
+                if was && !is {
+                    dries.push(pos);
+                }
+            }
+            if hollows.cut_short {
+                return None;
+            }
         }
-        let layers = self.layers();
-        let mut hollows = HollowSearch::new(self.climate.hollows.map_or(0, |h| h.floor));
-        let (mut left, mut dried) = (0, 0);
-        let origin = self.coord.origin();
-        let size = CHUNK_SIZE as i32;
-        for column in (0..size).flat_map(|z| (0..size).map(move |x| IVec2::new(x, z))) {
-            let column = origin.xz() + column;
-            let from = (self.patches).map_or(u8::MAX, |patches| patches.from(column));
-            let (was, is) = (from <= before.spread, from <= now.spread);
-            if was == is && risen == 0 {
-                continue;
-            }
-            let Some(pos) = self.lies(column, &layers) else {
-                continue;
-            };
-            let wetter = is && !was;
-            if risen > 0 || wetter {
-                left += u64::from(self.leave(pos, risen, wetter, &mut hollows));
-            }
-            if was && !is {
-                dried += u64::from(self.dry(pos));
-            }
+        self.cells.voxels.had_rain(self.coord, now);
+        let left = leaves.iter().map(|&(_, more)| u64::from(more)).sum();
+        for (pos, more) in leaves {
+            self.leave(pos, more);
         }
-        (left, dried)
+        let dried = dries.into_iter().map(|pos| u64::from(self.dry(pos))).sum();
+        Some((left, dried))
     }
 
     /// The chunks a drop falls through to this one, by height, from the
@@ -360,17 +380,23 @@ impl Land<'_, '_, '_, '_, '_> {
         (ChunkCoord::split(pos).0 == self.coord).then_some(pos)
     }
 
-    /// Leaves rain at `pos`: `risen` steps more in a hollow, or a puddle on
-    /// level ground if there's one now (`wetter`). Returns how much.
-    fn leave(&mut self, pos: IVec3, risen: u32, wetter: bool, hollows: &mut HollowSearch) -> u16 {
+    /// How much more rain lies at `pos`: in a hollow, what has fallen since
+    /// it had risen the first of `risen` steps, up to the second; on level
+    /// ground, a puddle, if there's one now (`wetter`).
+    fn more(&self, pos: IVec3, risen: [u32; 2], wetter: bool, hollows: &mut HollowSearch) -> u16 {
         let kind = self.climate.fluid;
-        let held = self.cells.voxels.fluid_amount(pos);
-        let film = self.fluid.film;
+        let held = u32::from(self.cells.voxels.fluid_amount(pos));
+        let film = u32::from(self.fluid.film);
         let more = match rest(&Loaded(self.cells), kind, pos, hollows) {
             Some(Rest::Hollow) => {
-                let depth = self.climate.hollows.map_or(0, |hollows| hollows.depth);
-                let rise = risen.saturating_mul(film.into());
-                rise.min(depth.saturating_sub(held).into()) as u16
+                let depth = u32::from(self.climate.hollows.map_or(0, |hollows| hollows.depth));
+                let [before, now] = risen.map(|steps| steps.saturating_mul(film));
+                // Its first depth's worth, whatever it holds: some may have
+                // flowed in from a part of it that had its share sooner.
+                let first = now.min(depth).saturating_sub(before);
+                // And what it lacks of that since, if somebody took it.
+                let since = now.saturating_sub(before) - first;
+                first + since.min(depth.saturating_sub(held + first))
             }
             Some(Rest::Film) if wetter => film.saturating_sub(1).saturating_sub(held),
             _ => 0,
@@ -379,14 +405,19 @@ impl Land<'_, '_, '_, '_, '_> {
         if more == 0 || self.reacts(pos) {
             return 0;
         }
-        let fluid = VoxelFluid::of(kind, held + more);
+        more.min(u32::from(FULL_FLUID).saturating_sub(held)) as u16
+    }
+
+    /// Leaves `more` rain at `pos`.
+    fn leave(&mut self, pos: IVec3, more: u16) {
+        let amount = self.cells.voxels.fluid_amount(pos) + more;
+        let fluid = VoxelFluid::of(self.climate.fluid, amount);
         self.cells.voxels.rain_fluid(pos, fluid);
         // Level already, but in a hollow somebody took from, or part of
         // which is in a chunk not gone over yet.
-        if held + more >= film && self.cells.cell(pos).is_some() {
+        if amount >= self.fluid.film && self.cells.cell(pos).is_some() {
             self.wake.push(pos);
         }
-        more
     }
 
     /// Takes the puddle at `pos`, dried up, if there's one: a film, not the

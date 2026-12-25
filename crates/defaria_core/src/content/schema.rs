@@ -2219,8 +2219,8 @@ pub struct PuddlesDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HollowsDef {
-    /// How deep rain fills one, in blocks, more than 0 to 1. A deeper one
-    /// is left as it is.
+    /// How deep rain fills one, in blocks: at least the fluid's `film`, at
+    /// most 1. A deeper one is only filled this far.
     pub depth: f64,
     /// The most blocks its floor may have, 1 to 256 (64 is 8 by 8, say): a
     /// dip with more is open ground.

@@ -1,7 +1,7 @@
 //! Raindrops: thin streaks falling around the camera while it rains,
 //! as many as the rain is hard ([`Clouds::rain`]), only where they're
-//! under open sky. They're how rain looks, apart from the water it adds
-//! to the world, which the server makes (`fluid::rain` there). Their
+//! under open sky. They're how rain looks, apart from the water it
+//! leaves on the land, which the server makes (`fluid::soak` there). Their
 //! colour, size, speed and number are the planet's ([`RainLook`]).
 //!
 //! As many streaks as the heaviest rain has are spawned once it first

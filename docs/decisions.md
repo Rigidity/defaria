@@ -5432,6 +5432,7 @@ with it) and is given the rest when it's gone over: as it loads, and in a
 pass over every loaded chunk, spread over 20 seconds, each time the land
 is a step (a film's depth, or an eighth of the puddles) wetter or drier.
 So what somebody bails out of a hollow comes back only with more rain.
+A chunk with a hollow that may reach into land not loaded yet waits for it.
 The land dries as a film of the rain's fluid would, slower at night and
 in the rain, and its puddles shrink with it rather than thinning one by
 one. What's left and what dries is counted (`FluidStats::rained`,

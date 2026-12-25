@@ -366,6 +366,93 @@ fn a_hollow_rises_with_the_rain_up_to_its_depth() {
     );
 }
 
+/// A hollow over a border fills as deep, whichever side of it is gone over
+/// first and flows into the other.
+#[test]
+fn a_hollow_over_a_border_fills_as_deep() {
+    let mut app = bare_app(Soaked {
+        fallen: 5.0,
+        wet: 0.0,
+    });
+    // Four across, half on each side.
+    let hollow = |pos: IVec3| {
+        let dug = (14..18).contains(&pos.x) && (20..24).contains(&pos.z);
+        (dug && pos.y == GROUND).then_some(BlockState::AIR)
+    };
+    let late = IVec3::new(1, 0, 1);
+    for chunk in chunks() {
+        insert_chunk(&mut app, chunk, land(chunk, hollow));
+    }
+    let map = app.world().resource::<ChunkMap>();
+    let late = map.get(ChunkCoord(late)).unwrap();
+    app.world_mut().entity_mut(late).insert(AwaitingNeighbours);
+    run(&mut app, 3.0);
+    let first = water(&mut app);
+    assert_eq!(total(&first), 500 * 8, "its half, in all of it");
+    assert_eq!(first.len(), 16);
+    let mut entity = app.world_mut().entity_mut(late);
+    entity.remove::<AwaitingNeighbours>();
+    run(&mut app, 3.0);
+    let both = water(&mut app);
+    assert_eq!(total(&both), 500 * 16);
+    assert!(both.values().all(|amount| amount.abs_diff(500) <= 5));
+}
+
+/// A chunk with a hollow that reaches into land not loaded yet waits for
+/// it, rather than going without.
+#[test]
+fn a_hollow_reaching_past_whats_loaded_waits() {
+    let mut app = bare_app(Soaked {
+        fallen: 5.0,
+        wet: 0.0,
+    });
+    // A trench over all three chunks.
+    let trench = |pos: IVec3| {
+        let dug = (4..44).contains(&pos.x) && pos.z == 20;
+        (dug && pos.y == GROUND).then_some(BlockState::AIR)
+    };
+    for chunk in chunks().filter(|chunk| chunk.x < 2) {
+        let entity = insert_chunk(&mut app, chunk, land(chunk, trench));
+        if chunk.x == 1 {
+            app.world_mut()
+                .entity_mut(entity)
+                .insert(AwaitingNeighbours);
+        }
+    }
+    run(&mut app, 2.0);
+    assert!(water(&mut app).is_empty());
+    for chunk in chunks().filter(|chunk| chunk.x == 2) {
+        insert_chunk(&mut app, chunk, land(chunk, trench));
+    }
+    let mut waiting = app
+        .world_mut()
+        .query_filtered::<Entity, With<AwaitingNeighbours>>();
+    let waiting: Vec<Entity> = waiting.iter(app.world()).collect();
+    for entity in waiting {
+        let mut entity = app.world_mut().entity_mut(entity);
+        entity.remove::<AwaitingNeighbours>();
+    }
+    run(&mut app, 5.0);
+    let filled = water(&mut app);
+    assert_eq!(filled.len(), 40);
+    assert_eq!(total(&filled), 500 * 40);
+}
+
+/// Nothing piles up on a planet it never rains on.
+#[test]
+fn a_dry_planet_notes_no_chunks() {
+    let mut app = bare_app(WET);
+    let mut content = app.world().resource::<Content>().clone();
+    content.planets[0].weather = None;
+    app.insert_resource(content);
+    for chunk in chunks() {
+        insert_chunk(&mut app, chunk, land(chunk, |_| None));
+    }
+    run(&mut app, 1.0);
+    assert!(water(&mut app).is_empty());
+    assert!(app.world().resource::<Soaking>().loaded.is_empty());
+}
+
 #[test]
 fn rain_leaves_nothing_on_slopes_or_beside_water_or_under_a_roof() {
     // Steps two blocks wide, down to the east, over the west; a pond in
@@ -499,8 +586,12 @@ fn puddles_are_as_common_as_they_say() {
 fn a_world_is_as_wet_where_nobody_was() {
     let here = Vec3::new(8.0, 40.0, 8.0);
     let there = here + Vec3::X * 160.0;
+    // On most of the level ground: there's little of it in the hills.
+    let mut content = fixture().clone();
+    let climate = content.planets[0].weather.as_mut().unwrap();
+    climate.puddles.as_mut().unwrap().cover = 0.9;
     let world = |home| {
-        world_app(fixture().clone())
+        world_app(content.clone())
             .plugins(FluidPlugin)
             .resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
                 50,

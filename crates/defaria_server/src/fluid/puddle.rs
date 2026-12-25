@@ -32,6 +32,9 @@ pub struct HollowSearch {
     /// ground.
     floor: usize,
     known: HashMap<IVec3, bool>,
+    /// Whether a search found what would be a hollow, but for land beside
+    /// it that isn't loaded, so nobody can say yet.
+    pub cut_short: bool,
 }
 
 impl HollowSearch {
@@ -41,6 +44,7 @@ impl HollowSearch {
         Self {
             floor,
             known: HashMap::new(),
+            cut_short: false,
         }
     }
 
@@ -56,9 +60,11 @@ impl HollowSearch {
         }
         let mut seen = vec![pos];
         let mut next = 0;
+        let mut unloaded = false;
         let held = 'search: loop {
             let Some(&at) = seen.get(next) else {
-                break true;
+                self.cut_short |= unloaded;
+                break !unloaded;
             };
             next += 1;
             for beside in SIDES.map(|side| at + side) {
@@ -71,6 +77,7 @@ impl HollowSearch {
                 match side(cells, kind, beside) {
                     Side::Wall => {}
                     Side::Drop => break 'search false,
+                    Side::Unloaded => unloaded = true,
                     Side::Ground if seen.len() >= self.floor => break 'search false,
                     Side::Ground => seen.push(beside),
                 }
@@ -109,8 +116,10 @@ enum Side {
     Ground,
     /// `kind` could get away through it: it would fall out of it, or into
     /// what fluid is under it, or run through what a block leaves of it
-    /// (over a slab), or it isn't loaded.
+    /// (over a slab).
     Drop,
+    /// It isn't loaded, or what's under it isn't.
+    Unloaded,
 }
 
 fn side(cells: &impl CellView, kind: BlockState, pos: IVec3) -> Side {
@@ -119,10 +128,12 @@ fn side(cells: &impl CellView, kind: BlockState, pos: IVec3) -> Side {
         Some(Cell::Fluid(k, _, FULL_FLUID)) if k == kind => {}
         Some(Cell::Closed) => return Side::Wall,
         Some(Cell::Fluid(k, ..)) if k != kind => return Side::Wall,
+        None => return Side::Unloaded,
         _ => return Side::Drop,
     }
     match cells.cell(pos - IVec3::Y) {
         Some(Cell::Closed) => Side::Ground,
+        None => Side::Unloaded,
         _ => Side::Drop,
     }
 }
