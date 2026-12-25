@@ -6,6 +6,7 @@ use defaria::{
     connecting::ConnectOnStart,
     dedicated,
     headless::{self, HeadlessPlugin, Script},
+    signals::StopSignalsPlugin,
 };
 use defaria_client::session::{StartAtMenu, WorldsFolder};
 use defaria_core::{
@@ -140,6 +141,7 @@ fn main() -> AppExit {
             DevToolsPlugin {
                 screenshot: cli.screenshot,
             },
+            StopSignalsPlugin,
         ));
     }
 

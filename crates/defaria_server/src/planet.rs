@@ -25,6 +25,7 @@ use crate::{
     mining::SwitchTools,
     save::player as file,
     server::{Connection, Joining, ReceiveSystems, movement::PlayerInputs, replication::Interest},
+    streaming::SaveNow,
 };
 use defaria_core::{
     content::Content,
@@ -231,6 +232,10 @@ pub fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departu
     entity.despawn();
     if !keep_saved && let Some(folder) = world.get_resource::<WorldFolder>() {
         file::write(world.resource::<WorldFiles>(), &folder.0, id, &file);
+    }
+    // What they did here with it, next frame (`save_leaving_player`).
+    if let Some(mut save) = world.get_resource_mut::<SaveNow>() {
+        save.0 = true;
     }
     info!("{name} ({id}) went to {to}");
     Some(Departure {

@@ -407,7 +407,11 @@ wherever items are saved: players' files, machines' and crates' slots,
 graves, dropped items and items in tubes.
 
 Each player's is written when they leave, every 30 seconds while they
-play and when the server stops, to `<id>.json5.tmp` and then renamed over
+play and when the server stops, always with the chunks changed since the
+last save (a player who leaves has them, and everyone else, saved then),
+so a server that's killed doesn't come back with something both in a crate
+and on the player who took it, or in neither: that takes being killed in
+the tenth of a second or so in which one save's files are written. It goes to `<id>.json5.tmp` and then renamed over
 the old file; a player who joins gets what it says. A player without one
 (new to the world) starts as a new player, on the ground where new
 players start, in survival (creative in headless runs and tests), with a new player's inventory and hotbar. A client keeps
@@ -682,7 +686,11 @@ chunk `c` is in region `floor(c / 16)` (on each axis), named
 
 Every chunk the game has generated is saved, edited or not, when it unloads and
 when the game exits, so the world stays as it was first generated even if the
-terrain generator changes. Edited chunks are also saved every 30 seconds. A
+terrain generator changes. Edited chunks are also saved every 30 seconds, and
+when a player leaves or goes to another planet. `SIGTERM` and `SIGHUP` (on
+Unix) exit the game and a dedicated server as closing them does, saving all of
+it (`src/signals.rs`); what's killed outright loses what changed since the last
+save. A
 region file is rewritten whole, to `<name>.tmp` and then renamed over the old
 file, so it's never left half written.
 

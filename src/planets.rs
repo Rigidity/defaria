@@ -502,10 +502,7 @@ impl Planets {
         }
         for planet in &mut self.planets {
             if let Some(mut save) = planet.app.world_mut().get_resource_mut::<SaveNow>() {
-                *save = SaveNow {
-                    chunks: true,
-                    players: true,
-                };
+                save.0 = true;
             }
         }
     }

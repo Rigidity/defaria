@@ -5,7 +5,7 @@
 //! plays the world in `--world`, or the `server-world` folder in the
 //! game's data folder, and saves it as the game does: as chunks unload,
 //! every so often, and when it stops, its players with it (each as they
-//! leave, too). Ctrl-C stops it.
+//! leave, too). Ctrl-C stops it, and so do `SIGTERM` and `SIGHUP` (`signals`).
 //!
 //! Its standard input is a console: each line is a server command
 //! (`defaria_server::command`; a `/` before it is fine), run as the
@@ -30,7 +30,7 @@
 //! doesn't pause with its players (`server::PauseWithPlayers`).
 
 use std::{
-    io::BufRead,
+    io::{BufRead, Write},
     net::SocketAddr,
     path::PathBuf,
     sync::{Mutex, mpsc},
@@ -52,6 +52,7 @@ use crate::{
     mod_transfer::Offer,
     planets::{BuildPlanet, Planets},
     quic::{self, DEFAULT_PORT, Listener},
+    signals::StopSignalsPlugin,
 };
 
 /// How the server was asked to run.
@@ -137,10 +138,14 @@ pub(crate) fn start(settings: DedicatedSettings) -> Result<(Planets, Listener), 
             Some(planet) => {
                 app.insert_resource(PlanetToPlay(planet.into()));
             }
-            // Once a process: the log and Ctrl-C, which stops every
-            // planet's app with the first's.
+            // Once a process: the log, and Ctrl-C and the signals, which
+            // stop every planet's app with the first's.
             None => {
-                app.add_plugins((LogPlugin::default(), TerminalCtrlCHandlerPlugin));
+                app.add_plugins((
+                    LogPlugin::default(),
+                    TerminalCtrlCHandlerPlugin,
+                    StopSignalsPlugin,
+                ));
                 match &folder {
                     Some(folder) => info!("the world is {}", folder.display()),
                     None => warn!(
@@ -246,16 +251,16 @@ fn accept_clients(network: Res<Network>, mut incoming: ResMut<Incoming>) {
     incoming.0.extend(listener.accept());
 }
 
-/// Prints what the console's commands answered.
+/// Prints what the console's commands answered. (Nobody may be reading: a
+/// terminal that closed is no reason to stop without saving.)
 fn print_replies(replies: Vec<defaria_core::chat::CommandReply>) {
     for reply in replies {
         if reply.text.is_empty() {
             continue;
         }
-        if reply.ok {
-            println!("{}", reply.text);
-        } else {
-            eprintln!("{}", reply.text);
-        }
+        let _ = match reply.ok {
+            true => writeln!(std::io::stdout(), "{}", reply.text),
+            false => writeln!(std::io::stderr(), "{}", reply.text),
+        };
     }
 }

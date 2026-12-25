@@ -25,7 +25,7 @@ use defaria_core::{
 };
 use defaria_server::{
     block_entity::BlockEntities,
-    save::{player as file, region},
+    save::{WorldStore, player as file, region},
     server::Connection,
     streaming::{ExitInBackground, SaveNow},
 };
@@ -199,13 +199,41 @@ fn an_older_file_never_lands_on_a_newer_one() {
     std::fs::remove_dir(&blocked).unwrap();
     run_more(&mut app, "hold Digit4 1\nwait 2");
     // Only on this planet, so nothing else has the other write.
-    server(&mut app).resource_mut::<SaveNow>().players = true;
+    server(&mut app).resource_mut::<SaveNow>().0 = true;
     run_more(&mut app, "wait 2");
     finish_saving(&mut app);
     let slot = || file::read(&folder, id).unwrap().unwrap().active_slot;
     assert_eq!(slot(), 3);
     until_running(&mut app, &[HOME]);
     assert_eq!(slot(), 3);
+}
+
+/// What a player did on a planet is saved as they leave it for another, and
+/// not only with the next autosave: their file says at once what they
+/// carried away.
+#[test]
+fn a_planet_left_is_saved_with_the_player() {
+    let folder = temp_folder("planets-left");
+    let mut app = game(&folder);
+    // So the next autosave is far off.
+    run_more(&mut app, "save\nwait 2");
+    finish_saving(&mut app);
+    let at = IVec3::new(8, 100, 8);
+    run_more(
+        &mut app,
+        &format!("fill 8 100 8 8 100 8 lamp\nplanet {MASSES}\nwait 5"),
+    );
+    finish_saving(&mut app);
+    let content = server_world(&app).resource::<Content>().clone();
+    let (chunk, local) = ChunkCoord::split(at);
+    let [x, y, z] = local.as_usizevec3().to_array();
+    // As the game would find it, had it been killed now.
+    let saved = WorldStore::new(Some(&planet_folder(&folder, HOME)), &content);
+    let (saved, _) = saved.load(chunk.0).expect("the chunk was saved");
+    assert_eq!(
+        saved.get(x, y, z),
+        content.default_state("fixture:lamp").unwrap()
+    );
 }
 
 /// Another planet opens without writing the world's file, which the first

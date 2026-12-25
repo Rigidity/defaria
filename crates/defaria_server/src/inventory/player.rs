@@ -8,9 +8,13 @@
 //! player new to the world starts in survival, with what
 //! `defaria_core::inventory::player` says, on the ground where new players
 //! start (`spawn`).
-//! Every player is saved when they leave, every
-//! [`StreamingSettings::autosave_seconds`] and when the server stops. A
-//! player without an id (a test's) starts new and isn't saved.
+//! Every player is saved when they leave, and with the chunks: every
+//! [`autosave_seconds`](defaria_core::streaming::StreamingSettings::autosave_seconds)
+//! and when the server stops. Leaving has the chunks saved too
+//! ([`SaveNow`]), and with them everyone else: were the server killed with
+//! only one side of what a player did saved, what they'd put in a crate
+//! would be lost, and what they'd taken doubled. A player without an id (a
+//! test's) starts new and isn't saved.
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
@@ -30,7 +34,7 @@ use crate::{
     script::storage::PlayerScriptData,
     spawn::{PlaceOnGround, put_player},
     stats::Dead,
-    streaming::{SaveOnExit, WorldSource},
+    streaming::{BeforeChunkSave, ChunksSaving, SaveNow, SaveOnExit, WorldSource},
     warnings::Warnings,
 };
 use defaria_core::{
@@ -46,7 +50,6 @@ use defaria_core::{
     recipe_knowledge::RecipeKnowledge,
     save::{WorldFiles, WorldFolder},
     stats::Stats,
-    streaming::StreamingSettings,
 };
 
 pub struct PlayerInventoryPlugin;
@@ -58,7 +61,8 @@ impl Plugin for PlayerInventoryPlugin {
             .init_resource::<WorldFiles>()
             .add_observer(equip_new_player)
             .add_observer(save_leaving_player)
-            .add_systems(SaveOnExit, save_players);
+            .add_systems(Update, save_players.after(BeforeChunkSave))
+            .add_systems(SaveOnExit, save_players.after(BeforeChunkSave));
     }
 }
 
@@ -440,8 +444,8 @@ fn keep(
     left.0.insert(id, left_player);
 }
 
-/// A player who leaves is saved as they go, but for a [`KeepSavedPlayer`],
-/// whose file is tried again when they're back.
+/// A player who leaves is saved as they go, and the world with them, but
+/// for a [`KeepSavedPlayer`], whose file is tried again when they're back.
 fn save_leaving_player(
     remove: On<Remove<PlayerId>>,
     players: Query<(Saved, Has<KeepSavedPlayer>)>,
@@ -449,6 +453,8 @@ fn save_leaving_player(
     folder: Option<Res<WorldFolder>>,
     files: Res<WorldFiles>,
     mut left: ResMut<LeftPlayers>,
+    // Left out in apps with no streaming, here and below.
+    save_now: Option<ResMut<SaveNow>>,
 ) {
     let Ok((player, keep_saved)) = players.get(remove.entity) else {
         return;
@@ -461,29 +467,23 @@ fn save_leaving_player(
     }
     let saved = saved_player(player, &content);
     keep(&mut left, &files, folder.as_deref(), id, saved);
+    if let Some(mut save_now) = save_now {
+        save_now.0 = true;
+    }
 }
 
-/// Saves every player every autosave, and when the server stops. Runs
-/// after `Last`, so it sees an exit sent anywhere in the frame.
+/// Saves every player with the loaded chunks: every autosave, and when the
+/// server stops.
 fn save_players(
-    time: Res<Time>,
-    mut exits: MessageReader<AppExit>,
-    settings: Option<Res<StreamingSettings>>,
+    saving: Option<Res<ChunksSaving>>,
     folder: Option<Res<WorldFolder>>,
     files: Res<WorldFiles>,
     content: Res<Content>,
     players: Query<Saved, Without<KeepSavedPlayer>>,
-    mut since_save: Local<f32>,
-    save_now: Option<ResMut<crate::streaming::SaveNow>>,
 ) {
-    let exiting = exits.read().count() > 0;
-    *since_save += time.delta_secs();
-    let due = settings.is_some_and(|settings| *since_save >= settings.autosave_seconds);
-    let asked = save_now.is_some_and(|mut save_now| std::mem::take(&mut save_now.players));
-    if !exiting && !due && !asked {
+    if !saving.is_some_and(|saving| saving.loaded) {
         return;
     }
-    *since_save = 0.0;
     // Only to disk: those playing aren't looked up in memory, and are kept
     // there as they leave.
     let Some(folder) = folder else {
@@ -499,11 +499,17 @@ fn save_players(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::math::DVec3;
+    use crate::{
+        save::WorldStore,
+        streaming::{is_saving, plan_exit_save},
+        testing::planet_folder,
+    };
+    use bevy::{ecs::system::RunSystemOnce, math::DVec3};
     use defaria_core::{
-        content::fixture,
+        content::{block, fixture},
         player::{Look, player},
         testing::temp_folder,
+        world::{ChunkCoord, Voxels},
     };
 
     /// An app with players' saves and nothing else, in the world in
@@ -948,11 +954,58 @@ mod tests {
         for id in ids {
             join(&mut app, Some(id));
         }
+        // As `streaming` has it.
+        (app.init_resource::<ChunksSaving>())
+            .add_systems(SaveOnExit, plan_exit_save.before(BeforeChunkSave));
         app.world_mut().write_message(AppExit::Success);
         app.world_mut().run_schedule(SaveOnExit);
         for id in ids {
             assert!(file::read(&folder, id).unwrap().is_some(), "{id}");
         }
+    }
+
+    /// A player who leaves has the world saved with them, and those still
+    /// playing: no sooner and no later, or what they moved between them and
+    /// the world would be in both or neither.
+    #[test]
+    fn a_player_who_leaves_is_saved_with_the_world() {
+        let folder = temp_folder("players-leave-world");
+        let mut app = crate::testing::world_app(fixture().clone())
+            .plugins(crate::inventory::InventoryPlugin)
+            .folder(Some(&folder))
+            .build();
+        let ids = [PlayerId([1; 32]), PlayerId([2; 32])];
+        let leaving = join(&mut app, Some(ids[0]));
+        let staying = join(&mut app, Some(ids[1]));
+        app.update();
+        // What both did since the last autosave.
+        let at = IVec3::new(8, 40, 8);
+        let glass = block("glass");
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| voxels.set(at, glass))
+            .unwrap();
+        for player in [leaving, staying] {
+            *app.world_mut().get_mut::<ActiveSlot>(player).unwrap() = ActiveSlot(5);
+        }
+        app.update();
+        assert!(
+            ids.iter()
+                .all(|&id| file::read(&folder, id).unwrap().is_none())
+        );
+        app.world_mut().despawn(leaving);
+        app.update();
+        while is_saving(app.world()) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            app.update();
+        }
+        for id in ids {
+            assert_eq!(file::read(&folder, id).unwrap().unwrap().active_slot, 5);
+        }
+        let store = WorldStore::new(Some(&planet_folder(&folder)), fixture());
+        let (chunk, local) = ChunkCoord::split(at);
+        let [x, y, z] = local.as_usizevec3().to_array();
+        let (saved, _) = store.load(chunk.0).expect("the chunk was saved");
+        assert_eq!(saved.get(x, y, z), glass);
     }
 
     #[test]

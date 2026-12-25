@@ -208,13 +208,11 @@ pub fn save_failure(world: &World) -> Option<SaveFailure> {
     (store.and_then(|store| store.failure())).or_else(|| files?.failure())
 }
 
-/// Save now rather than at the next autosave (the `save` command): the
-/// loaded chunks, and the players. Each is cleared once it's done.
+/// Save now rather than at the next autosave: the `save` command, and a
+/// player who leaves, so what they did to the world is on the disk with
+/// them. Cleared once it's done, which waits for a save under way.
 #[derive(Resource, Debug, Clone, Copy, Default)]
-pub struct SaveNow {
-    pub chunks: bool,
-    pub players: bool,
-}
+pub struct SaveNow(pub bool);
 
 /// Which chunks are saved this frame, worked out before they are, for the
 /// systems in [`BeforeChunkSave`].
@@ -223,7 +221,9 @@ pub struct ChunksSaving {
     /// The chunks that unload (and are saved) this frame, by coordinate.
     pub unloading: Vec<IVec3>,
     /// Whether the loaded chunks are saved this frame too: an autosave
-    /// (the edited ones) or the game exiting (all of them).
+    /// (the edited ones) or the game exiting (all of them). The players,
+    /// and all else the world keeps, are saved then too and at no other
+    /// time, so what moved from one to the other is in just one.
     pub loaded: bool,
 }
 
@@ -979,11 +979,11 @@ pub(crate) fn plan_saves(
     unloading.truncate(unloads);
     unloading.sort_by_key(|c| c.to_array());
     chunks.since_save += time.delta_secs();
-    let autosave = (chunks.since_save >= settings.autosave_seconds || save_now.chunks)
-        && chunks.flush.is_none();
+    let autosave =
+        (chunks.since_save >= settings.autosave_seconds || save_now.0) && chunks.flush.is_none();
     if autosave {
         chunks.since_save = 0.0;
-        save_now.chunks = false;
+        save_now.0 = false;
     }
     *saving = ChunksSaving {
         unloading,
@@ -1265,8 +1265,7 @@ fn save_on_exit(
 /// files.
 #[cfg(any(test, feature = "test-support"))]
 pub fn is_saving(world: &World) -> bool {
-    let asked = world.resource::<SaveNow>();
-    is_writing(world) || asked.chunks || asked.players
+    is_writing(world) || world.resource::<SaveNow>().0
 }
 
 /// Blocks until every chunk load started so far has finished, so the

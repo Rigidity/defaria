@@ -86,7 +86,9 @@ impl Plugin for DroppedItemPlugin {
             .add_systems(
                 Update,
                 (
-                    (throw, age, merge).chain(),
+                    // Thrown before the save, which takes the thrower too: an
+                    // item is never in neither.
+                    (throw, age, merge).chain().before(BeforeChunkSave),
                     pick_up.in_set(UseStep::PickUp),
                     record_items.in_set(BeforeChunkSave),
                     despawn_unloaded.after(crate::streaming::UnloadChunks),

@@ -268,6 +268,32 @@ fn a_dedicated_server_that_cant_save_exits_with_an_error() {
     assert_eq!(exit, AppExit::Success);
 }
 
+/// A dedicated server sent `SIGTERM`, as `docker stop` and `systemctl stop`
+/// do, exits as `/stop` has it, which saves the world.
+#[cfg(unix)]
+#[test]
+fn a_dedicated_server_exits_when_the_system_asks() {
+    use rustix::process::{Signal, getpid, kill_process};
+    let folder = temp_folder("dedicated-sigterm");
+    let (mut planets, _listener) = dedicated::start(DedicatedSettings {
+        port: Some(0),
+        world: Some(folder.clone()),
+        radius: Some(2),
+        simulation: None,
+        data: None,
+        mods: Some(defaria_core::content::TEST_MODS_DIR.into()),
+    })
+    .unwrap();
+    planets.update(None);
+    kill_process(getpid(), Signal::TERM).unwrap();
+    let start = std::time::Instant::now();
+    while planets.should_exit().is_none() {
+        assert!(start.elapsed().as_secs() < 60, "it never stopped");
+        planets.update(None);
+    }
+    assert_eq!(planets.should_exit(), Some(AppExit::Success));
+}
+
 /// Going to a planet that can't be opened leaves the player where they
 /// are, with why in the chat, and that planet's folder as it was. Once
 /// it can be, they can go.

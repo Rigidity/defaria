@@ -1542,7 +1542,12 @@ bandwidth for light or chunks shows up in the `net` report.
   that long.
 - Players are saved in `players/<id>.json5` (world format 2, player
   format 3): as each leaves, every autosave and when the server stops,
-  for every player, not the single one. Players who left are also kept
+  for every player, not the single one, and always in the same frame as
+  the chunks (`ChunksSaving`), which a player leaving or going to another
+  planet has saved too (`SaveNow`). The files of one save are still
+  written one by one, over a tenth of a second or so, so a crash in the
+  middle can leave a player and a crate a save apart. If that's ever
+  seen, write every temporary file first and rename them together. Players who left are also kept
   in memory for the rest of the run, so a world in memory (a dedicated
   server without a folder, the test harness) keeps them too. Position is
   saved (the feet, and flying), since movement is the server's: a

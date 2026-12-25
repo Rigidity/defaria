@@ -641,6 +641,8 @@ relative path.
   and takes them in (`Arrivals`). So a server app is one planet: what's
   the world's (players' files, `ops.json5`, `storage.json5`, the time)
   is read and written by each, kept in step by `Planets`.
+- `src/signals.rs`: `SIGTERM` and `SIGHUP` exiting the windowed game and a
+  dedicated server as their own ways out do, so the world is saved.
 - `src/integrated.rs`: the server in the game's own process, unless the
   client plays on a remote one (`connecting::RemoteServer`, joined in the
   background by `src/connecting.rs`, its key checked against the saved

@@ -424,10 +424,7 @@ fn execute(
         ServerCommand::Weather(None) => crate::weather::report(world),
         ServerCommand::Weather(Some((rain, seconds))) => crate::weather::set(world, rain, seconds)?,
         ServerCommand::Save => {
-            *world.resource_mut::<SaveNow>() = SaveNow {
-                chunks: true,
-                players: true,
-            };
+            world.resource_mut::<SaveNow>().0 = true;
             if let Some(mut everywhere) = world.get_resource_mut::<crate::planet::SaveEverywhere>()
             {
                 everywhere.0 = true;
