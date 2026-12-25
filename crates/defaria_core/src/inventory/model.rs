@@ -139,10 +139,7 @@ impl ItemData {
             return 0.0;
         }
         self.fluid.as_ref().map_or(0.0, |held| {
-            let per_block = content
-                .default_state(&held.fluid)
-                .map_or(0.0, |state| content.state(state).weight);
-            per_block * held.amount as f32 / FULL_FLUID as f32
+            content.fluid_weight(&held.fluid) * held.amount as f32 / FULL_FLUID as f32
         })
     }
 }

@@ -4,12 +4,14 @@
 use bevy::{
     ecs::system::RunSystemOnce,
     prelude::*,
+    text::TextLayoutInfo,
     ui::UiGlobalTransform,
     window::{CursorGrabMode, CursorOptions},
 };
 use defaria_client::{
+    machine_screen::MachineScreen,
     ship_outline::ShipOutline,
-    ship_screen::{Line, ShipScreen, Tone},
+    ship_screen::{Line, Report, ShipScreen, Tone},
     ui::UiButton,
 };
 use defaria_core::{
@@ -122,10 +124,16 @@ fn the_pad_shows_the_ship_as_it_is_built() {
     run_more(&mut app, "put 63 73 89 items 20 stone\nwait 40");
     assert_ne!(weight(&mut app), before);
 
-    // The outline stays once it closes, until its pad goes.
+    // The outline stays once it closes, until its pad goes; and the pad
+    // opens it again.
     run_more(&mut app, "hold KeyE 1\nwait 3");
     assert!(!is_open(&mut app));
     assert!(app.world().resource::<ShipOutline>().shown());
+    run_more(&mut app, "hold MouseRight 1\nwait 5");
+    assert!(is_open(&mut app), "it opens only once");
+    assert!(says(&mut app, "The ship"));
+    run_more(&mut app, "hold Escape 1\nwait 3");
+    assert!(!is_open(&mut app));
     run_more(&mut app, "fill 62 70 88 66 70 92 air\nwait 40");
     assert!(!app.world().resource::<ShipOutline>().shown());
 }
@@ -138,14 +146,53 @@ fn a_ship_over_its_pads_limit_is_refused() {
         &mut app,
         "fill 64 76 90 64 77 90 planks\nwait 2\nhold MouseRight 1\nwait 5",
     );
-    assert!(says(&mut app, "outside the pad's space"));
+    assert!(says(&mut app, "outside its space"));
     assert!(text_shown(&mut app, "Can't fly"));
     let outline = app.world().resource::<ShipOutline>();
     assert_eq!(outline.problems.lines.len(), 12);
 }
 
-/// The screen closes when its pad goes, and with a machine's opened in its
-/// place there's never both.
+/// From inside the cabin, the seat shows the same ship, and it's outlined
+/// until the player's far away. A crate opened after it is on its own.
+#[test]
+fn the_seat_shows_the_same_ship() {
+    let mut app = game();
+    // Standing by the crate, looking down at the seat.
+    run_more(
+        &mut app,
+        "camera 64.5 74.6 91.4 0 -60\nwait 2\nhold MouseRight 1\nwait 5",
+    );
+    assert!(is_open(&mut app));
+    let mut screens = app.world_mut().query::<&ShipScreen>();
+    let pos = screens.single(app.world()).unwrap().pos;
+    assert_eq!(pos, IVec3::new(64, 73, 90));
+    assert!(!says(&mut app, "Fix first"), "{:#?}", lines(&mut app));
+    assert!(!app.world().resource::<ShipOutline>().ship.lines.is_empty());
+
+    run_more(
+        &mut app,
+        "hold KeyE 1\nwait 3\ncamera 64.5 74.6 91.4 40 -40\nwait 2\nhold MouseRight 1\nwait 5",
+    );
+    assert!(!is_open(&mut app));
+    let mut machines = app.world_mut().query::<&MachineScreen>();
+    assert_eq!(machines.iter(app.world()).count(), 1);
+    run_more(&mut app, "hold KeyE 1\ncamera 64.5 74.6 160 0 0\nwait 40");
+    assert!(!app.world().resource::<ShipOutline>().shown());
+}
+
+/// A player sent to another planet leaves the ship and its screen behind.
+#[test]
+fn going_to_another_planet_closes_the_screen() {
+    let mut app = game();
+    run_more(&mut app, "hold MouseRight 1\nwait 5");
+    assert!(is_open(&mut app));
+    run_more(&mut app, "wait 1\nplanet fixture:rocks\nwait 10");
+    let planet = server_world(&app).resource::<Content>().planet();
+    assert_eq!(planet.unwrap().id, "fixture:rocks");
+    assert!(!is_open(&mut app));
+}
+
+/// The screen closes when its pad goes.
 #[test]
 fn the_screen_closes_with_its_pad() {
     let mut app = game();
@@ -184,6 +231,16 @@ fn the_screen_is_laid_out_in_the_window() {
         );
         at.push((world.get::<Text>(label).unwrap().0.clone(), rect.center()));
     }
+    // Each line is as tall as its words, and within the list.
+    let lists = world.query_filtered::<(&ComputedNode, &UiGlobalTransform), With<Report>>();
+    let list = { lists }.single(world).map(|(node, at)| bounds(node, at));
+    let list = list.unwrap();
+    let mut words = world.query::<(&TextLayoutInfo, &ComputedNode, &ChildOf, Has<Line>)>();
+    for (text, node, parent, line) in words.iter(world) {
+        if line || world.get::<Line>(parent.parent()).is_some() {
+            assert!(text.size.y <= node.size.y + 0.5, "{text:?} in {node:?}");
+        }
+    }
     let mut shown: Vec<Rect> = (world.query::<(&Line, &ComputedNode, &UiGlobalTransform)>())
         .iter(world)
         .map(|(_, node, at)| bounds(node, at))
@@ -192,7 +249,10 @@ fn the_screen_is_laid_out_in_the_window() {
     assert!(shown.len() > 8, "{shown:?}");
     for pair in shown.windows(2) {
         assert!(pair[0].max.y <= pair[1].min.y + 0.5, "{pair:?} overlap");
-        assert!(pair[0].min.x >= 0.0 && pair[0].max.x <= size.x);
+    }
+    for line in &shown {
+        let within = line.min.x >= list.min.x - 0.5 && line.max.x <= list.max.x + 0.5;
+        assert!(within, "{line:?} in {list:?}");
     }
 
     let button = |name: &str| at.iter().find(|(label, _)| label == name).unwrap().1;
@@ -287,5 +347,5 @@ fn the_shipyards_ships_show_what_each_is_for() {
         "{heavy:?}"
     );
     let (wing, _) = reports.next().unwrap();
-    assert_eq!(wing.problems, [Problem::SticksOut]);
+    assert_eq!(wing.problems, [Problem::SticksOut(16)]);
 }

@@ -2,7 +2,7 @@
 // of it. 25 of them make the first ship's 5 by 5.
 {
   name: "Launch Pad",
-  description: "Lay a flat rectangle, build a ship on it, and use it to check the ship",
+  description: "Lay a flat rectangle, build a ship on it, and use it to check the ship. Hold Shift to place blocks on it.",
   model: "defaria:cube",
   textures: { all: "launch_pad" },
   launch_pad: {

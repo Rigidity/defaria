@@ -88,6 +88,10 @@ pub(super) fn add_block(
     if launch_pad.is_some() && (ship.is_some() || machine.is_some()) {
         return Err("a `launch_pad` can't be a `ship` part or a `machine`".into());
     }
+    if machine.is_some() && block.ship.as_ref().is_some_and(|ship| ship.seat) {
+        // Using it can only open one screen.
+        return Err("a ship's `seat` can't be a `machine`".into());
+    }
     let count = check_count(&properties)?;
     if content.states.len() + count > u16::MAX as usize + 1 {
         return Err("out of block states: there are too many blocks".into());

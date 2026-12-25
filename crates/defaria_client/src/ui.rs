@@ -58,7 +58,7 @@ use bevy::prelude::*;
 
 pub use bar::{Bar, bar, line_bar};
 pub use button::{Plain, Prominent, UiButton, button, button_node, plain_button};
-pub use fluid::{NO_FLUID, fluid_color, fluid_name, format_fluid};
+pub use fluid::{NO_FLUID, fluid_color, fluid_name, format_count, format_fluid};
 pub use icon::ItemIcon;
 pub use pointer::{DRAG_DISTANCE, PointerTravel, UiPointer};
 pub use row::{Mark, PickRow, mark, pick_row};

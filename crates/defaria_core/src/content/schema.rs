@@ -1812,7 +1812,8 @@ pub struct LaunchPadDef {
 pub struct ShipOutlineDef {
     /// Around everything that would lift.
     pub ship: String,
-    /// Around what stops it: gaps in the cabin, and blocks in the way.
+    /// Around what stops it, seen through walls: gaps in the cabin, and
+    /// blocks in the way.
     pub problem: String,
 }
 

@@ -2,8 +2,8 @@
 # ship built on a 5 by 5 pad in the air, and its screen, as its parts go in.
 # First it's sound but has no fuel; fuelled, it's ready for the near world;
 # with a hole in its wall it can't fly, and the gap is outlined; with a
-# crate full of iron it's too heavy. Then the same screen from its seat, the
-# outline alone with the screen closed, and the sample ships on the shipyard
+# crate full of iron it's too heavy. Then the outline alone with the screen
+# closed, the same screen from its seat, and the sample ships on the shipyard
 # planet.
 # Run: cargo headless scenarios/ship-pad.txt
 mods trial-mods
@@ -47,10 +47,20 @@ hold KeyE 1                        # closed, and still outlined
 wait 10
 screenshot target/scenarios/ship-pad/4-outline.png
 wait 1
+camera 64.5 74.6 90.5 60 -40       # aboard, looking at its seat
+wait 5
+hold MouseRight 1
+wait 20
+screenshot target/scenarios/ship-pad/5-seat.png
+wait 1
+hold KeyE 1
+wait 2
 # The shipyard's sample ships, by where a player arrives.
 planet ship:yard
-camera 64 40 120 0 -20
+wait 5
+settle
+camera 84 32 92 0 -30
 settle
 wait 5
-screenshot target/scenarios/ship-pad/5-shipyard.png
+screenshot target/scenarios/ship-pad/6-shipyard.png
 wait 1

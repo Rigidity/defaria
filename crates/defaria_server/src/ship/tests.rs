@@ -1,5 +1,8 @@
 use bevy::ecs::system::RunSystemOnce;
 
+use bevy::time::TimeUpdateStrategy;
+use std::time::Duration;
+
 use defaria_core::{
     content::{BlockState, block, fixture},
     inventory::ItemStack,
@@ -21,6 +24,8 @@ const PAD: IVec3 = IVec3::new(4, 31, 4);
 const SEAT: IVec3 = IVec3::new(2, 3, 2);
 const TANK: IVec3 = IVec3::new(2, 1, 2);
 const CRATE: IVec3 = IVec3::new(1, 3, 1);
+/// How long a step takes in tests that go by time.
+const STEP: Duration = Duration::from_millis(50);
 
 /// A 5 by 5 pad with a ship on it: a sealed box of planks, 5 by 5 by 4,
 /// with a seat, life support and a crate inside, on two iron thrusters and
@@ -127,6 +132,9 @@ fn a_built_ship_adds_up() {
     assert_eq!((stats.cargo, stats.carried), (0.0, 0.0));
     assert_eq!((stats.lift, stats.burn), (300.0, 0.01));
     assert_eq!((stats.fuel, stats.fuel_room), (0.0, 16.0));
+    // What fuel would weigh, with none aboard.
+    let water = fixture().state(block("water")).weight;
+    assert_eq!(stats.fuel_weight, water);
     assert_eq!((stats.travellers, stats.life_support), (1, 2));
 }
 
@@ -223,6 +231,41 @@ fn what_is_wrong_is_reported_with_what_it_adds_up_to() {
     assert_eq!(report.stats.unwrap().burn, 0.0);
 }
 
+/// Only what the thrusters burn is fuel: anything else is cargo, and takes
+/// up the tank.
+#[test]
+fn a_tank_of_something_else_is_no_fuel() {
+    let mut app = app();
+    let (pilot, _client) = spawn_player(&mut app, [-0.5, 1.0, -0.5]);
+    let tank = entity_at(&app, TANK);
+    let mut tanks = app.world_mut().get_mut::<Tanks>(tank).unwrap();
+    assert_eq!(tanks.0[0].fill("fixture:lava", 2000), 2000);
+    let stats = stats(&mut app, pilot);
+    let lava = fixture().state(block("lava")).weight;
+    assert!((stats.cargo - 2.0 * lava).abs() < 1e-3);
+    assert_eq!((stats.fuel, stats.fuel_room), (0.0, 0.0));
+}
+
+/// The same ship is too heavy at home and lifts where gravity is weaker.
+#[test]
+fn the_planets_gravity_decides_what_lifts() {
+    let mut app = app();
+    let (pilot, _client) = spawn_player(&mut app, [-0.5, 1.0, -0.5]);
+    let stone = fixture().default_item("fixture:stone").unwrap();
+    let one = ItemStack::new(stone, 1).weight(fixture());
+    let count = ((330.0 - stats(&mut app, pilot).weight()) / one) as u32;
+    let mut inventory = app.world_mut().get_mut::<Inventory>(pilot).unwrap();
+    inventory.add(fixture(), ItemStack::new(stone, count));
+    let problems = report(&mut app, pilot).problems;
+    assert!(
+        matches!(problems[..], [Problem::TooHeavy(_)]),
+        "{problems:?}"
+    );
+    let mut content = app.world_mut().resource_mut::<Content>();
+    content.set_planet("fixture:rocks").unwrap();
+    assert_eq!(report(&mut app, pilot).problems, []);
+}
+
 fn use_block(app: &mut App, player: Entity, pos: IVec3, sneak: bool) {
     app.world_mut()
         .entity_mut(player)
@@ -256,15 +299,22 @@ fn screens(client: &mut ClientLink) -> Vec<ServerMessage> {
 #[test]
 fn using_a_pad_or_a_seat_opens_the_same_report() {
     let mut app = app();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(STEP));
+    let claimed = |app: &App, player| {
+        let action = app.world().get::<UseAction>(player).unwrap();
+        action.pending().is_none()
+    };
     let (pilot, mut client) = spawn_player(&mut app, [-0.5, 1.0, -0.5]);
     use_block(&mut app, pilot, IVec3::ZERO, true);
     assert_eq!(screens(&mut client), [], "with Shift, blocks are placed");
+    assert!(!claimed(&app, pilot));
     let ship = report(&mut app, pilot);
     for (pos, state) in [
         (IVec3::ZERO, block("launch_pad")),
         (SEAT, block("ship_seat")),
     ] {
         use_block(&mut app, pilot, pos, false);
+        assert!(claimed(&app, pilot), "or what's in hand is placed too");
         let open = ServerMessage::OpenScreen {
             pos: PAD + pos,
             state,
@@ -274,16 +324,21 @@ fn using_a_pad_or_a_seat_opens_the_same_report() {
             [open, ServerMessage::Ship(ship.clone())]
         );
     }
-    // Nothing changes, nothing's sent.
-    for _ in 0..60 {
-        app.update();
-    }
+    // Nothing changes, nothing's sent; something does, and it's sent once.
+    let wait = |app: &mut App| (0..30).for_each(|_| app.update());
+    wait(&mut app);
     assert_eq!(screens(&mut client), []);
+    let crate_ = entity_at(&app, CRATE);
+    let stone = ItemStack::new(fixture().default_item("fixture:stone").unwrap(), 1);
+    let mut slots = app.world_mut().get_mut::<Slots>(crate_).unwrap();
+    assert!(slots.0[0].insert(fixture(), stone).is_none());
+    wait(&mut app);
+    let loaded = report(&mut app, pilot);
+    assert_ne!(loaded, ship);
+    assert_eq!(screens(&mut client), [ServerMessage::Ship(loaded)]);
     // The seat goes.
     set(&mut app, &[(SEAT, VoxelBlock::One(BlockState::AIR))]);
-    let mut connection = app.world_mut().get_mut::<Connection>(pilot).unwrap();
-    connection.ship.as_mut().unwrap().due = 0.0;
-    app.update();
+    wait(&mut app);
     assert_eq!(screens(&mut client), [ServerMessage::CloseScreen]);
     let connection = app.world().get::<Connection>(pilot).unwrap();
     assert!(connection.ship.is_none());

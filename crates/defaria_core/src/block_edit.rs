@@ -848,4 +848,40 @@ mod tests {
         assert!(claimed(&mut app, false));
         assert!(!claimed(&mut app, true));
     }
+
+    /// Using a launch pad or a seat shows the ship, so the client doesn't
+    /// predict a block placed against it, unless the player sneaks.
+    #[test]
+    fn a_ship_is_shown_not_placed_against() {
+        use bevy::ecs::system::RunSystemOnce;
+        let content = fixture().clone();
+        let mut app = crate::testing::chunk_app(content.clone(), std::time::Duration::ZERO);
+        let mut chunk = crate::world::Chunk::filled(BlockState::AIR);
+        chunk.set(1, 1, 1, block("launch_pad"));
+        chunk.set(3, 1, 1, block("ship_seat"));
+        crate::testing::insert_chunk(&mut app, IVec3::ZERO, chunk);
+        let stone = content.default_item("fixture:stone");
+        let claimed = |app: &mut App, at: IVec3, sneak: bool| {
+            let content = content.clone();
+            app.world_mut()
+                .run_system_once(move |voxels: Voxels| {
+                    let using = Use {
+                        eyes: Transform::default(),
+                        target: Some(Hit {
+                            block: at,
+                            normal: IVec3::Y,
+                            shape_box: 0,
+                            at: Vec3::ZERO,
+                        }),
+                        sneak,
+                    };
+                    claimed_before_placing(&content, &voxels, &using, stone)
+                })
+                .unwrap()
+        };
+        for at in [IVec3::ONE, IVec3::new(3, 1, 1)] {
+            assert!(claimed(&mut app, at, false));
+            assert!(!claimed(&mut app, at, true));
+        }
+    }
 }

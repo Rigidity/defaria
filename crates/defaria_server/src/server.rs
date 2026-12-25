@@ -256,6 +256,14 @@ impl Connection {
         self.machine = None;
     }
 
+    /// Closes whichever screen the client has open, if any, as its player
+    /// leaves for another planet.
+    pub(crate) fn close_screen(&mut self) {
+        if self.machine.take().is_some() || self.ship.take().is_some() {
+            self.send(ServerMessage::CloseScreen);
+        }
+    }
+
     /// What the client sent this frame, oldest first.
     pub fn inbox(&self) -> &[ClientMessage] {
         &self.inbox
@@ -655,10 +663,6 @@ fn open_machine_screens(
         let Some(state) = voxels.get(hit.block) else {
             continue;
         };
-        // (A seat that's a machine too shows the ship: see `ship`.)
-        if content.shows_ship(state) {
-            continue;
-        }
         if !content.machine(state).is_some_and(has_screen) || index.get(hit.block).is_none() {
             continue;
         }

@@ -1841,8 +1841,8 @@ and a ship is built in the space over it:
 launch_pad: {
   max_size: 16,     // the most blocks long and wide a pad can be, 1 to 32
   height: 16,       // how many blocks high a ship on it can be, 1 to 32
-  // The colours the ship is outlined in, through walls: around everything
-  // that would lift, and around what's wrong with it.
+  // The colours the ship is outlined in: around everything that would
+  // lift, and, seen through walls, around what's wrong with it.
   outline: { ship: "#7fe0ff", problem: "#ff6a4a" },
 },
 ```
@@ -1862,9 +1862,10 @@ ship: {
 ```
 
 `lift` and `burn` can come from the block's materials, as its `hardness`
-can (`{ stat: "hardness", of: "metal", scale: 50 }`). A block with
-`launch_pad` can't have `ship` or be a machine, and neither field works
-on a block with [shapes](#shapes).
+can (`{ base: 50, stat: "hardness", materials: { metal: 1 } }`). A seat or a
+`launch_pad` can't be a machine, a `launch_pad` can't have `ship`, and
+neither field works on a block with [shapes](#shapes). None of them shares
+its voxel with a slab.
 
 - **The ship** is every block in the pad's space joined face to face to
   its one seat. Blocks that can't be mined, fluids and what placing a

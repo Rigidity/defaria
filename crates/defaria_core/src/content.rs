@@ -1590,6 +1590,11 @@ impl Content {
         self.block_of(state).respawn
     }
 
+    /// What a full block of the fluid `id` weighs, wherever it is.
+    pub fn fluid_weight(&self, id: &str) -> f32 {
+        (self.default_state(id)).map_or(0.0, |state| self.state(state).weight)
+    }
+
     /// Whether using `state` (right click, without Shift) is the block's,
     /// before what's in hand: a machine with a screen opens it, a
     /// gravestone gives back what it holds, a respawn block sets the
