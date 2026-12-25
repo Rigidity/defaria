@@ -509,7 +509,7 @@ fn an_item_thrown_as_the_world_is_saved_is_saved_once() {
     let feet = DVec3::new(8.5, 45.0, 8.5);
     let player = app
         .world_mut()
-        .spawn((id, defaria_core::player::player(feet, Look::default())))
+        .spawn((id, defaria_core::player::player(feet, default())))
         .id();
     let mut inventory = Inventory::new();
     inventory.add(fixture(), ItemStack::new(lamp(), 3));

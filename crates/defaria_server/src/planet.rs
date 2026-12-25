@@ -23,7 +23,6 @@ use crate::{
     food::Eating,
     inventory::player::{KeepSavedPlayer, LeftPlayer, PlayersWaiting, Saved, saved_player},
     mining::SwitchTools,
-    save::player as file,
     server::{Connection, Joining, ReceiveSystems, movement::PlayerInputs, replication::Interest},
     streaming::SaveNow,
 };
