@@ -50,11 +50,11 @@ camera 32 54 64 0 -25
 random-ticks 256                                          # moss grows fast
 wait 240
 random-ticks 1
-time set noon                                             # a day at most
+time set noon                                             # a fifth of a day on: too soon for any
 wait 2
 screenshot target/scenarios/base-plants/2-saplings-wait.png
 wait 1
-time set midnight                                         # and one and a half more
+time set midnight                                         # and two days more, half a day at a time
 wait 2
 time set noon
 wait 2
