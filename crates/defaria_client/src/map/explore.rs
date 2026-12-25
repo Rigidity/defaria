@@ -235,8 +235,8 @@ mod tests {
     fn send(app: &mut App, coord: IVec3, floor: bool) {
         let mut chunk = Chunk::default();
         if floor {
-            for x in 0..CHUNK_SIZE as i32 {
-                for z in 0..CHUNK_SIZE as i32 {
+            for x in 0..CHUNK_SIZE {
+                for z in 0..CHUNK_SIZE {
                     chunk.set(x, 0, z, block("stone"));
                 }
             }

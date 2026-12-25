@@ -380,9 +380,12 @@ mod tests {
 
     /// Steps `map` until the tile at `coord` has come.
     fn wait_for(map: &mut WorldMap, coord: IVec2) {
-        map.want(coord);
         let started = std::time::Instant::now();
-        while map.is_coming(coord) {
+        while {
+            // Every time, as what shows the map does.
+            map.want(coord);
+            map.is_coming(coord)
+        } {
             assert!(started.elapsed().as_secs() < 30, "it never came");
             map.update(0.0);
             std::thread::yield_now();

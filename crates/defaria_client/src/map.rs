@@ -22,7 +22,7 @@ pub mod tile;
 
 use std::path::{Path, PathBuf};
 
-use bevy::prelude::*;
+use bevy::{camera::visibility::VisibilitySystems, prelude::*};
 use defaria_core::{
     net::ServerMessage,
     save::{DataFolder, WorldFolder, planet_folder_name},
@@ -76,7 +76,8 @@ impl Plugin for MapPlugin {
                     draw::show_maps,
                 )
                     .chain()
-                    .before(bevy::ui::UiSystems::Prepare),
+                    .before(bevy::ui::UiSystems::Prepare)
+                    .before(VisibilitySystems::VisibilityPropagate),
             )
             .add_systems(OnExit(GameState::Playing), close_the_map)
             .add_systems(Last, save_on_exit);

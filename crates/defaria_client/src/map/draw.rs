@@ -161,10 +161,13 @@ pub fn show_maps(
             continue;
         };
         let (first, last) = tiles_shown(view, size);
-        let reached = first.cmpge(sheet.origin).all() && last.cmple(sheet.origin + 64).all();
-        if !reached || sheet.map != images.map {
+        // Room to move before it's started again, each way.
+        let margin = (last - first).max(IVec2::splat(32));
+        let corners =
+            first.cmpge(sheet.origin).all() && last.cmple(sheet.origin + margin * 3).all();
+        if !corners || sheet.map != images.map {
             // Started again, from a new corner, so its places stay small.
-            sheet.origin = first - 32;
+            sheet.origin = first - margin;
             sheet.map = images.map;
             for (_, (tile, _)) in sheet.tiles.drain() {
                 commands.entity(tile).despawn();
@@ -197,6 +200,9 @@ pub fn show_maps(
                 map.want(tile);
                 let Some(image) = images.painted(tile, &map, &mut assets, &mut paints, frame)
                 else {
+                    if let Some((node, _)) = sheet.tiles.remove(&tile) {
+                        commands.entity(node).despawn();
+                    }
                     continue;
                 };
                 if let Some((node, shows)) = sheet.tiles.get_mut(&tile) {
@@ -367,7 +373,7 @@ mod tests {
         *app.world_mut().resource_mut::<WorldMap>() = WorldMap::default();
         app.world_mut().resource_mut::<MapImages>().forget();
         app.update();
-        assert_eq!(images_shown(&mut app), []);
+        assert!(images_shown(&mut app).is_empty());
     }
 
     /// A view hidden for long enough that its images were dropped shows the
@@ -389,8 +395,39 @@ mod tests {
         app.update();
         let painted = &app.world().resource::<MapImages>().images[&IVec2::ZERO];
         let image = painted.image.clone();
-        assert_ne!(first, [image.clone()]);
+        assert!(!first.contains(&image));
         assert_eq!(images_shown(&mut app), [image]);
+    }
+
+    /// However many tiles a view shows, their nodes stay as it moves.
+    #[test]
+    fn a_wide_view_keeps_its_tiles() {
+        let (mut app, view) = viewing();
+        change_the_first_tile(&mut app);
+        let wide = MapView {
+            center: DVec2::splat(10.0),
+            zoom: 0.25,
+        };
+        // 125 tiles across.
+        app.world_mut()
+            .entity_mut(view)
+            .insert((node(4000.0), wide));
+        app.update();
+        app.update();
+        let nodes = |app: &mut App| {
+            let mut tiles = app.world_mut().query_filtered::<Entity, With<ImageNode>>();
+            tiles.iter(app.world()).collect::<Vec<_>>()
+        };
+        let before = nodes(&mut app);
+        assert_eq!(before.len(), 1);
+        for x in 0..5 {
+            let center = wide.center + DVec2::X * f64::from(x * 100);
+            app.world_mut()
+                .entity_mut(view)
+                .insert(MapView { center, ..wide });
+            app.update();
+            assert_eq!(nodes(&mut app), before);
+        }
     }
 
     /// The map's middle is the middle of what's inside its border.
