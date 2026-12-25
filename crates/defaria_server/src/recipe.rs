@@ -88,7 +88,7 @@ pub struct RecipeFinished {
 pub struct Holdings {
     /// Heat available from the burner. None for other machines.
     pub heat: Option<u32>,
-    /// Highest heat a queued fuel could supply if we asked for it.
+    /// Highest heat available from queued or still burning fuel.
     pub queued_heat: u32,
     pub slots: Option<Slots>,
     pub tanks: Option<Tanks>,
@@ -105,6 +105,7 @@ impl Holdings {
         content: &Content,
         burns: &defaria_core::content::Burns,
         slots: &Slots,
+        fire: &defaria_core::machine::Burning,
     ) -> u32 {
         slots.0[burns.slots]
             .slots
@@ -112,6 +113,8 @@ impl Holdings {
             .flatten()
             .filter(|stack| content.burn_seconds(&burns.stat, stack.item).is_some())
             .map(|stack| burns.heat(content, stack.item))
+            .chain(fire.is_lit().then_some(fire.heat))
+            .chain(fire.paused.iter().map(|f| f.heat))
             .max()
             .unwrap_or_default()
     }
@@ -179,9 +182,9 @@ pub fn run_recipes(
             heat: burning.map(|fire| fire.heat),
             queued_heat: burning
                 .zip(slots.as_deref())
-                .and_then(|(_, slots)| {
+                .and_then(|(fire, slots)| {
                     let burns = content.machine(voxels.get(block.pos)?)?.burns.as_ref()?;
-                    Some(Holdings::available_fuel(&content, burns, slots))
+                    Some(Holdings::available_fuel(&content, burns, slots, fire))
                 })
                 .unwrap_or_default(),
             ..default()
@@ -301,8 +304,7 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
         if let Some(wait) = holdings.waiting_for(recipe, first) {
             // A hot job lacking fuel must not prevent a second input
             // from starting an ordinary job with the fuel available.
-            let can_heat =
-                recipe.min_heat <= holdings.queued_heat.max(holdings.heat.unwrap_or_default());
+            let can_heat = holdings.heat.is_none() || recipe.min_heat <= holdings.queued_heat;
             if !matches!(status, RecipeStatus::NoEnergy | RecipeStatus::NeedsHeat(_))
                 || (!reachable && can_heat)
             {

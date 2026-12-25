@@ -730,6 +730,19 @@ fn a_cooler_job_can_start_while_another_waits_for_hot_fuel() {
     let mut progress = RecipeProgress::new(state("hearth"), content()).unwrap();
     let coke = content().default_item("test:coke").unwrap();
     hearth.put("input", coke, 1);
+    hearth.put("fuel", coke, 2);
+    advance(&mut hearth, &mut progress, 100);
+    assert_eq!(hearth.energy.stored, 0);
+    assert!(!hearth.burning.is_lit());
+    assert!(
+        hearth
+            .slots
+            .group_mut("output")
+            .unwrap()
+            .take(0, 1)
+            .is_some()
+    );
+    hearth.put("input", coke, 1);
     hearth.put("input", content().default_item("test:peat").unwrap(), 1);
     hearth.put("fuel", kindling(), 1);
     advance(&mut hearth, &mut progress, 100);
@@ -739,4 +752,30 @@ fn a_cooler_job_can_start_while_another_waits_for_hot_fuel() {
         Some(ItemStack::one(coke))
     );
     assert_eq!(progress.status, RecipeStatus::NeedsHeat(1));
+}
+
+#[test]
+fn heat_does_not_reorder_electricity_requests() {
+    let state = content().default_state("fixture:electric_furnace").unwrap();
+    let mut progress = RecipeProgress::new(state, content()).unwrap();
+    let mut slots = Slots::new(state, content()).unwrap();
+    let input = slots.group_mut("input").unwrap();
+    input.slots.push(None);
+    for item in ["test:coke", "test:peat"] {
+        assert!(
+            input
+                .insert(
+                    content(),
+                    ItemStack::one(content().default_item(item).unwrap())
+                )
+                .is_none()
+        );
+    }
+    let mut holdings = Holdings {
+        slots: Some(slots),
+        energy: EnergyBuffer::new(state, content()),
+        ..default()
+    };
+    assert!(!step(content(), &mut progress, &mut holdings, &mut 0));
+    assert_eq!(progress.energy_need(content()), 25);
 }

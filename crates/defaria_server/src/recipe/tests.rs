@@ -319,7 +319,7 @@ fn dear_recipes() -> &'static Content {
             ),
             (
                 "recipes/spark.json5",
-                r#"{ tags: "smelting", inputs: [{ item: "fixture:stone", when: { ore: "fixture:iron" } }, { energy: 1000 }], outputs: [{ energy: 10 }], time: 1 }"#,
+                r#"{ tags: "electric_only", inputs: [{ item: "fixture:stone", when: { ore: "fixture:iron" } }, { energy: 1000 }], outputs: [{ energy: 10 }], time: 1 }"#,
             ),
         ])
     })
@@ -334,6 +334,10 @@ fn a_waiting_furnace_asks_for_the_recipe_it_would_start() {
     let content = dear_recipes();
     let state = block("electric_furnace");
     let mut progress = RecipeProgress::new(state, content).unwrap();
+    // Only the electric machine may also generate power from a recipe.
+    std::sync::Arc::make_mut(&mut progress.spec)
+        .tags
+        .push("electric_only".into());
     let mut holdings = Holdings {
         slots: Slots::new(state, content),
         energy: EnergyBuffer::new(state, content),
