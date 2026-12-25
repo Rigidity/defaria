@@ -139,3 +139,23 @@ fn a_burner_with_an_electrical_port_still_shows_power() {
     );
     assert!(!fuel_only(content, &forge));
 }
+
+#[test]
+fn the_book_checks_the_buffer_and_names_stored_heat() {
+    let content = fixture();
+    let mut recipe = content.recipe("fixture:smelt_sand").unwrap().clone();
+    recipe.ticks = 1;
+    let rows = descriptions(content, &recipe, "smelting");
+    assert!(rows.iter().all(|row| !row.starts_with("Forge")));
+    recipe
+        .inputs
+        .retain(|input| !matches!(input, RecipeInput::Energy(_)));
+    recipe.outputs = vec![RecipeOutput::Energy(10)];
+    let rows = descriptions(content, &recipe, "smelting");
+    assert!(
+        rows.iter().any(|row| row.starts_with("Forge")
+            && row.contains("stored heat")
+            && !row.contains(" J")),
+        "{rows:?}"
+    );
+}

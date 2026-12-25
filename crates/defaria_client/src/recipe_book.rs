@@ -338,7 +338,7 @@ fn row_text(
                 format_fluid(*amount),
                 crate::ui::fluid::fluid_name(content, fluid)
             )),
-            RecipeOutput::Energy(_) if fuel => {}
+            RecipeOutput::Energy(_) if fuel => made.push("stored heat".to_owned()),
             RecipeOutput::Energy(joules) => made.push(format!("{} J", joules)),
         }
     }
@@ -447,14 +447,14 @@ fn fill_book(
 /// electrical cost in another. Give each its own row and tooltip.
 fn descriptions(content: &Content, recipe: &Recipe, tag: &str) -> Vec<String> {
     let mut machines = Vec::new();
-    if recipe.uses() > 0 {
+    if recipe.uses() > 0 || recipe.generates() > 0 {
         for block in &content.blocks {
-            let state = BlockState(block.first_state);
-            let Some(machine) = content.machine(state) else {
-                continue;
-            };
-            let Some(spec) = machine.recipes.as_ref().filter(|spec| {
-                spec.tags.iter().any(|t| t == tag) && content.can_run(machine, recipe)
+            let Some((state, machine, spec)) = (0..block.state_count).find_map(|offset| {
+                let state = BlockState(block.first_state + offset);
+                let machine = content.machine(state)?;
+                let spec = machine.recipes.as_ref()?;
+                (spec.tags.iter().any(|t| t == tag) && content.can_run(machine, recipe))
+                    .then_some((state, machine, spec))
             }) else {
                 continue;
             };
