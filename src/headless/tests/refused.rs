@@ -262,6 +262,7 @@ fn a_dedicated_server_refuses_a_world_it_cant_open() {
 /// dedicated server, and isn't changed; it can be played once the first is
 /// done with it.
 fn a_world_being_played_is_refused(name: &str, threaded: bool) {
+    let _signalled = (crate::signals::SIGNALLED.lock()).unwrap_or_else(PoisonError::into_inner);
     let folder = temp_folder(name);
     let mut first = test_game(Script::parse("wait 1").unwrap());
     first.insert_resource(WorldFolder(folder.clone()));
@@ -281,14 +282,7 @@ fn a_world_being_played_is_refused(name: &str, threaded: bool) {
     assert_eq!(state(&refused), GameState::Menu);
     let why = &refused.world().resource::<WorldRefused>().0;
     assert!(why.contains("being played already"), "{why}");
-    let started = dedicated::start(DedicatedSettings {
-        port: Some(0),
-        world: Some(folder.clone()),
-        radius: Some(2),
-        simulation: None,
-        data: None,
-        mods: Some(defaria_core::content::TEST_MODS_DIR.into()),
-    });
+    let started = start_dedicated(&folder);
     let error = started.map(|_| ()).unwrap_err();
     assert!(error.contains("being played already"), "{error}");
     assert!(!folder.join("server.pem").exists());
