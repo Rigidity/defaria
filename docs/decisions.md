@@ -33,21 +33,20 @@ and mods' storage were still written.
   opened, and the player may go on, since what's missing is kept.
 
 **What's wrong with it.** A missing block can't be seen, so a player can
-build over it (and lose it) without knowing, and water can run through
-where a wall was. Breaking what does show in its voxel loses it too: the
-other half of a double slab, or a block standing in a missing fluid.
-A player
-who left standing on a missing floor falls as they join, and may die of
-it (their things are in a gravestone below). Items in a missing tube hang in the air where it was. A player whose
-planet can't be opened as they join is put on the world's first, and loses
-where they were (not what they carry). Hotbar slots that name missing
-items are emptied. Whatever breaks what shows in a missing block's voxel
-(a player, a script's `destroy`, a leaf of a missing wood decaying) takes
-it for good. A missing block's damage and scheduled ticks are lost,
-and what's in a slot group its block no longer has. A world opened with a
-mod taken out, rather than one that failed to load, says so only in the
-log. A region file that can't be read is still played as fresh land, which
-nothing saves; the player is only told.
+build over it (and lose it) without knowing, and water can run through where
+a wall was. Breaking what does show in its voxel loses it too: the other
+half of a double slab, or a block standing in a missing fluid. A player who
+left standing on a missing floor falls as they join, and may die of it
+(their things are in a gravestone below). Items in a missing tube hang in
+the air where it was. A player whose planet can't be opened as they join is
+put on the world's first, and loses where they were (not what they carry).
+Hotbar slots that name missing items are emptied. Whatever breaks what shows
+in a missing block's voxel (a player, a script's `destroy`, a leaf of a
+missing wood decaying) takes it for good. A missing block's damage and
+scheduled ticks are lost, and what's in a slot group its block no longer
+has. A world opened with a mod taken out, rather than one that failed to
+load, says so only in the log. A region file that can't be read is still
+played as fresh land, which nothing saves; the player is only told.
 `--world` in the windowed game opens the world without the warning about
 mods' errors, which are in the log.
 

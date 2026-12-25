@@ -1493,8 +1493,8 @@ For a matcher or a rule:
   what it replaced). A wire filled into the air breaks so, and leaves
   no network.
 - It isn't checked while the block it rests on is in a chunk that isn't
-  loaded, or is one no loaded mod defines, nor when chunks load: terrain only grows plants where they
-  stand.
+  loaded, or is one no loaded mod defines, nor when chunks load: terrain
+  only grows plants where they stand.
 - With **`drops_unsupported: true`** beside its `support`, what it
   [`drops`](#drops) is left lying where it was when it loses its support.
   A survival player who mined what it rested on takes that along instead,
