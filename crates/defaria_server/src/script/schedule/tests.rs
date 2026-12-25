@@ -8,9 +8,10 @@ use bevy::ecs::system::RunSystemOnce;
 use super::*;
 use crate::{
     block_entity::{BlockEntityPlugin, ChunkSaver},
-    script::{BlockUsed, ScriptPlugin, hooks::HookSettings},
+    script::{BlockUsed, ScriptPlugin, hooks::HookSettings, storage::ScriptStorage},
 };
 use defaria_core::{
+    block_entity::Value,
     content::{BlockState, load::order},
     script::{Caller, ScriptRuntime, ScriptSettings, Side, source::ScriptSources},
     testing::{chunk_app, insert_chunk, test_mods, unload_chunk},
@@ -25,7 +26,10 @@ end
 
 -- Using it asks for one 10 later instead.
 function on_use(block)
+    storage.before = block:scheduled()
+    storage.none = block:neighbour("up"):scheduled() == nil
     block:schedule(10)
+    storage.after = block:scheduled()
 end
 
 function on_scheduled(block)
@@ -187,6 +191,11 @@ fn a_later_call_replaces_the_voxels_tick() {
     });
     frames(&mut app, 3);
     assert_eq!(scheduled(&mut app), [(AT, 110)]);
+    // What the script was told of each: ticks from now, or nil.
+    let storage = &app.world().resource::<ScriptStorage>().0["test"];
+    assert_eq!(storage["before"], Value::Int(5));
+    assert_eq!(storage["after"], Value::Int(10));
+    assert_eq!(storage["none"], Value::Bool(true));
     at_tick(&mut app, 105);
     assert_eq!(get(&mut app, AT), state("test:timer", &[]));
     at_tick(&mut app, 110);

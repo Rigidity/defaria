@@ -35,6 +35,7 @@ use crate::content::{Block, BlockState, Direction};
 ///   if it isn't loaded.
 /// - `block:schedule(ticks)`: runs its `on_scheduled` that many world
 ///   ticks later.
+/// - `block:scheduled()`: the ticks until then, or nil if it hasn't asked.
 ///
 /// Changes return whether the block changed, and are allowed only within
 /// one step of the block the hook is about.
@@ -237,6 +238,9 @@ pub fn add_block_methods<T: Located, M: mlua::UserDataMethods<T>>(methods: &mut 
     });
     methods.add_method("schedule", |lua, block, ticks: Value| {
         block.op(lua, Op::Schedule, ticks)
+    });
+    methods.add_method("scheduled", |lua, block, ()| {
+        block.op(lua, Op::Scheduled, ())
     });
     methods.add_method("is", |lua, block, matcher: Value| {
         block.op(lua, Op::Is, matcher)

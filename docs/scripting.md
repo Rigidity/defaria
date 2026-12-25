@@ -353,6 +353,7 @@ A hook's `block` is a handle on a block by position:
 | `block:is(matcher)` | Whether its state is one a matcher matches, written as in mod files (see `world.item_is`): `block:is("#rock")`, `block:is({ block = "defaria:soil", when = { turf = "defaria:grass" } })`. |
 | `block:neighbour(face)` | The block next to it on that face, or nil if that isn't loaded. |
 | `block:schedule(ticks)` | Runs its `on_scheduled` `ticks` world ticks from now (20 a second; a whole number from 1 to 2^31). Returns whether it's scheduled: false if the block isn't loaded. See [Scheduled ticks](#scheduled-ticks). |
+| `block:scheduled()` | How many ticks until its `on_scheduled` runs (0 for one that's due), or nil if it hasn't asked for one. On a client, an error. |
 | `block:set_state(values)` | Sets some of its properties: `block:set_state({ lit = true })`. Returns whether it changed. A property or value the block doesn't have is an error, as is a state with less room for fluid than the voxel holds (fluid is only ever moved). |
 | `block:set(id, values?)` | Makes it another block, in its default state or with some properties set: `block:set("defaria:stone", { ore = "defaria:iron" })`. Returns whether it changed; it doesn't where the voxel holds a block or fluid no loaded mod defines, or a block of a material none does, which would be lost. `block:set("air")` clears it, showing and dropping nothing (`block:destroy` breaks it), and breaks what stood on it and needed it, a plant with a `support` (a plant set where it can't stand breaks too). It's an error to put fluid in a voxel or replace fluid (a machine's tanks pour and draw it): to make a block where there's more fluid than it leaves room for (`fluid_room`; a voxel's fluid isn't its block, so a voxel of water is air with water in it), or to replace a block that has a block entity (a machine, a pipe, a block with `data`), which would lose what it holds, or to make one from another block, which only placing it does. Plain blocks it may make from air or turn into others (moss spreading over stone), so a script can make or remove what mining a block gives. |
 | `block:destroy(options?)` | Breaks it, both halves of two, as mining does: bits of it fly off with its sound, what a machine's slots hold spills, and what stood on it breaks too (for nothing, unless it `drops_unsupported`). `block:destroy({ drops = true })` leaves what mining it with nothing in hand gives (its `drops` that need no tool, or its item) lying there, and what's given by what stood on it. Any block, one that's [`mineable: false`](modding.md#tools) too, but a gravestone, which is an error; a block with a block entity loses the rest of what it holds (its `data`, what's in its tanks), as a mined one does. One of a material no loaded mod defines is lost as if mined, and doesn't come back with the mod. Returns whether there was a block to break. A hook may call this and `world.drop` 16 times between them; a 17th is an error. |
@@ -512,6 +513,10 @@ end
 - It's the block's that was there when it was asked for: when the voxel
   becomes another block (another state of the same block doesn't count),
   or a script breaks it, it's dropped.
+- A block that must not miss its tick, such as a plant that grows, can
+  make sure of it now and then: an `on_random_tick` that schedules one if
+  `block:scheduled()` is nil starts one whose `on_placed` never ran (the
+  game stopped first, or the script had an error then).
 - A hook can schedule its own block and the six next to it, as it can
   change them.
 - They're saved with the world. One that comes due while its chunk isn't

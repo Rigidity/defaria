@@ -554,6 +554,17 @@ impl Call<'_, '_, '_> {
                 }
                 Value::Boolean(true)
             }
+            Op::Scheduled => {
+                let (coord, local) = ChunkCoord::split(pos);
+                (self.map.get(coord))
+                    .and_then(|chunk| self.schedules.get(chunk).ok())
+                    .and_then(|ticks| ticks.get(local))
+                    // One of a block that's since gone is about to be dropped.
+                    .filter(|tick| tick.block == info.block)
+                    .map_or(Value::Nil, |tick| {
+                        Value::Integer(tick.due.saturating_sub(self.time) as i64)
+                    })
+            }
             _ => unreachable!("{op:?} is a read or a machine's"),
         })
     }
