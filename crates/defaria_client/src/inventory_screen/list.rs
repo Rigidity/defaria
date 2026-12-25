@@ -104,7 +104,7 @@ pub fn item_list(
         theme,
         Node {
             width: px(columns as f32 * (slot + gap) - gap),
-            flex_grow: 1.0,
+            height: percent(100),
             flex_wrap: FlexWrap::Wrap,
             align_content: AlignContent::FlexStart,
             column_gap: px(gap),

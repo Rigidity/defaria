@@ -52,9 +52,10 @@ pub struct Scrollable {
 
 /// A scrollable node laid out as `node`, with a scrollbar beside it (as
 /// tall as the node), spawned under `parent`. `line` is how far a notch of
-/// the wheel scrolls. With `flex_grow` it takes what room is left in the
-/// column it's in. `extra` is added to the scrolled node, and `content`
-/// spawns its children. Returns the scrolled node.
+/// the wheel scrolls. With a `height` of 100% it takes what room is left
+/// in the column it's in, however much it holds. `extra` is added to the
+/// scrolled node, and `content` spawns its children. Returns the scrolled
+/// node.
 ///
 /// Unlike the other widgets this spawns rather than returning a bundle,
 /// since the scrollbar needs the scrolled node's entity.
@@ -67,15 +68,15 @@ pub fn scroll_panel(
     content: impl FnOnce(&mut ChildSpawnerCommands),
 ) -> Entity {
     let mut scrolled = Entity::PLACEHOLDER;
-    let grows = node.flex_grow > 0.0;
+    let fills = node.height == percent(100);
     parent
         .spawn(Node {
             column_gap: px(theme.scrollbar_gap),
-            // One that grows does by its row, down whatever column it's
-            // in, and no further.
-            flex_grow: node.flex_grow,
-            flex_basis: if grows { px(0) } else { Val::Auto },
-            min_height: if grows { px(0) } else { Val::Auto },
+            // One that fills its column does by its row, which stretches
+            // it, and goes no further.
+            flex_grow: if fills { 1.0 } else { 0.0 },
+            flex_basis: if fills { px(0) } else { Val::Auto },
+            min_height: if fills { px(0) } else { Val::Auto },
             ..default()
         })
         .with_children(|row| {
@@ -84,7 +85,7 @@ pub fn scroll_panel(
                     Scrollable { line },
                     Node {
                         overflow: Overflow::scroll_y(),
-                        flex_grow: 0.0,
+                        height: if fills { Val::Auto } else { node.height },
                         ..node
                     },
                     extra,

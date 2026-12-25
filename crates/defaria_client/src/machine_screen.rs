@@ -40,11 +40,7 @@ use bevy::{
 use crate::{
     frame::{FrameTitle, LEFT_COLUMNS, frame, frame_root},
     input::actions::Actions,
-    inventory_screen::{
-        gesture::amount_of as amount,
-        list::{ListEntry, ListSource, Owner},
-        screen::carried,
-    },
+    inventory_screen::{gesture::amount_of as amount, list::ListEntry, screen::carried},
     net::{FromServer, ToServer},
     ui::slot::{slot_fluid, slot_number},
     ui::{
