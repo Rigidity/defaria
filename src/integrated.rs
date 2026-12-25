@@ -49,14 +49,21 @@ use bevy::{
     app::MainScheduleOrder, ecs::schedule::ScheduleLabel, prelude::*, time::TimeUpdateStrategy,
 };
 use defaria_client::{
-    content_swap::swap_content, net::ServerConnection, pause::Paused, session::GameState,
+    content_swap::swap_content,
+    map::{CloseTheMap, SaveMapOnExit},
+    net::ServerConnection,
+    pause::Paused,
+    session::GameState,
 };
 use defaria_core::{
     content::Content,
     far::MAX_LEVELS,
     identity::PlayerId,
     net::link,
-    save::{NewWorldPlanet, PlanetToPlay, WorldFolder, WorldRefused, WorldUnsaved, check_world},
+    save::{
+        NewWorldPlanet, PlanetToPlay, WorldFolder, WorldLock, WorldRefused, WorldUnsaved,
+        check_world,
+    },
     script::ScriptSettings,
     server_list::{Fingerprint, ServerList, normalize_address},
     streaming::StreamingSettings,
@@ -83,14 +90,16 @@ pub struct IntegratedServerPlugin;
 impl Plugin for IntegratedServerPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(GameState::Playing), start_server)
-            .add_systems(OnExit(GameState::Playing), stop_server)
+            // Once the client's done writing in the world's folder, as the
+            // lock on it goes with the server.
+            .add_systems(OnExit(GameState::Playing), stop_server.after(CloseTheMap))
             .add_systems(Update, pause_with_the_player)
             .add_systems(Last, step_server.in_set(StepServer))
             .init_schedule(StopServerOnExit)
             .add_systems(StopServerOnExit, stop_server_on_exit);
         app.world_mut()
             .resource_mut::<MainScheduleOrder>()
-            .insert_after(Last, StopServerOnExit);
+            .insert_after(SaveMapOnExit, StopServerOnExit);
     }
 }
 
@@ -117,6 +126,10 @@ pub struct IntegratedServer {
     running: Running,
     /// The client's player.
     local: PlayerId,
+    /// Keeps other games out of the world, if it's in a folder: until the
+    /// client's left it, not only until the server's stopped, as the client
+    /// writes there too (its map). Last, so the server's gone first.
+    _lock: Option<WorldLock>,
 }
 
 enum Running {
@@ -340,12 +353,13 @@ fn apply_distance_settings(world: &mut World) {
 /// Builds the server, connects to it, and lets its first frame run;
 /// unless the client is playing on a [`RemoteServer`], already connected.
 /// With [`ServerThread`], it's built and runs on a thread of its own. A
-/// world that can't be opened goes back to the menu instead, which says
-/// why.
+/// world that can't be opened, or that another game has open, goes back to
+/// the menu instead, which says why.
 pub fn start_server(world: &mut World) {
     if world.contains_resource::<RemoteServer>() {
         return;
     }
+    let mut lock = None;
     if let Some(folder) = world.get_resource::<WorldFolder>() {
         let first = world.get_resource::<NewWorldPlanet>();
         let checked = check_world(
@@ -354,9 +368,12 @@ pub fn start_server(world: &mut World) {
             first.map(|planet| planet.0.as_str()),
             None,
         );
-        if let Err(reason) = checked {
-            refuse_world(world, reason);
-            return;
+        match checked.and_then(|()| WorldLock::take(&folder.0)) {
+            Ok(taken) => lock = Some(taken),
+            Err(reason) => {
+                refuse_world(world, reason);
+                return;
+            }
         }
     }
     let local = local_identity(world);
@@ -414,6 +431,7 @@ pub fn start_server(world: &mut World) {
     world.insert_non_send(IntegratedServer {
         running,
         local: host,
+        _lock: lock,
     });
 }
 

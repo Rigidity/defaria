@@ -68,9 +68,15 @@ pub struct MapPlugin;
 
 /// Runs after [`Last`], so it sees an [`AppExit`] sent anywhere in the frame
 /// the game stops after. A game that stops without one (Cmd+Q on macOS)
-/// saves the map as it's dropped.
+/// saves the map as it's dropped. The server stops after it, and with it
+/// the world's lock goes: the map's in the world's folder too.
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
-struct SaveMapOnExit;
+pub struct SaveMapOnExit;
+
+/// Where the map is saved as the world's left, in [`OnExit`]. The server
+/// stops after it too.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CloseTheMap;
 
 impl Plugin for MapPlugin {
     fn build(&self, app: &mut App) {
@@ -147,7 +153,10 @@ impl Plugin for MapPlugin {
                     .before(bevy::ui::UiSystems::Prepare)
                     .before(VisibilitySystems::VisibilityPropagate),
             )
-            .add_systems(OnExit(GameState::Playing), close_the_map)
+            .add_systems(
+                OnExit(GameState::Playing),
+                close_the_map.in_set(CloseTheMap),
+            )
             .init_schedule(SaveMapOnExit)
             .add_systems(SaveMapOnExit, save_on_exit);
         let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();

@@ -22,8 +22,8 @@ use defaria_core::{
     machine::Slots,
     net::ClientMessage,
     save::{
-        DataFolder, WORLD_FILE, WorldFolder, WorldRefused, WorldUnsaved, create_world, open_planet,
-        open_world, planet_folder,
+        DataFolder, LOCK_FILE, WORLD_FILE, WorldFolder, WorldLock, WorldRefused, WorldUnsaved,
+        create_world, open_planet, open_world, planet_folder,
     },
     testing::temp_folder,
     world::{VoxelBlock, Voxels},
@@ -168,6 +168,9 @@ fn a_world_that_fails_as_it_opens(name: &str, threaded: bool) {
     assert_eq!(state(&app), GameState::Menu);
     assert_eq!(page(&mut app), Some(MenuPage::WorldRefused));
     assert!(!app.world().contains_non_send::<IntegratedServer>());
+    // Locked by then, and let go of.
+    WorldLock::take(&folder).unwrap();
+    std::fs::remove_file(folder.join(LOCK_FILE)).unwrap();
     assert_eq!(contents(&folder), before);
 }
 
@@ -256,6 +259,57 @@ fn a_dedicated_server_refuses_a_world_it_cant_open() {
         assert!(error.contains("can't open the world"), "{text}: {error}");
         assert_eq!(contents(&folder), before, "{text}");
     }
+}
+
+/// A world that's being played is refused to a second game, and to a
+/// dedicated server before it writes its key there; it can be played once
+/// the first is done with it.
+fn a_world_being_played_is_refused(name: &str, threaded: bool) {
+    let _signalled = (crate::signals::SIGNALLED.lock()).unwrap_or_else(PoisonError::into_inner);
+    let folder = temp_folder(name);
+    let mut first = test_game(Script::parse("wait 1").unwrap());
+    first.insert_resource(WorldFolder(folder.clone()));
+    if threaded {
+        first.insert_resource(ServerThread);
+    }
+    settle(&mut first);
+
+    let second = || {
+        let mut app = test_game(Script::parse("wait 1").unwrap());
+        app.insert_resource(WorldFolder(folder.clone()));
+        app.update();
+        app.update();
+        app
+    };
+    let mut refused = second();
+    assert_eq!(state(&refused), GameState::Menu);
+    refused.update();
+    let mut why = (refused.world_mut()).query_filtered::<&Text, With<RefusedText>>();
+    let why = &why.single(refused.world()).unwrap().0;
+    assert!(why.contains("being played already"), "{why}");
+    let started = start_dedicated(&folder);
+    let error = started.map(|_| ()).unwrap_err();
+    assert!(error.contains("being played already"), "{error}");
+    assert!(!folder.join("server.pem").exists());
+
+    exit(first);
+    assert_eq!(state(&second()), GameState::Playing);
+
+    // A dedicated server holds it as well.
+    let server = start_dedicated(&folder).unwrap();
+    assert_eq!(state(&second()), GameState::Menu);
+    drop(server);
+    assert_eq!(state(&second()), GameState::Playing);
+}
+
+#[test]
+fn a_world_being_played_is_refused_in_step() {
+    a_world_being_played_is_refused("refused-locked", false);
+}
+
+#[test]
+fn a_world_being_played_is_refused_from_a_thread() {
+    a_world_being_played_is_refused("refused-locked-thread", true);
 }
 
 /// A dedicated server that couldn't save all of the world as it stopped
@@ -455,12 +509,15 @@ fn a_world_stopped_unsaved_on_a_thread_is_told_on_the_menu() {
         assert!(start.elapsed().as_secs() < 60, "it never stopped");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+    // The client may still save its map there.
+    assert!(WorldLock::take(&folder).is_err(), "let go of too soon");
     app.world_mut().run_schedule(Last);
     for _ in 0..3 {
         app.update();
     }
     assert_eq!(state(&app), GameState::Menu);
     assert_eq!(page(&mut app), Some(MenuPage::WorldUnsaved));
+    WorldLock::take(&folder).unwrap();
 }
 
 /// A world that wasn't all saved as it restarted, and then couldn't be
