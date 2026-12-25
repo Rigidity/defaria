@@ -63,7 +63,7 @@ fn a_ship_is_what_is_joined_to_its_seat() {
     // The seat isn't joined to the floor under it by a gap: it stands on
     // it. Something loose beside the hull's corner, touching only its edge.
     blocks.set([0, 1, 0], [0, 4, 0], BlockState::AIR);
-    blocks.one([0, 6, 0], block("stone"));
+    blocks.one([0, 5, 0], block("stone"));
     let ship = blocks.ship();
     assert_eq!(ship.problems, []);
     assert_eq!(ship.blocks.len(), 100 - 18 - 4 + 1);
@@ -112,7 +112,7 @@ fn a_ship_reaching_out_of_its_pads_space_is_refused() {
         }
         blocks.one(out, block("planks"));
         let ship = blocks.ship();
-        assert_eq!(ship.problems, [Problem::SticksOut]);
+        assert_eq!(ship.problems, [Problem::SticksOut(6)]);
         assert_eq!(ship.in_the_way, [IVec3::from(out)]);
         assert!(!ship.blocks.contains(&IVec3::from(out)));
     }
@@ -135,7 +135,9 @@ fn the_pad_has_to_be_a_whole_rectangle_of_its_size() {
 fn a_ship_has_one_seat_over_a_pad() {
     let mut blocks = boxed();
     blocks.one([1, 2, 1], block("ship_seat"));
-    assert_eq!(blocks.ship().problems, [Problem::ManySeats(2)]);
+    let two = blocks.ship();
+    assert_eq!(two.problems, [Problem::ManySeats(2)]);
+    assert_eq!(sorted(two.in_the_way), [[1, 2, 1], SEAT.to_array()]);
     blocks.set([1, 2, 1], [3, 3, 3], BlockState::AIR);
     assert_eq!(blocks.ship().problems, [Problem::NoSeat]);
     let mut blocks = boxed();
@@ -297,13 +299,38 @@ fn trips_take_fuel_by_weight_gravity_and_distance() {
     assert_eq!((near.short, near.back), (None, None));
     // 187 × 0.01 × 42, and what's added has to be lifted too.
     let far = &trips[1];
-    assert!((far.fuel - 78.54).abs() < 1e-3, "{}", far.fuel);
     let Some(Short::By(more)) = far.short else {
         panic!("{far:?}");
     };
     let with = (ship.weight() + more) * 0.01 * 42.0;
     assert!((with - (ship.fuel + more)).abs() < 1e-2, "{more}");
-    assert_eq!(far.back, None);
+    // What it says it takes is what it'd have.
+    assert!((far.fuel - with).abs() < 1e-2, "{}", far.fuel);
+    assert_eq!((far.back, far.over), (None, None));
+
+    // Leaving takes less where gravity is weaker: 187 × 0.01 × (2 × 0.8 + 1).
+    let mut there = content.clone();
+    there.set_planet("fixture:rocks").unwrap();
+    let home = self::trips(&there, &ship)[0];
+    assert_eq!(home.to.id, "fixture:home");
+    assert!((home.fuel - 4.862).abs() < 1e-3, "{}", home.fuel);
+}
+
+/// Fuel weighs, so what a trip is short of may be more than it lifts.
+#[test]
+fn fuel_a_ship_cant_lift_is_no_answer() {
+    let ship = ShipStats {
+        lift: 200.0,
+        ..first_ship()
+    };
+    assert_eq!(ship.problems(1.0), []);
+    let trips = trips(fixture(), &ship);
+    assert_eq!(trips[0].over, None);
+    let far = &trips[1];
+    let Some(Short::By(more)) = far.short else {
+        panic!("{far:?}");
+    };
+    assert!((far.over.unwrap() - (187.0 + more - 200.0)).abs() < 1e-3);
 }
 
 #[test]
@@ -316,10 +343,13 @@ fn not_being_able_to_come_back_is_only_a_warning() {
         ..first_ship()
     });
     assert_eq!(trip.short, None);
-    assert!(
-        matches!(trip.back, Some(Back::Fuel(Short::By(_)))),
-        "{trip:?}"
-    );
+    // 187 less the 5.61 it burnt, × 0.01 × (2 × 0.8 + 1), of which 1.39 is
+    // left, and what's added has to be lifted too.
+    let Some(Back::Fuel(Short::By(more))) = trip.back else {
+        panic!("{trip:?}");
+    };
+    let expected = (181.39 * 0.026 - 1.39) / (1.0 - 0.026);
+    assert!((more - expected).abs() < 1e-3, "{more}");
     // From a planet of less gravity to home, whose gravity it can't leave.
     let mut there = content.clone();
     there.set_planet("fixture:rocks").unwrap();
@@ -350,4 +380,18 @@ fn planets_with_no_space_have_no_trips() {
     let mut content = fixture().clone();
     content.set_planet("fixture:trees").unwrap();
     assert!(trips(&content, &first_ship()).is_empty());
+}
+
+/// An unfinished hull is all gaps: looking for them stops at the most
+/// worth pointing out.
+#[test]
+fn a_hull_with_no_roof_has_as_many_gaps_as_are_shown() {
+    let mut blocks = Blocks::default();
+    blocks.set([0, 0, 0], [6, 0, 6], block("launch_pad"));
+    blocks.set([0, 1, 0], [6, 3, 6], block("planks"));
+    blocks.set([1, 2, 1], [5, 3, 5], BlockState::AIR);
+    blocks.one([3, 2, 3], block("ship_seat"));
+    let ship = blocks.ship();
+    assert_eq!(ship.problems, [Problem::Gaps(25)]);
+    assert!(ship.gaps.iter().all(|gap| gap.y == 3));
 }

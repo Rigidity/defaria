@@ -1,6 +1,6 @@
 //! The outline of the ship on a launch pad: around everything that would
-//! lift, and around what's wrong with it (gaps in its cabin, blocks in the
-//! way), seen through what's in front.
+//! lift, and, seen through what's in front of it, around what's wrong (gaps
+//! in its cabin, blocks in the way).
 //!
 //! The ship's screen (`ship_screen`) turns it on and off. It follows the
 //! ship as it's built, by the client's own look at it (`ship::find`), and

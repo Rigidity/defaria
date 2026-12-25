@@ -150,7 +150,7 @@ impl Ships<'_, '_> {
                 let Some(part) = content.ship_part(state) else {
                     continue;
                 };
-                stats.life_support += part.life_support;
+                stats.life_support = stats.life_support.saturating_add(part.life_support);
                 if let Some(thruster) = &part.thruster {
                     stats.lift += thruster.lift;
                     burn += thruster.burn * thruster.lift;
@@ -166,9 +166,6 @@ impl Ships<'_, '_> {
             stats.burn = burn / stats.lift;
         }
 
-        let fluid_weight = |fluid: &str| {
-            (content.default_state(fluid)).map_or(0.0, |state| content.state(state).weight)
-        };
         let blocks = |amount: u64| amount as f32 / f32::from(FULL_FLUID);
         let mut fuel_weight = 0.0;
         for &pos in &layout.blocks {
@@ -182,7 +179,7 @@ impl Ships<'_, '_> {
             stats.cargo += stacks.map(|stack| stack.weight(content)).sum::<f32>();
             for tank in tanks.iter().flat_map(|tanks| &tanks.0) {
                 if let Some(fluid) = &tank.fluid {
-                    let weight = blocks(tank.amount) * fluid_weight(fluid);
+                    let weight = blocks(tank.amount) * content.fluid_weight(fluid);
                     stats.cargo += weight;
                     if fuels.contains(&fluid.as_str()) {
                         stats.fuel += blocks(tank.amount);
@@ -196,7 +193,7 @@ impl Ships<'_, '_> {
         }
         stats.fuel_weight = match stats.fuel > 0.0 {
             true => fuel_weight / stats.fuel,
-            false => fuels.first().map_or(0.0, |fuel| fluid_weight(fuel)),
+            false => fuels.first().map_or(0.0, |fuel| content.fluid_weight(fuel)),
         };
 
         for (entity, body, inventory) in &self.players {

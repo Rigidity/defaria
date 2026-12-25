@@ -42,8 +42,9 @@ pub enum Problem {
     NoSeat,
     /// There are this many.
     ManySeats(u32),
-    /// Blocks outside the pad's space are joined to the ship.
-    SticksOut,
+    /// Blocks outside the pad's space, this many blocks high, are joined to
+    /// the ship.
+    SticksOut(i32),
     /// The cabin isn't closed in: this many gaps are outlined, or none if
     /// there's hardly a cabin at all.
     Gaps(u32),
@@ -75,7 +76,8 @@ pub struct Layout {
     /// Voxels that, filled, would close the cabin: air, or a block that
     /// leaves a side open, such as a slab.
     pub gaps: Vec<IVec3>,
-    /// Blocks outside the space that are joined to the ship.
+    /// Blocks that stop it: those outside the space that are joined to it,
+    /// or the seats, if there's more than one.
     pub in_the_way: Vec<IVec3>,
     /// How many blocks in the space aren't joined to the ship, and would
     /// stay.
@@ -214,6 +216,7 @@ impl Space {
                 0 => Problem::NoSeat,
                 many => Problem::ManySeats(many as u32),
             });
+            layout.in_the_way = seats;
             return;
         };
 
@@ -242,25 +245,25 @@ impl Space {
             .count();
         layout.loose = (all - layout.blocks.len()) as u32;
         if !layout.in_the_way.is_empty() {
-            layout.problems.push(Problem::SticksOut);
+            let high = self.pad.max.y - self.pad.min.y + 1;
+            layout.problems.push(Problem::SticksOut(high));
         }
 
-        let mut air = Air {
-            space: self,
-            content,
-            ship,
-            plugged: Vec::new(),
-        };
-        match air.cabin(seat) {
-            Some(cabin) => layout.cabin = cabin,
-            None => {
-                layout.gaps = air.gaps(seat);
-                layout
-                    .problems
-                    .push(Problem::Gaps(layout.gaps.len() as u32));
+        let mut air = Air::new(self, content, ship);
+        match air.closed_in(seat) {
+            Ok(cabin) => layout.cabin = cabin,
+            Err(ways) => {
+                layout.gaps = air.gaps(seat, ways);
+                let gaps = layout.gaps.len() as u32;
+                layout.problems.push(Problem::Gaps(gaps));
             }
         }
     }
+}
+
+/// The bit for `side` in a set of a voxel's sides.
+fn bit(side: Direction) -> u8 {
+    1 << side as u8
 }
 
 /// The voxel at index `i` of a box of `size`.
@@ -268,26 +271,44 @@ fn unpack(i: i32, size: IVec3) -> IVec3 {
     IVec3::new(i % size.x, i / (size.x * size.z), i / size.x % size.z)
 }
 
-/// The air in and around a ship.
+/// The air in and around a ship. Its gaps are filled in as they're found,
+/// to look for more.
 struct Air<'a> {
     space: &'a Space,
-    content: &'a Content,
-    /// Which voxels are the ship's, by [`Space::index`].
+    /// Which voxels are the ship's or filled in, by [`Space::index`].
     ship: Vec<bool>,
-    /// Voxels taken to be filled, to look for more gaps.
-    plugged: Vec<IVec3>,
+    /// Which sides of each voxel are covered, a bit for each of
+    /// [`Direction::ALL`].
+    covered: Vec<u8>,
 }
 
-impl Air<'_> {
+impl<'a> Air<'a> {
+    fn new(space: &'a Space, content: &Content, ship: Vec<bool>) -> Self {
+        let covered = (ship.iter().zip(&space.states))
+            .map(|(&ship, &state)| match ship {
+                true => (Direction::ALL.into_iter())
+                    .filter(|&side| content.state(state).occludes(side))
+                    .fold(0, |sides, side| sides | bit(side)),
+                false => 0,
+            })
+            .collect();
+        Self {
+            space,
+            ship,
+            covered,
+        }
+    }
+
+    fn fill_in(&mut self, pos: IVec3) {
+        let index = self.space.index(pos);
+        self.ship[index] = true;
+        self.covered[index] = u8::MAX;
+    }
+
     /// Whether the ship's block at `pos`, if there's one, covers its
     /// `side`.
     fn covers(&self, pos: IVec3, side: Direction) -> bool {
-        let index = self.space.index(pos);
-        self.plugged.contains(&pos)
-            || self.ship[index]
-                && (self.content)
-                    .state(self.space.states[index])
-                    .occludes(side)
+        self.covered[self.space.index(pos)] & bit(side) != 0
     }
 
     /// Whether air passes from `pos` to the voxel on its `side`.
@@ -344,29 +365,36 @@ impl Air<'_> {
         Err(reached)
     }
 
-    /// The closed-in air by the seat, if there is any.
-    fn cabin(&self, seat: IVec3) -> Option<Vec<IVec3>> {
-        (self.starts(seat).into_iter()).find_map(|start| self.way_out(start).err())
+    /// The closed-in air by the seat, or if there's none, the ways out of
+    /// where it might be.
+    fn closed_in(&self, seat: IVec3) -> Result<Vec<IVec3>, Vec<Vec<IVec3>>> {
+        let mut ways = Vec::new();
+        for start in self.starts(seat) {
+            match self.way_out(start) {
+                Ok(way) => ways.push(way),
+                Err(cabin) => return Ok(cabin),
+            }
+        }
+        Err(ways)
     }
 
-    /// What to fill to close in the seat, one voxel for each way out in
-    /// turn; none if the ship is hardly around it anywhere.
-    fn gaps(&mut self, seat: IVec3) -> Vec<IVec3> {
-        while self.plugged.len() < MAX_GAPS && self.cabin(seat).is_none() {
-            let starts = self.starts(seat);
-            if starts.is_empty() {
-                break;
-            }
+    /// What to fill to close in the seat, given its `ways` out: one voxel
+    /// for each in turn, and none if the ship is hardly around it anywhere.
+    fn gaps(&mut self, seat: IVec3, mut ways: Vec<Vec<IVec3>>) -> Vec<IVec3> {
+        let mut gaps = Vec::new();
+        while gaps.len() < MAX_GAPS && !ways.is_empty() {
             // One of a seat's sides closed in is enough.
-            let gap = (starts.into_iter())
-                .filter_map(|start| self.way_out(start).ok())
-                .find_map(|way| self.gap_on(seat, &way));
-            let Some(gap) = gap else {
+            let Some(gap) = ways.iter().find_map(|way| self.gap_on(seat, way)) else {
                 return Vec::new();
             };
-            self.plugged.push(gap);
+            gaps.push(gap);
+            self.fill_in(gap);
+            match self.closed_in(seat) {
+                Ok(_) => break,
+                Err(more) => ways = more,
+            }
         }
-        std::mem::take(&mut self.plugged)
+        gaps
     }
 
     /// The voxel furthest along a way out that the ship is around: on at
@@ -392,7 +420,7 @@ impl Air<'_> {
         (1..=self.space.size.max_element())
             .map(|i| pos + step * i)
             .take_while(|&pos| self.space.contains(pos))
-            .any(|pos| self.ship[self.space.index(pos)] || self.plugged.contains(&pos))
+            .any(|pos| self.ship[self.space.index(pos)])
     }
 }
 
@@ -463,9 +491,12 @@ pub struct ShipReport {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Trip<'a> {
     pub to: &'a Planet,
-    /// Blocks of fuel it takes.
+    /// Blocks of fuel it takes: with what's missing on board, if it's
+    /// short.
     pub fuel: f32,
     pub short: Option<Short>,
+    /// How much too heavy to lift off the fuel it's short of would make it.
+    pub over: Option<f32>,
     /// Why it couldn't come straight back with what it has: worked out
     /// only for a trip there's fuel for.
     pub back: Option<Back>,
@@ -494,8 +525,8 @@ fn steps(from: &Planet, to: &Planet) -> Option<f32> {
     Some(here.climb * from.gravity + (here.orbit - there.orbit).abs())
 }
 
-/// The fuel a ship of this `weight` burns over `steps`, and how it's short
-/// of it with `fuel` in its tanks.
+/// The fuel a ship of this `weight`, with `fuel` in its tanks, burns over
+/// `steps` once it has enough, and how it's short of it.
 fn needs(stats: &ShipStats, weight: f32, fuel: f32, steps: f32) -> (f32, Option<Short>) {
     let each = stats.burn * steps;
     let needed = weight * each;
@@ -504,11 +535,11 @@ fn needs(stats: &ShipStats, weight: f32, fuel: f32, steps: f32) -> (f32, Option<
     }
     // What's added has to be lifted too.
     let worth = 1.0 - stats.fuel_weight * each;
-    let short = match worth > 0.0 {
-        true => Short::By((needed - fuel) / worth),
-        false => Short::Never,
-    };
-    (needed, Some(short))
+    if worth <= 0.0 {
+        return (needed, Some(Short::Never));
+    }
+    let more = (needed - fuel) / worth;
+    (fuel + more, Some(Short::By(more)))
 }
 
 /// The trips a ship could make from the planet the world is on, nearest
@@ -533,10 +564,18 @@ pub fn trips<'a>(content: &'a Content, stats: &ShipStats) -> Vec<Trip<'a>> {
                         .or(short.map(Back::Fuel))
                 }
             };
+            let over = match short {
+                Some(Short::By(more)) => {
+                    let weight = stats.weight() + more * stats.fuel_weight;
+                    too_heavy(weight, stats.lift, here.gravity)
+                }
+                _ => None,
+            };
             let trip = Trip {
                 to: there,
                 fuel,
                 short,
+                over,
                 back,
             };
             Some((away, trip))

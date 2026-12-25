@@ -57,8 +57,8 @@ fn axis(side: Direction) -> usize {
 /// share its voxel with another: its only box is that half, it covers that
 /// side completely, the crosshair picks it by that box, it's drawn
 /// opaque, gives off no light or particles, and it's a plain block (no fluid, block
-/// entity, script, connections, support or parts drawn by their
-/// neighbours, and not replaceable), whose voxel holds nothing but its
+/// entity, script, connections, support, job on a ship or parts drawn by
+/// their neighbours, and not replaceable), whose voxel holds nothing but its
 /// state.
 fn half_side(state: &State, block: &Block) -> Option<Direction> {
     let plain = state.render == Render::Opaque
@@ -67,6 +67,8 @@ fn half_side(state: &State, block: &Block) -> Option<Direction> {
         && state.fluid.is_none()
         && state.conduit.is_none()
         && state.machine.is_none()
+        && state.ship.is_none()
+        && block.launch_pad.is_none()
         && block.block_entity.is_none()
         && block.script.is_none()
         && block.connections.is_none()

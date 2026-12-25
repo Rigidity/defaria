@@ -11,7 +11,12 @@ pub const NO_FLUID: Color = Color::srgb(0.5, 0.5, 0.55);
 /// An amount of fluid for people, in litres: a full block is a cubic
 /// metre, a thousand of them, as the amounts are counted.
 pub fn format_fluid(amount: u64) -> String {
-    let digits = amount.to_string();
+    format!("{} L", format_count(amount))
+}
+
+/// A number for people, with its thousands apart.
+pub fn format_count(count: u64) -> String {
+    let digits = count.to_string();
     let mut out = String::new();
     for (i, digit) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
@@ -19,7 +24,7 @@ pub fn format_fluid(amount: u64) -> String {
         }
         out.push(digit);
     }
-    format!("{out} L")
+    out
 }
 
 /// The color of the fluid block `fluid`: the color of the fog inside it,

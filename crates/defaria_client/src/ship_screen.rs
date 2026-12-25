@@ -23,7 +23,7 @@ use crate::{
     net::{FromServer, ToServer},
     session::GameState,
     ship_outline::ShipOutline,
-    ui::{UiScreen, UiTheme, button, format_fluid, scroll_panel, typing},
+    ui::{UiScreen, UiTheme, button, format_count, format_fluid, scroll_panel, typing},
 };
 use defaria_core::{
     content::{BlockState, Content, FULL_FLUID},
@@ -35,7 +35,7 @@ use defaria_core::{
 /// How wide the screen's panel is inside, in logical pixels.
 const WIDTH: f32 = 470.0;
 /// How tall the part that scrolls is.
-const HEIGHT: f32 = 430.0;
+const HEIGHT: f32 = 380.0;
 /// How far the panel is from the window's edge.
 const MARGIN: f32 = 24.0;
 
@@ -76,7 +76,7 @@ struct Verdict;
 
 /// Where the report's lines go.
 #[derive(Component, Debug, Clone, Copy)]
-struct Report;
+pub struct Report;
 
 /// The words on the button that turns the outline off and on.
 #[derive(Component, Debug, Clone, Copy)]
@@ -405,6 +405,10 @@ pub fn lines(content: &Content, report: &ShipReport) -> Vec<Line> {
     let gravity = content.gravity() as f32;
     lines.push(Line::Heading("The ship".into()));
     lines.extend(stat_lines(stats, gravity));
+    if stats.lift <= 0.0 {
+        // Nothing to burn fuel yet.
+        return lines;
+    }
     lines.push(Line::Heading("Where it could go".into()));
     let trips = trips(content, stats);
     if trips.is_empty() {
@@ -451,7 +455,7 @@ fn stat_lines(stats: &ShipStats, gravity: f32) -> Vec<Line> {
         ),
         Line::Pair(
             "Blocks that would lift".into(),
-            stats.blocks.to_string(),
+            format_count(stats.blocks.into()),
             Tone::Plain,
         ),
     ];
@@ -470,24 +474,27 @@ fn stat_lines(stats: &ShipStats, gravity: f32) -> Vec<Line> {
 fn trip_lines(stats: &ShipStats, trip: &Trip, lifts: bool) -> Vec<Line> {
     let mut lines = vec![Line::Pair(
         trip.to.name.clone(),
-        format!("{} of fuel", litres(trip.fuel)),
+        match trip.short {
+            Some(Short::Never) => "Out of reach".into(),
+            _ => format!("{} of fuel", litres(trip.fuel)),
+        },
         match trip.short {
             Some(_) => Tone::Bad,
             None if lifts => Tone::Good,
             None => Tone::Plain,
         },
     )];
-    if stats.lift <= 0.0 {
-        return lines;
-    }
     match trip.short {
         Some(short) => lines.push(Line::Under(
             match short {
                 Short::By(fuel) if stats.fuel_room <= 0.0 => {
-                    format!("{} short, and its tanks are full: add more", litres(fuel))
+                    format!(
+                        "{} short, and its tanks are full: add more tanks",
+                        litres(fuel)
+                    )
                 }
                 Short::By(fuel) if fuel > stats.fuel_room => format!(
-                    "{} short, and its tanks only take {} more: add some",
+                    "{} short, and its tanks only take {} more: add more tanks",
                     litres(fuel),
                     litres(stats.fuel_room)
                 ),
@@ -510,6 +517,13 @@ fn trip_lines(stats: &ShipStats, trip: &Trip, lifts: bool) -> Vec<Line> {
             }
         }
     }
+    if let Some(over) = trip.over.filter(|_| lifts) {
+        let words = format!(
+            "That much fuel would make it {} too heavy: add thrusters too",
+            up(over)
+        );
+        lines.push(Line::Under(words, Tone::Bad));
+    }
     lines
 }
 
@@ -526,11 +540,12 @@ pub fn problem_words(problem: &Problem) -> String {
             "There's no seat over the pad: a ship is what's joined to its seat".into()
         }
         Problem::ManySeats(seats) => {
-            format!("There are {seats} seats over the pad: a ship has one")
+            format!("There are {seats} seats over the pad (outlined): a ship has one")
         }
-        Problem::SticksOut => "It's joined to blocks outside the pad's space (outlined): take \
-                               them away, or build a bigger pad"
-            .into(),
+        Problem::SticksOut(high) => format!(
+            "It's joined to blocks outside its space (outlined), which is as wide as the pad \
+             and {high} high"
+        ),
         Problem::Gaps(0) => "The seat's in the open: build a closed cabin around it".into(),
         Problem::Gaps(1) => "The cabin has a gap (outlined)".into(),
         Problem::Gaps(gaps) if gaps as usize >= MAX_GAPS => {
@@ -550,12 +565,12 @@ pub fn problem_words(problem: &Problem) -> String {
 /// A weight, rounded up, so nothing over the lift reads as under it. (Less
 /// what adding up rounds off.)
 fn up(weight: f32) -> String {
-    ((weight - 1e-3).ceil().max(0.0) as i64).to_string()
+    format_count((weight - 1e-3).ceil().max(0.0) as u64)
 }
 
 /// What's lifted, rounded down.
 fn down(lift: f32) -> String {
-    ((lift + 1e-3).floor() as i64).to_string()
+    format_count((lift + 1e-3).floor().max(0.0) as u64)
 }
 
 /// Blocks of fuel in litres, as fluids are shown everywhere.

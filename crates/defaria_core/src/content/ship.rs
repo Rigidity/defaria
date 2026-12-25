@@ -220,6 +220,35 @@ mod tests {
         assert!(fixture().ship_part(block("planks")).is_none());
     }
 
+    /// A slab-shaped seat keeps its voxel to itself: sharing it, it'd be a
+    /// state that's no seat.
+    #[test]
+    fn a_seat_never_shares_its_voxel() {
+        let slab = |half: &str| {
+            let id = "fixture:slab(fixture:planks)";
+            fixture().block_state(id, &[("half", half)]).unwrap()
+        };
+        assert!(fixture().combine(slab("bottom"), slab("top")).is_some());
+        assert!(fixture().combine(block("ship_seat"), slab("top")).is_none());
+        assert!(fixture().combine(slab("top"), block("ship_seat")).is_none());
+    }
+
+    #[test]
+    fn a_seat_is_no_machine() {
+        let both = r#"{
+            model: "fixture:cube",
+            textures: { all: "fixture:stone" },
+            machine: { slots: { items: 1 } },
+            ship: { seat: true },
+        }"#;
+        let content = Content::from_mods(test_mods(&[("blocks/both.json5", both)]));
+        let errors = content.errors.join("\n");
+        assert!(
+            errors.contains("a ship's `seat` can't be a `machine`"),
+            "{errors}"
+        );
+    }
+
     #[test]
     fn a_launch_pad_does_nothing_else() {
         let pad = r##"{

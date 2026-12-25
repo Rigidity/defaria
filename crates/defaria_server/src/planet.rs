@@ -207,6 +207,7 @@ pub fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departu
         .map(|far| far.tiles().collect())
         .unwrap_or_default();
     let mut connection = entity.take::<Connection>()?;
+    connection.close_screen();
     let chunks: Vec<IVec3> = connection.sent().collect();
     for coord in chunks {
         connection.send(ServerMessage::Unload(ChunkCoord(coord)));

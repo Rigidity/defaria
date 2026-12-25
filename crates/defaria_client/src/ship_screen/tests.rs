@@ -72,10 +72,10 @@ fn a_ship_that_flies_says_where_to() {
     );
     assert_eq!(
         pair(&lines, "Masses"),
-        ("78,540 L of fuel".into(), Tone::Bad)
+        ("123,828 L of fuel".into(), Tone::Bad)
     );
     // (78.54 − 16) ÷ (1 − 0.42) blocks, none of which its tanks hold.
-    let short = "107,828 L short, and its tanks are full: add more";
+    let short = "107,828 L short, and its tanks are full: add more tanks";
     assert_eq!(lines.last(), Some(&under(short, Tone::Bad)));
 }
 
@@ -165,10 +165,50 @@ fn an_empty_ship_needs_fuel() {
         "{lines:#?}"
     );
     // (171 × 0.42) ÷ (1 − 0.42), of which its tanks take 16.
-    let far = "123,828 L short, and its tanks only take 16,000 L more: add some";
+    let far = "123,828 L short, and its tanks only take 16,000 L more: add more tanks";
     assert!(lines.contains(&under(far, Tone::Bad)), "{lines:#?}");
     let loose = "3 other blocks here aren't joined to the seat, and would stay";
     assert!(lines.contains(&note(loose, Tone::Warning)));
+}
+
+/// Fuel weighs: more of it isn't all a ship may need.
+#[test]
+fn fuel_too_heavy_to_lift_asks_for_thrusters_too() {
+    let report = report(ShipStats {
+        lift: 200.0,
+        ..stats()
+    });
+    let lines = lines(fixture(), &report);
+    // 187 and 107.8 more, of 200.
+    let heavy = "That much fuel would make it 95 too heavy: add thrusters too";
+    assert_eq!(lines.last(), Some(&under(heavy, Tone::Bad)));
+}
+
+/// Trips aren't free for want of anything to burn fuel.
+#[test]
+fn a_ship_with_no_thruster_says_nothing_of_where_to() {
+    let report = report(ShipStats {
+        lift: 0.0,
+        burn: 0.0,
+        ..stats()
+    });
+    let lines = lines(fixture(), &report);
+    assert_eq!(
+        lines[1],
+        note("Nothing lifts it: add a thruster", Tone::Bad)
+    );
+    assert!(!lines.contains(&Line::Heading("Where it could go".into())));
+}
+
+#[test]
+fn a_trip_no_fuel_covers_is_out_of_reach() {
+    let report = report(ShipStats {
+        burn: 0.03,
+        ..stats()
+    });
+    let lines = lines(fixture(), &report);
+    let far = pair(&lines, "Masses");
+    assert_eq!(far, ("Out of reach".into(), Tone::Bad));
 }
 
 /// With no ship to add up, only what's wrong is said.
