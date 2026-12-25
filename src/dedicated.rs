@@ -4,8 +4,9 @@
 //! second, listening for clients over the network (`quic`). It
 //! plays the world in `--world`, or the `server-world` folder in the
 //! game's data folder, and saves it as the game does: as chunks unload,
-//! every so often, and when it stops, its players with it (each as they
-//! leave, too). Ctrl-C stops it, and so do `SIGTERM` and `SIGHUP` (`signals`).
+//! every so often, soon after a player leaves, and when it stops, its
+//! players with it. Ctrl-C stops it, and so do `SIGTERM` and `SIGHUP`
+//! (`signals`).
 //!
 //! Its standard input is a console: each line is a server command
 //! (`defaria_server::command`; a `/` before it is fine), run as the
@@ -36,7 +37,7 @@ use std::{
     sync::{Mutex, mpsc},
 };
 
-use bevy::{app::TerminalCtrlCHandlerPlugin, log::LogPlugin, prelude::*};
+use bevy::{app::TerminalCtrlCHandlerPlugin, prelude::*};
 use defaria_core::{
     content::{Content, ModsFolder},
     save::{PlanetToPlay, WorldFolder, check_world},
@@ -52,7 +53,7 @@ use crate::{
     mod_transfer::Offer,
     planets::{BuildPlanet, Planets},
     quic::{self, DEFAULT_PORT, Listener},
-    signals::StopSignalsPlugin,
+    signals::{StopSignalsPlugin, log_plugin},
 };
 
 /// How the server was asked to run.
@@ -141,11 +142,7 @@ pub(crate) fn start(settings: DedicatedSettings) -> Result<(Planets, Listener), 
             // Once a process: the log, and Ctrl-C and the signals, which
             // stop every planet's app with the first's.
             None => {
-                app.add_plugins((
-                    LogPlugin::default(),
-                    TerminalCtrlCHandlerPlugin,
-                    StopSignalsPlugin,
-                ));
+                app.add_plugins((log_plugin(), TerminalCtrlCHandlerPlugin, StopSignalsPlugin));
                 match &folder {
                     Some(folder) => info!("the world is {}", folder.display()),
                     None => warn!(

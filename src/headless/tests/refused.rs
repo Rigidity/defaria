@@ -229,6 +229,7 @@ fn a_headless_run_of_a_world_that_cant_be_opened_fails() {
 /// nothing there, its own key included.
 #[test]
 fn a_dedicated_server_refuses_a_world_it_cant_open() {
+    let _signalled = (crate::signals::SIGNALLED.lock()).unwrap_or_else(PoisonError::into_inner);
     let folder = temp_folder("refused-dedicated");
     let gone = "{ format: 8, seed: 1, planet: \"gone:planet\" }";
     for text in ["{ format: 8, se", "{ format: 99 }", gone] {

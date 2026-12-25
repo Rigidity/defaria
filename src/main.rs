@@ -6,7 +6,7 @@ use defaria::{
     connecting::ConnectOnStart,
     dedicated,
     headless::{self, HeadlessPlugin, Script},
-    signals::StopSignalsPlugin,
+    signals::{StopSignalsPlugin, log_plugin},
 };
 use defaria_client::session::{StartAtMenu, WorldsFolder};
 use defaria_core::{
@@ -121,7 +121,7 @@ fn main() -> AppExit {
         // only dev builds have).
         #[cfg(feature = "dev")]
         app.insert_resource(defaria::mod_reload::WatchMods);
-        app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        app.add_plugins(DefaultPlugins.set(log_plugin()).set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Defaria".into(),
                 // One frame per display refresh, so motion advances evenly

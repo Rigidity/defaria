@@ -117,7 +117,7 @@ impl PlayersWaiting {
         saved: &PlayerFile,
     ) {
         if let Some(folder) = folder {
-            self.0.push(file::hold(files, &folder.0, id, saved));
+            self.0.extend(file::hold(files, &folder.0, id, saved));
         }
     }
 }
@@ -1016,13 +1016,14 @@ mod tests {
         app.world_mut()
             .resource_mut::<StreamingSettings>()
             .autosave_seconds = 1000.0;
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-            100,
-        )));
         // So this is just after a save.
         *app.world_mut().resource_mut::<SaveNow>() = SaveNow::Now;
         app.update();
         finish_saving(&mut app);
+        // Only now, as that took however many frames the disk did.
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            100,
+        )));
         app
     }
 
@@ -1089,8 +1090,11 @@ mod tests {
         finish_saving(&mut app);
         let slot = || file::read(&folder, id).unwrap().unwrap().active_slot;
         assert_eq!(slot(), 6);
+        // Sees that it's written, so the next can start.
+        app.update();
         *app.world_mut().resource_mut::<SaveNow>() = SaveNow::Now;
         app.update();
+        assert_eq!(*app.world().resource::<SaveNow>(), SaveNow::No, "it did");
         *app.world_mut().get_mut::<ActiveSlot>(player).unwrap() = ActiveSlot(7);
         app.world_mut().despawn(player);
         app.update();

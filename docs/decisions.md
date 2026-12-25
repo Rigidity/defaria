@@ -1553,7 +1553,8 @@ bandwidth for light or chunks shows up in the `net` report.
   and when the server stops, for every player, not the single one, and
   soon after one leaves or goes to another planet (`SaveNow`), with every
   planet's chunks and players. Until then the file of the one who left is
-  held (`WorldFiles::hold`), so it never says what the chunks don't yet.
+  held (`WorldFiles::hold`), so it never says what the chunks don't yet:
+  not what another planet saves of them meanwhile either.
   Such saves come at least five seconds apart, or players who come and go
   could have the server do nothing but save; so a server killed just after
   someone leaves can lose their last five seconds. Players who left are

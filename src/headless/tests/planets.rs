@@ -27,7 +27,7 @@ use defaria_server::{
     block_entity::BlockEntities,
     save::{WorldStore, player as file, region},
     server::Connection,
-    streaming::{ExitInBackground, SaveNow},
+    streaming::{ExitInBackground, SECONDS_BETWEEN_SAVES, SaveNow, is_saving},
 };
 
 use super::mod_reload::copied_mods;
@@ -208,9 +208,8 @@ fn an_older_file_never_lands_on_a_newer_one() {
     assert_eq!(slot(), 3);
 }
 
-/// What a player did on a planet is saved as they leave it for another, and
-/// not only with the next autosave: their file says at once what they
-/// carried away.
+/// What a player did on a planet is saved soon after they leave it for
+/// another, and not only with the next autosave.
 #[test]
 fn a_planet_left_is_saved_with_the_player() {
     let folder = temp_folder("planets-left");
@@ -232,6 +231,66 @@ fn a_planet_left_is_saved_with_the_player() {
         saved.at(local),
         content.default_state("fixture:lamp").unwrap()
     );
+}
+
+/// A player's file never says they're on another planet before the one they
+/// left is saved, though the other may be saved first: each planet has its
+/// own time since its last save.
+#[test]
+fn a_player_is_saved_only_once_the_planet_they_left_is() {
+    let folder = temp_folder("planets-arrived");
+    let mut app = game(&folder);
+    go(&mut app, MASSES);
+    // So it doesn't stop.
+    let pos = feet(&mut app).as_ivec3() + IVec3::new(2, 1, 0);
+    place(&mut app, pos, "fixture:chunk_loader");
+    go(&mut app, HOME);
+    finish_saving(&mut app);
+    // Long enough for MASSES to save as soon as it's asked.
+    let wait = (SECONDS_BETWEEN_SAVES as u32 + 1) * 60;
+    run_more(&mut app, &format!("wait {wait}"));
+    assert_eq!(running(&app), [HOME, MASSES]);
+    // And HOME only seconds after this.
+    *server(&mut app).resource_mut::<SaveNow>() = SaveNow::Now;
+    finish_saving(&mut app);
+    let id = {
+        let world = server(&mut app);
+        let mut ids = world.query_filtered::<&PlayerId, With<Connection>>();
+        *ids.single(world).unwrap()
+    };
+    let at = feet(&mut app).as_ivec3() + IVec3::new(2, 3, 0);
+    place(&mut app, at, "lamp");
+    let content = server_world(&app).resource::<Content>().clone();
+    let (chunk, local) = ChunkCoord::split(at);
+    let on_disk = || {
+        let store = WorldStore::new(Some(&planet_folder(&folder, HOME)), &content);
+        let (saved, _) = store.load(chunk.0)?;
+        Some(saved.at(local))
+    };
+    let lamp = content.default_state("fixture:lamp");
+    let arrived = || {
+        let file = file::read(&folder, id).unwrap();
+        file.is_some_and(|file| file.planet.as_deref() == Some(MASSES))
+    };
+    run_more(&mut app, &format!("command planet {MASSES}\nwait 5"));
+    assert_eq!(planet_of_player(&app), MASSES);
+    let asked = |app: &App, planet: &str| {
+        let planets = app.world().non_send::<IntegratedServer>();
+        let planets = planets.planets().unwrap();
+        *planets.app(planet).unwrap().world().resource::<SaveNow>()
+    };
+    // Until MASSES has written what it saved, them included.
+    until(&mut app, "saved", |app| {
+        let planets = app.world().non_send::<IntegratedServer>();
+        let planets = planets.planets().unwrap();
+        !is_saving(planets.app(MASSES).unwrap().world())
+    });
+    assert_eq!(asked(&app, HOME), SaveNow::Soon, "MASSES was saved first");
+    assert!(!arrived());
+    assert_ne!(on_disk(), lamp);
+    finish_saving(&mut app);
+    assert!(arrived());
+    assert_eq!(on_disk(), lamp);
 }
 
 /// Another planet opens without writing the world's file, which the first

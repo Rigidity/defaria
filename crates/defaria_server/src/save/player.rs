@@ -218,10 +218,9 @@ pub fn write(files: &WorldFiles, folder: &Path, id: PlayerId, file: &PlayerFile)
 
 /// [`write`]s it once what's at the path returned is released
 /// ([`WorldFiles::hold`]).
-pub fn hold(files: &WorldFiles, folder: &Path, id: PlayerId, file: &PlayerFile) -> PathBuf {
+pub fn hold(files: &WorldFiles, folder: &Path, id: PlayerId, file: &PlayerFile) -> Option<PathBuf> {
     let path = path(folder, id);
-    files.hold_json5(path.clone(), ABOUT, file);
-    path
+    (files.hold_json5(path.clone(), ABOUT, file)).then_some(path)
 }
 
 #[cfg(test)]
