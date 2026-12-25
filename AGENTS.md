@@ -893,7 +893,8 @@ relative path.
   body, pitch the head). Gameplay aims from the player's `Eyes`, never
   from the camera. `crates/defaria_core/src/feel.rs` is every number of
   how the player moves and how the view moves with it (`FEEL`), to
-  retune in one place. `crates/defaria_client/src/fly_camera.rs`: the camera, a child of the local
+  retune in one place, but for the jump and the gravity it sets, which
+  are the player's rules (`jump` in `players/`). `crates/defaria_client/src/fly_camera.rs`: the camera, a child of the local
   player at its eyes, and the mouse turning its `Look`.
 - `crates/defaria_server/src/fluid.rs` (and `crates/defaria_server/src/fluid/`): fluid flow. A voxel holds a fluid
   and its amount beside its block (`Chunk::fluid_at`, as much as the
@@ -999,8 +1000,8 @@ relative path.
   the stack, and dragging an entry out of the inventory screen's panel
   throws it (`ClientMessage::Drop`).
 - The rules players play by: `crates/defaria_core/src/content/player.rs`
-  is `players/` in a mod (health, healing, carry weight, reach, bare
-  hands, falls), which each planet names. Read them only through
+  is `players/` in a mod (health, healing, carry weight, reach, the
+  jump, bare hands, falls), which each planet names. Read them only through
   `Content::player_rules`.
 - Stats: `crates/defaria_core/src/stats.rs` is a player's `Stats` (a
   value and a most of health, the engine's own, and of each stat mods

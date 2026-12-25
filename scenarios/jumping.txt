@@ -3,7 +3,7 @@
 # block higher, out of a pit two deep, out of a pool onto a bank two above
 # the water, and off a ledge three high without being hurt.
 # Run: cargo headless scenarios/jumping.txt
-camera 33.5 102.56 56.5 0 0
+camera 33.5 102.56 53.5 0 0
 settle
 fill 28 98 36 60 100 64 stone
 fill 28 101 36 60 110 64 air
@@ -25,13 +25,13 @@ screenshot target/scenarios/jumping/0-the-top.png
 wait 21
 inspect Body                             # landed, y 101
 press KeyW
-hold Space 60
+hold Space 90
 release KeyW
 wait 30
 inspect Body                             # up on the wall: y 103
 screenshot target/scenarios/jumping/1-up-two-blocks.png
 wait 1
-camera 39.5 102.56 56.5 0 0
+camera 39.5 102.56 53.5 0 0
 press KeyW
 hold Space 120
 release KeyW
@@ -39,28 +39,32 @@ wait 60
 inspect Body                             # still at its foot: y 101
 screenshot target/scenarios/jumping/2-not-two-and-a-half.png
 wait 1
-camera 46.5 100.56 54.5 0 0              # in the pit
+camera 46.5 100.56 50.5 0 0              # in the pit
 press KeyW
 hold Space 90
 release KeyW
 wait 60
 inspect Body                             # out: y 101
-camera 52.5 100.56 56.5 0 0              # in the pool
+wait 1
+camera 52.5 100.56 52.5 0 0              # in the pool
 press KeyW
-hold Space 120
+hold Space 180
 release KeyW
 wait 60
 inspect Body                             # on the bank: y 103
 screenshot target/scenarios/jumping/3-out-of-the-pool.png
 wait 1
-camera 32.5 105.56 46.5 180 0            # on the wall, three up with a block
-fill 30 103 44 35 103 50 planks
-wait 30
-press KeyW                               # a jump off it, south
+fill 30 103 44 35 103 50 planks          # the wall, three high now
+wait 2
+camera 32.5 105.56 47.5 180 0            # on it
+wait 20
+press KeyW                               # a sprinting jump off it, south
 press KeyF
-wait 6
-hold Space 1
-wait 90
+wait 38
+hold Space 2
+wait 18
+inspect Body                             # the top: y about 106.25, past z 51.35
+wait 60
 release KeyF
 release KeyW
 inspect Body                             # y 101

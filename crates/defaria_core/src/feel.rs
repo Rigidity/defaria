@@ -1,6 +1,6 @@
 //! How the player feels: every number for the body, its movement and the
-//! way the view moves with it, in [`FEEL`], so a playtest's retuning is a
-//! change to one line here.
+//! way the view moves with it but for the jump, in [`FEEL`], so a
+//! playtest's retuning is a change to one line here.
 //!
 //! What the numbers must keep true (checked as the code builds, and by
 //! `player`'s tests):
@@ -135,7 +135,8 @@ pub struct SwimTuning {
     pub pose_height: f64,
     /// How high the eyes are above the feet then.
     pub pose_eye_height: f64,
-    /// Swimming up against a wall, wholly under, goes up it this fast.
+    /// Swimming up against a wall, wholly under, goes up it this fast, or
+    /// as fast as a jump if that's slower.
     /// Once some of the body is out it's as fast as a jump, so it climbs
     /// out onto a side as high above the surface as a jump gets up.
     pub climb: f64,

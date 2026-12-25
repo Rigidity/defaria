@@ -157,8 +157,8 @@ doesn't say how often it hits goes by the hand's `interval`.
 
 **What's wrong with it.** The rules are the planet's, the same for
 everyone on it: `player_rules` isn't asked about anyone in particular, so
-gear and bags have nowhere to come in. How a player moves (`FEEL`) and
-creative's pace are still the engine's, and so is the "{player} died" of a
+gear and bags have nowhere to come in. How a player moves but
+for the jump (`FEEL`) and creative's pace are still the engine's, and so is the "{player} died" of a
 death with no words of its own.
 
 **What should replace it.** `player_rules` taking the player's gear and

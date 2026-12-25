@@ -679,7 +679,11 @@ fn move_player(
     let blocked = (moved.xz() - motion.xz()).length() > 1e-6;
     if let Some((_, depth)) = immersion.filter(|&(_, depth)| depth > 0.0 && jump && blocked) {
         let under = depth > 0.999;
-        let climb = if under { SWIM.climb } else { launch.speed };
+        let climb = if under {
+            SWIM.climb.min(launch.speed)
+        } else {
+            launch.speed
+        };
         body.velocity.y = body.velocity.y.max(climb);
     }
     if player.flying && body.on_ground {
@@ -1674,6 +1678,9 @@ pub mod tests {
             (JUMPS[0], 2, false),
             (JUMPS[1], 2, true),
             (JUMPS[1], 3, false),
+            // A slow jump, under gentle gravity.
+            ((1.3, 0.8), 1, true),
+            ((1.3, 0.8), 2, false),
         ] {
             // Water below 12 for z under 12, and stone past it beyond.
             let mut app = app(IVec3::new(8, 8, 8), FRAME, |pos: IVec3| {
@@ -1691,7 +1698,7 @@ pub mod tests {
             app.world_mut().get_mut::<Look>(player).unwrap().yaw = std::f32::consts::PI;
             hold(&mut app, &[KeyCode::Space, KeyCode::KeyW]);
             let mut fastest: f64 = 0.0;
-            for _ in 0..360 {
+            for _ in 0..480 {
                 run(&mut app, STEP.as_secs_f64());
                 let body = body(&app, player);
                 if body.position.y + SIZE.y < 12.0 {

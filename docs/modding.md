@@ -4083,12 +4083,13 @@ same.
   items' [weights](#weight).
 - **`reach`**: how far from their eyes they break, place, use and pick
   things up, in blocks, over 0 to 32.
-- **`jump`**: how high they jump, in blocks (`height`, over 0 to 32),
+- **`jump`**: how high they jump, in blocks (`height`, 0.1 to 32),
   and the seconds that takes (`rise`, 0.1 to 3), where the planet's
   [`gravity`](#planets) is 1. Make the height a little more than what
   they should get up: 2.25 for two blocks. Together the two set how hard
   the player is pulled down, `2 × height / rise²` or so, so how quickly
-  they fall too: a high jump needs a short rise not to feel floaty.
+  they fall too: a high jump needs a short rise not to feel floaty, and
+  a low hop one not to drift down from every ledge.
   Swimmers climb out of a fluid onto a side as high above it.
 - **`hand`**: mining with nothing in hand, or a block that needs no tool
   with anything: how much hardness each hit takes (`damage`), and the

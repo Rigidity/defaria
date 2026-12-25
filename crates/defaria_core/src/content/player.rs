@@ -14,9 +14,10 @@ use crate::feel::FEEL;
 /// under the crosshair a block at a time that far.
 pub const MAX_REACH: f32 = 32.0;
 
-/// The highest a player may jump, in blocks, and the shortest and longest
-/// a jump may take to its top, in seconds.
-pub const MAX_JUMP: f32 = 32.0;
+/// The lowest and highest a player may jump, in blocks, and the shortest
+/// and longest a jump may take to its top, in seconds. The lowest still
+/// leaves enough gravity, from the shortest, to fall about as usual.
+pub const JUMP_HEIGHT: (f32, f32) = (0.1, 32.0);
 pub const JUMP_RISE: (f32, f32) = (0.1, 3.0);
 
 /// What makes a player's jump go as high, in as long, as their rules say.
@@ -99,9 +100,10 @@ pub(super) fn check_player(def: &PlayerRules) -> Result<(), String> {
             def.reach
         ));
     }
-    if !(def.jump.height > 0.0 && def.jump.height <= MAX_JUMP) {
+    let (lowest, highest) = JUMP_HEIGHT;
+    if !(lowest..=highest).contains(&def.jump.height) {
         return Err(format!(
-            "`jump.height` must be over 0, to {MAX_JUMP} blocks, not {}",
+            "`jump.height` must be from {lowest} to {highest} blocks, not {}",
             def.jump.height
         ));
     }
@@ -133,7 +135,7 @@ pub(super) fn check_player(def: &PlayerRules) -> Result<(), String> {
 mod tests {
     use bevy::{ecs::system::RunSystemOnce, math::DVec3, prelude::*};
 
-    use super::{FEEL, JumpRules, Launch, MAX_JUMP};
+    use super::{FEEL, JUMP_HEIGHT, JUMP_RISE, JumpRules, Launch};
     use crate::{
         block_edit::{crosshair_target, fluid_target, solid_target},
         content::{Content, block, fixture},
@@ -178,10 +180,10 @@ mod tests {
         for (height, rise) in [
             (1.3, 0.3),
             (2.25, 0.34),
-            (0.001, 0.1),
-            (0.001, 3.0),
-            (MAX_JUMP, 0.1),
-            (MAX_JUMP, 3.0),
+            (JUMP_HEIGHT.0, JUMP_RISE.0),
+            (JUMP_HEIGHT.0, JUMP_RISE.1),
+            (JUMP_HEIGHT.1, JUMP_RISE.0),
+            (JUMP_HEIGHT.1, JUMP_RISE.1),
         ] {
             let Launch { speed, gravity } = JumpRules { height, rise }.launch();
             // Velocity decays toward −top at `gravity / top` a second.
@@ -350,7 +352,15 @@ mod tests {
             ),
             (
                 "{ jump: { height: 0 } }",
-                "`jump.height` must be over 0, to 32 blocks, not 0",
+                "`jump.height` must be from 0.1 to 32 blocks, not 0",
+            ),
+            (
+                "{ jump: { height: 33 } }",
+                "`jump.height` must be from 0.1 to 32 blocks, not 33",
+            ),
+            (
+                "{ jump: { rise: 3.5 } }",
+                "`jump.rise` must be from 0.1 to 3 seconds, not 3.5",
             ),
             (
                 "{ jump: { rise: 0.05 } }",

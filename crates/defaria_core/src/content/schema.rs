@@ -3237,11 +3237,13 @@ pub struct RegenDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct JumpDef {
-    /// How high it goes, in blocks, over 0 to 32, where the planet's
+    /// How high it goes, in blocks, 0.1 to 32, where the planet's
     /// `gravity` is 1. A little over what it should clear: 2.25 gets up two
     /// blocks reliably. They climb out of a fluid onto a side as high.
     pub height: f32,
     /// Seconds to the top, 0.1 to 3: coming down again takes about as long.
+    /// A low hop needs a short one, or its player drifts down from every
+    /// ledge.
     pub rise: f32,
 }
 
