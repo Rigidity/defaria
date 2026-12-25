@@ -2529,7 +2529,8 @@ tick (20 a second, as energy networks):
 
 1. `output` ports give their tank's fluid to the network, as much as
    there's room for;
-2. `input` ports take it into theirs, as much as they hold;
+2. `input` ports take it into theirs, as much as they hold, in equal
+   shares when there isn't enough for all;
 3. if those still want more, `store` ports give theirs to the network
    for them; otherwise the stores take what's left in the pipes.
 

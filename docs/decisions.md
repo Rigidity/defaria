@@ -3000,31 +3000,35 @@ for a fluid do, and how a tank shows how full it is.
 pipes' capacities together, with no pressure or flow along the pipes, as
 Factorio 2.0 does. Each network tick (20 Hz, as energy's), outputs give
 to it, inputs take from it, and stores make up the difference (give when
-inputs go short, take what's left otherwise); what goes in and what comes out are each limited
-by the slowest pipe's throughput. **One fluid per network**: it takes in
-only the fluid it holds. Networks can't be kept from joining (the
-connection properties know nothing of what's inside), so two holding
-different fluids that join hold both, take nothing in and only give out,
-first fluid first, until one is used up. That matches the world today,
-where two fluids that meet just stop (#85 is still open); if #85 makes
-them react, a mixed network could react the same way. **Temperature**: a
-fluid's `temperature` and a pipe's `max_temperature` (from its metal,
-#106), in kelvin; a network takes in no fluid hotter than its
-coolest pipe, but keeps what it holds if a cooler pipe joins it later.
-**Pumps and outlets** are machines with a `pump` or `outlet`, each
-naming its rate and tank, working on the voxel their `facing` property
-names. A
-pump reaches through the fluid and air in front of it (its `reach`, 8
-blocks unless it says, not upward), so it drains the film a pond leaves on its bed,
-which flow never brings to it. **Tanks** show how full they are through
-a machine's `gauge`, which names the tank and the `level` (and `fluid`)
-properties the engine sets from it, so the block draws it with ordinary
-variants and textures. The `fluid` property lists its fluids, by tag,
-rather than taking any that comes: each is a state of the block, chosen
-as the game loads, so a mod's fluid joins with its tag, and a tank of 5
-levels has room for some 800 fluids under the most states a block may
-have. A fluid with a tag but no material to color it by is left out, and
-reported on its own file, so one mod can't break another's tank.
+inputs go short, take what's left otherwise); what goes in and what
+comes out are each limited by the slowest pipe's throughput. Inputs that
+want more than that between them get equal shares (units that don't
+divide go round in turn, by a count that isn't saved), so where an
+outlet stands doesn't decide what it gets (but in pipes holding two
+fluids, see below, where they're served in order). **One fluid per network**: it
+takes in only the fluid it holds. Networks can't be kept from joining
+(the connection properties know nothing of what's inside), so two
+holding different fluids that join hold both, take nothing in and only
+give out, first fluid first, until one is used up. That matches the
+world today, where two fluids that meet just stop (#85 is still open);
+if #85 makes them react, a mixed network could react the same way.
+**Temperature**: a fluid's `temperature` and a pipe's `max_temperature`
+(from its metal, #106), in kelvin; a network takes in no fluid hotter
+than its coolest pipe, but keeps what it holds if a cooler pipe joins it
+later. **Pumps and outlets** are machines with a `pump` or `outlet`,
+each naming its rate and tank, working on the voxel their `facing`
+property names. A pump reaches through the fluid and air in front of it
+(its `reach`, 8 blocks unless it says, not upward), so it drains the
+film a pond leaves on its bed, which flow never brings to it. **Tanks**
+show how full they are through a machine's `gauge`, which names the tank
+and the `level` (and `fluid`) properties the engine sets from it, so the
+block draws it with ordinary variants and textures. The `fluid` property
+lists its fluids, by tag, rather than taking any that comes: each is a
+state of the block, chosen as the game loads, so a mod's fluid joins
+with its tag, and a tank of 5 levels has room for some 800 fluids under
+the most states a block may have. A fluid with a tag but no material to
+color it by is left out, and reported on its own file, so one mod can't
+break another's tank.
 
 **What's wrong with it.** Throughput ignores distance: a long thin pipe
 carries as much as a short one, and fluid crosses a network in a tick.

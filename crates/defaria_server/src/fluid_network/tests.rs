@@ -97,8 +97,22 @@ fn step(
     tanks: &mut [Tank],
     carries: &dyn Fn(&str) -> bool,
 ) {
+    step_in_turn(net, &mut 0, capacity, budget, ports, tanks, carries);
+}
+
+/// [`step`], with the inputs' `turn` kept from one step to the next.
+fn step_in_turn(
+    net: &mut FluidNet,
+    turn: &mut usize,
+    capacity: u64,
+    budget: u64,
+    ports: &[(PortRole, usize)],
+    tanks: &mut [Tank],
+    carries: &dyn Fn(&str) -> bool,
+) {
     let mut step = Step {
         net,
+        turn,
         capacity,
         budget_in: budget,
         budget_out: budget,
@@ -106,6 +120,176 @@ fn step(
     };
     let mut refs: Vec<&mut Tank> = tanks.iter_mut().collect();
     step.run(ports, &mut refs);
+}
+
+/// Inputs that want more than the pipes give in a tick get the same, to
+/// within a unit at any time, however little there is: from what's in the
+/// pipes, and from a store behind them.
+#[test]
+fn inputs_share_what_there_isnt_enough_of() {
+    let any = |_: &str| true;
+    for budget in [1, 2, 3, 7, 100] {
+        for stored in [false, true] {
+            let mut net = FluidNet::default();
+            let mut tanks = [tank(100_000), tank(100_000), tank(100_000), tank(100_000)];
+            let source = if stored {
+                PortRole::Store
+            } else {
+                PortRole::Output
+            };
+            tanks[3].fill(WATER, 50_000);
+            let ports = [
+                (PortRole::Input, 0),
+                (PortRole::Input, 1),
+                (PortRole::Input, 2),
+                (source, 3),
+            ];
+            let mut turn = 0;
+            for tick in 0..50 {
+                step_in_turn(&mut net, &mut turn, 1000, budget, &ports, &mut tanks, &any);
+                let got = [0, 1, 2].map(|i| tanks[i].amount);
+                let (least, most) = (got.iter().min().unwrap(), got.iter().max().unwrap());
+                assert!(most - least <= 1, "budget {budget}, tick {tick}: {got:?}");
+                let all: u64 = tanks.iter().map(|tank| tank.amount).sum();
+                assert_eq!(all + net.total(), 50_000);
+            }
+            assert_eq!(
+                tanks[..3].iter().map(|t| t.amount).sum::<u64>(),
+                budget * 50
+            );
+        }
+    }
+}
+
+/// An input that comes and goes, as one that's full does, doesn't put the
+/// others out of turn: they still get the same.
+#[test]
+fn an_input_that_comes_and_goes_doesnt_cost_another_its_turn() {
+    let any = |_: &str| true;
+    let mut net = FluidNet::default();
+    let mut turn = 0;
+    // The first is full, but for a unit every other tick.
+    let mut tanks = [tank(1), tank(100_000), tank(100_000)];
+    tanks[0].fill(WATER, 1);
+    let ports = [0, 1, 2].map(|i| (PortRole::Input, i));
+    for tick in 0..300 {
+        if tick % 2 == 1 {
+            tanks[0].amount = 0;
+        }
+        net.add(WATER, 1);
+        step_in_turn(&mut net, &mut turn, 1000, 1, &ports, &mut tanks, &any);
+        let (one, other) = (tanks[1].amount, tanks[2].amount);
+        assert!(one.abs_diff(other) <= 1, "tick {tick}: {one} and {other}");
+    }
+}
+
+/// Three blocked outlets on a pipe fill evenly from the tank behind it,
+/// wherever they stand, though the pipe's rate doesn't divide by three.
+#[test]
+fn outlets_on_a_pipe_fill_evenly() {
+    let mut app = app(None);
+    fill(
+        &mut app,
+        IVec3::new(-3, Y - 1, -3),
+        IVec3::new(6, Y + 4, 6),
+        BlockState::AIR,
+    );
+    let outlets = [0, 1, 2].map(|z| IVec3::new(0, Y, z));
+    let store = IVec3::new(-1, Y + 1, 1);
+    let mut blocks = vec![(store, block("fixture:tank"))];
+    for outlet in outlets {
+        blocks.push((outlet, state("fixture:outlet", &[("facing", "east")])));
+        blocks.push((outlet + IVec3::X, block("fixture:stone")));
+        blocks.push((outlet - IVec3::X, block("fixture:pipe")));
+    }
+    set(&mut app, &blocks);
+    edit_tank(&mut app, store, |tank| {
+        assert_eq!(tank.fill(WATER, 3500), 3500);
+    });
+    for _ in 0..8 {
+        run(&mut app, 0.1);
+        let got = outlets.map(|pos| tanks_at(&app, pos).0[0].amount);
+        let (least, most) = (got.iter().min().unwrap(), got.iter().max().unwrap());
+        assert!(most - least <= 1, "{got:?}");
+        assert_eq!(sum(totals(&mut app)), 3500);
+    }
+    let got = outlets.map(|pos| tanks_at(&app, pos).0[0].amount);
+    assert!(got[0] > 100 && got[0] < 1000, "part way: {got:?}");
+}
+
+/// What a nearly full tank leaves of its share goes to the others, so the
+/// pipes still give all they can; and one that doesn't take the fluid
+/// gets none, and costs the others nothing.
+#[test]
+fn what_an_input_leaves_goes_to_the_others() {
+    let any = |_: &str| true;
+    let mut net = FluidNet::default();
+    net.add(WATER, 100);
+    let mut tanks = [tank(1000), tank(1000), tank(10), tank(1000)];
+    tanks[3].fill(LAVA, 1);
+    let ports = [0, 1, 2, 3].map(|i| (PortRole::Input, i));
+    step(&mut net, 500, 100, &ports, &mut tanks, &any);
+    assert_eq!([0, 1, 2, 3].map(|i| tanks[i].amount), [45, 45, 10, 1]);
+    assert_eq!(net.total(), 0);
+}
+
+/// The last of one fluid in pipes that hold two goes to one input, not a
+/// drop to each, which would leave none able to take the other.
+#[test]
+fn a_last_drop_of_another_fluid_doesnt_block_every_input() {
+    let any = |_: &str| true;
+    let mut net = FluidNet::default();
+    net.add(LAVA, 2);
+    net.add(WATER, 1000);
+    let mut tanks = [tank(1000), tank(1000), tank(1000)];
+    let ports = [0, 1, 2].map(|i| (PortRole::Input, i));
+    step(&mut net, 2000, 50, &ports, &mut tanks, &any);
+    let held = |tank: &Tank| (tank.fluid.clone().unwrap_or_default(), tank.amount);
+    assert_eq!(held(&tanks[0]), (LAVA.to_string(), 2));
+    assert_eq!(held(&tanks[1]), (WATER.to_string(), 48));
+    // With the lava gone, the others share the water.
+    step(&mut net, 2000, 50, &ports, &mut tanks, &any);
+    assert_eq!([0, 1, 2].map(|i| tanks[i].amount), [2, 73, 25]);
+}
+
+/// However inputs share, they get as much between them as they have room
+/// for, the pipes hold and the throughput allows, and none is made or
+/// lost.
+#[test]
+fn sharing_gives_all_it_can_and_keeps_the_total() {
+    use defaria_core::perlin::splitmix64;
+    let any = |_: &str| true;
+    let mut dice = 3;
+    let mut pick = |n: u64| splitmix64(&mut dice) % n;
+    for round in 0..2000 {
+        let mut net = FluidNet::default();
+        net.add(WATER, pick(200));
+        let mut tanks: Vec<Tank> = (0..1 + pick(6))
+            .map(|_| {
+                let mut tank = tank(1 + pick(60));
+                tank.fill(WATER, pick(60));
+                tank
+            })
+            .collect();
+        let ports: Vec<_> = (0..tanks.len()).map(|i| (PortRole::Input, i)).collect();
+        let budget = pick(150);
+        let before = tanks.clone();
+        let held = net.total();
+        let mut turn = pick(6) as usize;
+        step_in_turn(&mut net, &mut turn, 500, budget, &ports, &mut tanks, &any);
+        let gave = held - net.total();
+        let room: u64 = before.iter().map(Tank::room).sum();
+        assert_eq!(gave, budget.min(held).min(room), "round {round}");
+        let got: Vec<u64> = (tanks.iter().zip(&before))
+            .map(|(now, was)| now.amount - was.amount)
+            .collect();
+        assert_eq!(got.iter().sum::<u64>(), gave, "round {round}");
+        // Only a full tank gets less than another, by more than a unit.
+        let most = *got.iter().max().unwrap();
+        for (tank, got) in tanks.iter().zip(&got) {
+            assert!(tank.room() == 0 || got + 1 >= most, "round {round}");
+        }
+    }
 }
 
 /// A pump's tank fills the network, an outlet's drains it, and a store
