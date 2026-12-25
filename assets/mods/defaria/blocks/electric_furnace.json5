@@ -6,9 +6,10 @@
   name: "Electric Furnace",
   properties: {
     lit: ["false", "true"],
-    // Facing you: the opposite of the way you look.
+    // Facing you: the opposite of the way you look. The first is what its
+    // icon shows, and south is a side that icons show.
     facing: {
-      values: ["north", "south", "east", "west"],
+      values: ["south", "north", "east", "west"],
       place: { from: "look", values: { north: "south", south: "north", east: "west", west: "east" } },
     },
   },
