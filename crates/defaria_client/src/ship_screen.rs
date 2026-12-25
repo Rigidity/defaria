@@ -9,7 +9,8 @@
 //!   from `defaria_server::ship`); where it gets to is worked out here by
 //!   the same rules (`ship::trips`).
 //! - It opens beside the view's middle, so the ship can be seen, outlined
-//!   (`ship_outline`), which a button turns off and on.
+//!   (`ship_outline`), which a button turns off and on. The minimap's corner is
+//!   hidden meanwhile.
 //! - E or Escape closes it, and it closes by itself when the pad or seat
 //!   goes, or the player does, to another planet.
 //! - Launching isn't built yet: its button does nothing, and the screen
@@ -21,6 +22,7 @@ use crate::{
     input::actions::Actions,
     machine_screen::{Replaced, close_on_server, machine_name},
     net::{FromServer, ToServer},
+    readouts::HudCorner,
     session::GameState,
     ship_outline::ShipOutline,
     ui::{UiScreen, UiTheme, button, format_count, format_fluid, scroll_panel, typing},
@@ -55,7 +57,7 @@ impl Plugin for ShipScreenPlugin {
                     )
                         .chain(),
                     close_ship_screen.run_if(not(typing)),
-                    (show_report, label_outline_button),
+                    (show_report, label_outline_button, clear_corner),
                 )
                     .chain(),
             );
@@ -130,6 +132,20 @@ fn close_ship_screen(
             // Escape may close it this frame too.
             commands.entity(screen).try_despawn();
         }
+    }
+}
+
+/// The minimap and the lines under it go while the screen's open, which is
+/// on their side of the window.
+fn clear_corner(
+    screens: Query<(), With<ShipScreen>>,
+    corner: Option<Single<&mut Visibility, With<HudCorner>>>,
+) {
+    if let Some(mut corner) = corner {
+        corner.set_if_neq(match screens.is_empty() {
+            true => Visibility::Inherited,
+            false => Visibility::Hidden,
+        });
     }
 }
 
