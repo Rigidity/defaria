@@ -180,7 +180,7 @@ fn a_full_output_stops_the_furnace() {
     let mut furnace = Held::new("electric_furnace");
     furnace.energy().stored = 10_000;
     furnace.put("input", ore(STONE, IRON), 2);
-    furnace.put("output", ingot(IRON), 64);
+    furnace.put("output", ingot(IRON), 100);
     assert_eq!(furnace.run(10), 0);
     assert_eq!(furnace.progress.status, RecipeStatus::OutputFull);
     assert_eq!(furnace.slot("input").unwrap().count, 2);
@@ -191,7 +191,7 @@ fn a_full_output_stops_the_furnace() {
     assert_eq!(furnace.run(200), 79);
     assert_eq!(furnace.progress.status, RecipeStatus::OutputFull);
     assert_eq!(furnace.progress.recipe, None);
-    assert_eq!(furnace.slot("output").unwrap().count, 64);
+    assert_eq!(furnace.slot("output").unwrap().count, 100);
     assert_eq!(furnace.slot("input").unwrap().count, 1);
 
     // An output that fills while it runs (from a tube, say) keeps it
@@ -209,7 +209,7 @@ fn a_full_output_stops_the_furnace() {
         &mut furnace.holdings,
         &mut 0
     ));
-    assert_eq!(furnace.slot("output").unwrap().count, 64);
+    assert_eq!(furnace.slot("output").unwrap().count, 100);
     assert_eq!(furnace.progress.status, RecipeStatus::Idle);
     assert_eq!(furnace.energy().stored, 10_000 - 2 * 2000);
 

@@ -608,7 +608,7 @@ fn tanks_and_slots_move_what_they_hold_and_nothing_more() {
         .unwrap()
         .group_mut("input")
         .unwrap()
-        .insert(content(), ItemStack::new(stone(), 12));
+        .insert(content(), ItemStack::new(stone(), 23));
     let total = |app: &mut App| {
         let tanks = app.world().get::<Tanks>(entity(app, at)).unwrap().clone();
         fluid_at(app, below) + fluid_at(app, above) + tanks.total("fixture:water")
@@ -627,15 +627,18 @@ fn tanks_and_slots_move_what_they_hold_and_nothing_more() {
     assert_eq!(fluid_at(&mut app, above), 1000);
 
     let slots = app.world().get::<Slots>(entity(&app, at)).unwrap();
-    assert_eq!(slots.group("input").unwrap().total(), 0);
+    assert_eq!(slots.group("input").unwrap().total(), 3);
     assert_eq!(
-        slots.group("output").unwrap().slots[0],
-        Some(ItemStack::new(stone(), 12))
+        slots.group("output").unwrap().slots,
+        [
+            Some(ItemStack::new(stone(), 10)),
+            Some(ItemStack::new(stone(), 10))
+        ]
     );
-    assert_eq!(int(&app, at, "items"), 12);
+    assert_eq!(int(&app, at, "items"), 20);
     assert_eq!(data(&app, at)["first"], Value::Text("fixture:stone".into()));
     assert_eq!(int(&app, at, "slots"), 2);
-    assert_eq!(int(&app, at, "sizes"), 64_020);
+    assert_eq!(int(&app, at, "sizes"), 100_020);
     assert_eq!(int(&app, at, "ports"), 2);
 }
 

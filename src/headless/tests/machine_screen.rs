@@ -35,7 +35,7 @@ use crate::headless::{Script, run_more, settle, test_game};
 const FURNACE: IVec3 = IVec3::new(64, 70, 89);
 
 /// A game with an unpowered electric furnace in front of the camera, the
-/// cursor locked, and 64 iron ore on the player as well as its stone.
+/// cursor locked, and 30 iron ore on the player as well as its stone.
 fn game() -> App {
     let mut app = test_game(Script::parse("camera 64.5 70.5 92.5 0 0\nwait 2").unwrap());
     settle(&mut app);
@@ -53,7 +53,7 @@ fn game() -> App {
     let server = crate::headless::server(&mut app);
     let mut players = server.query_filtered::<&mut Inventory, With<defaria_core::player::Player>>();
     let mut inventory = players.single_mut(server).unwrap();
-    assert!(inventory.add(&content, ItemStack::new(ore, 64)).is_none());
+    assert!(inventory.add(&content, ItemStack::new(ore, 30)).is_none());
     run_more(&mut app, "wait 2");
     app
 }
@@ -234,7 +234,7 @@ fn clicks_move_items_between_the_player_and_the_machine() {
 
     let stone = ore(&app);
     let start = carried(&mut app, stone);
-    assert_eq!(start, 64);
+    assert_eq!(start, 30);
 
     let mine = entry_at(&mut app, stone);
     run_more(&mut app, &click("MouseLeft", mine));
@@ -281,7 +281,7 @@ fn dragging_onto_the_machine_moves_it_all() {
         &mut app,
         &super::inventory_screen::drag("MouseLeft", from, to),
     );
-    assert_eq!(input(&app), Some(ItemStack::new(stone, 64)));
+    assert_eq!(input(&app), Some(ItemStack::new(stone, 30)));
     assert_eq!(carried(&mut app, stone), 0);
 }
 
@@ -950,7 +950,7 @@ fn dragging_hotbar_to_machine_moves_carried_items() {
     run_more(&mut app, &drag("MouseLeft", from, to));
     assert_eq!(
         (hotbar(&mut app).0[0], carried(&mut app, item), input(&app)),
-        (Some(item), 0, Some(ItemStack::new(item, 64)))
+        (Some(item), 0, Some(ItemStack::new(item, 30)))
     );
 }
 
@@ -1063,7 +1063,12 @@ fn a_full_slot_leaves_the_rest_in_the_pack() {
     let mut app = game();
     let ore = ore(&app);
     let start = carried(&mut app, ore);
-    let size = defaria_core::machine::SLOT_SIZE;
+    let content = app.world().resource::<Content>();
+    let group = defaria_core::machine::SlotGroup {
+        size: defaria_core::machine::SLOT_SIZE,
+        ..default()
+    };
+    let size = group.slot_size(content, &ItemStack::one(ore));
     run_more(
         &mut app,
         &format!(

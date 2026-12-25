@@ -516,7 +516,7 @@ fn machines_on_a_planet_that_stopped_catch_up() {
         let entity = world.resource::<BlockEntities>().get(pos).unwrap();
         let mut slots = world.get_mut::<Slots>(entity).unwrap();
         let left =
-            (slots.group_mut("input").unwrap()).insert(&content, ItemStack::new(ore(&content), 64));
+            (slots.group_mut("input").unwrap()).insert(&content, ItemStack::new(ore(&content), 30));
         assert!(left.is_none());
         let mut energy = world.get_mut::<EnergyBuffer>(entity).unwrap();
         energy.stored = energy.capacity;

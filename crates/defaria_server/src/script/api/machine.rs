@@ -108,7 +108,7 @@ pub struct TankRef {
 
 /// `m.slots[name]`: one of a machine's slot groups.
 ///
-/// - `name`, `size` (how many of an item each slot holds), `#slots` (how
+/// - `name`, `size` (count and weight limit per slot), `#slots` (how
 ///   many slots);
 /// - `slots:get(i)`: what slot `i` (from 1) holds, `{ id, name, state,
 ///   count }`, or nil;

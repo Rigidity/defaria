@@ -1103,7 +1103,7 @@ pub struct MachineDef {
     #[serde(default)]
     pub tanks: BTreeMap<String, TankDef>,
     /// Its item slots: how many in each named group, or `{ count, size,
-    /// label }` for slots that hold more or less than 64, or a group its
+    /// label }` for slots that hold more or less than 100, or a group its
     /// screen calls something else.
     #[serde(default)]
     pub slots: BTreeMap<String, SlotGroupDef>,
@@ -1161,7 +1161,7 @@ pub struct SlotGroupDef {
 struct SlotGroupSpec {
     /// How many slots, 1 to 256.
     count: u32,
-    /// How many of one item each holds, 1 to 10000. Default 64. A `unique`
+    /// Maximum count and weight per slot, 1 to 10000. Default 100. An overweight item fits alone. A `unique`
     /// item takes a slot of its own whatever the size.
     #[serde(default)]
     size: Option<u32>,

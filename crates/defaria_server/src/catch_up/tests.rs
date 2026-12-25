@@ -419,7 +419,7 @@ fn stuck_machines() -> [(&'static str, Loose, Option<RecipeStatus>); 8] {
     runs_dry.energy.as_mut().unwrap().stored = 40;
     let mut full = no_power.clone();
     full.fill_energy();
-    full.put("output", log, 64);
+    full.put("output", log, 100);
     let mut no_fuel = Loose::new("fixture:forge");
     no_fuel.put("input", ore, 5);
     let mut generator = Loose::new("fixture:combustion_generator");
@@ -520,7 +520,7 @@ fn stopping_early_ends_as_every_tick_does() {
         machine.put("input", *input, pick(most) as u32);
         machine.put("fuel", *fuel, pick(most) as u32);
         if pick(3) == 0 {
-            machine.put("output", log, 64);
+            machine.put("output", log, 100);
         }
         for tank in machine.tanks.iter_mut().flat_map(|tanks| &mut tanks.0) {
             tank.fill("fixture:lava", pick(5000));

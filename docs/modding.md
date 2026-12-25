@@ -1685,7 +1685,7 @@ drops: [
   (the rest at their defaults). `"{property}"` is the broken block's
   value of that property, so leaves of any wood drop that wood's stick.
 - **`count`**: how many, a number (default 1) or `[min, max]` for any
-  number between them, as likely; at most 64. A range's least can be 0.
+  number between them, as likely; at most 100. A range's least can be 0.
 - **`chance`**: how likely, over 0 and at most 1 (the default, always).
   Each drop is rolled on its own.
 - **`when`**: the block's states it drops from (see
@@ -1936,8 +1936,10 @@ Every field is optional; `machine: {}` is a machine with nothing.
   every fluid with that tag, or a list of them; left out, any. A tank
   holds one fluid at a time.
 - **`slots`**: each group by name, with how many slots (1 to 256). A slot
-  holds up to 64 of one item, or one of a `unique` item. `{ count, size }`
-  gives slots that hold more or fewer, `size` 1 to 10000 of one item:
+  holds one kind up to 100 items or 100 weight, whichever comes first.
+  Stone weighing 2 fits 50. A `unique` or overweight item fits alone.
+  Existing stacks above the limit stay intact and accept no more until
+  below it. In `{ count, size }`, `size` sets both limits from 1 to 10000.
   `slots: { items: { count: 4, size: 1000 } }`. A group or a tank can also
   have a **`label`**, what the machine's screen calls it.
 - **`active_state`**: property values, other than their defaults, the
@@ -2742,7 +2744,7 @@ in a furnace that it can't smelt.
   work in another mod's furnace. One recipe can have several, so a crate
   tagged `["hand", "assembling"]` is made by hand or in an assembler.
 - **`inputs`** (at least one) are each an item, a fluid or energy:
-  - `{ item, when, materials, count }`: `count` (default 1, at most 64)
+  - `{ item, when, materials, count }`: `count` (default 1, at most 100)
     of the items a [matcher](#matching-blocks-and-items) matches, its
     object form with `count` beside it: `{ item: "log" }` takes a log of
     any wood, `{ item: "#fuel" }` anything tagged `fuel`, and
@@ -2798,7 +2800,7 @@ with its tags is an error naming the block and why for each recipe:
 none with them at all, items or fluids with no input or output slot group or
 tank of the machine's to take or hold them, more of a fluid than its
 tanks for it hold together, inputs or outputs needing more tanks (one
-fluid each) than the machine has for them, or more slots (each a `size`'s worth, 64 unless it says, of one kind
+fluid each) than the machine has for them, or more slots (each a `size`'s worth by count and weight, 100 unless it says, of one kind
 of item, or one unique item) than its
 slot groups have slots, energy with no buffer or nothing to fill it (no
 `consume` or `store` energy port with a `max_in`, and no `generate` or

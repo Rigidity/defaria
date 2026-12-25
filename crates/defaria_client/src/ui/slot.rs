@@ -44,6 +44,8 @@ impl Plugin for SlotPlugin {
 #[reflect(Component)]
 #[require(Hovered, Tooltip)]
 pub struct ItemSlot {
+    /// A machine slot limited by weight, with the maximum count and weight.
+    pub weight_limit: Option<(u32, u32)>,
     pub item: Option<ItemState>,
     /// How many, shown when more than one (or for a dimmed slot).
     pub count: u32,
@@ -355,6 +357,10 @@ fn show_slot_items(
         };
         if let Some(fluid) = slot.fluid.filter(|_| slot.item.is_some()) {
             text = format!("{text}\n{}", fluid.describe(&content));
+        }
+        if let Some((cap, weight)) = slot.weight_limit {
+            let label = if slot.count >= cap { "Full" } else { "Limit" };
+            text.push_str(&format!("\n{label} at {cap} · weight limit {weight}"));
         }
         let durability = slot.durability.filter(|_| slot.item.is_some());
         if let Some(durability) = durability {

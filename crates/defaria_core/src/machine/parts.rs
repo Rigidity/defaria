@@ -19,10 +19,10 @@ use crate::{
     },
 };
 
-/// The most of one item a slot holds, unless its group says otherwise. A
+/// Default limits on both item count and weight in a slot. A
 /// unique item (see `docs/modding.md`) takes a slot of its own, one to a
 /// slot.
-pub const SLOT_SIZE: u32 = 64;
+pub const SLOT_SIZE: u32 = 100;
 
 /// Whether a machine is working. Its solver or script sets it, and the
 /// engine puts the voxel in the block's `active_state` while it's true,
@@ -515,7 +515,7 @@ pub struct Slots(pub Vec<SlotGroup>);
 pub struct SlotGroup {
     pub name: String,
     pub slots: Vec<Option<ItemStack>>,
-    /// How many of one item each slot takes. One that already holds more
+    /// Count and weight limit on each slot. One that already holds more
     /// (its block's changed) keeps them.
     pub size: u32,
 }
@@ -531,11 +531,21 @@ impl SlotGroup {
 
     /// How many of `stack`'s item one of its slots holds.
     pub fn slot_size(&self, content: &Content, stack: &ItemStack) -> u32 {
+        Self::capacity(content, stack, self.size)
+    }
+
+    /// Applied by both the recipe checker and live transfers. Even an
+    /// oversized item fits alone. Match the pack's rounding tolerance.
+    pub(crate) fn capacity(content: &Content, stack: &ItemStack, size: u32) -> u32 {
         if is_unique(content, stack.item) {
-            1
-        } else {
-            self.size
+            return 1;
         }
+        let weight = stack.weight_each(content);
+        if weight <= 1.0 {
+            return size;
+        }
+        let by_weight = (size as f32 * (1.0 + 1e-6) / weight).floor() as u32;
+        by_weight.max(1).min(size)
     }
 
     /// Puts as much of `stack` in as fits: onto slots holding the same

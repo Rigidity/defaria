@@ -1,6 +1,6 @@
 // Smelts what an electric furnace does by burning logs instead: at half
 // its speed, but for less energy. Its fuel slot holds more than the usual
-// 64.
+// 100.
 {
   name: "Forge",
   properties: { lit: ["false", "true"] },

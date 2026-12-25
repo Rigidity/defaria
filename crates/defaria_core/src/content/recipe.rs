@@ -551,11 +551,26 @@ fn too_many_kinds(
     machine: &Machine,
     spec: &MachineRecipes,
 ) -> Option<String> {
-    let unique = |item: ItemState| content.item_of(item).is_some_and(|item| item.unique);
-    // At best: all in the group with the biggest slots.
-    let slots_for = |groups: &[usize], count: u32, unique: bool| {
-        let size = (groups.iter()).map(|&group| machine.slots[group].size);
-        count.div_ceil(size.max().filter(|_| !unique).unwrap_or(1))
+    // The lightest permitted alternative in the biggest slot gives a
+    // lower bound on the slots needed.
+    let slots_for = |groups: &[usize], count: u32, items: &[ItemState]| {
+        let size = groups
+            .iter()
+            .map(|&group| machine.slots[group].size)
+            .max()
+            .unwrap_or(1);
+        let capacity = items
+            .iter()
+            .map(|&item| {
+                crate::machine::SlotGroup::capacity(
+                    content,
+                    &crate::inventory::ItemStack::one(item),
+                    size,
+                )
+            })
+            .max()
+            .unwrap_or(1);
+        count.div_ceil(capacity)
     };
     let slots =
         |groups: &[usize]| -> u32 { groups.iter().map(|&group| machine.slots[group].count).sum() };
@@ -588,10 +603,7 @@ fn too_many_kinds(
     if apart {
         let needed: u32 = items
             .iter()
-            .map(|(items, count)| {
-                let unique = items.iter().all(|&item| unique(item));
-                slots_for(&spec.input_slots, *count, unique)
-            })
+            .map(|(items, count)| slots_for(&spec.input_slots, *count, items))
             .sum();
         if needed > slots(&spec.input_slots) {
             return Some(format!(
@@ -609,7 +621,7 @@ fn too_many_kinds(
     if !outputs.is_empty() {
         let needed: u32 = outputs
             .iter()
-            .map(|(&item, &count)| slots_for(&spec.output_slots, count, unique(item)))
+            .map(|(&item, &count)| slots_for(&spec.output_slots, count, &[item]))
             .sum();
         if needed > slots(&spec.output_slots) {
             return Some(format!(

@@ -188,8 +188,8 @@ fn machines_keep_what_they_hold_through_a_restart() {
     assert_eq!(
         slots.group("input").unwrap().slots,
         [
-            Some(ItemStack::new(stone, 64)),
-            Some(ItemStack::new(stone, 6))
+            Some(ItemStack::new(stone, 50)),
+            Some(ItemStack::new(stone, 20))
         ]
     );
     assert_eq!(
@@ -449,7 +449,7 @@ fn a_groups_size_is_what_its_slots_hold() {
             ),
         )])
     };
-    let content = bin(500);
+    let content = bin(1000);
     let state = content.default_state("test:bin").unwrap();
     let item = |id: &str| content.default_item(id).unwrap();
     let (stone, pickaxe) = (item("fixture:stone"), item("fixture:pickaxe"));
@@ -466,7 +466,7 @@ fn a_groups_size_is_what_its_slots_hold() {
     assert_eq!(counts(&slots), [500, 200]);
 
     let saved = slots.save(&content);
-    let small = bin(10);
+    let small = bin(20);
     let state = small.default_state("test:bin").unwrap();
     let mut slots = Slots::load(&saved, Slots::VERSION, state, &small).unwrap();
     assert_eq!(counts(&slots), [500, 200]);
@@ -490,11 +490,8 @@ fn slots_hold_items_without_losing_any() {
         slots: vec![None; 3],
         size: SLOT_SIZE,
     };
-    assert_eq!(
-        group.room_for(content, &ItemStack::one(stone)),
-        3 * SLOT_SIZE
-    );
-    assert_eq!(group.insert(content, ItemStack::new(stone, 100)), None);
+    assert_eq!(group.room_for(content, &ItemStack::one(stone)), 3 * 50);
+    assert_eq!(group.insert(content, ItemStack::new(stone, 72)), None);
     assert_eq!(
         group.insert(content, ItemStack::new(dirt, 50)),
         None,
@@ -505,7 +502,7 @@ fn slots_hold_items_without_losing_any() {
         group.insert(content, ItemStack::new(stone, 40)),
         Some(ItemStack::new(stone, 12))
     );
-    assert_eq!(group.total(), 128 + 50);
+    assert_eq!(group.total(), 100 + 50);
     assert_eq!(
         group.insert(content, ItemStack::one(pickaxe)),
         Some(ItemStack::one(pickaxe))
@@ -600,8 +597,37 @@ fn a_broken_machine_spills_its_items() {
     assert_eq!(
         dropped,
         [
-            (ItemStack::new(stone, 6), POS),
-            (ItemStack::new(stone, 64), POS)
+            (ItemStack::new(stone, 20), POS),
+            (ItemStack::new(stone, 50), POS)
         ]
     );
+}
+
+#[test]
+fn heavy_items_fit_alone_and_old_stacks_can_only_shrink() {
+    let content = test_content(&[(
+        "items/boulder.json5",
+        r#"{name:"Boulder",texture:"fixture:glass",weight:101}"#,
+    )]);
+    let state = content.default_state("fixture:crate").unwrap();
+    let mut slots = Slots::new(state, &content).unwrap();
+    let group = &mut slots.0[0];
+    let stone = content.default_item("fixture:stone").unwrap();
+    let light = content.default_item("fixture:planks").unwrap();
+    let boulder = content.default_item("test:boulder").unwrap();
+    assert_eq!(group.slot_size(&content, &ItemStack::one(light)), 100);
+    assert_eq!(group.slot_size(&content, &ItemStack::one(boulder)), 1);
+    assert_eq!(group.insert(&content, ItemStack::new(boulder, 2)), None);
+    assert_eq!(group.slots[1], Some(ItemStack::one(boulder)));
+    group.slots.fill(Some(ItemStack::new(stone, 64)));
+    let saved = slots.save(&content);
+    let mut loaded = Slots::load(&saved, Slots::VERSION, state, &content).unwrap();
+    assert_eq!(loaded, slots);
+    let group = &mut loaded.0[0];
+    let one = ItemStack::one(stone);
+    assert_eq!(group.insert(&content, one.clone()), Some(one.clone()));
+    assert_eq!(group.take(0, 15), Some(ItemStack::new(stone, 15)));
+    assert_eq!(group.room_for(&content, &one), 1);
+    assert_eq!(group.insert(&content, one), None);
+    assert_eq!(group.slots[0], Some(ItemStack::new(stone, 50)));
 }

@@ -196,8 +196,8 @@ fn bad_recipes_are_errors() {
             "needs an `amount`",
         ),
         (
-            r#"{ tags: "s", inputs: [{ item: "fixture:glass", count: 65 }], time: 1 }"#,
-            "`count` is 65",
+            r#"{ tags: "s", inputs: [{ item: "fixture:glass", count: 101 }], time: 1 }"#,
+            "`count` is 101",
         ),
         (
             r#"{ tags: "s", inputs: [{ item: "fixture:log", when: { colour: "red" } }], time: 1 }"#,
@@ -452,6 +452,18 @@ fn recipe_machines_that_cant_run_are_errors() {
         errors.contains("`test:r` gives 3 unique items, more than the machine's output slots (2)"),
         "{errors}"
     );
+    for (input, output, side) in [(51, 1, "takes"), (1, 51, "gives")] {
+        let (errors, _) = block(
+            r#"{slots:{input:1,output:1},recipes:"mixing"}"#,
+            &format!(
+                r#"{{tags:"mixing",inputs:[{{item:"fixture:stone",count:{input}}}],outputs:[{{item:"fixture:glass",count:{output}}}],time:1}}"#
+            ),
+        );
+        assert!(
+            errors.contains(&format!("{side} items needing 2 slots")),
+            "{errors}"
+        );
+    }
     // More kinds of item, or of fluid, than slots or tanks to hold them
     // apart.
     let (errors, _) = block(
