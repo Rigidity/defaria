@@ -12,10 +12,12 @@
 //! that then replaces the old one, so a crash mid-write leaves the old file
 //! whole. A region that can't safely be read (its file is in a newer
 //! format, or the disk won't give it up) is played but never written, so
-//! what's in its file isn't lost. A store with no folder keeps everything
-//! in memory instead: edits
-//! survive their chunks unloading but not the game closing. Headless runs
-//! use one, so scenarios always start from the same world.
+//! what's in its file isn't lost. A chunk that's damaged is copied to a
+//! file of its own before it's generated again, and if it can't be, its
+//! region isn't written either. A store with no folder keeps everything in
+//! memory instead: edits survive their chunks unloading but not the game
+//! closing. Headless runs use one, so scenarios always start from the same
+//! world.
 //!
 //! Each saved chunk's surface leaf (where the sky stops in its columns,
 //! `light::surface`) is kept beside it, worked out when it's encoded, so
@@ -63,7 +65,8 @@ struct Region {
     /// Whether it holds saves its file doesn't have yet.
     dirty: bool,
     /// Whether its file mustn't be written: it couldn't be read, or holds
-    /// something newer than this build reads. Saves to it stay in memory.
+    /// something newer than this build reads, or a damaged chunk that
+    /// couldn't be copied. Saves to it stay in memory.
     read_only: bool,
     /// The chunks found damaged since it was read, each copied beside the
     /// region's file.
@@ -412,6 +415,11 @@ impl WorldStore {
         let (path, blobs, leaves) = {
             let mut region = region.lock().unwrap();
             let region = &mut *region;
+            if region.read_only {
+                // Since this began, by a damaged chunk that can't be copied.
+                region.dirty = true;
+                return false;
+            }
             for (index, chunk, blob, leaf) in encoded {
                 // Unless it was saved again while this was encoding.
                 if let Some(Stored::Chunk(current, _)) = region.chunks.get(&index)
@@ -726,6 +734,18 @@ mod tests {
         store.save(coord, chunk_with(block("stone")), 0);
         assert_eq!(store.flush(), 0);
         assert_eq!(std::fs::read(&path).unwrap(), before);
+
+        // Found while the region is being written.
+        let store = WorldStore::new(Some(&folder), fixture());
+        store.save(coord + IVec3::Y, chunk_with(sand()), 0);
+        let region = store.region(IVec3::ZERO);
+        assert!(!store.flush_region(IVec3::ZERO, &region, || {
+            assert!(store.load(coord).is_none());
+            store.save(coord, chunk_with(block("stone")), 0);
+        }));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let kept = store.load(coord + IVec3::Y).map(|(chunk, _)| chunk);
+        assert_eq!(kept, Some(chunk_with(sand())), "in memory");
     }
 
     /// A chunk saved again while a flush is encoding keeps its newer copy,

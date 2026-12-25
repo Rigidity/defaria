@@ -21,7 +21,7 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use crate::{
     far::FarLand,
     food::Eating,
-    inventory::player::{KeepSavedPlayer, LeftPlayer, LeftPlayers, Saved, saved_player},
+    inventory::player::{KeepSavedPlayer, LeftPlayer, Saved, saved_player},
     mining::SwitchTools,
     save::player as file,
     server::{Connection, Joining, ReceiveSystems, movement::PlayerInputs, replication::Interest},
@@ -211,8 +211,9 @@ pub fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departu
     for tile in tiles {
         connection.send(ServerMessage::FarDrop(tile));
     }
-    // Saved here as being there; not again as they go. Never over a file
-    // that couldn't be read.
+    // Saved here as being there; not again as they go, when this planet
+    // forgets them (`save_leaving_player`). Never over a file that couldn't
+    // be read.
     let keep_saved = entity.contains::<KeepSavedPlayer>();
     entity.insert(KeepSavedPlayer);
     entity.despawn();
@@ -222,7 +223,6 @@ pub fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departu
     {
         error!("{error}");
     }
-    world.resource_mut::<LeftPlayers>().0.remove(&id);
     info!("{name} ({id}) went to {to}");
     Some(Departure {
         joining: Joining {

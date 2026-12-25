@@ -380,9 +380,10 @@ the old file; a player who joins gets what it says. A player without one
 players start, in survival (creative in headless runs and tests), with a new player's inventory and hotbar. A client keeps
 which way its player looks, so a player who joins is turned the way
 their file says by a message of its own. A player's file that can't be
-read (newer than the build, or damaged) is reported and left alone: that
-player starts as a new player, and nothing is saved over the file while
-they play. The name is only for reading: who a player is is the file's
+read (newer than the build, or damaged) is reported, to them in the chat
+too, and left alone: that player starts as a new player, and nothing is
+saved over the file while they play, on any planet. It's tried again when
+they next join. The name is only for reading: who a player is is the file's
 name.
 
 Format 3 moved the file from the world's `player.json5` to

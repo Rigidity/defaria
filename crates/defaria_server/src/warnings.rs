@@ -1,7 +1,8 @@
 //! What players are told, in the chat, is wrong with how the world was
-//! read: the parts of it that can't be ([`Trouble`]), and what [`Warnings::tell`] has for one player as
-//! they join. Those playing hear of parts as they're found, several at
-//! once in one line, and whoever joins later hears of them all.
+//! read: the parts of it that can't be ([`Trouble`]), and what
+//! [`Warnings::tell`] has for one player as they join. Those playing hear of
+//! parts as they're found, several at once in one line, and whoever joins
+//! later hears of them all.
 
 use bevy::{platform::collections::HashMap, prelude::*};
 use defaria_core::identity::PlayerId;
@@ -103,37 +104,34 @@ fn send_warnings(
 
 /// What players are told of `troubles`: a line for each kind of outcome.
 fn trouble_lines(troubles: &[Trouble]) -> Vec<String> {
-    let line = |outcome: Outcome, means: &str| {
-        let mut files = (troubles.iter())
-            .filter(|trouble| trouble.outcome == outcome)
-            .map(|trouble| trouble.file.as_str());
-        let first = files.next()?;
-        let more = match files.count() {
+    // The first file of each outcome, and how many more there are.
+    let mut outcomes: Vec<(&Trouble, usize)> = Vec::new();
+    for trouble in troubles {
+        match (outcomes.iter_mut()).find(|(first, _)| first.outcome == trouble.outcome) {
+            Some((_, more)) => *more += 1,
+            None => outcomes.push((trouble, 0)),
+        }
+    }
+    let line = |(Trouble { file, outcome }, more): (&Trouble, usize)| {
+        let more = match more {
             0 => String::new(),
             more => format!(" and {more} more"),
         };
-        Some(format!(
-            "Part of this world can't be read ({first}{more}). {means}"
-        ))
+        let means = match outcome {
+            Outcome::LeftAlone => {
+                "What can't be looks new, and nothing you change there is saved, so the file \
+                 stays as it is."
+            }
+            Outcome::RegionStartsOver => {
+                "It starts over as new; the damaged file is kept beside it, named .broken."
+            }
+            Outcome::ChunkStartsOver => {
+                "It starts over as new; a copy of what was there is kept in the world's folder."
+            }
+        };
+        format!("Part of this world can't be read ({file}{more}). {means}")
     };
-    [
-        line(
-            Outcome::LeftAlone,
-            "What can't be looks new, and nothing you change there is saved, so the file stays as \
-             it is.",
-        ),
-        line(
-            Outcome::RegionStartsOver,
-            "It starts over as new; the damaged file is kept beside it, named .broken.",
-        ),
-        line(
-            Outcome::ChunkStartsOver,
-            "It starts over as new; a copy of what was there is kept in the world's folder.",
-        ),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    outcomes.into_iter().map(line).collect()
 }
 
 #[cfg(test)]
@@ -144,14 +142,12 @@ mod tests {
     use defaria_core::net::{ClientLink, ServerMessage, link};
 
     use super::*;
+    use Outcome::{ChunkStartsOver, LeftAlone, RegionStartsOver};
 
-    fn trouble(file: &str, kept: bool) -> Trouble {
+    fn trouble(file: &str, outcome: Outcome) -> Trouble {
         Trouble {
             file: file.into(),
-            outcome: match kept {
-                true => Outcome::LeftAlone,
-                false => Outcome::RegionStartsOver,
-            },
+            outcome,
         }
     }
 
@@ -160,19 +156,22 @@ mod tests {
     fn regions_are_gathered_before_they_are_told() {
         let mut warnings = Warnings::default();
         assert!(!warnings.gather(vec![], 1.0));
-        assert!(!warnings.gather(vec![trouble("a", true)], 1.0));
-        assert!(!warnings.gather(vec![trouble("b", true)], 1.0));
+        assert!(!warnings.gather(vec![trouble("a", LeftAlone)], 1.0));
+        assert!(!warnings.gather(vec![trouble("b", LeftAlone)], 1.0));
         assert!(warnings.gather(vec![], 1.0), "two seconds after the first");
         assert_eq!(warnings.troubles.len(), 2);
         warnings.told = 2;
         // Read again: nothing new.
-        assert!(!warnings.gather(vec![trouble("a", true)], 5.0));
+        assert!(!warnings.gather(vec![trouble("a", LeftAlone)], 5.0));
         assert!(!warnings.gather(vec![], 5.0));
         // Another, later, waits as the first did.
-        assert!(!warnings.gather(vec![trouble("c", false)], 5.0));
+        assert!(!warnings.gather(vec![trouble("c", RegionStartsOver)], 5.0));
         assert!(!warnings.gather(vec![], 1.0));
         assert!(warnings.gather(vec![], 1.0));
-        assert_eq!(warnings.troubles[warnings.told..], [trouble("c", false)]);
+        assert_eq!(
+            warnings.troubles[warnings.told..],
+            [trouble("c", RegionStartsOver)]
+        );
     }
 
     /// Those playing are told when a region is due; one who joins after is
@@ -205,7 +204,7 @@ mod tests {
         app.world_mut()
             .resource_mut::<Warnings>()
             .troubles
-            .push(trouble("a", true));
+            .push(trouble("a", LeftAlone));
         let mut meanwhile = join(&mut app);
         app.update();
         assert_eq!((told(&mut early), told(&mut meanwhile)), (1, 1));
@@ -222,7 +221,7 @@ mod tests {
         // One who joins while another is gathered hears of it when it's
         // due, with the rest.
         let mut warnings = app.world_mut().resource_mut::<Warnings>();
-        warnings.troubles.push(trouble("b", true));
+        warnings.troubles.push(trouble("b", LeftAlone));
         warnings.gathering = GATHER_SECONDS;
         let mut last = join(&mut app);
         app.update();
@@ -237,13 +236,15 @@ mod tests {
     fn regions_are_told_in_a_line_for_what_becomes_of_them() {
         assert!(trouble_lines(&[]).is_empty());
         let lines = trouble_lines(&[
-            trouble("a", true),
-            trouble("b", false),
-            trouble("c", true),
-            trouble("d", true),
+            trouble("a", LeftAlone),
+            trouble("b", RegionStartsOver),
+            trouble("c", LeftAlone),
+            trouble("d", LeftAlone),
+            trouble("e", ChunkStartsOver),
         ]);
-        assert_eq!(lines.len(), 2);
+        assert_eq!(lines.len(), 3);
         assert!(lines[0].contains("(a and 2 more)") && lines[0].contains("nothing you change"));
         assert!(lines[1].contains("(b)") && lines[1].contains(".broken"));
+        assert!(lines[2].contains("(e)") && lines[2].contains("a copy of what was there"));
     }
 }
