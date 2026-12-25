@@ -4,9 +4,10 @@
 //!
 //! An item within reach that a player threw, or couldn't carry all of, is
 //! left by them ([`LeftBy`]): they don't collect it again until they've
-//! been out of its reach (and, thrown, the rules' `delay` has passed too). So what's thrown away stays thrown away, at the player's own feet
-//! too, and what doesn't fit isn't tried for over and over, nor topped up
-//! from as they make room beside it. Using it picks it up all the same.
+//! been out of its reach (and, thrown, the rules' `delay` has passed too).
+//! So what's thrown away stays thrown away, at the player's own feet too,
+//! and what doesn't fit isn't tried for over and over, nor topped up from
+//! as they make room beside it. Using it picks it up all the same.
 
 use bevy::{math::DVec3, prelude::*};
 
@@ -140,4 +141,24 @@ fn in_the_open(body: &Body, item: &Body, content: &Content, voxels: &Voxels) -> 
     [nearest, top]
         .into_iter()
         .any(|from| clear_between(from.as_vec3(), middle.as_vec3(), content, voxels))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two items a player left, merged: they wait the longer time, and
+    /// for the player to leave again if they hadn't left either yet.
+    #[test]
+    fn merging_two_a_player_left_waits_for_both() {
+        let player = Entity::PLACEHOLDER;
+        let left = |wait, away| LeftBy(vec![Left { player, wait, away }]);
+        for (mut into, other) in [
+            (left(0.3, true), left(1.0, false)),
+            (left(1.0, false), left(0.3, true)),
+        ] {
+            into.also(&other);
+            assert_eq!(into, left(1.0, false));
+        }
+    }
 }
