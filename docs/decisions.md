@@ -76,10 +76,11 @@ some from the last: what a player moved to or from a crate can then be in
 both or in neither. It can too where a region couldn't be written and the
 player's file could (holding the players back would lose all they do for one
 bad region), where a chunk unloaded while a save was being written, which it
-then goes out with, and where a machine's `on_catch_up` ran in the frame of
-the save, which nothing puts before it. Leaving a world that can't be saved still leaves it:
-the menu says what's lost, but the player can't stay and make room on the
-disk.
+then goes out with, where a machine's `on_catch_up` ran in the frame of the
+save, which nothing puts before it, and where a planet was still writing its
+last save as another's came, and so is saved after it. Leaving a world that
+can't be saved still leaves it: the menu says what's lost, but the player
+can't stay and make room on the disk.
 
 **When to revisit.** When a world has so many regions that writing them takes
 a good part of the time between autosaves: they could be synced several at a
