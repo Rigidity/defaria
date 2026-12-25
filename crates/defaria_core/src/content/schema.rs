@@ -1262,6 +1262,10 @@ struct MachineRecipesSpec {
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeDef {
+    /// Minimum fuel heat for each tick in a burner. Zero by default.
+    /// Machines without a burner can run the same recipe without fuel.
+    #[serde(default)]
+    pub min_heat: u32,
     /// Which machines run it: those whose `recipes` name one of these.
     pub tags: OneOrMany,
     /// Names for materials, each a material, `#tag` or a list of them. The
@@ -1423,6 +1427,10 @@ pub struct EmitsDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct BurnsDef {
+    /// Optional item stat giving a fuel's heat level in whole numbers.
+    /// Without the stat, the fuel provides ordinary heat (level zero).
+    #[serde(default)]
+    pub heat_stat: Option<String>,
     /// The stat of an item (or of the block it places) that says it burns
     /// here, and for how many seconds: the base game's is `fuel`. One of
     /// its `stats`, not `hardness` or `weight`.

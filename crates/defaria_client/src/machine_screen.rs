@@ -266,7 +266,7 @@ pub fn show_machine_contents(
                 Some(active) => view.insert(active),
                 None => view.remove::<MachineActive>(),
             };
-            match burning {
+            match burning.clone() {
                 Some(burning) => view.insert(burning),
                 None => view.remove::<Burning>(),
             };
@@ -699,6 +699,10 @@ pub fn status_text(progress: &RecipeProgress, fire: Option<&Burning>) -> String 
         RecipeStatus::NoEnergy if fire.is_some_and(Burning::is_lit) => "Heating up".to_owned(),
         RecipeStatus::NoEnergy if fire.is_some() => "Needs fuel".to_owned(),
         RecipeStatus::NoEnergy => "Needs energy".to_owned(),
+        RecipeStatus::NeedsHeat(level) if fire.is_some_and(|f| f.is_lit() && f.heat >= level) => {
+            "Heating up".to_owned()
+        }
+        RecipeStatus::NeedsHeat(_) => "Needs hotter fuel".to_owned(),
         RecipeStatus::OutputFull => "Output full".to_owned(),
     }
 }

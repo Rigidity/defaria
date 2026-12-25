@@ -934,3 +934,11 @@ air.
 An all-air or all-dirt chunk takes about 15 bytes and a chunk of hillside a
 few hundred, against 8 KiB in memory; a freshly explored area averages about
 45 bytes a chunk.
+
+## Saved fires
+
+The `burning` block entity part stores remaining and total ticks. Version
+2 also stores the heat of the fire and its buffer, plus any interrupted
+fires with their remaining ticks and buffered energy. Version 1 has no
+fuel identity. Its remaining time works for ordinary jobs. Existing
+recipe progress resumes when a fuel of sufficient heat is available.

@@ -28,7 +28,7 @@ use bevy::prelude::*;
 
 use defaria_core::{
     content::{Burns, Content},
-    machine::{Burning, EnergyBuffer, MachineActive, Slots},
+    machine::{Burning, EnergyBuffer, MachineActive, PausedFire, Slots},
     network::TICKS_PER_SECOND,
     recipe::RecipeProgress,
     world::Voxels,
@@ -79,15 +79,16 @@ fn burn_fuel(
         else {
             continue;
         };
-        let wants = wants_energy(&content, progress);
-        let (mut new_burning, mut new_slots, mut new_energy) = (*burning, slots.clone(), *energy);
+
+        let (mut new_burning, mut new_slots, mut new_energy) =
+            (burning.clone(), slots.clone(), *energy);
         let made = burn(
             &content,
             burns,
             &mut new_burning,
             &mut new_slots,
             &mut new_energy,
-            wants,
+            demand(&content, progress),
         );
         report.generated += made;
         burning.set_if_neq(new_burning);
@@ -104,11 +105,29 @@ fn burn_fuel(
     }
 }
 
-/// Whether a machine has a use for energy now, so lights more fuel: one
-/// without recipes always (it gives what it makes away), a recipe
-/// machine while its recipe needs some.
-pub fn wants_energy(content: &Content, progress: Option<&RecipeProgress>) -> bool {
-    progress.is_none_or(|progress| progress.energy_need(content) > 0)
+/// Required heat and the next recipe payment. Generators burn as long
+/// as they have room. Idle recipe machines never light new fuel.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Demand {
+    heat: u32,
+    payment: u64,
+}
+
+pub(crate) fn demand(content: &Content, progress: Option<&RecipeProgress>) -> Option<Demand> {
+    let Some(progress) = progress else {
+        return Some(Demand::default());
+    };
+    let payment = progress.energy_need(content);
+    let heat = match progress.status {
+        defaria_core::recipe::RecipeStatus::NeedsHeat(heat) => heat,
+        _ if payment == 0 => return None,
+        _ => progress
+            .recipe
+            .as_deref()
+            .and_then(|id| content.recipe(id))
+            .map_or(0, |recipe| recipe.min_heat),
+    };
+    Some(Demand { heat, payment })
 }
 
 /// What the next tick of the fuel burning makes: its share of `power`.
@@ -117,40 +136,93 @@ pub fn next_share(burns: &Burns, burning: &Burning) -> u64 {
 }
 
 /// One network tick of a machine burning fuel by `burns`: lights the next
-/// fuel in its fuel slots if none is burning and it `wants` energy and
+/// fuel in its fuel slots if none is burning and it needs energy and
 /// has room for it, then burns a tick of what's burning, if the buffer
 /// has room for the tick's share. Returns the energy it made.
-pub fn burn(
+pub(crate) fn burn(
     content: &Content,
     burns: &Burns,
     burning: &mut Burning,
     slots: &mut Slots,
     energy: &mut EnergyBuffer,
-    wants: bool,
+    demand: Option<Demand>,
 ) -> u64 {
-    if !burning.is_lit() {
-        // Room for the first tick's share.
-        if !wants || energy.room() < per_tick(burns.power, 0) {
+    let required = demand.unwrap_or_default().heat;
+    if burning.pending > 0 {
+        let credited = energy.fill(burning.pending);
+        burning.pending -= credited;
+        if credited > 0
+            && demand.is_none_or(|d| d.heat <= burning.heat && d.payment <= energy.stored)
+        {
             return 0;
         }
+    }
+    if demand.is_some_and(|d| d.payment > energy.capacity) {
+        return 0;
+    }
+    if burning.heat < required || !burning.is_lit() {
+        let Some(demand) = demand else { return 0 };
+        // Spend a sufficient buffer before lighting a new item. When a
+        // hotter fire ends with less than one payment, combine that
+        // remainder with the next eligible cooler fire at its lower grade.
+        while !burning.is_lit() && burning.heat >= required {
+            if demand.payment > 0 && energy.stored >= demand.payment {
+                return 0;
+            }
+            let Some(fire) = burning.paused.last_mut().filter(|f| f.heat >= required) else {
+                break;
+            };
+            burning.heat = fire.heat;
+            fire.stored -= energy.fill(fire.stored);
+            if fire.stored > 0 {
+                return 0;
+            }
+            let fire = burning.paused.pop().unwrap();
+            burning.left = fire.left;
+            burning.total = fire.total;
+        }
+    }
+    let needs_partial = demand.is_some_and(|d| d.payment > energy.stored);
+    if burning.heat < required || !burning.is_lit() {
         let Some(group) = slots.0.get_mut(burns.slots) else {
             return 0;
         };
-        let Some((index, seconds)) = group.slots.iter().enumerate().find_map(|(index, stack)| {
-            let seconds = content.burn_seconds(&burns.stat, stack.as_ref()?.item)?;
-            Some((index, seconds))
-        }) else {
+        let Some((index, seconds, heat)) =
+            group.slots.iter().enumerate().find_map(|(index, stack)| {
+                let item = stack.as_ref()?.item;
+                let seconds = content.burn_seconds(&burns.stat, item)?;
+                let heat = burns.heat(content, item);
+                (heat >= required).then_some((index, seconds, heat))
+            })
+        else {
             return 0;
         };
+        if heat > burning.heat && (burning.is_lit() || energy.stored > 0 || burning.pending > 0) {
+            // A hotter replacement cannot upgrade even a fraction of
+            // a payment left over from ordinary fuel.
+            burning.paused.push(PausedFire {
+                left: burning.left,
+                total: burning.total,
+                heat: burning.heat,
+                stored: energy.stored + std::mem::take(&mut burning.pending),
+            });
+            energy.stored = 0;
+        } else if energy.room() < per_tick(burns.power, 0) && !needs_partial {
+            return 0;
+        }
         group.take(index, 1);
         let total = (seconds * TICKS_PER_SECOND as f32).round().max(1.0) as u32;
-        *burning = Burning { left: total, total };
+        burning.left = total;
+        burning.total = total;
+        burning.heat = heat;
     }
     let gain = next_share(burns, burning);
-    if energy.room() < gain {
+    // An outstanding payment may need less than a full tick to
+    // complete it. Keep the change until there is room again.
+    if energy.room() < gain && !needs_partial {
         return 0;
     }
-    energy.fill(gain);
+    burning.pending += gain - energy.fill(gain);
     burning.left -= 1;
     gain
 }

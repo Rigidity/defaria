@@ -41,7 +41,7 @@ fn content() -> &'static Content {
                     machine: {
                         slots: { input: 1, fuel: 2, output: 1 },
                         energy: { capacity: 100 },
-                        burns: { stat: "fuel", slots: "fuel", power: 500 },
+                        burns: { stat: "fuel", heat_stat:"grade", slots: "fuel", power: 500 },
                         recipes: "smelting",
                         active_state: { lit: "true" },
                     },
@@ -76,6 +76,14 @@ fn content() -> &'static Content {
                     textures: { all: "fixture:machine_side" },
                     machine: { slots: { fuel: 1 }, energy: { capacity: 102 }, burns: { stat: "fuel", power: 100 } },
                 }"#,
+            ),
+            (
+                "items/coke.json5",
+                r#"{name:"Coke",texture:"fixture:glass",stats:{fuel:1,grade:1}}"#,
+            ),
+            (
+                "recipes/hot.json5",
+                r#"{tags:["smelting"],min_heat:1,inputs:[{item:"coke"},{energy:1000}],outputs:[{item:"fixture:ingot"}],time:2}"#,
             ),
             (
                 "items/kindling.json5",
@@ -147,7 +155,7 @@ impl Held {
                     &mut self.burning,
                     &mut self.slots,
                     &mut self.energy,
-                    wants,
+                    wants.then_some(Demand::default()),
                 )
             })
             .sum()
@@ -217,7 +225,16 @@ fn a_machine_burns_a_stat_of_its_own() {
     assert_eq!(slots.0[0].insert(&content, ItemStack::one(slab)), None);
     let burns = machine.burns.as_ref().unwrap();
     let made: u64 = (0..100)
-        .map(|_| burn(&content, burns, &mut burning, &mut slots, &mut energy, true))
+        .map(|_| {
+            burn(
+                &content,
+                burns,
+                &mut burning,
+                &mut slots,
+                &mut energy,
+                Some(Demand::default()),
+            )
+        })
         .sum();
     assert_eq!((made, slots.0[0].total()), (200, 0));
 }
@@ -234,7 +251,8 @@ fn fuel_burns_for_its_seconds_at_the_machines_power() {
         stove.burning,
         Burning {
             left: 19,
-            total: 20
+            total: 20,
+            ..default()
         }
     );
     assert_eq!(stove.burn(19, true), 95);
@@ -289,27 +307,10 @@ fn a_hearth_burns_while_it_smelts() {
     let mut progress = RecipeProgress::new(state("hearth"), content()).unwrap();
     // Nothing to smelt: the fuel stays.
     hearth.put("fuel", kindling(), 5);
-    let mut holdings = Holdings::default();
-    for _ in 0..200 {
-        let wants = wants_energy(content(), Some(&progress));
-        hearth.burn(1, wants);
-        holdings.slots = Some(hearth.slots.clone());
-        holdings.energy = Some(hearth.energy);
-        step(content(), &mut progress, &mut holdings, &mut 0);
-        hearth.slots = holdings.slots.clone().unwrap();
-        hearth.energy = holdings.energy.unwrap();
-    }
+    advance(&mut hearth, &mut progress, 200);
     assert_eq!(hearth.fuel(), 5);
     hearth.put("input", ore(), 2);
-    for _ in 0..400 {
-        let wants = wants_energy(content(), Some(&progress));
-        hearth.burn(1, wants);
-        holdings.slots = Some(hearth.slots.clone());
-        holdings.energy = Some(hearth.energy);
-        step(content(), &mut progress, &mut holdings, &mut 0);
-        hearth.slots = holdings.slots.clone().unwrap();
-        hearth.energy = holdings.energy.unwrap();
-    }
+    advance(&mut hearth, &mut progress, 400);
     let output = hearth.slots.group("output").unwrap().slots[0].clone();
     assert_eq!(output, Some(ItemStack::new(ingot(), 1)));
     assert_eq!(hearth.fuel(), 0);
@@ -370,8 +371,16 @@ fn a_stove_catches_up_until_it_is_full() {
 #[test]
 fn burning_is_saved() {
     let state = state("stove");
-    let burning = Burning { left: 7, total: 20 };
-    let saved = burning.save(content());
+    let burning = Burning {
+        left: 7,
+        total: 20,
+        ..default()
+    };
+    let mut saved = burning.save(content());
+    // A pre-heat world has no grade in the burning part.
+    if let defaria_core::block_entity::Value::Table(table) = &mut saved {
+        table.remove("heat");
+    }
     assert_eq!(
         Burning::load(&saved, 1, state, content()),
         Some(burning),
@@ -520,4 +529,302 @@ fn too_little_room_burns_nothing_and_catches_up_quickly() {
     );
     assert!(started.elapsed() < Duration::from_millis(50));
     assert_eq!(kiln.fuel(), 1);
+}
+
+fn advance(hearth: &mut Held, progress: &mut RecipeProgress, ticks: u64) {
+    run_alone(
+        content(),
+        ticks,
+        Alone {
+            progress: Some(progress),
+            slots: Some(&mut hearth.slots),
+            energy: Some(&mut hearth.energy),
+            burner: Some((&hearth.burns, &mut hearth.burning)),
+            ..default()
+        },
+        &mut 0,
+    );
+}
+
+#[test]
+fn cooler_fire_and_buffer_are_set_aside_and_cannot_finish_a_hot_recipe() {
+    let mut hearth = Held::new("hearth");
+    let state = state("hearth");
+    let mut progress = RecipeProgress::new(state, content()).unwrap();
+    let coke = content().default_item("test:coke").unwrap();
+    hearth.put("fuel", kindling(), 2);
+    assert_eq!(hearth.burn(4, true), 100);
+    hearth.put("input", coke, 1);
+    advance(&mut hearth, &mut progress, 100);
+    assert_eq!(progress.status, RecipeStatus::NeedsHeat(1));
+    assert_eq!(hearth.slots.group("input").unwrap().total(), 1);
+    assert_eq!(
+        (hearth.fuel(), hearth.burning.left, hearth.energy.stored),
+        (1, 16, 100)
+    );
+    // Skip the queued wood. One hot item runs exactly half a recipe.
+    hearth.put("fuel", coke, 1);
+    advance(&mut hearth, &mut progress, 100);
+    assert_eq!(progress.status, RecipeStatus::NeedsHeat(1));
+    assert_eq!((progress.ticks, progress.total), (20, 40));
+    assert_eq!(hearth.slots.group("input").unwrap().total(), 0);
+    assert_eq!(hearth.fuel(), 1);
+    assert_eq!(hearth.energy.stored, 0);
+    let saved = hearth.burning.save(content());
+    let restored = Burning::load(&saved, Burning::VERSION, state, content()).unwrap();
+    assert_eq!(hearth.burning, restored);
+    hearth.burning = restored;
+    progress = RecipeProgress::load(
+        &progress.save(content()),
+        RecipeProgress::VERSION,
+        state,
+        content(),
+    )
+    .unwrap();
+    hearth.put("fuel", coke, 1);
+    advance(&mut hearth, &mut progress, 100);
+    assert_eq!(
+        hearth.slots.group_mut("output").unwrap().take(0, 1),
+        Some(ItemStack::one(ingot()))
+    );
+    assert_eq!(hearth.fuel(), 1);
+    // A regular recipe spends the interrupted fire's remaining second.
+    hearth.put("input", ore(), 1);
+    advance(&mut hearth, &mut progress, 21);
+    assert_eq!(progress.ticks, 20);
+    assert_eq!(hearth.fuel(), 1);
+    assert!(hearth.burning.paused.is_empty());
+}
+
+#[test]
+fn electric_heat_is_independent_of_fuel() {
+    let state = content().default_state("fixture:electric_furnace").unwrap();
+    let mut progress = RecipeProgress::new(state, content()).unwrap();
+    let mut slots = Slots::new(state, content()).unwrap();
+    let mut energy = EnergyBuffer::new(state, content()).unwrap();
+    energy.stored = 1000;
+    let coke = content().default_item("test:coke").unwrap();
+    slots
+        .group_mut("input")
+        .unwrap()
+        .insert(content(), ItemStack::one(coke));
+    run_alone(
+        content(),
+        100,
+        Alone {
+            progress: Some(&mut progress),
+            slots: Some(&mut slots),
+            energy: Some(&mut energy),
+            ..default()
+        },
+        &mut 0,
+    );
+    assert_eq!(slots.group("output").unwrap().total(), 1);
+    assert_eq!(energy.stored, 0);
+}
+
+#[test]
+fn hot_fuel_never_upgrades_a_cool_balance_and_partial_payments_resume() {
+    let mut h = Held::new("hearth");
+    let coke = content().default_item("test:coke").unwrap();
+    h.put("fuel", coke, 1);
+    let tick = |h: &mut Held| {
+        burn(
+            content(),
+            &h.burns,
+            &mut h.burning,
+            &mut h.slots,
+            &mut h.energy,
+            Some(Demand {
+                payment: 25,
+                heat: 0,
+            }),
+        )
+    };
+    h.energy.stored = 50;
+    assert_eq!(tick(&mut h), 0);
+    assert_eq!(h.fuel(), 1);
+    h.energy.drain(30);
+    assert_eq!(tick(&mut h), 25);
+    assert_eq!(h.energy.stored, 25);
+    assert_eq!(h.burning.heat, 1);
+    assert_eq!(h.burning.paused[0].stored, 20);
+    h.burning.left = 0;
+    h.energy.drain(20);
+    assert_eq!(tick(&mut h), 0);
+    assert_eq!(h.energy.stored, 25);
+    assert_eq!(h.burning.heat, 0);
+    assert!(h.burning.paused.is_empty());
+}
+
+#[test]
+fn a_live_hearth_leaves_wood_alone_and_lights_hot_fuel() {
+    let mut app = app();
+    let at = IVec3::new(2, 2, 2);
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| assert!(voxels.set(at, state("hearth"))))
+        .unwrap();
+    app.update();
+    app.update();
+    let entity = app.world().resource::<BlockEntities>().get(at).unwrap();
+    let coke = content().default_item("test:coke").unwrap();
+    let put = |app: &mut App, group: &str, item, count| {
+        let mut slots = app.world_mut().get_mut::<Slots>(entity).unwrap();
+        assert!(
+            slots
+                .group_mut(group)
+                .unwrap()
+                .insert(content(), ItemStack::new(item, count))
+                .is_none()
+        );
+    };
+    put(&mut app, "input", coke, 1);
+    put(&mut app, "fuel", kindling(), 1);
+    ticks(&mut app, 10);
+    assert_eq!(
+        app.world().get::<RecipeProgress>(entity).unwrap().status,
+        RecipeStatus::NeedsHeat(1)
+    );
+    let count = |app: &App, name: &str| {
+        app.world()
+            .get::<Slots>(entity)
+            .unwrap()
+            .group(name)
+            .unwrap()
+            .total()
+    };
+    assert_eq!((count(&app, "input"), count(&app, "fuel")), (1, 1));
+    put(&mut app, "fuel", coke, 2);
+    ticks(&mut app, 50);
+    assert_eq!(
+        (
+            count(&app, "input"),
+            count(&app, "fuel"),
+            count(&app, "output")
+        ),
+        (0, 1, 1)
+    );
+}
+
+#[test]
+fn a_cooler_job_can_start_while_another_waits_for_hot_fuel() {
+    let mut hearth = Held::new("hearth");
+    hearth.slots.group_mut("input").unwrap().slots.push(None);
+    let mut progress = RecipeProgress::new(state("hearth"), content()).unwrap();
+    let coke = content().default_item("test:coke").unwrap();
+    hearth.put("input", coke, 1);
+    hearth.put("fuel", coke, 2);
+    advance(&mut hearth, &mut progress, 100);
+    assert_eq!(hearth.energy.stored, 0);
+    assert!(!hearth.burning.is_lit());
+    assert!(
+        hearth
+            .slots
+            .group_mut("output")
+            .unwrap()
+            .take(0, 1)
+            .is_some()
+    );
+    hearth.put("input", coke, 1);
+    hearth.put("input", content().default_item("test:peat").unwrap(), 1);
+    hearth.put("fuel", kindling(), 1);
+    advance(&mut hearth, &mut progress, 100);
+    assert_eq!(hearth.slots.group("output").unwrap().total(), 1);
+    assert_eq!(
+        hearth.slots.group("input").unwrap().slots[0],
+        Some(ItemStack::one(coke))
+    );
+    assert_eq!(progress.status, RecipeStatus::NeedsHeat(1));
+}
+
+#[test]
+fn heat_does_not_reorder_electricity_requests() {
+    let state = content().default_state("fixture:electric_furnace").unwrap();
+    let mut progress = RecipeProgress::new(state, content()).unwrap();
+    let mut slots = Slots::new(state, content()).unwrap();
+    let input = slots.group_mut("input").unwrap();
+    input.slots.push(None);
+    for item in ["test:coke", "test:peat"] {
+        assert!(
+            input
+                .insert(
+                    content(),
+                    ItemStack::one(content().default_item(item).unwrap())
+                )
+                .is_none()
+        );
+    }
+    let mut holdings = Holdings {
+        slots: Some(slots),
+        energy: EnergyBuffer::new(state, content()),
+        ..default()
+    };
+    assert!(!step(content(), &mut progress, &mut holdings, &mut 0));
+    assert_eq!(progress.energy_need(content()), 25);
+}
+
+#[test]
+fn a_partial_burn_payment_survives_a_reload() {
+    let mut h = Held::new("hearth");
+    h.energy.capacity = 25;
+    h.energy.stored = 5;
+    h.burning.heat = 1;
+    h.burning.paused.push(PausedFire {
+        left: 1,
+        total: 20,
+        stored: 0,
+        heat: 0,
+    });
+    let tick = |h: &mut Held| {
+        burn(
+            content(),
+            &h.burns,
+            &mut h.burning,
+            &mut h.slots,
+            &mut h.energy,
+            Some(Demand {
+                payment: 25,
+                heat: 0,
+            }),
+        )
+    };
+    assert_eq!(tick(&mut h), 25);
+    assert_eq!(h.energy.drain(25), 25);
+    assert_eq!(h.burning.pending, 5);
+    h.burning = Burning::load(
+        &h.burning.save(content()),
+        Burning::VERSION,
+        state("hearth"),
+        content(),
+    )
+    .unwrap();
+    assert_eq!(tick(&mut h), 0);
+    assert_eq!(h.energy.stored, 5);
+    assert_eq!(h.burning.pending, 0);
+    assert_eq!(h.burning.available_heat(0), 0);
+}
+
+#[test]
+fn an_impossible_payment_does_not_light_more_fuel() {
+    let mut h = Held::new("hearth");
+    h.put("fuel", kindling(), 3);
+    h.energy.stored = h.energy.capacity;
+    for _ in 0..100 {
+        assert_eq!(
+            burn(
+                content(),
+                &h.burns,
+                &mut h.burning,
+                &mut h.slots,
+                &mut h.energy,
+                Some(Demand {
+                    payment: 101,
+                    heat: 0
+                })
+            ),
+            0
+        );
+    }
+    assert_eq!(h.fuel(), 3);
+    assert_eq!(h.burning.pending, 0);
 }

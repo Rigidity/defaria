@@ -712,6 +712,7 @@ fn a_burning_machine_names_its_fuel_and_power() {
     assert_eq!(
         machine.burns,
         Some(Burns {
+            heat_stat: None,
             stat: "fuel".into(),
             slots: 1,
             power: 2000

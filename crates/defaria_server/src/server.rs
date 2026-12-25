@@ -955,7 +955,7 @@ fn send_machine_contents(
             energy: energy.cloned(),
             progress: progress.cloned(),
             active: active.copied(),
-            burning: burning.copied(),
+            burning: burning.cloned(),
             status: status.cloned(),
         };
         if contents != last {

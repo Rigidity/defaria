@@ -19,13 +19,25 @@ undo
 set .machine.burns.stat "charge"
 errors some
 undo
+remove .machine.burns.heat_stat
+set .machine.burns.heat_stat "fuel_heat"
 remove .machine.recipes.energy
 errors 0
 save
 unsaved 0
 expect .machine.slots.fuel { count: 1, size: 128 }
 expect .machine.recipes { tags: "smelting", speed: 2 }
-expect .machine.burns { stat: "fuel", slots: "fuel", power: 500 }
+expect .machine.burns.stat "fuel"
+expect .machine.burns.heat_stat "fuel_heat"
+expect .machine.burns.slots "fuel"
+expect .machine.burns.power 500
+open defaria/recipes/smelt_ore_lump.json5
+remove .min_heat
+errors 0
+set .min_heat 1
+errors 0
+save
+expect .min_heat 1
 open defaria/blocks/pipe.json5
 remove .conduit.max_temperature
 errors 0

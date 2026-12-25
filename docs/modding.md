@@ -1971,7 +1971,7 @@ Every field is optional; `machine: {}` is a machine with nothing.
   the slot group `slots` (left out, the only one) full of `item`, in its
   default state, out of nothing, so tubes can take it away. The base
   game's Creative Item Source emits planks.
-- **`burns`**: `{ stat, slots, power }` burns items for energy, without a
+- **`burns`**: `{ stat, slots, power, heat_stat }` burns items for energy, without a
   network: see [Burning fuel](#burning-fuel).
 
 A machine broken (or replaced by another block) drops what its slots
@@ -2037,6 +2037,23 @@ is in its `active_state` on the ticks it burns, not while its fuel
 waits; a recipe machine while it runs a recipe. What's burning is saved
 with the machine, and a machine off any network burns its fuel as it
 catches up on time its chunk was unloaded.
+
+A recipe can require a hotter fuel with `min_heat`, a whole number
+(default 0) on a machine recipe that uses energy. Machines without
+`burns` ignore it. A burner can set `heat_stat: "fuel_heat"` to read the
+fuel's `stats.fuel_heat` as a whole number, rounding down. With this option
+the recipe machine's only energy source must be its fuel. Incoming
+power, automatic or scripted generation and energy outputs from recipes
+would mix ungraded energy into the fire. Missing or
+negative values give ordinary heat (0). For example, charcoal has
+`stats: { fuel: 5, fuel_heat: 1 }` and metal smelting has `min_heat: 1`.
+Two logs burn for 30 seconds directly, or make three charcoal worth
+15 seconds in total. Smelting one ingot takes 12 seconds.
+
+Starting and continuing a recipe both require enough heat. A cooler
+fire and its stored energy wait while a hotter job runs, then resume
+when needed for a cooler recipe. Changing the fuel in the slot affects
+the next fire. A running recipe keeps its progress while it waits.
 
 `burns` needs the machine's `energy`, a `power` of at least 20 (a watt a
 network tick), the slot group to be there and some item to have the stat;

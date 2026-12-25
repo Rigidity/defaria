@@ -6,5 +6,6 @@
     { energy: 1500 },
   ],
   outputs: [{ item: "glass" }],
+  min_heat: 1,
   time: 3,
 }

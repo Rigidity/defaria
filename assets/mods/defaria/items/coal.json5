@@ -2,10 +2,10 @@
 // rock: a fuel that burns longer than charcoal.
 {
   name: "Coal",
-  description: "Burns for 60 seconds",
+  description: "Hot enough for metal. Burns for 60 seconds.",
   texture: "coal",
   upright_in_hand: true,
   weight: 0.2,
   category: "materials",
-  stats: { fuel: 60 },
+  stats: { fuel: 60, fuel_heat: 1 },
 }
