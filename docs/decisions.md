@@ -148,10 +148,13 @@ then what rests a new roof on the walls. The weights are the engine's,
 picked by trying hulls. So an open second room can be closed off at its
 doorway, a narrow room can be split beside a pillar in it, and a whole
 wall or roof that's missing can be outlined a block further in or out than
-its builder meant.
+its builder meant. A block kept for a mod that isn't loaded is air to the
+ship, so its place in a cabin's wall is outlined to be filled, which loses
+it.
 
 **What should replace it.** Launching (#490) has to move what's in tubes
-and pipes, so weigh them then. A fuel rule in data once a second system
+and pipes, so weigh them then, and refuse a ship with blocks of a mod that
+isn't loaded, or carry them. A fuel rule in data once a second system
 wants another.
 
 **When to revisit.** When the designer has tried it, and with #490.
@@ -569,7 +572,7 @@ distant land, weather) assumed one world.
   land's levels, the buttons it holds). The client only sees the new
   planet's `Planet` message, as it does on joining, and on it starts
   afresh what went by the last planet: the clock replicas are drawn by
-  (each planet's app has its own) and an open machine screen. Snapshots
+  (each planet's app has its own) and an open machine or ship screen. Snapshots
   aren't reliable, so one of the old planet may come after `Planet`; the
   message and snapshots carry which of the connection's visits to a
   planet they're of (`visit`), which can't be told from the id (going

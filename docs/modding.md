@@ -4752,7 +4752,8 @@ base game (`defaria`, a symbolic link to `assets/mods/defaria`, so it's
 never a copy), which it adds to with new files and `patches/`. The game
 loads it only with `--mods trial-mods` (`cargo run -- --mods trial-mods`)
 or in a scenario whose first line is `mods trial-mods`. Play a trial in a
-new world: its blocks and items are gone from a world opened without it.
+new world: opened without the trial, a world shows none of its blocks and
+items, though they're kept for when it's back.
 
 - **It follows the base game.** Unlike the test mods, a trial sits on the
   live base game, so renaming or removing something it uses there fails
