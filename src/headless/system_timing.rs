@@ -42,10 +42,7 @@
 
 use std::{
     any::TypeId,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -61,9 +58,20 @@ use bevy::{
 /// A system's wall-clock and CPU nanoseconds since the clocks were last
 /// read.
 #[derive(Default)]
-struct Clock {
-    wall: AtomicU64,
-    cpu: AtomicU64,
+struct Clock(Mutex<Spent>);
+
+impl Clock {
+    // A worker or render thread can finish while the main thread is
+    // reading the clocks. Charge both measures to the same frame.
+    fn add(&self, cpu: u64, wall: u64) {
+        let mut spent = self.0.lock().unwrap();
+        spent.cpu += cpu;
+        spent.wall += wall;
+    }
+
+    fn take(&self) -> Spent {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
 }
 
 /// One clock per system name, shared by every copy of it (a system added
@@ -87,23 +95,14 @@ impl SystemClocks {
         let clock = self.clock(name.into());
         defaria_core::far::FarTaskTimer {
             cpu_now: thread_cpu,
-            record: Arc::new(move |cpu, wall| {
-                clock.cpu.fetch_add(cpu, Ordering::Relaxed);
-                clock.wall.fetch_add(wall, Ordering::Relaxed);
-            }),
+            record: Arc::new(move |cpu, wall| clock.add(cpu, wall)),
         }
     }
 
     /// What each system took since the last read, by index, starting each
     /// over.
     fn take(&self) -> Vec<Spent> {
-        self.clocks
-            .iter()
-            .map(|(_, clock)| Spent {
-                wall: clock.wall.swap(0, Ordering::Relaxed),
-                cpu: clock.cpu.swap(0, Ordering::Relaxed),
-            })
-            .collect()
+        self.clocks.iter().map(|(_, clock)| clock.take()).collect()
     }
 }
 
@@ -168,13 +167,10 @@ impl Adapt<SystemWithAccess> for Timed {
             }
             inner
         });
-        let clock = &self.0;
-        clock
-            .wall
-            .fetch_add(took.wall.saturating_sub(inner.wall), Ordering::Relaxed);
-        clock
-            .cpu
-            .fetch_add(took.cpu.saturating_sub(inner.cpu), Ordering::Relaxed);
+        self.0.add(
+            took.cpu.saturating_sub(inner.cpu),
+            took.wall.saturating_sub(inner.wall),
+        );
         result
     }
 }
@@ -402,14 +398,21 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         let mut clocks = SystemClocks::default();
-        let timer = clocks.far_tasks("worker");
+        let mut timer = clocks.far_tasks("worker");
+        timer.cpu_now = || {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NOW: AtomicU64 = AtomicU64::new(0);
+            NOW.fetch_add(37, Ordering::Relaxed)
+        };
         let task = defaria_core::far::FarTaskTimer::spawn(Some(&timer), || {
             std::thread::sleep(Duration::from_millis(1));
             42
         });
         assert_eq!(bevy::tasks::block_on(task), 42);
-        assert!(clocks.take()[0].wall > 0);
-        assert_eq!(clocks.take()[0].wall, 0);
+        let spent = clocks.take()[0];
+        assert!(spent.wall > 0);
+        assert_eq!(spent.cpu, 37);
+        assert_eq!(clocks.take()[0], Spent::default());
     }
 
     /// Wrapped systems still run, and their clocks see their time: a

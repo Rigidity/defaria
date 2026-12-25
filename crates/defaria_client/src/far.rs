@@ -1109,6 +1109,43 @@ mod tests {
         assert!(tiles.iter().all(|&t| shown(&app, t)));
     }
 
+    /// The fine tile has its mesh, but another in the column isn't
+    /// ready yet. Showing the column alone must change coverage.
+    #[test]
+    fn a_waiting_tile_covers_its_parent_only_when_shown() {
+        let mut app = app();
+        let terrain = terrain();
+        let coarse = Tile {
+            level: 2,
+            coord: IVec3::ZERO,
+        };
+        let Child::Tile(fine) = coarse.child(0) else {
+            unreachable!()
+        };
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain.far_tile(fine)]),
+        );
+        mesh(&mut app);
+        fades(&mut app);
+        let entity = tile_entity(&app, fine).unwrap();
+        let waiting = app.world_mut().spawn_empty().id();
+        app.world_mut()
+            .entity_mut(entity)
+            .insert((FarWaiting(vec![waiting, entity]), Visibility::Hidden));
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain.far_tile(coarse)]),
+        );
+        mesh(&mut app);
+        fades(&mut app);
+        assert!(visible(&app, coarse, 0));
+        app.world_mut().despawn(waiting);
+        mesh(&mut app);
+        fades(&mut app);
+        assert!(!visible(&app, coarse, 0));
+    }
+
     /// A dropped tile still covers its coarser parent's eighth while it
     /// retires; once it's gone (timed out), the parent draws that eighth
     /// again; and a dropped tile that finer land covers goes at once.
