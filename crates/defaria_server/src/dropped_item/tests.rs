@@ -488,6 +488,47 @@ fn a_missing_item_is_thrown_only_if_carried() {
     assert_eq!(thrown, [carried]);
 }
 
+/// What's thrown in the frame the world's saved is saved once: with the
+/// player or in the world, not both or neither.
+#[test]
+fn an_item_thrown_as_the_world_is_saved_is_saved_once() {
+    use crate::{
+        inventory::InventoryPlugin, server::Connection, streaming::SaveNow, testing::finish_saving,
+    };
+    use defaria_core::identity::PlayerId;
+
+    let folder = temp_folder("dropped-item-thrown");
+    let mut app = world_app(fixture().clone())
+        .plugins((DroppedItemPlugin, InventoryPlugin))
+        .folder(Some(&folder))
+        .build();
+    let (_link, server) = defaria_core::net::link();
+    let id = PlayerId([4; 32]);
+    let feet = DVec3::new(8.5, 45.0, 8.5);
+    let player = app
+        .world_mut()
+        .spawn((id, defaria_core::player::player(feet, default())))
+        .id();
+    let mut inventory = Inventory::new();
+    inventory.add(fixture(), ItemStack::new(lamp(), 3));
+    let mut connection = Connection::new(server);
+    connection.set_inbox(vec![ClientMessage::Drop(ItemStack::new(lamp(), 2))]);
+    app.world_mut()
+        .entity_mut(player)
+        .insert((inventory, connection));
+    *app.world_mut().resource_mut::<SaveNow>() = SaveNow::Now;
+    app.update();
+    let mut connection = app.world_mut().get_mut::<Connection>(player).unwrap();
+    connection.set_inbox(vec![]);
+    finish_saving(&mut app);
+    // As the game would find it, had it been killed now.
+    let saved = crate::save::player::read(&folder, id).unwrap().unwrap();
+    let (saved, ..) = crate::inventory::player::load(&saved, fixture());
+    let mut app = self::app(Some(&folder));
+    let dropped: u32 = items(&mut app).iter().map(|(_, stack)| stack.count).sum();
+    assert_eq!((saved.count(lamp()), dropped), (1, 2));
+}
+
 /// A player standing against a wall throws into it: the item stays on
 /// the player's side, however hard it's thrown.
 #[test]

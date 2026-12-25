@@ -123,7 +123,7 @@ fn an_install_is_the_same_player_across_reconnects_and_restarts() {
     let (mode, _) = on_server(&mut game, id).unwrap();
     assert_eq!(mode, GameMode::Survival);
 
-    // It leaves, and is saved as it goes.
+    // It leaves, and is saved as it went, soon.
     let left_at = on_server(&mut game, id).unwrap().1;
     game.clients.pop();
     until(&mut game, |game| {

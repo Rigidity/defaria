@@ -27,7 +27,10 @@ use defaria_core::{
     testing::temp_folder,
 };
 
-use super::menus::{click, count};
+use super::{
+    menus::{click, count},
+    refused::exit,
+};
 use crate::headless::{Script, run_more, settle, test_game};
 
 const HOME: &str = "fixture:home";
@@ -397,7 +400,8 @@ fn waypoints_are_marked_changed_and_kept_by_planet() {
     assert_eq!(waypoints(&app), []);
     go_to(&mut app, HOME);
     assert_eq!(waypoints(&app), changed);
-    drop(app);
+    // Leaving saves which planet the player's on.
+    exit(app);
     assert_eq!(waypoints(&play()), changed);
 }
 

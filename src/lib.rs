@@ -25,6 +25,7 @@ pub mod mod_transfer;
 pub mod planets;
 pub mod quic;
 pub mod server;
+pub mod signals;
 
 pub use devtools::{Cli, DevToolsPlugin, ScreenshotMode};
 pub use integrated::{

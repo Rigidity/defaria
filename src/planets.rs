@@ -23,7 +23,9 @@
 //! - **The world's time** is one clock: the first planet's counts it,
 //!   the others' follow, and one set on any planet (the `time` command)
 //!   is set on all.
-//! - **`save`** on any planet saves them all.
+//! - **Saves** are of every planet at once, whichever one's is due (an
+//!   autosave, the `save` command, a player leaving): what players took from
+//!   one to another, or put in mods' `storage`, is then saved on both sides.
 //! - **Mods' `storage`** is the world's: what a script changes on one
 //!   planet is put in the others' copies.
 //! - **Chat** said on one planet reaches the players on all.
@@ -43,10 +45,10 @@ use defaria_server::{
     chat::{ChatRelay, refusal},
     day::{ClockSet, FollowsClock},
     inventory::player::LeftPlayers,
-    planet::{Arrivals, Departures, SaveEverywhere, send_off},
+    planet::{Arrivals, Departures, send_off},
     script::storage::{ScriptStorage, Table},
     server::{Connection, Incoming, Joining, PausedElsewhere},
-    streaming::{ChunkLoader, ExitInBackground, SaveNow, exit_saved, save_failure},
+    streaming::{ChunkLoader, ChunksSaving, ExitInBackground, SaveNow, exit_saved, save_failure},
     warnings::Warnings,
 };
 
@@ -96,6 +98,16 @@ impl Planet {
     fn wake(&mut self) {
         self.stopping = false;
         self.idle = 0.0;
+    }
+
+    /// Has it saved as another planet is, but for one that's just been as it
+    /// stops.
+    fn save_with_another(&mut self) {
+        if !self.stopping
+            && let Some(mut save) = self.app.world_mut().get_resource_mut::<SaveNow>()
+        {
+            save.ask(SaveNow::WithAnother);
+        }
     }
 
     /// Has it go on after a frame that saved and stopped it: that exit isn't
@@ -491,23 +503,18 @@ impl Planets {
         }
     }
 
-    /// Saves every planet when the `save` command ran on one.
+    /// Has every planet saved with one that is.
     fn save_everywhere(&mut self) {
-        let asked = self.planets.iter_mut().any(|planet| {
-            (planet.app.world_mut().get_resource_mut::<SaveEverywhere>())
-                .is_some_and(|mut asked| std::mem::take(&mut asked.0))
-        });
-        if !asked {
+        let leads: Vec<bool> = (self.planets.iter())
+            .map(|planet| planet.app.world().get_resource::<ChunksSaving>())
+            .map(|saving| saving.is_some_and(|saving| saving.leads))
+            .collect();
+        if !leads.contains(&true) {
             return;
         }
-        for planet in &mut self.planets {
-            if let Some(mut save) = planet.app.world_mut().get_resource_mut::<SaveNow>() {
-                *save = SaveNow {
-                    chunks: true,
-                    players: true,
-                };
-            }
-        }
+        // Not those due in the same frame, which are saved already.
+        let others = (self.planets.iter_mut().zip(leads)).filter(|(_, leads)| !leads);
+        others.for_each(|(planet, _)| planet.save_with_another());
     }
 
     /// Passes what was said on each planet to the others.
@@ -584,12 +591,13 @@ impl Planets {
     /// Stops the planets (but the first) that have had no players or
     /// chunk loaders for [`IDLE_SECONDS`], over a few frames. One that can't
     /// be saved runs on, holding what couldn't be, and is tried again after
-    /// as long.
+    /// as long. The others are saved with one that stops.
     fn stop_idle(&mut self, seconds: f32) {
         // A world in memory keeps a planet's chunks only while it runs.
         if self.folder.is_none() {
             return;
         }
+        let mut saved = false;
         let mut index = 1;
         while index < self.planets.len() {
             let planet = &mut self.planets[index];
@@ -618,7 +626,11 @@ impl Planets {
             planet.idle = if busy { 0.0 } else { planet.idle + seconds };
             if planet.idle >= IDLE_SECONDS {
                 planet.begin_to_stop();
+                saved = true;
             }
+        }
+        if saved {
+            (self.planets.iter_mut()).for_each(Planet::save_with_another);
         }
     }
 }

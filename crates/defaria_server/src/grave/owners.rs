@@ -5,8 +5,9 @@
 //!   block goes, whoever empties it.
 //! - They're kept in the planet's `graves.json5` (see
 //!   `docs/world-format.md`), as their chunks aren't loaded while nobody's
-//!   near. When a chunk loads without a gravestone the file has in it (the
-//!   two disagree), it's forgotten.
+//!   near. It's saved with the chunks and players, so after a crash one is
+//!   marked if and only if it's there. When a chunk loads without a
+//!   gravestone the file has in it (the two disagree), it's forgotten.
 
 use std::{
     collections::BTreeMap,
@@ -18,7 +19,11 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::GraveItems;
-use crate::{block_entity::BlockEntity, server::Connection, streaming::WorldSource};
+use crate::{
+    block_entity::BlockEntity,
+    server::Connection,
+    streaming::{ChunksSaving, WorldSource},
+};
 use defaria_core::{
     content::Content,
     identity::PlayerId,
@@ -39,7 +44,9 @@ pub struct Graves {
     /// what's sent don't shuffle).
     owners: BTreeMap<[i32; 3], PlayerId>,
     /// Where they're kept; nowhere for a world in memory.
-    file: Option<(PathBuf, WorldFiles)>,
+    file: Option<PathBuf>,
+    /// Changed since the file was read or last written.
+    unsaved: bool,
 }
 
 impl Graves {
@@ -54,13 +61,10 @@ impl Graves {
     /// Remembers the gravestone at `pos` as `player`'s.
     pub fn remember(&mut self, pos: IVec3, player: PlayerId) {
         self.owners.insert(pos.to_array(), player);
-        self.write();
+        self.unsaved = true;
     }
 
-    fn write(&self) {
-        let Some((path, files)) = &self.file else {
-            return;
-        };
+    fn write(&self, path: &Path, files: &WorldFiles) {
         let file = GravesFile {
             format: FORMAT,
             graves: (self.owners.iter())
@@ -71,7 +75,7 @@ impl Graves {
                 .collect(),
         };
         files.put_json5(
-            path.clone(),
+            path.to_path_buf(),
             "Whose gravestones are where; see docs/world-format.md.",
             &file,
         );
@@ -82,8 +86,27 @@ impl Graves {
 fn forget(graves: &mut ResMut<Graves>, pos: IVec3) {
     if graves.owners.contains_key(&pos.to_array()) {
         graves.owners.remove(&pos.to_array());
-        graves.write();
+        graves.unsaved = true;
     }
+}
+
+/// Writes whose gravestones are where with the chunks they're in and the
+/// players they're of, when all of those are saved, if it's changed.
+pub(super) fn save_graves(
+    // Left out in apps with no streaming.
+    saving: Option<Res<ChunksSaving>>,
+    files: Res<WorldFiles>,
+    mut graves: ResMut<Graves>,
+) {
+    if !graves.unsaved || !saving.is_some_and(|saving| saving.loaded) {
+        return;
+    }
+    // Whose they are is as it was.
+    let graves = graves.bypass_change_detection();
+    if let Some(path) = &graves.file {
+        graves.write(path, &files);
+    }
+    graves.unsaved = false;
 }
 
 /// `graves.json5`.
@@ -138,7 +161,7 @@ pub(super) fn open_graves(
         // Not written over until someone dies.
         Err(error) => error!("{error}; players aren't shown the gravestones they had"),
     }
-    graves.file = Some((path, files.clone()));
+    graves.file = Some(path);
 }
 
 /// A gravestone's block entity went. If its block did too (its voxel is

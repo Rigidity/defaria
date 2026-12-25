@@ -249,8 +249,9 @@ or broken. The code is in `crates/defaria_server/src/loader_block.rs`.
 
 Whose gravestones are where on the planet, so each player's client can
 mark theirs (`ServerMessage::Graves`) with their chunks not loaded.
-There's no file until someone dies there and leaves one. It's written as
-one is made and as one goes, emptied by anyone.
+There's no file until someone dies there and leaves one. Once one's made,
+or goes (emptied by anyone), it's written with the chunks and players, so a
+crash leaves a gravestone and its marker, or neither.
 
 ```json5
 {
@@ -406,18 +407,23 @@ hotbar slot that names a missing item is emptied. This holds
 wherever items are saved: players' files, machines' and crates' slots,
 graves, dropped items and items in tubes.
 
-Each player's is written when they leave, every 30 seconds while they
-play and when the server stops, to `<id>.json5.tmp` and then renamed over
-the old file; a player who joins gets what it says. A player without one
-(new to the world) starts as a new player, on the ground where new
-players start, in survival (creative in headless runs and tests), with a new player's inventory and hotbar. A client keeps
-which way its player looks, so a player who joins is turned the way
-their file says by a message of its own. A player's file that can't be
-read (newer than the build, or damaged) is reported, to them in the chat
-too, and left alone: that player starts as a new player, and nothing is
-saved over the file while they play, on any planet. It's tried again when
-they next join. The name is only for reading: who a player is is the file's
-name.
+Each player's is written with the chunks, those of every planet being played:
+every 30 seconds while they play, when the server stops, and soon after anyone
+leaves or goes to another planet, which has the whole world saved, though not
+within five seconds of the last save. A player who leaves is saved then too,
+as they left. So a server that's killed seldom comes back with something both
+in a crate and on the player who took it, or in neither ("Saves are synced to
+the disk" in `docs/decisions.md` says when it still can). The file goes to
+`<id>.json5.tmp` and is then renamed over the old one; a player who joins gets
+what it says. A player without one (new to the world) starts as a new player,
+on the ground where new players start, in survival (creative in headless runs
+and tests), with a new player's inventory and hotbar. A client keeps which way
+its player looks, so a player who joins is turned the way their file says by a
+message of its own. A player's file that can't be read (newer than the build,
+or damaged) is reported, to them in the chat too, and left alone: that player
+starts as a new player, and nothing is saved over the file while they play, on
+any planet. It's tried again when they next join. The name is only for
+reading: who a player is is the file's name.
 
 Format 3 moved the file from the world's `player.json5` to
 `players/<id>.json5` and added `name` and `position`. Format 4 added
@@ -682,9 +688,13 @@ chunk `c` is in region `floor(c / 16)` (on each axis), named
 
 Every chunk the game has generated is saved, edited or not, when it unloads and
 when the game exits, so the world stays as it was first generated even if the
-terrain generator changes. Edited chunks are also saved every 30 seconds. A
-region file is rewritten whole, to `<name>.tmp` and then renamed over the old
-file, so it's never left half written.
+terrain generator changes. Edited chunks are also saved every 30 seconds, soon
+after a player leaves or goes to another planet, and by the `save` command:
+that's an autosave wherever this file names one. `SIGTERM` and `SIGHUP` (on
+Unix) exit the game and a dedicated server as closing them does, saving all of
+it (`src/signals.rs`); what's killed outright loses what changed since the last
+save. A region file is rewritten whole, to `<name>.tmp` and then renamed over
+the old file, so it's never left half written.
 
 Every file of a world is written that way, and synced to the disk before it's
 renamed, so a power cut leaves the old file or the new one, never an empty one.

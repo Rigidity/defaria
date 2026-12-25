@@ -36,9 +36,9 @@
 //! A chunk is saved when it unloads, if it was edited or has never been
 //! saved (so the world stays as it was first generated, even if the terrain
 //! generator changes); edited chunks are also saved every
-//! [`StreamingSettings::autosave_seconds`], and everything is saved when the
-//! game exits. Saved chunks are written to disk in the background by
-//! [`WorldStore::flush`].
+//! [`StreamingSettings::autosave_seconds`] and soon after a player leaves
+//! ([`SaveNow`]), and everything is saved when the game exits. Saved chunks
+//! are written to disk in the background by [`WorldStore::flush`].
 //!
 //! Before chunks are saved, [`ChunksSaving`] says which (the ones
 //! unloading, and whether the loaded ones are being saved too), and
@@ -208,13 +208,31 @@ pub fn save_failure(world: &World) -> Option<SaveFailure> {
     (store.and_then(|store| store.failure())).or_else(|| files?.failure())
 }
 
-/// Save now rather than at the next autosave (the `save` command): the
-/// loaded chunks, and the players. Each is cleared once it's done.
-#[derive(Resource, Debug, Clone, Copy, Default)]
-pub struct SaveNow {
-    pub chunks: bool,
-    pub players: bool,
+/// Whether to save before the next autosave is due. Cleared once a save
+/// starts, which waits for one under way to be written.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SaveNow {
+    #[default]
+    No,
+    /// At least [`SECONDS_BETWEEN_SAVES`] after the last: a player left, for
+    /// good or for another planet.
+    Soon,
+    /// Another of the world's planets is saved ([`ChunksSaving::leads`]).
+    WithAnother,
+    /// The `save` command.
+    Now,
 }
+
+impl SaveNow {
+    /// Asks for a save by `when`, or sooner if one's asked for already.
+    pub fn ask(&mut self, when: Self) {
+        *self = (*self).max(when);
+    }
+}
+
+/// The least time between saves that players leaving ask for, so that those
+/// who come and go can't have the server do nothing but save.
+pub const SECONDS_BETWEEN_SAVES: f32 = 5.0;
 
 /// Which chunks are saved this frame, worked out before they are, for the
 /// systems in [`BeforeChunkSave`].
@@ -223,8 +241,15 @@ pub struct ChunksSaving {
     /// The chunks that unload (and are saved) this frame, by coordinate.
     pub unloading: Vec<IVec3>,
     /// Whether the loaded chunks are saved this frame too: an autosave
-    /// (the edited ones) or the game exiting (all of them).
+    /// (the edited ones) or the game exiting (all of them). What else the
+    /// world keeps that items move to and from (its players, its scripts'
+    /// `storage`) is saved in the same frames and no others, so what moved
+    /// from one to the other is in just one.
     pub loaded: bool,
+    /// Whether the world's other planets are to be saved with this one, which
+    /// `defaria::planets` sees to: players go between them, and share the
+    /// scripts' `storage`.
+    pub leads: bool,
 }
 
 /// Something a chunk keeps beyond its voxels and block entities changed
@@ -954,6 +979,7 @@ fn plan_chunks(
 /// which unload, and the edited ones if an autosave is due.
 pub(crate) fn plan_saves(
     time: Res<Time>,
+    real_time: Res<Time<Real>>,
     settings: Res<StreamingSettings>,
     mut chunks: ResMut<Chunks>,
     mut saving: ResMut<ChunksSaving>,
@@ -978,16 +1004,26 @@ pub(crate) fn plan_saves(
     chunks.waiting_to_unload = unloading.len().saturating_sub(unloads);
     unloading.truncate(unloads);
     unloading.sort_by_key(|c| c.to_array());
-    chunks.since_save += time.delta_secs();
-    let autosave = (chunks.since_save >= settings.autosave_seconds || save_now.chunks)
-        && chunks.flush.is_none();
+    // What's asked for doesn't wait for a paused game to go on.
+    chunks.since_save += match *save_now {
+        SaveNow::No => time.delta_secs(),
+        _ => real_time.delta_secs(),
+    };
+    let due = match *save_now {
+        SaveNow::No => settings.autosave_seconds,
+        SaveNow::Soon => settings.autosave_seconds.min(SECONDS_BETWEEN_SAVES),
+        SaveNow::WithAnother | SaveNow::Now => 0.0,
+    };
+    let autosave = chunks.since_save >= due && chunks.flush.is_none();
+    let leads = autosave && *save_now != SaveNow::WithAnother;
     if autosave {
         chunks.since_save = 0.0;
-        save_now.chunks = false;
+        *save_now = SaveNow::No;
     }
     *saving = ChunksSaving {
         unloading,
         loaded: autosave,
+        leads,
     };
 }
 
@@ -1216,10 +1252,11 @@ fn flush_in_background(chunks: &mut Chunks, source: &WorldSource) {
 
 /// When the game exits, notes that every loaded chunk is about to be saved.
 pub(crate) fn plan_exit_save(mut exits: MessageReader<AppExit>, mut saving: ResMut<ChunksSaving>) {
-    *saving = ChunksSaving {
-        unloading: Vec::new(),
-        loaded: exits.read().count() > 0,
-    };
+    saving.unloading.clear();
+    saving.loaded = exits.read().count() > 0;
+    // Each planet is saved as it stops. In other frames, whether this one's
+    // save led is still to be read.
+    saving.leads &= !saving.loaded;
 }
 
 /// Saves everything when the game exits, and waits for it to be written
@@ -1265,8 +1302,7 @@ fn save_on_exit(
 /// files.
 #[cfg(any(test, feature = "test-support"))]
 pub fn is_saving(world: &World) -> bool {
-    let asked = world.resource::<SaveNow>();
-    is_writing(world) || asked.chunks || asked.players
+    is_writing(world) || *world.resource::<SaveNow>() != SaveNow::No
 }
 
 /// Blocks until every chunk load started so far has finished, so the

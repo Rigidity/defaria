@@ -40,11 +40,22 @@ struct Shared {
 #[derive(Debug, Default)]
 struct Waiting {
     files: BTreeMap<PathBuf, Arc<[u8]>>,
+    /// Those no flush writes yet ([`WorldFiles::hold`]), whose older copies
+    /// may still be in `files`.
+    held: BTreeMap<PathBuf, Held>,
     /// Some were put since a flush last took them all.
     new: bool,
     /// A flush on another thread hasn't finished, or begun.
     in_background: bool,
     failure: Option<SaveFailure>,
+}
+
+#[derive(Debug, Default)]
+struct Held {
+    /// What was put since, if anything was.
+    data: Option<Arc<[u8]>>,
+    /// How many times it's held, and is to be released.
+    times: usize,
 }
 
 impl WorldFiles {
@@ -64,11 +75,52 @@ impl WorldFiles {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Has the file at `path` hold `text`, once it's written.
+    /// Has the file at `path` hold `text`, once it's written, which is once
+    /// it's released if it's [held](Self::hold).
     pub fn put(&self, path: PathBuf, text: String) {
+        let data = text.into_bytes().into();
         {
             let mut waiting = self.waiting();
-            waiting.files.insert(path, text.into_bytes().into());
+            if let Some(held) = waiting.held.get_mut(&path) {
+                held.data = Some(data);
+                return;
+            }
+            waiting.files.insert(path, data);
+            waiting.new = true;
+        }
+        if self.0.at_once {
+            self.flush();
+        }
+    }
+
+    /// Has what's [`put`](Self::put) in the file at `path` from now on not
+    /// written until it's [`release`](Self::release)d, as many times as it
+    /// was held.
+    pub fn hold(&self, path: PathBuf) {
+        let mut waiting = self.waiting();
+        let held = waiting.held.entry(path).or_default();
+        held.times += 1;
+    }
+
+    /// Lets go of the file at `path`, [held](Self::hold) before: it's
+    /// written as it was put last, unless it's still held by another.
+    pub fn release(&self, path: &Path) {
+        {
+            let mut waiting = self.waiting();
+            let Some(held) = waiting.held.get_mut(path) else {
+                return;
+            };
+            held.times -= 1;
+            if held.times > 0 {
+                return;
+            }
+            let Some((path, Held { data, .. })) = waiting.held.remove_entry(path) else {
+                return;
+            };
+            let Some(data) = data else {
+                return;
+            };
+            waiting.files.insert(path, data);
             waiting.new = true;
         }
         if self.0.at_once {
@@ -89,15 +141,19 @@ impl WorldFiles {
     /// yet. What may have been put this run is read so: it can wait a long
     /// while on a disk that's full.
     pub fn read(&self, path: &Path) -> io::Result<String> {
-        let waiting = self.waiting().files.get(path).cloned();
-        match waiting {
+        let data = {
+            let waiting = self.waiting();
+            let held = (waiting.held.get(path)).and_then(|held| held.data.as_ref());
+            held.or_else(|| waiting.files.get(path)).cloned()
+        };
+        match data {
             Some(data) => String::from_utf8(data.to_vec()).map_err(io::Error::other),
             None => std::fs::read_to_string(path),
         }
     }
 
     /// Whether any put are still to be written, but for those that couldn't
-    /// be, which wait for more to be put.
+    /// be, which wait for more to be put, and those held.
     pub fn is_writing(&self) -> bool {
         let waiting = self.waiting();
         waiting.new || waiting.in_background
@@ -105,7 +161,8 @@ impl WorldFiles {
 
     /// Whether any in `folder` aren't written yet.
     pub fn is_waiting_in(&self, folder: &Path) -> bool {
-        (self.waiting().files.keys()).any(|path| path.starts_with(folder))
+        let waiting = self.waiting();
+        (waiting.files.keys().chain(waiting.held.keys())).any(|path| path.starts_with(folder))
     }
 
     /// Has another thread [`flush`](Self::flush), if any were put since the
@@ -127,8 +184,8 @@ impl WorldFiles {
         IoTaskPool::get().spawn(flush).detach();
     }
 
-    /// Writes the files waiting, each safely on the disk before it replaces
-    /// the old one, and those put meanwhile.
+    /// Writes the files waiting, but those held, each safely on the disk
+    /// before it replaces the old one, and those put meanwhile.
     pub fn flush(&self) {
         self.flush_with(|_| {});
     }
@@ -269,6 +326,42 @@ mod tests {
         assert_eq!(read(&a), Some("new".into()));
         assert_eq!(files.failure(), None);
         assert!(!files.is_waiting_in(&folder));
+    }
+
+    /// A held file is read as it is now, but the disk has it as it was
+    /// before until it's released as often as it was held, whatever's put
+    /// meanwhile. What was put before it was held is still written.
+    #[test]
+    fn a_held_file_waits_to_be_released() {
+        let folder = temp_folder("world-files-held");
+        let a = folder.join("a");
+        let files = WorldFiles::default();
+        files.put(a.clone(), "before".into());
+        files.hold(a.clone());
+        assert_eq!(files.read(&a).unwrap(), "before");
+        files.put(a.clone(), "held".into());
+        files.flush();
+        assert_eq!(read(&a), Some("before".into()));
+        assert_eq!(files.read(&a).unwrap(), "held");
+        assert!(!files.is_writing() && files.is_waiting_in(&folder));
+        files.hold(a.clone());
+        assert_eq!(files.read(&a).unwrap(), "held");
+        files.put(a.clone(), "put".into());
+        files.release(&a);
+        assert!(!files.is_writing());
+        files.flush();
+        assert_eq!(read(&a), Some("before".into()));
+        assert_eq!(files.read(&a).unwrap(), "put");
+        files.release(&a);
+        assert!(files.is_writing());
+        files.flush();
+        assert_eq!(read(&a), Some("put".into()));
+        assert!(!files.is_writing() && !files.is_waiting_in(&folder));
+        // Nothing put, so nothing to write.
+        files.hold(a.clone());
+        files.release(&a);
+        files.release(&a);
+        assert!(!files.is_writing());
     }
 
     /// A file put again as it's written is written again, by the same

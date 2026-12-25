@@ -8,6 +8,7 @@ use defaria_core::{
     inventory::{ItemStack, model::ItemData},
     net::{ClientLink, link},
     player::{Look, player},
+    streaming::StreamingSettings,
     testing::temp_folder,
     use_action::{Use, UseActionPlugin},
     world::{Chunk, ChunkCoord, ChunkMap, KeptVoxel},
@@ -18,7 +19,8 @@ use crate::{
     block_entity::BlockEntityPlugin,
     server::PlayerInputs,
     stats::{StatsPlugin, set_health},
-    testing::{HOME, move_loader, planet_folder, world_app},
+    streaming::SaveNow,
+    testing::{HOME, finish_saving, move_loader, planet_folder, world_app},
 };
 
 /// The floor of the tests' column of air, around [`HOME`].
@@ -647,6 +649,39 @@ mod theirs {
             .folder(Some(&folder))
             .build();
         assert_eq!(again.world().resource::<Graves>().of(ADA), [GRAVE]);
+    }
+
+    /// Whose it is is saved with the chunk it's in, and not before, so a
+    /// crash leaves both or neither: made, and then emptied.
+    #[test]
+    fn saved_with_its_chunk() {
+        let folder = temp_folder("graves-saved");
+        let mut app = app(Some(&folder));
+        // By itself only much later, however long the disk takes.
+        app.world_mut()
+            .resource_mut::<StreamingSettings>()
+            .autosave_seconds = 1000.0;
+        let file = planet_folder(&folder).join(GRAVES_FILE);
+        let listed = || std::fs::read_to_string(&file).is_ok_and(|t| t.contains(&ADA.to_string()));
+        let save = |app: &mut App| {
+            app.world_mut().resource_mut::<SaveNow>().ask(SaveNow::Now);
+            finish_saving(app);
+        };
+        let (ada, _client) = known_player(&mut app, ADA, &carried());
+        save(&mut app);
+        kill(&mut app, ada);
+        finish_saving(&mut app);
+        assert!(!listed(), "made, not saved");
+        save(&mut app);
+        assert!(listed(), "saved");
+
+        let (bob, _client) = known_player(&mut app, BOB, &[]);
+        use_grave(&mut app, bob, GRAVE);
+        assert_eq!(app.world().resource::<Graves>().of(ADA), []);
+        finish_saving(&mut app);
+        assert!(listed(), "emptied, not saved");
+        save(&mut app);
+        assert!(!listed(), "saved again");
     }
 
     /// One the file has that isn't in the world is forgotten as its chunk

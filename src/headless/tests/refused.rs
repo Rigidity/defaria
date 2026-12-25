@@ -2,7 +2,10 @@
 //! all load: refused with a reason and nothing written, warned about, and
 //! what's missing kept until it's back.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::PoisonError,
+};
 
 use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use defaria_client::{
@@ -25,7 +28,10 @@ use defaria_core::{
     testing::temp_folder,
     world::{VoxelBlock, Voxels},
 };
-use defaria_server::{block_entity::BlockEntities, dropped_item::DroppedItem, server::Connection};
+use defaria_server::{
+    block_entity::BlockEntities, dropped_item::DroppedItem, server::Connection,
+    streaming::is_saving,
+};
 
 use super::{
     menus::{click, count, page, state},
@@ -35,6 +41,8 @@ use crate::{
     ExitOnRefusal, IntegratedServer, ServerThread,
     dedicated::{self, DedicatedSettings},
     headless::{Script, run_more, server, settle, test_game},
+    planets::Planets,
+    quic::Listener,
 };
 
 const HOME: &str = "fixture:home";
@@ -77,7 +85,7 @@ fn game(folder: &Path, script: Script) -> App {
 }
 
 /// Leaves the world, which saves it, and the game.
-fn exit(mut app: App) {
+pub(super) fn exit(mut app: App) {
     let mut next = app.world_mut().resource_mut::<NextState<GameState>>();
     next.set(GameState::Menu);
     app.update();
@@ -219,23 +227,31 @@ fn a_headless_run_of_a_world_that_cant_be_opened_fails() {
     assert_eq!(contents(&folder), before);
 }
 
+/// A dedicated server of the world in `folder`, at any port. Hold
+/// [`SIGNALLED`](crate::signals::SIGNALLED) meanwhile, as it stops at a
+/// signal.
+fn start_dedicated(folder: &Path) -> Result<(Planets, Listener), String> {
+    dedicated::start(DedicatedSettings {
+        port: Some(0),
+        world: Some(folder.to_path_buf()),
+        radius: Some(2),
+        simulation: None,
+        data: None,
+        mods: Some(defaria_core::content::TEST_MODS_DIR.into()),
+    })
+}
+
 /// A dedicated server doesn't start on a world it can't open, and writes
 /// nothing there, its own key included.
 #[test]
 fn a_dedicated_server_refuses_a_world_it_cant_open() {
+    let _signalled = (crate::signals::SIGNALLED.lock()).unwrap_or_else(PoisonError::into_inner);
     let folder = temp_folder("refused-dedicated");
     let gone = "{ format: 8, seed: 1, planet: \"gone:planet\" }";
     for text in ["{ format: 8, se", "{ format: 99 }", gone] {
         std::fs::write(folder.join(WORLD_FILE), text).unwrap();
         let before = contents(&folder);
-        let started = dedicated::start(DedicatedSettings {
-            port: Some(0),
-            world: Some(folder.clone()),
-            radius: Some(2),
-            simulation: None,
-            data: None,
-            mods: Some(defaria_core::content::TEST_MODS_DIR.into()),
-        });
+        let started = start_dedicated(&folder);
         let error = started.map(|_| ()).unwrap_err();
         assert!(error.contains("can't open the world"), "{text}: {error}");
         assert_eq!(contents(&folder), before, "{text}");
@@ -246,16 +262,9 @@ fn a_dedicated_server_refuses_a_world_it_cant_open() {
 /// exits with an error.
 #[test]
 fn a_dedicated_server_that_cant_save_exits_with_an_error() {
+    let _signalled = (crate::signals::SIGNALLED.lock()).unwrap_or_else(PoisonError::into_inner);
     let folder = temp_folder("unsaved-dedicated");
-    let (mut planets, _listener) = dedicated::start(DedicatedSettings {
-        port: Some(0),
-        world: Some(folder.clone()),
-        radius: Some(2),
-        simulation: None,
-        data: None,
-        mods: Some(defaria_core::content::TEST_MODS_DIR.into()),
-    })
-    .unwrap();
+    let (mut planets, _listener) = start_dedicated(&folder).unwrap();
     planets.update(None);
     // A folder where the world's file is written first.
     let blocked = folder.join("world.json5.tmp");
@@ -266,6 +275,34 @@ fn a_dedicated_server_that_cant_save_exits_with_an_error() {
     planets.stop();
     let exit = dedicated::exit_with(&planets, AppExit::Success);
     assert_eq!(exit, AppExit::Success);
+}
+
+/// A dedicated server sent `SIGTERM`, as `docker stop` and `systemctl stop`
+/// do, exits as `/stop` has it, with the world saved.
+#[cfg(unix)]
+#[test]
+fn a_dedicated_server_exits_when_the_system_asks() {
+    use rustix::process::{Signal, getpid, kill_process};
+    let _signalled = (crate::signals::SIGNALLED.lock()).unwrap_or_else(PoisonError::into_inner);
+    let folder = temp_folder("dedicated-sigterm");
+    let (mut planets, _listener) = start_dedicated(&folder).unwrap();
+    planets.update(None);
+    let start = std::time::Instant::now();
+    let on_time = || assert!(start.elapsed().as_secs() < 60, "it never stopped");
+    // What it wrote as it opened isn't what's looked for.
+    while is_saving(planets.app(HOME).unwrap().world()) {
+        on_time();
+        planets.update(None);
+    }
+    let saved = folder.join(WORLD_FILE);
+    std::fs::remove_file(&saved).unwrap();
+    kill_process(getpid(), Signal::TERM).unwrap();
+    while planets.should_exit().is_none() {
+        on_time();
+        planets.update(None);
+    }
+    assert_eq!(planets.should_exit(), Some(AppExit::Success));
+    assert!(saved.exists(), "saved again");
 }
 
 /// Going to a planet that can't be opened leaves the player where they
