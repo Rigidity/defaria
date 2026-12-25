@@ -9,7 +9,7 @@
 //!   one seat. Blocks nobody can mine and what placing a block replaces
 //!   (grass) never join. A block joined to it from outside the space
 //!   stops it, so a ship is never torn out of what it's part of.
-//! - **The cabin** is the air the seat is in, closed in by the ship's own
+//! - **The cabin** is the air over the seat, closed in by the ship's own
 //!   blocks (the pad isn't one). Air passes between two voxels unless
 //!   either's block covers the side between them, so a slab closes only
 //!   the side it covers, and glass closes all of them.
@@ -17,15 +17,12 @@
 //! The server finds the ship and weighs what's in it
 //! (`defaria_server::ship`); the client finds it too, to outline it.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, HashSet};
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::content::{BlockState, Content, Direction, MAX_SHIP_SIZE, Planet};
-
-/// The most gaps [`find`] points out in a cabin at once.
-pub const MAX_GAPS: usize = 32;
 
 /// Something that keeps a ship from flying anywhere.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -45,6 +42,8 @@ pub enum Problem {
     /// Blocks outside the pad's space, this many blocks high, are joined to
     /// the ship.
     SticksOut(i32),
+    /// The voxel over the seat is filled, so there's no cabin.
+    NoRoom,
     /// The cabin isn't closed in: this many gaps are outlined, or none if
     /// there's hardly a cabin at all.
     Gaps(u32),
@@ -249,17 +248,25 @@ impl Space {
             layout.problems.push(Problem::SticksOut(high));
         }
 
-        let mut air = Air::new(self, content, ship);
-        match air.closed_in(seat) {
-            Ok(cabin) => layout.cabin = cabin,
-            Err(ways) => {
-                layout.gaps = air.gaps(seat, ways);
-                let gaps = layout.gaps.len() as u32;
-                layout.problems.push(Problem::Gaps(gaps));
-            }
+        let air = Air::new(self, content, ship);
+        let head = seat + IVec3::Y;
+        if air.covered[self.index(head)] == ALL_SIDES {
+            layout.problems.push(Problem::NoRoom);
+            return;
+        }
+        let (cabin, ways_out) = air.flood(head, |pos| self.contains(pos));
+        if ways_out.is_empty() {
+            layout.cabin = cabin;
+        } else {
+            layout.gaps = air.gaps(head);
+            let gaps = layout.gaps.len() as u32;
+            layout.problems.push(Problem::Gaps(gaps));
         }
     }
 }
+
+/// Every side, as [`bit`]s.
+const ALL_SIDES: u8 = 0b11_1111;
 
 /// The bit for `side` in a set of a voxel's sides.
 fn bit(side: Direction) -> u8 {
@@ -271,14 +278,12 @@ fn unpack(i: i32, size: IVec3) -> IVec3 {
     IVec3::new(i % size.x, i / (size.x * size.z), i / size.x % size.z)
 }
 
-/// The air in and around a ship. Its gaps are filled in as they're found,
-/// to look for more.
+/// The air in and around a ship.
 struct Air<'a> {
     space: &'a Space,
-    /// Which voxels are the ship's or filled in, by [`Space::index`].
+    /// Which voxels are the ship's, by [`Space::index`].
     ship: Vec<bool>,
-    /// Which sides of each voxel are covered, a bit for each of
-    /// [`Direction::ALL`].
+    /// Which sides of each voxel the ship covers, as [`bit`]s.
     covered: Vec<u8>,
 }
 
@@ -299,12 +304,6 @@ impl<'a> Air<'a> {
         }
     }
 
-    fn fill_in(&mut self, pos: IVec3) {
-        let index = self.space.index(pos);
-        self.ship[index] = true;
-        self.covered[index] = u8::MAX;
-    }
-
     /// Whether the ship's block at `pos`, if there's one, covers its
     /// `side`.
     fn covers(&self, pos: IVec3, side: Direction) -> bool {
@@ -316,111 +315,115 @@ impl<'a> Air<'a> {
         !self.covers(pos, side) && !self.covers(pos + side.normal(), side.opposite())
     }
 
-    /// Where a cabin with this seat may start: the seat's own voxel, or
-    /// those beside and over it if it fills its own.
-    fn starts(&self, seat: IVec3) -> Vec<IVec3> {
-        if Direction::ALL.iter().any(|&side| !self.covers(seat, side)) {
-            return vec![seat];
+    /// The voxels air reaches from `start` without leaving those `within`,
+    /// and each way it'd leave them.
+    fn flood(
+        &self,
+        start: IVec3,
+        within: impl Fn(IVec3) -> bool,
+    ) -> (Vec<IVec3>, Vec<(IVec3, Direction)>) {
+        let (mut reached, mut ways_out) = (Vec::new(), Vec::new());
+        if !within(start) {
+            return (reached, vec![(start, Direction::Up)]);
         }
-        (Direction::ALL.into_iter())
-            .filter(|&side| side != Direction::Down)
-            .filter(|&side| !self.covers(seat + side.normal(), side.opposite()))
-            .map(|side| seat + side.normal())
-            .collect()
-    }
-
-    /// The way out from `start`: the voxels air passes through, the first
-    /// one outside the space last. Or all the voxels it reaches, if
-    /// there's none.
-    fn way_out(&self, start: IVec3) -> Result<Vec<IVec3>, Vec<IVec3>> {
-        if !self.space.contains(start) {
-            return Ok(vec![start]);
-        }
-        let mut from: Vec<Option<IVec3>> = vec![None; self.ship.len()];
-        from[self.space.index(start)] = Some(start);
-        let mut reached = vec![start];
-        let mut queue = VecDeque::from([start]);
-        while let Some(pos) = queue.pop_front() {
+        let mut seen = vec![false; self.ship.len()];
+        seen[self.space.index(start)] = true;
+        reached.push(start);
+        let mut next = 0;
+        while let Some(&pos) = reached.get(next) {
+            next += 1;
             for side in Direction::ALL {
-                let next = pos + side.normal();
-                let index = self.space.index(next);
-                if from[index].is_some() || !self.passes(pos, side) {
+                let to = pos + side.normal();
+                let index = self.space.index(to);
+                if seen[index] || !self.passes(pos, side) {
                     continue;
                 }
-                from[index] = Some(pos);
-                if !self.space.contains(next) {
-                    let mut way = vec![next];
-                    let mut at = next;
-                    while at != start {
-                        at = from[self.space.index(at)].expect("it came from somewhere");
-                        way.push(at);
-                    }
-                    way.reverse();
-                    return Ok(way);
+                if within(to) {
+                    seen[index] = true;
+                    reached.push(to);
+                } else {
+                    ways_out.push((pos, side));
                 }
-                reached.push(next);
-                queue.push_back(next);
             }
         }
-        Err(reached)
+        (reached, ways_out)
     }
 
-    /// The closed-in air by the seat, or if there's none, the ways out of
-    /// where it might be.
-    fn closed_in(&self, seat: IVec3) -> Result<Vec<IVec3>, Vec<Vec<IVec3>>> {
-        let mut ways = Vec::new();
-        for start in self.starts(seat) {
-            match self.way_out(start) {
-                Ok(way) => ways.push(way),
-                Err(cabin) => return Ok(cabin),
-            }
+    /// What to fill to close in the cabin at `head`, the voxel over the
+    /// seat; nothing if the ship is hardly around it.
+    ///
+    /// The inside is what has the ship on most sides, near or far, and the
+    /// gaps are the last of it on the ways out.
+    fn gaps(&self, head: IVec3) -> Vec<IVec3> {
+        // Three, as in a wide hole in a wall with no corner post: what's
+        // over and under it, and the wall across the cabin. The seat's own
+        // has one more, or two walls and a floor would make a cabin.
+        if !self.space.contains(head) || self.sides(head) < 4 {
+            return Vec::new();
         }
-        Err(ways)
+        let inside = |pos| self.space.contains(pos) && self.sides(pos) >= 3;
+        let (_, ways_out) = self.flood(head, inside);
+        // The seat needs the voxel over it. If that's where the inside
+        // ends, as under a missing roof, what's filled is one further out,
+        // and so is what's level with it.
+        let past_head = |pos: IVec3, side: Direction| {
+            ways_out.contains(&(head, side)) && (pos - head).dot(side.normal()) == 0
+        };
+        let ends: HashSet<IVec3> = (ways_out.iter())
+            .map(|&(pos, side)| match past_head(pos, side) {
+                true => pos + side.normal(),
+                false => pos,
+            })
+            .collect();
+        // Less those behind others.
+        let (cabin, ways) =
+            self.flood(head, |pos| self.space.contains(pos) && !ends.contains(&pos));
+        let cabin: HashSet<IVec3> = cabin.into_iter().collect();
+        let gaps: BTreeSet<[i32; 3]> = (ways.into_iter())
+            .map(|(pos, side)| pos + side.normal())
+            .map(|gap| self.back_from(gap, head, &cabin).to_array())
+            .collect();
+        gaps.into_iter().map(IVec3::from).collect()
     }
 
-    /// What to fill to close in the seat, given its `ways` out: one voxel
-    /// for each in turn, and none if the ship is hardly around it anywhere.
-    fn gaps(&mut self, seat: IVec3, mut ways: Vec<Vec<IVec3>>) -> Vec<IVec3> {
-        let mut gaps = Vec::new();
-        while gaps.len() < MAX_GAPS && !ways.is_empty() {
-            // One of a seat's sides closed in is enough.
-            let Some(gap) = ways.iter().find_map(|way| self.gap_on(seat, way)) else {
-                return Vec::new();
-            };
-            gaps.push(gap);
-            self.fill_in(gap);
-            match self.closed_in(seat) {
-                Ok(_) => break,
-                Err(more) => ways = more,
-            }
+    /// `gap`, or the voxel before it on the way out if filling that closes
+    /// as much and has more of the ship right around it: a hole in a floor,
+    /// not the space between the thrusters under it.
+    fn back_from(&self, gap: IVec3, head: IVec3, cabin: &HashSet<IVec3>) -> IVec3 {
+        let ways = |pos: IVec3| {
+            (Direction::ALL.into_iter())
+                .filter(move |&side| self.passes(pos, side))
+                .map(move |side| pos + side.normal())
+        };
+        let touching = |pos: IVec3| {
+            (Direction::ALL.iter())
+                .filter(|side| self.ship[self.space.index(pos + side.normal())])
+                .count()
+        };
+        if !self.space.contains(gap) {
+            return gap;
         }
-        gaps
-    }
-
-    /// The voxel furthest along a way out that the ship is around: on at
-    /// least three of the four sides across the way.
-    fn gap_on(&self, seat: IVec3, way: &[IVec3]) -> Option<IVec3> {
-        (0..way.len()).rev().find_map(|i| {
-            let pos = way[i];
-            let along = pos - if i > 0 { way[i - 1] } else { seat };
-            if along == IVec3::ZERO || !self.space.contains(pos) {
-                return None;
+        let mut before = ways(gap).filter(|pos| cabin.contains(pos));
+        match (before.next(), before.next()) {
+            (Some(pos), None)
+                if pos != head && ways(pos).count() == 2 && touching(pos) > touching(gap) =>
+            {
+                pos
             }
-            let around = (Direction::ALL.iter())
-                .map(|side| side.normal())
-                .filter(|side| side.dot(along) == 0)
-                .filter(|&side| self.sees_ship(pos, side))
-                .count();
-            (around >= 3).then_some(pos)
-        })
+            _ => gap,
+        }
     }
 
-    /// Whether there's a block of the ship from `pos` along `step`.
-    fn sees_ship(&self, pos: IVec3, step: IVec3) -> bool {
-        (1..=self.space.size.max_element())
-            .map(|i| pos + step * i)
-            .take_while(|&pos| self.space.contains(pos))
-            .any(|pos| self.ship[self.space.index(pos)])
+    /// On how many of its sides there's some of the ship, however far.
+    fn sides(&self, pos: IVec3) -> usize {
+        (Direction::ALL.iter())
+            .filter(|side| {
+                (1..)
+                    .map(|i| pos + side.normal() * i)
+                    .take_while(|&pos| self.space.contains(pos))
+                    .any(|pos| self.ship[self.space.index(pos)])
+            })
+            .count()
     }
 }
 

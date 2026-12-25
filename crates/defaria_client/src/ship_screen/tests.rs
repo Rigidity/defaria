@@ -92,7 +92,10 @@ fn what_is_short_is_said_in_plain_words() {
     let lines = lines(fixture(), &heavy);
     let first = [
         Line::Heading("Fix first".into()),
-        note("33 too heavy: add a thruster or unload", Tone::Bad),
+        note(
+            "33 too heavy: add thrusters, or leave behind some cargo or some of what you carry",
+            Tone::Bad,
+        ),
         note(
             "Life support for 1, but 2 would travel: add more",
             Tone::Bad,
@@ -198,6 +201,9 @@ fn a_ship_with_no_thruster_says_nothing_of_where_to() {
         note("Nothing lifts it: add a thruster", Tone::Bad)
     );
     assert!(!lines.contains(&Line::Heading("Where it could go".into())));
+    // Nor that its full tank is empty, as nothing burns what's in it.
+    let fuel = |line: &Line| matches!(line, Line::Pair(name, ..) if name.starts_with("Fuel"));
+    assert!(!lines.iter().any(fuel));
 }
 
 #[test]
@@ -209,6 +215,13 @@ fn a_trip_no_fuel_covers_is_out_of_reach() {
     let lines = lines(fixture(), &report);
     let far = pair(&lines, "Masses");
     assert_eq!(far, ("Out of reach".into(), Tone::Bad));
+    // Nothing's near enough for this one, so it isn't fuel it needs.
+    let hungry = self::report(ShipStats {
+        burn: 0.4,
+        ..stats()
+    });
+    let (words, _) = verdict(fixture(), &hungry);
+    assert_eq!(words, "Can't get anywhere");
 }
 
 /// With no ship to add up, only what's wrong is said.
@@ -224,6 +237,40 @@ fn a_pad_with_no_ship_says_only_why() {
             Line::Heading("Fix first".into()),
             note(&problem_words(&Problem::NoSeat), Tone::Bad),
         ]
+    );
+}
+
+/// Nor is it fuel a ship needs if it couldn't lift what it's short of.
+#[test]
+fn fuel_that_wont_lift_isnt_what_it_needs() {
+    let full = report(ShipStats {
+        hull: 197.0,
+        cargo: 0.0,
+        fuel: 0.0,
+        fuel_room: 16.0,
+        ..stats()
+    });
+    assert_eq!(full.problems, []);
+    assert_eq!(verdict(fixture(), &full).0, "Can't get anywhere");
+}
+
+#[test]
+fn the_parts_of_a_weight_add_up_to_it() {
+    let report = report(ShipStats {
+        hull: 81.5,
+        cargo: 1016.0,
+        carried: 0.5,
+        lift: 3000.0,
+        ..stats()
+    });
+    let lines = lines(fixture(), &report);
+    assert_eq!(
+        pair(&lines, "Weight, of what it lifts here").0,
+        "1,098 of 3,000"
+    );
+    assert_eq!(
+        pair(&lines, "Blocks, cargo and fuel, carried").0,
+        "81.5 + 1,016 + 0.5"
     );
 }
 

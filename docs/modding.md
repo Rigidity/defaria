@@ -1872,10 +1872,10 @@ its voxel with a slab.
   block [replaces](#replaceable-blocks) never join. If a block outside the
   space is joined to it, the ship can't fly: take the block away, or build
   a bigger pad.
-- **The cabin** is the air the seat is in, which the ship's own blocks
-  have to close in. A block closes the sides it covers: all six for a full
-  block, glass too, and only its flat side for a slab. The pad isn't part
-  of the ship, so it isn't a floor.
+- **The cabin** is the air over the seat, so leave the block over it
+  empty. The ship's own blocks have to close it in. A block closes the
+  sides it covers: all six for a full block, glass too, and only its flat
+  side for a slab. The pad isn't part of the ship, so it isn't a floor.
 - **Weight** is each block's `weight`, what its machines' slots and tanks
   hold, and what its travellers carry. The travellers are the pilot (for
   now, whoever is looking at the screen) and every player in the cabin.
@@ -3236,10 +3236,18 @@ Both are 0 to 10,000. A trip is as many steps long as
 > `climb` × `gravity` of the planet it leaves + the difference between the
 > two planets' `orbit`s
 
-and burns the ship's weight × its thrusters' `burn` × those steps, in
-blocks of fuel. Landing is free. With the first ship in the trial mods
-(weight 187, burn 0.01), going from an orbit of 10 to one of 11 takes 3
-steps, so 5.6 blocks of fuel; to one of 50 takes 42 steps, and 79 blocks.
+and burns the ship's weight as it lifts off × its thrusters' `burn` ×
+those steps, in blocks of fuel. Landing is free. Going from an orbit of 10
+to one of 11, with a `climb` of 2 and a `gravity` of 1, takes 3 steps. So
+the trial mods' first ship (weight 187, 16 of it a full tank of fuel, and
+burning 0.01) needs 5.6 blocks for it.
+
+Fuel weighs something too, so a ship that's short needs more than the
+difference: what's missing ÷ (1 − a block of fuel's weight × `burn` ×
+steps). To an orbit of 50, 42 steps, that ship would burn 78.5 blocks as
+it is, but needs 124 aboard to get there. If `burn` × steps × the fuel's
+weight is 1 or more, no amount of fuel is enough, and the planet is out of
+reach.
 
 The ship's screen calls a planet by its **`name`**, which is its id in
 title case if it's left out.

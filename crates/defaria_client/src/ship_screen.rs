@@ -29,7 +29,7 @@ use defaria_core::{
     content::{BlockState, Content, FULL_FLUID},
     net::{ClientMessage, ServerMessage},
     settings::Action,
-    ship::{Back, MAX_GAPS, Problem, ShipReport, ShipStats, Short, Trip, trips},
+    ship::{Back, Problem, ShipReport, ShipStats, Short, Trip, trips},
 };
 
 /// How wide the screen's panel is inside, in logical pixels.
@@ -384,10 +384,15 @@ pub fn verdict(content: &Content, report: &ShipReport) -> (String, Tone) {
         return ("Can't fly".into(), Tone::Bad);
     };
     let trips = trips(content, &stats);
-    match trips.iter().any(|trip| trip.short.is_none()) {
-        true => ("Ready to fly".into(), Tone::Good),
-        false if trips.is_empty() => ("Nowhere to fly".into(), Tone::Warning),
-        false => ("Needs fuel".into(), Tone::Warning),
+    let fuel_does = |trip: &Trip| matches!(trip.short, Some(Short::By(_))) && trip.over.is_none();
+    if trips.is_empty() {
+        ("Nowhere to fly".into(), Tone::Warning)
+    } else if trips.iter().any(|trip| trip.short.is_none()) {
+        ("Ready to fly".into(), Tone::Good)
+    } else if trips.iter().any(fuel_does) {
+        ("Needs fuel".into(), Tone::Warning)
+    } else {
+        ("Can't get anywhere".into(), Tone::Warning)
     }
 }
 
@@ -433,20 +438,11 @@ fn stat_lines(stats: &ShipStats, gravity: f32) -> Vec<Line> {
             "Blocks, cargo and fuel, carried".into(),
             format!(
                 "{} + {} + {}",
-                up(stats.hull),
-                up(stats.cargo),
-                up(stats.carried)
+                part(stats.hull),
+                part(stats.cargo),
+                part(stats.carried)
             ),
             Tone::Dim,
-        ),
-        Line::Pair(
-            "Fuel, of what its tanks hold".into(),
-            format!(
-                "{} of {}",
-                litres(stats.fuel),
-                litres(stats.fuel + stats.fuel_room)
-            ),
-            Tone::Plain,
         ),
         Line::Pair(
             "Travellers, of its life support".into(),
@@ -459,6 +455,19 @@ fn stat_lines(stats: &ShipStats, gravity: f32) -> Vec<Line> {
             Tone::Plain,
         ),
     ];
+    if stats.lift > 0.0 {
+        // What's fuel is what the thrusters burn.
+        let held = litres(stats.fuel);
+        let room = litres(stats.fuel + stats.fuel_room);
+        lines.insert(
+            2,
+            Line::Pair(
+                "Fuel, of what its tanks hold".into(),
+                format!("{held} of {room}"),
+                Tone::Plain,
+            ),
+        );
+    }
     if stats.loose > 0 {
         let words = match stats.loose {
             1 => "1 other block here isn't joined to the seat, and would stay".to_owned(),
@@ -543,18 +552,22 @@ pub fn problem_words(problem: &Problem) -> String {
             format!("There are {seats} seats over the pad (outlined): a ship has one")
         }
         Problem::SticksOut(high) => format!(
-            "It's joined to blocks outside its space (outlined), which is as wide as the pad \
-             and {high} high"
+            "It's joined to blocks outside the pad's space (outlined): take them away, or build \
+             a bigger pad. A ship can be {high} high"
         ),
+        Problem::NoRoom => {
+            "There's no room for the pilot: leave the block over the seat empty".into()
+        }
         Problem::Gaps(0) => "The seat's in the open: build a closed cabin around it".into(),
         Problem::Gaps(1) => "The cabin has a gap (outlined)".into(),
-        Problem::Gaps(gaps) if gaps as usize >= MAX_GAPS => {
-            format!("The cabin has {gaps} gaps or more (outlined)")
-        }
         Problem::Gaps(gaps) => format!("The cabin has {gaps} gaps (outlined)"),
         Problem::NoThruster => "Nothing lifts it: add a thruster".into(),
         Problem::TooHeavy(over) => {
-            format!("{} too heavy: add a thruster or unload", up(over))
+            format!(
+                "{} too heavy: add thrusters, or leave behind some cargo or some of what you \
+                 carry",
+                up(over)
+            )
         }
         Problem::LifeSupport { travellers, room } => {
             format!("Life support for {room}, but {travellers} would travel: add more")
@@ -566,6 +579,15 @@ pub fn problem_words(problem: &Problem) -> String {
 /// what adding up rounds off.)
 fn up(weight: f32) -> String {
     format_count((weight - 1e-3).ceil().max(0.0) as u64)
+}
+
+/// Part of a weight, to a tenth: rounded up, parts wouldn't add up to it.
+fn part(weight: f32) -> String {
+    let tenths = (weight * 10.0).round().max(0.0) as u64;
+    match tenths % 10 {
+        0 => format_count(tenths / 10),
+        tenth => format!("{}.{tenth}", format_count(tenths / 10)),
+    }
 }
 
 /// What's lifted, rounded down.
