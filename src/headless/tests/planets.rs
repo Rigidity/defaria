@@ -218,15 +218,14 @@ fn a_planet_left_is_saved_with_the_player() {
     // So the next autosave is far off.
     run_more(&mut app, "save\nwait 2");
     finish_saving(&mut app);
-    let at = IVec3::new(8, 100, 8);
-    run_more(
-        &mut app,
-        &format!("fill 8 100 8 8 100 8 lamp\nplanet {MASSES}\nwait 5"),
-    );
+    let at = feet(&mut app).as_ivec3() + IVec3::new(2, 3, 0);
+    place(&mut app, at, "lamp");
+    run_more(&mut app, &format!("command planet {MASSES}\nwait 5"));
     finish_saving(&mut app);
+    assert_eq!(planet_of_player(&app), MASSES);
     let content = server_world(&app).resource::<Content>().clone();
     let (chunk, local) = ChunkCoord::split(at);
-    let [x, y, z] = local.as_usizevec3().to_array();
+    let [x, y, z] = local.to_array().map(|n| n as usize);
     // As the game would find it, had it been killed now.
     let saved = WorldStore::new(Some(&planet_folder(&folder, HOME)), &content);
     let (saved, _) = saved.load(chunk.0).expect("the chunk was saved");

@@ -1003,7 +1003,7 @@ mod tests {
         }
         let store = WorldStore::new(Some(&planet_folder(&folder)), fixture());
         let (chunk, local) = ChunkCoord::split(at);
-        let [x, y, z] = local.as_usizevec3().to_array();
+        let [x, y, z] = local.to_array().map(|n| n as usize);
         let (saved, _) = store.load(chunk.0).expect("the chunk was saved");
         assert_eq!(saved.get(x, y, z), glass);
     }
