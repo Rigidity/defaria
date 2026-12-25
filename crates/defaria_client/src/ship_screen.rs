@@ -435,7 +435,7 @@ fn stat_lines(stats: &ShipStats, gravity: f32) -> Vec<Line> {
             short(weight > lift),
         ),
         Line::Pair(
-            "Blocks, cargo and fuel, carried".into(),
+            "Blocks + cargo and fuel + carried".into(),
             format!(
                 "{} + {} + {}",
                 part(stats.hull),
@@ -462,7 +462,7 @@ fn stat_lines(stats: &ShipStats, gravity: f32) -> Vec<Line> {
         lines.insert(
             2,
             Line::Pair(
-                "Fuel, of what its tanks hold".into(),
+                "Fuel, of what its tanks can hold".into(),
                 format!("{held} of {room}"),
                 Tone::Plain,
             ),
@@ -496,6 +496,12 @@ fn trip_lines(stats: &ShipStats, trip: &Trip, lifts: bool) -> Vec<Line> {
     match trip.short {
         Some(short) => lines.push(Line::Under(
             match short {
+                Short::By(fuel) if stats.fuel + stats.fuel_room <= 0.0 => {
+                    format!(
+                        "{} short, and it has no tank for fuel: add one",
+                        litres(fuel)
+                    )
+                }
                 Short::By(fuel) if stats.fuel_room <= 0.0 => {
                     format!(
                         "{} short, and its tanks are full: add more tanks",
@@ -559,8 +565,8 @@ pub fn problem_words(problem: &Problem) -> String {
             "There's no room for the pilot: leave the block over the seat empty".into()
         }
         Problem::Gaps(0) => "The seat's in the open: build a closed cabin around it".into(),
-        Problem::Gaps(1) => "The cabin has a gap (outlined)".into(),
-        Problem::Gaps(gaps) => format!("The cabin has {gaps} gaps (outlined)"),
+        Problem::Gaps(1) => "The cabin's open: it's missing a block (outlined)".into(),
+        Problem::Gaps(gaps) => format!("The cabin's open: it's missing {gaps} blocks (outlined)"),
         Problem::AtEdge => "The cabin is open at the edge of the pad's space, where nothing \
                             can close it: build it further in"
             .into(),

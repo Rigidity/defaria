@@ -59,7 +59,7 @@ fn a_ship_that_flies_says_where_to() {
         plain("187 of 300")
     );
     assert_eq!(
-        pair(&lines, "Fuel, of what its tanks hold"),
+        pair(&lines, "Fuel, of what its tanks can hold"),
         plain("16,000 L of 16,000 L")
     );
     assert_eq!(
@@ -116,7 +116,10 @@ fn an_open_cabin_says_what_to_do_about_it() {
         words[0],
         "The seat's in the open: build a closed cabin around it"
     );
-    assert_eq!(words[2], "The cabin has 2 gaps (outlined)");
+    assert_eq!(
+        words[2],
+        "The cabin's open: it's missing 2 blocks (outlined)"
+    );
     assert!(words[3].contains("edge of the pad's space"));
     assert!(words[4].contains("over the seat"));
 }
@@ -216,6 +219,25 @@ fn an_empty_ship_needs_fuel() {
     assert!(lines.contains(&note(loose, Tone::Warning)));
 }
 
+/// No tank at all, or only one of something else.
+#[test]
+fn a_ship_with_no_tank_for_fuel_isnt_told_its_tanks_are_full() {
+    let report = report(ShipStats {
+        fuel: 0.0,
+        fuel_room: 0.0,
+        ..stats()
+    });
+    let lines = lines(fixture(), &report);
+    let says = |words: &str| {
+        (lines.iter()).any(|line| matches!(line, Line::Under(under, _) if under.contains(words)))
+    };
+    assert!(
+        says("short, and it has no tank for fuel: add one"),
+        "{lines:#?}"
+    );
+    assert!(!says("tanks are full"), "{lines:#?}");
+}
+
 /// Fuel weighs: more of it isn't all a ship may need.
 #[test]
 fn fuel_too_heavy_to_lift_asks_for_thrusters_too() {
@@ -311,7 +333,7 @@ fn the_parts_of_a_weight_add_up_to_it() {
         "1,098 of 3,000"
     );
     assert_eq!(
-        pair(&lines, "Blocks, cargo and fuel, carried").0,
+        pair(&lines, "Blocks + cargo and fuel + carried").0,
         "81.5 + 1,016 + 0.5"
     );
 }

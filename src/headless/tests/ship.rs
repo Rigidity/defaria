@@ -107,7 +107,7 @@ fn the_pad_shows_the_ship_as_it_is_built() {
 
     // A hole in the cabin, while it's open: said and outlined.
     run_more(&mut app, "fill 66 74 90 66 74 90 air\nwait 40");
-    assert!(says(&mut app, "The cabin has a gap (outlined)"));
+    assert!(says(&mut app, "it's missing a block (outlined)"));
     assert!(text_shown(&mut app, "Can't fly"));
     let outline = app.world().resource::<ShipOutline>();
     assert_eq!(outline.problems.lines.len(), 12);
