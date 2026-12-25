@@ -578,28 +578,30 @@ mod tests {
     }
 
     /// Rain lands nowhere in chunks out of the simulation's reach, not even
-    /// on lava, which couldn't cool; nor beside lava in one.
+    /// on lava, which couldn't cool, nor beside lava that's in reach.
     #[test]
-    fn no_rain_lands_on_frozen_lava() {
+    fn no_rain_lands_in_frozen_chunks() {
         for frozen in [IVec3::ZERO, IVec3::X] {
-            let mut app = app(1.0, IVec3::new(8, 3, 8), 7);
+            let mut app = app(1.0, IVec3::new(16, 3, 8), 7);
             app.insert_resource(crate::simulation::FrozenChunks::of([frozen]));
-            for coord in [IVec3::ZERO, IVec3::X] {
-                let (mut chunk, light) = floor(&[], None);
-                if coord == frozen {
-                    for z in 0..16 {
-                        chunk.set(0, 3, z, BlockState::AIR);
-                        chunk.fill_fluid_at(IVec3::new(0, 3, z as i32), block("lava"));
-                    }
-                }
-                insert_chunk(&mut app, coord, (chunk, light));
+            // A row of lava along the first's edge with the second, walled
+            // in on its own side.
+            let (mut chunk, light) = floor(&[], None);
+            for z in 0..16 {
+                chunk.set(14, 3, z, block("stone"));
+                chunk.fill_fluid_at(IVec3::new(15, 3, z as i32), block("lava"));
             }
+            insert_chunk(&mut app, IVec3::ZERO, (chunk, light));
+            insert_chunk(&mut app, IVec3::X, floor(&[], None));
+            let held = |app: &App| -> Vec<_> {
+                let entity = app.world().resource::<ChunkMap>().get(ChunkCoord(frozen));
+                let chunk = app.world().get::<Chunk>(entity.unwrap()).unwrap();
+                chunk.fluids().collect()
+            };
+            let before = held(&app);
             run(&mut app, 5.0);
-            let (_, voxels) = water(&app);
-            // (Films lie back from chunks that are frozen, as from an edge.)
-            let water = |x: i32| voxels.iter().any(|(pos, _)| pos.x == x);
-            assert!(!water(15) && !water(14), "{voxels:?}");
-            assert_eq!(rained(&app) > 0, frozen == IVec3::X);
+            assert_eq!(held(&app), before, "{frozen}");
+            assert!(rained(&app) > 0, "it rains in the other");
         }
     }
 

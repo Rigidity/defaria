@@ -3292,7 +3292,7 @@ a puddle), falling through leaves and what nothing collides with (a
 torch, a flower). They stay only where they'd come to rest: on level
 ground, more than two steps from anywhere lower, as a film too thin to
 spread (less than the fluid's `film`), and on the floor of a hollow of
-up to 64 voxels across, which fills up to a block deep. Slabs, stairs
+at most 64 voxels (8 by 8, say), which fills up to a block deep. Slabs, stairs
 and other blocks that take part of their voxel hold none, nor wall a
 hollow in, nor does the ground within two steps of them. The rest (on a
 slope, a pond, the sea) soaks away. Films dry up as any do, though less

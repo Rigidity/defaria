@@ -12,8 +12,9 @@ use defaria_core::content::{BlockState, FULL_FLUID};
 
 use super::flow::{Cell, CellView, NEAR_SIDES, SIDES};
 
-/// The most voxels across a hollow's floor: a dip with more is open ground. (To move into the
-/// planet's `weather`, see `docs/decisions.md`.)
+/// The most voxels a hollow's floor may have (8 by 8, say): a dip with more
+/// is open ground. (To move into the planet's `weather`, see
+/// `docs/decisions.md`.)
 pub const MOST_HOLLOW: usize = 64;
 
 /// How rain stays where it's landed.
