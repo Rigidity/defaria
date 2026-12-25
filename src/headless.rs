@@ -131,7 +131,8 @@
 //! somewhere that isn't loaded yet, `settle` waits for it the same way. A
 //! run fails if the world doesn't settle within [`SETTLE_TIMEOUT_FRAMES`].
 //! Headless runs play a world kept in memory, so every run starts from the
-//! same world; `--world <folder>` plays (and saves) one on disk instead.
+//! same world; `--world <folder>` plays (and saves) one on disk instead. A
+//! run of one that can't be opened fails, saying why, with nothing written.
 //! Each run is a new install (a new key, in a temporary data folder), so
 //! it's a new player there; `--data <folder>` plays as the install whose
 //! data folder that is, to come back as the same player.

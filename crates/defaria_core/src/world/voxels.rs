@@ -5,7 +5,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 
 use super::{
     CHUNK_SIZE, Chunk, ChunkCache, ChunkCoord, ChunkMap, Damage, DamageChanged, FlowRedraws,
-    FluidCause, FluidChanged, PropertiesUpdated, VoxelBlock, VoxelChanged, VoxelFluid,
+    FluidCause, FluidChanged, KeptVoxel, PropertiesUpdated, VoxelBlock, VoxelChanged, VoxelFluid,
 };
 use crate::content::{BlockState, Content, FULL_FLUID};
 
@@ -139,6 +139,14 @@ impl Voxels<'_, '_> {
         let (coord, local) = ChunkCoord::split(pos);
         let chunk = self.chunks.get(self.entity(coord)?).ok()?;
         Some(chunk.at(local))
+    }
+
+    /// What the voxel at a world position holds that no loaded mod defines
+    /// ([`KeptVoxel`]).
+    pub fn kept(&self, pos: IVec3) -> Option<&KeptVoxel> {
+        let (coord, local) = ChunkCoord::split(pos);
+        let chunk = self.chunks.get(self.entity(coord)?).ok()?;
+        chunk.kept_at(local)
     }
 
     /// The block at a world position: its state, or the two halves it
@@ -609,6 +617,37 @@ mod tests {
             .insert_resource(fixture().clone());
         let entity = insert_chunk(&mut app, IVec3::ZERO, chunk);
         (app, entity)
+    }
+
+    /// Changing a property of a block of a material no loaded mod defines
+    /// (which shows in its default one) keeps its name; replacing it
+    /// doesn't.
+    #[test]
+    fn a_property_changing_keeps_what_no_mod_defines() {
+        let (pos, content) = (IVec3::new(4, 4, 4), fixture());
+        let log = |axis: &str| {
+            content
+                .block_state("fixture:log", &[("axis", axis)])
+                .unwrap()
+        };
+        let missing = KeptVoxel {
+            block: vec!["fixture:log[axis=y,wood=gone:ebony]".into()],
+            ..default()
+        };
+        let mut chunk = Chunk::default();
+        chunk.set_at(pos, log("y"));
+        chunk.keep_at(pos, missing.clone());
+        let (mut app, _) = voxels_app(chunk);
+        let (turned, stone) = (log("x"), block("stone"));
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                assert!(voxels.update(pos, turned));
+                assert_eq!(voxels.get(pos), Some(turned));
+                assert_eq!(voxels.kept(pos), Some(&missing));
+                voxels.set(pos, stone);
+                assert_eq!(voxels.kept(pos), None);
+            })
+            .unwrap();
     }
 
     /// Where there are [`FlowRedraws`], fluid flow draws differently notes

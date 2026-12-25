@@ -21,7 +21,10 @@ use bevy::{prelude::*, ui_widgets::ValueChange};
 
 use super::list::ListFilter;
 use crate::ui::UiScreen;
-use defaria_core::content::{Content, ItemState};
+use defaria_core::{
+    content::{Content, ItemState},
+    inventory::ItemStack,
+};
 
 pub struct SearchPlugin;
 
@@ -94,6 +97,18 @@ impl ItemQuery {
     /// Whether it matches everything: nothing typed.
     pub fn is_empty(&self) -> bool {
         self.words.is_empty() && self.categories.is_empty() && self.materials.is_empty()
+    }
+
+    /// Whether `stack` matches: one no mod defines, by the name it was
+    /// saved under or as `missing`.
+    pub fn matches_stack(&self, content: &Content, stack: &ItemStack) -> bool {
+        let Some(name) = &stack.data.missing else {
+            return self.matches(content, stack.item);
+        };
+        let name = format!("missing item {}", name.to_lowercase());
+        self.categories.is_empty()
+            && self.materials.is_empty()
+            && self.words.iter().all(|word| name.contains(word.as_str()))
     }
 
     pub fn matches(&self, content: &Content, item: ItemState) -> bool {
@@ -183,6 +198,22 @@ mod tests {
         assert!(names("no such thing").is_empty());
         // Nothing typed: everything.
         assert_eq!(names("").len(), fixture().item_states.len());
+    }
+
+    /// Items no mod defines are listed while nothing's searched for, and
+    /// found by the name they were saved under.
+    #[test]
+    fn missing_items_match_by_their_saved_name() {
+        let content = fixture();
+        let mut stack = ItemStack::one(ItemState::MISSING);
+        stack.data.missing = Some("gone:Drill[head=gone:tin]".into());
+        let matches = |query| ItemQuery::parse(query).matches_stack(content, &stack);
+        for query in ["", "drill", "missing tin"] {
+            assert!(matches(query), "{query}");
+        }
+        for query in ["stone", "category:tools", "material:tin"] {
+            assert!(!matches(query), "{query}");
+        }
     }
 
     #[test]

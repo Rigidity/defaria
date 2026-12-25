@@ -18,9 +18,12 @@
 //! are saved (autosaves and exits), with what fluid networks hold, and
 //! read as the world opens, so a line between two loaders' patches works
 //! before anyone goes near its middle. The chunks it lists are known
-//! until they load.
+//! until they load. Those no loaded mod defines are on no network, but
+//! are kept by name and written back, with what their network held, until
+//! something is built in their place.
 
 use std::{
+    collections::VecDeque,
     io,
     path::{Path, PathBuf},
 };
@@ -32,14 +35,15 @@ use bevy::{
 use serde::{Deserialize, Serialize};
 
 use defaria_core::{
-    content::{BlockState, Content},
+    content::{BlockState, Content, Direction, StateName},
     fluid::FluidAmount,
     save::write_atomically,
-    world::ChunkCoord,
+    world::{Chunk, ChunkCoord, ChunkMap, KeptVoxel},
 };
 
 use super::Networks;
 use crate::{
+    fluid_network::pipes::is_fluid_conduit,
     save::chunk::StateNames,
     streaming::{ChunksSaving, WorldSource},
 };
@@ -60,6 +64,8 @@ pub struct RememberedConduits {
     /// What fluid networks held when the world was saved, each at one of
     /// its conduits, to give back once the network there is known.
     pub fluid: Vec<(IVec3, Vec<FluidAmount>)>,
+    /// Conduits no loaded mod defines, on no network, to be written back.
+    gone: Vec<(IVec3, String)>,
     /// Where the file goes; none for a world in memory.
     folder: Option<PathBuf>,
 }
@@ -81,6 +87,12 @@ impl RememberedConduits {
     /// isn't loaded.
     pub fn has(&self, pos: IVec3) -> bool {
         (self.chunks.get(&ChunkCoord::split(pos).0.0)).is_some_and(|c| c.contains_key(&pos))
+    }
+
+    /// Whether a conduit no loaded mod defines was at `pos` when the
+    /// conduits were last saved, though something may be built there now.
+    pub fn had_missing(&self, pos: IVec3) -> bool {
+        self.gone.iter().any(|(at, _)| *at == pos)
     }
 
     /// How many conduits are remembered.
@@ -113,6 +125,55 @@ impl RememberedConduits {
     /// had.
     pub(super) fn forget(&mut self, coord: IVec3) -> Vec<IVec3> {
         (self.chunks.remove(&coord)).map_or_else(Vec::new, |c| c.into_keys().collect())
+    }
+
+    /// Drops the conduits no mod defines but those `keep` says are still
+    /// there. What a network of them held is saved at one of them: if
+    /// that's dropped, it moves to the nearest left of the same block, or
+    /// else to the nearest that may have been on the network with it, one
+    /// that's a `pipe` now included. With none left it's lost.
+    fn drop_gone(&mut self, keep: impl Fn(IVec3) -> bool, pipe: impl Fn(IVec3) -> bool) {
+        let (left, dropped): (Vec<_>, Vec<_>) = std::mem::take(&mut self.gone)
+            .into_iter()
+            .partition(|(pos, _)| keep(*pos));
+        self.gone = left;
+        if dropped.is_empty() || self.fluid.is_empty() {
+            return;
+        }
+        let block = |(pos, name): &(IVec3, String)| (*pos, StateName::id_of(name).to_owned());
+        let left: HashMap<IVec3, String> = self.gone.iter().map(block).collect();
+        let dropped: HashMap<IVec3, String> = dropped.iter().map(block).collect();
+        // The nearest, outwards through what's dropped.
+        let nearest = |from: IVec3, only: Option<&String>| {
+            let is = |id: Option<&String>| id.is_some() && (only.is_none() || id == only);
+            let mut seen = HashSet::from([from]);
+            let mut next = VecDeque::from([from]);
+            while let Some(pos) = next.pop_front() {
+                if is(left.get(&pos)) || (only.is_none() && pipe(pos)) {
+                    return Some(pos);
+                }
+                if is(dropped.get(&pos)) {
+                    let around = Direction::ALL.map(|side| pos + side.normal());
+                    next.extend(around.into_iter().filter(|&pos| seen.insert(pos)));
+                }
+            }
+            None
+        };
+        self.fluid.retain_mut(|(at, held)| {
+            let Some(id) = dropped.get(at) else {
+                return true;
+            };
+            if let Some(pos) = nearest(*at, Some(id)).or_else(|| nearest(*at, None)) {
+                *at = pos;
+                return true;
+            }
+            let held: Vec<String> = (held.iter())
+                .map(|held| format!("{} of {}", held.amount, held.fluid))
+                .collect();
+            let held = held.join(" and ");
+            warn!("{held} is lost with the last of the `{id}` it was in, at {at}");
+            false
+        });
     }
 }
 
@@ -160,12 +221,16 @@ pub struct SavedConduits {
     /// Chunks with no conduits that conduits are joined to.
     pub joined: Vec<IVec3>,
     pub fluid: Vec<(IVec3, Vec<FluidAmount>)>,
+    /// Conduits no loaded mod defines, by the names they were saved under.
+    pub gone: Vec<(IVec3, String)>,
 }
 
 /// Reads `conduits.json5` from `folder`: nothing if there's no file. A
 /// file that can't be read, or is newer than this build, is an error.
 /// States that aren't there any more are read as their block's default,
-/// or air (and then left out), as chunks are.
+/// as chunks are (one of a material no mod defines as of its default one,
+/// which is what's written back until its chunk loads), and conduits no
+/// mod defines are kept by name.
 pub fn read(folder: &Path, content: &Content) -> Result<SavedConduits, String> {
     let path = folder.join(CONDUITS_FILE);
     let text = match std::fs::read_to_string(&path) {
@@ -190,12 +255,14 @@ pub fn read(folder: &Path, content: &Content) -> Result<SavedConduits, String> {
     let mut saved = SavedConduits::default();
     for [x, y, z, state] in file.conduits.as_chunks::<4>().0 {
         let pos = IVec3::new(coord(*x)?, coord(*y)?, coord(*z)?);
-        let state = usize::try_from(*state)
+        let (name, state) = usize::try_from(*state)
             .ok()
-            .and_then(|index| states.get(index))
+            .and_then(|index| Some((file.states.get(index)?, *states.get(index)?)))
             .ok_or_else(|| bad("a conduit's state isn't in `states`"))?;
-        if content.conduit(*state).is_some() {
-            saved.conduits.push((pos, *state));
+        if content.conduit(state).is_some() {
+            saved.conduits.push((pos, state));
+        } else if names.is_gone(name) {
+            saved.gone.push((pos, name.clone()));
         }
     }
     saved.joined = (file.joined.as_chunks::<3>().0.iter())
@@ -211,14 +278,16 @@ pub fn read(folder: &Path, content: &Content) -> Result<SavedConduits, String> {
 pub fn write(folder: &Path, saved: &SavedConduits, content: &Content) -> Result<(), String> {
     let path = folder.join(CONDUITS_FILE);
     let names = StateNames::new(content);
-    let mut conduits = saved.conduits.clone();
+    let known = (saved.conduits.iter()).map(|&(pos, state)| (pos, names.name(state)));
+    let gone = (saved.gone.iter()).map(|(pos, name)| (*pos, name.as_str()));
+    let mut conduits: Vec<(IVec3, &str)> = known.chain(gone).collect();
     conduits.sort_by_key(|(pos, _)| pos.to_array());
-    let mut index: HashMap<BlockState, i64> = HashMap::new();
+    let mut index: HashMap<&str, i64> = HashMap::new();
     let mut states = Vec::new();
     let mut flat = Vec::with_capacity(conduits.len() * 4);
-    for (pos, state) in conduits {
-        let at = *index.entry(state).or_insert_with(|| {
-            states.push(names.name(state).to_string());
+    for (pos, name) in conduits {
+        let at = *index.entry(name).or_insert_with(|| {
+            states.push(name.to_owned());
             states.len() as i64 - 1
         });
         flat.extend([pos.x as i64, pos.y as i64, pos.z as i64, at]);
@@ -283,25 +352,39 @@ pub(super) fn open_conduits(
         remembered.remember(coord, conduits);
     }
     remembered.fluid = saved.fluid;
+    remembered.gone = saved.gone;
 }
 
 /// When the loaded chunks are saved (an autosave, or the game exiting),
 /// writes every conduit, loaded or remembered, with what fluid networks
-/// hold.
+/// hold. Those no mod defines are written back too, but where something
+/// has been put in their place: with their mod back, their network is
+/// remembered as it was, holding what it held.
 pub fn save_conduits(
     saving: Option<Res<ChunksSaving>>,
     networks: Res<Networks>,
-    remembered: Res<RememberedConduits>,
+    mut remembered: ResMut<RememberedConduits>,
     mut fluid: ResMut<SavingFluid>,
     content: Res<Content>,
+    map: Res<ChunkMap>,
+    chunks: Query<&Chunk>,
 ) {
     let fluid = std::mem::take(&mut fluid.0);
     if !saving.is_some_and(|saving| saving.loaded) {
         return;
     }
-    let Some(folder) = &remembered.folder else {
+    let remembered = remembered.bypass_change_detection();
+    let Some(folder) = remembered.folder.clone() else {
         return;
     };
+    let still_there = |pos| {
+        let (coord, local) = ChunkCoord::split(pos);
+        let chunk = map.get(coord).and_then(|chunk| chunks.get(chunk).ok());
+        let kept = |chunk: &Chunk| chunk.kept_at(local).is_some_and(KeptVoxel::has_block);
+        networks.at(pos).is_none() && chunk.is_none_or(kept)
+    };
+    let pipe = |pos| (networks.state(pos)).is_some_and(|state| is_fluid_conduit(&content, state));
+    remembered.drop_gone(still_there, pipe);
     let conduits: Vec<(IVec3, BlockState)> = networks.states().collect();
     let with_conduits: HashSet<IVec3> = networks.chunks().collect();
     let mut joined: HashSet<IVec3> = HashSet::new();
@@ -319,8 +402,9 @@ pub fn save_conduits(
         conduits,
         joined: joined.into_iter().collect(),
         fluid: fluid_left,
+        gone: remembered.gone.clone(),
     };
-    if let Err(error) = write(folder, &saved, &content) {
+    if let Err(error) = write(&folder, &saved, &content) {
         error!("{error}");
     }
 }

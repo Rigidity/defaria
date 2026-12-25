@@ -58,8 +58,8 @@ use defaria_core::{
     content::{BlockState, Content, FULL_FLUID},
     effect::ParticlesAt,
     world::{
-        CHUNK_SIZE, Chunk, ChunkCoord, FluidCause, FluidChanged, PropertiesUpdated, VoxelChanged,
-        VoxelFluid, Voxels,
+        CHUNK_SIZE, Chunk, ChunkCoord, FluidCause, FluidChanged, KeptVoxel, PropertiesUpdated,
+        VoxelChanged, VoxelFluid, Voxels,
     },
 };
 use flow::{Cell, CellView, Cells, Simulation};
@@ -268,9 +268,12 @@ impl Cells for WorldCells<'_, '_> {
 
     /// The block replaces the voxel's, a waterlogged slab's too. Flow has
     /// already cleared the voxel's fluid, the reaction using it up, so the
-    /// block pushes none aside and nothing counts it as displaced.
+    /// block pushes none aside and nothing counts it as displaced. Where
+    /// there's a block no mod defines, nothing forms: it would be lost.
     fn place(&mut self, pos: IVec3, block: BlockState) {
-        self.voxels.set(pos, block);
+        if !self.voxels.kept(pos).is_some_and(KeptVoxel::has_block) {
+            self.voxels.set(pos, block);
+        }
     }
 
     /// Shows the reaction's particles there, if it has any.
@@ -873,6 +876,33 @@ mod tests {
         );
         assert_eq!(water + stats.reacted, 3 * FULL_FLUID as u64, "{stats:?}");
         assert_eq!((stats.pushed_aside, stats.deleted), (0, 0));
+    }
+
+    /// What a reaction makes doesn't take the place of a block no mod
+    /// defines, though the lava that ran in there is used up.
+    #[test]
+    fn a_reaction_makes_nothing_where_a_missing_block_is() {
+        let mut app = app();
+        let mut chunk = Chunk::filled(block("stone"));
+        for x in 0..16 {
+            chunk.set(x, 1, 8, BlockState::AIR);
+        }
+        chunk.set_to_fluid(IVec3::new(1, 1, 8), block("water"));
+        let at = IVec3::new(4, 0, 8);
+        chunk.set_to_fluid(at, block("lava"));
+        let missing = KeptVoxel {
+            block: vec!["gone:wall".into()],
+            ..default()
+        };
+        chunk.keep_at(at, missing.clone());
+        let chunk = insert_chunk(&mut app, IVec3::ZERO, chunk);
+        run(&mut app, 20.0);
+        assert!(app.world().resource::<FluidStats>().reacted > 0);
+        let chunk = app.world().get::<Chunk>(chunk).unwrap();
+        assert_eq!(
+            (chunk.at(at), chunk.kept_at(at)),
+            (BlockState::AIR, Some(&missing))
+        );
     }
 
     /// Every particle effect shown so far.

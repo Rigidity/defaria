@@ -213,7 +213,7 @@ fn refresh_lists(
                 sorted_entries(&inventory)
             }
         };
-        wanted.retain(|stack| filter.0.matches(&content, stack.item));
+        wanted.retain(|stack| filter.0.matches_stack(&content, stack));
         let grouped = sections(&content, wanted);
         let headed = headed(&grouped);
         // A filter that leaves nothing says so, in a heading.
@@ -306,6 +306,7 @@ fn entry_slot(content: &Content, source: ListSource, stack: &ItemStack) -> ItemS
         fluid: slot_fluid(content, stack),
         durability: defaria_core::durability::durability(content, stack),
         number: slot_number(content, stack),
+        missing: stack.data.missing_name(),
         ..ItemSlot::item(stack.item)
     }
 }

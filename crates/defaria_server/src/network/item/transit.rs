@@ -598,8 +598,9 @@ fn reroute(
     }
 }
 
-/// An item in a tube that's broken (or replaced by anything that isn't a
-/// tube on its network) falls out as a dropped item, there.
+/// An item in a tube that's broken, or replaced by anything that isn't an
+/// item tube, falls out as a dropped item, there. So does one whose tube
+/// no mod defines, once something's built in its place.
 pub(super) fn spill_broken_tubes(
     mut changes: MessageReader<VoxelChanged>,
     content: Res<Content>,
@@ -607,15 +608,15 @@ pub(super) fn spill_broken_tubes(
     mut count: CountChanges,
     mut commands: Commands,
 ) {
+    if carried.is_empty() {
+        changes.clear();
+        return;
+    }
     let broken: HashSet<IVec3> = changes
         .read()
         .filter(|change| {
-            let item_tube = |state| {
-                content
-                    .conduit(state)
-                    .is_some_and(|c| content.networks[c.network].solver == Solver::Item)
-            };
-            item_tube(change.before) && !item_tube(change.after)
+            !(content.conduit(change.after))
+                .is_some_and(|c| content.networks[c.network].solver == Solver::Item)
         })
         .map(|change| change.pos)
         .collect();
@@ -709,7 +710,7 @@ fn save(content: &Content, item: &Carried) -> Option<Value> {
 }
 
 /// An item in a tube from its saved form; `None` (with a warning) for one
-/// that can't be read or whose item no mod defines.
+/// that can't be read.
 fn load(content: &Content, data: &Value) -> Option<Carried> {
     let Value::Table(table) = data else {
         warn!("dropped a saved item in a tube that isn't a table");
@@ -718,7 +719,7 @@ fn load(content: &Content, data: &Value) -> Option<Carried> {
     let mut stack = table.clone();
     stack.insert("count".into(), Value::Int(1));
     let Some(Some(stack)) = load_stack(content, &Value::Table(stack), "a tube") else {
-        warn!("dropped a saved item in a tube that can't be read, or that no mod defines");
+        warn!("dropped a saved item in a tube that can't be read");
         return None;
     };
     let (Some(tube), Some(behind)) = (read_ivec(table.get("tube")), read_ivec(table.get("behind")))

@@ -222,7 +222,7 @@ fn a_reload_that_removes_blocks_warns() {
     until_reloaded(&mut app, new);
     assert!(chat_says(
         &app,
-        "No mod defines fixture:bluebell any more: they're gone from this world"
+        "No mod defines fixture:bluebell any more: they're missing from this world until one does"
     ));
     assert_eq!(voxel(server(&mut app), POS), new);
     assert!(

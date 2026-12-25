@@ -1083,6 +1083,14 @@ impl BakedFace {
 )]
 pub struct ItemState(pub u32);
 
+impl ItemState {
+    /// An item no loaded mod defines, kept until one does: which it was is
+    /// in its data (`ItemData::missing`). It's no state of any content, so
+    /// it has no name or weight, does nothing and is in no filter, recipe
+    /// or catalog.
+    pub const MISSING: Self = Self(u32::MAX);
+}
+
 /// An item and the range of [`ItemState`]s it owns.
 #[derive(Debug, Clone)]
 pub struct Item {
@@ -1745,12 +1753,17 @@ impl Content {
 
     /// The item state saved as `name` (see [`Content::saved_item_name`]).
     /// An item whose properties changed, or whose name doesn't parse, comes
-    /// back as its default state; one that's gone doesn't come back.
+    /// back as its default state; one that's gone doesn't come back, nor
+    /// does one of a material or fluid its item doesn't come in (the mod
+    /// with that one is gone, say): it may be itself again.
     pub fn saved_item(&self, name: &str) -> Option<ItemState> {
         let Ok(parsed) = StateName::parse(name) else {
             return self.default_item(StateName::id_of(name));
         };
         let item = self.item(&parsed.id)?;
+        if value_gone(&item.properties, &parsed) {
+            return None;
+        }
         Some(
             item.state(&parsed.pairs())
                 .unwrap_or_else(|| item.default_state()),
@@ -1812,6 +1825,20 @@ impl Content {
         paths.dedup();
         paths
     }
+}
+
+/// Whether `name` gives one of `properties` a material or fluid it doesn't
+/// have.
+pub fn value_gone(properties: &[Property], name: &StateName) -> bool {
+    name.pairs().iter().any(|(key, value)| {
+        (properties.iter()).any(|property| property.name == *key && lacks_value(property, value))
+    })
+}
+
+/// Whether `property` is of materials or fluids, and `value` is one it
+/// doesn't have.
+pub fn lacks_value(property: &Property, value: &str) -> bool {
+    (property.materials || property.fluids) && !property.values.iter().any(|v| v == value)
 }
 
 /// Checks a mod id: lowercase ASCII letters, digits and `_`.
@@ -2081,14 +2108,12 @@ mod tests {
             assert_eq!(content.saved_item(&name), Some(item), "{name}");
         }
         let pickaxe = content.default_item("fixture:pickaxe").unwrap();
-        for bad in [
-            "fixture:pickaxe[head=nope]",
-            "fixture:pickaxe[head=fixture:iron",
-            "fixture:pickaxe[head]",
-        ] {
+        for bad in ["fixture:pickaxe[head=fixture:iron", "fixture:pickaxe[head]"] {
             assert_eq!(content.saved_item(bad), Some(pickaxe), "{bad}");
         }
-        assert_eq!(content.saved_item("gone:thing[a=b]"), None);
+        for gone in ["gone:thing[a=b]", "fixture:pickaxe[head=nope]"] {
+            assert_eq!(content.saved_item(gone), None, "{gone}");
+        }
     }
 
     #[test]

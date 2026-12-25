@@ -125,10 +125,11 @@ pub struct NewGraves(HashMap<IVec3, Inventory>);
 /// can be reached, rising out of it, up to [`MAX_SURFACE`]. `None` if
 /// there's no free voxel to be found.
 pub fn grave_spot(content: &Content, voxels: &Voxels, feet: IVec3) -> Option<IVec3> {
+    // Not where something no loaded mod defines is kept, which the
+    // gravestone would take the place of for good.
     let free = |pos: IVec3| {
-        voxels
-            .get(pos)
-            .is_some_and(|state| content.state(state).replaceable)
+        (voxels.get(pos)).is_some_and(|state| content.state(state).replaceable)
+            && voxels.kept(pos).is_none()
     };
     // A full voxel of it: a film, or a pool's top that isn't full, the
     // gravestone goes in, pushing it aside.
@@ -156,7 +157,7 @@ pub fn grave_spot(content: &Content, voxels: &Voxels, feet: IVec3) -> Option<IVe
         let below = pos - IVec3::Y;
         match voxels.get(below) {
             // Ground.
-            Some(state) if !content.state(state).replaceable || hurts(below) => return Some(pos),
+            Some(_) if !free(below) || hurts(below) => return Some(pos),
             Some(_) => pos = below,
             // The world below isn't loaded: no ground to be sure of.
             None => return Some(start),

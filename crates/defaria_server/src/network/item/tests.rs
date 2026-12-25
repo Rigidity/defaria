@@ -922,6 +922,34 @@ fn full_destination_backs_up_the_line(phase: u32) {
     assert!(carried(&mut app).is_empty());
 }
 
+/// An item whose tube no mod defines any more (its voxel is air) falls
+/// out once something's built there.
+#[test]
+fn building_where_a_tube_was_drops_what_was_in_it() {
+    let mut app = app();
+    let at = IVec3::new(4, 50, -5);
+    set(&mut app, at, BlockState::AIR);
+    app.world_mut().spawn(transit::Carried {
+        stack: ItemStack::new(planks(), 1),
+        tube: at,
+        behind: at - IVec3::X,
+        along: 0.5,
+        to: None,
+        ahead: Vec::new(),
+    });
+    set(&mut app, at + IVec3::Y, state("fixture:stone"));
+    app.update();
+    assert_eq!(carried(&mut app).len(), 1, "nothing's built there yet");
+    set(&mut app, at, state("fixture:stone"));
+    app.update();
+    assert!(carried(&mut app).is_empty());
+    let mut dropped = (app.world_mut()).query::<&crate::dropped_item::DroppedItem>();
+    let dropped: Vec<_> = (dropped.iter(app.world()))
+        .map(|item| item.stack.clone())
+        .collect();
+    assert_eq!(dropped, [ItemStack::new(planks(), 1)]);
+}
+
 /// Breaking a tube with an item in it drops the item there, as a dropped
 /// item; those behind it, cut off, wait in their tubes; none are lost.
 #[test]
@@ -1251,13 +1279,27 @@ fn items_in_tubes_are_saved_and_come_back() {
 /// with it.
 #[test]
 fn items_in_tubes_keep_their_data_when_saved() {
-    let folder = defaria_core::testing::temp_folder("item-data-in-tubes");
-    let mut app = app_in(Some(&folder));
-    let line = line(&mut app, IVec3::new(0, 50, -5), 10);
     let title = defaria_core::block_entity::Value::Text("First".into());
     let mut sword = ItemStack::one(item("fixture:sword", &[]));
     sword.data.table = Some([("title".to_string(), title)].into());
-    fill(&mut app, line.from, sword.clone());
+    comes_back_in_a_tube("item-data-in-tubes", sword);
+}
+
+/// So is one no loaded mod defines, which tubes carry like any other.
+#[test]
+fn missing_items_in_tubes_are_kept() {
+    let mut missing = ItemStack::one(ItemState::MISSING);
+    missing.data.missing = Some("gone:gem[cut=round]".into());
+    comes_back_in_a_tube("missing-in-tubes", missing);
+}
+
+/// Sends `stack` down a tube, and unloads its chunk and loads it again on
+/// the way.
+fn comes_back_in_a_tube(name: &str, stack: ItemStack) {
+    let folder = defaria_core::testing::temp_folder(name);
+    let mut app = app_in(Some(&folder));
+    let line = line(&mut app, IVec3::new(0, 50, -5), 10);
+    fill(&mut app, line.from, stack.clone());
     run_ticks(&mut app, 15);
     assert_eq!(carried(&mut app).len(), 1);
     crate::testing::move_loader(&mut app, Vec3::new(8.0, 40.0, -16.0 * 100.0));
@@ -1269,8 +1311,7 @@ fn items_in_tubes_keep_their_data_when_saved() {
     let [back] = &carried(&mut app)[..] else {
         panic!("it didn't come back");
     };
-    assert_eq!(back.stack.item, sword.item);
-    assert_eq!(back.stack.data.table, sword.data.table);
+    assert_eq!(back.stack, stack);
 }
 
 /// Items don't go into tubes in chunks that aren't loaded (where they

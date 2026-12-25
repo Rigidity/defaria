@@ -19,7 +19,7 @@ use defaria_core::{
     physics::Body,
     script::{Caller, ScriptRuntime, ScriptSettings, Side, source::ScriptSources},
     testing::{chunk_app, insert_chunk, test_mods},
-    world::{Chunk, VoxelBlock, Voxels},
+    world::{Chunk, ChunkCoord, ChunkMap, KeptVoxel, VoxelBlock, Voxels},
 };
 
 const PLANTER: &str = r#"
@@ -30,6 +30,14 @@ function on_use(block)
     storage.logs = #logs
     storage.nearest = #logs > 0 and logs[1].pos == block.pos
     storage.stone = #world.find(block.pos, 1, "fixture:stone")
+end
+"#;
+
+/// Puts stone in the voxels above it and east of it.
+const LAYER: &str = r#"
+function on_use(block)
+    storage.up = block:neighbour("up"):set("fixture:stone")
+    storage.east = block:neighbour("east"):set("fixture:stone")
 end
 "#;
 
@@ -227,6 +235,8 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ("blocks/robber.json5", &block.replace("SCRIPT", "robber")),
         ("scripts/robber.luau", ROBBER),
         ("scripts/planter.luau", PLANTER),
+        ("blocks/layer.json5", &block.replace("SCRIPT", "layer")),
+        ("scripts/layer.luau", LAYER),
         ("blocks/bender.json5", &block.replace("SCRIPT", "bender")),
         ("scripts/bender.luau", BENDER),
         ("features/scripted.json5", &scripted("scripted")),
@@ -357,6 +367,63 @@ fn disabled(app: &App) -> bool {
     app.world()
         .resource::<ScriptRuntime>()
         .is_disabled(Caller::Block(AT))
+}
+
+/// Has the voxel at `pos` hold a block no mod defines.
+fn keep_missing(app: &mut App, pos: IVec3) {
+    app.world_mut()
+        .run_system_once(move |map: Res<ChunkMap>, mut chunks: Query<&mut Chunk>| {
+            let (coord, local) = ChunkCoord::split(pos);
+            let missing = KeptVoxel {
+                block: vec!["gone:wall".into()],
+                ..default()
+            };
+            let mut chunk = chunks.get_mut(map.get(coord).unwrap()).unwrap();
+            chunk.keep_at(local, missing);
+        })
+        .unwrap();
+}
+
+fn is_kept(app: &mut App, pos: IVec3) -> bool {
+    app.world_mut()
+        .run_system_once(move |voxels: Voxels| voxels.kept(pos).is_some())
+        .unwrap()
+}
+
+/// Scripts can't lose what no mod defines: a block isn't set in its place,
+/// and a tree grows round it, or not at all where its trunk would go.
+#[test]
+fn scripts_leave_blocks_no_mod_defines() {
+    let mut app = app();
+    let up = AT + IVec3::Y;
+    keep_missing(&mut app, up);
+    use_at(&mut app, "test:layer");
+    assert_eq!(stored(&app, "up"), Plain::Bool(false));
+    assert_eq!(stored(&app, "east"), Plain::Bool(true));
+    assert!(is_kept(&mut app, up) && get(&mut app, up).is_air());
+
+    use_at(&mut app, "test:planter");
+    assert_eq!(stored(&app, "placed"), Plain::Int(0), "in the trunk's way");
+    assert!(is_kept(&mut app, up));
+
+    // Beside the trunk, where the crown would have a leaf.
+    let grown = |app: &mut App| {
+        app.world_mut()
+            .run_system_once(|voxels: Voxels| {
+                (0..12)
+                    .map(|y| AT + IVec3::new(1, y, 0))
+                    .find(|&pos| voxels.trees_at(pos).count() > 0)
+            })
+            .unwrap()
+    };
+    let mut clear = self::app();
+    use_at(&mut clear, "test:planter");
+    let leaf = grown(&mut clear).expect("a leaf beside the trunk");
+    let mut app = self::app();
+    keep_missing(&mut app, leaf);
+    use_at(&mut app, "test:planter");
+    assert_ne!(stored(&app, "placed"), Plain::Int(0));
+    assert!(is_kept(&mut app, leaf) && get(&mut app, leaf).is_air());
 }
 
 #[test]

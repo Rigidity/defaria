@@ -17,7 +17,7 @@ use mlua::{
 };
 
 use super::{
-    item_table,
+    stack_table,
     world::{Call, check_writable},
 };
 use crate::fluid_network::world::{pour, take};
@@ -546,11 +546,7 @@ impl Call<'_, '_, '_> {
                     .and_then(|s| s.group(&name))
                     .ok_or_else(|| no_slots(&name))?;
                 match slot_index(group, index)?.and_then(|i| group.slots[i].as_ref()) {
-                    Some(stack) => {
-                        let table = item_table(lua, content, stack.item)?;
-                        table.raw_set("count", stack.count)?;
-                        Value::Table(table)
-                    }
+                    Some(stack) => Value::Table(stack_table(lua, content, stack)?),
                     None => Value::Nil,
                 }
             }

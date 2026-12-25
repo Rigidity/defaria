@@ -20,10 +20,11 @@ pub use world::{ScriptWorld, WorldCall};
 
 use crate::block_edit::DropRng;
 use defaria_core::{
-    content::{Content, Direction, ItemState},
+    content::{Content, Direction, ItemState, StateName},
     effect::{BlockEffect, ParticlesAt, SoundAt},
     game_mode::GameMode,
     identity::PlayerId,
+    inventory::ItemStack,
     script::api::{BlockRef, Op, current_serial, world_op},
 };
 
@@ -173,4 +174,36 @@ pub fn item_table(lua: &Lua, content: &Content, item: ItemState) -> mlua::Result
         table.raw_set("state", state)?;
     }
     Ok(table)
+}
+
+/// The item of `stack` as [`item_table`] has it, with its `count`. One no
+/// loaded mod defines has the `id` it was saved with, and no `state`.
+pub fn stack_table(lua: &Lua, content: &Content, stack: &ItemStack) -> mlua::Result<Table> {
+    let table = item_table(lua, content, stack.item)?;
+    if let Some(missing) = &stack.data.missing {
+        table.raw_set("id", StateName::id_of(missing))?;
+        table.raw_set("name", "Missing item")?;
+        table.raw_set("state", lua.create_table()?)?;
+    }
+    table.raw_set("count", stack.count)?;
+    Ok(table)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use defaria_core::content::fixture;
+
+    /// A script sees an item no loaded mod defines by the id it had.
+    #[test]
+    fn a_missing_item_has_its_id() {
+        let lua = Lua::new();
+        let mut gem = ItemStack::new(ItemState::MISSING, 3);
+        gem.data.missing = Some("gone:gem[cut=round]".into());
+        let table = stack_table(&lua, fixture(), &gem).unwrap();
+        assert_eq!(table.get::<String>("id").unwrap(), "gone:gem");
+        assert_eq!(table.get::<String>("name").unwrap(), "Missing item");
+        assert_eq!(table.get::<u32>("count").unwrap(), 3);
+        assert!(table.get::<Table>("state").unwrap().is_empty());
+    }
 }

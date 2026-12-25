@@ -14,6 +14,11 @@
 //! the palette, in a list of their own after the voxels. The damage of
 //! the blocks that have some is a list too, at the end.
 //!
+//! Blocks and fluids no loaded mod defines are read as air and no fluid
+//! (and a block of a material none does as one of its block's default
+//! material), but the chunk keeps them by name ([`KeptVoxel`]) and they're
+//! written back as they were, unless something has taken their place.
+//!
 //! The payload starts with the world's time ([`WorldTime`] ticks) when the
 //! chunk was saved, which is as far as it was simulated: what catching up
 //! on load (#129) goes by.
@@ -23,6 +28,8 @@
 //!
 //! [`WorldTime`]: defaria_core::day::WorldTime
 
+use std::{borrow::Cow, collections::BTreeMap};
+
 use bevy::{
     platform::collections::{HashMap, HashSet},
     prelude::*,
@@ -31,9 +38,12 @@ use bevy::{
 use crate::block_entity::{read_text, read_value, write_text, write_value};
 use defaria_core::{
     block_entity::{BlockEntityData, SavedPart, Value},
-    content::{BlockState, COMBINED, Content, Direction, FULL_FLUID, State, StateName, split_axis},
+    content::{
+        BlockState, COMBINED, Content, Direction, FULL_FLUID, Property, State, StateName,
+        lacks_value, split_axis, value_gone,
+    },
     mining::FULL_DAMAGE,
-    world::{CHUNK_VOLUME, Chunk, Damage, SavedEntity, Stem, TreePiece, VoxelFluid},
+    world::{CHUNK_VOLUME, Chunk, Damage, KeptVoxel, SavedEntity, Stem, TreePiece, VoxelFluid},
 };
 
 /// The chunk format this build writes.
@@ -53,6 +63,9 @@ pub struct StateNames {
     /// Each block's default state, by block id, for a saved state whose
     /// properties don't exist any more.
     by_block: HashMap<String, BlockState>,
+    /// The properties of each block that comes in materials or fluids, by
+    /// block id.
+    chosen: HashMap<String, Vec<Property>>,
     /// Whether each state is a fluid's, by state index.
     fluids: Vec<bool>,
     /// Each state's `fluid_room`, by state index.
@@ -85,10 +98,17 @@ impl StateNames {
             .filter(|block| block.id != COMBINED)
             .map(|block| (block.id.clone(), block.default_state()))
             .collect();
+        let chosen = content
+            .blocks
+            .iter()
+            .filter(|block| (block.properties.iter()).any(|p| p.materials || p.fluids))
+            .map(|block| (block.id.clone(), block.properties.clone()))
+            .collect();
         Self {
             names,
             by_name,
             by_block,
+            chosen,
             fluids: content
                 .states
                 .iter()
@@ -142,58 +162,137 @@ impl StateNames {
     }
 
     /// The state saved as `name`. A block that's gone (its mod was removed)
-    /// comes back as air; a state whose properties changed comes back as its
-    /// block's default state.
+    /// comes back as air (see [`KeptVoxel`]), and one of a material or
+    /// fluid that is as itself in its default one; a state whose other
+    /// properties changed comes back as its block's default state.
     pub fn state(&self, name: &str) -> BlockState {
         if let Some(&state) = self.by_name.get(name) {
             return state;
         }
-        self.by_block
-            .get(StateName::id_of(name))
-            .copied()
-            .unwrap_or(BlockState::AIR)
+        let Some(&default) = self.by_block.get(StateName::id_of(name)) else {
+            return BlockState::AIR;
+        };
+        self.with_values_of(name, default, |property, value| {
+            lacks_value(property, value)
+        })
+        .and_then(|name| self.by_name.get(&name).copied())
+        .unwrap_or(default)
+    }
+
+    /// `name`, with the values that `replace` says of the properties it's
+    /// asked of (and the value `name` gives each) as `state`, of the same
+    /// block, has them. `None` if its block doesn't come in materials or
+    /// fluids.
+    fn with_values_of(
+        &self,
+        name: &str,
+        state: BlockState,
+        replace: impl Fn(&Property, &str) -> bool,
+    ) -> Option<String> {
+        let properties = self.chosen.get(StateName::id_of(name))?;
+        let mut name = StateName::parse(name).ok()?;
+        let other = StateName::parse(self.name(state)).ok()?;
+        for (key, value) in &mut name.values {
+            let property = properties.iter().find(|property| property.name == *key);
+            if property.is_some_and(|property| replace(property, value))
+                && let Some((_, theirs)) = other.values.iter().find(|(other, _)| other == key)
+            {
+                value.clone_from(theirs);
+            }
+        }
+        Some(name.to_string())
+    }
+
+    /// The name to save a voxel's block under that was saved as `name`, a
+    /// gone one, and is shown as `shown`: with what has changed of it since
+    /// (which way it faces, say), if it's only its material that's gone.
+    fn kept_name<'a>(&self, name: &'a str, shown: BlockState) -> Cow<'a, str> {
+        if self.block_id(shown) != StateName::id_of(name) {
+            return name.into();
+        }
+        self.with_values_of(name, shown, |property, value| !lacks_value(property, value))
+            .map_or(name.into(), Cow::Owned)
+    }
+
+    /// Whether no loaded mod defines what's saved as `name`: its block, or
+    /// the material or fluid it's of, which its default state isn't.
+    pub(crate) fn is_gone(&self, name: &str) -> bool {
+        let id = StateName::id_of(name);
+        if self.by_name.contains_key(name) || id == COMBINED {
+            return false;
+        }
+        if !self.has_block(id) {
+            return true;
+        }
+        self.chosen.get(id).is_some_and(|properties| {
+            StateName::parse(name).is_ok_and(|name| value_gone(properties, &name))
+        })
+    }
+}
+
+/// The palette a chunk's voxels are saved with.
+struct Palette<'a> {
+    names: Vec<Cow<'a, str>>,
+    /// Each state's, by state.
+    states: HashMap<BlockState, u32>,
+    /// Those no mod defines, by name and what's shown of them.
+    gone: HashMap<(&'a str, BlockState), u32>,
+}
+
+impl<'a> Palette<'a> {
+    fn state(&mut self, state: BlockState, names: &'a StateNames) -> u32 {
+        *self.states.entry(state).or_insert_with(|| {
+            self.names.push(names.name(state).into());
+            self.names.len() as u32 - 1
+        })
+    }
+
+    fn gone(&mut self, name: &'a str, shown: BlockState, names: &StateNames) -> u32 {
+        *self.gone.entry((name, shown)).or_insert_with(|| {
+            self.names.push(names.kept_name(name, shown));
+            self.names.len() as u32 - 1
+        })
     }
 }
 
 /// Encodes a chunk, simulated until `ticks` of the world's time. See the
 /// module docs.
 pub fn encode(chunk: &Chunk, ticks: u64, names: &StateNames) -> Vec<u8> {
-    let mut palette: Vec<BlockState> = Vec::new();
-    let mut palette_index: HashMap<BlockState, u32> = HashMap::new();
-    let indices: Vec<u32> = chunk
+    let mut palette = Palette {
+        names: Vec::new(),
+        states: HashMap::new(),
+        gone: HashMap::new(),
+    };
+    let mut indices: Vec<u32> = chunk
         .voxels()
         .iter()
-        .map(|&state| {
-            *palette_index.entry(state).or_insert_with(|| {
-                palette.push(state);
-                palette.len() as u32 - 1
-            })
-        })
+        .map(|&state| palette.state(state, names))
         .collect();
     // Each voxel of two halves, in voxel order, with its halves in the
     // palette too.
-    let mut halves: Vec<(usize, [BlockState; 2])> = chunk.halves().collect();
-    halves.sort_unstable_by_key(|&(index, _)| index);
-    let halves: Vec<(usize, [u32; 2])> = halves
-        .into_iter()
-        .map(|(index, parts)| {
-            let entries = parts.map(|state| {
-                *palette_index.entry(state).or_insert_with(|| {
-                    palette.push(state);
-                    palette.len() as u32 - 1
-                })
-            });
-            (index, entries)
-        })
+    let mut halves: BTreeMap<usize, [u32; 2]> = chunk
+        .halves()
+        .map(|(index, parts)| (index, parts.map(|state| palette.state(state, names))))
         .collect();
+    // What no mod defines, where it was: in place of what's shown there.
+    for (index, kept) in chunk.kept() {
+        let mut gone = |name, shown| palette.gone(name, shown, names);
+        match kept.block.as_slice() {
+            [] => {}
+            // Two halves have no state of their own that changes.
+            [low, high] => {
+                halves.insert(index, [low, high].map(|name| gone(name, BlockState::AIR)));
+            }
+            [block, ..] => indices[index] = gone(block, chunk.get_index(index)),
+        }
+    }
+    let palette = palette.names;
 
     let mut payload = Vec::new();
     write_varint(&mut payload, ticks);
     write_varint(&mut payload, palette.len() as u64);
-    for &state in &palette {
-        let name = names.name(state).as_bytes();
-        write_varint(&mut payload, name.len() as u64);
-        payload.extend_from_slice(name);
+    for name in &palette {
+        write_text(&mut payload, name);
     }
     pack(&mut payload, &indices, bits_for(palette.len()));
     write_varint(&mut payload, halves.len() as u64);
@@ -205,25 +304,37 @@ pub fn encode(chunk: &Chunk, ticks: u64, names: &StateNames) -> Vec<u8> {
 
     // Fluid: its palette, after "none" at 0, and an index per voxel into
     // it; then the amounts that aren't full, in voxel order.
-    let mut fluids: Vec<BlockState> = Vec::new();
+    let mut fluids: Vec<&str> = Vec::new();
     let mut fluid_indices = vec![0; CHUNK_VOLUME];
     let mut partial = Vec::new();
-    for (index, fluid) in chunk.fluids() {
-        let entry = match fluids.iter().position(|&kind| kind == fluid.kind) {
+    let mut fill = |index: usize, name, amount| {
+        let entry = match fluids.iter().position(|&fluid| fluid == name) {
             Some(entry) => entry,
             None => {
-                fluids.push(fluid.kind);
+                fluids.push(name);
                 fluids.len() - 1
             }
         };
         fluid_indices[index] = entry as u32 + 1;
-        if fluid.amount < FULL_FLUID {
-            partial.push((index, fluid.amount));
+        if amount < FULL_FLUID {
+            partial.push((index, amount));
+        }
+    };
+    for (index, fluid) in chunk.fluids() {
+        fill(index, names.name(fluid.kind), fluid.amount);
+    }
+    // Those no mod defines, but where another has flowed in.
+    for (index, kept) in chunk.kept() {
+        if let Some((name, amount)) = &kept.fluid
+            && chunk.fluid_kind_at_index(index).is_air()
+        {
+            fill(index, name, *amount);
         }
     }
+    partial.sort_unstable();
     write_varint(&mut payload, fluids.len() as u64);
-    for &kind in &fluids {
-        write_text(&mut payload, names.name(kind));
+    for name in &fluids {
+        write_text(&mut payload, name);
     }
     pack(&mut payload, &fluid_indices, bits_for(fluids.len() + 1));
     write_varint(&mut payload, partial.len() as u64);
@@ -233,7 +344,8 @@ pub fn encode(chunk: &Chunk, ticks: u64, names: &StateNames) -> Vec<u8> {
     }
 
     // Block entities, in voxel order too.
-    let mut entities: Vec<(usize, &BlockEntityData)> = chunk.block_entities().collect();
+    let kept = (chunk.kept()).filter_map(|(index, kept)| Some((index, kept.entity.as_ref()?)));
+    let mut entities: Vec<(usize, &BlockEntityData)> = chunk.block_entities().chain(kept).collect();
     entities.sort_unstable_by_key(|&(index, _)| index);
     write_varint(&mut payload, entities.len() as u64);
     for (index, data) in entities {
@@ -274,7 +386,15 @@ pub fn encode(chunk: &Chunk, ticks: u64, names: &StateNames) -> Vec<u8> {
     let mut damaged: Vec<(usize, Damage)> = chunk.damaged().collect();
     damaged.sort_unstable();
     write_varint(&mut payload, damaged.len() as u64);
-    for (index, [low, high]) in damaged {
+    for (index, [mut low, mut high]) in damaged {
+        // The high half of two, shown alone while its low one is gone.
+        let pos = Chunk::position_of(index);
+        if let Some([below, _]) = chunk.kept_at(pos).map(|kept| kept.block.as_slice())
+            && chunk.halves_at(pos).is_none()
+            && names.state(below).is_air()
+        {
+            (low, high) = (0, low);
+        }
         write_varint(&mut payload, index as u64);
         write_varint(&mut payload, low.into());
         write_varint(&mut payload, high.into());
@@ -313,21 +433,33 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
         return Err("the chunk's palette is empty".into());
     }
     let mut palette = Vec::with_capacity(palette_len);
-    for _ in 0..palette_len {
+    // The names no mod defines, by palette entry, and what each voxel holds
+    // of them.
+    let mut gone: HashMap<usize, &str> = HashMap::new();
+    let mut kept: HashMap<usize, KeptVoxel> = HashMap::new();
+    for entry in 0..palette_len {
         let len = reader.length(1024)?;
         let name =
             std::str::from_utf8(reader.bytes(len)?).map_err(|_| "a block name isn't UTF-8")?;
         palette.push(names.state(name));
+        if names.is_gone(name) {
+            gone.insert(entry, name);
+        }
     }
     let bits = bits_for(palette_len);
     let packed = reader.bytes(packed_len(bits))?;
     let mut voxels = Vec::with_capacity(CHUNK_VOLUME);
-    for index in unpack(packed, bits) {
+    for (index, entry) in unpack(packed, bits).enumerate() {
         voxels.push(
             *palette
-                .get(index as usize)
+                .get(entry as usize)
                 .ok_or("a voxel is off the palette")?,
         );
+        if !gone.is_empty()
+            && let Some(name) = gone.get(&(entry as usize))
+        {
+            kept.entry(index).or_default().block = vec![name.to_string()];
+        }
     }
     let mut chunk = Chunk::from_voxels(voxels).expect("unpack yields a chunk's worth");
     // Two halves, each still a half on its side, share their voxel; of two
@@ -338,11 +470,17 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
     let halves = reader.length(CHUNK_VOLUME)?;
     for _ in 0..halves {
         let index = reader.length(CHUNK_VOLUME - 1)?;
-        let mut part = || -> Result<BlockState, String> {
-            let entry = reader.length(palette_len - 1)?;
-            Ok(palette[entry])
-        };
-        let (low, high) = (part()?, part()?);
+        let mut part = || reader.length(palette_len - 1);
+        let entries = [part()?, part()?];
+        let [low, high] = entries.map(|entry| palette[entry]);
+        if entries.iter().any(|entry| gone.contains_key(entry)) {
+            kept.entry(index).or_default().block = (entries.iter())
+                .map(|&entry| match gone.get(&entry) {
+                    Some(name) => name.to_string(),
+                    None => names.name(palette[entry]).to_owned(),
+                })
+                .collect();
+        }
         let pos = Chunk::position_of(index);
         match names.combined(low, high) {
             Some(state) => chunk.set_halves_at(pos, state, [low, high]),
@@ -365,12 +503,16 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
 
     let fluid_count = reader.length(CHUNK_VOLUME)?;
     let mut fluids = vec![None];
-    for _ in 0..fluid_count {
+    let mut gone_fluids: HashMap<u32, String> = HashMap::new();
+    for entry in 1..=fluid_count {
         let name = read_text(&mut reader)?;
-        // A fluid that's gone, or isn't one any more, is gone from the
-        // voxels it was in.
+        // A fluid that's gone is kept; one that isn't a fluid any more is
+        // gone from the voxels it was in.
         let kind = names.state(&name);
         fluids.push(names.is_fluid(kind).then_some(kind));
+        if names.is_gone(&name) {
+            gone_fluids.insert(entry as u32, name);
+        }
     }
     let bits = bits_for(fluids.len());
     let entries: Vec<u32> = unpack(reader.bytes(packed_len(bits))?, bits).collect();
@@ -380,6 +522,13 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
             .get(entry as usize)
             .ok_or("a voxel's fluid is off the palette")?;
         amounts.push(kind.map(VoxelFluid::full));
+    }
+    if !gone_fluids.is_empty() {
+        for (index, entry) in entries.iter().enumerate() {
+            if let Some(name) = gone_fluids.get(entry) {
+                kept.entry(index).or_default().fluid = Some((name.clone(), FULL_FLUID));
+            }
+        }
     }
     let partial = reader.length(CHUNK_VOLUME)?;
     for _ in 0..partial {
@@ -391,9 +540,11 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
         if entries[index] == 0 {
             return Err("a voxel without fluid has an amount of it".into());
         }
-        // Nothing to set for a fluid that's gone.
+        // Nothing to set for one that isn't a fluid any more.
         if let Some(fluid) = &mut amounts[index] {
             fluid.amount = amount as u16;
+        } else if let Some(fluid) = kept.get_mut(&index).and_then(|kept| kept.fluid.as_mut()) {
+            fluid.1 = amount as u16;
         }
     }
     // A block that's a fluid now (a mod gave it `fluid`) becomes air
@@ -437,10 +588,15 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
             data.parts.insert(key, SavedPart { version, value });
         }
         let pos = Chunk::position_of(index);
-        // Kept only while its voxel is still the block that had it: a
-        // block that's gone has become air.
+        // Kept only while its voxel is still the block that had it: with
+        // the block, if no mod defines that.
         if !names.has_block(&data.kind) {
-            warn!("dropped a `{}` block entity: no mod defines it", data.kind);
+            match kept.get_mut(&index) {
+                Some(kept) if kept.block.iter().any(|b| StateName::id_of(b) == data.kind) => {
+                    kept.entity = Some(data);
+                }
+                _ => warn!("dropped a `{}` block entity: no mod defines it", data.kind),
+            }
         } else if names.block_id(chunk.at(pos)) != data.kind {
             warn!(
                 "dropped a `{}` block entity: its voxel is another block",
@@ -462,7 +618,7 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
         let kind = read_text(&mut reader)?;
         let data = read_value(&mut reader)?;
         if kind == "tree" {
-            if let Some(piece) = load_tree(data, &chunk) {
+            if let Some(piece) = load_tree(data, &chunk, &kept) {
                 chunk.trees.push(piece);
             }
         } else {
@@ -492,6 +648,10 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
     }
     if !reader.is_done() {
         return Err("chunk has trailing bytes".into());
+    }
+    // Last, since setting a voxel's block forgets what it kept.
+    for (index, voxel) in kept {
+        chunk.keep_at(Chunk::position_of(index), voxel);
     }
     Ok((chunk, ticks))
 }
@@ -524,7 +684,9 @@ fn save_tree(piece: &TreePiece) -> Value {
     Value::List(fields)
 }
 
-fn load_tree(data: Value, chunk: &Chunk) -> Option<TreePiece> {
+/// A tree's piece in `chunk`, whose voxels hold `kept` of what no mod
+/// defines: a log or leaves that are gone are still its.
+fn load_tree(data: Value, chunk: &Chunk, kept: &HashMap<usize, KeptVoxel>) -> Option<TreePiece> {
     use Value::{Int, List, Text};
     let List(fields) = data else { return None };
     let [
@@ -577,7 +739,7 @@ fn load_tree(data: Value, chunk: &Chunk) -> Option<TreePiece> {
         if i >= CHUNK_VOLUME {
             return None;
         }
-        if !chunk.get_index(i).is_air() {
+        if !chunk.get_index(i).is_air() || kept.get(&i).is_some_and(KeptVoxel::has_block) {
             parts.insert(i as u16);
         }
     }
@@ -746,7 +908,10 @@ mod tests {
                 unreachable!()
             };
             assert_eq!(fields.len(), if grown_at.is_some() { 7 } else { 6 });
-            assert_eq!(load_tree(saved, &chunk).unwrap().stem, stem);
+            assert_eq!(
+                load_tree(saved, &chunk, &HashMap::new()).unwrap().stem,
+                stem
+            );
             assert_eq!(chunk.trees.len(), 1);
         }
     }
@@ -820,7 +985,7 @@ mod tests {
         let read = |shape: Vec<Value>| {
             let mut fields = fields.clone();
             *fields.last_mut().unwrap() = List(shape);
-            load_tree(List(fields), &chunk)
+            load_tree(List(fields), &chunk, &HashMap::new())
         };
         let whole = read(vec![Int(3), Int(1), Int(log)]).unwrap();
         assert_eq!(whole, chunk.trees[0]);
@@ -1003,6 +1168,10 @@ mod tests {
         assert_eq!(loaded.block_at(IVec3::new(1, 2, 3)), VoxelBlock::One(top));
         // Its own damage, not the one that's gone's.
         assert_eq!(loaded.damage_at(IVec3::new(1, 2, 3)), [700, 0]);
+        let again = encode(&loaded, 0, &StateNames::new(&changed));
+        let back = decode_chunk(&again, &names).unwrap();
+        assert_eq!(back.block_at(IVec3::new(1, 2, 3)), both);
+        assert_eq!(back.damage_at(IVec3::new(1, 2, 3)), [0, 700]);
         let mut swapped = content.clone();
         for state in &mut swapped.states {
             if state.half == Some(Direction::Down) {
@@ -1091,6 +1260,209 @@ mod tests {
             names.state("fixture:log[axis=sideways]"),
             log.default_state()
         );
+    }
+
+    /// [`names`], with the block `id` gone, as if its mod hadn't loaded.
+    fn names_without(id: &str) -> StateNames {
+        let mut content = fixture().clone();
+        let block = (content.blocks.iter_mut()).find(|block| block.id == id);
+        block.unwrap().id = "fixture:gone".into();
+        StateNames::new(&content)
+    }
+
+    /// Blocks no mod defines are air while they're gone, but a chunk saved
+    /// again keeps them: one alone, one of two halves, a block entity and
+    /// all, and a fluid with its amount. With the mod back it's as it was.
+    #[test]
+    fn blocks_no_mod_defines_come_back() {
+        let content = fixture();
+        let names = names();
+        let mut chunk = Chunk::default();
+        let crate_at = IVec3::new(1, 1, 1);
+        chunk.set_at(crate_at, block("crate"));
+        let entity = BlockEntityData {
+            kind: "fixture:crate".into(),
+            parts: [(
+                "slots".to_string(),
+                SavedPart {
+                    version: 1,
+                    value: Value::Text("a hundred ingots".into()),
+                },
+            )]
+            .into(),
+        };
+        chunk.set_block_entity_at(crate_at, entity);
+        for x in 0..16 {
+            chunk.set(x, 0, 3, block("lamp"));
+        }
+        let slab = |id: &str, values: &[(&str, &str)]| content.block_state(id, values).unwrap();
+        let planks = "fixture:slab(fixture:planks)";
+        let both = content.combine(
+            slab("fixture:slab(fixture:stone)", &[("half", "bottom")]),
+            slab(planks, &[("half", "top")]),
+        );
+        let both = both.unwrap();
+        let VoxelBlock::Halves(halves) = both else {
+            unreachable!()
+        };
+        let slabs = IVec3::new(5, 5, 5);
+        chunk.set_halves_at(slabs, content.voxel_state(both).unwrap(), halves);
+        let pond = IVec3::new(8, 8, 8);
+        chunk.fill_fluid_at(pond, block("water"));
+        let puddle = VoxelFluid::of(block("water"), 250);
+        chunk.start_fluid_at(pond + IVec3::X, puddle, FULL_FLUID);
+        let saved = encode(&chunk, 7, &names);
+        assert_eq!(decode(&saved, &names).unwrap(), (chunk.clone(), 7));
+
+        for (id, shows) in [
+            ("fixture:crate", crate_at),
+            ("fixture:lamp", IVec3::new(4, 0, 3)),
+            (planks, slabs),
+            ("fixture:water", pond),
+        ] {
+            let without = names_without(id);
+            let mut kept = decode_chunk(&saved, &without).unwrap();
+            assert!(kept.kept_at(shows).is_some(), "{id}");
+            assert_eq!(kept.halves_at(shows), None, "{id}");
+            assert_eq!(kept.fluid_at(shows), None, "{id}");
+            assert_eq!(kept.block_entity_at(shows), None, "{id}");
+            // Twice, since the second save is of what the first kept.
+            for _ in 0..2 {
+                kept = decode_chunk(&encode(&kept, 0, &without), &without).unwrap();
+            }
+            let back = decode_chunk(&encode(&kept, 0, &without), &names).unwrap();
+            assert_eq!(back, chunk, "{id}");
+
+            // What's put in its place stays.
+            kept.set_at(shows, block("stone"));
+            let back = decode_chunk(&encode(&kept, 0, &without), &names).unwrap();
+            assert_eq!(
+                back.block_at(shows),
+                VoxelBlock::One(block("stone")),
+                "{id}"
+            );
+            assert_eq!(back.block_entity_at(shows), None, "{id}");
+            assert_eq!(back.fluid_at(shows), None, "{id}");
+        }
+    }
+
+    /// [`names`], with the block of `state` not coming in birch any more.
+    fn names_without_birch(state: BlockState) -> StateNames {
+        let mut content = fixture().clone();
+        let index = content.state(state).block;
+        for property in &mut content.blocks[index].properties {
+            property.values.retain(|value| value != "fixture:birch");
+        }
+        for state in (content.states.iter_mut()).filter(|state| state.block == index) {
+            for (_, value) in &mut state.values {
+                if value == "fixture:birch" {
+                    *value = "fixture:other".into();
+                }
+            }
+        }
+        StateNames::new(&content)
+    }
+
+    /// A block of a material that's gone is of its block's default one
+    /// until the material is back, but is saved as it was, with whatever
+    /// else of it has changed since.
+    #[test]
+    fn blocks_of_a_material_no_mod_defines_come_back() {
+        let names = names();
+        let log = fixture().block("fixture:log").unwrap();
+        let along = |axis: &str, wood: &str| log.state(&[("axis", axis), ("wood", wood)]).unwrap();
+        let (birch, default) = ("fixture:birch", "fixture:oak");
+        assert_eq!(along("y", default), log.default_state());
+        let at = IVec3::new(2, 3, 4);
+        let mut chunk = Chunk::default();
+        chunk.set_at(at, along("x", birch));
+        chunk.set_at(at + IVec3::Y, along("x", birch));
+        let saved = encode(&chunk, 0, &names);
+
+        let without = names_without_birch(along("x", birch));
+        let mut kept = decode_chunk(&saved, &without).unwrap();
+        assert_eq!(kept.at(at), along("x", default));
+        let back = decode_chunk(&encode(&kept, 0, &without), &names).unwrap();
+        assert_eq!(back, chunk);
+        // Turned, as a script may: it still holds what it did.
+        let missing = kept.kept_at(at).unwrap().clone();
+        kept.set_at(at, along("z", default));
+        kept.keep_at(at, missing);
+        let back = decode_chunk(&encode(&kept, 0, &without), &names).unwrap();
+        assert_eq!(back.at(at), along("z", birch));
+        assert_eq!(back.at(at + IVec3::Y), along("x", birch));
+    }
+
+    /// Logs and leaves no mod defines are still their tree's when it's
+    /// back.
+    #[test]
+    fn a_tree_no_mod_defines_comes_back_whole() {
+        let names = names();
+        let stem = Stem {
+            feature: "fixture:oak".into(),
+            root: IVec3::new(3, 2, 3),
+            height: 1,
+            hold: 0,
+            reach: 0,
+            grown_at: Some(7),
+        };
+        let mut chunk = Chunk::default();
+        chunk.set_at(stem.root, block("log"));
+        chunk.mark_tree(stem.root, &stem);
+        chunk.set_at(stem.root + IVec3::Y, block("leaves"));
+        chunk.mark_tree(stem.root + IVec3::Y, &stem);
+        let without = names_without("fixture:log");
+        let kept = decode_chunk(&encode(&chunk, 0, &names), &without).unwrap();
+        assert!(kept.at(stem.root).is_air());
+        let back = decode_chunk(&encode(&kept, 0, &without), &names).unwrap();
+        assert_eq!(back, chunk);
+    }
+
+    /// So does one half of a voxel. Its voxel still shows two halves while
+    /// the material's gone, and is saved with one pair of them: a chunk
+    /// full of them would have more than it can otherwise.
+    #[test]
+    fn halves_of_a_material_no_mod_defines_come_back() {
+        let content = fixture();
+        let names = names();
+        let slab = |id: &str, values: &[(&str, &str)]| content.block_state(id, values).unwrap();
+        let bottom = slab(
+            "fixture:slab(fixture:planks)",
+            &[("half", "bottom"), ("wood", "fixture:birch")],
+        );
+        let top = slab("fixture:slab(fixture:stone)", &[("half", "top")]);
+        let both = content.combine(bottom, top).unwrap();
+        let state = content.voxel_state(both).unwrap();
+        let mut chunk = Chunk::default();
+        for index in 0..CHUNK_VOLUME {
+            chunk.set_halves_at(Chunk::position_of(index), state, [bottom, top]);
+        }
+        let saved = encode(&chunk, 0, &names);
+
+        let without = names_without_birch(bottom);
+        let mut kept = decode_chunk(&saved, &without).unwrap();
+        assert!(kept.kept_at(IVec3::ZERO).is_some());
+        assert!(kept.halves_at(IVec3::ZERO).is_some());
+        for _ in 0..2 {
+            kept = decode_chunk(&encode(&kept, 0, &without), &without).unwrap();
+        }
+        let back = decode_chunk(&encode(&kept, 0, &without), &names).unwrap();
+        assert!(back == chunk, "the halves changed");
+    }
+
+    /// Fluid that flowed in where one that's gone was stays.
+    #[test]
+    fn a_fluid_that_flowed_in_stays() {
+        let names = names();
+        let at = IVec3::new(8, 8, 8);
+        let mut chunk = Chunk::default();
+        chunk.fill_fluid_at(at, block("water"));
+        let without = names_without("fixture:water");
+        let mut kept = decode_chunk(&encode(&chunk, 0, &names), &without).unwrap();
+        let lava = VoxelFluid::of(block("lava"), 300);
+        kept.start_fluid_at(at, lava, FULL_FLUID);
+        let back = decode_chunk(&encode(&kept, 0, &without), &names).unwrap();
+        assert_eq!(back.fluid_at(at), lava);
     }
 
     #[test]

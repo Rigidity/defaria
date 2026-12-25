@@ -3,6 +3,57 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## What no mod defines is kept, and a world that can't open isn't played (2026-12-23)
+
+**Context.** A mod with an error loads without the broken files, and the
+world opened anyway: every item and block of theirs was dropped as its
+file was read, and gone from the save at the next autosave. A world the
+game couldn't open was played "without saving", but its players' files
+and mods' storage were still written.
+
+**Decision.**
+
+- *Refuse, don't play unsaved.* `save::check_world` runs before a server
+  starts and writes nothing. The menu, a dedicated server and a player
+  going to another planet are each told why.
+- *A missing item is one state, `ItemState::MISSING`,* outside
+  `Content::items`, with its saved name in `ItemData::missing`. So the
+  content, its fingerprint and the catalog are the same whatever a world
+  has in it.
+- *A missing block is air, with its name kept beside it* in the chunk
+  (`world::KeptVoxel`), on the server only; one of a missing material
+  shows as its block's default one. Building there takes its place, but
+  scripts' `set`, growing trees and reactions of fluids leave it, and what
+  rests on it (a wire, a plant) stays. Missing conduits stay in
+  `conduits.json5` and chunk loaders in `loaders.json5` too, so a pipe
+  network holds what it held once they're back, and a machine partway
+  through a missing recipe goes on with it then. A placeholder block would
+  need a state for each name, in content both sides must agree on.
+- *Mods' load errors warn, not stop.* The menu lists them before a world is
+  opened, and the player may go on, since what's missing is kept.
+
+**What's wrong with it.** A missing block can't be seen, so a player can
+build over it (and lose it) without knowing, and water can run through where
+a wall was. Breaking what does show in its voxel loses it too: the other
+half of a double slab, or a block standing in a missing fluid. A player who
+left standing on a missing floor falls as they join, and may die of it
+(their things are in a gravestone below). Items in a missing tube hang in
+the air where it was. A player whose planet can't be opened as they join is
+put on the world's first, and loses where they were (not what they carry).
+Hotbar slots that name missing items are emptied. Whatever breaks what shows
+in a missing block's voxel (a player, a script's `destroy`, a leaf of a
+missing wood decaying) takes it for good. A missing block's damage and
+scheduled ticks are lost, and what's in a slot group its block no longer
+has. A world opened with a mod taken out, rather than one that failed to
+load, says so only in the log. A region file that can't be read is still
+played as fresh land, which nothing saves; the player is only told.
+`--world` in the windowed game opens the world without the warning about
+mods' errors, which are in the log.
+
+**When to revisit.** When players swap mods often enough that missing
+blocks should show. A placeholder drawn by the client, sent as a flag for
+each such voxel, would be enough.
+
 ## Machines say their own numbers and what they burn (2026-12-23)
 
 **Context.** How fast a machine runs recipes, how much its slots hold and
@@ -984,11 +1035,12 @@ way. Content with new errors isn't used, so a typo can't drop blocks
 from a world (errors the content in use already had don't count).
 Content that no longer defines a block or item the old content did (a
 mod moved away for a moment, a branch switched) is used, with a warning
-in the chat naming what went: the world comes back without them, for
-good. Watching is only in dev builds, for modders, who'd rather the
-game do what their files say than ask (the user's call). A property
-value that goes (a material deleted) brings its blocks and items back
-in their default state, as after a restart. A world kept in memory
+in the chat naming what went: the world comes back with them missing,
+and kept until they're defined again (see "What no mod defines is
+kept"). Watching is only in dev builds, for modders, who'd rather the
+game do what their files say than ask (the user's call). A material that
+goes leaves its blocks in their default one until it's back,
+as after a restart. A world kept in memory
 isn't reloaded (it has no save to come back from).
 
 **What's wrong with it.** A reload empties the view and loads the world
@@ -4759,8 +4811,8 @@ meets newly generated land.
 **Decision.** `world.json5` records the version of the generator that
 made the world (`generator`, `defaria_core::save::GENERATOR`, format 6;
 a world saved before has 1, the heightmap, which version 1 still
-generates). A world made by a newer generator than the build knows is
-played without saving, as a newer format is. The server keeps the
+generates). A world made by a newer generator than the build knows isn't
+opened, as one of a newer format isn't. The server keeps the
 world's version (`TerrainSettings::generator`).
 
 **What's wrong with it.** A change to generation must bump `GENERATOR`

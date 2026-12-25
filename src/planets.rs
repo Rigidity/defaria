@@ -7,7 +7,9 @@
 //! - **Who's where.** A player joining goes to the planet their file
 //!   names (or, this run, the one they were last on), and new players to
 //!   the planet the world starts on. One sent to another planet
-//!   (`defaria_server::planet::Departed`) joins that planet's app.
+//!   (`defaria_server::planet::Departures`) joins that planet's app,
+//!   once it's open: if it can't be opened (its files are damaged, say),
+//!   they stay where they are and are told why.
 //! - **Which run.** The planet the world starts on always runs (new
 //!   players arrive there, and the console and tools talk to it). Others
 //!   start when a player arrives, or as the world opens if they have
@@ -32,16 +34,17 @@ use defaria_core::{
     content::Content,
     day::WorldTime,
     identity::PlayerId,
-    save::{NewWorldPlanet, WorldFolder},
+    save::{NewWorldPlanet, WorldFolder, WorldRefused, check_world},
 };
 use defaria_server::{
-    chat::ChatRelay,
+    chat::{ChatRelay, refusal},
     day::{ClockSet, FollowsClock},
     inventory::player::LeftPlayers,
-    planet::{Arrivals, Departed, SaveEverywhere},
+    planet::{Arrivals, Departures, SaveEverywhere, send_off},
     script::storage::{ScriptStorage, Table},
     server::{Connection, Incoming, Joining, PausedElsewhere},
     streaming::{ChunkLoader, SaveNow},
+    warnings::Warnings,
 };
 
 /// How long a planet other than the one the world starts on runs with
@@ -159,22 +162,35 @@ impl Planets {
         self.planets.iter().position(|p| p.id == planet)
     }
 
-    /// The index of `planet`'s app, started if it isn't running; the
-    /// first planet's for one no mod has.
-    fn planet(&mut self, planet: &str) -> usize {
-        if let Some(index) = self.index(Some(planet)) {
-            return index;
+    /// Why the world couldn't be opened, if it couldn't: its planets then
+    /// stop after their first frame, and nothing in its folder is written.
+    pub fn refused(&self) -> Option<&str> {
+        let refused = self.first().world().get_resource::<WorldRefused>()?;
+        Some(&refused.0)
+    }
+
+    /// `reason` as players are told it: files by where they are in the
+    /// world's folder, as where that is on the server isn't theirs to know.
+    fn for_players(&self, reason: &str) -> String {
+        match &self.folder {
+            Some(folder) => reason.replace(&folder.join("").display().to_string(), ""),
+            None => reason.to_owned(),
         }
-        let known = self.planets[0]
-            .app
-            .world()
-            .resource::<Content>()
-            .planets
-            .iter()
-            .any(|p| p.id == planet);
-        if !known {
-            warn!("there's no planet `{planet}`: the player goes to the world's first");
-            return 0;
+    }
+
+    /// The index of `planet`'s app, started if it isn't running, or why it
+    /// can't be opened.
+    fn planet(&mut self, planet: &str) -> Result<usize, String> {
+        if let Some(index) = self.index(Some(planet)) {
+            return Ok(index);
+        }
+        let content = self.first().world().resource::<Content>();
+        if !content.planets.iter().any(|known| known.id == planet) {
+            return Err("no mod that loaded has it".into());
+        }
+        // Before its app is built, which takes a while.
+        if let Some(folder) = &self.folder {
+            check_world(folder, content, None, Some(planet))?;
         }
         info!("starting planet {planet}");
         let mut app = App::new();
@@ -185,6 +201,9 @@ impl Planets {
         // read: the world's are put in their place.
         app.update();
         let world = app.world_mut();
+        if let Some(WorldRefused(reason)) = world.remove_resource::<WorldRefused>() {
+            return Err(reason);
+        }
         if let (Some(ticks), Some(mut time)) = (self.time, world.get_resource_mut::<WorldTime>()) {
             time.ticks = ticks;
         }
@@ -198,19 +217,34 @@ impl Planets {
             app,
             idle: 0.0,
         });
-        self.planets.len() - 1
+        Ok(self.planets.len() - 1)
     }
 
     /// Has `joining` join the planet they're on: the one they were last
-    /// on this run, or the one their file names, or the world's first.
+    /// on this run, or the one their file names, or the world's first
+    /// (which they're told if theirs can't be opened).
     pub fn join(&mut self, joining: Joining) {
         let planet = self.on.get(&joining.id).cloned().or_else(|| {
             let folder = self.folder.as_ref()?;
             let file = defaria_server::save::player::read(folder, joining.id).ok()??;
             file.planet
         });
-        let index = match planet {
-            Some(planet) => self.planet(&planet),
+        let index = match planet.map(|planet| (self.planet(&planet), planet)) {
+            Some((Ok(index), _)) => index,
+            Some((Err(reason), planet)) => {
+                let (name, id) = (&joining.name, joining.id);
+                warn!("{name} ({id}) was on {planet}, which can't be opened: {reason}");
+                let reason = self.for_players(&reason);
+                let first = &mut self.planets[0];
+                let text = format!(
+                    "You were on {planet}, which can't be opened ({reason}), so you're on {} now",
+                    first.id
+                );
+                if let Some(mut warnings) = first.app.world_mut().get_resource_mut::<Warnings>() {
+                    warnings.tell(joining.id, text);
+                }
+                0
+            }
             None => 0,
         };
         let planet = &mut self.planets[index];
@@ -247,6 +281,9 @@ impl Planets {
             }
             planet.app.update();
         }
+        if self.refused().is_some() {
+            return;
+        }
         let seconds = delta.map_or_else(
             || {
                 (self.planets[0].app.world())
@@ -265,7 +302,9 @@ impl Planets {
             );
             self.time = world.get_resource::<WorldTime>().map(|time| time.ticks);
             for planet in std::mem::take(&mut self.loading) {
-                self.planet(&planet);
+                if let Err(reason) = self.planet(&planet) {
+                    error!("not running {planet}, which has chunk loaders: {reason}");
+                }
             }
         }
         self.move_players();
@@ -298,16 +337,33 @@ impl Planets {
         self.stopped = true;
     }
 
-    /// Hands the players who left a planet for another to that one's app.
+    /// Hands the players going to another planet to that one's app. If it
+    /// can't be opened, they stay, and are told why.
     fn move_players(&mut self) {
-        let mut departed = Vec::new();
-        for planet in &mut self.planets {
-            if let Some(mut gone) = planet.app.world_mut().get_resource_mut::<Departed>() {
-                departed.append(&mut gone.0);
+        let mut leaving = Vec::new();
+        for (from, planet) in self.planets.iter_mut().enumerate() {
+            if let Some(mut asked) = planet.app.world_mut().get_resource_mut::<Departures>() {
+                let asked = std::mem::take(&mut asked.0);
+                leaving.extend(asked.into_iter().map(|(player, to)| (from, player, to)));
             }
         }
-        for departure in departed {
-            let index = self.planet(&departure.to);
+        for (from, player, to) in leaving {
+            let index = match self.planet(&to) {
+                Ok(index) => index,
+                Err(reason) => {
+                    warn!("can't open {to}: {reason}");
+                    let reason = self.for_players(&reason);
+                    let text = format!("Can't go to {to}: {reason}");
+                    let world = self.planets[from].app.world_mut();
+                    if let Some(mut connection) = world.get_mut::<Connection>(player) {
+                        connection.send(refusal(text));
+                    }
+                    continue;
+                }
+            };
+            let Some(departure) = send_off(self.planets[from].app.world_mut(), player, to) else {
+                continue;
+            };
             let planet = &mut self.planets[index];
             let world = planet.app.world_mut();
             let id = departure.joining.id;

@@ -16,16 +16,16 @@ use bevy::{platform::collections::HashMap, prelude::*};
 
 use defaria_core::inventory::{
     Inventory, ItemStack,
-    model::{ItemData, is_unique},
+    model::is_unique,
     player::new_player,
+    saved::{restore, saved_name},
 };
 
 use crate::{
     crafting::{CraftingQueue, give_back},
     respawn_point::{CheckingRespawnPoint, RespawnElsewhere, RespawnPoint},
     save::player::{
-        self as file, ItemNames, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedLook, SavedPosition,
-        SavedStack,
+        self as file, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedLook, SavedPosition, SavedStack,
     },
     script::storage::PlayerScriptData,
     spawn::{PlaceOnGround, put_player},
@@ -35,7 +35,7 @@ use crate::{
 use defaria_core::{
     clue::ClueLog,
     content::Content,
-    fluid_container::saved_data,
+    fluid::FluidAmount,
     game_mode::GameMode,
     hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar},
     identity::PlayerId,
@@ -232,51 +232,43 @@ fn put_at(entity: &mut EntityWorldMut, position: SavedPosition) {
     put_player(entity, feet, position.flying, look);
 }
 
-/// What `saved` holds. Items that no longer exist are left out with a
-/// warning.
+/// The most copies of a unique item one saved entry may stand for: more is
+/// a mistake in a file edited by hand.
+const MAX_COPIES: u32 = 10_000;
+
+/// What `saved` holds. Items no loaded mod defines are kept as they were
+/// saved ([`restore`]), but the hotbar forgets them.
 pub fn load(saved: &PlayerFile, content: &Content) -> (Inventory, Hotbar, ActiveSlot) {
-    let names = ItemNames::new(content);
     let mut inventory = Inventory::new();
     for stack in &saved.inventory {
-        match names.item(&stack.item) {
-            // Saved, so it fitted: the limit only applies from here on.
-            Some(item) => {
-                // Each copy of a unique item is saved on its own.
-                let count = if is_unique(content, item) && stack.count > 1 {
-                    warn!(
-                        "the saved inventory has {} of unique `{}` in one entry; keeping one",
-                        stack.count, stack.item
-                    );
-                    1
-                } else {
-                    stack.count
-                };
-                let mut data = match &stack.fluid {
-                    Some(saved) => saved_data(content, item, &saved.fluid, saved.amount)
-                        .unwrap_or_else(|error| {
-                            warn!(
-                                "the saved inventory's `{}` held fluid, but {error}; it's lost",
-                                stack.item
-                            );
-                            ItemData::default()
-                        }),
-                    None => ItemData::default(),
-                };
-                if is_unique(content, item) {
-                    data.table = stack.data.clone();
-                }
-                data.wear = defaria_core::durability::loaded_wear(content, item, stack.wear);
-                inventory.add(content, ItemStack { item, data, count });
-            }
-            None => warn!(
-                "the saved inventory has `{}`, which no mod defines",
+        let fluid = stack.fluid.as_ref().map(|held| FluidAmount {
+            fluid: held.fluid.clone(),
+            amount: held.amount,
+        });
+        let (item, data) = restore(
+            content,
+            &stack.item,
+            fluid,
+            stack.data.clone(),
+            stack.wear,
+            "the saved inventory",
+        );
+        // Each copy of a unique item is saved on its own, but copies alike
+        // are counted together while its mod is gone.
+        let mut count = stack.count;
+        if is_unique(content, item) && count > MAX_COPIES {
+            warn!(
+                "the saved inventory has {count} of unique `{}`; keeping {MAX_COPIES}",
                 stack.item
-            ),
+            );
+            count = MAX_COPIES;
         }
+        // Saved, so it fitted: the limit only applies from here on.
+        inventory.add(content, ItemStack { item, data, count });
     }
     let mut hotbar = Hotbar::default();
     for (slot, name) in saved.hotbar.iter().take(HOTBAR_SLOTS).enumerate() {
-        hotbar.0[slot] = name.as_deref().and_then(|name| names.item(name));
+        hotbar.0[slot] = (name.as_deref()).and_then(|name| content.saved_item(name));
     }
     let active = ActiveSlot(saved.active_slot.min(HOTBAR_SLOTS - 1));
     (inventory, hotbar, active)
@@ -291,10 +283,9 @@ pub fn save(
     mode: GameMode,
     content: &Content,
 ) -> PlayerFile {
-    let names = ItemNames::new(content);
     let stacks = inventory.entries().iter().filter_map(|stack| {
         Some(SavedStack {
-            item: names.name(stack.item)?.to_owned(),
+            item: saved_name(content, stack)?,
             count: stack.count,
             fluid: stack.data.fluid.as_ref().map(|held| SavedFluid {
                 fluid: held.fluid.clone(),
@@ -307,7 +298,7 @@ pub fn save(
     let hotbar = hotbar
         .0
         .iter()
-        .map(|item| item.and_then(|item| names.name(item)).map(str::to_owned));
+        .map(|item| item.and_then(|item| content.saved_item_name(item)));
     PlayerFile {
         format: PLAYER_FORMAT,
         name: String::new(),
@@ -536,6 +527,30 @@ mod tests {
             .add(content, ItemStack::one(axe));
         app.update();
         assert_eq!(app.world().get::<Hotbar>(player), Some(&expected));
+    }
+
+    /// The hotbar can't name items no mod defines, so they don't fill it.
+    #[test]
+    fn missing_items_dont_go_on_the_hotbar() {
+        let mut app = app(None);
+        let player = join(&mut app, None);
+        app.world_mut()
+            .get_mut::<Hotbar>(player)
+            .unwrap()
+            .assign(3, None);
+        let before = app.world().get::<Hotbar>(player).unwrap().clone();
+        let (item, data) = restore(fixture(), "gone:gem", None, None, 0, "a test");
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        inventory.add(
+            fixture(),
+            ItemStack {
+                item,
+                data,
+                count: 2,
+            },
+        );
+        app.update();
+        assert_eq!(app.world().get::<Hotbar>(player), Some(&before));
     }
 
     #[test]
@@ -846,7 +861,7 @@ mod tests {
     }
 
     #[test]
-    fn loading_leaves_out_what_no_longer_exists() {
+    fn loading_keeps_items_no_mod_defines() {
         let content = fixture();
         let saved = PlayerFile {
             format: PLAYER_FORMAT,
@@ -884,21 +899,23 @@ mod tests {
         assert_eq!(active, ActiveSlot(HOTBAR_SLOTS - 1));
         let lamp = content.default_item("fixture:lamp").unwrap();
         assert_eq!(inventory.count(lamp), 99_999);
-        assert_eq!(inventory.entries().len(), 1);
+        assert_eq!(inventory.entries().len(), 2);
         assert_eq!(hotbar.0[..2], [None, Some(lamp)]);
+        // Saved again as it was, count and all.
+        let again = save(&inventory, &hotbar, active, GameMode::Creative, content);
+        assert_eq!(again.inventory, saved.inventory);
     }
 
-    /// A unique item saved as many in one entry (a hand-edited file) loads
-    /// as one, rather than as an entry per count.
+    /// A unique item saved as many in one entry (copies alike, counted
+    /// together while its mod was gone) loads as an entry each.
     #[test]
     fn a_unique_item_loads_one_per_entry() {
         let content = fixture();
         let saved = PlayerFile {
             inventory: vec![SavedStack {
-                item: ItemNames::new(content)
-                    .name(content.default_item("fixture:pickaxe").unwrap())
-                    .unwrap()
-                    .to_owned(),
+                item: (content.default_item("fixture:pickaxe"))
+                    .and_then(|pickaxe| content.saved_item_name(pickaxe))
+                    .unwrap(),
                 count: 5,
                 fluid: None,
                 data: None,
@@ -913,6 +930,7 @@ mod tests {
             )
         };
         let (inventory, ..) = load(&saved, content);
-        assert_eq!(inventory.entries().len(), 1);
+        assert_eq!(inventory.entries().len(), 5);
+        assert!(inventory.entries().iter().all(|stack| stack.count == 1));
     }
 }

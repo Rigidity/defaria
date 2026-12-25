@@ -31,6 +31,12 @@ pub struct RecipeProgress {
     /// with none running): what the first recipe it could start takes on
     /// its first tick, which it asks the network for. Not saved.
     pub start_cost: u64,
+    /// The recipe it was running, and how far it had got, if no loaded mod
+    /// defines it (or it isn't this machine's any more): kept, as the
+    /// machine has taken its inputs, and gone on with once one does
+    /// ([`Self::resume`]). It runs others until then.
+    #[serde(skip)]
+    pub missing: Option<(String, u32)>,
     /// What the machine runs and where, from its block: shared, so
     /// copying the progress each tick is cheap.
     /// Not sent to clients: what they show needs none of it.
@@ -62,6 +68,40 @@ impl RecipeProgress {
             spec: spec.clone(),
             ..default()
         }
+    }
+
+    /// None running again, for one that's finished what it ran.
+    pub fn clear(&mut self) {
+        *self = Self {
+            missing: self.missing.take(),
+            ..Self::of(&self.spec)
+        };
+    }
+
+    /// Runs `recipe` from `ticks` on, if it's a recipe of this machine's.
+    fn run(&mut self, recipe: &str, ticks: u32, content: &Content) -> bool {
+        let Some(found) = (content.recipe(recipe)).filter(|r| r.runs_on(&self.spec.tags)) else {
+            return false;
+        };
+        self.recipe = Some(recipe.to_owned());
+        self.total = self.spec.ticks(found);
+        self.ticks = ticks.min(self.total);
+        self.status = RecipeStatus::Running;
+        self.start_cost = 0;
+        true
+    }
+
+    /// Goes on with the recipe that was [`missing`](Self::missing), if
+    /// there is one and a loaded mod defines it again.
+    pub fn resume(&mut self, content: &Content) -> bool {
+        let Some((recipe, ticks)) = self.missing.take() else {
+            return false;
+        };
+        let runs = self.run(&recipe, ticks, content);
+        if !runs {
+            self.missing = Some((recipe, ticks));
+        }
+        runs
     }
 
     /// The energy it asks the network for on the next tick, before its
@@ -96,12 +136,20 @@ impl BlockEntityPart for RecipeProgress {
         Some(Self::of(&Arc::new(spec)))
     }
 
-    /// `{ recipe, ticks }` while one is running, `{}` otherwise.
+    /// `{ recipe, ticks }` while one is running, `{}` otherwise, and
+    /// `missing: { recipe, ticks }` with one no loaded mod defines.
     fn save(&self, _: &Content) -> Value {
-        let mut table = BTreeMap::new();
-        if let Some(recipe) = &self.recipe {
-            table.insert("recipe".to_string(), Value::Text(recipe.clone()));
-            table.insert("ticks".to_string(), Value::Int(self.ticks as i64));
+        let run = |recipe: &str, ticks: u32| {
+            BTreeMap::from([
+                ("recipe".to_string(), Value::Text(recipe.to_owned())),
+                ("ticks".to_string(), Value::Int(ticks.into())),
+            ])
+        };
+        let mut table = (self.recipe.as_ref())
+            .map(|recipe| run(recipe, self.ticks))
+            .unwrap_or_default();
+        if let Some((recipe, ticks)) = &self.missing {
+            table.insert("missing".to_string(), Value::Table(run(recipe, *ticks)));
         }
         Value::Table(table)
     }
@@ -112,20 +160,29 @@ impl BlockEntityPart for RecipeProgress {
         }
         let mut progress = Self::new(state, content)?;
         let table = value.as_table()?;
-        let Some(Value::Text(id)) = table.get("recipe") else {
-            return Some(progress);
+        let saved = |table: &BTreeMap<String, Value>| {
+            let Some(Value::Text(id)) = table.get("recipe") else {
+                return Some(None);
+            };
+            let ticks = u32::try_from(table.get("ticks")?.as_int()?).ok()?;
+            Some(Some((id.clone(), ticks)))
         };
-        match content.recipe(id) {
-            Some(recipe) if recipe.runs_on(&progress.spec.tags) => {
-                let ticks = u32::try_from(table.get("ticks")?.as_int()?).ok()?;
-                progress.recipe = Some(id.clone());
-                progress.total = progress.spec.ticks(recipe);
-                progress.ticks = ticks.min(progress.total);
-                progress.status = RecipeStatus::Running;
+        if let Some(missing) = table.get("missing") {
+            progress.missing = saved(missing.as_table()?)?;
+        }
+        let gone = saved(table)?.filter(|(recipe, ticks)| !progress.run(recipe, *ticks, content));
+        // The one kept goes first, which leaves room to keep the other.
+        if progress.recipe.is_none() {
+            progress.resume(content);
+        }
+        if let Some((id, ticks)) = gone {
+            // With another kept still, that one stays: only one can be.
+            if progress.missing.is_none() {
+                warn!("a machine was running `{id}`, which no mod that loaded has; it's kept");
+                progress.missing = Some((id, ticks));
+            } else {
+                warn!("a machine was running `{id}`, which no mod that loaded has; it's lost");
             }
-            _ => warn!(
-                "a machine was running recipe `{id}`, which isn't there any more; its inputs are lost"
-            ),
         }
         Some(progress)
     }

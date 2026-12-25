@@ -15,11 +15,10 @@ use crate::headless::{Script, run_more, settle, test_game};
 /// The first hotbar slot as the client shows it.
 fn first_slot(app: &mut App) -> ItemSlot {
     let mut slots = app.world_mut().query::<(&HotbarSlot, &ItemSlot)>();
-    *slots
-        .iter(app.world())
+    let (_, slot) = (slots.iter(app.world()))
         .find(|(slot, _)| slot.0 == 0)
-        .unwrap()
-        .1
+        .unwrap();
+    slot.clone()
 }
 
 /// The server's copy of the player's inventory, to read or change.

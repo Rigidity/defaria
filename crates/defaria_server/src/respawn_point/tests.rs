@@ -10,6 +10,7 @@ use defaria_core::{
     physics::Body,
     player::{player, start_pose},
     use_action::{Use, UseActionPlugin},
+    world::KeptVoxel,
 };
 
 use super::*;
@@ -192,6 +193,35 @@ fn a_point_whose_block_is_gone_is_forgotten_for_the_start() {
     let feet = world.get::<Body>(player).unwrap().position;
     assert_eq!(feet.xz(), start.xz(), "where players start");
     assert!(told(&mut client, "respawn point is gone"));
+}
+
+/// While the block's mod is gone they come back at the start, but it's
+/// still their point.
+#[test]
+fn a_point_no_mod_defines_is_kept() {
+    let mut app = app();
+    let (player, mut client) = spawn_player(&mut app);
+    use_block(&mut app, player, POINT, false);
+    set(&mut app, &[(POINT, BlockState::AIR)]);
+    app.world_mut()
+        .run_system_once(|map: Res<ChunkMap>, mut chunks: Query<&mut Chunk>| {
+            let (coord, local) = ChunkCoord::split(POINT);
+            let missing = KeptVoxel {
+                block: vec!["gone:bedroll".into()],
+                ..default()
+            };
+            let mut chunk = chunks.get_mut(map.get(coord).unwrap()).unwrap();
+            chunk.keep_at(local, missing);
+        })
+        .unwrap();
+    client.receive();
+    die_and_respawn(&mut app, player);
+    let world = app.world();
+    assert_eq!(world.get(player), Some(&RespawnPoint(POINT)));
+    assert!(world.get::<CheckingRespawnPoint>(player).is_none());
+    let feet = world.get::<Body>(player).unwrap().position;
+    assert_eq!(feet.xz(), start_pose().0.xz(), "where players start");
+    assert!(told(&mut client, "from a mod that isn't loaded"));
 }
 
 #[test]

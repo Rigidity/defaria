@@ -182,7 +182,7 @@ pub fn step(
     }
     let Some(recipe) = progress.recipe.as_ref().and_then(|id| content.recipe(id)) else {
         // Content changed under it; nothing to finish.
-        *progress = RecipeProgress::of(&progress.spec);
+        progress.clear();
         return false;
     };
     let ticks = progress.spec.ticks(recipe);
@@ -213,7 +213,7 @@ pub fn step(
         holdings.slots = done.slots;
         holdings.tanks = done.tanks;
         holdings.finished.push(recipe.id.clone());
-        *progress = RecipeProgress::of(&progress.spec);
+        progress.clear();
         if !start(content, progress, holdings) {
             return false;
         }
@@ -226,8 +226,12 @@ pub fn step(
 /// its inputs. Says why it can't in the status otherwise: waiting for
 /// energy if any recipe it holds the inputs for and has room for could
 /// start with more (noting what that first one takes), so it asks for
-/// it, or else waiting for room.
+/// it, or else waiting for room. One it had started, whose mod is back,
+/// goes on first.
 fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdings) -> bool {
+    if progress.resume(content) {
+        return true;
+    }
     let mut status = RecipeStatus::Idle;
     let mut cost = 0;
     for recipe in content.recipes_of(&progress.spec.tags) {

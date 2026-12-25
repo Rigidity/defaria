@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use bevy::{app::ScheduleRunnerPlugin, prelude::*, window::PresentMode};
 use defaria::{
-    Cli, DevToolsPlugin, GamePlugin, ServerThread,
+    Cli, DevToolsPlugin, ExitOnRefusal, GamePlugin, ServerThread,
     connecting::ConnectOnStart,
     dedicated,
     headless::{self, HeadlessPlugin, Script},
@@ -57,6 +57,9 @@ fn main() -> AppExit {
     match cli.world.clone() {
         Some(folder) => {
             app.insert_resource(WorldFolder(folder));
+            if cli.headless.is_some() {
+                app.insert_resource(ExitOnRefusal);
+            }
         }
         // A windowed screenshot (`cargo shot`) is of a world, in memory.
         None if cli.headless.is_none() && cli.screenshot.is_none() => {

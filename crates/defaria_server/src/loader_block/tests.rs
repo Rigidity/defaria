@@ -6,7 +6,7 @@ use defaria_core::{
     content::{Content, block, fixture},
     machine::MachineActive,
     streaming::SETTLE_TIMEOUT_FRAMES,
-    testing::temp_folder,
+    testing::{temp_folder, test_content},
     world::{ChunkCoord, ChunkMap, Voxels},
 };
 
@@ -243,6 +243,52 @@ fn a_loader_whose_block_is_gone_is_forgotten() {
     );
 }
 
+/// A loader of a mod that's gone stops loading, but is remembered, and
+/// loads again as soon as the world opens with the mod back. One that
+/// something's built over is forgotten.
+#[test]
+fn a_loader_no_mod_defines_is_remembered() {
+    let folder = temp_folder("loader-missing");
+    let with = test_content(&[(
+        "blocks/loader.json5",
+        r#"{ name: "Loader", model: "fixture:cube", textures: { all: "fixture:crate_side" },
+            loads_chunks: { radius: 1 } }"#,
+    )]);
+    let loader = with.default_state("test:loader").unwrap();
+    let other = LOADER + IVec3::X * 2;
+    let file = || {
+        let mut loaders = read(&crate::testing::planet_folder(&folder)).unwrap();
+        loaders.sort_by_key(|(pos, _)| pos.x);
+        loaders.into_iter().map(|(pos, _)| pos).collect::<Vec<_>>()
+    };
+    let exit = |mut app: App| {
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+    };
+    let mut app = app_with(with.clone(), Some(&folder), HOME, default());
+    set(&mut app, &[(LOADER, loader), (other, loader)]);
+    assert_eq!(file(), [LOADER, other]);
+    exit(app);
+
+    let mut app = self::app(Some(&folder), HOME, default());
+    until(&mut app, "stopped them", |app| {
+        app.world().resource::<LoaderBlocks>().is_empty()
+    });
+    app.update();
+    assert!(loader_entities(&mut app).is_empty());
+    // Written with one that loads, over the other.
+    set(&mut app, &[(other, block("chunk_loader"))]);
+    assert_eq!(loader_entities(&mut app), [other]);
+    assert_eq!(file(), [LOADER, other]);
+    set(&mut app, &[(other, block("stone"))]);
+    assert_eq!(file(), [LOADER]);
+    exit(app);
+
+    let mut app = app_with(with, Some(&folder), FAR, default());
+    until(&mut app, "loaded its patch", |app| running(app, LOADER));
+    assert_eq!(loader_entities(&mut app), [LOADER]);
+}
+
 /// Past the cap, a loader block is placed but doesn't load.
 #[test]
 fn loaders_past_the_cap_dont_load() {
@@ -268,6 +314,23 @@ fn loaders_past_the_cap_dont_load() {
         .run_system_once(move |world: Voxels| world.get(second))
         .unwrap();
     assert_eq!(state, Some(block("chunk_loader")));
+}
+
+/// One no loaded mod defines counts towards the cap, or the world would
+/// have more than it may once its mod is back.
+#[test]
+fn a_missing_loader_counts_towards_the_cap() {
+    let folder = temp_folder("loader-missing-cap");
+    let mut app = app(Some(&folder), HOME, LoaderBlockSettings { max: 1 });
+    app.world_mut()
+        .resource_mut::<LoaderBlocks>()
+        .missing
+        .insert(LOADER + IVec3::X, Reach::round(1));
+    set(&mut app, &[(LOADER, block("chunk_loader"))]);
+    assert!(loader_entities(&mut app).is_empty());
+    // Built where the missing one was, it takes its place.
+    set(&mut app, &[(LOADER + IVec3::X, block("chunk_loader"))]);
+    assert_eq!(loader_entities(&mut app), [LOADER + IVec3::X]);
 }
 
 /// A remembered loader whose block now reaches otherwise (its mod

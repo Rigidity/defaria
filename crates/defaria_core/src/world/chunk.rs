@@ -8,7 +8,10 @@ use crate::{
     block_entity::BlockEntityData,
     content::{BlockState, FULL_FLUID},
     light::ChunkLight,
-    world::ChunkArray,
+    world::{
+        ChunkArray,
+        kept::{Kept, KeptVoxel},
+    },
 };
 
 /// Voxels along each axis of a chunk.
@@ -66,6 +69,11 @@ pub struct Chunk {
     /// Server-only membership, including overlaps between crowns.
     #[serde(skip)]
     pub trees: Vec<TreePiece>,
+    /// What its voxels hold that no loaded mod defines, if anything (see
+    /// [`KeptVoxel`]). Not sent to clients.
+    #[serde(skip)]
+    #[reflect(ignore)]
+    kept: Option<Box<Kept>>,
 }
 
 /// A tree feature instance. The trunk of most is one upright column, even
@@ -241,6 +249,7 @@ impl Chunk {
             halves: HashMap::new(),
             damage: HashMap::new(),
             trees: Vec::new(),
+            kept: None,
         })
     }
 
@@ -255,6 +264,7 @@ impl Chunk {
             halves: HashMap::new(),
             damage: HashMap::new(),
             trees: Vec::new(),
+            kept: None,
         }
     }
 
@@ -511,6 +521,9 @@ impl Chunk {
     /// Drops the voxels, or their fluid, where they're all one value
     /// (see [`ChunkArray`]).
     pub fn compact(&mut self) -> bool {
+        if let Some(kept) = &mut self.kept {
+            kept.compact();
+        }
         let blocks = self.voxels.compact();
         self.fluid.compact() | blocks
     }
@@ -585,16 +598,41 @@ impl Chunk {
         });
     }
 
+    /// What the voxel at a chunk-local position holds that no loaded mod
+    /// defines, if anything.
+    pub fn kept_at(&self, pos: IVec3) -> Option<&KeptVoxel> {
+        self.kept.as_ref()?.get(Self::index_of(pos))
+    }
+
+    /// Keeps what the voxel at a chunk-local position holds that no loaded
+    /// mod defines, until the voxel's block is next set.
+    pub fn keep_at(&mut self, pos: IVec3, voxel: KeptVoxel) {
+        (self.kept.get_or_insert_default()).set(Self::index_of(pos), voxel);
+    }
+
+    /// Everything its voxels hold that no loaded mod defines, by voxel
+    /// index, in order.
+    pub fn kept(&self) -> impl Iterator<Item = (usize, &KeptVoxel)> + '_ {
+        self.kept.iter().flat_map(|kept| kept.iter())
+    }
+
+    fn forget_kept(&mut self, index: usize) {
+        if let Some(kept) = &mut self.kept {
+            kept.forget(index);
+        }
+    }
+
     /// Changing only a property leaves the same tree part in place.
     pub(super) fn update_state(&mut self, local: IVec3, state: BlockState) {
         self.voxels.set(Self::index_of(local), state);
     }
 
     /// Sets a voxel's block, leaving its fluid alone. Two halves it held
-    /// go.
+    /// go, as does what it held that no mod defines ([`Chunk::kept_at`]).
     pub fn set(&mut self, x: usize, y: usize, z: usize, state: BlockState) {
         let index = Self::index(x, y, z);
         self.forget_tree(index);
+        self.forget_kept(index);
         if !self.halves.is_empty() {
             self.halves.remove(&(index as u16));
         }
@@ -649,6 +687,7 @@ impl Chunk {
         let index = Self::index_of(pos);
         self.voxels.set(index, state);
         self.forget_tree(index);
+        self.forget_kept(index);
         self.halves.insert(index as u16, halves);
     }
 

@@ -10,7 +10,12 @@ mods](#tests-and-the-test-mods)) has an example of every file kind below.
 Mods load once, at startup. A broken file is logged as an error naming the
 file (and the line, for syntax errors) and left out, along with anything
 that refers to it; everything else still loads. Unknown fields are errors,
-so a misspelt key never fails silently.
+so a misspelt key never fails silently. If there were errors, the game says
+so before it opens a world, and the player can go back or play anyway.
+
+What a world has of a mod that's gone, or didn't load, is kept: its blocks are
+air and its items are "Missing item"s until the mod is back, when they're
+themselves again (see `docs/world-format.md`).
 
 `cargo content-check` loads the mods as the game does and prints every
 error, without starting the game (`--mods test-mods`, or any folder of
@@ -1488,8 +1493,8 @@ For a matcher or a rule:
   what it replaced). A wire filled into the air breaks so, and leaves
   no network.
 - It isn't checked while the block it rests on is in a chunk that isn't
-  loaded, nor when chunks load: terrain only grows plants where they
-  stand.
+  loaded, or is one no loaded mod defines, nor when chunks load: terrain
+  only grows plants where they stand.
 - With **`drops_unsupported: true`** beside its `support`, what it
   [`drops`](#drops) is left lying where it was when it loses its support.
   A survival player who mined what it rested on takes that along instead,
@@ -3032,8 +3037,8 @@ its planet by id in its `world.json5` (see `docs/world-format.md`),
 picked when it's made: for now always the first planet loaded, the base
 game's, as the new world screen doesn't offer others yet (a headless
 scenario can pick another with `planet <id>`). A mod adding a
-planet doesn't move existing worlds onto it. With no planet, the world
-is air and isn't saved. A planet (or a feature) with a mistake in it is
+planet doesn't move existing worlds onto it. With no planet, a world
+can't be played. A planet (or a feature) with a mistake in it is
 reported, naming the field, and left out.
 
 A planet also picks, by id, what a new player starts with there
@@ -4182,8 +4187,8 @@ with the player.
 }
 ```
 
-A player's stats are saved by id; one a mod no longer defines is dropped,
-and a new one starts at its `start`.
+A player's stats are saved by id; one no loaded mod defines keeps its
+value until one does, and a new one starts at its `start`.
 
 ### Hazards
 
@@ -4490,8 +4495,8 @@ runs, and editing a mod takes effect without restarting:
   which takes as long as joining the world (a few seconds at the default
   render distance). Blocks and items are saved by name, so everything
   comes back under the new content; a block or item no mod defines any
-  more is gone (see `docs/world-format.md`). "Mods reloaded" shows in
-  the chat.
+  more is missing, and kept until one does (see `docs/world-format.md`).
+  "Mods reloaded" shows in the chat.
 - Mods with new errors (a typo mid-edit) aren't used: the errors are
   logged, the first shows in the chat, and the game plays on with the
   content it had until the files are fixed. An error the mods already
@@ -4500,10 +4505,11 @@ runs, and editing a mod takes effect without restarting:
   nothing, and the world doesn't restart.
 - Mods that no longer define a block or item they did (a mod or a file
   moved away, a branch switched) reload all the same, and the chat
-  warns which ones went: the world comes back without them, for good
-  (their blocks are air, their items gone from inventories). A material
-  deleted turns the blocks and items made of it into the property's
-  default (plain stone, rather than marble).
+  warns which ones went: the world comes back with them missing (their
+  blocks are air, their items checkered "Missing item"s), and has them again
+  once they're defined again. Blocks of a deleted material look like the
+  property's default until then (plain stone, rather than marble), and
+  items of it are missing.
 
 A world kept in memory (a headless run's) has nowhere to come back
 from, so it isn't reloaded. Playing on someone else's server, its mods

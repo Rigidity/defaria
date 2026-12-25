@@ -543,7 +543,7 @@ fn parts_round_trip_through_their_saved_form() {
     tanks.0[0].fill("fixture:water", 12);
     let saved = tanks.save(content);
     assert_eq!(Tanks::load(&saved, 1, state, content), Some(tanks));
-    // A slot with an item that's gone comes back empty.
+    // A slot with an item that's gone keeps it.
     let saved = Value::Table(
         [(
             "input".to_string(),
@@ -558,7 +558,12 @@ fn parts_round_trip_through_their_saved_form() {
         .into(),
     );
     let loaded = Slots::load(&saved, Slots::VERSION, state, content).unwrap();
-    assert_eq!(loaded.total(), 0);
+    let input = loaded.group("input").unwrap().slots[0].as_ref().unwrap();
+    assert_eq!(
+        (input.item, input.count),
+        (defaria_core::content::ItemState::MISSING, 4)
+    );
+    assert_eq!(input.data.missing.as_deref(), Some("fixture:nothing"));
     // Ports and the active flag aren't saved, but worked out again.
     const { assert!(!<Ports as BlockEntityPart>::SAVED) };
     const { assert!(!<MachineActive as BlockEntityPart>::SAVED) };

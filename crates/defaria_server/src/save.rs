@@ -67,6 +67,18 @@ struct Region {
     read_only: bool,
 }
 
+/// A region whose file couldn't be read, for players to be told
+/// (`warnings`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegionTrouble {
+    /// The file's name.
+    pub file: String,
+    /// Whether the file is left as it is, so nothing in the region is
+    /// saved; if not, it was damaged and moved aside, and the region
+    /// starts over.
+    pub kept: bool,
+}
+
 /// The saved chunks of one world. See the module docs.
 #[derive(Debug)]
 pub struct WorldStore {
@@ -79,6 +91,8 @@ pub struct WorldStore {
     /// The regions with files: there when the store opened, or written
     /// since.
     on_disk: Mutex<HashSet<IVec3>>,
+    /// The regions that couldn't be read since they were last taken.
+    troubles: Mutex<Vec<RegionTrouble>>,
 }
 
 impl WorldStore {
@@ -97,7 +111,21 @@ impl WorldStore {
             table: LightTable::new(content),
             regions: default(),
             on_disk: Mutex::new(on_disk),
+            troubles: default(),
         }
+    }
+
+    /// The regions found since this was last called whose files couldn't
+    /// be read.
+    pub fn take_troubles(&self) -> Vec<RegionTrouble> {
+        std::mem::take(&mut self.troubles.lock().unwrap())
+    }
+
+    fn trouble(&self, coord: IVec3, kept: bool) {
+        self.troubles.lock().unwrap().push(RegionTrouble {
+            file: region::file_name(coord),
+            kept,
+        });
     }
 
     /// The heights (region coordinates) of the regions saved in the
@@ -170,6 +198,7 @@ impl WorldStore {
                     "can't read {} ({error}); this part of the world won't be saved",
                     path.display()
                 );
+                self.trouble(coord, true);
                 return (default(), default(), true);
             }
         };
@@ -179,6 +208,7 @@ impl WorldStore {
                  won't be saved, so it isn't lost",
                 path.display()
             );
+            self.trouble(coord, true);
             return (default(), default(), true);
         }
         match region::decode(&data) {
@@ -192,6 +222,7 @@ impl WorldStore {
                          of the world won't be saved, so they aren't lost",
                         path.display()
                     );
+                    self.trouble(coord, true);
                 }
                 let chunks = chunks
                     .into_iter()
@@ -221,8 +252,10 @@ impl WorldStore {
                 );
                 if let Err(error) = std::fs::rename(&path, &backup) {
                     error!("can't move it, so this part of the world won't be saved: {error}");
+                    self.trouble(coord, true);
                     return (default(), default(), true);
                 }
+                self.trouble(coord, false);
                 default()
             }
         }
@@ -537,6 +570,12 @@ mod tests {
         let store = WorldStore::new(Some(&folder), fixture());
         assert_eq!(store.load(IVec3::ZERO).map(|(chunk, _)| chunk), None);
         assert!(folder.join("regions/r.0.0.0.dfr.broken").exists());
+        let trouble = |kept| RegionTrouble {
+            file: "r.0.0.0.dfr".into(),
+            kept,
+        };
+        assert_eq!(store.take_troubles(), [trouble(false)]);
+        assert_eq!(store.take_troubles(), [], "told once");
         // Damaged again: the first backup is kept.
         std::fs::write(&path, b"more garbage").unwrap();
         let store = WorldStore::new(Some(&folder), fixture());
@@ -623,6 +662,7 @@ mod tests {
             Some(chunk_with(sand()))
         );
         assert_eq!(store.flush(), 0);
+        assert!(matches!(&store.take_troubles()[..], [region] if region.kept));
         assert_eq!(std::fs::read(&path).unwrap(), newer);
         assert!(!folder.join("regions/r.0.0.0.dfr.broken").exists());
         // Saves to it stay in memory: it isn't forgotten while they're there.
@@ -652,6 +692,7 @@ mod tests {
 
         let store = WorldStore::new(Some(&folder), fixture());
         assert_eq!(store.load(IVec3::ZERO).map(|(chunk, _)| chunk), None);
+        assert!(matches!(&store.take_troubles()[..], [region] if region.kept));
         store.save(IVec3::ZERO, chunk_with(sand()), 0);
         assert_eq!(store.flush(), 0);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -679,6 +720,7 @@ mod tests {
             Some(chunk_with(block("lamp")))
         );
         assert_eq!(store.load(a).map(|(chunk, _)| chunk), None);
+        assert!(matches!(&store.take_troubles()[..], [region] if region.kept));
         store.save(a, chunk_with(sand()), 0);
         assert_eq!(store.flush(), 0);
         assert_eq!(std::fs::read(&path).unwrap(), newer);

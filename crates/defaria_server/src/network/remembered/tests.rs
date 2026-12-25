@@ -22,8 +22,8 @@ use defaria_core::{
     content::{block, fixture},
     machine::MachineActive,
     streaming::SETTLE_TIMEOUT_FRAMES,
-    testing::temp_folder,
-    world::{ChunkMap, Voxels},
+    testing::{temp_folder, test_content},
+    world::Voxels,
 };
 
 #[test]
@@ -40,11 +40,14 @@ fn the_file_is_written_and_read_back() {
         joined: vec![IVec3::new(4, -1, 0)],
         fluid: vec![(
             IVec3::new(0, -100, 1_000_000),
-            vec![FluidAmount {
-                fluid: "fixture:water".into(),
-                amount: 1234,
-            }],
+            [("fixture:water", 1234), ("gone:slime", 56)]
+                .map(|(fluid, amount)| FluidAmount {
+                    fluid: fluid.into(),
+                    amount,
+                })
+                .into(),
         )],
+        gone: vec![(IVec3::new(2, 2, 3), "gone:pipe[metal=gone:tin]".into())],
     };
     write(&folder, &saved, content).unwrap();
     let mut back = read(&folder, content).unwrap();
@@ -83,7 +86,11 @@ const Z: i32 = 10;
 const FAR: Vec3 = Vec3::new(8.0, 40.0, -16.0 * 100.0);
 
 fn app(folder: Option<&Path>, home: Vec3) -> App {
-    let mut app = world_app(fixture().clone())
+    app_with(fixture().clone(), folder, home)
+}
+
+fn app_with(content: Content, folder: Option<&Path>, home: Vec3) -> App {
+    let mut app = world_app(content)
         .plugins((
             BlockEntityPlugin,
             ConnectionsPlugin,
@@ -254,6 +261,134 @@ fn a_pipe_line_keeps_its_volume_through_its_middle_unloading() {
     move_loader(&mut app, middle.as_vec3());
     ticks(&mut app, 10);
     assert_eq!(water(&mut app), Some(99_999));
+}
+
+/// Pipes of a mod that's gone for a while are remembered all the same:
+/// with it back, their network holds what it held, not that and their own
+/// copies of it too. One that something was built over isn't.
+#[test]
+fn pipes_no_mod_defines_come_back_with_their_water() {
+    missing_pipes_come_back("remembered-gone", "wire", 12);
+}
+
+/// The same with a block that's no conduit where one was.
+#[test]
+fn a_wall_built_over_a_missing_pipe_takes_its_place() {
+    missing_pipes_come_back("remembered-gone-wall", "stone", 11);
+}
+
+/// A pipe built where a missing one was doesn't get what its network
+/// held.
+#[test]
+fn a_pipe_built_over_a_missing_one_leaves_its_water() {
+    missing_pipes_come_back("remembered-gone-pipe", "pipe", 12);
+}
+
+fn missing_pipes_come_back(name: &str, built_over: &str, conduits: usize) {
+    let folder = temp_folder(name);
+    let with = test_content(&[(
+        "blocks/pipe.json5",
+        r#"{
+            name: "Pipe", model: "fixture:cube", textures: { all: "fixture:crate_side" },
+            properties: { connect: { connections: true } },
+            conduit: { network: "fixture:fluid", capacity: 0.5, throughput: 1 },
+        }"#,
+    )]);
+    let pipe = with.default_state("test:pipe").unwrap();
+    let line = |x: i32| IVec3::new(x, 40, Z);
+    let water = |app: &mut App| held_in_pipes(app.world_mut()).get("fixture:water").copied();
+    let exit = |mut app: App| {
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+    };
+    let mut app = app_with(with.clone(), Some(&folder), HOME);
+    let mut voxels: Vec<_> = (2..=13).map(|x| (line(x), pipe)).collect();
+    voxels.extend((2..=13).map(|x| (line(x) - IVec3::Y, block("stone"))));
+    set(&mut app, &voxels);
+    let id = app.world().resource::<Networks>().at(line(2)).unwrap();
+    app.world_mut()
+        .resource_mut::<crate::network::NetworkMap<crate::fluid_network::FluidNet>>()
+        .get_mut(id)
+        .add("fixture:water", 5000);
+    exit(app);
+
+    // Without them, with their chunk changed so it's saved again, then
+    // without it ever loading.
+    let mut app = self::app(Some(&folder), HOME);
+    assert_eq!(app.world().resource::<Networks>().at(line(2)), None);
+    set(&mut app, &[(IVec3::new(5, 42, Z), block("stone"))]);
+    ticks(&mut app, 5);
+    exit(app);
+    let mut app = self::app(Some(&folder), FAR);
+    assert!(!loaded(&app, line(2)));
+    ticks(&mut app, 5);
+    exit(app);
+    // One built over: that their water is saved at, on another network now.
+    let mut app = self::app(Some(&folder), HOME);
+    set(&mut app, &[(line(2), block(built_over))]);
+    ticks(&mut app, 5);
+    let nets =
+        (app.world()).resource::<crate::network::NetworkMap<crate::fluid_network::FluidNet>>();
+    assert!(nets.iter().all(|(_, net)| net.total() == 0));
+    assert_eq!(water(&mut app), Some(5000), "still remembered");
+    exit(app);
+    let saved = read(&crate::testing::planet_folder(&folder), &with).unwrap();
+
+    let mut app = app_with(with, Some(&folder), HOME);
+    ticks(&mut app, 10);
+    let network = app.world().resource::<Networks>().at(line(3)).unwrap();
+    let nets = app
+        .world()
+        .resource::<crate::network::NetworkMap<crate::fluid_network::FluidNet>>();
+    assert_eq!(nets.get(network).unwrap().total(), 5000);
+    assert!(remembered(&app).fluid.is_empty());
+    assert_eq!(water(&mut app), Some(5000), "and nowhere else");
+    assert_eq!(saved.conduits.len(), conduits);
+}
+
+/// What a network of a missing mod's conduits held moves off one that's
+/// built over: to the nearest left of the same block, or else to one that
+/// may have been on the network with it, and it's lost only with the last.
+#[test]
+fn what_missing_conduits_held_moves_off_those_built_over() {
+    let line = |x: i32| IVec3::new(x, 40, Z);
+    let held = vec![FluidAmount {
+        fluid: "fixture:water".into(),
+        amount: 5000,
+    }];
+    let gone: Vec<(IVec3, String)> = [
+        (0, "gone:pipe[up=true]"),
+        (1, "gone:pipe"),
+        (2, "gone:wire"),
+        (3, "gone:pipe"),
+        // Of another line.
+        (9, "gone:pipe"),
+    ]
+    .map(|(x, name)| (line(x), name.to_owned()))
+    .into();
+    let after = |built_over: &[i32], pipe: Option<i32>| {
+        let mut remembered = RememberedConduits {
+            gone: gone.clone(),
+            fluid: vec![(line(0), held.clone())],
+            ..default()
+        };
+        remembered.drop_gone(
+            |pos| !built_over.contains(&pos.x),
+            |pos| Some(pos.x) == pipe,
+        );
+        assert_eq!(remembered.gone.len(), gone.len() - built_over.len());
+        remembered.fluid.first().map(|(pos, now)| {
+            assert_eq!(*now, held);
+            pos.x
+        })
+    };
+    assert_eq!(after(&[], None), Some(0));
+    assert_eq!(after(&[3], None), Some(0));
+    assert_eq!(after(&[0], None), Some(1));
+    assert_eq!(after(&[0, 1], None), Some(2), "whatever's left beside it");
+    assert_eq!(after(&[0, 1, 2], None), Some(3));
+    assert_eq!(after(&[0, 1, 2, 3], None), None, "not another line's");
+    assert_eq!(after(&[0, 1, 2, 3], Some(4)), Some(4), "a pipe of now's");
 }
 
 /// Breaking a remembered stretch, once its chunk has loaded, splits the

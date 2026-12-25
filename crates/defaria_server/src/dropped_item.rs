@@ -215,7 +215,7 @@ fn throw(
             let ClientMessage::Drop(stack) = message else {
                 continue;
             };
-            if stack.count == 0 || content.item_state(stack.item).is_none() {
+            if stack.count == 0 {
                 continue;
             }
             let creative = mode.copied().unwrap_or_default().is_creative();
@@ -224,7 +224,7 @@ fn throw(
                 let count = stack.count.min(had);
                 inventory.remove_kind(stack, count);
                 count
-            } else if creative {
+            } else if creative && content.item_state(stack.item).is_some() {
                 stack.count
             } else {
                 continue;
@@ -419,7 +419,7 @@ fn save(content: &Content, at: DVec3, item: &DroppedItem) -> Option<Value> {
 }
 
 /// An item from its saved form, and where it is; `None` (with a warning)
-/// for one that can't be read or whose item no mod defines.
+/// for one that can't be read.
 fn load(content: &Content, data: &Value) -> Option<(DroppedItem, DVec3)> {
     let Value::Table(table) = data else {
         warn!("dropped a saved item that isn't a table");
@@ -444,7 +444,7 @@ fn load(content: &Content, data: &Value) -> Option<(DroppedItem, DVec3)> {
         return None;
     };
     let Some(stack) = stack else {
-        warn!("dropped a saved item there are none of, or that no mod defines");
+        warn!("dropped a saved item there are none of");
         return None;
     };
     let age = table.get("age").and_then(float).unwrap_or(0.0) as f32;

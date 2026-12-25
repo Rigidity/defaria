@@ -34,6 +34,7 @@ mod player_save;
 mod prediction;
 mod quests;
 mod recipe_book;
+mod refused;
 mod respawn_point;
 mod script;
 mod script_channel;

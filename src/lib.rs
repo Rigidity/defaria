@@ -27,7 +27,9 @@ pub mod quic;
 pub mod server;
 
 pub use devtools::{Cli, DevToolsPlugin, ScreenshotMode};
-pub use integrated::{IntegratedServer, IntegratedServerPlugin, ServerThread, StepServer};
+pub use integrated::{
+    ExitOnRefusal, IntegratedServer, IntegratedServerPlugin, ServerThread, StepServer,
+};
 
 use bevy::prelude::*;
 
@@ -186,6 +188,7 @@ impl Plugin for ServerPlugin {
             .add_plugins(defaria_server::recipe_knowledge::RecipeKnowledgePlugin)
             .add_plugins(defaria_server::weather::WeatherPlugin)
             .add_plugins(defaria_server::far::FarPlugin)
-            .add_plugins(defaria_server::planet::PlanetPlugin);
+            .add_plugins(defaria_server::planet::PlanetPlugin)
+            .add_plugins(defaria_server::warnings::WarningsPlugin);
     }
 }

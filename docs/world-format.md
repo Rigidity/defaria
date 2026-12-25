@@ -54,10 +54,18 @@ The code is in `crates/defaria_core/src/save.rs` (folders and `world.json5`),
 `crates/defaria_server/src/save/chunk.rs` and `crates/defaria_server/src/save/player.rs`; the
 data folder's files in `src/identity.rs` and `src/mod_transfer.rs`. Every format here has a version
 number. When a format changes, bump its version and keep reading the old one. A build that finds a
-version newer than it knows leaves the file alone: a newer `world.json5` means
-the world is played without saving; a newer region file or chunk means that
-region is played (generated afresh) but never written. A region file the game
-can't read at all is treated the same way.
+version newer than it knows leaves the file alone: a newer region file or
+chunk means that region is played (generated afresh) but never written, and a
+region file the game can't read at all is treated the same way. Players are
+told of both in chat (`crates/defaria_server/src/warnings.rs`).
+
+A world that can't be opened isn't played at all, and nothing in its folder
+is written: one whose `world.json5` can't be read, is of a newer format, was
+made by a newer generator or names a planet no loaded mod has, or whose
+folder can't be written to. The menu says why, and a dedicated server prints
+it and exits with an error (`save::check_world`). It's the same for one of
+its planets (`planet.json5`): a player who'd go there stays where they are
+and is told why, and one saved there starts on the world's first planet.
 
 ## `world.json5`
 
@@ -95,12 +103,12 @@ plateaus, and version 5 biomes' own features):
 the world keeps generating as that version did, so a change to how
 planets generate doesn't leave seams where saved land meets new. A
 world with no `generator` (of an older format) was made by version 1.
-A world made by a newer generator than the build's is played without
-being saved. Format 5 names the world's planet, `planet`, picked when it's made: the
+A world made by a newer generator than the build's isn't opened. Format 5
+names the world's planet, `planet`, picked when it's made: the
 world is generated, lit and timed by it whatever planets other mods add.
 A world with no `planet` (of an older format) is put on the first planet
-loaded, and keeps it. A world naming a planet no loaded mod has is
-played without being saved. Format 4 keeps the sea's balance, `sea`: what the world's sea has taken
+loaded, and keeps it. A world naming a planet no loaded mod has isn't
+opened. Format 4 keeps the sea's balance, `sea`: what the world's sea has taken
 in (fluid poured into it) less what it's given (to a cut breached from
 it, a pump), in thousandths of a block (`fluid::SeaBalance`). It moves
 the sea's level, spread over its planet's `sea.area`, so fluid is never
@@ -174,8 +182,8 @@ the planet's `sea.area`. A planet with none (one not yet played) has
 its sea where the planet puts it. `weather` is how hard it's raining,
 `rain`, and the world's time that changes next, `until` (see format 7
 of `world.json5`); a planet without it starts dry. A folder whose file
-names another planet, or is of a newer format, isn't played as it is:
-the world is played without saving. The code is in
+names another planet, or is of a newer format, isn't opened: nobody can
+go to that planet, and nothing in the folder is written. The code is in
 `crates/defaria_core/src/save.rs`.
 
 ## `planets/<planet>/built.json5`
@@ -204,8 +212,8 @@ Where the planet's chunk loader blocks (blocks with `loads_chunks`) are,
 so their chunks load as the world opens (and the planet with them), before anyone goes near. There's
 no file until one is placed. It's written (through `loaders.json5.tmp`)
 whenever a loader is placed or broken, or one that loads `while_active`
-starts or stops, and lists only those that load:
-at most 16 on a planet.
+starts or stops, and lists only those that load, and those that did
+whose block no loaded mod defines: at most 16 on a planet.
 
 ```json5
 {
@@ -222,7 +230,8 @@ at most 16 on a planet.
 
 When a listed loader's chunk loads, the block there is checked: if it
 isn't a chunk loader (the file and the chunk disagree), the loader is
-dropped and the file written without it; if its block reaches otherwise
+dropped and the file written without it, unless it's a block no loaded mod
+defines, which stays in the file but loads nothing until one does; if its block reaches otherwise
 now, the file takes the block's. A file the server can't read, or of a
 newer format, loads no loaders, and is written over once one is placed
 or broken. The code is in `crates/defaria_server/src/loader_block.rs`.
@@ -257,8 +266,13 @@ copy of its share in its block entity (`pipe`, below) is dropped as its
 chunk loads if the pipe is remembered, since its network has the
 fluid; a pipe the file doesn't list gives its copy to its network. A
 state that isn't there any more is read as its block's default, or left
-out if it's no longer a conduit. A file the server can't read, or of a
-newer format, is ignored (the networks are built from the chunks as
+out if it's no longer a conduit; one of a material no loaded mod defines
+is read and written back as its block's default one until its chunk loads
+with that mod; one no loaded mod defines is on no
+network, but stays in the file until something is put in its place, so
+its network has what it held once a mod defines it again. If that's the
+conduit its fluid is saved at, the fluid moves to the nearest left, or is lost with the last. A
+file the server can't read, or of a newer format, is ignored (the networks are built from the chunks as
 they load, as if it weren't there) and written over at the next save.
 The code is in `crates/defaria_server/src/network/remembered.rs`.
 
@@ -302,7 +316,7 @@ player and on any server.
   ],
   // Their stats, by id: how much of each they have: `health`, and those
   // mods define (`stats/`) by their ids. One left out is at its `start`
-  // (health is full); one no mod defines any more is dropped. At no health
+  // (health is full); one no mod defines any more is kept, and saved again. At no health
   // they're dead, and join dead.
   stats: { health: 65, "defaria:hunger": 40 },
   // What each mod's scripts keep for them (`player.data`), by mod id: a
@@ -339,8 +353,8 @@ by weight. A unique item (see `docs/modding.md`) is listed once per copy. A
 fluid container holding fluid has `fluid`: the fluid's block id and how much,
 in thousandths of a block, as chunks count fluid; containers holding
 different amounts are listed apart. Fluid an item can't hold any more (it
-isn't a container now, the fluid is gone, or it's more than it holds) is
-dropped with a warning, the container kept. A worn tool has `wear`: how
+isn't a container now, or it's more than it holds) is dropped with a
+warning, the container kept. A worn tool has `wear`: how
 many thousandths of its durability it has spent (left out for a new one); read
 back, it's kept below the tool's durability, and dropped for an item that
 no longer wears. The
@@ -349,8 +363,15 @@ something the inventory has none of.
 
 Items are saved by name, like blocks in chunks: the item's id, then its
 property values in brackets, sorted by property name, if it has any. An item
-no mod defines any more is left out when the file is read (with a warning); one
-whose properties changed comes back in its default state.
+no loaded mod defines is kept: it's read as a missing item, which can be moved
+and thrown but not used, and written back under the name it had, with its count,
+`fluid`, `wear` and `data`, so it's itself again once a mod defines it. So is
+one of a material no mod defines, and a container of a fluid none does. One
+whose other properties changed comes back in its default state. Missing
+items of a unique kind that are alike are listed once, with how many. A
+hotbar slot that names a missing item is emptied. This holds
+wherever items are saved: players' files, machines' and crates' slots,
+graves, dropped items and items in tubes.
 
 Each player's is written when they leave, every 30 seconds while they
 play and when the server stops, to `<id>.json5.tmp` and then renamed over
@@ -375,7 +396,7 @@ what the quest asks for now counts as all of it. Format 10 added a tool's
 `wear`, and format 11 `recipes`; an earlier file's player has carried
 nothing, and knows what their inventory opens once they join. An item
 or recipe no mod defines any more is kept, and counts again if the mod
-does. Format 12 added `clues`; an earlier file's player has found none.
+does. So is the value of a stat none does. Format 12 added `clues`; an earlier file's player has found none.
 A clue no mod defines any more is kept, unseen, and comes back if the
 mod does. Format 13 added `planet` and `respawn_planet`; an earlier
 file's are the planet the world starts on. A player sent to another
@@ -657,8 +678,8 @@ player's file), `count`, `age` in seconds, and for a fluid container
 holding something, `fluid` (the fluid's block id) and `amount` (in
 thousandths of a block), for a worn tool `wear` and for a unique item
 whose data a script changed `data` (both as in a player's file). One
-that can't be read, or whose item no mod
-defines, is dropped with a warning. An
+that can't be read is dropped with a warning; one whose item no mod
+defines is kept, as in a player's file. An
 item in a tube (`carried`) is a table of the same but `count` (it's
 always one), `pos` and `age`, with the voxel of its tube (`tube`), the
 one it came from (`behind`), how far through it is (`along`) and where
@@ -686,16 +707,17 @@ and leaves are treated as placed. Leaf timers are rebuilt on load.
 "Mining" in `docs/modding.md`): a share of its hardness, of 65535, which
 would break it, so it holds if a mod changes how hard the block is. Entries
 are in increasing index order. One in a voxel whose block no mod defines
-any more goes with it. Format 10 added it.
+any more is lost, though the block is kept. Format 10 added it.
 
 A **block entity** is data a voxel keeps beyond its block state (see
 `docs/modding.md`). Entries are in increasing index order. Each has
 *parts*, one per feature that adds one (the block's plain `data` is the
 part `data`), sorted by key, each with the version of its own form, so a
 feature can change how it saves without the chunk format changing. When
-loading, an entry whose kind no mod defines any more is dropped, as is one
-whose voxel isn't that block any more, or whose block no longer has a
-block entity; a part no feature adds is dropped, and one at a version its
+loading, an entry whose block no mod defines any more is kept with the
+block (see the palette, below), and one whose voxel isn't that block any
+more, or whose block no longer has a block entity, is dropped; a part no
+feature adds is dropped, and one at a version its
 feature can't read starts over from the block's defaults. A voxel whose
 block has a block entity but that has no entry gets a new one.
 
@@ -744,9 +766,10 @@ fluid (divided by capacity) in `pipe`: when the chunk loads, a pipe
 `conduits.json5` lists drops its copy, and one it doesn't gives what it
 holds to its network; either way it's emptied. A machine's ports and whether it's working aren't saved: they're worked
 out from the voxel's state. A tank or slot group the block doesn't have
-any more is dropped, as are slots past a group's count and items that no
-longer exist. A running recipe that doesn't exist any more is dropped, and
-the inputs it took with it.
+any more is dropped, as are slots past a group's count; items no mod defines
+are kept. A running recipe no loaded mod defines is kept beside what the
+machine runs next, as `missing: { recipe, ticks }`, since it has taken its
+inputs, and goes on once a mod defines it again.
 
 A voxel holds a fluid (a block with `fluid` set, such as water) in a layer
 of its own, beside its block: a voxel of water alone is air with water in
@@ -754,9 +777,10 @@ it, and a slab in a pond is the slab with half a block of water. The
 fluid's amount is in thousandths of a block. Most fluid is full, so only
 the voxels that aren't are listed, in increasing index order; a voxel
 with fluid that isn't listed holds a full block of it. A listed voxel
-with no fluid is an error. On loading, a fluid that's gone (its mod was
-removed, or it isn't a fluid any more) is dropped from every voxel it
-was in, a voxel's fluid is cut to the room its block leaves now
+with no fluid is an error. On loading, a fluid no mod defines any more is
+kept as blocks are (below), unless another flows into the voxel, one that
+isn't a fluid any more is dropped from every voxel it was in, a voxel's
+fluid is cut to the room its block leaves now
 (`fluid_room`), and dropped where that's none, and a block that's become
 a fluid is air holding a full voxel of it.
 
@@ -769,8 +793,15 @@ values in the block's property order (sorted by name) if it has any, as in
 `defaria:lamp` and `defaria:log[axis=x,wood=defaria:birch]`. A material
 property's value is the material's id, or `none`. Air is `air`. Names, rather than the game's internal
 state numbers, keep saves valid when mods are added, removed or reordered. When
-loading, a block that no longer exists becomes air, and a state whose
-properties changed becomes its block's default state.
+loading, a state whose properties changed becomes its block's default state.
+
+A block no loaded mod defines is air while the world is played, and one of
+a material none does is of its block's default one, but the chunk keeps its
+name and its block entity (`crates/defaria_core/src/world/kept.rs`) and is
+saved with them where they were, so it's back once a mod defines it. What
+changes of the rest of its state meanwhile (which way it faces) is saved in
+the name. A block put in its place, or breaking what shows there, takes it
+for good. Its scheduled ticks and damage aren't kept.
 
 A voxel holding two halves (a double slab, see "Halves" in
 `docs/modding.md`) is saved as the engine's `combined` state for the
@@ -778,9 +809,9 @@ axis they split it along (`combined[axis=y]`), and its two halves are
 listed after the voxels, in increasing index order: each by its
 palette entry, the one on the low side (west, down or north) first.
 The palette has the halves' names whether or not a voxel of the chunk is
-one alone. When loading, each half is read as above; if one is gone (it
-became air) the voxel keeps the other, and if the two don't fit together
-any more it keeps the first. A `combined` voxel with no halves listed is
+one alone. When loading, each half is read as above; if no mod defines one
+the voxel shows the other alone, and both are kept as above, and if the
+two don't fit together any more it keeps the first. A `combined` voxel with no halves listed is
 air.
 
 An all-air or all-dirt chunk takes about 15 bytes and a chunk of hillside a

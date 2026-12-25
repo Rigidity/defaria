@@ -22,8 +22,8 @@
 //! Content that no longer defines a block or item the old content did (a
 //! mod moved away, a file renamed, a branch switched) is put in place,
 //! but the chat warns which ones went: the world comes back without them,
-//! for good. (Watching is for modders' dev builds, where that's what they
-//! asked for.)
+//! until they're defined again (`world::KeptVoxel`, `ItemState::MISSING`).
+//! (Watching is for modders' dev builds, where that's what they asked for.)
 //!
 //! What isn't put in place, and why, is said in the chat:
 //!
@@ -97,7 +97,8 @@ pub struct ReloadWith {
     pub content: Content,
     pub folder: Option<WorldFolder>,
     /// The ids of the blocks and items the world had that the content
-    /// doesn't define: it comes back without them.
+    /// doesn't define: it comes back without them (they're kept in its
+    /// save).
     pub removed: Vec<String>,
 }
 
@@ -293,13 +294,13 @@ fn restart_with_new_content(world: &mut World) {
     }
 }
 
-/// The chat's warning that `removed` (some ids) went from the world.
+/// The chat's warning that `removed` (some ids) are missing from the world.
 fn removed_warning(removed: &[String]) -> String {
     let mut names = removed[..removed.len().min(NAMED)].join(", ");
     if removed.len() > NAMED {
         names += &format!(" and {} more", removed.len() - NAMED);
     }
-    format!("No mod defines {names} any more: they're gone from this world")
+    format!("No mod defines {names} any more: they're missing from this world until one does")
 }
 
 /// At the menu after all (the player left as the mods reloaded): the
@@ -359,11 +360,11 @@ mod tests {
         let ids = |n: usize| (1..=n).map(|i| format!("m:b{i}")).collect::<Vec<_>>();
         assert_eq!(
             removed_warning(&ids(1)),
-            "No mod defines m:b1 any more: they're gone from this world"
+            "No mod defines m:b1 any more: they're missing from this world until one does"
         );
         assert_eq!(
             removed_warning(&ids(5)),
-            "No mod defines m:b1, m:b2, m:b3 and 2 more any more: they're gone from this world"
+            "No mod defines m:b1, m:b2, m:b3 and 2 more any more: they're missing from this world until one does"
         );
     }
 

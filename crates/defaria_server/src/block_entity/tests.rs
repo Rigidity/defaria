@@ -352,10 +352,11 @@ fn block_entities_round_trip_through_the_save() {
     assert_eq!(saved(&chunk, &names), chunk);
 }
 
-/// A block entity whose kind no mod defines any more is dropped on load,
-/// as is one whose voxel isn't its block.
+/// A block entity whose kind no mod defines any more is kept with its
+/// block, out of the world, and one whose voxel isn't its block is
+/// dropped.
 #[test]
-fn unknown_kinds_are_dropped() {
+fn unknown_kinds_are_kept_out_of_the_world() {
     let names = StateNames::new(content());
     let pos = IVec3::new(4, 5, 6);
     let mut chunk = Chunk::default();
@@ -363,11 +364,13 @@ fn unknown_kinds_are_dropped() {
     chunk.set_block_entity_at(pos, counter_data(1));
     let blob = encode(&chunk, 0, &names);
 
-    // Without mod `test`: the block is air, and its data's gone.
+    // Without mod `test`: the block is air, and its data's beside it.
     let without = StateNames::new(defaria_core::content::fixture());
     let (loaded, _) = decode(&blob, &without).unwrap();
     assert_eq!(loaded.at(pos), BlockState::AIR);
     assert_eq!(loaded.block_entities().count(), 0);
+    let kept = loaded.kept_at(pos).and_then(|kept| kept.entity.clone());
+    assert_eq!(kept, Some(counter_data(1)));
 
     // Data for a voxel of another block.
     let mut wrong = Chunk::default();

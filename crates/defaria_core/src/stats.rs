@@ -70,6 +70,10 @@ pub struct Stats {
     health: Stat,
     /// The mods' stats, by id.
     others: BTreeMap<String, Stat>,
+    /// The saved values of stats no loaded mod defines, by id, to save
+    /// again. Only the server has them.
+    #[serde(skip)]
+    missing: BTreeMap<String, f32>,
 }
 
 impl Stats {
@@ -88,6 +92,7 @@ impl Stats {
                     (kind.id.clone(), stat)
                 })
                 .collect(),
+            missing: BTreeMap::new(),
         }
     }
 
@@ -135,21 +140,24 @@ impl Stats {
     /// The stats `content` defines with these values, saved
     /// (`players/<id>.json5`): each saved at its value, kept within its
     /// most; those not saved as a new player's, and those no mod defines
-    /// now dropped.
+    /// now kept aside, for [`Self::values`].
     pub fn with_values(values: &BTreeMap<String, f32>, content: &Content) -> Self {
         let mut stats = Self::new(content);
         for (id, &value) in values {
             if let Some(stat) = stats.get_mut(id) {
                 stat.set_saved(value);
+            } else {
+                stats.missing.insert(id.clone(), value);
             }
         }
         stats
     }
 
-    /// Each stat's value, to save.
+    /// Each stat's value, to save, those no mod defines included.
     pub fn values(&self) -> BTreeMap<String, f32> {
         (self.iter())
             .map(|(id, stat)| (id.to_string(), stat.value))
+            .chain((self.missing.iter()).map(|(id, value)| (id.clone(), *value)))
             .collect()
     }
 }
@@ -213,7 +221,7 @@ mod tests {
 
     /// Saved values load kept within their most, a value that isn't a
     /// number loads full, a stat not saved starts full, and one no mod
-    /// defines is dropped.
+    /// defines is no stat of theirs, but is saved again.
     #[test]
     fn saved_values_round_trip_within_their_most() {
         let content = fixture();
@@ -226,7 +234,9 @@ mod tests {
             assert_eq!(Stats::with_values(&values, content).health(), loaded);
         }
         let gone = BTreeMap::from([("gone:thirst".to_string(), 3.0)]);
-        assert_eq!(Stats::with_values(&gone, content), Stats::new(content));
+        let without = Stats::with_values(&gone, content);
+        assert!(without.iter().eq(Stats::new(content).iter()));
+        assert_eq!(without.values().get("gone:thirst"), Some(&3.0));
         assert_eq!(
             Stats::with_values(&BTreeMap::new(), content),
             Stats::new(content)
