@@ -69,6 +69,12 @@ pub struct Frozen {
 pub struct FrozenChunks(HashSet<IVec3>);
 
 impl FrozenChunks {
+    /// These chunks frozen, for tests.
+    #[cfg(test)]
+    pub(crate) fn of(chunks: impl IntoIterator<Item = IVec3>) -> Self {
+        Self(chunks.into_iter().collect())
+    }
+
     pub fn contains(&self, coord: IVec3) -> bool {
         self.0.contains(&coord)
     }

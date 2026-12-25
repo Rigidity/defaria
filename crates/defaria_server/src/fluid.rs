@@ -48,6 +48,7 @@
 
 pub mod evaporation;
 pub mod flow;
+pub mod puddle;
 pub mod quiet;
 pub mod rain;
 
