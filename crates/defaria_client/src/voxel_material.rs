@@ -585,6 +585,14 @@ mod tests {
             "return vec2<f32>(dot(position, across(normal)), -position.y);",
             "local.y = local.y * f32(field(words, HEIGHT)) / HEIGHT_STEPS;",
             "let position = voxel + local;",
+            // Backs and fluids a hair farther than they are, so what's in
+            // the same plane wins. (Reversed depth: smaller is farther.)
+            "const BACK_DEPTH_BIAS: f32 = 2e-5;",
+            "const FLUID_DEPTH_BIAS: f32 = 1e-4;",
+            "const FLUID_DEPTH_GAP: f32 = 2e-3;",
+            "let fluid = FLUID_DEPTH_BIAS + FLUID_DEPTH_GAP / max(out.position.w, 0.1);",
+            "let bias = select(0.0, BACK_DEPTH_BIAS, back) + select(0.0, fluid, wrapped);",
+            "out.position.z = out.position.z * (1.0 - bias);",
             "out.world_normal = mesh_normal_local_to_world(select(normal, -normal, back), vertex.instance_index);",
             "out.uv = select(vec2<f32>(model.w, faces[face].v[corner]), uv_at(normal, position * scale), wrapped);",
             "out.light = unpack4x8unorm(field(words, LIGHT)) * MAX_LIGHT;",

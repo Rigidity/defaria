@@ -161,6 +161,15 @@ const OCCLUDED: f32 = 0.3;
 // slab's side beside water or lava) wins the depth test instead of
 // flickering with it.
 const BACK_DEPTH_BIAS: f32 = 2e-5;
+// So is every face of a fluid, front and back: its surface stands at a
+// sixteenth of a block, as the tops of flat models do (a stone lying in a
+// film of oil, a slab in a pond), and its sides are in the plane of its
+// block's own. The block's face wins, near and far. Up close that's less
+// than positions are rounded by, thousands of blocks from the world's
+// middle, so they're farther by at least a gap in blocks too, far less than
+// from one of a fluid's heights to the next.
+const FLUID_DEPTH_BIAS: f32 = 1e-4;
+const FLUID_DEPTH_GAP: f32 = 2e-3;
 // The fragment stage's flags: a fluid face's texture coordinates wrap
 // every block, and a flowing one's move.
 const WRAPS: u32 = 1u;
@@ -255,10 +264,10 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     let world_from_local = get_world_from_local(vertex.instance_index);
     let world_position = mesh_position_local_to_world(world_from_local, vec4<f32>(position, 1.0));
     out.position = position_world_to_clip(world_position.xyz);
-    if back {
-        // Reversed depth: smaller is farther.
-        out.position.z = out.position.z * (1.0 - BACK_DEPTH_BIAS);
-    }
+    // Reversed depth: smaller is farther.
+    let fluid = FLUID_DEPTH_BIAS + FLUID_DEPTH_GAP / max(out.position.w, 0.1);
+    let bias = select(0.0, BACK_DEPTH_BIAS, back) + select(0.0, fluid, wrapped);
+    out.position.z = out.position.z * (1.0 - bias);
     out.world_position = world_position.xyz;
     out.world_normal = mesh_normal_local_to_world(select(normal, -normal, back), vertex.instance_index);
     // A fluid's texture wraps every block of the world, however big the
