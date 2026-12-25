@@ -47,7 +47,7 @@ use defaria_core::{
         saved::{load_stack, save_stack},
     },
     net::ClientMessage,
-    physics::{Body, WorldShapes, collides},
+    physics::{Body, Shapes, WorldShapes, collides, is_loaded},
     player::{Eyes, Player},
     replication::{Kind, Replicated},
     use_action::{UseAction, UseStep},
@@ -141,8 +141,8 @@ fn item_bundle(item: DroppedItem, at: DVec3, velocity: DVec3) -> impl Bundle {
 }
 
 /// Each step, items fall, slide to a stop on the ground and come to rest
-/// on what's under them. One inside a block (a block placed over it) rises
-/// out of it.
+/// on what's under them. One inside a block (a block placed over it) comes
+/// out of it ([`way_out`]).
 fn fall(
     time: Res<Time>,
     content: Res<Content>,
@@ -155,10 +155,13 @@ fn fall(
     }
     let gravity = GRAVITY * content.gravity();
     for (mut body, mut transform) in &mut items {
+        // (The unloaded world is solid, so this is so of one reaching into
+        // it too.)
         if collides(body.aabb(), &shapes) {
-            let at = body.position;
-            body.teleport(DVec3::new(at.x, at.y.floor() + 1.0, at.z));
-            transform.translation = body.position.as_vec3();
+            if let Some(out) = way_out(&body, &shapes) {
+                body.teleport(out);
+                transform.translation = body.position.as_vec3();
+            }
             continue;
         }
         let mut velocity = body.velocity;
@@ -174,6 +177,25 @@ fn fall(
         body.advance(velocity * dt, velocity, &shapes);
         transform.translation = body.position.as_vec3();
     }
+}
+
+/// Where an item inside a block goes to be out of it: to the side, if
+/// only its edge is in the block, the voxel its middle is in being open;
+/// otherwise up a voxel, and again until it's out. `None`, to stay where
+/// it is until more has loaded, if it reaches into a chunk that isn't
+/// loaded, or would.
+fn way_out(body: &Body, shapes: &impl Shapes) -> Option<DVec3> {
+    let (at, aabb) = (body.position, body.aabb());
+    if !is_loaded(aabb, shapes) {
+        return None;
+    }
+    let within = |v: f64| v.clamp(v.floor() + SIZE / 2.0, v.floor() + 1.0 - SIZE / 2.0);
+    let beside = DVec3::new(within(at.x), at.y, within(at.z));
+    if !collides(aabb.offset(beside - at), shapes) {
+        return Some(beside);
+    }
+    let up = DVec3::new(at.x, at.y.floor() + 1.0, at.z);
+    is_loaded(aabb.offset(up - at), shapes).then_some(up)
 }
 
 /// Players throw what they ask to: from their inventory, or in creative
