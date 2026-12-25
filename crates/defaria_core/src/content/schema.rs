@@ -3681,6 +3681,14 @@ pub struct ItemDef {
     /// to 15 each. Left out, that of the block it places.
     #[serde(default)]
     pub light: Option<[u8; 3]>,
+    /// Its icon is turned over when it's drawn in a player's hand, along
+    /// the line from its bottom left corner to its top right one. The hand
+    /// holds an icon by its bottom left corner with its right side to the
+    /// front, so a tool whose working edge is drawn on the left, as an
+    /// axe's often is, needs this to be held edge first. Nothing to an
+    /// item drawn as its block.
+    #[serde(default)]
+    pub flip_in_hand: bool,
     /// It's eaten: holding right click with it in hand eats one, feeding
     /// the player's stats.
     #[serde(default)]

@@ -2163,6 +2163,7 @@ The base game and the test mods have the same three: `slab` and
   weight: { base: 1, materials: { head: 1, handle: 3 } },
   stats: { fuel: 15 },   // other numbers, by name
   action: "wrench",      // optional: what using it (right click) does
+  flip_in_hand: false,   // optional: its icon turned over in hand (see below)
   script: "pickaxe",      // optional: its `on_use` runs when it's used
   fluid_container: { capacity: 1 },  // optional: it holds fluid (a bucket)
   // optional: it's a tool (see below)
@@ -2211,6 +2212,15 @@ places as well as its own, its own winning where both have one.
 blue, 0 to 15 each, as a block's [`light`](#blocks). Left out, that of the
 block it places: a lantern that places nothing needs its own, and a lamp
 that should be dimmer carried than placed can have one.
+
+**`flip_in_hand`** turns the icon over when the item is drawn in a
+player's hand. The hand holds an icon by its bottom left corner, with its
+right side to the front, so a tool drawn with its handle in that corner
+and its working edge on the left, as the base game's axe is, would be held
+back to front. `true` turns it over along the line from its bottom left
+corner to its top right, so the edge leads. It changes nothing else: not
+the icon in the inventory, nor the item lying in the world, nor one drawn
+as its block.
 
 `food` makes it something to eat. Right click with it in hand, held for
 `time` seconds (default 1.5), eats one: it's taken from the inventory,

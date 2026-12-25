@@ -1118,6 +1118,9 @@ pub struct Item {
     pub fluid_capacity: Option<u64>,
     /// The light it gives off in hand, if not its block's.
     pub light: Option<[u8; 3]>,
+    /// Its icon is turned over along its rising diagonal in hand
+    /// (`flip_in_hand`).
+    pub flip_in_hand: bool,
     /// What eating it does, if it's food.
     pub food: Option<Food>,
     /// What it is as a tool, if it's one.

@@ -518,14 +518,14 @@ fn keep_coverage(pixels: &[u8], target: f32) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use bevy::{
         color::ColorToPacked,
         image::{CompressedImageFormats, ImageFilterMode, ImageType},
     };
     use defaria_core::content::palette::Palette;
-    use defaria_core::content::{Render, fixture};
+    use defaria_core::content::{Content, Render, fixture};
     use layer::test_images::flat_gray;
     use std::collections::HashMap;
 
@@ -599,7 +599,17 @@ mod tests {
 
     /// Every layer image the fixture uses, decoded, by asset path.
     fn layers_on_disk() -> HashMap<String, Image> {
-        fixture()
+        layers_of(fixture())
+    }
+
+    /// `content`'s tiles, as the game makes them.
+    pub(crate) fn tiles_on_disk(content: &Content) -> Vec<Vec<u8>> {
+        let layers = layers_of(content);
+        build(&content.textures, |path| layers.get(path)).tiles
+    }
+
+    fn layers_of(content: &Content) -> HashMap<String, Image> {
+        content
             .image_paths()
             .into_iter()
             .map(|path| {

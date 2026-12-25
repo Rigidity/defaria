@@ -550,3 +550,25 @@ fn an_items_bar_is_for_a_number_in_its_data() {
         assert!(bad.item("test:lamp").is_none());
     }
 }
+
+/// An item says whether its icon is turned over in hand, a block's own
+/// item too; left out, it isn't.
+#[test]
+fn items_say_whether_theyre_turned_over_in_hand() {
+    let content = content(&[
+        ("items/axe.json5", r#"{ texture: "a", flip_in_hand: true }"#),
+        ("items/pick.json5", r#"{ texture: "a" }"#),
+        (
+            "blocks/sign.json5",
+            r#"{ model: "quad", textures: { all: "a" } }"#,
+        ),
+        (
+            "items/sign.json5",
+            r#"{ texture: "b", flip_in_hand: true }"#,
+        ),
+    ]);
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    let flipped =
+        ["axe", "pick", "sign"].map(|id| content.item(&format!("test:{id}")).unwrap().flip_in_hand);
+    assert_eq!(flipped, [true, false, true]);
+}

@@ -392,7 +392,7 @@ fn hold_the_item(
         }
         model.item = item;
         model.built = true;
-        let built = item.and_then(|item| mesh::item(&content, &tiles.as_ref()?.0, item));
+        let built = item.and_then(|item| mesh::in_hand(&content, &tiles.as_ref()?.0, item));
         let Some((built, is_block)) = built else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
