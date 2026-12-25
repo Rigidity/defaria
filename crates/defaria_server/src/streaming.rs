@@ -1149,7 +1149,9 @@ fn autosave(
     }
     let store = source.store.clone();
     chunks.flush = Some(IoTaskPool::get().spawn(async move {
-        store.flush();
+        let start = std::time::Instant::now();
+        let written = store.flush();
+        debug!("wrote {written} regions in {:?}", start.elapsed());
     }));
 }
 

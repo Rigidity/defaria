@@ -91,6 +91,8 @@ impl WorldFiles {
             waiting.new = false;
             waiting.files.clone()
         };
+        let start = std::time::Instant::now();
+        let count = files.len();
         let mut failure = None;
         for (path, data) in files {
             let folder = path.parent().unwrap_or(Path::new(""));
@@ -108,6 +110,7 @@ impl WorldFiles {
             }
         }
         self.waiting().failure = failure;
+        debug!("wrote {count} files in {:?}", start.elapsed());
     }
 
     /// What the last flush couldn't write, if there was anything.

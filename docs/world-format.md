@@ -596,6 +596,16 @@ terrain generator changes. Edited chunks are also saved every 30 seconds. A
 region file is rewritten whole, to `<name>.tmp` and then renamed over the old
 file, so it's never left half written.
 
+Every file here is written that way, and synced to the disk before it's
+renamed, so a power cut leaves the old file or the new one, never an empty
+one. As that takes the disk several milliseconds a file, it's done in the
+background: regions by the store's flush, and the others by `WorldFiles`
+(`crates/defaria_core/src/save/files.rs`), which the world's planets share.
+Only a server that's stopping waits for it. What can't be written is kept in
+memory and tried again by the next save. Until then players are told so in the
+chat, and a planet nobody's on stays loaded. If the last save fails too, the
+menu says so, and a dedicated server exits with an error.
+
 ### Region file (`.dfr`), format 2
 
 All numbers little-endian.
