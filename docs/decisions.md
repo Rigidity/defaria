@@ -369,9 +369,23 @@ machines take part; these are provisional, for the user to confirm.
   (`recipe::step`), a generator (`generate`) fills its buffer, and a
   machine that uses energy pays from it. So it comes back exactly as if
   it had run loaded (tested against a loaded run). A recipe that can't
-  go on is only tried again once its energy changes, and a machine with
-  nothing left to do stops early, so a machine that ran out of ore costs
-  little whatever it missed.
+  go on is only tried again once its energy changes, and a machine stops
+  once its energy, its fuel and its recipe have all stood still for 1,000
+  ticks, since they would from then on: all it does by the clock comes
+  round again in that many
+  (`catch_up::ROUND`). Rates come round every second; it's 1,000 for a
+  machine whose script sets its speed in thousandths (#578). It must grow
+  if anything takes longer to come round. So a machine that ran out of
+  ore, energy, fuel or room costs little whatever it missed.
+  Two cases aren't exact. A finished recipe whose outputs by chance don't
+  fit is rolled again every tick while loaded, until a roll fits, but
+  here only when its energy changes. It takes something else put in its
+  output since the recipe started, as a recipe starts only with room for
+  the most it could make.
+  And a machine that burns fuel and also has `generate` or `use` (none
+  does yet) burns before the tick's energy comes and goes here, but after
+  it while loaded, so one with `generate` can come back with less fuel
+  than it would have, the more so the longer it was away.
 - *Networked machines don't catch up at all*: a machine joined to a
   network on any face resumes where it was. What it would have been
   given or taken depends on other chunks, which may not have run (or

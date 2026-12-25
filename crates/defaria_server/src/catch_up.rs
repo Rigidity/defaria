@@ -43,7 +43,7 @@ use defaria_core::{
     day::WorldTime,
     machine::{Burning, EnergyBuffer, Slots, Tanks},
     network::TICKS_PER_SECOND,
-    recipe::{RecipeProgress, RecipeStatus},
+    recipe::RecipeProgress,
     script::hook::{ON_CATCH_UP, ON_RECIPE_FINISHED, ON_TICK},
     world::{Chunk, ChunkCoord},
 };
@@ -51,7 +51,7 @@ use defaria_core::{
 use crate::{
     block_edit::DropRng,
     block_entity::{BlockEntity, BlockEntityChanged, BlockEntitySystems, SavedParts},
-    burner::{burn, wants_energy, would_burn},
+    burner::{burn, wants_energy},
     machine::Ports,
     network::{NetworkSystems, per_tick},
     recipe::{Holdings, step},
@@ -263,14 +263,30 @@ pub struct Alone<'a> {
     pub burner: Option<(&'a Burns, &'a mut Burning)>,
 }
 
+/// How many network ticks it takes for all a machine does by the clock to
+/// come round again, so that one that's done nothing for as long won't do
+/// anything: a whole number of times each thing's own round. Rates are
+/// shared out over a second's ticks ([`per_tick`]), 20. It's 1,000 because
+/// a machine working at some thousandths of its usual speed (#578) spreads
+/// its work over that many: at the slowest, it works on one tick of them.
+const ROUND: u32 = 1000;
+const _: () = assert!(ROUND.is_multiple_of(TICKS_PER_SECOND));
+
 /// Runs a machine alone for `ticks` network ticks, as it would have run
 /// loaded: each tick, a generator fills its buffer, a machine that burns
 /// fuel burns it ([`burn`]), a machine that uses energy pays for the
 /// tick, and a recipe machine runs its recipe ([`step`]). A recipe that
 /// can't go on is tried again only once its energy has changed, the one
-/// thing that could let it, so a machine that's run out of inputs costs
-/// little however long it missed.
+/// thing that could let it, and a machine that hasn't changed for a
+/// [`ROUND`] is done: so one that's run out of anything costs little
+/// however long it missed.
 pub fn run_alone(content: &Content, ticks: u64, parts: Alone, rng: &mut u64) {
+    run(content, ticks, parts, rng, true);
+}
+
+/// [`run_alone`], leaving out what can't matter only if `stops`: without
+/// it, every tick is run in full, as loaded. Returns how many it ran.
+fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) -> u64 {
     let Alone {
         progress,
         slots,
@@ -291,7 +307,26 @@ pub fn run_alone(content: &Content, ticks: u64, parts: Alone, rng: &mut u64) {
     };
     // The energy a stuck recipe was last tried with.
     let mut stuck: Option<u64> = None;
+    // How it was a tick ago, whether its recipe or its fuel went on in that
+    // tick (its slots and tanks change only with those, and both can end up
+    // as they began, one done and none started), and for how many ticks
+    // nothing has.
+    let mut last = (holdings.energy, burning.as_deref().copied());
+    let mut worked = true;
+    let mut still = 0;
+    let mut ran = 0;
     for tick in 0..ticks {
+        let now = (holdings.energy, burning.as_deref().copied());
+        if worked || now != last {
+            still = 0;
+        } else {
+            still += 1;
+        }
+        if stops && still >= ROUND {
+            break;
+        }
+        (last, worked) = (now, false);
+        ran += 1;
         if let (Some(burns), Some(burning), Some(slots), Some(buffer)) = (
             burns,
             burning.as_deref_mut(),
@@ -299,7 +334,7 @@ pub fn run_alone(content: &Content, ticks: u64, parts: Alone, rng: &mut u64) {
             &mut holdings.energy,
         ) {
             let wants = wants_energy(content, recipe.as_ref());
-            burn(content, burns, burning, slots, buffer, wants);
+            worked = burn(content, burns, burning, slots, buffer, wants) > 0;
         }
         if let Some(buffer) = &mut holdings.energy {
             if buffer.generate > 0 && buffer.room() > 0 {
@@ -312,43 +347,18 @@ pub fn run_alone(content: &Content, ticks: u64, parts: Alone, rng: &mut u64) {
                 }
             }
         }
-        // Fuel that would burn on the next tick, which goes on with
-        // nothing else happening.
-        let burning_on = match (burns, burning.as_deref(), &holdings.slots, &holdings.energy) {
-            (Some(burns), Some(burning), Some(slots), Some(buffer)) => {
-                let wants = wants_energy(content, recipe.as_ref());
-                would_burn(content, burns, burning, slots, buffer, wants)
-            }
-            _ => false,
-        };
         let stored = holdings.energy.map_or(0, |buffer| buffer.stored);
         if let Some(progress) = &mut recipe
-            && stuck != Some(stored)
+            && (stuck != Some(stored) || !stops)
         {
             let before = progress.clone();
             let running = step(content, progress, &mut holdings, rng);
+            let went_on = running || !holdings.finished.is_empty() || *progress != before;
             // Only `run_recipes` reports what finished; kept, it'd grow
             // and be copied with every recipe.
             holdings.finished.clear();
-            let stopped = !running && *progress == before;
-            stuck = stopped.then_some(stored);
-            if stopped && progress.status == RecipeStatus::Idle && progress.recipe.is_none() {
-                // Nothing to start, and nothing will be given it.
-                let generating = holdings
-                    .energy
-                    .is_some_and(|b| b.generate > 0 && b.room() > 0);
-                let using = holdings.energy.is_some_and(|b| b.uses > 0);
-                if !generating && !using && !burning_on {
-                    break;
-                }
-            }
-        } else if recipe.is_none() {
-            let busy = holdings
-                .energy
-                .is_some_and(|b| (b.generate > 0 && b.room() > 0) || (b.uses > 0 && b.stored > 0));
-            if !busy && !burning_on {
-                break;
-            }
+            worked |= went_on;
+            stuck = (!went_on).then_some(stored);
         }
     }
     if let (Some(progress), Some(new)) = (progress, recipe) {
@@ -363,6 +373,7 @@ pub fn run_alone(content: &Content, ticks: u64, parts: Alone, rng: &mut u64) {
     if let (Some(energy), Some(new)) = (energy, holdings.energy) {
         *energy = new;
     }
+    ran
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-use std::{path::Path, time::Duration};
+use std::{path::Path, sync::OnceLock, time::Duration};
 
 use bevy::{ecs::system::RunSystemOnce, time::TimeUpdateStrategy};
 
@@ -15,7 +15,8 @@ use defaria_core::{
     block_entity::BlockEntityPart,
     content::{BlockState, ItemState, block, block_with, fixture},
     inventory::ItemStack,
-    testing::temp_folder,
+    recipe::RecipeStatus,
+    testing::{temp_folder, test_content},
     world::{ChunkMap, Voxels},
 };
 
@@ -289,29 +290,258 @@ fn a_far_furnace_has_its_ingots_when_you_come_back() {
     assert_eq!(progress.recipe, None);
 }
 
-/// [`run_alone`] stops early once nothing more can happen, so an hour
-/// of an empty machine costs nothing much.
-#[test]
-fn an_idle_machine_catches_up_quickly() {
-    let content = fixture();
-    let state = block("electric_furnace");
-    let mut progress = RecipeProgress::new(state, content).unwrap();
-    let mut slots = Slots::new(state, content).unwrap();
-    let mut energy = EnergyBuffer::new(state, content).unwrap();
-    let started = std::time::Instant::now();
-    run_alone(
-        content,
-        3600 * u64::from(TICKS_PER_SECOND),
+/// The fixture, and mod `test`: a press, whose recipe takes a tick and a
+/// joule, a mill, whose recipe takes lava and gives what chance decides, and
+/// a stove, which only burns, with wisps, which burn for a tick.
+fn content() -> &'static Content {
+    static CONTENT: OnceLock<Content> = OnceLock::new();
+    CONTENT.get_or_init(|| {
+        let machine = |machine: &str| {
+            format!(
+                r#"{{ model: "fixture:cube", textures: {{ all: "fixture:machine_side" }},
+                     machine: {{ {machine} }} }}"#
+            )
+        };
+        let item = |stats: &str| {
+            format!(r#"{{ name: "Thing", texture: "fixture:glass", stats: {{ {stats} }} }}"#)
+        };
+        test_content(&[
+            (
+                "blocks/press.json5",
+                &machine(
+                    r#"slots: { input: 1, output: 1 }, energy: { capacity: 1, generate: 20 }, recipes: "pressing""#,
+                ),
+            ),
+            (
+                "blocks/mill.json5",
+                &machine(
+                    r#"slots: { input: 1, output: 2 }, tanks: { input: { capacity: 4 } }, energy: { capacity: 40, generate: 20 }, recipes: "milling""#,
+                ),
+            ),
+            (
+                "blocks/stove.json5",
+                &machine(
+                    r#"slots: { fuel: 1 }, energy: { capacity: 150 }, burns: { stat: "fuel", power: 100 }"#,
+                ),
+            ),
+            ("items/blank.json5", &item("")),
+            ("items/coin.json5", &item("")),
+            ("items/wisp.json5", &item("fuel: 0.05")),
+            (
+                "recipes/coin.json5",
+                r#"{ tags: ["pressing"], inputs: [{ item: "blank" }, { energy: 1 }],
+                     outputs: [{ item: "coin" }], time: 0.05 }"#,
+            ),
+            (
+                "recipes/grist.json5",
+                r#"{ tags: ["milling"], inputs: [{ item: "blank" }, { fluid: "fixture:lava", amount: 0.1 }, { energy: 10 }],
+                     outputs: [{ item: "coin", count: [1, 3] }, { item: "wisp", chance: 0.5 }],
+                     time: 0.2 }"#,
+            ),
+        ])
+    })
+}
+
+fn item(id: &str) -> ItemState {
+    content().default_item(id).unwrap()
+}
+
+/// A machine's parts on their own, with no world.
+#[derive(Debug, Clone, PartialEq)]
+struct Loose {
+    state: BlockState,
+    progress: Option<RecipeProgress>,
+    slots: Option<Slots>,
+    tanks: Option<Tanks>,
+    energy: Option<EnergyBuffer>,
+    burning: Option<Burning>,
+}
+
+impl Loose {
+    fn new(id: &str) -> Self {
+        let state = content().default_state(id).unwrap();
+        Self {
+            state,
+            progress: RecipeProgress::new(state, content()),
+            slots: Slots::new(state, content()),
+            tanks: Tanks::new(state, content()),
+            energy: EnergyBuffer::new(state, content()),
+            burning: Burning::new(state, content()),
+        }
+    }
+
+    /// Puts `count` of `item` in the slot group `group`, if there's one.
+    fn put(&mut self, group: &str, item: ItemState, count: u32) {
+        let slots = self.slots.as_mut().and_then(|slots| slots.group_mut(group));
+        if let Some(group) = slots.filter(|_| count > 0) {
+            let refused = group.insert(content(), ItemStack::new(item, count));
+            assert!(refused.is_none());
+        }
+    }
+
+    /// How many items the slot group `group` holds.
+    fn count(&mut self, group: &str) -> u64 {
+        let slots = self.slots.as_mut().unwrap();
+        slots.group_mut(group).unwrap().total()
+    }
+
+    fn fill_energy(&mut self) {
+        let energy = self.energy.as_mut().unwrap();
+        energy.stored = energy.capacity;
+    }
+
+    fn alone(&mut self) -> Alone<'_> {
+        let burns = content().machine(self.state).unwrap().burns.as_ref();
         Alone {
-            progress: Some(&mut progress),
-            slots: Some(&mut slots),
-            energy: Some(&mut energy),
-            ..default()
-        },
-        &mut 0,
-    );
-    assert!(started.elapsed() < Duration::from_millis(50));
-    assert_eq!(progress.status, RecipeStatus::Idle);
+            progress: self.progress.as_mut(),
+            slots: self.slots.as_mut(),
+            energy: self.energy.as_mut(),
+            tanks: self.tanks.as_mut(),
+            burner: burns.zip(self.burning.as_mut()),
+        }
+    }
+
+    /// [`run`]s it for `ticks`, and returns how many it ran.
+    fn run(&mut self, ticks: u64, rng: &mut u64, stops: bool) -> u64 {
+        run(content(), ticks, self.alone(), rng, stops)
+    }
+}
+
+/// Machines that can't go on, or can't for long: with nothing to do, or
+/// stuck part way for want of energy or room. Each with its name and how
+/// its recipe ends up.
+fn stuck_machines() -> [(&'static str, Loose, Option<RecipeStatus>); 8] {
+    let (ore, log) = (ore(), item("fixture:log"));
+    let empty = Loose::new("fixture:electric_furnace");
+    let mut no_power = empty.clone();
+    no_power.put("input", ore, 5);
+    let mut runs_dry = no_power.clone();
+    runs_dry.energy.as_mut().unwrap().stored = 40;
+    let mut full = no_power.clone();
+    full.fill_energy();
+    full.put("output", log, 64);
+    let mut no_fuel = Loose::new("fixture:forge");
+    no_fuel.put("input", ore, 5);
+    let mut generator = Loose::new("fixture:combustion_generator");
+    generator.put("fuel", log, 3);
+    generator.fill_energy();
+    let mut stove = Loose::new("test:stove");
+    stove.put("fuel", log, 3);
+    stove.fill_energy();
+    let mut dark = Loose::new("fixture:powered_lamp");
+    dark.energy.as_mut().unwrap().stored = 0;
+    [
+        ("empty", empty, Some(RecipeStatus::Idle)),
+        ("no power", no_power, Some(RecipeStatus::NoEnergy)),
+        ("runs dry", runs_dry, Some(RecipeStatus::NoEnergy)),
+        ("full", full, Some(RecipeStatus::OutputFull)),
+        ("no fuel", no_fuel, Some(RecipeStatus::NoEnergy)),
+        ("full generator", generator, Some(RecipeStatus::OutputFull)),
+        ("full stove", stove, None),
+        ("dark lamp", dark, None),
+    ]
+}
+
+const HOUR: u64 = 3600 * TICKS_PER_SECOND as u64;
+
+/// [`run_alone`] stops a [`ROUND`] after the last thing to happen, so an
+/// hour of a machine that can't go on costs little.
+#[test]
+fn a_machine_that_cant_go_on_stops_early() {
+    for (name, machine, status) in stuck_machines() {
+        let mut after = machine.clone();
+        let ran = after.run(HOUR, &mut 0, true);
+        // The most any of them has left to do is a second or so.
+        let most = u64::from(ROUND + 2 * TICKS_PER_SECOND);
+        assert!(ran <= most, "{name}: {ran}");
+        assert_eq!(after.progress.as_ref().map(|p| p.status), status, "{name}");
+        let mut whole = machine;
+        assert_eq!(whole.run(3 * most, &mut 0, false), 3 * most);
+        assert_eq!(after, whole, "{name}");
+    }
+}
+
+/// What an hour's catching up costs machines that can't go on.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn measure_an_hours_catch_up() {
+    for (name, machine, _) in stuck_machines() {
+        let mut machines = vec![machine; 20];
+        let started = std::time::Instant::now();
+        for machine in &mut machines {
+            run_alone(content(), HOUR, machine.alone(), &mut 0);
+        }
+        let each = started.elapsed().as_secs_f64() * 1e6 / machines.len() as f64;
+        println!("{name}: {each:.1} us");
+    }
+}
+
+/// A recipe that starts and finishes within a tick leaves its machine as it
+/// was, but for its slots: it isn't taken for one that can't go on, whether
+/// its joule comes every tick or every second.
+#[test]
+fn a_recipe_a_tick_long_catches_up_in_full() {
+    for generate in [u64::from(TICKS_PER_SECOND), 1] {
+        let mut press = Loose::new("test:press");
+        press.put("input", item("test:blank"), 64);
+        press.energy.as_mut().unwrap().generate = generate;
+        run_alone(content(), HOUR, press.alone(), &mut 0);
+        assert_eq!(press.count("output"), 64, "{generate} W");
+        assert_eq!(press.count("input"), 0, "{generate} W");
+    }
+}
+
+/// Leaving out what can't matter changes nothing: machines of every kind,
+/// holding anything and with rates down to a joule a second, end just as
+/// they do run in full on every tick.
+#[test]
+fn stopping_early_ends_as_every_tick_does() {
+    use defaria_core::perlin::splitmix64;
+    let mut dice = 5;
+    let mut pick = |n: u64| splitmix64(&mut dice) % n;
+    let (ore, log) = (ore(), item("fixture:log"));
+    let (blank, wisp) = (item("test:blank"), item("test:wisp"));
+    let machines = [
+        ("fixture:electric_furnace", ore, log),
+        ("fixture:forge", ore, log),
+        ("fixture:combustion_generator", ore, log),
+        ("fixture:powered_lamp", ore, log),
+        ("fixture:creative_generator", ore, log),
+        ("test:press", blank, log),
+        ("test:mill", blank, log),
+        ("test:stove", ore, wisp),
+    ]
+    .map(|(id, input, fuel)| (Loose::new(id), input, fuel));
+    let (mut early, mut rolled) = (0, 0);
+    for round in 0..200 {
+        let (machine, input, fuel) = &machines[pick(8) as usize];
+        let mut machine = machine.clone();
+        let most = [4, 65][pick(2) as usize];
+        machine.put("input", *input, pick(most) as u32);
+        machine.put("fuel", *fuel, pick(most) as u32);
+        if pick(3) == 0 {
+            machine.put("output", log, 64);
+        }
+        for tank in machine.tanks.iter_mut().flat_map(|tanks| &mut tanks.0) {
+            tank.fill("fixture:lava", pick(5000));
+        }
+        if let Some(energy) = &mut machine.energy {
+            energy.capacity = energy.capacity.min(1 + pick(3000));
+            energy.stored = pick(energy.capacity + 1);
+            energy.generate = [0, 0, 1, 7, 100][pick(5) as usize];
+            energy.uses = [0, 0, 1, 7, 100][pick(5) as usize];
+        }
+        let ticks = 1 + pick(5000);
+        let mut whole = machine.clone();
+        let (mut rng, mut whole_rng) = (round, round);
+        let ran = machine.run(ticks, &mut rng, true);
+        whole.run(ticks, &mut whole_rng, false);
+        assert_eq!((&machine, rng), (&whole, whole_rng), "round {round}");
+        early += u32::from(ran < ticks);
+        rolled += u32::from(rng != round);
+    }
+    assert!((20..180).contains(&early), "some stop, some don't: {early}");
+    assert!(rolled > 5, "outputs by chance: {rolled}");
 }
 
 /// A chunk that unloads again on the very frame it catches up (the player
