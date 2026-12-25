@@ -11,6 +11,7 @@ use bevy::{
 use defaria_client::{
     machine_screen::MachineScreen,
     net::ToServer,
+    readouts::HudCorner,
     ship_outline::ShipOutline,
     ship_screen::{Line, Report, ShipScreen, Tone},
     ui::UiButton,
@@ -89,6 +90,12 @@ fn text_shown(app: &mut App, words: &str) -> bool {
     texts.iter(app.world()).any(|text| text.0 == words)
 }
 
+/// Whether the corner with the minimap shows.
+fn corner_shown(app: &mut App) -> bool {
+    let mut corners = (app.world_mut()).query_filtered::<&InheritedVisibility, With<HudCorner>>();
+    corners.single(app.world()).unwrap().get()
+}
+
 #[test]
 fn the_pad_shows_the_ship_as_it_is_built() {
     let mut app = game();
@@ -101,6 +108,7 @@ fn the_pad_shows_the_ship_as_it_is_built() {
     assert!(says(&mut app, "Rock World"));
     assert!(says(&mut app, "2,000 L"));
     assert!(text_shown(&mut app, "Launching isn't built yet"));
+    assert!(!corner_shown(&mut app), "the minimap's under the screen");
     let outline = app.world().resource::<ShipOutline>();
     assert!(!outline.ship.lines.is_empty());
     assert!(outline.problems.lines.is_empty());
@@ -138,6 +146,7 @@ fn the_pad_shows_the_ship_as_it_is_built() {
     run_more(&mut app, "hold KeyE 1\nwait 3");
     assert!(!is_open(&mut app));
     assert!(app.world().resource::<ShipOutline>().shown());
+    assert!(corner_shown(&mut app));
     run_more(&mut app, "hold MouseRight 1\nwait 5");
     assert!(is_open(&mut app), "it opens only once");
     assert!(says(&mut app, "The ship"));
