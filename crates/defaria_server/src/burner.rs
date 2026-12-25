@@ -157,7 +157,9 @@ pub(crate) fn burn(
             return 0;
         }
     }
-    let needs_partial = demand.is_some_and(|d| d.payment > energy.stored);
+    if demand.is_some_and(|d| d.payment > energy.capacity) {
+        return 0;
+    }
     if burning.heat < required || !burning.is_lit() {
         let Some(demand) = demand else { return 0 };
         // Spend a sufficient buffer before lighting a new item. When a
@@ -180,6 +182,7 @@ pub(crate) fn burn(
             burning.total = fire.total;
         }
     }
+    let needs_partial = demand.is_some_and(|d| d.payment > energy.stored);
     if burning.heat < required || !burning.is_lit() {
         let Some(group) = slots.0.get_mut(burns.slots) else {
             return 0;

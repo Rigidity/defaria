@@ -803,3 +803,28 @@ fn a_partial_burn_payment_survives_a_reload() {
     assert_eq!(h.burning.pending, 0);
     assert_eq!(h.burning.available_heat(0), 0);
 }
+
+#[test]
+fn an_impossible_payment_does_not_light_more_fuel() {
+    let mut h = Held::new("hearth");
+    h.put("fuel", kindling(), 3);
+    h.energy.stored = h.energy.capacity;
+    for _ in 0..100 {
+        assert_eq!(
+            burn(
+                content(),
+                &h.burns,
+                &mut h.burning,
+                &mut h.slots,
+                &mut h.energy,
+                Some(Demand {
+                    payment: 101,
+                    heat: 0
+                })
+            ),
+            0
+        );
+    }
+    assert_eq!(h.fuel(), 3);
+    assert_eq!(h.burning.pending, 0);
+}

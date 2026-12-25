@@ -291,6 +291,13 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
             continue;
         }
         let ticks = progress.spec.ticks(recipe);
+        // A mod can offer a recipe that only a larger machine runs.
+        // Don't commit its ingredients or request fuel for it here.
+        if holdings.energy.is_some_and(|buffer| {
+            progress.spec.uses(recipe).div_ceil(u64::from(ticks)) > buffer.capacity
+        }) {
+            continue;
+        }
         // Room for the most it could give.
         let mut done = taken.clone();
         if !put_outputs(content, recipe, &progress.spec, &mut done, None)
