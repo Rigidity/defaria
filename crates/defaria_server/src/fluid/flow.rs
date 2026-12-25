@@ -166,7 +166,7 @@ pub struct Reaction {
 }
 
 /// The four sides fluid spreads to.
-const SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+pub const SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 /// The six cells next to one.
 pub const AROUND: [IVec3; 6] = [

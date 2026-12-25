@@ -55,14 +55,14 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 
 use defaria_core::fluid::{FluidReader, FluidView};
 use defaria_core::{
-    content::{BlockState, Content},
+    content::{BlockState, Content, FULL_FLUID},
     effect::ParticlesAt,
     world::{
         CHUNK_SIZE, Chunk, ChunkCoord, FluidChanged, PropertiesUpdated, VoxelChanged, VoxelFluid,
         Voxels,
     },
 };
-use flow::{AROUND, Cell, CellView, Cells, Simulation};
+use flow::{Cell, CellView, Cells, Simulation};
 
 pub struct FluidPlugin;
 
@@ -332,7 +332,7 @@ pub struct SeaBalance(pub i64);
 /// balance spread over its area.
 fn sea_level(content: &Content, balance: SeaBalance) -> Option<flow::pool::SeaLevel> {
     content.planet().map(|planet| {
-        let base = planet.sea.level as i64 * defaria_core::content::FULL_FLUID as i64;
+        let base = planet.sea.level as i64 * FULL_FLUID as i64;
         flow::pool::SeaLevel {
             fluid: planet.sea.fluid,
             base,
@@ -683,19 +683,38 @@ fn wake_loaded_chunks(
         for (index, _) in chunk.fluids() {
             wake(chunk, origin, Chunk::position_of(index));
         }
-        // The layer of each neighbour against this chunk.
-        let last = CHUNK_SIZE as i32 - 1;
-        for offset in AROUND {
+        // And the fluid of the chunks around it that its voxels reach (see
+        // `flow::affected_by`): the layer against each face, and up to two
+        // voxels to the sides, level with it or a voxel above, where a film
+        // may run off an edge into it.
+        let size = CHUNK_SIZE as i32;
+        for index in 0..near.chunks.len() {
+            let offset = NearChunks::offset_of(index);
+            let below = offset.y < 0;
+            if offset == IVec3::ZERO || below && offset != IVec3::NEG_Y {
+                continue;
+            }
             let next = ChunkCoord(coord.0 + offset);
             let Some(neighbour) = near.chunk(next) else {
                 continue;
             };
-            for a in 0..CHUNK_SIZE as i32 {
-                for b in 0..CHUNK_SIZE as i32 {
-                    // This chunk's face toward the neighbour, seen from the
-                    // neighbour: the opposite face.
-                    let local = face_voxel(-offset, a, b, last);
-                    wake(neighbour, next.origin(), local);
+            let within = |offset: i32, reach: i32| match offset {
+                -1 => size - reach..size,
+                0 => 0..size,
+                _ => 0..reach,
+            };
+            for y in within(offset.y, 1) {
+                for z in within(offset.z, 2) {
+                    for x in within(offset.x, 2) {
+                        let local = IVec3::new(x, y, z);
+                        // (Two away, only what isn't full may be a film.)
+                        let beside = local + offset * size;
+                        let next_to = beside.cmpge(IVec3::NEG_ONE).all()
+                            && beside.cmple(IVec3::splat(size)).all();
+                        if next_to || neighbour.fluid_amount_at(local) < FULL_FLUID {
+                            wake(neighbour, next.origin(), local);
+                        }
+                    }
                 }
             }
         }
@@ -767,16 +786,6 @@ impl CellView for NearChunks<'_, '_, '_> {
 
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<flow::Reaction> {
         reaction_of(&self.view.content, a, b)
-    }
-}
-
-/// The voxel at `(a, b)` on a chunk's face toward `offset`, chunk-local.
-fn face_voxel(offset: IVec3, a: i32, b: i32, last: i32) -> IVec3 {
-    let edge = |v: i32| if v > 0 { last } else { 0 };
-    match offset {
-        IVec3 { x: 1 | -1, .. } => IVec3::new(edge(offset.x), a, b),
-        IVec3 { y: 1 | -1, .. } => IVec3::new(a, edge(offset.y), b),
-        _ => IVec3::new(a, b, edge(offset.z)),
     }
 }
 
@@ -1082,6 +1091,65 @@ mod tests {
             .collect();
         assert!(along[1] > 0, "flowed into the new chunk: {along:?}");
         assert_eq!(along.iter().map(|&a| a as u32).sum::<u32>(), 1000);
+    }
+
+    /// A film by the edge of a chunk runs off it once the chunk it drops
+    /// into loads: diagonally below, or beside it, and from a voxel back
+    /// too, whichever of the four sides it's on.
+    #[test]
+    fn a_film_runs_off_a_ledge_into_a_chunk_that_loads() {
+        // Stone `height` high, and air above it.
+        let floor = |height: i32| {
+            let mut chunk = Chunk::filled(BlockState::AIR);
+            for (x, y, z) in Chunk::positions().filter(|&(_, y, _)| (y as i32) < height) {
+                chunk.set(x, y, z, block("stone"));
+            }
+            chunk
+        };
+        for side in flow::SIDES {
+            for back in [0, 1] {
+                for height in [0, 8] {
+                    let case = format!("{side}, {back} back, {height} up");
+                    let mut app = app();
+                    // On a floor `height` up the chunk above the first,
+                    // seven along the edge, and only air past the edge.
+                    let edge = IVec3::new(8, height, 8) + side * 8;
+                    let film = edge.min(IVec3::splat(15)) - side * back;
+                    let mut chunk = floor(height);
+                    let water = VoxelFluid::of(block("water"), 60);
+                    chunk.start_fluid_at(film, water, FULL_FLUID);
+                    insert_chunk(&mut app, IVec3::ZERO, Chunk::filled(block("stone")));
+                    insert_chunk(&mut app, IVec3::Y, chunk);
+                    // The one it drops into last.
+                    let (first, last) = if height == 0 {
+                        (IVec3::Y + side, side)
+                    } else {
+                        (side, IVec3::Y + side)
+                    };
+                    let film = film + IVec3::Y * 16;
+                    insert_chunk(&mut app, first, Chunk::filled(BlockState::AIR));
+                    run(&mut app, 2.0);
+                    assert_eq!(amount(&app, film), 60, "{case}: nowhere to go");
+                    insert_chunk(&mut app, last, Chunk::filled(BlockState::AIR));
+                    run(&mut app, 3.0);
+                    let left = amount(&app, film);
+                    assert!(left < 60, "{case}: still on the edge");
+                }
+            }
+        }
+        // And round a corner: the drop is past the corner of the chunk.
+        let mut app = app();
+        let film = IVec3::new(15, 8, 15);
+        let mut chunk = floor(8);
+        chunk.start_fluid_at(film, VoxelFluid::of(block("water"), 60), FULL_FLUID);
+        insert_chunk(&mut app, IVec3::ZERO, chunk);
+        insert_chunk(&mut app, IVec3::X, floor(8));
+        insert_chunk(&mut app, IVec3::Z, floor(8));
+        run(&mut app, 2.0);
+        assert_eq!(amount(&app, film), 60, "nowhere to go");
+        insert_chunk(&mut app, IVec3::X + IVec3::Z, floor(0));
+        run(&mut app, 3.0);
+        assert!(amount(&app, film) < 60, "still at the corner");
     }
 
     /// A chunk full of settled water, like the sea's, loads with nothing
