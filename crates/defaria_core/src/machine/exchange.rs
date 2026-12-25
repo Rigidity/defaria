@@ -3,7 +3,7 @@
 //! nothing is made or lost, the machine's slots hold no more than they
 //! hold, and the inventory's weight limit holds.
 
-use super::{SlotGroup, Slots};
+use super::Slots;
 use crate::{
     content::{Content, Machine},
     inventory::{Inventory, ItemStack},
@@ -136,17 +136,9 @@ pub fn out_of_machine(
     let refused = inventory.add(content, taken);
     let back = refused.as_ref().map_or(0, |stack| stack.count);
     if let Some(stack) = refused {
-        put_back(group, index, stack);
+        group.put_back(index, stack);
     }
     wanted - back
-}
-
-/// Puts `stack`, just taken out of slot `index`, back in it.
-fn put_back(group: &mut SlotGroup, index: usize, stack: ItemStack) {
-    match &mut group.slots[index] {
-        Some(there) => there.count += stack.count,
-        empty => *empty = Some(stack),
-    }
 }
 
 #[cfg(test)]

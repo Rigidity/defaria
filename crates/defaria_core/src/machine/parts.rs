@@ -611,6 +611,19 @@ impl SlotGroup {
         Some(out)
     }
 
+    /// Restores only what was just taken from this slot, before any
+    /// insertions. Even old stacks above the current limit must be
+    /// restored in full if a transfer was refused.
+    pub fn put_back(&mut self, index: usize, stack: ItemStack) {
+        match &mut self.slots[index] {
+            Some(there) => {
+                debug_assert!(there.same_kind(&stack));
+                there.count += stack.count;
+            }
+            empty => *empty = Some(stack),
+        }
+    }
+
     /// How many items of every kind it holds, in all.
     pub fn total(&self) -> u64 {
         self.slots.iter().flatten().map(|s| s.count as u64).sum()

@@ -483,10 +483,10 @@ fn measure_an_hours_catch_up() {
 fn a_recipe_a_tick_long_catches_up_in_full() {
     for generate in [u64::from(TICKS_PER_SECOND), 1] {
         let mut press = Loose::new("test:press");
-        press.put("input", item("test:blank"), 64);
+        press.put("input", item("test:blank"), 100);
         press.energy.as_mut().unwrap().generate = generate;
         run_alone(content(), HOUR, press.alone(), &mut 0);
-        assert_eq!(press.count("output"), 64, "{generate} W");
+        assert_eq!(press.count("output"), 100, "{generate} W");
         assert_eq!(press.count("input"), 0, "{generate} W");
     }
 }
@@ -516,9 +516,16 @@ fn stopping_early_ends_as_every_tick_does() {
     for round in 0..200 {
         let (machine, input, fuel) = &machines[pick(8) as usize];
         let mut machine = machine.clone();
-        let most = [4, 65][pick(2) as usize];
-        machine.put("input", *input, pick(most) as u32);
-        machine.put("fuel", *fuel, pick(most) as u32);
+        let small = pick(2) == 0;
+        for (name, item) in [("input", *input), ("fuel", *fuel)] {
+            let room = machine
+                .slots
+                .as_ref()
+                .and_then(|slots| slots.group(name))
+                .map_or(0, |group| group.room_for(content(), &ItemStack::one(item)));
+            let most = if small { room.min(3) } else { room };
+            machine.put(name, item, pick(u64::from(most) + 1) as u32);
+        }
         if pick(3) == 0 {
             machine.put("output", log, 100);
         }

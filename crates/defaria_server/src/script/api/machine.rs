@@ -22,7 +22,6 @@ use super::{
 };
 use crate::fluid_network::world::{pour, take};
 use defaria_core::{
-    inventory::ItemStack,
     machine::{MachineStatus, SlotGroup, Tank},
     script::api::{
         Located, Op, add_block_fields, add_block_methods, current_serial, face_named, handle_pos,
@@ -614,7 +613,7 @@ impl Call<'_, '_, '_> {
                 let back = slots.0[b].insert(content, taken);
                 debug_assert!(back.is_none(), "it had room");
                 if let Some(back) = back {
-                    put_back(&mut slots.0[a], index, back);
+                    slots.0[a].put_back(index, back);
                 }
                 lua.pack(count)?
             }
@@ -645,12 +644,4 @@ fn slot_index(group: &SlotGroup, index: i64) -> mlua::Result<Option<usize>> {
     }
     let index = (index - 1) as usize;
     Ok((index < group.slots.len()).then_some(index))
-}
-
-/// Puts `stack`, just taken out of slot `index`, back in it.
-fn put_back(group: &mut SlotGroup, index: usize, stack: ItemStack) {
-    match &mut group.slots[index] {
-        Some(there) => there.count += stack.count,
-        empty => *empty = Some(stack),
-    }
 }

@@ -634,6 +634,27 @@ fn too_many_kinds(
             return Some("takes more items than can share the machine's single input slot".into());
         }
     }
+    if !apart && slots(&spec.input_slots) > 1 {
+        // Even if every matcher could share the lightest alternative,
+        // the whole batch must fit across the available slots.
+        let total: u64 = items.iter().map(|(_, count)| u64::from(*count)).sum();
+        let room: u64 = spec
+            .input_slots
+            .iter()
+            .map(|&index| {
+                let group = &machine.slots[index];
+                let capacity = items
+                    .iter()
+                    .map(|(set, _)| fits(set, group.size))
+                    .max()
+                    .unwrap_or_default();
+                u64::from(group.count) * u64::from(capacity)
+            })
+            .sum();
+        if total > room {
+            return Some("takes more items than fit in the machine's input slots".into());
+        }
+    }
     // Distinct inputs can't all claim the largest slot. For each
     // cutoff, even giving every kind all smaller slots to itself must
     // leave no more demand for large slots than actually exist.

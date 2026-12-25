@@ -441,11 +441,7 @@ fn take_inputs(recipe: &Recipe, spec: &MachineRecipes, holdings: &mut Holdings) 
     // happened since we took it out.
     if let Some(slots) = &mut holdings.slots {
         for (group, index, stack) in kept {
-            let slot = &mut slots.0[group].slots[index];
-            match slot {
-                Some(remaining) => remaining.count += stack.count,
-                None => *slot = Some(stack),
-            }
+            slots.0[group].put_back(index, stack);
         }
     }
     true
