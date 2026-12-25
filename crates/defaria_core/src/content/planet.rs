@@ -67,9 +67,9 @@ pub const MAX_CAVE_DEPTH: u32 = 1024;
 /// The most a 3D noise may be squashed, or stretched (its inverse).
 pub const MAX_SQUASH: f32 = 64.0;
 
-/// The weakest and strongest a planet's gravity may be: a jump takes about
-/// six seconds with the least, and goes a third of a block up with the
-/// most.
+/// The weakest and strongest a planet's gravity may be: a jump goes about
+/// ten times as high, and takes ten times as long, with the least, and
+/// goes a quarter as high with the most.
 pub const GRAVITY: (f32, f32) = (0.1, 4.0);
 
 /// A planet, baked.
@@ -2133,7 +2133,8 @@ mod tests {
             ("planets/mine.json5", &planet_with("  player", r#""moth""#)),
             (
                 "players/moth.json5",
-                "{ health: { max: 5 }, max_weight: 10, reach: 4, hand: { damage: 0.1, interval: 1 } }",
+                "{ health: { max: 5 }, max_weight: 10, reach: 4, jump: { height: 1, rise: 0.3 },
+                   hand: { damage: 0.1, interval: 1 } }",
             ),
         ]));
         assert!(content.errors.is_empty(), "{:#?}", content.errors);

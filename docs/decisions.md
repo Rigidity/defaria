@@ -4561,31 +4561,34 @@ to see far across, or if flying high should keep the ground in view
 another game's numbers, written per 50 ms tick and converted. #477 gave
 the player its own: a body 0.7 wide and 1.75 tall with eyes at 1.56,
 walking at 4.6 blocks a second with a little more momentum (a response
-of 0.12 s), sprinting ×1.4, sneaking ×0.35, gravity of 27 blocks a
-second a second up to 60, a jump that peaks about 1.3 blocks up, a
+of 0.12 s), sprinting ×1.4, sneaking ×0.35, falling at up to 60 blocks a
+second, a
 view bob that dips smoothly each step, and a subtler widening of the
 view when sprinting (×1.08) and flying (×1.06).
 
 **Decision.** Every number is in `FEEL`
 (`crates/defaria_core/src/feel.rs`), with its constraints checked as the
 code builds and by tests: a one-block gap fits, and a two-high room
-standing on a bedroll; a slab steps up and a block doesn't; a jump
-clears a block and not a block and a half; the hand has room above the
-eyes. Movement is smooth, a top speed and a
+standing on a bedroll; a slab steps up and a block doesn't; the hand has
+room above the eyes. The jump is the player's rules instead
+(`players/`'s `jump`): its height and how long it takes, which the engine
+works out the speed and gravity from. The base game's went from 1.3
+blocks to 2.25 after a playtest (#627), and takes 0.34 s to the top, so
+it's barely longer in the air than before; gravity went from 27 to 36
+blocks a second a second for that, in falls too. Movement is smooth, a top speed and a
 response time per situation (`Rule`), so it works the same at any
 physics step rate. Values are provisional until the designer playtests
 them.
 
 **What's wrong with it.** Sneaking only lowers the eyes (to 1.3); the
 box stays 1.75 tall, so the player can't sneak under a gap a block and
-a half high. But for gravity, a multiplier each planet can set (and falls
-hurt by), the numbers are the same on every planet: the jump's speed too,
-so where gravity is over about 1.3 a jump doesn't get up a block, and the
-player needs slabs or stairs.
+a half high. But for the jump and gravity, a multiplier each planet can
+set (and falls hurt by), the numbers are the same on every planet.
 
 **What should replace it.** Shrink the player's box while sneaking, when
 there's room to stand back up. If more of how the player moves should
-differ by planet than its gravity, move `MoveTuning` into planet data.
+differ by planet or mod than its gravity and the jump, move `MoveTuning`
+into the player's rules too.
 
 **When to revisit.** After the designer's playtest, when sneaking under
 low gaps matters, or when a planet should move the player in some way

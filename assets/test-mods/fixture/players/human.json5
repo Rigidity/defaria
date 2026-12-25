@@ -8,6 +8,8 @@
   // About 250 stone, or a few kinds of block and the tools to work them.
   max_weight: 500,
   reach: 8,
+  // Onto a block, not a block and a half.
+  jump: { height: 1.3, rise: 0.30326 },
   hand: { damage: 0.2, interval: 0.25 },
   // Further than 5 blocks hurts, so a fall of about 39 kills. A pool half
   // a block deep breaks one; a puddle doesn't.

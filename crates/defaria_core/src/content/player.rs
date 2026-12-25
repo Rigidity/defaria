@@ -2,19 +2,60 @@
 //! "Players" in `docs/modding.md`), which a planet names. Everything reads
 //! them through [`Content::player_rules`](super::Content::player_rules).
 
-pub use super::schema::{FallDef as FallRules, PlayerDef as PlayerRules};
+pub use super::schema::{FallDef as FallRules, JumpDef as JumpRules, PlayerDef as PlayerRules};
 use super::{
     bake::{check_amount, check_interval, hex_color},
     schema::{HandDef, PlayerHealthDef},
     stat::bake_warns,
 };
+use crate::feel::FEEL;
 
 /// The furthest a player may reach, in blocks: every frame looks for what's
 /// under the crosshair a block at a time that far.
 pub const MAX_REACH: f32 = 32.0;
 
+/// The highest a player may jump, in blocks, and the shortest and longest
+/// a jump may take to its top, in seconds.
+pub const MAX_JUMP: f32 = 32.0;
+pub const JUMP_RISE: (f32, f32) = (0.1, 3.0);
+
+/// What makes a player's jump go as high, in as long, as their rules say.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Launch {
+    /// The jump's speed straight up as it starts, in blocks a second.
+    pub speed: f64,
+    /// How fast they're pulled down, in blocks a second a second, from
+    /// rest: in a jump, and in every fall.
+    pub gravity: f64,
+}
+
+impl JumpRules {
+    /// The speed and gravity that make a jump peak at `height` after
+    /// `rise` seconds, where the planet's gravity is 1.
+    ///
+    /// A fall levels off at a top speed (`MoveTuning::terminal_speed`,
+    /// `T`), which slows a jump on its way up too: its speed `v` changes by
+    /// `−g(1 + v/T)` a second. Solved for a start at `uT`, it peaks after
+    /// `T/g · ln(1 + u)` seconds, `T²/g · (u − ln(1 + u))` up. Dividing out
+    /// `g` leaves `u = (1 + r) ln(1 + u)`, where `r = height / (T · rise)`.
+    pub fn launch(&self) -> Launch {
+        let top = FEEL.moving.terminal_speed;
+        let (height, rise) = (f64::from(self.height), f64::from(self.rise));
+        let r = height / (top * rise);
+        // Newton's method, from what it is with no top speed.
+        let mut u = 2.0 * r;
+        for _ in 0..8 {
+            u -= (u - (1.0 + r) * u.ln_1p()) / (1.0 - (1.0 + r) / (1.0 + u));
+        }
+        Launch {
+            speed: top * u,
+            gravity: top * u.ln_1p() / rise,
+        }
+    }
+}
+
 /// A player's where there's no planet to say: alive, and able to do
-/// nothing.
+/// nothing but fall and hop.
 pub(super) static NO_PLANET: PlayerRules = PlayerRules {
     health: PlayerHealthDef {
         max: 1.0,
@@ -24,6 +65,10 @@ pub(super) static NO_PLANET: PlayerRules = PlayerRules {
     },
     max_weight: 0.0,
     reach: 0.0,
+    jump: JumpRules {
+        height: 1.0,
+        rise: 0.3,
+    },
     hand: HandDef {
         damage: 0.0,
         interval: 1.0,
@@ -54,6 +99,19 @@ pub(super) fn check_player(def: &PlayerRules) -> Result<(), String> {
             def.reach
         ));
     }
+    if !(def.jump.height > 0.0 && def.jump.height <= MAX_JUMP) {
+        return Err(format!(
+            "`jump.height` must be over 0, to {MAX_JUMP} blocks, not {}",
+            def.jump.height
+        ));
+    }
+    let (shortest, longest) = JUMP_RISE;
+    if !(shortest..=longest).contains(&def.jump.rise) {
+        return Err(format!(
+            "`jump.rise` must be from {shortest} to {longest} seconds, not {}",
+            def.jump.rise
+        ));
+    }
     check_amount("hand.damage", def.hand.damage)?;
     check_interval("hand.interval", def.hand.interval)?;
     if let Some(fall) = &def.fall {
@@ -75,6 +133,7 @@ pub(super) fn check_player(def: &PlayerRules) -> Result<(), String> {
 mod tests {
     use bevy::{ecs::system::RunSystemOnce, math::DVec3, prelude::*};
 
+    use super::{FEEL, JumpRules, Launch, MAX_JUMP};
     use crate::{
         block_edit::{crosshair_target, fluid_target, solid_target},
         content::{Content, block, fixture},
@@ -99,6 +158,9 @@ mod tests {
         let regen = rules.health.regen.unwrap();
         assert_eq!((regen.delay, regen.rate), (8.0, 1.0));
         assert_eq!((rules.max_weight, rules.reach), (MAX_WEIGHT, 8.0));
+        let launch = rules.jump.launch();
+        assert!((launch.speed - 8.773).abs() < 1e-3, "{launch:?}");
+        assert!((launch.gravity - 27.0).abs() < 1e-2, "{launch:?}");
         assert_eq!(
             (rules.hand.damage, rules.hand.interval),
             (HAND_DAMAGE, HAND_INTERVAL)
@@ -106,6 +168,34 @@ mod tests {
         let fall = rules.fall.as_ref().unwrap();
         assert_eq!((fall.safe, fall.damage, fall.fluid), (5.0, 3.0, 0.25));
         assert_eq!(fall.death, "{player} hit the ground too hard");
+    }
+
+    /// A jump's speed and gravity take it to its height in its time, by the
+    /// same sums the step moves by, at the ends of what's allowed too.
+    #[test]
+    fn a_jump_launches_to_its_height_in_its_time() {
+        let top = FEEL.moving.terminal_speed;
+        for (height, rise) in [
+            (1.3, 0.3),
+            (2.25, 0.34),
+            (0.001, 0.1),
+            (0.001, 3.0),
+            (MAX_JUMP, 0.1),
+            (MAX_JUMP, 3.0),
+        ] {
+            let Launch { speed, gravity } = JumpRules { height, rise }.launch();
+            // Velocity decays toward −top at `gravity / top` a second.
+            let decay = gravity / top;
+            let left = (-decay * f64::from(rise)).exp();
+            let velocity = (speed + top) * left - top;
+            let up = (speed + top) * (1.0 - left) / decay - top * f64::from(rise);
+            assert!(velocity.abs() < 1e-6, "{height} in {rise}: {velocity}");
+            let height = f64::from(height);
+            assert!(
+                (up - height).abs() < 1e-6 * height.max(1.0),
+                "{height} in {rise}: {up}"
+            );
+        }
     }
 
     /// Another player's health, and a save from when it was higher, kept
@@ -215,8 +305,8 @@ mod tests {
     fn a_fall_that_says_nothing_says_they_died() {
         let content = test_content(&[(
             "players/moth.json5",
-            "{ health: { max: 5 }, max_weight: 10, reach: 4, hand: { damage: 0.1, interval: 1 },
-               fall: { safe: 50, damage: 1, fluid: 0 } }",
+            "{ health: { max: 5 }, max_weight: 10, reach: 4, jump: { height: 1, rise: 0.3 },
+               hand: { damage: 0.1, interval: 1 }, fall: { safe: 50, damage: 1, fluid: 0 } }",
         )]);
         let moth = &content.players["test:moth"];
         assert_eq!(moth.fall.as_ref().unwrap().death, "{player} died");
@@ -257,6 +347,14 @@ mod tests {
             (
                 "{ reach: 33 }",
                 "`reach` must be over 0, to 32 blocks, not 33",
+            ),
+            (
+                "{ jump: { height: 0 } }",
+                "`jump.height` must be over 0, to 32 blocks, not 0",
+            ),
+            (
+                "{ jump: { rise: 0.05 } }",
+                "`jump.rise` must be from 0.1 to 3 seconds, not 0.05",
             ),
             (
                 "{ hand: { damage: -0.1 } }",

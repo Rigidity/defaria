@@ -98,7 +98,7 @@ pub use planet::{
     LAND_CLIMATE, Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Music, Noise, Noise3, Overhangs, Planet,
     PlanetBiome, Plateaus, Pools, Ring, Rivers, Rocks, Sea, Shape, Structures, Track, Trees, Veins,
 };
-pub use player::{FallRules, PlayerRules};
+pub use player::{FallRules, JumpRules, Launch, PlayerRules};
 pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::Reaction;
 pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};

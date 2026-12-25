@@ -1,0 +1,67 @@
+# The base game's jump (its player's `jump`), in survival on a platform in
+# the sky, its top at y 101: up a wall two blocks high, not one half a
+# block higher, out of a pit two deep, out of a pool onto a bank two above
+# the water, and off a ledge three high without being hurt.
+# Run: cargo headless scenarios/jumping.txt
+camera 33.5 102.56 56.5 0 0
+settle
+fill 28 98 36 60 100 64 stone
+fill 28 101 36 60 110 64 air
+fill 30 101 44 35 102 50 planks          # two high
+fill 37 101 44 42 102 50 planks          # two and a half
+fill 37 103 44 42 103 50 slab(planks)
+fill 45 99 48 47 100 56 air              # a pit two deep
+fill 50 99 50 55 100 58 water            # a pool, its bank two above it
+fill 50 101 44 55 102 49 stone
+wait 5
+hold MouseLeft 1                         # lock the cursor
+wait 1
+hold KeyC 1                              # survival
+wait 30
+hold Space 1                             # a standing jump
+wait 19                                  # 0.34 seconds up: the top
+inspect Body                             # y about 103.25
+screenshot target/scenarios/jumping/0-the-top.png
+wait 21
+inspect Body                             # landed, y 101
+press KeyW
+hold Space 60
+release KeyW
+wait 30
+inspect Body                             # up on the wall: y 103
+screenshot target/scenarios/jumping/1-up-two-blocks.png
+wait 1
+camera 39.5 102.56 56.5 0 0
+press KeyW
+hold Space 120
+release KeyW
+wait 60
+inspect Body                             # still at its foot: y 101
+screenshot target/scenarios/jumping/2-not-two-and-a-half.png
+wait 1
+camera 46.5 100.56 54.5 0 0              # in the pit
+press KeyW
+hold Space 90
+release KeyW
+wait 60
+inspect Body                             # out: y 101
+camera 52.5 100.56 56.5 0 0              # in the pool
+press KeyW
+hold Space 120
+release KeyW
+wait 60
+inspect Body                             # on the bank: y 103
+screenshot target/scenarios/jumping/3-out-of-the-pool.png
+wait 1
+camera 32.5 105.56 46.5 180 0            # on the wall, three up with a block
+fill 30 103 44 35 103 50 planks
+wait 30
+press KeyW                               # a jump off it, south
+press KeyF
+wait 6
+hold Space 1
+wait 90
+release KeyF
+release KeyW
+inspect Body                             # y 101
+health                                   # 100: it didn't hurt

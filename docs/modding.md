@@ -3048,11 +3048,12 @@ being mined (**`cracks`**, from [`cracks/`](#cracks)) and the
 carried (**`grave`**, a block with `grave`). Left out, new players start
 with nothing, mining shows no cracks, and dying keeps everything. Its
 **`gravity`** (0.1 to 4, default 1) is how hard players and dropped items
-are pulled down there: at 0.5 a jump goes about twice as high, and a fall
-speeds up half as fast and hurts as one of half the height. Over about
-1.3, a jump no longer gets up a block, only slabs and stairs, nor does a
-swimmer get out onto a side a block above the water. The fastest a fall
-gets is the same everywhere. The rules players play by there, their
+are pulled down there: at 0.5 a jump goes about twice as high as the
+player's [`jump`](#players) says, and a fall speeds up half as fast and
+hurts as one of half the height. At 2 a jump goes about half as high, as
+does a swimmer climbing out of the water, so a player who jumps 2.25
+blocks no longer gets up two over about 1.1, nor one over about 2.2. The
+fastest a fall gets is the same everywhere. The rules players play by there, their
 health, reach and the like, are its **`player`**, from
 [`players/`](#players), which it has to name. Naming one that isn't there
 is an error, and the planet doesn't load. A server
@@ -4065,8 +4066,9 @@ same.
   health: { max: 100, regen: { delay: 8, rate: 1 } },
   max_weight: 500,
   reach: 8,
+  jump: { height: 2.25, rise: 0.34 },
   hand: { damage: 0.2, interval: 0.25 },
-  fall: { safe: 5, damage: 3, fluid: 0.25, death: "{player} hit the ground too hard" },
+  fall: { safe: 6, damage: 3, fluid: 0.25, death: "{player} hit the ground too hard" },
 }
 ```
 
@@ -4081,12 +4083,20 @@ same.
   items' [weights](#weight).
 - **`reach`**: how far from their eyes they break, place, use and pick
   things up, in blocks, over 0 to 32.
+- **`jump`**: how high they jump, in blocks (`height`, over 0 to 32),
+  and the seconds that takes (`rise`, 0.1 to 3), where the planet's
+  [`gravity`](#planets) is 1. Make the height a little more than what
+  they should get up: 2.25 for two blocks. Together the two set how hard
+  the player is pulled down, `2 × height / rise²` or so, so how quickly
+  they fall too: a high jump needs a short rise not to feel floaty.
+  Swimmers climb out of a fluid onto a side as high above it.
 - **`hand`**: mining with nothing in hand, or a block that needs no tool
   with anything: how much hardness each hit takes (`damage`), and the
   seconds between hits (`interval`, 0.05 to 5), which is also a
   [tool](#items)'s that doesn't say.
 - **`fall`**: how falls hurt a survival player: not at all up to `safe`
-  blocks, then `damage` health for each block, or part of one, past it. A
+  blocks (a jump's fall counts from its top, so keep it well over
+  `jump.height`), then `damage` health for each block, or part of one, past it. A
   fall's height counts times the planet's [`gravity`](#planets). A fluid
   breaks a fall once `fluid` of their body is under it, from 0 (any) to 1
   (all). `death` is what everyone is told if one kills them,
@@ -4094,8 +4104,8 @@ same.
   hurt.
 
 A player who was saved with more health than their planet's `max` comes
-back with `max`. How a player moves is the engine's, but for the planet's
-[`gravity`](#planets).
+back with `max`. How a player moves is the engine's, but for their `jump`
+and the planet's [`gravity`](#planets).
 
 ## Cracks
 
