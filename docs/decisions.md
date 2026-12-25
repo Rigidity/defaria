@@ -762,8 +762,8 @@ server changes them (`defaria_server::stats`), sends them to the player's
 client when they change, and saves them in the player's file; the HUD
 draws a bar for each kind above the hotbar, two to a row, in survival.
 Damage is a `Damage` message anything can send; only falls and the
-`health` command do now. A fall past 5 blocks takes 3 a block, so about
-39 blocks kills, counted from the highest point since the player last
+`health` command do now. A fall past 6 blocks takes 3 a block, so about
+40 blocks kills, counted from the highest point since the player last
 stood, could fly (creative) or was in a fluid at least a quarter of its
 height deep. Health comes back by itself, 1 a second after 8 seconds
 unhurt. At no health a player dies: everyone is told how, their screen
@@ -4582,8 +4582,9 @@ them.
 
 **What's wrong with it.** Sneaking only lowers the eyes (to 1.3); the
 box stays 1.75 tall, so the player can't sneak under a gap a block and
-a half high. But for the jump and gravity, a multiplier each planet can
-set (and falls hurt by), the numbers are the same on every planet.
+a half high. But for the jump, which is the rules' of the
+player a planet names, and gravity, a multiplier each planet can set (and
+falls hurt by), the numbers are the same on every planet.
 
 **What should replace it.** Shrink the player's box while sneaking, when
 there's room to stand back up. If more of how the player moves should

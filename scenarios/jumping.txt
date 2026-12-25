@@ -48,10 +48,12 @@ inspect Body                             # out: y 101
 wait 1
 camera 52.5 100.56 52.5 0 0              # in the pool
 press KeyW
-hold Space 180
+hold Space 130
 release KeyW
 wait 60
 inspect Body                             # on the bank: y 103
+camera 52.5 104.56 46.5 180 -30          # looking back down at the pool
+wait 5
 screenshot target/scenarios/jumping/3-out-of-the-pool.png
 wait 1
 fill 30 103 44 35 103 50 planks          # the wall, three high now
