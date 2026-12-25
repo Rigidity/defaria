@@ -1181,3 +1181,53 @@ fn a_second_button_cannot_redirect_a_drag() {
         Some(ItemStack::new(sand, 32))
     );
 }
+
+/// Network batching must not let a withdrawal undo a later shortcut edit.
+#[test]
+fn withdrawals_and_shortcut_edits_follow_inbox_order() {
+    use defaria_client::net::ToServer;
+    use defaria_core::{
+        hotbar::{HOTBAR_SLOTS, Hotbar},
+        net::{ClientMessage, Transfer},
+        player::Player,
+    };
+    let mut app = game();
+    run_more(&mut app, "put 64 70 89 output 2 glass\nwait 3");
+    open(&mut app);
+    let glass = app
+        .world()
+        .resource::<Content>()
+        .default_item("fixture:glass")
+        .unwrap();
+    for (change, expected) in [(1, None), (2, Some(glass))] {
+        let mut slots = [None; HOTBAR_SLOTS];
+        slots[0] = Some(None);
+        let mut messages = [
+            ClientMessage::Transfer(Transfer::OutOfMachine {
+                group: 1,
+                index: 0,
+                stack: ItemStack::one(glass),
+                bind: Some(0),
+            }),
+            ClientMessage::Hand {
+                slots,
+                active: None,
+                change,
+            },
+        ];
+        if change == 2 {
+            messages.reverse();
+        }
+        for message in messages {
+            app.world_mut().write_message(ToServer(message));
+        }
+        run_more(&mut app, "wait 3");
+        let server = crate::headless::server(&mut app);
+        let (bar, pack) = server
+            .query_filtered::<(&Hotbar, &Inventory), With<Player>>()
+            .single(server)
+            .unwrap();
+        assert_eq!(bar.0[0], expected);
+        assert_eq!(pack.count(glass), change);
+    }
+}
