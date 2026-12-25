@@ -24,6 +24,7 @@ inspect Body                             # y about 103.25
 screenshot target/scenarios/jumping/0-the-top.png
 wait 21
 inspect Body                             # landed, y 101
+wait 1
 press KeyW
 hold Space 90
 release KeyW
