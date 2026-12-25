@@ -131,14 +131,9 @@ impl<'a> Air<'a> {
     /// out; nothing if the ship is hardly around it.
     fn gaps(&self, seat: IVec3, air: &[IVec3]) -> Gaps {
         let head = seat + IVec3::Y;
-        let around = self.around();
-        // Walls no higher than the seat don't make a cabin.
-        if around[self.space.index(head)].count_ones() < 2 {
-            return Gaps::default();
-        }
-        let filled = self.cut(seat, air, &around);
+        let filled = self.cut(seat, air);
         let cabin = self.flood(head, |pos| filled[self.space.index(pos)]);
-        // Nor do two walls and a floor.
+        // Two walls and a floor don't make a cabin.
         let sides = 6 * cabin.reached.len();
         let open = cabin.ways_out.len();
         let between = (cabin.reached.iter())
@@ -152,6 +147,16 @@ impl<'a> Air<'a> {
         let gaps = (cabin.ways_out.iter()).map(|&(pos, side)| (pos + side.normal()).to_array());
         let (gaps, beyond): (BTreeSet<_>, BTreeSet<_>) =
             gaps.partition(|&gap| self.space.contains(gap.into()));
+        // Nor do walls so low that only a hat on the pilot would close it.
+        let beside = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].map(|step| head + step);
+        let is_gap = |pos: &IVec3| gaps.contains(&pos.to_array());
+        if is_gap(&(head + IVec3::Y))
+            && beside.iter().filter(|&pos| is_gap(pos)).count() >= 2
+            && !beside.iter().any(|pos| cabin.reached.contains(pos))
+            && cabin.reached.len() > 2
+        {
+            return Gaps::default();
+        }
         match self.joined(gaps, &cabin.reached) {
             Some(gaps) => Gaps {
                 fill: gaps.into_iter().map(IVec3::from).collect(),
@@ -202,11 +207,11 @@ impl<'a> Air<'a> {
     }
 
     /// Which voxels, by [`Space::index`], are cheapest to fill of all that
-    /// keep the pilot's `air` from getting out of the pad's space. The ship's
-    /// `around` each on these sides.
-    fn cut(&self, seat: IVec3, air: &[IVec3], around: &[u8]) -> Vec<bool> {
+    /// keep the pilot's `air` from getting out of the pad's space.
+    fn cut(&self, seat: IVec3, air: &[IVec3]) -> Vec<bool> {
         let head = seat + IVec3::Y;
         let pilot = [head, seat];
+        let around = self.around();
         // Nothing can be built past the pad's space, but if the pilot's at
         // its edge, nothing else would do.
         let at_edge = pilot
@@ -294,17 +299,20 @@ impl<'a> Air<'a> {
     }
 
     /// Whether the voxel at `pos` is in sight from `eye`, in the same room:
-    /// not through one of the ship's blocks, nor a doorway or a hole a block
-    /// wide.
+    /// not through one of the ship's blocks, nor from a room out through a
+    /// doorway or a hole.
     fn sees(&self, eye: IVec3, pos: IVec3) -> bool {
+        // A block wide or high, as all of a small cockpit can be.
+        let is_narrow = |pos: IVec3| {
+            (IVec3::AXES.iter()).any(|&side| self.is_ship(pos + side) && self.is_ship(pos - side))
+        };
+        let wide = !is_narrow(pos);
         let step = pos - eye;
         let steps = step.abs().max_element();
         (1..steps).all(|i| {
             // The nearest voxel to the line, that far along it.
             let at = eye + (2 * i * step + steps).div_euclid(IVec3::splat(2 * steps));
-            let narrow = (IVec3::AXES.iter())
-                .any(|&side| self.is_ship(at + side) && self.is_ship(at - side));
-            !self.is_ship(at) && !narrow
+            !self.is_ship(at) && !(wide && is_narrow(at))
         })
     }
 }

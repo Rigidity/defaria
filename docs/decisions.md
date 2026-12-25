@@ -145,9 +145,10 @@ blocks are outlined in an open cabin is a choice (`ship/cabin.rs`), though
 filling them always closes it: the fewest that part the pilot from the
 open air, weighed against leaving out what's plainly part of the room, and
 then what rests a new roof on the walls. The weights are the engine's,
-picked by trying hulls. So a second room that's open can be closed off at
-its doorway, and a whole wall or roof that's missing can be outlined a
-block further in or out than its builder meant.
+picked by trying hulls. So an open second room can be closed off at its
+doorway, a narrow room can be split beside a pillar in it, and a whole
+wall or roof that's missing can be outlined a block further in or out than
+its builder meant.
 
 **What should replace it.** Launching (#490) has to move what's in tubes
 and pipes, so weigh them then. A fuel rule in data once a second system

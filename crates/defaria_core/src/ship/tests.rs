@@ -550,6 +550,8 @@ fn the_seat_is_never_a_gap() {
             &[[2, 2, 1], [2, 3, 1]],
             // Windows on most sides of the pilot's head.
             &[[1, 3, 2], [2, 3, 1], [3, 3, 2]],
+            // And over it.
+            &[[2, 4, 2], [1, 3, 2], [3, 3, 2]],
         ],
     );
 }
@@ -725,6 +727,27 @@ fn an_open_second_room_is_closed_at_its_doorway() {
     assert_holes(&two_rooms(), &[&[[6, 5, 10]], &[[8, 3, 10]]]);
 }
 
+/// All of a cockpit a block wide is one room, and so is what's over the
+/// machines in one, though both are as narrow as a doorway.
+#[test]
+fn narrow_rooms_are_one_room() {
+    let mut cockpit = Blocks::default();
+    cockpit.set([0, 0, 0], [6, 0, 6], block("launch_pad"));
+    cockpit.set([1, 1, 0], [3, 4, 5], block("planks"));
+    cockpit.set([2, 2, 1], [2, 3, 4], BlockState::AIR);
+    cockpit.one([2, 2, 1], block("ship_seat"));
+    let roof = [[2, 4, 1], [2, 4, 2], [2, 4, 3], [2, 4, 4]];
+    assert_holes(&cockpit, &[&roof, &[[2, 3, 5]], &[[2, 2, 5], [2, 3, 5]]]);
+
+    let mut counter = Blocks::default();
+    counter.set([0, 0, 0], [6, 0, 6], block("launch_pad"));
+    counter.set([1, 1, 0], [5, 4, 6], block("planks"));
+    counter.set([2, 2, 1], [4, 3, 5], BlockState::AIR);
+    counter.set([2, 2, 5], [4, 2, 5], block("tank"));
+    counter.one([3, 2, 1], block("ship_seat"));
+    assert_holes(&counter, &[&[[2, 3, 6], [3, 3, 6], [4, 3, 6]]]);
+}
+
 /// Walls that are missing are outlined in line with those that aren't, not
 /// where the floor and roof end.
 #[test]
@@ -761,6 +784,9 @@ fn low_walls_are_no_cabin_yet() {
             blocks.one([1 + x, 2, 1 + z], block("ship_seat"));
             let ship = blocks.ship();
             assert_eq!((ship.problems, ship.gaps), (vec![Problem::Gaps(0)], vec![]));
+            // One of them as high as it should be is no better.
+            blocks.set([0, 3, 0], [long + 1, 4, 0], block("planks"));
+            assert_eq!(blocks.ship().gaps, [], "{long} by {wide}, seat at {x}, {z}");
         }
     }
     // A row more, and it only needs its roof.
