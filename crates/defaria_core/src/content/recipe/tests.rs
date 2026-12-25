@@ -497,6 +497,11 @@ fn recipe_machines_that_cant_run_are_errors() {
         );
         assert_eq!(errors.is_empty(), count == 25 * slots, "{errors}");
     }
+    let (errors, _) = block(
+        r#"{slots:{input:2,output:1},recipes:"mixing"}"#,
+        r#"{tags:"mixing",inputs:[{item:"fixture:stone",when:{ore:"none"},count:26},{item:"fixture:stone",when:{ore:"none",rock:"fixture:stone"},count:25},{item:"fixture:glass"}],outputs:[{item:"fixture:log"}],time:1}"#,
+    );
+    assert!(errors.contains("takes items needing 3 slots"), "{errors}");
     // More kinds of item, or of fluid, than slots or tanks to hold them
     // apart.
     let (errors, _) = block(

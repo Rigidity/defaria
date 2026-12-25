@@ -603,57 +603,58 @@ fn too_many_kinds(
         }
     }
     let items: Vec<_> = counts.into_iter().collect();
-    let apart = items.iter().enumerate().all(|(i, (a, _))| {
-        items[i + 1..]
+    // Combine matchers that could share a stack. A separate kind
+    // (for example, glass alongside two kinds of stone) always needs
+    // its own slots, even when other inputs overlap.
+    let mut remaining = items.clone();
+    let mut apart = true;
+    let mut needed = 0;
+    while let Some((first, count)) = remaining.pop() {
+        let mut group = vec![(first, count)];
+        let mut i = 0;
+        while i < group.len() {
+            let (set, _) = group[i];
+            remaining.retain(|&(other, count)| {
+                let overlaps = set.iter().any(|item| other.binary_search(item).is_ok());
+                if overlaps {
+                    group.push((other, count));
+                }
+                !overlaps
+            });
+            i += 1;
+        }
+        if group.len() == 1 {
+            needed += slots_for(&spec.input_slots, count, first);
+            continue;
+        }
+        apart = false;
+        // Even if every input could use the lightest alternative,
+        // the whole group must fit, as must each individual input.
+        let total = group.iter().map(|(_, count)| count).sum();
+        let alternatives: Vec<_> = group
             .iter()
-            .all(|(b, _)| !a.iter().any(|item| b.binary_search(item).is_ok()))
-    });
-    let needs = items
-        .iter()
-        .map(|(items, count)| slots_for(&spec.input_slots, *count, items));
-    // Overlapping alternatives may share a slot, but every individual
-    // requirement must fit, including repeated inputs of the same kind.
-    let needed = if apart {
-        needs.sum()
-    } else {
-        needs.max().unwrap_or_default()
-    };
+            .flat_map(|(set, _)| set.iter().copied())
+            .collect();
+        let mut minimum = slots_for(&spec.input_slots, total, &alternatives);
+        for &(set, count) in &group {
+            minimum = minimum.max(slots_for(&spec.input_slots, count, set));
+        }
+        // One stack requires a single item matching every input.
+        if minimum == 1
+            && !first.iter().any(|item| {
+                group.iter().all(|(set, _)| set.binary_search(item).is_ok())
+                    && slots_for(&spec.input_slots, total, std::slice::from_ref(item)) == 1
+            })
+        {
+            minimum = 2;
+        }
+        needed += minimum;
+    }
     if needed > slots(&spec.input_slots) {
         return Some(format!(
             "takes items needing {needed} slots, more than the machine's input slots ({})",
             slots(&spec.input_slots)
         ));
-    }
-    if !apart && slots(&spec.input_slots) == 1 {
-        let size = machine.slots[spec.input_slots[0]].size;
-        let total: u32 = items.iter().map(|(_, count)| count).sum();
-        if !items[0].0.iter().any(|item| {
-            items.iter().all(|(set, _)| set.binary_search(item).is_ok())
-                && fits(std::slice::from_ref(item), size) >= total
-        }) {
-            return Some("takes more items than can share the machine's single input slot".into());
-        }
-    }
-    if !apart && slots(&spec.input_slots) > 1 {
-        // Even if every matcher could share the lightest alternative,
-        // the whole batch must fit across the available slots.
-        let total: u64 = items.iter().map(|(_, count)| u64::from(*count)).sum();
-        let room: u64 = spec
-            .input_slots
-            .iter()
-            .map(|&index| {
-                let group = &machine.slots[index];
-                let capacity = items
-                    .iter()
-                    .map(|(set, _)| fits(set, group.size))
-                    .max()
-                    .unwrap_or_default();
-                u64::from(group.count) * u64::from(capacity)
-            })
-            .sum();
-        if total > room {
-            return Some("takes more items than fit in the machine's input slots".into());
-        }
     }
     // Distinct inputs can't all claim the largest slot. For each
     // cutoff, even giving every kind all smaller slots to itself must
