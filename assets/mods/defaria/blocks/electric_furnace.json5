@@ -40,7 +40,7 @@
       { faces: ["down"], network: "item", role: "output", slots: "output" },
     ],
     // Joules, and watts: smelting at this speed draws 1 kW, all that a
-    // copper wire carries or a combustion generator makes.
+    // combustion generator makes and a quarter of what a copper wire carries.
     energy: { capacity: 10000, max_in: 1000 },
     slots: { input: 1, output: 1 },
     recipes: { tags: "smelting", speed: 2 },
