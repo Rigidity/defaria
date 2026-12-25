@@ -31,6 +31,7 @@ use crate::{
     crafting::{CraftingQueue, give_back},
     server::Connection,
     stats::{PlayerDied, StatSystems},
+    streaming::{BeforeChunkSave, SaveOnExit},
 };
 use defaria_core::{
     block_entity::{BlockEntityPart, Value},
@@ -81,8 +82,10 @@ impl Plugin for GravePlugin {
                     take_from_graves.in_set(UseStep::Screen),
                     // An emptied one's goes with its block entity.
                     owners::send_graves.after(BlockEntitySystems),
+                    owners::save_graves.after(BeforeChunkSave),
                 ),
-            );
+            )
+            .add_systems(SaveOnExit, owners::save_graves.after(BeforeChunkSave));
     }
 }
 

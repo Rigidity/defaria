@@ -249,8 +249,9 @@ or broken. The code is in `crates/defaria_server/src/loader_block.rs`.
 
 Whose gravestones are where on the planet, so each player's client can
 mark theirs (`ServerMessage::Graves`) with their chunks not loaded.
-There's no file until someone dies there and leaves one. It's written as
-one is made and as one goes, emptied by anyone.
+There's no file until someone dies there and leaves one. Once one's made,
+or goes (emptied by anyone), it's written with the chunks and players, so a
+crash leaves a gravestone and its marker, or neither.
 
 ```json5
 {
