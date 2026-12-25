@@ -40,6 +40,10 @@ fn note(words: &str, tone: Tone) -> Line {
     Line::Note(words.into(), tone)
 }
 
+fn under(words: &str, tone: Tone) -> Line {
+    Line::Under(words.into(), tone)
+}
+
 #[test]
 fn a_ship_that_flies_says_where_to() {
     let report = report(stats());
@@ -71,8 +75,8 @@ fn a_ship_that_flies_says_where_to() {
         ("78,540 L of fuel".into(), Tone::Bad)
     );
     // (78.54 − 16) ÷ (1 − 0.42) blocks, none of which its tanks hold.
-    let short = "  107,828 L short, and its tanks are full: add more";
-    assert_eq!(lines.last(), Some(&note(short, Tone::Bad)));
+    let short = "107,828 L short, and its tanks are full: add more";
+    assert_eq!(lines.last(), Some(&under(short, Tone::Bad)));
 }
 
 #[test]
@@ -101,6 +105,30 @@ fn what_is_short_is_said_in_plain_words() {
     );
 }
 
+/// Until it lifts, nowhere reads as reachable, and what it'd take to come
+/// back isn't worth a word.
+#[test]
+fn a_ship_that_cant_lift_can_go_nowhere() {
+    let heavy = report(ShipStats {
+        hull: 300.0,
+        fuel: 16.0,
+        ..stats()
+    });
+    let lines = lines(fixture(), &heavy);
+    // 416 × 0.03: there's fuel for it.
+    assert_eq!(
+        pair(&lines, "Rock World"),
+        ("12,480 L of fuel".into(), Tone::Plain)
+    );
+    let told = |line: &Line| {
+        matches!(
+            line,
+            Line::Under(_, Tone::Warning) | Line::Pair(_, _, Tone::Good)
+        )
+    };
+    assert!(!lines.iter().any(told), "{lines:#?}");
+}
+
 /// Being stuck there is a warning: it still flies.
 #[test]
 fn not_coming_back_is_a_warning() {
@@ -113,8 +141,8 @@ fn not_coming_back_is_a_warning() {
     assert_eq!(words, "Ready to fly");
     let lines = lines(fixture(), &report);
     let warned = lines.iter().any(|line| {
-        matches!(line, Line::Note(words, Tone::Warning)
-            if words.starts_with("  Warning: it couldn't come back as it is: it'd be"))
+        matches!(line, Line::Under(words, Tone::Warning)
+            if words.starts_with("Warning: it couldn't come back as it is: it'd be"))
     });
     assert!(warned, "{lines:#?}");
 }
@@ -133,12 +161,12 @@ fn an_empty_ship_needs_fuel() {
     let lines = lines(fixture(), &report);
     // 171 × 0.03 ÷ (1 − 0.03).
     assert!(
-        lines.contains(&note("  5,289 L short", Tone::Bad)),
+        lines.contains(&under("5,289 L short", Tone::Bad)),
         "{lines:#?}"
     );
     // (171 × 0.42) ÷ (1 − 0.42), of which its tanks take 16.
-    let far = "  123,828 L short, and its tanks only take 16,000 L more: add some";
-    assert!(lines.contains(&note(far, Tone::Bad)), "{lines:#?}");
+    let far = "123,828 L short, and its tanks only take 16,000 L more: add some";
+    assert!(lines.contains(&under(far, Tone::Bad)), "{lines:#?}");
     let loose = "3 other blocks here aren't joined to the seat, and would stay";
     assert!(lines.contains(&note(loose, Tone::Warning)));
 }

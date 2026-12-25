@@ -331,6 +331,8 @@ pub enum Line {
     Pair(String, String, Tone),
     /// Words of their own.
     Note(String, Tone),
+    /// More about the line above, set in from it.
+    Under(String, Tone),
 }
 
 fn spawn_line(list: &mut ChildSpawnerCommands, theme: &UiTheme, line: Line) {
@@ -365,6 +367,13 @@ fn spawn_line(list: &mut ChildSpawnerCommands, theme: &UiTheme, line: Line) {
             children![text(name, Tone::Dim), text(value, *tone)],
         )),
         Line::Note(words, tone) => list.spawn((text(words, *tone), node)),
+        Line::Under(words, tone) => list.spawn((
+            text(words, *tone),
+            Node {
+                margin: UiRect::left(px(12)),
+                ..node
+            },
+        )),
     }
     .insert(line);
 }
@@ -402,7 +411,8 @@ pub fn lines(content: &Content, report: &ShipReport) -> Vec<Line> {
         let nowhere = "No other planet can be reached from here by ship";
         lines.push(Line::Note(nowhere.into(), Tone::Dim));
     }
-    lines.extend(trips.iter().flat_map(|trip| trip_lines(stats, trip)));
+    let lifts = report.problems.is_empty();
+    lines.extend((trips.iter()).flat_map(|trip| trip_lines(stats, trip, lifts)));
     lines
 }
 
@@ -455,21 +465,24 @@ fn stat_lines(stats: &ShipStats, gravity: f32) -> Vec<Line> {
     lines
 }
 
-fn trip_lines(stats: &ShipStats, trip: &Trip) -> Vec<Line> {
+/// `lifts`: nothing but fuel is in the way. Until then, no trip reads as
+/// one it can make, and coming back is left for later.
+fn trip_lines(stats: &ShipStats, trip: &Trip, lifts: bool) -> Vec<Line> {
     let mut lines = vec![Line::Pair(
         trip.to.name.clone(),
         format!("{} of fuel", litres(trip.fuel)),
         match trip.short {
-            None => Tone::Good,
             Some(_) => Tone::Bad,
+            None if lifts => Tone::Good,
+            None => Tone::Plain,
         },
     )];
     if stats.lift <= 0.0 {
         return lines;
     }
     match trip.short {
-        Some(short) => lines.push(Line::Note(
-            indented(&match short {
+        Some(short) => lines.push(Line::Under(
+            match short {
                 Short::By(fuel) if stats.fuel_room <= 0.0 => {
                     format!("{} short, and its tanks are full: add more", litres(fuel))
                 }
@@ -480,11 +493,11 @@ fn trip_lines(stats: &ShipStats, trip: &Trip) -> Vec<Line> {
                 ),
                 Short::By(fuel) => format!("{} short", litres(fuel)),
                 Short::Never => "Too far for these thrusters, however much fuel".into(),
-            }),
+            },
             Tone::Bad,
         )),
         None => {
-            if let Some(back) = trip.back {
+            if let Some(back) = trip.back.filter(|_| lifts) {
                 let why = match back {
                     Back::TooHeavy(over) => {
                         format!("it'd be {} too heavy to lift off there", up(over))
@@ -493,15 +506,11 @@ fn trip_lines(stats: &ShipStats, trip: &Trip) -> Vec<Line> {
                     Back::Fuel(Short::Never) => "it's too far for these thrusters".into(),
                 };
                 let words = format!("Warning: it couldn't come back as it is: {why}");
-                lines.push(Line::Note(indented(&words), Tone::Warning));
+                lines.push(Line::Under(words, Tone::Warning));
             }
         }
     }
     lines
-}
-
-fn indented(words: &str) -> String {
-    format!("  {words}")
 }
 
 /// What to do about a problem.
