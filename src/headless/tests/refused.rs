@@ -22,8 +22,8 @@ use defaria_core::{
     machine::Slots,
     net::ClientMessage,
     save::{
-        DataFolder, WORLD_FILE, WorldFolder, WorldRefused, WorldUnsaved, create_world, open_planet,
-        open_world, planet_folder,
+        DataFolder, LOCK_FILE, WORLD_FILE, WorldFolder, WorldRefused, WorldUnsaved, create_world,
+        open_planet, open_world, planet_folder,
     },
     testing::temp_folder,
     world::{VoxelBlock, Voxels},
@@ -48,7 +48,8 @@ use crate::{
 const HOME: &str = "fixture:home";
 const MASSES: &str = "fixture:masses";
 
-/// Everything in `folder`: each file's path and what it holds.
+/// Everything in `folder`: each file's path and what it holds. But for the
+/// file that's locked while a world is played, which is always empty.
 fn contents(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(folder).unwrap().flatten() {
@@ -56,7 +57,7 @@ fn contents(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         if path.is_dir() {
             found.push((path.clone(), Vec::new()));
             found.extend(contents(&path));
-        } else {
+        } else if entry.file_name() != LOCK_FILE {
             let data = std::fs::read(&path).unwrap();
             found.push((path, data));
         }
@@ -259,8 +260,8 @@ fn a_dedicated_server_refuses_a_world_it_cant_open() {
 }
 
 /// A world that's being played is refused to a second game, and to a
-/// dedicated server, and isn't changed; it can be played once the first is
-/// done with it.
+/// dedicated server before it writes its key there; it can be played once
+/// the first is done with it.
 fn a_world_being_played_is_refused(name: &str, threaded: bool) {
     let _signalled = (crate::signals::SIGNALLED.lock()).unwrap_or_else(PoisonError::into_inner);
     let folder = temp_folder(name);
@@ -278,9 +279,11 @@ fn a_world_being_played_is_refused(name: &str, threaded: bool) {
         app.update();
         app
     };
-    let refused = second();
+    let mut refused = second();
     assert_eq!(state(&refused), GameState::Menu);
-    let why = &refused.world().resource::<WorldRefused>().0;
+    refused.update();
+    let mut why = (refused.world_mut()).query_filtered::<&Text, With<RefusedText>>();
+    let why = &why.single(refused.world()).unwrap().0;
     assert!(why.contains("being played already"), "{why}");
     let started = start_dedicated(&folder);
     let error = started.map(|_| ()).unwrap_err();
@@ -288,9 +291,7 @@ fn a_world_being_played_is_refused(name: &str, threaded: bool) {
     assert!(!folder.join("server.pem").exists());
 
     exit(first);
-    let opened = second();
-    assert_eq!(state(&opened), GameState::Playing);
-    assert!(!opened.world().contains_resource::<WorldRefused>());
+    assert_eq!(state(&second()), GameState::Playing);
 }
 
 #[test]
