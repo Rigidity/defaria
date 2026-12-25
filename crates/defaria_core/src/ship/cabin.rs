@@ -20,6 +20,9 @@ const FILL: u32 = 10;
 /// What each side of it that faces the cabin costs, so a roof is level
 /// rather than wrapped around the pilot's head.
 const SIDE: u32 = 1;
+/// What it costs more level with the pilot's head in a room with no roof:
+/// that's too low for one, though over machines it has fewer sides.
+const TOO_LOW: u32 = 1;
 /// What it costs to leave out a voxel in the pilot's sight, by how many of
 /// its sides there's some of the ship on: five in a room with a wall or its
 /// roof missing, four with both, but three under a roof that sticks out.
@@ -249,12 +252,14 @@ impl<'a> Air<'a> {
             let seen = leave_out > 0 && pilot.iter().any(|&eye| self.sees(eye, pos));
             enters[index] = 2 * index;
             if seen && leave_out >= FILL {
-                // Filling it costs no more, so it's never left out.
+                // Filling it costs hardly more, so it's never left out.
                 enters[index] = pilots;
             } else if seen {
                 flow.join(pilots, enters[index], leave_out);
             }
-            flow.join(enters[index], leaves(pos), FILL);
+            let too_low = seen && pos.y == head.y && around[index] & Direction::Up.bit() == 0;
+            let fill = if too_low { FILL + TOO_LOW } else { FILL };
+            flow.join(enters[index], leaves(pos), fill);
         }
         for pos in air() {
             for (to, _) in self.ways(pos) {
