@@ -9,7 +9,7 @@ cursor 550 170
 wait 2
 hold MouseLeft 1
 wait 2
-type iron ore
+type iron ore category:materials
 wait 8
 screenshot target/scenarios/furnace-book/recipes.png
 wait 1
