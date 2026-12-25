@@ -30,10 +30,11 @@ use bevy::{
 };
 
 use super::{
-    list::{COLUMNS, ListFilter, ListSystems},
+    list::{ListFilter, ListSystems},
     screen::InventoryScreen,
 };
 use crate::{
+    frame::LEFT_COLUMNS,
     hotbar_ui::BOTTOM,
     machine_screen::shift,
     net::{FromServer, ToServer},
@@ -52,8 +53,6 @@ use defaria_core::{
     recipe_knowledge::Known,
 };
 
-/// The recipes' rows that show at once; more scroll.
-pub const RECIPE_ROWS: usize = 2;
 /// How many a right click crafts.
 pub const CRAFT_BATCH: u32 = 5;
 /// The most Shift crafts of a unique item (a pickaxe), each its own entry
@@ -147,7 +146,7 @@ struct QueueProgress;
 #[derive(Component, Debug, Clone, Copy)]
 struct QueueHint;
 
-/// The "Crafting" heading's right side: how long the queue has left.
+/// The "Making" heading's right side: how long the queue has left.
 #[derive(Component, Reflect, Debug, Clone, Copy)]
 #[reflect(Component)]
 pub struct TimeLeft;
@@ -157,7 +156,7 @@ pub struct TimeLeft;
 struct CraftingHud;
 
 /// The job slots the queue's row shows; more are counted after them.
-pub const QUEUE_SHOWN: usize = COLUMNS - 1;
+pub const QUEUE_SHOWN: usize = LEFT_COLUMNS - 1;
 
 /// Height of a queued job's progress bar.
 const PROGRESS_HEIGHT: f32 = 6.0;
@@ -188,29 +187,16 @@ fn clear_queue(mut queue: ResMut<CraftQueue>) {
     queue.set_if_neq(CraftQueue::default());
 }
 
-/// The crafting section, for the inventory screen in survival: a heading,
-/// the recipes and the queue.
+/// Crafting, the inventory screen's left half in survival: the recipes,
+/// and the queue under them.
 pub fn crafting_section(panel: &mut ChildSpawnerCommands, theme: &UiTheme) {
-    panel.spawn(super::screen::heading(
-        theme,
-        "Crafting",
-        (
-            TimeLeft,
-            Text::default(),
-            theme.text_font(),
-            TextColor(theme.text_dim),
-        ),
-        0.0,
-    ));
     let (slot, gap) = (theme.slot_size, theme.slot_gap);
-    let width = COLUMNS as f32 * slot + (COLUMNS - 1) as f32 * gap;
-    let height = RECIPE_ROWS as f32 * slot + (RECIPE_ROWS - 1) as f32 * gap;
     scroll_panel(
         panel,
         theme,
         Node {
-            width: px(width),
-            height: px(height),
+            width: px(LEFT_COLUMNS as f32 * (slot + gap) - gap),
+            flex_grow: 1.0,
             flex_wrap: FlexWrap::Wrap,
             align_content: AlignContent::FlexStart,
             column_gap: px(gap),
@@ -221,6 +207,17 @@ pub fn crafting_section(panel: &mut ChildSpawnerCommands, theme: &UiTheme) {
         (Name::new("Recipes"), RecipeGrid::default()),
         |_| {},
     );
+    panel.spawn(super::screen::rule(theme));
+    panel.spawn(super::screen::heading(
+        theme,
+        "Making",
+        (
+            TimeLeft,
+            Text::default(),
+            theme.text_font(),
+            TextColor(theme.text_dim),
+        ),
+    ));
     panel
         .spawn((
             Name::new("Crafting queue"),

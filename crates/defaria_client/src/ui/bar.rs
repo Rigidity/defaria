@@ -2,6 +2,7 @@
 //! something is (a machine's tank or energy buffer) or how far along (a
 //! recipe).
 //! Vertical bars fill from the bottom, horizontal ones from the left.
+//! A [`line_bar`] is a thin line with a dot as far along it as it's full.
 //!
 //! Whoever spawns one sets its [`Bar`] as what it shows changes; the fill
 //! follows. Give it a [`Tooltip`](super::Tooltip) to say the numbers.
@@ -34,6 +35,72 @@ pub struct Bar {
 #[derive(Component, Debug, Clone, Copy)]
 struct BarFill;
 
+/// The dot at the end of a [`line_bar`]'s fill.
+#[derive(Component, Debug, Clone, Copy)]
+struct BarDot;
+
+/// How tall a [`line_bar`] is, which is how big its dot is; and how thick
+/// its line is where it's filled, and where it isn't.
+pub const DOT: f32 = 12.0;
+const FILLED: f32 = 4.0;
+const UNFILLED: f32 = 2.0;
+
+/// A line `width` wide, filled from the left as far as `bar` says, with a
+/// dot there, ready to spawn.
+pub fn line_bar(theme: &UiTheme, bar: Bar, width: Val) -> impl Bundle {
+    let along = |thickness: f32| Node {
+        position_type: PositionType::Absolute,
+        left: px(0),
+        top: px((DOT - thickness) / 2.0),
+        width: percent(100),
+        height: px(thickness),
+        border_radius: BorderRadius::MAX,
+        ..default()
+    };
+    (
+        Bar {
+            vertical: false,
+            ..bar
+        },
+        Node {
+            width,
+            height: px(DOT),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        children![
+            (
+                along(UNFILLED),
+                BackgroundColor(theme.slot_edge),
+                Pickable::IGNORE,
+            ),
+            (
+                BarFill,
+                Node {
+                    width: filled(&bar),
+                    ..along(FILLED)
+                },
+                BackgroundColor(bar.color),
+                Pickable::IGNORE,
+                children![(
+                    BarDot,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        right: px(-DOT / 2.0),
+                        top: px((FILLED - DOT) / 2.0),
+                        width: px(DOT),
+                        height: px(DOT),
+                        border_radius: BorderRadius::MAX,
+                        ..default()
+                    },
+                    BackgroundColor(bar.color),
+                    Pickable::IGNORE,
+                )],
+            )
+        ],
+    )
+}
+
 /// A bar `width` by `height` logical pixels, border included, ready to
 /// spawn.
 pub fn bar(theme: &UiTheme, bar: Bar, width: f32, height: f32) -> impl Bundle {
@@ -58,9 +125,13 @@ pub fn bar(theme: &UiTheme, bar: Bar, width: f32, height: f32) -> impl Bundle {
     )
 }
 
+/// How much of its length `bar` fills.
+fn filled(bar: &Bar) -> Val {
+    percent(bar.fraction.clamp(0.0, 1.0) * 100.0)
+}
+
 /// The fill's node for `bar`: anchored at the bottom or the left.
 fn fill_node(bar: &Bar) -> Node {
-    let filled = percent(bar.fraction.clamp(0.0, 1.0) * 100.0);
     let mut node = Node {
         position_type: PositionType::Absolute,
         left: px(0),
@@ -71,25 +142,40 @@ fn fill_node(bar: &Bar) -> Node {
         ..default()
     };
     if bar.vertical {
-        node.height = filled;
+        node.height = filled(bar);
     } else {
-        node.width = filled;
+        node.width = filled(bar);
     }
     node
 }
 
 fn fill_bars(
     bars: Query<(&Bar, &Children), Changed<Bar>>,
-    mut fills: Query<(&mut Node, &mut BackgroundColor), With<BarFill>>,
+    mut fills: Query<(&mut Node, &mut BackgroundColor, Option<&Children>), With<BarFill>>,
+    mut dots: Query<&mut BackgroundColor, (With<BarDot>, Without<BarFill>)>,
 ) {
     for (bar, children) in &bars {
         for &child in children {
-            if let Ok((mut node, mut color)) = fills.get_mut(child) {
-                let wanted = fill_node(bar);
-                if *node != wanted {
-                    *node = wanted;
+            let Ok((mut node, mut color, dot)) = fills.get_mut(child) else {
+                continue;
+            };
+            let length = if bar.vertical {
+                node.height
+            } else {
+                node.width
+            };
+            if length != filled(bar) {
+                if bar.vertical {
+                    node.height = filled(bar);
+                } else {
+                    node.width = filled(bar);
                 }
-                color.set_if_neq(BackgroundColor(bar.color));
+            }
+            color.set_if_neq(BackgroundColor(bar.color));
+            for &dot in dot.into_iter().flatten() {
+                if let Ok(mut color) = dots.get_mut(dot) {
+                    color.set_if_neq(BackgroundColor(bar.color));
+                }
             }
         }
     }
@@ -121,21 +207,50 @@ mod tests {
             (percent(100), percent(25))
         );
 
-        // Over full is full, and a horizontal bar fills its width.
-        let blue = Color::srgb(0.0, 0.0, 1.0);
-        *app.world_mut().get_mut::<Bar>(entity).unwrap() = Bar {
-            fraction: 1.5,
-            color: blue,
+        // Over full is full.
+        app.world_mut().get_mut::<Bar>(entity).unwrap().fraction = 1.5;
+        app.update();
+        assert_eq!(node(&app).height, percent(100));
+    }
+
+    /// Horizontal ones fill their width, and take their new color, a
+    /// line's dot with it.
+    #[test]
+    fn horizontal_bars_fill_their_width() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<UiTheme>()
+            .add_plugins(BarPlugin);
+        let theme = UiTheme::default();
+        let empty = Bar {
+            fraction: 0.0,
+            color: Color::WHITE,
             vertical: false,
         };
+        let solid = app.world_mut().spawn(bar(&theme, empty, 100.0, 20.0)).id();
+        let line = (app.world_mut())
+            .spawn(line_bar(&theme, empty, px(100)))
+            .id();
         app.update();
-        assert_eq!(
-            (node(&app).width, node(&app).height),
-            (percent(100), percent(100))
-        );
-        app.world_mut().get_mut::<Bar>(entity).unwrap().fraction = 0.5;
+        let blue = Color::srgb(0.0, 0.0, 1.0);
+        for entity in [solid, line] {
+            *app.world_mut().get_mut::<Bar>(entity).unwrap() = Bar {
+                fraction: 0.5,
+                color: blue,
+                vertical: false,
+            };
+        }
         app.update();
-        assert_eq!(node(&app).width, percent(50));
-        assert_eq!(app.world().get::<BackgroundColor>(fill).unwrap().0, blue);
+        let mut fills = app
+            .world_mut()
+            .query_filtered::<(&Node, &BackgroundColor), With<BarFill>>();
+        let widths: Vec<_> = (fills.iter(app.world()))
+            .map(|(node, color)| (node.width, color.0))
+            .collect();
+        assert_eq!(widths, [(percent(50), blue); 2]);
+        let mut dots = app
+            .world_mut()
+            .query_filtered::<&BackgroundColor, With<BarDot>>();
+        assert_eq!(dots.single(app.world()).unwrap().0, blue);
     }
 }

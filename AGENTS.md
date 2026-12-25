@@ -759,6 +759,11 @@ relative path.
   `ui/scale.rs` sizes it all to the window (`UiScale`), so lay screens out
   in at least 1280×720 of the UI's pixels, and turn window positions into
   the UI's before comparing them (`UiPointer::position` does).
+- `crates/defaria_client/src/frame.rs`: the frame the inventory and
+  machines' screens open in, one size and place for all, with its title
+  and a button to close it, and two halves to fill (`frame`). What the
+  player carries, for the right one, is
+  `inventory_screen::screen::carried`. New menus use it too.
 - `crates/defaria_client/src/input.rs` (and `input/`): the local player's
   keys and mouse as its intents: `movement` (WASD, jump, sneak, sprint,
   double-tap to fly, N to fly through blocks, into `Controls`), `using` (right click into a

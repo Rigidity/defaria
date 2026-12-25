@@ -42,7 +42,7 @@ hold MouseLeft 1           # lock the cursor
 wait 1
 hold KeyE 1                # open the inventory
 wait 3
-cursor 640 43              # the search box
+cursor 438 90              # the search box
 wait 1
 hold MouseLeft 1
 wait 1

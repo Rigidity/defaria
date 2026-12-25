@@ -20,7 +20,7 @@ hold KeyE 1                      # open the inventory
 wait 3
 screenshot target/scenarios/inventory/1-open.png
 wait 1
-cursor 755 153                   # the catalog's birch leaves
+cursor 562 166                   # the catalog's birch leaves
 wait 1
 press ShiftLeft                  # shift-click: a hundred of it
 wait 1
@@ -35,9 +35,9 @@ wait 1
 
 press MouseLeft                  # drag the leaves onto hotbar slot 9
 wait 1
-cursor 700 500
+cursor 700 620
 wait 1
-cursor 880 676
+cursor 848 680
 wait 2
 screenshot target/scenarios/inventory/3-dragging.png
 wait 1

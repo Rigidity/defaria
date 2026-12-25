@@ -4,7 +4,8 @@
 use bevy::prelude::*;
 use defaria_client::machine_screen::*;
 use defaria_client::{
-    inventory_screen::{list::ListEntry, screen::INVENTORY_ROWS},
+    frame::RIGHT_COLUMNS,
+    inventory_screen::list::ListEntry,
     ui::{Bar, ItemSlot, Tooltip, UiTheme},
 };
 use defaria_core::{
@@ -451,7 +452,7 @@ fn only_machines_with_something_to_handle_have_screens() {
 fn slot_groups_are_square_ish() {
     assert_eq!(
         [0, 1, 2, 4, 5, 6, 9, 10, 16, 17, 200].map(group_columns),
-        [1, 1, 2, 4, 3, 3, 3, 4, 4, 5, 9]
+        [1, 1, 2, 4, 3, 3, 3, 4, 4, 5, 8]
     );
 }
 
@@ -476,7 +477,8 @@ fn a_group_both_in_and_out_is_drawn_once() {
         pos: IVec3::ZERO,
         state,
     };
-    spawn_machine_screen(&mut world.commands(), &UiTheme::default(), &content, screen);
+    let theme = UiTheme::default();
+    spawn_machine_screen(&mut world.commands(), &theme, &content, screen, "E".into());
     world.flush();
     let mut slots: Vec<(usize, usize)> = world
         .query::<&MachineSlot>()
@@ -552,7 +554,8 @@ fn wide_machines_wrap_to_fit_the_window() {
         .unwrap()
         .physical_width() as f32;
     let mut panels = world.query_filtered::<&ChildOf, With<MachinePanel>>();
-    let outer = panels.single(world).unwrap().parent();
+    let half = panels.single(world).unwrap().parent();
+    let outer = world.get::<ChildOf>(half).unwrap().parent();
     let (node, at) = world
         .query::<(&ComputedNode, &UiGlobalTransform)>()
         .get(world, outer)
@@ -570,21 +573,22 @@ fn wide_machines_wrap_to_fit_the_window() {
         .find(|(name, _)| name.as_str() == "Inventory list")
         .unwrap()
         .1
-        .size
-        .y;
-    let (theme, rows) = (UiTheme::default(), INVENTORY_ROWS as f32);
-    assert_eq!(list, rows * theme.slot_size + (rows - 1.0) * theme.slot_gap);
+        .size;
+    let (theme, columns) = (UiTheme::default(), RIGHT_COLUMNS as f32);
+    let row = theme.slot_size + theme.slot_gap;
+    assert_eq!(list.x, columns * row - theme.slot_gap);
+    assert!(list.y > 6.0 * row, "{list}");
     // The machine's part scrolls, since its parts don't fit even wrapped.
     let mut machine = world.query_filtered::<&ComputedNode, With<MachinePanel>>();
     let node = machine.single(world).unwrap();
     assert!(defaria_client::ui::scroll::max_scroll(node) > 0.0);
 }
 
-/// The fixture and a test mod with `big_crate`: 54 slots, six rows.
+/// The fixture and a test mod with `big_crate`: 120 slots, 15 rows of 8.
 fn big_crate_content() -> Content {
     test_content(&[(
         "blocks/big_crate.json5",
-        r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { items: 54 } } }"#,
+        r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { items: 120 } } }"#,
     )])
 }
 
@@ -608,7 +612,8 @@ fn a_big_slot_group_scrolls() {
     let mut panels =
         world.query_filtered::<(&ComputedNode, &UiGlobalTransform, &ChildOf), With<MachinePanel>>();
     let (node, at, parent) = panels.single(world).unwrap();
-    let (machine_top, parent) = (at.translation.y - node.size.y / 2.0, parent.parent());
+    let (machine_top, half) = (at.translation.y - node.size.y / 2.0, parent.parent());
+    let parent = world.get::<ChildOf>(half).unwrap().parent();
     let (outer, outer_at) = world
         .query::<(&ComputedNode, &UiGlobalTransform)>()
         .get(world, parent)
@@ -631,10 +636,10 @@ fn a_big_slot_group_scrolls() {
     let first = slot_at(&mut app, 0, 0);
     run_more(
         &mut app,
-        &format!("cursor {} {}\nwait 1\nscroll -10\nwait 3", first.x, first.y),
+        &format!("cursor {} {}\nwait 1\nscroll -20\nwait 3", first.x, first.y),
     );
-    let last = slot_at(&mut app, 0, 53);
-    assert!(last.y < first.y + 3.0 * 60.0, "{last} {first}");
+    let last = slot_at(&mut app, 0, 119);
+    assert!(last.y < first.y + 8.0 * 60.0, "{last} {first}");
     assert!(slot_at(&mut app, 0, 0).y < first.y);
 
     // The same height as a furnace's.

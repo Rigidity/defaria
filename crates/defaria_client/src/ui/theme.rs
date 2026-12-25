@@ -38,6 +38,8 @@ pub struct UiTheme {
     /// Multiples of 16, for the pixel font (see [`super::font`]).
     pub font_size: f32,
     pub title_font_size: f32,
+    /// A menu's title.
+    pub big_font_size: f32,
     /// The pixel font's bold cut, for titles. Set when the font loads.
     pub bold: Handle<Font>,
 
@@ -94,7 +96,7 @@ impl Default for UiTheme {
         let paper = Color::srgb_u8(236, 231, 216);
         let amber = Color::srgb_u8(255, 196, 92);
         Self {
-            slot_size: 56.0,
+            slot_size: 48.0,
             icon_size: 32.0,
             slot_border: 2.0,
             slot_gap: 4.0,
@@ -111,6 +113,7 @@ impl Default for UiTheme {
             scrollbar_min_thumb: 24.0,
             font_size: 16.0,
             title_font_size: 16.0,
+            big_font_size: 32.0,
             bold: Handle::default(),
 
             panel: ink.with_alpha(0.98),
