@@ -512,6 +512,13 @@ fn the_seat_is_never_a_gap() {
     let wall = [[1, 3, 3], [2, 3, 3], [1, 4, 3], [2, 4, 3]];
     assert_gaps(&whole, &wall, &wall[1..]);
 
+    // At a wall whose foot is gone, floor and all.
+    let mut edge = boxed();
+    edge.one(SEAT.to_array(), BlockState::AIR);
+    edge.one([3, 2, 2], block("ship_seat"));
+    edge.set([4, 1, 0], [4, 2, 4], BlockState::AIR);
+    assert_eq!(sorted(edge.ship().gaps), [[4, 2, 1], [4, 2, 2], [4, 2, 3]]);
+
     // A cockpit no bigger than its pilot.
     let mut cockpit = Blocks::default();
     cockpit.set([0, 0, 0], [4, 0, 4], block("launch_pad"));
