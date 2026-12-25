@@ -22,9 +22,7 @@ use crate::{
     input::actions::Actions,
     net::ToServer,
     session::GameState,
-    settings::{
-        PlayerSettings, ToggleButton, distant_land_row, music_row, toggle_button, volume_row,
-    },
+    settings::{PlayerSettings, distant_land_row, music_row, toggle_rows, volume_row},
     ui::{UiScreen, UiTheme, button, playing, screen::CloseOnEscapeSystems, typing},
 };
 
@@ -156,9 +154,7 @@ pub fn spawn_pause_menu(
                 volume_row(panel, theme, settings.volume);
                 music_row(panel, theme, settings.music);
                 distant_land_row(panel, theme, settings.distant_land);
-                for toggle in ToggleButton::ALL {
-                    toggle_button(panel, theme, toggle, settings);
-                }
+                toggle_rows(panel, theme, settings);
                 panel
                     .spawn((Name::new("Controls"), button(theme, "Controls")))
                     .observe(open_controls);

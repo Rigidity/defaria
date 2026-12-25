@@ -11,7 +11,7 @@ use crate::{
 use defaria_core::player::{LocalPlayer, Player};
 
 /// What the line says.
-pub const NOCLIP_TEXT: &str = "Flying through blocks (N)";
+pub const NOCLIP_TEXT: &str = "Flying through blocks (N to stop)";
 
 pub struct NoclipHudPlugin;
 

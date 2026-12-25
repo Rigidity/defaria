@@ -194,9 +194,27 @@ pub fn distant_land_text(levels: u8) -> String {
     }
 }
 
+/// Every setting that's on or off, as buttons two to a row, so they stay
+/// short enough for a small window.
+pub fn toggle_rows(panel: &mut ChildSpawnerCommands, theme: &UiTheme, settings: &Settings) {
+    panel
+        .spawn(Node {
+            display: Display::Grid,
+            grid_template_columns: RepeatedGridTrack::flex(2, 1.0),
+            column_gap: px(10),
+            row_gap: px(10),
+            ..default()
+        })
+        .with_children(|rows| {
+            for toggle in ToggleButton::ALL {
+                toggle_button(rows, theme, toggle, settings);
+            }
+        });
+}
+
 /// A button showing whether a setting is on, which turns it on and off,
 /// for a menu.
-pub fn toggle_button(
+fn toggle_button(
     panel: &mut ChildSpawnerCommands,
     theme: &UiTheme,
     toggle: ToggleButton,
@@ -334,9 +352,7 @@ mod tests {
                 volume_row(panel, &UiTheme::default(), 0.8);
                 music_row(panel, &UiTheme::default(), 0.5);
                 distant_land_row(panel, &UiTheme::default(), 0);
-                for toggle in ToggleButton::ALL {
-                    toggle_button(panel, &UiTheme::default(), toggle, &Settings::default());
-                }
+                toggle_rows(panel, &UiTheme::default(), &Settings::default());
             });
         app.update();
         let named = |app: &mut App, name: &str| {
