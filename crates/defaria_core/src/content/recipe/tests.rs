@@ -456,7 +456,7 @@ fn recipe_machines_that_cant_run_are_errors() {
         let (errors, _) = block(
             r#"{slots:{input:1,output:1},recipes:"mixing"}"#,
             &format!(
-                r#"{{tags:"mixing",inputs:[{{item:"fixture:stone",count:{input}}}],outputs:[{{item:"fixture:glass",count:{output}}}],time:1}}"#
+                r#"{{tags:"mixing",inputs:[{{item:"fixture:stone",when:{{ore:"none"}},count:{input}}}],outputs:[{{item:"fixture:glass",count:{output}}}],time:1}}"#
             ),
         );
         assert!(
@@ -474,6 +474,20 @@ fn recipe_machines_that_cant_run_are_errors() {
         r#"{tags:"mixing",inputs:[{item:"fixture:planks"}],outputs:[{item:"fixture:glass",count:52}],time:1}"#,
     );
     assert!(errors.contains("gives items needing 3 slots"), "{errors}");
+    let machine = r#"{slots:{input:1,output:1,a:{count:1,size:2},b:{count:1,size:2}},recipes:{tags:"mixing",inputs:["input","a"],outputs:["output","b"]}}"#;
+    let (errors, _) = block(
+        machine,
+        r#"{tags:"mixing",inputs:[{item:"fixture:glass",count:26},{item:"fixture:stone",count:26}],outputs:[{item:"fixture:log"}],time:1}"#,
+    );
+    assert!(errors.contains("large input slots"), "{errors}");
+    let (errors, _) = block(
+        machine,
+        r#"{tags:"mixing",inputs:[{item:"fixture:log"}],outputs:[{item:"fixture:glass",count:26},{item:"fixture:stone",count:26}],time:1}"#,
+    );
+    assert!(
+        errors.contains("fit in the machine's output slots"),
+        "{errors}"
+    );
     // More kinds of item, or of fluid, than slots or tanks to hold them
     // apart.
     let (errors, _) = block(

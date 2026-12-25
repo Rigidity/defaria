@@ -551,6 +551,19 @@ fn too_many_kinds(
     machine: &Machine,
     spec: &MachineRecipes,
 ) -> Option<String> {
+    let fits = |items: &[ItemState], size: u32| {
+        items
+            .iter()
+            .map(|&item| {
+                crate::machine::SlotGroup::capacity(
+                    content,
+                    &crate::inventory::ItemStack::one(item),
+                    size,
+                )
+            })
+            .max()
+            .unwrap_or(1)
+    };
     // Try the lightest alternative in each group, using larger slots
     // first. Stop as soon as this kind has enough room.
     let slots_for = |groups: &[usize], mut count: u32, items: &[ItemState]| {
@@ -558,17 +571,7 @@ fn too_many_kinds(
         sizes.sort_unstable_by_key(|group| std::cmp::Reverse(group.size));
         let mut needed = 0;
         for group in sizes {
-            let capacity = items
-                .iter()
-                .map(|&item| {
-                    crate::machine::SlotGroup::capacity(
-                        content,
-                        &crate::inventory::ItemStack::one(item),
-                        group.size,
-                    )
-                })
-                .max()
-                .unwrap_or(1);
+            let capacity = fits(items, group.size);
             let used = group.count.min(count.div_ceil(capacity));
             count = count.saturating_sub(used * capacity);
             needed += used;
@@ -621,6 +624,39 @@ fn too_many_kinds(
             slots(&spec.input_slots)
         ));
     }
+    // Distinct inputs can't all claim the largest slot. For each
+    // cutoff, even giving every kind all smaller slots to itself must
+    // leave no more demand for large slots than actually exist.
+    if apart && items.len() > 1 && spec.input_slots.len() > 1 {
+        for &index in &spec.input_slots {
+            let size = machine.slots[index].size;
+            let larger: Vec<_> = spec
+                .input_slots
+                .iter()
+                .copied()
+                .filter(|&i| machine.slots[i].size > size)
+                .collect();
+            if larger.is_empty() {
+                continue;
+            }
+            let need: u32 = items
+                .iter()
+                .map(|(items, count)| {
+                    let room: u32 = spec
+                        .input_slots
+                        .iter()
+                        .map(|&i| &machine.slots[i])
+                        .filter(|g| g.size <= size)
+                        .map(|g| g.count * fits(items, g.size))
+                        .sum();
+                    slots_for(&larger, count.saturating_sub(room), items)
+                })
+                .sum();
+            if need > slots(&larger) {
+                return Some("takes more items than fit in the machine's large input slots".into());
+            }
+        }
+    }
     let mut outputs: BTreeMap<ItemState, u32> = BTreeMap::new();
     for output in &recipe.outputs {
         if let RecipeOutput::Item(output) = output {
@@ -637,6 +673,20 @@ fn too_many_kinds(
                 "gives items needing {needed} slots, more than the machine's output slots ({})",
                 slots(&spec.output_slots)
             ));
+        }
+    }
+
+    if outputs.len() > 1 && spec.output_slots.len() > 1 {
+        // Follow the same allocation order as a finishing recipe.
+        let mut empty = crate::machine::Slots::of(&machine.slots);
+        for output in recipe.item_outputs() {
+            let stack = crate::inventory::ItemStack::new(output.item, output.max);
+            if empty
+                .insert_into(content, &spec.output_slots, stack)
+                .is_some()
+            {
+                return Some("gives more items than fit in the machine's output slots".into());
+            }
         }
     }
 

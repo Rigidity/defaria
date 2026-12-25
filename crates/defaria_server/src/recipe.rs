@@ -477,13 +477,14 @@ fn put_outputs(
                 if count == 0 {
                     continue;
                 }
-                let mut left = Some(ItemStack::new(output.item, count));
-                for &group in &spec.output_slots {
-                    if let Some(stack) = left {
-                        left = slots.0[group].insert(content, stack);
-                    }
-                }
-                if left.is_some() {
+                if slots
+                    .insert_into(
+                        content,
+                        &spec.output_slots,
+                        ItemStack::new(output.item, count),
+                    )
+                    .is_some()
+                {
                     return false;
                 }
             }

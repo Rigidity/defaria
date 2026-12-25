@@ -618,7 +618,20 @@ impl SlotGroup {
 }
 
 impl Slots {
-    fn of(specs: &[SlotGroupSpec]) -> Self {
+    /// Try the groups in recipe order. Return what none could take.
+    pub fn insert_into(
+        &mut self,
+        content: &Content,
+        groups: &[usize],
+        mut stack: ItemStack,
+    ) -> Option<ItemStack> {
+        for &group in groups {
+            stack = self.0[group].insert(content, stack)?;
+        }
+        Some(stack)
+    }
+
+    pub(crate) fn of(specs: &[SlotGroupSpec]) -> Self {
         Self(specs.iter().map(SlotGroup::of).collect())
     }
 
