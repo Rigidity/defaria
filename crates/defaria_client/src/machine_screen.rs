@@ -58,8 +58,8 @@ use crate::{
     ui::slot::{slot_fluid, slot_number},
     ui::{
         Bar, ItemSlot, NO_FLUID, PointerTravel, Tooltip, UiScreen, UiTheme, bar, bar::DOT,
-        fluid_color, fluid_name, format_fluid, item_slot, line_bar, scroll::Scrollable,
-        scroll_panel, typing,
+        fluid_color, fluid_name, format_fluid, item_slot, line_bar, screen::CloseScreens,
+        scroll::Scrollable, scroll_panel, typing,
     },
 };
 use defaria_core::{
@@ -104,8 +104,15 @@ impl Plugin for MachineScreenPlugin {
                 Update,
                 (
                     // The view a screen opens with is there for its contents.
-                    (open_machine_screen, show_machine_contents, close_on_server).chain(),
-                    close_machine_screen.run_if(not(typing)),
+                    (
+                        open_machine_screen,
+                        show_machine_contents,
+                        close_on_server.in_set(CloseScreens),
+                    )
+                        .chain(),
+                    close_machine_screen
+                        .run_if(not(typing))
+                        .in_set(CloseScreens),
                     (
                         show_slots,
                         show_tanks,
