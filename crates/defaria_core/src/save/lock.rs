@@ -38,7 +38,8 @@ impl WorldLock {
                 _ => Err(error),
             })
             .map_err(|error| format!("can't write {}: {error}", path.display()))?;
-        Self::lock(file, &path)
+        Self::locked(file.try_lock(), &path)?;
+        Ok(Self(file))
     }
 
     /// Says so if the world in `folder` is being played. Makes no file, so a
@@ -46,14 +47,18 @@ impl WorldLock {
     pub fn check_free(folder: &Path) -> Result<(), String> {
         let path = folder.join(LOCK_FILE);
         match File::open(&path) {
-            Ok(file) => Self::lock(file, &path).map(drop),
+            // Shared, which a file open for reading takes on every volume:
+            // an exclusive one needs writing on Linux's network ones.
+            Ok(file) => Self::locked(file.try_lock_shared(), &path),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
             Err(error) => Err(format!("can't read {}: {error}", path.display())),
         }
     }
 
-    fn lock(file: File, path: &Path) -> Result<Self, String> {
-        match file.try_lock() {
+    /// What trying to lock the file at `path` came to: an error if the world
+    /// is being played.
+    fn locked(tried: Result<(), TryLockError>, path: &Path) -> Result<(), String> {
+        match tried {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
                 return Err("it's being played already, by another game or a server".into());
@@ -64,7 +69,7 @@ impl WorldLock {
                 path.display()
             ),
         }
-        Ok(Self(file))
+        Ok(())
     }
 }
 
