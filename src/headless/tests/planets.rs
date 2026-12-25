@@ -27,13 +27,13 @@ use defaria_server::{
     block_entity::BlockEntities,
     save::{player as file, region},
     server::Connection,
-    streaming::{ExitInBackground, SaveNow, is_saving},
+    streaming::{ExitInBackground, SaveNow},
 };
 
 use super::mod_reload::copied_mods;
 use crate::{
     IntegratedServer,
-    headless::{Script, run_more, server, server_world, settle, test_game},
+    headless::{Script, finish_saving, run_more, server, server_world, settle, test_game},
     planets::IDLE_SECONDS,
 };
 
@@ -60,22 +60,6 @@ fn running(app: &App) -> Vec<String> {
     let server = app.world().non_send::<IntegratedServer>();
     let planets = server.planets().unwrap();
     planets.running().map(str::to_owned).collect()
-}
-
-/// Steps the game until every running planet has written the chunks it was
-/// asked to save.
-fn finish_saving(app: &mut App) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let saving = |app: &App| {
-        let server = app.world().non_send::<IntegratedServer>();
-        let planets = server.planets().unwrap();
-        (planets.running()).any(|id| is_saving(planets.app(id).unwrap().world()))
-    };
-    while saving(app) {
-        assert!(Instant::now() < deadline, "the save never finished");
-        std::thread::sleep(Duration::from_millis(1));
-        app.update();
-    }
 }
 
 /// Plays on until `done`, however long the disk takes.
@@ -129,7 +113,8 @@ fn a_planet_that_cant_be_saved_keeps_running() {
     go(&mut app, MASSES);
     let at = feet(&mut app).as_ivec3() + IVec3::new(2, 3, 0);
     place(&mut app, at, "lamp");
-    // Folders where its region is written first.
+    // A folder where its region is written first.
+    finish_saving(&mut app);
     let regions = planet_folder(&folder, MASSES).join(REGIONS_DIR);
     let region = region::split(ChunkCoord::split(at).0.0).0;
     let blocked = regions.join(format!("{}.tmp", region::file_name(region)));
@@ -230,6 +215,7 @@ fn another_planet_leaves_the_worlds_file_alone() {
     let folder = temp_folder("planets-world-file");
     let mut app = game(&folder);
     // A folder where it's written first.
+    finish_saving(&mut app);
     std::fs::create_dir(folder.join("world.json5.tmp")).unwrap();
     go(&mut app, MASSES);
 }
@@ -244,6 +230,7 @@ fn a_planet_is_kept_only_for_its_own_files() {
     go(&mut app, MASSES);
     // Folders where they're written first.
     let own = planet_folder(&folder, MASSES).join("planet.json5.tmp");
+    finish_saving(&mut app);
     std::fs::create_dir(folder.join("world.json5.tmp")).unwrap();
     std::fs::create_dir(&own).unwrap();
     leave_masses(&mut app);

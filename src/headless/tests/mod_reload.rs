@@ -20,7 +20,7 @@ use defaria_server::save::player as file;
 
 use super::menus::{page, state};
 use crate::{
-    headless::{Script, runner::ScriptRunner, server, server_world, test_game},
+    headless::{Script, finish_saving, runner::ScriptRunner, server, server_world, test_game},
     mod_reload::{WatchMods, reload_content},
 };
 
@@ -253,7 +253,8 @@ fn a_reload_that_cant_save_says_so() {
     // A folder where their file is written first.
     let mut blocked = path.into_os_string();
     blocked.push(".tmp");
-    std::fs::create_dir_all(&blocked).unwrap();
+    finish_saving(&mut app);
+    std::fs::create_dir(&blocked).unwrap();
     let content = with_a_first_block();
     let new = content.default_state(STONE).unwrap();
     reload_content(app.world_mut(), content).unwrap();
@@ -277,6 +278,7 @@ fn a_reload_that_cant_save_or_open_says_both() {
     // A folder where the world's file is written first, as it's saved and as
     // it's opened.
     let folder = app.world().resource::<WorldFolder>().0.clone();
+    finish_saving(&mut app);
     std::fs::create_dir(folder.join("world.json5.tmp")).unwrap();
     reload_content(app.world_mut(), with_a_first_block()).unwrap();
     play_until(&mut app, "", |app| state(app) == GameState::Menu);
