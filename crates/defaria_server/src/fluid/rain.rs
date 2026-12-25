@@ -3,33 +3,35 @@
 //! the ground under open sky around each player, as much as its `rate`
 //! and the rain's strength say. That's fluid made from nothing, so it's
 //! counted ([`FluidStats::rained`]), as evaporation counts what it takes.
-//! Once it's down, flow does the rest: drops on the same voxel add up
-//! until there's enough to spread, so hollows fill and puddles run
-//! downhill, and what's left as films dries up.
+//!
+//! A drop stays only where it would come to rest (see [`puddle`]): as a
+//! film on level ground, never deep enough to spread, or in a hollow,
+//! which fills to its brim. What lands anywhere else (a slope, beside an
+//! edge, a pond, the sea), and what a film or a hollow has no more room
+//! for, is let go, made and counted nowhere: it soaks into the ground. So
+//! rain leaves almost nothing for flow to do, however hard and long it
+//! rains.
 //!
 //! Rain falls only within [`RainSettings::radius`] of a player (as hard
 //! where two players' squares overlap as anywhere), a drop
 //! ([`RainSettings::drop`]) at a time on a column picked at random, and
-//! never more than [`MAX_DROPS_PER_TICK`] a tick: each drop wakes a
-//! voxel or two of flow, so that keeps rain's share of the flow budget
-//! small however hard it rains or however many players there are.
-//!
-//! Rain on the sea (full voxels of its fluid at its surface, just under
-//! its level) is let go, made and counted nowhere: the sea keeps its
-//! level by its balance, not its voxels.
+//! never more than [`MAX_DROPS_PER_TICK`] a tick.
 //!
 //! A drop lands on the highest voxel in its column that isn't empty air
 //! (or, where it is, on the voxel above it) under open sky: the voxel
 //! above the first thing in the column has full sky light. It falls
 //! through what nothing collides with (a torch, a tuft) and through
-//! leaves, onto the ground under them. Into that voxel if it has room for the
-//! rain (a puddle not yet full, a slab's room), the rest into the voxel
-//! above. Only loaded chunks are searched, from a few chunks above the
-//! player down to well below it.
+//! leaves, onto the ground under them. On a fluid it reacts with (lava),
+//! it lands however little there is of it. Only loaded chunks are
+//! searched, from a few chunks above the player down to well below it.
 
 use bevy::prelude::*;
 
-use super::{FluidStats, flow::AROUND};
+use super::{
+    FluidStats, WorldCells,
+    flow::AROUND,
+    puddle::{self, Rest},
+};
 use defaria_core::{
     content::{BlockState, Content, FULL_FLUID, MAX_LIGHT},
     fluid::FluidView,
@@ -73,8 +75,8 @@ impl Default for RainSettings {
 pub struct Rainfall {
     owed: f64,
     dice: u64,
-    /// Where rain has made fluid deep enough to move, for
-    /// [`wake_rained`] to wake flow around.
+    /// Where rain has landed on a fluid it reacts with, or made a hollow's
+    /// fluid deep enough to level, for [`wake_rained`] to wake flow around.
     wake: Vec<IVec3>,
 }
 
@@ -106,8 +108,9 @@ pub(super) fn rain(
     content: Res<Content>,
     map: Res<ChunkMap>,
     lights: Query<&ChunkLight>,
-    frozen: Option<Res<crate::simulation::FrozenChunks>>,
-    mut voxels: Voxels,
+    // (Chunks out of the simulation's reach aren't loaded to these, so no
+    // rain stays there: it couldn't flow.)
+    mut cells: WorldCells,
 ) {
     let Some(rain) = weather
         .map(|weather| weather.rain)
@@ -122,7 +125,6 @@ pub(super) fn rain(
     let Some(climate) = planet.weather.clone() else {
         return;
     };
-    let sea = planet.sea;
     let across = settings.radius * 2 + 1;
     let columns = f64::from(across) * f64::from(across);
     // Drops a second around one player.
@@ -155,87 +157,77 @@ pub(super) fn rain(
         if earlier {
             continue;
         }
-        let Some(landing) = landing(column, player.y, &content, &map, &lights, &voxels) else {
+        let Some(landing) = landing(column, player.y, &content, &map, &lights, &cells.voxels)
+        else {
             continue;
         };
-        // Not into a chunk out of the simulation's reach: it couldn't
-        // flow there.
-        if frozen
-            .as_ref()
-            .is_some_and(|frozen| frozen.contains(ChunkCoord::split(landing).0.0))
-        {
-            continue;
-        }
-        // The sea keeps its own level (`SeaBalance`), and rain on it
-        // would only wake its surface: it's let go. The sea's surface is
-        // a full voxel of its fluid just under its level, on more of it.
-        let full_of = |pos: IVec3| {
-            matches!(voxels.get_with_fluid(pos), Some((_, Some(fluid)))
-                if fluid.kind == sea.fluid && fluid.amount >= FULL_FLUID)
-        };
-        let on_the_sea =
-            landing.y == sea.level - 1 && full_of(landing) && full_of(landing - IVec3::Y);
-        if on_the_sea {
-            continue;
-        }
-        let wake = &mut rainfall.wake;
-        let mut poured = fall_into(
-            &mut voxels,
+        let landed = fall_onto(
+            &mut cells,
             &content,
             landing,
             climate.fluid,
             settings.drop,
-            wake,
+            &mut rainfall.wake,
         );
-        if poured < settings.drop {
-            poured += fall_into(
-                &mut voxels,
-                &content,
-                landing + IVec3::Y,
-                climate.fluid,
-                settings.drop - poured,
-                wake,
-            );
-        }
-        stats.rained += u64::from(poured);
+        stats.rained += u64::from(landed);
     }
 }
 
-/// Puts up to `amount` of rain, `kind`, in the voxel at `pos`, as much
-/// as it has room for, and returns how much. It's written as flow
-/// writes, so the chunks it's drawn in are redrawn and resent within
-/// flow's budget, not at once. Flow is woken around it (`wake`, by
-/// [`wake_rained`]) only if it has something to do: it's as deep as its
-/// fluid's `film`, lies on more of itself (a pond, to level into), or
-/// touches a fluid it reacts with (lava). A thinner film stays where it is
-/// anyway until more lands on it or it dries up, so waking flow around
-/// every drop would only cost the flow budget.
-fn fall_into(
-    voxels: &mut Voxels,
+/// Puts a drop, `amount` of `kind`, where it lands: on whatever's in the
+/// voxel at `landing`, as much of it as stays there (see [`puddle`]).
+/// Returns how much that is. It's written as flow writes, so the chunks
+/// it's drawn in are redrawn and resent within flow's budget, not at once.
+/// Flow is woken around it (`wake`, by [`wake_rained`]) only if it has
+/// something to do: it's in a hollow, deep enough to level, or touches a
+/// fluid it reacts with (lava).
+fn fall_onto(
+    cells: &mut WorldCells,
     content: &Content,
-    pos: IVec3,
+    landing: IVec3,
     kind: BlockState,
     amount: u16,
     wake: &mut Vec<IVec3>,
 ) -> u16 {
-    let added = amount.min(voxels.room_for(pos, kind).unwrap_or(0));
-    if added == 0 {
-        return 0;
-    }
-    let after = voxels.fluid_amount(pos) + added;
-    let film = content
-        .state(kind)
-        .fluid
-        .as_ref()
-        .map_or(0, |fluid| fluid.film);
-    let fluid_at = |pos| Some(voxels.get_with_fluid(pos)?.1?.kind);
-    let on_itself = fluid_at(pos - IVec3::Y) == Some(kind);
+    // Into what's there, if it has room for rain (a puddle), or onto it (the
+    // ground, or a puddle in a hollow that's full to the voxel's top).
+    let has_room = |pos: IVec3| {
+        cells
+            .voxels
+            .room_for(pos, kind)
+            .is_some_and(|room| room > 0)
+    };
+    let pos = if has_room(landing) {
+        landing
+    } else {
+        landing + IVec3::Y
+    };
+    let fluid_at = |pos| Some(cells.voxels.get_with_fluid(pos)?.1?.kind);
     let reacts = AROUND
         .iter()
         .filter_map(|&offset| fluid_at(pos + offset))
         .any(|other| content.reaction(kind, other).is_some());
-    voxels.flow_fluid(pos, VoxelFluid::of(kind, after));
-    if after >= film || on_itself || reacts {
+    let film = (content.state(kind).fluid.as_ref()).map_or(0, |fluid| fluid.film);
+    let held = cells.voxels.fluid_amount(pos);
+    let most = if reacts {
+        FULL_FLUID
+    } else {
+        match puddle::rest(&*cells, kind, pos) {
+            Some(Rest::Hollow) => FULL_FLUID,
+            Some(Rest::Film) => film.saturating_sub(1),
+            None => 0,
+        }
+    };
+    let added = amount
+        .min(most.saturating_sub(held))
+        .min(cells.voxels.room_for(pos, kind).unwrap_or(0));
+    if added == 0 {
+        return 0;
+    }
+    let on_its_own = fluid_at(pos - IVec3::Y) == Some(kind);
+    cells
+        .voxels
+        .flow_fluid(pos, VoxelFluid::of(kind, held + added));
+    if reacts || held + added >= film || on_its_own {
         wake.push(pos);
     }
     added
@@ -436,25 +428,69 @@ mod tests {
         app.world().resource::<FluidStats>().rained
     }
 
-    /// Rain lands on the floor under open sky, as much as its rate says,
-    /// and every drop of it is counted.
+    /// Rain lands on the floor under open sky, a film at the most, and every
+    /// drop of it that stays is counted.
     #[test]
     fn rain_adds_counted_water() {
         let mut app = app(1.0, IVec3::new(8, 3, 8), 4);
         insert_chunk(&mut app, IVec3::ZERO, floor(&[], None));
         run(&mut app, 5.0);
         let (total, voxels) = water(&app);
-        // 0.01 a second on each of 81 columns, for about 5 seconds.
-        assert!((3000..=5000).contains(&total), "{total}");
+        // 0.01 a second on each of 81 columns, for about 5 seconds, less
+        // what fell on a column that had its film already.
+        assert!((2000..=4000).contains(&total), "{total}");
         assert_eq!(total, rained(&app));
-        for (pos, _) in &voxels {
+        for (pos, amount) in &voxels {
             assert_eq!(pos.y, 3, "on the floor: {pos}");
-            // Around the player, or a step beyond where drops that
-            // landed together spread.
+            // Around the player, and no further: a film doesn't spread.
             assert!(
-                (3..=13).contains(&pos.x) && (3..=13).contains(&pos.z),
+                (4..=12).contains(&pos.x) && (4..=12).contains(&pos.z),
                 "{pos}"
             );
+            assert!(*amount < film(), "{amount} at {pos}");
+        }
+    }
+
+    /// How thick the fixture's water has to be to spread.
+    fn film() -> u16 {
+        let water = fixture().state(block("water"));
+        water.fluid.as_ref().unwrap().film
+    }
+
+    /// Rain on a hillside (steps a block high, some wide enough to hold a
+    /// film) never gives flow anything to do, however long it falls, and
+    /// stays only on the wide steps, back from their edges.
+    #[test]
+    fn rain_on_a_hillside_never_flows() {
+        let mut chunk = Chunk::filled(BlockState::AIR);
+        let mut light = ChunkLight::default();
+        // Steps down towards the east: a wide one, then narrow ones.
+        let height = |x: i32| if x < 8 { 8 } else { 8 - (x - 6) / 2 };
+        for x in 0..16 {
+            for z in 0..16 {
+                for y in 0..16 {
+                    let at = IVec3::new(x, y, z);
+                    if y <= height(x) {
+                        chunk.set(x as usize, y as usize, z as usize, block("stone"));
+                    } else {
+                        light.set_at(at, Light::new(MAX_LIGHT, [0; 3]));
+                    }
+                }
+            }
+        }
+        let mut app = app(1.0, IVec3::new(8, 9, 8), 7);
+        insert_chunk(&mut app, IVec3::ZERO, (chunk, light));
+        for second in 0..60 {
+            run(&mut app, 1.0);
+            let active = app.world().resource::<FluidSim>().sim.active();
+            assert_eq!(active, 0, "after {second} seconds");
+        }
+        let (total, voxels) = water(&app);
+        assert!(total > 0);
+        assert_eq!(total, rained(&app));
+        for (pos, amount) in voxels {
+            assert!(pos.y == 9 && pos.x < 6, "back from the edge: {pos}");
+            assert!(amount < film(), "{amount} at {pos}");
         }
     }
 
