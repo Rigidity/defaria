@@ -217,32 +217,31 @@ fn a_cabin_is_closed_by_what_covers_a_side() {
     assert_eq!(with([4, 2, 2], slab("bottom")), [Problem::Gaps(1)]);
 }
 
-/// A seat that fills its voxel has its cabin beside or over it.
+/// The cabin's over the seat, whatever the seat's shape; with something
+/// there, it has none, however closed in the seat is.
 #[test]
-fn a_whole_seat_has_its_cabin_beside_it() {
+fn the_cabin_is_over_the_seat() {
     let content = test_content(&[(
         "blocks/chair.json5",
         r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, ship: { seat: true } }"#,
     )]);
     let chair = content.default_state("test:chair").unwrap();
-    let look = |blocks: &Blocks| {
-        find(&content, PAD, |pos| {
-            Some(blocks.0.get(&pos).copied().unwrap_or(BlockState::AIR))
-        })
-    };
-    let mut blocks = boxed();
-    blocks.one([2, 2, 2], chair);
-    let ship = look(&blocks);
-    assert_eq!(ship.problems, []);
-    assert_eq!(ship.cabin.len(), 17);
-    // In the hull, with the outside on its other side.
-    blocks.one([2, 2, 2], BlockState::AIR);
-    blocks.one([4, 2, 2], chair);
-    let ship = look(&blocks);
-    assert_eq!(ship.problems, []);
-    assert_eq!(ship.cabin.len(), 18);
-    blocks.one([2, 4, 2], BlockState::AIR);
-    assert_eq!(look(&blocks).gaps, [IVec3::new(2, 4, 2)]);
+    for (seat, air) in [(block("ship_seat"), 18), (chair, 17)] {
+        let look = |blocks: &Blocks| {
+            find(&content, PAD, |pos| {
+                Some(blocks.0.get(&pos).copied().unwrap_or(BlockState::AIR))
+            })
+        };
+        let mut blocks = boxed();
+        blocks.one([2, 2, 2], seat);
+        let ship = look(&blocks);
+        assert_eq!((ship.problems, ship.cabin.len()), (vec![], air));
+        blocks.one([2, 3, 2], block("planks"));
+        assert_eq!(look(&blocks).problems, [Problem::NoRoom]);
+        // Without a roof too: covering the seat's no way to close it in.
+        blocks.set([1, 4, 1], [3, 4, 3], BlockState::AIR);
+        assert_eq!(look(&blocks).problems, [Problem::NoRoom]);
+    }
 }
 
 /// The proposal's first ship: 71 of blocks, a full tank and a full pack.
@@ -382,16 +381,107 @@ fn planets_with_no_space_have_no_trips() {
     assert!(trips(&content, &first_ship()).is_empty());
 }
 
-/// An unfinished hull is all gaps: looking for them stops at the most
-/// worth pointing out.
+/// Walls with no roof have the roof as their gaps, all at one height, over
+/// the seat's too; and filling in what's outlined closes the cabin.
 #[test]
-fn a_hull_with_no_roof_has_as_many_gaps_as_are_shown() {
-    let mut blocks = Blocks::default();
-    blocks.set([0, 0, 0], [6, 0, 6], block("launch_pad"));
-    blocks.set([0, 1, 0], [6, 3, 6], block("planks"));
-    blocks.set([1, 2, 1], [5, 3, 5], BlockState::AIR);
-    blocks.one([3, 2, 3], block("ship_seat"));
+fn a_missing_roof_is_outlined_where_it_goes() {
+    // As high inside as the seat and the voxel over it.
+    let mut blocks = boxed();
+    blocks.set([1, 4, 1], [3, 4, 3], BlockState::AIR);
     let ship = blocks.ship();
-    assert_eq!(ship.problems, [Problem::Gaps(25)]);
-    assert!(ship.gaps.iter().all(|gap| gap.y == 3));
+    assert_eq!(ship.problems, [Problem::Gaps(9)]);
+    assert!(ship.gaps.iter().all(|gap| gap.y == 4), "{:?}", ship.gaps);
+    assert_closes(&blocks);
+    // And with no top to the walls, over them. Filled in, they'd touch the
+    // walls only along edges, so one on a wall joins them.
+    blocks.set([0, 4, 0], [4, 4, 4], BlockState::AIR);
+    let ship = blocks.ship();
+    assert_eq!(ship.problems, [Problem::Gaps(9)]);
+    assert!(ship.gaps.iter().all(|gap| gap.y == 4), "{:?}", ship.gaps);
+    for gap in ship.gaps {
+        blocks.one(gap.to_array(), block("planks"));
+    }
+    assert_eq!(blocks.ship().loose, 9);
+    blocks.one([0, 4, 1], block("planks"));
+    assert_eq!(blocks.ship().problems, []);
+}
+
+/// Fills in every gap found, which leaves a cabin.
+fn assert_closes(blocks: &Blocks) {
+    let mut filled = blocks.clone();
+    for gap in blocks.ship().gaps {
+        filled.one(gap.to_array(), block("planks"));
+    }
+    let ship = filled.ship();
+    assert_eq!(ship.problems, []);
+    assert!(ship.cabin.contains(&(SEAT + IVec3::Y)));
+}
+
+/// The trial's sample ship: rounded, with no posts at its corners, on
+/// thrusters. Whatever's missing is outlined where it was.
+#[test]
+fn gaps_are_in_the_hull_with_no_corner_posts() {
+    let rows = [
+        ["Tk.T", "....", "....", "...."],
+        ["####", "####", "####", "####"],
+        [".##.", "#S.#", "#..#", ".##."],
+        [".##.", "#..#", "#..#", ".##."],
+        [".##.", "####", "####", ".##."],
+    ];
+    let mut whole = Blocks::default();
+    whole.set([0, 0, 0], [4, 0, 4], block("launch_pad"));
+    for (y, layer) in rows.iter().enumerate() {
+        for (z, row) in layer.iter().enumerate() {
+            for (x, cell) in row.chars().enumerate() {
+                let state = match cell {
+                    '#' => block("planks"),
+                    'T' => block("thruster"),
+                    'k' => block("tank"),
+                    'S' => block("ship_seat"),
+                    _ => continue,
+                };
+                // The thrusters are under the second row.
+                let z = if y == 0 { z + 1 } else { z };
+                whole.one([x as i32, y as i32 + 1, z as i32], state);
+            }
+        }
+    }
+    assert_eq!(whole.ship().problems, []);
+    for holes in [
+        vec![[1, 4, 3], [2, 4, 3]],
+        vec![[1, 4, 0], [2, 4, 0]],
+        vec![[1, 3, 3], [1, 4, 3], [2, 3, 3], [2, 4, 3]],
+        vec![[3, 4, 1], [3, 4, 2]],
+        vec![[2, 3, 0], [3, 4, 2]],
+        // The floor, between the thrusters and clear of them.
+        vec![[2, 2, 1]],
+        vec![[1, 2, 2]],
+        vec![[1, 5, 1]],
+        vec![[1, 5, 1], [2, 5, 1], [1, 5, 2], [2, 5, 2]],
+    ] {
+        let mut blocks = whole.clone();
+        for &hole in &holes {
+            blocks.one(hole, BlockState::AIR);
+        }
+        let mut holes = holes;
+        holes.sort();
+        assert_eq!(sorted(blocks.ship().gaps), holes);
+    }
+}
+
+/// One wall missing from a cockpit no bigger than its pilot, and two walls
+/// with nothing over them, which are no cabin yet.
+#[test]
+fn a_cabin_has_to_be_mostly_there() {
+    let mut blocks = Blocks::default();
+    blocks.set([0, 0, 0], [4, 0, 4], block("launch_pad"));
+    blocks.set([1, 1, 1], [3, 4, 3], block("planks"));
+    blocks.one(SEAT.to_array(), block("ship_seat"));
+    blocks.set([2, 3, 2], [2, 3, 3], BlockState::AIR);
+    assert_eq!(blocks.ship().gaps, [IVec3::new(2, 3, 3)]);
+
+    let mut blocks = boxed();
+    blocks.set([1, 2, 1], [4, 4, 4], BlockState::AIR);
+    blocks.one(SEAT.to_array(), block("ship_seat"));
+    assert_eq!(blocks.ship().problems, [Problem::Gaps(0)]);
 }

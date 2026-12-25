@@ -9,6 +9,7 @@ use defaria_core::{
     net::{ClientLink, link},
     player::{Look, player},
     ship::Problem,
+    testing::test_content,
     use_action::{Use, UseActionPlugin},
     world::VoxelBlock,
 };
@@ -31,7 +32,11 @@ const STEP: Duration = Duration::from_millis(50);
 /// with a seat, life support and a crate inside, on two iron thrusters and
 /// a tank.
 fn app() -> App {
-    let mut app = world_app(fixture().clone())
+    app_with(fixture())
+}
+
+fn app_with(content: &Content) -> App {
+    let mut app = world_app(content.clone())
         .plugins((
             UseActionPlugin,
             BlockEntityPlugin,
@@ -244,6 +249,46 @@ fn a_tank_of_something_else_is_no_fuel() {
     let lava = fixture().state(block("lava")).weight;
     assert!((stats.cargo - 2.0 * lava).abs() < 1e-3);
     assert_eq!((stats.fuel, stats.fuel_room), (0.0, 0.0));
+}
+
+/// Every thruster, tank and life support counts, and thrusters of two kinds
+/// burn their average, by lift.
+#[test]
+fn several_of_each_part_add_up() {
+    let content = test_content(&[(
+        "blocks/burner.json5",
+        r#"{
+            model: "fixture:cube",
+            textures: { all: "fixture:machine_side" },
+            weight: 1,
+            ship: { thruster: { lift: 100, burn: 0.05, fuel: "fixture:lava" }, life_support: 3 },
+        }"#,
+    )]);
+    let of = |id: &str| VoxelBlock::One(content.default_state(id).unwrap());
+    let mut app = app_with(&content);
+    let second = TANK + IVec3::Z;
+    set(
+        &mut app,
+        &[
+            (second, of("fixture:tank")),
+            (IVec3::new(1, 1, 3), of("test:burner")),
+        ],
+    );
+    for (at, fluid, amount) in [(TANK, "water", 4000), (second, "lava", 2000)] {
+        let tank = entity_at(&app, at);
+        let mut tanks = app.world_mut().get_mut::<Tanks>(tank).unwrap();
+        let fluid = format!("fixture:{fluid}");
+        assert_eq!(tanks.0[0].fill(&fluid, amount), amount);
+    }
+    let (pilot, _client) = spawn_player(&mut app, [-0.5, 1.0, -0.5]);
+    let stats = stats(&mut app, pilot);
+    assert_eq!((stats.lift, stats.life_support), (400.0, 5));
+    // (300 × 0.01 + 100 × 0.05) ÷ 400.
+    assert!((stats.burn - 0.02).abs() < 1e-6, "{}", stats.burn);
+    assert_eq!((stats.fuel, stats.fuel_room), (6.0, 12.0 + 14.0));
+    let weight = |id: &str| content.fluid_weight(&format!("fixture:{id}"));
+    let average = (4.0 * weight("water") + 2.0 * weight("lava")) / 6.0;
+    assert!((stats.fuel_weight - average).abs() < 1e-3);
 }
 
 /// The same ship is too heavy at home and lifts where gravity is weaker.

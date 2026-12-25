@@ -10,15 +10,19 @@ use bevy::{
 };
 use defaria_client::{
     machine_screen::MachineScreen,
+    net::ToServer,
     ship_outline::ShipOutline,
     ship_screen::{Line, Report, ShipScreen, Tone},
     ui::UiButton,
 };
 use defaria_core::{
+    block_edit::Hit,
     content::Content,
     inventory::Inventory,
+    net::ClientMessage,
     player::Player,
     ship::{Problem, trips},
+    use_action::Use,
 };
 use defaria_server::{ship::Ships, streaming::WorldSource};
 
@@ -146,7 +150,7 @@ fn a_ship_over_its_pads_limit_is_refused() {
         &mut app,
         "fill 64 76 90 64 77 90 planks\nwait 2\nhold MouseRight 1\nwait 5",
     );
-    assert!(says(&mut app, "outside its space"));
+    assert!(says(&mut app, "outside the pad's space"));
     assert!(text_shown(&mut app, "Can't fly"));
     let outline = app.world().resource::<ShipOutline>();
     assert_eq!(outline.problems.lines.len(), 12);
@@ -178,6 +182,53 @@ fn the_seat_shows_the_same_ship() {
     assert_eq!(machines.iter(app.world()).count(), 1);
     run_more(&mut app, "hold KeyE 1\ncamera 64.5 74.6 160 0 0\nwait 40");
     assert!(!app.world().resource::<ShipOutline>().shown());
+}
+
+/// Uses that reach the server before either screen shows: the last one's is
+/// open, on its own, and nothing's left of the other on either side.
+#[test]
+fn a_ships_screen_and_a_machines_replace_each_other() {
+    let mut app = game();
+    let (pad, crate_) = (IVec3::new(64, 70, 92), IVec3::new(63, 73, 89));
+    let use_block = |app: &mut App, block: IVec3| {
+        let using = Use {
+            eyes: Transform::default(),
+            target: Some(Hit {
+                block,
+                normal: IVec3::Y,
+                shape_box: 0,
+                at: Vec3::new(0.5, 1.0, 0.5),
+            }),
+            sneak: false,
+        };
+        app.world_mut().write_message(ToServer(ClientMessage::Use {
+            using,
+            tick: 0,
+            edit: None,
+        }));
+        app.update();
+    };
+    let open = |app: &mut App| {
+        let mut machines = app.world_mut().query::<&MachineScreen>();
+        let machines = machines.iter(app.world()).count();
+        (is_open(app), machines)
+    };
+    use_block(&mut app, pad);
+    use_block(&mut app, crate_);
+    run_more(&mut app, "wait 5");
+    assert_eq!(open(&mut app), (false, 1));
+    // Were the ship's still open on the server, its pad going would close
+    // the crate's.
+    run_more(&mut app, "fill 62 70 88 66 70 92 air\nwait 40");
+    assert_eq!(open(&mut app), (false, 1));
+
+    run_more(&mut app, "fill 62 70 88 66 70 92 launch_pad\nwait 2");
+    use_block(&mut app, crate_);
+    use_block(&mut app, pad);
+    run_more(&mut app, "wait 5");
+    assert_eq!(open(&mut app), (true, 0));
+    run_more(&mut app, "fill 63 73 89 63 73 89 air\nwait 40");
+    assert_eq!(open(&mut app), (true, 0));
 }
 
 /// A player sent to another planet leaves the ship and its screen behind.
