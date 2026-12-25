@@ -1,8 +1,9 @@
 # Rain filling a hollow: a stone platform high in the open sky, with a
 # rim around it and a hollow five across and two deep in its middle, in
-# the test mods' heavy rain. Drops land on the platform as films, which
-# grow until they spread, run into the hollow and fill it; `fluids`
-# counts what's in the box, and what rain made around the player.
+# the test mods' heavy rain. Drops land on the platform as films, too thin
+# to spread, back from the hollow's edge, and the hollow fills with the
+# rain that falls in it; `fluids` counts what's in the box, and what rain
+# made around the player.
 # Run: cargo headless scenarios/rain-hollow.txt
 mods test-mods
 camera 64 98 80 0 -40               # above and south of the platform, looking down at it
