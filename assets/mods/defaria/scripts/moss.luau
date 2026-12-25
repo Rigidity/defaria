@@ -3,10 +3,10 @@
 
 local moss = {}
 
--- Bare stone (plain stone, not another rock) with air on at least one
--- side: open air, not water.
+-- Bare stone (plain stone, not another rock, with no ore in it) with air
+-- on at least one side: open air, not water.
 function moss.can_grow_on(block): boolean
-	if block.id ~= "defaria:stone" or block.state.rock ~= "defaria:stone" then
+	if block.id ~= "defaria:stone" or block.state.rock ~= "defaria:stone" or block.state.ore ~= "none" then
 		return false
 	end
 	for _, face in world.faces do
