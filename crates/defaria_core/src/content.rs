@@ -2171,6 +2171,45 @@ mod tests {
         assert!(content.kit().is_none());
     }
 
+    /// A plant's planes are two faces back to back, and each shows the same
+    /// bit of its texture at the same place, so a flower stays as it is as
+    /// you walk round it rather than turning over as you pass its edge.
+    #[test]
+    fn plants_look_the_same_from_both_sides() {
+        let corners = |face: &BakedFace| {
+            let mut at: Vec<[u32; 3]> = (face.vertices.iter())
+                .map(|v| v.pos.to_array().map(f32::to_bits))
+                .collect();
+            at.sort();
+            at
+        };
+        for folder in [MODS_DIR, TEST_MODS_DIR] {
+            let content = Content::load(folder);
+            let mut pairs = 0;
+            for state in content.states.iter().filter(|s| s.render == Render::Cutout) {
+                for (i, front) in state.faces.iter().enumerate() {
+                    let backs = state.faces[i + 1..].iter().filter(|back| {
+                        back.normal.dot(front.normal) < -0.99 && corners(back) == corners(front)
+                    });
+                    for back in backs {
+                        pairs += 1;
+                        for v in &front.vertices {
+                            let behind = back.vertices.iter().find(|b| b.pos == v.pos).unwrap();
+                            assert_eq!(
+                                (behind.uv, back.layer),
+                                (v.uv, front.layer),
+                                "{} turns over at {}",
+                                state.name,
+                                v.pos
+                            );
+                        }
+                    }
+                }
+            }
+            assert!(pairs > 0, "no plants in {folder}");
+        }
+    }
+
     /// With nothing but bare hands, a new player of the base game can get a
     /// rock pickaxe, axe and shovel from what the land has, by hand alone;
     /// and with those, a furnace and every metal's tools.

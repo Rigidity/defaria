@@ -1,11 +1,12 @@
 // Two quads crossed diagonally through the block, for plants. Each quad is
-// two faces back to back, so it shows from both sides. They're inside the
-// block, so they're never hidden, and they're lit by the block's own voxel.
-// It covers no side, so light passes through and its neighbours' faces
-// show, and there's nothing to bump into. The crosshair picks a box
-// around the middle of the quads, as high as the plants on it grow (14/16),
-// so you can aim past one at what's behind it. `low_cross` is the same for
-// shorter plants.
+// two faces back to back, so it shows from both sides, with the same bit
+// of the texture at the same place on both: a flower off to one side stays
+// there as you walk round it. They're inside the block, so they're never
+// hidden, and they're lit by the block's own voxel. It covers no side, so
+// light passes through and its neighbours' faces show, and there's nothing
+// to bump into. The crosshair picks a box around the middle of the quads,
+// as high as the plants on it grow (14/16), so you can aim past one at
+// what's behind it. `low_cross` is the same for shorter plants.
 {
   slots: { all: null },
   occludes: [],
@@ -24,10 +25,10 @@
     {
       texture: "all",
       vertices: [
-        { pos: [1, 0, 1], uv: [0, 1] },
-        { pos: [0, 0, 0], uv: [1, 1] },
-        { pos: [0, 1, 0], uv: [1, 0] },
-        { pos: [1, 1, 1], uv: [0, 0] },
+        { pos: [1, 0, 1], uv: [1, 1] },
+        { pos: [0, 0, 0], uv: [0, 1] },
+        { pos: [0, 1, 0], uv: [0, 0] },
+        { pos: [1, 1, 1], uv: [1, 0] },
       ],
     },
     {
@@ -42,10 +43,10 @@
     {
       texture: "all",
       vertices: [
-        { pos: [0, 0, 1], uv: [0, 1] },
-        { pos: [1, 0, 0], uv: [1, 1] },
-        { pos: [1, 1, 0], uv: [1, 0] },
-        { pos: [0, 1, 1], uv: [0, 0] },
+        { pos: [0, 0, 1], uv: [1, 1] },
+        { pos: [1, 0, 0], uv: [0, 1] },
+        { pos: [1, 1, 0], uv: [0, 0] },
+        { pos: [0, 1, 1], uv: [1, 0] },
       ],
     },
   ],
