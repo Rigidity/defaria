@@ -47,3 +47,10 @@ hold KeyE 1                        # closed, and still outlined
 wait 10
 screenshot target/scenarios/ship-pad/4-outline.png
 wait 1
+# The shipyard's sample ships, by where a player arrives.
+planet ship:yard
+camera 64 40 120 0 -20
+settle
+wait 5
+screenshot target/scenarios/ship-pad/5-shipyard.png
+wait 1
