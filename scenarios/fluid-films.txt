@@ -1,9 +1,9 @@
 # Blocks whose faces are in the same plane as a fluid's: stones as high as
-# the film of oil they lie in, and slabs and stairs under water beside
+# the film of lava they lie in, and slabs and stairs under water beside
 # glass. The block's face shows, whole, from near and far; none of it
 # flickers with the fluid's as the view moves.
 # Run: cargo headless scenarios/fluid-films.txt
-time set noon
+mods test-mods                                  # the engine's test content
 camera 28 106 34 0 -45
 settle
 fill 20 100 20 40 100 40 stone
@@ -14,21 +14,21 @@ fill 25 101 25 25 101 25 loose_stone
 fill 27 101 25 27 101 25 loose_stone
 fill 28 101 24 28 101 24 loose_stone
 wait 1
-pour 24 101 24 oil 0.125
-pour 24 101 25 oil 0.125
-pour 24 101 26 oil 0.125
-pour 25 101 24 oil 0.125
-pour 25 101 25 oil 0.125
-pour 25 101 26 oil 0.125
-pour 26 101 24 oil 0.125
-pour 26 101 25 oil 0.125
-pour 26 101 26 oil 0.125
-pour 27 101 24 oil 0.125
-pour 27 101 25 oil 0.125
-pour 27 101 26 oil 0.125
-pour 28 101 24 oil 0.125
-pour 28 101 25 oil 0.125
-pour 28 101 26 oil 0.125
+pour 24 101 24 lava 0.125
+pour 24 101 25 lava 0.125
+pour 24 101 26 lava 0.125
+pour 25 101 24 lava 0.125
+pour 25 101 25 lava 0.125
+pour 25 101 26 lava 0.125
+pour 26 101 24 lava 0.125
+pour 26 101 25 lava 0.125
+pour 26 101 26 lava 0.125
+pour 27 101 24 lava 0.125
+pour 27 101 25 lava 0.125
+pour 27 101 26 lava 0.125
+pour 28 101 24 lava 0.125
+pour 28 101 25 lava 0.125
+pour 28 101 26 lava 0.125
 # A tank of water with shaped blocks against its glass.
 fill 31 102 23 37 103 25 glass
 fill 32 102 24 36 103 24 air
