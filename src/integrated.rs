@@ -56,7 +56,10 @@ use defaria_core::{
     far::MAX_LEVELS,
     identity::PlayerId,
     net::link,
-    save::{NewWorldPlanet, PlanetToPlay, WorldFolder, WorldRefused, WorldUnsaved, check_world},
+    save::{
+        NewWorldPlanet, PlanetToPlay, WorldFolder, WorldLock, WorldRefused, WorldUnsaved,
+        check_world,
+    },
     script::ScriptSettings,
     server_list::{Fingerprint, ServerList, normalize_address},
     streaming::StreamingSettings,
@@ -238,12 +241,15 @@ struct Threaded {
 }
 
 impl Threaded {
-    fn spawn(build: BuildPlanet, joining: Joining) -> Self {
+    fn spawn(build: BuildPlanet, lock: Option<WorldLock>, joining: Joining) -> Self {
         let (stop, stopping) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("integrated server".into())
             .spawn(move || {
                 let mut planets = Planets::start(build);
+                if let Some(lock) = lock {
+                    planets.hold(lock);
+                }
                 planets.join(joining);
                 run_until_stopped(&mut planets, &stopping);
                 Ended::of(&planets)
@@ -340,12 +346,13 @@ fn apply_distance_settings(world: &mut World) {
 /// Builds the server, connects to it, and lets its first frame run;
 /// unless the client is playing on a [`RemoteServer`], already connected.
 /// With [`ServerThread`], it's built and runs on a thread of its own. A
-/// world that can't be opened goes back to the menu instead, which says
-/// why.
+/// world that can't be opened, or that another game has open, goes back to
+/// the menu instead, which says why.
 pub fn start_server(world: &mut World) {
     if world.contains_resource::<RemoteServer>() {
         return;
     }
+    let mut lock = None;
     if let Some(folder) = world.get_resource::<WorldFolder>() {
         let first = world.get_resource::<NewWorldPlanet>();
         let checked = check_world(
@@ -354,9 +361,12 @@ pub fn start_server(world: &mut World) {
             first.map(|planet| planet.0.as_str()),
             None,
         );
-        if let Err(reason) = checked {
-            refuse_world(world, reason);
-            return;
+        match checked.and_then(|()| WorldLock::take(&folder.0)) {
+            Ok(taken) => lock = Some(taken),
+            Err(reason) => {
+                refuse_world(world, reason);
+                return;
+            }
         }
     }
     let local = local_identity(world);
@@ -404,9 +414,12 @@ pub fn start_server(world: &mut World) {
         in_process: true,
     };
     let running = if threaded {
-        Running::Thread(Threaded::spawn(build, joining))
+        Running::Thread(Threaded::spawn(build, lock, joining))
     } else {
         let mut planets = Planets::start(build);
+        if let Some(lock) = lock {
+            planets.hold(lock);
+        }
         planets.join(joining);
         Running::InStep(Box::new(planets))
     };

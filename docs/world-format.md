@@ -19,6 +19,7 @@ run, unless they're given `--data`.
 world/
   world.json5          the world's seed, time, first planet and format version
   server.pem           a dedicated server's key (see "Identity" below)
+  world.lock           empty: locked while the world is played (see below)
   ops.json5            the players allowed to run server commands
   storage.json5        what mods' scripts keep (`storage`), if any
   players/
@@ -695,6 +696,13 @@ Unix) exit the game and a dedicated server as closing them does, saving all of
 it (`src/signals.rs`); what's killed outright loses what changed since the last
 save. A region file is rewritten whole, to `<name>.tmp` and then renamed over
 the old file, so it's never left half written.
+
+A world is played by one game or server at a time, which has the system lock
+its `world.lock` meanwhile (`crates/defaria_core/src/save/lock.rs`): another
+that opens it, or a player who deletes it, is told so, and nothing is written.
+The system lets go of the lock when the process ends, even one that's killed,
+so the file being there means nothing by itself. A volume that can't lock
+files, as some network ones can't, doesn't stop two.
 
 Every file of a world is written that way, and synced to the disk before it's
 renamed, so a power cut leaves the old file or the new one, never an empty one.

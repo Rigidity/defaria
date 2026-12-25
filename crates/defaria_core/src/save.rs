@@ -22,8 +22,10 @@ use serde::Deserialize;
 use crate::content::Content;
 
 pub use files::{SaveFailure, WorldFiles};
+pub use lock::{LOCK_FILE, WorldLock};
 
 mod files;
+mod lock;
 
 /// The `world.json5` format this build writes. 2 keeps players by id, in
 /// `players/` (a format 1 world's `player.json5` is left alone, unread);
@@ -600,6 +602,9 @@ pub fn delete_world(worlds: &Path, folder: &Path) -> Result<(), String> {
     if !real.join(WORLD_FILE).is_file() {
         return Err(format!("{shown} isn't a world (it has no {WORLD_FILE})"));
     }
+    // Let go of at once: a folder with an open file in it can't be renamed
+    // everywhere.
+    drop(WorldLock::take(&real)?);
     // Out of the list in one step, so a delete stopped partway (a file
     // held open) leaves no half a world there, and is finished next time.
     let name = real
@@ -805,7 +810,8 @@ mod tests {
 
     /// Deleting a world takes its folder and everything in it, and
     /// nothing else: not the other worlds, nor what's beside the worlds
-    /// folder; and it refuses what isn't a world in the worlds folder.
+    /// folder; and it refuses what isn't a world in the worlds folder,
+    /// and one being played.
     #[test]
     fn deleting_a_world_takes_only_that_world() {
         let data = temp_folder("delete-world");
@@ -827,6 +833,11 @@ mod tests {
         std::fs::write(stopped.join(WORLD_FILE), "{ format: 1, seed: 5 }").unwrap();
         assert_eq!(list_worlds(&worlds).len(), 3);
 
+        let playing = WorldLock::take(&doomed).unwrap();
+        let refused = delete_world(&worlds, &doomed).unwrap_err();
+        assert!(refused.contains("being played already"), "{refused}");
+        assert!(doomed.join("region/r.0.0.0").is_file());
+        drop(playing);
         delete_world(&worlds, &doomed).unwrap();
         assert!(!doomed.exists());
         assert!(!stopped.exists());

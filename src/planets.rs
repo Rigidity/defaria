@@ -39,7 +39,9 @@ use defaria_core::{
     content::Content,
     day::WorldTime,
     identity::PlayerId,
-    save::{NewWorldPlanet, SaveFailure, WorldFiles, WorldFolder, WorldRefused, check_world},
+    save::{
+        NewWorldPlanet, SaveFailure, WorldFiles, WorldFolder, WorldLock, WorldRefused, check_world,
+    },
 };
 use defaria_server::{
     chat::{ChatRelay, refusal},
@@ -139,6 +141,9 @@ pub struct Planets {
     loading: Vec<String>,
     /// Whether [`Self::stop`] stopped them.
     stopped: bool,
+    /// Keeps other games out of the world. Last, so it's let go of only once
+    /// the planets are gone.
+    lock: Option<WorldLock>,
 }
 
 impl Planets {
@@ -167,7 +172,13 @@ impl Planets {
             storage: None,
             loading,
             stopped: false,
+            lock: None,
         }
+    }
+
+    /// Keeps the world locked, by `lock`, until these are gone.
+    pub fn hold(&mut self, lock: WorldLock) {
+        self.lock = Some(lock);
     }
 
     /// Whether `planet` is stopping: saved, and written in the background.

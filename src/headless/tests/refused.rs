@@ -258,6 +258,57 @@ fn a_dedicated_server_refuses_a_world_it_cant_open() {
     }
 }
 
+/// A world that's being played is refused to a second game, and to a
+/// dedicated server, and isn't changed; it can be played once the first is
+/// done with it.
+fn a_world_being_played_is_refused(name: &str, threaded: bool) {
+    let folder = temp_folder(name);
+    let mut first = test_game(Script::parse("wait 1").unwrap());
+    first.insert_resource(WorldFolder(folder.clone()));
+    if threaded {
+        first.insert_resource(ServerThread);
+    }
+    settle(&mut first);
+
+    let second = || {
+        let mut app = test_game(Script::parse("wait 1").unwrap());
+        app.insert_resource(WorldFolder(folder.clone()));
+        app.update();
+        app.update();
+        app
+    };
+    let refused = second();
+    assert_eq!(state(&refused), GameState::Menu);
+    let why = &refused.world().resource::<WorldRefused>().0;
+    assert!(why.contains("being played already"), "{why}");
+    let started = dedicated::start(DedicatedSettings {
+        port: Some(0),
+        world: Some(folder.clone()),
+        radius: Some(2),
+        simulation: None,
+        data: None,
+        mods: Some(defaria_core::content::TEST_MODS_DIR.into()),
+    });
+    let error = started.map(|_| ()).unwrap_err();
+    assert!(error.contains("being played already"), "{error}");
+    assert!(!folder.join("server.pem").exists());
+
+    exit(first);
+    let opened = second();
+    assert_eq!(state(&opened), GameState::Playing);
+    assert!(!opened.world().contains_resource::<WorldRefused>());
+}
+
+#[test]
+fn a_world_being_played_is_refused_in_step() {
+    a_world_being_played_is_refused("refused-locked", false);
+}
+
+#[test]
+fn a_world_being_played_is_refused_from_a_thread() {
+    a_world_being_played_is_refused("refused-locked-thread", true);
+}
+
 /// A dedicated server that couldn't save all of the world as it stopped
 /// exits with an error.
 #[test]

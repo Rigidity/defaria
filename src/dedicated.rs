@@ -16,7 +16,8 @@
 //! player run commands too (the world's `ops.json5`).
 //!
 //! A world that can't be opened (its files are damaged or a newer
-//! version's, or no mod has the planet it's on) stops it from starting,
+//! version's, no mod has the planet it's on, or another server or game has
+//! it open) stops it from starting,
 //! with an error saying why, before it writes anything there. One that
 //! can't all be saved as it stops makes it exit with an error too.
 //!
@@ -40,7 +41,7 @@ use std::{
 use bevy::{app::TerminalCtrlCHandlerPlugin, log::LogPlugin, prelude::*};
 use defaria_core::{
     content::{Content, ModsFolder},
-    save::{PlanetToPlay, WorldFolder, check_world},
+    save::{PlanetToPlay, WorldFolder, WorldLock, check_world},
     streaming::StreamingSettings,
 };
 use defaria_server::{
@@ -172,13 +173,16 @@ pub(crate) fn start(settings: DedicatedSettings) -> Result<(Planets, Listener), 
         }
         crate::server::build_server(app);
     });
-    let planets = Planets::start(build);
+    let mut planets = Planets::start(build);
     // Before anything is written in its folder, the server's key included.
     let content = planets.first().world().resource::<Content>();
     if let Some(folder) = &world {
-        check_world(folder, content, None, None)
+        let lock = check_world(folder, content, None, None)
+            .and_then(|()| WorldLock::take(folder))
             .map_err(|error| format!("can't open the world in {}: {error}", folder.display()))?;
+        planets.hold(lock);
     }
+    let content = planets.first().world().resource::<Content>();
     let identity = server_identity(world.as_deref())?;
     let address = SocketAddr::from(([0, 0, 0, 0], port.unwrap_or(DEFAULT_PORT)));
     // What clients are sent: every `both` mod. One that can't be sent

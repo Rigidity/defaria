@@ -3,6 +3,24 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## A world is locked while it's played (2026-12-25)
+
+**Context.** Nothing stopped two games, or a game and a server, from playing
+one world: each saved over what the other had, chunk by chunk and player by
+player.
+
+**Decision.** Whoever plays a world has the system lock its `world.lock`
+(`save::WorldLock`), from before anything in it is written until its planets
+are gone. The lock is the system's rather than the file's being there, so a
+crash can't leave a world locked, and nobody has to delete a file to play.
+
+**What's wrong with it.** A volume that can't lock files, as some network
+ones can't, is played without, with only a warning in the log. An older build
+of the game doesn't look.
+
+**When to revisit.** When worlds are kept on shared folders, or synced between
+computers: two of those don't see each other's locks.
+
 ## The map is the client's own, of the land near the player (2026-12-25)
 
 **Context.** Players asked for a map, a minimap and waypoints. The world
