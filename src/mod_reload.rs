@@ -300,7 +300,7 @@ fn restart_with_new_content(world: &mut World) {
 /// Play started again though the world wasn't all saved as it stopped: the
 /// chat says so, as there's no menu to.
 fn tell_of_unsaved(world: &mut World) {
-    // One that couldn't be opened again goes to the menu, which says both.
+    // One that couldn't be opened again goes to the menu, which says so too.
     if !world.contains_non_send::<IntegratedServer>() {
         return;
     }

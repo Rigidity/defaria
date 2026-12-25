@@ -23,13 +23,23 @@ const ERRORS_LISTED: usize = 50;
 #[derive(Component, Debug, Clone, Copy)]
 pub struct RefusedText;
 
-/// Says why a world couldn't be opened.
+/// Says why a world couldn't be opened, and, of one that was being
+/// restarted with new mods, why it wasn't all saved first (`unsaved`), if it
+/// wasn't.
 pub(super) fn refused_page(
     commands: &mut Commands,
     theme: &UiTheme,
     pages: &Query<Entity, With<MenuPage>>,
     why: &str,
+    unsaved: Option<&str>,
 ) {
+    let lost = match unsaved {
+        None => "Nothing in it was changed.".to_owned(),
+        Some(why) => format!(
+            "It wasn't all saved before that ({why}), so some of what changed since it was \
+             last saved is lost."
+        ),
+    };
     open_page(
         commands,
         theme,
@@ -38,7 +48,7 @@ pub(super) fn refused_page(
         "Can't open this world",
         |panel, theme| {
             panel.spawn((RefusedText, wrapped(theme, capitalized(why))));
-            panel.spawn(wrapped(theme, "Nothing in it was changed."));
+            panel.spawn(wrapped(theme, lost));
             panel
                 .spawn((Name::new("Back"), button(theme, "Back")))
                 .observe(show_worlds);

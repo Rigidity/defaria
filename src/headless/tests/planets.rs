@@ -27,7 +27,7 @@ use defaria_server::{
     block_entity::BlockEntities,
     save::{player as file, region},
     server::Connection,
-    streaming::is_saving,
+    streaming::{ExitInBackground, SaveNow, is_saving},
 };
 
 use super::mod_reload::copied_mods;
@@ -78,18 +78,30 @@ fn finish_saving(app: &mut App) {
     }
 }
 
-/// Plays on until only `planets` run, which takes them [`IDLE_SECONDS`] and
-/// then as long as the disk does.
-fn until_running(app: &mut App, planets: &[&str]) {
-    run_more(app, &format!("wait {}", (IDLE_SECONDS as u32 + 1) * 60));
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while running(app) != planets {
-        assert!(Instant::now() < deadline, "still {:?}", running(app));
+/// Plays on until `done`, however long the disk takes.
+fn until(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !done(app) {
+        assert!(Instant::now() < deadline, "never {what}");
         std::thread::sleep(Duration::from_millis(1));
         app.update();
     }
+}
+
+/// Plays on until only `planets` run, which takes [`IDLE_SECONDS`] and then
+/// as long as the disk does.
+fn until_running(app: &mut App, planets: &[&str]) {
+    until(app, "stopped", |app| running(app) == planets);
     // What came of it is said the frame after.
     run_more(app, "wait 2");
+}
+
+/// Leaves [`MASSES`] for [`HOME`], and plays on until it's tried to stop: how
+/// that goes is known once it isn't [`stopping`].
+fn leave_masses(app: &mut App) {
+    // Not settling, which could take longer than it runs on.
+    run_more(app, &format!("planet {HOME}\nwait 1"));
+    until(app, "stopping", |app| stopping(app, MASSES));
 }
 
 /// How many of the chat's lines say `text`.
@@ -121,20 +133,11 @@ fn a_planet_that_cant_be_saved_keeps_running() {
     let region = region::split(ChunkCoord::split(at).0.0).0;
     let blocked = regions.join(format!("{}.tmp", region::file_name(region)));
     std::fs::create_dir_all(&blocked).unwrap();
-    go(&mut app, HOME);
-    run_more(
-        &mut app,
-        &format!("wait {}", (IDLE_SECONDS as u32 + 1) * 60),
-    );
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while told(&app, "This world can't be saved (r.") == 0 {
-        assert!(Instant::now() < deadline, "never told");
-        std::thread::sleep(Duration::from_millis(1));
-        app.update();
-    }
-    run_more(&mut app, "wait 30");
+    leave_masses(&mut app);
+    until(&mut app, "tried", |app| !stopping(app, MASSES));
     assert_eq!(running(&app), [HOME, MASSES]);
-    assert!(!stopping(&app, MASSES), "it runs on");
+    run_more(&mut app, "wait 2");
+    assert_eq!(told(&app, "This world can't be saved (r."), 1);
     go(&mut app, MASSES);
     go(&mut app, HOME);
     assert_eq!(told(&app, "This world can't be saved"), 1);
@@ -167,16 +170,13 @@ fn a_planet_gone_to_as_it_stops_runs_on() {
     let mut app = game(&temp_folder("planets-wake"));
     go(&mut app, MASSES);
     server(&mut app).insert_resource(SameApp);
-    go(&mut app, HOME);
-    let mut frames = 0;
-    while !stopping(&app, MASSES) {
-        frames += 1;
-        assert!(frames < (IDLE_SECONDS as u32 + 5) * 60, "it never stopped");
-        app.update();
-    }
+    leave_masses(&mut app);
     run_more(&mut app, &format!("planet {MASSES}\nwait 5\nsettle"));
     assert_eq!(planet_of_player(&app), MASSES);
-    assert!(server(&mut app).contains_resource::<SameApp>());
+    let world = server(&mut app);
+    assert!(world.contains_resource::<SameApp>());
+    // Or it wouldn't wait for the disk as the game exits.
+    assert!(!world.contains_resource::<ExitInBackground>());
     assert!(!stopping(&app, MASSES));
     run_more(
         &mut app,
@@ -207,7 +207,10 @@ fn an_older_file_never_lands_on_a_newer_one() {
     go(&mut app, HOME);
     finish_saving(&mut app);
     std::fs::remove_dir(&blocked).unwrap();
-    run_more(&mut app, "hold Digit4 1\nwait 2\nsave\nwait 2");
+    run_more(&mut app, "hold Digit4 1\nwait 2");
+    // Only on this planet, so nothing else has the other write.
+    server(&mut app).resource_mut::<SaveNow>().players = true;
+    run_more(&mut app, "wait 2");
     finish_saving(&mut app);
     let slot = || file::read(&folder, id).unwrap().unwrap().active_slot;
     assert_eq!(slot(), 3);
@@ -224,6 +227,27 @@ fn another_planet_leaves_the_worlds_file_alone() {
     // A folder where it's written first.
     std::fs::create_dir(folder.join("world.json5.tmp")).unwrap();
     go(&mut app, MASSES);
+}
+
+/// A planet nobody's on is kept for a file of its own that can't be written,
+/// and not for one of the world's, which the first planet's server goes on
+/// trying to write.
+#[test]
+fn a_planet_is_kept_only_for_its_own_files() {
+    let folder = temp_folder("planets-own-files");
+    let mut app = game(&folder);
+    go(&mut app, MASSES);
+    // Folders where they're written first.
+    let own = planet_folder(&folder, MASSES).join("planet.json5.tmp");
+    std::fs::create_dir(folder.join("world.json5.tmp")).unwrap();
+    std::fs::create_dir(&own).unwrap();
+    leave_masses(&mut app);
+    until(&mut app, "tried", |app| !stopping(app, MASSES));
+    assert_eq!(running(&app), [HOME, MASSES]);
+    std::fs::remove_dir(&own).unwrap();
+    until_running(&mut app, &[HOME]);
+    assert_eq!(told(&app, "This world can't be saved"), 1);
+    assert_eq!(told(&app, "saved again"), 0, "the world's file isn't");
 }
 
 /// Whether `planet`'s app has a player on it.

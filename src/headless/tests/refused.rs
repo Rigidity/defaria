@@ -19,7 +19,8 @@ use defaria_core::{
     machine::Slots,
     net::ClientMessage,
     save::{
-        DataFolder, WORLD_FILE, WorldFolder, create_world, open_planet, open_world, planet_folder,
+        DataFolder, WORLD_FILE, WorldFolder, WorldRefused, WorldUnsaved, create_world, open_planet,
+        open_world, planet_folder,
     },
     testing::temp_folder,
     world::{VoxelBlock, Voxels},
@@ -390,6 +391,32 @@ fn a_world_left_unsaved_is_told_on_the_menu() {
 #[test]
 fn a_world_left_unsaved_on_a_thread_is_told_on_the_menu() {
     a_world_left_unsaved("left-unsaved-thread", true);
+}
+
+/// A world that wasn't all saved as it restarted, and then couldn't be
+/// opened, has the menu say both, once.
+#[test]
+fn a_world_unsaved_and_refused_is_told_of_both() {
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    app.update();
+    let world = app.world_mut();
+    world.insert_resource(WorldUnsaved("a.json5: no room".into()));
+    world.insert_resource(WorldRefused("no mod has it".into()));
+    let mut next = world.resource_mut::<NextState<GameState>>();
+    next.set(GameState::Menu);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(page(&mut app), Some(MenuPage::WorldRefused));
+    let world = app.world_mut();
+    let texts: Vec<String> = (world.query::<&Text>().iter(world))
+        .map(|text| text.0.clone())
+        .collect();
+    for said in ["No mod has it", "(a.json5: no room)"] {
+        assert!(texts.iter().any(|text| text.contains(said)), "{texts:?}");
+    }
+    assert!(!world.contains_resource::<WorldRefused>());
+    assert!(!world.contains_resource::<WorldUnsaved>());
 }
 
 /// A region that can't be read is told to those playing, once.

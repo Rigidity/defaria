@@ -174,7 +174,21 @@ pub struct SavedFluid {
 /// read or is newer than this build.
 pub fn read(folder: &Path, id: PlayerId) -> Result<Option<PlayerFile>, String> {
     let path = path(folder, id);
-    let text = match std::fs::read_to_string(&path) {
+    parse(&path, std::fs::read_to_string(&path))
+}
+
+/// [`read`], as it was last put in `files` if it isn't written yet.
+pub fn read_latest(
+    files: &WorldFiles,
+    folder: &Path,
+    id: PlayerId,
+) -> Result<Option<PlayerFile>, String> {
+    let path = path(folder, id);
+    parse(&path, files.read(&path))
+}
+
+fn parse(path: &Path, text: io::Result<String>) -> Result<Option<PlayerFile>, String> {
+    let text = match text {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("can't read {}: {error}", path.display())),

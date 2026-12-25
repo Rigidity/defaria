@@ -668,12 +668,13 @@ fn write_synced(mut file: std::fs::File, data: &[u8]) -> io::Result<()> {
 }
 
 /// Whether `error`, of syncing a file, is that the volume it's on can't be
-/// asked to, as some network ones can't: the file is as safe as it can be
-/// made there.
+/// asked to, as some network ones can't, rather than that it failed to.
 fn cant_sync(error: &io::Error) -> bool {
-    // macOS's `ENOTTY` and `ENOTSUP`, which have no `ErrorKind`.
-    let of_macos = cfg!(target_os = "macos") && matches!(error.raw_os_error(), Some(25 | 45));
-    of_macos
+    // Those with no `ErrorKind`: `ENOTTY`, and Windows' `ERROR_INVALID_FUNCTION`
+    // and `ERROR_NOT_SUPPORTED`.
+    let raw = error.raw_os_error();
+    (cfg!(target_os = "macos") && raw == Some(25))
+        || (cfg!(windows) && matches!(raw, Some(1 | 50)))
         || matches!(
             error.kind(),
             io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput
@@ -759,8 +760,14 @@ mod tests {
         assert!(!cant_sync(&io::ErrorKind::StorageFull.into()));
         // `EIO`, everywhere but on Windows.
         assert!(!cant_sync(&io::Error::from_raw_os_error(5)));
-        if cfg!(target_os = "macos") {
-            assert!(cant_sync(&io::Error::from_raw_os_error(45)));
+        let os: &[i32] = match std::env::consts::OS {
+            // `ENOTTY` and `ENOTSUP`.
+            "macos" => &[25, 45],
+            "windows" => &[1, 50],
+            _ => &[],
+        };
+        for &code in os {
+            assert!(cant_sync(&io::Error::from_raw_os_error(code)), "{code}");
         }
     }
 

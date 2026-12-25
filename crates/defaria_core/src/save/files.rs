@@ -85,6 +85,17 @@ impl WorldFiles {
         }
     }
 
+    /// What the file at `path` holds, as it was put last if it isn't written
+    /// yet. What may have been put this run is read so: it can wait a long
+    /// while on a disk that's full.
+    pub fn read(&self, path: &Path) -> io::Result<String> {
+        let waiting = self.waiting().files.get(path).cloned();
+        match waiting {
+            Some(data) => String::from_utf8(data.to_vec()).map_err(io::Error::other),
+            None => std::fs::read_to_string(path),
+        }
+    }
+
     /// Whether any put are still to be written, but for those that couldn't
     /// be, which wait for more to be put.
     pub fn is_writing(&self) -> bool {
@@ -226,7 +237,9 @@ mod tests {
         assert!(files.is_writing());
         assert!(files.is_waiting_in(&folder.join("players")));
         assert_eq!(read(&a), None);
+        assert_eq!(files.read(&a).unwrap(), "new");
         files.flush();
+        assert_eq!(files.read(&a).unwrap(), "new");
         assert!(!files.is_writing() && !files.is_waiting_in(&folder));
         assert_eq!(files.failure(), None);
         assert_eq!((read(&a), read(&b)), (Some("new".into()), Some("b".into())));
@@ -278,7 +291,31 @@ mod tests {
         assert!(!files.is_writing() && !files.is_waiting_in(&folder));
     }
 
-    /// Another thread writes what's put, once, however often it's asked to.
+    /// A flush waits for one under way, which may have an older copy of a
+    /// file still to write.
+    #[test]
+    fn an_older_copy_never_lands_on_a_newer_one() {
+        let folder = temp_folder("world-files-two");
+        let (a, b) = (folder.join("a"), folder.join("b"));
+        let files = WorldFiles::default();
+        files.put(a.clone(), "a".into());
+        files.put(b.clone(), "old".into());
+        let mut other = None;
+        files.flush_with(|path| {
+            if path == a {
+                files.put(b.clone(), "new".into());
+                let files = files.clone();
+                other = Some(std::thread::spawn(move || files.flush()));
+                // Long enough for it to be done, if it didn't wait.
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        });
+        other.unwrap().join().unwrap();
+        assert_eq!(read(&b), Some("new".into()));
+    }
+
+    /// Another thread writes what's put, as it was last, however often it's
+    /// asked to.
     #[test]
     fn files_are_written_in_the_background() {
         IoTaskPool::get_or_init(Default::default);

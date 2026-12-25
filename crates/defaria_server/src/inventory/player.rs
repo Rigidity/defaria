@@ -105,7 +105,7 @@ fn equip_new_player(
     add: On<Add<Player>>,
     ids: Query<(&PlayerId, Option<&Name>)>,
     content: Res<Content>,
-    folder: Option<Res<WorldFolder>>,
+    (folder, files): (Option<Res<WorldFolder>>, Res<WorldFiles>),
     source: Option<Res<WorldSource>>,
     left: Res<LeftPlayers>,
     mode: Res<NewPlayerMode>,
@@ -122,7 +122,8 @@ fn equip_new_player(
                 }
                 Some(left.file.clone())
             }
-            None => folder.and_then(|folder| match file::read(&folder.0, *id) {
+            // It may be waiting to be written, by a planet that's stopped.
+            None => folder.and_then(|folder| match file::read_latest(&files, &folder.0, *id) {
                 Ok(saved) => saved,
                 Err(error) => {
                     let name = name.map_or("a player", Name::as_str);
@@ -736,6 +737,30 @@ mod tests {
         assert_eq!(saved.planet, Some(here));
         assert_eq!(saved.respawn, Some([1, 2, 3]));
         assert_eq!(saved.respawn_planet.as_deref(), Some("fixture:elsewhere"));
+    }
+
+    /// One whose file is still waiting to be written, as it was by a planet
+    /// that's stopped since, comes back as it has them, not as the disk does.
+    #[test]
+    fn a_player_comes_back_as_the_file_waiting_to_be_written_has_them() {
+        let folder = temp_folder("players-waiting");
+        let mut app = app(Some(folder.clone()));
+        let id = PlayerId([6; 32]);
+        let saved = |slot| {
+            save(
+                &Inventory::new(),
+                &Hotbar::default(),
+                ActiveSlot(slot),
+                GameMode::Creative,
+                fixture(),
+            )
+        };
+        file::write(&WorldFiles::at_once(), &folder, id, &saved(4));
+        let files = WorldFiles::default();
+        file::write(&files, &folder, id, &saved(7));
+        app.insert_resource(files);
+        let player = join(&mut app, Some(id));
+        assert_eq!(app.world().get::<ActiveSlot>(player), Some(&ActiveSlot(7)));
     }
 
     /// One whose file can't be read, come from another planet, plays with

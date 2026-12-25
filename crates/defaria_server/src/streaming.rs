@@ -1758,6 +1758,44 @@ mod tests {
         assert_eq!(seed, TerrainSettings::default().seed);
     }
 
+    /// An exit in the background saves everything without waiting for the
+    /// disk, and says when it has it; any other exit waits.
+    #[test]
+    fn an_exit_in_the_background_doesnt_wait_for_the_disk() {
+        let folder = temp_folder("exit-background");
+        let mut app = app(Some(&folder), Vec3::new(8.0, 40.0, 8.0));
+        let pos = IVec3::new(5, 50, 5);
+        let exit = |app: &mut App| {
+            app.world_mut().write_message(AppExit::Success);
+            app.update();
+            app.world().resource::<Chunks>().flush.is_some()
+        };
+        let on_disk = || {
+            let (coord, local) = ChunkCoord::split(pos);
+            let folder = crate::testing::planet_folder(&folder);
+            let (saved, _) = WorldStore::new(Some(&folder), fixture()).load(coord.0)?;
+            Some(saved.at(local))
+        };
+        set(&mut app, pos, block("blue_lamp"));
+        app.insert_resource(ExitInBackground);
+        assert!(exit(&mut app), "handed to another thread");
+        let start = std::time::Instant::now();
+        let saved = loop {
+            match exit_saved(app.world()) {
+                Some(saved) => break saved,
+                None => assert!(start.elapsed().as_secs() < 60, "never written"),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        assert_eq!(saved, Ok(()));
+        assert_eq!(on_disk(), Some(block("blue_lamp")));
+
+        app.world_mut().remove_resource::<ExitInBackground>();
+        set(&mut app, pos, block("red_lamp"));
+        assert!(!exit(&mut app), "written before it goes on");
+        assert_eq!(on_disk(), Some(block("red_lamp")));
+    }
+
     /// Without the terrain's blocks, nothing is written to the world: what
     /// was generated would be saved as air.
     #[test]

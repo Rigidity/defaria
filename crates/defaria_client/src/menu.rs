@@ -129,14 +129,15 @@ fn open_first_page(
     refused: Option<Res<WorldRefused>>,
     unsaved: Option<Res<WorldUnsaved>>,
 ) {
-    if let Some(unsaved) = unsaved {
-        commands.remove_resource::<WorldUnsaved>();
-        warning::unsaved_page(&mut commands, &theme, &pages, &unsaved.0);
+    commands.remove_resource::<WorldRefused>();
+    commands.remove_resource::<WorldUnsaved>();
+    let unsaved = unsaved.as_ref().map(|unsaved| unsaved.0.as_str());
+    if let Some(refused) = refused {
+        warning::refused_page(&mut commands, &theme, &pages, &refused.0, unsaved);
         return;
     }
-    if let Some(refused) = refused {
-        commands.remove_resource::<WorldRefused>();
-        warning::refused_page(&mut commands, &theme, &pages, &refused.0);
+    if let Some(unsaved) = unsaved {
+        warning::unsaved_page(&mut commands, &theme, &pages, unsaved);
         return;
     }
     let folder = folder.as_deref().map(|folder| folder.0.as_path());

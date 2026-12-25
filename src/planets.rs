@@ -524,7 +524,10 @@ impl Planets {
         }
         for (from, lines) in said.into_iter().enumerate() {
             for (to, planet) in self.planets.iter_mut().enumerate() {
+                // One that's stopping has nobody to hear it: whoever wakes it
+                // heard it where they were.
                 if from != to
+                    && !planet.stopping
                     && let Some(mut relay) = planet.app.world_mut().get_resource_mut::<ChatRelay>()
                 {
                     relay.incoming.extend(lines.iter().cloned());
