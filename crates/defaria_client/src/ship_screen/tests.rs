@@ -99,6 +99,28 @@ fn what_it_lifts_is_by_the_planets_gravity() {
     );
 }
 
+/// Only what's outlined is said to be.
+#[test]
+fn an_open_cabin_says_what_to_do_about_it() {
+    let words = [
+        Problem::Gaps(0),
+        Problem::Gaps(1),
+        Problem::Gaps(2),
+        Problem::AtEdge,
+        Problem::NoRoom,
+    ]
+    .map(|problem| problem_words(&problem));
+    let outlined = words.each_ref().map(|words| words.contains("(outlined)"));
+    assert_eq!(outlined, [false, true, true, false, false]);
+    assert_eq!(
+        words[0],
+        "The seat's in the open: build a closed cabin around it"
+    );
+    assert_eq!(words[2], "The cabin has 2 gaps (outlined)");
+    assert!(words[3].contains("edge of the pad's space"));
+    assert!(words[4].contains("over the seat"));
+}
+
 #[test]
 fn what_is_short_is_said_in_plain_words() {
     let heavy = report(ShipStats {
