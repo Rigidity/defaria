@@ -24,6 +24,7 @@ mod joining;
 mod light;
 mod machine_screen;
 mod main_script;
+mod map;
 mod menus;
 mod mining;
 mod mod_reload;

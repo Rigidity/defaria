@@ -1,0 +1,127 @@
+//! The map through the whole game: made of the land near the player as it
+//! changes, kept by planet in the world's folder, and shown by the
+//! minimap while its setting's on.
+
+use bevy::prelude::*;
+use defaria_client::{
+    map::{
+        WORLD_MAPS,
+        draw::MapView,
+        minimap::Minimap,
+        store::WorldMap,
+        tile::{TILE_SIZE, Top},
+    },
+    session::GameState,
+    settings::PlayerSettings,
+};
+use defaria_core::{
+    physics::Body,
+    player::LocalPlayer,
+    save::{DataFolder, WorldFolder, planet_folder_name},
+    testing::temp_folder,
+};
+
+use crate::headless::{Script, run_more, settle, test_game};
+
+const HOME: &str = "fixture:home";
+const MASSES: &str = "fixture:masses";
+
+/// Frames enough for every column near the player to be worked out.
+const EXPLORED: &str = "wait 120";
+
+/// The top of the land at `x`, `z`, as the map has it.
+fn top(app: &App, x: i32, z: i32) -> Option<Top> {
+    let column = IVec2::new(x, z);
+    let size = IVec2::splat(TILE_SIZE);
+    let map = app.world().resource::<WorldMap>();
+    let (tile, _) = map.get(column.div_euclid(size))?;
+    let place = column.rem_euclid(size);
+    tile.top(place.x, place.y)
+}
+
+fn go_to(app: &mut App, planet: &str) {
+    run_more(app, &format!("command planet {planet}\nwait 10"));
+    settle(app);
+    run_more(app, EXPLORED);
+}
+
+/// The map follows what's built and dug, is each planet's own, and is on
+/// disk once the world's left, to come back with it.
+#[test]
+fn the_map_is_the_land_near_the_player_kept_by_planet() {
+    let folder = temp_folder("map-e2e").join("world");
+    let play = || {
+        let mut app = test_game(Script::parse("wait 1").unwrap());
+        app.insert_resource(WorldFolder(folder.clone()))
+            .insert_resource(DataFolder(folder.with_extension("data")));
+        settle(&mut app);
+        run_more(&mut app, EXPLORED);
+        app
+    };
+    let mut app = play();
+    let mut body = app.world_mut().query_filtered::<&Body, With<LocalPlayer>>();
+    let feet = body.single(app.world()).unwrap().position;
+    let (x, z) = (feet.x.floor() as i32 + 5, feet.z.floor() as i32);
+    let land = top(&app, x, z).expect("the land by the player is on the map");
+    let y = i32::from(land.height) + 6;
+    assert_eq!(top(&app, x + 2000, z), None, "never been there");
+
+    // A roof is what's seen from above, until it goes.
+    let fill = |app: &mut App, block: &str| {
+        let (x1, z1) = (x + 1, z + 1);
+        run_more(
+            app,
+            &format!("fill {x} {y} {z} {x1} {y} {z1} {block}\nwait 30"),
+        );
+    };
+    fill(&mut app, "stone_bricks");
+    let roof = top(&app, x, z).unwrap();
+    assert_eq!(i32::from(roof.height), y);
+    assert_ne!(roof.color, land.color);
+    fill(&mut app, "air");
+    assert_eq!(top(&app, x, z), Some(land));
+    fill(&mut app, "stone_bricks");
+
+    // Another planet has a map of its own, and this one's is as it was.
+    go_to(&mut app, MASSES);
+    assert_ne!(top(&app, x, z), Some(roof));
+    go_to(&mut app, HOME);
+    assert_eq!(top(&app, x, z), Some(roof));
+
+    // Leaving saves both, and the map comes back with the world.
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Menu);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(top(&app, x, z), None, "no world, no map");
+    drop(app);
+    for planet in [HOME, MASSES] {
+        let maps = folder.join(WORLD_MAPS).join(planet_folder_name(planet));
+        let tiles = std::fs::read_dir(&maps).unwrap().count();
+        assert!(tiles > 0, "{planet}");
+    }
+    assert_eq!(top(&play(), x, z), Some(roof));
+}
+
+/// The minimap is around the player, and there only while its setting's
+/// on.
+#[test]
+fn the_minimap_follows_the_player_and_its_setting() {
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    settle(&mut app);
+    let minimap = |app: &mut App| {
+        let mut minimaps = app
+            .world_mut()
+            .query_filtered::<(&MapView, &Node), With<Minimap>>();
+        let (view, node) = minimaps.single(app.world()).unwrap();
+        (node.display != Display::None).then_some(view.center)
+    };
+    run_more(&mut app, "camera 40.5 90 -12.5 0 0\nwait 5");
+    let center = minimap(&mut app).expect("on unless it's turned off");
+    assert!(center.abs_diff_eq(bevy::math::DVec2::new(40.5, -12.5), 0.01));
+    (app.world_mut().resource_mut::<PlayerSettings>().0).show_minimap = false;
+    run_more(&mut app, "wait 2");
+    assert_eq!(minimap(&mut app), None);
+}

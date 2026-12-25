@@ -173,6 +173,9 @@ pub struct Connection {
     /// How many planets the client has been on before this one
     /// ([`ServerMessage::Planet`]).
     pub(crate) visit: u32,
+    /// The client's been told its chunks are of this planet
+    /// ([`ServerMessage::ChunksOf`]).
+    told_visit: bool,
     /// The player's been told that the world can't be saved, and not yet
     /// that it can again (`warnings`).
     pub(crate) told_unsaved: bool,
@@ -219,6 +222,7 @@ impl Connection {
             state: None,
             hand: 0,
             visit: 0,
+            told_visit: false,
             told_unsaved: false,
             machine: None,
             settled: None,
@@ -750,6 +754,11 @@ fn send_chunks(
             else {
                 continue;
             };
+            if !connection.told_visit {
+                connection.told_visit = true;
+                let visit = connection.visit;
+                send(connection, ServerMessage::ChunksOf { visit });
+            }
             connection.sent.insert(coord);
             connection.loaded_stale = true;
             fresh.insert(coord);

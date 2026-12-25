@@ -1,0 +1,33 @@
+# The minimap: the land near the player from above, north up, as it's
+# explored, built on and dug, and gone with its setting. With `timing`,
+# what it costs: flying with it on, then off.
+# Run: cargo headless scenarios/minimap.txt
+camera 64 90 92 0 -30              # the start, from above
+wait 5
+settle
+wait 120
+hold MouseLeft 1                   # lock the cursor, playing
+screenshot target/scenarios/minimap/0-start.png
+timing
+hold KeyW 300                      # north
+timing
+screenshot target/scenarios/minimap/1-north.png
+mouse 600 0                        # and off to the right
+hold KeyW 200
+wait 60
+screenshot target/scenarios/minimap/2-east.png
+wait 1
+hold Escape 1                      # the pause menu
+wait 3
+cursor 540 466                     # Show minimap: off
+wait 2
+hold MouseLeft 1
+wait 2
+screenshot target/scenarios/minimap/3-off.png
+wait 1
+hold Escape 1
+wait 5
+timing
+hold KeyW 300
+timing
+screenshot target/scenarios/minimap/4-without.png

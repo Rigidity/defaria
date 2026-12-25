@@ -33,6 +33,9 @@ world/
         r.0.0.0.dfr    chunks 0..16 on every axis
         r.-1.0.0.dfr   chunks -16..0 in X, 0..16 in Y and Z
         ...
+  map/
+    defaria.home/      the player's map of each planet, in single player
+      t.0.-1.dfm       (see "The map" below)
 ```
 
 A world holds several planets: every planet the loaded mods define
@@ -468,7 +471,7 @@ player), until it's fixed.
 
 `settings.json5`: the player's settings, read as the game starts and
 written whenever they change (the pause menu's volume, music, distant
-land, tool switching and HUD readouts, and the Controls screen's bindings). Left out, a
+land, tool switching, HUD readouts and minimap, and the Controls screen's bindings). Left out, a
 setting is its default; a file that doesn't parse is reported, and the
 defaults are used (and written over it at the next change). It has no
 format version: settings are added with defaults.
@@ -489,6 +492,7 @@ format version: settings are added with defaults.
   show_frame_rate: false,  // the HUD's readouts: the frames drawn a second,
   show_coordinates: true,  // the voxel the player's feet are in,
   show_direction: true,    // and the nearest of eight compass directions
+  show_minimap: true,      // the HUD's minimap
   bindings: {              // the actions rebound; the rest are the defaults
     jump: "KeyV",          // a KeyCode name (either side's Shift, Ctrl, Alt
     use: "MouseMiddle",    // or Super is the Left one), MouseLeft, MouseRight,
@@ -581,6 +585,37 @@ it doesn't, never the ones being played with. Half-written folders
 (`.<hash>.<process>.<n>.partial`) more than a day old go too. Deleting
 the folder is safe. The cache has no format version: a folder's name is
 all there is to it.
+
+## The map
+
+The map is the client's own: the server neither reads nor sends it
+(`crates/defaria_client/src/map.rs`). In single player it's in the world's
+folder, `map/<planet>/`; on a server, in the data folder,
+`maps/<the server's key fingerprint>/<planet>/`, so a server keeps its map
+when its address changes, and two players of one install share it. Planets'
+folders are named as they are in `planets/`. A world kept in memory keeps
+its map there too. Deleting the folder forgets what was explored, and
+nothing else.
+
+A file `t.<x>.<z>.dfm` is a tile of 128×128 columns of blocks, column
+`128x..128(x+1)` by `128z..128(z+1)`:
+
+| Bytes | What |
+|---|---|
+| 4 | `DFMT` |
+| 2 | the format, 1 (little-endian) |
+| the rest | the tile, compressed (raw DEFLATE) |
+
+Decompressed, it's 81,920 bytes: for each column, along `x` and then `z`,
+the height of its top block less the height of the column before's (16
+bits, wrapping; all the low bytes, then all the high ones), and then the
+reds, the greens and the blues of its colour (sRGB). A height of -32768 is
+a column that hasn't been explored.
+
+Tiles are written every 30 seconds while they change, and on leaving the
+planet or the world, each through a temporary file. One that can't be made
+sense of is reported, and starts empty; one of a newer format, or that
+can't be read, is left alone and isn't written over.
 
 ## Chunks and regions
 

@@ -308,6 +308,11 @@ pub enum ServerMessage {
     /// `visit` counts the planets the connection has been on, from 0, to
     /// tell this one's snapshots from the last one's.
     Planet { id: String, visit: u32 },
+    /// The chunks sent after this, until another says otherwise, are of
+    /// the planet of `visit`: sent before the first of them. `Planet`
+    /// can't say so, as it comes on another stream over the network, and
+    /// so before or after them.
+    ChunksOf { visit: u32 },
     /// How hard it's raining (`weather::Weather::rain`, 0 for not at
     /// all): sent as the client joins and whenever it changes.
     Weather(f32),
@@ -357,7 +362,8 @@ impl ServerMessage {
     pub fn bulk(&self) -> bool {
         matches!(
             self,
-            ServerMessage::Chunk { .. }
+            ServerMessage::ChunksOf { .. }
+                | ServerMessage::Chunk { .. }
                 | ServerMessage::ChunkChanged { .. }
                 | ServerMessage::LightChanged { .. }
                 | ServerMessage::Damage { .. }
@@ -972,6 +978,7 @@ mod tests {
                 id: "fixture:home".into(),
                 visit: 2,
             },
+            ServerMessage::ChunksOf { visit: 2 },
             ServerMessage::Stats(crate::stats::Stats::new(crate::content::fixture())),
             ServerMessage::Died("Ada hit the ground too hard".into()),
             ServerMessage::Quests(crate::quest::QuestLog {
