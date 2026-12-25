@@ -1,0 +1,216 @@
+//! The map through the whole game: made of the land near the player as it
+//! changes, kept by planet in the world's folder, and shown by the
+//! minimap while its setting's on.
+
+use bevy::prelude::*;
+use defaria_client::{
+    map::{
+        WORLD_MAPS,
+        draw::MapView,
+        minimap::Minimap,
+        store::WorldMap,
+        tile::{TILE_SIZE, Top},
+    },
+    quest_screen::QuestHud,
+    readouts::HudCorner,
+    session::GameState,
+    settings::PlayerSettings,
+};
+use defaria_core::{
+    physics::Body,
+    player::LocalPlayer,
+    save::{DataFolder, WorldFolder, planet_folder_name},
+    testing::temp_folder,
+};
+
+use crate::headless::{Script, run_more, settle, test_game};
+
+const HOME: &str = "fixture:home";
+const MASSES: &str = "fixture:masses";
+
+/// Frames enough for every column near the player to be worked out.
+const EXPLORED: &str = "wait 120";
+
+/// The top of the land at `x`, `z`, as the map has it.
+fn top(app: &App, x: i32, z: i32) -> Option<Top> {
+    let column = IVec2::new(x, z);
+    let size = IVec2::splat(TILE_SIZE);
+    let map = app.world().resource::<WorldMap>();
+    let (tile, _) = map.get(column.div_euclid(size))?;
+    let place = column.rem_euclid(size);
+    tile.top(place.x, place.y)
+}
+
+/// Puts `top` on the map at `x`, `z`.
+fn mark(app: &mut App, (x, z): (i32, i32), top: Top) {
+    let column = IVec2::new(x, z);
+    let size = IVec2::splat(TILE_SIZE);
+    let place = column.rem_euclid(size);
+    let mut map = app.world_mut().resource_mut::<WorldMap>();
+    let changed = map.change(column.div_euclid(size), |tile| {
+        tile.set(place.x, place.y, top)
+    });
+    assert_eq!(changed, Some(true));
+}
+
+/// The top at `x`, `z` once its tile has been read, if there is one.
+fn kept(app: &mut App, (x, z): (i32, i32)) -> Option<Top> {
+    let tile = IVec2::new(x, z).div_euclid(IVec2::splat(TILE_SIZE));
+    let started = std::time::Instant::now();
+    loop {
+        let mut map = app.world_mut().resource_mut::<WorldMap>();
+        map.want(tile);
+        if !map.is_coming(tile) {
+            return top(app, x, z);
+        }
+        assert!(started.elapsed().as_secs() < 30, "it never came");
+        app.update();
+    }
+}
+
+fn go_to(app: &mut App, planet: &str) {
+    run_more(app, &format!("command planet {planet}\nwait 10"));
+    settle(app);
+    run_more(app, EXPLORED);
+}
+
+/// The minimap, the readouts and the tracked quest are one column, down the
+/// right of the HUD in that order, so none is ever over another.
+#[test]
+fn the_huds_corner_stacks_what_it_shows() {
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    settle(&mut app);
+    run_more(&mut app, "wait 5");
+    let world = app.world_mut();
+    let mut corners = world.query_filtered::<&Children, With<HudCorner>>();
+    let lines = corners.single(world).unwrap().to_vec();
+    let mut nodes = world.query::<(&ComputedNode, &bevy::ui::UiGlobalTransform)>();
+    let shown: Vec<(Entity, Rect)> = (lines.iter())
+        .filter_map(|&line| {
+            let (node, at) = nodes.get(world, line).unwrap();
+            (node.size.y > 0.0).then(|| (line, Rect::from_center_size(at.translation, node.size)))
+        })
+        .collect();
+    let (first, _) = shown[0];
+    let (last, _) = shown[shown.len() - 1];
+    assert!(world.get::<Minimap>(first).is_some());
+    assert!(world.get::<QuestHud>(last).is_some());
+    assert!(shown.len() >= 4, "the coordinates and direction between");
+    let right = shown[0].1.max.x;
+    assert!(right > 1280.0 - 32.0, "at the right: {right}");
+    for pair in shown.windows(2) {
+        assert!(pair[0].1.max.y <= pair[1].1.min.y, "{pair:?}");
+        assert_eq!(pair[1].1.max.x, right, "{pair:?}");
+    }
+}
+
+/// The game stopping while in a world saves the map too, whatever part of
+/// the frame it's told to in.
+#[test]
+fn the_map_is_saved_as_the_game_stops() {
+    let folder = temp_folder("map-stops").join("world");
+    let mut app = test_game(Script::parse("settle\nwait 60").unwrap());
+    app.insert_resource(WorldFolder(folder.clone()));
+    let started = std::time::Instant::now();
+    while app.should_exit().is_none() {
+        assert!(started.elapsed().as_secs() < 60, "it never stopped");
+        app.update();
+    }
+    let maps = folder.join(WORLD_MAPS).join(planet_folder_name(HOME));
+    let tiles = std::fs::read_dir(&maps).map_or(0, |files| files.count());
+    assert!(tiles > 0, "nothing in {}", maps.display());
+}
+
+/// The map follows what's built and dug, is each planet's own, and is on
+/// disk once the world's left, to come back with it.
+#[test]
+fn the_map_is_the_land_near_the_player_kept_by_planet() {
+    let folder = temp_folder("map-e2e").join("world");
+    let play = || {
+        let mut app = test_game(Script::parse("wait 1").unwrap());
+        app.insert_resource(WorldFolder(folder.clone()))
+            .insert_resource(DataFolder(folder.with_extension("data")));
+        settle(&mut app);
+        run_more(&mut app, EXPLORED);
+        app
+    };
+    let mut app = play();
+    let mut body = app.world_mut().query_filtered::<&Body, With<LocalPlayer>>();
+    let feet = body.single(app.world()).unwrap().position;
+    let (x, z) = (feet.x.floor() as i32 + 5, feet.z.floor() as i32);
+    let land = top(&app, x, z).expect("the land by the player is on the map");
+    let y = i32::from(land.height) + 6;
+    assert_eq!(top(&app, x + 2000, z), None, "never been there");
+
+    // A roof is what's seen from above, until it goes.
+    let fill = |app: &mut App, block: &str| {
+        let (x1, z1) = (x + 1, z + 1);
+        run_more(
+            app,
+            &format!("fill {x} {y} {z} {x1} {y} {z1} {block}\nwait 30"),
+        );
+    };
+    fill(&mut app, "stone_bricks");
+    let roof = top(&app, x, z).unwrap();
+    assert_eq!(i32::from(roof.height), y);
+    assert_ne!(roof.color, land.color);
+    fill(&mut app, "air");
+    assert_eq!(top(&app, x, z), Some(land));
+    fill(&mut app, "stone_bricks");
+
+    // Somewhere far off, which nothing but the map's own files brings
+    // back: the land by the player is explored again anyway.
+    let far = (x + 5000, z);
+    let been = Top {
+        color: [1, 2, 3],
+        height: 77,
+    };
+    mark(&mut app, far, been);
+
+    // Another planet has a map of its own, and this one's is as it was.
+    go_to(&mut app, MASSES);
+    assert_ne!(top(&app, x, z), Some(roof));
+    assert_eq!(kept(&mut app, far), None);
+    go_to(&mut app, HOME);
+    assert_eq!(top(&app, x, z), Some(roof));
+    assert_eq!(kept(&mut app, far), Some(been));
+
+    // Leaving saves both, and the map comes back with the world.
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Menu);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(top(&app, x, z), None, "no world, no map");
+    drop(app);
+    for planet in [HOME, MASSES] {
+        let maps = folder.join(WORLD_MAPS).join(planet_folder_name(planet));
+        let tiles = std::fs::read_dir(&maps).unwrap().count();
+        assert!(tiles > 0, "{planet}");
+    }
+    let mut app = play();
+    assert_eq!(top(&app, x, z), Some(roof));
+    assert_eq!(kept(&mut app, far), Some(been));
+}
+
+/// The minimap is around the player, and there only while its setting's
+/// on.
+#[test]
+fn the_minimap_follows_the_player_and_its_setting() {
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    settle(&mut app);
+    let minimap = |app: &mut App| {
+        let mut minimaps = app
+            .world_mut()
+            .query_filtered::<(&MapView, &Node), With<Minimap>>();
+        let (view, node) = minimaps.single(app.world()).unwrap();
+        (node.display != Display::None).then_some(view.center)
+    };
+    run_more(&mut app, "camera 40.5 90 -12.5 0 0\nwait 5");
+    let center = minimap(&mut app).expect("on unless it's turned off");
+    assert!(center.abs_diff_eq(bevy::math::DVec2::new(40.5, -12.5), 0.01));
+    (app.world_mut().resource_mut::<PlayerSettings>().0).show_minimap = false;
+    run_more(&mut app, "wait 2");
+    assert_eq!(minimap(&mut app), None);
+}

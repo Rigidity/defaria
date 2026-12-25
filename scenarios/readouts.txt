@@ -1,4 +1,4 @@
-# The readouts at the top left of the HUD: where the player is, the way
+# The readouts at the top right of the HUD: where the player is, the way
 # it faces to an eighth of a turn, and, turned on in the pause menu, the
 # frame rate. Each has its own setting. (Headless runs step the clock by
 # hand, so the frame rate always says 60; `timing` measures the real one.)
@@ -13,13 +13,13 @@ wait 1
 camera -40.5 101.6 52.5 180 0           # and south, on the other side
 hold Escape 1                           # the pause menu
 wait 3
-cursor 740 397                          # Show FPS: on
+cursor 740 374                          # Show FPS: on
 wait 2
 hold MouseLeft 1
 wait 2
 screenshot target/scenarios/readouts/1-settings.png
 wait 1
-cursor 540 443                          # Show coordinates: off
+cursor 540 420                          # Show coordinates: off
 wait 2
 hold MouseLeft 1
 wait 2

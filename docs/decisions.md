@@ -3,6 +3,40 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## The map is the client's own, of the land near the player (2026-12-25)
+
+**Context.** Players asked for a map, a minimap and waypoints. The world
+has no edges and may be a server's, and some of what stands on it is meant
+to be found by leads in the world, not by looking at a map.
+
+**Decision.**
+
+- *The client makes it from the chunks it's sent anyway*, and keeps it in
+  tiles of 128 by 128 columns (`docs/world-format.md`, "The map"), so it
+  costs the server and the network nothing but `ServerMessage::ChunksOf`,
+  which says which planet the chunks that follow are of.
+- *Only land within `EXPLORE_RADIUS` (23) chunks goes on it*, about as
+  far as the land is drawn in full: it holds what the player could see up
+  close. Distant land starts just inside that, so there's no gap where
+  both are shown.
+- *Nothing on it is pointed out*: no icons for structures, clues or ores.
+- *It's the highest block that covers a quarter of its square*, by the
+  average colour of its texture, with fluids tinting what's under them.
+  Nothing in a mod says how it looks on the map.
+- *Up to 4 chunk columns are worked out and 2 tiles painted a frame*, and
+  views only move the tiles' images.
+
+**What's wrong with it.** Underground it still shows the land above, and
+what's under a wide roof or overhang never shows. What others change while
+the player's away stays as it was until they're back. How far it reaches
+and how it looks (the relief, the minimap's size) are constants.
+
+**What should replace it.** A layer of its own for caves, by depth. A
+planet saying how far its map reaches, once one wants a thick haze or a
+survey tool to say so. The look goes with the redesigned UI (#631).
+
+**When to revisit.** With #631, and when a planet is mostly underground.
+
 ## Saves are synced to the disk, off the frame, and failures are told (2026-12-24)
 
 **Context.** Files were written beside the old one and renamed over it, but

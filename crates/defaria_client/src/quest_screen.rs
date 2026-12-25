@@ -26,6 +26,7 @@ use crate::{
     input::actions::Actions,
     net::FromServer,
     notice::NoticeQueue,
+    readouts::HudCorner,
     session::GameState,
     ui::{ItemSlot, UiScreen, UiTheme, button, item_slot, scroll_panel, typing},
 };
@@ -55,7 +56,8 @@ impl Plugin for QuestScreenPlugin {
             .register_type::<QuestScreen>()
             .register_type::<QuestRow>()
             .register_type::<QuestHud>()
-            .add_systems(Startup, spawn_hud)
+            // Under the lines others add to the corner in `Startup`.
+            .add_systems(PostStartup, spawn_hud)
             // Left, and again on entering: a world joined has its own.
             .add_systems(OnEnter(GameState::Playing), forget_quests)
             .add_systems(OnExit(GameState::Playing), forget_quests)
@@ -211,7 +213,7 @@ fn forget_quests(
     picked.set_if_neq(PickedQuest::default());
 }
 
-fn spawn_hud(mut commands: Commands, theme: Res<UiTheme>) {
+fn spawn_hud(mut commands: Commands, theme: Res<UiTheme>, corner: Single<Entity, With<HudCorner>>) {
     let text = |which, font: TextFont, color| {
         (
             which,
@@ -228,10 +230,9 @@ fn spawn_hud(mut commands: Commands, theme: Res<UiTheme>) {
     commands.spawn((
         Name::new("Quest HUD"),
         QuestHud,
+        ChildOf(*corner),
         Node {
-            position_type: PositionType::Absolute,
-            top: px(16),
-            right: px(16),
+            margin: UiRect::top(px(8)),
             max_width: px(HUD_WIDTH),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::FlexEnd,

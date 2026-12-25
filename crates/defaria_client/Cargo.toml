@@ -11,6 +11,7 @@ bevy = { workspace = true }
 defaria_core = { workspace = true }
 # Mods' client scripts, in the runtime core has.
 mlua = { workspace = true }
+miniz_oxide = { workspace = true }
 serde = { workspace = true }
 tracing = { workspace = true }
 # Checking a sound file decodes before Bevy's audio plays it (Bevy's

@@ -41,6 +41,7 @@ impl Plugin for ClientNetPlugin {
             .init_resource::<StreamingSettings>()
             .init_resource::<Joined>()
             .init_resource::<ServerSettled>()
+            .init_resource::<ChunksOfVisit>()
             .add_message::<ToServer>()
             .add_message::<FromServer>()
             .add_message::<ChunkReceived>()
@@ -89,6 +90,11 @@ pub struct ChunkReceived(pub IVec3);
 #[derive(Message, Debug, Clone)]
 pub struct FromServer(pub ServerMessage);
 
+/// Which of the player's visits to a planet the chunks the client has are
+/// of ([`ServerMessage::ChunksOf`]), once it has any.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ChunksOfVisit(pub Option<u32>);
+
 /// The hotbar and slot in hand the client and server last agreed on, once
 /// the player's first state has arrived. Both change them: the client as
 /// the player picks, and the server on collection, mining or a command. The
@@ -129,10 +135,12 @@ fn eye_chunk(player: &GlobalTransform) -> IVec3 {
 fn forget_the_server(
     mut joined: ResMut<Joined>,
     mut settled: ResMut<ServerSettled>,
+    mut visit: ResMut<ChunksOfVisit>,
     mut messages: ResMut<Messages<FromServer>>,
 ) {
     *joined = Joined::default();
     *settled = ServerSettled::default();
+    *visit = ChunksOfVisit::default();
     // What it sent and hasn't been read yet is its world's, not the next's
     // (playing again at once, as a mods reload does).
     messages.clear();
@@ -168,6 +176,7 @@ fn receive(
     mut map: ResMut<ChunkMap>,
     mut status: ResMut<StreamingStatus>,
     mut settled: ResMut<ServerSettled>,
+    mut visit: ResMut<ChunksOfVisit>,
     mut joined: ResMut<Joined>,
     mut touched: Local<HashSet<IVec3>>,
     mut player: Query<
@@ -189,6 +198,7 @@ fn receive(
     };
     for message in connection.0.receive() {
         match message {
+            ServerMessage::ChunksOf { visit: of } => visit.0 = Some(of),
             ServerMessage::Chunk {
                 coord,
                 chunk,

@@ -69,15 +69,18 @@ pub enum ToggleButton {
     FrameRate,
     Coordinates,
     Direction,
+    /// The HUD's minimap (`map::minimap`).
+    Minimap,
 }
 
 impl ToggleButton {
     /// Every one, in the order the pause menu has them.
-    pub const ALL: [ToggleButton; 4] = [
+    pub const ALL: [ToggleButton; 5] = [
         ToggleButton::SwitchTools,
         ToggleButton::FrameRate,
         ToggleButton::Coordinates,
         ToggleButton::Direction,
+        ToggleButton::Minimap,
     ];
 
     /// What it's called on the button, and by its [`Name`].
@@ -87,6 +90,7 @@ impl ToggleButton {
             ToggleButton::FrameRate => "Show FPS",
             ToggleButton::Coordinates => "Show coordinates",
             ToggleButton::Direction => "Show direction",
+            ToggleButton::Minimap => "Show minimap",
         }
     }
 
@@ -97,6 +101,7 @@ impl ToggleButton {
             ToggleButton::FrameRate => &mut settings.show_frame_rate,
             ToggleButton::Coordinates => &mut settings.show_coordinates,
             ToggleButton::Direction => &mut settings.show_direction,
+            ToggleButton::Minimap => &mut settings.show_minimap,
         }
     }
 

@@ -119,6 +119,7 @@ impl Plugin for ClientPlugin {
             defaria_client::hand::HandPlugin,
             (
                 defaria_client::readouts::ReadoutsPlugin,
+                defaria_client::map::MapPlugin,
                 defaria_client::noclip_hud::NoclipHudPlugin,
             ),
             defaria_client::notice::NoticePlugin,

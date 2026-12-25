@@ -1,0 +1,492 @@
+//! Drawing the map: each tile an image, painted as it changes and shown by
+//! any number of [`MapView`]s, which only move the images' nodes, so a
+//! map that's panned or followed costs next to nothing.
+
+use bevy::{
+    asset::RenderAssetUsages,
+    image::ImageSampler,
+    math::DVec2,
+    platform::collections::HashMap,
+    prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+};
+
+use super::{
+    store::WorldMap,
+    tile::{TILE_SIZE, paint},
+};
+
+/// The most tiles painted a frame.
+const PAINTED_A_FRAME: usize = 2;
+/// How many frames a tile painted waits before it's painted again, so
+/// one that changes all the time (water flowing) isn't uploaded every
+/// frame.
+const REPAINT_FRAMES: u32 = 15;
+/// How long the image of a tile no view shows is kept, in frames.
+const KEPT_FRAMES: u32 = 600;
+
+/// A node that shows the map: `center` in its middle, north up. It needs
+/// `Overflow::clip()`, and a size of its own.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
+#[reflect(Component)]
+pub struct MapView {
+    /// The block in the middle: east, then south.
+    pub center: DVec2,
+    /// Logical pixels a block.
+    pub zoom: f32,
+}
+
+/// The node in a [`MapView`] its tiles are children of, which moves them,
+/// from the corner of the tile `origin`. The tiles are as big as its zoom
+/// has them, rather than scaled: the UI softens a node's edges before it's
+/// scaled, so what's behind would show in lines between them.
+#[derive(Component, Default)]
+pub struct MapSheet {
+    origin: IVec2,
+    /// Each tile's node, and the image it shows.
+    tiles: HashMap<IVec2, (Entity, Handle<Image>)>,
+    /// Which map's tiles these are ([`MapImages::map`]).
+    map: u32,
+    /// How many of the screen's pixels a tile is across, for its zoom.
+    across: f32,
+}
+
+/// The images of the tiles, as last painted.
+#[derive(Resource, Default)]
+pub struct MapImages {
+    images: HashMap<IVec2, Painted>,
+    frame: u32,
+    /// Counts the maps there've been, so a sheet knows its tiles are
+    /// another's.
+    map: u32,
+}
+
+struct Painted {
+    image: Handle<Image>,
+    /// The versions of the tile and those north and west of it, which its
+    /// edges are shaded by.
+    of: [Option<u32>; 3],
+    painted: u32,
+    shown: u32,
+}
+
+impl MapImages {
+    /// Another map: these are the last one's.
+    pub fn forget(&mut self) {
+        self.images.clear();
+        self.map = self.map.wrapping_add(1);
+    }
+}
+
+fn new_image(pixels: Vec<u8>) -> Image {
+    let size = Extent3d {
+        width: TILE_SIZE as u32,
+        height: TILE_SIZE as u32,
+        depth_or_array_layers: 1,
+    };
+    let mut image = Image::new(
+        size,
+        TextureDimension::D2,
+        pixels,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = ImageSampler::nearest();
+    image
+}
+
+/// The tiles a view of `size` logical pixels shows, from the first corner
+/// to the last.
+pub fn tiles_shown(view: &MapView, size: Vec2) -> (IVec2, IVec2) {
+    let half = size.as_dvec2() / 2.0 / f64::from(view.zoom);
+    let tile = |block: DVec2| (block / f64::from(TILE_SIZE)).floor().as_ivec2();
+    (tile(view.center - half), tile(view.center + half))
+}
+
+/// The size of the inside of a view's border, in logical pixels: what's in
+/// it is placed from there, and the map's middle is its middle.
+pub fn inner_size(node: &ComputedNode) -> Vec2 {
+    let border = node.border.min_inset + node.border.max_inset;
+    (node.size() - border).max(Vec2::ZERO) * node.inverse_scale_factor()
+}
+
+/// Where `block` (east, then south) is in a view of `size`, in logical
+/// pixels from its top left.
+pub fn place_in_view(view: &MapView, size: Vec2, block: DVec2) -> Vec2 {
+    size / 2.0 + ((block - view.center) * f64::from(view.zoom)).as_vec2()
+}
+
+/// Gives each new view its sheet, under whatever else is in it.
+pub fn add_sheets(mut commands: Commands, views: Query<Entity, Added<MapView>>) {
+    for view in &views {
+        let sheet = commands
+            .spawn((
+                MapSheet::default(),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0),
+                    top: px(0),
+                    // What's in it goes from its corner.
+                    width: px(0),
+                    height: px(0),
+                    ..default()
+                },
+                UiTransform::IDENTITY,
+                Pickable::IGNORE,
+            ))
+            .id();
+        commands.entity(view).insert_children(0, &[sheet]);
+    }
+}
+
+/// Paints the tiles the views show that have changed, a few a frame, and
+/// puts them where they go.
+pub fn show_maps(
+    mut commands: Commands,
+    mut map: ResMut<WorldMap>,
+    mut images: ResMut<MapImages>,
+    mut assets: ResMut<Assets<Image>>,
+    views: Query<(&MapView, &ComputedNode, &Children, &InheritedVisibility)>,
+    mut sheets: Query<(&mut MapSheet, &mut UiTransform)>,
+) {
+    let images = &mut *images;
+    images.frame = images.frame.wrapping_add(1);
+    let frame = images.frame;
+    let mut paints = PAINTED_A_FRAME;
+    for (view, node, children, visible) in &views {
+        let size = inner_size(node);
+        if !visible.get() || size.min_element() <= 0.0 {
+            continue;
+        }
+        let Some(sheet_entity) = children.iter().find(|&child| sheets.contains(child)) else {
+            continue;
+        };
+        let Ok((mut sheet, mut transform)) = sheets.get_mut(sheet_entity) else {
+            continue;
+        };
+        let (first, last) = tiles_shown(view, size);
+        // Room to move before it's started again, each way.
+        let margin = (last - first).max(IVec2::splat(32));
+        let corners =
+            first.cmpge(sheet.origin).all() && last.cmple(sheet.origin + margin * 3).all();
+        // How many of the screen's pixels there are to a logical one, and a
+        // tile across.
+        let pixel = node.inverse_scale_factor();
+        let across = TILE_SIZE as f32 * view.zoom / pixel;
+        if !corners || sheet.map != images.map || sheet.across != across {
+            // Started again, from a new corner, so its places stay small.
+            sheet.origin = first - margin;
+            sheet.map = images.map;
+            sheet.across = across;
+            for (_, (tile, _)) in sheet.tiles.drain() {
+                commands.entity(tile).despawn();
+            }
+        }
+        let origin = sheet.origin;
+        let corner = (origin * TILE_SIZE).as_dvec2();
+        // On whole pixels of the screen, as every tile's edges are at any
+        // zoom: between them, what's behind shows through where they meet.
+        let at = (place_in_view(view, size, corner) / pixel).round() * pixel;
+        let moved = UiTransform {
+            translation: Val2::px(at.x, at.y),
+            ..UiTransform::IDENTITY
+        };
+        transform.set_if_neq(moved);
+
+        let shown = |tile: IVec2| tile.cmpge(first).all() && tile.cmple(last).all();
+        sheet.tiles.retain(|&tile, (entity, _)| {
+            let keep = shown(tile);
+            if !keep {
+                commands.entity(*entity).despawn();
+            }
+            keep
+        });
+        for z in first.y..=last.y {
+            for x in first.x..=last.x {
+                let tile = IVec2::new(x, z);
+                map.want(tile);
+                let Some(image) = images.painted(tile, &map, &mut assets, &mut paints, frame)
+                else {
+                    if let Some((node, _)) = sheet.tiles.remove(&tile) {
+                        commands.entity(node).despawn();
+                    }
+                    continue;
+                };
+                if let Some((node, shows)) = sheet.tiles.get_mut(&tile) {
+                    // Painted into another image, once it's been out of
+                    // sight long enough to be dropped.
+                    if *shows != image {
+                        commands.entity(*node).insert(ImageNode::new(image.clone()));
+                        *shows = image;
+                    }
+                    continue;
+                }
+                let node = {
+                    // Each edge on a whole pixel, so the next tile's is the same.
+                    let edge = |tile: IVec2| ((tile - origin).as_vec2() * across).round() * pixel;
+                    let at = edge(tile);
+                    let size = edge(tile + 1) - at;
+                    let node = Node {
+                        position_type: PositionType::Absolute,
+                        left: px(at.x),
+                        top: px(at.y),
+                        width: px(size.x),
+                        height: px(size.y),
+                        ..default()
+                    };
+                    commands
+                        .spawn((
+                            ImageNode::new(image.clone()),
+                            node,
+                            Pickable::IGNORE,
+                            ChildOf(sheet_entity),
+                        ))
+                        .id()
+                };
+                sheet.tiles.insert(tile, (node, image));
+            }
+        }
+    }
+    images
+        .images
+        .retain(|_, painted| frame.wrapping_sub(painted.shown) < KEPT_FRAMES);
+}
+
+impl MapImages {
+    /// The image of `tile`, painted again if it's changed and there's room
+    /// this frame; `None` for one nothing's known of, or not painted yet.
+    fn painted(
+        &mut self,
+        tile: IVec2,
+        map: &WorldMap,
+        assets: &mut Assets<Image>,
+        paints: &mut usize,
+        frame: u32,
+    ) -> Option<Handle<Image>> {
+        let neighbours = [tile, tile - IVec2::Y, tile - IVec2::X].map(|tile| map.get(tile));
+        let [Some((data, _)), north, west] = neighbours else {
+            return None;
+        };
+        let of = neighbours.map(|known| known.map(|(_, version)| version));
+        let before = self.images.get_mut(&tile);
+        let due = match &before {
+            Some(painted) => {
+                painted.of != of && frame.wrapping_sub(painted.painted) >= REPAINT_FRAMES
+            }
+            None => true,
+        };
+        if !due || *paints == 0 {
+            return before.map(|painted| {
+                painted.shown = frame;
+                painted.image.clone()
+            });
+        }
+        *paints -= 1;
+        let pixels = paint(
+            data,
+            north.map(|(tile, _)| tile),
+            west.map(|(tile, _)| tile),
+        );
+        let image = match before {
+            Some(painted) => {
+                let image = painted.image.clone();
+                if let Some(mut asset) = assets.get_mut(&image) {
+                    asset.data = Some(pixels);
+                }
+                image
+            }
+            None => assets.add(new_image(pixels)),
+        };
+        let painted = Painted {
+            image: image.clone(),
+            of,
+            painted: frame,
+            shown: frame,
+        };
+        self.images.insert(tile, painted);
+        Some(image)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_view_shows_the_tiles_it_reaches() {
+        let view = MapView {
+            center: DVec2::new(0.5, -200.0),
+            zoom: 1.0,
+        };
+        let size = Vec2::new(100.0, 80.0);
+        assert_eq!(
+            tiles_shown(&view, size),
+            (IVec2::new(-1, -2), IVec2::new(0, -2))
+        );
+        let near = MapView { zoom: 0.25, ..view };
+        assert_eq!(
+            tiles_shown(&near, size),
+            (IVec2::new(-2, -3), IVec2::new(1, -1))
+        );
+        assert_eq!(place_in_view(&view, size, view.center), size / 2.0);
+        let east = view.center + DVec2::X * 40.0;
+        assert_eq!(place_in_view(&near, size, east), Vec2::new(60.0, 40.0));
+    }
+    /// A map with a view of its first tile, and nothing on it.
+    fn viewing() -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_resource::<WorldMap>()
+            .init_resource::<MapImages>()
+            .add_systems(Update, (add_sheets, show_maps).chain());
+        let view = MapView {
+            center: DVec2::splat(10.0),
+            zoom: 1.0,
+        };
+        let view = app
+            .world_mut()
+            .spawn((view, node(20.0), InheritedVisibility::VISIBLE))
+            .id();
+        (app, view)
+    }
+
+    fn node(size: f32) -> ComputedNode {
+        ComputedNode {
+            size: Vec2::splat(size),
+            inverse_scale_factor: 1.0,
+            ..ComputedNode::DEFAULT
+        }
+    }
+
+    fn change_the_first_tile(app: &mut App) {
+        let mut map = app.world_mut().resource_mut::<WorldMap>();
+        map.change(IVec2::ZERO, |_| true);
+    }
+
+    fn images_shown(app: &mut App) -> Vec<Handle<Image>> {
+        let mut tiles = app.world_mut().query::<&ImageNode>();
+        tiles
+            .iter(app.world())
+            .map(|tile| tile.image.clone())
+            .collect()
+    }
+
+    /// Zoomed, the tiles are bigger rather than scaled, and meet.
+    #[test]
+    fn zoomed_tiles_meet() {
+        let (mut app, view) = viewing();
+        change_the_first_tile(&mut app);
+        (app.world_mut().resource_mut::<WorldMap>()).change(IVec2::X, |_| true);
+        // At a scale that makes a tile no whole number of pixels too.
+        for (zoom, scale) in [(1.0, 1.0), (2.0, 1.0), (0.5, 1.0), (1.0, 1.2)] {
+            let center = DVec2::splat(10.0);
+            let node = ComputedNode {
+                inverse_scale_factor: 1.0 / scale,
+                ..node(4000.0)
+            };
+            app.world_mut()
+                .entity_mut(view)
+                .insert((node, MapView { center, zoom }));
+            app.update();
+            app.update();
+            let mut tiles = app.world_mut().query_filtered::<&Node, With<ImageNode>>();
+            // Their edges, in pixels of the screen.
+            let mut edges: Vec<(f32, f32)> = (tiles.iter(app.world()))
+                .map(|node| match (node.left, node.width) {
+                    (Val::Px(left), Val::Px(width)) => (left * scale, (left + width) * scale),
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            edges.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let [(left, right), (next, _)] = edges[..] else {
+                panic!("{edges:?}");
+            };
+            assert!((right - next).abs() < 0.01, "{edges:?}");
+            assert!((right - right.round()).abs() < 0.01, "{edges:?}");
+            assert!(((right - left) - 128.0 * zoom * scale).abs() < 1.0);
+        }
+        let mut sheets = app
+            .world_mut()
+            .query_filtered::<&UiTransform, With<MapSheet>>();
+        assert_eq!(sheets.single(app.world()).unwrap().scale, Vec2::ONE);
+    }
+
+    /// A view shows nothing of the last map once there's another.
+    #[test]
+    fn a_new_map_shows_none_of_the_last() {
+        let (mut app, _) = viewing();
+        change_the_first_tile(&mut app);
+        app.update();
+        app.update();
+        assert_eq!(images_shown(&mut app).len(), 1);
+        *app.world_mut().resource_mut::<WorldMap>() = WorldMap::default();
+        app.world_mut().resource_mut::<MapImages>().forget();
+        app.update();
+        assert!(images_shown(&mut app).is_empty());
+    }
+
+    /// A view hidden for long enough that its images were dropped shows the
+    /// new ones, which go on changing.
+    #[test]
+    fn a_view_hidden_a_while_shows_the_map_as_it_is() {
+        let (mut app, view) = viewing();
+        change_the_first_tile(&mut app);
+        app.update();
+        app.update();
+        let first = images_shown(&mut app);
+        app.world_mut().entity_mut(view).insert(node(0.0));
+        for _ in 0..KEPT_FRAMES + 2 {
+            app.update();
+        }
+        app.world_mut().entity_mut(view).insert(node(20.0));
+        change_the_first_tile(&mut app);
+        app.update();
+        app.update();
+        let painted = &app.world().resource::<MapImages>().images[&IVec2::ZERO];
+        let image = painted.image.clone();
+        assert!(!first.contains(&image));
+        assert_eq!(images_shown(&mut app), [image]);
+    }
+
+    /// However many tiles a view shows, their nodes stay as it moves.
+    #[test]
+    fn a_wide_view_keeps_its_tiles() {
+        let (mut app, view) = viewing();
+        change_the_first_tile(&mut app);
+        let wide = MapView {
+            center: DVec2::splat(10.0),
+            zoom: 0.25,
+        };
+        // 125 tiles across.
+        app.world_mut()
+            .entity_mut(view)
+            .insert((node(4000.0), wide));
+        app.update();
+        app.update();
+        let nodes = |app: &mut App| {
+            let mut tiles = app.world_mut().query_filtered::<Entity, With<ImageNode>>();
+            tiles.iter(app.world()).collect::<Vec<_>>()
+        };
+        let before = nodes(&mut app);
+        assert_eq!(before.len(), 1);
+        for x in 0..5 {
+            let center = wide.center + DVec2::X * f64::from(x * 100);
+            app.world_mut()
+                .entity_mut(view)
+                .insert(MapView { center, ..wide });
+            app.update();
+            assert_eq!(nodes(&mut app), before);
+        }
+    }
+
+    /// The map's middle is the middle of what's inside its border.
+    #[test]
+    fn a_border_is_left_out() {
+        let mut bordered = node(20.0);
+        bordered.border.min_inset = Vec2::splat(1.0);
+        bordered.border.max_inset = Vec2::splat(1.0);
+        assert_eq!(inner_size(&bordered), Vec2::splat(18.0));
+        assert_eq!(inner_size(&node(0.0)), Vec2::ZERO);
+    }
+}

@@ -47,6 +47,8 @@ pub struct Settings {
     /// Whether the HUD shows which way the player faces, to the nearest
     /// eighth of a turn.
     pub show_direction: bool,
+    /// Whether the HUD shows the minimap.
+    pub show_minimap: bool,
     /// The keys and buttons the player has rebound (see [`bindings`]):
     /// only those, the rest are the defaults.
     pub bindings: Bindings,
@@ -69,6 +71,7 @@ impl Default for Settings {
             show_frame_rate: false,
             show_coordinates: true,
             show_direction: true,
+            show_minimap: true,
             bindings: Bindings::default(),
         }
     }
@@ -165,6 +168,7 @@ impl Settings {
             show_frame_rate: self.show_frame_rate,
             show_coordinates: self.show_coordinates,
             show_direction: self.show_direction,
+            show_minimap: self.show_minimap,
             render_distance,
             simulation_distance: self
                 .simulation_distance
@@ -195,6 +199,7 @@ mod tests {
             show_frame_rate: true,
             show_coordinates: false,
             show_direction: false,
+            show_minimap: false,
             render_distance: 12,
             simulation_distance: 4,
             bindings: Bindings::default(),
