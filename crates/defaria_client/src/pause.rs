@@ -156,12 +156,7 @@ pub fn spawn_pause_menu(
                 volume_row(panel, theme, settings.volume);
                 music_row(panel, theme, settings.music);
                 distant_land_row(panel, theme, settings.distant_land);
-                for toggle in [
-                    ToggleButton::SwitchTools,
-                    ToggleButton::FrameRate,
-                    ToggleButton::Coordinates,
-                    ToggleButton::Direction,
-                ] {
+                for toggle in ToggleButton::ALL {
                     toggle_button(panel, theme, toggle, settings);
                 }
                 panel

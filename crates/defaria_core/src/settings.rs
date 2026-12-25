@@ -161,13 +161,16 @@ impl Settings {
             volume: level(self.volume, defaults.volume),
             music: level(self.music, defaults.music),
             distant_land: self.distant_land.min(crate::far::MAX_LEVELS),
+            switch_tools: self.switch_tools,
+            show_frame_rate: self.show_frame_rate,
+            show_coordinates: self.show_coordinates,
+            show_direction: self.show_direction,
             render_distance,
             simulation_distance: self
                 .simulation_distance
                 .clamp(*SIMULATION_DISTANCES.start(), *SIMULATION_DISTANCES.end())
                 .min(render_distance),
             bindings: self.bindings.checked(),
-            ..self
         }
     }
 }

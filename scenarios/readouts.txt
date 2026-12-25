@@ -1,7 +1,7 @@
 # The readouts at the top left of the HUD: where the player is, the way
 # it faces to an eighth of a turn, and, turned on in the pause menu, the
-# frame rate (which is the machine's, so it differs between runs). Each
-# has its own setting.
+# frame rate. Each has its own setting. (Headless runs step the clock by
+# hand, so the frame rate always says 60; `timing` measures the real one.)
 # Run: cargo headless scenarios/readouts.txt
 mods test-mods                          # the engine's test content
 wait 5

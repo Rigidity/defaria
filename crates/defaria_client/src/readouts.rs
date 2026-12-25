@@ -10,7 +10,7 @@ use bevy::{math::DVec3, prelude::*, time::Real};
 
 use crate::{settings::PlayerSettings, ui::UiTheme};
 use defaria_core::{
-    physics::Body,
+    physics::{Body, EPSILON},
     player::{LocalPlayer, Look},
     settings::Settings,
 };
@@ -83,8 +83,9 @@ impl FrameRate {
 }
 
 /// The voxel a player's feet at `feet` are in, as the readout says it.
+/// Feet resting on a block can be a hair under its top.
 pub fn coordinates_text(feet: DVec3) -> String {
-    let voxel = feet.floor().as_i64vec3();
+    let voxel = (feet + DVec3::Y * EPSILON).floor().as_i64vec3();
     format!("X {}  Y {}  Z {}", voxel.x, voxel.y, voxel.z)
 }
 
@@ -181,8 +182,14 @@ fn show_readouts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::time::TimeUpdateStrategy;
     use defaria_core::player::local_player;
-    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_8, PI, TAU};
+    use std::{
+        f32::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_8, PI, TAU},
+        time::Duration,
+    };
+
+    const FRAME: Duration = Duration::from_millis(20);
 
     /// Each eighth of a turn has its name, whichever way round and however
     /// many times the player has turned, and reaches a sixteenth of a turn
@@ -219,6 +226,9 @@ mod tests {
             coordinates_text(DVec3::new(12.9, 64.0, -0.1)),
             "X 12  Y 64  Z -1"
         );
+        // Resting on a block, as physics leaves a body.
+        let resting = DVec3::new(0.5, 64.0 - 1e-14, 0.5);
+        assert_eq!(coordinates_text(resting), "X 0  Y 64  Z 0");
     }
 
     /// The frame rate is the mean over each half second, and changes only
@@ -248,16 +258,20 @@ mod tests {
         (node.display != Display::None).then(|| text.0.clone())
     }
 
-    /// Each readout goes by its own setting, follows the player, and is
-    /// gone without one.
+    /// Each readout goes by its own setting, follows the player (and the
+    /// frame rate the clock), and is gone without one.
     #[test]
     fn each_readout_has_its_own_setting() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<UiTheme>()
             .init_resource::<PlayerSettings>()
+            .insert_resource(TimeUpdateStrategy::ManualDuration(FRAME))
             .add_plugins(ReadoutsPlugin);
-        app.world_mut().resource_mut::<FrameRate>().shown = Some(59.6);
+        // The first frame takes no time; then a little over a period.
+        for _ in 0..28 {
+            app.update();
+        }
         let show = |app: &mut App, on: [bool; 3]| {
             let settings = &mut app.world_mut().resource_mut::<PlayerSettings>().0;
             [
@@ -273,7 +287,7 @@ mod tests {
             .world_mut()
             .spawn(local_player(DVec3::new(3.5, 70.0, -8.5), Look::default()))
             .id();
-        let texts = ["60 FPS", "X 3  Y 70  Z -9", "Facing N"].map(|text| Some(text.to_owned()));
+        let texts = ["50 FPS", "X 3  Y 70  Z -9", "Facing N"].map(|text| Some(text.to_owned()));
         assert_eq!(show(&mut app, [true; 3]), texts);
         for only in 0..3 {
             let on = std::array::from_fn(|i| i == only);

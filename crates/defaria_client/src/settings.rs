@@ -72,6 +72,14 @@ pub enum ToggleButton {
 }
 
 impl ToggleButton {
+    /// Every one, in the order the pause menu has them.
+    pub const ALL: [ToggleButton; 4] = [
+        ToggleButton::SwitchTools,
+        ToggleButton::FrameRate,
+        ToggleButton::Coordinates,
+        ToggleButton::Direction,
+    ];
+
     /// What it's called on the button, and by its [`Name`].
     pub fn name(self) -> &'static str {
         match self {
@@ -294,13 +302,6 @@ fn show_the_volume(settings: Res<PlayerSettings>, mut labels: Query<&mut Text, W
 mod tests {
     use super::*;
 
-    const TOGGLES: [ToggleButton; 4] = [
-        ToggleButton::SwitchTools,
-        ToggleButton::FrameRate,
-        ToggleButton::Coordinates,
-        ToggleButton::Direction,
-    ];
-
     #[test]
     fn the_volume_steps_in_tenths_and_stays_in_range() {
         assert_eq!(step_volume(0.8, 1), 0.9);
@@ -333,7 +334,7 @@ mod tests {
                 volume_row(panel, &UiTheme::default(), 0.8);
                 music_row(panel, &UiTheme::default(), 0.5);
                 distant_land_row(panel, &UiTheme::default(), 0);
-                for toggle in TOGGLES {
+                for toggle in ToggleButton::ALL {
                     toggle_button(panel, &UiTheme::default(), toggle, &Settings::default());
                 }
             });
@@ -413,7 +414,7 @@ mod tests {
         assert_eq!(label.single(app.world()).unwrap().0, "Music off");
 
         // Each toggle turns its own setting, and says so.
-        for toggle in TOGGLES {
+        for toggle in ToggleButton::ALL {
             let button = named(&mut app, toggle.name());
             let mut expected = app.world().resource::<PlayerSettings>().0.clone();
             for _ in 0..2 {
