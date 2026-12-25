@@ -55,7 +55,7 @@ use crate::{
     },
 };
 use defaria_core::{
-    content::{BlockState, Content},
+    content::{BlockState, Content, Machine, Solver},
     game_mode::item_for_block,
     inventory::ItemStack,
     machine::{
@@ -573,7 +573,7 @@ pub fn spawn_machine_screen(
                                 section.spawn((TankText(index), numbers_text(theme)));
                             });
                         }
-                        if machine.energy.is_some() {
+                        if machine.energy.is_some() && !fuel_only(content, machine) {
                             section(row, theme, "Energy", |section| {
                                 section.spawn((EnergyBar, level_bar(theme, theme.energy)));
                                 section.spawn((EnergyText, numbers_text(theme)));
@@ -681,11 +681,23 @@ pub fn format_energy(joules: u64) -> String {
     }
 }
 
+/// Without a power connection the buffer only carries the fire's heat
+/// from one tick to the next. Generators still show their power output.
+pub(crate) fn fuel_only(content: &Content, machine: &Machine) -> bool {
+    machine.burns.is_some()
+        && !machine
+            .ports
+            .iter()
+            .any(|port| content.networks[port.network].solver == Solver::Energy)
+}
+
 /// What the status line says for `progress`.
-pub fn status_text(progress: &RecipeProgress) -> String {
+pub fn status_text(progress: &RecipeProgress, fire: Option<&Burning>) -> String {
     match progress.status {
         RecipeStatus::Idle => "Idle".to_owned(),
         RecipeStatus::Running => format!("{}%", (progress.fraction() * 100.0).floor()),
+        RecipeStatus::NoEnergy if fire.is_some_and(Burning::is_lit) => "Heating up".to_owned(),
+        RecipeStatus::NoEnergy if fire.is_some() => "Needs fuel".to_owned(),
         RecipeStatus::NoEnergy => "Needs energy".to_owned(),
         RecipeStatus::OutputFull => "Output full".to_owned(),
     }
@@ -853,15 +865,20 @@ pub fn show_burning(
 }
 
 pub fn show_progress(
+    content: Res<Content>,
     screen: Option<Single<&MachineScreen>>,
-    machines: Query<&RecipeProgress>,
+    machines: Query<(&RecipeProgress, Option<&Burning>)>,
     mut bars: Query<(&mut Bar, &mut Tooltip), With<ProgressBar>>,
     mut lines: Query<&mut Text, With<StatusText>>,
 ) {
-    let Some(progress) = screen.and_then(|screen| machines.get(screen.machine).ok()) else {
+    let Some(screen) = screen else { return };
+    let Ok((progress, fire)) = machines.get(screen.machine) else {
         return;
     };
-    let status = status_text(progress);
+    let fuel = content
+        .machine(screen.state)
+        .is_some_and(|machine| fuel_only(&content, machine));
+    let status = status_text(progress, fire.filter(|_| fuel));
     for (mut bar, mut tooltip) in &mut bars {
         let wanted = progress.fraction();
         if bar.fraction != wanted {
