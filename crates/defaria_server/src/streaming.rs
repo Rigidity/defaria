@@ -1256,7 +1256,8 @@ fn save_on_exit(
 /// files.
 #[cfg(any(test, feature = "test-support"))]
 pub fn is_saving(world: &World) -> bool {
-    is_writing(world) || world.resource::<SaveNow>().chunks
+    let asked = world.resource::<SaveNow>();
+    is_writing(world) || asked.chunks || asked.players
 }
 
 /// Blocks until every chunk load started so far has finished, so the

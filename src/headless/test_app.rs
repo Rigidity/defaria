@@ -1,5 +1,7 @@
 //! Test helpers: the whole game with no GPU, driven by scripts.
 
+use std::time::{Duration, Instant};
+
 use bevy::prelude::*;
 
 use super::{HeadlessPlugin, SETTLE_TIMEOUT_FRAMES, Script, default_plugins, runner::ScriptRunner};
@@ -9,6 +11,7 @@ use defaria_core::{
     player::{LocalPlayer, Look, Player, eyes},
     world::{ChunkCoord, ChunkMap},
 };
+use defaria_server::streaming::is_saving;
 
 /// The whole game with no GPU, running `script`, loading a smaller world
 /// than the game does so tests are quick. It plays the test mods, unless
@@ -143,6 +146,24 @@ pub fn server_world(app: &App) -> &World {
         .app()
         .expect("a test's server runs in step with the client")
         .world()
+}
+
+/// Steps a [`test_game`] until every running planet has written what it was
+/// asked to save. Nothing writes the world's files then until the next
+/// frame: a test that puts something in a file's way does it after this,
+/// not once a file is there, as that may be being written again already.
+pub fn finish_saving(app: &mut App) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let saving = |app: &App| {
+        let server = app.world().non_send::<crate::IntegratedServer>();
+        let planets = server.planets().unwrap();
+        (planets.running()).any(|id| is_saving(planets.app(id).unwrap().world()))
+    };
+    while saving(app) {
+        assert!(Instant::now() < deadline, "the save never finished");
+        std::thread::sleep(Duration::from_millis(1));
+        app.update();
+    }
 }
 
 /// A server and clients in one process, connected by links in memory, and
