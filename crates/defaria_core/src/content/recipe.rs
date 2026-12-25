@@ -624,6 +624,16 @@ fn too_many_kinds(
             slots(&spec.input_slots)
         ));
     }
+    if !apart && slots(&spec.input_slots) == 1 {
+        let size = machine.slots[spec.input_slots[0]].size;
+        let total: u32 = items.iter().map(|(_, count)| count).sum();
+        if !items[0].0.iter().any(|item| {
+            items.iter().all(|(set, _)| set.binary_search(item).is_ok())
+                && fits(std::slice::from_ref(item), size) >= total
+        }) {
+            return Some("takes more items than can share the machine's single input slot".into());
+        }
+    }
     // Distinct inputs can't all claim the largest slot. For each
     // cutoff, even giving every kind all smaller slots to itself must
     // leave no more demand for large slots than actually exist.

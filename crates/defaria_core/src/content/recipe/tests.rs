@@ -488,6 +488,15 @@ fn recipe_machines_that_cant_run_are_errors() {
         errors.contains("fit in the machine's output slots"),
         "{errors}"
     );
+    for count in [25, 26] {
+        let (errors, _) = block(
+            r#"{slots:{input:1,output:1},recipes:"mixing"}"#,
+            &format!(
+                r#"{{tags:"mixing",inputs:[{{item:"fixture:stone",when:{{ore:"none"}},count:{count}}},{{item:"fixture:stone",when:{{ore:"none",rock:"fixture:stone"}},count:{count}}}],outputs:[{{item:"fixture:log"}}],time:1}}"#
+            ),
+        );
+        assert_eq!(errors.is_empty(), count == 25, "{errors}");
+    }
     // More kinds of item, or of fluid, than slots or tanks to hold them
     // apart.
     let (errors, _) = block(

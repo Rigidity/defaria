@@ -884,3 +884,33 @@ fn a_machine_keeps_what_it_keeps_and_rolls_its_outputs() {
         sticks.len()
     );
 }
+
+#[test]
+fn kept_inputs_stay_in_their_original_overweight_slot() {
+    let c = pressing();
+    let state = c.default_state("test:press").unwrap();
+    let machine = c.machine(state).unwrap().recipes.as_ref().unwrap();
+    let glass = c.default_item("fixture:glass").unwrap();
+    let planks = c.default_item("fixture:planks").unwrap();
+    let mut recipe = c.recipe("test:press").unwrap().clone();
+    recipe.inputs[0] = RecipeInput::Item {
+        items: vec![glass],
+        count: 1,
+        keep: true,
+    };
+    for count in [1, 40] {
+        let mut holdings = Holdings {
+            slots: Slots::new(state, &c),
+            ..default()
+        };
+        let input = holdings.slots.as_mut().unwrap().group_mut("input").unwrap();
+        input.slots = vec![
+            Some(ItemStack::new(glass, 64)),
+            Some(ItemStack::new(planks, count)),
+        ];
+        assert!(take_inputs(&recipe, machine, &mut holdings));
+        let input = holdings.slots.as_ref().unwrap().group("input").unwrap();
+        assert_eq!(input.slots[0], Some(ItemStack::new(glass, 64)));
+        assert_eq!(input.total(), 64 + u64::from(count) - 1);
+    }
+}

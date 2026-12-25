@@ -287,7 +287,7 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
             continue;
         }
         let mut taken = holdings.clone();
-        if !take_inputs(content, recipe, &progress.spec, &mut taken) {
+        if !take_inputs(recipe, &progress.spec, &mut taken) {
             continue;
         }
         let ticks = progress.spec.ticks(recipe);
@@ -387,12 +387,7 @@ fn could_take(recipe: &Recipe, spec: &MachineRecipes, holdings: &Holdings) -> bo
 /// order, but those it keeps, which are only looked for (and put back, so
 /// another input can't count the same ones). False if they aren't all
 /// there (and `holdings` is then partly taken from: call it on a copy).
-fn take_inputs(
-    content: &Content,
-    recipe: &Recipe,
-    spec: &MachineRecipes,
-    holdings: &mut Holdings,
-) -> bool {
+fn take_inputs(recipe: &Recipe, spec: &MachineRecipes, holdings: &mut Holdings) -> bool {
     let mut kept = Vec::new();
     for input in &recipe.inputs {
         match input {
@@ -413,7 +408,7 @@ fn take_inputs(
                         {
                             need -= taken.count;
                             if *keep {
-                                kept.push((group_index, taken));
+                                kept.push((group_index, index, taken));
                             }
                         }
                     }
@@ -441,12 +436,15 @@ fn take_inputs(
             RecipeInput::Energy(_) => {}
         }
     }
-    // What it keeps goes back where it was taken from, where it fits as it
-    // came out.
+    // A kept ingredient never moved. Restore it in place, including
+    // in an old stack above the current limit. No insertions have
+    // happened since we took it out.
     if let Some(slots) = &mut holdings.slots {
-        for (group, stack) in kept {
-            if slots.0[group].insert(content, stack).is_some() {
-                return false;
+        for (group, index, stack) in kept {
+            let slot = &mut slots.0[group].slots[index];
+            match slot {
+                Some(remaining) => remaining.count += stack.count,
+                None => *slot = Some(stack),
             }
         }
     }
