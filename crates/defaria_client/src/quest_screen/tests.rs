@@ -122,6 +122,7 @@ fn app() -> App {
             )
                 .chain(),
         );
+    app.world_mut().spawn((HudCorner, Node::default()));
     app.update();
     app
 }

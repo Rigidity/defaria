@@ -1,10 +1,11 @@
-//! The readouts at the top left of the HUD: the frame rate, where the
+//! The readouts at the top right of the HUD: the frame rate, where the
 //! local player is and which way it faces, each shown or not by its own
 //! setting (`defaria_core::settings`, on the pause menu).
 //!
 //! They're lines of one column ([`HudCorner`]), which other modules may
-//! add lines of their own to (`noclip_hud`): a line not shown takes no
-//! room.
+//! add lines of their own to (`noclip_hud`), and more than lines (the
+//! minimap over them, the tracked quest under them): what's not shown
+//! takes no room, so nothing in it overlaps.
 
 use bevy::{math::DVec3, prelude::*, time::Real};
 
@@ -31,7 +32,7 @@ impl Plugin for ReadoutsPlugin {
     }
 }
 
-/// The column at the top left of the HUD.
+/// The column at the top right of the HUD.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct HudCorner;
@@ -132,8 +133,9 @@ fn spawn_corner(mut commands: Commands, theme: Res<UiTheme>) {
             Node {
                 position_type: PositionType::Absolute,
                 top: px(theme.slot_gap * 2.0),
-                left: px(theme.slot_gap * 2.0),
+                right: px(theme.slot_gap * 2.0),
                 flex_direction: FlexDirection::Column,
+                align_items: AlignItems::FlexEnd,
                 row_gap: px(theme.slot_gap),
                 ..default()
             },

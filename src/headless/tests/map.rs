@@ -11,6 +11,8 @@ use defaria_client::{
         store::WorldMap,
         tile::{TILE_SIZE, Top},
     },
+    quest_screen::QuestHud,
+    readouts::HudCorner,
     session::GameState,
     settings::PlayerSettings,
 };
@@ -70,6 +72,36 @@ fn go_to(app: &mut App, planet: &str) {
     run_more(app, &format!("command planet {planet}\nwait 10"));
     settle(app);
     run_more(app, EXPLORED);
+}
+
+/// The minimap, the readouts and the tracked quest are one column, down the
+/// right of the HUD in that order, so none is ever over another.
+#[test]
+fn the_huds_corner_stacks_what_it_shows() {
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    settle(&mut app);
+    run_more(&mut app, "wait 5");
+    let world = app.world_mut();
+    let mut corners = world.query_filtered::<&Children, With<HudCorner>>();
+    let lines = corners.single(world).unwrap().to_vec();
+    let mut nodes = world.query::<(&ComputedNode, &bevy::ui::UiGlobalTransform)>();
+    let shown: Vec<(Entity, Rect)> = (lines.iter())
+        .filter_map(|&line| {
+            let (node, at) = nodes.get(world, line).unwrap();
+            (node.size.y > 0.0).then(|| (line, Rect::from_center_size(at.translation, node.size)))
+        })
+        .collect();
+    let (first, _) = shown[0];
+    let (last, _) = shown[shown.len() - 1];
+    assert!(world.get::<Minimap>(first).is_some());
+    assert!(world.get::<QuestHud>(last).is_some());
+    assert!(shown.len() >= 4, "the coordinates and direction between");
+    let right = shown[0].1.max.x;
+    assert!(right > 1280.0 - 32.0, "at the right: {right}");
+    for pair in shown.windows(2) {
+        assert!(pair[0].1.max.y <= pair[1].1.min.y, "{pair:?}");
+        assert_eq!(pair[1].1.max.x, right, "{pair:?}");
+    }
 }
 
 /// The map follows what's built and dug, is each planet's own, and is on

@@ -1,4 +1,4 @@
-//! A line at the top left of the HUD (under the `readouts`) while the local player flies
+//! A line at the top right of the HUD (under the `readouts`) while the local player flies
 //! through blocks ([`Player::noclip`], N while flying in creative), so
 //! it's clear why walls don't stop it.
 

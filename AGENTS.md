@@ -873,10 +873,11 @@ relative path.
   the notices at the top of the screen (a quest done, a clue found, a
   script's `player:notify`).
 - HUD readouts: `crates/defaria_client/src/readouts.rs` is the column at
-  the top left (`HudCorner`): the frame rate, the coordinates and the way
+  the top right (`HudCorner`): the frame rate, the coordinates and the way
   the player faces, each with a setting of its own
   (`settings::ToggleButton` on the pause menu). A new line there is a
-  `corner_line` added to the column, as `noclip_hud`'s is.
+  `corner_line` added to the column, as `noclip_hud`'s is. The minimap
+  and the tracked quest are in it too, so they never overlap.
 - The map: `crates/defaria_client/src/map.rs` (and `map/`), the client's
   own, made from the chunks it's sent: `explore.rs` works out the columns
   near the player as their chunks come and change, `surface.rs` what's
