@@ -210,11 +210,12 @@ changes.
    inventory, a fluid container filled if a fluid is named), `drop` (put items in the
    world as a dropped item), `camera` (put the
    camera, the player's eyes, at a position and angle; the player stops
-   there, flying), `timing` (mean and worst wall-clock
+   there, flying), `timing` (mean, 95th percentile and worst wall-clock
    frame time since the last `timing`, for performance comparisons, and
    how many voxels the `fill`s since then changed and how long they took),
    `systems` (the busiest frame since the last `systems`, broken down by
-   the CPU time of each system in it, render world's and the integrated
+   the CPU time of each system in it, distant land generation and meshing
+   tasks on their workers, the render world's and the integrated
    server's too, then the slowest frame by wall-clock time, broken down
    by each system's wall-clock time) and
    `settle` (wait for the world around the camera to load and clear of fog,

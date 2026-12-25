@@ -75,10 +75,10 @@ pub(super) fn record_system_times(world: &mut World) {
 
 /// Prints the frame times since the last report, and starts over.
 fn report_timing(runner: &mut ScriptRunner, frame: u32) {
-    let times = std::mem::take(&mut runner.frame_times);
+    let mut times = std::mem::take(&mut runner.frame_times);
     let (voxels, time) = std::mem::take(&mut runner.filled);
     runner.timing = false;
-    let mut line = timing_summary(&times);
+    let mut line = timing_summary(&mut times);
     if voxels > 0 {
         line += &format!(
             "; fill set {voxels} voxels in {:.2} ms ({:.0} ns each)",
@@ -89,16 +89,18 @@ fn report_timing(runner: &mut ScriptRunner, frame: u32) {
     println!("[frame {frame}] timing: {line}");
 }
 
-/// How many frames, and their mean and worst times.
-fn timing_summary(times: &[Duration]) -> String {
+/// How many frames, and their mean, 95th percentile and worst times.
+fn timing_summary(times: &mut [Duration]) -> String {
     if times.is_empty() {
         return "no frames yet".into();
     }
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
     let mean = times.iter().map(|&d| ms(d)).sum::<f64>() / times.len() as f64;
+    let rank = (times.len() * 95).div_ceil(100);
+    let p95 = ms(*times.select_nth_unstable(rank - 1).1);
     let worst = times.iter().map(|&d| ms(d)).fold(0.0, f64::max);
     format!(
-        "{} frames, mean {mean:.2} ms, worst {worst:.2} ms",
+        "{} frames, mean {mean:.2} ms, p95 {p95:.2} ms, worst {worst:.2} ms",
         times.len()
     )
 }
@@ -307,10 +309,13 @@ mod tests {
     fn timing_summarizes_the_frames() {
         let ms = Duration::from_millis;
         assert_eq!(
-            timing_summary(&[ms(2), ms(4), ms(9)]),
-            "3 frames, mean 5.00 ms, worst 9.00 ms"
+            timing_summary(&mut [ms(2), ms(4), ms(9)]),
+            "3 frames, mean 5.00 ms, p95 9.00 ms, worst 9.00 ms"
         );
-        assert_eq!(timing_summary(&[]), "no frames yet");
+        let mut sample = [ms(1); 20];
+        sample[0] = ms(50);
+        assert!(timing_summary(&mut sample).contains("p95 1.00 ms, worst 50.00 ms"));
+        assert_eq!(timing_summary(&mut []), "no frames yet");
     }
 
     /// An image whose pixel (x, y) is `paint(x, y)`.
