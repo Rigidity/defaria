@@ -1119,8 +1119,9 @@ relative path.
   the raindrops, as the planet's `look` has them (`content::RainLook`).
 - Ships on launch pads: `crates/defaria_core/src/ship.rs` finds the ship
   on a pad (`find`: what's joined to its seat, its cabin's air and the
-  gaps in it), and has what one adds up to (`ShipStats`) and the trips
-  that allows (`trips`); what blocks do on one, and pads, are
+  gaps in it, which `ship/cabin.rs` picks), and has what one adds up to
+  (`ShipStats`) and the trips that allows (`trips`); what blocks do on
+  one, and pads, are
   `crates/defaria_core/src/content/ship.rs` (a block's `ship` and
   `launch_pad`), and where planets are is a planet's `space`.
   `crates/defaria_server/src/ship.rs` opens its screen on using a pad or

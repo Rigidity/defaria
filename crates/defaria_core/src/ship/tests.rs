@@ -671,6 +671,60 @@ fn several_holes_are_each_a_gap() {
     }
 }
 
+/// A hole that opens into a bay with walls of its own is still the gap, not
+/// where the bay ends, though there's as much ship around the bay.
+#[test]
+fn a_hole_into_a_bay_is_the_gap() {
+    for (floor, roof) in [(true, true), (true, false), (false, true)] {
+        let bay = bay(floor, roof);
+        assert_holes(
+            &bay,
+            &[
+                &[[6, 3, 8]],
+                &[[7, 4, 8]],
+                &[[6, 2, 8], [6, 3, 8]],
+                &[[5, 3, 8], [6, 3, 8]],
+                &[[6, 3, 8], [8, 3, 6]],
+            ],
+        );
+    }
+}
+
+/// A lodge with a bay past its front, three deep.
+fn bay(floor: bool, roof: bool) -> Blocks {
+    let mut bay = lodge(0, 0);
+    bay.set([4, 1, 9], [4, 5, 11], block("planks"));
+    bay.set([8, 1, 9], [8, 5, 11], block("planks"));
+    if floor {
+        bay.set([4, 1, 9], [8, 1, 11], block("planks"));
+    }
+    if roof {
+        bay.set([4, 5, 9], [8, 5, 11], block("planks"));
+    }
+    bay
+}
+
+/// A lodge with a second room past a doorway in its front.
+fn two_rooms() -> Blocks {
+    let mut rooms = bay(true, true);
+    rooms.set([4, 1, 12], [8, 5, 12], block("planks"));
+    rooms.set([6, 2, 8], [6, 3, 8], BlockState::AIR);
+    rooms
+}
+
+/// It's closed off from the pilot's, which is what has to be closed.
+#[test]
+fn an_open_second_room_is_closed_at_its_doorway() {
+    let doorway = [[6, 2, 8], [6, 3, 8]];
+    let roof: Vec<_> = (5..8)
+        .flat_map(|x| (9..12).map(move |z| [x, 5, z]))
+        .collect();
+    assert_eq!(two_rooms().ship().problems, []);
+    assert_gaps(&two_rooms(), &roof, &doorway);
+    // A single hole in it, though, takes less.
+    assert_holes(&two_rooms(), &[&[[6, 5, 10]], &[[8, 3, 10]]]);
+}
+
 /// Walls that are missing are outlined in line with those that aren't, not
 /// where the floor and roof end.
 #[test]
@@ -698,10 +752,17 @@ fn whole_walls_are_outlined_where_they_were() {
 /// just the pilot would be no help.
 #[test]
 fn low_walls_are_no_cabin_yet() {
-    let mut blocks = lodge(0, 0);
-    blocks.set([4, 3, 4], [8, 5, 8], BlockState::AIR);
-    let ship = blocks.ship();
-    assert_eq!((ship.problems, ship.gaps), (vec![Problem::Gaps(0)], vec![]));
+    for (long, wide) in [(2, 2), (2, 3), (3, 3), (4, 5)] {
+        for (x, z) in (0..long).flat_map(|x| (0..wide).map(move |z| (x, z))) {
+            let mut blocks = Blocks::default();
+            blocks.set([0, 0, 0], [6, 0, 6], block("launch_pad"));
+            blocks.set([0, 1, 0], [long + 1, 2, wide + 1], block("planks"));
+            blocks.set([1, 2, 1], [long, 2, wide], BlockState::AIR);
+            blocks.one([1 + x, 2, 1 + z], block("ship_seat"));
+            let ship = blocks.ship();
+            assert_eq!((ship.problems, ship.gaps), (vec![Problem::Gaps(0)], vec![]));
+        }
+    }
     // A row more, and it only needs its roof.
     let mut blocks = lodge(0, 0);
     blocks.set([4, 4, 4], [8, 5, 8], BlockState::AIR);
@@ -711,17 +772,21 @@ fn low_walls_are_no_cabin_yet() {
     assert_closes(&blocks);
 }
 
-/// Whatever's knocked out of a ship, filling what's outlined closes it, and
-/// takes no more blocks than were knocked out.
+/// Whatever's knocked out of a ship, filling what's outlined closes it. In
+/// one with a single room and no bay, it takes no more blocks than were
+/// knocked out.
 #[test]
 fn filling_what_is_outlined_always_closes_the_cabin() {
     let ships = [
-        boxed(),
-        rounded(["#S.#", "#..#"]),
-        rounded(["#S##", "##.#"]),
-        lodge(0, 0),
-        lodge(0, 2),
-        lodge(2, 2),
+        (boxed(), true),
+        (rounded(["#S.#", "#..#"]), true),
+        (rounded(["#S##", "##.#"]), true),
+        (lodge(0, 0), true),
+        (lodge(0, 2), true),
+        (lodge(2, 2), true),
+        (bay(true, true), false),
+        (bay(false, true), false),
+        (two_rooms(), false),
     ];
     // The same numbers every time (xorshift).
     let mut state = 0x2545_f491_u32;
@@ -731,7 +796,8 @@ fn filling_what_is_outlined_always_closes_the_cabin() {
         state ^= state << 5;
         state as usize % below
     };
-    for whole in &ships {
+    let mut tried = 0;
+    for (whole, fewest) in &ships {
         let is_hull = |pos: &IVec3| whole.0[pos] == block("planks");
         let mut hull: Vec<IVec3> = whole.0.keys().copied().filter(is_hull).collect();
         hull.sort_by_key(|pos| pos.to_array());
@@ -747,12 +813,13 @@ fn filling_what_is_outlined_always_closes_the_cabin() {
                 continue;
             }
             assert!(!ship.gaps.is_empty(), "nothing outlined for {holes:?}");
-            assert!(
-                ship.gaps.len() <= holes.len(),
-                "{:?} for {holes:?}",
-                ship.gaps
-            );
+            if *fewest {
+                let gaps = &ship.gaps;
+                assert!(gaps.len() <= holes.len(), "{gaps:?} for {holes:?}");
+            }
             assert_closes(&blocks);
+            tried += 1;
         }
     }
+    assert!(tried > 200, "only {tried} had a hole in the cabin");
 }
