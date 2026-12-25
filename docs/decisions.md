@@ -3661,11 +3661,26 @@ rebuilding the module.
 edges and calls), not instructions, so a step is a rough unit: a long
 straight run of code with no loops or calls costs one step, and a
 library call such as `string.rep` with a huge count can take far longer
-than its one step (a loop of 200 `table.sort`s of a 200,000-entry table
-took 1.3 s in 402 steps). So each call also has a wall-clock limit
-(`ScriptSettings::time_limit`, 20 ms), read every 16 steps; it's a
-safety net, not deterministic, and one library call between two reads
-can still overrun it (bounded by what the memory cap lets it build).
+than its one step. The rule is that what one does between two steps goes
+with the size of what it's given or makes, which the memory cap holds.
+The library functions that broke it cost steps for their work
+(`script/library.luau`: searches, sorting, sparse `table.move`s, numbers
+read from thousands of long texts), at rates measured with
+`measure_searches`. A library function added to the sandbox, or a new
+version of Luau, has to be checked against it. One case is known to get
+past it: Luau finds a text it has already through a hash that anyone can
+work out, so a script made to can build pieces of text whose hashes are
+all the same, and a `string.split` into them (or a `string.unpack`) looks
+through all of those so far for each. 97,000 took 11 s in a review's test
+of Luau alone. It takes a mod that means harm. Luau's flag for a secret
+in that table (`LuauSaltedInterningTable`) wouldn't stop it, as it mixes
+the secret into the same hash, and charging a step a piece would make
+splitting long text cost far more than it takes.
+
+Each call also has a wall-clock limit (`ScriptSettings::time_limit`,
+20 ms), read every 16 steps; it's a safety net, not deterministic, and
+one library call between two reads can still overrun it (bounded by what
+the memory cap lets it build).
 Memory is capped per mod, not per script, so one
 script can use up its mod's share. Determinism across platforms is
 likely but unproven: Luau numbers are doubles and `math.sin` and friends
@@ -3675,9 +3690,9 @@ Luau's libraries (about 400 KiB), so a hundred scripted mods cost 40 MB.
 
 **What should replace it.** If the server needs bit-identical results,
 replace the transcendental math functions with Rust implementations. If
-step counts turn out too coarse, charge library functions steps for
-the work they do (by wrapping `table.sort`, `string.rep` and the like),
-so the deterministic limit covers them too. WASM stays an option
+step counts turn out too coarse, charge the rest of the library steps
+for the work they do too (`string.rep`, `table.clone` and the like), as
+`library.luau` does for those that needed it. WASM stays an option
 for heavy, performance-critical mods later, beside Luau rather than
 instead of it.
 
@@ -4603,9 +4618,9 @@ to tell one run from another, limited by steps and memory but never time
 (a time limit would make the land depend on the computer). What one may
 use is part of what the land is: raising the budgets grows trees that
 failed before, and lowering them removes some. A script made to be slow
-can still hold a thread for some seconds a tree, by comparing long texts,
-passing on thousands of arguments or going through a table with thousands
-of gaps, which cost no steps.
+can still hold a thread for some seconds a tree, by comparing long texts
+or setting thousands of gaps in a table in a loop, or passing on thousands
+of arguments, which cost only the loop's steps.
 
 **What's wrong with it.** Which tree grows
 where is a stand-in for biomes. A chunk recomputes the trees it shares with its neighbours,

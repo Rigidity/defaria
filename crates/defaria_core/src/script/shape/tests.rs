@@ -358,3 +358,25 @@ fn the_check_finds_trees_that_differ() {
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].contains("shapes different trees"), "{errors:?}");
 }
+
+/// Sorting costs a step for each time two entries are compared, as they may
+/// be long text: these have no time limit to stop it.
+#[test]
+fn sorting_long_text_runs_out_of_steps() {
+    let error = fails(
+        r#"
+        function on_shape(tree)
+            local text = "a"
+            for _ = 1, 12 do text ..= text end
+            local list, other = table.create(4096, text .. "a"), text .. "b"
+            for i = 1, 4096, 2 do list[i] = other end
+            table.sort(list)
+            table.sort(list)
+        end
+        "#,
+    );
+    assert!(
+        error.contains("ran past its budget of 50000 steps"),
+        "{error}"
+    );
+}

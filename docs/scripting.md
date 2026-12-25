@@ -885,6 +885,23 @@ rendering or the UI.
   A step is about one loop iteration or one function call, so the budget
   is roughly a millisecond of work. A call that runs out is stopped;
   catching the error with `pcall` doesn't get past it.
+- **Steps for library calls.** A library function is one call, whatever
+  it's given, but for the few that could do far more work than what
+  they're given would suggest. Those cost more, and one that would cost
+  more than the call has left isn't run, as if it had run out:
+  - searches (`string.find`, `match`, `gmatch`, `gsub`, `split`) for text
+    longer than 64 bytes, or with a set (`[...]`) that long in the
+    pattern: a step for every 512 bytes it might have to compare, or 16
+    of a set, whether or not it finds something sooner. Shorter ones cost
+    nothing more, however long the text searched;
+  - `table.sort`: a step each time two entries are compared, or one for
+    about 16 of those in a list of over 64 numbers or short texts with no
+    function to compare by;
+  - `table.move` of more than 64 entries to where the table has none, past
+    the end of its list: a step for each place moved, empty or not;
+  - functions given more than 64 arguments that they read numbers from
+    (`math.max`, `string.format`): a step for every 16 bytes of text in
+    those.
 - **Steps a tick.** Block hooks may use 250,000 steps between them in one
   tick (`HookSettings::steps_per_tick`), about 3 ms of work. Once they're
   spent, the hooks still waiting run on the next tick, oldest first, so
@@ -901,7 +918,7 @@ rendering or the UI.
   allocation past that (`string.rep("x", 2^30)`) fails with an error,
   and the call that made it is a script error.
 - **Time.** Steps don't measure the time library functions take inside
-  one step: a `table.sort` of a big table, or `string.rep` with a huge
+  one step: a `table.clone` of a big table, or `string.rep` with a huge
   count, is one step. So each call may also run for only 20 ms of wall
   clock (`ScriptSettings::time_limit`), checked every 16 steps (or
   straight after a call that costs more, such as `world.find`), and is
