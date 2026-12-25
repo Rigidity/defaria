@@ -615,14 +615,15 @@ mod tests {
     fn rain_falls_through_leaves_and_plants_but_not_glass() {
         let (mut chunk, light) = floor(&[], None);
         // A sheet of leaves over the west half, daisies under it and in
-        // the east, and a glass roof over the far corner.
+        // the east, and a glass roof over a quarter, big enough for films
+        // to stay on its middle.
         for x in 0..16 {
             for z in 0..16 {
                 chunk.set(x, 3, z, block("daisy"));
                 if x < 8 {
                     chunk.set(x, 6, z, block("leaves"));
                 }
-                if x >= 12 && z >= 12 {
+                if x >= 8 && z >= 8 {
                     chunk.set(x, 6, z, block("glass"));
                 }
             }
@@ -634,15 +635,14 @@ mod tests {
         assert!(total > 0);
         assert_eq!(total, rained(&app));
         // On the ground under the leaves and daisies, and on the glass,
-        // never on the leaves or under the glass (but where water that
-        // gathered beside it spread a step in).
+        // never on the leaves or under the glass.
         let on = |y: i32| voxels.iter().filter(move |(pos, _)| pos.y == y);
         assert!(on(3).any(|(pos, _)| pos.x < 8), "under the leaves");
         assert!(on(7).count() > 0, "on the glass");
-        assert!(on(7).all(|(pos, _)| pos.x >= 12 && pos.z >= 12));
+        assert!(on(7).all(|(pos, _)| pos.x >= 8 && pos.z >= 8));
         assert!(voxels.iter().all(|(pos, _)| pos.y == 3 || pos.y == 7));
         assert!(
-            !on(3).any(|(pos, _)| pos.x >= 14 && pos.z >= 14),
+            !on(3).any(|(pos, _)| pos.x >= 8 && pos.z >= 8),
             "under the glass"
         );
     }

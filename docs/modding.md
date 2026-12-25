@@ -3289,13 +3289,13 @@ every time. Rain falls as real fluid, around each player: drops of
 `fluid`, `rate` times the rain's strength a second on each column under
 open sky, land on whatever's highest in the column (the ground, a roof,
 a puddle), falling through leaves and what nothing collides with (a
-torch, a flower), and flow takes them from there. Drops on the same
-voxel add up; once they're deeper than the fluid's `film` they spread,
-so hollows fill and the water runs downhill, and what stays a film
-dries up as films do, though less the harder it rains (not at all in
-the heaviest). Rain on the sea (full water at its surface) is
-let go. What rain makes is counted: the `fluids` command says it, as
-`made: rained`. While it rains the sky and sky light grey and darken by
+torch, a flower). They stay only where they'd come to rest: on level
+ground, two steps or more from anywhere lower, as a film too thin to
+spread (less than the fluid's `film`), and in a hollow of up to 64
+voxels across its surface, which fills to its brim. The rest (on a
+slope, a pond, the sea) soaks away. Films dry up as any do, though less
+the harder it rains (not at all in the heaviest). What rain makes is
+counted: the `fluids` command says it, as `made: rained`. While it rains the sky and sky light grey and darken by
 `gloom` times its strength, the star, moons, planets and stars fade behind the
 clouds, and raindrops fall around the camera. Its `sound` loops while
 it rains, as loud as the rain is hard, and quieter under cover: as

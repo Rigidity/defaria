@@ -5418,12 +5418,18 @@ random, at most 64 drops a tick for every player together
 in its column under open sky (full sky light above the first thing in
 it): the ground, a roof, a puddle, falling through leaves and anything
 nothing collides with (torches, flowers). It's written as flow writes,
-so what it redraws waits for flow's redraw budget, and it wakes flow
-only when it makes the voxel deeper than its fluid's `film`, or lands
-on more of itself; a thinner film can't move anyway. Rain on the sea's
-surface is let go, neither made nor counted. What rain makes is counted
-(`FluidStats::rained`), as evaporation counts what it takes; the two
-aren't linked (evaporation doesn't make clouds), but evaporation slows
+so what it redraws waits for flow's redraw budget. Since #616 a drop
+stays only where it would come to rest (`fluid::puddle`): on level
+ground, nothing lower within two steps, up to just under its fluid's
+`film`, so it never spreads; or in a hollow of at most 64 voxels
+(`puddle::MOST_HOLLOW`), up to its brim. What lands anywhere else (a
+slope, by an edge, on a pond or the sea) is let go: it soaks into the
+ground, neither made nor counted. Before, it all flowed: drops ran down
+every slope a ledge at a time in ever thinner films, about 730 voxel
+steps each, which kept flow at its budget and redrew chunks for as long
+as it rained. Rain wakes flow now only in a hollow, or beside a fluid it
+reacts with. What rain makes is counted (`FluidStats::rained`), as
+evaporation counts what it takes; the two aren't linked (evaporation doesn't make clouds), but evaporation slows
 as hard as it rains, stopping in the heaviest, so light rain still
 gathers. The weather is one state for the whole world (dry, or raining
 at a strength), its spells picked from the world's seed and the time
@@ -5434,17 +5440,13 @@ them. Gameplay
 daylight (`day::daylight`, solar panels) doesn't dim in the rain; only
 how the sky looks does.
 
-**What's wrong with it.** Rain falls only near players, so a pond far
-from everyone doesn't fill. Films don't move, so rain on a slope stays
-where it lands until there's enough to spread (a creep toward drops,
-#97, would carry it downhill sooner), and every film is drawn as a
-voxel of water, so the ground looks patchy with them in heavy rain.
-Water collects on roofs as films, and glass counts as a roof. Heavy
-rain over flat ground makes a sheet that wakes a lot of flow, and
-remeshes chunks as it spreads and dries, for a while after the rain
-too: a few milliseconds a frame more with the base game's heaviest
-rain, held there by the flow budget (`FluidSettings`) and the redraw
-budget. One weather for the whole world: no fronts, no biomes, no snow.
+**What's wrong with it.** Rain falls only near players, so land far
+from everyone stays dry (#617). It never runs off: a gutter, or a pond
+bigger than a hollow with a catchment above it, gets nothing from the
+slopes over it. Every film is drawn as a voxel of water, so level ground
+looks patchy with them, then flooded, in heavy rain (#617). Water
+collects on roofs as films, and glass counts as a roof. One weather for
+the whole world: no fronts, no biomes, no snow.
 
 **What should replace it.** Weather by region (fronts that move, a
 biome's own climate) when biomes arrive; a water cycle (evaporation
