@@ -271,19 +271,10 @@ fn base_ores_drop_one_placeable_block() {
     let content = Content::load(crate::content::MODS_DIR);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
     let stone = content.block("defaria:stone").unwrap();
-    for ore in [
-        crate::content::NONE,
-        "defaria:iron",
-        "defaria:copper",
-        "defaria:gold",
-        "defaria:coal",
-    ] {
-        let state = stone
-            .state(&[("rock", "defaria:stone"), ("ore", ore)])
-            .unwrap();
+    for state in stone.states() {
         let drops = content.roll_drops(state, &mut 0);
         let &[(item, 1)] = drops.as_slice() else {
-            panic!("{ore}: {drops:?}")
+            panic!("{state:?}: {drops:?}")
         };
         assert_eq!(content.item_state(item).unwrap().block, Some(state));
     }

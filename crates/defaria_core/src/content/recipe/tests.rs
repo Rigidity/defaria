@@ -825,11 +825,27 @@ fn base_rocky_ore_is_only_split_by_hand() {
         "defaria:gold",
         "defaria:coal",
     ] {
-        let block = item(&content, "defaria:stone", &[("ore", ore)]);
+        let mut blocks: Vec<_> = content
+            .materials
+            .values()
+            .filter(|rock| rock.tags.iter().any(|t| t == "rock"))
+            .map(|rock| {
+                item(
+                    &content,
+                    "defaria:stone",
+                    &[("rock", &rock.id), ("ore", ore)],
+                )
+            })
+            .collect();
+        blocks.sort();
         let uses: Vec<_> = content
             .recipes
             .iter()
-            .filter(|r| r.inputs.iter().any(|input| input.takes(block)))
+            .filter(|r| {
+                r.inputs
+                    .iter()
+                    .any(|input| blocks.iter().any(|&block| input.takes(block)))
+            })
             .collect();
         let &[recipe] = uses.as_slice() else {
             panic!("{ore}: {uses:?}")
@@ -839,7 +855,7 @@ fn base_rocky_ore_is_only_split_by_hand() {
         assert_eq!(
             recipe.inputs,
             [RecipeInput::Item {
-                items: vec![block],
+                items: blocks,
                 count: 1,
                 keep: false
             }]
@@ -865,15 +881,20 @@ fn the_base_game_smelts_ore_into_ingots() {
         let recipe = content
             .recipe(&format!("defaria:smelt_ore_lump[metal={metal}]"))
             .unwrap();
-        let lump = |metal: &str| item(&content, "defaria:ore_lump", &[("metal", metal)]);
+        let chunk = item(&content, "defaria:ore_lump", &[("metal", metal)]);
         assert!(recipe.has_tag("smelting"));
-        assert_eq!((recipe.uses(), recipe.ticks), (6000, 12 * TICKS_PER_SECOND));
-        assert!(recipe.inputs[0].takes(lump(metal)));
-        assert!(!recipe.inputs[0].takes(lump(if metal == "defaria:iron" {
-            "defaria:gold"
-        } else {
-            "defaria:iron"
-        })));
+        assert_eq!(recipe.ticks, 12 * TICKS_PER_SECOND);
+        assert_eq!(
+            recipe.inputs,
+            [
+                RecipeInput::Item {
+                    items: vec![chunk],
+                    count: 1,
+                    keep: false
+                },
+                RecipeInput::Energy(6000),
+            ]
+        );
         assert_eq!(
             recipe.outputs,
             [RecipeOutput::Item(ItemOutput::exactly(
