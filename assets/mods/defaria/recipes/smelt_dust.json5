@@ -3,5 +3,6 @@
   materials: { metal: "#metal" },
   inputs: [{ item: "metal_dust", when: { metal: "{metal}" } }, { energy: 6000 }],
   outputs: [{ item: "ingot", properties: { metal: "{metal}" } }],
+  min_heat: 1,
   time: 12,
 }

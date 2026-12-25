@@ -955,6 +955,8 @@ fn base_crusher_turns_four_matching_chunks_into_five_ingots_via_dust() {
             [RecipeOutput::Item(ItemOutput::exactly(dust, 5))]
         );
         let melt = recipe("smelt_dust");
+        assert_eq!(melt.min_heat, 1);
+        assert_eq!(melt.min_heat, recipe("smelt_ore_lump").min_heat);
         for furnace in ["defaria:furnace", "defaria:electric_furnace"] {
             assert!(runs(furnace, melt));
             assert!(runs(furnace, recipe("smelt_ore_lump")));
