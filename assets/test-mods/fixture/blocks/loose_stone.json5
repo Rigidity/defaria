@@ -5,6 +5,7 @@
   model: "loose_stones",
   textures: { all: { texture: "stone", materials: { rock: "stone" } } },
   hardness: 0.1,
+  weight: 0.4,
   fluid_room: 1,
   category: "natural",
   support: { solid: true },
