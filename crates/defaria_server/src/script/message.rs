@@ -28,7 +28,7 @@ use super::{
     api::{PlayerView, ScriptWorld, player_table},
     hooks::HookSettings,
 };
-use crate::server::Connection;
+use crate::{server::Connection, streaming::BeforeChunkSave};
 use defaria_core::{
     game_mode::GameMode,
     identity::PlayerId,
@@ -52,7 +52,13 @@ pub(super) fn plugin(app: &mut App) {
         .register_required_components::<Connection, ScriptMessages>()
         .init_resource::<PendingMessages>()
         .add_observer(forget_players)
-        .add_systems(Update, (receive_messages, run_messages).chain())
+        .add_systems(
+            Update,
+            // What they change, all in the same save.
+            (receive_messages, run_messages)
+                .chain()
+                .before(BeforeChunkSave),
+        )
         .add_systems(Last, send_messages);
 }
 

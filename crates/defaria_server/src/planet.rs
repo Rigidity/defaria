@@ -21,7 +21,7 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use crate::{
     far::FarLand,
     food::Eating,
-    inventory::player::{KeepSavedPlayer, LeftPlayer, Saved, saved_player},
+    inventory::player::{KeepSavedPlayer, LeftPlayer, PlayersWaiting, Saved, saved_player},
     mining::SwitchTools,
     save::player as file,
     server::{Connection, Joining, ReceiveSystems, movement::PlayerInputs, replication::Interest},
@@ -73,10 +73,12 @@ pub struct Departure {
     pub arrival: Arrival,
 }
 
-/// Whether the `save` command ran here: `defaria::planets` saves the
-/// world's other planets too, and clears it.
+/// Whether the world's other planets are to be saved too, which
+/// `defaria::planets` sees to, and clears it: the `save` command ran here,
+/// or a player left (scripts' `storage`, which every planet's players put
+/// things in, is saved with this one).
 #[derive(Resource, Debug, Default)]
-pub struct SaveEverywhere(pub bool);
+pub struct SaveEverywhere(pub SaveNow);
 
 /// What a client asked one planet's server that it won't ask the next:
 /// the levels of distant land it wants, whether mining switches its tools,
@@ -224,19 +226,20 @@ pub fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departu
     for tile in tiles {
         connection.send(ServerMessage::FarDrop(tile));
     }
-    // Saved here as being there; not again as they go, when this planet
-    // forgets them (`save_leaving_player`). Never over a file that couldn't
-    // be read.
+    // Saved here as being there, with the chunks here; not again as they go,
+    // when this planet forgets them (`save_leaving_player`). Never over a
+    // file that couldn't be read.
     let keep_saved = entity.contains::<KeepSavedPlayer>();
     entity.insert(KeepSavedPlayer);
     entity.despawn();
-    if !keep_saved && let Some(folder) = world.get_resource::<WorldFolder>() {
-        file::write(world.resource::<WorldFiles>(), &folder.0, id, &file);
+    if !keep_saved {
+        world.resource_scope(|world, mut waiting: Mut<PlayersWaiting>| {
+            let files = world.resource::<WorldFiles>();
+            waiting.save(files, world.get_resource::<WorldFolder>(), id, &file);
+        });
     }
-    // What they did here with it, next frame (`save_leaving_player`).
-    if let Some(mut save) = world.get_resource_mut::<SaveNow>() {
-        save.0 = true;
-    }
+    world.resource_mut::<SaveNow>().ask(SaveNow::Soon);
+    world.resource_mut::<SaveEverywhere>().0.ask(SaveNow::Soon);
     info!("{name} ({id}) went to {to}");
     Some(Departure {
         joining: Joining {

@@ -99,7 +99,7 @@ fn save_asks_for_a_save_and_stop_for_an_exit() {
     let (mut app, _) = server(&[]);
     let world = app.world_mut();
     assert!(run(world, Source::Console, "save").ok);
-    assert!(world.resource::<SaveNow>().0);
+    assert_eq!(*world.resource::<SaveNow>(), SaveNow::Now);
     assert!(run(world, Source::Console, "stop").ok);
     assert!(app.should_exit().is_some());
 }

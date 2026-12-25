@@ -70,14 +70,22 @@ even if its last save had failed, with what it held.
 - *The folder isn't synced after the rename.* A power cut may then bring back
   the old file, whole, which is the save before.
 
-**What's wrong with it.** Files are written one by one, so a power cut
-between two leaves some from this save and some from the last. Leaving a
-world that can't be saved still leaves it: the menu says what's lost, but
-the player can't stay and make room on the disk.
+**What's wrong with it.** Files are written one by one, about 6 ms each, so
+a server killed (or a power cut) between two leaves some from this save and
+some from the last: what a player moved to or from a crate can then be in
+both or in neither. It can too where a region couldn't be written and the
+player's file could (holding the players back would lose all they do for one
+bad region), where a chunk unloaded while a save was being written, which it
+then goes out with, and where a mod's `storage`, which the players of every
+planet share, was autosaved by one planet and the player by another, each
+with a timer of its own. Leaving a world that can't be saved still leaves it:
+the menu says what's lost, but the player can't stay and make room on the
+disk.
 
 **When to revisit.** When a world has so many regions that writing them takes
 a good part of the time between autosaves: they could be synced several at a
-time.
+time. When something's seen doubled or lost after a crash: write every
+temporary file of a save first, then rename them together.
 
 ## What no mod defines is kept, and a world that can't open isn't played (2026-12-23)
 
@@ -1540,21 +1548,22 @@ bandwidth for light or chunks shows up in the `net` report.
   the old connection goes, saving the player, and the new one loads what
   was saved. Refusing the second would lock a crashed player out for
   that long.
-- Players are saved in `players/<id>.json5` (world format 2, player
-  format 3): as each leaves, every autosave and when the server stops,
-  for every player, not the single one, and always in the same frame as
-  the chunks (`ChunksSaving`), which a player leaving or going to another
-  planet has saved too (`SaveNow`). The files of one save are still
-  written one by one, over a tenth of a second or so, so a crash in the
-  middle can leave a player and a crate a save apart. If that's ever
-  seen, write every temporary file first and rename them together. Players who left are also kept
-  in memory for the rest of the run, so a world in memory (a dedicated
-  server without a folder, the test harness) keeps them too. Position is
-  saved (the feet, and flying), since movement is the server's: a
-  returning player is put there, and the client learns it from the first
-  `Moved` like any correction. Where they look isn't: the client owns its
-  look and isn't sent one, so a returning player faces where new ones do.
-  Sending it is for when someone minds.
+- Players are saved in `players/<id>.json5` (world format 2, player format
+  3) with the chunks, in the same frame (`ChunksSaving`): every autosave
+  and when the server stops, for every player, not the single one, and
+  soon after one leaves or goes to another planet (`SaveNow`), with every
+  planet's chunks and players. Until then the file of the one who left is
+  held (`WorldFiles::hold`), so it never says what the chunks don't yet.
+  Such saves come at least five seconds apart, or players who come and go
+  could have the server do nothing but save; so a server killed just after
+  someone leaves can lose their last five seconds. Players who left are
+  also kept in memory for the rest of the run, so a world in memory (a
+  dedicated server without a folder, the test harness) keeps them too.
+  Position is saved (the feet, and flying), since movement is the
+  server's: a returning player is put there, and the client learns it from
+  the first `Moved` like any correction. Where they look isn't: the client
+  owns its look and isn't sent one, so a returning player faces where new
+  ones do. Sending it is for when someone minds.
 - A server's key is `server.pem` in the world's folder, made the first
   time, so it's the same server after a restart (or a move to another
   machine with its world); a world in memory has a new key each start.

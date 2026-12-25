@@ -337,9 +337,8 @@ mod tests {
         assert_eq!(start, 600, "a new world starts at noon");
         // An autosave (here the `save` command's) writes it.
         app.world_mut().resource_mut::<WorldTime>().ticks = 5_000;
-        app.world_mut()
-            .resource_mut::<crate::streaming::SaveNow>()
-            .0 = true;
+        *app.world_mut().resource_mut::<crate::streaming::SaveNow>() =
+            crate::streaming::SaveNow::Now;
         app.update();
         let text = std::fs::read_to_string(folder.join(defaria_core::save::WORLD_FILE)).unwrap();
         let autosaved: defaria_core::save::WorldInfo = json5::from_str(&text).unwrap();

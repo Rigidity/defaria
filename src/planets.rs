@@ -491,18 +491,19 @@ impl Planets {
         }
     }
 
-    /// Saves every planet when the `save` command ran on one.
+    /// Saves every planet when one asks it.
     fn save_everywhere(&mut self) {
-        let asked = self.planets.iter_mut().any(|planet| {
-            (planet.app.world_mut().get_resource_mut::<SaveEverywhere>())
-                .is_some_and(|mut asked| std::mem::take(&mut asked.0))
-        });
-        if !asked {
+        let asked = (self.planets.iter_mut())
+            .filter_map(|planet| planet.app.world_mut().get_resource_mut::<SaveEverywhere>())
+            .map(|mut asked| std::mem::take(&mut asked.0))
+            .max()
+            .unwrap_or_default();
+        if asked == SaveNow::No {
             return;
         }
         for planet in &mut self.planets {
             if let Some(mut save) = planet.app.world_mut().get_resource_mut::<SaveNow>() {
-                save.0 = true;
+                save.ask(asked);
             }
         }
     }

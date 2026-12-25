@@ -199,7 +199,7 @@ fn an_older_file_never_lands_on_a_newer_one() {
     std::fs::remove_dir(&blocked).unwrap();
     run_more(&mut app, "hold Digit4 1\nwait 2");
     // Only on this planet, so nothing else has the other write.
-    server(&mut app).resource_mut::<SaveNow>().0 = true;
+    *server(&mut app).resource_mut::<SaveNow>() = SaveNow::Now;
     run_more(&mut app, "wait 2");
     finish_saving(&mut app);
     let slot = || file::read(&folder, id).unwrap().unwrap().active_slot;
@@ -225,12 +225,11 @@ fn a_planet_left_is_saved_with_the_player() {
     assert_eq!(planet_of_player(&app), MASSES);
     let content = server_world(&app).resource::<Content>().clone();
     let (chunk, local) = ChunkCoord::split(at);
-    let [x, y, z] = local.to_array().map(|n| n as usize);
     // As the game would find it, had it been killed now.
     let saved = WorldStore::new(Some(&planet_folder(&folder, HOME)), &content);
     let (saved, _) = saved.load(chunk.0).expect("the chunk was saved");
     assert_eq!(
-        saved.get(x, y, z),
+        saved.at(local),
         content.default_state("fixture:lamp").unwrap()
     );
 }

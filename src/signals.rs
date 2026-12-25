@@ -2,7 +2,9 @@
 //! `docker stop`, logging out) and `SIGHUP` (the terminal closing) exit the
 //! app as the game's own ways out do, so the world is saved. Without this
 //! they end the process at once, losing what changed since the last
-//! autosave. Ctrl-C (`SIGINT`) is Bevy's `TerminalCtrlCHandlerPlugin`'s.
+//! autosave. Ctrl-C (`SIGINT`) is Bevy's `TerminalCtrlCHandlerPlugin`'s,
+//! whose `ctrlc` could take these too (its `termination` feature), but would
+//! have `nohup` no longer keep a server going.
 //!
 //! Asking again while it saves changes nothing: `SIGKILL` is there for
 //! those who won't wait.
@@ -63,10 +65,20 @@ mod unix {
         if !ignores_hangups() {
             heard.push(Signal::Hup);
         }
-        let mut signals = Signals::new(heard)?;
+        let (started, starting) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("signals".into())
             .spawn(move || {
+                // Here, so that without the thread the signals still end the
+                // process, rather than go unheard.
+                let mut signals = match Signals::new(heard) {
+                    Ok(signals) => signals,
+                    Err(error) => {
+                        let _ = started.send(Err(error));
+                        return;
+                    }
+                };
+                let _ = started.send(Ok(()));
                 smol::block_on(async {
                     while let Some(Ok(signal)) = signals.next().await {
                         if !asked.swap(true, Ordering::Relaxed) {
@@ -75,7 +87,9 @@ mod unix {
                     }
                 });
             })?;
-        Ok(())
+        starting
+            .recv()
+            .unwrap_or_else(|error| Err(io::Error::other(error)))
     }
 
     /// Whether the process was started with `SIGHUP` ignored (by `nohup`),
@@ -92,9 +106,17 @@ mod unix {
     }
 }
 
+/// Held by tests that send the process signals, and those with apps that one
+/// would stop too early: with `cargo test` they all share it.
+#[cfg(test)]
+pub(crate) static SIGNALLED: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(all(test, unix))]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::{
+        sync::PoisonError,
+        time::{Duration, Instant},
+    };
 
     use rustix::process::{Signal, getpid, kill_process};
 
@@ -103,6 +125,7 @@ mod tests {
     /// Either signal exits the app, rather than ending the process.
     #[test]
     fn signals_exit_the_app() {
+        let _signalled = SIGNALLED.lock().unwrap_or_else(PoisonError::into_inner);
         let mut heard = vec![Signal::TERM];
         if !unix::ignores_hangups() {
             heard.push(Signal::HUP);
@@ -120,6 +143,24 @@ mod tests {
                 app.update();
             }
             assert_eq!(app.should_exit(), Some(AppExit::Success));
+        }
+    }
+
+    /// A process started by `nohup`, which has `SIGHUP` ignored, is seen to
+    /// be.
+    #[test]
+    #[expect(unsafe_code, reason = "no safe way to ignore a signal")]
+    fn an_ignored_hangup_is_seen() {
+        let _signalled = SIGNALLED.lock().unwrap_or_else(PoisonError::into_inner);
+        // SAFETY: neither action is a handler of this test's: one ignores the
+        // signal, and the other is what was there before.
+        unsafe {
+            let before = libc::signal(libc::SIGHUP, libc::SIG_IGN);
+            let ignored = unix::ignores_hangups();
+            libc::signal(libc::SIGHUP, libc::SIG_DFL);
+            let heard = !unix::ignores_hangups();
+            libc::signal(libc::SIGHUP, before);
+            assert!(ignored && heard);
         }
     }
 }

@@ -36,8 +36,8 @@
 //! A chunk is saved when it unloads, if it was edited or has never been
 //! saved (so the world stays as it was first generated, even if the terrain
 //! generator changes); edited chunks are also saved every
-//! [`StreamingSettings::autosave_seconds`], and everything is saved when the
-//! game exits. Saved chunks are written to disk in the background by
+//! [`StreamingSettings::autosave_seconds`] and soon after a player leaves
+//! ([`SaveNow`]), and everything is saved when the game exits. Saved chunks are written to disk in the background by
 //! [`WorldStore::flush`].
 //!
 //! Before chunks are saved, [`ChunksSaving`] says which (the ones
@@ -208,11 +208,29 @@ pub fn save_failure(world: &World) -> Option<SaveFailure> {
     (store.and_then(|store| store.failure())).or_else(|| files?.failure())
 }
 
-/// Save now rather than at the next autosave: the `save` command, and a
-/// player who leaves, so what they did to the world is on the disk with
-/// them. Cleared once it's done, which waits for a save under way.
-#[derive(Resource, Debug, Clone, Copy, Default)]
-pub struct SaveNow(pub bool);
+/// Whether to save before the next autosave is due. Cleared once a save
+/// starts, which waits for one under way to be written.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SaveNow {
+    #[default]
+    No,
+    /// At least [`SECONDS_BETWEEN_SAVES`] after the last: a player left, for
+    /// good or for another planet.
+    Soon,
+    /// The `save` command.
+    Now,
+}
+
+impl SaveNow {
+    /// Asks for a save by `when`, or sooner if one's asked for already.
+    pub fn ask(&mut self, when: Self) {
+        *self = (*self).max(when);
+    }
+}
+
+/// The least time between saves that players leaving ask for, so that those
+/// who come and go can't have the server do nothing but save.
+pub const SECONDS_BETWEEN_SAVES: f32 = 5.0;
 
 /// Which chunks are saved this frame, worked out before they are, for the
 /// systems in [`BeforeChunkSave`].
@@ -221,9 +239,10 @@ pub struct ChunksSaving {
     /// The chunks that unload (and are saved) this frame, by coordinate.
     pub unloading: Vec<IVec3>,
     /// Whether the loaded chunks are saved this frame too: an autosave
-    /// (the edited ones) or the game exiting (all of them). The players,
-    /// and all else the world keeps, are saved then too and at no other
-    /// time, so what moved from one to the other is in just one.
+    /// (the edited ones) or the game exiting (all of them). What else the
+    /// world keeps that items move to and from (its players, its scripts'
+    /// `storage`) is saved in the same frames and no others, so what moved
+    /// from one to the other is in just one.
     pub loaded: bool,
 }
 
@@ -979,11 +998,15 @@ pub(crate) fn plan_saves(
     unloading.truncate(unloads);
     unloading.sort_by_key(|c| c.to_array());
     chunks.since_save += time.delta_secs();
-    let autosave =
-        (chunks.since_save >= settings.autosave_seconds || save_now.0) && chunks.flush.is_none();
+    let due = match *save_now {
+        SaveNow::No => settings.autosave_seconds,
+        SaveNow::Soon => settings.autosave_seconds.min(SECONDS_BETWEEN_SAVES),
+        SaveNow::Now => 0.0,
+    };
+    let autosave = chunks.since_save >= due && chunks.flush.is_none();
     if autosave {
         chunks.since_save = 0.0;
-        save_now.0 = false;
+        *save_now = SaveNow::No;
     }
     *saving = ChunksSaving {
         unloading,
@@ -1265,7 +1288,7 @@ fn save_on_exit(
 /// files.
 #[cfg(any(test, feature = "test-support"))]
 pub fn is_saving(world: &World) -> bool {
-    is_writing(world) || world.resource::<SaveNow>().0
+    is_writing(world) || *world.resource::<SaveNow>() != SaveNow::No
 }
 
 /// Blocks until every chunk load started so far has finished, so the

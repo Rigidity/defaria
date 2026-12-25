@@ -3,7 +3,7 @@
 //! for the disk, which takes milliseconds to say that a file is safe.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -40,6 +40,8 @@ struct Shared {
 #[derive(Debug, Default)]
 struct Waiting {
     files: BTreeMap<PathBuf, Arc<[u8]>>,
+    /// Those no flush writes yet ([`WorldFiles::hold`]).
+    held: BTreeSet<PathBuf>,
     /// Some were put since a flush last took them all.
     new: bool,
     /// A flush on another thread hasn't finished, or begun.
@@ -68,7 +70,30 @@ impl WorldFiles {
     pub fn put(&self, path: PathBuf, text: String) {
         {
             let mut waiting = self.waiting();
+            waiting.held.remove(&path);
             waiting.files.insert(path, text.into_bytes().into());
+            waiting.new = true;
+        }
+        if self.0.at_once {
+            self.flush();
+        }
+    }
+
+    /// Has the file at `path` hold `text`, as [`put`](Self::put) does, but
+    /// not written until it's [`release`](Self::release)d, or put again.
+    pub fn hold(&self, path: PathBuf, text: String) {
+        let mut waiting = self.waiting();
+        waiting.held.insert(path.clone());
+        waiting.files.insert(path, text.into_bytes().into());
+    }
+
+    /// Has the file at `path` written, if it's [held](Self::hold).
+    pub fn release(&self, path: &Path) {
+        {
+            let mut waiting = self.waiting();
+            if !waiting.held.remove(path) {
+                return;
+            }
             waiting.new = true;
         }
         if self.0.at_once {
@@ -79,9 +104,16 @@ impl WorldFiles {
     /// [`put`](Self::put)s `value` as JSON5, under a comment saying what
     /// the file is, `about`.
     pub fn put_json5(&self, path: PathBuf, about: &str, value: &impl Serialize) {
-        match json5::to_string(value) {
-            Ok(text) => self.put(path, format!("// {about}\n{text}\n")),
-            Err(error) => error!("can't write {}: {error}", path.display()),
+        if let Some(text) = json5(&path, about, value) {
+            self.put(path, text);
+        }
+    }
+
+    /// [`hold`](Self::hold)s `value` as [`put_json5`](Self::put_json5) puts
+    /// it.
+    pub fn hold_json5(&self, path: PathBuf, about: &str, value: &impl Serialize) {
+        if let Some(text) = json5(&path, about, value) {
+            self.hold(path, text);
         }
     }
 
@@ -97,7 +129,7 @@ impl WorldFiles {
     }
 
     /// Whether any put are still to be written, but for those that couldn't
-    /// be, which wait for more to be put.
+    /// be, which wait for more to be put, and those held.
     pub fn is_writing(&self) -> bool {
         let waiting = self.waiting();
         waiting.new || waiting.in_background
@@ -127,8 +159,8 @@ impl WorldFiles {
         IoTaskPool::get().spawn(flush).detach();
     }
 
-    /// Writes the files waiting, each safely on the disk before it replaces
-    /// the old one, and those put meanwhile.
+    /// Writes the files waiting, but those held, each safely on the disk
+    /// before it replaces the old one, and those put meanwhile.
     pub fn flush(&self) {
         self.flush_with(|_| {});
     }
@@ -140,7 +172,9 @@ impl WorldFiles {
             let files = {
                 let mut waiting = self.waiting();
                 waiting.new = false;
-                waiting.files.clone()
+                let mut files = waiting.files.clone();
+                files.retain(|path, _| !waiting.held.contains(path));
+                files
             };
             let start = std::time::Instant::now();
             let count = files.len();
@@ -172,6 +206,18 @@ impl WorldFiles {
     /// What the last flush couldn't write, if there was anything.
     pub fn failure(&self) -> Option<SaveFailure> {
         self.waiting().failure.clone()
+    }
+}
+
+/// `value` as JSON5, to go in `path`, under a comment saying what the file
+/// is, `about`; `None`, which is logged, if it can't be.
+fn json5(path: &Path, about: &str, value: &impl Serialize) -> Option<String> {
+    match json5::to_string(value) {
+        Ok(text) => Some(format!("// {about}\n{text}\n")),
+        Err(error) => {
+            error!("can't write {}: {error}", path.display());
+            None
+        }
     }
 }
 
@@ -269,6 +315,32 @@ mod tests {
         assert_eq!(read(&a), Some("new".into()));
         assert_eq!(files.failure(), None);
         assert!(!files.is_waiting_in(&folder));
+    }
+
+    /// A held file is read as it is, but written only once it's released, or
+    /// put again, which a release after leaves alone.
+    #[test]
+    fn a_held_file_waits_to_be_released() {
+        let folder = temp_folder("world-files-held");
+        let (a, b) = (folder.join("a"), folder.join("b"));
+        let files = WorldFiles::default();
+        files.put(a.clone(), "old".into());
+        files.flush();
+        files.hold(a.clone(), "new".into());
+        files.hold(b.clone(), "b".into());
+        assert!(!files.is_writing());
+        files.flush();
+        assert_eq!((read(&a), read(&b)), (Some("old".into()), None));
+        assert_eq!(files.read(&a).unwrap(), "new");
+        files.release(&a);
+        assert!(files.is_writing());
+        files.flush();
+        assert_eq!((read(&a), read(&b)), (Some("new".into()), None));
+        files.put(b.clone(), "newer".into());
+        files.flush();
+        files.release(&b);
+        assert!(!files.is_writing() && !files.is_waiting_in(&folder));
+        assert_eq!(read(&b), Some("newer".into()));
     }
 
     /// A file put again as it's written is written again, by the same

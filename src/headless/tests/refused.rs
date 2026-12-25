@@ -2,7 +2,10 @@
 //! all load: refused with a reason and nothing written, warned about, and
 //! what's missing kept until it's back.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::PoisonError,
+};
 
 use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use defaria_client::{
@@ -25,7 +28,10 @@ use defaria_core::{
     testing::temp_folder,
     world::{VoxelBlock, Voxels},
 };
-use defaria_server::{block_entity::BlockEntities, dropped_item::DroppedItem, server::Connection};
+use defaria_server::{
+    block_entity::BlockEntities, dropped_item::DroppedItem, server::Connection,
+    streaming::is_saving,
+};
 
 use super::{
     menus::{click, count, page, state},
@@ -246,6 +252,7 @@ fn a_dedicated_server_refuses_a_world_it_cant_open() {
 /// exits with an error.
 #[test]
 fn a_dedicated_server_that_cant_save_exits_with_an_error() {
+    let _signalled = (crate::signals::SIGNALLED.lock()).unwrap_or_else(PoisonError::into_inner);
     let folder = temp_folder("unsaved-dedicated");
     let (mut planets, _listener) = dedicated::start(DedicatedSettings {
         port: Some(0),
@@ -269,11 +276,12 @@ fn a_dedicated_server_that_cant_save_exits_with_an_error() {
 }
 
 /// A dedicated server sent `SIGTERM`, as `docker stop` and `systemctl stop`
-/// do, exits as `/stop` has it, which saves the world.
+/// do, exits as `/stop` has it, with the world saved.
 #[cfg(unix)]
 #[test]
 fn a_dedicated_server_exits_when_the_system_asks() {
     use rustix::process::{Signal, getpid, kill_process};
+    let _signalled = (crate::signals::SIGNALLED.lock()).unwrap_or_else(PoisonError::into_inner);
     let folder = temp_folder("dedicated-sigterm");
     let (mut planets, _listener) = dedicated::start(DedicatedSettings {
         port: Some(0),
@@ -285,13 +293,22 @@ fn a_dedicated_server_exits_when_the_system_asks() {
     })
     .unwrap();
     planets.update(None);
-    kill_process(getpid(), Signal::TERM).unwrap();
     let start = std::time::Instant::now();
+    let on_time = || assert!(start.elapsed().as_secs() < 60, "it never stopped");
+    // What it wrote as it opened isn't what's looked for.
+    while is_saving(planets.app(HOME).unwrap().world()) {
+        on_time();
+        planets.update(None);
+    }
+    let saved = folder.join(WORLD_FILE);
+    std::fs::remove_file(&saved).unwrap();
+    kill_process(getpid(), Signal::TERM).unwrap();
     while planets.should_exit().is_none() {
-        assert!(start.elapsed().as_secs() < 60, "it never stopped");
+        on_time();
         planets.update(None);
     }
     assert_eq!(planets.should_exit(), Some(AppExit::Success));
+    assert!(saved.exists(), "saved again");
 }
 
 /// Going to a planet that can't be opened leaves the player where they

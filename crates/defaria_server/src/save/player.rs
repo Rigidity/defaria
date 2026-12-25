@@ -9,7 +9,10 @@
 //! chunks, since an `ItemState`'s number changes whenever a mod adds,
 //! removes or reorders items.
 
-use std::{io, path::Path};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -36,7 +39,7 @@ pub const PLAYER_FORMAT: u32 = 14;
 pub const PLAYERS_DIR: &str = "players";
 
 /// Where player `id`'s file is, in the world in `folder`.
-pub fn path(folder: &Path, id: PlayerId) -> std::path::PathBuf {
+pub fn path(folder: &Path, id: PlayerId) -> PathBuf {
     folder.join(PLAYERS_DIR).join(format!("{id}.json5"))
 }
 
@@ -205,13 +208,20 @@ fn parse(path: &Path, text: io::Result<String>) -> Result<Option<PlayerFile>, St
     Ok(Some(file))
 }
 
+/// What a player's file says it is.
+const ABOUT: &str = "A player in a Defaria world; see docs/world-format.md.";
+
 /// Writes player `id`'s file in the world in `folder`, with `files`.
 pub fn write(files: &WorldFiles, folder: &Path, id: PlayerId, file: &PlayerFile) {
-    files.put_json5(
-        path(folder, id),
-        "A player in a Defaria world; see docs/world-format.md.",
-        file,
-    );
+    files.put_json5(path(folder, id), ABOUT, file);
+}
+
+/// [`write`]s it once what's at the path returned is released
+/// ([`WorldFiles::hold`]).
+pub fn hold(files: &WorldFiles, folder: &Path, id: PlayerId, file: &PlayerFile) -> PathBuf {
+    let path = path(folder, id);
+    files.hold_json5(path.clone(), ABOUT, file);
+    path
 }
 
 #[cfg(test)]

@@ -424,10 +424,10 @@ fn execute(
         ServerCommand::Weather(None) => crate::weather::report(world),
         ServerCommand::Weather(Some((rain, seconds))) => crate::weather::set(world, rain, seconds)?,
         ServerCommand::Save => {
-            world.resource_mut::<SaveNow>().0 = true;
+            world.resource_mut::<SaveNow>().ask(SaveNow::Now);
             if let Some(mut everywhere) = world.get_resource_mut::<crate::planet::SaveEverywhere>()
             {
-                everywhere.0 = true;
+                everywhere.0.ask(SaveNow::Now);
             }
             "saving the world".into()
         }
