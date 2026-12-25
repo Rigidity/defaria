@@ -393,13 +393,6 @@ impl<'a> Air<'a> {
             return Vec::new();
         }
         let pilot = [head, seat];
-        let touching = |gaps: &Gaps| -> usize {
-            (gaps.iter())
-                .map(|&gap| IVec3::from(gap))
-                .filter(|&gap| self.space.contains(gap))
-                .map(|gap| self.touching(gap))
-                .sum()
-        };
         // Three, as in a wide hole in a wall with no corner post: what's
         // over and under it, and the wall across the cabin.
         let mut best = self.closing(3, pilot, &Gaps::new());
@@ -417,11 +410,7 @@ impl<'a> Air<'a> {
                 continue;
             }
             let gaps = self.closing(3, pilot, &walls);
-            // As many can be a hole in a floor or what's under it, which
-            // touches far less of the ship.
-            if gaps.len() < best.len()
-                || (gaps.len() == best.len() && touching(&gaps) >= (3 * touching(&best)).max(1))
-            {
+            if gaps.len() < best.len() {
                 best = gaps;
             }
         }
