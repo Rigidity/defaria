@@ -1733,7 +1733,7 @@ fn random_edits_above_whats_loaded_under_the_surface_tracker_keep_the_light_righ
     let size = IVec3::new(2, 3, 2);
     let all = coords(size);
     let table = TestWorld::table();
-    for seed in 1..10u64 {
+    for seed in 1..20u64 {
         let mut rng = Rng((seed * 0x9E37_79B9) | 1);
         let fill = random_block(seed);
         let store = Arc::new(WorldStore::new(None, fixture()));
@@ -1790,10 +1790,17 @@ fn random_edits_above_whats_loaded_under_the_surface_tracker_keep_the_light_righ
                     moved(&world, &mut queue, change.into_iter().collect());
                 }
             }
-            if rng.below(2) == 0 {
-                continue;
-            }
-            world.run(&mut queue);
+            // Often the light has done only some of its work, or none, by the
+            // next change.
+            match rng.below(4) {
+                0 => continue,
+                1 => {
+                    let budget = [1, 50, 500, 5000][rng.below(4) as usize];
+                    world.run_some(&mut queue, budget, &[]);
+                    continue;
+                }
+                _ => world.run(&mut queue),
+            };
             let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 world.assert_matches_reference()
             }));
@@ -1959,4 +1966,38 @@ fn measure_loading_and_unloading() {
             queued / chunks.len()
         );
     }
+}
+
+/// The sky let into a covered column and shut out again before its light
+/// is worked out, as when a roof far above is broken and mended while the
+/// light is busy with a big edit, leaves it dark.
+#[test]
+fn a_column_opened_and_covered_again_before_the_light_runs_stays_dark() {
+    use crate::light::{
+        queue_moved_top,
+        surface::{Leaf, SurfaceTracker},
+    };
+    use crate::save::WorldStore;
+    let store = Arc::new(WorldStore::new(None, fixture()));
+    let tracker = SurfaceTracker::new(store, None, Arc::new(TestWorld::table()));
+    let tracker = Arc::new(tracker);
+    let mut world = TestWorld {
+        chunks: default(),
+        sky: tracker.clone(),
+    };
+    let mut queue = LightQueue::default();
+    let loaded: std::collections::BTreeSet<i32> = [0].into_iter().collect();
+    let roof = |height: u8| tracker.set_leaf(IVec3::new(0, 5, 0), Leaf::Uniform(height));
+    roof(16);
+    world.load(&mut queue, IVec3::ZERO, |_| BlockState::AIR);
+    world.run(&mut queue);
+    for height in [0, 16] {
+        for moved in roof(height) {
+            queue_moved_top(moved, Some(&loaded), &*tracker, &mut queue);
+        }
+        assert!(!queue.is_empty(), "{height}");
+    }
+    world.run(&mut queue);
+    assert_eq!(world.light(IVec3::new(8, 8, 8)).sky(), 0);
+    world.assert_matches_reference();
 }

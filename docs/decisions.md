@@ -2463,8 +2463,9 @@ whole edit was relit in its own frame.
   the rest for the next frame. Work left over can be out of date by
   then, as edits come in between: light stepping into a chunk from the
   next is worked out again from the voxel it comes from
-  (`retake_from_neighbours`, for additions marked `CARRIED`), and a
-  source's light from the block there now.
+  (`retake_from_neighbours`, for additions marked `CARRIED`), a source's
+  light from the block there now, and sky light from above the loaded
+  chunks (`OUTSIDE`) is spread only where the sky still shines.
 - A chunk's changed light is sent (marked changed) only once no work is
   queued near it, and only with every unsettled chunk around it, so a
   mesh is never drawn against a neighbour's half-done light. That's
