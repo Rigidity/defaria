@@ -75,8 +75,9 @@ const CLOCK_EVERY: u64 = 16;
 /// can't catch its way past the budget with `pcall`.
 ///
 /// Library functions (`table.sort`, `string.rep`) do any amount of work
-/// in one step, so every [`CLOCK_EVERY`] steps it also checks the call
-/// hasn't run past its time limit, and stops it the same way if it has.
+/// in one step, so once [`CLOCK_EVERY`] steps have gone by since it last
+/// did (however many at a time, see [`charge_steps`]) it also checks the
+/// call hasn't run past its time limit, and stops it the same way if it has.
 #[derive(Debug, Default)]
 pub(super) struct Meter {
     remaining: AtomicU64,
@@ -84,6 +85,8 @@ pub(super) struct Meter {
     overran: AtomicBool,
     /// How long a call may take.
     time_limit: Duration,
+    /// The steps that remained when it last looked at the clock.
+    looked: AtomicU64,
     /// When the call started.
     started: Mutex<Option<Instant>>,
     out_of_time: AtomicBool,
@@ -105,6 +108,7 @@ impl Meter {
     pub(super) fn start(&self, budget: u64) {
         self.budget.store(budget, Ordering::Relaxed);
         self.remaining.store(budget, Ordering::Relaxed);
+        self.looked.store(budget, Ordering::Relaxed);
         self.overran.store(false, Ordering::Relaxed);
         self.out_of_time.store(false, Ordering::Relaxed);
         self.logged.store(0, Ordering::Relaxed);
@@ -128,14 +132,20 @@ impl Meter {
     }
 
     /// Whether the call has run past its time limit, looking at the clock
-    /// only every [`CLOCK_EVERY`] steps.
+    /// only once [`CLOCK_EVERY`] steps have gone by since it last did.
     fn late(&self, remaining: u64) -> bool {
         if self.out_of_time.load(Ordering::Relaxed) {
             return true;
         }
-        if !remaining.is_multiple_of(CLOCK_EVERY) {
+        if self
+            .looked
+            .load(Ordering::Relaxed)
+            .saturating_sub(remaining)
+            < CLOCK_EVERY
+        {
             return false;
         }
+        self.looked.store(remaining, Ordering::Relaxed);
         let started = *self.started.lock().unwrap_or_else(|e| e.into_inner());
         let late = started.is_some_and(|started| started.elapsed() > self.time_limit);
         if late {

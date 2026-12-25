@@ -25,3 +25,10 @@ function on_sort()
 		table.sort(big, nil)
 	end
 end
+
+-- Has the engine do slow work, charged as many steps at once, for ever.
+function on_work(work)
+	while true do
+		work()
+	end
+end
