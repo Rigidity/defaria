@@ -18,7 +18,7 @@ use crate::{
     block_entity::BlockEntityPlugin,
     server::PlayerInputs,
     stats::{StatsPlugin, set_health},
-    testing::{HOME, move_loader, world_app},
+    testing::{HOME, move_loader, planet_folder, world_app},
 };
 
 /// The floor of the tests' column of air, around [`HOME`].
@@ -576,5 +576,94 @@ mod spot {
             .run_system_once(move |voxels: Voxels| grave_spot(&content, &voxels, feet))
             .unwrap();
         assert_eq!(spot, Some(feet));
+    }
+}
+
+/// Who a gravestone's is, which their client is told.
+mod theirs {
+    use super::*;
+    use crate::grave::owners::{GRAVES_FILE, Graves};
+    use defaria_core::identity::PlayerId;
+
+    const ADA: PlayerId = PlayerId([1; 32]);
+    const BOB: PlayerId = PlayerId([2; 32]);
+
+    fn known_player(app: &mut App, id: PlayerId, items: &[ItemStack]) -> (Entity, ClientLink) {
+        let (player, client) = spawn_player(app, ABOVE, items);
+        app.world_mut().entity_mut(player).insert(id);
+        app.update();
+        (player, client)
+    }
+
+    /// The last word a client had of its gravestones.
+    fn told(client: &mut ClientLink) -> Option<Vec<IVec3>> {
+        (client.receive().into_iter())
+            .rev()
+            .find_map(|message| match message {
+                ServerMessage::Graves(graves) => Some(graves),
+                _ => None,
+            })
+    }
+
+    /// Only the player who died is told, until anyone empties it.
+    #[test]
+    fn until_its_emptied() {
+        let mut app = app(None);
+        let (ada, mut adas) = known_player(&mut app, ADA, &carried());
+        let (bob, mut bobs) = known_player(&mut app, BOB, &[]);
+        assert_eq!(told(&mut adas), Some(vec![]));
+        assert_eq!(told(&mut bobs), Some(vec![]));
+        kill(&mut app, ada);
+        assert_eq!(told(&mut adas), Some(vec![GRAVE]));
+        assert_eq!(told(&mut bobs), None);
+        use_grave(&mut app, bob, GRAVE);
+        assert_eq!(get(&mut app, GRAVE), Some(BlockState::AIR));
+        assert_eq!(told(&mut adas), Some(vec![]));
+        assert_eq!(told(&mut bobs), None);
+    }
+
+    /// The planet remembers it with its chunk unloaded, and when it's
+    /// opened again, before the chunk's there.
+    #[test]
+    fn while_nobodys_near_and_when_the_worlds_opened_again() {
+        let folder = temp_folder("graves");
+        let mut world = app(Some(&folder));
+        let (ada, _client) = known_player(&mut world, ADA, &carried());
+        kill(&mut world, ada);
+        assert_eq!(world.world().resource::<Graves>().of(ADA), [GRAVE]);
+        // Ada leaves, and nobody's near.
+        world.world_mut().despawn(ada);
+        move_loader(&mut world, HOME + Vec3::X * 2000.0);
+        assert_eq!(get(&mut world, GRAVE), None, "unloaded");
+        assert_eq!(world.world().resource::<Graves>().of(ADA), [GRAVE]);
+        world.world_mut().write_message(AppExit::Success);
+        world.update();
+        drop(world);
+        let text = std::fs::read_to_string(planet_folder(&folder).join(GRAVES_FILE)).unwrap();
+        assert!(text.contains(&ADA.to_string()), "{text}");
+
+        let again = world_app(fixture().clone())
+            .plugins((BlockEntityPlugin, UseActionPlugin, StatsPlugin, GravePlugin))
+            .folder(Some(&folder))
+            .build();
+        assert_eq!(again.world().resource::<Graves>().of(ADA), [GRAVE]);
+    }
+
+    /// One the file has that isn't in the world is forgotten as its chunk
+    /// loads.
+    #[test]
+    fn but_not_one_that_isnt_there() {
+        let folder = temp_folder("graves-gone");
+        let far = IVec3::new(100_000, 40, 0);
+        let text = format!(
+            "{{ format: 1, graves: [{{ at: {:?}, player: \"{ADA}\" }}, {{ at: {:?}, player: \"{ADA}\" }}] }}",
+            GRAVE.to_array(),
+            far.to_array(),
+        );
+        let planet = planet_folder(&folder);
+        std::fs::create_dir_all(&planet).unwrap();
+        std::fs::write(planet.join(GRAVES_FILE), text).unwrap();
+        let app = app(Some(&folder));
+        assert_eq!(app.world().resource::<Graves>().of(ADA), [far]);
     }
 }

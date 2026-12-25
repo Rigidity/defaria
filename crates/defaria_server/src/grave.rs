@@ -18,6 +18,11 @@
 //!   in, anyone's, and the rest stays. Once it's empty, it's gone.
 //!   It can't be mined (a `grave` is `mineable: false`), which would lose
 //!   what it holds.
+//! - **Finding it:** the planet remembers whose each is ([`owners`]), and
+//!   the player's client marks theirs on the map and in the world until
+//!   it's gone.
+
+pub mod owners;
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
@@ -32,15 +37,18 @@ use defaria_core::{
     chat::{ChatKind, ChatLine},
     content::{BlockState, Content, FULL_FLUID, with_article},
     game_mode::GameMode,
+    identity::PlayerId,
     inventory::{
         Inventory,
         saved::{load_stack, save_stack},
     },
     net::ServerMessage,
     physics::Body,
+    save::WorldFiles,
     use_action::{UseAction, UseStep},
     world::Voxels,
 };
+use owners::Graves;
 
 /// How far above where a player died a gravestone looks for room, if
 /// they died inside blocks.
@@ -54,9 +62,15 @@ pub struct GravePlugin;
 impl Plugin for GravePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<NewGraves>()
+            .init_resource::<Graves>()
+            .init_resource::<WorldFiles>()
             .register_type::<GraveItems>()
             .register_block_entity_part::<GraveItems>()
             .add_observer(fill_grave)
+            .add_observer(owners::forget_emptied)
+            .add_observer(owners::check_remembered)
+            // After the world has opened (its folder is known).
+            .add_systems(PostStartup, owners::open_graves)
             .add_systems(
                 Update,
                 (
@@ -65,6 +79,8 @@ impl Plugin for GravePlugin {
                     // (and filled) this frame.
                     make_graves.after(StatSystems).before(BlockEntitySystems),
                     take_from_graves.in_set(UseStep::Screen),
+                    // An emptied one's goes with its block entity.
+                    owners::send_graves.after(BlockEntitySystems),
                 ),
             );
     }
@@ -178,12 +194,14 @@ fn make_graves(
     content: Res<Content>,
     mut voxels: Voxels,
     mut new_graves: ResMut<NewGraves>,
+    mut graves: ResMut<Graves>,
     mut players: Query<(
         &Body,
         &mut Inventory,
         Option<&mut CraftingQueue>,
         Option<&GameMode>,
         Option<&Name>,
+        Option<&PlayerId>,
         Option<&mut Connection>,
     )>,
 ) {
@@ -192,7 +210,7 @@ fn make_graves(
         return;
     };
     for &PlayerDied { player } in died.read() {
-        let Ok((body, mut inventory, queue, mode, name, connection)) = players.get_mut(player)
+        let Ok((body, mut inventory, queue, mode, name, id, connection)) = players.get_mut(player)
         else {
             continue;
         };
@@ -217,6 +235,9 @@ fn make_graves(
             continue;
         };
         info!("{name}'s gravestone is at {pos}");
+        if let Some(&id) = id {
+            graves.remember(pos, id);
+        }
         if let Some(mut connection) = connection {
             connection.send(ServerMessage::Chat(ChatLine {
                 kind: ChatKind::Notice,

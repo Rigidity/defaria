@@ -28,6 +28,7 @@ world/
       planet.json5     the planet's id, sea balance and weather
       loaders.json5    where its chunk loader blocks are
       built.json5      the chunks blocks have changed in, for distant land
+      graves.json5     whose gravestones are where
       conduits.json5   every conduit of its networks, and their fluid
       regions/
         r.0.0.0.dfr    chunks 0..16 on every axis
@@ -239,6 +240,30 @@ defines, which stays in the file but loads nothing until one does; if its block 
 now, the file takes the block's. A file the server can't read, or of a
 newer format, loads no loaders, and is written over once one is placed
 or broken. The code is in `crates/defaria_server/src/loader_block.rs`.
+
+## `planets/<planet>/graves.json5`
+
+Whose gravestones are where on the planet, so each player's client can
+mark theirs (`ServerMessage::Graves`) with their chunks not loaded.
+There's no file until someone dies there and leaves one. It's written as
+one is made and as one goes, emptied by anyone.
+
+```json5
+{
+  format: 1,          // this file's format
+  graves: [
+    // Its voxel, and the id of the player who died.
+    { at: [24, 40, 24], player: "3f9a…c2" },
+  ],
+}
+```
+
+When a listed gravestone's chunk loads and it isn't there, it's dropped
+from the file, unless a block no loaded mod defines is kept there. What
+it holds is in its chunk (the `grave` part below), so losing this file
+loses only the markers. One the server can't read, or of another format,
+is reported and written over the next time someone dies. The code is in
+`crates/defaria_server/src/grave/owners.rs`.
 
 ## `planets/<planet>/conduits.json5`
 

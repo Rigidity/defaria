@@ -176,6 +176,8 @@ pub struct Connection {
     /// The client's been told its chunks are of this planet
     /// ([`ServerMessage::ChunksOf`]).
     told_visit: bool,
+    /// The player's gravestones as last sent ([`ServerMessage::Graves`]).
+    pub(crate) graves: Option<Vec<IVec3>>,
     /// The player's been told that the world can't be saved, and not yet
     /// that it can again (`warnings`).
     pub(crate) told_unsaved: bool,
@@ -223,6 +225,7 @@ impl Connection {
             hand: 0,
             visit: 0,
             told_visit: false,
+            graves: None,
             told_unsaved: false,
             machine: None,
             settled: None,

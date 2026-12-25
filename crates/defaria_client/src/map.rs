@@ -13,14 +13,17 @@
 //! - Anything shows it with a [`MapView`] ([`draw`]): the [`minimap`], and
 //!   the map [`screen`] (M).
 //! - On it are the places the player has marked ([`waypoints`]), which
-//!   show in the world too ([`markers`]).
+//!   show in the world too ([`markers`]), and their gravestones
+//!   ([`graves`]).
 //!
-//! It shows land and what the player marks: it doesn't point out what's
-//! on the land, which players are to find for themselves.
+//! It shows land, what the player marks and what they left behind: it
+//! doesn't point out what's on the land, which players are to find for
+//! themselves.
 
 pub mod distant;
 pub mod draw;
 pub mod explore;
+pub mod graves;
 pub mod markers;
 pub mod minimap;
 pub mod screen;
@@ -52,6 +55,7 @@ use crate::{
 use distant::DistantMap;
 use draw::{MapImages, MapView};
 use explore::Exploring;
+use graves::Graves;
 use store::WorldMap;
 use waypoints::Waypoints;
 
@@ -75,7 +79,7 @@ impl Plugin for MapPlugin {
             .register_type::<minimap::PlayerArrow>()
             .register_type::<draw::OnMap>()
             .register_type::<draw::HeldAtEdge>()
-            .register_type::<markers::WaypointMarker>()
+            .register_type::<markers::Marker>()
             .register_type::<markers::InWorld>()
             .register_type::<waypoint_editor::WaypointEditor>()
             .register_type::<screen::MapScreen>()
@@ -89,6 +93,7 @@ impl Plugin for MapPlugin {
             .init_resource::<DistantMap>()
             .init_resource::<screen::MapZoom>()
             .init_resource::<Waypoints>()
+            .init_resource::<Graves>()
             .add_systems(
                 Startup,
                 (minimap::spawn_minimap, markers::spawn_world_markers),
@@ -100,6 +105,7 @@ impl Plugin for MapPlugin {
                     screen::close_on_another_planet,
                     explore::note_chunks,
                     distant::note_distant_land,
+                    graves::note_graves,
                 )
                     .chain()
                     .after(ReceiveSystems),
@@ -220,9 +226,11 @@ fn close_the_map(
     mut exploring: ResMut<Exploring>,
     mut distant: ResMut<DistantMap>,
     mut waypoints: ResMut<Waypoints>,
+    mut graves: ResMut<Graves>,
 ) {
     map.save_now();
     *waypoints = Waypoints::default();
+    *graves = Graves::default();
     *map = WorldMap::default();
     of.0 = None;
     images.forget();

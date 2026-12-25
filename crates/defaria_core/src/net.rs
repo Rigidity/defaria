@@ -326,6 +326,9 @@ pub enum ServerMessage {
     /// The clues the player has found (`clue`): as it joins, and when
     /// they change.
     Clues(crate::clue::ClueLog),
+    /// Where the player's gravestones are on the planet (`grave`): as they
+    /// come to it, and when one's made or gone.
+    Graves(Vec<IVec3>),
     /// The player read a block that holds clue `id` (found just now or
     /// before): the client opens the journal at it.
     ReadClue(String),
@@ -985,6 +988,7 @@ mod tests {
                 done: ["fixture:waystone".to_string()].into(),
                 progress: [("fixture:gather".to_string(), vec![1, 3])].into(),
             }),
+            ServerMessage::Graves(vec![IVec3::new(-3, 70, 12), IVec3::ZERO]),
             ServerMessage::Clues(crate::clue::ClueLog(["fixture:plaque".to_string()].into())),
             ServerMessage::ReadClue("fixture:plaque".into()),
             ServerMessage::Notice {
