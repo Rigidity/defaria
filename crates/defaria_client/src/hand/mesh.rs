@@ -110,6 +110,8 @@ fn turned_over(tile: &[u8]) -> Vec<u8> {
 pub struct Handle {
     /// How far from the corner it ends, in pixels both ways.
     pub end: f32,
+    /// How far on from there the item goes, in pixels both ways.
+    pub length: f32,
     /// How far its middle is to the right of the diagonal, and as far
     /// below it, in pixels: at most [`MOST_ASIDE`] either way.
     pub aside: f32,
@@ -131,7 +133,8 @@ pub fn handle(tile: &[u8]) -> Handle {
     let solid = texels.filter(|(_, texel)| opaque(texel[3]));
     let from_corner = solid.map(|(i, _)| (i % size, size - 1 - i / size));
     // Lines across the diagonal, by the pixel; two of them a pixel's width.
-    let Some(nearest) = from_corner.clone().map(|(x, y)| x + y).min() else {
+    let lines = from_corner.clone().map(|(x, y)| x + y);
+    let (Some(nearest), Some(furthest)) = (lines.clone().min(), lines.max()) else {
         return Handle::default();
     };
     let held = from_corner.filter(|(x, y)| x + y < nearest + HANDLE_LINES);
@@ -140,6 +143,7 @@ pub fn handle(tile: &[u8]) -> Handle {
     });
     Handle {
         end: nearest as f32 / 2.0,
+        length: (furthest - nearest) as f32 / 2.0 + 1.0,
         aside: (aside / count).clamp(-MOST_ASIDE, MOST_ASIDE),
     }
 }
@@ -594,7 +598,8 @@ mod tests {
     }
 
     /// A handle is what's drawn nearest the tile's bottom left corner: how
-    /// far in it ends, and how far off the diagonal its middle is.
+    /// far in it ends, how long the item is, and how far off the diagonal
+    /// the handle's middle is.
     #[test]
     fn a_handle_is_nearest_the_corner() {
         let handle = |solid: &[(u32, u32)]| {
@@ -602,15 +607,15 @@ mod tests {
             for (x, y) in solid {
                 tile[((y * TILE_SIZE + x) * 4 + 3) as usize] = 255;
             }
-            let Handle { end, aside } = handle(&tile);
-            (end, aside)
+            let Handle { end, length, aside } = handle(&tile);
+            (end, length, aside)
         };
-        assert_eq!(handle(&[(0, 15), (8, 7)]), (0.0, 0.0));
+        assert_eq!(handle(&[(0, 15), (8, 7)]), (0.0, 9.0, 0.0));
         // The head, far from the end, doesn't count.
-        assert_eq!(handle(&[(2, 13), (3, 12), (12, 7)]), (2.0, 0.0));
-        assert_eq!(handle(&[(2, 12), (3, 11), (12, 7)]), (2.5, -0.5));
-        assert_eq!(handle(&[(3, 14), (8, 7)]), (2.0, 0.75));
-        assert_eq!(handle(&[(0, 5)]), (5.0, -0.75));
-        assert_eq!(handle(&[]), (0.0, 0.0));
+        assert_eq!(handle(&[(2, 13), (3, 12), (12, 7)]), (2.0, 9.0, 0.0));
+        assert_eq!(handle(&[(2, 12), (3, 11), (12, 7)]), (2.5, 8.5, -0.5));
+        assert_eq!(handle(&[(3, 14), (8, 7)]), (2.0, 7.0, 0.75));
+        assert_eq!(handle(&[(0, 5)]), (5.0, 1.0, -0.75));
+        assert_eq!(handle(&[]), (0.0, 0.0, 0.0));
     }
 }

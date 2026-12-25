@@ -4136,9 +4136,9 @@ the hand from reaching into a wall the player faces. The `hand` turns at the
 wrist, 4 back from the grip, as it swings, and takes what it holds with it;
 the `arm` follows behind, and should be long enough to leave the screen.
 With `empty_only` they show only while the player holds nothing. Without a
-`look`, the player sees only what they hold. An item with an icon is held by the end
-of it nearest the bottom left corner, where a tool's handle is drawn (see
-[`flip_in_hand`](#items) for one drawn facing the other way).
+`look`, the player sees only what they hold. An item with an icon is held by
+the end of it nearest the bottom left corner, where a tool's handle is drawn
+(see [`flip_in_hand`](#items) for one drawn facing the other way).
 
 A player who was saved with more health than their planet's `max` comes
 back with `max`. How a player moves is the engine's, but for their `jump`

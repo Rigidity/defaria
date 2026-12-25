@@ -70,7 +70,8 @@ pub struct HandPose {
     /// How big a held item's tile is drawn, in blocks across. The hand's
     /// own boxes are in sixteenths of it.
     pub item_size: f32,
-    /// How far up its handle an item is held, in its pixels.
+    /// How far up an item is held, from the end of its handle, of its
+    /// length.
     pub item_grip: f32,
     /// How far an item's front is turned forward from facing the player,
     /// and how far its top then leans forward and in towards the middle of
@@ -114,7 +115,7 @@ pub const POSE: HandPose = HandPose {
     rest_turn: Vec3::new(0.42, 0.3, 0.0),
     wrist: Vec3::new(0.0, 0.0, 4.0),
     item_size: 0.0587,
-    item_grip: 1.9,
+    item_grip: 0.15,
     item_facing: 0.95,
     item_lean: Vec2::new(0.3, 0.1),
     block_size: 0.034,
@@ -305,9 +306,7 @@ fn item_held(handle: Handle) -> Transform {
         * Quat::from_rotation_x(-POSE.item_lean.x)
         * Quat::from_rotation_y(POSE.item_facing)
         * Quat::from_rotation_z(FRAC_PI_4);
-    // By the tile's middle at the furthest, so what's drawn all in the far
-    // corner reaches no further out.
-    let along = Vec2::splat((handle.end + POSE.item_grip).min(8.0));
+    let along = Vec2::splat(handle.end + POSE.item_grip * handle.length);
     let grip = (along + Vec2::new(handle.aside, -handle.aside)) / 16.0 - 0.5;
     let grip = grip.extend(0.0);
     Transform::from_translation(turn * -grip * POSE.item_size)
@@ -970,15 +969,30 @@ mod tests {
         let (least, most) = HAND_ROOM;
         let pixels = Transform::from_scale(Vec3::splat(POSE.item_size / 16.0));
         let half = Vec3::splat(0.5);
-        let tile = Vec3::new(0.5, 0.5, 0.5 / 16.0);
         // The hand and what it holds, which turn at the wrist.
-        let mut held = vec![(pixels, least, most), (block_held(), -half, half)];
-        // An item's handle can be anywhere on its tile.
-        for end in 0..=30 {
-            held.extend([-mesh::MOST_ASIDE, 0.0, mesh::MOST_ASIDE].map(|aside| {
-                let end = end as f32 / 2.0;
-                (item_held(Handle { end, aside }), -tile, tile)
-            }));
+        let mut held: Vec<Vec3> = [(pixels, least, most), (block_held(), -half, half)]
+            .into_iter()
+            .flat_map(|(part, from, to)| edges(from, to).map(move |at| part.transform_point(at)))
+            .collect();
+        // An item can fill its tile between any two lines across the
+        // diagonal, the first of them the end of its handle.
+        for (from, to) in (0..=30).flat_map(|from| (from..=30).map(move |to| (from, to))) {
+            if from % 3 != 0 || to % 3 != 0 {
+                continue;
+            }
+            let corners = (0..17 * 17)
+                .map(|i| (i % 17, i / 17))
+                .filter(|(x, y)| (from..=to + 2).contains(&(x + y)))
+                .flat_map(|(x, y)| [-0.5, 0.5].map(|z| Vec3::new(x as f32, y as f32, z)))
+                .map(|at| (at - Vec3::new(8.0, 8.0, 0.0)) / 16.0);
+            for aside in [-mesh::MOST_ASIDE, 0.0, mesh::MOST_ASIDE] {
+                let item = item_held(Handle {
+                    end: from as f32 / 2.0,
+                    length: (to - from) as f32 / 2.0 + 1.0,
+                    aside,
+                });
+                held.extend(corners.clone().map(|at| item.transform_point(at)));
+            }
         }
         let mut furthest: f32 = 0.0;
         let mut reach = |at: Vec3| {
@@ -992,10 +1006,8 @@ mod tests {
             for at in edges(least, most) {
                 reach(arm.transform_point(pixels.transform_point(at)));
             }
-            for &(part, from, to) in &held {
-                for at in edges(from, to) {
-                    reach(arm.transform_point(wrist.transform_point(part.transform_point(at))));
-                }
+            for &at in &held {
+                reach(arm.transform_point(wrist.transform_point(at)));
             }
         }
         assert!(furthest <= MAX_REACH, "reaches {furthest}");
@@ -1043,6 +1055,7 @@ mod tests {
         let held = *models.single(app.world()).unwrap();
         let handle = Handle {
             end: 2.5,
+            length: 12.0,
             aside: -0.5,
         };
         assert_eq!(held, item_held(handle));
@@ -1054,12 +1067,13 @@ mod tests {
     #[test]
     fn a_tool_is_held_by_its_handle() {
         for (end, aside) in [(0.0, 0.0), (1.0, -0.5), (4.0, 0.75)] {
-            let held = item_held(Handle { end, aside });
+            let length = 12.0;
+            let held = item_held(Handle { end, length, aside });
             let along = |pixels: f32| {
                 let at = Vec2::new(pixels + aside, pixels - aside) / 16.0 - 0.5;
                 held.transform_point(at.extend(0.0))
             };
-            assert!(along(end + POSE.item_grip).length() < 1e-6);
+            assert!(along(end + POSE.item_grip * length).length() < 1e-6);
             let head = along(16.0);
             assert!(head.y > 0.5 * head.length() && head.z < 0.0, "{head}");
             // The side drawn on the right, an axe's blade, leads.
