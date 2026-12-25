@@ -56,6 +56,20 @@ impl Textured {
     }
 }
 
+/// How what `item` is drawn with (its model, or its icon) treats its
+/// texture's alpha: a translucent block blends with what's behind it, as
+/// it does placed; anything else is cut out.
+pub fn alpha_mode(content: &Content, item: ItemState) -> AlphaMode {
+    use defaria_core::content::Render;
+    let block = (content.item_states.get(item.0 as usize))
+        .filter(|info| info.texture.is_none())
+        .and_then(|info| info.block);
+    match block.map(|block| content.state(block).render) {
+        Some(Render::Translucent) => AlphaMode::Blend,
+        _ => AlphaMode::Mask(0.5),
+    }
+}
+
 /// How `item` is drawn as a thing in the world, from the block texture's
 /// `tiles`: an item with a texture of its own is that tile [`extruded`];
 /// one that places a block is the block's model ([`block`]), and `true`
@@ -395,6 +409,18 @@ mod tests {
         layers.dedup();
         assert_eq!(built.width, TILE_SIZE * layers.len() as u32);
         assert_eq!(built.pixels.len() as u32, built.width * built.height * 4);
+    }
+
+    /// A translucent block blends, an opaque or cut-out one is cut out by
+    /// its texture, and so is an item with a texture of its own.
+    #[test]
+    fn a_translucent_block_is_see_through() {
+        let content = fixture();
+        let mode = |id: &str| alpha_mode(content, content.default_item(id).unwrap());
+        assert_eq!(mode("fixture:glass"), AlphaMode::Blend);
+        for id in ["fixture:stone", "fixture:leaves", "fixture:pickaxe"] {
+            assert_eq!(mode(id), AlphaMode::Mask(0.5), "{id}");
+        }
     }
 
     /// A slab is half a block high.

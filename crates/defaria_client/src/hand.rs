@@ -44,6 +44,10 @@ use defaria_core::{
     world::{ChunkCoord, ChunkMap},
 };
 
+/// How much nearer than it is a see-through thing in hand is sorted, in
+/// blocks: nearer than the middle of any chunk's see-through faces.
+const DRAWN_LAST: f32 = 1000.0;
+
 /// Where the hand rests and how it swings: every number of its look, in
 /// one place to retune by eye. Positions are in blocks from the eyes:
 /// x right, y up, z back (the view looks down −Z). Everything stays
@@ -416,11 +420,21 @@ fn hold_the_item(
         let tint = material
             .and_then(|material| materials.get(&material.0))
             .map_or(Color::WHITE, |material| material.base_color);
+        let alpha_mode = item.map_or(AlphaMode::Mask(0.5), |item| {
+            mesh::alpha_mode(&content, item)
+        });
+        // See-through faces don't hide what's drawn after them, so they go
+        // after all of the world's (water, glass).
+        let depth_bias = match alpha_mode {
+            AlphaMode::Blend => DRAWN_LAST,
+            _ => 0.0,
+        };
         let handle = materials.add(StandardMaterial {
             base_color: tint,
             base_color_texture: Some(texture),
             unlit: true,
-            alpha_mode: AlphaMode::Mask(0.5),
+            alpha_mode,
+            depth_bias,
             fog_enabled: false,
             ..default()
         });
@@ -616,6 +630,30 @@ mod tests {
             .insert((GameMode::Survival, Inventory::new()));
         app.update();
         assert_eq!(held(&mut app), (None, Visibility::Hidden));
+    }
+
+    /// A see-through block in hand is, and is drawn after the world's
+    /// see-through faces, which are all farther; a solid one is neither.
+    #[test]
+    fn a_see_through_block_in_hand_is_drawn_last() {
+        let (mut app, player) = app();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<Image>>();
+        let mut held = |id: &str| {
+            let mut hotbar = Hotbar::default();
+            hotbar.assign(0, fixture().default_item(id));
+            app.world_mut().entity_mut(player).insert(hotbar);
+            app.update();
+            let mut models =
+                (app.world_mut()).query_filtered::<&MeshMaterial3d<_>, With<HeldModel>>();
+            let material = &models.single(app.world()).unwrap().0;
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            let material = materials.get(material).unwrap();
+            (material.alpha_mode, material.depth_bias)
+        };
+        assert_eq!(held("fixture:glass"), (AlphaMode::Blend, DRAWN_LAST));
+        assert_eq!(held("fixture:planks"), (AlphaMode::Mask(0.5), 0.0));
     }
 
     /// Holding the mine button swings the hand once a hit, over and over; a

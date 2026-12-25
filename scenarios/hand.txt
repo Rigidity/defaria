@@ -47,3 +47,10 @@ wait 1
 hotbar 1 blue_lamp
 wait 5
 screenshot target/scenarios/hand/7-lamp.png
+wait 1
+fill 34 100 35 46 100 46 water                  # glass in hand, over water most of
+camera 40.5 102.56 38.5 0 -40                   # which is behind, in the same chunk
+hotbar 1 stained_glass
+settle
+wait 5
+screenshot target/scenarios/hand/8-glass-over-water.png
