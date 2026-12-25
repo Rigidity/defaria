@@ -559,7 +559,7 @@ fn a_shapes_recipe_mistakes_are_reported_once() {
         (r#"{ tags: "hand", time: 0 }"#, "`time` is 0"),
         (r#"{ tags: [], time: 1 }"#, "at least one tag"),
         (r#"{ tags: "hand", takes: 0, time: 1 }"#, "`takes` is 0"),
-        (r#"{ tags: "hand", makes: 65, time: 1 }"#, "`makes` is 65"),
+        (r#"{ tags: "hand", makes: 101, time: 1 }"#, "`makes` is 101"),
     ] {
         let slab = SLAB.replace(
             r#"model: "bottom","#,

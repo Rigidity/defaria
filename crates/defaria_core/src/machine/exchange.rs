@@ -3,7 +3,7 @@
 //! nothing is made or lost, the machine's slots hold no more than they
 //! hold, and the inventory's weight limit holds.
 
-use super::{SlotGroup, Slots};
+use super::Slots;
 use crate::{
     content::{Content, Machine},
     inventory::{Inventory, ItemStack},
@@ -136,17 +136,9 @@ pub fn out_of_machine(
     let refused = inventory.add(content, taken);
     let back = refused.as_ref().map_or(0, |stack| stack.count);
     if let Some(stack) = refused {
-        put_back(group, index, stack);
+        group.put_back(index, stack);
     }
     wanted - back
-}
-
-/// Puts `stack`, just taken out of slot `index`, back in it.
-fn put_back(group: &mut SlotGroup, index: usize, stack: ItemStack) {
-    match &mut group.slots[index] {
-        Some(there) => there.count += stack.count,
-        empty => *empty = Some(stack),
-    }
 }
 
 #[cfg(test)]
@@ -156,7 +148,6 @@ mod tests {
         block_entity::BlockEntityPart,
         content::{block, fixture},
         inventory::model::item_weight,
-        machine::SLOT_SIZE,
         testing::test_content,
     };
 
@@ -214,6 +205,7 @@ mod tests {
 
         let ore = ore();
         let mut inventory = with(&ore, 100);
+        let limit = slots.0[groups[0]].slot_size(fixture(), &ore);
         assert_eq!(
             into_machine(fixture(), &mut inventory, &mut slots, machine, &ore, 1),
             1
@@ -221,9 +213,9 @@ mod tests {
         // No more than the slot holds; the rest stays with the player.
         assert_eq!(
             into_machine(fixture(), &mut inventory, &mut slots, machine, &ore, 500),
-            SLOT_SIZE - 1
+            limit - 1
         );
-        assert_eq!(inventory.count_kind(&ore), 100 - SLOT_SIZE);
+        assert_eq!(inventory.count_kind(&ore), 100 - limit);
         assert_eq!(total(&inventory, &slots, &ore), 100);
         let output = machine.slot_group("output").unwrap();
         assert!(slots.0[output].slots[0].is_none());

@@ -1,0 +1,21 @@
+mods test-mods
+camera 64.5 70.5 92.5 0 0
+settle
+fill 60 66 84 68 74 92 air
+fill 64 70 89 64 70 89 crate
+wait 4
+put 64 70 89 items 100 log
+wait 2
+hold MouseLeft 1
+wait 1
+hold MouseRight 1
+wait 5
+inspect Slots
+screenshot target/scenarios/crate-limit/logs.png
+wait 1
+put 64 70 89 items 51 stone
+wait 5
+cursor 640 184
+wait 18
+screenshot target/scenarios/crate-limit/stone.png
+wait 2

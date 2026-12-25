@@ -65,7 +65,7 @@ fn base_machines_have_their_ports_and_stores() {
         [SlotGroupSpec {
             name: "items".into(),
             count: 9,
-            size: 64,
+            size: 100,
             label: None,
         }]
     );

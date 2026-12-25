@@ -3452,28 +3452,16 @@ than stop.
 thin wire is a surprise, when machine screens (#119) show power, or when
 power shows in frame times.
 
-## Machines hold items in slots, not by weight (2026-11-26)
+## Machine slots limit both count and weight (2026-12-25)
 
-**Context.** The player's inventory has no slots or stack sizes, only a
-weight limit (#87). Machines (#114) need somewhere to keep items too, and
-#87 asked whether they should work the same way.
+The player carries items by weight. Machines keep named input, fuel and
+output groups, so recipes, tubes and scripts can address them separately.
+The furnace playtest settled how much fits in each slot (#656).
 
-**Decision.** Machines have named groups of slots (`slots: { input: 1,
-output: 1 }`), each slot holding up to `SLOT_SIZE` (64) of one kind of
-item (an `ItemStack`, the inventory's own type), or one of a `unique`
-item. A recipe machine's input and output are then fixed places that
-recipes (#115), item networks (#120) and machine screens (#119) can name,
-and a full output stops a machine in an obvious way. Weight plays no
-part in a machine.
-
-**What's wrong with it.** Two ways of holding items: a crate holds 9×64
-of anything, so 576 gold blocks (about 2,300 on the weight scale, four times what a
-player carries) as easily as 576 pebbles,
-while the player is limited by weight. (A slot group can say its own
-`size` since 2026-12-23, the same for every item.)
-
-**What should replace it.** Once #87 settles the weight scale, possibly a
-weight limit on storage blocks (crates) as well as slots.
+Each slot holds up to 100 of a kind and up to 100 weight. A crate with
+nine slots can hold 900 light items or 450 stone. The group's `size`
+overrides both limits. Unique and oversized items take one slot each.
+Changing a limit leaves existing stacks intact, even above the limit.
 
 ## Machine ports are worked out from the state, and indexed whole (2026-11-26)
 

@@ -551,11 +551,35 @@ fn too_many_kinds(
     machine: &Machine,
     spec: &MachineRecipes,
 ) -> Option<String> {
-    let unique = |item: ItemState| content.item_of(item).is_some_and(|item| item.unique);
-    // At best: all in the group with the biggest slots.
-    let slots_for = |groups: &[usize], count: u32, unique: bool| {
-        let size = (groups.iter()).map(|&group| machine.slots[group].size);
-        count.div_ceil(size.max().filter(|_| !unique).unwrap_or(1))
+    let fits = |items: &[ItemState], size: u32| {
+        items
+            .iter()
+            .map(|&item| {
+                crate::machine::SlotGroup::capacity(
+                    content,
+                    &crate::inventory::ItemStack::one(item),
+                    size,
+                )
+            })
+            .max()
+            .unwrap_or(1)
+    };
+    // Try the lightest alternative in each group, using larger slots
+    // first. Stop as soon as this kind has enough room.
+    let slots_for = |groups: &[usize], mut count: u32, items: &[ItemState]| {
+        let mut sizes: Vec<_> = groups.iter().map(|&group| &machine.slots[group]).collect();
+        sizes.sort_unstable_by_key(|group| std::cmp::Reverse(group.size));
+        let mut needed = 0;
+        for group in sizes {
+            let capacity = fits(items, group.size);
+            let used = group.count.min(count.div_ceil(capacity));
+            count = count.saturating_sub(used * capacity);
+            needed += used;
+            if count == 0 {
+                return needed;
+            }
+        }
+        needed + 1
     };
     let slots =
         |groups: &[usize]| -> u32 { groups.iter().map(|&group| machine.slots[group].count).sum() };
@@ -572,32 +596,97 @@ fn too_many_kinds(
 
     // Item inputs that can't share a slot (none of their items in common)
     // need slots of their own.
-    let items: Vec<(&Vec<ItemState>, u32)> = recipe
-        .inputs
-        .iter()
-        .filter_map(|input| match input {
-            RecipeInput::Item { items, count, .. } => Some((items, *count)),
-            RecipeInput::Fluid { .. } | RecipeInput::Energy(_) => None,
-        })
-        .collect();
-    let apart = items.iter().enumerate().all(|(i, (a, _))| {
-        items[i + 1..]
+    let mut counts: BTreeMap<&[ItemState], u32> = BTreeMap::new();
+    for input in &recipe.inputs {
+        if let RecipeInput::Item { items, count, .. } = input {
+            *counts.entry(items).or_default() += count;
+        }
+    }
+    let items: Vec<_> = counts.into_iter().collect();
+    // Combine matchers that could share a stack. A separate kind
+    // (for example, glass alongside two kinds of stone) always needs
+    // its own slots, even when other inputs overlap.
+    let mut remaining = items.clone();
+    let mut apart = true;
+    let mut needed = 0;
+    while let Some((first, count)) = remaining.pop() {
+        let mut group = vec![(first, count)];
+        let mut i = 0;
+        while i < group.len() {
+            let (set, _) = group[i];
+            remaining.retain(|&(other, count)| {
+                let overlaps = set.iter().any(|item| other.binary_search(item).is_ok());
+                if overlaps {
+                    group.push((other, count));
+                }
+                !overlaps
+            });
+            i += 1;
+        }
+        if group.len() == 1 {
+            needed += slots_for(&spec.input_slots, count, first);
+            continue;
+        }
+        apart = false;
+        // Even if every input could use the lightest alternative,
+        // the whole group must fit, as must each individual input.
+        let total = group.iter().map(|(_, count)| count).sum();
+        let alternatives: Vec<_> = group
             .iter()
-            .all(|(b, _)| !a.iter().any(|item| b.binary_search(item).is_ok()))
-    });
-    if apart {
-        let needed: u32 = items
-            .iter()
-            .map(|(items, count)| {
-                let unique = items.iter().all(|&item| unique(item));
-                slots_for(&spec.input_slots, *count, unique)
+            .flat_map(|(set, _)| set.iter().copied())
+            .collect();
+        let mut minimum = slots_for(&spec.input_slots, total, &alternatives);
+        for &(set, count) in &group {
+            minimum = minimum.max(slots_for(&spec.input_slots, count, set));
+        }
+        // One stack requires a single item matching every input.
+        if minimum == 1
+            && !first.iter().any(|item| {
+                group.iter().all(|(set, _)| set.binary_search(item).is_ok())
+                    && slots_for(&spec.input_slots, total, std::slice::from_ref(item)) == 1
             })
-            .sum();
-        if needed > slots(&spec.input_slots) {
-            return Some(format!(
-                "takes items needing {needed} slots, more than the machine's input slots ({})",
-                slots(&spec.input_slots)
-            ));
+        {
+            minimum = 2;
+        }
+        needed += minimum;
+    }
+    if needed > slots(&spec.input_slots) {
+        return Some(format!(
+            "takes items needing {needed} slots, more than the machine's input slots ({})",
+            slots(&spec.input_slots)
+        ));
+    }
+    // Distinct inputs can't all claim the largest slot. For each
+    // cutoff, even giving every kind all smaller slots to itself must
+    // leave no more demand for large slots than actually exist.
+    if apart && items.len() > 1 && spec.input_slots.len() > 1 {
+        for &index in &spec.input_slots {
+            let size = machine.slots[index].size;
+            let larger: Vec<_> = spec
+                .input_slots
+                .iter()
+                .copied()
+                .filter(|&i| machine.slots[i].size > size)
+                .collect();
+            if larger.is_empty() {
+                continue;
+            }
+            let need: u32 = items
+                .iter()
+                .map(|(items, count)| {
+                    let room: u32 = spec
+                        .input_slots
+                        .iter()
+                        .map(|&i| &machine.slots[i])
+                        .filter(|g| g.size <= size)
+                        .map(|g| g.count * fits(items, g.size))
+                        .sum();
+                    slots_for(&larger, count.saturating_sub(room), items)
+                })
+                .sum();
+            if need > slots(&larger) {
+                return Some("takes more items than fit in the machine's large input slots".into());
+            }
         }
     }
     let mut outputs: BTreeMap<ItemState, u32> = BTreeMap::new();
@@ -609,13 +698,27 @@ fn too_many_kinds(
     if !outputs.is_empty() {
         let needed: u32 = outputs
             .iter()
-            .map(|(&item, &count)| slots_for(&spec.output_slots, count, unique(item)))
+            .map(|(&item, &count)| slots_for(&spec.output_slots, count, &[item]))
             .sum();
         if needed > slots(&spec.output_slots) {
             return Some(format!(
                 "gives items needing {needed} slots, more than the machine's output slots ({})",
                 slots(&spec.output_slots)
             ));
+        }
+    }
+
+    if outputs.len() > 1 && spec.output_slots.len() > 1 {
+        // Follow the same allocation order as a finishing recipe.
+        let mut empty = crate::machine::Slots::of(&machine.slots);
+        for output in recipe.item_outputs() {
+            let stack = crate::inventory::ItemStack::new(output.item, output.max);
+            if empty
+                .insert_into(content, &spec.output_slots, stack)
+                .is_some()
+            {
+                return Some("gives more items than fit in the machine's output slots".into());
+            }
         }
     }
 

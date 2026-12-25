@@ -201,7 +201,7 @@ fn full_destinations_take_nothing() {
     let stone = item("fixture:stone", &[]);
     let mut groups = [
         group(9, &[(planks(), 100)]),
-        group(1, &[(stone, 64)]),
+        group(1, &[(stone, 32)]),
         group(1, &[]),
     ];
     let ends = [
@@ -214,7 +214,7 @@ fn full_destinations_take_nothing() {
     assert_eq!(groups[2].total(), 64);
     assert_eq!(route(content(), &mut groups, &ends, &mut cursor, 64), 0);
     assert_eq!(count(&groups, planks()), 100);
-    assert_eq!(count(&groups, stone), 64);
+    assert_eq!(count(&groups, stone), 32);
     assert_eq!(groups[0].total(), 36);
 }
 
@@ -304,7 +304,7 @@ fn routing_never_makes_or_loses_items() {
     ];
     let mut groups = [
         group(9, &[(kinds[0], 300), (kinds[1], 70), (kinds[3], 1)]),
-        group(3, &[(kinds[2], 100)]),
+        group(4, &[(kinds[2], 100)]),
         group(2, &[(kinds[1], 10)]),
         group(4, &[]),
         group(1, &[]),
@@ -589,7 +589,7 @@ fn fills_two_crates(frame: &str, rate: u64) {
     let (in_a, in_b) = (bound(&mut app, a), bound(&mut app, b));
     assert!(in_a.abs_diff(in_b) <= 1, "{frame}: {in_a} {in_b}");
     // The source is still full.
-    assert_eq!(held(&app, &[source], planks()), 9 * 64);
+    assert_eq!(held(&app, &[source], planks()), 9 * 100);
 }
 
 /// Through moves and a network splitting in two, every item is in one of
@@ -895,7 +895,7 @@ fn full_destination_backs_up_the_line(phase: u32) {
         .get(line.to)
         .unwrap();
     let mut slots_to = app.world_mut().get_mut::<Slots>(entity).unwrap();
-    let left = slots_to.0[0].insert(content(), ItemStack::new(stone, 64 * 9));
+    let left = slots_to.0[0].insert(content(), ItemStack::new(stone, 50 * 9));
     assert!(left.is_none());
     run_ticks(&mut app, 60);
     // The two on their way, and no more: nothing leaves for a full crate.
@@ -916,7 +916,7 @@ fn full_destination_backs_up_the_line(phase: u32) {
     assert_eq!(total(&mut app, &[line.from, line.to], planks()), 6);
     // Room again.
     let mut slots_to = app.world_mut().get_mut::<Slots>(entity).unwrap();
-    slots_to.0[0].take(0, 64).unwrap();
+    slots_to.0[0].take(0, 50).unwrap();
     run_ticks(&mut app, 60);
     assert_eq!(held(&app, &[line.to], planks()), 6, "phase {phase}");
     assert!(carried(&mut app).is_empty());
@@ -1581,7 +1581,7 @@ fn measure_item_networks() {
         let mut blocks: Vec<(IVec3, BlockState)> = path.iter().map(|&p| (p, tube)).collect();
         blocks.push((end, state("test:hold")));
         build(&mut app, blocks);
-        let stone = ItemStack::new(item("fixture:stone", &[]), 64 * 9);
+        let stone = ItemStack::new(item("fixture:stone", &[]), 50 * 9);
         fill(&mut app, end, stone);
         for (i, &at) in path.iter().enumerate() {
             let to = Destination {
@@ -1740,7 +1740,7 @@ fn an_item_turned_away_looks_for_another_machine() {
     }
     assert_eq!(carried(&mut app)[0].to.unwrap().machine, line.to);
     set(&mut app, side, state("test:hold"));
-    let stone = ItemStack::new(item("fixture:stone", &[]), 64 * 9);
+    let stone = ItemStack::new(item("fixture:stone", &[]), 50 * 9);
     fill(&mut app, line.to, stone);
     run_ticks(&mut app, 100);
     assert_eq!(held(&app, &[side], planks()), 1);
@@ -1789,7 +1789,7 @@ fn room_kept_for_an_item_that_fell_out_is_found() {
         set(&mut app, hold + IVec3::X * x, state("fixture:tube"));
     }
     let entity = app.world().resource::<BlockEntities>().get(hold).unwrap();
-    let stone = ItemStack::new(item("fixture:stone", &[]), 64);
+    let stone = ItemStack::new(item("fixture:stone", &[]), 50);
     let mut there = app.world_mut().get_mut::<Slots>(entity).unwrap();
     there.0[0].slots[..8].fill(Some(stone));
     fill(&mut app, first.from, ItemStack::one(planks()));

@@ -282,6 +282,7 @@ fn show_hotbar(
             dimmed: item.is_some() && count == 0 && !creative,
             faded: false,
             missing: None,
+            slot_limit: None,
             fluid: item.and_then(|item| hotbar_fluid(&content, &inventory, item)),
             // The copy in hand's.
             durability: in_hand
@@ -489,6 +490,7 @@ mod tests {
                 dimmed: false,
                 faded: false,
                 missing: None,
+                slot_limit: None,
                 fluid: None,
                 durability: None,
                 number: None,
@@ -504,6 +506,7 @@ mod tests {
                 dimmed: false,
                 faded: false,
                 missing: None,
+                slot_limit: None,
                 fluid: None,
                 durability: None,
                 number: None,
@@ -521,6 +524,7 @@ mod tests {
                 dimmed: true,
                 faded: false,
                 missing: None,
+                slot_limit: None,
                 fluid: None,
                 durability: None,
                 number: None,

@@ -160,8 +160,11 @@ fn bad_drops_are_errors() {
             r#"[{ item: "fixture:glass", tool: { kind: "hand" } }]"#,
             "drop 1: `tool.kind` can't be `hand`",
         ),
-        (r#"[{ item: "fixture:glass", count: 0 }]"#, "give 1 to 64"),
-        (r#"[{ item: "fixture:glass", count: 65 }]"#, "give 1 to 64"),
+        (r#"[{ item: "fixture:glass", count: 0 }]"#, "give 1 to 100"),
+        (
+            r#"[{ item: "fixture:glass", count: 101 }]"#,
+            "give 1 to 100",
+        ),
         (
             r#"[{ item: "fixture:glass", when: { wet: "true" } }]"#,
             "no property `wet`",

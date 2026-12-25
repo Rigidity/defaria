@@ -483,7 +483,7 @@ fn smeltable_fuel_goes_in_the_fuel_slot_only_when_put_there() {
     let fuel = hearth.slot_group("fuel").unwrap();
     let mut slots = Slots::new(state("hearth"), content()).unwrap();
     let mut inventory = Inventory::default();
-    inventory.add(content(), ItemStack::new(peat, 100));
+    inventory.add(content(), ItemStack::new(peat, 136));
     inventory.add(content(), ItemStack::new(kindling(), 10));
     let moved = |slots: &mut Slots, inventory: &mut Inventory, item, first| {
         into_machine_from(
@@ -492,11 +492,11 @@ fn smeltable_fuel_goes_in_the_fuel_slot_only_when_put_there() {
             slots,
             hearth,
             &ItemStack::one(item),
-            100,
+            136,
             first,
         )
     };
-    assert_eq!(moved(&mut slots, &mut inventory, peat, None), 64);
+    assert_eq!(moved(&mut slots, &mut inventory, peat, None), 100);
     assert_eq!(slots.group("fuel").unwrap().total(), 0);
     assert_eq!(moved(&mut slots, &mut inventory, peat, Some(fuel)), 36);
     assert_eq!(slots.group("fuel").unwrap().total(), 36);

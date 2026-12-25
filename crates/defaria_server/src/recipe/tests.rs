@@ -180,7 +180,7 @@ fn a_full_output_stops_the_furnace() {
     let mut furnace = Held::new("electric_furnace");
     furnace.energy().stored = 10_000;
     furnace.put("input", ore(STONE, IRON), 2);
-    furnace.put("output", ingot(IRON), 64);
+    furnace.put("output", ingot(IRON), 100);
     assert_eq!(furnace.run(10), 0);
     assert_eq!(furnace.progress.status, RecipeStatus::OutputFull);
     assert_eq!(furnace.slot("input").unwrap().count, 2);
@@ -191,7 +191,7 @@ fn a_full_output_stops_the_furnace() {
     assert_eq!(furnace.run(200), 79);
     assert_eq!(furnace.progress.status, RecipeStatus::OutputFull);
     assert_eq!(furnace.progress.recipe, None);
-    assert_eq!(furnace.slot("output").unwrap().count, 64);
+    assert_eq!(furnace.slot("output").unwrap().count, 100);
     assert_eq!(furnace.slot("input").unwrap().count, 1);
 
     // An output that fills while it runs (from a tube, say) keeps it
@@ -209,7 +209,7 @@ fn a_full_output_stops_the_furnace() {
         &mut furnace.holdings,
         &mut 0
     ));
-    assert_eq!(furnace.slot("output").unwrap().count, 64);
+    assert_eq!(furnace.slot("output").unwrap().count, 100);
     assert_eq!(furnace.progress.status, RecipeStatus::Idle);
     assert_eq!(furnace.energy().stored, 10_000 - 2 * 2000);
 
@@ -883,4 +883,34 @@ fn a_machine_keeps_what_it_keeps_and_rolls_its_outputs() {
         "glass {glasses} of {}",
         sticks.len()
     );
+}
+
+#[test]
+fn kept_inputs_stay_in_their_original_overweight_slot() {
+    let c = pressing();
+    let state = c.default_state("test:press").unwrap();
+    let machine = c.machine(state).unwrap().recipes.as_ref().unwrap();
+    let glass = c.default_item("fixture:glass").unwrap();
+    let planks = c.default_item("fixture:planks").unwrap();
+    let mut recipe = c.recipe("test:press").unwrap().clone();
+    recipe.inputs[0] = RecipeInput::Item {
+        items: vec![glass],
+        count: 1,
+        keep: true,
+    };
+    for count in [1, 40] {
+        let mut holdings = Holdings {
+            slots: Slots::new(state, &c),
+            ..default()
+        };
+        let input = holdings.slots.as_mut().unwrap().group_mut("input").unwrap();
+        input.slots = vec![
+            Some(ItemStack::new(glass, 64)),
+            Some(ItemStack::new(planks, count)),
+        ];
+        assert!(take_inputs(&recipe, machine, &mut holdings));
+        let input = holdings.slots.as_ref().unwrap().group("input").unwrap();
+        assert_eq!(input.slots[0], Some(ItemStack::new(glass, 64)));
+        assert_eq!(input.total(), 64 + u64::from(count) - 1);
+    }
 }
