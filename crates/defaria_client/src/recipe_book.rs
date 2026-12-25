@@ -366,7 +366,12 @@ fn row_text(
     let cost = machine.map_or_else(|| recipe.uses(), |(spec, _)| spec.uses(recipe));
     if cost > 0 {
         takes.push(if fuel {
-            "burning fuel".to_owned()
+            if recipe.min_heat > 0 {
+                "hot fuel"
+            } else {
+                "burning fuel"
+            }
+            .to_owned()
         } else {
             format!("{cost} J")
         });

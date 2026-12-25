@@ -59,6 +59,8 @@ pub enum RecipeStatus {
     NoEnergy,
     /// Waiting for room: the outputs (or a generator's energy) don't fit.
     OutputFull,
+    /// Waiting for fuel hot enough for the next tick.
+    NeedsHeat(u32),
 }
 
 impl RecipeProgress {
@@ -113,7 +115,13 @@ impl RecipeProgress {
             Some(recipe) if self.ticks < self.spec.ticks(recipe) => {
                 share(self.spec.uses(recipe), self.ticks, self.spec.ticks(recipe))
             }
-            None if self.status == RecipeStatus::NoEnergy => self.start_cost,
+            None if matches!(
+                self.status,
+                RecipeStatus::NoEnergy | RecipeStatus::NeedsHeat(_)
+            ) =>
+            {
+                self.start_cost
+            }
             _ => 0,
         }
     }

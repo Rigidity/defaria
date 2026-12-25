@@ -6,5 +6,6 @@
   materials: { metal: "#metal" },
   inputs: [{ item: "ore_lump", when: { metal: "{metal}" } }, { energy: 6000 }],
   outputs: [{ item: "ingot", properties: { metal: "{metal}" } }],
+  min_heat: 1,
   time: 12,
 }

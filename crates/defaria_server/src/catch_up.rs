@@ -51,7 +51,7 @@ use defaria_core::{
 use crate::{
     block_edit::DropRng,
     block_entity::{BlockEntity, BlockEntityChanged, BlockEntitySystems, SavedParts},
-    burner::{burn, wants_energy},
+    burner::{burn, required_heat, wants_energy},
     machine::Ports,
     network::{NetworkSystems, per_tick},
     recipe::{Holdings, step},
@@ -306,17 +306,17 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
         None => (None, None),
     };
     // The energy a stuck recipe was last tried with.
-    let mut stuck: Option<u64> = None;
+    let mut stuck = None;
     // How it was a tick ago, whether its recipe or its fuel went on in that
     // tick (its slots and tanks change only with those, and both can end up
     // as they began, one done and none started), and for how many ticks
     // nothing has.
-    let mut last = (holdings.energy, burning.as_deref().copied());
+    let mut last = (holdings.energy, burning.as_deref().cloned());
     let mut worked = true;
     let mut still = 0;
     let mut ran = 0;
     for tick in 0..ticks {
-        let now = (holdings.energy, burning.as_deref().copied());
+        let now = (holdings.energy, burning.as_deref().cloned());
         if worked || now != last {
             still = 0;
         } else {
@@ -334,7 +334,16 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
             &mut holdings.energy,
         ) {
             let wants = wants_energy(content, recipe.as_ref());
-            worked = burn(content, burns, burning, slots, buffer, wants) > 0;
+            worked = burn(
+                content,
+                burns,
+                burning,
+                slots,
+                buffer,
+                wants,
+                required_heat(content, recipe.as_ref()),
+            ) > 0;
+            holdings.heat = Some(burning.heat);
         }
         if let Some(buffer) = &mut holdings.energy {
             if buffer.generate > 0 && buffer.room() > 0 {
@@ -347,7 +356,10 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
                 }
             }
         }
-        let stored = holdings.energy.map_or(0, |buffer| buffer.stored);
+        let stored = (
+            holdings.energy.map_or(0, |buffer| buffer.stored),
+            holdings.heat,
+        );
         if let Some(progress) = &mut recipe
             && (stuck != Some(stored) || !stops)
         {

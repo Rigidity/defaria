@@ -86,6 +86,8 @@ pub struct RecipeFinished {
 /// What a recipe machine holds, for a tick: copies of its parts.
 #[derive(Debug, Clone, Default)]
 pub struct Holdings {
+    /// Heat available from the burner. None for other machines.
+    pub heat: Option<u32>,
     pub slots: Option<Slots>,
     pub tanks: Option<Tanks>,
     pub energy: Option<EnergyBuffer>,
@@ -99,6 +101,20 @@ pub struct Holdings {
 impl Holdings {
     fn stored(&self) -> u64 {
         self.energy.map_or(0, |energy| energy.stored)
+    }
+
+    /// A fuel recipe needs both sufficient heat and its energy share.
+    /// Keep the heat requirement visible while awaiting the next fuel.
+    fn waiting_for(&self, recipe: &Recipe, cost: u64) -> Option<RecipeStatus> {
+        let short = self.stored() < cost;
+        if recipe.min_heat > 0
+            && self
+                .heat
+                .is_some_and(|level| level < recipe.min_heat || short)
+        {
+            return Some(RecipeStatus::NeedsHeat(recipe.min_heat));
+        }
+        short.then_some(RecipeStatus::NoEnergy)
     }
 
     fn room(&self) -> u64 {
@@ -118,13 +134,14 @@ pub fn run_recipes(
             Option<&mut Slots>,
             Option<&mut Tanks>,
             Option<&mut EnergyBuffer>,
+            Option<&defaria_core::machine::Burning>,
             Option<&mut MachineActive>,
         ),
         Without<crate::simulation::Frozen>,
     >,
     mut rng: ResMut<DropRng>,
 ) {
-    for (block, mut progress, slots, tanks, energy, active) in &mut machines {
+    for (block, mut progress, slots, tanks, energy, burning, active) in &mut machines {
         let mut new = progress.clone();
         // An idle machine with nothing in its inputs has nothing to start:
         // every recipe takes something.
@@ -141,6 +158,7 @@ pub fn run_recipes(
             slots: slots.as_deref().cloned(),
             tanks: tanks.as_deref().cloned(),
             energy: energy.as_deref().copied(),
+            heat: burning.map(|fire| fire.heat),
             ..default()
         };
         step(&content, &mut new, &mut holdings, &mut rng.0);
@@ -189,8 +207,8 @@ pub fn step(
     if progress.ticks < ticks {
         let cost = share(progress.spec.uses(recipe), progress.ticks, ticks);
         let gain = share(recipe.generates(), progress.ticks, ticks);
-        if holdings.stored() < cost {
-            progress.status = RecipeStatus::NoEnergy;
+        if let Some(status) = holdings.waiting_for(recipe, cost) {
+            progress.status = status;
             return false;
         }
         if holdings.room() < gain {
@@ -254,9 +272,9 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
             continue;
         }
         let first = share(progress.spec.uses(recipe), 0, ticks);
-        if holdings.stored() < first {
-            if status != RecipeStatus::NoEnergy {
-                status = RecipeStatus::NoEnergy;
+        if let Some(wait) = holdings.waiting_for(recipe, first) {
+            if !matches!(status, RecipeStatus::NoEnergy | RecipeStatus::NeedsHeat(_)) {
+                status = wait;
                 cost = first;
             }
             continue;

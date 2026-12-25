@@ -28,6 +28,8 @@ use crate::{machine::SLOT_SIZE, network::TICKS_PER_SECOND};
 /// A recipe, baked: for a templated one, one combination of its materials.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recipe {
+    /// Minimum heat in a fuel burner, ignored in other machines.
+    pub min_heat: u32,
     /// Its file's id, and for a templated one its materials:
     /// `defaria:smelt_ore[ore=defaria:iron]`. One a shape makes has the id
     /// of the block it gives. What a machine's progress is saved under.
@@ -466,6 +468,19 @@ fn cannot_run(
     if let Some(why) = too_many_kinds(content, recipe, machine, spec) {
         return Some(why);
     }
+    if recipe.min_heat > 0
+        && let Some(burns) = &machine.burns
+        && !(0..content.item_states.len()).any(|i| {
+            let item = ItemState(i as u32);
+            burns.heat(content, item) >= recipe.min_heat
+                && content.burn_seconds(&burns.stat, item).is_some()
+        })
+    {
+        return Some(format!(
+            "needs heat {}, but no fuel is hot enough",
+            recipe.min_heat
+        ));
+    }
     // Energy it uses has to get into its buffer: through a port that
     // takes it from a network, or made by the machine itself (burning
     // fuel, say).
@@ -767,6 +782,7 @@ pub(super) fn bake_shape_recipes(
         repair: None,
         hidden: false,
         time: def.time,
+        min_heat: 0,
     };
     let namespace = shaped.split(':').next().unwrap_or_default();
     let mut recipes = Vec::new();
@@ -896,8 +912,14 @@ fn bake_one(
         outputs,
         repair,
         hidden: def.hidden,
+        min_heat: def.min_heat,
         ticks,
     };
+    if recipe.min_heat > 0 && (recipe.uses() == 0 || recipe.has_tag(HAND)) {
+        return Err(Miss::Fail(
+            "min_heat needs a machine recipe with an energy input".into(),
+        ));
+    }
     if recipe.repair.is_some() && recipe.tags != [HAND] {
         return Err(Miss::Fail(format!(
             "only the player repairs, by hand: tag it `{HAND}`, and only that"

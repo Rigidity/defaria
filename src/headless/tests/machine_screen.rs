@@ -411,7 +411,11 @@ fn numbers_for_people() {
         "25%"
     );
     assert_eq!(status_text(&progress(RecipeStatus::Idle, 0), None), "Idle");
-    let fire = defaria_core::machine::Burning { left: 1, total: 10 };
+    let fire = defaria_core::machine::Burning {
+        left: 1,
+        total: 10,
+        ..default()
+    };
     assert_eq!(
         status_text(&progress(RecipeStatus::NoEnergy, 3), Some(&fire)),
         "Heating up"

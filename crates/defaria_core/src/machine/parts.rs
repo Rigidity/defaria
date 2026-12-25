@@ -211,25 +211,30 @@ impl BlockEntityPart for EnergyBuffer {
     }
 }
 
+/// A slower-burning job can use this fire again after the hot job.
+#[derive(Reflect, Debug, Clone, PartialEq, Eq)]
+pub struct PausedFire {
+    pub left: u32,
+    pub total: u32,
+    pub heat: u32,
+    pub stored: u64,
+}
+
 /// The fuel a machine that burns (a `burns` machine) is burning: how many
 /// network ticks of it are left, of how many it burns in all. Saved, so
 /// a half-burnt log goes on burning after a reload.
 #[derive(
-    Component,
-    Reflect,
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Default,
-    serde::Serialize,
-    serde::Deserialize,
+    Component, Reflect, Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize,
 )]
 #[reflect(Component)]
 pub struct Burning {
     pub left: u32,
     pub total: u32,
+    /// Heat of this fire and the energy still in its buffer.
+    pub heat: u32,
+    /// Cooler fires interrupted by hotter jobs, in increasing heat order.
+    #[serde(skip)]
+    pub paused: Vec<PausedFire>,
 }
 
 impl Burning {
@@ -250,6 +255,7 @@ impl Burning {
 
 impl BlockEntityPart for Burning {
     const KEY: &'static str = "burning";
+    const VERSION: u32 = 2;
 
     fn new(state: BlockState, content: &Content) -> Option<Self> {
         content
@@ -259,32 +265,65 @@ impl BlockEntityPart for Burning {
             .map(|_| Self::default())
     }
 
-    /// `{ left, total }` while it burns, `{}` otherwise.
     fn save(&self, _: &Content) -> Value {
         let mut table = BTreeMap::new();
-        if self.is_lit() {
-            table.insert("left".to_string(), Value::Int(self.left.into()));
-            table.insert("total".to_string(), Value::Int(self.total.into()));
+        if self.is_lit() || self.heat > 0 {
+            table.insert("left".into(), Value::Int(self.left.into()));
+            table.insert("total".into(), Value::Int(self.total.into()));
+            table.insert("heat".into(), Value::Int(self.heat.into()));
+        }
+        if !self.paused.is_empty() {
+            let paused = self
+                .paused
+                .iter()
+                .map(|fire| {
+                    Value::Table(BTreeMap::from([
+                        ("left".into(), Value::Int(fire.left.into())),
+                        ("total".into(), Value::Int(fire.total.into())),
+                        ("heat".into(), Value::Int(fire.heat.into())),
+                        ("stored".into(), Value::Int(fire.stored as i64)),
+                    ]))
+                })
+                .collect();
+            table.insert("paused".into(), Value::List(paused));
         }
         Value::Table(table)
     }
 
     fn load(value: &Value, version: u32, state: BlockState, content: &Content) -> Option<Self> {
-        if version != 1 {
+        if !matches!(version, 1 | 2) {
             return None;
         }
-        let new = Self::new(state, content)?;
+        let mut fire = Self::new(state, content)?;
         let table = value.as_table()?;
-        let number = |key: &str| {
-            table
-                .get(key)
-                .and_then(Value::as_int)
-                .and_then(|n| u32::try_from(n).ok())
-        };
-        Some(match (number("left"), number("total")) {
-            (Some(left), Some(total)) if left <= total => Self { left, total },
-            _ => new,
-        })
+        let number =
+            |t: &BTreeMap<String, Value>, key: &str| u32::try_from(t.get(key)?.as_int()?).ok();
+        if let (Some(left), Some(total)) = (number(table, "left"), number(table, "total"))
+            && left <= total
+        {
+            fire.left = left;
+            fire.total = total;
+            // Older saves recorded no fuel identity. Keep their burning
+            // time available to ordinary recipes.
+            if version == 2 {
+                fire.heat = number(table, "heat")?;
+            }
+        }
+        if version == 2
+            && let Some(Value::List(saved)) = table.get("paused")
+        {
+            for entry in saved {
+                let t = entry.as_table()?;
+                let total = number(t, "total")?;
+                fire.paused.push(PausedFire {
+                    left: number(t, "left")?.min(total),
+                    total,
+                    heat: number(t, "heat")?,
+                    stored: u64::try_from(t.get("stored")?.as_int()?).ok()?,
+                });
+            }
+        }
+        Some(fire)
     }
 }
 

@@ -1,11 +1,11 @@
-// A lump of charcoal, smelted out of logs: a fuel that burns longer
-// than the log did, and makes torches.
+// A lump of charcoal, smelted out of logs: a short, hot fire for metal
+// or an ingredient for torches.
 {
   name: "Charcoal",
-  description: "Burns for 40 seconds",
+  description: "Hot enough for metal. Burns for 5 seconds.",
   texture: "charcoal",
   upright_in_hand: true,
   weight: 0.2,
   category: "materials",
-  stats: { fuel: 40 },
+  stats: { fuel: 5, heat: 1 },
 }

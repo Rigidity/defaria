@@ -1,0 +1,84 @@
+# A first ingot without coal. Give only raw materials, then move them by hand.
+camera 48.5 82.95 47.5 0 -15
+settle
+fill 40 80 40 56 80 56 stone
+fill 40 81 40 56 87 56 air
+fill 48 81 44 48 81 44 furnace[facing=south]
+wait 4
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+wait 35
+give log 4
+give ore_lump[metal=iron] 1
+hotbar 1 log
+hotbar 2 ore_lump[metal=iron]
+hotbar 3 none
+wait 5
+hold MouseRight 1
+wait 6
+inspect GameMode
+cursor 400 676
+wait 2
+press MouseRight
+wait 2
+cursor 580 352
+wait 2
+cursor 450 184
+wait 2
+release MouseRight
+wait 5
+cursor 400 676
+wait 2
+press MouseLeft
+wait 2
+cursor 580 352
+wait 2
+cursor 534 184
+wait 2
+release MouseLeft
+wait 5
+wait 975
+inspect Slots
+screenshot target/scenarios/first-ingot/charcoal.png
+wait 1
+cursor 834 184
+wait 2
+press MouseLeft
+wait 2
+cursor 580 352
+wait 2
+cursor 520 676
+wait 2
+release MouseLeft
+wait 5
+cursor 460 676
+wait 2
+press MouseLeft
+wait 2
+cursor 580 352
+wait 2
+cursor 450 184
+wait 2
+release MouseLeft
+wait 5
+wait 12
+inspect RecipeProgress
+inspect Burning
+screenshot target/scenarios/first-ingot/wood.png
+wait 1
+cursor 520 676
+wait 2
+press MouseLeft
+wait 2
+cursor 580 352
+wait 2
+cursor 534 184
+wait 2
+release MouseLeft
+wait 5
+wait 735
+inspect Slots
+inspect Burning
+screenshot target/scenarios/first-ingot/ingot.png
+wait 2

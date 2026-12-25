@@ -68,6 +68,8 @@ pub struct Machine {
 /// A machine's `burns`: what it burns, its slot group, and what it makes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Burns {
+    /// Which stat gives a fuel's heat level.
+    pub heat_stat: Option<String>,
     /// The stat of an item (or the block it places) that says it burns
     /// here, and for how many seconds (see [`Content::burn_seconds`]).
     pub stat: String,
@@ -134,6 +136,16 @@ impl Default for MachineRecipes {
             speed: 1.0,
             energy: 1.0,
         }
+    }
+}
+
+impl Burns {
+    /// Missing or negative heat is ordinary fuel, level zero.
+    pub fn heat(&self, content: &Content, item: ItemState) -> u32 {
+        self.heat_stat
+            .as_deref()
+            .and_then(|name| content.item_state(item)?.stat(name))
+            .unwrap_or_default() as u32
     }
 }
 
@@ -698,6 +710,7 @@ impl MachineMix {
                 let names: Vec<&str> = slots.iter().map(|group| group.name.as_str()).collect();
                 Ok(Burns {
                     stat: burns.stat.clone(),
+                    heat_stat: burns.heat_stat.clone(),
                     slots: pick("slot group", "slots", burns.slots.as_deref(), &names)
                         .map_err(|error| format!("machine `burns` {error}"))?,
                     power: burns.power.into(),
