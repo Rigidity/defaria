@@ -85,7 +85,7 @@ fn game(folder: &Path, script: Script) -> App {
 }
 
 /// Leaves the world, which saves it, and the game.
-fn exit(mut app: App) {
+pub(super) fn exit(mut app: App) {
     let mut next = app.world_mut().resource_mut::<NextState<GameState>>();
     next.set(GameState::Menu);
     app.update();
