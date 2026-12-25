@@ -735,13 +735,13 @@ blocks (1 is a full block):
   of the way a step). Water's 20 fills a 40-long channel from a pond in
   about four seconds. A gap a block wide passes about 6 blocks a second
   of water whatever its speed, since a step moves at most a quarter of the
-  difference across an opening; lava's 1.2 makes it ooze.
+  difference across an opening; lava's 0.4 makes it ooze.
 - **`fall`**: how much falls into the voxel below in a step, from a
   sliver to 1. Under 1, a stream poured off a ledge falls as a thin
   column.
 - **`film`**: fluid thinner than this stays where it is on dry ground
   (it still runs off an edge). Water's sixteenth lets a block of it spread
-  thin over a wide puddle; lava's quarter keeps it in a thick blob.
+  thin over a wide puddle; lava's 0.45 keeps it in a thick blob.
 - **`ripple`**: two columns of it closer than this don't flow into each
   other through an opening (a body of it still levels, to the
   thousandth). At least 0.002.
