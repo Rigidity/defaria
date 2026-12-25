@@ -23,7 +23,9 @@
 //! - **The world's time** is one clock: the first planet's counts it,
 //!   the others' follow, and one set on any planet (the `time` command)
 //!   is set on all.
-//! - **`save`** on any planet saves them all.
+//! - **Saves** are of every planet at once, whichever one's is due (an
+//!   autosave, the `save` command, a player leaving): what players took from
+//!   one to another, or put in mods' `storage`, is then saved on both sides.
 //! - **Mods' `storage`** is the world's: what a script changes on one
 //!   planet is put in the others' copies.
 //! - **Chat** said on one planet reaches the players on all.
@@ -43,10 +45,10 @@ use defaria_server::{
     chat::{ChatRelay, refusal},
     day::{ClockSet, FollowsClock},
     inventory::player::LeftPlayers,
-    planet::{Arrivals, Departures, SaveEverywhere, send_off},
+    planet::{Arrivals, Departures, send_off},
     script::storage::{ScriptStorage, Table},
     server::{Connection, Incoming, Joining, PausedElsewhere},
-    streaming::{ChunkLoader, ExitInBackground, SaveNow, exit_saved, save_failure},
+    streaming::{ChunkLoader, ChunksSaving, ExitInBackground, SaveNow, exit_saved, save_failure},
     warnings::Warnings,
 };
 
@@ -491,19 +493,16 @@ impl Planets {
         }
     }
 
-    /// Saves every planet when one asks it.
+    /// Has every planet saved with one that is.
     fn save_everywhere(&mut self) {
-        let asked = (self.planets.iter_mut())
-            .filter_map(|planet| planet.app.world_mut().get_resource_mut::<SaveEverywhere>())
-            .map(|mut asked| std::mem::take(&mut asked.0))
-            .max()
-            .unwrap_or_default();
-        if asked == SaveNow::No {
-            return;
-        }
-        for planet in &mut self.planets {
-            if let Some(mut save) = planet.app.world_mut().get_resource_mut::<SaveNow>() {
-                save.ask(asked);
+        let leads: Vec<bool> = (self.planets.iter())
+            .map(|planet| planet.app.world().get_resource::<ChunksSaving>())
+            .map(|saving| saving.is_some_and(|saving| saving.leads))
+            .collect();
+        for (index, planet) in self.planets.iter_mut().enumerate() {
+            let asked = (leads.iter().enumerate()).any(|(other, leads)| *leads && other != index);
+            if asked && let Some(mut save) = planet.app.world_mut().get_resource_mut::<SaveNow>() {
+                save.ask(SaveNow::WithAnother);
             }
         }
     }

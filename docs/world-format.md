@@ -406,25 +406,23 @@ hotbar slot that names a missing item is emptied. This holds
 wherever items are saved: players' files, machines' and crates' slots,
 graves, dropped items and items in tubes.
 
-Each player's is written with the chunks: every 30 seconds while they
-play, when the server stops, and soon after anyone leaves or goes to
-another planet, which has the whole world saved, though not within five
-seconds of the last save. A player who leaves is saved then too, as they
-left. So a server that's killed seldom comes back with something both in
-a crate and on the player who took it, or in neither ("Saves are synced
-to the disk" in `docs/decisions.md` says when it still can). The file goes
-to `<id>.json5.tmp` and is then renamed over the old one; a player who
-joins gets what it says. A player without one (new to the world) starts as a
-new player, on the ground where new players start, in survival (creative
-in headless runs and tests), with a new player's inventory and hotbar. A
-client keeps
-which way its player looks, so a player who joins is turned the way
-their file says by a message of its own. A player's file that can't be
-read (newer than the build, or damaged) is reported, to them in the chat
-too, and left alone: that player starts as a new player, and nothing is
-saved over the file while they play, on any planet. It's tried again when
-they next join. The name is only for reading: who a player is is the file's
-name.
+Each player's is written with the chunks, those of every planet being played:
+every 30 seconds while they play, when the server stops, and soon after anyone
+leaves or goes to another planet, which has the whole world saved, though not
+within five seconds of the last save. A player who leaves is saved then too,
+as they left. So a server that's killed seldom comes back with something both
+in a crate and on the player who took it, or in neither ("Saves are synced to
+the disk" in `docs/decisions.md` says when it still can). The file goes to
+`<id>.json5.tmp` and is then renamed over the old one; a player who joins gets
+what it says. A player without one (new to the world) starts as a new player,
+on the ground where new players start, in survival (creative in headless runs
+and tests), with a new player's inventory and hotbar. A client keeps which way
+its player looks, so a player who joins is turned the way their file says by a
+message of its own. A player's file that can't be read (newer than the build,
+or damaged) is reported, to them in the chat too, and left alone: that player
+starts as a new player, and nothing is saved over the file while they play, on
+any planet. It's tried again when they next join. The name is only for
+reading: who a player is is the file's name.
 
 Format 3 moved the file from the world's `player.json5` to
 `players/<id>.json5` and added `name` and `position`. Format 4 added

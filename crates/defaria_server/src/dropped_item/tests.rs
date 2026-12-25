@@ -493,9 +493,7 @@ fn a_missing_item_is_thrown_only_if_carried() {
 #[test]
 fn an_item_thrown_as_the_world_is_saved_is_saved_once() {
     use crate::{
-        inventory::InventoryPlugin,
-        server::Connection,
-        streaming::{SaveNow, is_saving},
+        inventory::InventoryPlugin, server::Connection, streaming::SaveNow, testing::finish_saving,
     };
     use defaria_core::identity::PlayerId;
 
@@ -522,11 +520,7 @@ fn an_item_thrown_as_the_world_is_saved_is_saved_once() {
     app.update();
     let mut connection = app.world_mut().get_mut::<Connection>(player).unwrap();
     connection.set_inbox(vec![]);
-    let start = std::time::Instant::now();
-    while is_saving(app.world()) {
-        assert!(start.elapsed().as_secs() < 60, "never saved");
-        app.update();
-    }
+    finish_saving(&mut app);
     // As the game would find it, had it been killed now.
     let saved = crate::save::player::read(&folder, id).unwrap().unwrap();
     let (saved, ..) = crate::inventory::player::load(&saved, fixture());

@@ -37,7 +37,7 @@ use std::{
     sync::{Mutex, mpsc},
 };
 
-use bevy::{app::TerminalCtrlCHandlerPlugin, prelude::*};
+use bevy::{app::TerminalCtrlCHandlerPlugin, log::LogPlugin, prelude::*};
 use defaria_core::{
     content::{Content, ModsFolder},
     save::{PlanetToPlay, WorldFolder, check_world},
@@ -53,7 +53,7 @@ use crate::{
     mod_transfer::Offer,
     planets::{BuildPlanet, Planets},
     quic::{self, DEFAULT_PORT, Listener},
-    signals::{StopSignalsPlugin, log_plugin},
+    signals::StopSignalsPlugin,
 };
 
 /// How the server was asked to run.
@@ -142,7 +142,11 @@ pub(crate) fn start(settings: DedicatedSettings) -> Result<(Planets, Listener), 
             // Once a process: the log, and Ctrl-C and the signals, which
             // stop every planet's app with the first's.
             None => {
-                app.add_plugins((log_plugin(), TerminalCtrlCHandlerPlugin, StopSignalsPlugin));
+                app.add_plugins((
+                    LogPlugin::default(),
+                    TerminalCtrlCHandlerPlugin,
+                    StopSignalsPlugin,
+                ));
                 match &folder {
                     Some(folder) => info!("the world is {}", folder.display()),
                     None => warn!(

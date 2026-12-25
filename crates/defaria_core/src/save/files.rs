@@ -50,9 +50,10 @@ struct Waiting {
     failure: Option<SaveFailure>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Held {
-    data: Arc<[u8]>,
+    /// What was put since, if anything was.
+    data: Option<Arc<[u8]>>,
     /// How many times it's held, and is to be released.
     times: usize,
 }
@@ -81,7 +82,7 @@ impl WorldFiles {
         {
             let mut waiting = self.waiting();
             if let Some(held) = waiting.held.get_mut(&path) {
-                held.data = data;
+                held.data = Some(data);
                 return;
             }
             waiting.files.insert(path, data);
@@ -92,14 +93,13 @@ impl WorldFiles {
         }
     }
 
-    /// Has the file at `path` hold `text`, as [`put`](Self::put) does, but
-    /// neither this nor what's put after is written until it's
-    /// [`release`](Self::release)d, as many times as it was held.
-    pub fn hold(&self, path: PathBuf, text: String) {
-        let data = text.into_bytes().into();
+    /// Has what's [`put`](Self::put) in the file at `path` from now on not
+    /// written until it's [`release`](Self::release)d, as many times as it
+    /// was held.
+    pub fn hold(&self, path: PathBuf) {
         let mut waiting = self.waiting();
-        let times = waiting.held.get(&path).map_or(0, |held| held.times) + 1;
-        waiting.held.insert(path, Held { data, times });
+        let held = waiting.held.entry(path).or_default();
+        held.times += 1;
     }
 
     /// Lets go of the file at `path`, [held](Self::hold) before: it's
@@ -114,10 +114,13 @@ impl WorldFiles {
             if held.times > 0 {
                 return;
             }
-            let Some((path, held)) = waiting.held.remove_entry(path) else {
+            let Some((path, Held { data, .. })) = waiting.held.remove_entry(path) else {
                 return;
             };
-            waiting.files.insert(path, held.data);
+            let Some(data) = data else {
+                return;
+            };
+            waiting.files.insert(path, data);
             waiting.new = true;
         }
         if self.0.at_once {
@@ -128,20 +131,10 @@ impl WorldFiles {
     /// [`put`](Self::put)s `value` as JSON5, under a comment saying what
     /// the file is, `about`.
     pub fn put_json5(&self, path: PathBuf, about: &str, value: &impl Serialize) {
-        if let Some(text) = json5(&path, about, value) {
-            self.put(path, text);
+        match json5::to_string(value) {
+            Ok(text) => self.put(path, format!("// {about}\n{text}\n")),
+            Err(error) => error!("can't write {}: {error}", path.display()),
         }
-    }
-
-    /// [`hold`](Self::hold)s `value` as [`put_json5`](Self::put_json5) puts
-    /// it. Whether it's held: if not, there's nothing to release.
-    pub fn hold_json5(&self, path: PathBuf, about: &str, value: &impl Serialize) -> bool {
-        let text = json5(&path, about, value);
-        let held = text.is_some();
-        if let Some(text) = text {
-            self.hold(path, text);
-        }
-        held
     }
 
     /// What the file at `path` holds, as it was put last if it isn't written
@@ -150,7 +143,7 @@ impl WorldFiles {
     pub fn read(&self, path: &Path) -> io::Result<String> {
         let data = {
             let waiting = self.waiting();
-            let held = waiting.held.get(path).map(|held| &held.data);
+            let held = (waiting.held.get(path)).and_then(|held| held.data.as_ref());
             held.or_else(|| waiting.files.get(path)).cloned()
         };
         match data {
@@ -236,18 +229,6 @@ impl WorldFiles {
     /// What the last flush couldn't write, if there was anything.
     pub fn failure(&self) -> Option<SaveFailure> {
         self.waiting().failure.clone()
-    }
-}
-
-/// `value` as JSON5, to go in `path`, under a comment saying what the file
-/// is, `about`; `None`, which is logged, if it can't be.
-fn json5(path: &Path, about: &str, value: &impl Serialize) -> Option<String> {
-    match json5::to_string(value) {
-        Ok(text) => Some(format!("// {about}\n{text}\n")),
-        Err(error) => {
-            error!("can't write {}: {error}", path.display());
-            None
-        }
     }
 }
 
@@ -356,12 +337,15 @@ mod tests {
         let a = folder.join("a");
         let files = WorldFiles::default();
         files.put(a.clone(), "before".into());
-        files.hold(a.clone(), "held".into());
+        files.hold(a.clone());
+        assert_eq!(files.read(&a).unwrap(), "before");
+        files.put(a.clone(), "held".into());
         files.flush();
         assert_eq!(read(&a), Some("before".into()));
         assert_eq!(files.read(&a).unwrap(), "held");
         assert!(!files.is_writing() && files.is_waiting_in(&folder));
-        files.hold(a.clone(), "held again".into());
+        files.hold(a.clone());
+        assert_eq!(files.read(&a).unwrap(), "held");
         files.put(a.clone(), "put".into());
         files.release(&a);
         assert!(!files.is_writing());
@@ -373,6 +357,9 @@ mod tests {
         files.flush();
         assert_eq!(read(&a), Some("put".into()));
         assert!(!files.is_writing() && !files.is_waiting_in(&folder));
+        // Nothing put, so nothing to write.
+        files.hold(a.clone());
+        files.release(&a);
         files.release(&a);
         assert!(!files.is_writing());
     }

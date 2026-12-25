@@ -28,7 +28,7 @@ use super::{
     api::{PlayerView, ScriptWorld, player_table},
     hooks::HookSettings,
 };
-use crate::{server::Connection, streaming::BeforeChunkSave};
+use crate::server::Connection;
 use defaria_core::{
     game_mode::GameMode,
     identity::PlayerId,
@@ -39,6 +39,7 @@ use defaria_core::{
         channel::{MESSAGE_BURST, MessageBudget, Recipient, SERVER_SLACK, check, value_to_lua},
         hook::ON_MESSAGE,
     },
+    world::RemeshChunks,
 };
 
 /// The most messages waiting to run, from every player.
@@ -54,10 +55,10 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(forget_players)
         .add_systems(
             Update,
-            // What they change, all in the same save.
+            // As edits are, so what they change is all in the same save.
             (receive_messages, run_messages)
                 .chain()
-                .before(BeforeChunkSave),
+                .before(RemeshChunks),
         )
         .add_systems(Last, send_messages);
 }

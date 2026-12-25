@@ -41,6 +41,8 @@ use crate::{
     ExitOnRefusal, IntegratedServer, ServerThread,
     dedicated::{self, DedicatedSettings},
     headless::{Script, run_more, server, settle, test_game},
+    planets::Planets,
+    quic::Listener,
 };
 
 const HOME: &str = "fixture:home";
@@ -225,6 +227,20 @@ fn a_headless_run_of_a_world_that_cant_be_opened_fails() {
     assert_eq!(contents(&folder), before);
 }
 
+/// A dedicated server of the world in `folder`, at any port. Hold
+/// [`SIGNALLED`](crate::signals::SIGNALLED) meanwhile, as it stops at a
+/// signal.
+fn start_dedicated(folder: &Path) -> Result<(Planets, Listener), String> {
+    dedicated::start(DedicatedSettings {
+        port: Some(0),
+        world: Some(folder.to_path_buf()),
+        radius: Some(2),
+        simulation: None,
+        data: None,
+        mods: Some(defaria_core::content::TEST_MODS_DIR.into()),
+    })
+}
+
 /// A dedicated server doesn't start on a world it can't open, and writes
 /// nothing there, its own key included.
 #[test]
@@ -235,14 +251,7 @@ fn a_dedicated_server_refuses_a_world_it_cant_open() {
     for text in ["{ format: 8, se", "{ format: 99 }", gone] {
         std::fs::write(folder.join(WORLD_FILE), text).unwrap();
         let before = contents(&folder);
-        let started = dedicated::start(DedicatedSettings {
-            port: Some(0),
-            world: Some(folder.clone()),
-            radius: Some(2),
-            simulation: None,
-            data: None,
-            mods: Some(defaria_core::content::TEST_MODS_DIR.into()),
-        });
+        let started = start_dedicated(&folder);
         let error = started.map(|_| ()).unwrap_err();
         assert!(error.contains("can't open the world"), "{text}: {error}");
         assert_eq!(contents(&folder), before, "{text}");
@@ -255,15 +264,7 @@ fn a_dedicated_server_refuses_a_world_it_cant_open() {
 fn a_dedicated_server_that_cant_save_exits_with_an_error() {
     let _signalled = (crate::signals::SIGNALLED.lock()).unwrap_or_else(PoisonError::into_inner);
     let folder = temp_folder("unsaved-dedicated");
-    let (mut planets, _listener) = dedicated::start(DedicatedSettings {
-        port: Some(0),
-        world: Some(folder.clone()),
-        radius: Some(2),
-        simulation: None,
-        data: None,
-        mods: Some(defaria_core::content::TEST_MODS_DIR.into()),
-    })
-    .unwrap();
+    let (mut planets, _listener) = start_dedicated(&folder).unwrap();
     planets.update(None);
     // A folder where the world's file is written first.
     let blocked = folder.join("world.json5.tmp");
@@ -284,15 +285,7 @@ fn a_dedicated_server_exits_when_the_system_asks() {
     use rustix::process::{Signal, getpid, kill_process};
     let _signalled = (crate::signals::SIGNALLED.lock()).unwrap_or_else(PoisonError::into_inner);
     let folder = temp_folder("dedicated-sigterm");
-    let (mut planets, _listener) = dedicated::start(DedicatedSettings {
-        port: Some(0),
-        world: Some(folder.clone()),
-        radius: Some(2),
-        simulation: None,
-        data: None,
-        mods: Some(defaria_core::content::TEST_MODS_DIR.into()),
-    })
-    .unwrap();
+    let (mut planets, _listener) = start_dedicated(&folder).unwrap();
     planets.update(None);
     let start = std::time::Instant::now();
     let on_time = || assert!(start.elapsed().as_secs() < 60, "it never stopped");

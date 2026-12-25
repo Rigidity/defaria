@@ -29,7 +29,6 @@ use defaria_core::inventory::{
 
 use crate::{
     crafting::{CraftingQueue, give_back},
-    planet::SaveEverywhere,
     respawn_point::{CheckingRespawnPoint, RespawnElsewhere, RespawnPoint},
     save::player::{
         self as file, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedLook, SavedPosition, SavedStack,
@@ -64,7 +63,6 @@ impl Plugin for PlayerInventoryPlugin {
             // `streaming`'s and `planet`'s, for apps without them.
             .init_resource::<ChunksSaving>()
             .init_resource::<SaveNow>()
-            .init_resource::<SaveEverywhere>()
             .init_resource::<NewPlayerMode>()
             .init_resource::<WorldFiles>()
             .add_observer(equip_new_player)
@@ -117,7 +115,10 @@ impl PlayersWaiting {
         saved: &PlayerFile,
     ) {
         if let Some(folder) = folder {
-            self.0.extend(file::hold(files, &folder.0, id, saved));
+            let path = file::path(&folder.0, id);
+            files.hold(path.clone());
+            file::write(files, &folder.0, id, saved);
+            self.0.push(path);
         }
     }
 }
@@ -466,7 +467,7 @@ fn save_leaving_player(
     files: Res<WorldFiles>,
     mut left: ResMut<LeftPlayers>,
     mut waiting: ResMut<PlayersWaiting>,
-    (mut save_now, mut everywhere): (ResMut<SaveNow>, ResMut<SaveEverywhere>),
+    mut save_now: ResMut<SaveNow>,
 ) {
     let Ok((player, keep_saved)) = players.get(remove.entity) else {
         return;
@@ -485,7 +486,6 @@ fn save_leaving_player(
     };
     left.0.insert(id, left_player);
     save_now.ask(SaveNow::Soon);
-    everywhere.0.ask(SaveNow::Soon);
 }
 
 /// Saves every player, and those who've left, with the loaded chunks.
@@ -520,8 +520,8 @@ mod tests {
     use super::*;
     use crate::{
         save::WorldStore,
-        streaming::{is_saving, plan_exit_save},
-        testing::planet_folder,
+        streaming::plan_exit_save,
+        testing::{finish_saving, planet_folder},
     };
     use std::time::Duration;
 
@@ -996,16 +996,6 @@ mod tests {
         }
     }
 
-    /// Steps the app until what it was asked to save is written.
-    fn finish_saving(app: &mut App) {
-        let start = std::time::Instant::now();
-        while is_saving(app.world()) {
-            assert!(start.elapsed().as_secs() < 60, "never saved");
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            app.update();
-        }
-    }
-
     /// The world around [`crate::testing::HOME`] with players' saves, in
     /// `folder`, which saves by itself only much later.
     fn playing(folder: &std::path::Path) -> App {
@@ -1016,11 +1006,11 @@ mod tests {
         app.world_mut()
             .resource_mut::<StreamingSettings>()
             .autosave_seconds = 1000.0;
-        // So this is just after a save.
+        // So this is just after a save, however long the disk takes.
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
         *app.world_mut().resource_mut::<SaveNow>() = SaveNow::Now;
         app.update();
         finish_saving(&mut app);
-        // Only now, as that took however many frames the disk did.
         app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
             100,
         )));
@@ -1030,7 +1020,8 @@ mod tests {
     /// A player who leaves has the world saved with them, and those still
     /// playing: no sooner and no later, or what they moved between them and
     /// the world would be in both or neither. But not right after the last
-    /// save, so players coming and going don't keep the server saving.
+    /// save, so players coming and going don't keep the server saving. Pausing
+    /// the game doesn't put it off.
     #[test]
     fn a_player_who_leaves_is_saved_with_the_world() {
         let folder = temp_folder("players-leave-world");
@@ -1063,6 +1054,12 @@ mod tests {
             ids.iter()
                 .all(|&id| file::read(&folder, id).unwrap().is_none())
         );
+        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        // The other four, and a frame to spare.
+        for _ in 0..41 {
+            app.update();
+        }
+        assert_eq!(*app.world().resource::<SaveNow>(), SaveNow::No);
         finish_saving(&mut app);
         for id in ids {
             assert_eq!(file::read(&folder, id).unwrap().unwrap().active_slot, 5);

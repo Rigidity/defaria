@@ -44,7 +44,6 @@ impl Plugin for PlanetPlugin {
         app.init_resource::<Departures>()
             .init_resource::<WorldFiles>()
             .init_resource::<Arrivals>()
-            .init_resource::<SaveEverywhere>()
             // Before what their clients sent on the way is taken, which is
             // newer.
             .add_systems(
@@ -71,13 +70,6 @@ pub struct Departure {
     pub to: String,
     pub arrival: Arrival,
 }
-
-/// Whether the world's other planets are to be saved too, which
-/// `defaria::planets` sees to, and clears it: the `save` command ran here,
-/// or a player left (scripts' `storage`, which every planet's players put
-/// things in, is saved with this one).
-#[derive(Resource, Debug, Default)]
-pub struct SaveEverywhere(pub SaveNow);
 
 /// What a client asked one planet's server that it won't ask the next:
 /// the levels of distant land it wants, whether mining switches its tools,
@@ -238,7 +230,6 @@ pub fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departu
         });
     }
     world.resource_mut::<SaveNow>().ask(SaveNow::Soon);
-    world.resource_mut::<SaveEverywhere>().0.ask(SaveNow::Soon);
     info!("{name} ({id}) went to {to}");
     Some(Departure {
         joining: Joining {

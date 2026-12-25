@@ -9,9 +9,6 @@
 //! Asking again while it saves changes nothing: `SIGKILL` is there for
 //! those who won't wait.
 //!
-//! A terminal that closed takes nothing more: what's still said on the way
-//! out goes nowhere, and mustn't stop the save ([`log_plugin`]).
-//!
 //! Only on Unix. Windows ends a console's programs by other means, which
 //! this doesn't hear.
 
@@ -20,25 +17,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use bevy::{
-    log::{LogPlugin, tracing_subscriber::fmt},
-    prelude::*,
-};
-
-/// Bevy's log, for a process that may outlive its terminal: a line that
-/// can't be written is dropped. Bevy's own then prints that it couldn't be,
-/// which panics when that can't be written either, partway through a save.
-pub fn log_plugin() -> LogPlugin {
-    LogPlugin {
-        fmt_layer: |_| {
-            let layer = fmt::Layer::default()
-                .with_writer(std::io::stderr)
-                .log_internal_errors(false);
-            Some(Box::new(layer))
-        },
-        ..default()
-    }
-}
+use bevy::prelude::*;
 
 /// Exits the app, successfully, once the process is sent `SIGTERM` or
 /// `SIGHUP`. (A `SIGHUP` the process was started to ignore, as `nohup` has

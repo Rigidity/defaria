@@ -37,8 +37,8 @@
 //! saved (so the world stays as it was first generated, even if the terrain
 //! generator changes); edited chunks are also saved every
 //! [`StreamingSettings::autosave_seconds`] and soon after a player leaves
-//! ([`SaveNow`]), and everything is saved when the game exits. Saved chunks are written to disk in the background by
-//! [`WorldStore::flush`].
+//! ([`SaveNow`]), and everything is saved when the game exits. Saved chunks
+//! are written to disk in the background by [`WorldStore::flush`].
 //!
 //! Before chunks are saved, [`ChunksSaving`] says which (the ones
 //! unloading, and whether the loaded ones are being saved too), and
@@ -219,6 +219,8 @@ pub enum SaveNow {
     Soon,
     /// The `save` command.
     Now,
+    /// Another of the world's planets is saved ([`ChunksSaving::leads`]).
+    WithAnother,
 }
 
 impl SaveNow {
@@ -244,6 +246,10 @@ pub struct ChunksSaving {
     /// `storage`) is saved in the same frames and no others, so what moved
     /// from one to the other is in just one.
     pub loaded: bool,
+    /// Whether the world's other planets are to be saved with this one, which
+    /// `defaria::planets` sees to: players go between them, and share the
+    /// scripts' `storage`.
+    pub leads: bool,
 }
 
 /// Something a chunk keeps beyond its voxels and block entities changed
@@ -973,6 +979,7 @@ fn plan_chunks(
 /// which unload, and the edited ones if an autosave is due.
 pub(crate) fn plan_saves(
     time: Res<Time>,
+    real_time: Res<Time<Real>>,
     settings: Res<StreamingSettings>,
     mut chunks: ResMut<Chunks>,
     mut saving: ResMut<ChunksSaving>,
@@ -997,13 +1004,18 @@ pub(crate) fn plan_saves(
     chunks.waiting_to_unload = unloading.len().saturating_sub(unloads);
     unloading.truncate(unloads);
     unloading.sort_by_key(|c| c.to_array());
-    chunks.since_save += time.delta_secs();
+    // What's asked for doesn't wait for a paused game to go on.
+    chunks.since_save += match *save_now {
+        SaveNow::No => time.delta_secs(),
+        _ => real_time.delta_secs(),
+    };
     let due = match *save_now {
         SaveNow::No => settings.autosave_seconds,
         SaveNow::Soon => settings.autosave_seconds.min(SECONDS_BETWEEN_SAVES),
-        SaveNow::Now => 0.0,
+        SaveNow::Now | SaveNow::WithAnother => 0.0,
     };
     let autosave = chunks.since_save >= due && chunks.flush.is_none();
+    let leads = autosave && *save_now != SaveNow::WithAnother;
     if autosave {
         chunks.since_save = 0.0;
         *save_now = SaveNow::No;
@@ -1011,6 +1023,7 @@ pub(crate) fn plan_saves(
     *saving = ChunksSaving {
         unloading,
         loaded: autosave,
+        leads,
     };
 }
 
@@ -1239,10 +1252,11 @@ fn flush_in_background(chunks: &mut Chunks, source: &WorldSource) {
 
 /// When the game exits, notes that every loaded chunk is about to be saved.
 pub(crate) fn plan_exit_save(mut exits: MessageReader<AppExit>, mut saving: ResMut<ChunksSaving>) {
-    *saving = ChunksSaving {
-        unloading: Vec::new(),
-        loaded: exits.read().count() > 0,
-    };
+    saving.unloading.clear();
+    saving.loaded = exits.read().count() > 0;
+    // Each planet is saved as it stops. In other frames, whether this one's
+    // save led is still to be read.
+    saving.leads &= !saving.loaded;
 }
 
 /// Saves everything when the game exits, and waits for it to be written
