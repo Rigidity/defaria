@@ -69,6 +69,35 @@ function on_use(block)
 end
 "#;
 
+/// Says how far above it are the logs lying along x, and those that don't.
+const SORTER: &str = r#"
+function on_use(block)
+    local function heights(matcher)
+        local found = {}
+        for i, log in world.find(block.pos, 4, matcher) do
+            found[i] = log.pos.y - block.pos.y
+        end
+        return table.concat(found, " ")
+    end
+    local function lying(axis)
+        return { block = "fixture:log", when = { axis = axis } }
+    end
+    storage.along = heights(lying("x"))
+    storage.others = heights({ lying("y"), lying("z") })
+end
+"#;
+
+/// Searches as far as it may 100 times, for a block, and for a tag or a
+/// block.
+const SURVEYOR: &str = r##"
+function on_use(block)
+    for i = 1, 50 do
+        world.find(block.pos, 16, "fixture:log")
+        world.find(block.pos, 16, { "#no_such_tag", { block = "fixture:log" } })
+    end
+end
+"##;
+
 /// Sets the damage of the block under it, and reads it back.
 const HAMMER: &str = r#"
 function on_use(block)
@@ -227,6 +256,13 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
             &block.replace("SCRIPT", "searcher"),
         ),
         ("scripts/searcher.luau", SEARCHER),
+        ("blocks/sorter.json5", &block.replace("SCRIPT", "sorter")),
+        ("scripts/sorter.luau", SORTER),
+        (
+            "blocks/surveyor.json5",
+            &block.replace("SCRIPT", "surveyor"),
+        ),
+        ("scripts/surveyor.luau", SURVEYOR),
     ])
 }
 
@@ -467,6 +503,22 @@ fn a_placed_feature_grows_as_the_terrain_would_into_room_only() {
     assert!((4..=5).contains(&logs), "{logs}");
     // Below it: the stone within one block on each axis, 3 by 3.
     assert_eq!(stored(&app, "stone"), Plain::Int(9));
+}
+
+#[test]
+fn a_search_tells_apart_the_states_of_one_block() {
+    let mut app = app();
+    let log = &content().blocks[content().state(state("fixture:log")).block];
+    for (up, axis) in (1..).zip(["x", "y", "x", "z"]) {
+        let log = log.state(&[("axis", axis)]).unwrap();
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| voxels.set(AT.with_y(AT.y + up), log))
+            .unwrap();
+    }
+    use_at(&mut app, "test:sorter");
+    assert!(!disabled(&app));
+    assert_eq!(stored(&app, "along"), Plain::Text("1 3".into()));
+    assert_eq!(stored(&app, "others"), Plain::Text("2 4".into()));
 }
 
 #[test]
@@ -755,4 +807,39 @@ fn scripts_play_sounds_and_show_particles() {
     assert_eq!(steam.at, middle + Vec3::Y * 0.5);
     let effect = &content().particles[steam.effect as usize];
     assert_eq!(effect.id, "fixture:steam");
+}
+
+/// How long `world.find` takes over 35,937 loaded voxels, a call. Run it
+/// by name, with `--ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn measure_find() {
+    let mut app = app();
+    let mut ground = Chunk::default();
+    for (i, id) in ["fixture:stone", "fixture:soil", "fixture:planks"]
+        .into_iter()
+        .cycle()
+        .take(16 * 16 * 16)
+        .enumerate()
+    {
+        ground.set(i % 16, i / 16 % 16, i / 256, state(id));
+    }
+    for at in 0..27 {
+        let coord = IVec3::new(at % 3, at / 3 % 3, at / 9) - IVec3::ONE;
+        if coord != IVec3::ZERO && coord != IVec3::Y {
+            insert_chunk(&mut app, coord, ground.clone());
+        }
+    }
+    use_at(&mut app, "test:surveyor");
+    for _ in 0..5 {
+        app.world_mut().write_message(BlockUsed {
+            pos: AT,
+            player: None,
+        });
+        let started = std::time::Instant::now();
+        app.update();
+        app.update();
+        println!("{:.3} ms a call", started.elapsed().as_secs_f64() * 10.0);
+    }
+    assert!(!disabled(&app));
 }

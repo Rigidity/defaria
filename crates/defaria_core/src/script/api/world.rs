@@ -13,7 +13,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bevy::{ecs::system::SystemParam, prelude::*};
+use bevy::{ecs::system::SystemParam, platform::collections::HashMap, prelude::*};
 use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua, MultiValue, Scope, Table, Value};
 
 use super::block::BlockRef;
@@ -520,6 +520,9 @@ fn find(
     let matcher = super::matcher::from_lua(matcher)?;
     let content = view.content();
     let mut found = Vec::new();
+    // Worked out once for each state there, of which there are few, rather
+    // than for each of up to 35,937 voxels.
+    let mut known: HashMap<BlockState, bool> = HashMap::default();
     for x in -radius..=radius {
         for y in -radius..=radius {
             for z in -radius..=radius {
@@ -527,9 +530,16 @@ fn find(
                 let Some(state) = view.block(center + offset) else {
                     continue;
                 };
-                if crate::content::matcher::block_matches(&matcher, "", content, state)
-                    .map_err(mlua::Error::runtime)?
-                {
+                let matches = match known.get(&state) {
+                    Some(&matches) => matches,
+                    None => {
+                        let matches = block_matches(&matcher, "", content, state)
+                            .map_err(mlua::Error::runtime)?;
+                        known.insert(state, matches);
+                        matches
+                    }
+                };
+                if matches {
                     found.push(offset);
                 }
             }
