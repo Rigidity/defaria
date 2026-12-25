@@ -9,7 +9,7 @@ use defaria_client::{
     chat::ChatLog,
     inventory_screen::list::ListEntry,
     menu::{MenuPage, WorldEntry, warning::RefusedText},
-    net::ToServer,
+    net::{ServerConnection, ToServer},
     session::{GameState, WorldsFolder},
 };
 use defaria_core::{
@@ -391,6 +391,39 @@ fn a_world_left_unsaved_is_told_on_the_menu() {
 #[test]
 fn a_world_left_unsaved_on_a_thread_is_told_on_the_menu() {
     a_world_left_unsaved("left-unsaved-thread", true);
+}
+
+/// So does one whose server, on its own thread, had stopped for the host's
+/// `/stop` before the client saw the connection close.
+#[test]
+fn a_world_stopped_unsaved_on_a_thread_is_told_on_the_menu() {
+    let folder = temp_folder("stopped-unsaved-thread");
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    app.insert_resource(WorldFolder(folder.clone()))
+        .insert_resource(DataFolder(folder.with_extension("data")))
+        .insert_resource(ServerThread);
+    let start = std::time::Instant::now();
+    while !folder.join(WORLD_FILE).exists() && start.elapsed().as_secs() < 60 {
+        app.update();
+    }
+    std::fs::create_dir(folder.join("world.json5.tmp")).unwrap();
+    let mut connection = app.world_mut().resource_mut::<ServerConnection>();
+    connection.0.send(ClientMessage::Command {
+        id: 1,
+        line: "stop".into(),
+    });
+    // No frame of the client's until the server has gone, and then the end
+    // of one, so that's what sees it first.
+    while !app.world().non_send::<IntegratedServer>().thread_finished() {
+        assert!(start.elapsed().as_secs() < 60, "it never stopped");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.world_mut().run_schedule(Last);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(state(&app), GameState::Menu);
+    assert_eq!(page(&mut app), Some(MenuPage::WorldUnsaved));
 }
 
 /// A world that wasn't all saved as it restarted, and then couldn't be
