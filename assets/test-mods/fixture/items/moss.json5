@@ -3,6 +3,7 @@
 {
   name: "Moss",
   texture: "moss",
+  upright_in_hand: true,
   hardness: 0.1,
   weight: 0.1,
   category: "natural",

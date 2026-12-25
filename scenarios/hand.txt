@@ -1,4 +1,4 @@
-# The hand in first person: the placeholder arm, with a block in hand
+# The hand in first person: the test mods' plain fist, with a block in hand
 # (a small copy of its model), a slab, then an item with a texture of
 # its own (its tile extruded a pixel deep), then an empty hand. Mining
 # swings it. Face to face with a wall it stays clear of the wall. In a

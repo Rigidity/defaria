@@ -4,6 +4,7 @@
   name: "Coal",
   description: "Burns for 60 seconds",
   texture: "coal",
+  upright_in_hand: true,
   weight: 0.2,
   category: "materials",
   stats: { fuel: 60 },

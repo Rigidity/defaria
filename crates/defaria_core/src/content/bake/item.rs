@@ -209,6 +209,8 @@ fn block_item(
             .map(check_light)
             .transpose()?,
         file.is_some_and(|file| file.def.flip_in_hand),
+        file.and_then(|file| file.def.upright_in_hand)
+            .unwrap_or(true),
         food,
         None,
         sounds,
@@ -362,6 +364,7 @@ fn standalone_item(
         fluid_capacity(item_def.fluid_container)?,
         item_def.light.map(check_light).transpose()?,
         item_def.flip_in_hand,
+        item_def.upright_in_hand.unwrap_or(item_def.block.is_some()),
         food,
         tool,
         sounds,
@@ -630,6 +633,7 @@ fn push_item(
     fluid_capacity: Option<u64>,
     light: Option<[u8; 3]>,
     flip_in_hand: bool,
+    upright_in_hand: bool,
     food: Option<Food>,
     tool: Option<Tool>,
     sounds: ItemSounds,
@@ -652,6 +656,7 @@ fn push_item(
         fluid_capacity,
         light,
         flip_in_hand,
+        upright_in_hand,
         food,
         tool,
         sounds,

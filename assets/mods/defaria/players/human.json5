@@ -9,7 +9,34 @@
   // Up two blocks, not two and a half. Quick to the top, so it isn't
   // floaty: 0.7 seconds in the air, a tenth more than for one block.
   jump: { height: 2.25, rise: 0.34 },
-  hand: { damage: 0.2, interval: 0.25 },
+  hand: {
+    damage: 0.2,
+    interval: 0.25,
+    // A work glove and a suit's sleeve: the palm and its heel, four fingers
+    // round the handle, each a front and a tip, the thumb, then the cuff.
+    look: {
+      hand: [
+        { from: [0.4, -2.2, -1.1], to: [2.4, 2, 3.2], color: "#5a6170" },
+        { from: [-2.2, -2.1, 0.55], to: [0.5, 1.8, 3.2], color: "#434a57" },
+        { from: [-2.2, -2.2, -2.2], to: [2.2, -1.2, -0.8], color: "#434a57" },
+        { from: [-2.35, -2.2, -2.2], to: [-0.7, -1.2, 0.5], color: "#434a57" },
+        { from: [-2.2, -1.2, -2.2], to: [2.2, -0.2, -0.8], color: "#4c5361" },
+        { from: [-2.35, -1.2, -2.2], to: [-0.7, -0.2, 0.5], color: "#4c5361" },
+        { from: [-2.2, -0.2, -2.2], to: [2.2, 0.8, -0.8], color: "#434a57" },
+        { from: [-2.35, -0.2, -2.2], to: [-0.7, 0.8, 0.5], color: "#434a57" },
+        { from: [-2.2, 0.8, -2.2], to: [2.2, 1.8, -0.8], color: "#4c5361" },
+        { from: [-2.35, 0.8, -2.2], to: [-0.7, 1.8, 0.5], color: "#4c5361" },
+        { from: [-1.8, 1.8, -1.6], to: [0.7, 2.8, 1.9], color: "#5a6170" },
+        { from: [0.4, 2, -0.2], to: [1.9, 2.6, 2.8], color: "#5a6170" },
+      ],
+      arm: [
+        { from: [-0.9, -2.4, 3.2], to: [2.8, 2.4, 4.5], color: "#c8763a" },
+        { from: [-0.6, -2.1, 4.5], to: [2.5, 2.1, 9.5], color: "#9c9c94" },
+        { from: [-0.7, -2.2, 9.5], to: [2.6, 2.2, 10.5], color: "#84857e" },
+        { from: [-0.6, -2.1, 10.5], to: [2.5, 2.1, 32], color: "#9c9c94" },
+      ],
+    },
+  },
   // Further than 6 blocks hurts, so a fall of about 40 kills. A jump's
   // counts from its top, so jumping off a ledge three blocks up doesn't. A
   // pool half a block deep breaks one; a puddle doesn't.

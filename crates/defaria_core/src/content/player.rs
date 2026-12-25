@@ -2,7 +2,12 @@
 //! "Players" in `docs/modding.md`), which a planet names. Everything reads
 //! them through [`Content::player_rules`](super::Content::player_rules).
 
-pub use super::schema::{FallDef as FallRules, JumpDef as JumpRules, PlayerDef as PlayerRules};
+use bevy::{color::Color, math::Vec3};
+
+pub use super::schema::{
+    FallDef as FallRules, HandBoxDef as HandBox, HandLookDef as HandLook, JumpDef as JumpRules,
+    PlayerDef as PlayerRules,
+};
 use super::{
     bake::{check_amount, check_interval, hex_color},
     schema::{HandDef, PlayerHealthDef},
@@ -55,6 +60,11 @@ impl JumpRules {
     }
 }
 
+/// How far a hand's boxes may go from its grip, in pixels of an item it
+/// holds: far enough for a hand and an arm, near enough that they stay
+/// inside the player's body.
+pub const HAND_ROOM: (Vec3, Vec3) = (Vec3::splat(-5.0), Vec3::new(5.0, 5.0, 32.0));
+
 /// A player's where there's no planet to say: alive, and able to do
 /// nothing but fall and hop.
 pub(super) static NO_PLANET: PlayerRules = PlayerRules {
@@ -73,6 +83,7 @@ pub(super) static NO_PLANET: PlayerRules = PlayerRules {
     hand: HandDef {
         damage: 0.0,
         interval: 1.0,
+        look: None,
     },
     fall: None,
 };
@@ -116,6 +127,13 @@ pub(super) fn check_player(def: &PlayerRules) -> Result<(), String> {
     }
     check_amount("hand.damage", def.hand.damage)?;
     check_interval("hand.interval", def.hand.interval)?;
+    if let Some(look) = &def.hand.look {
+        for (part, boxes) in [("hand", &look.hand), ("arm", &look.arm)] {
+            for (i, piece) in boxes.iter().enumerate() {
+                check_hand_box(&format!("hand.look.{part}[{i}]"), piece)?;
+            }
+        }
+    }
     if let Some(fall) = &def.fall {
         if !(fall.safe.is_finite() && fall.safe >= 0.0) {
             return Err(format!("`fall.safe` must be 0 or more, not {}", fall.safe));
@@ -129,6 +147,29 @@ pub(super) fn check_player(def: &PlayerRules) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Checks a box of a hand's `look`, called `field`.
+fn check_hand_box(field: &str, piece: &HandBox) -> Result<(), String> {
+    hex_color(&format!("{field}.color"), &piece.color)?;
+    let (from, to) = (Vec3::from(piece.from), Vec3::from(piece.to));
+    if !from.cmplt(to).all() {
+        return Err(format!("`{field}`: `to` must be more than `from` each way"));
+    }
+    let (least, most) = HAND_ROOM;
+    if !(from.cmpge(least).all() && to.cmple(most).all()) {
+        return Err(format!(
+            "`{field}` must be within {least} to {most}, not {from} to {to}"
+        ));
+    }
+    Ok(())
+}
+
+impl HandBox {
+    /// Its colour. (Checked as it loaded.)
+    pub fn color(&self) -> Color {
+        hex_color("color", &self.color).unwrap_or(Color::WHITE)
+    }
 }
 
 #[cfg(test)]
@@ -274,6 +315,48 @@ mod tests {
         let every = |item| interval(&content, content.default_item(item), false);
         assert_eq!(interval(&content, None, false), 1.0);
         assert_eq!((every("test:slow"), every("test:quick")), (1.0, 0.5));
+    }
+
+    /// What a player sees of their hand: the boxes a mod gives it, checked
+    /// as they load, or none.
+    #[test]
+    fn a_players_hand_looks_as_the_mod_says() {
+        let boxes = |boxes: &str| format!("{{ hand: {{ look: {{ hand: [{boxes}] }} }} }}");
+        let content = with_player(&boxes(
+            r##"{ from: [-1, -1, -1], to: [1, 2, 3], color: "#00ff00" }"##,
+        ));
+        let look = content.player_rules().hand.look.as_ref().unwrap();
+        assert_eq!(look.hand[0].to, [1.0, 2.0, 3.0]);
+        assert_eq!(
+            look.hand[0].color(),
+            bevy::color::Srgba::rgb(0.0, 1.0, 0.0).into()
+        );
+        let content = with_player("{ hand: { look: null } }");
+        assert!(content.player_rules().hand.look.is_none());
+        for (piece, error) in [
+            (
+                r##"{ from: [0, 0, 0], to: [1, 0, 1], color: "#ffffff" }"##,
+                "`hand.look.hand[0]`: `to` must be more than `from` each way",
+            ),
+            (
+                r##"{ from: [0, 0, 0], to: [1, 1, 33], color: "#ffffff" }"##,
+                "`hand.look.hand[0]` must be within [-5, -5, -5] to [5, 5, 32], not [0, 0, 0] to [1, 1, 33]",
+            ),
+            (
+                r#"{ from: [0, 0, 0], to: [1, 1, 1], color: "skin" }"#,
+                "`hand.look.hand[0].color`: `skin` isn't a hex color",
+            ),
+        ] {
+            let content = Content::from_mods(test_mods(&[(
+                "patches/fixture/players/human.json5",
+                &boxes(piece),
+            )]));
+            assert!(
+                content.errors.iter().any(|e| e.ends_with(error)),
+                "{:#?}",
+                content.errors
+            );
+        }
     }
 
     /// What's under the crosshair, whichever way it's looked for, a block or

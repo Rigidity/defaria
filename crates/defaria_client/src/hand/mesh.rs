@@ -9,7 +9,7 @@
 //!   the front and back, and an edge a pixel deep around each opaque
 //!   pixel where it meets a clear one or the tile's edge, coloured by that
 //!   pixel.
-//! - The arm is a box.
+//! - The hand and arm are boxes, each of one colour.
 //!
 //! Each face is shaded by which way it faces, in its vertex colours, as
 //! item icons are (`ui::icon::raster::shade`); the light where the player
@@ -17,6 +17,7 @@
 
 use bevy::{
     asset::RenderAssetUsages,
+    camera::primitives::MeshAabb,
     image::{ImageSampler, ImageSamplerDescriptor},
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
@@ -25,7 +26,7 @@ use bevy::{
 
 use crate::block_texture::{TILE_SIZE, placeholder};
 use crate::ui::icon::raster::shade;
-use defaria_core::content::{BakedFace, Content, ItemState};
+use defaria_core::content::{BakedFace, Content, HandBox, ItemState};
 
 /// A mesh and the texture it samples: `width` by `height` sRGB RGBA8
 /// pixels, rows top first.
@@ -53,6 +54,12 @@ impl Textured {
         );
         image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor::nearest());
         image
+    }
+
+    /// The least and most corners of a box round what's drawn.
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        let bounds = self.mesh.get_aabb().unwrap_or_default();
+        (bounds.min().into(), bounds.max().into())
     }
 }
 
@@ -93,29 +100,109 @@ pub fn item(content: &Content, tiles: &[Vec<u8>], item: ItemState) -> Option<(Te
 /// turned over if it's one that's held so (`flip_in_hand`).
 pub fn in_hand(content: &Content, tiles: &[Vec<u8>], item: ItemState) -> Option<(Textured, bool)> {
     let info = content.item_states.get(item.0 as usize);
-    let flipped = info
-        .filter(|info| content.items[info.item].flip_in_hand)
-        .and_then(|info| tiles.get(info.texture? as usize));
+    let flipped = info.and_then(|info| {
+        let item = &content.items[info.item];
+        let tile = tiles.get(info.texture? as usize)?;
+        (item.flip_in_hand).then(|| turned_over(tile, item.upright_in_hand))
+    });
     match flipped {
-        Some(tile) => Some((extruded(&turned_over(tile))?, false)),
+        Some(tile) => Some((extruded(&tile)?, false)),
         None => self::item(content, tiles, item),
     }
 }
 
-/// A tile (sRGB RGBA8, `TILE_SIZE` square) turned over along the diagonal
-/// from its bottom left to its top right, which stay where they are: what
-/// was on the left of the diagonal is on the right.
-fn turned_over(tile: &[u8]) -> Vec<u8> {
+/// A tile (sRGB RGBA8, `TILE_SIZE` square) turned over along the line that
+/// stands up in hand, which stays where it is: what was on its left is on
+/// its right. The line is the diagonal from the bottom left to the top
+/// right, or for an `upright` item the one up the middle.
+fn turned_over(tile: &[u8], upright: bool) -> Vec<u8> {
     let size = TILE_SIZE as usize;
     let mut turned = vec![0; size * size * 4];
     for (i, texel) in turned.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = (i % size, i / size);
-        let from = ((size - 1 - x) * size + (size - 1 - y)) * 4;
+        let (column, row) = match upright {
+            true => (size - 1 - x, y),
+            false => (size - 1 - y, size - 1 - x),
+        };
+        let from = (row * size + column) * 4;
         if let Some(source) = tile.get(from..from + 4) {
             texel.copy_from_slice(source);
         }
     }
     turned
+}
+
+/// Where an item is held on its tile: by the end of it nearest the bottom
+/// left corner, where a tool's handle is drawn, or by its bottom if it
+/// stands upright.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Handle {
+    /// Whether it stands as it's drawn; otherwise the diagonal rising from
+    /// the corner stands up.
+    pub upright: bool,
+    /// Whether it lies on the hand: it's upright, and too wide at the
+    /// bottom to close a hand round.
+    pub rests: bool,
+    /// How far from the corner it ends, in pixels both ways, or from the
+    /// tile's bottom.
+    pub end: f32,
+    /// How far on from there the item goes, measured the same.
+    pub length: f32,
+    /// How far the handle's middle is to the right of the diagonal, and as
+    /// far below it, in pixels, or to the right of the tile's middle.
+    pub aside: f32,
+}
+
+/// The furthest [`Handle::aside`] goes, for an item held by its corner and
+/// for an upright one: further would reach out of the body.
+pub const MOST_ASIDE: f32 = 0.75;
+pub const MOST_ASIDE_UPRIGHT: f32 = 2.5;
+
+/// How wide an upright item's bottom can be and still be held in the fist,
+/// in pixels.
+const WIDEST_HELD: usize = 6;
+
+/// How much of a handle, from its end, says where its middle is, in lines
+/// across it half a pixel apart: as much as a hand covers.
+const HANDLE_LINES: usize = 4;
+
+/// Where an item is held by what's drawn on its tile (sRGB RGBA8,
+/// `TILE_SIZE` square).
+pub fn handle(tile: &[u8], upright: bool) -> Handle {
+    let size = TILE_SIZE as usize;
+    let texels = tile.as_chunks::<4>().0.iter().enumerate();
+    let solid = texels.filter(|(_, texel)| opaque(texel[3]));
+    let from_corner = solid.map(|(i, _)| (i % size, size - 1 - i / size));
+    // Lines across the handle, two to a pixel.
+    let line = |(x, y): (usize, usize)| if upright { 2 * y } else { x + y };
+    let lines = from_corner.clone().map(line);
+    let (Some(nearest), Some(furthest)) = (lines.clone().min(), lines.max()) else {
+        return Handle {
+            upright,
+            ..default()
+        };
+    };
+    let held = from_corner.filter(|&at| line(at) < nearest + HANDLE_LINES);
+    let aside = |(x, y): (usize, usize)| match upright {
+        true => x as f32 - (size - 1) as f32 / 2.0,
+        false => (x as f32 - y as f32) / 2.0,
+    };
+    let across = held.clone().map(|(x, _)| x);
+    let width = across.clone().max().unwrap_or(0) - across.min().unwrap_or(0) + 1;
+    let (count, sum) = held.fold((0.0, 0.0), |(count, sum), at| {
+        (count + 1.0, sum + aside(at))
+    });
+    let most = match upright {
+        true => MOST_ASIDE_UPRIGHT,
+        false => MOST_ASIDE,
+    };
+    Handle {
+        upright,
+        rests: upright && width > WIDEST_HELD,
+        end: nearest as f32 / 2.0,
+        length: (furthest - nearest) as f32 / 2.0 + 1.0,
+        aside: (sum / count).clamp(-most, most),
+    }
 }
 
 /// Collects triangles' corners.
@@ -317,27 +404,37 @@ pub fn extruded(tile: &[u8]) -> Option<Textured> {
     })
 }
 
-/// A box `size` across, centred on the origin, shaded face by face, with
-/// no texture worth sampling (every uv is 0).
-pub fn cuboid(size: Vec3) -> Mesh {
-    let h = size / 2.0;
+/// A hand's `boxes`, `scale` blocks to each of their pixels, shaded face
+/// by face in their own colours, with no texture worth sampling (every uv
+/// is 0).
+pub fn boxes(boxes: &[HandBox], scale: f32) -> Mesh {
     let mut builder = Builder::default();
-    for normal in [
-        Vec3::X,
-        Vec3::NEG_X,
-        Vec3::Y,
-        Vec3::NEG_Y,
-        Vec3::Z,
-        Vec3::NEG_Z,
-    ] {
-        // Two axes across the face.
-        let (u, v) = normal.any_orthonormal_pair();
-        let middle = normal * h;
-        let corners: Vec<(Vec3, Vec2)> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
-            .into_iter()
-            .map(|(a, b): (f32, f32)| (middle + (u * a + v * b) * h, Vec2::ZERO))
-            .collect();
-        builder.polygon(&corners, normal);
+    for piece in boxes {
+        let (from, to) = (Vec3::from(piece.from), Vec3::from(piece.to));
+        let (middle, h) = ((from + to) / 2.0 * scale, (to - from) / 2.0 * scale);
+        let first = builder.colors.len();
+        for normal in [
+            Vec3::X,
+            Vec3::NEG_X,
+            Vec3::Y,
+            Vec3::NEG_Y,
+            Vec3::Z,
+            Vec3::NEG_Z,
+        ] {
+            // Two axes across the face.
+            let (u, v) = normal.any_orthonormal_pair();
+            let corners: Vec<(Vec3, Vec2)> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                .into_iter()
+                .map(|(a, b): (f32, f32)| (middle + (normal + u * a + v * b) * h, Vec2::ZERO))
+                .collect();
+            builder.polygon(&corners, normal);
+        }
+        let color = piece.color().to_linear();
+        for shaded in &mut builder.colors[first..] {
+            shaded[0] *= color.red;
+            shaded[1] *= color.green;
+            shaded[2] *= color.blue;
+        }
     }
     builder.mesh()
 }
@@ -476,14 +573,14 @@ mod tests {
     }
 
     /// Turned over, a tile keeps its rising diagonal and swaps the sides of
-    /// it; twice, it's as it was.
+    /// it, or an upright one the sides of its middle; twice, it's as it was.
     #[test]
     fn turning_a_tile_over_swaps_the_sides_of_its_diagonal() {
         let size = TILE_SIZE as usize;
         let tile: Vec<u8> = (0..size * size)
             .flat_map(|i| [(i % size) as u8, (i / size) as u8, 0, 255])
             .collect();
-        let turned = turned_over(&tile);
+        let turned = turned_over(&tile, false);
         // What's drawn at (x, y), rows going down, was drawn where.
         let was = |x: usize, y: usize| {
             let at = (y * size + x) * 4;
@@ -494,7 +591,12 @@ mod tests {
         assert_eq!(was(6, 9), [6, 9], "on the diagonal");
         assert_eq!(was(15, 15), [0, 0], "the top left to the bottom right");
         assert_eq!(was(12, 5), [10, 3]);
-        assert_eq!(turned_over(&turned), tile);
+        assert_eq!(turned_over(&turned, false), tile);
+        // An upright one turns over left to right.
+        let turned = turned_over(&tile, true);
+        let at = (5 * size + 12) * 4;
+        assert_eq!(turned[at..at + 2], [3, 5]);
+        assert_eq!(turned_over(&turned, true), tile);
     }
 
     /// The hand holds the axe with its blade, which is drawn on the left of
@@ -529,12 +631,94 @@ mod tests {
         assert!(extruded(&vec![0; (TILE_SIZE * TILE_SIZE * 4) as usize]).is_none());
     }
 
+    /// A hand's boxes: each its size, facing outward, in its own colour,
+    /// darker underneath than on top.
     #[test]
-    fn a_cuboid_faces_outward() {
-        let mesh = cuboid(Vec3::new(1.0, 2.0, 3.0));
-        assert_eq!(triangles(&mesh).len(), 12);
+    fn a_hands_boxes_are_built() {
+        let piece = |from, to, color: &str| HandBox {
+            from,
+            to,
+            color: color.into(),
+        };
+        let mesh = boxes(
+            &[
+                piece([-1.0, 0.0, 0.0], [1.0, 2.0, 3.0], "#ff0000"),
+                piece([1.0, 0.0, 0.0], [2.0, 1.0, 8.0], "#0000ff"),
+            ],
+            0.5,
+        );
+        assert_eq!(triangles(&mesh).len(), 24);
         faces_outward(&mesh);
-        let max = positions(&mesh).iter().fold(Vec3::MIN, |a, &b| a.max(b));
-        assert_eq!(max, Vec3::new(0.5, 1.0, 1.5));
+        let points = positions(&mesh);
+        let ends = |points: &[Vec3]| {
+            let least = points.iter().fold(Vec3::MAX, |a, &b| a.min(b));
+            (least, points.iter().fold(Vec3::MIN, |a, &b| a.max(b)))
+        };
+        let first = ends(&points[..24]);
+        assert_eq!(first, (Vec3::new(-0.5, 0.0, 0.0), Vec3::new(0.5, 1.0, 1.5)));
+        assert_eq!(ends(&points[24..]).1, Vec3::new(1.0, 0.5, 4.0));
+        let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("no colors")
+        };
+        let brightest = |y: f32| {
+            let there = points[..24].iter().zip(colors).filter(|(p, _)| p.y == y);
+            there.map(|(_, color)| color[0]).fold(0.0, f32::max)
+        };
+        assert_eq!(brightest(1.0), 1.0, "the top");
+        let bottom = &colors[12..16];
+        assert_eq!(bottom, [[0.5, 0.0, 0.0, 1.0]; 4], "underneath");
+        assert!(colors[24..].iter().all(|c| c[0] == 0.0 && c[2] > 0.0));
+    }
+
+    /// A handle is what's drawn nearest the tile's bottom left corner: how
+    /// far in it ends, how long the item is, and how far off the diagonal
+    /// the handle's middle is.
+    #[test]
+    fn a_handle_is_nearest_the_corner() {
+        let handle_of = |upright: bool, solid: &[(u32, u32)]| {
+            let mut tile = vec![0; (TILE_SIZE * TILE_SIZE * 4) as usize];
+            for (x, y) in solid {
+                tile[((y * TILE_SIZE + x) * 4 + 3) as usize] = 255;
+            }
+            let handle = handle(&tile, upright);
+            assert_eq!(handle.upright, upright);
+            (handle.end, handle.length, handle.aside)
+        };
+        let handle = |solid| handle_of(false, solid);
+        assert_eq!(handle(&[(0, 15), (8, 7)]), (0.0, 9.0, 0.0));
+        // The head, far from the end, doesn't count.
+        assert_eq!(handle(&[(2, 13), (3, 12), (12, 7)]), (2.0, 9.0, 0.0));
+        assert_eq!(handle(&[(2, 12), (3, 11), (12, 7)]), (2.5, 8.5, -0.5));
+        assert_eq!(handle(&[(3, 14), (8, 7)]), (2.0, 7.0, 0.75));
+        assert_eq!(handle(&[(0, 5)]), (5.0, 1.0, -0.75));
+        assert_eq!(handle(&[]), (0.0, 0.0, 0.0));
+        // Upright, it's the bottom of what's drawn.
+        let upright = |solid| handle_of(true, solid);
+        assert_eq!(upright(&[(7, 14), (8, 13), (2, 5)]), (1.0, 10.0, 0.0));
+        assert_eq!(upright(&[(5, 15), (15, 9)]), (0.0, 7.0, -2.5));
+        assert_eq!(upright(&[(15, 15)]), (0.0, 1.0, 2.5));
+        assert_eq!(upright(&[]), (0.0, 0.0, 0.0));
+    }
+
+    /// An upright item lies on the hand if it's too wide to hold where it
+    /// would be held.
+    #[test]
+    fn a_wide_item_rests_on_the_hand() {
+        let rests = |upright: bool, solid: &[(u32, u32)]| {
+            let mut tile = vec![0; (TILE_SIZE * TILE_SIZE * 4) as usize];
+            for (x, y) in solid {
+                tile[((y * TILE_SIZE + x) * 4 + 3) as usize] = 255;
+            }
+            handle(&tile, upright).rests
+        };
+        let (stem, wide) = ([(5, 15), (10, 14)], [(4, 15), (10, 14)]);
+        assert_eq!(
+            [&stem, &wide].map(|solid| rests(true, solid)),
+            [false, true]
+        );
+        // Wide only above the hand.
+        assert!(!rests(true, &[(7, 15), (0, 12), (15, 12)]));
+        assert!(!rests(false, &wide));
     }
 }

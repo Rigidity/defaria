@@ -98,7 +98,7 @@ pub use planet::{
     LAND_CLIMATE, Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Music, Noise, Noise3, Overhangs, Planet,
     PlanetBiome, Plateaus, Pools, Ring, Rivers, Rocks, Sea, Shape, Structures, Track, Trees, Veins,
 };
-pub use player::{FallRules, JumpRules, Launch, PlayerRules};
+pub use player::{FallRules, HAND_ROOM, HandBox, HandLook, JumpRules, Launch, PlayerRules};
 pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::Reaction;
 pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};
@@ -1121,6 +1121,8 @@ pub struct Item {
     /// Its icon is turned over along its rising diagonal in hand
     /// (`flip_in_hand`).
     pub flip_in_hand: bool,
+    /// Its icon stands upright in hand (`upright_in_hand`).
+    pub upright_in_hand: bool,
     /// What eating it does, if it's food.
     pub food: Option<Food>,
     /// What it is as a tool, if it's one.

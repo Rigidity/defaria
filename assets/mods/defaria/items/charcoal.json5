@@ -4,6 +4,7 @@
   name: "Charcoal",
   description: "Burns for 40 seconds",
   texture: "charcoal",
+  upright_in_hand: true,
   weight: 0.2,
   category: "materials",
   stats: { fuel: 40 },
