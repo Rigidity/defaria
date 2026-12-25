@@ -1,8 +1,9 @@
 // The cut end: growth rings in the heartwood, with the bark around them
-// colored as the sides' bark is.
+// colored as the sides' bark is. Each wood has images of its own
+// (images/oak_log_top.png and images/oak_log_top_bark.png).
 {
   layers: [
-    { image: "log_top", material: "$wood", role: "heartwood" },
-    { image: "log_top_bark", material: "$wood", role: "bark" },
+    { image: "{wood}_log_top", material: "#wood", role: "heartwood" },
+    { image: "{wood}_log_top_bark", material: "#wood", role: "bark" },
   ],
 }

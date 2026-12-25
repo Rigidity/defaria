@@ -1,5 +1,5 @@
-// Leaves of any wood, with holes in them. The `leaves` palette is the
-// wood's foliage.
+// Leaves of any wood, with holes in them: each wood has an image of its own
+// (images/oak_leaves.png). The `leaves` palette is the wood's foliage.
 {
-  layers: [{ image: "leaves", material: "$wood", role: "leaves" }],
+  layers: [{ image: "{wood}_leaves", material: "#wood", role: "leaves" }],
 }

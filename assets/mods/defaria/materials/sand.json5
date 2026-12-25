@@ -1,4 +1,4 @@
-// Pale and warm, low contrast like dirt: the sand image is fine noise.
+// Pale and warm, low contrast like dirt, so its ripples are soft.
 {
   tags: ["soil"],
   palette: ["#b8a06a", "#d2bc84", "#e6d49e", "#f2e4b6"],

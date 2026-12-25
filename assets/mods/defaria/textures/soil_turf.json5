@@ -2,7 +2,7 @@
 // soil.
 {
   layers: [
-    { image: "soil", material: "#soil" },
+    { image: "{soil}", material: "#soil" },
     { image: "grass", material: "#turf" },
   ],
 }
