@@ -1,0 +1,45 @@
+{
+  "source": "drafts/machines/carvedstone-smelter-arch_3_front.png",
+  "note": "The draft's arch is hard to tell from its stone by color, so the split is set by hand, and the arch is shaded as a ring of blocks.",
+  "layers": {
+    "stone_furnace_front": { "key": "s", "colors": ["#617c55"], "levels": [1, 7] },
+    "stone_furnace_arch": { "key": "a", "colors": ["#ffffff"], "levels": [2, 7] },
+    "stone_furnace_fire": { "key": "f", "colors": ["#000000"], "levels": [0, 7] }
+  },
+  "split": [
+    "ssssssssssssssss",
+    "ssssssssssssssss",
+    "ssssssssssssssss",
+    "ssssssssssssssss",
+    "ssssssssssssssss",
+    "ssssssssssssssss",
+    "sssssaaaaaasssss",
+    "ssssaaaaaaaassss",
+    "sssaaaaaaaaaasss",
+    "ssaaaffffffaaass",
+    "ssaaffffffffaass",
+    "ssaaffffffffaass",
+    "ssaaffffffffaass",
+    "ssaaffffffffaass",
+    "ssaaffffffffaass",
+    "ssssssssssssssss"
+  ],
+  "shades": [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    ".....637736.....",
+    "....65366354....",
+    "...6535555345...",
+    "..654......443..",
+    "..32........22..",
+    "..64........54..",
+    "..65........54..",
+    "..32........22..",
+    "..64........54..",
+    "................"
+  ]
+}

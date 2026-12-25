@@ -1,0 +1,6 @@
+{
+  "source": "drafts/machines/carvedstone-smelter-arch_3_side.png",
+  "layers": {
+    "stone_furnace_side": { "key": "s", "levels": [1, 7] }
+  }
+}
