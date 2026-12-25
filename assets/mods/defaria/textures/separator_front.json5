@@ -1,0 +1,5 @@
+{
+  layers: [
+    { image: "separator_front", palette: ["#181920", "#373640", "#52525a", "#77767a", "#95938f", "#b6b5af", "#ccc9c3", "#e2ded4"] },
+  ],
+}

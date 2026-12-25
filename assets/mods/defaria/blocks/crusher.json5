@@ -1,0 +1,46 @@
+{
+  name: "Crusher",
+  description: "Crushes four matching metal chunks into five dust",
+  properties: {
+    lit: ["false", "true"],
+    // Facing you: the opposite of the way you look.
+    facing: {
+      values: ["north", "south", "east", "west"],
+      place: { from: "look", values: { north: "south", south: "north", east: "west", west: "east" } },
+    },
+  },
+  model: "cube",
+  // The cube's north face is the front; it turns to face `facing`.
+  textures: {
+    side: "machine_side",
+    up: "item_port",
+    down: "item_port",
+    north: "crusher_front",
+    south: "energy_port",
+  },
+  variants: [
+    { when: { lit: "true" }, textures: { north: "crusher_front_lit" }, light: [7, 4, 2] },
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+  ],
+  hardness: 2,
+  made_of: "iron",
+  weight: 4,
+  category: "machines",
+  machine: {
+    facing: "facing",
+    ports: [
+      { faces: ["back"], network: "electric", role: "consume" },
+      { faces: ["up"], network: "item", role: "input", slots: "input" },
+      { faces: ["down"], network: "item", role: "output", slots: "output" },
+    ],
+    // Joules, and watts: a recipe at 500 W runs on half a copper wire.
+    energy: { capacity: 10000, max_in: 1000 },
+    slots: { input: 1, output: 1 },
+    recipes: "crushing",
+    active_state: { lit: "true" },
+    // Hums while it works.
+    sound: "loops/machine",
+  },
+}

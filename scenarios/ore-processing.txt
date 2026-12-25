@@ -1,0 +1,40 @@
+# Four blocks of copper ore through a separator and crusher into an
+# electric furnace. The fifth stays a chunk in the crusher's input.
+# Run: cargo headless scenarios/ore-processing.txt
+camera 48.5 83.5 50.5 0 0
+settle
+fill 42 80 40 54 80 52 stone
+fill 42 81 40 54 90 52 air
+fill 48 85 44 48 85 44 separator[facing=south]
+fill 48 84 44 48 84 44 tube
+fill 48 83 44 48 83 44 crusher[facing=south]
+fill 48 82 44 48 82 44 tube
+fill 48 81 44 48 81 44 electric_furnace[facing=south]
+fill 48 81 43 48 85 43 wire
+fill 46 81 44 46 81 44 combustion_generator[facing=south]
+fill 46 81 43 47 81 43 wire
+wait 5
+put 46 81 44 fuel 6 log
+put 48 85 44 input 5 stone[ore=copper]
+wait 550
+network 48 83 43
+inspect Slots
+screenshot target/scenarios/ore-processing/line.png
+wait 1
+camera 48.5 83.5 47.5 0 0
+wait 540
+hold MouseLeft 1
+wait 2
+hold MouseRight 1
+wait 8
+inspect Slots
+screenshot target/scenarios/ore-processing/crusher.png
+wait 1
+hold KeyE 1
+wait 2
+camera 48.5 81.5 47.5 0 0
+wait 3700
+hold MouseRight 1
+wait 8
+inspect Slots
+screenshot target/scenarios/ore-processing/ingots.png

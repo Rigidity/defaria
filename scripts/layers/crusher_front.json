@@ -1,0 +1,6 @@
+{
+  "source": "drafts/machines/ceramic-crusher-teeth_1_front.png",
+  "layers": {
+    "crusher_front": { "key": "m", "levels": [0, 7] }
+  }
+}

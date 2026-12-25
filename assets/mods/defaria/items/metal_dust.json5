@@ -1,0 +1,8 @@
+{
+  name: "{metal} Dust",
+  description: "Smelts into an ingot",
+  properties: { metal: { materials: "#metal", default: "iron" } },
+  texture: { texture: "metal_dust", materials: { metal: "{metal}" } },
+  weight: { base: 0.25, materials: { metal: 1 } },
+  category: "materials",
+}

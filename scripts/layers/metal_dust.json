@@ -1,0 +1,6 @@
+{
+  "source": "drafts/materials/powder-ash_1.png",
+  "layers": {
+    "items/metal_dust": { "key": "m", "levels": [0, 7] }
+  }
+}
