@@ -39,6 +39,33 @@ fn top(app: &App, x: i32, z: i32) -> Option<Top> {
     tile.top(place.x, place.y)
 }
 
+/// Puts `top` on the map at `x`, `z`.
+fn mark(app: &mut App, (x, z): (i32, i32), top: Top) {
+    let column = IVec2::new(x, z);
+    let size = IVec2::splat(TILE_SIZE);
+    let place = column.rem_euclid(size);
+    let mut map = app.world_mut().resource_mut::<WorldMap>();
+    let changed = map.change(column.div_euclid(size), |tile| {
+        tile.set(place.x, place.y, top)
+    });
+    assert_eq!(changed, Some(true));
+}
+
+/// The top at `x`, `z` once its tile has been read, if there is one.
+fn kept(app: &mut App, (x, z): (i32, i32)) -> Option<Top> {
+    let tile = IVec2::new(x, z).div_euclid(IVec2::splat(TILE_SIZE));
+    let started = std::time::Instant::now();
+    loop {
+        let mut map = app.world_mut().resource_mut::<WorldMap>();
+        map.want(tile);
+        if !map.is_coming(tile) {
+            return top(app, x, z);
+        }
+        assert!(started.elapsed().as_secs() < 30, "it never came");
+        app.update();
+    }
+}
+
 fn go_to(app: &mut App, planet: &str) {
     run_more(app, &format!("command planet {planet}\nwait 10"));
     settle(app);
@@ -82,11 +109,22 @@ fn the_map_is_the_land_near_the_player_kept_by_planet() {
     assert_eq!(top(&app, x, z), Some(land));
     fill(&mut app, "stone_bricks");
 
+    // Somewhere far off, which nothing but the map's own files brings
+    // back: the land by the player is explored again anyway.
+    let far = (x + 5000, z);
+    let been = Top {
+        color: [1, 2, 3],
+        height: 77,
+    };
+    mark(&mut app, far, been);
+
     // Another planet has a map of its own, and this one's is as it was.
     go_to(&mut app, MASSES);
     assert_ne!(top(&app, x, z), Some(roof));
+    assert_eq!(kept(&mut app, far), None);
     go_to(&mut app, HOME);
     assert_eq!(top(&app, x, z), Some(roof));
+    assert_eq!(kept(&mut app, far), Some(been));
 
     // Leaving saves both, and the map comes back with the world.
     app.world_mut()
@@ -102,7 +140,9 @@ fn the_map_is_the_land_near_the_player_kept_by_planet() {
         let tiles = std::fs::read_dir(&maps).unwrap().count();
         assert!(tiles > 0, "{planet}");
     }
-    assert_eq!(top(&play(), x, z), Some(roof));
+    let mut app = play();
+    assert_eq!(top(&app, x, z), Some(roof));
+    assert_eq!(kept(&mut app, far), Some(been));
 }
 
 /// The minimap is around the player, and there only while its setting's

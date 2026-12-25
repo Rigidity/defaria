@@ -41,7 +41,8 @@ pub struct MapView {
 #[derive(Component, Default)]
 pub struct MapSheet {
     origin: IVec2,
-    tiles: HashMap<IVec2, Entity>,
+    /// Each tile's node, and the image it shows.
+    tiles: HashMap<IVec2, (Entity, Handle<Image>)>,
     /// Which map's tiles these are ([`MapImages::map`]).
     map: u32,
 }
@@ -98,6 +99,13 @@ pub fn tiles_shown(view: &MapView, size: Vec2) -> (IVec2, IVec2) {
     (tile(view.center - half), tile(view.center + half))
 }
 
+/// The size of the inside of a view's border, in logical pixels: what's in
+/// it is placed from there, and the map's middle is its middle.
+pub fn inner_size(node: &ComputedNode) -> Vec2 {
+    let border = node.border.min_inset + node.border.max_inset;
+    (node.size() - border).max(Vec2::ZERO) * node.inverse_scale_factor()
+}
+
 /// Where `block` (east, then south) is in a view of `size`, in logical
 /// pixels from its top left.
 pub fn place_in_view(view: &MapView, size: Vec2, block: DVec2) -> Vec2 {
@@ -142,7 +150,7 @@ pub fn show_maps(
     let frame = images.frame;
     let mut paints = PAINTED_A_FRAME;
     for (view, node, children, visible) in &views {
-        let size = node.size() * node.inverse_scale_factor();
+        let size = inner_size(node);
         if !visible.get() || size.min_element() <= 0.0 {
             continue;
         }
@@ -158,7 +166,7 @@ pub fn show_maps(
             // Started again, from a new corner, so its places stay small.
             sheet.origin = first - 32;
             sheet.map = images.map;
-            for (_, tile) in sheet.tiles.drain() {
+            for (_, (tile, _)) in sheet.tiles.drain() {
                 commands.entity(tile).despawn();
             }
         }
@@ -176,10 +184,10 @@ pub fn show_maps(
         transform.set_if_neq(moved);
 
         let shown = |tile: IVec2| tile.cmpge(first).all() && tile.cmple(last).all();
-        sheet.tiles.retain(|&tile, &mut entity| {
+        sheet.tiles.retain(|&tile, (entity, _)| {
             let keep = shown(tile);
             if !keep {
-                commands.entity(entity).despawn();
+                commands.entity(*entity).despawn();
             }
             keep
         });
@@ -191,7 +199,16 @@ pub fn show_maps(
                 else {
                     continue;
                 };
-                sheet.tiles.entry(tile).or_insert_with(|| {
+                if let Some((node, shows)) = sheet.tiles.get_mut(&tile) {
+                    // Painted into another image, once it's been out of
+                    // sight long enough to be dropped.
+                    if *shows != image {
+                        commands.entity(*node).insert(ImageNode::new(image.clone()));
+                        *shows = image;
+                    }
+                    continue;
+                }
+                let node = {
                     let at = ((tile - origin) * TILE_SIZE).as_vec2();
                     let node = Node {
                         position_type: PositionType::Absolute,
@@ -203,13 +220,14 @@ pub fn show_maps(
                     };
                     commands
                         .spawn((
-                            ImageNode::new(image),
+                            ImageNode::new(image.clone()),
                             node,
                             Pickable::IGNORE,
                             ChildOf(sheet_entity),
                         ))
                         .id()
-                });
+                };
+                sheet.tiles.insert(tile, (node, image));
             }
         }
     }
@@ -298,9 +316,8 @@ mod tests {
         let east = view.center + DVec2::X * 40.0;
         assert_eq!(place_in_view(&near, size, east), Vec2::new(60.0, 40.0));
     }
-    /// A view shows nothing of the last map once there's another.
-    #[test]
-    fn a_new_map_shows_none_of_the_last() {
+    /// A map with a view of its first tile, and nothing on it.
+    fn viewing() -> (App, Entity) {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Image>()
@@ -311,24 +328,78 @@ mod tests {
             center: DVec2::splat(10.0),
             zoom: 1.0,
         };
-        let node = ComputedNode {
-            size: Vec2::splat(20.0),
+        let view = app
+            .world_mut()
+            .spawn((view, node(20.0), InheritedVisibility::VISIBLE))
+            .id();
+        (app, view)
+    }
+
+    fn node(size: f32) -> ComputedNode {
+        ComputedNode {
+            size: Vec2::splat(size),
             inverse_scale_factor: 1.0,
             ..ComputedNode::DEFAULT
-        };
-        (app.world_mut()).spawn((view, node, InheritedVisibility::VISIBLE));
+        }
+    }
+
+    fn change_the_first_tile(app: &mut App) {
         let mut map = app.world_mut().resource_mut::<WorldMap>();
         map.change(IVec2::ZERO, |_| true);
+    }
+
+    fn images_shown(app: &mut App) -> Vec<Handle<Image>> {
+        let mut tiles = app.world_mut().query::<&ImageNode>();
+        tiles
+            .iter(app.world())
+            .map(|tile| tile.image.clone())
+            .collect()
+    }
+
+    /// A view shows nothing of the last map once there's another.
+    #[test]
+    fn a_new_map_shows_none_of_the_last() {
+        let (mut app, _) = viewing();
+        change_the_first_tile(&mut app);
         app.update();
         app.update();
-        let tiles = |app: &mut App| {
-            let mut tiles = app.world_mut().query::<&ImageNode>();
-            tiles.iter(app.world()).count()
-        };
-        assert_eq!(tiles(&mut app), 1);
+        assert_eq!(images_shown(&mut app).len(), 1);
         *app.world_mut().resource_mut::<WorldMap>() = WorldMap::default();
         app.world_mut().resource_mut::<MapImages>().forget();
         app.update();
-        assert_eq!(tiles(&mut app), 0);
+        assert_eq!(images_shown(&mut app), []);
+    }
+
+    /// A view hidden for long enough that its images were dropped shows the
+    /// new ones, which go on changing.
+    #[test]
+    fn a_view_hidden_a_while_shows_the_map_as_it_is() {
+        let (mut app, view) = viewing();
+        change_the_first_tile(&mut app);
+        app.update();
+        app.update();
+        let first = images_shown(&mut app);
+        app.world_mut().entity_mut(view).insert(node(0.0));
+        for _ in 0..KEPT_FRAMES + 2 {
+            app.update();
+        }
+        app.world_mut().entity_mut(view).insert(node(20.0));
+        change_the_first_tile(&mut app);
+        app.update();
+        app.update();
+        let painted = &app.world().resource::<MapImages>().images[&IVec2::ZERO];
+        let image = painted.image.clone();
+        assert_ne!(first, [image.clone()]);
+        assert_eq!(images_shown(&mut app), [image]);
+    }
+
+    /// The map's middle is the middle of what's inside its border.
+    #[test]
+    fn a_border_is_left_out() {
+        let mut bordered = node(20.0);
+        bordered.border.min_inset = Vec2::splat(1.0);
+        bordered.border.max_inset = Vec2::splat(1.0);
+        assert_eq!(inner_size(&bordered), Vec2::splat(18.0));
+        assert_eq!(inner_size(&node(0.0)), Vec2::ZERO);
     }
 }

@@ -105,8 +105,7 @@ fn maps_folder(
     Some(data.join(SERVER_MAPS).join(key.to_string()))
 }
 
-/// Opens the map of the planet the server says the player's on, saving
-/// the last one's.
+/// Goes on to the map of the planet the server says the player's on.
 fn open_the_planets_map(
     mut messages: MessageReader<FromServer>,
     mut of: ResMut<MapOf>,
@@ -121,13 +120,12 @@ fn open_the_planets_map(
             continue;
         };
         if of.0.as_ref().is_none_or(|(planet, _)| planet != id) {
-            map.save_now();
             let folder = maps_folder(
                 status.as_deref(),
                 world.as_ref().map(|folder| folder.0.as_path()),
                 data.as_ref().map(|folder| folder.0.as_path()),
             );
-            *map = WorldMap::open(folder.map(|folder| folder.join(planet_folder_name(id))));
+            map.go_to(folder.map(|folder| folder.join(planet_folder_name(id))));
             images.forget();
         }
         of.0 = Some((id.clone(), *visit));
@@ -163,5 +161,81 @@ fn close_the_map(
 fn save_on_exit(mut exits: MessageReader<AppExit>, mut map: ResMut<WorldMap>) {
     if exits.read().next().is_some() {
         map.save_now();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connecting::ServerTarget;
+    use defaria_core::{server_list::Fingerprint, testing::temp_folder};
+
+    /// Chunks go on the map only once they and it are of the same visit,
+    /// whichever of the two the client hears of first.
+    #[test]
+    fn chunks_go_on_their_own_planets_map() {
+        for planet_first in [true, false] {
+            let mut app = App::new();
+            app.init_resource::<MapOf>()
+                .init_resource::<WorldMap>()
+                .init_resource::<MapImages>()
+                .init_resource::<ChunksOfVisit>()
+                .add_message::<FromServer>()
+                .add_systems(Update, open_the_planets_map);
+            let theirs = |app: &mut App| {
+                app.update();
+                app.world_mut()
+                    .run_system_cached(chunks_are_the_maps)
+                    .unwrap()
+            };
+            let planet = |app: &mut App, visit: u32| {
+                let id = format!("test:planet_{visit}");
+                let message = ServerMessage::Planet { id, visit };
+                app.world_mut().write_message(FromServer(message));
+            };
+            let chunks = |app: &mut App, visit: u32| {
+                app.insert_resource(ChunksOfVisit(Some(visit)));
+            };
+            assert!(!theirs(&mut app));
+            for visit in 0..2 {
+                if planet_first {
+                    planet(&mut app, visit);
+                } else {
+                    chunks(&mut app, visit);
+                }
+                assert!(!theirs(&mut app), "only one of them says {visit}");
+                if planet_first {
+                    chunks(&mut app, visit);
+                } else {
+                    planet(&mut app, visit);
+                }
+                assert!(theirs(&mut app));
+            }
+        }
+    }
+
+    /// A server's maps go by its key, and never in the world last played
+    /// alone.
+    #[test]
+    fn a_world_and_a_server_each_have_their_own_maps() {
+        let data = temp_folder("map-folders");
+        let world = data.join("worlds").join("home");
+        let key = Fingerprint([7; 32]);
+        let mut servers = ServerList::load(Some(&data)).unwrap();
+        servers.remember("known:1", key).unwrap();
+        let playing = |address: &str| ConnectStatus::Playing {
+            server: ServerTarget {
+                name: String::new(),
+                address: address.into(),
+            },
+        };
+        let folder = |status: &ConnectStatus| maps_folder(Some(status), Some(&world), Some(&data));
+        assert_eq!(folder(&ConnectStatus::Idle), Some(world.join(WORLD_MAPS)));
+        assert_eq!(
+            folder(&playing("known:1")),
+            Some(data.join(SERVER_MAPS).join(key.to_string()))
+        );
+        assert_eq!(folder(&playing("unknown:1")), None);
+        assert_eq!(maps_folder(None, None, Some(&data)), None, "in memory");
     }
 }

@@ -613,7 +613,8 @@ reds, the greens and the blues of its colour (sRGB). A height of -32768 is
 a column that hasn't been explored.
 
 Tiles are written every 30 seconds while they change, and on leaving the
-planet or the world, each through a temporary file. One that can't be made
+planet or the world, each through a temporary file: in the background, but
+as the world's left or the game stops. One that can't be made
 sense of is reported, and starts empty; one of a newer format, or that
 can't be read, is left alone and isn't written over.
 

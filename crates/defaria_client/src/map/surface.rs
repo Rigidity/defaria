@@ -8,7 +8,7 @@
 
 use bevy::{color::ColorToPacked, prelude::*};
 use defaria_core::{
-    content::{BlockState, Content},
+    content::{BlockState, Content, FULL_FLUID},
     world::{CHUNK_SIZE, Chunk, VoxelBlock},
 };
 
@@ -16,6 +16,9 @@ use super::tile::Top;
 
 /// The least of its square a block covers, from above, to be on the map.
 const LEAST_COVER: f32 = 0.25;
+/// The least of a block a fluid fills to be on the map, so rain wetting the
+/// ground isn't.
+const LEAST_FLUID: u16 = FULL_FLUID / 4;
 
 /// How a block looks from above: its colour, and how much of what's under
 /// it that hides, 0 to 1 (less than 1 for see-through ones).
@@ -139,7 +142,9 @@ fn column_top(
         }
         for y in (0..size).rev() {
             let local = IVec3::new(x, y, z);
-            let fluid = chunk.fluid_at(local).and_then(|fluid| look(fluid.kind));
+            let fluid = (chunk.fluid_at(local))
+                .filter(|fluid| fluid.amount >= LEAST_FLUID)
+                .and_then(|fluid| look(fluid.kind));
             let block = match chunk.block_at(local) {
                 VoxelBlock::One(state) => look(state),
                 // The higher half, if it's one over the other.
@@ -245,11 +250,7 @@ mod tests {
             chunk.set(0, 1, 0, block("stone"));
             for y in 0..depth {
                 let water = Some(VoxelFluid::full(block("water")));
-                chunk.set_fluid_at(
-                    IVec3::new(0, 2 + y, 0),
-                    water,
-                    defaria_core::content::FULL_FLUID,
-                );
+                chunk.set_fluid_at(IVec3::new(0, 2 + y, 0), water, FULL_FLUID);
             }
             map(&[(0, &chunk)])[0][0].unwrap()
         };
@@ -259,5 +260,19 @@ mod tests {
         assert!(close(deep.color, color("water")), "{deep:?}");
         let from_water = |top: Top| top.color[0].abs_diff(color("water")[0]);
         assert!(from_water(shallow) > 0 && from_water(shallow) < from_water(dry));
+    }
+
+    /// Ground wet with rain looks as it does dry.
+    #[test]
+    fn a_film_of_water_isnt_on_the_map() {
+        let mut chunk = Chunk::default();
+        chunk.set(0, 1, 0, block("stone"));
+        let dry = map(&[(0, &chunk)])[0][0];
+        let film = VoxelFluid {
+            amount: 50,
+            ..VoxelFluid::full(block("water"))
+        };
+        chunk.set_fluid_at(IVec3::new(0, 2, 0), Some(film), FULL_FLUID);
+        assert_eq!(map(&[(0, &chunk)])[0][0], dry);
     }
 }

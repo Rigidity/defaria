@@ -35,6 +35,10 @@ pub struct WorldMap {
     tiles: HashMap<IVec2, Kept>,
     /// Tiles being read, which were wanted.
     loading: HashMap<IVec2, Task<Loaded>>,
+    /// The last map being written, and then this one's folder being looked
+    /// through, which may be the same: until that's done, any tile may be
+    /// in it.
+    opening: Option<Task<HashSet<IVec2>>>,
     /// The tiles with a file.
     on_disk: HashSet<IVec2>,
     /// Tiles whose files this build must leave alone (a newer build's).
@@ -104,21 +108,57 @@ fn write(folder: &Path, tiles: Vec<(IVec2, u32, MapTile)>) -> Vec<Saved> {
         .collect()
 }
 
+/// The tiles with a file in `folder`: none if it isn't there yet.
+fn listed(folder: Option<&Path>) -> HashSet<IVec2> {
+    folder
+        .and_then(|folder| std::fs::read_dir(folder).ok())
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| parse_file_name(entry.ok()?.file_name().to_str()?))
+        .collect()
+}
+
+/// Says which tiles couldn't be written, of a map that's been left.
+fn warn_of_unsaved(saved: Vec<Saved>) {
+    for Saved { coord, result, .. } in saved {
+        if let Err(error) = result {
+            warn!("can't save part of the map, tile {coord}: {error}");
+        }
+    }
+}
+
 impl WorldMap {
     /// The map kept in `folder`, or only in memory.
     pub fn open(folder: Option<PathBuf>) -> Self {
-        // Nothing there yet is an empty map.
-        let on_disk = (folder.as_ref())
-            .and_then(|folder| std::fs::read_dir(folder).ok())
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| parse_file_name(entry.ok()?.file_name().to_str()?))
-            .collect();
         Self {
+            on_disk: listed(folder.as_deref()),
             folder,
-            on_disk,
             ..default()
         }
+    }
+
+    /// Goes on to the map kept in `folder`, writing what's changed of this
+    /// one in the background first.
+    pub fn go_to(&mut self, folder: Option<PathBuf>) {
+        let last = std::mem::take(self);
+        let unsaved = last.unsaved();
+        if last.opening.is_none() && last.saving.is_none() && unsaved.is_none() {
+            *self = Self::open(folder);
+            return;
+        }
+        self.folder.clone_from(&folder);
+        self.opening = Some(IoTaskPool::get().spawn(async move {
+            if let Some(opening) = last.opening {
+                opening.await;
+            }
+            if let Some(saving) = last.saving {
+                warn_of_unsaved(saving.await);
+            }
+            if let Some((folder, tiles)) = unsaved {
+                warn_of_unsaved(write(&folder, tiles));
+            }
+            listed(folder.as_deref())
+        }));
     }
 
     /// The tile at `coord` if it's in memory, and its version, which
@@ -132,7 +172,8 @@ impl WorldMap {
     /// hasn't been.
     pub fn is_coming(&self, coord: IVec2) -> bool {
         self.loading.contains_key(&coord)
-            || (self.on_disk.contains(&coord) && !self.tiles.contains_key(&coord))
+            || ((self.opening.is_some() || self.on_disk.contains(&coord))
+                && !self.tiles.contains_key(&coord))
     }
 
     /// Says the tile at `coord` is needed now: it stays in memory, and is
@@ -181,6 +222,10 @@ impl WorldMap {
     pub fn update(&mut self, delta: f32) {
         self.clock += delta;
         self.since_save += delta;
+        if let Some(on_disk) = self.opening.as_mut().and_then(check_ready) {
+            self.on_disk = on_disk;
+            self.opening = None;
+        }
         let read: Vec<(IVec2, Loaded)> = (self.loading.iter_mut())
             .filter_map(|(&coord, task)| Some((coord, check_ready(task)?)))
             .collect();
@@ -204,6 +249,9 @@ impl WorldMap {
 
     /// Writes everything that's changed, and waits for it.
     pub fn save_now(&mut self) {
+        if let Some(opening) = self.opening.take() {
+            self.on_disk = block_on(opening);
+        }
         if let Some(saving) = self.saving.take() {
             let saved = block_on(saving);
             self.note(saved);
@@ -378,6 +426,34 @@ mod tests {
         let mut map = WorldMap::open(Some(folder));
         wait_for(&mut map, there);
         assert_eq!(height(&map, there), Some(7));
+    }
+
+    /// Going on to another map writes the last in the background, and going
+    /// straight back to it waits for that rather than reading old files.
+    #[test]
+    fn going_there_and_back_loses_nothing() {
+        IoTaskPool::get_or_init(TaskPool::new);
+        let folder = temp_folder("map-there");
+        let (home, moon) = (folder.join("home"), folder.join("moon"));
+        let here = IVec2::new(4, -4);
+        let mut map = WorldMap::open(Some(home.clone()));
+        for height_now in [5, 6] {
+            wait_for(&mut map, here);
+            assert_eq!(put(&mut map, here, height_now), Some(true));
+            map.go_to(Some(moon.clone()));
+            assert_eq!(height(&map, here), None);
+            map.go_to(Some(home.clone()));
+            assert_eq!(put(&mut map, here, 9), None, "not looked through yet");
+            wait_for(&mut map, here);
+            assert_eq!(height(&map, here), Some(height_now));
+        }
+        // Stopping at once waits for it too.
+        assert_eq!(put(&mut map, here, 7), Some(true));
+        map.go_to(Some(moon));
+        map.save_now();
+        let mut map = WorldMap::open(Some(home));
+        wait_for(&mut map, here);
+        assert_eq!(height(&map, here), Some(7));
     }
 
     /// With no folder it's only in memory, and nothing is dropped.
