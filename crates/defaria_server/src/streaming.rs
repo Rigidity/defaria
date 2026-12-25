@@ -498,6 +498,11 @@ pub struct WorldSource {
 #[derive(Resource, Default)]
 pub struct Chunks {
     loaded: HashMap<IVec3, LoadedChunk>,
+    /// Goes up when chunks are loaded or unloaded, or what the loaders reach
+    /// changes: until then, what a look through every loaded chunk for those
+    /// in reach found still holds (but for the margin, which is the
+    /// settings').
+    changes: u64,
     loading: HashMap<IVec3, Task<NewChunk>>,
     /// Loaded and waiting to be spawned.
     ready: Vec<(IVec3, NewChunk)>,
@@ -951,6 +956,7 @@ fn plan_chunks(
     if !moved && !banded {
         return;
     }
+    chunks.changes += 1;
     let mut queue: Vec<IVec3> = (chunks.centers.iter())
         .flat_map(|center| window(center.reach, center.chunk, &chunks.bands))
         .collect();
@@ -977,6 +983,11 @@ fn plan_chunks(
 
 /// Works out which chunks are saved this frame: those gone out of reach,
 /// which unload, and the edited ones if an autosave is due.
+///
+/// Looking for those out of reach goes through every loaded chunk (half a
+/// millisecond of them), so it's done only when one may have gone out of
+/// reach. Unloading a frame's worth counts as a change, so those left
+/// waiting are found again the next frame.
 pub(crate) fn plan_saves(
     time: Res<Time>,
     real_time: Res<Time<Real>>,
@@ -984,13 +995,15 @@ pub(crate) fn plan_saves(
     mut chunks: ResMut<Chunks>,
     mut saving: ResMut<ChunksSaving>,
     mut save_now: ResMut<SaveNow>,
+    mut looked_at: Local<Option<u64>>,
 ) {
-    let mut unloading: Vec<IVec3> = chunks
-        .loaded
-        .keys()
-        .copied()
-        .filter(|&c| !wanted(&chunks.centers, &chunks.bands, c, settings.unload_margin))
-        .collect();
+    let look = *looked_at != Some(chunks.changes) || settings.is_changed();
+    *looked_at = Some(chunks.changes);
+    let mut unloading: Vec<IVec3> = Vec::new();
+    if look {
+        let kept = |&c: &IVec3| wanted(&chunks.centers, &chunks.bands, c, settings.unload_margin);
+        unloading.extend(chunks.loaded.keys().filter(|c| !kept(c)));
+    }
     // Furthest first, a frame's worth: crossing a chunk border leaves a
     // whole row out of reach at once, and taking its light away all on one
     // frame (see `light`) is most of what crossing used to cost.
@@ -1051,6 +1064,7 @@ fn unload_chunks(
         commands.entity(loaded.entity).despawn();
         unloaded.write(ChunkUnloaded(ChunkCoord(coord)));
     }
+    chunks.changes += 1;
     let around: HashSet<IVec3> = gone.iter().flat_map(|&c| around(c)).collect();
     update_completeness(&mut commands, &mut chunks, around);
 }
@@ -1168,6 +1182,7 @@ fn spawn_loaded_chunks(
         );
         spawned.insert(coord);
     }
+    chunks.changes += 1;
     // Only what's drawn holds up settling.
     chunks.spawned_this_frame = (spawned.iter()).any(|&c| drawn(&chunks.centers, &chunks.bands, c));
     let candidates: HashSet<IVec3> = spawned.iter().flat_map(|&c| around(c).chain([c])).collect();
@@ -1339,16 +1354,21 @@ fn update_status(
     chunks: Res<Chunks>,
     light: Option<Res<LightQueue>>,
     mut status: ResMut<StreamingStatus>,
+    mut counted_at: Local<Option<u64>>,
 ) {
     let centers = &chunks.centers;
     let all_drawn = centers.iter().all(|center| center.drawn);
     let bands = &chunks.bands;
     let drawn = |chunk: IVec3| all_drawn || drawn(centers, bands, chunk);
     status.loaded_chunks = chunks.loaded.len();
-    status.undrawn_chunks = match all_drawn {
-        true => 0,
-        false => chunks.loaded.keys().filter(|&&c| !drawn(c)).count(),
-    };
+    // Through every loaded chunk, so only when the answer may have changed.
+    if *counted_at != Some(chunks.changes) {
+        *counted_at = Some(chunks.changes);
+        status.undrawn_chunks = match all_drawn {
+            true => 0,
+            false => chunks.loaded.keys().filter(|&&c| !drawn(c)).count(),
+        };
+    }
     let pending = chunks.queue.iter().copied().any(drawn)
         || chunks.loading.keys().copied().any(drawn)
         || chunks.ready.iter().any(|(c, _)| drawn(*c));
@@ -1583,6 +1603,20 @@ mod tests {
             !now.contains(&IVec3::new(-1, -3, 0)),
             "behind, past the margin"
         );
+    }
+
+    /// A smaller margin unloads what it no longer keeps, with nothing moving.
+    #[test]
+    fn a_smaller_margin_unloads_what_it_kept() {
+        let mut app = app(None, Vec3::new(8.0, 40.0, 8.0));
+        move_loader(&mut app, Vec3::new(24.0, 40.0, 8.0));
+        let center = IVec3::new(1, 2, 0);
+        assert!(!loaded(&app).is_subset(&cylinder(center, 0)), "some kept");
+        app.world_mut()
+            .resource_mut::<StreamingSettings>()
+            .unload_margin = 0;
+        settle(&mut app);
+        assert_eq!(loaded(&app), cylinder(center, 0));
     }
 
     /// Chunks out of reach unload a few a frame, the furthest first, so a
