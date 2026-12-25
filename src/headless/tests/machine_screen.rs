@@ -279,15 +279,7 @@ fn dragging_onto_the_machine_moves_it_all() {
     let (from, to) = (entry_at(&mut app, stone), slot_at(&mut app, 0, 0));
     run_more(
         &mut app,
-        &format!(
-            "cursor {} {}\nwait 1\npress MouseLeft\nwait 1\ncursor {} {}\nwait 1\ncursor {} {}\nwait 1\nrelease MouseLeft\nwait 2",
-            from.x,
-            from.y,
-            (from.x + to.x) / 2.0,
-            (from.y + to.y) / 2.0,
-            to.x,
-            to.y
-        ),
+        &super::inventory_screen::drag("MouseLeft", from, to),
     );
     assert_eq!(input(&app), Some(ItemStack::new(stone, 64)));
     assert_eq!(carried(&mut app, stone), 0);
@@ -329,17 +321,7 @@ fn dropping_on_a_group_puts_items_there() {
     let stone = stone(&app);
     let before = carried(&mut app, stone);
     assert!(before > 0);
-    let drag = |from: Vec2, to: Vec2| {
-        format!(
-            "cursor {} {}\nwait 1\npress MouseLeft\nwait 1\ncursor {} {}\nwait 1\ncursor {} {}\nwait 1\nrelease MouseLeft\nwait 2",
-            from.x,
-            from.y,
-            (from.x + to.x) / 2.0,
-            (from.y + to.y) / 2.0,
-            to.x,
-            to.y
-        )
-    };
+    let drag = |from, to| super::inventory_screen::drag("MouseLeft", from, to);
     let held = |app: &App| {
         let entity = crate::headless::server_world(app)
             .resource::<BlockEntities>()
@@ -941,4 +923,315 @@ fn a_double_click_opens_one_screen_that_stays_live() {
     let slots = views.single(app.world()).unwrap();
     let input = slots.group("input").unwrap().slots[0].clone();
     assert_eq!(input.map(|stack| stack.count), Some(3));
+}
+
+#[test]
+fn dragging_hotbar_to_machine_moves_carried_items() {
+    use super::inventory_screen::{drag, hotbar, hotbar_slot_at};
+    let mut app = game();
+    run_more(&mut app, "hotbar 1 stone[ore=fixture:iron]\nwait 3");
+    open(&mut app);
+    let item = ore(&app);
+    assert_eq!(hotbar(&mut app).0[0], Some(item));
+    let from = hotbar_slot_at(&mut app, 0);
+    let to = slot_at(&mut app, 0, 0);
+    run_more(&mut app, &drag("MouseLeft", from, to));
+    assert_eq!(
+        (hotbar(&mut app).0[0], carried(&mut app, item), input(&app)),
+        (Some(item), 0, Some(ItemStack::new(item, 64)))
+    );
+}
+
+/// The same transfer routes in both modes. Keep input and fuel separate
+/// so that starting a recipe can't consume any of the stacks we count.
+#[test]
+fn machine_drags_conserve_stacks_in_both_modes() {
+    use super::inventory_screen::{drag, hotbar, hotbar_slot_at};
+    use defaria_core::{game_mode::GameMode, player::Player};
+    let mut app = game();
+    let bar = hotbar(&mut app);
+    let sand = bar.0[3].unwrap();
+    let logs = bar.0[5].unwrap();
+    let plain = bar.0[0].unwrap();
+    let server = crate::headless::server(&mut app);
+    let content = server.resource::<Content>().clone();
+    let mut players = server.query_filtered::<&mut Inventory, With<Player>>();
+    let mut pack = players.single_mut(server).unwrap();
+    *pack = Inventory::new();
+    for item in [sand, logs, plain] {
+        pack.add(&content, ItemStack::new(item, 9));
+    }
+    // Put the feet above the floor before switching off flight.
+    run_more(
+        &mut app,
+        "camera 64.5 70.95 92.5 0 0\nwait 2\nfill 60 68 84 68 68 94 stone\nwait 3",
+    );
+    for mode in [GameMode::Creative, GameMode::Survival] {
+        if mode == GameMode::Survival {
+            run_more(&mut app, "hold KeyC 1\nwait 28");
+        }
+        let world = app.world_mut();
+        assert_eq!(
+            *world
+                .query_filtered::<&GameMode, With<LocalPlayer>>()
+                .single(world)
+                .unwrap(),
+            mode
+        );
+        for (block, name, shortcut, item) in [
+            ("forge", "input", 3, sand),
+            ("forge", "fuel", 5, logs),
+            ("crate", "items", 5, logs),
+        ] {
+            run_more(&mut app, &format!("fill 64 70 89 64 70 89 {block}\nwait 3"));
+            open(&mut app);
+            let content = app.world().resource::<Content>();
+            let group = content
+                .machine(content.default_state(&format!("fixture:{block}")).unwrap())
+                .unwrap()
+                .slot_group(name)
+                .unwrap();
+            let slot = slot_at(&mut app, group, 0);
+            let quick = hotbar_slot_at(&mut app, shortcut);
+            let check = |app: &mut App, held: u32| {
+                let world = crate::headless::server_world(app);
+                let entity = world.resource::<BlockEntities>().get(FURNACE).unwrap();
+                let slots = world.get::<Slots>(entity).unwrap();
+                let here = slots.0[group].slots[0].clone();
+                assert_eq!(
+                    here,
+                    (held > 0).then(|| ItemStack::new(item, held)),
+                    "{mode:?} {block} {name}"
+                );
+                assert_eq!(slots.total(), u64::from(held));
+                assert_eq!(carried(app, item), 9 - held);
+                assert_eq!(hotbar(app).0[shortcut], Some(item));
+            };
+            for from_bar in [true, false] {
+                for (button, moved) in [("MouseRight", 5), ("MouseLeft", 9)] {
+                    let from = if from_bar {
+                        quick
+                    } else {
+                        entry_at(&mut app, item)
+                    };
+                    run_more(&mut app, &drag(button, from, slot));
+                    check(&mut app, moved);
+                    // With no matching items left even creative can't create more.
+                    if moved == 9 {
+                        run_more(&mut app, &drag("MouseLeft", quick, slot));
+                        check(&mut app, 9);
+                    }
+                    let pack = entry_at(&mut app, plain);
+                    run_more(&mut app, &drag("MouseRight", slot, pack));
+                    check(&mut app, moved / 2);
+                    run_more(&mut app, &drag("MouseLeft", slot, quick));
+                    check(&mut app, 0);
+                }
+            }
+            if block == "forge" {
+                // Plain stone is neither smeltable nor fuel. Outputs are take-only.
+                let output = slot_at(&mut app, 2, 0);
+                for from in [hotbar_slot_at(&mut app, 0), entry_at(&mut app, plain)] {
+                    for target in [slot, output] {
+                        run_more(&mut app, &drag("MouseLeft", from, target));
+                        check(&mut app, 0);
+                        assert_eq!(carried(&mut app, plain), 9);
+                        assert_eq!(hotbar(&mut app).0[0], Some(plain));
+                    }
+                }
+            }
+            run_more(&mut app, "hold KeyE 1\nwait 3");
+        }
+    }
+}
+
+#[test]
+fn a_full_slot_leaves_the_rest_in_the_pack() {
+    use super::inventory_screen::{drag, hotbar, hotbar_slot_at};
+    let mut app = game();
+    let ore = ore(&app);
+    let start = carried(&mut app, ore);
+    let size = defaria_core::machine::SLOT_SIZE;
+    run_more(
+        &mut app,
+        &format!(
+            "hotbar 1 stone[ore=fixture:iron]\nput 64 70 89 input {} stone[ore=fixture:iron]\nput 64 70 89 output 5 glass\nwait 3",
+            size - 1
+        ),
+    );
+    open(&mut app);
+    let slot = slot_at(&mut app, 0, 0);
+    let from = hotbar_slot_at(&mut app, 0);
+    let pack = entry_at(&mut app, ore);
+    for source in [from, pack, from] {
+        run_more(&mut app, &drag("MouseLeft", source, slot));
+        assert_eq!(carried(&mut app, ore), start - 1);
+        assert_eq!(input(&app), Some(ItemStack::new(ore, size)));
+        assert_eq!(hotbar(&mut app).0[0], Some(ore));
+    }
+    let output = slot_at(&mut app, 1, 0);
+    let glass = app
+        .world()
+        .resource::<Content>()
+        .default_item("fixture:glass")
+        .unwrap();
+    run_more(&mut app, &drag("MouseRight", output, pack));
+    assert_eq!(carried(&mut app, glass), 3);
+    run_more(&mut app, &drag("MouseLeft", output, from));
+    assert_eq!(hotbar(&mut app).0[0], Some(glass));
+    assert_eq!(carried(&mut app, glass), 5);
+    let server = crate::headless::server_world(&app);
+    let machine = server.resource::<BlockEntities>().get(FURNACE).unwrap();
+    let slots = server.get::<Slots>(machine).unwrap();
+    assert!(slots.group("output").unwrap().slots[0].is_none());
+}
+
+#[test]
+fn refused_and_stale_withdrawals_keep_the_shortcut() {
+    use super::inventory_screen::{drag, hotbar, hotbar_slot_at};
+    use defaria_client::net::ToServer;
+    use defaria_core::{
+        net::{ClientMessage, Transfer},
+        player::Player,
+    };
+    let mut app = game();
+    run_more(&mut app, "put 64 70 89 output 5 glass\nwait 3");
+    open(&mut app);
+    let before = hotbar(&mut app);
+    let output = slot_at(&mut app, 1, 0);
+    let shortcut = hotbar_slot_at(&mut app, 0);
+    let glass = app
+        .world()
+        .resource::<Content>()
+        .default_item("fixture:glass")
+        .unwrap();
+    // The client saw ore, but the machine now has glass there.
+    let stack = ItemStack::one(ore(&app));
+    app.world_mut()
+        .write_message(ToServer(ClientMessage::Transfer(Transfer::OutOfMachine {
+            group: 1,
+            index: 0,
+            stack,
+            bind: Some(0),
+        })));
+    run_more(&mut app, "wait 3");
+    assert_eq!(hotbar(&mut app), before);
+    assert_eq!(carried(&mut app, glass), 0);
+    let server = crate::headless::server(&mut app);
+    server
+        .query_filtered::<&mut Inventory, With<Player>>()
+        .single_mut(server)
+        .unwrap()
+        .max_weight = Some(0.0);
+    run_more(&mut app, &drag("MouseLeft", output, shortcut));
+    assert_eq!(hotbar(&mut app), before);
+    assert_eq!(carried(&mut app, glass), 0);
+    let server = crate::headless::server_world(&app);
+    let machine = server.resource::<BlockEntities>().get(FURNACE).unwrap();
+    let slots = server.get::<Slots>(machine).unwrap();
+    assert_eq!(
+        slots.group("output").unwrap().slots[0],
+        Some(ItemStack::new(glass, 5))
+    );
+}
+
+#[test]
+fn a_hotbar_transfer_uses_the_held_stack_with_its_data() {
+    use super::inventory_screen::{drag, hotbar, hotbar_slot_at};
+    let mut app = game();
+    run_more(
+        &mut app,
+        "fill 64 70 89 64 70 89 crate\ngive bucket 2\ngive bucket 3 water 0.5\nhotbar 1 bucket\nwait 3",
+    );
+    open(&mut app);
+    let bucket = hotbar(&mut app).0[0].unwrap();
+    let quick = hotbar_slot_at(&mut app, 0);
+    let to = slot_at(&mut app, 0, 0);
+    run_more(&mut app, &drag("MouseLeft", quick, to));
+    assert_eq!(carried(&mut app, bucket), 2);
+    let server = crate::headless::server_world(&app);
+    let machine = server.resource::<BlockEntities>().get(FURNACE).unwrap();
+    let slots = server.get::<Slots>(machine).unwrap();
+    let mut expected = ItemStack::new(bucket, 3);
+    expected.data = defaria_core::inventory::model::ItemData::holding("fixture:water", 500);
+    assert_eq!(slots.0[0].slots[0], Some(expected));
+}
+
+#[test]
+fn a_second_button_cannot_redirect_a_drag() {
+    use super::inventory_screen::{hotbar, hotbar_slot_at};
+    let mut app = game();
+    run_more(&mut app, "fill 64 70 89 64 70 89 crate\nwait 3");
+    open(&mut app);
+    let bar = hotbar(&mut app);
+    let sand = bar.0[3].unwrap();
+    let log = bar.0[5].unwrap();
+    let from = entry_at(&mut app, sand);
+    let over = hotbar_slot_at(&mut app, 5);
+    let to = slot_at(&mut app, 0, 0);
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 2\npress MouseLeft\nwait 1\ncursor {} {}\nwait 2\npress MouseRight\nwait 1\ncursor {} {}\nwait 2\npress MouseMiddle\nwait 1\nrelease MouseLeft\nwait 1\nrelease MouseRight\nrelease MouseMiddle\nwait 3",
+            from.x, from.y, over.x, over.y, to.x, to.y
+        ),
+    );
+    assert_eq!(carried(&mut app, log), 32);
+    assert_eq!(carried(&mut app, sand), 0);
+    let server = crate::headless::server_world(&app);
+    let machine = server.resource::<BlockEntities>().get(FURNACE).unwrap();
+    assert_eq!(
+        server.get::<Slots>(machine).unwrap().0[0].slots[0],
+        Some(ItemStack::new(sand, 32))
+    );
+}
+
+/// Network batching must not let a withdrawal undo a later shortcut edit.
+#[test]
+fn withdrawals_and_shortcut_edits_follow_inbox_order() {
+    use defaria_client::net::ToServer;
+    use defaria_core::{
+        hotbar::{HOTBAR_SLOTS, Hotbar},
+        net::{ClientMessage, Transfer},
+        player::Player,
+    };
+    let mut app = game();
+    run_more(&mut app, "put 64 70 89 output 2 glass\nwait 3");
+    open(&mut app);
+    let glass = app
+        .world()
+        .resource::<Content>()
+        .default_item("fixture:glass")
+        .unwrap();
+    for (change, expected) in [(1, None), (2, Some(glass))] {
+        let mut slots = [None; HOTBAR_SLOTS];
+        slots[0] = Some(None);
+        let mut messages = [
+            ClientMessage::Transfer(Transfer::OutOfMachine {
+                group: 1,
+                index: 0,
+                stack: ItemStack::one(glass),
+                bind: Some(0),
+            }),
+            ClientMessage::Hand {
+                slots,
+                active: None,
+                change,
+            },
+        ];
+        if change == 2 {
+            messages.reverse();
+        }
+        for message in messages {
+            app.world_mut().write_message(ToServer(message));
+        }
+        run_more(&mut app, "wait 3");
+        let server = crate::headless::server(&mut app);
+        let (bar, pack) = server
+            .query_filtered::<(&Hotbar, &Inventory), With<Player>>()
+            .single(server)
+            .unwrap();
+        assert_eq!(bar.0[0], expected);
+        assert_eq!(pack.count(glass), change);
+    }
 }

@@ -75,7 +75,7 @@ impl Plugin for ServerNetPlugin {
                             movement::move_by_inputs,
                         )
                             .chain(),
-                        apply_transfers,
+                        apply_transfers.after(apply_intents),
                         note_pauses,
                         take_uses.after(movement::move_by_inputs),
                     ),
@@ -367,20 +367,12 @@ fn apply_intents(
         Option<&mut Mining>,
         Option<&mut SwitchTools>,
         Option<&mut HoldingUse>,
-        Option<&mut Hotbar>,
         Option<&mut ActiveSlot>,
         Option<&mut GameMode>,
     )>,
 ) {
-    for (
-        mut connection,
-        mut mining,
-        mut switches,
-        mut holding_use,
-        mut hotbar,
-        mut active,
-        mut mode,
-    ) in &mut players
+    for (mut connection, mut mining, mut switches, mut holding_use, mut active, mut mode) in
+        &mut players
     {
         let mut hand = connection.hand;
         for message in &connection.inbox {
@@ -403,14 +395,10 @@ fn apply_intents(
                     }
                 }
                 ClientMessage::Hand {
-                    slots,
                     active: slot,
                     change,
+                    ..
                 } => {
-                    if let Some(hotbar) = &mut hotbar {
-                        let edited = hotbar.edited(slots);
-                        hotbar.set_if_neq(edited);
-                    }
                     if let (Some(active), Some(slot)) = (&mut active, slot) {
                         active.set_if_neq(*slot);
                     }
@@ -440,11 +428,17 @@ fn apply_transfers(
     content: Res<Content>,
     index: Res<BlockEntities>,
     voxels: Voxels,
-    mut players: Query<(&Connection, &mut Inventory, Option<&GameMode>)>,
+    mut players: Query<(&Connection, &mut Inventory, Option<&GameMode>, &mut Hotbar)>,
     mut machines: Query<&mut Slots>,
 ) {
-    for (connection, mut inventory, mode) in &mut players {
+    for (connection, mut inventory, mode, mut hotbar) in &mut players {
         for message in &connection.inbox {
+            // A withdrawal can bind a shortcut. Apply edits in inbox order
+            // so a later edit still wins if both arrive on the same frame.
+            if let ClientMessage::Hand { slots, .. } = message {
+                let edited = hotbar.edited(slots);
+                hotbar.set_if_neq(edited);
+            }
             let ClientMessage::Transfer(transfer_message) = message else {
                 continue;
             };
@@ -485,13 +479,37 @@ fn apply_transfers(
                 Transfer::OutOfMachine {
                     group,
                     index: slot,
-                    count,
+                    stack,
+                    bind,
                 } => {
                     let Some((pos, _)) = connection.machine else {
                         continue;
                     };
-                    if let Some(mut slots) = index.get(pos).and_then(|e| machines.get_mut(e).ok()) {
-                        out_of_machine(&content, &mut inventory, &mut slots, *group, *slot, *count);
+                    let Some(mut slots) = index.get(pos).and_then(|e| machines.get_mut(e).ok())
+                    else {
+                        continue;
+                    };
+                    // Another player or a tube can replace the stack while
+                    // a drag or its message is in flight.
+                    let Some(Some(there)) = slots.0.get(*group).and_then(|g| g.slots.get(*slot))
+                    else {
+                        continue;
+                    };
+                    if !there.same_kind(stack) || bind.is_some_and(|i| i >= hotbar.0.len()) {
+                        continue;
+                    }
+                    let moved = out_of_machine(
+                        &content,
+                        &mut inventory,
+                        &mut slots,
+                        *group,
+                        *slot,
+                        stack.count,
+                    );
+                    if moved > 0
+                        && let Some(i) = bind
+                    {
+                        hotbar.assign(*i, Some(stack.item));
                     }
                 }
             }

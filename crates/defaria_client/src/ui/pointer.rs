@@ -22,7 +22,7 @@ use bevy::{
     ecs::system::SystemParam,
     picking::{
         events::{PointerDrag, PointerPress},
-        pointer::{PointerId, PointerLocation},
+        pointer::{PointerButton, PointerId, PointerLocation},
     },
     prelude::*,
     ui::picking_backend::UiPickingSettings,
@@ -70,24 +70,25 @@ pub const DRAG_DISTANCE: f32 = 6.0;
 /// click that should only count when the pointer stayed put checks
 /// [`PointerTravel::is_click`].
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
-pub struct PointerTravel(pub f32);
+pub struct PointerTravel([f32; 3]);
 
 impl PointerTravel {
     /// Whether the press being released stayed within [`DRAG_DISTANCE`].
-    pub fn is_click(self) -> bool {
-        self.0 <= DRAG_DISTANCE
+    pub fn is_click(self, button: PointerButton) -> bool {
+        self.0[button as usize] <= DRAG_DISTANCE
     }
 }
 
 fn start_travel(press: On<PointerPress>, mut travel: ResMut<PointerTravel>) {
     // Once, not again for each ancestor it bubbles to.
     if press.entity == press.original_event_target() {
-        travel.0 = 0.0;
+        travel.0[press.button as usize] = 0.0;
     }
 }
 
 fn track_travel(drag: On<PointerDrag>, mut travel: ResMut<PointerTravel>) {
-    travel.0 = travel.0.max(drag.distance.length());
+    let distance = &mut travel.0[drag.button as usize];
+    *distance = distance.max(drag.distance.length());
 }
 
 /// The mouse pointer's position. What it's over is picking's: observe its

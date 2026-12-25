@@ -12,7 +12,9 @@
 //! - **Dragging** an entry onto a hotbar slot puts its item there, as do the
 //!   **number keys** with the pointer over an entry.
 //! - **Dragging** a hotbar slot onto another swaps them; dropping it
-//!   anywhere else clears it.
+//!   on a machine transfers the stack in hand, anywhere else clears it.
+//! - **Dragging** from a machine to the pack or hotbar takes the stack
+//!   (half with the right button), binding it if dropped on a shortcut.
 //! - **Dragging** an entry of the player's inventory out of the inventory
 //!   screen's panel throws them all (half with the right button) into
 //!   the world, as dropped items.
@@ -35,13 +37,15 @@ use super::list::{ItemList, ListEntry, ListSource, Owner};
 use crate::{
     hotbar_ui::{HotbarInput, HotbarSlot},
     input::actions::{Actions, TypedKeys},
+    machine_screen::{MachinePanel, MachineScreen, MachineSlot, send_to_machine},
     net::ToServer,
     ui::{ItemIcon, PointerTravel, UiPointer, UiTheme, typing},
 };
 use defaria_core::{
     content::ItemState,
     hotbar::Hotbar,
-    inventory::{ItemStack, transfer::half},
+    inventory::{Inventory, ItemStack, transfer::half},
+    machine::Slots,
     net::{ClientMessage, Transfer},
     player::LocalPlayer,
     settings::{Action, Binding},
@@ -75,16 +79,22 @@ impl Plugin for GesturePlugin {
     }
 }
 
-/// What's being dragged.
-#[derive(Resource, Debug, Clone, Default, PartialEq)]
-enum Dragging {
-    #[default]
-    Nothing,
-    /// An entry, the button dragging it, and whether it's been dropped
-    /// somewhere that took it.
-    Entry(ListEntry, PointerButton, bool),
-    /// A hotbar slot, and whether it's been dropped somewhere that took it.
-    HotbarSlot(usize, bool),
+/// The pointer can drag with both buttons. Only the first drag owns
+/// the icon and may act on release.
+#[derive(Resource, Default)]
+struct Dragging(Option<Drag>);
+
+struct Drag {
+    entity: Entity,
+    button: PointerButton,
+    source: Source,
+    taken: bool,
+}
+
+enum Source {
+    Entry(ListEntry),
+    Hotbar(usize),
+    Machine(MachineSlot, ItemStack),
 }
 
 /// Asks the server to move up to `count` of `kind` from `from` to `to`:
@@ -159,7 +169,7 @@ fn click_entry(
         return;
     }
     // The end of a drag that came back where it started isn't a click.
-    if !travel.is_click() {
+    if !travel.is_click(click.button) {
         return;
     }
     let shift = crate::machine_screen::shift(&keys);
@@ -171,73 +181,145 @@ fn start_drag(
     drag: On<PointerDragStart>,
     entries: Query<&ListEntry>,
     slots: Query<&HotbarSlot>,
+    machine_slots: Query<&MachineSlot>,
+    screen: Option<Single<&MachineScreen>>,
+    machines: Query<&Slots>,
     mut dragging: ResMut<Dragging>,
 ) {
-    if let Ok(entry) = entries.get(drag.entity) {
-        *dragging = Dragging::Entry(entry.clone(), drag.button, false);
-    } else if let Ok(&HotbarSlot(index)) = slots.get(drag.entity)
-        // Hotbar slots move with the left button only.
-        && drag.button == PointerButton::Primary
+    if drag.button == PointerButton::Middle
+        || dragging
+            .0
+            .as_ref()
+            .is_some_and(|current| current.button != drag.button)
     {
-        *dragging = Dragging::HotbarSlot(index, false);
+        return;
     }
+    let source = if let Ok(entry) = entries.get(drag.entity) {
+        Source::Entry(entry.clone())
+    } else if let Ok(&HotbarSlot(index)) = slots.get(drag.entity)
+        && (drag.button == PointerButton::Primary || screen.is_some())
+    {
+        Source::Hotbar(index)
+    } else if let Ok(&slot) = machine_slots.get(drag.entity)
+        && let Some(held) = screen.and_then(|screen| machines.get(screen.machine).ok())
+        && let Some(Some(stack)) = held
+            .0
+            .get(slot.group)
+            .and_then(|group| group.slots.get(slot.index))
+    {
+        Source::Machine(slot, stack.clone())
+    } else {
+        return;
+    };
+    dragging.0 = Some(Drag {
+        entity: drag.entity,
+        button: drag.button,
+        source,
+        taken: false,
+    });
 }
 
-/// Where a drop landed: a hotbar slot, or a list (the entity or one of its
-/// ancestors).
-fn drop_target(
-    entity: Entity,
-    slots: &Query<&HotbarSlot>,
-    lists: &Query<&ItemList>,
-    parents: &Query<&ChildOf>,
-) -> Option<Result<usize, ListSource>> {
-    if let Ok(&HotbarSlot(index)) = slots.get(entity) {
-        return Some(Ok(index));
-    }
-    std::iter::once(entity)
-        .chain(parents.iter_ancestors(entity))
-        .find_map(|entity| lists.get(entity).ok())
-        .map(|list| Err(list.source))
+enum Target {
+    Hotbar(usize),
+    List(ListSource),
+    Machine(Option<usize>),
 }
 
+/// A slot, list or panel may have children under the pointer.
 fn drop_on(
     drop: On<PointerDragDrop>,
     slots: Query<&HotbarSlot>,
     lists: Query<&ItemList>,
+    panels: Query<(), With<MachinePanel>>,
+    machine_slots: Query<&MachineSlot>,
     parents: Query<&ChildOf>,
-    mut players: Query<&mut Hotbar, With<LocalPlayer>>,
+    mut players: Query<(&mut Hotbar, &Inventory), With<LocalPlayer>>,
     mut to_server: MessageWriter<ToServer>,
     mut dragging: ResMut<Dragging>,
+    travel: Res<PointerTravel>,
 ) {
-    // A drop bubbles up; only the node it landed on counts.
-    if drop.entity != drop.original_event_target() {
+    if drop.entity != drop.original_event_target()
+        || travel.is_click(drop.button)
+        || drop.button == PointerButton::Middle
+    {
         return;
     }
-    let Some(target) = drop_target(drop.entity, &slots, &lists, &parents) else {
+    let Some(drag) = dragging.0.as_mut() else {
         return;
     };
-    match (&mut *dragging, target) {
-        (Dragging::Entry(entry, _, taken), Ok(slot)) => {
-            if let Ok(mut hotbar) = players.single_mut() {
-                hotbar.assign(slot, Some(entry.stack.item));
+    if drag.taken || drag.entity != drop.dropped || drag.button != drop.button {
+        return;
+    }
+    let target = std::iter::once(drop.entity)
+        .chain(parents.iter_ancestors(drop.entity))
+        .find_map(|entity| {
+            if let Ok(&HotbarSlot(index)) = slots.get(entity) {
+                Some(Target::Hotbar(index))
+            } else if let Ok(list) = lists.get(entity) {
+                Some(Target::List(list.source))
+            } else if let Ok(slot) = machine_slots.get(entity) {
+                Some(Target::Machine(Some(slot.group)))
+            } else {
+                panels.contains(entity).then_some(Target::Machine(None))
             }
-            *taken = true;
+        });
+    let Some(target) = target else { return };
+    let player = ListSource::Inventory(Owner::LocalPlayer);
+    let Ok((mut bar, inventory)) = players.single_mut() else {
+        return;
+    };
+    let count = |n| amount_of(n, drop.button, true);
+    match (&drag.source, target) {
+        (Source::Entry(entry), Target::Hotbar(slot)) => {
+            bar.assign(slot, Some(entry.stack.item));
+            drag.taken = true;
         }
-        // Onto any other list (not back onto its own).
-        (Dragging::Entry(entry, button, taken), Err(list)) => {
-            *taken = true;
+        (Source::Entry(entry), Target::List(list)) => {
+            drag.taken = true;
             if list != entry.source {
-                let count = amount(entry, *button, *button == PointerButton::Primary);
+                let count = amount(entry, drag.button, drag.button == PointerButton::Primary);
                 move_items(&mut to_server, entry.source, list, &entry.stack, count);
             }
         }
-        (Dragging::HotbarSlot(from, taken), Ok(to)) => {
-            if let Ok(mut hotbar) = players.single_mut() {
-                hotbar.0.swap(*from, to);
-            }
-            *taken = true;
+        (Source::Entry(entry), Target::Machine(group)) if entry.source == player => {
+            drag.taken = true;
+            send_to_machine(
+                &mut to_server,
+                &entry.stack,
+                count(entry.stack.count),
+                group,
+            );
         }
-        (Dragging::HotbarSlot(..), Err(_)) | (Dragging::Nothing, _) => {}
+        (Source::Hotbar(from), Target::Hotbar(to)) if drop.button == PointerButton::Primary => {
+            bar.0.swap(*from, to);
+            drag.taken = true;
+        }
+        (Source::Hotbar(from), Target::Machine(group)) => {
+            // A shortcut is never consumed, even if the stack is empty
+            // or the server refuses it. Keep the held copy's item data.
+            drag.taken = true;
+            if let Some(stack) = bar.0[*from].and_then(|item| inventory.in_hand(item)) {
+                send_to_machine(&mut to_server, stack, count(stack.count), group);
+            }
+        }
+        (Source::Machine(slot, stack), target) => {
+            let bind = match target {
+                Target::Hotbar(index) => Some(index),
+                Target::List(list) if list == player => None,
+                _ => return,
+            };
+            drag.taken = true;
+            to_server.write(ToServer(ClientMessage::Transfer(Transfer::OutOfMachine {
+                group: slot.group,
+                index: slot.index,
+                stack: ItemStack {
+                    count: count(stack.count),
+                    ..stack.clone()
+                },
+                bind,
+            })));
+        }
+        _ => {}
     }
 }
 
@@ -247,11 +329,11 @@ fn drop_on(
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct ThrowsOutside;
 
-/// The drag is over: a hotbar slot dropped anywhere but another hotbar slot
-/// is cleared, and an entry of the player's inventory dropped outside the
+/// The drag is over. An unclaimed left drag clears the shortcut, and an
+/// entry of the player's inventory dropped outside the
 /// panel that [`ThrowsOutside`] is thrown.
 fn end_drag(
-    _: On<PointerDragEnd>,
+    drag: On<PointerDragEnd>,
     travel: Res<PointerTravel>,
     hovers: Res<HoverMap>,
     panels: Query<Entity, With<ThrowsOutside>>,
@@ -261,9 +343,20 @@ fn end_drag(
     mut dragging: ResMut<Dragging>,
     mut players: Query<&mut Hotbar, With<LocalPlayer>>,
 ) {
-    if let Dragging::Entry(entry, button, false) = &*dragging
+    let Some(current) = dragging.0.as_ref() else {
+        return;
+    };
+    if current.entity != drag.entity || current.button != drag.button {
+        return;
+    }
+    let Some(current) = dragging.0.take() else {
+        return;
+    };
+    if current.taken || travel.is_click(drag.button) {
+        return;
+    }
+    if let Source::Entry(entry) = &current.source
         && entry.source == ListSource::Inventory(Owner::LocalPlayer)
-        && !travel.is_click()
         && !screens.is_empty()
     {
         let over_panel = hovers.get(&PointerId::Mouse).is_some_and(|hovered| {
@@ -274,7 +367,7 @@ fn end_drag(
             })
         });
         if !over_panel {
-            let count = amount(entry, *button, *button == PointerButton::Primary);
+            let count = amount(entry, drag.button, drag.button == PointerButton::Primary);
             to_server.write(ToServer(ClientMessage::Drop(ItemStack {
                 count,
                 ..entry.stack.clone()
@@ -283,13 +376,12 @@ fn end_drag(
     }
     // Only a real drag: a click that moved a pixel as it was let go is
     // still a click (and picking may not have sent a drop onto the slot).
-    if let Dragging::HotbarSlot(slot, false) = *dragging
-        && !travel.is_click()
+    if let Source::Hotbar(slot) = current.source
+        && drag.button == PointerButton::Primary
         && let Ok(mut hotbar) = players.single_mut()
     {
         hotbar.assign(slot, None);
     }
-    *dragging = Dragging::Nothing;
 }
 
 /// A hotbar key over an entry puts its item in that hotbar slot, and uses
@@ -371,10 +463,11 @@ fn show_drag_icon(
     players: Query<&Hotbar, With<LocalPlayer>>,
     mut icons: Query<(&mut Node, &mut ItemIcon, &mut Visibility), With<DragIcon>>,
 ) {
-    let item: Option<ItemState> = match &*dragging {
-        Dragging::Entry(entry, ..) => Some(entry.stack.item),
-        Dragging::HotbarSlot(slot, _) => players.single().ok().and_then(|hotbar| hotbar.0[*slot]),
-        Dragging::Nothing => None,
+    let item: Option<ItemState> = match dragging.0.as_ref().map(|drag| &drag.source) {
+        Some(Source::Entry(entry)) => Some(entry.stack.item),
+        Some(Source::Hotbar(slot)) => players.single().ok().and_then(|hotbar| hotbar.0[*slot]),
+        Some(Source::Machine(_, stack)) => Some(stack.item),
+        None => None,
     };
     for (mut node, mut icon, mut visibility) in &mut icons {
         let (Some(item), Some(at)) = (item, pointer.position()) else {
