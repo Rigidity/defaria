@@ -89,16 +89,19 @@ fn report_timing(runner: &mut ScriptRunner, frame: u32) {
     println!("[frame {frame}] timing: {line}");
 }
 
-/// How many frames, and their mean and worst times.
+/// How many frames, and their mean, 95th percentile and worst times.
 fn timing_summary(times: &[Duration]) -> String {
     if times.is_empty() {
         return "no frames yet".into();
     }
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
     let mean = times.iter().map(|&d| ms(d)).sum::<f64>() / times.len() as f64;
+    let mut sorted = times.to_vec();
+    let rank = (sorted.len() * 95).div_ceil(100);
+    let p95 = ms(*sorted.select_nth_unstable(rank - 1).1);
     let worst = times.iter().map(|&d| ms(d)).fold(0.0, f64::max);
     format!(
-        "{} frames, mean {mean:.2} ms, worst {worst:.2} ms",
+        "{} frames, mean {mean:.2} ms, p95 {p95:.2} ms, worst {worst:.2} ms",
         times.len()
     )
 }
@@ -308,8 +311,11 @@ mod tests {
         let ms = Duration::from_millis;
         assert_eq!(
             timing_summary(&[ms(2), ms(4), ms(9)]),
-            "3 frames, mean 5.00 ms, worst 9.00 ms"
+            "3 frames, mean 5.00 ms, p95 9.00 ms, worst 9.00 ms"
         );
+        let mut sample = [ms(1); 20];
+        sample[0] = ms(50);
+        assert!(timing_summary(&sample).contains("p95 1.00 ms, worst 50.00 ms"));
         assert_eq!(timing_summary(&[]), "no frames yet");
     }
 

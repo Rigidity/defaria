@@ -21,6 +21,35 @@ use serde::{Deserialize, Serialize};
 
 use crate::world::{CHUNK_SIZE, ChunkCoord};
 
+/// Optional clock for the headless runner's `systems` report. The server
+/// times generating columns and the client meshing tiles. Each task runs
+/// synchronously on a worker, so only time inside it counts, not its wait.
+#[derive(Resource, Clone)]
+pub struct FarTaskTimer {
+    pub cpu_now: fn() -> u64,
+    pub record: std::sync::Arc<dyn Fn(u64, u64) + Send + Sync>,
+}
+
+impl FarTaskTimer {
+    pub fn spawn<T: Send + 'static>(
+        timer: Option<&Self>,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> bevy::tasks::Task<T> {
+        let timer = timer.cloned();
+        bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {
+            let Some(timer) = timer else { return work() };
+            let wall = std::time::Instant::now();
+            let cpu = (timer.cpu_now)();
+            let result = work();
+            (timer.record)(
+                (timer.cpu_now)().saturating_sub(cpu),
+                wall.elapsed().as_nanos() as u64,
+            );
+            result
+        })
+    }
+}
+
 /// The most levels of distant land.
 pub const MAX_LEVELS: u8 = 5;
 

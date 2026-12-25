@@ -20,7 +20,7 @@ use std::sync::Arc;
 use bevy::{
     platform::collections::HashMap,
     prelude::*,
-    tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
+    tasks::{Task, futures::check_ready},
 };
 
 pub mod fade;
@@ -36,7 +36,7 @@ use crate::{
 };
 use defaria_core::{
     content::Content,
-    far::{Child, Tile, TileCells},
+    far::{Child, FarTaskTimer, Tile, TileCells},
     light::MAX_LIGHT,
     net::{ClientMessage, ServerMessage},
     streaming::{StreamingStatus, StreamingStatusSystems},
@@ -197,6 +197,7 @@ fn receive_far_land(
     mut tiles: ResMut<FarTiles>,
     mut retiring: ResMut<RetiringTiles>,
     mut levels: ResMut<FarLevels>,
+    timer: Option<Res<FarTaskTimer>>,
     time: Res<Time>,
     content: Res<Content>,
     faces: Res<ModelFaces>,
@@ -223,7 +224,7 @@ fn receive_far_land(
                             Transform::from_translation(tile.origin().as_vec3())
                                 .with_scale(Vec3::splat(tile.cell() as f32)),
                             Visibility::Hidden,
-                            mesh_task(&data, content, &faces, false),
+                            mesh_task(&data, content, &faces, false, timer.as_deref()),
                             FarTile { tile, data },
                             DespawnOnExit(GameState::Playing),
                         ))
@@ -276,9 +277,10 @@ fn mesh_task(
     content: &Arc<Content>,
     faces: &ModelFaces,
     split: bool,
+    timer: Option<&FarTaskTimer>,
 ) -> FarMeshTask {
     let (data, content, faces) = (data.clone(), content.clone(), faces.index.clone());
-    let task = AsyncComputeTaskPool::get().spawn(async move {
+    let task = FarTaskTimer::spawn(timer, move || {
         let (tile, cells) = (data.tile, &data.cells);
         let size = CHUNK_SIZE as i32;
         let boxes: Vec<(IVec3, IVec3)> = match split {
@@ -324,6 +326,7 @@ fn remesh_on_new_content(
     mut commands: Commands,
     content: Res<Content>,
     faces: Res<ModelFaces>,
+    timer: Option<Res<FarTaskTimer>>,
     tiles: Query<(Entity, &FarTile, Option<&FarPieces>)>,
 ) {
     if !content.is_changed() || content.is_added() {
@@ -332,9 +335,13 @@ fn remesh_on_new_content(
     let content = Arc::new(content.clone());
     for (entity, tile, pieces) in &tiles {
         let split = matches!(pieces, Some(FarPieces::Eighths(_)));
-        commands
-            .entity(entity)
-            .insert(mesh_task(&tile.data, &content, &faces, split));
+        commands.entity(entity).insert(mesh_task(
+            &tile.data,
+            &content,
+            &faces,
+            split,
+            timer.as_deref(),
+        ));
     }
 }
 
@@ -415,7 +422,7 @@ fn hide_covered_pieces(
         RemovedComponents<Meshed>,
         RemovedComponents<FarWaiting>,
     ),
-    status: Option<Res<StreamingStatus>>,
+    (timer, status): (Option<Res<FarTaskTimer>>, Option<Res<StreamingStatus>>),
     mut again: Local<bool>,
     (fading, children, materials, material): (
         Query<&Fade>,
@@ -528,9 +535,13 @@ fn hide_covered_pieces(
                 shows.push((*whole, !covered.iter().all(|&c| c), start));
                 if covered.iter().any(|&c| c) && !meshing {
                     let content = shared.get_or_insert_with(|| Arc::new(content.clone()));
-                    commands
-                        .entity(entity)
-                        .insert(mesh_task(&tile.data, content, &faces, true));
+                    commands.entity(entity).insert(mesh_task(
+                        &tile.data,
+                        content,
+                        &faces,
+                        true,
+                        timer.as_deref(),
+                    ));
                 }
             }
         }
@@ -841,6 +852,7 @@ mod tests {
             &Arc::new(fixture().clone()),
             app.world().resource::<ModelFaces>(),
             true,
+            None,
         );
         app.world_mut().entity_mut(entity).insert(task);
         mesh(&mut app);

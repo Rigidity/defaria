@@ -24,7 +24,9 @@
 //! frame: its systems run on other threads, which it waits for. A server started again (`reload-mods`)
 //! is wrapped again, into the same clocks.
 //!
-//! What this leaves out: work a system hands to other threads (a
+//! The two distant land tasks have their own clocks, charged to the
+//! frame in which each finishes. Their times sum over worker threads.
+//! What this leaves out: other work a system hands to other threads (a
 //! `par_iter`'s, the async pools') counts only in wall-clock time, and
 //! commands (spawning, despawning, inserting) are applied between systems,
 //! so they count in neither. A system that runs other systems (the render
@@ -79,6 +81,17 @@ impl SystemClocks {
         let clock = Arc::new(Clock::default());
         self.clocks.push((name, clock.clone()));
         clock
+    }
+
+    fn far_tasks(&mut self, name: &str) -> defaria_core::far::FarTaskTimer {
+        let clock = self.clock(name.into());
+        defaria_core::far::FarTaskTimer {
+            cpu_now: thread_cpu,
+            record: Arc::new(move |cpu, wall| {
+                clock.cpu.fetch_add(cpu, Ordering::Relaxed);
+                clock.wall.fetch_add(wall, Ordering::Relaxed);
+            }),
+        }
     }
 
     /// What each system took since the last read, by index, starting each
@@ -231,6 +244,7 @@ pub(crate) fn time_systems(app: &mut App) {
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         wrap_schedules(render.world_mut(), &mut clocks, "render: ");
     }
+    app.insert_resource(clocks.far_tasks("far::mesh_tile (workers)"));
     app.insert_resource(clocks).init_resource::<SystemTimes>();
 }
 
@@ -249,6 +263,7 @@ pub(crate) fn time_server_systems(client: &mut World, server: &mut App) {
         return;
     };
     wrap_schedules(server.world_mut(), &mut clocks, "server: ");
+    server.insert_resource(clocks.far_tasks("server: far::make_column (workers)"));
     server.insert_resource(ServerTimed);
 }
 
@@ -381,6 +396,21 @@ mod tests {
 
     #[derive(Resource, Default)]
     struct Ran(u32);
+
+    #[test]
+    fn far_tasks_charge_their_own_clock_once() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        let mut clocks = SystemClocks::default();
+        let timer = clocks.far_tasks("worker");
+        let task = defaria_core::far::FarTaskTimer::spawn(Some(&timer), || {
+            std::thread::sleep(Duration::from_millis(1));
+            42
+        });
+        assert_eq!(bevy::tasks::block_on(task), 42);
+        assert!(clocks.take()[0].wall > 0);
+        assert_eq!(clocks.take()[0].wall, 0);
+    }
 
     /// Wrapped systems still run, and their clocks see their time: a
     /// system that sleeps takes wall-clock time but hardly any CPU, one
