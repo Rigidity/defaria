@@ -1129,19 +1129,24 @@ fn moss_used_on_stone_makes_it_mossy() {
     assert_eq!(inventory.count(moss), 0);
 }
 
-/// The base game's moss spares stone with ore in it, which would lose the
-/// ore: creeping from mossy stone, and used on it, which keeps the moss.
-/// Bare stone turns mossy both ways.
-#[test]
-fn the_base_games_moss_spares_ore() {
-    let mut app = base_game();
-    let content = app.world().resource::<Content>().clone();
+/// In the base game: bare stone, stone with iron in it, stone with coal in
+/// it, and mossy stone.
+fn base_game_stones(content: &Content) -> [BlockState; 4] {
     let state = |id: &str, values: &[(&str, &str)]| content.block_state(id, values).unwrap();
-    let stone = state("defaria:stone", &[]);
-    let iron = state("defaria:stone", &[("ore", "defaria:iron")]);
-    let coal = state("defaria:stone", &[("ore", "defaria:coal")]);
-    let mossy = state("defaria:mossy_stone", &[]);
+    [
+        state("defaria:stone", &[]),
+        state("defaria:stone", &[("ore", "defaria:iron")]),
+        state("defaria:stone", &[("ore", "defaria:coal")]),
+        state("defaria:mossy_stone", &[]),
+    ]
+}
 
+/// The base game's mossy stone creeps onto bare stone, and spares stone with
+/// ore in it, which would lose the ore.
+#[test]
+fn the_base_games_creeping_moss_spares_ore() {
+    let mut app = base_game();
+    let [stone, iron, coal, mossy] = base_game_stones(app.world().resource::<Content>());
     app.insert_resource(RandomTicks {
         per_chunk: 4096,
         ..default()
@@ -1152,9 +1157,16 @@ fn the_base_games_moss_spares_ore() {
     place(&mut app, AT, mossy);
     frames(&mut app, 60);
     let around = [IVec3::X, IVec3::NEG_X, IVec3::Z].map(|side| get(&mut app, AT + side));
-    assert_eq!(around, [mossy, iron, coal], "creeping");
+    assert_eq!(around, [mossy, iron, coal]);
+}
 
+/// The base game's moss, used on stone with ore in it, leaves it alone and
+/// isn't used up. On bare stone it works.
+#[test]
+fn the_base_games_moss_used_on_ore_spares_it() {
     let mut app = base_game();
+    let content = app.world().resource::<Content>().clone();
+    let [stone, iron, coal, mossy] = base_game_stones(&content);
     let moss = content.default_item("defaria:moss").unwrap();
     for (target, after, left) in [(iron, iron, 1), (coal, coal, 1), (stone, mossy, 0)] {
         let mut inventory = Inventory::new();
@@ -1171,9 +1183,8 @@ fn the_base_games_moss_spares_ore() {
             },
         });
         frames(&mut app, 2);
-        let inventory = app.world().get::<Inventory>(user).unwrap();
-        let held = inventory.count(moss);
-        assert_eq!((get(&mut app, AT), held), (after, left), "used");
+        let held = app.world().get::<Inventory>(user).unwrap().count(moss);
+        assert_eq!((get(&mut app, AT), held), (after, left));
     }
 }
 
