@@ -1073,6 +1073,11 @@ fn a_full_slot_leaves_the_rest_in_the_pack() {
         .unwrap();
     run_more(&mut app, &drag("MouseRight", output, pack));
     assert_eq!(carried(&mut app, glass), 3);
-    run_more(&mut app, &shift_click(output));
+    run_more(&mut app, &drag("MouseLeft", output, from));
+    assert_eq!(hotbar(&mut app).0[0], Some(glass));
     assert_eq!(carried(&mut app, glass), 5);
+    let server = crate::headless::server_world(&app);
+    let machine = server.resource::<BlockEntities>().get(FURNACE).unwrap();
+    let slots = server.get::<Slots>(machine).unwrap();
+    assert!(slots.group("output").unwrap().slots[0].is_none());
 }
