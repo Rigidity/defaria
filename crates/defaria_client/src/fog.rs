@@ -528,10 +528,6 @@ fn follow_the_drawn_world(
         true => 1.0,
         false => 0.0,
     };
-    fog.under += (under - fog.under) * (1.0 - (-time.delta_secs() / UNDER_SECONDS).exp());
-    if (fog.under - under).abs() < SNAP {
-        fog.under = under;
-    }
     let camera = camera.translation();
     // As far as the distant land the server sends, if any.
     let settings = &StreamingSettings {
@@ -548,6 +544,18 @@ fn follow_the_drawn_world(
         && settings.far > 0
         && settings.surface > 0
         && (fog.far || far_unmeshed.is_empty());
+    // Closing from distant land, the last fraction of the horizon
+    // can still be more than a chunk. Keep the snap as small in blocks
+    // as it is without distant land. Opening ends out at the horizon.
+    let snap = if far && under == 1.0 {
+        SNAP * settings.surface as f32 / settings.far_radius() as f32
+    } else {
+        SNAP
+    };
+    fog.under += (under - fog.under) * (1.0 - (-time.delta_secs() / UNDER_SECONDS).exp());
+    if (fog.under - under).abs() < snap {
+        fog.under = under;
+    }
     let open = match far {
         true => FogShape::new(settings),
         false => FogShape::new(&StreamingSettings {
@@ -1099,6 +1107,46 @@ mod tests {
         let fog = *app.world().resource::<ChunkFog>();
         assert_eq!((fog.under, fog.shape), (0.0, open));
         assert_eq!(view_fog(&app, view).0, Color::srgb(0.1, 0.2, 0.3));
+    }
+
+    /// The tail of the dive through a mountain in noclip-flight.txt.
+    /// At level five the final 0.2% used to hide more than a chunk
+    /// in one frame, while the preceding steps were about one block.
+    #[test]
+    fn closing_from_distant_land_doesnt_snap_a_chunk_out_of_view() {
+        let settings = StreamingSettings {
+            far: defaria_core::far::MAX_LEVELS,
+            ..default()
+        };
+        let (mut app, _) = fog_app(settings.clone());
+        app.insert_resource(FarLevels(settings.far));
+        let mut loaded = LoadedLand::default();
+        loaded.hear(IVec3::ZERO, 25.0, 25.0, settings.underground, true);
+        app.insert_resource(loaded);
+        let dark = ChunkLight::uniform(Light::DARK);
+        insert_chunk(&mut app, IVec3::ZERO, (Meshed, dark));
+        app.update();
+        let boxed = settings.underground as f32;
+        let closed = FogShape::underground(&settings, boxed);
+        let mut fog = app.world_mut().resource_mut::<ChunkFog>();
+        fog.boxed = boxed;
+        fog.far = true;
+        fog.scale = 1.0;
+        fog.under = 1.0 - 1.1 * SNAP;
+        let mut previous = FogShape::between(FogShape::new(&settings), closed, fog.under).sideways;
+        for _ in 0..150 {
+            app.update();
+            let fog = app.world().resource::<ChunkFog>();
+            let radius = fog.shape.sideways * fog.scale;
+            assert!(
+                (0.0..2.0).contains(&(previous - radius)),
+                "{previous} to {radius}"
+            );
+            previous = radius;
+        }
+        let fog = app.world().resource::<ChunkFog>();
+        assert_eq!((fog.under, fog.shape), (1.0, closed));
+        assert!(fog.settled());
     }
 
     /// Deep in the sea, which dims the sky light, the eyes are still under
