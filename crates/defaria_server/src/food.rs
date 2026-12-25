@@ -217,6 +217,7 @@ mod tests {
             eyes: Transform::default(),
             target: None::<Hit>,
             sneak,
+            on_item: false,
         };
         let mut entity = app.world_mut().entity_mut(player);
         entity.insert((UseAction(Some(using)), HoldingUse(true)));

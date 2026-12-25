@@ -71,6 +71,8 @@ fn read_use(
                 eyes,
                 target: crosshair_target(&eyes, &content, &voxels),
                 sneak: actions.pressed(Action::Sneak),
+                // Noted by `item_target`, which knows what's drawn.
+                on_item: false,
             }
         });
         action.set_if_neq(UseAction(using));

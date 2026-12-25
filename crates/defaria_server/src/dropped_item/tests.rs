@@ -179,6 +179,7 @@ fn use_at(app: &mut App, player: Entity, eyes: Vec3, at: Vec3) {
         eyes,
         target,
         sneak: false,
+        on_item: false,
     });
 }
 
@@ -787,13 +788,18 @@ fn what_a_player_throws_stays_thrown() {
     walk_to(&mut app, player, HERE);
     assert_eq!(held(&app, player), 4);
 
-    // Gone and back before the delay is up: not yet.
+    // Gone and back before the delay is up: once it is.
     let mut app = collecting();
     let player = throw_down(&mut app, &mut links);
     walk_to(&mut app, player, AWAY);
     walk_to(&mut app, player, HERE);
     assert_eq!(held(&app, player), 3);
+    frames(&mut app, 20);
+    assert_eq!(held(&app, player), 4);
 
+    // Anyone else, at once.
+    let mut app = collecting();
+    let player = throw_down(&mut app, &mut links);
     let other = player_at(&mut app, HERE + DVec3::X, Inventory::new());
     frames(&mut app, 2);
     assert_eq!((held(&app, player), held(&app, other)), (3, 1));
@@ -804,13 +810,19 @@ fn what_a_player_throws_stays_thrown() {
 /// they make room, until they've been away.
 #[test]
 fn what_doesnt_fit_is_left_lying() {
-    #[derive(Resource, Default)]
-    struct Changes(u32);
+    #[derive(Resource, Default, Clone, Copy, PartialEq, Debug)]
+    struct Changes {
+        inventories: u32,
+        sounds: u32,
+    }
     let mut app = collecting();
     app.init_resource::<Changes>().add_systems(
         Last,
-        |changed: Query<(), Changed<Inventory>>, mut changes: ResMut<Changes>| {
-            changes.0 += changed.iter().count() as u32;
+        |changed: Query<(), Changed<Inventory>>,
+         mut heard: MessageReader<SoundAt>,
+         mut changes: ResMut<Changes>| {
+            changes.inventories += changed.iter().count() as u32;
+            changes.sounds += heard.read().count() as u32;
         },
     );
     let each = ItemStack::new(lamp(), 1).weight(fixture());
@@ -820,9 +832,16 @@ fn what_doesnt_fit_is_left_lying() {
     app.update();
     let lying = |app: &App| app.world().get::<DroppedItem>(item).unwrap().stack.count;
     assert_eq!((held(&app, player), lying(&app)), (3, 2));
-    let changes = app.world().resource::<Changes>().0;
+    let changes = |app: &App| *app.world().resource::<Changes>();
+    let before = changes(&app);
+    assert_eq!(before.sounds, 1, "collecting sounds");
     frames(&mut app, 20);
-    assert_eq!(app.world().resource::<Changes>().0, changes);
+    assert_eq!(changes(&app), before);
+    // Nor when they come back with no room at all.
+    walk_to(&mut app, player, AWAY);
+    walk_to(&mut app, player, HERE);
+    assert_eq!((held(&app, player), lying(&app)), (3, 2));
+    assert_eq!(changes(&app), before);
 
     // Room for one more.
     let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
@@ -883,4 +902,47 @@ fn items_are_collected_only_in_the_open() {
     );
     walk_to(&mut app, player, DVec3::new(5.5, 46.0, 8.5));
     assert_eq!(held(&app, player), 1, "down off the ledge");
+}
+
+/// An item in an opening a block high beside the player's feet is
+/// collected, though nothing higher up them sees it.
+#[test]
+fn items_are_collected_from_under_things() {
+    let mut app = collecting();
+    app.world_mut()
+        .run_system_once(|mut voxels: Voxels| {
+            for z in 0..16 {
+                for y in 46..49 {
+                    assert!(voxels.set(IVec3::new(9, y, z), block("stone")));
+                }
+            }
+        })
+        .unwrap();
+    let player = player_at(&mut app, HERE, Inventory::new());
+    let at = DVec3::new(9.6, 45.0, 8.5);
+    drop(&mut app, ItemStack::new(lamp(), 1), at);
+    frames(&mut app, 3);
+    assert_eq!(held(&app, player), 1);
+}
+
+/// A use on an item that was collected before the use came is still the
+/// pickup's, so the block in hand isn't placed where it lay. One on no
+/// item is left for the steps after.
+#[test]
+fn a_use_on_an_item_just_collected_does_nothing_else() {
+    let mut app = collecting();
+    let player = player_at(&mut app, HERE, Inventory::new());
+    let at = HERE + DVec3::X;
+    drop(&mut app, ItemStack::new(lamp(), 1), at);
+    frames(&mut app, 3);
+    assert_eq!(held(&app, player), 1, "collected");
+    for on_item in [true, false] {
+        let eyes = HERE.as_vec3() + Vec3::Y * 1.56;
+        use_at(&mut app, player, eyes, at.as_vec3());
+        let mut action = app.world_mut().get_mut::<UseAction>(player).unwrap();
+        action.0.as_mut().unwrap().on_item = on_item;
+        app.update();
+        let left = app.world().get::<UseAction>(player).unwrap().pending();
+        assert_eq!(left.is_none(), on_item);
+    }
 }

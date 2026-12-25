@@ -12,7 +12,7 @@ settle
 fill 0 89 0 16 89 16 stone
 fill 0 90 0 16 96 16 air
 fill 9 90 5 9 92 7 stone            # a wall, with a lamp behind it
-drop 10.5 90 6.5 lamp
+drop 10.2 90 6.5 lamp
 drop 7.5 90 10.5 lamp 3
 drop 9.5 90 9.5 stone 2
 drop 7.3 90 6.5 pickaxe

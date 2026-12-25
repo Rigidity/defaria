@@ -544,6 +544,7 @@ fn using_a_blocks_material_mends_it() {
                 eyes,
                 target,
                 sneak,
+                on_item: false,
             })));
         app.update();
         // Whether the use was claimed.

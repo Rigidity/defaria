@@ -4,23 +4,17 @@
 //!
 //! An item within reach that a player threw, or couldn't carry all of, is
 //! left by them ([`LeftBy`]): they don't collect it again until they've
-//! been out of its reach (and, thrown, until the rules' `delay` has passed
-//! too). So what's thrown away stays thrown away, at the player's own feet
+//! been out of its reach (and, thrown, the rules' `delay` has passed too). So what's thrown away stays thrown away, at the player's own feet
 //! too, and what doesn't fit isn't tried for over and over, nor topped up
 //! from as they make room beside it. Using it picks it up all the same.
 
 use bevy::{math::DVec3, prelude::*};
 
-use super::DroppedItem;
+use super::{DroppedItem, take};
 use crate::stats::Dead;
 use defaria_core::{
-    block_edit::clear_between,
-    content::{Content, GameSound},
-    effect::SoundAt,
-    inventory::Inventory,
-    physics::Body,
-    player::Player,
-    world::Voxels,
+    block_edit::clear_between, content::Content, effect::SoundAt, inventory::Inventory,
+    physics::Body, player::Player, world::Voxels,
 };
 
 /// The players who left a dropped item lying, and don't collect it by
@@ -34,12 +28,24 @@ struct Left {
     player: Entity,
     /// Seconds more it's left, wherever they go.
     wait: f32,
+    /// Whether they've been out of its reach since.
+    away: bool,
+}
+
+impl Left {
+    fn new(player: Entity, wait: f32) -> Self {
+        Self {
+            player,
+            wait,
+            away: false,
+        }
+    }
 }
 
 impl LeftBy {
     /// An item `player` threw, left for at least `wait` seconds.
     pub fn thrower(player: Entity, wait: f32) -> Self {
-        Self(vec![Left { player, wait }])
+        Self(vec![Left::new(player, wait)])
     }
 
     fn has(&self, player: Entity) -> bool {
@@ -48,7 +54,10 @@ impl LeftBy {
 
     fn leave(&mut self, new: Left) {
         match self.0.iter_mut().find(|left| left.player == new.player) {
-            Some(left) => left.wait = left.wait.max(new.wait),
+            Some(left) => {
+                left.wait = left.wait.max(new.wait);
+                left.away &= new.away;
+            }
             None => self.0.push(new),
         }
     }
@@ -86,10 +95,9 @@ pub(super) fn collect(
         if !left.0.is_empty() {
             left.0.retain_mut(|left| {
                 left.wait -= time.delta_secs();
-                let near = || {
-                    (players.get(left.player)).is_ok_and(|(_, body, ..)| distance(body) <= reach)
-                };
-                left.wait > 0.0 || near()
+                left.away |=
+                    !(players.get(left.player)).is_ok_and(|(_, body, ..)| distance(body) <= reach);
+                left.wait > 0.0 || !left.away
             });
         }
         let mut near: Vec<(f64, Entity)> = players
@@ -106,22 +114,13 @@ pub(super) fn collect(
             if !in_the_open(body, item_body, &content, &voxels) {
                 continue;
             }
-            let had = item.stack.count;
-            // Asked first, so an inventory with no room for it isn't
-            // marked changed.
-            if inventory.room_for(&content, &item.stack) > 0 {
-                let rest = inventory.add(&content, item.stack.clone());
-                item.stack.count = rest.map_or(0, |rest| rest.count);
-            }
-            if item.stack.count < had {
-                let at = item_body.position.as_vec3();
-                sounds.write_batch(SoundAt::game(&content, GameSound::Pickup, at));
-            }
+            let at = item_body.position;
+            take(&content, &mut inventory, &mut item, at, &mut sounds);
             if item.stack.count == 0 {
                 commands.entity(entity).despawn();
                 break;
             }
-            left.leave(Left { player, wait: 0.0 });
+            left.leave(Left::new(player, 0.0));
         }
     }
 }

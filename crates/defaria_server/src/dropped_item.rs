@@ -94,7 +94,14 @@ impl Plugin for DroppedItemPlugin {
                 (
                     // Before the save, which takes the players too: an item
                     // thrown or collected is never in both or neither.
-                    (throw, age, merge, collect::collect)
+                    (
+                        throw,
+                        age,
+                        merge,
+                        // One used this frame is the use's, not theirs for
+                        // being near it.
+                        collect::collect.after(UseStep::PickUp),
+                    )
                         .chain()
                         .before(BeforeChunkSave),
                     pick_up.in_set(UseStep::PickUp),
@@ -324,7 +331,8 @@ fn merge(
 
 /// A player using the item under its crosshair (in front of any block)
 /// takes as much of it as it can carry, and the use is the pickup's:
-/// even when none fits, so it doesn't place a block over the item. The
+/// even when none fits, so it doesn't place a block over the item, and
+/// when the item the client saw is gone (they'd just collected it). The
 /// use aims from where the client says the eyes were; the item must be
 /// in reach of where the server has them too.
 fn pick_up(
@@ -347,10 +355,13 @@ fn pick_up(
             .iter()
             .filter(|(_, _, item)| item.stack.count > 0)
             .map(|(entity, body, _)| (entity, body.position));
-        let Some(target) = targeted_item(&content, &using.eyes, solid.as_ref(), lying) else {
+        let target = targeted_item(&content, &using.eyes, solid.as_ref(), lying);
+        if target.is_some() || using.on_item {
+            action.claim();
+        }
+        let Some(target) = target else {
             continue;
         };
-        action.claim();
         let Ok((entity, body, mut item)) = items.get_mut(target) else {
             continue;
         };
@@ -364,19 +375,31 @@ fn pick_up(
         {
             continue;
         }
-        let had = item.stack.count;
-        match inventory.add(&content, item.stack.clone()) {
-            None => {
-                item.stack.count = 0;
-                commands.entity(entity).despawn();
-            }
-            Some(left) => item.stack.count = left.count,
-        }
-        if item.stack.count < had {
-            let at = body.position.as_vec3();
-            sounds.write_batch(SoundAt::game(&content, GameSound::Pickup, at));
+        let at = body.position;
+        take(&content, &mut inventory, &mut item, at, &mut sounds);
+        if item.stack.count == 0 {
+            commands.entity(entity).despawn();
         }
     }
+}
+
+/// Moves as much of an item lying `at` as fits into a player's inventory,
+/// which isn't marked changed if none does. An item with none left is to
+/// be despawned: until it is, its count of 0 keeps it from being taken,
+/// merged or saved again.
+fn take(
+    content: &Content,
+    inventory: &mut Mut<Inventory>,
+    item: &mut DroppedItem,
+    at: DVec3,
+    sounds: &mut MessageWriter<SoundAt>,
+) {
+    if inventory.room_for(content, &item.stack) == 0 {
+        return;
+    }
+    let left = inventory.add(content, item.stack.clone());
+    item.stack.count = left.map_or(0, |left| left.count);
+    sounds.write_batch(SoundAt::game(content, GameSound::Pickup, at.as_vec3()));
 }
 
 /// Writes each chunk being saved's items into its [`SavedEntities`], and

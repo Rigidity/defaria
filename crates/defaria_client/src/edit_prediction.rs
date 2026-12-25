@@ -80,7 +80,6 @@ fn forget(mut edits: ResMut<PredictedEdits>) {
 /// for: not one on a dropped item, which picks it up.
 fn predict_placing(
     content: Res<Content>,
-    on_item: Option<Res<crate::item_target::UseOnItem>>,
     mut voxels: Voxels,
     mut edits: ResMut<PredictedEdits>,
     player: Query<
@@ -102,7 +101,7 @@ fn predict_placing(
     let Some(using) = action.pending() else {
         return;
     };
-    if on_item.is_some_and(|on_item| on_item.0) {
+    if using.on_item {
         return;
     }
     let Some(item) = hotbar.item(*active) else {

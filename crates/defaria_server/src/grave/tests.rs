@@ -158,6 +158,7 @@ fn use_grave(app: &mut App, player: Entity, pos: IVec3) {
                 at: Vec3::new(0.5, 1.0, 0.5),
             }),
             sneak: false,
+            on_item: false,
         })));
     app.update();
     app.update();
@@ -351,6 +352,7 @@ fn a_grave_cant_be_placed_against_or_used_sneaking() {
                 at: Vec3::ZERO,
             }),
             sneak: true,
+            on_item: false,
         })));
     app.update();
     assert!(inventory(&app, other).is_empty(), "sneaking takes nothing");
