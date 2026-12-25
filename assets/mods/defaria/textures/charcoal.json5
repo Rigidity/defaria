@@ -1,7 +1,6 @@
-// Charcoal, until it has art of its own: a log's cut end, burnt black.
+// Charcoal: a snapped piece of burnt wood, and crumbs of it.
 {
   layers: [
-    { image: "log_top", palette: ["#1a1817", "#2b2826", "#3d3936", "#57514b"] },
-    { image: "log_top_bark", palette: ["#100f0e", "#1c1a19", "#292624", "#3a3633"] },
+    { image: "items/charcoal", palette: ["#0f0e0f", "#1f1d1e", "#353233", "#4e4a4a", "#6f6968", "#9a9391"] },
   ],
 }

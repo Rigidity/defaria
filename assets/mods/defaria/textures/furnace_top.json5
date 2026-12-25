@@ -1,0 +1,6 @@
+// The furnace's top and bottom: dark stone, cut in rings.
+{
+  layers: [
+    { image: "stone_furnace_top", palette: ["#24252b", "#3b3c42", "#55555b", "#706f6c"] },
+  ],
+}

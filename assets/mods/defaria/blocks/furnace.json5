@@ -3,22 +3,22 @@
 // charcoal, sand into glass, cobbles into smooth stone, a lump of ore
 // into an ingot.
 // It burns only while it has something to smelt, and glows while it
-// works. Its front faces you as you place it. Placeholder look, from the
-// stone and torch images, until it has art of its own.
+// works. Its front faces you as you place it.
 {
   name: "Furnace",
   description: "Burns fuel to smelt",
   properties: {
     lit: ["false", "true"],
-    // Facing you: the opposite of the way you look.
+    // Facing you: the opposite of the way you look. The first is what its
+    // icon shows, and south is a side that icons show.
     facing: {
-      values: ["north", "south", "east", "west"],
+      values: ["south", "north", "east", "west"],
       place: { from: "look", values: { north: "south", south: "north", east: "west", west: "east" } },
     },
   },
   model: "cube",
   // The cube's north face is the front; it turns to face `facing`.
-  textures: { all: "furnace_side", north: "furnace_front" },
+  textures: { side: "furnace_side", end: "furnace_top", north: "furnace_front" },
   variants: [
     { when: { lit: "true" }, textures: { north: "furnace_front_lit" }, light: [13, 9, 5] },
     { when: { facing: "south" }, rotate: [0, 180, 0] },

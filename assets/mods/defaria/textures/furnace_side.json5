@@ -1,6 +1,6 @@
-// The furnace's sides, until it has art of its own: darker stone.
+// The furnace's sides: dark stone, with a post at each edge.
 {
   layers: [
-    { image: "stone", palette: ["#24252b", "#3b3c42", "#55555b", "#706f6c"] },
+    { image: "stone_furnace_side", palette: ["#24252b", "#3b3c42", "#55555b", "#706f6c"] },
   ],
 }
