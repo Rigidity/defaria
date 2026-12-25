@@ -23,6 +23,9 @@ to be found by leads in the world, not by looking at a map.
 - *It's the highest block that covers a quarter of its square*, by the
   average colour of its texture, with fluids tinting what's under them.
   Nothing in a mod says how it looks on the map.
+- *Distant land shows past it*, where the player has it on, fainter and in
+  squares of 8 blocks: too coarse to show what stands on it, which can be
+  seen from further off in the world anyway. It isn't saved.
 - *Up to 4 chunk columns are worked out and 2 tiles painted a frame*, and
   views only move the tiles' images.
 

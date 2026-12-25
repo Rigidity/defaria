@@ -884,9 +884,10 @@ relative path.
   seen of one from above (by its blocks' textures, so mods say nothing
   for it), `tile.rs` a square of it and its file, `store.rs` the tiles by
   world and planet (`WorldMap`), read and written in the background, and
-  `draw.rs` anything with a `MapView`, such as the minimap
-  (`minimap.rs`), which only moves the tiles' images. It
-  points nothing out: what's to be found is for players to find.
+  `draw.rs` anything with a `MapView`, which only moves the tiles'
+  images: the minimap (`minimap.rs`) and the map screen (M,
+  `screen.rs`). Past what's explored it shows distant land
+  (`distant.rs`). It points nothing out: what's to be found is for players to find.
 - Clues: `crates/defaria_core/src/content/clue.rs` bakes `clues/` in a
   mod (with the blocks reading finds each in, the items analysing does,
   and their links); `crates/defaria_core/src/clue.rs` is a player's

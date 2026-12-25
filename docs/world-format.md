@@ -503,7 +503,7 @@ format version: settings are added with defaults.
 
 The actions are `forward`, `back`, `left`, `right`, `jump` (twice
 quickly: fly), `sneak`, `sprint`, `noclip`, `mine`, `use`, `drop`,
-`inventory`, `recipe_book`, `quests`, `journal`, `chat`, `command`,
+`inventory`, `recipe_book`, `quests`, `journal`, `map`, `chat`, `command`,
 `game_mode`, `pause` and `hotbar_1` to `hotbar_9`
 (`defaria_core::settings::bindings`). An unknown action or key is an
 error, as above; a function key, Enter, left click for `pause` or an

@@ -10,7 +10,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 
-use super::draw::MapView;
+use super::draw::{MapView, OnMap};
 use crate::{
     readouts::{HudCorner, show_line},
     settings::PlayerSettings,
@@ -72,21 +72,41 @@ pub fn arrow_turn(yaw: f32) -> Rot2 {
     Rot2::radians(-yaw)
 }
 
+/// The image of the player's arrow.
+#[derive(Resource)]
+pub struct ArrowImage(Handle<Image>);
+
+/// The player's arrow, at its map's top left until it's put somewhere.
+pub fn player_arrow(theme: &UiTheme, image: &ArrowImage) -> impl Bundle {
+    (
+        PlayerArrow,
+        ImageNode::new(image.0.clone()).with_color(theme.text),
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            top: px(0),
+            width: px(9),
+            height: px(9),
+            ..default()
+        },
+        UiTransform::IDENTITY,
+        Pickable::IGNORE,
+    )
+}
+
 pub fn spawn_minimap(
     mut commands: Commands,
     theme: Res<UiTheme>,
     mut images: ResMut<Assets<Image>>,
     corner: Single<Entity, With<HudCorner>>,
 ) {
-    let arrow = images.add(arrow_image());
+    let arrow = ArrowImage(images.add(arrow_image()));
+    let center = DVec2::ZERO;
     let minimap = commands
         .spawn((
             Name::new("Minimap"),
             Minimap,
-            MapView {
-                center: DVec2::ZERO,
-                zoom: 1.0,
-            },
+            MapView { center, zoom: 1.0 },
             Node {
                 width: px(SIZE),
                 height: px(SIZE),
@@ -101,18 +121,7 @@ pub fn spawn_minimap(
             BorderColor::all(theme.panel_border),
             Pickable::IGNORE,
             children![
-                (
-                    PlayerArrow,
-                    ImageNode::new(arrow).with_color(theme.text),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        width: px(9),
-                        height: px(9),
-                        ..default()
-                    },
-                    UiTransform::IDENTITY,
-                    Pickable::IGNORE,
-                ),
+                (player_arrow(&theme, &arrow), OnMap(center)),
                 (
                     Text::new("N"),
                     theme.text_font(),
@@ -132,27 +141,40 @@ pub fn spawn_minimap(
         ))
         .id();
     commands.entity(*corner).insert_children(0, &[minimap]);
+    commands.insert_resource(arrow);
 }
 
 /// The minimap follows the player, while its setting's on.
 pub fn follow_the_player(
     settings: Res<PlayerSettings>,
-    player: Option<Single<(&Transform, &Look), With<LocalPlayer>>>,
+    player: Option<Single<&Transform, With<LocalPlayer>>>,
     mut minimaps: Query<(&mut MapView, &mut Node), With<Minimap>>,
-    mut arrows: Query<&mut UiTransform, With<PlayerArrow>>,
 ) {
     let shown = player.filter(|_| settings.0.show_minimap);
     for (mut view, mut node) in &mut minimaps {
         show_line(&mut node, shown.is_some());
         if let Some(player) = &shown {
-            let center = player.0.translation.xz().as_dvec2();
+            let center = player.translation.xz().as_dvec2();
             view.set_if_neq(MapView { center, ..*view });
         }
     }
-    if let Some(player) = &shown {
-        for mut arrow in &mut arrows {
-            let turned = UiTransform::from_rotation(arrow_turn(player.1.yaw));
-            arrow.set_if_neq(turned);
+}
+
+/// Keeps the player's arrow on every map where they are, facing as they
+/// do.
+pub fn point_the_arrows(
+    player: Option<Single<(&Transform, &Look), With<LocalPlayer>>>,
+    mut arrows: Query<(&mut OnMap, &mut UiTransform), With<PlayerArrow>>,
+) {
+    let Some(player) = player else {
+        return;
+    };
+    let (at, look) = *player;
+    for (mut on_map, mut transform) in &mut arrows {
+        on_map.set_if_neq(OnMap(at.translation.xz().as_dvec2()));
+        let turn = arrow_turn(look.yaw);
+        if transform.rotation != turn {
+            transform.rotation = turn;
         }
     }
 }

@@ -1,0 +1,47 @@
+# The map screen (M): the land explored, with distant land fainter past
+# it, moved by dragging, zoomed with the wheel about the pointer, and put
+# back on the player by its button.
+# Run: cargo headless scenarios/map-screen.txt
+distant-land 2
+camera 64 90 92 0 -30              # the start, from above
+wait 5
+settle
+wait 450                           # till it's all been worked out
+hold MouseLeft 1                   # lock the cursor, playing
+hold KeyM 1
+wait 60
+screenshot target/scenarios/map-screen/0-open.png
+wait 1
+cursor 400 300
+wait 2
+press MouseLeft                    # drag it down and to the right
+wait 2
+cursor 700 420
+wait 2
+release MouseLeft
+wait 60
+screenshot target/scenarios/map-screen/1-dragged.png
+wait 1
+scroll -2                          # out two steps, about the pointer
+wait 90
+screenshot target/scenarios/map-screen/2-zoomed-out.png
+wait 1
+scroll -1                          # as far out as it goes
+wait 60
+timing
+wait 60
+timing                             # what that costs
+screenshot target/scenarios/map-screen/3-furthest.png
+wait 1
+scroll 5                           # and in five
+wait 30
+screenshot target/scenarios/map-screen/4-zoomed-in.png
+wait 1
+hold KeyM 1                        # closed, and open again where the player is
+wait 3
+hold KeyM 1
+wait 60
+screenshot target/scenarios/map-screen/5-open-again.png
+timing
+wait 120
+timing

@@ -2,12 +2,13 @@
 //! changes, kept by planet in the world's folder, and shown by the
 //! minimap while its setting's on.
 
-use bevy::prelude::*;
+use bevy::{math::DVec2, prelude::*};
 use defaria_client::{
     map::{
         WORLD_MAPS,
         draw::MapView,
         minimap::Minimap,
+        screen::{MapCanvas, MapPointerText},
         store::WorldMap,
         tile::{TILE_SIZE, Top},
     },
@@ -209,8 +210,73 @@ fn the_minimap_follows_the_player_and_its_setting() {
     };
     run_more(&mut app, "camera 40.5 90 -12.5 0 0\nwait 5");
     let center = minimap(&mut app).expect("on unless it's turned off");
-    assert!(center.abs_diff_eq(bevy::math::DVec2::new(40.5, -12.5), 0.01));
+    assert!(center.abs_diff_eq(DVec2::new(40.5, -12.5), 0.01));
     (app.world_mut().resource_mut::<PlayerSettings>().0).show_minimap = false;
     run_more(&mut app, "wait 2");
     assert_eq!(minimap(&mut app), None);
+}
+
+/// M opens the map where the player is; it's dragged and zoomed about the
+/// pointer, M closes it, and it opens again on the player at the zoom it
+/// was left at.
+#[test]
+fn the_map_screen_is_dragged_and_zoomed() {
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    settle(&mut app);
+    let view = |app: &mut App| {
+        let mut views = app
+            .world_mut()
+            .query_filtered::<&MapView, With<MapCanvas>>();
+        views.iter(app.world()).next().copied()
+    };
+    run_more(
+        &mut app,
+        "camera 40.5 90 -12.5 0 0\nhold MouseLeft 1\nwait 2",
+    );
+    assert_eq!(view(&mut app), None);
+    run_more(&mut app, "hold KeyM 1\nwait 3\ncursor 500 300\nwait 2");
+    let opened = view(&mut app).unwrap();
+    assert!(opened.center.abs_diff_eq(DVec2::new(40.5, -12.5), 0.01));
+
+    // From edge to edge of the window.
+    let mut canvases = (app.world_mut()).query_filtered::<&ComputedNode, With<MapCanvas>>();
+    let size = canvases.single(app.world()).unwrap().size;
+    assert_eq!(size, Vec2::new(1280.0, 720.0));
+
+    // It says where the pointer is, but for over its bar.
+    let said = |app: &mut App| {
+        let mut texts = (app.world_mut()).query_filtered::<&Text, With<MapPointerText>>();
+        texts.single(app.world()).unwrap().0.clone()
+    };
+    assert!(said(&mut app).starts_with("X "), "{}", said(&mut app));
+    run_more(&mut app, "cursor 300 710\nwait 2");
+    assert_eq!(said(&mut app), "");
+    run_more(&mut app, "cursor 500 300\nwait 2");
+
+    // The land goes with the pointer: the middle goes the other way.
+    let zoom = f64::from(opened.zoom);
+    run_more(
+        &mut app,
+        "press MouseLeft\nwait 2\ncursor 600 340\nwait 2\nrelease MouseLeft\nwait 2",
+    );
+    let dragged = view(&mut app).unwrap();
+    let moved = (opened.center - dragged.center) * zoom;
+    assert!(moved.abs_diff_eq(DVec2::new(100.0, 40.0), 0.01), "{moved}");
+
+    // Zoomed out a step about the pointer, up and left of the middle.
+    run_more(&mut app, "scroll -1\nwait 2");
+    let zoomed = view(&mut app).unwrap();
+    assert_eq!(zoomed.zoom * 2.0, dragged.zoom);
+    assert!(zoomed.center.x > dragged.center.x);
+
+    run_more(&mut app, "hold KeyM 1\nwait 3");
+    assert_eq!(view(&mut app), None);
+    run_more(&mut app, "hold KeyM 1\nwait 3");
+    let again = view(&mut app).unwrap();
+    assert_eq!(again.center, opened.center);
+    assert_eq!(again.zoom, zoomed.zoom);
+
+    // It's of this planet, so going to another closes it.
+    go_to(&mut app, MASSES);
+    assert_eq!(view(&mut app), None);
 }
