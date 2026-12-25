@@ -178,7 +178,7 @@ impl LightQueue {
         if neighbour(coord + IVec3::Y).is_none() {
             self.outside_sky(coord, sky);
         }
-        self.borders(coord, |c| neighbour(c).is_some(), false);
+        self.borders(coord, None, |c| Some(neighbour(c)?.1));
         self.cover_below(coord, None, sky, table, &neighbour);
     }
 
@@ -200,7 +200,7 @@ impl LightQueue {
         sky: &dyn OutsideSky,
         neighbour: impl Fn(IVec3) -> Option<(&'a Chunk, &'a ChunkLight)>,
     ) {
-        self.borders(coord, |c| neighbour(c).is_some(), true);
+        self.borders(coord, Some(light), |c| Some(neighbour(c)?.1));
         if let Some(above) = neighbour(coord + IVec3::Y) {
             self.cover(coord, Some(above), sky, table);
         }
@@ -355,34 +355,66 @@ impl LightQueue {
     }
 
     /// Queues each loaded neighbour's layer against the chunk to spread its
-    /// light in, and with `outward`, the chunk's own layer against it to
-    /// spread out.
-    fn borders(&mut self, coord: IVec3, loaded: impl Fn(IVec3) -> bool, outward: bool) {
-        let last = CHUNK_SIZE as i32 - 1;
+    /// light in, and the chunk's own layer against it to spread out if it
+    /// has light (`None` if it's still dark).
+    ///
+    /// Only a voxel brighter than the one across the border from it: a voxel
+    /// never offers another more than its own level, whatever is in either,
+    /// so no other can light that one. If either is still to change, the
+    /// work queued for that crosses the border itself.
+    fn borders<'a>(
+        &mut self,
+        coord: IVec3,
+        light: Option<&ChunkLight>,
+        neighbour: impl Fn(IVec3) -> Option<&'a ChunkLight>,
+    ) {
+        let dark = ChunkLight::default();
+        let light = light.unwrap_or(&dark);
+        let uniform = light.levels().uniform();
         for direction in DIRECTIONS {
-            let neighbour = coord + direction;
-            if !loaded(neighbour) {
+            let beside = coord + direction;
+            let Some(their_light) = neighbour(beside) else {
+                continue;
+            };
+            if uniform.is_some() && uniform == their_light.levels().uniform() {
                 continue;
             }
             let axis = axis_of(direction);
-            // The neighbour's layer facing this chunk, and this chunk's
+            // This chunk's layer facing the neighbour, and the neighbour's
             // facing it.
-            let theirs = if direction[axis] > 0 { 0 } else { last };
-            let ours = last - theirs;
-            for (u, v) in square() {
+            let ours = if direction[axis] > 0 {
+                CHUNK_SIZE as i32 - 1
+            } else {
+                0
+            };
+            let theirs = CHUNK_SIZE as i32 - 1 - ours;
+            let layers = |(u, v): (i32, i32)| {
                 let mut pos = IVec3::ZERO;
                 pos[(axis + 1) % 3] = u;
                 pos[(axis + 2) % 3] = v;
-                pos[axis] = theirs;
-                let index = Chunk::index_of(pos);
                 pos[axis] = ours;
                 let own = Chunk::index_of(pos);
-                for channel in 0..CHANNELS {
-                    self.add(channel, neighbour, index, 0, 0);
-                    if outward {
-                        self.add(channel, coord, own, 0, 0);
-                    }
-                }
+                pos[axis] = theirs;
+                let index = Chunk::index_of(pos);
+                (own, light.get(own), index, their_light.get(index))
+            };
+            let voxels: Vec<_> = square().map(layers).collect();
+            for (channel, additions) in self.additions.iter_mut().enumerate() {
+                let spread = |index: usize| Node {
+                    index: index as u16,
+                    level: 0,
+                    flags: 0,
+                };
+                let inward = voxels
+                    .iter()
+                    .filter(|(_, own, _, theirs)| theirs.get(channel) > own.get(channel))
+                    .map(|&(_, _, index, _)| spread(index));
+                push(additions, beside, inward);
+                let outward = voxels
+                    .iter()
+                    .filter(|(_, own, _, theirs)| own.get(channel) > theirs.get(channel))
+                    .map(|&(index, ..)| spread(index));
+                push(additions, coord, outward);
             }
         }
     }
@@ -837,6 +869,18 @@ fn offset_bit(offset: IVec3) -> u32 {
 fn split(pos: IVec3) -> (IVec3, IVec3) {
     let (coord, local) = ChunkCoord::split(pos);
     (coord.0, local)
+}
+
+/// Queues `nodes` in the chunk at `coord`, if there are any.
+fn push(
+    queue: &mut HashMap<IVec3, Vec<Node>>,
+    coord: IVec3,
+    nodes: impl IntoIterator<Item = Node>,
+) {
+    let mut nodes = nodes.into_iter().peekable();
+    if nodes.peek().is_some() {
+        queue.entry(coord).or_default().extend(nodes);
+    }
 }
 
 /// Every position on a chunk face, as two coordinates.
