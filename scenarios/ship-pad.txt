@@ -47,7 +47,7 @@ hold KeyE 1                        # closed, and still outlined
 wait 10
 screenshot target/scenarios/ship-pad/4-outline.png
 wait 1
-camera 64.5 74.6 90.5 60 -40       # aboard, looking at its seat
+camera 64.5 74.6 90.5 45 -38.5      # aboard, looking at its seat
 wait 5
 hold MouseRight 1
 wait 20
