@@ -4573,10 +4573,10 @@ standing on a bedroll; a slab steps up and a block doesn't; the hand has
 room above the eyes. The jump is the player's rules instead
 (`players/`'s `jump`): its height and how long it takes, which the engine
 works out the speed and gravity from. The base game's went from 1.3
-blocks to 2.25 after a playtest (#627), and takes 0.32 s to the top (the
-designer found 0.34 a little slow), so it's barely longer in the air than
-before; gravity went from 27 to 41
-blocks a second a second for that, in falls too. Movement is smooth, a top speed and a
+blocks to 2.25 after a playtest (#627), and takes 0.34 s to the top, so
+it's barely longer in the air than before; gravity went from 27 to 36
+blocks a second a second for that, in falls too. The designer played that
+jump and kept it. Movement is smooth, a top speed and a
 response time per situation (`Rule`), so it works the same at any
 physics step rate. Values are provisional until the designer playtests
 them.

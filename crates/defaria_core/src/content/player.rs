@@ -179,7 +179,7 @@ mod tests {
         let top = FEEL.moving.terminal_speed;
         for (height, rise) in [
             (1.3, 0.3),
-            (2.25, 0.32),
+            (2.25, 0.34),
             (JUMP_HEIGHT.0, JUMP_RISE.0),
             (JUMP_HEIGHT.0, JUMP_RISE.1),
             (JUMP_HEIGHT.1, JUMP_RISE.0),

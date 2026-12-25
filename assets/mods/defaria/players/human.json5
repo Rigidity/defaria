@@ -7,8 +7,8 @@
   max_weight: 500,
   reach: 8,
   // Up two blocks, not two and a half. Quick to the top, so it isn't
-  // floaty: 0.67 seconds in the air.
-  jump: { height: 2.25, rise: 0.32 },
+  // floaty: 0.7 seconds in the air, a tenth more than for one block.
+  jump: { height: 2.25, rise: 0.34 },
   hand: { damage: 0.2, interval: 0.25 },
   // Further than 6 blocks hurts, so a fall of about 40 kills. A jump's
   // counts from its top, so jumping off a ledge three blocks up doesn't. A

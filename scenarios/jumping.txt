@@ -19,10 +19,10 @@ wait 1
 hold KeyC 1                              # survival
 wait 30
 hold Space 1                             # a standing jump
-wait 18                                  # 0.32 seconds up: the top
+wait 19                                  # 0.34 seconds up: the top
 inspect Body                             # y about 103.25
 screenshot target/scenarios/jumping/0-the-top.png
-wait 21
+wait 24
 inspect Body                             # landed, y 101
 wait 1
 press KeyW
