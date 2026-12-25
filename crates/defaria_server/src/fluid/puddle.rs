@@ -10,10 +10,9 @@ use bevy::{platform::collections::HashSet, prelude::*};
 
 use defaria_core::content::{BlockState, FULL_FLUID};
 
-use super::flow::{Cell, CellView, SIDES};
+use super::flow::{Cell, CellView, NEAR_SIDES, SIDES};
 
-/// The most voxels across a hollow's surface: fluid with more around it is
-/// open ground, or a pond, which rain doesn't raise. (To move into the
+/// The most voxels across a hollow's floor: a dip with more is open ground. (To move into the
 /// planet's `weather`, see `docs/decisions.md`.)
 pub const MOST_HOLLOW: usize = 64;
 
@@ -23,12 +22,12 @@ pub enum Rest {
     /// On level ground, in a film: thinner than its fluid's `film`, so it
     /// doesn't spread.
     Film,
-    /// In a hollow, up to its brim.
+    /// On the floor of a hollow, up to a block deep.
     Hollow,
 }
 
 /// How the fluid `kind` would stay at `pos`; `None` if it would run off,
-/// or lies on a pond, or part of what's around isn't loaded.
+/// or would lie on more fluid (a pond, or the sea), or part of what's around isn't loaded.
 pub fn rest(cells: &impl CellView, kind: BlockState, pos: IVec3) -> Option<Rest> {
     if in_hollow(cells, kind, pos) {
         Some(Rest::Hollow)
@@ -43,11 +42,11 @@ pub fn rest(cells: &impl CellView, kind: BlockState, pos: IVec3) -> Option<Rest>
 enum Side {
     /// It holds `kind` back: a block, or another fluid.
     Wall,
-    /// `kind` can lie in it: on the ground, or on a voxel full of itself.
+    /// `kind` can lie in it, on the ground.
     Ground,
-    Pond,
-    /// `kind` could get away through it: it would fall out of it, or run
-    /// through what a block leaves of it (over a slab), or it isn't loaded.
+    /// `kind` could get away through it: it would fall out of it, or into
+    /// what fluid is under it, or run through what a block leaves of it
+    /// (over a slab), or it isn't loaded.
     Drop,
 }
 
@@ -61,7 +60,6 @@ fn side(cells: &impl CellView, kind: BlockState, pos: IVec3) -> Side {
     }
     match cells.cell(pos - IVec3::Y) {
         Some(Cell::Closed) => Side::Ground,
-        Some(Cell::Fluid(k, FULL_FLUID, FULL_FLUID)) if k == kind => Side::Pond,
         _ => Side::Drop,
     }
 }
@@ -71,16 +69,14 @@ fn side(cells: &impl CellView, kind: BlockState, pos: IVec3) -> Side {
 /// beside a drop, to run off there.)
 fn on_level_ground(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
     matches!(side(cells, kind, pos), Side::Ground)
-        && (-2..=2i32)
-            .flat_map(|x| (-2..=2i32).map(move |z| IVec3::new(x, 0, z)))
-            .filter(|offset| (1..=2).contains(&(offset.x.abs() + offset.z.abs())))
-            .all(|offset| matches!(side(cells, kind, pos + offset), Side::Wall | Side::Ground))
+        && (SIDES.iter().chain(&NEAR_SIDES))
+            .all(|&offset| matches!(side(cells, kind, pos + offset), Side::Wall | Side::Ground))
 }
 
 /// Whether `pos` is in a hollow: walled in on its level, all round, within
 /// [`MOST_HOLLOW`] voxels, none of which `kind` would fall out of.
 fn in_hollow(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
-    if !matches!(side(cells, kind, pos), Side::Ground | Side::Pond) {
+    if !matches!(side(cells, kind, pos), Side::Ground) {
         return false;
     }
     let mut seen = HashSet::from([pos]);
@@ -93,8 +89,8 @@ fn in_hollow(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
             match side(cells, kind, next) {
                 Side::Wall => {}
                 Side::Drop => return false,
-                Side::Ground | Side::Pond if seen.len() == MOST_HOLLOW => return false,
-                Side::Ground | Side::Pond => {
+                Side::Ground if seen.len() == MOST_HOLLOW => return false,
+                Side::Ground => {
                     seen.insert(next);
                     waiting.push(next);
                 }
@@ -171,6 +167,24 @@ mod tests {
         assert_eq!(rest(&grid, WATER, at(1, 1, 1)), None);
     }
 
+    /// A ring of blocks round some of a sea, or of a pond, is no hollow:
+    /// rain in it would run off through the water under it.
+    #[test]
+    fn a_ring_on_the_water_holds_nothing() {
+        let mut grid = field(10);
+        for x in -10..=10 {
+            for z in -10..=10 {
+                let water = Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID);
+                grid.cells.insert(at(x, 1, z), water);
+                if x.abs().max(z.abs()) == 2 {
+                    grid.cells.insert(at(x, 2, z), Cell::Closed);
+                }
+            }
+        }
+        assert_eq!(rest(&grid, WATER, at(0, 2, 0)), None);
+        assert_eq!(rest(&grid, WATER, at(6, 2, 0)), None);
+    }
+
     #[test]
     fn a_hollow_with_a_way_out_holds_a_film_at_most() {
         let mut grid = field(10);
@@ -200,6 +214,7 @@ mod tests {
             .insert(at(1, 0, 0), Cell::Fluid(LAVA, 300, FULL_FLUID));
         assert_eq!(rest(&grid, WATER, at(0, 0, 0)), Some(Rest::Hollow));
     }
+
     #[test]
     fn a_slab_holds_nothing_in() {
         for room in [200, 500, 900] {
@@ -265,22 +280,10 @@ mod tests {
             }
             films += still.len();
 
-            // A layer at a time, as rain fills them.
             let mut full = dry;
-            let mut filled = Vec::new();
-            loop {
-                let more = resting(&full, Rest::Hollow);
-                let more: Vec<IVec3> = more
-                    .into_iter()
-                    .filter(|&pos| full.amount(pos) < FULL_FLUID)
-                    .collect();
-                if more.is_empty() {
-                    break;
-                }
-                for &pos in &more {
-                    full.set(pos, Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID));
-                }
-                filled.extend(more);
+            let filled = resting(&full, Rest::Hollow);
+            for &pos in &filled {
+                full.set(pos, Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID));
             }
             let mut sim = Simulation::default();
             for &pos in &filled {

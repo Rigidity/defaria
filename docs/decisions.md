@@ -5420,19 +5420,19 @@ it): the ground, a roof, a puddle, falling through leaves and anything
 nothing collides with (torches, flowers). It's written as flow writes,
 so what it redraws waits for flow's redraw budget. Since #616 a drop
 stays only where it would come to rest (`fluid::puddle`): on level
-ground, nothing lower within two steps, up to just under its fluid's
-`film`, so it never spreads; or in a hollow of at most 64 voxels
-(`puddle::MOST_HOLLOW`), up to its brim, if only whole blocks wall it in
-(rain would run over a slab). A film gets one drop, so the films of a
-sheet are all as deep and lie still beside each other. What lands anywhere else (a
-slope, by an edge, on a pond or the sea) is let go: it soaks into the
-ground, neither made nor counted. Before, it all flowed: drops ran down
-every slope a ledge at a time in ever thinner films, about 730 voxel
-steps each, which kept flow at its budget and redrew chunks for as long
-as it rained. Rain wakes flow now only in a hollow, or beside a fluid it
+ground, nothing lower within two steps, as a film too thin to spread; or
+on the floor of a hollow of at most 64 voxels (`puddle::MOST_HOLLOW`),
+walled in by whole blocks (rain would run over a slab), up to a block
+deep. A film gets one drop, so those of a sheet start as deep as each
+other and give flow nothing to level. What lands anywhere else (a slope,
+by an edge, on a pond or the sea) is let go: it soaks into the ground,
+neither made nor counted. Before, it all flowed: drops ran down every
+slope a ledge at a time in ever thinner films, about 730 voxel steps
+each, which kept flow at its budget and redrew chunks for as long as it
+rained. Rain wakes flow now only in a hollow, or beside a fluid it
 reacts with. What rain makes is counted (`FluidStats::rained`), as
-evaporation counts what it takes; the two aren't linked (evaporation doesn't make clouds), but evaporation slows
-as hard as it rains, stopping in the heaviest, so light rain still
+evaporation counts what it takes; the two aren't linked (evaporation
+doesn't make clouds), but evaporation slows as hard as it rains, stopping in the heaviest, so light rain still
 gathers. The weather is one state for the whole world (dry, or raining
 at a strength), its spells picked from the world's seed and the time
 each was due (a jump in the time, `time set`, changes it once, from

@@ -5,8 +5,8 @@
 //! counted ([`FluidStats::rained`]), as evaporation counts what it takes.
 //!
 //! A drop stays only where it would come to rest (see [`puddle`]): as a
-//! film on level ground, too thin to spread, or in a hollow, which fills to
-//! its brim. What lands anywhere else (a slope, beside an
+//! film on level ground, too thin to spread, or on the floor of a hollow,
+//! which fills a block deep. What lands anywhere else (a slope, beside an
 //! edge, a pond, the sea), and what a film or a hollow has no more room
 //! for, is let go, made and counted nowhere: it soaks into the ground. So
 //! rain leaves almost nothing for flow to do, however hard and long it
@@ -29,7 +29,7 @@ use bevy::prelude::*;
 
 use super::{
     FluidStats, WorldCells,
-    flow::{AROUND, CellView},
+    flow::{AROUND, Cell, CellView},
     puddle::{self, Rest},
 };
 use defaria_core::{
@@ -205,10 +205,11 @@ fn fall_onto(
     if cells.cell(pos).is_none() {
         return 0;
     }
-    let fluid_at = |pos| Some(cells.voxels.get_with_fluid(pos)?.1?.kind);
-    let reacts = AROUND
-        .iter()
-        .filter_map(|&offset| fluid_at(pos + offset))
+    let reacts = (AROUND.iter())
+        .filter_map(|&offset| match cells.cell(pos + offset)? {
+            Cell::Fluid(other, ..) => Some(other),
+            _ => None,
+        })
         .any(|other| content.reaction(kind, other).is_some());
     let film = (content.state(kind).fluid.as_ref()).map_or(0, |fluid| fluid.film);
     let held = cells.voxels.fluid_amount(pos);
@@ -217,11 +218,10 @@ fn fall_onto(
     } else {
         match puddle::rest(&*cells, kind, pos) {
             Some(Rest::Hollow) => FULL_FLUID,
-            // Once, so the films of a sheet are all as deep, and lie still
-            // beside each other too.
+            // Once, so the films of a sheet start as deep as each other,
+            // and give flow nothing to level.
             Some(Rest::Film) if held == 0 => film.saturating_sub(1),
-            Some(Rest::Film) => 0,
-            None => 0,
+            Some(Rest::Film) | None => 0,
         }
     };
     let added = amount
@@ -230,11 +230,10 @@ fn fall_onto(
     if added == 0 {
         return 0;
     }
-    let on_its_own = fluid_at(pos - IVec3::Y) == Some(kind);
     cells
         .voxels
         .flow_fluid(pos, VoxelFluid::of(kind, held + added));
-    if reacts || held + added >= film || on_its_own {
+    if reacts || held + added >= film {
         wake.push(pos);
     }
     added
@@ -454,7 +453,7 @@ mod tests {
                 (4..=12).contains(&pos.x) && (4..=12).contains(&pos.z),
                 "{pos}"
             );
-            assert!(*amount < film(), "{amount} at {pos}");
+            assert_eq!(*amount, 50, "a drop, and no more, at {pos}");
         }
     }
 
@@ -563,52 +562,45 @@ mod tests {
         assert!(voxels.iter().all(|(pos, _)| pos.y <= 2), "{voxels:?}");
     }
 
-    /// A hollow whose floor is under water already fills on, level, to its
-    /// brim, and no further: then the rain on it is let go.
+    /// A hollow's floor fills a block deep and no further, though there's
+    /// room over it: what lands on it then would lie on water.
     #[test]
-    fn a_hollow_fills_to_its_brim() {
-        let middle = IVec2::new(8, 8);
+    fn a_hollow_fills_a_block_deep() {
         let mut app = app(1.0, IVec3::new(8, 3, 8), 1);
-        let (mut chunk, light) = floor(&[], Some(middle));
-        for x in 7..=9 {
-            for z in 7..=9 {
-                chunk.fill_fluid_at(IVec3::new(x, 1, z), block("water"));
-            }
-        }
-        insert_chunk(&mut app, IVec3::ZERO, (chunk, light));
-        // A drop or two a column, none of them a film yet.
-        run(&mut app, 4.0);
-        let (_, voxels) = water(&app);
-        let top: Vec<u16> = (voxels.iter().filter(|(pos, _)| pos.y == 2))
-            .map(|(_, amount)| *amount)
-            .collect();
-        assert_eq!(top.len(), 9, "it spreads over the water: {voxels:?}");
-        let (low, high) = (top.iter().min().unwrap(), top.iter().max().unwrap());
-        assert!(high - low <= 60, "level, but for the last drop: {top:?}");
-
+        insert_chunk(&mut app, IVec3::ZERO, floor(&[], Some(IVec2::new(8, 8))));
         // 9 blocks of room, at 0.09 a second, and as much again.
         run(&mut app, 200.0);
+        let full = 9 * u64::from(FULL_FLUID);
         let (total, voxels) = water(&app);
-        assert!(voxels.iter().all(|(pos, _)| pos.y <= 2), "{voxels:?}");
-        assert_eq!(total, 18 * u64::from(FULL_FLUID), "to the brim");
-        assert_eq!(rained(&app), 9 * u64::from(FULL_FLUID));
+        assert!(voxels.iter().all(|(pos, _)| pos.y == 1), "{voxels:?}");
+        assert_eq!((total, rained(&app)), (full, full));
         assert_eq!(app.world().resource::<FluidSim>().sim.active(), 0);
     }
 
     /// Rain lands nowhere in chunks out of the simulation's reach, not even
-    /// on lava, which couldn't cool.
+    /// on lava, which couldn't cool; nor beside lava in one.
     #[test]
-    fn no_rain_lands_in_a_frozen_chunk() {
-        let (mut chunk, light) = floor(&[], None);
-        for x in 4..8 {
-            chunk.set(x, 2, 8, BlockState::AIR);
-            chunk.fill_fluid_at(IVec3::new(x as i32, 2, 8), block("lava"));
+    fn no_rain_lands_on_frozen_lava() {
+        for frozen in [IVec3::ZERO, IVec3::X] {
+            let mut app = app(1.0, IVec3::new(8, 3, 8), 7);
+            app.insert_resource(crate::simulation::FrozenChunks::of([frozen]));
+            for coord in [IVec3::ZERO, IVec3::X] {
+                let (mut chunk, light) = floor(&[], None);
+                if coord == frozen {
+                    for z in 0..16 {
+                        chunk.set(0, 3, z, BlockState::AIR);
+                        chunk.fill_fluid_at(IVec3::new(0, 3, z as i32), block("lava"));
+                    }
+                }
+                insert_chunk(&mut app, coord, (chunk, light));
+            }
+            run(&mut app, 5.0);
+            let (_, voxels) = water(&app);
+            // (Films lie back from chunks that are frozen, as from an edge.)
+            let water = |x: i32| voxels.iter().any(|(pos, _)| pos.x == x);
+            assert!(!water(15) && !water(14), "{voxels:?}");
+            assert_eq!(rained(&app) > 0, frozen == IVec3::X);
         }
-        let mut app = app(1.0, IVec3::new(8, 3, 8), 7);
-        app.insert_resource(crate::simulation::FrozenChunks::of([IVec3::ZERO]));
-        insert_chunk(&mut app, IVec3::ZERO, (chunk, light));
-        run(&mut app, 5.0);
-        assert_eq!(rained(&app), 0);
     }
 
     /// Rain on the sea, full water at its surface just under its level

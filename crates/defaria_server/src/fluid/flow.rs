@@ -183,7 +183,7 @@ pub const AROUND: [IVec3; 6] = [
 /// cells beside a cell, and the levels around a body's edge (without them
 /// the random-scene fuzz finds settled scenes `might_move` says would
 /// move).
-const NEAR_SIDES: [IVec3; 8] = [
+pub(super) const NEAR_SIDES: [IVec3; 8] = [
     IVec3::new(2, 0, 0),
     IVec3::new(-2, 0, 0),
     IVec3::new(0, 0, 2),
