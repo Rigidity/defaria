@@ -5568,18 +5568,22 @@ the eyes standing (0.2 swimming flat) and 0.3 to each side, and keeps
 walls and ceilings that far away, so the hand never reaches into one. A
 test holds the pose to it. It's lit by the light
 of the voxel the eyes are in (and the light the item in hand gives off),
-not per face by the world's light. The arm is a plain box in a fixed
-colour: placeholder art.
+not per face by the world's light. What the hand and arm look like is the
+planet's player's `look` (boxes of one colour each), kept to a room the
+test holds inside the body whatever a mod draws. How it's posed and swings
+(`POSE`) is the engine's, the same for every player.
 
 **What's wrong with it.** The view's field of view (sprinting widens
 it) changes how big the hand looks. A pose that reached further out
 would clip; `POSE` has to stay inside the body. Flying through blocks,
-the hand is inside them like the eyes.
+the hand is inside them like the eyes. Another mod's player can't swing or
+hold things differently, and boxes have no texture.
 
 **What should replace it.** A second camera drawing only the hand over
 the world with its own depth and fixed field of view, if the hand needs
-to reach further or look the same at every field of view; the
-designer's arm art in place of the box.
+to reach further or look the same at every field of view. The
+pose as part of the `look`, once a second player needs its own; a textured
+model for the hand, once there's art for one.
 
 ## Rock formations are shapes roughened by noise, and only their chunks know they're there (2026-12-02)
 

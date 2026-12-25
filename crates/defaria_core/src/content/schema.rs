@@ -3249,7 +3249,7 @@ pub struct JumpDef {
 
 /// Mining by hand: with nothing held, or on a block that needs no tool,
 /// with anything.
-#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HandDef {
     /// How much hardness each hit takes off a block that needs no tool.
@@ -3257,6 +3257,40 @@ pub struct HandDef {
     /// Seconds between hits, 0.05 to 5, and between those of a tool that
     /// doesn't say.
     pub interval: f32,
+    /// What a player sees of their own hand. Left out, they see only what
+    /// it holds.
+    #[serde(default)]
+    pub look: Option<HandLookDef>,
+}
+
+/// A player's own right hand, as they see it: boxes, in pixels of an item
+/// it holds. X is to the right, Y up and Z back towards the player, from
+/// the middle of the grip, where a tool's handle stands up through it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HandLookDef {
+    /// The hand, which turns at the wrist (4 back from the grip) as it
+    /// swings, with what it holds.
+    pub hand: Vec<HandBoxDef>,
+    /// The arm behind it, which should be long enough to leave the screen:
+    /// 32 back is as far as a box goes.
+    #[serde(default)]
+    pub arm: Vec<HandBoxDef>,
+    /// The hand and arm show only while they hold nothing.
+    #[serde(default)]
+    pub empty_only: bool,
+}
+
+/// A box of one colour.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HandBoxDef {
+    /// Its lowest corner: X, Y and Z, each from -5.
+    pub from: [f32; 3],
+    /// Its highest: more than `from` each way, X and Y to 5, Z to 32.
+    pub to: [f32; 3],
+    /// Its colour, as `#rrggbb`, in full light.
+    pub color: String,
 }
 
 /// How falls hurt a player who lands.

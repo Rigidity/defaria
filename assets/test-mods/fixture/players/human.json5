@@ -10,7 +10,19 @@
   reach: 8,
   // Onto a block, not a block and a half.
   jump: { height: 1.3, rise: 0.30326 },
-  hand: { damage: 0.2, interval: 0.25 },
+  hand: {
+    damage: 0.2,
+    interval: 0.25,
+    // A plain fist and sleeve.
+    look: {
+      hand: [
+        { from: [-2, -2, -2], to: [2, 2, 4], color: "#c89a7c" },
+      ],
+      arm: [
+        { from: [-1.5, -1.5, 4], to: [1.5, 1.5, 32], color: "#5f7f8c" },
+      ],
+    },
+  },
   // Further than 5 blocks hurts, so a fall of about 39 kills. A pool half
   // a block deep breaks one; a puddle doesn't.
   fall: { safe: 5, damage: 3, fluid: 0.25, death: "{player} hit the ground too hard" },

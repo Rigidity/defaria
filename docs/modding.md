@@ -4104,7 +4104,7 @@ same.
 - **`hand`**: mining with nothing in hand, or a block that needs no tool
   with anything: how much hardness each hit takes (`damage`), and the
   seconds between hits (`interval`, 0.05 to 5), which is also a
-  [tool](#items)'s that doesn't say.
+  [tool](#items)'s that doesn't say. `look` is what they see of it (below).
 - **`fall`**: how falls hurt a survival player: not at all up to `safe`
   blocks (a jump's fall counts from its top, so keep it well over
   `jump.height`), then `damage` health for each block, or part of one, past it. A
@@ -4113,6 +4113,32 @@ same.
   (all). `death` is what everyone is told if one kills them,
   `{player}` their name (default `"{player} died"`). Left out, falls don't
   hurt.
+
+A hand's `look` is boxes, each one colour, shaded by which way its faces
+face and lit by the light where the player stands:
+
+```json5
+hand: {
+  damage: 0.2,
+  interval: 0.25,
+  look: {
+    hand: [{ from: [-2, -2, -2], to: [2, 2, 4], color: "#c89a7c" }],
+    arm: [{ from: [-1.5, -1.5, 4], to: [1.5, 1.5, 32], color: "#5f7f8c" }],
+    empty_only: false,
+  },
+}
+```
+
+They're in pixels of an item the hand holds, from the middle of its grip,
+where a tool's handle stands: X to the right, Y up, Z back towards the
+player. Each is within -5 to 5 across and up, and -5 to 32 back, which keeps
+the hand from reaching into a wall the player faces. The `hand` turns at the wrist, 4 back from the
+grip, as it swings, and takes what it holds with it; the `arm` follows
+behind, and should be long enough to leave the screen. With `empty_only`
+they show only while the player holds nothing. Without a `look`, the
+player sees only what they hold. An item with an icon is held by the end
+of it nearest the bottom left corner, where a tool's handle is drawn (see
+[`flip_in_hand`](#items) for one drawn facing the other way).
 
 A player who was saved with more health than their planet's `max` comes
 back with `max`. How a player moves is the engine's, but for their `jump`

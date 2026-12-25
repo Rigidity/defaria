@@ -969,7 +969,9 @@ relative path.
   player's hand in first person and what it holds (a block's model, an
   item's tile extruded), small and close under the `EyeView`, inside the
   body so it never reaches into a wall; it swings with each hit and on using,
-  and is lit by the light at the eyes. `HandPose`'s `POSE` is its look.
+  and is lit by the light at the eyes. Its boxes are the planet's
+  player's `look` (`content::HandLook`), and `HandPose`'s `POSE` how it's
+  held and swings.
 - Distant land: `crates/defaria_core/src/far.rs` is its tiles (coarse
   chunks, each level of detail reaching twice as far) and which are
   wanted around a player; `crates/defaria_server/src/worldgen/far.rs`

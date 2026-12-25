@@ -9,7 +9,7 @@
 //!   the front and back, and an edge a pixel deep around each opaque
 //!   pixel where it meets a clear one or the tile's edge, coloured by that
 //!   pixel.
-//! - The arm is a box.
+//! - The hand and arm are boxes, each of one colour.
 //!
 //! Each face is shaded by which way it faces, in its vertex colours, as
 //! item icons are (`ui::icon::raster::shade`); the light where the player
@@ -25,7 +25,7 @@ use bevy::{
 
 use crate::block_texture::{TILE_SIZE, placeholder};
 use crate::ui::icon::raster::shade;
-use defaria_core::content::{BakedFace, Content, ItemState};
+use defaria_core::content::{BakedFace, Content, HandBox, ItemState};
 
 /// A mesh and the texture it samples: `width` by `height` sRGB RGBA8
 /// pixels, rows top first.
@@ -102,6 +102,46 @@ fn turned_over(tile: &[u8]) -> Vec<u8> {
         }
     }
     turned
+}
+
+/// Where the handle of a tool drawn as they are is on its tile: along the
+/// diagonal rising from the bottom left corner.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Handle {
+    /// How far from the corner it ends, in pixels both ways.
+    pub end: f32,
+    /// How far its middle is to the right of the diagonal, and as far
+    /// below it, in pixels: at most [`MOST_ASIDE`] either way.
+    pub aside: f32,
+}
+
+/// The furthest from the diagonal an item is held, in pixels. What's drawn
+/// further out (a bucket's rim) isn't a handle.
+pub const MOST_ASIDE: f32 = 0.75;
+
+/// How much of a handle, from its end, says where its middle is, in lines
+/// across the diagonal: as much as a hand covers.
+const HANDLE_LINES: usize = 4;
+
+/// Where a tile (sRGB RGBA8, `TILE_SIZE` square) has its handle: what's
+/// drawn nearest its bottom left corner.
+pub fn handle(tile: &[u8]) -> Handle {
+    let size = TILE_SIZE as usize;
+    let texels = tile.as_chunks::<4>().0.iter().enumerate();
+    let solid = texels.filter(|(_, texel)| opaque(texel[3]));
+    let from_corner = solid.map(|(i, _)| (i % size, size - 1 - i / size));
+    // Lines across the diagonal, by the pixel; two of them a pixel's width.
+    let Some(nearest) = from_corner.clone().map(|(x, y)| x + y).min() else {
+        return Handle::default();
+    };
+    let held = from_corner.filter(|(x, y)| x + y < nearest + HANDLE_LINES);
+    let (count, aside) = held.fold((0.0, 0.0), |(count, aside), (x, y)| {
+        (count + 1.0, aside + (x as f32 - y as f32) / 2.0)
+    });
+    Handle {
+        end: nearest as f32 / 2.0,
+        aside: (aside / count).clamp(-MOST_ASIDE, MOST_ASIDE),
+    }
 }
 
 /// Collects triangles' corners.
@@ -303,27 +343,37 @@ pub fn extruded(tile: &[u8]) -> Option<Textured> {
     })
 }
 
-/// A box `size` across, centred on the origin, shaded face by face, with
-/// no texture worth sampling (every uv is 0).
-pub fn cuboid(size: Vec3) -> Mesh {
-    let h = size / 2.0;
+/// A hand's `boxes`, `scale` blocks to each of their pixels, shaded face
+/// by face in their own colours, with no texture worth sampling (every uv
+/// is 0).
+pub fn boxes(boxes: &[HandBox], scale: f32) -> Mesh {
     let mut builder = Builder::default();
-    for normal in [
-        Vec3::X,
-        Vec3::NEG_X,
-        Vec3::Y,
-        Vec3::NEG_Y,
-        Vec3::Z,
-        Vec3::NEG_Z,
-    ] {
-        // Two axes across the face.
-        let (u, v) = normal.any_orthonormal_pair();
-        let middle = normal * h;
-        let corners: Vec<(Vec3, Vec2)> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
-            .into_iter()
-            .map(|(a, b): (f32, f32)| (middle + (u * a + v * b) * h, Vec2::ZERO))
-            .collect();
-        builder.polygon(&corners, normal);
+    for piece in boxes {
+        let (from, to) = (Vec3::from(piece.from), Vec3::from(piece.to));
+        let (middle, h) = ((from + to) / 2.0 * scale, (to - from) / 2.0 * scale);
+        let first = builder.colors.len();
+        for normal in [
+            Vec3::X,
+            Vec3::NEG_X,
+            Vec3::Y,
+            Vec3::NEG_Y,
+            Vec3::Z,
+            Vec3::NEG_Z,
+        ] {
+            // Two axes across the face.
+            let (u, v) = normal.any_orthonormal_pair();
+            let corners: Vec<(Vec3, Vec2)> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                .into_iter()
+                .map(|(a, b): (f32, f32)| (middle + (normal + u * a + v * b) * h, Vec2::ZERO))
+                .collect();
+            builder.polygon(&corners, normal);
+        }
+        let color = piece.color().to_linear();
+        for shaded in &mut builder.colors[first..] {
+            shaded[0] *= color.red;
+            shaded[1] *= color.green;
+            shaded[2] *= color.blue;
+        }
     }
     builder.mesh()
 }
@@ -503,12 +553,64 @@ mod tests {
         assert!(extruded(&vec![0; (TILE_SIZE * TILE_SIZE * 4) as usize]).is_none());
     }
 
+    /// A hand's boxes: each its size, facing outward, in its own colour,
+    /// darker underneath than on top.
     #[test]
-    fn a_cuboid_faces_outward() {
-        let mesh = cuboid(Vec3::new(1.0, 2.0, 3.0));
-        assert_eq!(triangles(&mesh).len(), 12);
+    fn a_hands_boxes_are_built() {
+        let piece = |from, to, color: &str| HandBox {
+            from,
+            to,
+            color: color.into(),
+        };
+        let mesh = boxes(
+            &[
+                piece([-1.0, 0.0, 0.0], [1.0, 2.0, 3.0], "#ff0000"),
+                piece([1.0, 0.0, 0.0], [2.0, 1.0, 8.0], "#0000ff"),
+            ],
+            0.5,
+        );
+        assert_eq!(triangles(&mesh).len(), 24);
         faces_outward(&mesh);
-        let max = positions(&mesh).iter().fold(Vec3::MIN, |a, &b| a.max(b));
-        assert_eq!(max, Vec3::new(0.5, 1.0, 1.5));
+        let points = positions(&mesh);
+        let ends = |points: &[Vec3]| {
+            let least = points.iter().fold(Vec3::MAX, |a, &b| a.min(b));
+            (least, points.iter().fold(Vec3::MIN, |a, &b| a.max(b)))
+        };
+        let first = ends(&points[..24]);
+        assert_eq!(first, (Vec3::new(-0.5, 0.0, 0.0), Vec3::new(0.5, 1.0, 1.5)));
+        assert_eq!(ends(&points[24..]).1, Vec3::new(1.0, 0.5, 4.0));
+        let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("no colors")
+        };
+        let brightest = |y: f32| {
+            let there = points[..24].iter().zip(colors).filter(|(p, _)| p.y == y);
+            there.map(|(_, color)| color[0]).fold(0.0, f32::max)
+        };
+        assert_eq!(brightest(1.0), 1.0, "the top");
+        let bottom = &colors[12..16];
+        assert_eq!(bottom, [[0.5, 0.0, 0.0, 1.0]; 4], "underneath");
+        assert!(colors[24..].iter().all(|c| c[0] == 0.0 && c[2] > 0.0));
+    }
+
+    /// A handle is what's drawn nearest the tile's bottom left corner: how
+    /// far in it ends, and how far off the diagonal its middle is.
+    #[test]
+    fn a_handle_is_nearest_the_corner() {
+        let handle = |solid: &[(u32, u32)]| {
+            let mut tile = vec![0; (TILE_SIZE * TILE_SIZE * 4) as usize];
+            for (x, y) in solid {
+                tile[((y * TILE_SIZE + x) * 4 + 3) as usize] = 255;
+            }
+            let Handle { end, aside } = handle(&tile);
+            (end, aside)
+        };
+        assert_eq!(handle(&[(0, 15), (8, 7)]), (0.0, 0.0));
+        // The head, far from the end, doesn't count.
+        assert_eq!(handle(&[(2, 13), (3, 12), (12, 7)]), (2.0, 0.0));
+        assert_eq!(handle(&[(2, 12), (3, 11), (12, 7)]), (2.5, -0.5));
+        assert_eq!(handle(&[(3, 14), (8, 7)]), (2.0, 0.75));
+        assert_eq!(handle(&[(0, 5)]), (5.0, -0.75));
+        assert_eq!(handle(&[]), (0.0, 0.0));
     }
 }

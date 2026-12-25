@@ -1,14 +1,19 @@
-//! The local player's own hand in first person, and what it holds: a
-//! placeholder arm (a plain box, until there's art for one), a block in
-//! hand as a small copy of its model, and an item as its tile extruded a
-//! pixel deep ([`mesh`]).
+//! The local player's own hand in first person, and what it holds. The
+//! hand and arm are the boxes the planet's player gives them
+//! (`hand.look` in `players/`, `content::HandLook`), a block in hand is a
+//! small copy of its model, and an item its tile extruded a pixel deep,
+//! held by the end nearest its bottom left corner, where a tool's handle
+//! is ([`mesh`]).
 //!
 //! The hand is a child of the [`EyeView`], so it turns and bobs with the
-//! view. It's drawn small and close, everything within [`MAX_REACH`] of
+//! view. The [`Hand`] is the arm, and the [`Wrist`] under it the hand
+//! itself and what it holds, which turns further than the arm as it
+//! swings. It's drawn small and close, everything within [`MAX_REACH`] of
 //! the eyes, which is inside the player's own body: the body keeps walls
 //! and ceilings at least that far away, so the hand never reaches into
 //! one, with no pass of its own to draw it in. (Flying through blocks,
-//! it's inside them anyway.)
+//! it's inside them anyway.) What's behind the eyes, the end of the arm,
+//! may be further: it's never seen.
 //!
 //! It's lit as other things that aren't chunks are ([`lit_color`]): by
 //! the light where the eyes are, and at least by the light the held item
@@ -23,12 +28,14 @@
 
 pub mod mesh;
 
-use std::f32::consts::PI;
+use std::f32::consts::{FRAC_PI_4, PI};
 
 use bevy::{
     light::{NotShadowCaster, NotShadowReceiver},
     prelude::*,
 };
+
+use mesh::Handle;
 
 use crate::{fly_camera::EyeView, lighting::lit_color, voxel_material::BlockTiles};
 use defaria_core::{
@@ -52,29 +59,40 @@ use defaria_core::{
 /// pose up or down together, which looks the same from the eyes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HandPose {
-    /// Where the hand (the end of the arm, where it holds things) rests.
+    /// Where the hand's grip (the middle of the fist) rests.
     pub rest: Vec3,
-    /// How it's turned at rest: yaw, pitch and roll, in radians.
+    /// How the hand and arm are turned at rest: yaw, pitch and roll, in
+    /// radians.
     pub rest_turn: Vec3,
-    /// The arm: how big, and where its middle is from the hand.
-    pub arm_size: Vec3,
-    pub arm_offset: Vec3,
-    /// How big a held block or item is drawn, in blocks across.
-    pub held_size: f32,
-    /// Where it sits on the hand, and how it's turned there (yaw, pitch,
-    /// roll), a block and an item each.
+    /// Where the hand turns against the arm, from the grip, in pixels of a
+    /// held item.
+    pub wrist: Vec3,
+    /// How big a held item's tile is drawn, in blocks across. The hand's
+    /// own boxes are in sixteenths of it.
+    pub item_size: f32,
+    /// How far up its handle an item is held, in its pixels.
+    pub item_grip: f32,
+    /// How far an item's front is turned forward from facing the player,
+    /// and how far its top then leans forward and in towards the middle of
+    /// the screen, in radians.
+    pub item_facing: f32,
+    pub item_lean: Vec2,
+    /// How big a held block is drawn, in blocks across, where its middle
+    /// is from the grip, and how far it's turned.
+    pub block_size: f32,
     pub block_offset: Vec3,
-    pub block_turn: Vec3,
-    pub item_offset: Vec3,
-    pub item_turn: Vec3,
+    pub block_turn: f32,
     /// How long a swing from using something takes, in seconds. (Mining's
     /// take as long as the tool's hits.)
     pub swing_seconds: f32,
     /// How far the swing reaches at its deepest, and how far it tips the
-    /// hand forward and turns it inward, in radians.
+    /// arm forward and turns it inward, in radians.
     pub swing_reach: Vec3,
     pub swing_tip: f32,
     pub swing_twist: f32,
+    /// How much further than the arm it tips and turns the hand.
+    pub wrist_tip: f32,
+    pub wrist_twist: f32,
     /// Where a tool held to the block is, from rest, and how far it's
     /// tipped forward, in radians.
     pub steady_reach: Vec3,
@@ -84,61 +102,74 @@ pub struct HandPose {
     pub shake: f32,
 }
 
-/// The furthest any of the hand may reach from the eyes, in blocks:
-/// less than the body's least room around them, above the eyes when it
-/// stands (0.19) or swims flat (0.2), less a little for the view's sway.
+/// The furthest any of the hand in front of the eyes may reach from them,
+/// in blocks: less than the body's least room around them, above the eyes
+/// when it stands (0.19) or swims flat (0.2), less a little for the view's
+/// sway.
 pub const MAX_REACH: f32 = 0.17;
 
-/// The hand's look.
+/// The hand's pose.
 pub const POSE: HandPose = HandPose {
-    rest: Vec3::new(0.06, -0.05, -0.1),
-    rest_turn: Vec3::new(0.25, 0.1, 0.0),
-    arm_size: Vec3::new(0.025, 0.025, 0.1),
-    arm_offset: Vec3::new(0.0, -0.005, 0.05),
-    held_size: 0.03,
-    block_offset: Vec3::new(-0.0025, 0.0175, -0.01),
-    block_turn: Vec3::new(0.7, 0.0, 0.0),
-    item_offset: Vec3::new(-0.005, 0.0225, -0.0075),
-    item_turn: Vec3::new(1.2, -0.15, 0.25),
+    rest: Vec3::new(0.068, -0.052, -0.095),
+    rest_turn: Vec3::new(0.42, 0.3, 0.0),
+    wrist: Vec3::new(0.0, 0.0, 4.0),
+    item_size: 0.0587,
+    item_grip: 1.9,
+    item_facing: 0.95,
+    item_lean: Vec2::new(0.3, 0.1),
+    block_size: 0.034,
+    block_offset: Vec3::new(-0.004, 0.016, -0.012),
+    block_turn: 0.35,
     swing_seconds: 0.25,
-    swing_reach: Vec3::new(-0.015, 0.0075, -0.0175),
-    swing_tip: 0.65,
-    swing_twist: 0.3,
-    steady_reach: Vec3::new(0.0, 0.002, -0.014),
+    swing_reach: Vec3::new(-0.03, 0.004, -0.005),
+    swing_tip: 0.2,
+    swing_twist: 0.12,
+    wrist_tip: 0.6,
+    wrist_twist: 0.1,
+    steady_reach: Vec3::new(-0.01, -0.001, 0.005),
     steady_tip: 0.04,
     shake: 0.00088,
 };
-
-/// The colour of the placeholder arm, before the light tints it.
-const ARM_COLOR: Color = Color::srgb(0.78, 0.6, 0.48);
 
 pub struct HandPlugin;
 
 impl Plugin for HandPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Hand>()
+            .register_type::<Wrist>()
             .register_type::<HeldModel>()
             .register_type::<Swing>()
             .add_observer(give_the_view_a_hand)
             .add_systems(
                 Update,
-                ((swing, start_swings).chain(), hold_the_item, light_the_hand),
+                (
+                    (swing, start_swings).chain(),
+                    (shape_the_hand, hold_the_item, show_the_hand).chain(),
+                    light_the_hand,
+                ),
             );
     }
 }
 
-/// The hand: a child of the [`EyeView`], with the arm and the
-/// [`HeldModel`] under it.
+/// The arm: a child of the [`EyeView`], with its [`Limb`] and the
+/// [`Wrist`] under it.
 #[derive(Component, Reflect, Debug, Default)]
 #[reflect(Component)]
 #[require(Transform, Visibility, Swing)]
-pub struct Hand {
-    /// The material the arm and what it holds are tinted through: the
-    /// arm's, and the held model's, which has the model's texture.
-    #[reflect(ignore)]
-    arm: Option<Handle<StandardMaterial>>,
-    #[reflect(ignore)]
-    held: Option<Handle<StandardMaterial>>,
+pub struct Hand;
+
+/// The hand, turning at the end of the arm: a child of the [`Hand`], with
+/// its own [`Limb`] and the [`HeldModel`] under it.
+#[derive(Component, Reflect, Debug, Default)]
+#[reflect(Component)]
+#[require(Transform, Visibility)]
+pub struct Wrist;
+
+/// The boxes of the arm or the hand, drawn: which of the look's.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+enum Limb {
+    Arm,
+    Hand,
 }
 
 /// What the hand holds, drawn: the item it was built for, if any, and
@@ -168,94 +199,120 @@ pub struct Swing {
 }
 
 /// Gives the local player's view a hand, as the view is made.
-fn give_the_view_a_hand(
-    add: On<Add<EyeView>>,
-    mut commands: Commands,
-    meshes: Option<ResMut<Assets<Mesh>>>,
-    materials: Option<ResMut<Assets<StandardMaterial>>>,
-) {
-    let mut hand = Hand::default();
-    let mut arm = commands.spawn((
-        Name::new("Arm"),
-        Transform::from_translation(POSE.arm_offset),
-        NotShadowCaster,
-        NotShadowReceiver,
-        Pickable::IGNORE,
-    ));
-    if let (Some(mut meshes), Some(mut materials)) = (meshes, materials) {
-        let material = materials.add(StandardMaterial {
-            base_color: ARM_COLOR,
-            unlit: true,
-            // The fog's falloff (`fog`) tints StandardMaterial red up
-            // close, and the hand is never far enough to fog.
-            fog_enabled: false,
-            ..default()
-        });
-        arm.insert((
-            Mesh3d(meshes.add(mesh::cuboid(POSE.arm_size))),
-            MeshMaterial3d(material.clone()),
-        ));
-        hand.arm = Some(material);
-    }
-    let arm = arm.id();
-    let held = commands
-        .spawn((
-            Name::new("Held Model"),
-            HeldModel::default(),
+fn give_the_view_a_hand(add: On<Add<EyeView>>, mut commands: Commands) {
+    let part = || {
+        (
             Transform::default(),
             Visibility::Hidden,
             NotShadowCaster,
             NotShadowReceiver,
             Pickable::IGNORE,
-        ))
-        .id();
-    commands
-        .spawn((
-            Name::new("Hand"),
-            hand,
-            rest_transform(),
-            ChildOf(add.entity),
-        ))
-        .add_children(&[arm, held]);
+        )
+    };
+    let Posed { arm, wrist } = rest();
+    commands.spawn((
+        Name::new("Arm"),
+        Hand,
+        arm,
+        ChildOf(add.entity),
+        children![
+            (Name::new("Arm Boxes"), Limb::Arm, part()),
+            (
+                Name::new("Hand"),
+                Wrist,
+                wrist,
+                children![
+                    (Name::new("Hand Boxes"), Limb::Hand, part()),
+                    (Name::new("Held Model"), HeldModel::default(), part()),
+                ],
+            ),
+        ],
+    ));
+}
+
+/// Where the arm is, from the eyes, and how the hand is turned at the end
+/// of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Posed {
+    pub arm: Transform,
+    pub wrist: Transform,
 }
 
 /// The hand at rest.
-fn rest_transform() -> Transform {
+fn rest() -> Posed {
     let [yaw, pitch, roll] = POSE.rest_turn.to_array();
-    Transform::from_translation(POSE.rest).with_rotation(Quat::from_euler(
-        EulerRot::YXZ,
-        yaw,
-        pitch,
-        roll,
-    ))
+    Posed {
+        arm: Transform::from_translation(POSE.rest).with_rotation(Quat::from_euler(
+            EulerRot::YXZ,
+            yaw,
+            pitch,
+            roll,
+        )),
+        wrist: Transform::IDENTITY,
+    }
 }
 
 /// The hand `t` of the way through a swing (0 to 1): out along
-/// [`HandPose::swing_reach`] and tipped forward, deepest half way, and
-/// back.
-pub fn swung(t: f32) -> Transform {
-    let rest = rest_transform();
+/// [`HandPose::swing_reach`] and tipped forward, the hand further than the
+/// arm, deepest half way, and back.
+pub fn swung(t: f32) -> Posed {
+    let Posed { arm, .. } = rest();
     // Out quickly, back more slowly.
     let depth = (PI * t.clamp(0.0, 1.0).powf(0.7)).sin();
-    let turn = Quat::from_rotation_x(-POSE.swing_tip * depth)
-        * Quat::from_rotation_y(POSE.swing_twist * depth);
-    Transform {
-        translation: rest.translation + POSE.swing_reach * depth,
-        rotation: rest.rotation * turn,
-        ..rest
+    let turned = |tip: f32, twist: f32| {
+        Quat::from_rotation_x(-tip * depth) * Quat::from_rotation_y(twist * depth)
+    };
+    let bend = turned(POSE.wrist_tip, POSE.wrist_twist);
+    // About the wrist, which stays where it is.
+    let wrist = POSE.wrist * POSE.item_size / 16.0;
+    Posed {
+        arm: Transform {
+            translation: arm.translation + POSE.swing_reach * depth,
+            rotation: arm.rotation * turned(POSE.swing_tip, POSE.swing_twist),
+            ..arm
+        },
+        wrist: Transform::from_translation(wrist - bend * wrist).with_rotation(bend),
     }
 }
 
 /// The hand holding a tool to the block, `now` seconds in: shaking, so
 /// many times as `hard` as one that doesn't heat up.
-pub fn held_to_it(hard: f32, now: f32) -> Transform {
-    let rest = rest_transform();
+pub fn held_to_it(hard: f32, now: f32) -> Posed {
+    let Posed { arm, wrist } = rest();
     let jolt = Vec3::new((now * 97.0).sin(), (now * 83.0).cos(), (now * 131.0).sin());
-    Transform {
-        translation: rest.translation + POSE.steady_reach + jolt * POSE.shake * hard,
-        rotation: rest.rotation * Quat::from_rotation_x(-POSE.steady_tip),
-        ..rest
+    Posed {
+        arm: Transform {
+            translation: arm.translation + POSE.steady_reach + jolt * POSE.shake * hard,
+            rotation: arm.rotation * Quat::from_rotation_x(-POSE.steady_tip),
+            ..arm
+        },
+        wrist,
     }
+}
+
+/// Where a block held is, from the grip.
+fn block_held() -> Transform {
+    Transform::from_translation(POSE.block_offset)
+        .with_rotation(Quat::from_rotation_y(POSE.block_turn))
+        .with_scale(Vec3::splat(POSE.block_size))
+}
+
+/// Where an item held is, from the grip, if its handle is where `handle`
+/// says ([`mesh::handle`]): the rising diagonal of its tile upright, its
+/// right side turned forward, and the middle of its handle in the grip.
+fn item_held(handle: Handle) -> Transform {
+    let turn = Quat::from_rotation_z(POSE.item_lean.y)
+        * Quat::from_rotation_x(-POSE.item_lean.x)
+        * Quat::from_rotation_y(POSE.item_facing)
+        * Quat::from_rotation_z(FRAC_PI_4);
+    // By the tile's middle at the furthest, so what's drawn all in the far
+    // corner reaches no further out.
+    let along = Vec2::splat((handle.end + POSE.item_grip).min(8.0));
+    let grip = (along + Vec2::new(handle.aside, -handle.aside)) / 16.0 - 0.5;
+    let grip = grip.extend(0.0);
+    Transform::from_translation(turn * -grip * POSE.item_size)
+        .with_rotation(turn)
+        .with_scale(Vec3::splat(POSE.item_size))
 }
 
 /// Swings the hand in time with the local player's hits (counted here as
@@ -275,7 +332,8 @@ fn start_swings(
         ),
         With<LocalPlayer>,
     >,
-    mut hands: Query<(&mut Swing, &mut Transform), With<Hand>>,
+    mut hands: Query<(&mut Swing, &mut Transform, &Children), With<Hand>>,
+    mut wrists: Query<&mut Transform, (With<Wrist>, Without<Hand>)>,
 ) {
     let Some((mut mining, using, hotbar, inventory, mode, heats)) = players.iter_mut().next()
     else {
@@ -307,14 +365,15 @@ fn start_swings(
     }
     mining.set_if_neq(now);
     let using = using.is_some_and(|using| using.0);
-    for (mut swing, mut transform) in &mut hands {
+    for (mut swing, mut arm, children) in &mut hands {
+        let mut pose = |posed: Posed| put(posed, &mut arm, children, &mut wrists);
         let pressed = using && !swing.using;
         swing.using = using;
         if let Some((seconds, hard)) = shakes {
             // Until the next, and a little more, so it goes on through.
             (swing.shaking, swing.shake) = (seconds + 0.05, hard);
             if swing.elapsed.is_none() {
-                *transform = held_to_it(swing.shake, time.elapsed_secs());
+                pose(held_to_it(swing.shake, time.elapsed_secs()));
             }
         }
         let used = (pressed && swing.elapsed.is_none()).then_some((POSE.swing_seconds, 0.0));
@@ -323,32 +382,111 @@ fn start_swings(
         };
         swing.seconds = seconds;
         swing.elapsed = Some(elapsed);
-        *transform = swung(elapsed / seconds);
+        pose(swung(elapsed / seconds));
+    }
+}
+
+/// Puts a hand in a pose: its arm, and the wrist among its `children`.
+fn put(
+    posed: Posed,
+    arm: &mut Transform,
+    children: &Children,
+    wrists: &mut Query<&mut Transform, (With<Wrist>, Without<Hand>)>,
+) {
+    *arm = posed.arm;
+    for child in children {
+        if let Ok(mut wrist) = wrists.get_mut(*child) {
+            *wrist = posed.wrist;
+        }
     }
 }
 
 /// Moves each swing on, and puts the hand where it is in it, or holds it
 /// to the block.
-fn swing(time: Res<Time>, mut hands: Query<(&mut Swing, &mut Transform), With<Hand>>) {
-    for (mut swing, mut transform) in &mut hands {
+fn swing(
+    time: Res<Time>,
+    mut hands: Query<(&mut Swing, &mut Transform, &Children), With<Hand>>,
+    mut wrists: Query<&mut Transform, (With<Wrist>, Without<Hand>)>,
+) {
+    for (mut swing, mut arm, children) in &mut hands {
+        let mut pose = |posed: Posed| put(posed, &mut arm, children, &mut wrists);
         let Some(elapsed) = swing.elapsed else {
             if swing.shaking > 0.0 {
                 swing.shaking -= time.delta_secs();
-                *transform = match swing.shaking > 0.0 {
+                pose(match swing.shaking > 0.0 {
                     true => held_to_it(swing.shake, time.elapsed_secs()),
-                    false => rest_transform(),
-                };
+                    false => rest(),
+                });
             }
             continue;
         };
         let elapsed = elapsed + time.delta_secs();
         if elapsed >= swing.seconds {
             swing.elapsed = None;
-            *transform = rest_transform();
+            pose(rest());
         } else {
             swing.elapsed = Some(elapsed);
-            *transform = swung(elapsed / swing.seconds);
+            pose(swung(elapsed / swing.seconds));
         }
+    }
+}
+
+/// Builds the hand and arm from the boxes the planet's player gives them,
+/// again when the content changes.
+fn shape_the_hand(
+    content: Res<Content>,
+    limbs: Query<(Entity, Ref<Limb>, Option<&MeshMaterial3d<StandardMaterial>>)>,
+    mut commands: Commands,
+    meshes: Option<ResMut<Assets<Mesh>>>,
+    materials: Option<ResMut<Assets<StandardMaterial>>>,
+) {
+    let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
+        return;
+    };
+    for (entity, limb, material) in &limbs {
+        if !(content.is_changed() || limb.is_added()) {
+            continue;
+        }
+        let look = content.player_rules().hand.look.as_ref();
+        let boxes = look.map_or(&[][..], |look| match *limb {
+            Limb::Arm => &look.arm,
+            Limb::Hand => &look.hand,
+        });
+        let mut limb = commands.entity(entity);
+        if boxes.is_empty() {
+            limb.remove::<Mesh3d>();
+            continue;
+        }
+        limb.insert(Mesh3d(
+            meshes.add(mesh::boxes(boxes, POSE.item_size / 16.0)),
+        ));
+        if material.is_none() {
+            limb.insert(MeshMaterial3d(materials.add(StandardMaterial {
+                unlit: true,
+                // The fog's falloff (`fog`) tints StandardMaterial red up
+                // close, and the hand is never far enough to fog.
+                fog_enabled: false,
+                ..default()
+            })));
+        }
+    }
+}
+
+/// Shows the hand and arm, or only while they hold nothing, if that's
+/// their look.
+fn show_the_hand(
+    content: Res<Content>,
+    held: Query<&Visibility, (With<HeldModel>, Without<Limb>)>,
+    mut limbs: Query<&mut Visibility, With<Limb>>,
+) {
+    let look = content.player_rules().hand.look.as_ref();
+    let holds = held.iter().any(|held| *held != Visibility::Hidden);
+    let shown = look.is_some_and(|look| !(look.empty_only && holds));
+    for mut visibility in &mut limbs {
+        visibility.set_if_neq(match shown {
+            true => Visibility::Inherited,
+            false => Visibility::Hidden,
+        });
     }
 }
 
@@ -361,10 +499,8 @@ fn hold_the_item(
         (&Hotbar, &ActiveSlot, Option<&Inventory>, Option<&GameMode>),
         With<LocalPlayer>,
     >,
-    mut hands: Query<&mut Hand>,
     mut held: Query<(
         Entity,
-        &ChildOf,
         &mut HeldModel,
         &mut Transform,
         &mut Visibility,
@@ -386,7 +522,7 @@ fn hold_the_item(
     );
     // Built again when the tiles are: new content, or its images reloaded.
     let rebuilt = content.is_changed() || tiles.as_ref().is_some_and(|tiles| tiles.is_changed());
-    for (entity, parent, mut model, mut transform, mut visibility, material) in &mut held {
+    for (entity, mut model, mut transform, mut visibility, material) in &mut held {
         if model.built && model.item == item && !rebuilt {
             continue;
         }
@@ -397,15 +533,11 @@ fn hold_the_item(
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        let (offset, turn) = if is_block {
-            (POSE.block_offset, POSE.block_turn)
+        *transform = if is_block {
+            block_held()
         } else {
-            (POSE.item_offset, POSE.item_turn)
+            item_held(mesh::handle(&built.pixels))
         };
-        let [yaw, pitch, roll] = turn.to_array();
-        *transform = Transform::from_translation(offset)
-            .with_rotation(Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll))
-            .with_scale(Vec3::splat(POSE.held_size));
         visibility.set_if_neq(Visibility::Inherited);
         let (Some(meshes), Some(materials), Some(images)) =
             (&mut meshes, &mut materials, &mut images)
@@ -424,13 +556,9 @@ fn hold_the_item(
             fog_enabled: false,
             ..default()
         });
-        commands.entity(entity).insert((
-            Mesh3d(meshes.add(built.mesh)),
-            MeshMaterial3d(handle.clone()),
-        ));
-        if let Ok(mut hand) = hands.get_mut(parent.parent()) {
-            hand.held = Some(handle);
-        }
+        commands
+            .entity(entity)
+            .insert((Mesh3d(meshes.add(built.mesh)), MeshMaterial3d(handle)));
     }
 }
 
@@ -454,7 +582,10 @@ fn light_the_hand(
         With<LocalPlayer>,
     >,
     views: Query<&GlobalTransform, With<EyeView>>,
-    hands: Query<&Hand>,
+    parts: Query<
+        (&MeshMaterial3d<StandardMaterial>, Has<HeldModel>),
+        Or<(With<Limb>, With<HeldModel>)>,
+    >,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
 ) {
     let (Some(map), Some(mut materials)) = (map, materials) else {
@@ -494,23 +625,12 @@ fn light_the_hand(
     let sky = sky.map_or(Color::WHITE, |sky| sky.0).to_linear();
     let lit = lit_color(sky, light);
     let glowing = glow.map_or(lit, |(color, share)| lit.mix(&color, share));
-    for hand in &hands {
-        if let Some(mut material) = hand.arm.as_ref().and_then(|m| materials.get_mut(m)) {
-            let (arm, lit) = (ARM_COLOR.to_linear(), lit.to_linear());
-            let color: Color = LinearRgba::rgb(
-                arm.red * lit.red,
-                arm.green * lit.green,
-                arm.blue * lit.blue,
-            )
-            .into();
-            if material.base_color != color {
-                material.base_color = color;
-            }
-        }
-        if let Some(mut material) = hand.held.as_ref().and_then(|m| materials.get_mut(m))
-            && material.base_color != glowing
+    for (material, held) in &parts {
+        let color = if held { glowing } else { lit };
+        if let Some(mut material) = materials.get_mut(&material.0)
+            && material.base_color != color
         {
-            material.base_color = glowing;
+            material.base_color = color;
         }
     }
 }
@@ -585,14 +705,39 @@ mod tests {
         *swings.single(app.world()).unwrap()
     }
 
+    /// Where the hand and arm are.
+    fn posed(app: &mut App) -> Posed {
+        let mut arms = app.world_mut().query_filtered::<&Transform, With<Hand>>();
+        let arm = *arms.single(app.world()).unwrap();
+        let mut wrists = app.world_mut().query_filtered::<&Transform, With<Wrist>>();
+        let wrist = *wrists.single(app.world()).unwrap();
+        Posed { arm, wrist }
+    }
+
     /// The view gets a hand, with the arm and the held model under it.
     #[test]
     fn the_view_gets_a_hand() {
         let (mut app, _) = app();
         let mut hands = app.world_mut().query::<(&Hand, &Children, &ChildOf)>();
         let (_, children, parent) = hands.single(app.world()).unwrap();
-        assert_eq!(children.len(), 2);
         assert!(app.world().get::<EyeView>(parent.parent()).is_some());
+        let limb = |children: &Children| {
+            let mut limbs = children
+                .iter()
+                .filter_map(|child| app.world().get::<Limb>(child));
+            limbs.next().copied()
+        };
+        assert_eq!(limb(children), Some(Limb::Arm));
+        let wrist = children
+            .iter()
+            .find(|&child| app.world().get::<Wrist>(child).is_some());
+        let children = app.world().get::<Children>(wrist.unwrap()).unwrap();
+        assert_eq!(limb(children), Some(Limb::Hand));
+        assert!(
+            children
+                .iter()
+                .any(|child| app.world().get::<HeldModel>(child).is_some())
+        );
     }
 
     /// The held model is the active slot's item, shown; an empty slot, or
@@ -654,8 +799,7 @@ mod tests {
         hold(&mut app, false);
         assert_eq!(starts(&mut app, 10), 0);
         assert_eq!(swing(&mut app).elapsed, None);
-        let mut hands = app.world_mut().query_filtered::<&Transform, With<Hand>>();
-        assert_eq!(*hands.single(app.world()).unwrap(), rest_transform());
+        assert_eq!(posed(&mut app), rest());
         // Two clicks, the second during the first's swing.
         let mut swings = 0;
         for _ in 0..2 {
@@ -701,8 +845,7 @@ mod tests {
         ));
         let at_rest = |app: &mut App| {
             assert_eq!(swing(app).elapsed, None);
-            let mut hands = app.world_mut().query_filtered::<&Transform, With<Hand>>();
-            *hands.single(app.world()).unwrap() == rest_transform()
+            posed(app) == rest()
         };
         let hold = |app: &mut App, holding| {
             let mut mining = app.world_mut().get_mut::<Mining>(player).unwrap();
@@ -737,60 +880,167 @@ mod tests {
         assert!(at_rest(&mut app), "let go");
     }
 
-    /// Every corner of the arm and of what the hand holds stays within
-    /// [`MAX_REACH`] of the eyes all through a swing, and that's inside
-    /// the body standing and swimming flat.
+    /// The hand and arm show as the planet's player's look has them: with
+    /// whatever's in hand, only with nothing, or never.
+    #[test]
+    fn the_hand_shows_as_its_look_says() {
+        use defaria_core::testing::test_content;
+        let shown = |look: &str, slot: usize| {
+            let (mut app, player) = app();
+            let patch = format!("{{ hand: {{ look: {look} }} }}");
+            app.insert_resource(test_content(&[(
+                "patches/fixture/players/human.json5",
+                &patch,
+            )]));
+            app.world_mut().get_mut::<ActiveSlot>(player).unwrap().0 = slot;
+            app.update();
+            let mut limbs = app.world_mut().query_filtered::<&Visibility, With<Limb>>();
+            let shown: Vec<bool> = limbs
+                .iter(app.world())
+                .map(|&visibility| visibility != Visibility::Hidden)
+                .collect();
+            assert_eq!(shown.len(), 2);
+            assert_eq!(shown[0], shown[1]);
+            shown[0]
+        };
+        let (holding, empty) = (0, 5);
+        let look = "{ hand: [], empty_only: false }";
+        assert_eq!([holding, empty].map(|slot| shown(look, slot)), [true; 2]);
+        let look = "{ hand: [], empty_only: true }";
+        assert_eq!(
+            [holding, empty].map(|slot| shown(look, slot)),
+            [false, true]
+        );
+        assert_eq!([holding, empty].map(|slot| shown("null", slot)), [false; 2]);
+    }
+
+    /// The hand and arm are built of their look's boxes, and again when the
+    /// content changes.
+    #[test]
+    fn the_hand_is_built_of_its_boxes() {
+        use defaria_core::testing::test_content;
+        let (mut app, _) = app();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>();
+        let mut corners = |hand: &str| {
+            let patch = format!("{{ hand: {{ look: {{ hand: [{hand}], arm: [] }} }} }}");
+            app.insert_resource(test_content(&[(
+                "patches/fixture/players/human.json5",
+                &patch,
+            )]));
+            app.update();
+            let mut limbs = app.world_mut().query::<(&Limb, Option<&Mesh3d>)>();
+            let meshes = app.world().resource::<Assets<Mesh>>();
+            let [arm, hand] = [Limb::Arm, Limb::Hand].map(|limb| {
+                let mut limbs = limbs.iter(app.world());
+                let (_, mesh) = limbs.find(|(other, _)| **other == limb).unwrap();
+                mesh.map_or(0, |mesh| meshes.get(&mesh.0).unwrap().count_vertices())
+            });
+            assert_eq!(arm, 0, "the arm has no boxes");
+            hand
+        };
+        let piece = r##"{ from: [0, 0, 0], to: [1, 1, 1], color: "#ffffff" }"##;
+        assert_eq!(corners(piece), 24);
+        assert_eq!(corners(&format!("{piece}, {piece}")), 48);
+        assert_eq!(corners(""), 0);
+    }
+
+    /// Whatever boxes a mod gives the hand and arm, and whatever they
+    /// hold, all of it in front of the eyes stays within [`MAX_REACH`] of
+    /// them all through a swing, and that's inside the body standing and
+    /// swimming flat.
     #[test]
     fn the_hand_stays_inside_the_body() {
-        use defaria_core::player::{EYE_HEIGHT, SIZE, SWIM};
+        use defaria_core::{
+            content::HAND_ROOM,
+            player::{EYE_HEIGHT, SIZE, SWIM},
+        };
         let room = (SIZE.y - EYE_HEIGHT)
             .min(SWIM.pose_height - SWIM.pose_eye_height)
             .min(SIZE.x / 2.0) as f32;
         assert!(MAX_REACH < room, "{MAX_REACH} against {room}");
-        let corners = |size: Vec3| {
-            (0..8).map(move |i| {
-                let sign = Vec3::new(
-                    if i & 1 == 0 { -0.5 } else { 0.5 },
-                    if i & 2 == 0 { -0.5 } else { 0.5 },
-                    if i & 4 == 0 { -0.5 } else { 0.5 },
-                );
-                sign * size
+        // The long edges of a box, a step at a time.
+        let edges = |from: Vec3, to: Vec3| {
+            (0..4).flat_map(move |i| {
+                let x = if i & 1 == 0 { from.x } else { to.x };
+                let y = if i & 2 == 0 { from.y } else { to.y };
+                (0..=64).map(move |step| Vec3::new(x, y, from.z.lerp(to.z, step as f32 / 64.0)))
             })
         };
-        let posed = |offset: Vec3, turn: Vec3| {
-            let [yaw, pitch, roll] = turn.to_array();
-            Transform::from_translation(offset)
-                .with_rotation(Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll))
-                .with_scale(Vec3::splat(POSE.held_size))
-        };
-        let parts = [
-            (Transform::from_translation(POSE.arm_offset), POSE.arm_size),
-            (posed(POSE.block_offset, POSE.block_turn), Vec3::ONE),
-            (posed(POSE.item_offset, POSE.item_turn), Vec3::ONE),
-        ];
+        let (least, most) = HAND_ROOM;
+        let pixels = Transform::from_scale(Vec3::splat(POSE.item_size / 16.0));
+        let half = Vec3::splat(0.5);
+        let tile = Vec3::new(0.5, 0.5, 0.5 / 16.0);
+        // The hand and what it holds, which turn at the wrist.
+        let mut held = vec![(pixels, least, most), (block_held(), -half, half)];
+        // An item's handle can be anywhere on its tile.
+        for end in 0..=30 {
+            held.extend([-mesh::MOST_ASIDE, 0.0, mesh::MOST_ASIDE].map(|aside| {
+                let end = end as f32 / 2.0;
+                (item_held(Handle { end, aside }), -tile, tile)
+            }));
+        }
         let mut furthest: f32 = 0.0;
+        let mut reach = |at: Vec3| {
+            if at.z < 0.0 {
+                furthest = furthest.max(at.length());
+            }
+        };
         let swings = (0..=100).map(|step| swung(step as f32 / 100.0));
         let shakes = (0..=100).map(|step| held_to_it(MAX_SHAKE, step as f32 / 60.0));
-        for hand in swings.chain(shakes) {
-            for (part, size) in parts {
-                for corner in corners(size) {
-                    let at = hand.transform_point(part.transform_point(corner));
-                    furthest = furthest.max(at.length());
+        for Posed { arm, wrist } in swings.chain(shakes) {
+            for at in edges(least, most) {
+                reach(arm.transform_point(pixels.transform_point(at)));
+            }
+            for &(part, from, to) in &held {
+                for at in edges(from, to) {
+                    reach(arm.transform_point(wrist.transform_point(part.transform_point(at))));
                 }
             }
         }
         assert!(furthest <= MAX_REACH, "reaches {furthest}");
     }
 
-    /// The swing starts and ends at rest, reaches out in the middle.
+    /// The swing starts and ends at rest, reaches out in the middle, and
+    /// turns the hand about the wrist, which stays at the end of the arm.
     #[test]
     fn a_swing_goes_out_and_back() {
-        let rest = rest_transform();
-        assert!(swung(0.0).translation.distance(rest.translation) < 1e-6);
-        assert!(swung(1.0).translation.distance(rest.translation) < 1e-6);
+        let near = |a: Transform, b: Transform| {
+            a.translation.distance(b.translation) < 1e-6
+                && a.rotation.angle_between(b.rotation) < 1e-3
+        };
+        let rest = rest();
+        for end in [swung(0.0), swung(1.0)] {
+            assert!(
+                near(end.arm, rest.arm) && near(end.wrist, rest.wrist),
+                "{end:?}"
+            );
+        }
         let middle = swung(0.4);
-        assert!(middle.translation.distance(rest.translation) > 0.01);
-        assert!(middle.rotation.angle_between(rest.rotation) > 0.3);
+        assert!(middle.arm.translation.distance(rest.arm.translation) > 0.01);
+        assert!(middle.arm.rotation.angle_between(rest.arm.rotation) > 0.1);
+        assert!(middle.wrist.rotation.angle_between(rest.wrist.rotation) > 0.3);
+        let wrist = POSE.wrist * POSE.item_size / 16.0;
+        assert!(middle.wrist.transform_point(wrist).distance(wrist) < 1e-6);
+    }
+
+    /// A tool is held near the end of its handle, wherever that is, its head above the hand and leaning forward, and its right
+    /// side turned forward.
+    #[test]
+    fn a_tool_is_held_by_its_handle() {
+        for (end, aside) in [(0.0, 0.0), (1.0, -0.5), (4.0, 0.75)] {
+            let held = item_held(Handle { end, aside });
+            let along = |pixels: f32| {
+                let at = Vec2::new(pixels + aside, pixels - aside) / 16.0 - 0.5;
+                held.transform_point(at.extend(0.0))
+            };
+            assert!(along(end + POSE.item_grip).length() < 1e-6);
+            let head = along(16.0);
+            assert!(head.y > 0.5 * head.length() && head.z < 0.0, "{head}");
+            // The side drawn on the right, an axe's blade, leads.
+            let right = held.rotation * Vec3::new(1.0, -1.0, 0.0);
+            assert!(right.z < 0.0, "{right}");
+        }
     }
 
     /// What's in hand glows as its look says, the more the hotter, and
@@ -816,9 +1066,13 @@ mod tests {
                 materials.add(StandardMaterial::default())
             };
             let (arm, held) = (material(&mut app), material(&mut app));
-            let mut hands = app.world_mut().query::<&mut Hand>();
-            let mut hand = hands.single_mut(app.world_mut()).unwrap();
-            (hand.arm, hand.held) = (Some(arm.clone()), Some(held.clone()));
+            let mut limbs = app.world_mut().query_filtered::<Entity, With<Limb>>();
+            for limb in limbs.iter(app.world()).collect::<Vec<_>>() {
+                (app.world_mut().entity_mut(limb)).insert(MeshMaterial3d(arm.clone()));
+            }
+            let mut models = app.world_mut().query_filtered::<Entity, With<HeldModel>>();
+            let model = models.single(app.world()).unwrap();
+            (app.world_mut().entity_mut(model)).insert(MeshMaterial3d(held.clone()));
             let mut hotbar = Hotbar::default();
             hotbar.assign(0, Some(borer));
             let mut heats = ToolHeats::default();
@@ -831,8 +1085,7 @@ mod tests {
                 let color = materials.get(material).unwrap().base_color;
                 color.to_linear().to_vec4()
             };
-            let arm_color = ARM_COLOR.to_linear().to_vec4();
-            assert!((color(&arm) - arm_color).length() < 1e-3);
+            assert!((color(&arm) - Vec4::ONE).length() < 1e-3);
             color(&held)
         };
         let glow = r##"glow: { color: "#0000ff", strength: 0.8 }"##;
