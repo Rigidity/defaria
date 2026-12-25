@@ -43,12 +43,38 @@ function on_placed(block)
 end
 "#;
 
+/// The clock's script: it lights when its tick comes, and asks for the
+/// next. Using it is an error.
+const CLOCK: &str = r#"
+function on_placed(block)
+    block:schedule(5)
+end
+
+function on_use(block)
+    error("boom")
+end
+
+function on_scheduled(block)
+    block:set_state { lit = true }
+    block:schedule(5)
+end
+"#;
+
 fn mods() -> Vec<defaria_core::content::load::ModFiles> {
+    mods_with_clock(CLOCK)
+}
+
+/// The mods, with `clock` as the clock's script.
+fn mods_with_clock(clock: &str) -> Vec<defaria_core::content::load::ModFiles> {
     let lamp = r#"{ model: "fixture:cube", textures: { all: "fixture:lamp" }, script: "SCRIPT", properties: { lit: { values: ["false", "true"] } } }"#;
     test_mods(&[
         ("blocks/timer.json5", &lamp.replace("SCRIPT", "timer")),
         ("blocks/bad.json5", &lamp.replace("SCRIPT", "bad")),
         ("blocks/swapper.json5", &lamp.replace("SCRIPT", "swapper")),
+        ("blocks/clock.json5", &lamp.replace("SCRIPT", "clock")),
+        ("blocks/remaker.json5", &lamp.replace("SCRIPT", "remaker")),
+        ("scripts/clock.luau", clock),
+        ("scripts/remaker.luau", REMAKER),
         ("scripts/swapper.luau", SWAPPER),
         ("scripts/timer.luau", TIMER),
         ("scripts/bad.luau", BAD),
@@ -285,5 +311,157 @@ fn a_tick_waiting_for_its_hook_is_still_saved() {
     app.world_mut().resource_mut::<HookSettings>().max_per_tick = 1024;
     frames(&mut app, 2);
     assert_eq!(get(&mut app, AT), lit());
+    assert!(scheduled(&mut app).is_empty());
+}
+
+const REMAKER: &str = r#"
+-- Breaks, puts a swapper where it was and asks for the swapper's tick.
+function on_use(block)
+    block:destroy()
+    block:set("test:swapper")
+    block:schedule(7)
+end
+"#;
+
+/// The tick is the new block's, though the voxel was air in between.
+#[test]
+fn a_tick_asked_for_after_the_block_changes_is_kept() {
+    let mut app = app();
+    set(&mut app, AT, state("test:remaker", &[]));
+    frames(&mut app, 3);
+    app.world_mut().write_message(BlockUsed {
+        pos: AT,
+        player: None,
+    });
+    frames(&mut app, 3);
+    assert_eq!(get(&mut app, AT), state("test:swapper", &[]));
+    assert_eq!(scheduled(&mut app), [(AT, 107)]);
+}
+
+/// A block a script puts back where it was is a new one: it doesn't get
+/// the tick the old one asked for.
+#[test]
+fn a_block_put_back_doesnt_get_the_old_ones_tick() {
+    let mut app = app();
+    set(&mut app, AT, state("test:clock", &[]));
+    frames(&mut app, 3);
+    assert_eq!(scheduled(&mut app), [(AT, 105)]);
+    reload(
+        &mut app,
+        r#"
+function on_use(block)
+    block:destroy()
+    block:set("test:clock")
+end
+"#,
+    );
+    app.world_mut().write_message(BlockUsed {
+        pos: AT,
+        player: None,
+    });
+    frames(&mut app, 3);
+    assert_eq!(get(&mut app, AT), state("test:clock", &[]));
+    assert!(scheduled(&mut app).is_empty());
+}
+
+/// Reloads the scripts, with `clock` as the clock's.
+fn reload(app: &mut App, clock: &str) {
+    let sources = ScriptSources::from_mods(&order(mods_with_clock(clock), &mut Vec::new()));
+    let mut runtime = app.world_mut().resource_mut::<ScriptRuntime>();
+    runtime.reload(Some(sources));
+    let generation = runtime.generation();
+    app.world_mut()
+        .write_message(ScriptsReloaded { generation });
+    frames(app, 3);
+}
+
+/// An app with a clock at [`AT`], its first tick due at 105.
+fn app_with_clock() -> App {
+    let mut app = app();
+    set(&mut app, AT, state("test:clock", &[]));
+    frames(&mut app, 3);
+    assert_eq!(scheduled(&mut app), [(AT, 105)]);
+    app
+}
+
+/// Its tick waited: with its script working again, the clock lights and
+/// asks for the next.
+fn assert_clock_carries_on(app: &mut App) {
+    assert_eq!(get(app, AT), state("test:clock", &[]));
+    assert_eq!(scheduled(app), [(AT, 105)]);
+    reload(app, CLOCK);
+    assert_eq!(get(app, AT), state("test:clock", &[("lit", "true")]));
+    let next = app.world().resource::<WorldTime>().ticks + 5;
+    assert_eq!(scheduled(app), [(AT, next)]);
+}
+
+#[test]
+fn a_tick_waits_for_a_block_an_error_disabled() {
+    let mut app = app_with_clock();
+    app.world_mut().write_message(BlockUsed {
+        pos: AT,
+        player: None,
+    });
+    frames(&mut app, 3);
+    let runtime = app.world().resource::<ScriptRuntime>();
+    assert!(runtime.is_disabled(Caller::Block(AT)));
+    at_tick(&mut app, 110);
+    assert_clock_carries_on(&mut app);
+}
+
+#[test]
+fn a_tick_waits_for_a_script_that_didnt_load() {
+    let mut app = app_with_clock();
+    reload(&mut app, "function on_scheduled(");
+    at_tick(&mut app, 110);
+    assert_clock_carries_on(&mut app);
+}
+
+/// The hook runs once, not every tick, and again once it's fixed.
+#[test]
+fn a_tick_whose_hook_fails_waits_for_the_scripts_to_reload() {
+    let mut app = app_with_clock();
+    reload(
+        &mut app,
+        r#"
+function on_scheduled(block)
+    log.info("tick")
+    error("boom")
+end
+"#,
+    );
+    at_tick(&mut app, 110);
+    at_tick(&mut app, 115);
+    let runtime = app.world().resource::<ScriptRuntime>();
+    assert_eq!(runtime.log_lines().len(), 1);
+    assert_clock_carries_on(&mut app);
+}
+
+/// The tick a hook asked for before it failed is the one that waits, not
+/// the one it ran for.
+#[test]
+fn a_tick_asked_for_by_a_hook_that_fails_is_kept() {
+    let mut app = app_with_clock();
+    reload(
+        &mut app,
+        r#"
+function on_scheduled(block)
+    block:schedule(40)
+    error("boom")
+end
+"#,
+    );
+    at_tick(&mut app, 106);
+    let ticks = scheduled(&mut app);
+    assert_eq!(ticks.len(), 1);
+    assert!(ticks[0].1 > 140, "{ticks:?}");
+}
+
+/// A script that no longer has the hook is done with its ticks.
+#[test]
+fn a_tick_with_no_hook_is_dropped() {
+    let mut app = app_with_clock();
+    reload(&mut app, "function on_placed(block) end");
+    at_tick(&mut app, 110);
     assert!(scheduled(&mut app).is_empty());
 }

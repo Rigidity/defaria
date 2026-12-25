@@ -203,20 +203,32 @@ impl<'w, 's> ScriptWorld<'w, 's> {
     }
 
     /// Takes the scheduled tick of the voxel at `pos` that's due at
-    /// `due`, for its hook to run: false if it's gone (the voxel became
+    /// `due`, for its hook to run: `None` if it's gone (the voxel became
     /// another block) or been replaced, so the hook shouldn't.
-    pub fn take_scheduled(&mut self, pos: IVec3, due: u64) -> bool {
+    pub fn take_scheduled(&mut self, pos: IVec3, due: u64) -> Option<Scheduled> {
         let (coord, local) = ChunkCoord::split(pos);
-        let Some(mut ticks) =
-            (self.map.get(coord)).and_then(|chunk| self.schedules.get_mut(chunk).ok())
-        else {
-            return false;
-        };
-        let taken = ticks.take(local, due);
-        if taken && let Some(edited) = self.edited.as_deref_mut() {
+        let mut ticks = self.schedules.get_mut(self.map.get(coord)?).ok()?;
+        let taken = ticks.take(local, due)?;
+        if let Some(edited) = self.edited.as_deref_mut() {
             edited.write(ChunkEdited { pos });
         }
-        taken
+        Some(taken)
+    }
+
+    /// Puts back `tick`, taken from the voxel at `pos` for a hook that
+    /// failed, if the block it's for is still there: see
+    /// [`ScheduledTicks::put_back`].
+    pub fn put_back_scheduled(&mut self, pos: IVec3, tick: Scheduled) {
+        let there = self.voxels.get(pos);
+        if there.is_none_or(|state| self.content.state(state).block != tick.block) {
+            return;
+        }
+        let (coord, local) = ChunkCoord::split(pos);
+        if let Some(chunk) = self.map.get(coord)
+            && let Ok(mut ticks) = self.schedules.get_mut(chunk)
+        {
+            ticks.put_back(local, tick);
+        }
     }
 
     /// Whether the voxel at `pos` has its block entity yet. One placed
@@ -476,7 +488,11 @@ impl Call<'_, '_, '_> {
                     )));
                 } else {
                     self.tables.retain(|(at, _)| *at != Kept::Block(pos));
-                    Value::Boolean(self.voxels.set(pos, after) && after != state)
+                    let set = self.voxels.set(pos, after) && after != state;
+                    if set {
+                        self.drop_scheduled(pos);
+                    }
+                    Value::Boolean(set)
                 }
             }
             Op::Destroy => {
@@ -762,6 +778,7 @@ impl Call<'_, '_, '_> {
             }
         }
         self.voxels.set(pos, BlockState::AIR);
+        self.drop_scheduled(pos);
         // As mining does: what rested on it breaks with it, giving what
         // it drops (`support` would break it for nothing, unless it
         // `drops_unsupported`).
@@ -770,9 +787,22 @@ impl Call<'_, '_, '_> {
                 self.tables.retain(|(at, _)| *at != Kept::Block(pos));
                 drop_block(self.commands, self.content, pos, resting, self.drop_rng);
                 self.voxels.set(pos, BlockState::AIR);
+                self.drop_scheduled(pos);
             }
         }
         Ok(true)
+    }
+
+    /// Drops the scheduled tick of the voxel at `pos`, whose block the
+    /// script has replaced: at once, as the script may put another of its
+    /// kind there and ask for a tick for that.
+    fn drop_scheduled(&mut self, pos: IVec3) {
+        let (coord, local) = ChunkCoord::split(pos);
+        if let Some(chunk) = self.map.get(coord)
+            && let Ok(mut ticks) = self.schedules.get_mut(chunk)
+        {
+            ticks.drop_at(local);
+        }
     }
 
     /// Whether the call may change the block at `pos`: within one step of
