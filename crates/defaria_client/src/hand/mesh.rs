@@ -75,6 +75,35 @@ pub fn item(content: &Content, tiles: &[Vec<u8>], item: ItemState) -> Option<(Te
     }
 }
 
+/// How `item` is drawn in hand: as [`item`] has it, but with its tile
+/// turned over if it's one that's held so (`flip_in_hand`).
+pub fn in_hand(content: &Content, tiles: &[Vec<u8>], item: ItemState) -> Option<(Textured, bool)> {
+    let info = content.item_states.get(item.0 as usize);
+    let flipped = info
+        .filter(|info| content.items[info.item].flip_in_hand)
+        .and_then(|info| tiles.get(info.texture? as usize));
+    match flipped {
+        Some(tile) => Some((extruded(&turned_over(tile))?, false)),
+        None => self::item(content, tiles, item),
+    }
+}
+
+/// A tile (sRGB RGBA8, `TILE_SIZE` square) turned over along the diagonal
+/// from its bottom left to its top right, which stay where they are: what
+/// was on the left of the diagonal is on the right.
+fn turned_over(tile: &[u8]) -> Vec<u8> {
+    let size = TILE_SIZE as usize;
+    let mut turned = vec![0; size * size * 4];
+    for (i, texel) in turned.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = (i % size, i / size);
+        let from = ((size - 1 - x) * size + (size - 1 - y)) * 4;
+        if let Some(source) = tile.get(from..from + 4) {
+            texel.copy_from_slice(source);
+        }
+    }
+    turned
+}
+
 /// Collects triangles' corners.
 #[derive(Default)]
 struct Builder {
@@ -418,6 +447,54 @@ mod tests {
         let built = extruded(&tile).unwrap();
         // Six edges (two long sides of two each, two ends), front, back.
         assert_eq!(triangles(&built.mesh).len(), (6 + 2) * 2);
+    }
+
+    /// Turned over, a tile keeps its rising diagonal and swaps the sides of
+    /// it; twice, it's as it was.
+    #[test]
+    fn turning_a_tile_over_swaps_the_sides_of_its_diagonal() {
+        let size = TILE_SIZE as usize;
+        let tile: Vec<u8> = (0..size * size)
+            .flat_map(|i| [(i % size) as u8, (i / size) as u8, 0, 255])
+            .collect();
+        let turned = turned_over(&tile);
+        // What's drawn at (x, y), rows going down, was drawn where.
+        let was = |x: usize, y: usize| {
+            let at = (y * size + x) * 4;
+            [turned[at], turned[at + 1]]
+        };
+        assert_eq!(was(0, 15), [0, 15], "the bottom left");
+        assert_eq!(was(15, 0), [15, 0], "the top right");
+        assert_eq!(was(6, 9), [6, 9], "on the diagonal");
+        assert_eq!(was(15, 15), [0, 0], "the top left to the bottom right");
+        assert_eq!(was(12, 5), [10, 3]);
+        assert_eq!(turned_over(&turned), tile);
+    }
+
+    /// The hand holds the axe with its blade, which is drawn on the left of
+    /// the handle, to the right, the hand's front. It lies in the world as
+    /// it's drawn, and an item that isn't turned over is held as it's drawn.
+    #[test]
+    fn an_axe_is_held_blade_first() {
+        let content = fixture();
+        let tiles = crate::block_texture::tests::tiles_on_disk(content);
+        // How many more of its pixels are right of the rising diagonal
+        // than left of it.
+        let leans = |(built, _): (Textured, bool)| {
+            let size = TILE_SIZE as usize;
+            let solid = built.pixels.as_chunks::<4>().0.iter().enumerate();
+            solid
+                .filter(|(_, texel)| opaque(texel[3]))
+                .map(|(i, _)| ((i % size + i / size) as i32 - (size as i32 - 1)).signum())
+                .sum::<i32>()
+        };
+        let axe = content.default_item("fixture:axe").unwrap();
+        assert!(leans(item(content, &tiles, axe).unwrap()) < -5);
+        assert!(leans(in_hand(content, &tiles, axe).unwrap()) > 5);
+        let pickaxe = content.default_item("fixture:pickaxe").unwrap();
+        let [held, lying] =
+            [in_hand, item].map(|draw| draw(content, &tiles, pickaxe).unwrap().0.pixels);
+        assert!(held == lying);
     }
 
     /// A clear tile extrudes into nothing.

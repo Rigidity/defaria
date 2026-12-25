@@ -6,6 +6,8 @@
     handle: { materials: "#wood", default: "oak" },
   },
   texture: { texture: "axe", materials: { head: "{head}", handle: "{handle}" } },
+  // Its blade is drawn on the left, and the hand holds icons right side first.
+  flip_in_hand: true,
   unique: true,
   // Mostly as hard as its head.
   hardness: { materials: { head: 3, handle: 1 } },
