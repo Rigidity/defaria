@@ -73,7 +73,7 @@ fn lines(app: &mut App) -> Vec<Line> {
 
 fn says(app: &mut App, words: &str) -> bool {
     lines(app).iter().any(|line| match line {
-        Line::Heading(text) | Line::Note(text, _) => text.contains(words),
+        Line::Heading(text) | Line::Note(text, _) | Line::Under(text, _) => text.contains(words),
         Line::Pair(left, right, _) => left.contains(words) || right.contains(words),
     })
 }
