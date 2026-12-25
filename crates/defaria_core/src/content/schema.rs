@@ -3218,6 +3218,11 @@ pub struct PlayerDef {
     /// things up, in blocks, over 0 to 32.
     pub reach: f32,
     pub jump: JumpDef,
+    /// Collecting dropped items by walking near them. Left out, a player
+    /// picks each up only by aiming at it and using it, which works either
+    /// way.
+    #[serde(default)]
+    pub pickup: Option<PickupDef>,
     pub hand: HandDef,
     /// How falls hurt a survival player. Left out, they don't.
     #[serde(default)]
@@ -3286,6 +3291,18 @@ pub struct JumpDef {
     /// A low hop needs a short one, or its player drifts down from every
     /// ledge.
     pub rise: f32,
+}
+
+/// How a player collects the dropped items they walk near.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PickupDef {
+    /// How near an item has to be to their body, in blocks, over 0 to 32.
+    pub reach: f32,
+    /// Seconds before they collect what they threw themselves, which also
+    /// waits until they've been out of its `reach`. Others collect it at
+    /// once.
+    pub delay: f32,
 }
 
 /// Mining by hand: with nothing held, or on a block that needs no tool,

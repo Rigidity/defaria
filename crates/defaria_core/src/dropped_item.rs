@@ -9,7 +9,9 @@
 //! ([`solid_target`](crate::block_edit::solid_target): a plant an item
 //! lies in doesn't hide it). The
 //! server takes it; the client notes the use is on an item, so it
-//! doesn't predict placing a block, and outlines the item.
+//! doesn't predict placing a block, and outlines the item. Where the
+//! player's rules have `pickup`, the server also has them collect the
+//! items they walk near.
 
 use bevy::{math::DVec3, prelude::*};
 

@@ -9,6 +9,9 @@
   // Up two blocks, not two and a half. Quick to the top, so it isn't
   // floaty: 0.7 seconds in the air, a tenth more than for one block.
   jump: { height: 2.25, rise: 0.34 },
+  // Walking within a block and a half of an item collects it: enough to
+  // sweep up a felled tree by walking round the stump.
+  pickup: { reach: 1.5, delay: 1 },
   hand: {
     damage: 0.2,
     interval: 0.25,

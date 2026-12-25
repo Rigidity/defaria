@@ -1014,8 +1014,9 @@ relative path.
   stats it names.
 - Dropped items: `crates/defaria_server/src/dropped_item.rs`, items
   lying in the world as replicated entities with a `Body`: they fall,
-  merge with their kind nearby, are picked up by right clicking them
-  (the first step of a use, `UseStep::PickUp`; which item the crosshair
+  merge with their kind nearby, are collected by players walking near
+  (`dropped_item/collect.rs`, by their rules' `pickup`) or right clicking
+  them (the first step of a use, `UseStep::PickUp`; which item the crosshair
   is on is `defaria_core::dropped_item::targeted_item`, and
   `crates/defaria_client/src/item_target.rs` outlines it), go after
   `LIFETIME`, and are saved with their chunk (the chunk's

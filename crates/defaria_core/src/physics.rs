@@ -113,6 +113,12 @@ impl Aabb {
         )
     }
 
+    /// How far apart the boxes are at their nearest: 0 if they touch.
+    pub fn distance(&self, other: &Aabb) -> f64 {
+        let gap = (other.min - self.max).max(self.min - other.max);
+        gap.max(DVec3::ZERO).length()
+    }
+
     /// Whether the boxes overlap by more than [`EPSILON`] on `axis`.
     fn overlaps_on(&self, other: &Aabb, axis: usize) -> bool {
         self.max[axis] > other.min[axis] + EPSILON && self.min[axis] < other.max[axis] - EPSILON

@@ -4129,6 +4129,7 @@ same.
   max_weight: 500,
   reach: 8,
   jump: { height: 2.25, rise: 0.34 },
+  pickup: { reach: 1.5, delay: 1 },
   hand: { damage: 0.2, interval: 0.25 },
   fall: { safe: 6, damage: 3, fluid: 0.25, death: "{player} hit the ground too hard" },
 }
@@ -4153,6 +4154,13 @@ same.
   they fall too: a high jump needs a short rise not to feel floaty, and
   a low hop one not to drift down from every ledge.
   Swimmers climb out of a fluid onto a side as high above it.
+- **`pickup`**: collecting dropped items by walking near them: those
+  within `reach` blocks of their body (over 0 to 32), with nothing solid
+  in between, as much of each as they can carry. What they threw
+  themselves, and what's left of a stack that didn't all fit, stays until
+  they've been out of its reach and come back; what they threw, for
+  `delay` seconds at least. Left out, they pick each item up only by
+  aiming at it and using it, which works either way.
 - **`hand`**: mining with nothing in hand, or a block that needs no tool
   with anything: how much hardness each hit takes (`damage`), and the
   seconds between hits (`interval`, 0.05 to 5), which is also a
