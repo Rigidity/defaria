@@ -1050,6 +1050,15 @@ mod tests {
                 id: 7,
                 line: "fill 1 2 3 4 5 6 stone".into(),
             },
+            ClientMessage::Transfer(Transfer::OutOfMachine {
+                group: 1,
+                index: 2,
+                stack: ItemStack {
+                    data: crate::inventory::model::ItemData::holding("fixture:water", 500),
+                    ..ItemStack::new(stone, 3)
+                },
+                bind: Some(4),
+            }),
             ClientMessage::Transfer(Transfer::Catalog {
                 kind: ItemStack::new(stone, 1),
                 count: 10,
