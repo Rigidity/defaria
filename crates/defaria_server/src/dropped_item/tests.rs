@@ -4,12 +4,17 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
-use bevy::{ecs::system::RunSystemOnce, math::DVec3, time::TimeUpdateStrategy};
+use bevy::{app::Plugins, ecs::system::RunSystemOnce, math::DVec3, time::TimeUpdateStrategy};
 
 use super::*;
-use crate::testing::{HOME, move_loader, world_app};
+use crate::{
+    inventory::InventoryPlugin,
+    streaming::SaveNow,
+    testing::{HOME, finish_saving, move_loader, world_app},
+};
 use defaria_core::{
     content::{ItemState, block, fixture},
+    identity::PlayerId,
     inventory::model::ItemData,
     physics::{PhysicsPlugin, STEP},
     testing::{chunk_app, insert_chunk, temp_folder},
@@ -19,8 +24,12 @@ use defaria_core::{
 /// The world around [`HOME`] with dropped items, a stone floor at y 44
 /// over x and z 0 to 15, and clear air above it.
 fn app(folder: Option<&std::path::Path>) -> App {
+    app_with(DroppedItemPlugin, folder)
+}
+
+fn app_with<M>(plugins: impl Plugins<M>, folder: Option<&std::path::Path>) -> App {
     let mut app = world_app(fixture().clone())
-        .plugins(DroppedItemPlugin)
+        .plugins(plugins)
         .folder(folder)
         .build();
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
@@ -493,10 +502,7 @@ fn a_missing_item_is_thrown_only_if_carried() {
 /// player or in the world, not both or neither.
 #[test]
 fn an_item_thrown_as_the_world_is_saved_is_saved_once() {
-    use crate::{
-        inventory::InventoryPlugin, server::Connection, streaming::SaveNow, testing::finish_saving,
-    };
-    use defaria_core::identity::PlayerId;
+    use crate::server::Connection;
 
     let folder = temp_folder("dropped-item-thrown");
     let mut app = world_app(fixture().clone())
@@ -522,12 +528,17 @@ fn an_item_thrown_as_the_world_is_saved_is_saved_once() {
     let mut connection = app.world_mut().get_mut::<Connection>(player).unwrap();
     connection.set_inbox(vec![]);
     finish_saving(&mut app);
-    // As the game would find it, had it been killed now.
-    let saved = crate::save::player::read(&folder, id).unwrap().unwrap();
+    assert_eq!(saved_lamps(&folder, id), (1, 2));
+}
+
+/// How many lamps the world in `folder` has with player `id` and lying
+/// about, as the game would find it had it been killed now.
+fn saved_lamps(folder: &std::path::Path, id: PlayerId) -> (u32, u32) {
+    let saved = crate::save::player::read(folder, id).unwrap().unwrap();
     let (saved, ..) = crate::inventory::player::load(&saved, fixture());
-    let mut app = self::app(Some(&folder));
-    let dropped: u32 = items(&mut app).iter().map(|(_, stack)| stack.count).sum();
-    assert_eq!((saved.count(lamp()), dropped), (1, 2));
+    let mut app = app(Some(folder));
+    let lying = items(&mut app).iter().map(|(_, stack)| stack.count).sum();
+    (saved.count(lamp()), lying)
 }
 
 /// A player standing against a wall throws into it: the item stays on
@@ -692,13 +703,17 @@ fn an_item_only_rises_out_of_a_block_over_its_middle() {
 /// their bodies, and what they threw half a second later at the soonest.
 fn collecting() -> App {
     let mut app = app(None);
+    let_players_collect(&mut app);
+    app
+}
+
+fn let_players_collect(app: &mut App) {
     let mut content = app.world_mut().resource_mut::<Content>();
     content.players.get_mut("fixture:human").unwrap().pickup =
         Some(defaria_core::content::PickupRules {
             reach: 1.5,
             delay: 0.5,
         });
-    app
 }
 
 fn held(app: &App, player: Entity) -> u32 {
@@ -851,6 +866,45 @@ fn what_doesnt_fit_is_left_lying() {
     walk_to(&mut app, player, AWAY);
     walk_to(&mut app, player, HERE);
     assert_eq!((held(&app, player), lying(&app)), (3, 1));
+}
+
+/// What's collected in the frame the world's saved, all of a stack or as
+/// much as fits, is saved once: with the player or in the world, not both
+/// or neither, though the last save has it all in the world.
+#[test]
+fn an_item_collected_as_the_world_is_saved_is_saved_once() {
+    for (room, taken) in [(9.5, 5), (3.5, 3)] {
+        let folder = temp_folder(&format!("dropped-item-collected-{taken}"));
+        let mut app = app_with((DroppedItemPlugin, InventoryPlugin), Some(&folder));
+        let_players_collect(&mut app);
+        let id = PlayerId([4; 32]);
+        let player = app
+            .world_mut()
+            .spawn((id, defaria_core::player::player(AWAY, default())))
+            .id();
+        let each = ItemStack::new(lamp(), 1).weight(fixture());
+        let inventory = Inventory::new().with_max_weight(each * room);
+        app.world_mut().entity_mut(player).insert(inventory);
+        drop(&mut app, ItemStack::new(lamp(), 5), HERE + DVec3::X);
+        let save = |app: &mut App| {
+            *app.world_mut().resource_mut::<SaveNow>() = SaveNow::Now;
+            app.update();
+            assert_eq!(*app.world().resource::<SaveNow>(), SaveNow::No, "it did");
+        };
+        save(&mut app);
+        finish_saving(&mut app);
+        // Sees that it's written, so the next can start.
+        app.update();
+        assert_eq!(held(&app, player), 0);
+        assert_eq!(saved_lamps(&folder, id), (0, 5));
+
+        let mut body = app.world_mut().get_mut::<Body>(player).unwrap();
+        body.teleport(HERE);
+        save(&mut app);
+        assert_eq!(held(&app, player), taken, "collected in that frame");
+        finish_saving(&mut app);
+        assert_eq!(saved_lamps(&folder, id), (taken, 5 - taken));
+    }
 }
 
 /// Stacks that merge are left by whoever left either, so throwing some
