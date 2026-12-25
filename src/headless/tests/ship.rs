@@ -111,6 +111,11 @@ fn the_pad_shows_the_ship_as_it_is_built() {
     assert!(text_shown(&mut app, "Can't fly"));
     let outline = app.world().resource::<ShipOutline>();
     assert_eq!(outline.problems.lines.len(), 12);
+    let content = app.world().resource::<Content>();
+    let pad = content.default_state("fixture:launch_pad").unwrap();
+    let pad = content.launch_pad(pad).unwrap();
+    assert_eq!(outline.ship.color, pad.ship_color);
+    assert_eq!(outline.problems.color, pad.problem_color);
     let middle = outline.problems.lines.iter().map(|(a, b)| (a + b) / 2.0);
     let middle = middle.sum::<Vec3>() / 12.0;
     assert!(middle.distance(Vec3::new(66.5, 74.5, 90.5)) < 0.01);

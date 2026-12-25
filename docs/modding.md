@@ -1873,9 +1873,10 @@ its voxel with a slab.
   space is joined to it, the ship can't fly: take the block away, or build
   a bigger pad.
 - **The cabin** is the air over the seat, so leave the block over it
-  empty. The ship's own blocks have to close it in. A block closes the
-  sides it covers: all six for a full block, glass too, and only its flat
-  side for a slab. The pad isn't part of the ship, so it isn't a floor.
+  empty. The ship's own blocks have to close it in, inside the pad's
+  space. A block closes the sides it covers: all six for a full block,
+  glass too, and only its flat side for a slab. The pad isn't part of the
+  ship, so it isn't a floor.
 - **Weight** is each block's `weight`, what its machines' slots and tanks
   hold, and what its travellers carry. The travellers are the pilot (for
   now, whoever is looking at the screen) and every player in the cabin.

@@ -79,6 +79,26 @@ fn a_ship_that_flies_says_where_to() {
     assert_eq!(lines.last(), Some(&under(short, Tone::Bad)));
 }
 
+/// It lifts more where gravity's weaker, and the screen says how much.
+#[test]
+fn what_it_lifts_is_by_the_planets_gravity() {
+    let mut content = fixture().clone();
+    content.set_planet("fixture:rocks").unwrap();
+    let stats = ShipStats {
+        lift: 160.0,
+        ..stats()
+    };
+    let report = ShipReport {
+        problems: stats.problems(content.gravity() as f32),
+        stats: Some(stats),
+    };
+    assert_eq!(report.problems, []);
+    assert_eq!(
+        pair(&lines(&content, &report), "Weight, of what it lifts here"),
+        ("187 of 200".into(), Tone::Plain)
+    );
+}
+
 #[test]
 fn what_is_short_is_said_in_plain_words() {
     let heavy = report(ShipStats {

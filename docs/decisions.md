@@ -140,7 +140,11 @@ weighed, so they'd fly free. The rule for a trip's fuel is the engine's: a
 mod can change its numbers, not its shape. A cabin is closed by sides that
 are covered whole, so a door, once there is one, needs a way to count. A
 ship over 32 blocks long, wide or high can't be. Words the screen says
-("add a thruster") are the engine's, like the rest of the UI's.
+("add a thruster") are the engine's, like the rest of the UI's. Where a
+cabin is open is certain, but which blocks would close it is a guess
+(`Air::gaps`): of the places the ship stops being around the seat, those
+that take the fewest blocks. In an odd hull, such as one with no corner
+posts under a roof that sticks out, it can outline what's past the hole.
 
 **What should replace it.** Launching (#490) has to move what's in tubes
 and pipes, so weigh them then. A fuel rule in data once a second system
