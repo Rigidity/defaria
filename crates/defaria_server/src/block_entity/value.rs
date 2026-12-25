@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use defaria_core::block_entity::{MAX_DEPTH, Value};
+use defaria_core::block_entity::{MAX_SAVED_DEPTH, Value};
 
 use crate::save::chunk::{Reader, write_varint};
 
@@ -72,7 +72,7 @@ pub fn read_value(reader: &mut Reader) -> Result<Value, String> {
 }
 
 fn read_nested(reader: &mut Reader, depth: usize) -> Result<Value, String> {
-    if depth > MAX_DEPTH {
+    if depth > MAX_SAVED_DEPTH {
         return Err("a value nests too deep".into());
     }
     let tag = reader.bytes(1)?[0];
@@ -143,6 +143,31 @@ mod tests {
         assert_eq!(round_trip(&table), table);
     }
 
+    /// Whatever a script may keep, or a mod's file give, can be read back
+    /// from where it's nested deepest: an item's `data` in a machine's
+    /// slot.
+    #[test]
+    fn the_deepest_data_reads_back_from_a_slot() {
+        use defaria_core::{
+            block_entity::{BlockEntityPart, MAX_DEPTH},
+            content::{BlockState, Content, load::MAX_NESTING},
+            inventory::ItemStack,
+            machine::Slots,
+        };
+        let content: &Content = defaria_core::content::fixture();
+        let state: BlockState = defaria_core::content::block("crate");
+        for depth in [MAX_DEPTH, MAX_NESTING] {
+            let deepest = (1..depth).fold(Value::Int(1), |inner, _| Value::List(vec![inner]));
+            let stone = content.default_item("fixture:stone").unwrap();
+            let mut stack = ItemStack::new(stone, 1);
+            stack.data.table = Some(BTreeMap::from([("deep".into(), deepest)]));
+            let mut slots = Slots::new(state, content).unwrap();
+            slots.0[0].slots[0] = Some(stack);
+            let saved = slots.save(content);
+            assert_eq!(round_trip(&saved), saved, "{depth} deep");
+        }
+    }
+
     #[test]
     fn small_ints_are_short() {
         let mut out = Vec::new();
@@ -158,7 +183,7 @@ mod tests {
         assert!(read(&[FLOAT, 0, 0]).is_err(), "truncated");
         assert!(read(&[LIST, 200, 1]).is_err(), "too long for what's left");
         assert!(read(&[TEXT, 2, 0xff, 0xfe]).is_err(), "not UTF-8");
-        let deep = [LIST, 1].repeat(MAX_DEPTH + 2);
+        let deep = [LIST, 1].repeat(MAX_SAVED_DEPTH + 2);
         assert!(read(&deep).is_err(), "too deep");
     }
 }

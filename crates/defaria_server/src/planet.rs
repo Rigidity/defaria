@@ -21,7 +21,7 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use crate::{
     far::FarLand,
     food::Eating,
-    inventory::player::{KeepSavedPlayer, LeftPlayers, Saved, saved_player},
+    inventory::player::{KeepSavedPlayer, LeftPlayer, LeftPlayers, Saved, saved_player},
     mining::SwitchTools,
     save::player::{self as file, PlayerFile},
     server::{Connection, Joining, ReceiveSystems, movement::PlayerInputs, replication::Interest},
@@ -60,7 +60,7 @@ pub struct Departures(pub Vec<(Entity, String)>);
 /// them, the planet and what their client asked here.
 pub struct Departure {
     pub joining: Joining,
-    pub file: PlayerFile,
+    pub player: LeftPlayer,
     pub to: String,
     pub arrival: Arrival,
 }
@@ -211,10 +211,13 @@ pub fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departu
     for tile in tiles {
         connection.send(ServerMessage::FarDrop(tile));
     }
-    // Saved here as being there; not again as they go.
+    // Saved here as being there; not again as they go. Never over a file
+    // that couldn't be read.
+    let keep_saved = entity.contains::<KeepSavedPlayer>();
     entity.insert(KeepSavedPlayer);
     entity.despawn();
-    if let Some(folder) = world.get_resource::<WorldFolder>()
+    if !keep_saved
+        && let Some(folder) = world.get_resource::<WorldFolder>()
         && let Err(error) = file::write(&folder.0, id, &file)
     {
         error!("{error}");
@@ -228,7 +231,7 @@ pub fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departu
             link: connection.into_link(),
             in_process,
         },
-        file,
+        player: LeftPlayer { file, keep_saved },
         to,
         arrival,
     })
