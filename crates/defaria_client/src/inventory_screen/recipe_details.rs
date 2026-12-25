@@ -19,7 +19,7 @@ use super::{
 use crate::{
     net::ToServer,
     session::GameState,
-    ui::{ItemIcon, Prominent, UiTheme, button, scroll_panel},
+    ui::{ItemIcon, Prominent, UiTheme, button, screen::CloseScreens, scroll_panel},
 };
 use defaria_core::{
     content::{Content, ItemState, Recipe, RecipeInput},
@@ -40,7 +40,7 @@ impl Plugin for RecipeDetailsPlugin {
             .add_observer(make)
             .add_systems(OnEnter(GameState::Playing), forget_pick)
             // After the screen spawns, so it opens showing the pick.
-            .add_systems(Update, show_details.after(ListSystems));
+            .add_systems(Update, show_details.after(ListSystems).after(CloseScreens));
     }
 }
 
@@ -537,6 +537,7 @@ fn make(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::{UiScreen, screen::ScreenPlugin};
     use defaria_core::{content::fixture, inventory::ItemStack};
 
     const PICKAXE: &str = "fixture:rock_pickaxe[rock=fixture:stone,wood=fixture:oak]";
@@ -686,5 +687,36 @@ mod tests {
         for words in ["Stone Pickaxe (Handle: Oak)", "have 7", "made first"] {
             assert!(said.contains(&words), "{words}: {said:?}");
         }
+    }
+
+    /// The screen can close in the frame the pick or what's carried
+    /// changes: the details aren't filled then.
+    #[test]
+    fn closing_as_the_pick_changes_is_fine() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(fixture().clone())
+            .init_resource::<UiTheme>()
+            .init_resource::<KnownByServer>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_plugins((ScreenPlugin, RecipeDetailsPlugin));
+        app.world_mut().spawn((LocalPlayer, carrying(3, 7)));
+        let theme = UiTheme::default();
+        (app.world_mut()
+            .commands()
+            .spawn((UiScreen, Node::default())))
+        .with_children(|panel| recipe_details(panel, &theme));
+        app.update();
+        let open = |app: &mut App| {
+            let mut bodies = app.world_mut().query::<&DetailsBody>();
+            bodies.iter(app.world()).count()
+        };
+        assert_eq!(open(&mut app), 1);
+
+        app.world_mut().resource_mut::<PickedRecipe>().0 = Some(PICKAXE.into());
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::Escape);
+        app.update();
+        assert_eq!(open(&mut app), 0);
     }
 }

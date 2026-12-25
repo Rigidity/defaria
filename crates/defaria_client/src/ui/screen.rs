@@ -30,7 +30,8 @@ impl Plugin for ScreenPlugin {
                 Update,
                 close_on_escape
                     .run_if(not(playing))
-                    .in_set(CloseOnEscapeSystems),
+                    .in_set(CloseOnEscapeSystems)
+                    .in_set(CloseScreens),
             );
     }
 }
@@ -40,6 +41,12 @@ impl Plugin for ScreenPlugin {
 /// still open and leaves the cursor to them.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CloseOnEscapeSystems;
+
+/// Where open screens close, for whatever reason. What fills part of a
+/// screen again as things change runs after it: filling something that a
+/// screen closing the same frame has just taken away is an error.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CloseScreens;
 
 /// A screen Escape doesn't close.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
