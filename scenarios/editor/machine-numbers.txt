@@ -27,7 +27,10 @@ save
 unsaved 0
 expect .machine.slots.fuel { count: 1, size: 128 }
 expect .machine.recipes { tags: "smelting", speed: 2 }
-expect .machine.burns { stat: "fuel", heat_stat: "fuel_heat", slots: "fuel", power: 500 }
+expect .machine.burns.stat "fuel"
+expect .machine.burns.heat_stat "fuel_heat"
+expect .machine.burns.slots "fuel"
+expect .machine.burns.power 500
 open defaria/recipes/smelt_ore_lump.json5
 remove .min_heat
 errors 0
