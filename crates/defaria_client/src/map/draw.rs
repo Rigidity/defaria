@@ -130,18 +130,30 @@ pub fn block_at(view: &MapView, offset: Vec2) -> DVec2 {
 #[require(UiTransform, Visibility)]
 pub struct OnMap(pub DVec2);
 
+/// Something [`OnMap`] whose place may be off the view: it stays at the
+/// edge then, this many logical pixels inside it.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
+#[reflect(Component)]
+pub struct HeldAtEdge(pub f32);
+
 /// Puts what's [`OnMap`] where its view has it, hidden until the view has
 /// a size.
 pub fn place_on_maps(
     views: Query<(&MapView, &ComputedNode, &Children)>,
-    mut placed: Query<(&OnMap, &ComputedNode, &mut UiTransform, &mut Visibility)>,
+    mut placed: Query<(
+        &OnMap,
+        Option<&HeldAtEdge>,
+        &ComputedNode,
+        &mut UiTransform,
+        &mut Visibility,
+    )>,
 ) {
     for (view, node, children) in &views {
         let size = inner_size(node);
         let mut placed = placed.iter_many_mut(children);
         while let Some(child) = placed.fetch_next() {
             // Its other children go where they like.
-            let Ok((on_map, own, mut transform, mut visibility)) = child else {
+            let Ok((on_map, held, own, mut transform, mut visibility)) = child else {
                 continue;
             };
             if size.min_element() <= 0.0 {
@@ -150,7 +162,14 @@ pub fn place_on_maps(
             }
             visibility.set_if_neq(Visibility::Inherited);
             let half = own.size() * own.inverse_scale_factor() / 2.0;
-            let at = place_in_view(view, size, on_map.0) - half;
+            let mut at = place_in_view(view, size, on_map.0);
+            if let Some(&HeldAtEdge(inside)) = held {
+                at = at.clamp(
+                    Vec2::splat(inside),
+                    (size - inside).max(Vec2::splat(inside)),
+                );
+            }
+            let at = at - half;
             let translation = Val2::px(at.x, at.y);
             if transform.translation != translation {
                 transform.translation = translation;
@@ -549,6 +568,41 @@ mod tests {
         // 10 blocks east and 5 south of the middle, less half its size.
         let at = app.world().get::<UiTransform>(marker).unwrap().translation;
         assert_eq!(at, Val2::px(100.0 + 20.0 - 4.0, 100.0 + 10.0 - 4.0));
+    }
+
+    /// What's held stays inside the map's edges, whichever it's past, and
+    /// goes over its place otherwise.
+    #[test]
+    fn whats_off_the_map_is_held_at_its_edge() {
+        let mut app = App::new();
+        app.add_systems(Update, place_on_maps);
+        let view = MapView {
+            center: DVec2::ZERO,
+            zoom: 1.0,
+        };
+        let view = app.world_mut().spawn((view, node(200.0))).id();
+        for (place, held, free) in [
+            ((10.0, -20.0), (110.0, 80.0), (110.0, 80.0)),
+            ((-500.0, 0.0), (8.0, 100.0), (-400.0, 100.0)),
+            ((500.0, 30.0), (192.0, 130.0), (600.0, 130.0)),
+            ((0.0, -500.0), (100.0, 8.0), (100.0, -400.0)),
+            ((700.0, 500.0), (192.0, 192.0), (800.0, 600.0)),
+        ] {
+            let on_map = OnMap(DVec2::from(place));
+            let mut spawn = |held: Option<HeldAtEdge>| {
+                let mut child = app.world_mut().spawn((on_map, node(0.0), ChildOf(view)));
+                if let Some(held) = held {
+                    child.insert(held);
+                }
+                child.id()
+            };
+            let children = [spawn(Some(HeldAtEdge(8.0))), spawn(None)];
+            app.update();
+            for (child, at) in children.into_iter().zip([held, free]) {
+                let transform = app.world().get::<UiTransform>(child).unwrap();
+                assert_eq!(transform.translation, Val2::px(at.0, at.1), "{place:?}");
+            }
+        }
     }
 
     /// The map's middle is the middle of what's inside its border.

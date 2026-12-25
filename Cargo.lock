@@ -2755,6 +2755,7 @@ dependencies = [
  "bevy",
  "defaria_core",
  "defaria_server",
+ "json5",
  "miniz_oxide 0.8.9",
  "mlua",
  "rodio",

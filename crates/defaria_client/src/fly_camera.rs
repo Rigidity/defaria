@@ -125,7 +125,7 @@ fn camera_transform(player: &Player, look: &Look) -> Transform {
 }
 
 /// Puts each camera at its player's eyes, as the frame is drawn.
-fn place_the_camera(
+pub(crate) fn place_the_camera(
     players: Query<(&Player, &Look)>,
     mut cameras: Query<(&ChildOf, &mut Transform), With<FlyCamera>>,
 ) {

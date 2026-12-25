@@ -7,7 +7,11 @@
 //! minimap over them, the tracked quest under them): what's not shown
 //! takes no room, so nothing in it overlaps.
 
-use bevy::{math::DVec3, prelude::*, time::Real};
+use bevy::{
+    math::{DVec3, I64Vec3},
+    prelude::*,
+    time::Real,
+};
 
 use crate::{settings::PlayerSettings, ui::UiTheme};
 use defaria_core::{
@@ -83,10 +87,15 @@ impl FrameRate {
     }
 }
 
-/// The voxel a player's feet at `feet` are in, as the readout says it.
-/// Feet resting on a block can be a hair under its top.
+/// The voxel a player's feet at `feet` are in. Feet resting on a block can
+/// be a hair under its top.
+pub fn feet_voxel(feet: DVec3) -> I64Vec3 {
+    (feet + DVec3::Y * EPSILON).floor().as_i64vec3()
+}
+
+/// [`feet_voxel`] as the readout says it.
 pub fn coordinates_text(feet: DVec3) -> String {
-    let voxel = (feet + DVec3::Y * EPSILON).floor().as_i64vec3();
+    let voxel = feet_voxel(feet);
     format!("X {}  Y {}  Z {}", voxel.x, voxel.y, voxel.z)
 }
 

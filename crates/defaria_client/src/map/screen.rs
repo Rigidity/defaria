@@ -6,6 +6,8 @@
 //!   a time, as the buttons do about the middle.
 //! - The bar says the coordinates of the block the pointer's over, and
 //!   the height of the land there where it's been explored.
+//! - Clicking a place marks it, and clicking a waypoint changes it
+//!   ([`super::waypoint_editor`]).
 //!
 //! The world goes on while it's open, as with the other screens.
 
@@ -20,6 +22,7 @@ use super::{
     draw::{MapView, OnMap, block_at},
     minimap::{ArrowImage, player_arrow},
     store::WorldMap,
+    waypoint_editor::{WaypointEditor, mark_on_click},
 };
 use crate::{
     input::actions::Actions,
@@ -84,12 +87,14 @@ pub fn toggle_map(
     actions: Actions,
     open: Query<Entity, With<MapScreen>>,
     screens: Query<(), With<UiScreen>>,
+    editing: Query<(), With<WaypointEditor>>,
     player: Option<Single<&Transform, With<LocalPlayer>>>,
     theme: Res<UiTheme>,
     zoom: Res<MapZoom>,
     arrow: Res<ArrowImage>,
 ) {
-    if !actions.just_pressed(Action::Map) {
+    // Not from under a waypoint being changed.
+    if !actions.just_pressed(Action::Map) || !editing.is_empty() {
         return;
     }
     if let Some(screen) = open.iter().next() {
@@ -108,11 +113,12 @@ pub fn toggle_map(
     }
 }
 
-/// A map of the last planet closes as the player comes to another.
+/// A map of the last planet closes as the player comes to another, and so
+/// does a waypoint being made on it.
 pub fn close_on_another_planet(
     mut commands: Commands,
     mut messages: MessageReader<FromServer>,
-    screens: Query<Entity, With<MapScreen>>,
+    screens: Query<Entity, Or<(With<MapScreen>, With<WaypointEditor>)>>,
 ) {
     let arrived = (messages.read())
         .any(|FromServer(message)| matches!(message, ServerMessage::Planet { .. }));
@@ -163,7 +169,8 @@ fn spawn_map_screen(commands: &mut Commands, theme: &UiTheme, view: MapView, arr
                 children![(player_arrow(theme, arrow), OnMap(view.center))],
             ))
             .observe(drag_the_map)
-            .observe(scroll_the_map);
+            .observe(scroll_the_map)
+            .observe(mark_on_click);
             // Over the map, and in the pointer's way to what's under it.
             root.spawn((
                 Name::new("Map bar"),
@@ -178,7 +185,10 @@ fn spawn_map_screen(commands: &mut Commands, theme: &UiTheme, view: MapView, arr
                     flex_grow: 1.0,
                     ..default()
                 });
-                row.spawn(text("Drag to move, scroll to zoom", theme.text_dim));
+                row.spawn(text(
+                    "Click to mark a place, drag to move, scroll to zoom",
+                    theme.text_dim,
+                ));
                 row.spawn((Name::new("Zoom out"), button(theme, "-")))
                     .observe(zoom_button(-1));
                 row.spawn((Name::new("Zoom in"), button(theme, "+")))
@@ -254,7 +264,11 @@ fn centre_on_the_player(
 
 /// How far `pointer` is from the middle of a node, in logical pixels, if
 /// it's over it.
-fn offset_in(node: &ComputedNode, at: &UiGlobalTransform, pointer: Option<Vec2>) -> Option<Vec2> {
+pub fn offset_in(
+    node: &ComputedNode,
+    at: &UiGlobalTransform,
+    pointer: Option<Vec2>,
+) -> Option<Vec2> {
     let offset = pointer? - at.translation * node.inverse_scale_factor;
     let half = node.size() * node.inverse_scale_factor / 2.0;
     offset.abs().cmple(half).all().then_some(offset)

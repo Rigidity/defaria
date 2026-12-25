@@ -57,6 +57,16 @@ pub struct UiTheme {
     pub progress: Color,
     /// The player's health bar, and the flash when they're hurt.
     pub health: Color,
+    /// The colours a waypoint may have, which their files number: add to
+    /// the end, so those saved keep theirs.
+    pub waypoints: [Color; 8],
+}
+
+impl UiTheme {
+    /// The waypoint colour numbered `color`.
+    pub fn waypoint_color(&self, color: u8) -> Color {
+        self.waypoints[usize::from(color) % self.waypoints.len()]
+    }
 }
 
 impl Default for UiTheme {
@@ -97,6 +107,16 @@ impl Default for UiTheme {
             energy: Color::srgb(0.95, 0.78, 0.2),
             progress: Color::srgb(0.85, 0.85, 0.85),
             health: Color::srgb(0.82, 0.2, 0.2),
+            waypoints: [
+                Color::srgb(0.95, 0.35, 0.3),
+                Color::srgb(0.98, 0.62, 0.2),
+                Color::srgb(0.98, 0.88, 0.3),
+                Color::srgb(0.5, 0.88, 0.35),
+                Color::srgb(0.35, 0.85, 0.9),
+                Color::srgb(0.4, 0.55, 1.0),
+                Color::srgb(0.78, 0.45, 0.95),
+                Color::srgb(0.95, 0.95, 0.95),
+            ],
         }
     }
 }

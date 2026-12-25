@@ -49,6 +49,9 @@ pub struct Settings {
     pub show_direction: bool,
     /// Whether the HUD shows the minimap.
     pub show_minimap: bool,
+    /// Whether waypoints show in the world and on the minimap; the map
+    /// screen always has them.
+    pub show_waypoints: bool,
     /// The keys and buttons the player has rebound (see [`bindings`]):
     /// only those, the rest are the defaults.
     pub bindings: Bindings,
@@ -72,6 +75,7 @@ impl Default for Settings {
             show_coordinates: true,
             show_direction: true,
             show_minimap: true,
+            show_waypoints: true,
             bindings: Bindings::default(),
         }
     }
@@ -169,6 +173,7 @@ impl Settings {
             show_coordinates: self.show_coordinates,
             show_direction: self.show_direction,
             show_minimap: self.show_minimap,
+            show_waypoints: self.show_waypoints,
             render_distance,
             simulation_distance: self
                 .simulation_distance
@@ -200,6 +205,7 @@ mod tests {
             show_coordinates: false,
             show_direction: false,
             show_minimap: false,
+            show_waypoints: false,
             render_distance: 12,
             simulation_distance: 4,
             bindings: Bindings::default(),
