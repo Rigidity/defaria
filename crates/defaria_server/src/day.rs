@@ -107,8 +107,8 @@ fn send_planet(content: Res<Content>, mut connections: Query<&mut Connection, Ad
 
 /// Writes the time to `world.json5`, and the planet's sea balance
 /// (`fluid::SeaBalance`), weather (`weather`) and how wet its land is
-/// (`weather::Soaked`) to its `planet.json5`, whenever the chunks are saved (an autosave, the `save` command, or the
-/// game stopping).
+/// (`weather::Soaked`) to its `planet.json5`, whenever the chunks are
+/// saved (an autosave, the `save` command, or the game stopping).
 fn save_time(
     saving: Res<ChunksSaving>,
     source: Option<Res<WorldSource>>,

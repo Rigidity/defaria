@@ -432,6 +432,35 @@ fn a_hollow_with_water_in_it_fills_no_deeper() {
     }
 }
 
+/// Nor over a border in frozen land, where it can't level.
+#[test]
+fn a_frozen_hollow_with_water_in_it_fills_level() {
+    let mut app = bare_app(Soaked {
+        fallen: 5.0,
+        wet: 0.0,
+    });
+    app.insert_resource(FrozenChunks::of(chunks()));
+    let dug = |pos: IVec3| (14..18).contains(&pos.x) && (20..24).contains(&pos.z);
+    for coord in chunks() {
+        let hollow = |pos: IVec3| (dug(pos) && pos.y == GROUND).then_some(BlockState::AIR);
+        let (mut chunk, light) = land(coord, hollow);
+        for x in 0..16 {
+            for z in 0..16 {
+                let local = IVec3::new(x, GROUND, z);
+                if dug(coord * CHUNK_SIZE as i32 + local) {
+                    let poured = VoxelFluid::of(block("water"), 400);
+                    chunk.start_fluid_at(local, poured, FULL_FLUID);
+                }
+            }
+        }
+        insert_chunk(&mut app, coord, (chunk, light));
+    }
+    run(&mut app, 2.0);
+    let filled = water(&mut app);
+    assert_eq!(filled.len(), 16);
+    assert!(filled.values().all(|&amount| amount == 500), "{filled:?}");
+}
+
 /// A chunk with a hollow that reaches into land not loaded yet waits for
 /// it, rather than going without.
 #[test]

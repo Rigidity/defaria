@@ -397,7 +397,12 @@ impl Land<'_, '_, '_, '_, '_> {
                 // And what it lacks of that since, if somebody took it.
                 let since = now.saturating_sub(before) - first;
                 let more = first + since.min(depth.saturating_sub(held + first));
-                more.min(self.share(pos, depth, hollows))
+                let more = more.min(self.share(pos, depth, hollows));
+                // Where nothing flows, no more than this voxel lacks itself.
+                match self.cells.cell(pos) {
+                    Some(_) => more,
+                    None => more.min(depth.saturating_sub(held)),
+                }
             }
             Some(Rest::Film) if wetter => film.saturating_sub(1).saturating_sub(held),
             _ => 0,
