@@ -2164,6 +2164,7 @@ The base game and the test mods have the same three: `slab` and
   stats: { fuel: 15 },   // other numbers, by name
   action: "wrench",      // optional: what using it (right click) does
   flip_in_hand: false,   // optional: its icon turned over in hand (see below)
+  upright_in_hand: false, // optional: its icon as it's drawn in hand (see below)
   script: "pickaxe",      // optional: its `on_use` runs when it's used
   fluid_container: { capacity: 1 },  // optional: it holds fluid (a bucket)
   // optional: it's a tool (see below)
@@ -2221,6 +2222,13 @@ back to front. `true` turns it over along the line from its bottom left
 corner to its top right, so the edge leads. It changes nothing else: not
 the icon in the inventory, nor the item lying in the world, nor one drawn
 as its block.
+
+**`upright_in_hand`** says the icon stands in the hand as it's drawn, held
+by the bottom of it, as a torch is, or lying on it if it's too wide to
+close a hand round, as a bucket is. Without it the hand holds the icon by
+its bottom left corner, tipped so the line to its top right stands up. An
+item that places a block, such as a plant, is held upright unless this is
+`false`; any other only if it's `true`.
 
 `food` makes it something to eat. Right click with it in hand, held for
 `time` seconds (default 1.5), eats one: it's taken from the inventory,
@@ -4138,7 +4146,8 @@ the `arm` follows behind, and should be long enough to leave the screen.
 With `empty_only` they show only while the player holds nothing. Without a
 `look`, the player sees only what they hold. An item with an icon is held by
 the end of it nearest the bottom left corner, where a tool's handle is drawn
-(see [`flip_in_hand`](#items) for one drawn facing the other way).
+(see [`flip_in_hand`](#items) for one drawn facing the other way), or by
+its bottom if it's `upright_in_hand`.
 
 A player who was saved with more health than their planet's `max` comes
 back with `max`. How a player moves is the engine's, but for their `jump`

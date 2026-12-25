@@ -73,6 +73,9 @@ pub struct HandPose {
     /// How far up an item is held, from the end of its handle, of its
     /// length.
     pub item_grip: f32,
+    /// How far above the middle of the grip one that lies on the hand is,
+    /// in its pixels.
+    pub item_rest: f32,
     /// How far an item's front is turned forward from facing the player,
     /// and how far its top then leans forward and in towards the middle of
     /// the screen, in radians.
@@ -83,6 +86,10 @@ pub struct HandPose {
     pub block_size: f32,
     pub block_offset: Vec3,
     pub block_turn: f32,
+    /// Of the room a small block leaves in a full one's, how much is under
+    /// it, and how much further back than the middle it is.
+    pub block_lift: f32,
+    pub block_back: f32,
     /// How long a swing from using something takes, in seconds. (Mining's
     /// take as long as the tool's hits.)
     pub swing_seconds: f32,
@@ -116,11 +123,14 @@ pub const POSE: HandPose = HandPose {
     wrist: Vec3::new(0.0, 0.0, 4.0),
     item_size: 0.0587,
     item_grip: 0.15,
+    item_rest: 2.2,
     item_facing: 0.95,
     item_lean: Vec2::new(0.3, 0.1),
     block_size: 0.034,
     block_offset: Vec3::new(-0.004, 0.016, -0.012),
     block_turn: 0.35,
+    block_lift: 0.35,
+    block_back: 0.25,
     swing_seconds: 0.25,
     swing_reach: Vec3::new(-0.03, 0.004, -0.005),
     swing_tip: 0.2,
@@ -291,23 +301,43 @@ pub fn held_to_it(hard: f32, now: f32) -> Posed {
     }
 }
 
-/// Where a block held is, from the grip.
-fn block_held() -> Transform {
-    Transform::from_translation(POSE.block_offset)
-        .with_rotation(Quat::from_rotation_y(POSE.block_turn))
+/// Where a block held is, from the grip, if what's drawn of it goes `from`
+/// one corner `to` the other (a full block from -0.5 to 0.5). A smaller one
+/// is moved within the full block's room to lie on the hand, not where it
+/// would in the world, out past the knuckles or down in the fist.
+fn block_held(from: Vec3, to: Vec3) -> Transform {
+    let size = to - from;
+    let spare = Vec3::ONE - size;
+    let middle = Vec3::new(
+        0.0,
+        -0.5 + size.y / 2.0 + spare.y * POSE.block_lift,
+        spare.z * POSE.block_back,
+    );
+    let turn = Quat::from_rotation_y(POSE.block_turn);
+    let moved = turn * (middle - (from + to) / 2.0) * POSE.block_size;
+    Transform::from_translation(POSE.block_offset + moved)
+        .with_rotation(turn)
         .with_scale(Vec3::splat(POSE.block_size))
 }
 
 /// Where an item held is, from the grip, if its handle is where `handle`
-/// says ([`mesh::handle`]): the rising diagonal of its tile upright, its
-/// right side turned forward, and the middle of its handle in the grip.
+/// says ([`mesh::handle`]): the rising diagonal of its tile upright, or the
+/// tile itself, its right side turned forward, and the middle of its handle
+/// in the grip.
 fn item_held(handle: Handle) -> Transform {
     let turn = Quat::from_rotation_z(POSE.item_lean.y)
         * Quat::from_rotation_x(-POSE.item_lean.x)
         * Quat::from_rotation_y(POSE.item_facing)
-        * Quat::from_rotation_z(FRAC_PI_4);
-    let along = Vec2::splat(handle.end + POSE.item_grip * handle.length);
-    let grip = (along + Vec2::new(handle.aside, -handle.aside)) / 16.0 - 0.5;
+        * Quat::from_rotation_z(if handle.upright { 0.0 } else { FRAC_PI_4 });
+    let along = match handle.rests {
+        true => handle.end - POSE.item_rest,
+        false => handle.end + POSE.item_grip * handle.length,
+    };
+    let grip = match handle.upright {
+        true => Vec2::new(8.0 + handle.aside, along),
+        false => Vec2::new(along + handle.aside, along - handle.aside),
+    };
+    let grip = grip / 16.0 - 0.5;
     let grip = grip.extend(0.0);
     Transform::from_translation(turn * -grip * POSE.item_size)
         .with_rotation(turn)
@@ -533,9 +563,13 @@ fn hold_the_item(
             continue;
         };
         *transform = if is_block {
-            block_held()
+            let (from, to) = built.bounds();
+            block_held(from, to)
         } else {
-            item_held(mesh::handle(&built.pixels))
+            let upright = item
+                .and_then(|item| content.item_states.get(item.0 as usize))
+                .is_some_and(|info| content.items[info.item].upright_in_hand);
+            item_held(mesh::handle(&built.pixels, upright))
         };
         visibility.set_if_neq(Visibility::Inherited);
         let (Some(meshes), Some(materials), Some(images)) =
@@ -970,28 +1004,40 @@ mod tests {
         let pixels = Transform::from_scale(Vec3::splat(POSE.item_size / 16.0));
         let half = Vec3::splat(0.5);
         // The hand and what it holds, which turn at the wrist.
-        let mut held: Vec<Vec3> = [(pixels, least, most), (block_held(), -half, half)]
-            .into_iter()
-            .flat_map(|(part, from, to)| edges(from, to).map(move |at| part.transform_point(at)))
-            .collect();
-        // An item can fill its tile between any two lines across the
-        // diagonal, the first of them the end of its handle.
+        let mut held: Vec<Vec3> = [
+            (pixels, least, most),
+            (block_held(-half, half), -half, half),
+        ]
+        .into_iter()
+        .flat_map(|(part, from, to)| edges(from, to).map(move |at| part.transform_point(at)))
+        .collect();
+        // An item can fill its tile between any two lines across its
+        // handle, the first of them the end of it.
         for (from, to) in (0..=30).flat_map(|from| (from..=30).map(move |to| (from, to))) {
             if from % 3 != 0 || to % 3 != 0 {
                 continue;
             }
-            let corners = (0..17 * 17)
-                .map(|i| (i % 17, i / 17))
-                .filter(|(x, y)| (from..=to + 2).contains(&(x + y)))
-                .flat_map(|(x, y)| [-0.5, 0.5].map(|z| Vec3::new(x as f32, y as f32, z)))
-                .map(|at| (at - Vec3::new(8.0, 8.0, 0.0)) / 16.0);
-            for aside in [-mesh::MOST_ASIDE, 0.0, mesh::MOST_ASIDE] {
-                let item = item_held(Handle {
-                    end: from as f32 / 2.0,
-                    length: (to - from) as f32 / 2.0 + 1.0,
-                    aside,
-                });
-                held.extend(corners.clone().map(|at| item.transform_point(at)));
+            for (upright, rests) in [(false, false), (true, false), (true, true)] {
+                let line = |(x, y)| if upright { 2 * y } else { x + y };
+                let corners = (0..17 * 17)
+                    .map(|i| (i % 17, i / 17))
+                    .filter(|&at| (from..=to + 2).contains(&line(at)))
+                    .flat_map(|(x, y)| [-0.5, 0.5].map(|z| Vec3::new(x as f32, y as f32, z)))
+                    .map(|at| (at - Vec3::new(8.0, 8.0, 0.0)) / 16.0);
+                let most = match upright {
+                    true => mesh::MOST_ASIDE_UPRIGHT,
+                    false => mesh::MOST_ASIDE,
+                };
+                for aside in [-most, 0.0, most] {
+                    let item = item_held(Handle {
+                        upright,
+                        rests,
+                        end: from as f32 / 2.0,
+                        length: (to - from) as f32 / 2.0 + 1.0,
+                        aside,
+                    });
+                    held.extend(corners.clone().map(|at| item.transform_point(at)));
+                }
             }
         }
         let mut furthest: f32 = 0.0;
@@ -1054,11 +1100,51 @@ mod tests {
             .query_filtered::<&Transform, With<HeldModel>>();
         let held = *models.single(app.world()).unwrap();
         let handle = Handle {
+            upright: false,
+            rests: false,
             end: 2.5,
             length: 12.0,
             aside: -0.5,
         };
         assert_eq!(held, item_held(handle));
+        // A plant stands upright, held by its bottom.
+        let tulip = fixture().item("fixture:tulip").unwrap().default_state();
+        let mut hotbar = app.world_mut().get_mut::<Hotbar>(player).unwrap();
+        hotbar.assign(1, Some(tulip));
+        app.update();
+        let handle = Handle {
+            upright: true,
+            rests: false,
+            end: 3.0,
+            length: 12.0,
+            aside: -2.5,
+        };
+        assert_eq!(*models.single(app.world()).unwrap(), item_held(handle));
+    }
+
+    /// A block that fills only some of its cell is held within the room a
+    /// full one is, wherever in the cell it's drawn, and lies on the hand.
+    #[test]
+    fn a_small_block_is_held_where_a_full_one_is() {
+        let half = Vec3::splat(0.5);
+        let full = block_held(-half, half);
+        assert!(full.translation.distance(POSE.block_offset) < 1e-6);
+        let into_full = full.to_matrix().inverse();
+        for size in [
+            Vec3::splat(0.25),
+            Vec3::new(1.0, 0.2, 1.0),
+            Vec3::new(1.0, 1.0, 0.5),
+        ] {
+            let places = [-half, half - size, -size / 2.0].map(|from| {
+                let held = into_full * block_held(from, from + size).to_matrix();
+                [from, from + size].map(|corner| held.transform_point3(corner))
+            });
+            for [from, to] in places {
+                assert!(from.cmpge(-half - 1e-5).all() && to.cmple(half + 1e-5).all());
+                assert!(from.distance(places[0][0]) < 1e-5, "{from}");
+                assert!((from.x + to.x).abs() < 1e-5 && from.y < 0.0);
+            }
+        }
     }
 
     /// A tool is held near the end of its handle, wherever that is, its
@@ -1068,7 +1154,13 @@ mod tests {
     fn a_tool_is_held_by_its_handle() {
         for (end, aside) in [(0.0, 0.0), (1.0, -0.5), (4.0, 0.75)] {
             let length = 12.0;
-            let held = item_held(Handle { end, length, aside });
+            let held = item_held(Handle {
+                upright: false,
+                rests: false,
+                end,
+                length,
+                aside,
+            });
             let along = |pixels: f32| {
                 let at = Vec2::new(pixels + aside, pixels - aside) / 16.0 - 0.5;
                 held.transform_point(at.extend(0.0))

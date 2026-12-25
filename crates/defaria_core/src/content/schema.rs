@@ -3723,6 +3723,12 @@ pub struct ItemDef {
     /// item drawn as its block.
     #[serde(default)]
     pub flip_in_hand: bool,
+    /// Its icon stands as it's drawn when it's in a player's hand, held by
+    /// the bottom of it, as a torch or a bucket is, rather than by its
+    /// bottom left corner, where a tool's handle is drawn. An item that
+    /// places a block is held so unless this says `false`, and any other
+    /// only if it says `true`. Nothing to an item drawn as its block.
+    pub upright_in_hand: Option<bool>,
     /// It's eaten: holding right click with it in hand eats one, feeding
     /// the player's stats.
     #[serde(default)]

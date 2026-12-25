@@ -1121,6 +1121,8 @@ pub struct Item {
     /// Its icon is turned over along its rising diagonal in hand
     /// (`flip_in_hand`).
     pub flip_in_hand: bool,
+    /// Its icon stands upright in hand (`upright_in_hand`).
+    pub upright_in_hand: bool,
     /// What eating it does, if it's food.
     pub food: Option<Food>,
     /// What it is as a tool, if it's one.

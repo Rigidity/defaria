@@ -572,3 +572,35 @@ fn items_say_whether_theyre_turned_over_in_hand() {
         ["axe", "pick", "sign"].map(|id| content.item(&format!("test:{id}")).unwrap().flip_in_hand);
     assert_eq!(flipped, [true, false, true]);
 }
+
+/// What places a block stands upright in hand, and other items don't,
+/// unless their files say otherwise.
+#[test]
+fn items_say_whether_they_stand_upright_in_hand() {
+    let content = content(&[
+        ("items/pick.json5", r#"{ texture: "a" }"#),
+        (
+            "items/bucket.json5",
+            r#"{ texture: "a", upright_in_hand: true }"#,
+        ),
+        (
+            "blocks/torch.json5",
+            r#"{ model: "quad", textures: { all: "a" } }"#,
+        ),
+        ("items/torch.json5", r#"{ texture: "b" }"#),
+        (
+            "blocks/lever.json5",
+            r#"{ model: "quad", textures: { all: "a" } }"#,
+        ),
+        (
+            "items/lever.json5",
+            r#"{ texture: "b", upright_in_hand: false }"#,
+        ),
+    ]);
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    let upright = ["pick", "bucket", "torch", "lever"].map(|id| {
+        let item = content.item(&format!("test:{id}")).unwrap();
+        item.upright_in_hand
+    });
+    assert_eq!(upright, [false, true, true, false]);
+}

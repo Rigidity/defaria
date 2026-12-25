@@ -17,6 +17,7 @@
 
 use bevy::{
     asset::RenderAssetUsages,
+    camera::primitives::MeshAabb,
     image::{ImageSampler, ImageSamplerDescriptor},
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
@@ -53,6 +54,12 @@ impl Textured {
         );
         image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor::nearest());
         image
+    }
+
+    /// The least and most corners of a box round what's drawn.
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        let bounds = self.mesh.get_aabb().unwrap_or_default();
+        (bounds.min().into(), bounds.max().into())
     }
 }
 
@@ -104,47 +111,76 @@ fn turned_over(tile: &[u8]) -> Vec<u8> {
     turned
 }
 
-/// Where the handle of a tool drawn as they are is on its tile: along the
-/// diagonal rising from the bottom left corner.
+/// Where an item is held on its tile: by the end of it nearest the bottom
+/// left corner, where a tool's handle is drawn, or by its bottom if it
+/// stands upright.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Handle {
-    /// How far from the corner it ends, in pixels both ways.
+    /// Whether it stands as it's drawn; otherwise the diagonal rising from
+    /// the corner stands up.
+    pub upright: bool,
+    /// Whether it lies on the hand: it's upright, and too wide at the
+    /// bottom to close a hand round.
+    pub rests: bool,
+    /// How far from the corner it ends, in pixels both ways, or from the
+    /// tile's bottom.
     pub end: f32,
-    /// How far on from there the item goes, in pixels both ways.
+    /// How far on from there the item goes, measured the same.
     pub length: f32,
-    /// How far its middle is to the right of the diagonal, and as far
-    /// below it, in pixels: at most [`MOST_ASIDE`] either way.
+    /// How far the handle's middle is to the right of the diagonal, and as
+    /// far below it, in pixels, or to the right of the tile's middle.
     pub aside: f32,
 }
 
-/// The furthest from the diagonal an item is held, in pixels. What's drawn
-/// further out (a bucket's rim) isn't a handle.
+/// The furthest [`Handle::aside`] goes, for an item held by its corner and
+/// for an upright one: further would reach out of the body.
 pub const MOST_ASIDE: f32 = 0.75;
+pub const MOST_ASIDE_UPRIGHT: f32 = 2.5;
+
+/// How wide an upright item's bottom can be and still be held in the fist,
+/// in pixels.
+const WIDEST_HELD: usize = 6;
 
 /// How much of a handle, from its end, says where its middle is, in lines
-/// across the diagonal: as much as a hand covers.
+/// across it half a pixel apart: as much as a hand covers.
 const HANDLE_LINES: usize = 4;
 
-/// Where a tile (sRGB RGBA8, `TILE_SIZE` square) has its handle: what's
-/// drawn nearest its bottom left corner.
-pub fn handle(tile: &[u8]) -> Handle {
+/// Where an item is held by what's drawn on its tile (sRGB RGBA8,
+/// `TILE_SIZE` square).
+pub fn handle(tile: &[u8], upright: bool) -> Handle {
     let size = TILE_SIZE as usize;
     let texels = tile.as_chunks::<4>().0.iter().enumerate();
     let solid = texels.filter(|(_, texel)| opaque(texel[3]));
     let from_corner = solid.map(|(i, _)| (i % size, size - 1 - i / size));
-    // Lines across the diagonal, by the pixel; two of them a pixel's width.
-    let lines = from_corner.clone().map(|(x, y)| x + y);
+    // Lines across the handle, two to a pixel.
+    let line = |(x, y): (usize, usize)| if upright { 2 * y } else { x + y };
+    let lines = from_corner.clone().map(line);
     let (Some(nearest), Some(furthest)) = (lines.clone().min(), lines.max()) else {
-        return Handle::default();
+        return Handle {
+            upright,
+            ..default()
+        };
     };
-    let held = from_corner.filter(|(x, y)| x + y < nearest + HANDLE_LINES);
-    let (count, aside) = held.fold((0.0, 0.0), |(count, aside), (x, y)| {
-        (count + 1.0, aside + (x as f32 - y as f32) / 2.0)
+    let held = from_corner.filter(|&at| line(at) < nearest + HANDLE_LINES);
+    let aside = |(x, y): (usize, usize)| match upright {
+        true => x as f32 - (size - 1) as f32 / 2.0,
+        false => (x as f32 - y as f32) / 2.0,
+    };
+    let across = held.clone().map(|(x, _)| x);
+    let width = across.clone().max().unwrap_or(0) - across.min().unwrap_or(0) + 1;
+    let (count, sum) = held.fold((0.0, 0.0), |(count, sum), at| {
+        (count + 1.0, sum + aside(at))
     });
+    let most = match upright {
+        true => MOST_ASIDE_UPRIGHT,
+        false => MOST_ASIDE,
+    };
     Handle {
+        upright,
+        rests: upright && width > WIDEST_HELD,
         end: nearest as f32 / 2.0,
         length: (furthest - nearest) as f32 / 2.0 + 1.0,
-        aside: (aside / count).clamp(-MOST_ASIDE, MOST_ASIDE),
+        aside: (sum / count).clamp(-most, most),
     }
 }
 
@@ -602,14 +638,16 @@ mod tests {
     /// the handle's middle is.
     #[test]
     fn a_handle_is_nearest_the_corner() {
-        let handle = |solid: &[(u32, u32)]| {
+        let handle_of = |upright: bool, solid: &[(u32, u32)]| {
             let mut tile = vec![0; (TILE_SIZE * TILE_SIZE * 4) as usize];
             for (x, y) in solid {
                 tile[((y * TILE_SIZE + x) * 4 + 3) as usize] = 255;
             }
-            let Handle { end, length, aside } = handle(&tile);
-            (end, length, aside)
+            let handle = handle(&tile, upright);
+            assert_eq!(handle.upright, upright);
+            (handle.end, handle.length, handle.aside)
         };
+        let handle = |solid| handle_of(false, solid);
         assert_eq!(handle(&[(0, 15), (8, 7)]), (0.0, 9.0, 0.0));
         // The head, far from the end, doesn't count.
         assert_eq!(handle(&[(2, 13), (3, 12), (12, 7)]), (2.0, 9.0, 0.0));
@@ -617,5 +655,32 @@ mod tests {
         assert_eq!(handle(&[(3, 14), (8, 7)]), (2.0, 7.0, 0.75));
         assert_eq!(handle(&[(0, 5)]), (5.0, 1.0, -0.75));
         assert_eq!(handle(&[]), (0.0, 0.0, 0.0));
+        // Upright, it's the bottom of what's drawn.
+        let upright = |solid| handle_of(true, solid);
+        assert_eq!(upright(&[(7, 14), (8, 13), (2, 5)]), (1.0, 10.0, 0.0));
+        assert_eq!(upright(&[(5, 15), (15, 9)]), (0.0, 7.0, -2.5));
+        assert_eq!(upright(&[(15, 15)]), (0.0, 1.0, 2.5));
+        assert_eq!(upright(&[]), (0.0, 0.0, 0.0));
+    }
+
+    /// An upright item lies on the hand if it's too wide to hold where it
+    /// would be held.
+    #[test]
+    fn a_wide_item_rests_on_the_hand() {
+        let rests = |upright: bool, solid: &[(u32, u32)]| {
+            let mut tile = vec![0; (TILE_SIZE * TILE_SIZE * 4) as usize];
+            for (x, y) in solid {
+                tile[((y * TILE_SIZE + x) * 4 + 3) as usize] = 255;
+            }
+            handle(&tile, upright).rests
+        };
+        let (stem, wide) = ([(5, 15), (10, 14)], [(4, 15), (10, 14)]);
+        assert_eq!(
+            [&stem, &wide].map(|solid| rests(true, solid)),
+            [false, true]
+        );
+        // Wide only above the hand.
+        assert!(!rests(true, &[(7, 15), (0, 12), (15, 12)]));
+        assert!(!rests(false, &wide));
     }
 }
