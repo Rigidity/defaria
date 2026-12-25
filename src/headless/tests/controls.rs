@@ -8,13 +8,14 @@ use defaria_client::{
     pause::PauseMenu,
     session::GameState,
     settings::PlayerSettings,
+    settings_screen::SettingsScreen,
 };
 use defaria_core::{
     player::{Controls, LocalPlayer},
     settings::{Action, Binding},
 };
 
-use super::menus::{click, count, game, state};
+use super::menus::{at, click, count, game, state};
 use crate::headless::run_more;
 
 fn binding(app: &App, action: Action) -> Binding {
@@ -47,7 +48,7 @@ fn jumping(app: &mut App) -> bool {
 /// still paused. Clicking an action's binding and pressing a key binds
 /// it; a key another action has shows as shared; **Default** puts an
 /// action back; Escape gives up waiting without closing the screen; and
-/// **Back** returns to the pause menu. Playing again, the new key does
+/// the button on its frame returns to the pause menu. Playing again, the new key does
 /// the action and the old one doesn't.
 #[test]
 fn actions_are_rebound_on_the_controls_screen() {
@@ -113,7 +114,7 @@ fn actions_are_rebound_on_the_controls_screen() {
     assert_eq!(count::<ControlsScreen>(&mut app), 1);
     assert_eq!(status(&mut app), "");
 
-    click(&mut app, "Back");
+    click(&mut app, "Close");
     assert_eq!(count::<ControlsScreen>(&mut app), 0);
     assert_eq!(count::<PauseMenu>(&mut app), 1);
     run_more(&mut app, "hold Escape 1\nwait 2");
@@ -125,6 +126,53 @@ fn actions_are_rebound_on_the_controls_screen() {
     run_more(&mut app, "release Space\npress KeyV\nwait 2");
     assert!(jumping(&mut app), "V jumps");
     run_more(&mut app, "release KeyV\nwait 1");
+}
+
+/// **Settings** on the pause menu opens the Settings screen, the game
+/// still paused: its slider is dragged and its toggle clicked, Escape goes
+/// back to the pause menu rather than the game, and so does **Done**.
+/// **Controls** leads on to the Controls screen.
+#[test]
+fn settings_are_changed_on_their_screen() {
+    let (mut app, _) = game("settings-screen");
+    run_more(&mut app, "hold Escape 1\nwait 2");
+    click(&mut app, "Settings");
+    assert_eq!(count::<SettingsScreen>(&mut app), 1);
+    assert_eq!(count::<PauseMenu>(&mut app), 0);
+    assert!(app.world().resource::<Time<Virtual>>().is_paused());
+
+    let settings = |app: &App| app.world().resource::<PlayerSettings>().0.clone();
+    assert_eq!(settings(&app).volume, 0.8);
+    let middle = at(&mut app, "Volume");
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {x} {y}\nwait 2\npress MouseLeft\nwait 2\ncursor {past} {y}\nwait 2\n\
+             release MouseLeft\nwait 2",
+            x = middle.x,
+            y = middle.y,
+            past = middle.x - 300.0,
+        ),
+    );
+    assert_eq!(settings(&app).volume, 0.0, "dragged past the end");
+    click(&mut app, "Volume");
+    assert_eq!(settings(&app).volume, 0.5, "clicked in the middle");
+    click(&mut app, "Switch to the right tool");
+    assert!(!settings(&app).switch_tools);
+
+    run_more(&mut app, "hold Escape 1\nwait 3");
+    assert_eq!(count::<SettingsScreen>(&mut app), 0);
+    assert_eq!(count::<PauseMenu>(&mut app), 1);
+    click(&mut app, "Settings");
+    click(&mut app, "Done");
+    assert_eq!(count::<PauseMenu>(&mut app), 1);
+    click(&mut app, "Settings");
+    click(&mut app, "Controls");
+    assert_eq!(count::<ControlsScreen>(&mut app), 1);
+    assert_eq!(count::<SettingsScreen>(&mut app), 0);
+    run_more(&mut app, "hold Escape 1\nwait 3\nhold Escape 1\nwait 3");
+    assert_eq!(count::<PauseMenu>(&mut app), 0);
+    assert!(!app.world().resource::<Time<Virtual>>().is_paused());
 }
 
 /// A pause key other than Escape opens the pause menu and closes it, as

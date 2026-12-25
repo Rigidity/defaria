@@ -109,6 +109,7 @@ impl Plugin for ClientPlugin {
             defaria_client::quest_screen::QuestScreenPlugin,
             defaria_client::recipe_book::RecipeBookPlugin,
             defaria_client::settings::SettingsPlugin,
+            defaria_client::settings_screen::SettingsScreenPlugin,
             defaria_client::sound::SoundPlugin,
         ))
         .add_plugins((

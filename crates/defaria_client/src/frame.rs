@@ -16,7 +16,7 @@ use bevy::{prelude::*, ui_widgets::Activate};
 use crate::{
     hotbar_ui::hotbar_height,
     inventory_screen::search::SearchArea,
-    ui::{ItemIcon, UiButton, UiScreen, UiTheme, button::button_node},
+    ui::{ItemIcon, UiButton, UiScreen, UiTheme, button::button_node, screen::StaysOnEscape},
 };
 use defaria_core::content::ItemState;
 
@@ -45,6 +45,9 @@ pub struct FrameTitle {
     pub icon: Option<ItemState>,
     /// The key that closes the menu too, as it's shown.
     pub close: String,
+    /// Whether closing it goes back to another menu, rather than to the
+    /// game.
+    pub back: bool,
 }
 
 /// How wide `columns` of slots and their scrollbar are.
@@ -129,7 +132,7 @@ pub fn frame(
             .spawn((half(RIGHT_COLUMNS), SearchArea))
             .with_children(right);
         title_pill(frame, theme, &title);
-        close_button(frame, theme, title.close);
+        close_button(frame, theme, &title);
     });
 }
 
@@ -186,7 +189,8 @@ fn title_pill(frame: &mut ChildSpawnerCommands, theme: &UiTheme, title: &FrameTi
 }
 
 /// The button that closes the menu, saying which key does too.
-fn close_button(frame: &mut ChildSpawnerCommands, theme: &UiTheme, key: String) {
+fn close_button(frame: &mut ChildSpawnerCommands, theme: &UiTheme, title: &FrameTitle) {
+    let word = if title.back { "back" } else { "close" };
     let label = |text: String| {
         (
             Text::new(text),
@@ -198,6 +202,7 @@ fn close_button(frame: &mut ChildSpawnerCommands, theme: &UiTheme, key: String) 
     frame
         .spawn((
             Name::new("Close"),
+            CloseButton,
             UiButton,
             Node {
                 position_type: PositionType::Absolute,
@@ -224,19 +229,24 @@ fn close_button(frame: &mut ChildSpawnerCommands, theme: &UiTheme, key: String) 
                     },
                     BorderColor::all(theme.text_dim),
                     Pickable::IGNORE,
-                    children![label(key)],
+                    children![label(title.close.clone())],
                 ),
-                label("close".into()),
+                label(word.into()),
             ],
         ))
         .observe(close_its_screen);
 }
 
+/// The button on a frame that closes its menu. A menu that stays on
+/// Escape has its own way back, which this button takes too.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct CloseButton;
+
 fn close_its_screen(
     pressed: On<Activate>,
     mut commands: Commands,
     parents: Query<&ChildOf>,
-    screens: Query<(), With<UiScreen>>,
+    screens: Query<(), (With<UiScreen>, Without<StaysOnEscape>)>,
 ) {
     let screen = (parents.iter_ancestors(pressed.entity)).find(|&entity| screens.contains(entity));
     if let Some(screen) = screen {

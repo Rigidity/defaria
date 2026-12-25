@@ -39,8 +39,13 @@ use bevy::{
 use std::collections::BTreeMap;
 
 use crate::{
-    fly_camera::FlyCamera, net::FromServer, particles::Dice, replication::Replica,
-    session::GameState, settings::PlayerSettings, ui::UiButton,
+    fly_camera::FlyCamera,
+    net::FromServer,
+    particles::Dice,
+    replication::Replica,
+    session::GameState,
+    settings::PlayerSettings,
+    ui::{UiButton, toggle::UiToggle},
 };
 use defaria_core::{
     content::{BlockSound, BlockState, Content, GameSound},
@@ -290,8 +295,8 @@ fn sounds_from_the_server(
     }
 }
 
-/// Every button clicks ([`click`]) when it's clicked.
-fn hear_buttons(add: On<Add<UiButton>>, mut commands: Commands) {
+/// Every button and toggle clicks ([`click`]) when it's clicked.
+fn hear_buttons(add: On<Add<(UiButton, UiToggle)>>, mut commands: Commands) {
     commands.entity(add.entity).observe(click);
 }
 

@@ -122,6 +122,7 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool,
         name: "Inventory".into(),
         icon: None,
         close: key,
+        ..default()
     };
     let left = |half: &mut ChildSpawnerCommands| {
         // In survival there's nowhere for the items to go.

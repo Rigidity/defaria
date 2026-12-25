@@ -7,10 +7,10 @@
 use bevy::{
     prelude::*,
     ui::InteractionDisabled,
-    ui_widgets::{Activate, ValueChange},
+    ui_widgets::{Activate, SliderRange, ValueChange, checkbox_self_update, slider_self_update},
 };
 
-use super::{ItemSlot, UiScreen, UiTheme, button, item_slot, text_field, typing};
+use super::{ItemSlot, UiScreen, UiTheme, button, item_slot, slider, text_field, toggle, typing};
 use defaria_core::content::Content;
 
 pub struct GalleryPlugin;
@@ -109,6 +109,12 @@ fn spawn_gallery(commands: &mut Commands, theme: &UiTheme, content: &Content) {
                             },
                         ));
                     }
+                });
+                panel.spawn(row()).with_children(|row| {
+                    let range = SliderRange::default();
+                    row.spawn(slider(theme, 0.5, range, px(200)))
+                        .observe(slider_self_update);
+                    row.spawn(toggle(theme)).observe(checkbox_self_update);
                 });
                 panel.spawn((
                     Report,

@@ -1,0 +1,45 @@
+# The Settings screen, from the pause menu: the volume dragged down and the
+# music put where the line's clicked, the interface made smaller, and
+# switching tools turned off. Escape goes back to the pause menu.
+# Run: cargo headless scenarios/settings.txt
+wait 5
+hold MouseLeft 1                   # lock the cursor, playing
+wait 1
+hold Escape 1                      # the pause menu
+wait 3
+cursor 640 352                     # Settings
+wait 2
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/settings/0-settings.png
+wait 1
+cursor 468 117                     # the volume's knob
+wait 2
+press MouseLeft                    # dragged left
+wait 1
+cursor 420 117
+wait 1
+cursor 380 117
+wait 2
+release MouseLeft
+wait 2
+cursor 500 155                     # near the end of the music's line
+wait 2
+hold MouseLeft 1
+wait 2
+cursor 1028 117                    # the toggle
+wait 2
+hold MouseLeft 1
+wait 2
+screenshot target/scenarios/settings/1-changed.png
+wait 1
+cursor 332 387                     # Medium
+wait 2
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/settings/2-medium.png
+inspect PlayerSettings
+wait 1
+hold Escape 1
+wait 3
+screenshot target/scenarios/settings/3-back.png

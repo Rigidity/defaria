@@ -615,7 +615,9 @@ game's way); the messages between them are `defaria_core::net`. So:
   entering `Playing` (with the world in `WorldFolder`, or one in memory)
   and saves and goes on leaving it. Escape opens the pause menu
   (`crates/defaria_client/src/pause.rs`), which pauses a server in the
-  game's own process (`server::PauseWithPlayers`).
+  game's own process (`server::PauseWithPlayers`). A screen opened from
+  it (settings, controls) is `pause::FromPauseMenu`: still paused, and
+  closing it goes back there.
 
 Each crate's `dev` feature turns on the same Bevy features, so building
 or testing any crate on its own (`cargo test -p defaria_core`) shares
@@ -888,7 +890,7 @@ relative path.
 - HUD readouts: `crates/defaria_client/src/readouts.rs` is the column at
   the top right (`HudCorner`): the frame rate, the coordinates and the way
   the player faces, each with a setting of its own
-  (`settings::ToggleButton` on the pause menu). A new line there is a
+  (a `settings_screen::Switch`). A new line there is a
   `corner_line` added to the column, as `noclip_hud`'s is. The minimap
   and the tracked quest are in it too, so they never overlap.
 - The map: `crates/defaria_client/src/map.rs` (and `map/`), the client's
@@ -997,8 +999,9 @@ relative path.
   out and counted in the `SoundLog` as it starts.
   `crates/defaria_client/src/settings.rs` is the
   player's settings (`defaria_core::settings`, `settings.json5` in the
-  data folder), with the volume, the music's and the interface's size
-  on the pause menu.
+  data folder), which `crates/defaria_client/src/settings_screen.rs`
+  changes: a new one goes there, as an `Amount` (a slider) or a `Switch`
+  (a toggle).
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.
 - `crates/defaria_client/src/hand.rs` (and `hand/mesh.rs`): the local
   player's hand in first person and what it holds (a block's model, an

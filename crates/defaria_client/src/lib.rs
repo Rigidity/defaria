@@ -47,6 +47,7 @@ pub mod replication;
 pub mod script;
 pub mod session;
 pub mod settings;
+pub mod settings_screen;
 pub mod sky;
 pub mod sky_bodies;
 pub mod sound;
