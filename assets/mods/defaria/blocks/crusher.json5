@@ -3,9 +3,9 @@
   description: "Crushes four matching metal chunks into five dust",
   properties: {
     lit: ["false", "true"],
-    // Facing you: the opposite of the way you look.
+    // Face the player on placement. South shows the front in the icon.
     facing: {
-      values: ["north", "south", "east", "west"],
+      values: ["south", "north", "east", "west"],
       place: { from: "look", values: { north: "south", south: "north", east: "west", west: "east" } },
     },
   },
@@ -35,7 +35,7 @@
       { faces: ["up"], network: "item", role: "input", slots: "input" },
       { faces: ["down"], network: "item", role: "output", slots: "output" },
     ],
-    // Joules, and watts: a recipe at 500 W runs on half a copper wire.
+    // The buffer can charge at 1 kW. A running recipe draws 500 W.
     energy: { capacity: 10000, max_in: 1000 },
     slots: { input: 1, output: 1 },
     recipes: "crushing",

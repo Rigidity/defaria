@@ -45,6 +45,8 @@ screenshot target/scenarios/ore-processing/ingots.png
 wait 1
 hold KeyE 1
 # The dust should rest level in the glove, like the chunk.
+hotbar 2 separator
+hotbar 3 crusher
 hotbar 1 metal_dust[metal=copper]
 wait 24
 screenshot target/scenarios/ore-processing/dust.png
