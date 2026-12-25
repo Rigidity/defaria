@@ -27,7 +27,8 @@ const KEPT_SECONDS: f32 = 10.0;
 /// How often what's changed is written, in seconds.
 const SAVE_SECONDS: f32 = 30.0;
 
-/// The map of the planet the player's on.
+/// The map of the planet the player's on. What's changed of it is written
+/// when it's dropped, if it hasn't been.
 #[derive(Resource, Default)]
 pub struct WorldMap {
     /// Where its tiles are kept, if they are.
@@ -130,28 +131,30 @@ fn warn_of_unsaved(saved: Vec<Saved>) {
 impl WorldMap {
     /// The map kept in `folder`, or only in memory.
     pub fn open(folder: Option<PathBuf>) -> Self {
-        Self {
-            on_disk: listed(folder.as_deref()),
-            folder,
-            ..default()
-        }
+        let mut map = Self::default();
+        map.on_disk = listed(folder.as_deref());
+        map.folder = folder;
+        map
     }
 
     /// Goes on to the map kept in `folder`, writing what's changed of this
     /// one in the background first.
     pub fn go_to(&mut self, folder: Option<PathBuf>) {
-        let last = std::mem::take(self);
+        let mut last = std::mem::take(self);
         let unsaved = last.unsaved();
-        if last.opening.is_none() && last.saving.is_none() && unsaved.is_none() {
+        let (opening, saving) = (last.opening.take(), last.saving.take());
+        // It's written below, not as it's dropped here.
+        last.tiles.clear();
+        if opening.is_none() && saving.is_none() && unsaved.is_none() {
             *self = Self::open(folder);
             return;
         }
         self.folder.clone_from(&folder);
         self.opening = Some(IoTaskPool::get().spawn(async move {
-            if let Some(opening) = last.opening {
+            if let Some(opening) = opening {
                 opening.await;
             }
-            if let Some(saving) = last.saving {
+            if let Some(saving) = saving {
                 warn_of_unsaved(saving.await);
             }
             if let Some((folder, tiles)) = unsaved {
@@ -360,6 +363,14 @@ impl WorldMap {
     }
 }
 
+impl Drop for WorldMap {
+    /// Gone without being saved: Cmd+Q on macOS stops the game without
+    /// another frame or an `AppExit`, only clearing the world.
+    fn drop(&mut self) {
+        self.save_now();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,6 +468,33 @@ mod tests {
         let mut map = WorldMap::open(Some(home));
         wait_for(&mut map, here);
         assert_eq!(height(&map, here), Some(7));
+    }
+
+    /// The game can stop with its world only cleared (Cmd+Q on macOS):
+    /// what's changed is written then, the last planet's map too.
+    #[test]
+    fn a_map_is_saved_as_its_world_is_cleared() {
+        IoTaskPool::get_or_init(TaskPool::new);
+        let folder = temp_folder("map-cleared");
+        let (home, moon) = (folder.join("home"), folder.join("moon"));
+        let here = IVec2::new(1, -2);
+        let mut map = WorldMap::open(Some(home.clone()));
+        assert_eq!(put(&mut map, here, 5), Some(true));
+        map.go_to(Some(moon.clone()));
+        let started = std::time::Instant::now();
+        while put(&mut map, here, 6).is_none() {
+            assert!(started.elapsed().as_secs() < 30, "it never opened");
+            map.update(0.0);
+            std::thread::yield_now();
+        }
+        let mut world = World::new();
+        world.insert_resource(map);
+        world.clear_all();
+        for (folder, saved) in [(home, 5), (moon, 6)] {
+            let mut map = WorldMap::open(Some(folder));
+            wait_for(&mut map, here);
+            assert_eq!(height(&map, here), Some(saved));
+        }
     }
 
     /// With no folder it's only in memory, and nothing is dropped.

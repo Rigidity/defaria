@@ -49,7 +49,8 @@ pub const SERVER_MAPS: &str = "maps";
 pub struct MapPlugin;
 
 /// Runs after [`Last`], so it sees an [`AppExit`] sent anywhere in the frame
-/// the game stops after.
+/// the game stops after. A game that stops without one (Cmd+Q on macOS)
+/// saves the map as it's dropped.
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 struct SaveMapOnExit;
 
