@@ -648,7 +648,7 @@ fn searching_narrows_the_lists() {
     let all = entries_of(&mut app, catalog).len();
     let all_mine = entries_of(&mut app, mine).len();
     let [left, right] = search_boxes(&mut app);
-    run_more(&mut app, &click("MouseLeft", left));
+    run_more(&mut app, &click("MouseLeft", right));
     run_more(&mut app, "type stone\nwait 2");
     let content = app.world().resource::<Content>().clone();
     let named = |items: &[ItemState], word: &str| {
@@ -680,7 +680,7 @@ fn searching_narrows_the_lists() {
     run_more(&mut app, "hold Backspace 1\nwait 2");
 
     // The other box narrows what the player carries.
-    run_more(&mut app, &click("MouseLeft", right));
+    run_more(&mut app, &click("MouseLeft", left));
     run_more(&mut app, "type stone\nwait 2");
     let carried = entries_of(&mut app, mine);
     assert_eq!(carried.len(), 2, "stone and stone slab");

@@ -1,4 +1,4 @@
-//! What the player carries, as the right half of every menu shows it: its
+//! What the player carries, as the left half of every menu shows it: its
 //! weight, buttons to sort it and a box to search it, the items, and the
 //! one picked at the bottom, with buttons to drop it or put it in the
 //! machine whose menu it is.
@@ -24,7 +24,7 @@ use super::{
     search::SearchBox,
 };
 use crate::{
-    frame::RIGHT_COLUMNS,
+    frame::LEFT_COLUMNS,
     net::ToServer,
     session::GameState,
     settings::PlayerSettings,
@@ -167,7 +167,7 @@ pub fn carried(
         sends_to,
     };
     let extra = (Name::new("Inventory list"), extra);
-    item_list(half, theme, list, RIGHT_COLUMNS, extra);
+    item_list(half, theme, list, LEFT_COLUMNS, extra);
     half.spawn(rule(theme));
     half.spawn(Node {
         height: px(PICKED_HEIGHT),

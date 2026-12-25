@@ -3,17 +3,17 @@
 //!
 //! - E opens and closes it, while no other screen is open; Escape closes it
 //!   too (see [`crate::ui::screen`]).
-//! - In creative, the left half of its frame is the catalog, which lists
+//! - In creative, the right half of its frame is the catalog, which lists
 //!   every item the mods define, scrolling when there are more than fit.
 //!   In survival, crafting takes its place (see `crafting`).
-//! - On the right is what the player carries ([`carried`]): their
+//! - On the left is what the player carries ([`carried`]): their
 //!   inventory, sorted, with how many of each and the weight they carry
 //!   out of what they can.
 //! - The hotbar below stays where it is and takes part: items are dragged
 //!   onto it, and its slots dragged around.
 //! - Items move between the two lists with the mouse as `gesture`
 //!   describes. Moving them into the catalog throws them away.
-//! - The search box at the top left narrows that half to what matches (see
+//! - The search box at the top right narrows that half to what matches (see
 //!   `search`).
 
 use bevy::prelude::*;
@@ -25,7 +25,7 @@ use super::{
     search::SearchBox,
 };
 use crate::{
-    frame::{FrameTitle, LEFT_COLUMNS, columns_width, frame, frame_root},
+    frame::{FrameTitle, RIGHT_COLUMNS, columns_width, frame, frame_root},
     input::actions::Actions,
     ui::{Bar, UiScreen, UiTheme, text_field, typing},
 };
@@ -124,7 +124,12 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool,
         close: key,
     };
     let left = |half: &mut ChildSpawnerCommands| {
-        let width = columns_width(theme, LEFT_COLUMNS);
+        // In survival there's nowhere for the items to go.
+        let to = creative.then_some(ListSource::Catalog);
+        carried(half, theme, to, ItemUse::Drop, ());
+    };
+    let right = |half: &mut ChildSpawnerCommands| {
+        let width = columns_width(theme, RIGHT_COLUMNS);
         if creative {
             let hint = "Search: words, category:, material:";
             half.spawn((SearchBox, text_field(theme, width, hint, 64)));
@@ -132,20 +137,15 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool,
                 source: ListSource::Catalog,
                 sends_to: Some(ListSource::Inventory(Owner::LocalPlayer)),
             };
-            item_list(half, theme, list, LEFT_COLUMNS, Name::new("Catalog"));
+            item_list(half, theme, list, RIGHT_COLUMNS, Name::new("Catalog"));
         } else {
             half.spawn(Node::default()).with_children(|row| {
                 let width = width - show_buttons_width();
                 row.spawn((SearchBox, text_field(theme, width, "Search", 64)));
                 show_buttons(row, theme);
             });
-            crafting_section(half, theme, LEFT_COLUMNS);
+            crafting_section(half, theme, RIGHT_COLUMNS);
         }
-    };
-    let right = |half: &mut ChildSpawnerCommands| {
-        // In survival there's nowhere for the items to go.
-        let to = creative.then_some(ListSource::Catalog);
-        carried(half, theme, to, ItemUse::Drop, ());
     };
     commands
         .spawn((Name::new("Inventory"), InventoryScreen, frame_root(theme)))

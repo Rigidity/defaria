@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 use defaria_client::machine_screen::*;
 use defaria_client::{
-    frame::RIGHT_COLUMNS,
+    frame::LEFT_COLUMNS,
     inventory_screen::list::ListEntry,
     ui::{Bar, ItemSlot, Tooltip, UiTheme},
 };
@@ -574,7 +574,7 @@ fn wide_machines_wrap_to_fit_the_window() {
         .unwrap()
         .1
         .size;
-    let (theme, columns) = (UiTheme::default(), RIGHT_COLUMNS as f32);
+    let (theme, columns) = (UiTheme::default(), LEFT_COLUMNS as f32);
     let row = theme.slot_size + theme.slot_gap;
     assert_eq!(list.x, columns * row - theme.slot_gap);
     assert!(list.y > 6.0 * row, "{list}");

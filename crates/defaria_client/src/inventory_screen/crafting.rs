@@ -243,7 +243,7 @@ pub fn show_buttons(row: &mut ChildSpawnerCommands, theme: &UiTheme) {
     }
 }
 
-/// Crafting, the inventory screen's left half in survival: the recipes,
+/// Crafting, the inventory screen's right half in survival: the recipes,
 /// what the picked one takes, and the queue at the bottom.
 pub fn crafting_section(panel: &mut ChildSpawnerCommands, theme: &UiTheme, columns: usize) {
     let (slot, gap) = (theme.slot_size, theme.slot_gap);
