@@ -364,14 +364,23 @@ fn the_base_games_machines_are_made_from_ingots() {
         "defaria:battery",
         "defaria:combustion_generator",
         "defaria:electric_furnace",
+        "defaria:separator",
+        "defaria:crusher",
         "defaria:solar_panel",
         "defaria:pump",
         "defaria:outlet",
         "defaria:tank",
         "defaria:powered_lamp",
     ] {
+        let machine = recipe(&content, id);
+        assert!(machine.has_tag("hand"), "{id}");
         assert_eq!(
-            craftable(&content, &carried, recipe(&content, id)),
+            machine.sure_outputs().collect::<Vec<_>>(),
+            [(one(id), 1)],
+            "{id}"
+        );
+        assert_eq!(
+            craftable(&content, &carried, machine),
             Craftable::WithIntermediates,
             "{id}"
         );
