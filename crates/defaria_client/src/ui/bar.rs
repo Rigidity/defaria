@@ -1,5 +1,6 @@
-//! Bars: a framed track filled part of the way, for how full something is
-//! (a machine's tank or energy buffer) or how far along (a recipe).
+//! Bars: a round-ended, framed track filled part of the way, for how full
+//! something is (a machine's tank or energy buffer) or how far along (a
+//! recipe).
 //! Vertical bars fill from the bottom, horizontal ones from the left.
 //!
 //! Whoever spawns one sets its [`Bar`] as what it shows changes; the fill
@@ -42,6 +43,7 @@ pub fn bar(theme: &UiTheme, bar: Bar, width: f32, height: f32) -> impl Bundle {
             width: px(width),
             height: px(height),
             border: UiRect::all(px(theme.slot_border)),
+            border_radius: BorderRadius::MAX,
             ..default()
         },
         BackgroundColor(theme.slot),
@@ -65,6 +67,7 @@ fn fill_node(bar: &Bar) -> Node {
         bottom: px(0),
         width: percent(100),
         height: percent(100),
+        border_radius: BorderRadius::MAX,
         ..default()
     };
     if bar.vertical {

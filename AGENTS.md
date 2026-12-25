@@ -756,6 +756,9 @@ relative path.
   condition), item icons, item slots, bars and tooltips. Build new UI from these,
   in the feature's own module. F10 opens a gallery of the widgets in dev
   builds (`crates/defaria_client/src/ui/gallery.rs`), for working on how they look.
+  `ui/scale.rs` sizes it all to the window (`UiScale`), so lay screens out
+  in at least 1280×720 of the UI's pixels, and turn window positions into
+  the UI's before comparing them (`UiPointer::position` does).
 - `crates/defaria_client/src/input.rs` (and `input/`): the local player's
   keys and mouse as its intents: `movement` (WASD, jump, sneak, sprint,
   double-tap to fly, N to fly through blocks, into `Controls`), `using` (right click into a
@@ -987,7 +990,8 @@ relative path.
   out and counted in the `SoundLog` as it starts.
   `crates/defaria_client/src/settings.rs` is the
   player's settings (`defaria_core::settings`, `settings.json5` in the
-  data folder), with the volume and the music's on the pause menu.
+  data folder), with the volume, the music's and the interface's size
+  on the pause menu.
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.
 - `crates/defaria_client/src/hand.rs` (and `hand/mesh.rs`): the local
   player's hand in first person and what it holds (a block's model, an

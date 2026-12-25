@@ -204,6 +204,7 @@ fn spawn_hotbar(mut commands: Commands, theme: Res<UiTheme>) {
                 Node {
                     column_gap: px(theme.slot_gap),
                     padding: UiRect::all(px(theme.slot_gap)),
+                    border_radius: BorderRadius::MAX,
                     ..default()
                 },
                 BackgroundColor(theme.backdrop),

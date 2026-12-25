@@ -122,11 +122,12 @@ fn notice(theme: &UiTheme, text: &NoticeText) -> impl Bundle {
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             padding: UiRect::axes(px(theme.panel_padding), px(theme.panel_padding / 2.0)),
-            border: UiRect::all(px(1)),
+            border: UiRect::all(px(theme.panel_edge)),
+            border_radius: BorderRadius::all(px(theme.panel_radius)),
             ..default()
         },
         BackgroundColor(theme.panel),
-        BorderColor::all(theme.progress),
+        BorderColor::all(theme.slot_selected),
         Pickable::IGNORE,
         children![
             (

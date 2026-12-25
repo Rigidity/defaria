@@ -313,6 +313,7 @@ fn distance_text(blocks: f32) -> String {
 pub fn place_in_the_world(
     cameras: Query<(Entity, &Camera), With<EyeView>>,
     transforms: TransformHelper,
+    scale: Res<UiScale>,
     mut markers: Query<(&InWorld, &mut UiTransform, &mut Visibility)>,
     children: Query<&Children>,
     mut texts: Query<&mut Text>,
@@ -327,13 +328,14 @@ pub fn place_in_the_world(
         return;
     };
     let eye = view.translation();
-    let middle = camera.logical_viewport_size().unwrap_or_default() / 2.0;
+    // The camera answers in the window's pixels, and nodes go by the UI's.
+    let middle = camera.logical_viewport_size().unwrap_or_default() / scale.0 / 2.0;
     for (marker, mut transform, mut visibility) in &mut markers {
         let far = marker.at.distance(eye);
         let seen = (far >= NEAREST)
             .then(|| camera.world_to_viewport(&view, marker.at).ok())
             .flatten();
-        let Some(at) = seen else {
+        let Some(at) = seen.map(|at| at / scale.0) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };

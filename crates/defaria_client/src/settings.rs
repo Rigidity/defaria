@@ -1,7 +1,8 @@
 //! The player's settings (`defaria_core::settings`), read from the data
 //! folder as the game starts and written back whenever they change, and
-//! the controls that change them: the volume, the music's, distant land
-//! and what's on or off ([`ToggleButton`]), on the pause menu.
+//! the controls that change them: the volume, the music's, distant land,
+//! the interface's size and what's on or off ([`ToggleButton`]), on the
+//! pause menu.
 
 use bevy::{
     picking::{events::PointerClick, pointer::PointerButton},
@@ -9,7 +10,11 @@ use bevy::{
 };
 
 use crate::ui::{UiTheme, button};
-use defaria_core::{far::MAX_LEVELS, save::DataFolder, settings::Settings};
+use defaria_core::{
+    far::MAX_LEVELS,
+    save::DataFolder,
+    settings::{InterfaceSize, Settings},
+};
 
 /// How much each press of the volume buttons changes it.
 pub const VOLUME_STEP: f32 = 0.1;
@@ -21,6 +26,7 @@ impl Plugin for SettingsPlugin {
         app.register_type::<VolumeLabel>()
             .register_type::<MusicLabel>()
             .register_type::<DistantLandLabel>()
+            .register_type::<InterfaceSizeLabel>()
             .register_type::<ToggleButton>()
             .register_type::<PlayerSettings>()
             .init_resource::<PlayerSettings>()
@@ -32,6 +38,7 @@ impl Plugin for SettingsPlugin {
                     show_the_volume,
                     show_the_music,
                     show_distant_land,
+                    show_interface_size,
                     show_toggles,
                 )
                     .run_if(resource_changed::<PlayerSettings>),
@@ -58,6 +65,11 @@ pub struct MusicLabel;
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct DistantLandLabel;
+
+/// The text showing how big the interface is.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct InterfaceSizeLabel;
 
 /// The button of a setting that's on or off, which it shows and turns.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,6 +216,24 @@ pub fn distant_land_text(levels: u8) -> String {
     }
 }
 
+/// A row of how big the interface is, with buttons for smaller and
+/// bigger, for a menu.
+pub fn interface_size_row(panel: &mut ChildSpawnerCommands, theme: &UiTheme, size: InterfaceSize) {
+    let label = (InterfaceSizeLabel, Text::new(interface_size_text(size)));
+    let names = ["Smaller interface", "Bigger interface"];
+    stepper_row(panel, theme, names, label, step_interface_size);
+}
+
+/// The interface's size as the pause menu shows it: `Interface large`.
+pub fn interface_size_text(size: InterfaceSize) -> String {
+    let size = match size {
+        InterfaceSize::Small => "small",
+        InterfaceSize::Medium => "medium",
+        InterfaceSize::Large => "large",
+    };
+    format!("Interface {size}")
+}
+
 /// Every setting that's on or off, as buttons two to a row, so they stay
 /// short enough for a small window.
 pub fn toggle_rows(panel: &mut ChildSpawnerCommands, theme: &UiTheme, settings: &Settings) {
@@ -308,6 +338,22 @@ fn show_distant_land(
     }
 }
 
+fn step_interface_size(settings: &mut Settings, steps: i32) {
+    let all = InterfaceSize::ALL;
+    let at = all.iter().position(|&size| size == settings.interface_size);
+    let to = at.unwrap_or_default() as i32 + steps;
+    settings.interface_size = all[to.clamp(0, all.len() as i32 - 1) as usize];
+}
+
+fn show_interface_size(
+    settings: Res<PlayerSettings>,
+    mut labels: Query<&mut Text, With<InterfaceSizeLabel>>,
+) {
+    for mut text in &mut labels {
+        text.0 = interface_size_text(settings.0.interface_size);
+    }
+}
+
 fn show_toggles(
     settings: Res<PlayerSettings>,
     buttons: Query<(&ToggleButton, &Children)>,
@@ -362,6 +408,7 @@ mod tests {
                 volume_row(panel, &UiTheme::default(), 0.8);
                 music_row(panel, &UiTheme::default(), 0.5);
                 distant_land_row(panel, &UiTheme::default(), 0);
+                interface_size_row(panel, &UiTheme::default(), InterfaceSize::Large);
                 toggle_rows(panel, &UiTheme::default(), &Settings::default());
             });
         app.update();
@@ -438,6 +485,26 @@ mod tests {
         assert_eq!(music(&app), 0.0);
         let mut label = app.world_mut().query_filtered::<&Text, With<MusicLabel>>();
         assert_eq!(label.single(app.world()).unwrap().0, "Music off");
+
+        // The interface's size, smaller and back, and no further.
+        let smaller = named(&mut app, "Smaller interface");
+        let bigger = named(&mut app, "Bigger interface");
+        let sizes = [
+            (bigger, InterfaceSize::Large),
+            (smaller, InterfaceSize::Medium),
+            (smaller, InterfaceSize::Small),
+            (smaller, InterfaceSize::Small),
+            (bigger, InterfaceSize::Medium),
+        ];
+        for (button, size) in sizes {
+            click(&mut app, button, PointerButton::Primary);
+            let settings = app.world().resource::<PlayerSettings>();
+            assert_eq!(settings.0.interface_size, size);
+        }
+        let mut label = app
+            .world_mut()
+            .query_filtered::<&Text, With<InterfaceSizeLabel>>();
+        assert_eq!(label.single(app.world()).unwrap().0, "Interface medium");
 
         // Each toggle turns its own setting, and says so.
         for toggle in ToggleButton::ALL {

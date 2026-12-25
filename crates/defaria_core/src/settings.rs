@@ -39,6 +39,8 @@ pub struct Settings {
     /// Whether mining a block that what's in hand can't damage switches to
     /// the first item in the hotbar that can (see [`crate::mining`]).
     pub switch_tools: bool,
+    /// How big the interface is.
+    pub interface_size: InterfaceSize,
     /// Whether the HUD shows the frames drawn a second.
     pub show_frame_rate: bool,
     /// Whether the HUD shows where the player is, as the voxel its feet
@@ -57,6 +59,23 @@ pub struct Settings {
     pub bindings: Bindings,
 }
 
+/// How big the interface is: it grows with the window, to a share of what
+/// fits in it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+#[serde(rename_all = "snake_case")]
+pub enum InterfaceSize {
+    /// As big as fits.
+    #[default]
+    Large,
+    Medium,
+    Small,
+}
+
+impl InterfaceSize {
+    /// The sizes, smallest first.
+    pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+}
+
 /// The render distances a player may pick, in chunks.
 pub const RENDER_DISTANCES: std::ops::RangeInclusive<i32> = 6..=48;
 /// The simulation distances a player may pick, in chunks.
@@ -71,6 +90,7 @@ impl Default for Settings {
             render_distance: crate::streaming::StreamingSettings::default().surface,
             simulation_distance: crate::streaming::StreamingSettings::default().simulation,
             switch_tools: true,
+            interface_size: InterfaceSize::default(),
             show_frame_rate: false,
             show_coordinates: true,
             show_direction: true,
@@ -169,6 +189,7 @@ impl Settings {
             music: level(self.music, defaults.music),
             distant_land: self.distant_land.min(crate::far::MAX_LEVELS),
             switch_tools: self.switch_tools,
+            interface_size: self.interface_size,
             show_frame_rate: self.show_frame_rate,
             show_coordinates: self.show_coordinates,
             show_direction: self.show_direction,
@@ -201,6 +222,7 @@ mod tests {
             music: 0.1,
             distant_land: 2,
             switch_tools: false,
+            interface_size: InterfaceSize::Small,
             show_frame_rate: true,
             show_coordinates: false,
             show_direction: false,

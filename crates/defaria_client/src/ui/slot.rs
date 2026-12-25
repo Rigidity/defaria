@@ -1,17 +1,18 @@
-//! The item slot widget: a framed square showing an item's icon and, for
-//! more than one, how many in its corner. A fluid container's slot also
-//! shows how full it is, in a gauge down its left edge in the fluid's
-//! color, and says what it holds in its tooltip. A tool that wears says how
-//! much is left in its tooltip, and once worn shows it in a bar along its
-//! bottom, green to red. An item with a `bar` (`content::ItemBar`) shows the
-//! number of its data it's for in one there too, above that, and in its
-//! tooltip. The pointer can hover it (a
+//! The item slot widget: a circle showing an item's icon and, for more
+//! than one, how many in its corner. Rings around its edge, filled
+//! clockwise from the top, show numbers of the item's ([`SlotRing`]), one
+//! inside another when it has several: how much is left of a tool that's
+//! worn, green to red; the number of its data an item with a `bar`
+//! (`content::ItemBar`) shows; and how full a fluid container is, in the
+//! fluid's color. The tooltip says them too. The pointer can hover it (a
 //! lighter frame, and the item's name as a tooltip) and click it. A
-//! selected slot has a gold frame.
+//! selected slot has an amber frame with a moon on it.
 //!
 //! Slots don't know what clicking them means: whoever spawns one observes
 //! picking's events on it (such as `PointerPress`) and sets its
 //! [`ItemSlot`].
+
+use std::f32::consts::TAU;
 
 use bevy::{picking::hover::Hovered, prelude::*};
 
@@ -32,7 +33,7 @@ impl Plugin for SlotPlugin {
             .register_type::<OwnTooltip>()
             .add_systems(
                 PostUpdate,
-                (show_slot_items, show_slot_numbers, style_slots)
+                (show_slot_items, show_slot_rings, style_slots)
                     .before(show_icons)
                     .in_set(UiWidgetSystems),
             );
@@ -100,10 +101,11 @@ impl SlotFluid {
         )
     }
 
-    /// The gauge's color: the fluid's, a little lighter, so it stands out
-    /// on the gauge's dark track in a small slot.
+    /// The ring's color: the fluid's hue, light enough to stand out on
+    /// the ring's dark track.
     fn color(self, content: &Content) -> Color {
-        fluid_color(content, self.fluid).lighter(0.15)
+        let color = Hsla::from(fluid_color(content, self.fluid));
+        color.with_lightness(color.lightness.max(0.55)).into()
     }
 }
 
@@ -132,19 +134,24 @@ struct SlotIcon;
 #[derive(Component, Debug, Clone, Copy)]
 struct SlotCount;
 
-/// The empty part of a fluid gauge: dark, so any fluid's color shows on
-/// it, over the sky or the ground.
-const GAUGE_TRACK: Color = Color::srgba(0.0, 0.0, 0.0, 0.6);
-
-/// The durability bar along a worn tool's [`ItemSlot`]'s bottom.
+/// The moon on a selected [`ItemSlot`]'s frame.
 #[derive(Component, Debug, Clone, Copy)]
-struct SlotWear;
+struct SlotMoon;
 
-/// How much of a [`SlotWear`] is filled: what's left.
-#[derive(Component, Debug, Clone, Copy)]
-struct SlotWearFill;
+/// A ring around an [`ItemSlot`]'s edge, hidden until there's something to
+/// show. In the order they go, from the slot's edge inward: a slot that
+/// shows several has them side by side.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+enum SlotRing {
+    /// How much is left of a tool that's worn.
+    Wear,
+    /// A number of its item's data ([`ItemBar`]).
+    Number,
+    /// How full a fluid container is.
+    Fluid,
+}
 
-/// A durability bar's color: green when new, through yellow, to red.
+/// A worn tool's ring's color: green when new, through yellow, to red.
 pub fn wear_color(durability: Durability) -> Color {
     let hue = durability.fraction().clamp(0.0, 1.0) * 120.0;
     Color::hsl(hue, 0.8, 0.45)
@@ -155,15 +162,6 @@ pub fn durability_text(durability: Durability) -> String {
     let (left, most) = durability.uses();
     format!("Durability: {left} of {most}")
 }
-
-/// The bar along an [`ItemSlot`]'s bottom for a number in its item's data,
-/// above the [`SlotWear`] when that shows.
-#[derive(Component, Debug, Clone, Copy)]
-struct SlotNumber;
-
-/// How much of a [`SlotNumber`] is filled.
-#[derive(Component, Debug, Clone, Copy)]
-struct SlotNumberFill;
 
 /// The number of its data that `stack`'s item shows a bar of, if it has
 /// one.
@@ -182,15 +180,6 @@ pub fn bar_text(bar: &ItemBar, number: f32) -> String {
     };
     format!("{}: {} of {}", bar.name, short(number), short(bar.max))
 }
-
-/// The fluid gauge down an [`ItemSlot`]'s left edge, shown for a fluid
-/// container.
-#[derive(Component, Debug, Clone, Copy)]
-struct SlotGauge;
-
-/// How far up a [`SlotGauge`] is filled.
-#[derive(Component, Debug, Clone, Copy)]
-struct SlotGaugeFill;
 
 /// Text showing how many: nothing for one or none, and short for big numbers
 /// (`12k`, `4.1M`), to fit a slot's corner.
@@ -220,6 +209,7 @@ pub fn item_slot(theme: &UiTheme, slot: ItemSlot) -> impl Bundle {
             width: px(theme.slot_size),
             height: px(theme.slot_size),
             border: UiRect::all(px(theme.slot_border)),
+            border_radius: BorderRadius::MAX,
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
             ..default()
@@ -249,103 +239,83 @@ pub fn item_slot(theme: &UiTheme, slot: ItemSlot) -> impl Bundle {
                 },
                 Node {
                     position_type: PositionType::Absolute,
-                    right: px(2),
-                    bottom: px(0),
+                    right: px(0),
+                    bottom: px(-theme.slot_border),
                     ..default()
                 },
+                // Over the rings, which it's in the corner of.
+                ZIndex(1),
                 Pickable::IGNORE,
             ),
-            (
-                SlotGauge,
-                Node {
-                    display: Display::None,
-                    position_type: PositionType::Absolute,
-                    left: px(1),
-                    top: px(4),
-                    bottom: px(4),
-                    width: px(4),
-                    ..default()
-                },
-                BackgroundColor(GAUGE_TRACK),
-                Pickable::IGNORE,
-                children![(
-                    SlotGaugeFill,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(0),
-                        bottom: px(0),
-                        width: percent(100),
-                        height: percent(0),
-                        ..default()
-                    },
-                    BackgroundColor(Color::NONE),
-                    Pickable::IGNORE,
-                )],
-            ),
-            slot_bar(SlotWear, SlotWearFill),
-            slot_bar(SlotNumber, SlotNumberFill),
+            slot_ring(SlotRing::Wear),
+            slot_ring(SlotRing::Number),
+            slot_ring(SlotRing::Fluid),
+            slot_moon(theme),
         ],
     )
 }
 
-/// A bar along a slot's bottom, hidden until there's something to show:
-/// `track`, and the part of it that's filled, `fill`.
-fn slot_bar(track: impl Component, fill: impl Component) -> impl Bundle {
+/// One of a slot's rings, hidden.
+fn slot_ring(ring: SlotRing) -> impl Bundle {
     (
-        track,
+        ring,
         Node {
             display: Display::None,
             position_type: PositionType::Absolute,
-            left: px(4),
-            right: px(4),
-            bottom: px(2),
-            height: px(3),
+            border_radius: BorderRadius::MAX,
             ..default()
         },
-        BackgroundColor(GAUGE_TRACK),
+        BorderGradient::default(),
         Pickable::IGNORE,
-        children![(
-            fill,
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0),
-                top: px(0),
-                bottom: px(0),
-                width: percent(100),
-                ..default()
-            },
-            BackgroundColor(Color::NONE),
-            Pickable::IGNORE,
-        )],
     )
 }
 
-/// Passes each changed slot's item to its icon, count, gauge, durability
-/// bar and tooltip.
+/// The moon a selected slot has on its frame, up and to the right, hidden.
+fn slot_moon(theme: &UiTheme) -> impl Bundle {
+    // Within the slot, so a scrolled list doesn't cut it off.
+    let at = px(-theme.slot_border);
+    (
+        SlotMoon,
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            right: at,
+            top: at,
+            width: px(theme.moon),
+            height: px(theme.moon),
+            border: UiRect::all(px(theme.slot_border)),
+            border_radius: BorderRadius::MAX,
+            ..default()
+        },
+        BackgroundColor(theme.slot_selected),
+        BorderColor::all(theme.panel),
+        ZIndex(1),
+        Pickable::IGNORE,
+    )
+}
+
+/// A ring's border, `fraction` of the way around from the top in `color`
+/// and the rest in `track`.
+fn ring_gradient(fraction: f32, color: Color, track: Color) -> BorderGradient {
+    let end = fraction.clamp(0.0, 1.0) * TAU;
+    ConicGradient::new(
+        UiPosition::CENTER,
+        vec![
+            AngularColorStop::new(color, 0.0),
+            AngularColorStop::new(color, end),
+            AngularColorStop::new(track, end),
+            AngularColorStop::new(track, TAU),
+        ],
+    )
+    .into()
+}
+
+/// Passes each changed slot's item to its icon, count and tooltip.
 fn show_slot_items(
     content: Res<Content>,
     mut slots: Query<(&ItemSlot, &Children, &mut Tooltip, Has<OwnTooltip>), Changed<ItemSlot>>,
     mut icons: Query<&mut ItemIcon, With<SlotIcon>>,
     mut counts: Query<&mut Text, With<SlotCount>>,
-    mut gauges: Query<
-        (&mut Node, &Children),
-        (
-            With<SlotGauge>,
-            Without<SlotGaugeFill>,
-            Without<SlotWear>,
-            Without<SlotWearFill>,
-        ),
-    >,
-    mut fills: Query<
-        (&mut Node, &mut BackgroundColor),
-        (
-            With<SlotGaugeFill>,
-            Without<SlotWear>,
-            Without<SlotWearFill>,
-        ),
-    >,
-    mut wears: Query<(&mut Node, &Children), (With<SlotWear>, Without<SlotWearFill>)>,
-    mut wear_fills: Query<(&mut Node, &mut BackgroundColor), With<SlotWearFill>>,
 ) {
     for (slot, children, mut tooltip, own) in &mut slots {
         // Its name, property values and description.
@@ -365,8 +335,7 @@ fn show_slot_items(
                 text.push_str(&format!(" · weight limit {weight}"));
             }
         }
-        let durability = slot.durability.filter(|_| slot.item.is_some());
-        if let Some(durability) = durability {
+        if let Some(durability) = slot.durability.filter(|_| slot.item.is_some()) {
             text = format!("{text}\n{}", durability_text(durability));
         }
         if let Some((bar, number)) = shown_number(&content, slot) {
@@ -376,43 +345,6 @@ fn show_slot_items(
             tooltip.0 = text;
         }
         for &child in children {
-            if let Ok((mut node, gauge)) = gauges.get_mut(child) {
-                let fluid = slot.fluid.filter(|_| slot.item.is_some());
-                let display = if fluid.is_some() {
-                    Display::Flex
-                } else {
-                    Display::None
-                };
-                if node.display != display {
-                    node.display = display;
-                }
-                for &fill in gauge {
-                    if let (Some(fluid), Ok((mut node, mut color))) = (fluid, fills.get_mut(fill)) {
-                        node.height = percent(fluid.fraction() * 100.0);
-                        color.set_if_neq(BackgroundColor(fluid.color(&content)));
-                    }
-                }
-            }
-            if let Ok((mut node, bar)) = wears.get_mut(child) {
-                // Only once it's worn, as a new tool needs no bar.
-                let worn = durability.filter(|durability| durability.is_worn());
-                let display = if worn.is_some() {
-                    Display::Flex
-                } else {
-                    Display::None
-                };
-                if node.display != display {
-                    node.display = display;
-                }
-                for &fill in bar {
-                    if let (Some(worn), Ok((mut node, mut color))) =
-                        (worn, wear_fills.get_mut(fill))
-                    {
-                        node.width = percent(worn.fraction() * 100.0);
-                        color.set_if_neq(BackgroundColor(wear_color(worn)));
-                    }
-                }
-            }
             if let Ok(mut icon) = icons.get_mut(child) {
                 icon.set_if_neq(ItemIcon(slot.item));
             }
@@ -437,52 +369,80 @@ fn shown_number<'a>(content: &'a Content, slot: &ItemSlot) -> Option<(&'a ItemBa
     Some((bar, slot.number?))
 }
 
-/// Shows each changed slot's number, if its item has a bar for one.
-fn show_slot_numbers(
-    content: Res<Content>,
-    slots: Query<(&ItemSlot, &Children), Changed<ItemSlot>>,
-    mut bars: Query<(&mut Node, &Children), (With<SlotNumber>, Without<SlotNumberFill>)>,
-    mut fills: Query<(&mut Node, &mut BackgroundColor), With<SlotNumberFill>>,
-) {
-    for (slot, children) in &slots {
-        let shown = shown_number(&content, slot);
-        let worn = slot
-            .durability
-            .is_some_and(|durability| durability.is_worn());
-        for &child in children {
-            let Ok((mut node, bar)) = bars.get_mut(child) else {
-                continue;
-            };
-            let display = if shown.is_some() {
-                Display::Flex
-            } else {
-                Display::None
-            };
-            let bottom = px(if worn { 6 } else { 2 });
-            if (node.display, node.bottom) != (display, bottom) {
-                (node.display, node.bottom) = (display, bottom);
+impl SlotRing {
+    /// How far around this ring of `slot`'s goes, and in what color, if
+    /// it shows.
+    fn shown(self, content: &Content, slot: &ItemSlot) -> Option<(f32, Color)> {
+        slot.item?;
+        match self {
+            // Only once it's worn, as a new tool needs none.
+            Self::Wear => (slot.durability)
+                .filter(|durability| durability.is_worn())
+                .map(|worn| (worn.fraction(), wear_color(worn))),
+            Self::Number => {
+                shown_number(content, slot).map(|(bar, number)| (number / bar.max, bar.color))
             }
-            let Some((shown, number)) = shown else {
-                continue;
-            };
-            for &fill in bar {
-                if let Ok((mut node, mut color)) = fills.get_mut(fill) {
-                    node.width = percent((number / shown.max).clamp(0.0, 1.0) * 100.0);
-                    color.set_if_neq(BackgroundColor(shown.color));
-                }
-            }
+            Self::Fluid => (slot.fluid).map(|fluid| (fluid.fraction(), fluid.color(content))),
         }
     }
 }
 
-/// The frame color (gold when selected, light while hovered), and the
-/// icon: faded while dimmed, and invisible with no item.
+/// Shows each changed slot's rings, the first at its edge and each other
+/// just inside the one before.
+fn show_slot_rings(
+    content: Res<Content>,
+    theme: Res<UiTheme>,
+    slots: Query<(&ItemSlot, &Children), Changed<ItemSlot>>,
+    mut rings: Query<(&SlotRing, &mut Node, &mut BorderGradient)>,
+) {
+    for (slot, children) in &slots {
+        // Over the slot's frame, which children are placed inside.
+        let mut inset = -theme.slot_border;
+        for &child in children {
+            let Ok((ring, mut node, mut gradient)) = rings.get_mut(child) else {
+                continue;
+            };
+            let Some((fraction, color)) = ring.shown(&content, slot) else {
+                if node.display != Display::None {
+                    node.display = Display::None;
+                }
+                continue;
+            };
+            let wanted = Node {
+                display: Display::Flex,
+                position_type: PositionType::Absolute,
+                left: px(inset),
+                right: px(inset),
+                top: px(inset),
+                bottom: px(inset),
+                border: UiRect::all(px(theme.ring)),
+                border_radius: BorderRadius::MAX,
+                ..default()
+            };
+            if *node != wanted {
+                *node = wanted;
+            }
+            gradient.set_if_neq(ring_gradient(fraction, color, theme.ring_track));
+            inset += theme.ring;
+        }
+    }
+}
+
+/// The frame and what's in it (amber with a moon when selected, light
+/// while hovered), and the icon: faded while dimmed, and invisible with no item.
 fn style_slots(
     theme: Res<UiTheme>,
-    mut slots: Query<(&ItemSlot, &Hovered, &mut BorderColor, &Children)>,
+    mut slots: Query<(
+        &ItemSlot,
+        &Hovered,
+        &mut BorderColor,
+        &mut BackgroundColor,
+        &Children,
+    )>,
     mut icons: Query<&mut ImageNode, With<SlotIcon>>,
+    mut moons: Query<&mut Node, With<SlotMoon>>,
 ) {
-    for (slot, hovered, mut border, children) in &mut slots {
+    for (slot, hovered, mut border, mut background, children) in &mut slots {
         // No item: nothing at all. An image node without an image draws a
         // white box, so it has to be see-through.
         let tint = match (slot.item, slot.dimmed || slot.faded) {
@@ -496,15 +456,26 @@ fn style_slots(
             {
                 icon.color = tint;
             }
+            let moon = if slot.selected {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            if let Ok(mut node) = moons.get_mut(child)
+                && node.display != moon
+            {
+                node.display = moon;
+            }
         }
-        let color = if slot.selected {
-            theme.slot_selected
+        let (edge, fill) = if slot.selected {
+            (theme.slot_selected, theme.slot_selected_fill)
         } else if hovered.get() {
-            theme.slot_hovered
+            (theme.slot_hovered, theme.button_hovered)
         } else {
-            theme.slot_edge
+            (theme.slot_edge, theme.slot)
         };
-        border.set_if_neq(BorderColor::all(color));
+        border.set_if_neq(BorderColor::all(edge));
+        background.set_if_neq(BackgroundColor(fill));
     }
 }
 
@@ -617,17 +588,23 @@ mod tests {
             *app.world().get::<BorderColor>(slot).unwrap(),
             BorderColor::all(theme.slot_selected)
         );
+        let moon = |app: &mut App| {
+            let mut moons = app.world_mut().query_filtered::<&Node, With<SlotMoon>>();
+            moons.single(app.world()).unwrap().display
+        };
+        assert_eq!(moon(&mut app), Display::Flex);
         app.world_mut().get_mut::<ItemSlot>(slot).unwrap().selected = false;
         app.update();
         assert_eq!(
             *app.world().get::<BorderColor>(slot).unwrap(),
             BorderColor::all(theme.slot_hovered)
         );
+        assert_eq!(moon(&mut app), Display::None);
     }
 }
 
 #[cfg(test)]
-mod gauge_tests {
+mod ring_tests {
     use super::super::icon::{IconPlugin, ItemIcons};
     use super::*;
     use defaria_core::{
@@ -635,7 +612,30 @@ mod gauge_tests {
         content::{block, fixture},
     };
 
-    /// A fluid container's slot shows a gauge filled as far as it's full,
+    /// Where `slot`'s `ring` is, in from the slot's edge, how far around
+    /// it goes and in what color, if it shows.
+    fn ring_of(app: &App, slot: Entity, ring: SlotRing) -> Option<(f32, f32, Color)> {
+        let world = app.world();
+        let children = world.get::<Children>(slot).unwrap();
+        let entity = (children.iter())
+            .find(|&child| world.get::<SlotRing>(child) == Some(&ring))
+            .unwrap();
+        let node = world.get::<Node>(entity).unwrap();
+        if node.display == Display::None {
+            return None;
+        }
+        let Val::Px(left) = node.left else {
+            panic!("placed in pixels");
+        };
+        let Gradient::Conic(gradient) = &world.get::<BorderGradient>(entity).unwrap().0[0] else {
+            panic!("drawn around the slot");
+        };
+        let filled = gradient.stops[1];
+        let edge = UiTheme::default().slot_border;
+        Some((left + edge, filled.angle.unwrap() / TAU, filled.color))
+    }
+
+    /// A fluid container's slot shows a ring as far around as it's full,
     /// and says what it holds in its tooltip; other items show none.
     #[test]
     fn a_containers_slot_shows_its_fluid() {
@@ -651,10 +651,8 @@ mod gauge_tests {
             .spawn(item_slot(&theme, ItemSlot::item(bucket)))
             .id();
         app.update();
-        let gauge = app.world().get::<Children>(slot).unwrap()[2];
-        let fill = app.world().get::<Children>(gauge).unwrap()[0];
-        let shown = |app: &App| app.world().get::<Node>(gauge).unwrap().display;
-        assert_eq!(shown(&app), Display::None);
+        let shown = |app: &App| ring_of(app, slot, SlotRing::Fluid);
+        assert_eq!(shown(&app), None);
         assert_eq!(app.world().get::<Tooltip>(slot).unwrap().0, "Bucket");
 
         app.world_mut().get_mut::<ItemSlot>(slot).unwrap().fluid = Some(SlotFluid {
@@ -663,8 +661,7 @@ mod gauge_tests {
             capacity: 1000,
         });
         app.update();
-        assert_eq!(shown(&app), Display::Flex);
-        assert_eq!(app.world().get::<Node>(fill).unwrap().height, percent(50));
+        assert_eq!(shown(&app).unwrap().1, 0.5);
         assert_eq!(
             app.world().get::<Tooltip>(slot).unwrap().0,
             "Bucket\nWater: 500 L of 1,000 L"
@@ -672,7 +669,7 @@ mod gauge_tests {
 
         app.world_mut().get_mut::<ItemSlot>(slot).unwrap().fluid = None;
         app.update();
-        assert_eq!(shown(&app), Display::None);
+        assert_eq!(shown(&app), None);
         assert_eq!(app.world().get::<Tooltip>(slot).unwrap().0, "Bucket");
     }
 
@@ -729,8 +726,8 @@ mod gauge_tests {
         );
     }
 
-    /// A tool that wears says how much is left, and once worn shows a bar
-    /// of it along its bottom, shorter and redder as it wears.
+    /// A tool that wears says how much is left, and once worn shows a ring
+    /// of it, shorter and redder as it wears.
     #[test]
     fn a_tools_slot_shows_its_durability() {
         let mut app = App::new();
@@ -744,9 +741,7 @@ mod gauge_tests {
             .world_mut()
             .spawn(item_slot(&theme, ItemSlot::item(pickaxe)))
             .id();
-        let bar = app.world().get::<Children>(slot).unwrap()[3];
-        let fill = app.world().get::<Children>(bar).unwrap()[0];
-        let shown = |app: &App| app.world().get::<Node>(bar).unwrap().display;
+        let shown = |app: &App| ring_of(app, slot, SlotRing::Wear);
         let tooltip = |app: &App| app.world().get::<Tooltip>(slot).unwrap().0.clone();
         let set = |app: &mut App, left: u32| {
             app.world_mut()
@@ -758,37 +753,36 @@ mod gauge_tests {
             });
             app.update();
         };
-        // New: said, but no bar.
+        // New: said, but no ring.
         set(&mut app, 200);
-        assert_eq!(shown(&app), Display::None);
+        assert_eq!(shown(&app), None);
         assert!(
             tooltip(&app).ends_with("\nDurability: 200 of 200"),
             "{}",
             tooltip(&app)
         );
         set(&mut app, 150);
-        assert_eq!(shown(&app), Display::Flex);
-        assert_eq!(app.world().get::<Node>(fill).unwrap().width, percent(75));
-        let healthy = app.world().get::<BackgroundColor>(fill).unwrap().0;
+        let (_, left, healthy) = shown(&app).unwrap();
+        assert_eq!(left, 0.75);
         set(&mut app, 10);
-        assert_eq!(app.world().get::<Node>(fill).unwrap().width, percent(5));
-        let worn = app.world().get::<BackgroundColor>(fill).unwrap().0;
+        let (_, left, worn) = shown(&app).unwrap();
+        assert!((left - 0.05).abs() < 1e-6, "{left}");
         // Greener when healthy, redder when worn.
         let (healthy, worn) = (healthy.to_srgba(), worn.to_srgba());
         assert!(healthy.green > worn.green && worn.red > healthy.red);
         assert!(tooltip(&app).ends_with("\nDurability: 10 of 200"));
-        // Not a tool any more: no bar, no line.
+        // Not a tool any more: no ring, no line.
         app.world_mut()
             .get_mut::<ItemSlot>(slot)
             .unwrap()
             .durability = None;
         app.update();
-        assert_eq!(shown(&app), Display::None);
+        assert_eq!(shown(&app), None);
         assert!(!tooltip(&app).contains("Durability"));
     }
 
-    /// An item with a bar shows its number of the copy's data in it and in
-    /// the tooltip, clear of a worn tool's.
+    /// An item with a bar shows its number of the copy's data in a ring
+    /// and in the tooltip, inside a worn tool's.
     #[test]
     fn a_slot_shows_its_items_number() {
         let mut app = App::new();
@@ -821,24 +815,20 @@ mod gauge_tests {
                 ..ItemSlot::item(lamp)
             };
             app.update();
-            let bar = app.world().get::<Children>(slot).unwrap()[4];
-            let fill = app.world().get::<Children>(bar).unwrap()[0];
-            let node = app.world().get::<Node>(bar).unwrap();
             (
-                (node.display != Display::None).then_some(node.bottom),
-                app.world().get::<Node>(fill).unwrap().width,
+                ring_of(&app, slot, SlotRing::Number).map(|(at, filled, _)| (at, filled)),
                 app.world().get::<Tooltip>(slot).unwrap().0.clone(),
             )
         };
         assert_eq!(show(None, None).0, None);
-        let (at, width, tooltip) = show(Some(62.5), None);
-        assert_eq!((at, width), (Some(px(2)), percent(62.5)));
+        let (ring, tooltip) = show(Some(62.5), None);
+        assert_eq!(ring, Some((0.0, 0.625)));
         assert!(tooltip.ends_with("\nCharge: 62.5 of 100"), "{tooltip}");
         // More than it's full at fills it.
-        assert_eq!(show(Some(250.0), None).1, percent(100));
-        assert_eq!(show(Some(-3.0), None).1, percent(0));
+        assert_eq!(show(Some(250.0), None).0, Some((0.0, 1.0)));
+        assert_eq!(show(Some(-3.0), None).0, Some((0.0, 0.0)));
         let worn = Durability { left: 1, most: 2 };
-        assert_eq!(show(Some(10.0), Some(worn)).0, Some(px(6)));
+        assert_eq!(show(Some(10.0), Some(worn)).0, Some((theme.ring, 0.1)));
         assert_eq!(show(None, Some(worn)).0, None);
     }
 }

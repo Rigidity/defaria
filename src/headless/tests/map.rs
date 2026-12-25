@@ -4,6 +4,7 @@
 
 use bevy::{math::DVec2, prelude::*};
 use defaria_client::{
+    fly_camera::EyeView,
     map::{
         WORLD_MAPS,
         draw::{HeldAtEdge, MapView, OnMap},
@@ -286,6 +287,50 @@ fn the_map_screen_is_dragged_and_zoomed() {
     // It's of this planet, so going to another closes it.
     go_to(&mut app, MASSES);
     assert_eq!(view(&mut app), None);
+}
+
+/// Where the interface is two of the window's pixels to each of its own,
+/// the land still goes with the pointer, and a waypoint in the world is
+/// still over its place.
+#[test]
+fn the_map_goes_by_the_interfaces_pixels() {
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    settle(&mut app);
+    let mut windows = app.world_mut().query::<&mut Window>();
+    let mut window = windows.single_mut(app.world_mut()).unwrap();
+    window.resolution.set_physical_resolution(2560, 1440);
+    run_more(
+        &mut app,
+        "camera 40.5 90 -12.5 0 0\nhold MouseLeft 1\nwait 2\nhold KeyP 1\nwait 3\n\
+         type Home\nwait 3\nhold Enter 1\nwait 3\ncamera 46.5 93 10.5 0 0\nwait 3",
+    );
+    assert_eq!(app.world().resource::<UiScale>().0, 2.0);
+    let mut markers = app.world_mut().query::<(&InWorld, &UiTransform)>();
+    let (marker, shown) = markers.single(app.world()).unwrap();
+    let (at, shown) = (marker.at, shown.translation);
+    let mut cameras =
+        (app.world_mut()).query_filtered::<(&Camera, &GlobalTransform), With<EyeView>>();
+    let (camera, eyes) = cameras.single(app.world()).unwrap();
+    let place = camera.world_to_viewport(eyes, at).unwrap() / 2.0;
+    assert_eq!(shown, Val2::px(place.x.round(), place.y.round()));
+    assert!(
+        place.distance(Vec2::ZERO) > 50.0,
+        "it's away from the corner"
+    );
+
+    let center = |app: &mut App| {
+        let mut views = (app.world_mut()).query_filtered::<&MapView, With<MapCanvas>>();
+        let view = views.single(app.world()).unwrap();
+        (view.center, f64::from(view.zoom))
+    };
+    run_more(&mut app, "hold KeyM 1\nwait 3\ncursor 500 300\nwait 2");
+    let (opened, zoom) = center(&mut app);
+    run_more(
+        &mut app,
+        "press MouseLeft\nwait 2\ncursor 600 340\nwait 2\nrelease MouseLeft\nwait 2",
+    );
+    let moved = (opened - center(&mut app).0) * zoom;
+    assert!(moved.abs_diff_eq(DVec2::new(50.0, 20.0), 0.01), "{moved}");
 }
 
 /// P marks where the player is; a click on the map marks the land there,

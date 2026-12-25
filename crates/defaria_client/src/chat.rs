@@ -336,12 +336,17 @@ fn show_lines(
     commands.entity(*column).despawn_related::<Children>();
     let count = if is_open { OPEN_LINES } else { RECENT_LINES };
     let start = log.lines.len().saturating_sub(count);
-    for (line, at) in log.lines.iter().skip(start) {
+    let last = log.lines.len().saturating_sub(1);
+    for (index, (line, at)) in log.lines.iter().enumerate().skip(start) {
         let color = line_color(&theme, line.kind);
+        // Together they're one box, round at its corners.
+        let round = |end: bool| px(if end { theme.row_radius } else { 0.0 });
+        let (top, bottom) = (round(index == start), round(index == last));
         commands.entity(*column).with_child((
             ShownLine { at: *at, color },
             Node {
-                padding: UiRect::axes(px(4), px(1)),
+                padding: UiRect::axes(px(8), px(1)),
+                border_radius: BorderRadius::new(top, top, bottom, bottom),
                 ..default()
             },
             BackgroundColor(theme.slot),

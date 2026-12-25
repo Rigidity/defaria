@@ -2,9 +2,10 @@
 //! (a screen, so the cursor's free); Escape again or **Resume** closes it,
 //! and **Main menu** leaves the world (the server saves it) for the main
 //! menu, or on a server **Disconnect** leaves it for the Multiplayer
-//! screen. It has the volume, the music's, distant land and what's on or
-//! off too (`settings`), and **Controls** opens the Controls screen in its place
-//! (`controls_screen`). The pause key (Escape unless rebound) opens it.
+//! screen. It has the volume, the music's, distant land, the interface's
+//! size and what's on or off too (`settings`), and **Controls** opens the
+//! Controls screen in its place (`controls_screen`). The pause key (Escape
+//! unless rebound) opens it.
 //!
 //! While it or the Controls screen is open the player is [`Paused`], which the server is told: a
 //! server in the game's own process pauses the game while every player
@@ -22,7 +23,9 @@ use crate::{
     input::actions::Actions,
     net::ToServer,
     session::GameState,
-    settings::{PlayerSettings, distant_land_row, music_row, toggle_rows, volume_row},
+    settings::{
+        PlayerSettings, distant_land_row, interface_size_row, music_row, toggle_rows, volume_row,
+    },
     ui::{UiScreen, UiTheme, button, playing, screen::CloseOnEscapeSystems, typing},
 };
 
@@ -130,7 +133,8 @@ pub fn spawn_pause_menu(
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Stretch,
                     padding: UiRect::all(px(theme.panel_padding)),
-                    border: UiRect::all(px(1)),
+                    border: UiRect::all(px(theme.panel_edge)),
+                    border_radius: BorderRadius::all(px(theme.panel_radius)),
                     row_gap: px(10),
                     min_width: px(220),
                     ..default()
@@ -154,6 +158,7 @@ pub fn spawn_pause_menu(
                 volume_row(panel, theme, settings.volume);
                 music_row(panel, theme, settings.music);
                 distant_land_row(panel, theme, settings.distant_land);
+                interface_size_row(panel, theme, settings.interface_size);
                 toggle_rows(panel, theme, settings);
                 panel
                     .spawn((Name::new("Controls"), button(theme, "Controls")))

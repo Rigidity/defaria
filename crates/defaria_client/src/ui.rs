@@ -1,6 +1,7 @@
 //! The UI toolkit: the pieces screens and the HUD are built from.
 //!
 //! - [`theme`]: the shared sizes and colors, [`UiTheme`].
+//! - [`scale`]: the UI growing with the window.
 //! - [`screen`]: the [`UiScreen`] marker on an open screen's root, which
 //!   takes the mouse and keyboard from the game, and the [`playing`] run
 //!   condition for gameplay input.
@@ -37,6 +38,7 @@ pub mod font;
 pub mod gallery;
 pub mod icon;
 pub mod pointer;
+pub mod scale;
 pub mod screen;
 pub mod scroll;
 pub mod slot;
@@ -75,6 +77,7 @@ impl Plugin for UiPlugin {
             )
             .add_plugins((
                 font::FontPlugin,
+                scale::ScalePlugin,
                 screen::ScreenPlugin,
                 pointer::PointerPlugin,
                 bar::BarPlugin,

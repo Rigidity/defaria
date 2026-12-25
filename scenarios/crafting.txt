@@ -12,7 +12,7 @@ hold KeyE 1                      # open the inventory
 wait 3
 screenshot target/scenarios/crafting/0-recipes.png
 wait 1
-cursor 575 205                   # hover the stone pickaxe
+cursor 695 173                   # hover the stone pickaxe
 wait 3
 screenshot target/scenarios/crafting/1-hover.png
 wait 1

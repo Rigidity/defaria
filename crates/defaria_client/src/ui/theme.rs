@@ -16,6 +16,16 @@ pub struct UiTheme {
     /// Space between neighbouring slots.
     pub slot_gap: f32,
     pub panel_padding: f32,
+    /// How round a panel's corners are, and how thick its frame.
+    pub panel_radius: f32,
+    pub panel_edge: f32,
+    /// How round the corners of a picked row in a list are.
+    pub row_radius: f32,
+    /// How thick the rings around a slot that show a tool's wear and the
+    /// like are.
+    pub ring: f32,
+    /// How wide the moon on a selected slot is, its dark edge included.
+    pub moon: f32,
     /// Inside a button, left and right; half that above and below.
     pub button_padding: f32,
     /// Inside a text field.
@@ -38,7 +48,11 @@ pub struct UiTheme {
     pub slot: Color,
     pub slot_edge: Color,
     pub slot_hovered: Color,
+    /// What's picked: a slot's frame and its moon, a row's frame.
     pub slot_selected: Color,
+    pub slot_selected_fill: Color,
+    /// The part of a slot's ring that isn't filled.
+    pub ring_track: Color,
     pub text: Color,
     pub text_dim: Color,
     pub tooltip: Color,
@@ -72,13 +86,24 @@ impl UiTheme {
 }
 
 impl Default for UiTheme {
+    /// Dark ink, thin lines and circles, as a star chart's drawn.
     fn default() -> Self {
+        let ink = Color::srgb_u8(14, 16, 34);
+        let line = Color::srgb_u8(109, 112, 154);
+        let dim_line = Color::srgb_u8(75, 79, 122);
+        let paper = Color::srgb_u8(236, 231, 216);
+        let amber = Color::srgb_u8(255, 196, 92);
         Self {
             slot_size: 56.0,
-            icon_size: 48.0,
+            icon_size: 32.0,
             slot_border: 2.0,
             slot_gap: 4.0,
             panel_padding: 14.0,
+            panel_radius: 24.0,
+            panel_edge: 2.0,
+            row_radius: 14.0,
+            ring: 3.0,
+            moon: 14.0,
             button_padding: 12.0,
             field_padding: 6.0,
             scrollbar_width: 6.0,
@@ -88,27 +113,29 @@ impl Default for UiTheme {
             title_font_size: 16.0,
             bold: Handle::default(),
 
-            panel: Color::srgba(0.11, 0.11, 0.13, 0.94),
-            panel_border: Color::srgba(1.0, 1.0, 1.0, 0.12),
-            backdrop: Color::srgba(0.0, 0.0, 0.0, 0.35),
-            slot: Color::srgba(0.0, 0.0, 0.0, 0.45),
-            slot_edge: Color::srgba(1.0, 1.0, 1.0, 0.10),
-            slot_hovered: Color::srgba(1.0, 1.0, 1.0, 0.55),
-            slot_selected: Color::srgb(0.95, 0.85, 0.35),
-            text: Color::srgb(0.92, 0.92, 0.92),
-            text_dim: Color::srgb(0.6, 0.6, 0.62),
-            tooltip: Color::srgba(0.05, 0.05, 0.07, 0.95),
-            scrollbar_track: Color::srgba(1.0, 1.0, 1.0, 0.06),
-            scrollbar_thumb: Color::srgba(1.0, 1.0, 1.0, 0.35),
-            button: Color::srgba(1.0, 1.0, 1.0, 0.08),
-            button_edge: Color::srgba(1.0, 1.0, 1.0, 0.18),
-            button_hovered: Color::srgba(1.0, 1.0, 1.0, 0.16),
-            button_pressed: Color::srgba(1.0, 1.0, 1.0, 0.04),
-            field: Color::srgba(0.0, 0.0, 0.0, 0.45),
-            field_focused: Color::srgb(0.95, 0.85, 0.35),
-            energy: Color::srgb(0.95, 0.78, 0.2),
-            progress: Color::srgb(0.85, 0.85, 0.85),
-            health: Color::srgb(0.82, 0.2, 0.2),
+            panel: ink.with_alpha(0.98),
+            panel_border: line,
+            backdrop: Color::srgba_u8(8, 9, 20, 115),
+            slot: Color::srgba_u8(27, 30, 59, 217),
+            slot_edge: dim_line,
+            slot_hovered: paper,
+            slot_selected: amber,
+            slot_selected_fill: Color::srgba_u8(58, 51, 80, 240),
+            ring_track: Color::srgb_u8(48, 51, 86),
+            text: paper,
+            text_dim: Color::srgb_u8(157, 159, 187),
+            tooltip: ink.with_alpha(0.97),
+            scrollbar_track: dim_line.with_alpha(0.4),
+            scrollbar_thumb: Color::srgb_u8(157, 159, 187),
+            button: Color::srgba_u8(27, 30, 59, 217),
+            button_edge: Color::srgb_u8(157, 159, 187),
+            button_hovered: Color::srgb_u8(43, 47, 87),
+            button_pressed: ink,
+            field: Color::srgba_u8(8, 9, 20, 160),
+            field_focused: amber,
+            energy: Color::srgb_u8(255, 224, 138),
+            progress: Color::srgb_u8(139, 212, 139),
+            health: Color::srgb_u8(224, 72, 64),
             waypoints: [
                 Color::srgb(0.95, 0.35, 0.3),
                 Color::srgb(0.98, 0.62, 0.2),
