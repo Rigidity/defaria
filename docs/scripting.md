@@ -149,9 +149,10 @@ drawn and saved like a player's, and run the hooks they cause in turn, a
 tick later. A block whose script doesn't define a hook costs nothing for
 it. An `on_neighbour_changed` for a face, or an `on_random_tick`, that's
 still waiting to run isn't queued again: when it runs, it sees the block
-as it is by then. When a block's hook fails, that voxel's script is disabled until the
-scripts reload or another block is placed there; when an item's does,
-that item's script is.
+as it is by then. When a block's hook fails, that voxel's script is
+disabled until the scripts reload or another block is placed there (but
+an `on_broken` that fails disables nothing, as its block is gone); when an
+item's does, that item's script is.
 
 ### Hits
 
@@ -666,6 +667,10 @@ block or item names its scripts:
 | `on_chat(player, text)` | A player said something. Return `false` to drop it; anything else lets it through. |
 | `on_quest_done(player, quest)` | A player finished a quest (its id, `"defaria:first_light"`; see "Quests" in [modding.md](modding.md)), after its rewards went in their inventory. |
 | `on_clue_found(player, clue)` | A player found a clue they hadn't before (its id, `"fixture:plaque"`; see "Clues" in [modding.md](modding.md)), as the frame ends. |
+
+If a player leaves before a waiting hook about them has run, the hook is
+skipped (except `on_player_left`), as acting on them would be an error.
+The same goes for a block's `on_use`.
 
 They act on players with the [player API](#players-and-items) and keep
 what they need in [`storage`](#data). All but `on_damage`, `on_block_hit`, `on_tree_fell` and `on_chat` run with the

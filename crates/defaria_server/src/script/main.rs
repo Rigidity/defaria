@@ -413,6 +413,12 @@ fn run_main_hooks(
             MainEvent::QuestDone { player, quest } => (ON_QUEST_DONE, player, About::Id(quest)),
             MainEvent::ClueFound { player, clue } => (ON_CLUE_FOUND, player, About::Id(clue)),
         };
+        // Nor to tell of what someone did just before they left: a script
+        // that then gave or told them something would fail, which would
+        // disable it for everyone. (Told of one leaving, it always would.)
+        if hook != ON_PLAYER_LEFT && world.players.has_left(player) {
+            continue;
+        }
         let origin = match about {
             About::Block(pos, _) => Some(pos),
             _ => None,

@@ -27,6 +27,9 @@ pub enum Caller {
     Entity(Entity),
     /// A block with no entity of its own.
     Block(IVec3),
+    /// A block that's gone from there, for its `on_broken`: whatever's
+    /// there now isn't to blame if that fails, nor in its way.
+    Gone(IVec3),
     /// A kind of item, by its index in [`Content::items`](crate::content::Content::items).
     Item(usize),
     /// One script's hook called for something other than a block or an

@@ -79,6 +79,7 @@ function on_block_placed(block, player, placed)
 end
 
 function on_crafted(player, item, count)
+    player:tell("Made " .. item.name)
     storage.crafted = item.id .. " " .. count
 end
 
@@ -419,6 +420,34 @@ fn what_players_do_with_blocks_and_items_is_heard() {
         app.world_mut().run_system_once(above).unwrap(),
         content().default_state("fixture:glass")
     );
+}
+
+/// What a player did just before they left isn't told, since acting on them
+/// would fail, and disable the script for everyone.
+#[test]
+fn a_player_leaving_before_their_hook_doesnt_disable_the_script() {
+    let mut app = app();
+    let (ada, _client) = join(&mut app);
+    let planks = content().default_item("fixture:planks").unwrap();
+    let made = |player| Crafted {
+        player,
+        item: planks,
+        count: 4,
+    };
+    // As a disconnect can: after the craft was heard of, before the hook.
+    app.world_mut().write_message(made(ada));
+    app.world_mut()
+        .run_system_once(collect_item_events)
+        .unwrap();
+    app.world_mut().despawn(ada);
+    frames(&mut app, 3);
+    assert_eq!(stored(&app, "crafted"), None);
+    assert_eq!(stored(&app, "left"), Some(Value::Text(ADA.to_string())));
+    let (ada, _client) = join(&mut app);
+    app.world_mut().write_message(made(ada));
+    frames(&mut app, 3);
+    let crafted = Some(Value::Text("fixture:planks 4".into()));
+    assert_eq!(stored(&app, "crafted"), crafted);
 }
 
 #[test]
