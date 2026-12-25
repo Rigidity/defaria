@@ -823,6 +823,48 @@ mod tests {
         assert_eq!(replicas(&mut app), 0);
     }
 
+    /// See-through blocks lying in the world, and in tubes, are drawn
+    /// see-through; solid ones aren't.
+    #[test]
+    fn see_through_items_are() {
+        use defaria_core::content::fixture;
+        let content = fixture().clone();
+        let tile = [200u8, 100, 50, 255].repeat(256);
+        let tiles = BlockTiles(vec![tile; content.textures.len()]);
+        let mut app = app();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<Image>>()
+            .insert_resource(content)
+            .insert_resource(tiles)
+            .init_resource::<ItemIcons>();
+        let item = |id: &str| fixture().default_item(id).unwrap();
+        let (glass, planks) = (item("fixture:glass"), item("fixture:planks"));
+        for (id, (kind, mode)) in [
+            (Kind::Item(glass), AlphaMode::Blend),
+            (Kind::Carried(glass), AlphaMode::Blend),
+            (Kind::Item(planks), AlphaMode::Mask(0.5)),
+            (Kind::Carried(planks), AlphaMode::Mask(0.5)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = id as u64;
+            let spawn = ServerMessage::Spawn {
+                id,
+                kind,
+                pose: pose(0.0),
+            };
+            send(&mut app, [spawn]);
+            let mut replicas =
+                (app.world_mut()).query::<(&Replica, &MeshMaterial3d<StandardMaterial>)>();
+            let drawn = replicas.iter(app.world()).find(|(r, _)| r.id == id);
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            let material = materials.get(&drawn.unwrap().1.0).unwrap();
+            assert_eq!(material.alpha_mode, mode, "{kind:?}");
+        }
+    }
+
     /// On another planet, whose clock is far behind the last one's, an
     /// entity follows that planet's snapshots, and none of the last one's
     /// that come late, though one there had the same id.

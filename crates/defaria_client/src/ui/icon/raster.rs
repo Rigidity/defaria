@@ -274,10 +274,8 @@ mod tests {
     }
 
     fn icon_of(state: BlockState, tiles: &[Vec<u8>]) -> Vec<u8> {
-        {
-            let state = fixture().state(state);
-            block_icon(&state.faces, state.render, tiles, BLOCK_ICON_SIZE)
-        }
+        let state = fixture().state(state);
+        block_icon(&state.faces, state.render, tiles, BLOCK_ICON_SIZE)
     }
 
     /// Rows of the icon with any opaque pixel in them.

@@ -4458,6 +4458,10 @@ flickering. Moving the backs themselves left hairline gaps or overlaps
 at block edges. A back sorts as if a little inside its block, so water
 blends over the glass it touches.
 
+See-through items (glass lying in the world, or in a tube) are meshes of
+their own, so they're sorted against a whole chunk's faces by its centre:
+behind a tube's glass or a pond's surface, one can be drawn over it.
+
 **What should replace it.** Order-independent transparency (Bevy has an
 OIT pass), or sorting only the index buffer on the GPU. For water, add an
 underwater view when fluids get physics (#63).
