@@ -429,10 +429,8 @@ fn keep(
     id: PlayerId,
     saved: PlayerFile,
 ) {
-    if let Some(folder) = folder
-        && let Err(error) = file::write(files, &folder.0, id, &saved)
-    {
-        error!("{error}");
+    if let Some(folder) = folder {
+        file::write(files, &folder.0, id, &saved);
     }
     let left_player = LeftPlayer {
         file: saved,
@@ -493,9 +491,7 @@ fn save_players(
     for player in &players {
         let id = *player.0;
         let saved = saved_player(player, &content);
-        if let Err(error) = file::write(&files, &folder.0, id, &saved) {
-            error!("{error}");
-        }
+        file::write(&files, &folder.0, id, &saved);
     }
 }
 
@@ -783,8 +779,7 @@ mod tests {
                 active_slot: 7,
                 ..file
             },
-        )
-        .unwrap();
+        );
         let player = join(&mut app, Some(id));
         assert!(app.world().get::<KeepSavedPlayer>(player).is_none());
         assert_eq!(app.world().get::<ActiveSlot>(player), Some(&ActiveSlot(7)));

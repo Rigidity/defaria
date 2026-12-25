@@ -174,8 +174,7 @@ impl LoaderBlocks {
         self.loaders.keys().copied()
     }
 
-    /// Writes them to the world's folder, if it has one, saying so in the
-    /// log if it can't.
+    /// Writes them to the world's folder, if it has one.
     fn write(&self) {
         let Some((folder, files)) = &self.folder else {
             return;
@@ -185,9 +184,7 @@ impl LoaderBlocks {
             .chain(self.missing.iter().map(|(pos, reach)| (*pos, *reach)))
             .collect::<Vec<_>>();
         loaders.sort_by_key(|(pos, _)| pos.to_array());
-        if let Err(error) = write(files, folder, &loaders) {
-            error!("{error}");
-        }
+        write(files, folder, &loaders);
     }
 }
 
@@ -471,8 +468,7 @@ pub fn read(folder: &Path) -> Result<Vec<(IVec3, Reach)>, String> {
 
 /// Writes `loaders`, with `files`, as the loaders the world in `folder`
 /// remembers.
-pub fn write(files: &WorldFiles, folder: &Path, loaders: &[(IVec3, Reach)]) -> Result<(), String> {
-    let path = folder.join(LOADERS_FILE);
+pub fn write(files: &WorldFiles, folder: &Path, loaders: &[(IVec3, Reach)]) {
     let file = LoadersFile {
         format: LOADERS_FORMAT,
         loaders: (loaders.iter())
@@ -482,12 +478,11 @@ pub fn write(files: &WorldFiles, folder: &Path, loaders: &[(IVec3, Reach)]) -> R
             })
             .collect(),
     };
-    let text = json5::to_string(&file).map_err(|error| format!("{}: {error}", path.display()))?;
-    let text = format!(
-        "// Where the world's chunk loader blocks are; see docs/world-format.md.\n{text}\n"
+    files.put_json5(
+        folder.join(LOADERS_FILE),
+        "Where the world's chunk loader blocks are; see docs/world-format.md.",
+        &file,
     );
-    files.put(path, text);
-    Ok(())
 }
 
 #[cfg(test)]

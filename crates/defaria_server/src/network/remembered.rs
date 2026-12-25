@@ -276,13 +276,7 @@ pub fn read(folder: &Path, content: &Content) -> Result<SavedConduits, String> {
 
 /// Writes `saved`, with `files`, as the world in `folder`'s
 /// `conduits.json5`.
-pub fn write(
-    files: &WorldFiles,
-    folder: &Path,
-    saved: &SavedConduits,
-    content: &Content,
-) -> Result<(), String> {
-    let path = folder.join(CONDUITS_FILE);
+pub fn write(files: &WorldFiles, folder: &Path, saved: &SavedConduits, content: &Content) {
     let names = StateNames::new(content);
     let known = (saved.conduits.iter()).map(|&(pos, state)| (pos, names.name(state)));
     let gone = (saved.gone.iter()).map(|(pos, name)| (*pos, name.as_str()));
@@ -312,12 +306,11 @@ pub fn write(
             })
             .collect(),
     };
-    let text = json5::to_string(&file).map_err(|error| format!("{}: {error}", path.display()))?;
-    let text = format!(
-        "// Every conduit of the world's networks, and what fluid networks hold; see docs/world-format.md.\n{text}\n"
+    files.put_json5(
+        folder.join(CONDUITS_FILE),
+        "Every conduit of the world's networks, and what fluid networks hold; see docs/world-format.md.",
+        &file,
     );
-    files.put(path, text);
-    Ok(())
 }
 
 /// What fluid networks hold, put in by the fluid solver just before the
@@ -410,9 +403,7 @@ pub fn save_conduits(
         fluid: fluid_left,
         gone: remembered.gone.clone(),
     };
-    if let Err(error) = write(&files, &folder, &saved, &content) {
-        error!("{error}");
-    }
+    write(&files, &folder, &saved, &content);
 }
 
 #[cfg(test)]

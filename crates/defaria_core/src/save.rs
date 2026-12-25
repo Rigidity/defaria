@@ -288,6 +288,15 @@ pub fn open_world(folder: &Path, seed: u64, planet: &str) -> Result<WorldInfo, S
     Ok(info)
 }
 
+/// What the `world.json5` of the world in `folder` says, which another
+/// planet's server has open: as [`open_world`], but that nothing is written,
+/// as that server writes the file. None if it isn't as `open_world` leaves
+/// it.
+pub fn read_open_world(folder: &Path) -> Result<Option<WorldInfo>, String> {
+    let info = read_world(folder)?;
+    Ok(info.filter(|info| info.format == WORLD_FORMAT && info.planet.is_some()))
+}
+
 /// What the `world.json5` in `folder` says, without writing it: none if
 /// there's none, or it can't be read.
 pub fn read_world_info(folder: &Path) -> Option<WorldInfo> {
@@ -652,7 +661,23 @@ pub fn write_atomically(path: &Path, data: &[u8]) -> io::Result<()> {
 fn write_synced(mut file: std::fs::File, data: &[u8]) -> io::Result<()> {
     use std::io::Write;
     file.write_all(data)?;
-    file.sync_all()
+    match file.sync_all() {
+        Err(error) if cant_sync(&error) => Ok(()),
+        synced => synced,
+    }
+}
+
+/// Whether `error`, of syncing a file, is that the volume it's on can't be
+/// asked to, as some network ones can't: the file is as safe as it can be
+/// made there.
+fn cant_sync(error: &io::Error) -> bool {
+    // macOS's `ENOTTY` and `ENOTSUP`, which have no `ErrorKind`.
+    let of_macos = cfg!(target_os = "macos") && matches!(error.raw_os_error(), Some(25 | 45));
+    of_macos
+        || matches!(
+            error.kind(),
+            io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput
+        )
 }
 
 /// A temporary file's name next to `path`, unique to this process and
@@ -723,6 +748,37 @@ mod tests {
 
     fn seed(info: Result<WorldInfo, String>) -> Result<u64, String> {
         info.map(|info| info.seed)
+    }
+
+    /// A volume that can't sync files still takes them; a disk that fails
+    /// to doesn't pass for one.
+    #[test]
+    fn only_a_volume_that_cant_sync_is_let_off() {
+        assert!(cant_sync(&io::ErrorKind::Unsupported.into()));
+        assert!(cant_sync(&io::ErrorKind::InvalidInput.into()));
+        assert!(!cant_sync(&io::ErrorKind::StorageFull.into()));
+        // `EIO`, everywhere but on Windows.
+        assert!(!cant_sync(&io::Error::from_raw_os_error(5)));
+        if cfg!(target_os = "macos") {
+            assert!(cant_sync(&io::Error::from_raw_os_error(45)));
+        }
+    }
+
+    /// Another planet's server reads a world that's open, and writes
+    /// nothing.
+    #[test]
+    fn an_open_world_is_read_as_it_is() {
+        let folder = temp_folder("read-open-world");
+        assert_eq!(read_open_world(&folder), Ok(None));
+        let old = "{ format: 8, seed: 5 }";
+        std::fs::write(folder.join(WORLD_FILE), old).unwrap();
+        assert_eq!(read_open_world(&folder), Ok(None), "not opened yet");
+        let opened = open_world(&folder, 0, "a:home").unwrap();
+        let path = folder.join(WORLD_FILE);
+        std::fs::create_dir(folder.join("world.json5.tmp")).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert_eq!(read_open_world(&folder), Ok(Some(opened)));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
     /// Deleting a world takes its folder and everything in it, and

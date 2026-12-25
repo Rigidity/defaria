@@ -35,7 +35,7 @@ fn storage_round_trips_through_its_file() {
             ("nested".to_string(), Value::Table(Table::new())),
         ]),
     )]);
-    write(&WorldFiles::at_once(), &folder, &mods).unwrap();
+    write(&WorldFiles::at_once(), &folder, &mods);
     assert_eq!(read(&folder), Ok(mods));
     std::fs::write(
         folder.join(STORAGE_FILE),
@@ -199,7 +199,7 @@ fn storage_is_read_with_the_world_and_saved_when_it_changes() {
         Table::from([("stage".to_string(), Value::Int(3))]),
     )]);
     let files = WorldFiles::at_once();
-    write(&files, &folder, &mods).unwrap();
+    write(&files, &folder, &mods);
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
         .insert_resource(defaria_core::save::WorldFolder(folder.clone()))

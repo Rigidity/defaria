@@ -192,17 +192,12 @@ pub fn read(folder: &Path, id: PlayerId) -> Result<Option<PlayerFile>, String> {
 }
 
 /// Writes player `id`'s file in the world in `folder`, with `files`.
-pub fn write(
-    files: &WorldFiles,
-    folder: &Path,
-    id: PlayerId,
-    file: &PlayerFile,
-) -> Result<(), String> {
-    let path = path(folder, id);
-    let text = json5::to_string(file).map_err(|error| format!("{}: {error}", path.display()))?;
-    let text = format!("// A player in a Defaria world; see docs/world-format.md.\n{text}\n");
-    files.put(path, text);
-    Ok(())
+pub fn write(files: &WorldFiles, folder: &Path, id: PlayerId, file: &PlayerFile) {
+    files.put_json5(
+        path(folder, id),
+        "A player in a Defaria world; see docs/world-format.md.",
+        file,
+    );
 }
 
 #[cfg(test)]
@@ -283,7 +278,7 @@ mod tests {
             },
             clues: ClueLog(["fixture:plaque".to_string()].into()),
         };
-        write(&WorldFiles::at_once(), &folder, id, &file).unwrap();
+        write(&WorldFiles::at_once(), &folder, id, &file);
         assert_eq!(read(&folder, id), Ok(Some(file)));
         assert!(
             folder

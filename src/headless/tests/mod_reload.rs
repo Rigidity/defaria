@@ -10,11 +10,13 @@ use bevy::prelude::*;
 use defaria_client::{chat::ChatLog, session::GameState};
 use defaria_core::{
     content::{BlockState, Content, TEST_MODS_DIR, assets_dir},
+    identity::PlayerId,
     player::{LocalPlayer, Look},
-    save::{DataFolder, WorldFolder},
+    save::{DataFolder, WorldFolder, WorldUnsaved},
     testing::{temp_folder, test_mods},
     world::{Chunk, ChunkCoord},
 };
+use defaria_server::save::player as file;
 
 use crate::{
     headless::{Script, runner::ScriptRunner, server, server_world, test_game},
@@ -231,6 +233,32 @@ fn a_reload_that_removes_blocks_warns() {
             .block("fixture:bluebell")
             .is_none()
     );
+}
+
+/// A world that isn't all saved as a reload restarts it says so in the
+/// chat, and not on the menu later.
+#[test]
+fn a_reload_that_cant_save_says_so() {
+    let mut app = game_on_disk("mod-reload-unsaved");
+    build_the_scene(&mut app);
+    let id = {
+        let world = server(&mut app);
+        *world.query::<&PlayerId>().single(world).unwrap()
+    };
+    let folder = app.world().resource::<WorldFolder>().0.clone();
+    let path = file::path(&folder, id);
+    // Where they are, to come back near the stone.
+    play_until(&mut app, "save", |_| path.exists());
+    // A folder where their file is written first.
+    let mut blocked = path.into_os_string();
+    blocked.push(".tmp");
+    std::fs::create_dir_all(blocked).unwrap();
+    let content = with_a_first_block();
+    let new = content.default_state(STONE).unwrap();
+    reload_content(app.world_mut(), content).unwrap();
+    until_reloaded(&mut app, new);
+    assert!(chat_says(&app, "Not all of this world was saved"));
+    assert!(!app.world().contains_resource::<WorldUnsaved>());
 }
 
 /// A world kept in memory has nowhere to come back from: it plays on

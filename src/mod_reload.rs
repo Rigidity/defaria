@@ -47,7 +47,7 @@ use defaria_client::{chat::ChatLog, content_swap::swap_content, session::GameSta
 use defaria_core::{
     chat::{ChatKind, ChatLine},
     content::{Content, ModsFolder, assets_dir, watch::ModWatcher},
-    save::WorldFolder,
+    save::{WorldFolder, WorldUnsaved},
     script::shape::{shape_errors, shape_files},
 };
 
@@ -74,7 +74,10 @@ impl Plugin for ModReloadPlugin {
         )
         .add_systems(
             OnEnter(GameState::Playing),
-            restart_with_new_content.before(start_server),
+            (
+                restart_with_new_content.before(start_server),
+                tell_of_unsaved.after(start_server),
+            ),
         )
         .add_systems(OnEnter(GameState::Menu), swap_at_the_menu);
     }
@@ -291,6 +294,22 @@ fn restart_with_new_content(world: &mut World) {
     if !removed.is_empty() {
         warn!("the reloaded mods don't define {}", removed.join(", "));
         notice(world, ChatKind::Refused, removed_warning(&removed));
+    }
+}
+
+/// Play started again though the world wasn't all saved as it stopped: the
+/// chat says so, as there's no menu to.
+fn tell_of_unsaved(world: &mut World) {
+    // One that couldn't be opened again goes to the menu, which says both.
+    if !world.contains_non_send::<IntegratedServer>() {
+        return;
+    }
+    if let Some(WorldUnsaved(reason)) = world.remove_resource::<WorldUnsaved>() {
+        let text = format!(
+            "Not all of this world was saved as it restarted ({reason}): some of what changed \
+             since the last save is lost"
+        );
+        notice(world, ChatKind::Refused, text);
     }
 }
 

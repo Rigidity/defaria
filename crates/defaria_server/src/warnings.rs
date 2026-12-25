@@ -2,8 +2,8 @@
 //! read: the parts of it that can't be ([`Trouble`]), and what
 //! [`Warnings::tell`] has for one player as they join. Those playing hear of
 //! parts as they're found, several at once in one line, and whoever joins
-//! later hears of them all. And that it can't be written ([`SaveFailure`]),
-//! once, until it can again.
+//! later hears of them all. And that it can't be written ([`SaveFailure`]):
+//! each player once, whichever planets they go to, until it can again.
 
 use bevy::{platform::collections::HashMap, prelude::*};
 use defaria_core::{
@@ -45,9 +45,6 @@ pub struct Warnings {
     /// What the last save of another of the world's planets couldn't write,
     /// which `defaria::planets` puts here: there may be nobody there to hear.
     pub elsewhere: Option<SaveFailure>,
-    /// Players have been told the world can't be saved, and not yet that it
-    /// can again.
-    unsaved: bool,
 }
 
 impl Warnings {
@@ -72,19 +69,6 @@ impl Warnings {
         self.gathering <= 0.0
     }
 
-    /// What those playing are told of the last save, if it went otherwise
-    /// than the one before: `failure` is what it couldn't write.
-    fn save_changed(&mut self, failure: Option<&SaveFailure>) -> Option<ServerMessage> {
-        if self.unsaved == failure.is_some() {
-            return None;
-        }
-        self.unsaved = failure.is_some();
-        Some(match failure {
-            Some(failure) => cant_save(failure),
-            None => notice("The world is saved again."),
-        })
-    }
-
     /// Has player `id`, who's joining, told `text` once they're here.
     pub fn tell(&mut self, id: PlayerId, text: String) {
         self.waiting.entry(id).or_default().push(text);
@@ -105,15 +89,13 @@ fn send_warnings(
         .or_else(|| files?.failure())
         .or_else(|| warnings.elsewhere.clone());
     let due = warnings.gather(found, time.delta_secs());
-    let save_changed = warnings.save_changed(failure.as_ref());
     for (id, mut connection) in &mut players {
-        let of_saves = match &failure {
-            Some(failure) if connection.is_added() => Some(cant_save(failure)),
-            _ if connection.is_added() => None,
-            _ => save_changed.clone(),
-        };
-        if let Some(line) = of_saves {
-            connection.send(line);
+        if connection.told_unsaved != failure.is_some() {
+            connection.told_unsaved = failure.is_some();
+            connection.send(match &failure {
+                Some(failure) => cant_save(failure),
+                None => notice("The world is saved again."),
+            });
         }
         let troubles = if connection.is_added() {
             for text in warnings.waiting.remove(id).unwrap_or_default() {

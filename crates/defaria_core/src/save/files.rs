@@ -9,15 +9,17 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use bevy::prelude::*;
+use bevy::{prelude::*, tasks::IoTaskPool};
+use serde::Serialize;
 
 use super::write_atomically;
 
 /// The world's files waiting to be written: [`put`](Self::put) while the
-/// game runs, and written by [`flush`](Self::flush), which the server runs
-/// on another thread after a frame that put any, and before it stops. One
-/// that can't be written waits for the next flush. A file put again before
-/// it's written is written once, as it was put last.
+/// game runs, and written on another thread after a frame that put any
+/// ([`flush_in_background`](Self::flush_in_background)), and before the
+/// server stops ([`flush`](Self::flush)). One that can't be written waits for
+/// the next flush. A file put again before it's written is written once, as
+/// it was put last.
 ///
 /// Clones share the same files. A world's planets do (their servers write
 /// the same players' files), so what was put last is what's there in the
@@ -38,8 +40,10 @@ struct Shared {
 #[derive(Debug, Default)]
 struct Waiting {
     files: BTreeMap<PathBuf, Arc<[u8]>>,
-    /// Some were put since a flush last began.
+    /// Some were put since a flush last took them all.
     new: bool,
+    /// A flush on another thread hasn't finished, or begun.
+    in_background: bool,
     failure: Option<SaveFailure>,
 }
 
@@ -72,45 +76,86 @@ impl WorldFiles {
         }
     }
 
-    /// Whether any were put since a flush last began, so another should.
-    pub fn has_new(&self) -> bool {
-        self.waiting().new
+    /// [`put`](Self::put)s `value` as JSON5, under a comment saying what
+    /// the file is, `about`.
+    pub fn put_json5(&self, path: PathBuf, about: &str, value: &impl Serialize) {
+        match json5::to_string(value) {
+            Ok(text) => self.put(path, format!("// {about}\n{text}\n")),
+            Err(error) => error!("can't write {}: {error}", path.display()),
+        }
     }
 
-    /// Whether any aren't written yet.
-    pub fn is_waiting(&self) -> bool {
-        !self.waiting().files.is_empty()
+    /// Whether any put are still to be written, but for those that couldn't
+    /// be, which wait for more to be put.
+    pub fn is_writing(&self) -> bool {
+        let waiting = self.waiting();
+        waiting.new || waiting.in_background
+    }
+
+    /// Whether any in `folder` aren't written yet.
+    pub fn is_waiting_in(&self, folder: &Path) -> bool {
+        (self.waiting().files.keys()).any(|path| path.starts_with(folder))
+    }
+
+    /// Has another thread [`flush`](Self::flush), if any were put since the
+    /// last flush, and none is on its way already.
+    pub fn flush_in_background(&self) {
+        {
+            let mut waiting = self.waiting();
+            if !waiting.new || waiting.in_background {
+                return;
+            }
+            waiting.in_background = true;
+        }
+        let files = self.clone();
+        let flush = async move {
+            files.flush();
+            files.waiting().in_background = false;
+        };
+        // Whatever becomes of the app that asked: other planets' go on.
+        IoTaskPool::get().spawn(flush).detach();
     }
 
     /// Writes the files waiting, each safely on the disk before it replaces
-    /// the old one.
+    /// the old one, and those put meanwhile.
     pub fn flush(&self) {
+        self.flush_with(|_| {});
+    }
+
+    /// [`Self::flush`], calling `written` with each file just written.
+    fn flush_with(&self, mut written: impl FnMut(&Path)) {
         let _writing = (self.0.writing.lock()).unwrap_or_else(PoisonError::into_inner);
-        let files = {
-            let mut waiting = self.waiting();
-            waiting.new = false;
-            waiting.files.clone()
-        };
-        let start = std::time::Instant::now();
-        let count = files.len();
-        let mut failure = None;
-        for (path, data) in files {
-            let folder = path.parent().unwrap_or(Path::new(""));
-            let written =
-                std::fs::create_dir_all(folder).and_then(|()| write_atomically(&path, &data));
-            match written {
-                Ok(()) => {
-                    let files = &mut self.waiting().files;
-                    // Unless it was put again meanwhile.
-                    if (files.get(&path)).is_some_and(|now| Arc::ptr_eq(now, &data)) {
-                        files.remove(&path);
-                    }
+        loop {
+            let files = {
+                let mut waiting = self.waiting();
+                waiting.new = false;
+                waiting.files.clone()
+            };
+            let start = std::time::Instant::now();
+            let count = files.len();
+            let mut failure = None;
+            for (path, data) in files {
+                let folder = path.parent().unwrap_or(Path::new(""));
+                let result =
+                    std::fs::create_dir_all(folder).and_then(|()| write_atomically(&path, &data));
+                if let Err(error) = result {
+                    SaveFailure::add(&mut failure, &path, &error);
+                    continue;
                 }
-                Err(error) => SaveFailure::add(&mut failure, &path, &error),
+                written(&path);
+                let files = &mut self.waiting().files;
+                // Unless it was put again meanwhile.
+                if (files.get(&path)).is_some_and(|now| Arc::ptr_eq(now, &data)) {
+                    files.remove(&path);
+                }
+            }
+            debug!("wrote {count} files in {:?}", start.elapsed());
+            let mut waiting = self.waiting();
+            waiting.failure = failure;
+            if !waiting.new {
+                return;
             }
         }
-        self.waiting().failure = failure;
-        debug!("wrote {count} files in {:?}", start.elapsed());
     }
 
     /// What the last flush couldn't write, if there was anything.
@@ -174,14 +219,15 @@ mod tests {
         let folder = temp_folder("world-files");
         let (a, b) = (folder.join("players/a"), folder.join("b"));
         let files = WorldFiles::default();
-        assert!(!files.has_new() && !files.is_waiting());
+        assert!(!files.is_writing());
         files.put(a.clone(), "old".into());
         files.clone().put(a.clone(), "new".into());
         files.put(b.clone(), "b".into());
-        assert!(files.has_new() && files.is_waiting());
+        assert!(files.is_writing());
+        assert!(files.is_waiting_in(&folder.join("players")));
         assert_eq!(read(&a), None);
         files.flush();
-        assert!(!files.has_new() && !files.is_waiting());
+        assert!(!files.is_writing() && !files.is_waiting_in(&folder));
         assert_eq!(files.failure(), None);
         assert_eq!((read(&a), read(&b)), (Some("new".into()), Some("b".into())));
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2, "no `.tmp`s");
@@ -204,11 +250,52 @@ mod tests {
         assert_eq!((read(&a), read(&b)), (Some("old".into()), Some("b".into())));
         let failure = files.failure().unwrap();
         assert_eq!((failure.file.as_str(), failure.more), ("a", 0));
-        assert!(files.is_waiting() && !files.has_new());
+        assert!(files.is_waiting_in(&folder) && !files.is_writing());
         std::fs::remove_dir(&blocked).unwrap();
         files.flush();
         assert_eq!(read(&a), Some("new".into()));
         assert_eq!(files.failure(), None);
-        assert!(!files.is_waiting());
+        assert!(!files.is_waiting_in(&folder));
+    }
+
+    /// A file put again as it's written is written again, by the same
+    /// flush.
+    #[test]
+    fn a_file_put_while_its_written_is_written_again() {
+        let folder = temp_folder("world-files-again");
+        let a = folder.join("a");
+        let files = WorldFiles::default();
+        files.put(a.clone(), "old".into());
+        let mut writes = Vec::new();
+        files.flush_with(|path| {
+            writes.push(read(path).unwrap());
+            if writes.len() == 1 {
+                files.put(a.clone(), "new".into());
+            }
+        });
+        assert_eq!(writes, ["old", "new"]);
+        assert_eq!(read(&a), Some("new".into()));
+        assert!(!files.is_writing() && !files.is_waiting_in(&folder));
+    }
+
+    /// Another thread writes what's put, once, however often it's asked to.
+    #[test]
+    fn files_are_written_in_the_background() {
+        IoTaskPool::get_or_init(Default::default);
+        let folder = temp_folder("world-files-background");
+        let files = WorldFiles::default();
+        for n in 0..50 {
+            files.put(folder.join("a"), n.to_string());
+            files.flush_in_background();
+        }
+        let start = std::time::Instant::now();
+        while files.is_writing() {
+            // As the frames after do.
+            files.flush_in_background();
+            assert!(start.elapsed().as_secs() < 60, "never written");
+            std::thread::yield_now();
+        }
+        assert_eq!(read(&folder.join("a")), Some("49".into()));
+        assert!(!files.is_waiting_in(&folder));
     }
 }

@@ -229,8 +229,7 @@ fn a_loader_whose_block_is_gone_is_forgotten() {
         &WorldFiles::at_once(),
         &crate::testing::planet_folder(&folder),
         &[(LOADER, Reach::round(1))],
-    )
-    .unwrap();
+    );
     // Its chunk is in the player's area: generated, with no loader.
     let mut app = app(Some(&folder), HOME, default());
     until(&mut app, "forgot it", |app| {
@@ -348,7 +347,7 @@ fn a_remembered_loader_takes_its_blocks_reach() {
     // 0 is what an idle one that loaded `while_active` had.
     for remembered in [2, 0] {
         let files = WorldFiles::at_once();
-        write(&files, &file, &[(LOADER, Reach::round(remembered))]).unwrap();
+        write(&files, &file, &[(LOADER, Reach::round(remembered))]);
         let mut app = self::app(Some(&folder), HOME, default());
         until(&mut app, "took the block's reach", |_| {
             read(&file) == Ok(vec![(LOADER, Reach::round(1))])
@@ -394,7 +393,7 @@ fn the_file_is_written_and_read_back() {
         (IVec3::new(-5, 3, 1_000), Reach::round(1)),
         (IVec3::new(0, -64, 7), Reach::round(2)),
     ];
-    write(&WorldFiles::at_once(), &folder, &loaders).unwrap();
+    write(&WorldFiles::at_once(), &folder, &loaders);
     assert_eq!(read(&folder), Ok(loaders));
     for bad in [
         "{ format: 2, loaders: [] }",
@@ -484,7 +483,7 @@ fn an_idle_loader_opens_idle() {
     assert_eq!(read(&file), Ok(vec![(LOADER, Reach::round(0))]));
     drop(app);
     // Its mod made it reach less since: at most what it reaches now.
-    write(&WorldFiles::at_once(), &file, &[(LOADER, Reach::round(2))]).unwrap();
+    write(&WorldFiles::at_once(), &file, &[(LOADER, Reach::round(2))]);
     let mut app = app_far(&folder);
     until(&mut app, "took the block's reach", |_| {
         read(&file) == Ok(vec![(LOADER, Reach::round(1))])

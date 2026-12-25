@@ -78,6 +78,28 @@ fn finish_saving(app: &mut App) {
     }
 }
 
+/// Plays on until only `planets` run, which takes them [`IDLE_SECONDS`] and
+/// then as long as the disk does.
+fn until_running(app: &mut App, planets: &[&str]) {
+    run_more(app, &format!("wait {}", (IDLE_SECONDS as u32 + 1) * 60));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while running(app) != planets {
+        assert!(Instant::now() < deadline, "still {:?}", running(app));
+        std::thread::sleep(Duration::from_millis(1));
+        app.update();
+    }
+    // What came of it is said the frame after.
+    run_more(app, "wait 2");
+}
+
+/// How many of the chat's lines say `text`.
+fn told(app: &App, text: &str) -> usize {
+    let log = app.world().resource::<ChatLog>();
+    (log.lines.iter())
+        .filter(|(line, _)| line.text.contains(text))
+        .count()
+}
+
 /// The planet the local player's server app plays.
 fn planet_of_player(app: &App) -> String {
     let content = server_world(app).resource::<Content>();
@@ -85,8 +107,8 @@ fn planet_of_player(app: &App) -> String {
 }
 
 /// A planet left that can't be saved keeps running, holding what couldn't
-/// be, and players are told, wherever they are; once it can be, it's saved
-/// and stops.
+/// be, and players are told, once, wherever they go; once it can be, it's
+/// saved and stops.
 #[test]
 fn a_planet_that_cant_be_saved_keeps_running() {
     let folder = temp_folder("planets-unsaved");
@@ -100,19 +122,25 @@ fn a_planet_that_cant_be_saved_keeps_running() {
     let blocked = regions.join(format!("{}.tmp", region::file_name(region)));
     std::fs::create_dir_all(&blocked).unwrap();
     go(&mut app, HOME);
-    let idle = format!("wait {}", (IDLE_SECONDS as u32 + 1) * 60);
-    run_more(&mut app, &idle);
+    run_more(
+        &mut app,
+        &format!("wait {}", (IDLE_SECONDS as u32 + 1) * 60),
+    );
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while told(&app, "This world can't be saved (r.") == 0 {
+        assert!(Instant::now() < deadline, "never told");
+        std::thread::sleep(Duration::from_millis(1));
+        app.update();
+    }
+    run_more(&mut app, "wait 30");
     assert_eq!(running(&app), [HOME, MASSES]);
-    let told = |app: &App, text: &str| {
-        let log = app.world().resource::<ChatLog>();
-        (log.lines.iter())
-            .filter(|(line, _)| line.text.contains(text))
-            .count()
-    };
-    assert_eq!(told(&app, "This world can't be saved (r."), 1);
+    assert!(!stopping(&app, MASSES), "it runs on");
+    go(&mut app, MASSES);
+    go(&mut app, HOME);
+    assert_eq!(told(&app, "This world can't be saved"), 1);
+    assert_eq!(told(&app, "saved again"), 0);
     std::fs::remove_dir(&blocked).unwrap();
-    run_more(&mut app, &idle);
-    assert_eq!(running(&app), [HOME]);
+    until_running(&mut app, &[HOME]);
     assert_eq!(told(&app, "saved again"), 1);
     go(&mut app, MASSES);
     let block = server(&mut app)
@@ -122,6 +150,80 @@ fn a_planet_that_cant_be_saved_keeps_running() {
         .resource::<Content>()
         .default_state("fixture:lamp");
     assert_eq!(block, lamp);
+}
+
+/// Whether `planet` is saved and about to go.
+fn stopping(app: &App, planet: &str) -> bool {
+    let server = app.world().non_send::<IntegratedServer>();
+    server.planets().unwrap().stopping(planet)
+}
+
+/// A player who goes to a planet as it stops finds it as it was: it runs
+/// on, rather than being opened again.
+#[test]
+fn a_planet_gone_to_as_it_stops_runs_on() {
+    #[derive(Resource)]
+    struct SameApp;
+    let mut app = game(&temp_folder("planets-wake"));
+    go(&mut app, MASSES);
+    server(&mut app).insert_resource(SameApp);
+    go(&mut app, HOME);
+    let mut frames = 0;
+    while !stopping(&app, MASSES) {
+        frames += 1;
+        assert!(frames < (IDLE_SECONDS as u32 + 5) * 60, "it never stopped");
+        app.update();
+    }
+    run_more(&mut app, &format!("planet {MASSES}\nwait 5\nsettle"));
+    assert_eq!(planet_of_player(&app), MASSES);
+    assert!(server(&mut app).contains_resource::<SameApp>());
+    assert!(!stopping(&app, MASSES));
+    run_more(
+        &mut app,
+        &format!("wait {}", (IDLE_SECONDS as u32 + 1) * 60),
+    );
+    assert_eq!(running(&app), [HOME, MASSES], "with a player on it");
+}
+
+/// A world's planets write its files through one queue: a player's file
+/// that couldn't be written as they left a planet doesn't land, once it can
+/// be, on what's been saved of them since on another.
+#[test]
+fn an_older_file_never_lands_on_a_newer_one() {
+    let folder = temp_folder("planets-files");
+    let mut app = game(&folder);
+    go(&mut app, MASSES);
+    let id = {
+        let world = server(&mut app);
+        let mut ids = world.query_filtered::<&PlayerId, With<Connection>>();
+        *ids.single(world).unwrap()
+    };
+    // A folder where their file is written first.
+    let mut blocked = file::path(&folder, id).into_os_string();
+    blocked.push(".tmp");
+    let blocked = std::path::PathBuf::from(blocked);
+    finish_saving(&mut app);
+    std::fs::create_dir_all(&blocked).unwrap();
+    go(&mut app, HOME);
+    finish_saving(&mut app);
+    std::fs::remove_dir(&blocked).unwrap();
+    run_more(&mut app, "hold Digit4 1\nwait 2\nsave\nwait 2");
+    finish_saving(&mut app);
+    let slot = || file::read(&folder, id).unwrap().unwrap().active_slot;
+    assert_eq!(slot(), 3);
+    until_running(&mut app, &[HOME]);
+    assert_eq!(slot(), 3);
+}
+
+/// Another planet opens without writing the world's file, which the first
+/// planet's server writes, maybe at that moment.
+#[test]
+fn another_planet_leaves_the_worlds_file_alone() {
+    let folder = temp_folder("planets-world-file");
+    let mut app = game(&folder);
+    // A folder where it's written first.
+    std::fs::create_dir(folder.join("world.json5.tmp")).unwrap();
+    go(&mut app, MASSES);
 }
 
 /// Whether `planet`'s app has a player on it.
@@ -303,9 +405,7 @@ fn a_player_moves_between_planets_each_saved_apart() {
     assert!(has_player(&app, HOME) && !has_player(&app, MASSES));
     client_has_only_this_planet(&mut app);
     assert_eq!(running(&app), [HOME, MASSES], "not stopped at once");
-    let seconds = (IDLE_SECONDS + 2.0) as u32;
-    run_more(&mut app, &format!("wait {}", seconds * 60));
-    assert_eq!(running(&app), [HOME], "stopped once nobody's been there");
+    until_running(&mut app, &[HOME]);
     assert!(
         planet_folder(&folder, MASSES)
             .join("planet.json5")
@@ -409,9 +509,7 @@ fn machines_on_a_planet_that_stopped_catch_up() {
     let before = made(&mut app, pos);
 
     go(&mut app, HOME);
-    let seconds = (IDLE_SECONDS + 5.0) as u32;
-    run_more(&mut app, &format!("wait {}", seconds * 60));
-    assert_eq!(running(&app), [HOME]);
+    until_running(&mut app, &[HOME]);
 
     go(&mut app, MASSES);
     run_more(&mut app, "wait 2");

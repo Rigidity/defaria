@@ -76,20 +76,16 @@ pub fn read(folder: &Path) -> Result<BTreeMap<String, Table>, String> {
 }
 
 /// Writes the `storage` of the world in `folder`, with `files`.
-pub fn write(
-    files: &WorldFiles,
-    folder: &Path,
-    mods: &BTreeMap<String, Table>,
-) -> Result<(), String> {
-    let path = folder.join(STORAGE_FILE);
+pub fn write(files: &WorldFiles, folder: &Path, mods: &BTreeMap<String, Table>) {
     let file = StorageFile {
         format: STORAGE_FORMAT,
         mods: mods.clone(),
     };
-    let text = json5::to_string(&file).map_err(|error| format!("{}: {error}", path.display()))?;
-    let text = format!("// Mods' scripts' storage; see docs/world-format.md.\n{text}\n");
-    files.put(path, text);
-    Ok(())
+    files.put_json5(
+        folder.join(STORAGE_FILE),
+        "Mods' scripts' storage; see docs/world-format.md.",
+        &file,
+    );
 }
 
 /// What the storage file holds: what was read or last written (empty
@@ -144,10 +140,8 @@ fn save_storage(
     if last.0 == storage.0 {
         return;
     }
-    match write(&files, &folder.0, &storage.0) {
-        Ok(()) => last.0 = storage.0.clone(),
-        Err(error) => error!("{error}"),
-    }
+    write(&files, &folder.0, &storage.0);
+    last.0 = storage.0.clone();
 }
 
 #[cfg(test)]

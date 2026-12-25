@@ -49,7 +49,7 @@ fn the_file_is_written_and_read_back() {
         )],
         gone: vec![(IVec3::new(2, 2, 3), "gone:pipe[metal=gone:tin]".into())],
     };
-    write(&WorldFiles::at_once(), &folder, &saved, content).unwrap();
+    write(&WorldFiles::at_once(), &folder, &saved, content);
     let mut back = read(&folder, content).unwrap();
     back.conduits.sort_by_key(|(pos, _)| pos.to_array());
     let mut want = saved.clone();

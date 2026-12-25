@@ -241,6 +241,32 @@ fn a_dedicated_server_refuses_a_world_it_cant_open() {
     }
 }
 
+/// A dedicated server that couldn't save all of the world as it stopped
+/// exits with an error.
+#[test]
+fn a_dedicated_server_that_cant_save_exits_with_an_error() {
+    let folder = temp_folder("unsaved-dedicated");
+    let (mut planets, _listener) = dedicated::start(DedicatedSettings {
+        port: Some(0),
+        world: Some(folder.clone()),
+        radius: Some(2),
+        simulation: None,
+        data: None,
+        mods: Some(defaria_core::content::TEST_MODS_DIR.into()),
+    })
+    .unwrap();
+    planets.update(None);
+    // A folder where the world's file is written first.
+    let blocked = folder.join("world.json5.tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    planets.stop();
+    assert!(dedicated::exit_with(&planets, AppExit::Success).is_error());
+    std::fs::remove_dir(&blocked).unwrap();
+    planets.stop();
+    let exit = dedicated::exit_with(&planets, AppExit::Success);
+    assert_eq!(exit, AppExit::Success);
+}
+
 /// Going to a planet that can't be opened leaves the player where they
 /// are, with why in the chat, and that planet's folder as it was. Once
 /// it can be, they can go.

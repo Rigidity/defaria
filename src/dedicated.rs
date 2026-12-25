@@ -104,6 +104,12 @@ pub fn run(settings: DedicatedSettings) -> AppExit {
     };
     // The world's saved; tell the players.
     listener.close();
+    exit_with(&planets, exit)
+}
+
+/// What the program exits with once `planets` have stopped, with `exit`: an
+/// error if the world wasn't all saved.
+pub(crate) fn exit_with(planets: &Planets, exit: AppExit) -> AppExit {
     match planets.save_failure() {
         Some(failure) => {
             error!("the world wasn't all saved: {failure}");

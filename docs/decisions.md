@@ -19,6 +19,11 @@ even if its last save had failed, with what it held.
   players' files: with a queue each, an older copy could land last.
 - *What can't be written waits in memory* for the next save. Players hear of
   it once and once it's over, whichever planet they're on.
+- *A planet stops in two steps*: its last frame saves it, and its app is kept,
+  not running, until that's written. Writing it in that frame would hold up
+  those playing on other planets by its every region.
+- *A volume that can't sync is written to all the same*, as before: some
+  network ones can't, and their worlds have to stay playable.
 - *The folder isn't synced after the rename.* A power cut may then bring back
   the old file, whole, which is the save before.
 

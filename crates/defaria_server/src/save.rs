@@ -756,10 +756,10 @@ mod tests {
         let region = store.region(IVec3::ZERO);
         let flushed = store.flush_region(IVec3::ZERO, &region, || {
             assert!(store.load(coord).is_none());
-            store.save(coord, chunk_with(block("stone")), 0);
         });
         assert!(!flushed.unwrap());
         assert_eq!(std::fs::read(&path).unwrap(), before);
+        store.evict(|_| false);
         let kept = store.load(coord + IVec3::Y).map(|(chunk, _)| chunk);
         assert_eq!(kept, Some(chunk_with(sand())), "in memory");
     }
