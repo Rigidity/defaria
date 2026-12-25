@@ -15,7 +15,7 @@ use bevy::prelude::*;
 use super::search::ItemQuery;
 use crate::{
     ui::slot::{slot_fluid, slot_number},
-    ui::{ItemSlot, UiTheme, item_slot, scroll_panel},
+    ui::{ItemSlot, UiTheme, item_slot, screen::CloseScreens, scroll_panel},
 };
 use defaria_core::inventory::{Inventory, ItemStack, model::ItemData};
 use defaria_core::{
@@ -31,6 +31,8 @@ impl Plugin for ListPlugin {
             .register_type::<ListEntry>()
             .register_type::<ListHeading>()
             .register_type::<ListFilter>()
+            // Not filling a list on a screen that's closed this frame.
+            .configure_sets(Update, ListSystems.after(CloseScreens))
             // In Update, not just before the UI's own systems: an entry
             // spawned in PostUpdate draws faded for its first frame.
             .add_systems(Update, refresh_lists.in_set(ListSystems));
@@ -38,7 +40,8 @@ impl Plugin for ListPlugin {
 }
 
 /// Keeps item lists in step with what they show. Screens that spawn lists
-/// in Update run before it, so a new list is filled on its first frame.
+/// in Update run before it, so a new list is filled on its first frame, and
+/// it runs after screens close ([`CloseScreens`]).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ListSystems;
 
