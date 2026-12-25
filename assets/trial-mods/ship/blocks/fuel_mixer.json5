@@ -7,7 +7,8 @@
   properties: {
     // Facing you: the opposite of the way you look.
     facing: {
-      values: ["north", "south", "east", "west"],
+      // South first, so its icon shows its front.
+      values: ["south", "north", "east", "west"],
       place: { from: "look", values: { north: "south", south: "north", east: "west", west: "east" } },
     },
   },
