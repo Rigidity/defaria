@@ -4454,7 +4454,10 @@ Double-sided faces' backs are flagged, and the shader draws them a hair
 farther away than they are (a depth bias of 2e-5 of their distance), so
 a neighbour's face in the same plane that only covers part of it (a
 slab's side against water or lava) wins the depth test instead of
-flickering. Moving the backs themselves left hairline gaps or overlaps
+flickering. Fluids' faces are all drawn a little farther still (1e-4 of
+their distance): a fluid's surface stands at a sixteenth of a block, as
+flat models' tops do (a stone lying in a film of oil), and its sides are
+in the plane of its block's own. Moving the backs themselves left hairline gaps or overlaps
 at block edges. A back sorts as if a little inside its block, so water
 blends over the glass it touches.
 
