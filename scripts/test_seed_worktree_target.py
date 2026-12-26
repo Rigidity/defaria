@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -108,6 +109,47 @@ class Seed(unittest.TestCase):
         self.assertEqual((self.seed / DEP).read_text(), "original")
         self.invoke()
         self.assertTrue((self.target / DEP).exists())
+
+    def test_interrupt_during_copy_and_retry(self):
+        self.invoke(save=True)
+        fake = self.root / "bin/cp"
+        write(fake, '#!/bin/sh\n[ "$2" = --version ] && exit 1\n'
+                    'for dest do :; done\nmkdir -p "$dest/debug"\nkill -TERM "$PPID"\n')
+        fake.chmod(0o755)
+        path = f"{fake.parent}:{os.environ['PATH']}"
+        self.invoke(fail=True, PATH=path)
+        self.invoke(save=True, fail=True, PATH=path)
+        self.assertFalse((self.target / "debug").exists())
+        self.assertFalse(list(self.root.rglob(".defaria-seed.*")))
+        self.assertEqual((self.seed / DEP).read_text(), "original")
+        self.invoke()
+        self.assertEqual((self.target / DEP).read_text(), "original")
+
+    def test_malformed_seed(self):
+        write(self.seed / "debug/deps/defaria-stale")
+        self.invoke(fail=True)
+        self.assertFalse((self.target / "debug").exists())
+        self.invoke(save=True, fail=True)
+        self.assertTrue((self.seed / "debug/deps/defaria-stale").is_file())
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires macOS tools")
+    def test_dylib_is_local_and_signed_before_publication(self):
+        lib = Path("debug/libexample.dylib")
+        subprocess.run(["cc", "-dynamiclib", "-Wl,-headerpad_max_install_names",
+                        "-x", "c", "-", "-o", self.source / lib],
+                       input=b"int example(void) {return 0;}", check=True)
+        self.invoke(save=True)
+        fake = self.root / "bin/codesign"
+        write(fake, "#!/bin/sh\nexit 1\n")
+        fake.chmod(0o755)
+        self.invoke(fail=True, PATH=f"{fake.parent}:{os.environ['PATH']}")
+        self.assertFalse((self.target / "debug").exists())
+        self.invoke()
+        for root, expected in ((self.seed, self.source), (self.target, self.target)):
+            name = subprocess.check_output(["otool", "-D", root / lib], text=True)
+            self.assertEqual(name.splitlines()[1], str(expected / lib))
+            self.assertEqual((root / lib).stat().st_mtime_ns, (self.source / lib).stat().st_mtime_ns)
+        subprocess.run(["codesign", "--verify", self.target / lib], check=True)
 
     def test_reject_shared_directories_and_links(self):
         self.invoke(fail=True, CARGO_TARGET_DIR=self.source)

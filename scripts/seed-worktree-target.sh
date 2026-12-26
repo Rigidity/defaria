@@ -28,11 +28,11 @@
 # running this again in a seeded worktree does just that, for one seeded
 # before it did.
 #
-# T3 Code runs this when it creates a worktree. DEFARIA_TARGET_SEED overrides
-# where the seed lives.
+# DEFARIA_TARGET_SEED overrides where the seed lives.
 set -eu
 
 seed=${DEFARIA_TARGET_SEED:-$HOME/.cache/cargo-targets/defaria-seed}
+seed=${seed%/}
 here=$(git rev-parse --show-toplevel)
 target=$here/target
 
@@ -66,7 +66,7 @@ check_links() {
 # `defaria…` or `libdefaria…` in a profile directory and its subdirectories.
 remove_game_artifacts() {
     for profile in "$1"/*/; do
-        [ -e "$profile.cargo-lock" ] || continue
+        [ -d "$profile" ] || continue
         for dir in "$profile" "$profile"build/ "$profile"deps/ \
             "$profile"incremental/ "$profile".fingerprint/; do
             [ -d "$dir" ] || continue
@@ -110,7 +110,7 @@ if seed == target or seed in target.parents or target in seed.parents:
 # alone: rustc opens them by path.
 own_dylibs() {
     [ "$(uname)" = Darwin ] || return 0
-    for profile in "$target"/*/; do
+    for profile in "$1"/*/; do
         [ -e "$profile.cargo-lock" ] || continue
         [ ! -L "${profile%/}" ] || continue
         for linked in "$profile"*.dylib; do
@@ -118,19 +118,21 @@ own_dylibs() {
             find "$profile" -type f -name "$(basename "$linked")" \
                 -not -path '*/incremental/*'
         done
-    done | while read -r lib; do
-        name=$(otool -D "$lib" | sed -n 2p)
+    done | while IFS= read -r lib; do
+        dest=$target/${lib#"$1"/}
+        names=$(otool -D "$lib")
+        name=$(printf '%s\n' "$names" | sed -n 2p)
         case $name in
-        "$lib" | '' | @*) continue ;;
+        "$dest" | '' | @*) continue ;;
         esac
         stamp=$(mktemp)
         touch -r "$lib" "$stamp"
-        if install_name_tool -id "$lib" "$lib" 2>/dev/null &&
-            codesign --force --sign - "$lib" 2>/dev/null; then
-            touch -r "$stamp" "$lib"
-        else
-            echo "seed-worktree-target: couldn't rename $lib" >&2
+        if ! install_name_tool -id "$dest" "$lib" ||
+            ! codesign --force --sign - "$lib"; then
+            rm -f "$stamp"
+            exit 1
         fi
+        touch -r "$stamp" "$lib"
         rm -f "$stamp"
     done
 }
@@ -141,6 +143,7 @@ stage_copy() {
     mkdir -p "$1"
     stage=$(mktemp -d "$1/.defaria-seed.XXXXXXXX")
     new=$stage/new
+    trap 'exit 1' HUP INT TERM
     trap 'if [ -d "$stage/old" ] && [ ! -e "$seed" ]; then
         mv "$stage/old" "$seed" || exit 1
     fi
@@ -148,6 +151,13 @@ stage_copy() {
     if [ -d "$seed" ]; then
         copy "$seed" "$new"
         check_links "$new"
+        for profile in "$new"/*/; do
+            [ -d "$profile" ] || continue
+            if [ ! -f "$profile.cargo-lock" ]; then
+                echo "seed-worktree-target: incomplete profile $profile" >&2
+                exit 1
+            fi
+        done
     else
         mkdir "$new"
     fi
@@ -158,12 +168,13 @@ save() {
         echo "seed-worktree-target: $target doesn't exist; build first" >&2
         exit 1
     fi
-    stage_copy "$(dirname "$seed")"
+    stage_copy "$parent"
     [ -f "$target/CACHEDIR.TAG" ] && copy "$target/CACHEDIR.TAG" "$new/"
     # Only profile directories: screenshots and scenario output stay behind.
     for profile in "$target"/*/; do
         [ -e "$profile.cargo-lock" ] || continue
         [ ! -L "${profile%/}" ] || continue
+        check_links "$profile"
         name=$(basename "$profile")
         mkdir -p "$new/$name"
         # Clone build/ one package at a time, so a large build/defaria is
@@ -197,18 +208,14 @@ save() {
 }
 
 seed_here() {
-    if [ ! -d "$seed" ]; then
-        echo "seed-worktree-target: no seed at $seed yet, skipping"
-        echo "  (build here, then run this with --save to make one)"
-        exit 0
-    fi
     if [ -d "$target/debug" ]; then
-        own_dylibs
+        own_dylibs "$target"
         echo "seed-worktree-target: $target/debug already exists, skipping"
         exit 0
     fi
     stage_copy "$target"
     remove_game_artifacts "$new"
+    own_dylibs "$new"
     # Cargo metadata or an earlier build may have created target/ already.
     # Publish whole profiles only, leaving existing outputs untouched.
     for entry in "$new"/*; do
@@ -217,21 +224,34 @@ seed_here() {
         [ ! -e "$dest" ] && [ ! -L "$dest" ] || continue
         mv "$entry" "$target/"
     done
-    own_dylibs
     echo "seed-worktree-target: seeded $target from $seed"
 }
 
 case ${1-} in
---save)
-    check_target_dir
-    save
-    ;;
-"")
-    check_target_dir
-    seed_here
-    ;;
+--save|"") ;;
 *)
     echo "usage: $0 [--save]" >&2
     exit 2
     ;;
 esac
+
+check_target_dir
+# Hold the lock on the parent, since --save replaces the seed directory.
+# Readers can copy in parallel, but saves must not overlap reads or saves.
+parent=$(dirname "$seed")
+if [ "${1-}" = --save ]; then
+    mkdir -p "$parent"
+elif [ ! -d "$parent" ]; then
+    echo "seed-worktree-target: no seed at $seed yet, skipping"
+    exit 0
+fi
+exec 9< "$parent"
+python3 -c 'import fcntl, sys
+fcntl.flock(9, fcntl.LOCK_EX if sys.argv[1] else fcntl.LOCK_SH)' "${1-}"
+if [ "${1-}" = --save ]; then
+    save
+elif [ -d "$seed" ]; then
+    seed_here
+else
+    echo "seed-worktree-target: no seed at $seed yet, skipping"
+fi

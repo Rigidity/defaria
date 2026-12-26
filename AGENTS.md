@@ -106,10 +106,10 @@ Run them all with `cargo nextest run --workspace`, which is quicker than
   worktrees (`CARGO_TARGET_DIR`, or `target-dir` in a `.cargo/config.toml`):
   cargo names the game's artifacts the same in every checkout and decides
   they're fresh by mtimes alone, so tests and headless runs in one worktree
-  would run another worktree's code. A new worktree gets Bevy already
-  compiled from `scripts/seed-worktree-target.sh` (T3 Code runs it when it
-  creates one), and its first build compiles only the game crate, in about
-  30 seconds.
+  would run another worktree's code. Before the first build in a new
+  worktree, run `scripts/seed-worktree-target.sh` to reuse compiled dependencies
+  on macOS or Linux. T3 Code runs it automatically. In Nimis, run it yourself
+  unless the project's setup script already does.
 - After adding, removing or updating a dependency (anything that changes
   `Cargo.lock`, or Bevy's features), run
   `scripts/seed-worktree-target.sh --save` yourself once `cargo quick-test` and
