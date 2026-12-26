@@ -9,10 +9,10 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions},
 };
 use defaria_client::{
-    hotbar_ui::{HandPod, HotbarRoot, StatsPod},
+    hotbar_ui::HotbarRoot,
     machine_screen::MachineScreen,
     net::ToServer,
-    notice::Notices,
+    notice::{MAX_NOTICES, NOTICE_TIME, Notice, NoticeQueue},
     readouts::HudCorner,
     settings::PlayerSettings,
     ship_outline::ShipOutline,
@@ -314,6 +314,10 @@ fn the_screen_is_laid_out_in_the_window() {
         &mut app,
         "fill 66 74 90 66 74 90 air\nwait 2\nhold MouseRight 1\nwait 5",
     );
+    let mut queue = app.world_mut().resource_mut::<NoticeQueue>();
+    for _ in 0..MAX_NOTICES {
+        queue.push("Quest done", "Something with a long name, to be in the way");
+    }
     use InterfaceSize::{Large, Medium, Small};
     for (width, height, interface, pixel) in [
         (1280, 720, Large, 1.0),
@@ -329,6 +333,11 @@ fn the_screen_is_laid_out_in_the_window() {
         window.resolution.set_physical_resolution(width, height);
         (world.resource_mut::<PlayerSettings>().0).interface_size = interface;
         run_more(&mut app, "wait 5");
+        // They stay for every size.
+        let mut notices = app.world_mut().query::<&mut Notice>();
+        for mut notice in notices.iter_mut(app.world_mut()) {
+            notice.0 = NOTICE_TIME;
+        }
         let case = format!("{interface:?} in {width}x{height}");
         assert_eq!(app.world().resource::<UiScale>().0, pixel, "{case}");
         laid_out(&mut app, UVec2::new(width, height).as_vec2(), &case);
@@ -345,20 +354,35 @@ fn the_screen_is_laid_out_in_the_window() {
 fn laid_out(app: &mut App, window: Vec2, case: &str) {
     let list = bounds_of::<Report>(app)[0];
     let buttons = ["close", "Hide outline", "Launch"].map(|label| button_at(app, label));
-    let screen = buttons.iter().fold(list, |all, rect| all.union(*rect));
+    // The panel, with its title, which stands out of its top.
+    let world = app.world_mut();
+    let mut screens = world.query_filtered::<&Children, With<ShipScreen>>();
+    let panel = screens.single(world).unwrap()[0];
+    let children = |of: Entity| world.get::<Children>(of).unwrap();
+    let title = children(*children(panel).last().unwrap())[0];
+    let [panel, title] = [panel, title].map(|entity| {
+        let node = world.get::<ComputedNode>(entity).unwrap();
+        let at = world.get::<UiGlobalTransform>(entity).unwrap();
+        Rect::from_center_size(at.translation, node.size)
+    });
+    assert!(title.min.y < panel.min.y, "{case}: {title:?} on {panel:?}");
+    let screen = panel.union(title);
+    for part in buttons.iter().chain([&list]) {
+        let within = panel.contains(part.min) && panel.contains(part.max);
+        assert!(within, "{case}: {part:?} in {panel:?}");
+    }
     let within = Rect::from_corners(Vec2::ZERO, window);
     assert!(
         within.contains(screen.min) && within.contains(screen.max),
         "{case}: {screen:?}"
     );
     assert!(screen.min.x > window.x / 2.0, "{case}: over the ship");
-    let hud = [
-        bounds_of::<HotbarRoot>(app),
-        bounds_of::<StatsPod>(app),
-        bounds_of::<HandPod>(app),
-        bounds_of::<Notices>(app),
-    ];
-    for rect in hud.concat() {
+    let notices = bounds_of::<Notice>(app);
+    assert_eq!(notices.len(), MAX_NOTICES, "{case}");
+    // Whose row the pods beside the hotbar are in too.
+    let hotbar = bounds_of::<HotbarRoot>(app);
+    for rect in [notices, hotbar].concat() {
+        assert!(!rect.is_empty(), "{case}: {rect:?}");
         let over = screen.intersect(rect);
         assert!(over.is_empty(), "{case}: {screen:?} over {rect:?}");
     }
