@@ -1,0 +1,398 @@
+//! The last frames, split, and the thread that splits them.
+
+use std::{
+    collections::VecDeque,
+    sync::{
+        LazyLock, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+use super::{
+    area::{Area, Lane},
+    record::{Marks, Span, drain, is_on, open, sources},
+    split::{AREAS, Whose, split},
+};
+
+/// How long frames are kept.
+pub const KEPT: Duration = Duration::from_secs(60);
+/// How often what's been recorded is split.
+const EVERY: Duration = Duration::from_millis(50);
+/// How long a server's frame may take and still be split: what its systems
+/// did is kept till it ends.
+const LONGEST_TICK: Duration = Duration::from_secs(20);
+
+static HISTORY: LazyLock<Mutex<History>> = LazyLock::new(Mutex::default);
+static SPLITTING: LazyLock<Mutex<Pending>> = LazyLock::new(Mutex::default);
+/// Which recording it is, so the last one's thread stops.
+static RECORDING: AtomicU64 = AtomicU64::new(0);
+
+/// A frame, of the client's or the server's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frame {
+    pub number: u64,
+    /// When it began, as [`now`](super::now) counts.
+    pub at: u64,
+    pub ms: f32,
+    /// How long the GPU took to draw it, once it has said.
+    pub gpu: Option<f32>,
+    /// Milliseconds, for each of [`Area::ALL`].
+    pub(super) areas: [f32; AREAS],
+    /// The sources that took the most, by number.
+    pub(super) most: Vec<(u32, f32)>,
+}
+
+impl Frame {
+    /// One that began at `at` and spent these milliseconds on each area, for
+    /// tests of what shows them.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn told(at: u64, gpu: Option<f32>, spent: &[(Area, f32)]) -> Self {
+        let mut areas = [0.0; AREAS];
+        for &(area, ms) in spent {
+            areas[area as usize] += ms;
+        }
+        Self {
+            number: 0,
+            at,
+            ms: areas.iter().sum(),
+            gpu,
+            areas,
+            most: Vec::new(),
+        }
+    }
+
+    /// The areas that took any of it, the most first, in milliseconds.
+    pub fn areas(&self) -> Vec<(Area, f32)> {
+        let mut areas: Vec<_> = (Area::ALL.into_iter().zip(self.areas))
+            .filter(|(_, ms)| *ms > 0.0)
+            .collect();
+        areas.sort_by(|a, b| b.1.total_cmp(&a.1));
+        areas
+    }
+
+    /// The systems that took the most of it, by name, in milliseconds.
+    pub fn systems(&self) -> Vec<(String, f32)> {
+        let sources = sources();
+        (self.most.iter())
+            .map(|&(source, ms)| (sources[source as usize].name.clone(), ms))
+            .collect()
+    }
+}
+
+/// What one source has taken since recording began, over every thread.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(super) struct Total {
+    pub runs: u64,
+    pub nanos: u64,
+    pub worst: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct History {
+    /// The client's, oldest first.
+    pub frames: VecDeque<Frame>,
+    /// The server's, oldest first.
+    pub ticks: VecDeque<Frame>,
+    /// By source.
+    pub(super) totals: Vec<Total>,
+}
+
+impl History {
+    /// The `count` slowest of `frames` that began after `since`, the
+    /// slowest first.
+    pub fn slowest(frames: &VecDeque<Frame>, since: u64, count: usize) -> Vec<&Frame> {
+        let mut slowest: Vec<&Frame> = Vec::with_capacity(count + 1);
+        for frame in frames.iter().rev().take_while(|frame| frame.at >= since) {
+            let place = slowest.partition_point(|other| other.ms >= frame.ms);
+            if place < count {
+                slowest.insert(place, frame);
+                slowest.truncate(count);
+            }
+        }
+        slowest
+    }
+}
+
+/// The frames so far. What's kept can't be added to while it's held.
+pub fn history() -> MutexGuard<'static, History> {
+    open(&HISTORY)
+}
+
+/// Forgets the last recording, and splits the next as it's made.
+pub(super) fn start() {
+    *open(&SPLITTING) = Pending::default();
+    *history() = History::default();
+    let recording = RECORDING.fetch_add(1, Ordering::Relaxed) + 1;
+    let splitting = move || {
+        loop {
+            std::thread::sleep(EVERY);
+            if !is_on() || RECORDING.load(Ordering::Relaxed) != recording {
+                return;
+            }
+            catch_up();
+        }
+    };
+    if let Err(error) = std::thread::Builder::new()
+        .name("frame profiler".into())
+        .spawn(splitting)
+    {
+        bevy::log::warn!("no thread for the frame profiler: {error}");
+    }
+}
+
+/// Splits every frame that has ended, now.
+pub fn catch_up() {
+    let mut pending = open(&SPLITTING);
+    let (marks, spans) = drain();
+    pending.take(marks, spans, &mut |found| found.add_to(&mut history()));
+}
+
+/// What's recorded of frames that haven't ended.
+#[derive(Default)]
+struct Pending {
+    spans: Vec<Span>,
+    /// The frame going on: its number and when it began.
+    frame: Option<(u64, u64)>,
+    thread: u32,
+    /// When the server's last frame ended, and how many there have been.
+    ticked: u64,
+    ticks: u64,
+}
+
+/// Frames split since the last time.
+struct Found {
+    frames: Vec<Frame>,
+    ticks: Vec<Frame>,
+    gpu: Vec<(u64, f32)>,
+    totals: Vec<Total>,
+}
+
+impl Pending {
+    fn take(&mut self, marks: Marks, new: Vec<Span>, found: &mut dyn FnMut(Found)) {
+        let sources = sources();
+        let mut totals = vec![Total::default(); sources.len()];
+        for span in &new {
+            let total = &mut totals[span.source as usize];
+            let took = span.end.saturating_sub(span.start);
+            total.runs += 1;
+            total.nanos += took;
+            total.worst = total.worst.max(took);
+        }
+        self.spans.extend(new);
+
+        let mut windows = Vec::with_capacity(marks.frames.len());
+        for (number, at) in marks.frames {
+            if let Some((last, from)) = self.frame.replace((number, at)) {
+                windows.push((last, from, at));
+            }
+            self.thread = marks.thread;
+        }
+        let ticks: Vec<_> = (marks.ticks.into_iter())
+            .map(|(from, to)| {
+                self.ticks += 1;
+                (self.ticks, from, to)
+            })
+            .collect();
+        let split_all = |whose: Whose, windows: &[(u64, u64, u64)]| {
+            (windows.iter().zip(within(windows, &self.spans)))
+                .map(|(&(number, from, to), spans)| {
+                    let split = split(whose, from, to, &spans, |n| &sources[n as usize]);
+                    Frame {
+                        number,
+                        at: from,
+                        ms: ((to - from) as f64 / 1e6) as f32 - split.slept,
+                        gpu: None,
+                        areas: split.areas,
+                        most: split.most,
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let whose = Whose::Client {
+            thread: self.thread,
+        };
+        let frames = split_all(whose, &windows);
+        let server = split_all(Whose::Server, &ticks);
+        if let Some(&(.., to)) = ticks.last() {
+            self.ticked = to;
+        }
+        // What overlaps the frame going on, or the server's, is wanted
+        // still.
+        let from = self.frame.map_or(0, |(_, at)| at);
+        let forget = from.saturating_sub(LONGEST_TICK.as_nanos() as u64);
+        self.spans.retain(|span| {
+            let servers = sources[span.source as usize].lane == Lane::Server;
+            span.end > from || (servers && span.end > self.ticked.max(forget))
+        });
+        found(Found {
+            frames,
+            ticks: server,
+            gpu: marks.gpu,
+            totals,
+        });
+    }
+}
+
+/// The spans overlapping each window (its number, start and end), which
+/// are in order and don't overlap each other.
+fn within(windows: &[(u64, u64, u64)], spans: &[Span]) -> Vec<Vec<Span>> {
+    let mut each = vec![Vec::new(); windows.len()];
+    for span in spans {
+        let first = windows.partition_point(|&(_, _, to)| to <= span.start);
+        for (window, spans) in windows[first..].iter().zip(&mut each[first..]) {
+            if window.1 >= span.end {
+                break;
+            }
+            spans.push(*span);
+        }
+    }
+    each
+}
+
+impl Found {
+    fn add_to(self, history: &mut History) {
+        history.frames.extend(self.frames);
+        history.ticks.extend(self.ticks);
+        for (number, ms) in self.gpu {
+            // One of the last few: they're in order, one apart.
+            let frames = &mut history.frames;
+            let place = frames.partition_point(|frame| frame.number < number);
+            if let Some(frame) = frames.get_mut(place)
+                && frame.number == number
+            {
+                frame.gpu = Some(ms);
+            }
+        }
+        if history.totals.len() < self.totals.len() {
+            history.totals.resize(self.totals.len(), Total::default());
+        }
+        for (all, new) in history.totals.iter_mut().zip(self.totals) {
+            all.runs += new.runs;
+            all.nanos += new.nanos;
+            all.worst = all.worst.max(new.worst);
+        }
+        for frames in [&mut history.frames, &mut history.ticks] {
+            let last = frames.back().map_or(0, |frame| frame.at);
+            let from = last.saturating_sub(KEPT.as_nanos() as u64);
+            while frames.front().is_some_and(|frame| frame.at < from) {
+                frames.pop_front();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn frame(number: u64, at: u64, ms: f32) -> Frame {
+    Frame {
+        number,
+        ..Frame::told(at, None, &[(Area::Unknown, ms)])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::record::source;
+    use super::*;
+
+    const MS: u64 = 1_000_000;
+
+    #[test]
+    fn the_slowest_come_first_and_old_ones_dont_count() {
+        let frames: VecDeque<_> = [(1, 90.0), (2, 5.0), (3, 30.0), (4, 5.0), (5, 60.0)]
+            .map(|(n, ms)| frame(n, n * 100, ms))
+            .into();
+        let slowest = |since, count| -> Vec<u64> {
+            (History::slowest(&frames, since, count).iter())
+                .map(|frame| frame.number)
+                .collect()
+        };
+        assert_eq!(slowest(0, 3), [1, 5, 3]);
+        assert_eq!(slowest(200, 3), [5, 3, 4]);
+        assert_eq!(slowest(600, 3), [0; 0]);
+    }
+
+    /// Frames are split once the next begins, from what comes in pieces,
+    /// and a server's frame longer than the client's gets all it ran.
+    #[test]
+    fn frames_are_split_as_they_end() {
+        let path = "defaria_client::meshing::test";
+        let meshing = source("history-test".into(), path, Lane::Game);
+        let path = "defaria_server::fluid::test";
+        let fluids = source("history-test".into(), path, Lane::Server);
+        let span = |start: u64, end: u64, source, thread| Span {
+            start: start * MS,
+            end: end * MS,
+            source,
+            thread,
+        };
+        let mut pending = Pending::default();
+        let mut history = History::default();
+        let mut take = |marks: Marks, spans| {
+            pending.take(marks, spans, &mut |found| found.add_to(&mut history));
+            (history.frames.clone(), history.ticks.clone())
+        };
+        let frames = |frames: &[(u64, u64)]| Marks {
+            frames: frames.iter().map(|&(n, at)| (n, at * MS)).collect(),
+            ..Marks::default()
+        };
+        // The first frame goes on past the first piece.
+        let (ended, _) = take(frames(&[(1, 10)]), vec![span(10, 12, meshing, 0)]);
+        assert!(ended.is_empty());
+        let (ended, _) = take(
+            Marks {
+                gpu: vec![(1, 1.5)],
+                ..frames(&[(2, 20), (3, 30)])
+            },
+            vec![span(15, 24, meshing, 0), span(11, 22, fluids, 1)],
+        );
+        let split: Vec<_> = (ended.iter())
+            .map(|frame| (frame.number, frame.ms, frame.gpu, frame.areas()))
+            .collect();
+        assert_eq!(
+            split,
+            [
+                (
+                    1,
+                    10.0,
+                    Some(1.5),
+                    vec![(Area::Meshing, 7.0), (Area::Unknown, 3.0)]
+                ),
+                (
+                    2,
+                    10.0,
+                    None,
+                    vec![(Area::Unknown, 6.0), (Area::Meshing, 4.0)]
+                ),
+            ]
+        );
+        // The server's, over more than one of them.
+        let (_, ticks) = take(
+            Marks {
+                ticks: vec![(11 * MS, 41 * MS)],
+                ..frames(&[(4, 40), (5, 50)])
+            },
+            vec![span(30, 41, fluids, 2)],
+        );
+        assert_eq!(ticks.len(), 1);
+        assert_eq!(
+            ticks[0].areas(),
+            [(Area::Fluids, 22.0), (Area::Unknown, 8.0)]
+        );
+    }
+
+    #[test]
+    fn a_minute_is_kept() {
+        let second = 1000 * MS;
+        let mut history = History::default();
+        let found = Found {
+            frames: (0..200).map(|n| frame(n, n * second, 5.0)).collect(),
+            ticks: Vec::new(),
+            gpu: Vec::new(),
+            totals: Vec::new(),
+        };
+        found.add_to(&mut history);
+        assert_eq!(history.frames.front().unwrap().number, 139);
+        assert_eq!(history.frames.back().unwrap().number, 199);
+    }
+}

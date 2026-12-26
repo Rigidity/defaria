@@ -39,6 +39,7 @@ pub mod notice;
 pub mod particles;
 pub mod pause;
 pub mod prediction;
+pub mod profiler;
 pub mod quest_screen;
 pub mod rain;
 pub mod readouts;

@@ -133,6 +133,8 @@ pub enum Switch {
     SwitchTools,
     /// The HUD's readouts (`readouts`).
     FrameRate,
+    /// The frame profiler (`profiler`).
+    Profiler,
     Coordinates,
     Direction,
     /// The HUD's minimap (`map::minimap`).
@@ -143,18 +145,20 @@ pub enum Switch {
 
 impl Switch {
     /// What's on the screen while playing, from its top down.
-    const ON_SCREEN: [Switch; 5] = [
+    const ON_SCREEN: [Switch; 6] = [
         Self::Minimap,
         Self::Waypoints,
         Self::Coordinates,
         Self::Direction,
         Self::FrameRate,
+        Self::Profiler,
     ];
 
     fn name(self) -> &'static str {
         match self {
             Self::SwitchTools => "Switch to the right tool",
             Self::FrameRate => "Frames a second",
+            Self::Profiler => "Frame profiler (F9)",
             Self::Coordinates => "Coordinates",
             Self::Direction => "Which way you face",
             Self::Minimap => "Minimap",
@@ -166,6 +170,7 @@ impl Switch {
         match self {
             Self::SwitchTools => &mut settings.switch_tools,
             Self::FrameRate => &mut settings.show_frame_rate,
+            Self::Profiler => &mut settings.show_profiler,
             Self::Coordinates => &mut settings.show_coordinates,
             Self::Direction => &mut settings.show_direction,
             Self::Minimap => &mut settings.show_minimap,

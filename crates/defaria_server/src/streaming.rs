@@ -77,6 +77,7 @@ use defaria_core::{
     day::WorldTime,
     light::{ChunkLight, LightTable},
     player::{EYE_HEIGHT, Player},
+    profile::{self, Area},
     save::{NewWorldPlanet, PlanetToPlay, SaveFailure, WorldFiles, WorldFolder, WorldRefused},
     weather::Soaked,
     world::{
@@ -1084,7 +1085,10 @@ fn start_loads(
             continue;
         }
         let source = source.clone();
-        let task = pool.spawn(async move { load_chunk(&source, coord) });
+        let task = pool.spawn(async move {
+            let _time = profile::task("loading a chunk", Area::Chunks);
+            load_chunk(&source, coord)
+        });
         chunks.loading.insert(coord, task);
     }
 }
@@ -1260,6 +1264,7 @@ fn flush_in_background(chunks: &mut Chunks, source: &WorldSource) {
             before.await;
         }
         let start = std::time::Instant::now();
+        let _time = profile::task("writing regions", Area::Saving);
         let written = store.flush();
         debug!("wrote {written} regions in {:?}", start.elapsed());
     }));

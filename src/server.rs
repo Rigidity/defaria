@@ -4,6 +4,7 @@
 use bevy::{app::PluginsState, prelude::*};
 
 use crate::ServerPlugin;
+use defaria_core::profile::{self, Lane};
 
 /// Adds the server's plugins to `app`, which has whatever settings and
 /// content it should start with already, and finishes setting it up, ready
@@ -25,4 +26,5 @@ pub fn build_server(app: &mut App) {
     }
     app.finish();
     app.cleanup();
+    profile::time_systems(app.world_mut(), Lane::Server);
 }

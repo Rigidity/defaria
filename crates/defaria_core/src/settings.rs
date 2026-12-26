@@ -45,6 +45,8 @@ pub struct Settings {
     pub sort_items: SortItems,
     /// Whether the HUD shows the frames drawn a second.
     pub show_frame_rate: bool,
+    /// Whether the frame profiler is shown, and frames timed.
+    pub show_profiler: bool,
     /// Whether the HUD shows where the player is, as the voxel its feet
     /// are in.
     pub show_coordinates: bool,
@@ -112,6 +114,7 @@ impl Default for Settings {
             interface_size: InterfaceSize::default(),
             sort_items: SortItems::default(),
             show_frame_rate: false,
+            show_profiler: false,
             show_coordinates: true,
             show_direction: true,
             show_minimap: true,
@@ -212,6 +215,7 @@ impl Settings {
             interface_size: self.interface_size,
             sort_items: self.sort_items,
             show_frame_rate: self.show_frame_rate,
+            show_profiler: self.show_profiler,
             show_coordinates: self.show_coordinates,
             show_direction: self.show_direction,
             show_minimap: self.show_minimap,
@@ -246,6 +250,7 @@ mod tests {
             interface_size: InterfaceSize::Small,
             sort_items: SortItems::Newest,
             show_frame_rate: true,
+            show_profiler: true,
             show_coordinates: false,
             show_direction: false,
             show_minimap: false,

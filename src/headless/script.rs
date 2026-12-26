@@ -45,6 +45,9 @@ pub enum Command {
     Timing,
     /// Report this many of the busiest frame's systems.
     Systems(usize),
+    /// Report this many of the slowest frames, and of the server's ticks,
+    /// as the frame profiler has them, or save its recording.
+    Profile(Profile),
     Settle,
     /// Wait until joining a server is done, one way or the other.
     Joined,
@@ -71,6 +74,12 @@ pub enum Command {
     Light(Option<(Vec3, Vec3)>),
     /// Draw this many levels of distant land, whatever the settings say.
     DistantLand(u8),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Profile {
+    Report(usize),
+    Save(PathBuf),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -240,6 +249,19 @@ fn parse_line(line: &str, commands: &mut Vec<Command>) -> Result<(), String> {
                 _ => return Err(format!("`systems` takes a count or nothing: {line}")),
             };
             commands.push(Command::Systems(count));
+        }
+        "profile" => {
+            let profile = match args {
+                [] => Profile::Report(3),
+                ["save", path] => Profile::Save(PathBuf::from(path)),
+                [count] => Profile::Report(parse_number(count)?),
+                _ => {
+                    return Err(format!(
+                        "`profile` takes a count, `save <path>` or nothing: {line}"
+                    ));
+                }
+            };
+            commands.push(Command::Profile(profile));
         }
         "settle" => {
             expect(0)?;
@@ -423,6 +445,9 @@ mod tests {
              timing\n\
              systems\n\
              systems 5\n\
+             profile\n\
+             profile 5\n\
+             profile save out/frames.json\n\
              settle\n\
              joined\n\
              connect-timeout 0.5\n\
@@ -472,6 +497,9 @@ mod tests {
                 Command::Timing,
                 Command::Systems(12),
                 Command::Systems(5),
+                Command::Profile(Profile::Report(3)),
+                Command::Profile(Profile::Report(5)),
+                Command::Profile(Profile::Save("out/frames.json".into())),
                 Command::Settle,
                 Command::Joined,
                 Command::ConnectTimeout(0.5),
@@ -549,6 +577,8 @@ mod tests {
         assert!(Script::parse("fluids all").is_err());
         assert!(Script::parse("systems all").is_err());
         assert!(Script::parse("systems 1 2").is_err());
+        assert!(Script::parse("profile all").is_err());
+        assert!(Script::parse("profile save").is_err());
         assert!(Script::parse("fluids 1 2 3").is_err());
         assert!(Script::parse("fluids 1 2 3 4 5 six").is_err());
         assert!(Script::parse("random-ticks").is_err());

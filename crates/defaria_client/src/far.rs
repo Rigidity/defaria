@@ -39,6 +39,7 @@ use defaria_core::{
     far::{Child, FarTaskTimer, MAX_LEVELS, Tile, TileCells},
     light::MAX_LIGHT,
     net::{ClientMessage, ServerMessage},
+    profile::{self, Area},
     streaming::{StreamingStatus, StreamingStatusSystems},
     world::{CHUNK_SIZE, ChunkCoord, ChunkMap},
 };
@@ -331,6 +332,7 @@ fn mesh_task(
 ) -> FarMeshTask {
     let (data, content, faces) = (data.clone(), content.clone(), faces.index.clone());
     let task = FarTaskTimer::spawn(timer, move || {
+        let _time = profile::task("meshing distant land", Area::DistantLand);
         let (tile, cells) = (data.tile, &data.cells);
         let size = CHUNK_SIZE as i32;
         let boxes: Vec<(IVec3, IVec3)> = match split {

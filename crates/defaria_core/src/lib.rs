@@ -39,6 +39,7 @@ pub mod network;
 pub mod perlin;
 pub mod physics;
 pub mod player;
+pub mod profile;
 pub mod quest;
 pub mod recipe;
 pub mod recipe_knowledge;

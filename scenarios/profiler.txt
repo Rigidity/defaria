@@ -1,0 +1,42 @@
+# The frame profiler: F9 shows it, with the last frames' times, the slowest
+# and what they went on, and the server's ticks; a big change to the world
+# makes a slow one; the smallest interface; F8 saves a recording; and F9
+# puts it away. `profile` prints the same.
+# Run: cargo headless scenarios/profiler.txt
+mods test-mods                          # the engine's test content
+wait 5
+hold MouseLeft 1                        # lock the cursor, playing
+camera 40.5 101.6 -52.5 -45 -20
+settle
+hold F9 1
+wait 60
+fill 20 60 -100 70 90 -60 stone         # a slow frame
+wait 120
+screenshot target/scenarios/profiler/0-shown.png
+wait 5
+hold F8 1
+wait 30
+screenshot target/scenarios/profiler/1-saved.png
+wait 1
+hold Escape 1                           # the pause menu
+wait 3
+cursor 100 259                          # Settings
+wait 2
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/profiler/2-settings.png
+wait 1
+cursor 180 438                          # Small
+wait 2
+hold MouseLeft 1
+wait 2
+hold Escape 1
+wait 3
+hold Escape 1
+wait 60
+screenshot target/scenarios/profiler/3-small.png
+profile
+wait 1
+hold F9 1
+wait 2
+screenshot target/scenarios/profiler/4-hidden.png

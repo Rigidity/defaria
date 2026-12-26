@@ -53,6 +53,13 @@ schemars = "1.2.3"
 serde_json = "1.0.154"
 # The content editor's UI.
 bevy_egui = { version = "0.43.1", default-features = false, features = ["render", "default_fonts", "manage_clipboard", "open_url"] }
+# Only for its `debug` feature, which has systems keep their names in
+# shipping builds too, for the frame profiler (`defaria_core::profile`).
+# Dev builds have it through `bevy/dev`. The version Bevy builds.
+bevy_utils = { version = "0.20.1", default-features = false, features = ["debug"] }
+# Reading the GPU's clock (the frame profiler): what Bevy doesn't export of
+# the version it builds.
+wgpu = { version = "30.0.2", default-features = false }
 # The messages between server and client, encoded for the network.
 postcard = { version = "1.1", default-features = false, features = ["use-std"] }
 # Compile out verbose log calls (including Bevy's own) at build time.

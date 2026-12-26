@@ -183,6 +183,7 @@ mod capture;
 mod input;
 mod memory;
 mod pipelines;
+mod profile_report;
 mod runner;
 mod script;
 mod system_timing;
