@@ -13,13 +13,13 @@
 //!   leaves (`list`).
 
 use bevy::{
-    picking::{events::PointerClick, hover::Hovered, pointer::PointerButton},
+    picking::{events::PointerClick, hover::Hovered},
     prelude::*,
     ui_widgets::{Activate, Button},
 };
 
 use super::{
-    list::{ItemList, ListEntry, ListSource, ListSystems, Owner, item_list},
+    list::{EntryClicks, ItemList, ListSource, ListSystems, Owner, item_list},
     screen::{WeightBar, WeightLabel, format_weight, heading, rule},
     search::SearchBox,
 };
@@ -28,10 +28,7 @@ use crate::{
     net::ToServer,
     session::GameState,
     settings::PlayerSettings,
-    ui::{
-        Bar, ItemIcon, PointerTravel, Prominent, UiTheme, UiWidgetSystems, button, line_bar,
-        text_field,
-    },
+    ui::{Bar, ItemIcon, Prominent, UiTheme, UiWidgetSystems, button, line_bar, text_field},
 };
 use defaria_core::{
     content::Content,
@@ -260,20 +257,11 @@ fn forget_pick(mut picked: ResMut<PickedItem>) {
 }
 
 /// A click on an item the player carries picks it.
-fn pick_item(
-    click: On<PointerClick>,
-    travel: Res<PointerTravel>,
-    entries: Query<&ListEntry>,
-    mut picked: ResMut<PickedItem>,
-) {
-    let Ok(entry) = entries.get(click.entity) else {
+fn pick_item(click: On<PointerClick>, clicks: EntryClicks, mut picked: ResMut<PickedItem>) {
+    let Some(entry) = clicks.clicked(&click) else {
         return;
     };
-    if entry.source == ListSource::Inventory(Owner::LocalPlayer)
-        && click.button != PointerButton::Middle
-        && travel.is_click(click.button)
-        && !picked.is(&entry.stack)
-    {
+    if entry.source == ListSource::Inventory(Owner::LocalPlayer) && !picked.is(&entry.stack) {
         picked.0 = Some(entry.stack.clone());
     }
 }

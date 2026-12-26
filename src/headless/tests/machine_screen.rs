@@ -1252,7 +1252,7 @@ fn refused_and_stale_withdrawals_keep_the_shortcut() {
     use super::inventory_screen::{drag, hotbar, hotbar_slot_at};
     use defaria_client::net::ToServer;
     use defaria_core::{
-        net::{ClientMessage, Transfer},
+        net::{Bind, ClientMessage, Transfer},
         player::Player,
     };
     let mut app = game();
@@ -1273,7 +1273,10 @@ fn refused_and_stale_withdrawals_keep_the_shortcut() {
             group: 1,
             index: 0,
             stack,
-            bind: Some(0),
+            bind: Some(Bind {
+                slot: 0,
+                saw: before.0[0],
+            }),
         })));
     run_more(&mut app, "wait 3");
     assert_eq!(hotbar(&mut app), before);
@@ -1352,8 +1355,8 @@ fn a_second_button_cannot_redirect_a_drag() {
 fn withdrawals_and_shortcut_edits_follow_inbox_order() {
     use defaria_client::net::ToServer;
     use defaria_core::{
-        hotbar::{HOTBAR_SLOTS, Hotbar},
-        net::{ClientMessage, Transfer},
+        hotbar::{HOTBAR_SLOTS, Hotbar, SlotEdit},
+        net::{Bind, ClientMessage, Transfer},
         player::Player,
     };
     let mut app = game();
@@ -1366,13 +1369,17 @@ fn withdrawals_and_shortcut_edits_follow_inbox_order() {
         .unwrap();
     for (change, expected) in [(1, None), (2, Some(glass))] {
         let mut slots = [None; HOTBAR_SLOTS];
-        slots[0] = Some(None);
+        // Clears what the client saw there: the glass, when that came first.
+        slots[0] = Some(SlotEdit {
+            saw: Some(glass),
+            item: None,
+        });
         let mut messages = [
             ClientMessage::Transfer(Transfer::OutOfMachine {
                 group: 1,
                 index: 0,
                 stack: ItemStack::one(glass),
-                bind: Some(0),
+                bind: Some(Bind { slot: 0, saw: None }),
             }),
             ClientMessage::Hand {
                 slots,
@@ -1459,4 +1466,84 @@ fn a_crate_explains_weight_and_count_limits_as_it_fills() {
     );
     assert!(tip(&mut app, 0).contains("Full at 50 · weight limit 100"));
     assert!(tip(&mut app, 1).ends_with("Full at 100"));
+}
+
+/// Items arriving between pressing on one of the player's entries and
+/// letting go move the entries along: nothing goes in the machine, rather
+/// than the wrong kind.
+#[test]
+fn a_click_on_an_entry_that_changed_kind_puts_nothing_in() {
+    let mut app = game();
+    run_more(&mut app, "fill 64 70 89 64 70 89 crate\nwait 3");
+    open(&mut app);
+    let content = app.world().resource::<Content>();
+    let soil = content.item("fixture:soil").unwrap();
+    let sand = soil.state(&[("soil", "fixture:sand")]).unwrap();
+    let gravel = soil.state(&[("soil", "fixture:gravel")]).unwrap();
+    let at = entry_at(&mut app, sand);
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 1\npress MouseLeft\nwait 1\ngive soil[soil=fixture:gravel] 5\nwait 3",
+            at.x, at.y
+        ),
+    );
+    assert_eq!(entry_at(&mut app, gravel), at, "not where the sand was");
+    run_more(&mut app, "release MouseLeft\nwait 3");
+    let machine = crate::headless::server_world(&app)
+        .resource::<BlockEntities>()
+        .get(FURNACE)
+        .unwrap();
+    let slots = crate::headless::server_world(&app)
+        .get::<Slots>(machine)
+        .unwrap();
+    assert!(slots.0[0].slots.iter().all(Option::is_none), "{slots:?}");
+}
+
+/// The server gives a slot to a new kind just as the player drags a
+/// machine's output there: the output gets the slot, and the new kind the
+/// first free one. What the player saw in the slot just goes.
+#[test]
+fn a_new_kind_moves_over_for_an_output_dragged_to_its_slot() {
+    use super::inventory_screen::{hotbar, hotbar_slot_at};
+    use defaria_core::{hotbar::Hotbar, player::Player};
+    let mut app = game();
+    run_more(
+        &mut app,
+        "put 64 70 89 output 5 glass\nhotbar 3 none\nhotbar 8 none\nwait 3",
+    );
+    open(&mut app);
+    let content = app.world().resource::<Content>();
+    let glass = content.default_item("fixture:glass").unwrap();
+    let axe = content.default_item("fixture:axe").unwrap();
+    let from = slot_at(&mut app, 1, 0);
+    let mut expected = hotbar(&mut app);
+    // A slot free on both sides at first, then one that holds the axe on
+    // both.
+    for (slot, crossed) in [(2, true), (7, false)] {
+        let to = hotbar_slot_at(&mut app, slot);
+        run_more(
+            &mut app,
+            &format!(
+                "cursor {} {}\nwait 1\npress MouseRight\nwait 1\ncursor {} {}\nwait 1\ncursor {} {}\nwait 1",
+                from.x,
+                from.y,
+                (from.x + to.x) / 2.0,
+                (from.y + to.y) / 2.0,
+                to.x,
+                to.y
+            ),
+        );
+        if crossed {
+            let server = crate::headless::server(&mut app);
+            let mut bars = server.query_filtered::<&mut Hotbar, With<Player>>();
+            bars.single_mut(server).unwrap().0[slot] = Some(axe);
+        }
+        run_more(&mut app, "release MouseRight\nwait 3");
+        expected.assign(slot, Some(glass));
+        if crossed {
+            expected.assign(7, Some(axe));
+        }
+        assert_eq!(hotbar(&mut app), expected);
+    }
 }

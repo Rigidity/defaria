@@ -11,14 +11,26 @@
 //! screen's search box) shows. When it changes, its entries and headings
 //! are updated in place, spawning or despawning only the difference, so
 //! the list never draws half-built.
+//!
+//! So items arriving can put another kind in the entry under the pointer.
+//! What a press is on is noted as it's made ([`PressedEntries`]), and clicks
+//! and drags go by that.
 
-use bevy::{picking::hover::Hovered, prelude::*};
+use bevy::{
+    ecs::system::SystemParam,
+    picking::{
+        events::{PointerClick, PointerPress},
+        hover::Hovered,
+        pointer::PointerButton,
+    },
+    prelude::*,
+};
 
 use super::{carried::PickedItem, search::ItemQuery};
 use crate::{
     settings::PlayerSettings,
     ui::slot::{slot_fluid, slot_number},
-    ui::{ItemSlot, UiTheme, item_slot, screen::CloseScreens, scroll_panel},
+    ui::{ItemSlot, PointerTravel, UiTheme, item_slot, screen::CloseScreens, scroll_panel},
 };
 use defaria_core::inventory::{Inventory, ItemStack, model::ItemData};
 use defaria_core::{
@@ -35,6 +47,8 @@ impl Plugin for ListPlugin {
             .register_type::<ListEntry>()
             .register_type::<ListHeading>()
             .register_type::<ListFilter>()
+            .init_resource::<PressedEntries>()
+            .add_observer(note_press)
             // Not filling a list on a screen that's closed this frame.
             .configure_sets(Update, ListSystems.after(CloseScreens))
             // In Update, not just before the UI's own systems: an entry
@@ -99,6 +113,50 @@ pub struct HeldOrder(bool);
 pub struct ListEntry {
     pub source: ListSource,
     pub stack: ItemStack,
+}
+
+/// What the entry each mouse button was last pressed on showed then.
+#[derive(Resource, Debug, Default)]
+pub struct PressedEntries([Option<ListEntry>; 3]);
+
+impl PressedEntries {
+    /// What `button` was pressed on, for a drag or click that began on an
+    /// entry.
+    pub fn get(&self, button: PointerButton) -> Option<&ListEntry> {
+        self.0[button as usize].as_ref()
+    }
+}
+
+fn note_press(
+    press: On<PointerPress>,
+    entries: Query<&ListEntry>,
+    mut pressed: ResMut<PressedEntries>,
+) {
+    if let Ok(entry) = entries.get(press.entity) {
+        pressed.0[press.button as usize] = Some(entry.clone());
+    }
+}
+
+/// Clicks on lists' entries.
+#[derive(SystemParam)]
+pub struct EntryClicks<'w, 's> {
+    entries: Query<'w, 's, &'static ListEntry>,
+    pressed: Res<'w, PressedEntries>,
+    travel: Res<'w, PointerTravel>,
+}
+
+impl EntryClicks<'_, '_> {
+    /// The entry `click` is on, if it's on one with the left or right
+    /// button. Not at the end of a drag that came back where it started,
+    /// nor if the entry shows another kind than when it was pressed: the
+    /// player didn't mean that one.
+    pub fn clicked(&self, click: &PointerClick) -> Option<&ListEntry> {
+        let entry = self.entries.get(click.entity).ok()?;
+        let pressed = self.pressed.get(click.button)?;
+        let same = pressed.source == entry.source && pressed.stack.same_kind(&entry.stack);
+        let counts = click.button != PointerButton::Middle && self.travel.is_click(click.button);
+        (same && counts).then_some(entry)
+    }
 }
 
 /// `list`, with `columns` slots in a row, taking what room is left in the

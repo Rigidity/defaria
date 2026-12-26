@@ -894,3 +894,138 @@ fn hotbar_edits_and_a_pickup_cross_on_a_delayed_connection() {
     assert_eq!(active(&mut game.clients[0]), ActiveSlot(4));
     assert_eq!(inventory(&mut game.clients[0]).count(axe), 1);
 }
+
+/// The entry for `item` in the player's list, which shows another kind
+/// after `give`: a kind that sorts just before it takes its place.
+fn moves_along(app: &mut App, item: ItemState, give: &str) {
+    let mut entries = app.world_mut().query::<(Entity, &ListEntry)>();
+    let mine = ListSource::Inventory(Owner::LocalPlayer);
+    let (entry, _) = entries
+        .iter(app.world())
+        .find(|(_, entry)| entry.source == mine && entry.stack.item == item)
+        .unwrap();
+    run_more(app, &format!("give {give}\nwait 3"));
+    let now = app.world().get::<ListEntry>(entry).unwrap().stack.item;
+    assert_ne!(now, item, "still the same kind");
+}
+
+/// Items arriving between pressing on an entry and letting go move the
+/// entries along, so another kind is under the pointer: the click does
+/// nothing to it. The next one does.
+#[test]
+fn a_click_on_an_entry_that_changed_kind_does_nothing() {
+    let mut app = open_inventory();
+    let sand = soil(&app, "fixture:sand");
+    let gravel = soil(&app, "fixture:gravel");
+    let at = mine_at(&mut app, sand);
+    for button in ["MouseLeft", "MouseRight"] {
+        let before = inventory(&mut app).count(gravel);
+        assert_eq!(before, 0);
+        run_more(
+            &mut app,
+            &format!("cursor {} {}\nwait 1\npress {button}\nwait 1", at.x, at.y),
+        );
+        moves_along(&mut app, sand, "soil[soil=fixture:gravel] 5");
+        let had = inventory(&mut app);
+        run_more(&mut app, &format!("release {button}\nwait 3"));
+        assert_eq!(inventory(&mut app), had, "{button}");
+        assert_eq!(app.world().resource::<PickedItem>().0, None, "{button}");
+        // Gone again, so the next press finds the sand there.
+        let server = crate::headless::server(&mut app);
+        server
+            .query_filtered::<&mut Inventory, With<Player>>()
+            .single_mut(server)
+            .unwrap()
+            .remove(gravel, 5);
+        run_more(&mut app, "wait 3");
+    }
+    run_more(&mut app, &click("MouseLeft", at));
+    assert_eq!(inventory(&mut app).count(sand), STARTING_COUNT - 1);
+    assert!(app.world().resource::<PickedItem>().0.is_some());
+}
+
+/// More of the same kind arriving before letting go doesn't stop a click.
+#[test]
+fn a_click_counts_when_more_of_its_kind_arrive() {
+    let mut app = open_inventory();
+    let stone = item(&app, "fixture:stone");
+    let at = mine_at(&mut app, stone);
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 1\npress MouseLeft\nwait 1\ngive stone 5\nwait 3\nrelease MouseLeft\nwait 3",
+            at.x, at.y
+        ),
+    );
+    assert_eq!(inventory(&mut app).count(stone), STARTING_COUNT + 4);
+}
+
+/// A drag takes what was pressed on, even if items arriving before the
+/// pointer moved put another kind there.
+#[test]
+fn a_drag_takes_the_kind_it_was_pressed_on() {
+    let mut app = open_inventory();
+    let sand = soil(&app, "fixture:sand");
+    let at = mine_at(&mut app, sand);
+    let slot = hotbar_slot_at(&mut app, 0);
+    run_more(
+        &mut app,
+        &format!("cursor {} {}\nwait 1\npress MouseLeft\nwait 1", at.x, at.y),
+    );
+    moves_along(&mut app, sand, "soil[soil=fixture:gravel] 5");
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 1\ncursor {} {}\nwait 1\nrelease MouseLeft\nwait 3",
+            (at.x + slot.x) / 2.0,
+            (at.y + slot.y) / 2.0,
+            slot.x,
+            slot.y
+        ),
+    );
+    assert_eq!(hotbar(&mut app).0[0], Some(sand));
+}
+
+/// The server gives a slot to a new kind just as the player puts another
+/// there: the player's stays, and the new kind goes to the first free slot.
+#[test]
+fn a_new_kind_moves_over_for_a_shortcut_that_crossed_it() {
+    use crate::headless::{Conditions, test_multiplayer_over};
+    use defaria_core::{content::fixture, inventory::ItemStack};
+
+    let mut game = test_multiplayer_over(
+        1,
+        Conditions {
+            delay: 4,
+            ..default()
+        },
+    );
+    game.settle();
+    game.run(0, "hold KeyC 1\nwait 12\nhold KeyE 1\nwait 3");
+    for index in [1, 6] {
+        let at = hotbar_slot_at(&mut game.clients[0], index);
+        game.run(0, &click("MouseRight", at));
+    }
+    game.run(0, "wait 12");
+    let client = &mut game.clients[0];
+    let mut expected = hotbar(client);
+    assert_eq!((expected.0[1], expected.0[6]), (None, None));
+
+    let lamp = item(client, "fixture:red_lamp");
+    let at = mine_at(client, lamp);
+    game.run(0, &format!("cursor {} {}\nwait 2", at.x, at.y));
+    let axe = fixture().default_item("fixture:axe").unwrap();
+    let server = game.server.world_mut();
+    server
+        .query::<&mut Inventory>()
+        .single_mut(server)
+        .unwrap()
+        .add(fixture(), ItemStack::one(axe));
+    game.run(0, "hold Digit2 1\nwait 16");
+    expected.assign(1, Some(lamp));
+    expected.assign(6, Some(axe));
+    assert_eq!(hotbar(&mut game.clients[0]), expected);
+    let server = game.server.world_mut();
+    let bar = server.query::<&Hotbar>().single(server).unwrap();
+    assert_eq!(bar, &expected);
+}

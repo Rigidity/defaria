@@ -95,11 +95,16 @@ impl Hotbar {
     /// Apply a client's edits to the server's bar. A move or swap
     /// touches only its endpoints, even if a kit named a kind twice.
     /// A new binding also takes the item out of any slot the server
-    /// filled with it while the edit was on its way.
-    pub fn edited(&self, slots: &[Option<Option<ItemState>>; HOTBAR_SLOTS]) -> Self {
+    /// filled with it while the edit was on its way. A kind the server
+    /// put in an edited slot meanwhile, which the client didn't know it was
+    /// replacing, stays if the edit left the slot empty, or goes to the
+    /// first free one if there is one.
+    pub fn edited(&self, slots: &[Option<SlotEdit>; HOTBAR_SLOTS]) -> Self {
         let mut bar = self.clone();
         for (index, edit) in slots.iter().enumerate() {
-            let Some(item) = *edit else { continue };
+            let Some(SlotEdit { item, .. }) = *edit else {
+                continue;
+            };
             let moved = self
                 .0
                 .iter()
@@ -109,6 +114,20 @@ impl Hotbar {
                 bar.0[index] = item;
             } else {
                 bar.assign(index, item);
+            }
+        }
+        for (index, edit) in slots.iter().enumerate() {
+            let there = self.0[index];
+            let unseen = there.is_some() && edit.is_some_and(|edit| edit.saw != there);
+            if !unseen || bar.0.contains(&there) {
+                continue;
+            }
+            let free = match bar.0[index] {
+                None => Some(index),
+                Some(_) => bar.0.iter().position(Option::is_none),
+            };
+            if let Some(free) = free {
+                bar.0[free] = there;
             }
         }
         bar
@@ -132,6 +151,16 @@ impl Hotbar {
             *there = item;
         }
     }
+}
+
+/// A change a client made to a hotbar slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SlotEdit {
+    /// What the client had there before: the server may have put
+    /// something else there since ([`Hotbar::edited`]).
+    pub saw: Option<ItemState>,
+    /// What it put there, or `None` to clear it.
+    pub item: Option<ItemState>,
 }
 
 /// The hotbar slot in hand, from 0: whose item right click uses.
@@ -159,6 +188,10 @@ pub fn step_slot(slot: usize, steps: i32) -> usize {
 mod tests {
     use super::*;
 
+    fn edit(saw: Option<ItemState>, item: Option<ItemState>) -> Option<SlotEdit> {
+        Some(SlotEdit { saw, item })
+    }
+
     #[test]
     fn swapping_slots_keeps_another_kit_slot_of_the_same_kind() {
         let mut bar = Hotbar::default();
@@ -166,8 +199,8 @@ mod tests {
         let grass = Some(ItemState(2));
         bar.0[..3].copy_from_slice(&[stone, stone, grass]);
         let mut edits = [None; HOTBAR_SLOTS];
-        edits[0] = Some(grass);
-        edits[2] = Some(stone);
+        edits[0] = edit(stone, grass);
+        edits[2] = edit(grass, stone);
         assert_eq!(bar.edited(&edits).0[..3], [grass, stone, stone]);
     }
 
@@ -177,8 +210,58 @@ mod tests {
         let item = Some(ItemState(1));
         bar.0[0] = item;
         let mut edits = [None; HOTBAR_SLOTS];
-        edits[2] = Some(item);
+        edits[2] = edit(None, item);
         assert_eq!(bar.edited(&edits).0[..3], [None, None, item]);
+    }
+
+    /// The server filled slot 2 with an axe while the client's edit was on
+    /// its way.
+    #[test]
+    fn an_edit_moves_only_a_kind_the_client_didnt_see() {
+        let [stone, grass, axe] = [1, 2, 3].map(|item| Some(ItemState(item)));
+        let mut bar = Hotbar([stone; HOTBAR_SLOTS]);
+        bar.0[..5].copy_from_slice(&[stone, axe, None, None, stone]);
+        let edited = |edits: &[(usize, Option<SlotEdit>)]| {
+            let mut slots = [None; HOTBAR_SLOTS];
+            for &(index, edit) in edits {
+                slots[index] = edit;
+            }
+            bar.edited(&slots).0[..5].to_vec()
+        };
+        // Put something there: the axe goes to the first free slot.
+        assert_eq!(
+            edited(&[(1, edit(None, grass))]),
+            [stone, grass, axe, None, stone]
+        );
+        // The client saw the axe, so it's replaced.
+        assert_eq!(
+            edited(&[(1, edit(axe, grass))]),
+            [stone, grass, None, None, stone]
+        );
+        // The client cleared what it saw there: the axe isn't that.
+        assert_eq!(
+            edited(&[(1, edit(grass, None))]),
+            [stone, axe, None, None, stone]
+        );
+        assert_eq!(
+            edited(&[(1, edit(axe, None))]),
+            [stone, None, None, None, stone]
+        );
+        // Moved there from slot 1, which is then the first free.
+        assert_eq!(
+            edited(&[(0, edit(stone, None)), (1, edit(None, stone))]),
+            [axe, stone, None, None, stone]
+        );
+        // The client put the axe somewhere itself.
+        assert_eq!(
+            edited(&[(1, edit(None, grass)), (3, edit(None, axe))]),
+            [stone, grass, None, axe, stone]
+        );
+        // Nowhere free: the player's own edit wins.
+        bar.0[2..4].copy_from_slice(&[grass, grass]);
+        let mut slots = [None; HOTBAR_SLOTS];
+        slots[1] = edit(None, Some(ItemState(4)));
+        assert!(!bar.edited(&slots).0.contains(&axe));
     }
 
     #[test]
