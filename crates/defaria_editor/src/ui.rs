@@ -1227,6 +1227,13 @@ mod tests {
                 draw(ui.ctx(), editor, ui_state, 0.0);
             });
             output.textures_delta.clear();
+            let expected = editor.docs[&rock].text();
+            assert!(
+                output.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Text(text) if text.galley.text() == expected
+                )),
+                "JSON5 tab did not display {expected}"
+            );
         };
         frame(&mut editor, &mut ui_state);
         // What typing does: the text shown, kept as the draft.
@@ -1268,6 +1275,13 @@ mod tests {
                 draw(ui.ctx(), editor, ui_state, 0.0);
             });
             output.textures_delta.clear();
+            let expected = editor.docs[&rock].text();
+            assert!(
+                output.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Text(text) if text.galley.text() == expected
+                )),
+                "JSON5 tab did not display {expected}"
+            );
         };
         for drop_it in [
             (|editor: &mut Editor| assert!(editor.undo())) as fn(&mut Editor),

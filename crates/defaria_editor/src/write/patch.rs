@@ -145,12 +145,21 @@ fn entries(mut input: Cursor<'_>, object: bool) -> (Vec<Entry<'_>>, &str) {
         };
         let body = input.value();
         let mut rest = Cursor(input.0);
-        let mut before_comma = "";
+        let before_comma;
         rest.space();
         let comma = rest.0.starts_with(',');
         if comma {
             before_comma = input.space();
             input.take(1);
+        } else {
+            // A final row without a comma can still have inline notes.
+            let start = input.0;
+            let mut inline = Cursor(start.trim_start_matches([' ', '\t']));
+            while inline.0.starts_with("/*") && inline.comment().is_some() {
+                input.0 = inline.0;
+                inline.0 = inline.0.trim_start_matches([' ', '\t']);
+            }
+            before_comma = &start[..start.len() - input.0.len()];
         }
         let start = input.0;
         let mut inline = Cursor(start.trim_start_matches([' ', '\t']));
@@ -343,7 +352,8 @@ fn render(
                 out.push_str(indent);
             } else if end.contains(EOL) {
                 out.push_str(newline);
-                out.push_str(end.rsplit(EOL).next().unwrap_or_default());
+                let line = end.rsplit(EOL).next().unwrap_or_default();
+                out.push_str(&line[..line.len() - line.trim_start_matches(space).len()]);
                 out.push_str(super::INDENT);
             } else if i > 0 || object {
                 out.push(' ');
@@ -414,6 +424,24 @@ mod tests {
             ),
             "{a:NaN,b:0.0,c:+Infinity,d:2}"
         );
+    }
+
+    #[test]
+    fn block_notes_follow_rows_and_are_never_copied_as_indent() {
+        let row = RowEdit {
+            list: vec![],
+            from: 1,
+            to: Some(0),
+        };
+        assert_eq!(
+            edit("[1, 2 /* two */]", "[2,1]", Some(row)),
+            "[2 /* two */, 1]"
+        );
+        assert_eq!(edit("[1 /* one */]", "[1,2]", None), "[1 /* one */, 2]");
+        for source in ["[\n  /* note */ ]", "[\n /* multi\n line */]"] {
+            let result = edit(source, "[1]", None);
+            assert_eq!(result.matches("/*").count(), 1, "{result}");
+        }
     }
 
     #[test]

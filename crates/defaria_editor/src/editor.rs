@@ -43,6 +43,8 @@ pub struct Document {
 struct Snapshot {
     source: String,
     draft: Option<String>,
+    // Drafts in history can only be patched once their syntax is valid.
+    pending: Vec<(crate::refs::Use, String)>,
 }
 
 impl Document {
@@ -53,6 +55,7 @@ impl Document {
             current: Snapshot {
                 source: text.clone(),
                 draft: None,
+                pending: vec![],
             },
             disk_text: text,
             undo: Vec::new(),
@@ -94,7 +97,24 @@ impl Document {
 
     pub fn type_json(&mut self, text: String, now: f64) {
         match Json::parse(&text) {
-            Ok(value) => {
+            Ok(mut value) => {
+                let mut text = text;
+                for (reference, replacement) in self.current.pending.drain(..) {
+                    let before = value.clone();
+                    if reference.key {
+                        if value.rename(&reference.path, &replacement).is_err() {
+                            continue;
+                        }
+                    } else if value.at(&reference.path) == Some(&Json::String(reference.text)) {
+                        let _ = value.set(&reference.path, Json::String(replacement));
+                    } else {
+                        continue;
+                    }
+                    match write::patch(&text, &before, &value, None) {
+                        Ok(patched) => text = patched,
+                        Err(_) => value = before,
+                    }
+                }
                 self.value = Ok(value);
                 if self.has_draft() {
                     // Completing a draft is a single edit from the last good text.
@@ -106,6 +126,7 @@ impl Document {
                     Snapshot {
                         source: text,
                         draft: None,
+                        pending: vec![],
                     },
                     Some(now),
                 );
@@ -119,6 +140,7 @@ impl Document {
                         Snapshot {
                             source: self.current.source.clone(),
                             draft: Some(text),
+                            pending: vec![],
                         },
                         None,
                     );
@@ -133,6 +155,7 @@ impl Document {
             Snapshot {
                 source: self.disk_text.clone(),
                 draft: None,
+                pending: vec![],
             },
             None,
         );
@@ -151,6 +174,7 @@ impl Document {
                     Snapshot {
                         source,
                         draft: None,
+                        pending: vec![],
                     },
                     now,
                 );
@@ -810,6 +834,9 @@ impl Editor {
                         continue;
                     }
                     let text = reference.renamed(new_name, &namespace);
+                    if step.draft.is_some() {
+                        step.pending.push((reference.clone(), text.clone()));
+                    }
                     if reference.key {
                         // A key the snapshot has already: the renamed one
                         // takes its place.
@@ -1277,6 +1304,29 @@ mod tests {
         assert!(editor.rename(&cube, "block").is_err());
         assert!(root.join("fixture/models/cube.json5").is_file());
         assert!(!root.join("fixture/models/block.json5").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn completing_a_redone_draft_respects_renames_and_new_edits() {
+        let root = test_mods("rename-redo");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("fixture", "blocks/cobblestone.json5");
+        editor.open(&rock).unwrap();
+        let doc = editor.current().unwrap();
+        let original = "{model:'cube', /* keep */ name:'New'";
+        doc.type_json(original.into(), 0.0);
+        assert!(doc.undo());
+        editor
+            .rename(&FileRef::new("fixture", "models/cube.json5"), "block")
+            .unwrap();
+        let doc = editor.current().unwrap();
+        assert!(doc.redo());
+        let mut alternate = doc.clone();
+        doc.type_json(doc.text() + "}", 1.0);
+        assert_eq!(doc.text(), r#"{model:"block", /* keep */ name:'New'}"#);
+        alternate.type_json(alternate.text().replace("cube", "other") + "}", 1.0);
+        assert_eq!(alternate.text(), original.replace("cube", "other") + "}");
         fs::remove_dir_all(root).unwrap();
     }
 
