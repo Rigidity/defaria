@@ -107,7 +107,7 @@ impl Plugin for MachineScreenPlugin {
                     (
                         open_machine_screen,
                         show_machine_contents,
-                        close_on_server.in_set(CloseScreens),
+                        close_on_server::<MachineScreen>.in_set(CloseScreens),
                     )
                         .chain(),
                     close_machine_screen
@@ -228,7 +228,13 @@ pub fn open_machine_screen(
         };
         for screen in &open {
             // Replaced, not closed: the server's sending the new one.
-            commands.entity(screen).insert(Replaced).despawn();
+            // Escape may close it this frame too.
+            let mut screen = commands.entity(screen);
+            screen.try_insert(Replaced).try_despawn();
+        }
+        if content.shows_ship(state) {
+            // `ship_screen`'s.
+            continue;
         }
         let view = commands
             .spawn((Name::new("Machine view"), MachineView))
@@ -296,12 +302,13 @@ pub fn show_machine_contents(
     }
 }
 
-/// The screen closes when the server says so: its machine went, or the
-/// player did, to another planet. One opened since stays open.
-pub fn close_on_server(
+/// The screen (a machine's, or a ship's) closes when the server says so:
+/// what it's of went, or the player did, to another planet. One opened
+/// since stays open.
+pub fn close_on_server<Screen: Component>(
     mut commands: Commands,
     mut messages: MessageReader<FromServer>,
-    screens: Query<Entity, With<MachineScreen>>,
+    screens: Query<Entity, With<Screen>>,
 ) {
     let close = (messages.read())
         .filter_map(|FromServer(message)| match message {
@@ -1036,18 +1043,14 @@ mod tests {
     use defaria_core::content::BlockState;
 
     use super::*;
+    use crate::ship_screen::ShipScreen;
 
-    /// Whether a screen that's open is still open after `messages` come in
-    /// one frame.
-    fn open_after(messages: &[ServerMessage]) -> bool {
+    /// Whether `screen`, open, is still open after `messages` come in one
+    /// frame.
+    fn open_after<Screen: Component>(screen: Screen, messages: &[ServerMessage]) -> bool {
         let mut app = App::new();
         app.add_message::<FromServer>()
-            .add_systems(Update, close_on_server);
-        let screen = MachineScreen {
-            machine: Entity::PLACEHOLDER,
-            pos: IVec3::ZERO,
-            state: BlockState::AIR,
-        };
+            .add_systems(Update, close_on_server::<Screen>);
         let screen = app.world_mut().spawn(screen).id();
         for message in messages {
             app.world_mut().write_message(FromServer(message.clone()));
@@ -1056,8 +1059,8 @@ mod tests {
         app.world().get_entity(screen).is_ok()
     }
 
-    /// A screen closes when its machine goes and when the player arrives
-    /// on another planet, unless it was opened after.
+    /// A screen closes when its machine (or ship) goes and when the player
+    /// arrives on another planet, unless it was opened after.
     #[test]
     fn a_screen_closes_unless_opened_since() {
         let open = ServerMessage::OpenScreen {
@@ -1068,11 +1071,22 @@ mod tests {
             id: "test:other".into(),
             visit: 1,
         };
-        assert!(open_after(&[]));
+        let pos = IVec3::ZERO;
+        let machine = MachineScreen {
+            machine: Entity::PLACEHOLDER,
+            pos,
+            state: BlockState::AIR,
+        };
+        let both = |messages: &[ServerMessage]| {
+            let machines = open_after(machine.clone(), messages);
+            assert_eq!(open_after(ShipScreen { pos }, messages), machines);
+            machines
+        };
+        assert!(both(&[]));
         for closing in [ServerMessage::CloseScreen, planet] {
-            assert!(!open_after(std::slice::from_ref(&closing)));
-            assert!(!open_after(&[open.clone(), closing.clone()]));
-            assert!(open_after(&[closing, open.clone()]));
+            assert!(!both(std::slice::from_ref(&closing)));
+            assert!(!both(&[open.clone(), closing.clone()]));
+            assert!(both(&[closing, open.clone()]));
         }
     }
 }

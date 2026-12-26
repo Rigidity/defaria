@@ -132,4 +132,6 @@
   },
   // Wind well above the sea, in the open.
   ambience: [{ sound: "wind", when: { above: 40, sky_light: [13, 15], rain: [0, 1], submerged: false } }],
+  // Where it is for ships ("Ships" in docs/modding.md).
+  space: { orbit: 10, climb: 2 },
 }

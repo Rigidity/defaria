@@ -1828,6 +1828,68 @@ new players start, and forget it.
 
 A shape can't be made of it.
 
+### Ships
+
+A ship is built of ordinary blocks on a launch pad. Two fields make the
+blocks it needs, and each planet says [where it is](#where-ships-go) for
+them. For now a pad only checks the ship on it: nothing launches yet.
+
+**`launch_pad`** makes a block a pad. A level rectangle of it is one pad,
+and a ship is built in the space over it:
+
+```json5
+launch_pad: {
+  max_size: 16,     // the most blocks long and wide a pad can be, 1 to 32
+  height: 16,       // how many blocks high a ship on it can be, 1 to 32
+  // The colours the ship is outlined in: around everything that would
+  // lift, and, seen through walls, around what's wrong with it.
+  outline: { ship: "#7fe0ff", problem: "#ff6a4a" },
+},
+```
+
+**`ship`** gives a block a job on a ship, at least one of these:
+
+```json5
+ship: {
+  seat: true,           // the seat the ship's flown from
+  life_support: 1,      // how many travellers it keeps alive
+  thruster: {
+    lift: 150,          // the weight it lifts where `gravity` is 1
+    burn: 0.01,         // blocks of fuel for each unit of weight and step
+    fuel: "#rocket_fuel",  // the fluids it burns: ids, or `#tag`s
+  },
+},
+```
+
+`lift` and `burn` can come from the block's materials, as its `hardness`
+can (`{ base: 50, stat: "hardness", materials: { metal: 1 } }`). A seat or a
+`launch_pad` can't be a machine, a `launch_pad` can't have `ship`, and
+neither field works on a block with [shapes](#shapes). None of them shares
+its voxel with a slab.
+
+- **The ship** is every block in the pad's space joined face to face to
+  its one seat. Blocks that can't be mined, fluids and what placing a
+  block [replaces](#replaceable-blocks) never join. If a block outside the
+  space is joined to it, the ship can't fly: take the block away, or build
+  a bigger pad.
+- **The cabin** is the air over the seat, so leave the block over it
+  empty. The ship's own blocks have to close it in, inside the pad's
+  space. A block closes the sides it covers: all six for a full block,
+  glass too, and only its flat side for a slab. The pad isn't part of the
+  ship, so it isn't a floor.
+- **Weight** is each block's `weight`, what its machines' slots and tanks
+  hold, and what its travellers carry. The travellers are the pilot (for
+  now, whoever is looking at the screen) and every player in the cabin.
+  Items in tubes and fluid in pipes don't count yet.
+- **Lift** is what its thrusters add up to, over the planet's `gravity`.
+- **Fuel** is what its tanks hold of any fluid its thrusters burn. With
+  several kinds of thruster, it burns their average, by lift.
+
+Using (right clicking) the pad or the seat opens the ship's screen, which
+says what's wrong in plain words, what the ship adds up to, and the fuel
+each planet takes and what's short. A ship that couldn't come straight
+back is only warned about.
+
 ### Scripts
 
 `script` names a [Luau script](scripting.md) whose hooks run for the
@@ -3117,6 +3179,8 @@ is under [Hazards](#hazards), and its **`music`** under
   cracks: "mining",                 // the cracks drawn as blocks are mined (cracks/)
   grave: "gravestone",              // the block a dead player's things are left in
   gravity: 1,                       // optional: how hard it pulls, 1 being usual
+  name: "Home",                     // optional: what players see it called
+  space: { orbit: 10, climb: 2 },   // optional: where it is for ships, below
   sky: { ... },                     // its days and colours, below
   weather: { ... },                 // optional: how it rains, below
   ground: {
@@ -3159,6 +3223,39 @@ to it, and fluid above falls to it, so the sea in voxels stays where it
 was generated however its level moves, and a cut breached from it fills
 to its level now. Where the start is under the sea, players start on the
 nearest land above `sea.level` instead.
+
+### Where ships go
+
+A planet's **`space`** is where it is for [ships](#ships). Without one,
+ships neither leave it nor go there.
+
+- **`orbit`**: its place in the system, in steps from the middle.
+- **`climb`**: how many steps leaving it takes where its `gravity` is 1.
+
+Both are 0 to 10,000. A trip is as many steps long as
+
+> `climb` × `gravity` of the planet it leaves + the difference between the
+> two planets' `orbit`s
+
+and burns the ship's weight as it lifts off × its thrusters' `burn` ×
+those steps, in blocks of fuel. Landing is free. Going from an orbit of 10
+to one of 11, with a `climb` of 2 and a `gravity` of 1, takes 3 steps. So
+the trial mods' first ship (weight 187, 16 of it a full tank of fuel, and
+burning 0.01) needs 5.6 blocks for it.
+
+Fuel weighs something too, so a ship that's short needs more than the
+difference: what's missing ÷ (1 − a block of fuel's weight × `burn` ×
+steps). To an orbit of 50, 42 steps, that ship would burn 78.5 blocks as
+it is, but needs 124 aboard to get there. If `burn` × steps × the fuel's
+weight is 1 or more, no amount of fuel is enough, and the planet is out of
+reach.
+
+The ship's screen calls a planet by its **`name`**, which is its id in
+title case if it's left out.
+
+A [star system](#star-systems) lists its planets too, for the chart on the
+pause menu. The two are apart: keep its planets in the order of their
+`orbit`s, or the chart shows a planet further out than ships find it.
 
 ### Placing features
 
@@ -3752,7 +3849,7 @@ A planet is drawn in the colours of its `ground.top`, `ground.shore` and
 [moons](#days-and-the-sky) round it, as far round as they are in the sky.
 A planet in more than one system is shown in the first loaded. One in none
 has only stars behind the pause menu. The chart is all a system is for: it
-doesn't change a planet's sky.
+doesn't change a planet's sky, or how far [ships](#where-ships-go) fly.
 
 ## Themes
 
@@ -3798,7 +3895,8 @@ Each is a colour as `#rrggbb`, and all are needed:
 - `accent`: the line around what's picked, and the button a menu is mostly
   for (its words are in `panel`, so the two need to differ well).
 - `good`, `partly` and `bad`: what's done or there's enough of, what there
-  will be once more is made, and what's missing or was refused.
+  will be once more is made or is worth a second look, and what's missing
+  or was refused.
 - `energy`, `fire` and `health`: the bars of stored energy, burning fuel
   and the player's health. A [stat](#stats) has a `color` of its own.
 - `grave`: the markers of the player's gravestones.
@@ -4650,6 +4748,32 @@ freely without breaking them. The `fixture` mod isn't loaded in play;
 `--mods test-mods` plays it, and a scenario whose first line is
 `mods test-mods` runs on it. Change it when a test needs something new,
 not to follow the base game.
+
+### Trial mods
+
+`assets/trial-mods/` holds content the designer is trying out before it
+goes in the base game: each trial is a mod of its own beside a link to the
+base game (`defaria`, a symbolic link to `assets/mods/defaria`, so it's
+never a copy), which it adds to with new files and `patches/`. The game
+loads it only with `--mods trial-mods` (`cargo run -- --mods trial-mods`)
+or in a scenario whose first line is `mods trial-mods`. Play a trial in a
+new world: opened without the trial, a world shows none of its blocks and
+items, though they're kept for when it's back.
+
+- **It follows the base game.** Unlike the test mods, a trial sits on the
+  live base game, so renaming or removing something it uses there fails
+  the trial's own tests: change the trial too. Once a trial is decided,
+  delete it and its tests, or move it into the base game.
+- **Editing the base game through the link edits the real one.**
+
+The trials there are now:
+
+- `ship`: the first ship (#489): a launch pad that finds the ship on it,
+  checks its cabin and shows what it adds up to. Nothing launches yet.
+  `/planet ship:yard` goes to a flat field with a row of sample ships, one
+  ready to fly and four that aren't, and `/planet defaria:home` comes
+  back. `ship:near` and `ship:far` are only somewhere for the screen to
+  list. `scenarios/ship-pad.txt` shows it.
 
 ## Multiplayer
 

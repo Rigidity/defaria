@@ -86,7 +86,7 @@ pub struct UiTheme {
     /// A bar of how far along something is.
     pub progress: Color,
     /// Words saying there's enough of something, that some has to be made
-    /// first, and that there isn't.
+    /// first (or to look at something again), and that there isn't.
     pub enough: Color,
     pub made_first: Color,
     pub missing: Color,

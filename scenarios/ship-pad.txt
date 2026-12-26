@@ -1,0 +1,66 @@
+# Ships on launch pads, in the trial mods (assets/trial-mods, #489): a small
+# ship built on a 5 by 5 pad in the air, and its screen, as its parts go in.
+# First it's sound but has no fuel; fuelled, it's ready for the near world;
+# with a hole in its wall it can't fly, and the gap is outlined; with a
+# crate full of iron it's too heavy. Then the outline alone with the screen
+# closed, the same screen from its seat, and the sample ships on the shipyard
+# planet.
+# Run: cargo headless scenarios/ship-pad.txt
+mods trial-mods
+camera 66.5 73 95.5 0 -33          # by the pad's near corner, looking north
+settle
+wait 5
+fill 56 66 82 72 82 98 air
+fill 62 70 88 66 70 92 ship:launch_pad
+fill 62 72 88 65 75 91 planks      # the hull, two thick inside each way
+fill 63 73 89 64 74 90 air
+fill 65 74 89 65 74 90 glass       # windows
+fill 62 71 89 62 71 89 ship:thruster
+fill 65 71 89 65 71 89 ship:thruster
+fill 63 71 89 63 71 89 tank
+fill 63 73 89 63 73 89 ship:ship_seat
+fill 64 73 89 64 73 89 ship:life_support
+fill 63 73 90 63 73 90 crate
+wait 5
+hold MouseLeft 1                   # lock the cursor
+wait 1
+hold MouseRight 1                  # use the pad
+wait 20
+camera 69 76 98 12 -22             # back a little, to see all of it
+wait 10
+screenshot target/scenarios/ship-pad/0-no-fuel.png
+wait 1
+put 63 71 89 fluid 16 ship:rocket_fuel
+wait 30
+screenshot target/scenarios/ship-pad/1-ready.png
+wait 1
+fill 65 74 90 65 74 90 air         # a window out
+wait 30
+screenshot target/scenarios/ship-pad/2-gap.png
+wait 1
+fill 65 74 90 65 74 90 glass
+put 63 73 90 items 448 ingot[metal=iron]
+wait 30
+screenshot target/scenarios/ship-pad/3-too-heavy.png
+wait 1
+hold KeyE 1                        # closed, and still outlined
+wait 10
+screenshot target/scenarios/ship-pad/4-outline.png
+wait 1
+camera 64.5 74.6 90.5 45 -38.5      # aboard, looking at its seat
+wait 5
+hold MouseRight 1
+wait 20
+screenshot target/scenarios/ship-pad/5-seat.png
+wait 1
+hold KeyE 1
+wait 2
+# The shipyard's sample ships, by where a player arrives.
+planet ship:yard
+wait 5
+settle
+camera 84 32 92 0 -30
+settle
+wait 5
+screenshot target/scenarios/ship-pad/6-shipyard.png
+wait 1

@@ -129,6 +129,8 @@ impl Plugin for ClientPlugin {
             defaria_client::music::MusicPlugin,
             defaria_client::ambience::AmbiencePlugin,
             defaria_client::star_chart::StarChartPlugin,
+            defaria_client::ship_screen::ShipScreenPlugin,
+            defaria_client::ship_outline::ShipOutlinePlugin,
         ));
     }
 }
@@ -188,6 +190,7 @@ impl Plugin for ServerPlugin {
             .add_plugins(defaria_server::grave::GravePlugin)
             .add_plugins(defaria_server::respawn_point::RespawnPointPlugin)
             .add_plugins(defaria_server::hazard::HazardPlugin)
+            .add_plugins(defaria_server::ship::ShipPlugin)
             .add_plugins(defaria_server::catch_up::CatchUpPlugin)
             .add_plugins(defaria_server::simulation::SimulationPlugin)
             .add_plugins(defaria_server::streaming::underground::UndergroundPlugin)

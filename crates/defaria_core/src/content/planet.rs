@@ -18,10 +18,11 @@ use super::{
     schema::{
         BiomeDef, CavesDef, CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef,
         LandDef, MassesDef, MusicDef, PlacedFeatureDef, PlacementDef, PlanetBiomesDef, PlanetDef,
-        PoolsPlacementDef, RingDef, RocksPlacementDef, ShapeDef, StateDef, StructuresPlacementDef,
-        SurfaceDef,
+        PoolsPlacementDef, RingDef, RocksPlacementDef, ShapeDef, SpaceDef, StateDef,
+        StructuresPlacementDef, SurfaceDef,
     },
     sky::{Sky, bake_sky},
+    title_case,
 };
 
 /// The most layers a noise may have.
@@ -76,6 +77,10 @@ pub const GRAVITY: (f32, f32) = (0.1, 4.0);
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planet {
     pub id: String,
+    /// What players see it called.
+    pub name: String,
+    /// Where it is for ships, if they come and go.
+    pub space: Option<Space>,
     /// The kit new players start with here, by id (in
     /// [`Content::kits`]).
     pub kit: Option<String>,
@@ -114,6 +119,15 @@ pub struct Planet {
     pub music: Option<Music>,
     /// Its background sounds: each looped while its `when` holds.
     pub ambience: Vec<Track>,
+}
+
+/// Where a planet is for ships (`crate::ship`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Space {
+    /// In steps from the system's middle.
+    pub orbit: f32,
+    /// Steps of fuel leaving it takes for each unit of its gravity.
+    pub climb: f32,
 }
 
 /// A biome as it's defined (`biomes/`), its blocks worked out: a planet
@@ -559,6 +573,23 @@ impl Content {
     }
 }
 
+/// The furthest out a planet's `orbit` may be, and the most its `climb`.
+const MAX_STEPS: f32 = 10_000.0;
+
+fn bake_space(def: SpaceDef) -> Result<Space, String> {
+    for (field, value) in [("orbit", def.orbit), ("climb", def.climb)] {
+        if !(0.0..=MAX_STEPS).contains(&value) {
+            return Err(format!(
+                "`space.{field}` must be from 0 to {MAX_STEPS}, not {value}"
+            ));
+        }
+    }
+    Ok(Space {
+        orbit: def.orbit,
+        climb: def.climb,
+    })
+}
+
 /// Bakes planet `id`, from mod `namespace`.
 pub fn bake_planet(
     id: &str,
@@ -634,6 +665,7 @@ pub fn bake_planet(
             "`gravity` must be from {weakest} to {strongest}, not {gravity}"
         ));
     }
+    let space = def.space.map(bake_space).transpose()?;
     let atmosphere = super::hazard::bake_atmosphere(&def.atmosphere, namespace, content)?;
     let mut biomes = def
         .biomes
@@ -714,6 +746,8 @@ pub fn bake_planet(
         music,
         ambience,
         id: id.into(),
+        name: def.name.clone().unwrap_or_else(|| title_case(id)),
+        space,
         kit,
         grave,
         player,
@@ -2187,6 +2221,42 @@ mod tests {
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
         content.set_planet("test:mine").unwrap();
         assert_eq!(content.grave(), None);
+    }
+
+    /// Where a planet is for ships is within bounds, and it's called by its
+    /// id unless it says.
+    #[test]
+    fn a_planet_may_have_a_place_in_space() {
+        let with = |fields: &str| {
+            load(&planet_with(
+                "  player",
+                &format!("\"fixture:human\",\n  {fields}"),
+            ))
+        };
+        let mine = |content: &Content| {
+            let planet = content.planets.iter().find(|p| p.id == "test:mine");
+            planet.map(|planet| (planet.name.clone(), planet.space))
+        };
+        let space = Space {
+            orbit: 3.5,
+            climb: 0.0,
+        };
+        let content = with("name: \"My World\"");
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        assert_eq!(mine(&content).unwrap().0, "My World");
+        assert_eq!(mine(&with("gravity: 1")).unwrap().0, "Mine");
+        for (space, field) in [
+            ("{ orbit: -1, climb: 2 }", "orbit"),
+            ("{ orbit: 1, climb: 10001 }", "climb"),
+        ] {
+            let error = bake_space(json5::from_str(space).unwrap()).unwrap_err();
+            assert!(
+                error.contains(&format!("`space.{field}` must be")),
+                "{error}"
+            );
+        }
+        let def = json5::from_str("{ orbit: 3.5, climb: 0 }").unwrap();
+        assert_eq!(bake_space(def), Ok(space));
     }
 
     /// A planet's gravity is the engine's unless it says, within bounds, and

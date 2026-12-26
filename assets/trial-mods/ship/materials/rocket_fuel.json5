@@ -1,0 +1,6 @@
+// Amber, translucent: each color's last two digits are its alpha.
+{
+  palette: ["#8a3a10d0", "#b85a18c8", "#dc8428c0", "#f4b850b8"],
+  hardness: 0,
+  weight: 1,
+}

@@ -1,0 +1,295 @@
+//! What blocks do on a ship (a block's `ship`), and launch pads (its
+//! `launch_pad`): see "Ships" in `docs/modding.md`. Finding the ship on a
+//! pad, and what its blocks add up to, are `crate::ship`.
+
+use bevy::prelude::*;
+
+use super::{
+    BlockState, Content, Property,
+    bake::{Mix, fluids_named, hex_color},
+    schema::{LaunchPadDef, ShipPartDef},
+};
+
+/// The most blocks long, wide or high a launch pad's ships may be: finding
+/// one reads every block over its pad.
+pub const MAX_SHIP_SIZE: u32 = 32;
+
+/// What a block state does on a ship.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ShipPart {
+    /// Whether it's the seat the ship is flown from.
+    pub seat: bool,
+    pub thruster: Option<Thruster>,
+    /// How many travellers it keeps alive.
+    pub life_support: u32,
+}
+
+/// What a thruster does.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Thruster {
+    /// The weight it lifts at a gravity of 1.
+    pub lift: f32,
+    /// Blocks of fuel for each unit of weight and each step of a trip.
+    pub burn: f32,
+    /// The fluids it burns, by id.
+    pub fuel: Vec<String>,
+}
+
+/// A launch pad's block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LaunchPad {
+    /// The most blocks long and wide a pad of it is.
+    pub max_size: i32,
+    /// How many blocks high its ships are at most.
+    pub height: i32,
+    /// The colour of the outline around what lifts.
+    pub ship_color: Color,
+    /// And around what's wrong with it.
+    pub problem_color: Color,
+}
+
+impl LaunchPad {
+    pub(super) fn bake(def: &LaunchPadDef) -> Result<Self, String> {
+        for (field, value) in [("max_size", def.max_size), ("height", def.height)] {
+            if !(1..=MAX_SHIP_SIZE).contains(&value) {
+                return Err(format!(
+                    "`{field}` must be 1 to {MAX_SHIP_SIZE}, not {value}"
+                ));
+            }
+        }
+        Ok(Self {
+            max_size: def.max_size as i32,
+            height: def.height as i32,
+            ship_color: hex_color("outline.ship", &def.outline.ship)?,
+            problem_color: hex_color("outline.problem", &def.outline.problem)?,
+        })
+    }
+}
+
+/// A block's `ship`, checked against its properties, to work out per state.
+pub(super) struct ShipMix {
+    seat: bool,
+    /// Its lift, burn and fuel.
+    thruster: Option<(Mix, Mix, Vec<String>)>,
+    life_support: u32,
+}
+
+impl ShipMix {
+    pub(super) fn new(
+        def: &ShipPartDef,
+        namespace: &str,
+        properties: &[Property],
+        content: &Content,
+    ) -> Result<Self, String> {
+        if !def.seat && def.thruster.is_none() && def.life_support == 0 {
+            return Err("it does nothing: give it `seat`, `thruster` or `life_support`".into());
+        }
+        let thruster = (def.thruster.as_ref())
+            .map(|thruster| {
+                let mix = |field: &str, def| Mix::new(field, field, def, properties, None, content);
+                let fuel = fluids_named(thruster.fuel.values(), namespace, content)
+                    .map_err(|error| format!("`fuel`: {error}"))?;
+                if fuel.is_empty() {
+                    return Err("`fuel` names no fluid".into());
+                }
+                Ok::<_, String>((
+                    mix("lift", &thruster.lift)?,
+                    mix("burn", &thruster.burn)?,
+                    fuel,
+                ))
+            })
+            .transpose()
+            .map_err(|error| format!("`thruster`: {error}"))?;
+        Ok(Self {
+            seat: def.seat,
+            thruster,
+            life_support: def.life_support,
+        })
+    }
+
+    /// What the state with these value indices does.
+    pub(super) fn value(
+        &self,
+        properties: &[Property],
+        index: &[usize],
+        content: &Content,
+    ) -> ShipPart {
+        ShipPart {
+            seat: self.seat,
+            thruster: (self.thruster.as_ref()).map(|(lift, burn, fuel)| Thruster {
+                lift: lift.value(properties, index, content),
+                burn: burn.value(properties, index, content),
+                fuel: fuel.clone(),
+            }),
+            life_support: self.life_support,
+        }
+    }
+}
+
+impl Content {
+    /// What `state` does on a ship, beyond its weight.
+    pub fn ship_part(&self, state: BlockState) -> Option<&ShipPart> {
+        self.state(state).ship.as_deref()
+    }
+
+    /// Whether `state` is a ship's seat.
+    pub fn is_ship_seat(&self, state: BlockState) -> bool {
+        self.ship_part(state).is_some_and(|part| part.seat)
+    }
+
+    /// The launch pad `state` is part of.
+    pub fn launch_pad(&self, state: BlockState) -> Option<&LaunchPad> {
+        self.block_of(state).launch_pad.as_ref()
+    }
+
+    /// Whether using `state` shows what a ship adds up to.
+    pub fn shows_ship(&self, state: BlockState) -> bool {
+        self.is_ship_seat(state) || self.launch_pad(state).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        content::{TEST_MODS_DIR, block, fixture},
+        testing::test_mods,
+    };
+
+    #[test]
+    fn a_launch_pads_size_and_colors_are_checked() {
+        let bake = |size: u32, height: u32, color: &str| {
+            let def = format!(
+                "{{ max_size: {size}, height: {height}, \
+                 outline: {{ ship: \"{color}\", problem: \"#ff0000\" }} }}"
+            );
+            LaunchPad::bake(&json5::from_str(&def).unwrap())
+        };
+        let pad = bake(1, 32, "#00ff00").unwrap();
+        assert_eq!((pad.max_size, pad.height), (1, 32));
+        let colors = [pad.ship_color, pad.problem_color].map(|color| color.to_srgba().to_hex());
+        assert_eq!(colors, ["#00FF00", "#FF0000"]);
+        let error = bake(0, 5, "#00ff00").unwrap_err();
+        assert_eq!(error, "`max_size` must be 1 to 32, not 0");
+        let error = bake(5, 33, "#00ff00").unwrap_err();
+        assert_eq!(error, "`height` must be 1 to 32, not 33");
+        assert!(bake(5, 5, "green").unwrap_err().contains("outline.ship"));
+    }
+
+    #[test]
+    fn a_ship_part_does_something_and_burns_a_fluid() {
+        let part = |def: &str| {
+            let def: ShipPartDef = json5::from_str(def).unwrap();
+            let mix = ShipMix::new(&def, "fixture", &[], fixture())?;
+            Ok::<_, String>(mix.value(&[], &[], fixture()))
+        };
+        assert!(part("{}").unwrap_err().contains("it does nothing"));
+        let thruster = |fuel: &str| {
+            part(&format!(
+                "{{ thruster: {{ lift: 20, burn: 0.5, fuel: \"{fuel}\" }} }}"
+            ))
+        };
+        let water = thruster("water").unwrap().thruster.unwrap();
+        assert_eq!((water.lift, water.burn), (20.0, 0.5));
+        assert_eq!(water.fuel, ["fixture:water"]);
+        // Every fluid with the tag.
+        let any = thruster("#tankable").unwrap().thruster.unwrap();
+        assert!(any.fuel.len() > 1 && any.fuel.contains(&"fixture:water".into()));
+        assert!(
+            thruster("stone")
+                .unwrap_err()
+                .starts_with("`thruster`: `fuel`")
+        );
+        assert!(thruster("#nothing").is_err());
+    }
+
+    /// The fixture's thruster lifts by its metal.
+    #[test]
+    fn a_thrusters_lift_can_come_from_its_material() {
+        let lift = |metal: &str| {
+            let state = fixture()
+                .block_state("fixture:thruster", &[("metal", metal)])
+                .unwrap();
+            let part = fixture().ship_part(state).unwrap();
+            part.thruster.as_ref().unwrap().lift
+        };
+        let hardness = |metal: &str| fixture().materials[metal].hardness;
+        for metal in ["fixture:iron", "fixture:copper"] {
+            assert_eq!(lift(metal), 50.0 * hardness(metal));
+        }
+        assert_ne!(lift("fixture:iron"), lift("fixture:copper"));
+        assert!(fixture().ship_part(block("planks")).is_none());
+    }
+
+    /// A slab-shaped seat keeps its voxel to itself: sharing it, it'd be a
+    /// state that's no seat.
+    #[test]
+    fn a_seat_never_shares_its_voxel() {
+        let slab = |half: &str| {
+            let id = "fixture:slab(fixture:planks)";
+            fixture().block_state(id, &[("half", half)]).unwrap()
+        };
+        assert!(fixture().combine(slab("bottom"), slab("top")).is_some());
+        assert!(fixture().combine(block("ship_seat"), slab("top")).is_none());
+        assert!(fixture().combine(slab("top"), block("ship_seat")).is_none());
+    }
+
+    #[test]
+    fn a_seat_is_no_machine() {
+        let both = r#"{
+            model: "fixture:cube",
+            textures: { all: "fixture:stone" },
+            machine: { slots: { items: 1 } },
+            ship: { seat: true },
+        }"#;
+        let content = Content::from_mods(test_mods(&[("blocks/both.json5", both)]));
+        let errors = content.errors.join("\n");
+        assert!(
+            errors.contains("a ship's `seat` can't be a `machine`"),
+            "{errors}"
+        );
+    }
+
+    #[test]
+    fn a_launch_pad_does_nothing_else() {
+        let pad = r##"{
+            model: "fixture:cube",
+            textures: { all: "fixture:stone" },
+            launch_pad: { max_size: 5, height: 5, outline: { ship: "#ffffff", problem: "#ff0000" } },
+            ship: { seat: true },
+        }"##;
+        let content = Content::from_mods(test_mods(&[("blocks/both.json5", pad)]));
+        let errors = content.errors.join("\n");
+        assert!(
+            errors.contains("a `launch_pad` can't be a `ship` part or a `machine`"),
+            "{errors}"
+        );
+        assert!(content.default_state("test:both").is_none());
+    }
+
+    /// The trial ships load on top of the base game with no errors, a new
+    /// world still starts at home, and the base game alone has none of it.
+    #[test]
+    fn the_trial_ships_load_cleanly_and_leave_the_base_game_alone() {
+        use crate::content::{MODS_DIR, TRIAL_MODS_DIR};
+        let trial = Content::load(TRIAL_MODS_DIR);
+        assert!(trial.errors.is_empty(), "{:#?}", trial.errors);
+        assert_eq!(trial.planet().unwrap().id, "defaria:home");
+        let ours: Vec<&str> = (trial.planets.iter())
+            .map(|planet| planet.id.as_str())
+            .filter(|id| id.starts_with("ship:"))
+            .collect();
+        assert_eq!(ours, ["ship:far", "ship:near", "ship:yard"]);
+        assert!(trial.planet().unwrap().space.is_some());
+        for folder in [MODS_DIR, TEST_MODS_DIR] {
+            assert!(
+                Content::load(folder)
+                    .default_state("ship:thruster")
+                    .is_none()
+            );
+        }
+        let base = Content::load(MODS_DIR);
+        assert!(base.planets.iter().all(|planet| planet.space.is_none()));
+        assert!(base.states.iter().all(|state| state.ship.is_none()));
+    }
+}

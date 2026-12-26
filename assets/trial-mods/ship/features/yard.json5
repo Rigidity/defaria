@@ -1,0 +1,8 @@
+// The sample ships, their pads sunk level with the ground, the same way
+// round everywhere.
+{
+  type: "structure",
+  structure: "yard",
+  sink: 1,
+  turn: false,
+}

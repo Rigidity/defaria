@@ -1,0 +1,2 @@
+// Until it has art of its own: the machine casing in copper.
+{ layers: [{ image: "defaria:machine_side", material: "defaria:copper" }] }

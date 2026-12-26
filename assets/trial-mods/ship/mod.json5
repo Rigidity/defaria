@@ -1,0 +1,14 @@
+// A TRIAL, waiting for the designer to play it (#489): the first slice of
+// ships, plan A, "add it up". A launch pad finds the ship on it, checks
+// its cabin and shows what it adds up to; nothing launches yet. Everything
+// here is a placeholder: names, colours (the base game's images in other
+// palettes) and numbers. It sits on top of the base game (`defaria`, a
+// link to assets/mods), and only `--mods trial-mods` loads it. See "Trial
+// mods" in docs/modding.md, and docs/decisions.md.
+{
+  id: "ship",
+  name: "Ships (trial)",
+  version: "0.1.0",
+  description: "Build a ship on a launch pad and see whether it would fly.",
+  dependencies: ["defaria"],
+}

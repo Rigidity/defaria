@@ -1,0 +1,10 @@
+// Keeps two travellers alive.
+{
+  name: "Life Support",
+  model: "cube",
+  textures: { all: "machine_top" },
+  ship: { life_support: 2 },
+  hardness: 2,
+  weight: 4,
+  category: "machines",
+}

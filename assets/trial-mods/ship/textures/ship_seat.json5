@@ -1,0 +1,6 @@
+// Until it has art of its own: the thatch's weave in a dark blue.
+{
+  layers: [
+    { image: "defaria:thatch", palette: ["#141a33", "#1c2547", "#26315c", "#313e72", "#3d4c88", "#4b5b9c"] },
+  ],
+}

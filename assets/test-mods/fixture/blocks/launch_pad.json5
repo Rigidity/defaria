@@ -1,0 +1,11 @@
+// A launch pad for small ships, 6 blocks high and at most 7 wide. See
+// "Ships" in docs/modding.md.
+{
+  name: "Launch Pad",
+  model: "cube",
+  textures: { all: { texture: "smooth_stone", materials: { rock: "slate" } } },
+  launch_pad: { max_size: 7, height: 6, outline: { ship: "#80e0ff", problem: "#ff6040" } },
+  hardness: 2,
+  weight: 4,
+  category: "machines",
+}

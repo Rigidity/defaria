@@ -753,6 +753,16 @@ pub struct BlockDef {
     /// A bed.
     #[serde(default)]
     pub respawn: bool,
+    /// It does a job on a ship: its seat, a thruster or life support. Any
+    /// block can be part of a ship, and any tank can hold its fuel; this is
+    /// for what does more.
+    #[serde(default)]
+    pub ship: Option<ShipPartDef>,
+    /// It's a launch pad: a rectangle of it, level, is one pad, and a ship
+    /// is built in the space above it. Using it (right click, without
+    /// Shift) shows what the ship there adds up to.
+    #[serde(default)]
+    pub launch_pad: Option<LaunchPadDef>,
     /// What it does to a survival player in it or touching it: a fluid
     /// they're in, a block they stand on or press against. Lava burns.
     #[serde(default)]
@@ -1748,12 +1758,90 @@ pub struct StateDef {
     pub properties: BTreeMap<String, String>,
 }
 
+/// A block's `ship`: the job it does on a ship. At least one of these.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ShipPartDef {
+    /// It's the seat a ship is flown from: a ship is what's joined to its
+    /// one seat, which must be in an enclosed cabin. Using it (right click,
+    /// without Shift) shows what the ship adds up to, as its pad does.
+    #[serde(default)]
+    pub seat: bool,
+    /// It lifts the ship, burning fuel.
+    #[serde(default)]
+    pub thruster: Option<ThrusterDef>,
+    /// How many travellers it keeps alive on a trip.
+    #[serde(default)]
+    pub life_support: u32,
+}
+
+/// A block that lifts a ship.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ThrusterDef {
+    /// The weight it lifts where `gravity` is 1. Where it's half that, it
+    /// lifts twice as much.
+    pub lift: Attribute,
+    /// Blocks of fuel it burns for each unit of the ship's weight and each
+    /// step of the trip (see a planet's `space`): 0.01 is a block for
+    /// every 100. A ship with several kinds burns their average, by lift.
+    pub burn: Attribute,
+    /// The fluids it burns: each a fluid's id, or `#tag` for every fluid
+    /// with the tag. A ship's fuel is what its tanks hold of what any of
+    /// its thrusters burns.
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub fuel: OneOrMany,
+}
+
+/// A block's `launch_pad`.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchPadDef {
+    /// The most blocks long and wide a pad of it may be, 1 to 32: how wide
+    /// a ship can be.
+    pub max_size: u32,
+    /// How many blocks high a ship on it can be, 1 to 32.
+    pub height: u32,
+    /// The colours the ship is outlined in.
+    pub outline: ShipOutlineDef,
+}
+
+/// The colours a ship on a launch pad is outlined in, as `"#rrggbb"`.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ShipOutlineDef {
+    /// Around everything that would lift.
+    pub ship: String,
+    /// Around what stops it, seen through walls: gaps in the cabin, and
+    /// blocks in the way.
+    pub problem: String,
+}
+
+/// A planet's `space`: where it is for ships, and what leaving it takes.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SpaceDef {
+    /// Its place in the system, in steps: a trip is as many steps long as
+    /// two planets' orbits differ by.
+    pub orbit: f32,
+    /// How many steps of fuel leaving it takes where its `gravity` is 1,
+    /// on top of the trip's. With half the gravity, it takes half.
+    pub climb: f32,
+}
+
 /// `planets/<name>.json5`: a world the terrain generator builds, and how
 /// it looks. A new world starts on the first one loaded, and keeps to it by
 /// id.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlanetDef {
+    /// What players see it called. Left out, its id in title case.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Where it is for ships, and what leaving it takes. Left out, ships
+    /// neither leave it nor go there.
+    #[serde(default)]
+    pub space: Option<SpaceDef>,
     /// The kit a new player starts with here (`kits/`), by id. Left out,
     /// nothing.
     #[serde(default)]
@@ -2121,7 +2209,8 @@ pub struct ThemeDef {
     pub accent: String,
     /// What's done, or there's enough of.
     pub good: String,
-    /// What there will be enough of, once more is made.
+    /// What there will be enough of, once more is made, or what's worth a
+    /// second look.
     pub partly: String,
     /// What's missing, or was refused.
     pub bad: String,

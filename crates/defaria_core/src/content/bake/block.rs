@@ -23,6 +23,7 @@ use crate::content::{
     machine::MachineMix,
     qualify,
     schema::{BlockDef, BlockToolDef, Render},
+    ship::{LaunchPad, ShipMix},
 };
 
 /// Checks a block, bakes every one of its states, and adds them all, or
@@ -76,6 +77,21 @@ pub(super) fn add_block(
         }),
         None => None,
     };
+    let ship = (block.ship.as_ref())
+        .map(|ship| ShipMix::new(ship, &def.namespace, &properties, content))
+        .transpose()
+        .map_err(|error| format!("`ship`: {error}"))?;
+    let launch_pad = (block.launch_pad.as_ref())
+        .map(LaunchPad::bake)
+        .transpose()
+        .map_err(|error| format!("`launch_pad`: {error}"))?;
+    if launch_pad.is_some() && (ship.is_some() || machine.is_some()) {
+        return Err("a `launch_pad` can't be a `ship` part or a `machine`".into());
+    }
+    if machine.is_some() && block.ship.as_ref().is_some_and(|ship| ship.seat) {
+        // Using it can only open one screen.
+        return Err("a ship's `seat` can't be a `machine`".into());
+    }
     let count = check_count(&properties)?;
     if content.states.len() + count > u16::MAX as usize + 1 {
         return Err("out of block states: there are too many blocks".into());
@@ -253,6 +269,8 @@ pub(super) fn add_block(
                     })
                     .transpose()?
                     .map(Box::new);
+                state.ship = (ship.as_ref())
+                    .map(|ship| Box::new(ship.value(&properties, value_index, content)));
                 Ok(state)
             })
             .map_err(|error| in_state(values, error))?;
@@ -282,6 +300,7 @@ pub(super) fn add_block(
         fall_damage: block.fall_damage,
         drops_unsupported: block.drops_unsupported,
         respawn: block.respawn,
+        launch_pad,
         // Once the stats it names are in.
         contact: None,
         script,

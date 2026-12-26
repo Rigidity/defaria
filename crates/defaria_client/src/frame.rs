@@ -60,7 +60,8 @@ pub fn columns_width(theme: &UiTheme, columns: usize) -> f32 {
         + theme.scrollbar_width
 }
 
-/// Marks the root of a menu with a frame in it.
+/// Marks the root of a menu that notices go beside: one with a frame in it,
+/// or a tall panel.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct Framed;
@@ -100,6 +101,8 @@ pub fn panel(
             flex_direction: FlexDirection::Column,
             width: px(PANEL.x),
             height,
+            // A window with less room than it needs gets a smaller one.
+            max_height: percent(100),
             flex_shrink: 0.0,
             row_gap: px(10),
             padding: UiRect {
@@ -129,6 +132,7 @@ pub fn button_row(panel: &mut ChildSpawnerCommands, fill: impl FnOnce(&mut Child
     panel
         .spawn(Node {
             justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
             column_gap: px(10),
             margin: UiRect::top(auto()),
             flex_shrink: 0.0,
@@ -285,7 +289,32 @@ pub fn dim_label(theme: &UiTheme, text: impl Into<String>) -> impl Bundle {
     )
 }
 
-/// The button that closes the menu, saying which key does too.
+/// A button that closes the menu it's in, saying which `key` does too.
+/// It's on a frame already; a [`panel`] has it in its [`button_row`].
+pub fn spawn_close_button(
+    parent: &mut ChildSpawnerCommands,
+    theme: &UiTheme,
+    key: &str,
+    word: &str,
+) {
+    parent
+        .spawn((
+            Name::new("Close"),
+            CloseButton,
+            UiButton,
+            Node {
+                height: px(CLOSE_HEIGHT),
+                column_gap: px(8),
+                ..button_node(theme)
+            },
+            BackgroundColor(theme.button),
+            BorderColor::all(theme.button_edge),
+            children![key_pill(theme, key), dim_label(theme, word)],
+        ))
+        .observe(close_its_screen);
+}
+
+/// The [`CloseButton`] on the frame's top line.
 fn close_button(frame: &mut ChildSpawnerCommands, theme: &UiTheme, title: &FrameTitle) {
     let word = if title.back { "back" } else { "close" };
     // Solid behind it, so what it's over doesn't show through.
@@ -300,20 +329,7 @@ fn close_button(frame: &mut ChildSpawnerCommands, theme: &UiTheme, title: &Frame
         BackgroundColor(theme.panel.with_alpha(1.0)),
     );
     frame.spawn(back).with_children(|back| {
-        back.spawn((
-            Name::new("Close"),
-            CloseButton,
-            UiButton,
-            Node {
-                height: px(CLOSE_HEIGHT),
-                column_gap: px(8),
-                ..button_node(theme)
-            },
-            BackgroundColor(theme.button),
-            BorderColor::all(theme.button_edge),
-            children![key_pill(theme, title.close.clone()), dim_label(theme, word),],
-        ))
-        .observe(close_its_screen);
+        spawn_close_button(back, theme, &title.close, word);
     });
 }
 

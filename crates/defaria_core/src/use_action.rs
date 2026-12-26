@@ -13,7 +13,7 @@
 //! ([`UseAction::claim`]) if it's the step's, so nothing after it acts on
 //! it too. In order, picking up the dropped item under the crosshair,
 //! the wrench (an item's action, in hand), a fluid container in hand, mending a damaged block, a block's script's `on_use`,
-//! reading a block that holds a clue, a machine's screen, an item's script's `on_use`, eating the food in
+//! reading a block that holds a clue, a machine's screen or a ship's, an item's script's `on_use`, eating the food in
 //! hand, and last placing the block in hand.
 //!
 //! Some uses last while right click is held (eating): [`HoldingUse`] is
@@ -76,8 +76,9 @@ pub enum UseStep {
     /// A block a clue's `read` matches is read, finding the clue
     /// (`clue`).
     Read,
-    /// A machine's screen opens (`machine::screen`), or a gravestone
-    /// gives back what it holds (`grave`).
+    /// A machine's screen opens (`machine::screen`), or a ship's, from its
+    /// seat or its pad (`ship`), or a gravestone gives back what it holds
+    /// (`grave`).
     Screen,
     /// An item whose script has `on_use` (`script::using`), or one that
     /// teaches recipes, analysed (`recipe_knowledge`); an item is never
