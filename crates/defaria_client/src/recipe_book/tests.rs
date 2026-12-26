@@ -246,3 +246,35 @@ fn an_item_is_one_row_with_every_way_on_its_page() {
     let two = ["test:a".to_owned(), "test:c".to_owned()].into();
     assert_eq!(page("test:a", Known::Only(&two)), ["test:a", "test:c"]);
 }
+
+/// What's picked stays, as its item's row becomes another recipe's.
+#[test]
+fn the_pick_follows_its_item_to_another_row() {
+    let recipe = |takes: &str| {
+        format!(
+            r#"{{ tags: "hand", inputs: [{{ item: "fixture:{takes}" }}],
+                  outputs: [{{ item: "fixture:bucket" }}], time: 1 }}"#
+        )
+    };
+    let content = defaria_core::testing::test_content(&[
+        ("recipes/a.json5", &recipe("stone")),
+        ("recipes/b.json5", &recipe("lamp")),
+    ]);
+    let known = |ids: &[&str]| KnownByServer(Some(ids.iter().map(|id| id.to_string()).collect()));
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .insert_resource(content)
+        .init_resource::<UiTheme>()
+        .init_resource::<BookSeen>()
+        .insert_resource(PickedEntry(Some("test:b".to_owned())))
+        .insert_resource(known(&[STICKS, "test:b"]))
+        .add_systems(Update, fill_book);
+    app.world_mut().spawn(RecipeBook::default());
+    app.world_mut().spawn((BookList, ListFilter::default()));
+    app.update();
+    let picked = |app: &App| app.world().resource::<PickedEntry>().0.clone();
+    assert_eq!(picked(&app).as_deref(), Some("test:b"));
+    app.insert_resource(known(&[STICKS, "test:a", "test:b"]));
+    app.update();
+    assert_eq!(picked(&app).as_deref(), Some("test:a"));
+}

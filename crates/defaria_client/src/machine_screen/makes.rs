@@ -70,6 +70,10 @@ const ICON: f32 = 24.0;
 /// The least the list is squeezed to by the machine's parts over it.
 const LEAST_HEIGHT: f32 = 2.0 * (ROW_HEIGHT + ROW_GAP);
 
+/// Seconds without anything to make after which the machine starts afresh:
+/// longer than what a tube brings is apart.
+const IDLE: f32 = 1.0;
+
 /// The list; its children are [`MakesRow`]s.
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component)]
@@ -145,6 +149,9 @@ pub fn makes_section(half: &mut ChildSpawnerCommands, theme: &UiTheme, machine: 
 /// in load order, with those for the same item ([`Recipe::makes`]) together,
 /// by the file they're from, and of one file's those that give the same.
 fn makes<'a>(content: &'a Content, machine: &Machine, known: Known) -> Vec<Vec<Vec<&'a Recipe>>> {
+    let is_way = |way: &Recipe, recipe: &Recipe| {
+        way.template() == recipe.template() && way.outputs == recipe.outputs
+    };
     let mut rows: Vec<Vec<Vec<&Recipe>>> = Vec::new();
     let Some(spec) = &machine.recipes else {
         return rows;
@@ -155,16 +162,13 @@ fn makes<'a>(content: &'a Content, machine: &Machine, known: Known) -> Vec<Vec<V
         }
         let same = rows.iter_mut().find(|row| {
             let first = row[0][0];
-            match recipe.makes() {
-                Some(item) => first.makes() == Some(item),
-                None => first.template() == recipe.template() && first.outputs == recipe.outputs,
-            }
+            recipe.makes_same(first) || is_way(first, recipe)
         });
         let Some(row) = same else {
             rows.push(vec![vec![recipe]]);
             continue;
         };
-        match (row.iter_mut()).find(|way| way[0].template() == recipe.template()) {
+        match (row.iter_mut()).find(|way| is_way(way[0], recipe)) {
             Some(way) => way.push(recipe),
             None => row.push(vec![recipe]),
         }
@@ -186,25 +190,26 @@ fn enough(content: &Content, have: &BTreeMap<ItemState, u32>, recipe: &Recipe) -
 }
 
 /// Of `recipes`, the one to put in for, and how many times over there's
-/// enough: one that takes what's already put in the machine (`there`), or
-/// there's no room for another's; then the one there's the most for, the
-/// first of several.
+/// enough: the one that takes most of what's already put in the machine
+/// (`there`), or there's no room for another's; then the one there's the
+/// most for, the first of several.
 fn best<'a, 'b>(
     content: &'a Content,
     have: &BTreeMap<ItemState, u32>,
     there: &[ItemState],
     recipes: impl DoubleEndedIterator<Item = &'b String>,
 ) -> Option<(&'a Recipe, u32)> {
-    let goes_on = |recipe: &Recipe| {
-        (recipe.inputs.iter()).any(|input| {
+    let already_in = |recipe: &Recipe| {
+        let inputs = recipe.inputs.iter().filter(|input| {
             !matches!(input, RecipeInput::Item { keep: true, .. })
                 && there.iter().any(|&item| input.takes(item))
-        })
+        });
+        inputs.count()
     };
     (recipes.rev())
         .filter_map(|id| content.recipe(id))
         .map(|recipe| (recipe, enough(content, have, recipe)))
-        .max_by_key(|&(recipe, enough)| (enough > 0, goes_on(recipe), enough))
+        .max_by_key(|&(recipe, enough)| (enough > 0, already_in(recipe), enough))
 }
 
 /// The items put in the machine for its recipes, once each: not its fuel,
@@ -482,19 +487,25 @@ fn show_enough(
 
 /// Scrolls the list to what the machine's making, as it starts on it (or as
 /// the list opens or is filled again): from then on it's the player's to
-/// scroll.
+/// scroll, through the next of the same, until it's been [`IDLE`].
 fn scroll_to_the_running(
     mut commands: Commands,
+    time: Res<Time>,
     screen: Option<Single<&MachineScreen>>,
     machines: Query<&RecipeProgress>,
     rows: Query<(Entity, &MakesRow, &ChildOf)>,
     mut last: Local<Option<Entity>>,
+    mut idle: Local<f32>,
 ) {
     let progress = screen.and_then(|screen| machines.get(screen.machine).ok());
-    // Nothing, between one and the next of the same, isn't another.
     let Some(recipe) = progress.and_then(|progress| progress.recipe.as_ref()) else {
+        *idle += time.delta_secs();
+        if *idle > IDLE {
+            *last = None;
+        }
         return;
     };
+    *idle = 0.0;
     let running = rows
         .iter()
         .find(|(_, row, _)| row.recipes().any(|id| id == recipe));
@@ -742,6 +753,145 @@ mod tests {
         assert_eq!(put_in(&both, &[lamp]), ("test:b".to_owned(), 2));
         // With none left of what's in there, the other.
         assert_eq!(put_in(&[(stone, 5)], &[lamp]), ("test:a".to_owned(), 5));
+    }
+
+    /// What two ways share doesn't make both what's going on.
+    #[test]
+    fn a_shared_ingredient_does_not_pick_the_other_way() {
+        let recipe = |takes: &str| {
+            format!(
+                r#"{{ tags: "testing",
+                      inputs: [{{ item: "fixture:stone" }}, {{ item: "fixture:{takes}" }}],
+                      outputs: [{{ item: "fixture:bucket" }}], time: 1 }}"#
+            )
+        };
+        let content = test_content(&[
+            ("recipes/a.json5", &recipe("glass")),
+            ("recipes/b.json5", &recipe("lamp")),
+        ]);
+        let item = |id| content.default_item(id).unwrap();
+        let (stone, lamp) = (item("fixture:stone"), item("fixture:lamp"));
+        let have = [(stone, 10), (item("fixture:glass"), 9), (lamp, 4)];
+        let have = have.into_iter().collect();
+        let ids = ["test:a".to_owned(), "test:b".to_owned()];
+        let (recipe, _) = best(&content, &have, &[stone, lamp], ids.iter()).unwrap();
+        assert_eq!(recipe.id, "test:b");
+    }
+
+    /// Combinations that give something else besides are ways of their own.
+    #[test]
+    fn combinations_with_other_byproducts_are_other_ways() {
+        let content = test_content(&[
+            (
+                "blocks/kiln.json5",
+                r#"{ name: "Kiln", model: "fixture:cube", textures: { all: "fixture:glass" },
+                     machine: { slots: { input: 1, output: 2 }, recipes: "testing" } }"#,
+            ),
+            (
+                "recipes/crush.json5",
+                r##"{ tags: "testing", materials: { ore: "#ore" },
+                     inputs: [{ item: "fixture:stone", when: { ore: "{ore}" } }],
+                     outputs: [{ item: "fixture:glass" },
+                               { item: "fixture:ingot", properties: { metal: "{ore}" } }],
+                     time: 1 }"##,
+            ),
+        ]);
+        let combinations = (content.recipes.iter())
+            .filter(|recipe| recipe.id.starts_with("test:crush"))
+            .count();
+        assert!(combinations > 1);
+        let kiln = content.default_state("test:kiln").unwrap();
+        let rows = makes(&content, content.machine(kiln).unwrap(), Known::All);
+        assert_eq!(rows.len(), 1, "one item");
+        assert_eq!(rows[0].len(), combinations);
+    }
+
+    /// A row says what each way takes, which of them want hot fuel, and how
+    /// many more ways there are than it has room for.
+    #[test]
+    fn a_row_says_what_each_way_takes() {
+        let recipe = |takes: &str, more: &str| {
+            format!(
+                r#"{{ tags: "testing",
+                      inputs: [{{ item: "fixture:{takes}", count: 2 }}, {{ energy: 100 }}],
+                      outputs: [{{ item: "fixture:glass" }}], time: 1{more} }}"#
+            )
+        };
+        let content = test_content(&[
+            ("recipes/a.json5", &recipe("stone", "")),
+            ("recipes/b.json5", &recipe("lamp", ", min_heat: 1")),
+            ("recipes/c.json5", &recipe("bucket", "")),
+        ]);
+        let says = |ids: &[&str], burns: bool| -> Vec<String> {
+            let ways: Vec<Vec<&Recipe>> = (ids.iter())
+                .map(|id| vec![content.recipe(id).unwrap()])
+                .collect();
+            let theme = UiTheme::default();
+            let mut world = World::new();
+            let list = (world.commands().spawn_empty())
+                .with_children(|list| makes_row(list, &theme, &content, &ways, burns))
+                .id();
+            world.flush();
+            let children = |of: Entity| world.get::<Children>(of).unwrap().to_vec();
+            let line = children(children(list)[0])[1];
+            (children(line).into_iter())
+                .filter_map(|child| world.get::<Text>(child).map(|text| text.0.clone()))
+                .collect()
+        };
+        assert_eq!(says(&["test:b"], true), ["from", "2", "with hot fuel"]);
+        assert_eq!(says(&["test:b"], false), ["from", "2"], "it burns nothing");
+        assert_eq!(
+            says(&["test:b", "test:a"], true),
+            ["from", "2", "with hot fuel", "or", "2"]
+        );
+        assert_eq!(
+            says(&["test:a", "test:b", "test:c"], true),
+            ["from", "2", "or", "2", "with hot fuel", "or 1 more"]
+        );
+    }
+
+    /// The list scrolls once for each thing the machine starts on, and not
+    /// again for the next of the same, unless it's been idle.
+    #[test]
+    fn it_scrolls_as_the_machine_starts_on_something() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(200),
+            ))
+            .add_systems(Update, scroll_to_the_running);
+        let world = app.world_mut();
+        let machine = world.spawn(RecipeProgress::default()).id();
+        world.spawn(MachineScreen {
+            machine,
+            pos: IVec3::ZERO,
+            state: defaria_core::content::block("stone"),
+        });
+        let list = world.spawn_empty().id();
+        let [a, b] = ["a", "b"].map(|id| {
+            let row = MakesRow {
+                ways: vec![vec![id.to_owned()]],
+                enough: 0,
+            };
+            world.spawn((row, ChildOf(list))).id()
+        });
+        let mut runs = |recipe: Option<&str>, frames: u32| {
+            let mut progress = app.world_mut().get_mut::<RecipeProgress>(machine).unwrap();
+            progress.recipe = recipe.map(str::to_owned);
+            for _ in 0..frames {
+                app.update();
+            }
+            let shown = app.world_mut().entity_mut(list).take::<ShowChild>();
+            shown.map(|show| show.0)
+        };
+        assert_eq!(runs(None, 1), None);
+        assert_eq!(runs(Some("a"), 1), Some(a));
+        assert_eq!(runs(Some("a"), 1), None, "the player's to scroll");
+        assert_eq!(runs(None, 2), None);
+        assert_eq!(runs(Some("a"), 1), None, "the next of the same");
+        assert_eq!(runs(Some("b"), 1), Some(b));
+        assert_eq!(runs(None, 10), None);
+        assert_eq!(runs(Some("b"), 1), Some(b), "after being idle");
     }
 
     /// Putting in what it takes takes only what's needed of each stack, and

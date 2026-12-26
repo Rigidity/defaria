@@ -1588,6 +1588,19 @@ fn output(app: &App) -> (u32, Option<String>) {
     (made.map_or(0, |stack| stack.count), progress.recipe.clone())
 }
 
+/// What the machine says of itself fits the room it has.
+fn assert_words_fit(app: &mut App) {
+    let world = app.world_mut();
+    let mut words = world
+        .query_filtered::<(&Text, &ComputedNode, &ChildOf), Or<(With<StatusText>, With<BurnText>)>>(
+        );
+    for (text, node, parent) in words.iter(world) {
+        let room = world.get::<ComputedNode>(parent.parent()).unwrap().size;
+        let size = node.size;
+        assert!(size.y <= room.y + 1.0, "{:?}: {size} in {room}", text.0);
+    }
+}
+
 /// Nothing the machine says of itself moves anything on its screen: from no
 /// fuel, through its fire going out halfway and being lit again, to the
 /// last of what it makes.
@@ -1621,6 +1634,7 @@ fn the_list_keeps_its_height_through_a_smelt() {
                 burning.single(world).unwrap().0.clone(),
             ];
             assert_eq!(layout(&mut app), before, "saying {last:?}");
+            assert_words_fit(&mut app);
             said.extend(last.clone());
         }
     }
@@ -1694,6 +1708,7 @@ fn the_list_scrolls_to_what_is_being_made() {
         }
         run_more(&mut app, "wait 6");
     }
+    assert!(output(&app).0 > 0, "the first was never done");
     run_more(&mut app, "wait 10");
     assert_eq!(output(&app).1.as_ref(), Some(&recipe), "on the next");
     assert!(
@@ -1752,12 +1767,18 @@ fn a_row_goes_on_with_what_is_in_the_machine() {
     let stone = stone(&app);
     let (lamps, stones) = (carried(&mut app, lamp), carried(&mut app, stone));
     assert!(stones > lamps / 2, "{stones} and {lamps}");
+    let gives_three = |app: &mut App| {
+        let mut texts = app.world_mut().query::<&Text>();
+        texts.iter(app.world()).any(|text| text.0 == "3 Glass")
+    };
     let (tip, _) = row(&mut app);
     assert!(tip.contains("Stone"), "what there's most of: {tip}");
+    assert!(!gives_three(&mut app));
     // Enough for one, and one that's left in the slot after.
     run_more(&mut app, "put 64 70 89 input 3 lamp\nwait 5");
     let (tip, at) = row(&mut app);
     assert!(tip.contains("Lamp"), "{tip}");
+    assert!(gives_three(&mut app), "how many this way gives");
     run_more(&mut app, &click("MouseLeft", at));
     assert_eq!(carried(&mut app, lamp), lamps - 2);
     assert_eq!(carried(&mut app, stone), stones);

@@ -124,6 +124,11 @@ impl Recipe {
         self.repair.is_none().then_some(first.item)
     }
 
+    /// Whether they're two ways to make one item ([`Self::makes`]).
+    pub fn makes_same(&self, other: &Recipe) -> bool {
+        self.makes().is_some_and(|item| other.makes() == Some(item))
+    }
+
     /// Whether it has `tag`.
     pub fn has_tag(&self, tag: &str) -> bool {
         self.tags.iter().any(|t| t == tag)

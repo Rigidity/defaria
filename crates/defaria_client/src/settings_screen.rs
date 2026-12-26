@@ -20,7 +20,7 @@ use crate::{
     profiler::{SavedText, save_button},
     session::GameState,
     settings::PlayerSettings,
-    ui::{Prominent, UiTheme, UiWidgetSystems, button, set_toggle, slider, toggle},
+    ui::{Prominent, UiTheme, UiWidgetSystems, button, set_prominent, set_toggle, slider, toggle},
 };
 use defaria_core::{
     far::MAX_LEVELS,
@@ -437,15 +437,8 @@ fn show_settings(
         set_toggle(&mut commands, toggle, *switch.of(settings), on);
     }
     for (button, choice, chosen) in &choices {
-        match (choice.0 == settings.interface_size, chosen) {
-            (true, false) => {
-                commands.entity(button).insert(Prominent);
-            }
-            (false, true) => {
-                commands.entity(button).remove::<Prominent>();
-            }
-            _ => {}
-        }
+        let on = choice.0 == settings.interface_size;
+        set_prominent(&mut commands, button, on, chosen);
     }
 }
 

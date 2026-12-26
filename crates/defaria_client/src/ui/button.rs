@@ -39,6 +39,19 @@ pub struct UiButton;
 #[reflect(Component)]
 pub struct Prominent;
 
+/// Makes `button` [`Prominent`] or not, if it isn't already (`prominent`).
+pub fn set_prominent(commands: &mut Commands, button: Entity, on: bool, prominent: bool) {
+    match (on, prominent) {
+        (true, false) => {
+            commands.entity(button).insert(Prominent);
+        }
+        (false, true) => {
+            commands.entity(button).remove::<Prominent>();
+        }
+        _ => {}
+    }
+}
+
 /// On a [`UiButton`]: only its words, in the picked colour while the
 /// pointer's on it. For a menu that's a list of them ([`plain_button`]).
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]

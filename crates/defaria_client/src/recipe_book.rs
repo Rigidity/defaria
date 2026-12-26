@@ -300,8 +300,7 @@ pub fn book<'a>(
             let key = (tag != HAND, tag.clone());
             let group = groups.entry(key).or_default();
             // Only one that shows the same: its page has this one's then.
-            let same = (group.iter_mut())
-                .find(|there| shown.makes().is_some() && there.recipe.makes() == shown.makes());
+            let same = (group.iter_mut()).find(|there| there.recipe.makes_same(shown));
             match same {
                 Some(there) => there.take_in(entry.clone()),
                 None => group.push(entry.clone()),
@@ -477,11 +476,8 @@ fn on_its_page<'a>(
     known: Known,
 ) -> Vec<(&'a Recipe, usize)> {
     let mut page = vec![(recipe, 0)];
-    let Some(item) = recipe.makes() else {
-        return page;
-    };
-    let others = (content.recipes.iter())
-        .filter(|other| other.id != recipe.id && other.makes() == Some(item));
+    let others =
+        (content.recipes.iter()).filter(|other| other.id != recipe.id && other.makes_same(recipe));
     for other in others.filter(|other| known.allows(&other.id)) {
         match (page.iter_mut()).find(|(there, _)| there.template() == other.template()) {
             Some((_, more)) => *more += 1,
@@ -529,8 +525,8 @@ fn fill_book(
         let first_new = listed().find(|entry| filter.is_added() && entry.new);
         let kept = listed().find(|entry| picked.0.as_ref() == Some(&entry.recipe.id));
         // Or what makes the same, if it's now another's row.
-        let makes = (picked.0.as_ref()).and_then(|id| content.recipe(id)?.makes());
-        let alike = listed().find(|entry| makes.is_some() && entry.recipe.makes() == makes);
+        let was = (picked.0.as_ref()).and_then(|id| content.recipe(id));
+        let alike = listed().find(|entry| was.is_some_and(|was| was.makes_same(entry.recipe)));
         let pick = (first_new.or(kept).or(alike)).or(listed().next());
         picked.set_if_neq(PickedEntry(pick.map(|entry| entry.recipe.id.clone())));
         for &child in children.into_iter().flatten() {

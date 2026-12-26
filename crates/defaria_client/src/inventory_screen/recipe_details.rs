@@ -27,7 +27,7 @@ use crate::{
     frame::dim_label,
     net::ToServer,
     session::GameState,
-    ui::{ItemIcon, Prominent, UiTheme, button, screen::CloseScreens, scroll_panel},
+    ui::{ItemIcon, Prominent, UiTheme, button, screen::CloseScreens, scroll_panel, set_prominent},
 };
 use defaria_core::{
     content::{Content, ItemState, Recipe, RecipeInput},
@@ -52,7 +52,7 @@ impl Plugin for RecipeDetailsPlugin {
             // After the screen spawns, so it opens showing the pick.
             .add_systems(
                 Update,
-                (show_details, show_ways)
+                (show_details, (show_ways, mark_way).chain())
                     .after(ListSystems)
                     .after(CloseScreens),
             );
@@ -611,7 +611,6 @@ fn show_ways(
     picked: Res<PickedRecipe>,
     player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
     mut rows: Query<(Entity, &mut WayRow, &mut Node)>,
-    buttons: Query<(Entity, &WayButton, Has<Prominent>)>,
 ) {
     let Some(inventory) = player else {
         return;
@@ -626,12 +625,7 @@ fn show_ways(
             .filter(|id| known.known().allows(id))
             .and_then(|id| content.recipe(id));
         let ways = recipe.map_or_else(Vec::new, |recipe| {
-            let mut ways = hand_ways(&content, &inventory, recipe, known.known());
-            // What's picked stays, when it can no longer be made.
-            if !ways.iter().any(|way| way.id == recipe.id) {
-                ways.push(recipe);
-            }
-            ways
+            hand_ways(&content, &inventory, recipe, known.known())
         });
         let wanted: Vec<(String, String)> = if ways.len() > 1 {
             let names = way_names(&content, &ways);
@@ -661,16 +655,17 @@ fn show_ways(
             });
         row.0 = wanted;
     }
-    for (button, WayButton(id), on) in &buttons {
-        match (picked.0.as_ref() == Some(id), on) {
-            (true, false) => {
-                commands.entity(button).insert(Prominent);
-            }
-            (false, true) => {
-                commands.entity(button).remove::<Prominent>();
-            }
-            _ => {}
-        }
+}
+
+/// Fills the button of the way that's picked.
+fn mark_way(
+    mut commands: Commands,
+    picked: Res<PickedRecipe>,
+    buttons: Query<(Entity, &WayButton, Has<Prominent>)>,
+) {
+    for (button, WayButton(id), prominent) in &buttons {
+        let on = picked.0.as_ref() == Some(id);
+        set_prominent(&mut commands, button, on, prominent);
     }
 }
 
@@ -753,6 +748,37 @@ mod tests {
             ]
         );
         assert_eq!(cant.can_make(), "can't make it yet");
+    }
+
+    /// Three ways that share what they take in pairs are still told apart.
+    #[test]
+    fn three_ways_have_three_names() {
+        let recipe = |a: &str, b: &str| {
+            format!(
+                r#"{{ tags: "hand", inputs: [{{ item: "fixture:{a}" }}, {{ item: "fixture:{b}" }}],
+                      outputs: [{{ item: "fixture:bucket" }}], time: 1 }}"#
+            )
+        };
+        let (a, b, c) = (
+            recipe("glass", "stone"),
+            recipe("glass", "lamp"),
+            recipe("stone", "lamp"),
+        );
+        let content = defaria_core::testing::test_content(&[
+            ("recipes/a.json5", &a),
+            ("recipes/b.json5", &b),
+            ("recipes/c.json5", &c),
+        ]);
+        let ways = ["test:a", "test:b", "test:c"].map(|id| content.recipe(id).unwrap());
+        let names = way_names(&content, &ways);
+        assert_eq!(
+            names,
+            [
+                "Glass and Stone or similar",
+                "Glass and Lamp",
+                "Stone or similar and Lamp"
+            ]
+        );
     }
 
     /// Ways that take the same are told apart by how many they give, or
