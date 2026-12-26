@@ -1576,6 +1576,16 @@ mod tests {
         editor.create("demo", DefKind::Items, "real").unwrap();
         let file = editor.create("demo", DefKind::Recipes, "example").unwrap();
         assert!(editor.docs[&file].text().contains("real"));
+        editor.open(&block).unwrap();
+        editor.set(&parse_path("item"), Json::Bool(true)).unwrap();
+        editor.save(&block).unwrap();
+        fs::write(
+            patcher.join("patches/demo/blocks/stone.json5"),
+            "{item:false}",
+        )
+        .unwrap();
+        let file = editor.create("demo", DefKind::Recipes, "second").unwrap();
+        assert!(editor.docs[&file].text().contains("real"));
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
@@ -1588,6 +1598,31 @@ mod tests {
             .unwrap_err();
         assert!(error.contains("two fluids"), "{error}");
         assert!(!root.join("fixture/reactions/example.json5").exists());
+
+        // A dependent mod takes the first available pair. One remains.
+        fs::copy(
+            root.join("fixture/blocks/water.json5"),
+            root.join("fixture/blocks/third.json5"),
+        )
+        .unwrap();
+        let extra = root.join("extra");
+        fs::create_dir_all(extra.join("reactions")).unwrap();
+        fs::write(
+            extra.join(MANIFEST),
+            "{id:'extra',name:'Extra',dependencies:['fixture']}",
+        )
+        .unwrap();
+        fs::write(
+            extra.join("reactions/first.json5"),
+            "{fluid:'fixture:third',with:'fixture:lava',makes:'fixture:stone',at_least:1,uses:1}",
+        )
+        .unwrap();
+        editor.rescan();
+        let file = editor
+            .create("fixture", DefKind::Reactions, "example")
+            .unwrap();
+        assert!(editor.docs[&file].text().contains("water"));
+        assert!(crate::check::check(&editor.project, &[]).is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 

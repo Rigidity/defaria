@@ -136,7 +136,9 @@ fn rust_names_nothing_a_mod_defines() {
 /// it isn't the engine's own word.
 fn named(text: &str, names: &BTreeMap<String, &'static str>) -> Option<&'static str> {
     let name = text.strip_prefix('#').unwrap_or(text);
-    let own = ENGINE_WORDS.iter().any(|(word, _)| *word == name);
+    // GroundDef's fields are engine words, but never tag matchers.
+    let own =
+        !matches!(text, "#soil" | "#rock") && ENGINE_WORDS.iter().any(|(word, _)| *word == name);
     names.get(name).copied().filter(|_| !own)
 }
 
@@ -544,6 +546,8 @@ fn bare_tags_tool_kinds_and_stats_are_a_mods_unless_the_engines() {
     // a stat of a material's and one of players', and a recipe's tag.
     let mods = [
         "metal",
+        "#rock",
+        "#soil",
         "#wood",
         "cuttable",
         "axe",

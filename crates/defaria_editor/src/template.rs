@@ -46,7 +46,7 @@ pub fn starter(project: &Project, file: &FileRef, kind: DefKind) -> Result<Strin
             .map_err(|_| "Could not load this mod with its dependencies")?;
         &isolated
     };
-    let value = definition(candidates, &source.manifest, kind, file.name())?;
+    let value = definition(candidates, &content, &source.manifest, kind, file.name())?;
     let text = write::to_json5(&value);
     let proposed = check::load_caught(project, &[(file.clone(), text.clone())], &[]);
     if let Some(error) = proposed.errors.iter().find(|e| !content.errors.contains(e)) {
@@ -79,6 +79,7 @@ fn available(id: &str, module: &str, dependencies: &[String]) -> bool {
 
 fn definition(
     content: &Content,
+    installed: &Content,
     manifest: &defaria_core::content::schema::Manifest,
     kind: DefKind,
     name: &str,
@@ -89,6 +90,12 @@ fn definition(
     let allowed = |id: &str| available(id, module, &manifest.dependencies);
     let prefix = format!("{module}:");
     let local = |id: &str| id.strip_prefix(&prefix).unwrap_or(id).to_owned();
+    // A patch can also take an item away, or another mod can already
+    // use a pair of fluids. Check both sets by id, not by state number.
+    let fluid = |id: &str| {
+        let state = installed.default_state(id)?;
+        installed.state(state).is_fluid().then_some(state)
+    };
     let solid = || {
         content
             .blocks
@@ -99,6 +106,12 @@ fn definition(
                     && !content.state(b.default_state()).is_fluid()
                     && !b.has_block_entity()
                     && !content.state(b.default_state()).collision.is_empty()
+                    && installed.block(&b.id).is_some_and(|other| {
+                        let state = installed.state(other.default_state());
+                        !state.is_fluid()
+                            && !other.has_block_entity()
+                            && !state.collision.is_empty()
+                    })
             })
             .max_by_key(|b| {
                 (
@@ -114,7 +127,14 @@ fn definition(
         content
             .models
             .values()
-            .filter(|m| allowed(&m.id) && !m.slots.is_empty())
+            .filter(|m| {
+                allowed(&m.id)
+                    && !m.slots.is_empty()
+                    && installed
+                        .models
+                        .get(&m.id)
+                        .is_some_and(|other| other.slots == m.slots)
+            })
             .max_by_key(|m| {
                 (
                     m.id.starts_with(&prefix),
@@ -128,7 +148,7 @@ fn definition(
         content
             .textures
             .iter()
-            .filter(|t| allowed(&t.id) && t.id == t.template)
+            .filter(|t| allowed(&t.id) && t.id == t.template && installed.texture(&t.id).is_some())
             .min_by_key(|t| !t.id.starts_with(&prefix))
             .map(|t| local(&t.id))
             .ok_or("Add a texture with no material inputs first")
@@ -182,7 +202,13 @@ fn definition(
             let item = content
                 .items
                 .iter()
-                .filter(|i| allowed(&i.id) && i.properties.is_empty())
+                .filter(|i| {
+                    allowed(&i.id)
+                        && i.properties.is_empty()
+                        && installed
+                            .item(&i.id)
+                            .is_some_and(|other| other.properties.is_empty())
+                })
                 .min_by_key(|i| !i.id.starts_with(&prefix))
                 .ok_or("Add an item first")?;
             let item = local(&item.id);
@@ -193,20 +219,22 @@ fn definition(
                 .blocks
                 .iter()
                 .filter(|b| allowed(&b.id) && content.state(b.default_state()).is_fluid())
+                .filter_map(|b| Some((b, fluid(&b.id)?)))
                 .collect();
-            fluids.sort_by_key(|b| !b.id.starts_with(&prefix));
+            fluids.sort_by_key(|(b, _)| !b.id.starts_with(&prefix));
             let (a, b) = fluids
                 .iter()
                 .enumerate()
-                .find_map(|(i, a)| {
+                .find_map(|(i, (a, installed_a))| {
                     fluids[..i]
                         .iter()
-                        .find(|b| {
-                            content
-                                .reaction(a.default_state(), b.default_state())
-                                .is_none()
+                        .find(|(b, installed_b)| {
+                            installed.reaction(*installed_a, *installed_b).is_none()
+                                && content
+                                    .reaction(a.default_state(), b.default_state())
+                                    .is_none()
                         })
-                        .map(|b| (a, b))
+                        .map(|(b, _)| (a, b))
                 })
                 .ok_or("A reaction needs two fluids that don't already react")?;
             json!({"fluid":local(&a.id),"with":local(&b.id),"makes":solid()?,"at_least":1,"uses":1})
@@ -226,7 +254,11 @@ fn definition(
             let sea = content
                 .blocks
                 .iter()
-                .filter(|b| allowed(&b.id) && content.state(b.default_state()).is_fluid())
+                .filter(|b| {
+                    allowed(&b.id)
+                        && content.state(b.default_state()).is_fluid()
+                        && fluid(&b.id).is_some()
+                })
                 .min_by_key(|b| !b.id.starts_with(&prefix))
                 .ok_or("Add a fluid block first")?;
             json!({
