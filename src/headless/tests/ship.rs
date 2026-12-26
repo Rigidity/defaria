@@ -194,7 +194,7 @@ fn blocks_are_placed_on_the_pad_and_the_seat() {
     run_more(
         &mut app,
         "fill 62 71 88 66 76 92 air\nfill 64 71 90 64 71 90 ship_seat\nwait 2\n\
-         give 10 stone\nhotbar 1 stone\nwait 2",
+         give stone 10\nhotbar 1 stone\nwait 2",
     );
     let stone = |app: &mut App, at: IVec3| {
         let world = server(app);
@@ -523,10 +523,14 @@ fn the_shipyards_ships_show_what_each_is_for() {
     let mut reports = (0..5).map(|i| {
         let pad = yard.min + IVec3::new(9 * i, 0, 2);
         let controls = pad + IVec3::new(if i == 4 { 0 } else { 2 }, 1, 5);
+        let there = world
+            .run_system_once(move |content: Res<Content>, voxels: Voxels| {
+                (voxels.get(controls)).is_some_and(|state| content.is_launch_control(state))
+            })
+            .unwrap();
+        assert!(there, "ship {i} has no controls");
         world
-            .run_system_once(move |content: Res<Content>, voxels: Voxels, ships: Ships| {
-                let state = voxels.get(controls).unwrap();
-                assert!(content.is_launch_control(state), "ship {i} has none");
+            .run_system_once(move |content: Res<Content>, ships: Ships| {
                 let report = ships.report(&content, controls, pilot);
                 let flies = report.stats.is_some_and(|stats| {
                     trips(&content, &stats)

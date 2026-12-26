@@ -29,8 +29,8 @@ use crate::{
     session::GameState,
     ship_outline::ShipOutline,
     ui::{
-        UiScreen, UiTheme, button, format_count, format_fluid, screen::CloseScreens, scroll_panel,
-        typing,
+        UiScreen, UiTheme, button, fluid_name, format_count, format_fluid, screen::CloseScreens,
+        scroll_panel, typing,
     },
 };
 use defaria_core::{
@@ -483,19 +483,18 @@ fn stat_lines(stats: &ShipStats, gravity: f32) -> Vec<Line> {
 /// How to put fuel in its tanks: one of `fuels`, by id. With a bucket, by
 /// holding `sneak`: without it, an empty one takes fuel out again.
 fn how_to_fuel(content: &Content, fuels: &[String], sneak: &str) -> Option<String> {
-    let names: Vec<&str> = (fuels.iter())
-        .filter_map(|id| content.default_state(id))
-        .map(|state| content.block_of(state).name.as_str())
-        .collect();
-    if names.is_empty() {
+    if fuels.is_empty() {
         return None;
     }
+    let names: Vec<String> = fuels.iter().map(|id| fluid_name(content, id)).collect();
     let fuel = names.join(" or ");
-    let bucket = (content.items.iter()).find(|item| item.fluid_capacity.is_some());
+    let bucket = (content.items.iter())
+        .find(|item| item.fluid_capacity.is_some())
+        .and_then(|item| content.default_item(&item.id))
+        .and_then(|item| content.item_name(item));
     Some(match bucket {
         Some(bucket) => format!(
-            "To add fuel: hold {sneak} and right click a tank on the ship with a {} of {fuel}",
-            bucket.name
+            "To add fuel: hold {sneak} and right click a tank on the ship with a {bucket} of {fuel}"
         ),
         None => {
             format!("To add fuel: pipe {fuel} into a tank on the ship, then take the pipe away")
