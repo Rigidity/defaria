@@ -24,6 +24,13 @@ fn create_new(path: &std::path::Path, contents: impl AsRef<[u8]>) -> std::io::Re
     fs::File::create_new(path)?.write_all(contents.as_ref())
 }
 
+/// Create the new name exclusively. A file created while references
+/// were being collected must never be replaced by a rename.
+fn move_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    fs::hard_link(from, to)?;
+    fs::remove_file(from)
+}
+
 /// Edits closer together than this, in seconds, undo as one (typing a
 /// word, dragging a number).
 pub const UNDO_GROUP: f64 = 0.75;
@@ -585,7 +592,14 @@ impl Editor {
                 "{file} changed again. Review it before keeping your edits."
             ));
         }
-        self.conflicts.entry(file.clone()).or_insert(disk);
+        // Creation or deletion changes both the warning and the controls.
+        if self
+            .conflicts
+            .get(file)
+            .is_none_or(|old| old.is_some() != disk.is_some())
+        {
+            self.conflicts.insert(file.clone(), disk);
+        }
         Err(format!(
             "{file} changed on disk. Reload it or keep your edits."
         ))
@@ -662,6 +676,9 @@ impl Editor {
         self.check_disk(file, keep)?;
         let recreate = self.conflicts.get(file) == Some(&None);
         if recreate {
+            if let Some(folder) = path.parent() {
+                fs::create_dir_all(folder).map_err(|error| format!("{file}: {error}"))?;
+            }
             create_new(&path, &bytes)
         } else {
             fs::write(&path, &bytes)
@@ -1016,7 +1033,20 @@ impl Editor {
         if let Some(folder) = to.parent() {
             fs::create_dir_all(folder).map_err(|error| format!("{renamed}: {error}"))?;
         }
-        fs::rename(self.project.path_of(file), &to).map_err(|error| format!("{file}: {error}"))?;
+        for target in patch_moves.iter().map(|(_, to)| to).chain([&renamed]) {
+            if self
+                .project
+                .path_of(target)
+                .try_exists()
+                .map_err(|e| e.to_string())?
+            {
+                return Err(format!("{target} is already there"));
+            }
+        }
+        for touched in uses.iter().map(|u| &u.file).chain([file]) {
+            self.check_disk(touched, false)?;
+        }
+        move_file(&self.project.path_of(file), &to).map_err(|error| format!("{file}: {error}"))?;
         self.docs = docs;
         if let Some(mut doc) = self.docs.remove(file) {
             doc.file = renamed.clone();
@@ -1039,7 +1069,7 @@ impl Editor {
             if let Some(folder) = to_path.parent() {
                 fs::create_dir_all(folder).map_err(|error| format!("{to}: {error}"))?;
             }
-            fs::rename(self.project.path_of(from), &to_path)
+            move_file(&self.project.path_of(from), &to_path)
                 .map_err(|error| format!("{from}: {error}"))?;
             if let Some(mut doc) = self.docs.remove(from) {
                 doc.file = to.clone();
@@ -2098,14 +2128,36 @@ mod tests {
     }
 
     #[test]
+    fn recreating_restores_missing_folders_and_moving_never_clobbers() {
+        let root = scratch("recreate-folder");
+        let mut editor = Editor::new(Project::scan(&root));
+        let script = editor.create_script("demo", "sub/timer").unwrap();
+        editor.current_script().unwrap().set_text("-- mine".into());
+        let path = editor.project.path_of(&script);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        editor.rescan();
+        editor.keep(&script).unwrap();
+        let other = path.with_file_name("new.luau");
+        fs::write(&other, "-- outside").unwrap();
+        assert!(move_file(&path, &other).is_err());
+        assert_eq!(fs::read_to_string(other).unwrap(), "-- outside");
+        assert_eq!(fs::read_to_string(path).unwrap(), "-- mine");
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn revert_does_not_discard_a_deleted_files_draft() {
         let root = scratch("revert-deleted");
         let mut editor = Editor::new(Project::scan(&root));
         let rock = FileRef::new("demo", "materials/rock.json5");
         editor.open(&rock).unwrap();
         editor.current().unwrap().type_json("{ oops".into(), 0.0);
+        fs::write(editor.project.path_of(&rock), "{}").unwrap();
+        editor.rescan();
+        assert!(editor.conflicts[&rock].is_some());
         fs::remove_file(editor.project.path_of(&rock)).unwrap();
         editor.rescan();
+        assert!(editor.conflicts[&rock].is_none());
         assert!(editor.reload(&rock).is_err());
         assert_eq!(editor.docs[&rock].text(), "{ oops");
         editor.discard_deleted(&rock).unwrap();

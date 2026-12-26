@@ -233,12 +233,20 @@ mod tests {
             set .hardness 3
             outside {hardness:7}
             expect .hardness 3
+            unsaved 1",
+        );
+        assert_eq!(exit, AppExit::Success);
+        let (exit, _) = play(
+            &copy,
+            "open fixture/materials/coal.json5
+            set .hardness 3
+            outside {hardness:8}
             save",
         );
         assert_ne!(exit, AppExit::Success);
         assert_eq!(
             std::fs::read_to_string(copy.join("fixture/materials/coal.json5")).unwrap(),
-            "{hardness:7}"
+            "{hardness:8}"
         );
         std::fs::remove_dir_all(copy).unwrap();
     }
