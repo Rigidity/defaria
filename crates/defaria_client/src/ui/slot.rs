@@ -1,5 +1,5 @@
 //! The item slot widget: a circle showing an item's icon and, for more
-//! than one, how many in its corner. Rings around its edge, filled
+//! than one, how many, on a [`slot_badge`] at the bottom of its edge. Rings around its edge, filled
 //! clockwise from the top, show numbers of the item's ([`SlotRing`]), one
 //! inside another when it has several: how much is left of a tool that's
 //! worn, green to red; the number of its data an item with a `bar`
@@ -31,9 +31,14 @@ impl Plugin for SlotPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<ItemSlot>()
             .register_type::<OwnTooltip>()
+            .register_type::<SlotBadge>()
             .add_systems(
                 PostUpdate,
-                (show_slot_items, show_slot_rings, style_slots)
+                (
+                    (show_slot_items, hide_empty_badges).chain(),
+                    show_slot_rings,
+                    style_slots,
+                )
                     .before(show_icons)
                     .in_set(UiWidgetSystems),
             );
@@ -130,7 +135,7 @@ pub struct OwnTooltip;
 #[derive(Component, Debug, Clone, Copy)]
 struct SlotIcon;
 
-/// The count in an [`ItemSlot`]'s corner.
+/// The count on an [`ItemSlot`]'s edge, on a [`slot_badge`].
 #[derive(Component, Debug, Clone, Copy)]
 struct SlotCount;
 
@@ -230,22 +235,12 @@ pub fn item_slot(theme: &UiTheme, slot: ItemSlot) -> impl Bundle {
             ),
             (
                 SlotCount,
-                Text::new(count_text(count)),
-                theme.text_font(),
-                TextColor(theme.text),
-                TextShadow {
-                    offset: Vec2::splat(1.0),
-                    ..default()
-                },
+                slot_badge(theme, count_text(count), theme.text),
                 Node {
-                    position_type: PositionType::Absolute,
-                    right: px(0),
+                    right: px(-theme.slot_border),
                     bottom: px(-theme.slot_border),
-                    ..default()
+                    ..badge_node()
                 },
-                // Over the rings, which it's in the corner of.
-                ZIndex(1),
-                Pickable::IGNORE,
             ),
             slot_ring(SlotRing::Wear),
             slot_ring(SlotRing::Number),
@@ -253,6 +248,70 @@ pub fn item_slot(theme: &UiTheme, slot: ItemSlot) -> impl Bundle {
             slot_moon(theme),
         ],
     )
+}
+
+/// How tall a badge is, its edge included.
+const BADGE: f32 = 18.0;
+
+/// Where a [`slot_badge`] is and how big: whoever spawns one says which
+/// corner. It hides itself while it says nothing ([`hide_empty_badges`]).
+pub fn badge_node() -> Node {
+    Node {
+        display: Display::None,
+        position_type: PositionType::Absolute,
+        // Round for one digit, and longer for more.
+        min_width: px(BADGE),
+        height: px(BADGE),
+        padding: UiRect::horizontal(px(BADGE / 4.0)),
+        border_radius: BorderRadius::all(px(BADGE / 2.0)),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..default()
+    }
+}
+
+/// Something short on a slot's edge, such as how many it holds, on a solid
+/// badge: over the edge itself, and whatever's behind the slot, it couldn't
+/// be read. Goes with a [`badge_node`].
+pub fn slot_badge(theme: &UiTheme, text: impl Into<String>, color: Color) -> impl Bundle {
+    (
+        SlotBadge,
+        BackgroundColor(theme.panel.with_alpha(1.0)),
+        // Over the rings and the icon.
+        ZIndex(1),
+        Pickable::IGNORE,
+        children![(
+            Text::new(text),
+            TextLayout::no_wrap(),
+            theme.text_font(),
+            TextColor(color),
+            Pickable::IGNORE,
+        )],
+    )
+}
+
+/// A [`slot_badge`].
+#[derive(Component, Reflect, Debug, Clone, Copy)]
+#[reflect(Component)]
+pub struct SlotBadge;
+
+fn hide_empty_badges(
+    mut badges: Query<(&Children, &mut Node), With<SlotBadge>>,
+    texts: Query<&Text, Changed<Text>>,
+) {
+    for (children, mut node) in &mut badges {
+        let Some(text) = children.iter().find_map(|child| texts.get(child).ok()) else {
+            continue;
+        };
+        let display = if text.0.is_empty() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        if node.display != display {
+            node.display = display;
+        }
+    }
 }
 
 /// One of a slot's rings, hidden.
@@ -315,7 +374,8 @@ fn show_slot_items(
     content: Res<Content>,
     mut slots: Query<(&ItemSlot, &Children, &mut Tooltip, Has<OwnTooltip>), Changed<ItemSlot>>,
     mut icons: Query<&mut ItemIcon, With<SlotIcon>>,
-    mut counts: Query<&mut Text, With<SlotCount>>,
+    counts: Query<&Children, With<SlotCount>>,
+    mut texts: Query<&mut Text>,
 ) {
     for (slot, children, mut tooltip, own) in &mut slots {
         // Its name, property values and description.
@@ -348,7 +408,9 @@ fn show_slot_items(
             if let Ok(mut icon) = icons.get_mut(child) {
                 icon.set_if_neq(ItemIcon(slot.item));
             }
-            if let Ok(mut text) = counts.get_mut(child) {
+            if let Ok(count) = counts.get(child)
+                && let Ok(mut text) = texts.get_mut(count[0])
+            {
                 // A dimmed slot shows its 0.
                 let count = if slot.dimmed {
                     slot.count.to_string()
@@ -593,6 +655,15 @@ mod tests {
             moons.single(app.world()).unwrap().display
         };
         assert_eq!(moon(&mut app), Display::Flex);
+        // The count's badge shows only while there's one to say.
+        let badge = |app: &mut App, count| {
+            app.world_mut().get_mut::<ItemSlot>(slot).unwrap().count = count;
+            app.update();
+            let mut badges = app.world_mut().query_filtered::<&Node, With<SlotBadge>>();
+            badges.single(app.world()).unwrap().display
+        };
+        assert_eq!(badge(&mut app, 12), Display::Flex);
+        assert_eq!(badge(&mut app, 1), Display::None);
         app.world_mut().get_mut::<ItemSlot>(slot).unwrap().selected = false;
         app.update();
         assert_eq!(
