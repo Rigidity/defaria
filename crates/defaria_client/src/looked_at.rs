@@ -282,9 +282,12 @@ pub fn lines(content: &Content, theme: &UiTheme, state: BlockState, of: &LookedA
         lines.push(status("Not joined to any power", theme.made_first));
     } else if short {
         lines.push(status("Short of power", theme.made_first));
-        if let Some(line) = &of.line {
-            lines.extend(why_short(content, theme, of.pos, line));
-        }
+    }
+    if uses.is_some()
+        && let Some(line) = &of.line
+        && (short || line.frozen)
+    {
+        lines.push(why_short(content, theme, of.pos, line));
     }
 
     if let Some(progress) = &parts.progress {
@@ -339,13 +342,21 @@ pub fn lines(content: &Content, theme: &UiTheme, state: BlockState, of: &LookedA
                 format_fluid(tank.capacity)
             ),
             fraction: fraction(tank.amount, tank.capacity),
-            color: fluid_color(content, fluid.and_then(|id| content.default_state(id))),
+            color: fluid_bar(content, fluid),
         });
     }
     if !of.items.is_empty() {
         lines.push(Line::Items(of.items.clone(), of.more_kinds));
     }
     lines
+}
+
+/// The colour of a bar of `fluid`: its own, light enough to show on the
+/// panel.
+fn fluid_bar(content: &Content, fluid: Option<&str>) -> Color {
+    let state = fluid.and_then(|id| content.default_state(id));
+    let color = Hsla::from(fluid_color(content, state));
+    color.with_lightness(color.lightness.max(0.55)).into()
 }
 
 /// What a machine gives a power line or gets of it, unless that's
@@ -371,21 +382,19 @@ fn power_line(theme: &UiTheme, energy: MachinePower) -> Option<Line> {
 }
 
 /// Why the machines on a power line go without, as seen from `from`.
-fn why_short(content: &Content, theme: &UiTheme, from: IVec3, line: &PowerLine) -> Vec<Line> {
-    let mut lines = Vec::new();
-    if line.frozen {
-        let text = "Part of its line isn't loaded";
-        lines.push(Line::Status(text.into(), theme.text_dim));
-    } else if line.is_full() {
+fn why_short(content: &Content, theme: &UiTheme, from: IVec3, line: &PowerLine) -> Line {
+    let (text, color) = if line.frozen {
+        ("Part of its line isn't loaded".to_owned(), theme.text_dim)
+    } else if !line.is_full() {
+        ("Not enough power on its line".to_owned(), theme.made_first)
+    } else if let Some(weakest) = weak_link(content, theme, from, line) {
+        return weakest;
+    } else {
         let carries = format_power(line.limit);
         let text = format!("Its line can't carry over {carries}");
-        lines.push(Line::Status(text, theme.missing));
-        lines.extend(weak_link(content, theme, from, line));
-    } else {
-        let text = "Not enough power on its line";
-        lines.push(Line::Status(text.into(), theme.made_first));
-    }
-    lines
+        (text, theme.missing)
+    };
+    Line::Status(text, color)
 }
 
 /// Which wire holds a line back, and where it is from `from`.

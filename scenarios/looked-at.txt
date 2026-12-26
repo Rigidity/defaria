@@ -1,8 +1,8 @@
 # What the player looks at, named at the top of the screen, with how it's
 # doing: a furnace on a power line that one iron wire holds back, a wire of
 # that line and the iron one itself, the battery on it, a crate and what's
-# in it, a tank, a furnace on no line, plain stone, and a dropped item;
-# then under a notice, which goes over it.
+# in it, a tank, a furnace on no line, plain stone and a dropped item, the
+# last under a notice, which goes over it.
 # Run: cargo headless scenarios/looked-at.txt
 mods test-mods                                            # the engine's test content
 camera 30.5 41.5 33.5 0 0                                 # in front of the furnace, looking north
@@ -10,6 +10,7 @@ settle                                                    # so it's loaded, what
 wait 5
 fill 18 40 18 42 47 40 stone                              # the room's walls, floor and roof
 fill 19 41 19 41 46 39 air                                # and the air inside
+fill 20 46 34 38 46 34 lamp                               # along the roof
 fill 22 41 30 22 41 30 creative_generator[facing=south]
 fill 26 41 30 26 41 30 battery[facing=south]
 fill 30 41 30 30 41 30 electric_furnace[facing=south]
@@ -26,16 +27,16 @@ put 39 41 30 input 8 stone[ore=fixture:iron]
 put 35 41 30 items 64 log
 put 35 41 30 items 40 planks
 put 35 41 30 items 20 stone
-put 37 41 30 tank 2.5 water
+put 37 41 30 fluid 2.5 water
 hold MouseLeft 1                                          # lock the cursor
 wait 120                                                  # past the first second
 screenshot target/scenarios/looked-at/0-starved-furnace.png
 wait 1
-camera 28.5 43.5 31.5 0 -38                               # down at the copper wire
+camera 28.5 43.5 31.5 0 -51                               # down at the copper wire
 wait 20
 screenshot target/scenarios/looked-at/1-wire.png
 wait 1
-camera 24.5 43.5 31.5 0 -38                               # at the iron one
+camera 24.5 43.5 31.5 0 -51                               # at the iron one
 wait 20
 screenshot target/scenarios/looked-at/2-weakest-wire.png
 wait 1
@@ -58,4 +59,11 @@ wait 1
 camera 34 41.5 25.5 0 0                                   # the wall
 wait 20
 screenshot target/scenarios/looked-at/7-stone.png
+wait 1
+drop 28.5 41 33.5 pickaxe
+camera 28.5 42.5 35 0 -45                                 # at a pickaxe lying there
+wait 20
+clue fixture:waystone
+wait 20
+screenshot target/scenarios/looked-at/8-item-under-a-notice.png
 wait 1

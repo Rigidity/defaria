@@ -123,7 +123,6 @@ fn a_furnace_says_why_it_waits() {
         ),
         [
             "Short of power",
-            "Its line can't carry over 680 W",
             "Held back by Iron Wire, 6 blocks west",
             "Gets: 330 W of 1 kW",
         ]
@@ -145,6 +144,22 @@ fn a_furnace_says_why_it_waits() {
             furnace(RecipeStatus::NoEnergy, None, uses(0, 0))
         ),
         ["Not joined to any power", "Stored: 1.5 kJ of 10 kJ"]
+    );
+    // Its line's stopped, so nothing says it was short.
+    let stopped = PowerLine {
+        frozen: true,
+        ..default()
+    };
+    assert_eq!(
+        words(
+            "electric_furnace",
+            furnace(RecipeStatus::NoEnergy, Some(stopped), uses(0, 0))
+        ),
+        [
+            "Part of its line isn't loaded",
+            "Needs energy",
+            "Stored: 1.5 kJ of 10 kJ"
+        ]
     );
 }
 
