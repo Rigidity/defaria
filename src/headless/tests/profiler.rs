@@ -3,7 +3,9 @@
 //! these has a process to itself.
 
 use bevy::prelude::*;
-use defaria_client::{pause::Paused, profiler::ProfilerPanel, settings::PlayerSettings};
+use defaria_client::{
+    pause::Paused, profiler::ProfilerPanel, session::GameState, settings::PlayerSettings,
+};
 use defaria_core::profile::{self, Area, Frame, Lane};
 use serde_json::Value;
 
@@ -128,9 +130,19 @@ fn its_setting_records_frames_and_the_servers_ticks() {
             };
             (of(&history.frames), of(&history.ticks))
         };
-        run_more(&mut app, "hold Escape 1\nwait 3\n");
-        assert!(app.world().resource::<Paused>().0);
+        let paused = |app: &App| app.world().resource::<Paused>().0;
+        run_more(&mut app, "press Escape\n");
+        let mut opened_in = 0;
+        while !paused(&app) {
+            assert!(opened_in < 10, "the menu never opened");
+            app.update();
+            opened_in += 1;
+        }
+        // The frame it opened in, which is often a slow one, isn't kept.
+        let opening = profile::frame_number();
+        run_more(&mut app, "release Escape\nwait 3\n");
         let played = numbers();
+        assert!(*played.0.last().unwrap() < opening);
         run_more(&mut app, "wait 20\n");
         assert_eq!(numbers(), played);
         run_more(&mut app, "hold Escape 1\nwait 20\n");
@@ -138,6 +150,17 @@ fn its_setting_records_frames_and_the_servers_ticks() {
         assert!(after.0.starts_with(&played.0) && after.1.starts_with(&played.1));
         let gap = after.0[played.0.len()] - played.0[played.0.len() - 1];
         assert!(gap >= 20, "{gap}");
+
+        // Nor does the main menu, once the world's left.
+        app.world_mut()
+            .resource_mut::<NextState<GameState>>()
+            .set(GameState::Menu);
+        run_more(&mut app, "wait 5\n");
+        assert!(!paused(&app));
+        let left = numbers();
+        assert!(!left.0.is_empty());
+        run_more(&mut app, "wait 20\n");
+        assert_eq!(numbers(), left);
 
         show(&mut app, false);
         assert!(!profile::is_on());
@@ -174,7 +197,8 @@ fn every_plugins_systems_are_timed() {
 }
 
 /// `profile` records without the panel; one that saves on the same frame as
-/// a report has what it reported, and one later what came after it.
+/// a report has what it reported, and one later what came after it; and it
+/// goes on in the pause menu.
 #[test]
 fn the_profile_command_reports_and_saves() {
     alone("the_profile_command_reports_and_saves", || {
@@ -198,5 +222,14 @@ fn the_profile_command_reports_and_saves() {
             assert!(all >= 15, "{whose}: {all}");
             assert!((1..=6).contains(&after), "{whose}: {after}");
         }
+        run_more(&mut app, "hold Escape 1\nwait 3\n");
+        assert!(app.world().resource::<Paused>().0);
+        let count = || {
+            profile::catch_up();
+            profile::history().frames.len()
+        };
+        let opened = count();
+        run_more(&mut app, "wait 20\n");
+        assert!(count() >= opened + 15);
     });
 }
