@@ -1127,7 +1127,8 @@ relative path.
   `crates/defaria_server/src/ship.rs` opens its screen on using a pad or
   a seat, weighs what's aboard (`Ships::report`) and sends it as it
   changes (`ServerMessage::Ship`).
-  `crates/defaria_client/src/ship_screen.rs` is the screen, and
+  `crates/defaria_client/src/ship_screen.rs` is the screen (a
+  `frame::panel` at the side, not the frame, so the ship can be seen), and
   `crates/defaria_client/src/ship_outline.rs` outlines the ship and,
   through walls, what's wrong with it. Nothing launches yet.
 - `crates/defaria_server/src/light.rs` (and `crates/defaria_server/src/light/`): block and sky light

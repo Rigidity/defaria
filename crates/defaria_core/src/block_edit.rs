@@ -874,6 +874,7 @@ mod tests {
                             at: Vec3::ZERO,
                         }),
                         sneak,
+                        on_item: false,
                     };
                     claimed_before_placing(&content, &voxels, &using, stone)
                 })

@@ -9,9 +9,12 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions},
 };
 use defaria_client::{
+    hotbar_ui::{HandPod, HotbarRoot, StatsPod},
     machine_screen::MachineScreen,
     net::ToServer,
+    notice::Notices,
     readouts::HudCorner,
+    settings::PlayerSettings,
     ship_outline::ShipOutline,
     ship_screen::{Line, Report, ShipScreen, Tone},
     ui::UiButton,
@@ -22,6 +25,7 @@ use defaria_core::{
     inventory::Inventory,
     net::ClientMessage,
     player::Player,
+    settings::InterfaceSize,
     ship::{Problem, trips},
     use_action::Use,
 };
@@ -214,6 +218,7 @@ fn a_ships_screen_and_a_machines_replace_each_other() {
                 at: Vec3::new(0.5, 1.0, 0.5),
             }),
             sneak: false,
+            on_item: false,
         };
         app.world_mut().write_message(ToServer(ClientMessage::Use {
             using,
@@ -267,8 +272,41 @@ fn the_screen_closes_with_its_pad() {
     assert!(!is_open(&mut app));
 }
 
-/// Everything's in the window, words aren't squashed onto each other, and
-/// the outline's button works while Launch doesn't.
+/// Where a node with `T` is, in the window's pixels.
+fn bounds_of<T: Component>(app: &mut App) -> Vec<Rect> {
+    let mut nodes =
+        (app.world_mut()).query_filtered::<(&ComputedNode, &UiGlobalTransform), With<T>>();
+    (nodes.iter(app.world()))
+        .map(|(node, at)| Rect::from_center_size(at.translation, node.size))
+        .collect()
+}
+
+/// Where the button whose words, or the first of them, are `label` is.
+fn button_at(app: &mut App, label: &str) -> Rect {
+    let world = app.world_mut();
+    let mut buttons =
+        world.query_filtered::<(Entity, &ComputedNode, &UiGlobalTransform), With<UiButton>>();
+    let mut texts = world.query::<&Text>();
+    let mut children = world.query::<&Children>();
+    let (texts, children) = (texts.query(world), children.query(world));
+    (buttons.iter(world))
+        .find(|&(button, ..)| {
+            (children.iter_descendants(button))
+                .any(|child| texts.get(child).is_ok_and(|text| text.0 == label))
+        })
+        .map(|(_, node, at)| Rect::from_center_size(at.translation, node.size))
+        .unwrap_or_else(|| panic!("no {label} button"))
+}
+
+fn click(app: &mut App, at: Rect) {
+    let at = at.center();
+    let script = format!("cursor {} {}\nwait 2\nhold MouseLeft 1\nwait 3", at.x, at.y);
+    run_more(app, &script);
+}
+
+/// Everything's in the window, clear of the hotbar and of the ship in the
+/// middle, and words aren't squashed onto each other, whatever size the
+/// window and the interface are.
 #[test]
 fn the_screen_is_laid_out_in_the_window() {
     let mut app = game();
@@ -276,64 +314,96 @@ fn the_screen_is_laid_out_in_the_window() {
         &mut app,
         "fill 66 74 90 66 74 90 air\nwait 2\nhold MouseRight 1\nwait 5",
     );
-    let world = app.world_mut();
-    let window = world.query::<&Window>().single(world).unwrap();
-    let size = window.physical_size().as_vec2();
-    let bounds = |node: &ComputedNode, at: &UiGlobalTransform| {
-        Rect::from_center_size(at.translation, node.size)
-    };
-    let mut buttons =
-        world.query_filtered::<(&ComputedNode, &UiGlobalTransform, &Children), With<UiButton>>();
-    let found: Vec<(Rect, Entity)> = (buttons.iter(world))
-        .map(|(node, at, children)| (bounds(node, at), children[0]))
-        .collect();
-    let window = Rect::from_corners(Vec2::ZERO, size);
-    let mut at = Vec::new();
-    for (rect, label) in found {
-        assert!(
-            window.contains(rect.min) && window.contains(rect.max),
-            "{rect:?} in {window:?}"
-        );
-        at.push((world.get::<Text>(label).unwrap().0.clone(), rect.center()));
+    use InterfaceSize::{Large, Medium, Small};
+    for (width, height, interface, pixel) in [
+        (1280, 720, Large, 1.0),
+        (1920, 1080, Large, 1.5),
+        (1920, 1080, Small, 1.0),
+        (2560, 1440, Large, 2.0),
+        (2560, 1440, Medium, 1.5),
+        (1440, 1440, Large, 1.0),
+    ] {
+        let world = app.world_mut();
+        let mut windows = world.query::<&mut Window>();
+        let mut window = windows.single_mut(world).unwrap();
+        window.resolution.set_physical_resolution(width, height);
+        (world.resource_mut::<PlayerSettings>().0).interface_size = interface;
+        run_more(&mut app, "wait 5");
+        let case = format!("{interface:?} in {width}x{height}");
+        assert_eq!(app.world().resource::<UiScale>().0, pixel, "{case}");
+        laid_out(&mut app, UVec2::new(width, height).as_vec2(), &case);
+
+        // Its buttons are where they're drawn.
+        click_through(&mut app);
+        assert!(is_open(&mut app), "{case}");
     }
+    let close = button_at(&mut app, "close");
+    click(&mut app, close);
+    assert!(!is_open(&mut app));
+}
+
+fn laid_out(app: &mut App, window: Vec2, case: &str) {
+    let list = bounds_of::<Report>(app)[0];
+    let buttons = ["close", "Hide outline", "Launch"].map(|label| button_at(app, label));
+    let screen = buttons.iter().fold(list, |all, rect| all.union(*rect));
+    let within = Rect::from_corners(Vec2::ZERO, window);
+    assert!(
+        within.contains(screen.min) && within.contains(screen.max),
+        "{case}: {screen:?}"
+    );
+    assert!(screen.min.x > window.x / 2.0, "{case}: over the ship");
+    let hud = [
+        bounds_of::<HotbarRoot>(app),
+        bounds_of::<StatsPod>(app),
+        bounds_of::<HandPod>(app),
+        bounds_of::<Notices>(app),
+    ];
+    for rect in hud.concat() {
+        let over = screen.intersect(rect);
+        assert!(over.is_empty(), "{case}: {screen:?} over {rect:?}");
+    }
+    for rect in &buttons {
+        let over = list.intersect(*rect);
+        assert!(over.is_empty(), "{case}: {list:?} over {rect:?}");
+    }
+
     // Each line is as tall as its words, and within the list.
-    let lists = world.query_filtered::<(&ComputedNode, &UiGlobalTransform), With<Report>>();
-    let list = { lists }.single(world).map(|(node, at)| bounds(node, at));
-    let list = list.unwrap();
+    let world = app.world_mut();
     let mut words = world.query::<(&TextLayoutInfo, &ComputedNode, &ChildOf, Has<Line>)>();
     for (text, node, parent, line) in words.iter(world) {
         if line || world.get::<Line>(parent.parent()).is_some() {
-            assert!(text.size.y <= node.size.y + 0.5, "{text:?} in {node:?}");
+            assert!(
+                text.size.y <= node.size.y + 0.5,
+                "{case}: {text:?} in {node:?}"
+            );
         }
     }
-    let mut shown: Vec<Rect> = (world.query::<(&Line, &ComputedNode, &UiGlobalTransform)>())
-        .iter(world)
-        .map(|(_, node, at)| bounds(node, at))
-        .collect();
+    let mut shown = bounds_of::<Line>(app);
     shown.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
-    assert!(shown.len() > 8, "{shown:?}");
+    assert!(shown.len() > 8, "{case}: {shown:?}");
     for pair in shown.windows(2) {
-        assert!(pair[0].max.y <= pair[1].min.y + 0.5, "{pair:?} overlap");
+        assert!(
+            pair[0].max.y <= pair[1].min.y + 0.5,
+            "{case}: {pair:?} overlap"
+        );
     }
     for line in &shown {
         let within = line.min.x >= list.min.x - 0.5 && line.max.x <= list.max.x + 0.5;
-        assert!(within, "{line:?} in {list:?}");
+        assert!(within, "{case}: {line:?} in {list:?}");
     }
+}
 
-    let button = |name: &str| at.iter().find(|(label, _)| label == name).unwrap().1;
-    let click = |app: &mut App, at: Vec2| {
-        let script = format!("cursor {} {}\nwait 2\nhold MouseLeft 1\nwait 3", at.x, at.y);
-        run_more(app, &script);
-    };
-    click(&mut app, button("Hide outline"));
+/// The outline's button works, while Launch is there to say what's coming
+/// and does nothing.
+fn click_through(app: &mut App) {
+    let hide = button_at(app, "Hide outline");
+    click(app, hide);
     assert!(!app.world().resource::<ShipOutline>().shown());
-    assert!(text_shown(&mut app, "Show outline"));
-    // The same button, with other words on it.
-    click(&mut app, button("Hide outline"));
+    let show = button_at(app, "Show outline");
+    click(app, show);
     assert!(app.world().resource::<ShipOutline>().shown());
-    // Launch is there to say what's coming, and does nothing.
-    click(&mut app, button("Launch"));
-    assert!(is_open(&mut app));
+    let launch = button_at(app, "Launch");
+    click(app, launch);
 }
 
 #[test]

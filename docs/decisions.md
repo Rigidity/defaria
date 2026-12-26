@@ -150,12 +150,15 @@ doorway, a narrow room can be split beside a pillar in it, and a whole
 wall or roof that's missing can be outlined a block further in or out than
 its builder meant. A block kept for a mod that isn't loaded is air to the
 ship, so its place in a cabin's wall is outlined to be filled, which loses
-it.
+it. Where a planet is is said twice: its `space.orbit`, which trips go by,
+and its place in a star system's `orbits` (`systems/`), which the pause
+menu's chart draws, and nothing checks that they agree.
 
 **What should replace it.** Launching (#490) has to move what's in tubes
 and pipes, so weigh them then, and refuse a ship with blocks of a mod that
 isn't loaded, or carry them. A fuel rule in data once a second system
-wants another.
+wants another. One place that says where planets are, once ships fly
+between those on a chart.
 
 **When to revisit.** When the designer has tried it, and with #490.
 

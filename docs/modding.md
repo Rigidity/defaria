@@ -3253,6 +3253,10 @@ reach.
 The ship's screen calls a planet by its **`name`**, which is its id in
 title case if it's left out.
 
+A [star system](#star-systems) lists its planets too, for the chart on the
+pause menu. The two are apart: keep its planets in the order of their
+`orbit`s, or the chart shows a planet further out than ships find it.
+
 ### Placing features
 
 A planet's **`features`** list what the generator places on the land,
@@ -3845,7 +3849,7 @@ A planet is drawn in the colours of its `ground.top`, `ground.shore` and
 [moons](#days-and-the-sky) round it, as far round as they are in the sky.
 A planet in more than one system is shown in the first loaded. One in none
 has only stars behind the pause menu. The chart is all a system is for: it
-doesn't change a planet's sky.
+doesn't change a planet's sky, or how far [ships](#where-ships-go) fly.
 
 ## Themes
 
