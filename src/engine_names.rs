@@ -36,6 +36,11 @@ const ENGINE_WORDS: &[(&str, &str)] = &[
         "the recipe tag of what players make by hand, and the tool kind of no tool",
     ),
     (
+        "soil",
+        "the ground layer under a planet's surface in GroundDef",
+    ),
+    ("rock", "the deeper ground layer in GroundDef"),
+    (
         "throughput",
         "how much a conduit carries, as its material says",
     ),
@@ -131,7 +136,9 @@ fn rust_names_nothing_a_mod_defines() {
 /// it isn't the engine's own word.
 fn named(text: &str, names: &BTreeMap<String, &'static str>) -> Option<&'static str> {
     let name = text.strip_prefix('#').unwrap_or(text);
-    let own = ENGINE_WORDS.iter().any(|(word, _)| *word == name);
+    // GroundDef's fields are engine words, but never tag matchers.
+    let own =
+        !matches!(text, "#soil" | "#rock") && ENGINE_WORDS.iter().any(|(word, _)| *word == name);
     names.get(name).copied().filter(|_| !own)
 }
 
@@ -538,7 +545,9 @@ fn bare_tags_tool_kinds_and_stats_are_a_mods_unless_the_engines() {
     // A material's and a block's tag, a matcher's, a tool kind,
     // a stat of a material's and one of players', and a recipe's tag.
     let mods = [
-        "rock",
+        "metal",
+        "#rock",
+        "#soil",
         "#wood",
         "cuttable",
         "axe",
@@ -549,7 +558,15 @@ fn bare_tags_tool_kinds_and_stats_are_a_mods_unless_the_engines() {
     for name in mods {
         assert!(named(name, &names).is_some(), "{name}");
     }
-    for name in ["hand", "#hand", "tool_damage", "an axe", "nothing_has_this"] {
+    for name in [
+        "hand",
+        "#hand",
+        "rock",
+        "soil",
+        "tool_damage",
+        "an axe",
+        "nothing_has_this",
+    ] {
         assert_eq!(named(name, &names), None, "{name}");
     }
 }

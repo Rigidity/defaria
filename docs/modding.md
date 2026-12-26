@@ -29,8 +29,10 @@ mod files with them.
 `cargo editor` opens the content editor: every mod's files listed by
 kind, each shown as a form made from its schema (what a field means is
 its label's hover text), checked by the game's loader as it's edited.
-Every kind of file is listed under each mod, with a + to add one; ⌘S
-saves every file with unsaved changes.
+Use the + beside a kind to name a new file. The editor checks a new
+definition with the mods on disk before writing it. A block starts with
+a model and textures from the mod or its declared dependencies. If a
+necessary file is missing, add it first. New files are saved immediately. ⌘S saves all unsaved edits.
 A field that names another definition lists what it can name, opens
 it, and shows red if it names nothing; each file lists what uses it,
 and renaming one rewrites every reference to it. Images open in a pixel

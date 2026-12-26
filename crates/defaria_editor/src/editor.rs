@@ -834,7 +834,7 @@ impl Editor {
     }
 
     /// Makes a new definition, `name` of `kind` in mod `module`, from its
-    /// schema's simplest value, saves it and opens it.
+    /// checked starter, saves it and opens it.
     pub fn create(&mut self, module: &str, kind: DefKind, name: &str) -> Result<FileRef, String> {
         check_name(name)?;
         reserved(kind, name)?;
@@ -846,16 +846,19 @@ impl Editor {
         if path.exists() || self.is_dirty(&file) {
             return Err(format!("{file} is already there"));
         }
-        let schema = kind.schema();
-        let value = Node::root(schema.as_value()).new_value();
+        let text = crate::template::starter(&self.project, &file, kind)?;
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(|error| error.to_string())?;
         }
-        create_new(&path, write::to_json5(&value)).map_err(|error| error.to_string())?;
+        create_new(&path, text).map_err(|error| error.to_string())?;
         self.rescan();
         self.open(&file)?;
         self.generation += 1;
-        self.status = Some(format!("Made {file}"));
+        self.status = Some(if kind == DefKind::Recipes {
+            format!("Made {file}. Clear hidden or teach the recipe to make it available.")
+        } else {
+            format!("Made {file}")
+        });
         Ok(file)
     }
 
@@ -1417,15 +1420,247 @@ mod tests {
     fn files_are_made_and_deleted() {
         let root = scratch("create");
         let mut editor = Editor::new(Project::scan(&root));
-        assert!(editor.create("demo", DefKind::Blocks, "Bad Name").is_err());
-        let file = editor.create("demo", DefKind::Blocks, "thing").unwrap();
-        assert_eq!(file, FileRef::new("demo", "blocks/thing.json5"));
+        assert!(editor.create("demo", DefKind::Stats, "Bad Name").is_err());
+        let file = editor.create("demo", DefKind::Stats, "thing").unwrap();
+        assert_eq!(file, FileRef::new("demo", "stats/thing.json5"));
         assert!(editor.project.contains(&file));
-        assert!(editor.create("demo", DefKind::Blocks, "thing").is_err());
+        assert!(editor.create("demo", DefKind::Stats, "thing").is_err());
         editor.delete(&file).unwrap();
         assert!(!editor.project.contains(&file));
         assert_eq!(editor.open, None);
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn every_new_file_loads_in_the_base_game() {
+        let root = std::env::temp_dir().join(format!("defaria-starters-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        crate::headless::copy_folder(&defaria_core::content::assets_dir().join("mods"), &root)
+            .unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        let module = editor.project.mods[0].folder.clone();
+        for kind in DefKind::ALL {
+            let file = editor
+                .create(&module, kind, "example")
+                .unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+            assert_eq!(editor.open.as_ref(), Some(&file));
+            if kind == DefKind::Recipes {
+                assert!(editor.status.as_deref().unwrap().contains("Clear hidden"));
+                assert_eq!(
+                    editor.docs[&file].value.as_ref().unwrap().get("hidden"),
+                    Some(&Json::Bool(true))
+                );
+            }
+            assert!(!editor.any_dirty());
+            let errors = crate::check::check(&editor.project, &[]);
+            assert!(errors.is_empty(), "{kind:?}: {errors:#?}");
+            editor.delete(&file).unwrap();
+        }
+        editor.create_image(&module, "example", 1).unwrap();
+        editor.create_script(&module, "example").unwrap();
+        assert!(crate::check::check(&editor.project, &[]).is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_the_actual_starter_even_when_another_mod_is_broken() {
+        let root = scratch("bad-starter");
+        for (name, extra) in [
+            ("server_only", "side:'server'"),
+            ("skipped", "dependencies:['missing']"),
+        ] {
+            let dir = root.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join(MANIFEST),
+                format!("{{id:'{name}',name:'Other',{extra}}}"),
+            )
+            .unwrap();
+            let mut editor = Editor::new(Project::scan(&root));
+            assert!(editor.create(name, DefKind::Stats, "example").is_err());
+            assert!(!dir.join("stats/example.json5").exists());
+        }
+        let mut editor = Editor::new(Project::scan(&root));
+        editor.create("demo", DefKind::Stats, "example").unwrap();
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_patch_that_would_break_the_starter_stops_creation() {
+        let root = scratch("patched-starter");
+        let patcher = root.join("patcher");
+        fs::create_dir_all(patcher.join("patches/demo/stats")).unwrap();
+        fs::write(
+            patcher.join(MANIFEST),
+            "{id:'patcher',name:'Patcher',dependencies:['demo']}",
+        )
+        .unwrap();
+        fs::write(patcher.join("patches/demo/stats/example.json5"), "{max:0}").unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        let error = editor
+            .create("demo", DefKind::Stats, "example")
+            .unwrap_err();
+        assert!(error.contains("max"), "{error}");
+        assert!(!root.join("demo/stats/example.json5").exists());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn starters_only_use_their_own_mod_and_declared_dependencies() {
+        let root = scratch("starter-refs");
+        let other = root.join("another");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join(MANIFEST), "{id:'another',name:'Another'}").unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        editor.create_image("another", "outside", 1).unwrap();
+        fs::copy(
+            other.join("images/outside.png"),
+            other.join("images/Export.png"),
+        )
+        .unwrap();
+        editor
+            .create("another", DefKind::Textures, "stone")
+            .unwrap();
+        editor.create("another", DefKind::Models, "cube").unwrap();
+        editor.create("another", DefKind::Blocks, "stone").unwrap();
+        assert!(editor.create("demo", DefKind::Features, "example").is_err());
+        assert!(editor.create("demo", DefKind::Textures, "example").is_err());
+        fs::write(
+            root.join("demo").join(MANIFEST),
+            "{id:'demo',name:'Demo',dependencies:['another']}",
+        )
+        .unwrap();
+        editor.rescan();
+        let file = editor
+            .create("demo", DefKind::Textures, "borrowed")
+            .unwrap();
+        assert!(editor.docs[&file].text().contains("another:outside"));
+        let feature = editor.create("demo", DefKind::Features, "example").unwrap();
+        assert!(editor.docs[&feature].text().contains("another:stone"));
+        editor.create_image("demo", "mine", 1).unwrap();
+        let file = editor.create("demo", DefKind::Textures, "own").unwrap();
+        assert!(editor.docs[&file].text().contains("mine"));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_model_patch_can_change_a_fallback_without_affecting_the_block() {
+        let root = scratch("patched-model");
+        fs::remove_file(root.join("demo/materials/rock.json5")).unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        editor.create_image("demo", "surface", 1).unwrap();
+        editor.create("demo", DefKind::Textures, "surface").unwrap();
+        let models = root.join("demo/models");
+        fs::create_dir_all(&models).unwrap();
+        fs::copy(
+            defaria_core::content::assets_dir()
+                .join(defaria_core::content::TEST_MODS_DIR)
+                .join("fixture/models/cube.json5"),
+            models.join("cube.json5"),
+        )
+        .unwrap();
+        let patcher = root.join("patcher");
+        fs::create_dir_all(patcher.join("patches/demo/models")).unwrap();
+        fs::write(
+            patcher.join(MANIFEST),
+            "{id:'patcher',name:'Patcher',dependencies:['demo']}",
+        )
+        .unwrap();
+        fs::write(
+            patcher.join("patches/demo/models/cube.json5"),
+            "{slots:{up:'all'}}",
+        )
+        .unwrap();
+        editor.rescan();
+        editor.create("demo", DefKind::Blocks, "example").unwrap();
+        editor.create("demo", DefKind::Shapes, "slab").unwrap();
+        let errors = crate::check::check(&editor.project, &[]);
+        assert!(errors.is_empty(), "{errors:#?}");
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_recipe_does_not_depend_on_another_mod_patching_in_an_item() {
+        let root = scratch("patched-item");
+        let mut editor = Editor::new(Project::scan(&root));
+        editor.create_image("demo", "surface", 1).unwrap();
+        editor.create("demo", DefKind::Textures, "surface").unwrap();
+        editor.create("demo", DefKind::Models, "cube").unwrap();
+        let block = editor.create("demo", DefKind::Blocks, "stone").unwrap();
+        editor.set(&parse_path("item"), Json::Bool(false)).unwrap();
+        editor.save(&block).unwrap();
+        let patcher = root.join("patcher");
+        fs::create_dir_all(patcher.join("patches/demo/blocks")).unwrap();
+        fs::write(
+            patcher.join(MANIFEST),
+            "{id:'patcher',name:'Patcher',dependencies:['demo']}",
+        )
+        .unwrap();
+        fs::write(
+            patcher.join("patches/demo/blocks/stone.json5"),
+            "{item:true}",
+        )
+        .unwrap();
+        editor.rescan();
+        assert!(
+            crate::check::load(&editor.project, &[])
+                .items
+                .iter()
+                .any(|i| i.id == "demo:stone")
+        );
+        assert!(editor.create("demo", DefKind::Recipes, "example").is_err());
+        editor.create("demo", DefKind::Items, "real").unwrap();
+        let file = editor.create("demo", DefKind::Recipes, "example").unwrap();
+        assert!(editor.docs[&file].text().contains("real"));
+        editor.open(&block).unwrap();
+        editor.set(&parse_path("item"), Json::Bool(true)).unwrap();
+        editor.save(&block).unwrap();
+        fs::write(
+            patcher.join("patches/demo/blocks/stone.json5"),
+            "{item:false}",
+        )
+        .unwrap();
+        let file = editor.create("demo", DefKind::Recipes, "second").unwrap();
+        assert!(editor.docs[&file].text().contains("real"));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_reaction_needs_an_unused_pair_of_fluids() {
+        let root = test_mods("reaction-template");
+        let mut editor = Editor::new(Project::scan(&root));
+        let error = editor
+            .create("fixture", DefKind::Reactions, "example")
+            .unwrap_err();
+        assert!(error.contains("two fluids"), "{error}");
+        assert!(!root.join("fixture/reactions/example.json5").exists());
+
+        // A dependent mod takes the first available pair. One remains.
+        // The tank shows each fluid using the material of the same name.
+        for folder in ["blocks", "materials"] {
+            let folder = root.join("fixture").join(folder);
+            fs::copy(folder.join("water.json5"), folder.join("third.json5")).unwrap();
+        }
+        let extra = root.join("extra");
+        fs::create_dir_all(extra.join("reactions")).unwrap();
+        fs::write(
+            extra.join(MANIFEST),
+            "{id:'extra',name:'Extra',dependencies:['fixture']}",
+        )
+        .unwrap();
+        fs::write(
+            extra.join("reactions/first.json5"),
+            "{fluid:'fixture:third',with:'fixture:lava',makes:'fixture:stone',at_least:1,uses:1}",
+        )
+        .unwrap();
+        editor.rescan();
+        let file = editor
+            .create("fixture", DefKind::Reactions, "example")
+            .unwrap();
+        assert!(editor.docs[&file].text().contains("water"));
+        let errors = crate::check::check(&editor.project, &[]);
+        assert!(errors.is_empty(), "{errors:#?}");
+        fs::remove_dir_all(root).unwrap();
     }
 
     /// A copy of the test mods, for tests that rename and save.

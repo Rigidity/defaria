@@ -19,6 +19,7 @@ mod preview3d;
 mod project;
 mod refs;
 mod schema;
+mod template;
 mod ui;
 mod value;
 mod write;
