@@ -3296,7 +3296,8 @@ blocks' `on_use`, #122).
 row of slot groups (a recipe machine's inputs, its progress bar and
 status, then its outputs and the rest), a vertical bar per tank in its
 fluid's fog color and one for energy, each under its capitalised name,
-and the player's inventory list under it, as in the inventory screen.
+and the player's inventory list beside it, as in the inventory screen, in
+the frame both share (2026-12-25, #631).
 The player's items go into a recipe machine's **input groups, but only
 items one of its type's recipes takes** (`Content::slot_group_takes`, the
 rule tubes follow too, #120), or any group of another machine; any slot
@@ -3323,11 +3324,9 @@ taking right click from it would make placing against it need Shift, so
 it has none (provisional, for the user to confirm; a battery's charge
 shows in the headless `network` command for now, a tooltip later).
 The screen closes when the machine's block entity goes (broken,
-replaced, or its chunk unloaded). A slot group of more than three rows
-(a slot group can have up to 256 slots) scrolls, three rows tall, so the
-screen fits in the window and stays the height it is for a furnace
-(provisional, for the user to confirm: the other way is a taller screen
-for big groups, scrolling only past what fits).
+replaced, or its chunk unloaded). A slot group of more than eight rows
+(a slot group can have up to 256 slots) scrolls, eight rows tall, so it
+fits in the frame, which is the same size for every machine (2026-12-25).
 
 **What's wrong with it.** An input takes an item if any recipe of the
 machine's type takes it, even one this machine can't run, or one whose

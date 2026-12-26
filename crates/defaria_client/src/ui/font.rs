@@ -41,6 +41,14 @@ impl UiTheme {
         }
     }
 
+    /// A menu's title, at [`UiTheme::big_font_size`].
+    pub fn big_font(&self) -> TextFont {
+        TextFont {
+            font_size: self.big_font_size.into(),
+            ..self.text_font()
+        }
+    }
+
     /// Titles: the bold cut, at [`UiTheme::title_font_size`].
     pub fn title_font(&self) -> TextFont {
         TextFont {

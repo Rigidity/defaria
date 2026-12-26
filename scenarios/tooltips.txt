@@ -9,6 +9,6 @@ hotbar 1 pickaxe[head=fixture:stone,handle=fixture:birch]
 wait 2
 hold KeyE 1                      # the inventory, which frees the pointer
 wait 3
-cursor 399 676                   # over hotbar slot 1
+cursor 432 680                   # over hotbar slot 1
 wait 3
 screenshot target/scenarios/tooltips/pickaxe.png

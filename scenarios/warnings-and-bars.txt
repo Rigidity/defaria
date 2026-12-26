@@ -51,6 +51,6 @@ screenshot target/scenarios/warnings-and-bars/7-starving.png
 wait 1
 hold KeyE 1
 wait 20
-cursor 400 675                   # over the lamp, on the hotbar
+cursor 432 680                   # over the lamp, on the hotbar
 wait 3
 screenshot target/scenarios/warnings-and-bars/8-inventory.png

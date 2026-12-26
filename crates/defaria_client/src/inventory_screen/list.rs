@@ -88,27 +88,23 @@ pub struct ListEntry {
     pub stack: ItemStack,
 }
 
-/// Slots in a row of a list.
-pub const COLUMNS: usize = 9;
-
-/// `list`, `rows` rows of slots tall (more scroll), spawned under
-/// `parent`. `extra` goes on the list's node. Returns the list.
+/// `list`, with `columns` slots in a row, taking what room is left in the
+/// column it's in (more scroll), spawned under `parent`. `extra` goes on
+/// the list's node. Returns the list.
 pub fn item_list(
     parent: &mut ChildSpawnerCommands,
     theme: &UiTheme,
     list: ItemList,
-    rows: usize,
+    columns: usize,
     extra: impl Bundle,
 ) -> Entity {
     let (slot, gap) = (theme.slot_size, theme.slot_gap);
-    let width = COLUMNS as f32 * slot + (COLUMNS - 1) as f32 * gap;
-    let height = rows as f32 * slot + (rows.max(1) - 1) as f32 * gap;
     scroll_panel(
         parent,
         theme,
         Node {
-            width: px(width),
-            height: px(height),
+            width: px(columns as f32 * (slot + gap) - gap),
+            height: percent(100),
             flex_wrap: FlexWrap::Wrap,
             align_content: AlignContent::FlexStart,
             column_gap: px(gap),

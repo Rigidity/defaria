@@ -14,7 +14,7 @@ hold MouseLeft 1                 # lock the cursor
 wait 1
 hold KeyE 1                      # open the inventory
 wait 3
-cursor 640 43                    # the search box, at the top
+cursor 438 90                    # the search box, at the top
 wait 1
 hold MouseLeft 1
 wait 1
@@ -36,6 +36,6 @@ type category:tools
 wait 2
 screenshot target/scenarios/tools/1-tools.png
 wait 1
-cursor 455 213                   # a granite axe on a birch handle
+cursor 354 218                   # a granite axe on a birch handle
 wait 3
 screenshot target/scenarios/tools/2-tooltip.png
