@@ -27,7 +27,7 @@ use defaria_core::{
     content::Content,
     effect::{BlockEffect, ParticlesAt, SoundAt},
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar},
+    hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, SlotEdit},
     identity::PlayerId,
     inventory::{Inventory, transfer::transfer},
     light::ChunkLight,
@@ -37,7 +37,7 @@ use defaria_core::{
         has_screen,
     },
     mining::{HitBlocked, Mining},
-    net::{ClientMessage, MachineContents, PlayerState, ServerLink, ServerMessage, Transfer},
+    net::{Bind, ClientMessage, MachineContents, PlayerState, ServerLink, ServerMessage, Transfer},
     physics::Body,
     player::{Look, MovedByInputs, player},
     recipe::RecipeProgress,
@@ -495,7 +495,9 @@ fn apply_transfers(
                     else {
                         continue;
                     };
-                    if !there.same_kind(stack) || bind.is_some_and(|i| i >= hotbar.0.len()) {
+                    if !there.same_kind(stack)
+                        || bind.is_some_and(|bind| bind.slot >= hotbar.0.len())
+                    {
                         continue;
                     }
                     let moved = out_of_machine(
@@ -507,9 +509,15 @@ fn apply_transfers(
                         stack.count,
                     );
                     if moved > 0
-                        && let Some(i) = bind
+                        && let Some(Bind { slot, saw }) = *bind
                     {
-                        hotbar.assign(*i, Some(stack.item));
+                        let mut slots = [None; HOTBAR_SLOTS];
+                        slots[slot] = Some(SlotEdit {
+                            saw,
+                            item: Some(stack.item),
+                        });
+                        let edited = hotbar.edited(&slots);
+                        hotbar.set_if_neq(edited);
                     }
                 }
             }
