@@ -776,6 +776,7 @@ impl<Out, In> Link<Out, In> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::looked_at::{Doing, MachineDoing, MachinePower, PowerLine};
 
     #[test]
     fn a_link_carries_messages_both_ways_in_order() {
@@ -968,17 +969,21 @@ mod tests {
             ServerMessage::LookedAt(None),
             ServerMessage::LookedAt(Some(LookedAt {
                 pos: IVec3::new(9, 8, 7),
-                machine: MachineContents::default(),
-                items: vec![(crate::content::ItemState(3), 64)],
-                more_kinds: 2,
-                energy: Some(crate::looked_at::MachinePower {
-                    does: crate::looked_at::PowerRole::Uses,
-                    given: 0,
-                    got: 330,
-                    needed: 1000,
-                    short: true,
-                }),
-                line: Some(crate::looked_at::PowerLine {
+                doing: Doing::Machine(Box::new(MachineDoing {
+                    items: vec![(crate::content::ItemState(3), 64)],
+                    more_kinds: 2,
+                    power: Some(MachinePower {
+                        got: 330,
+                        needed: 1000,
+                        short: true,
+                        ..default()
+                    }),
+                    ..default()
+                })),
+            })),
+            ServerMessage::LookedAt(Some(LookedAt {
+                pos: IVec3::new(9, 8, 7),
+                doing: Doing::Line(PowerLine {
                     limit: 680,
                     weakest: Some((IVec3::new(3, 8, 7), block("stone"))),
                     ..default()

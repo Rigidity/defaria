@@ -1,8 +1,8 @@
 # What the player looks at, named at the top of the screen, with how it's
 # doing: a furnace on a power line that one iron wire holds back, a wire of
 # that line and the iron one itself, the battery on it, a crate and what's
-# in it, a tank, a furnace on no line, plain stone and a dropped item, the
-# last under a notice, which goes over it.
+# in it, a tank, a furnace on no line, plain stone, a dropped item under a
+# notice, which goes over it, and water, with a bucket in hand.
 # Run: cargo headless scenarios/looked-at.txt
 mods test-mods                                            # the engine's test content
 camera 30.5 41.5 33.5 0 0                                 # in front of the furnace, looking north
@@ -66,4 +66,13 @@ wait 20
 clue fixture:waystone
 wait 20
 screenshot target/scenarios/looked-at/8-item-under-a-notice.png
+wait 1
+inspect LookedAtPanel                                     # in words
+fill 24 40 36 24 40 36 air                                # a hollow in the floor
+pour 24 40 36 1 water
+hotbar 1 bucket
+camera 24.5 42.5 37.5 0 -50
+wait 20
+screenshot target/scenarios/looked-at/9-water-with-a-bucket.png
+inspect LookedAtPanel
 wait 1

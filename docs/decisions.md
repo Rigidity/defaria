@@ -40,9 +40,11 @@ nobody's client knows more of the world than the block it looks at. Power
 is counted over the last second for each line (`NetworkEnergy`) and each
 machine (`EnergyMoved`). A line or machine is *short* when it got less
 than it needed and what it held didn't make that up, which leaves out
-machines only filling their buffers. When a full line's wires differ, it
-says which wire holds it back and where; when they're all alike, none is
-to blame.
+machines only filling their buffers. A line that carried all it can on most
+of the ticks it went short is held back by its wires, rather than wanting
+for power; if they differ, it says which is the weakest and where. A
+machine whose own `max_in` is too low for what it needs says that, and its
+line isn't blamed.
 
 **What's wrong with it.** The words, which numbers show and their order are
 the engine's, as on machine screens, so a mod can't hide a machine's

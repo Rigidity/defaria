@@ -15,23 +15,29 @@ use bevy::prelude::*;
 use crate::{
     crosshair::BlockOutlineSystems,
     item_target::TargetedItem,
-    machine_screen::{burning_text, format_energy, format_power, fraction, fuel_only, status_text},
+    machine_screen::{
+        burning_text, format_energy, format_power, fraction, fuel_only, progress_text, working_text,
+    },
     net::{FromServer, ReceiveSystems},
     notice::{HudTop, spawn_notices},
+    readouts::eighth,
     replication::Replica,
     session::GameState,
     settings::PlayerSettings,
     ui::{
-        Bar, ItemIcon, UiScreen, UiTheme, fluid_color, fluid_name, format_fluid, line_bar, playing,
+        Bar, ItemIcon, UiScreen, UiTheme, bright_fluid_color, fluid_name, format_fluid, line_bar,
+        playing,
     },
 };
 use defaria_core::{
-    block_edit::{aims_at_fluid, fluid_target},
-    content::{BlockState, Content, ItemState, Solver},
+    block_edit::{aims_at_fluid, target_with},
+    content::{BlockState, Content, ItemState},
     game_mode::item_for_block,
     hotbar::{ActiveSlot, Hotbar},
-    looked_at::{LookedAt, MachinePower, PowerLine, PowerRole},
-    mining::aim,
+    looked_at::{
+        Doing, LookedAt, MachineDoing, MachinePower, PowerLine, PowerRole, has_more, power_role,
+    },
+    mining::aimed_at,
     net::ServerMessage,
     player::{Eyes, LocalPlayer},
     recipe::RecipeStatus,
@@ -63,13 +69,16 @@ impl Plugin for LookedAtPlugin {
 }
 
 /// The panel saying what the player looks at.
-#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[derive(Component, Reflect, Debug, Clone, Default)]
 #[reflect(Component)]
-pub struct LookedAtPanel;
-
-/// What the panel shows now.
-#[derive(Component, Debug, Clone, Default, PartialEq)]
-pub struct Shown(pub Option<Panel>);
+pub struct LookedAtPanel {
+    /// What it shows now, unless it's hidden.
+    pub shows: Option<Panel>,
+    /// What that was worked out from: what's looked at, and what the
+    /// server said of it.
+    #[reflect(ignore)]
+    from: Option<(Seen, Option<LookedAt>)>,
+}
 
 /// What the server last said of what the player looks at.
 #[derive(Resource, Debug, Default)]
@@ -80,7 +89,7 @@ struct Said {
 }
 
 /// What's looked at, in words.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Reflect, Debug, Clone, PartialEq)]
 pub struct Panel {
     pub icon: Option<ItemState>,
     pub name: String,
@@ -90,12 +99,12 @@ pub struct Panel {
 }
 
 /// A line under the name.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Reflect, Debug, Clone, PartialEq)]
 pub enum Line {
     /// How it's doing, beside a dot in a colour saying how well.
     Status(String, Color),
     /// A number, by what it is.
-    Number(&'static str, String),
+    Number(String, String),
     /// A number out of a most, over a bar as full as it is.
     Meter {
         name: String,
@@ -110,8 +119,7 @@ pub enum Line {
 fn spawn_panel(mut commands: Commands, top: Single<Entity, With<HudTop>>) {
     commands.entity(*top).with_child((
         Name::new("Looked at"),
-        LookedAtPanel,
-        Shown::default(),
+        LookedAtPanel::default(),
         Node {
             display: Display::None,
             ..default()
@@ -136,6 +144,7 @@ fn hear(mut messages: MessageReader<FromServer>, mut said: ResMut<Said>) {
 }
 
 /// A thing under the crosshair.
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Seen {
     Item(ItemState),
     Fluid(BlockState),
@@ -151,31 +160,20 @@ fn seen(
     eyes: &Transform,
     held: Option<ItemState>,
 ) -> Option<Seen> {
+    let hit = target_with(held, eyes, content, voxels)?;
     if aims_at_fluid(content, held)
-        && let Some(hit) = fluid_target(eyes, content, voxels)
         && let Some((state, fluid)) = voxels.get_with_fluid(hit.block)
+        && let Some(fluid) = (fluid.map(|fluid| fluid.kind))
+            .or_else(|| content.state(state).is_fluid().then_some(state))
     {
-        if content.state(state).is_fluid() {
-            return Some(Seen::Fluid(state));
-        }
-        if state.is_air() {
-            return fluid.map(|fluid| Seen::Fluid(fluid.kind));
-        }
-        return Some(Seen::Block(hit.block, state));
+        return Some(Seen::Fluid(fluid));
     }
-    let aimed = aim(content, eyes, voxels)?;
+    let aimed = aimed_at(voxels, hit)?;
     Some(Seen::Block(aimed.pos, aimed.state))
 }
 
-/// Whether the server has something to say of a block in `state`.
-fn has_more(content: &Content, state: BlockState) -> bool {
-    content.machine(state).is_some()
-        || content
-            .conduit(state)
-            .is_some_and(|conduit| content.networks[conduit.network].solver == Solver::Energy)
-}
-
-/// Shows what's under the crosshair, made anew when any of it changes.
+/// Shows what's under the crosshair, worked out anew when any of it
+/// changes.
 fn show(
     mut commands: Commands,
     time: Res<Time>,
@@ -187,7 +185,7 @@ fn show(
     (targeted, replicas): (Res<TargetedItem>, Query<&Replica>),
     player: Option<Single<(Eyes, Option<&Hotbar>, Option<&ActiveSlot>), With<LocalPlayer>>>,
     screens: Query<(), With<UiScreen>>,
-    panel: Single<(Entity, &mut Shown), With<LookedAtPanel>>,
+    panel: Single<(Entity, &mut LookedAtPanel)>,
 ) {
     let on = settings.is_none_or(|settings| settings.0.show_looked_at) && playing(screens);
     let seen = player.filter(|_| on).and_then(|player| {
@@ -199,47 +197,53 @@ fn show(
         let held = hotbar.zip(active).and_then(|(h, active)| h.item(*active));
         seen(&content, &voxels, &eyes.transform(), held)
     });
-    let (root, mut shown) = panel.into_inner();
-    let asks = matches!(seen, Some(Seen::Block(_, state)) if has_more(&content, state));
-    if !asks {
+    let (root, mut panel) = panel.into_inner();
+
+    // What the server says of it, if it has: until then the panel stays as
+    // it was, for a moment.
+    let asks = match seen {
+        Some(Seen::Block(pos, state)) if has_more(&content, state) => Some(pos),
+        _ => None,
+    };
+    let of = said.of.as_ref().filter(|of| asks == Some(of.pos)).cloned();
+    if asks.is_none() || of.is_some() {
         said.waited = 0.0;
+    } else if panel.shows.is_some() && said.waited < PATIENCE {
+        said.waited += time.delta_secs();
+        return;
     }
 
-    let wanted = match seen {
-        None => None,
-        Some(Seen::Item(item)) => Some(panel_of(
-            content.item_name(item).unwrap_or_default().to_owned(),
-            Some(item),
-            content.item_of(item).map(|item| item.id.as_str()),
-            &content,
-        )),
-        Some(Seen::Fluid(state)) => {
+    let from = seen.map(|seen| (seen, of));
+    if panel.from == from && !content.is_changed() && !theme.is_changed() {
+        return;
+    }
+    let shows = (from.as_ref()).map(|(seen, of)| panel_for(&content, &theme, *seen, of.as_ref()));
+    draw(&mut commands, &theme, root, shows.as_ref());
+    *panel = LookedAtPanel { shows, from };
+}
+
+/// What to show for what's `seen`, with what the server said `of` it.
+fn panel_for(content: &Content, theme: &UiTheme, seen: Seen, of: Option<&LookedAt>) -> Panel {
+    match seen {
+        Seen::Item(item) => {
+            // One that no loaded mod defines has none.
+            let name = content.item_name(item).unwrap_or("Missing item");
+            let id = content.item_of(item).map(|item| item.id.as_str());
+            panel_of(name.to_owned(), Some(item), id, content)
+        }
+        Seen::Fluid(state) => {
             let id = &content.block_of(state).id;
-            let name = fluid_name(&content, id);
-            Some(panel_of(name, None, Some(id), &content))
+            panel_of(fluid_name(content, id), None, Some(id), content)
         }
-        Some(Seen::Block(pos, state)) => {
-            let of = said.of.clone().filter(|of| asks && of.pos == pos);
-            if asks && of.is_none() && shown.0.is_some() && said.waited < PATIENCE {
-                said.waited += time.delta_secs();
-                return;
-            }
-            let mut panel = panel_of(
+        Seen::Block(_, state) => Panel {
+            lines: of.map_or_else(Vec::new, |of| lines(content, theme, state, of)),
+            ..panel_of(
                 content.state(state).name.clone(),
-                item_for_block(&content, state),
+                item_for_block(content, state),
                 Some(&content.block_of(state).id),
-                &content,
-            );
-            if let Some(of) = &of {
-                said.waited = 0.0;
-                panel.lines = lines(&content, &theme, state, of);
-            }
-            Some(panel)
-        }
-    };
-    if shown.0 != wanted {
-        draw(&mut commands, &theme, root, wanted.as_ref());
-        shown.0 = wanted;
+                content,
+            )
+        },
     }
 }
 
@@ -263,51 +267,77 @@ fn panel_of(name: String, icon: Option<ItemState>, id: Option<&str>, content: &C
 /// What the server said of a block in `state`, in lines: what's wrong
 /// first.
 pub fn lines(content: &Content, theme: &UiTheme, state: BlockState, of: &LookedAt) -> Vec<Line> {
+    match &of.doing {
+        Doing::Machine(machine) => machine_lines(content, theme, state, of.pos, machine),
+        Doing::Line(line) => wire_lines(content, theme, of.pos, line),
+    }
+}
+
+/// How the machine at `pos` is doing.
+fn machine_lines(
+    content: &Content,
+    theme: &UiTheme,
+    state: BlockState,
+    pos: IVec3,
+    of: &MachineDoing,
+) -> Vec<Line> {
+    // Another block stands there by now.
     let Some(machine) = content.machine(state) else {
-        return (of.line.as_ref())
-            .map(|line| wire_lines(content, theme, of.pos, line))
-            .unwrap_or_default();
+        return Vec::new();
     };
     let mut lines = Vec::new();
-    let parts = &of.machine;
     let status = |text: &str, color| Line::Status(text.to_owned(), color);
-    if let Some(says) = parts.status.as_ref().filter(|says| !says.0.is_empty()) {
+    if let Some(says) = of.status.as_ref().filter(|says| !says.0.is_empty()) {
         lines.push(status(&says.0, theme.text));
     }
 
     // Short of power, and why.
-    let uses = (of.energy).filter(|energy| energy.does == PowerRole::Uses);
-    let short = uses.is_some_and(|energy| energy.short);
-    if uses.is_some() && of.line.is_none() {
+    let role = power_role(content, machine);
+    let power = of.power.unwrap_or_default();
+    let uses = role == Some(PowerRole::Uses);
+    let short = uses && power.short;
+    let unjoined = uses && of.line.is_none();
+    if unjoined {
         lines.push(status("Not joined to any power", theme.made_first));
     } else if short {
         lines.push(status("Short of power", theme.made_first));
     }
-    if uses.is_some()
-        && let Some(line) = &of.line
-        && (short || line.frozen)
-    {
-        lines.push(why_short(content, theme, of.pos, line));
+    match &of.line {
+        Some(_) if short && power.too_slow => {
+            lines.push(status("Can't take power any faster", theme.made_first));
+        }
+        Some(line) if short || (uses && line.frozen) => {
+            lines.push(why_short(content, theme, pos, line));
+        }
+        _ => {}
     }
 
-    if let Some(progress) = &parts.progress {
-        let text = status_text(progress, parts.burning.as_ref());
-        match progress.status {
-            RecipeStatus::Idle => lines.push(status(&text, theme.text_dim)),
-            RecipeStatus::Running => lines.push(Line::Meter {
-                name: "Working".into(),
-                value: text,
+    if let Some(progress) = &of.progress {
+        // One that's short stops and starts, many times a second.
+        let working = match progress.status {
+            RecipeStatus::Running => true,
+            RecipeStatus::NoEnergy => short && progress.recipe.is_some(),
+            RecipeStatus::Idle | RecipeStatus::NeedsHeat(_) | RecipeStatus::OutputFull => false,
+        };
+        let waits = progress.status == RecipeStatus::NoEnergy && (short || unjoined);
+        if working {
+            lines.push(Line::Meter {
+                name: "Progress".into(),
+                value: progress_text(progress),
                 fraction: progress.fraction(),
                 color: theme.progress,
-            }),
-            // Said above, better.
-            RecipeStatus::NoEnergy if uses.is_some() && (short || of.line.is_none()) => {}
-            RecipeStatus::NoEnergy | RecipeStatus::NeedsHeat(_) | RecipeStatus::OutputFull => {
-                lines.push(status(&text, theme.made_first));
-            }
+            });
+        } else if !waits {
+            // Waiting for energy is said above, better.
+            let color = match progress.status {
+                RecipeStatus::Idle => theme.text_dim,
+                _ => theme.made_first,
+            };
+            let text = working_text(content, state, progress, of.burning.as_ref());
+            lines.push(Line::Status(text, color));
         }
     }
-    if let Some(fire) = parts.burning.as_ref().filter(|fire| fire.is_lit()) {
+    if let Some(fire) = of.burning.as_ref().filter(|fire| fire.is_lit()) {
         lines.push(Line::Meter {
             name: "Fuel".into(),
             value: burning_text(fire).replace('\n', " "),
@@ -315,10 +345,8 @@ pub fn lines(content: &Content, theme: &UiTheme, state: BlockState, of: &LookedA
             color: theme.fire,
         });
     }
-    if let Some(energy) = of.energy {
-        lines.extend(power_line(theme, energy));
-    }
-    if let Some(energy) = (parts.energy.as_ref())
+    lines.extend(role.and_then(|role| power_line(theme, role, power)));
+    if let Some(energy) = (of.energy.as_ref())
         .filter(|energy| energy.capacity > 0 && !short && !fuel_only(content, machine))
     {
         lines.push(Line::Meter {
@@ -332,8 +360,9 @@ pub fn lines(content: &Content, theme: &UiTheme, state: BlockState, of: &LookedA
             color: theme.energy,
         });
     }
-    for tank in parts.tanks.iter().flat_map(|tanks| &tanks.0) {
+    for tank in of.tanks.iter().flat_map(|tanks| &tanks.0) {
         let fluid = tank.fluid.as_deref();
+        let state = fluid.and_then(|id| content.default_state(id));
         lines.push(Line::Meter {
             name: fluid.map_or_else(|| "Empty".into(), |fluid| fluid_name(content, fluid)),
             value: format!(
@@ -342,7 +371,7 @@ pub fn lines(content: &Content, theme: &UiTheme, state: BlockState, of: &LookedA
                 format_fluid(tank.capacity)
             ),
             fraction: fraction(tank.amount, tank.capacity),
-            color: fluid_bar(content, fluid),
+            color: bright_fluid_color(content, state),
         });
     }
     if !of.items.is_empty() {
@@ -351,41 +380,34 @@ pub fn lines(content: &Content, theme: &UiTheme, state: BlockState, of: &LookedA
     lines
 }
 
-/// The colour of a bar of `fluid`: its own, light enough to show on the
-/// panel.
-fn fluid_bar(content: &Content, fluid: Option<&str>) -> Color {
-    let state = fluid.and_then(|id| content.default_state(id));
-    let color = Hsla::from(fluid_color(content, state));
-    color.with_lightness(color.lightness.max(0.55)).into()
-}
-
-/// What a machine gives a power line or gets of it, unless that's
-/// nothing.
-fn power_line(theme: &UiTheme, energy: MachinePower) -> Option<Line> {
+/// What a machine of this `role` gives a power line or gets of it, unless
+/// that's nothing.
+fn power_line(theme: &UiTheme, role: PowerRole, power: MachinePower) -> Option<Line> {
     let MachinePower {
         given, got, needed, ..
-    } = energy;
-    let number = |name, watts| Some(Line::Number(name, format_power(watts)));
-    match energy.does {
-        PowerRole::Uses if energy.short => Some(Line::Meter {
-            name: "Gets".into(),
-            value: format!("{} of {}", format_power(got), format_power(needed)),
-            fraction: fraction(got, needed),
-            color: theme.made_first,
-        }),
-        PowerRole::Uses if needed > 0 => number("Uses", needed),
-        PowerRole::Makes if given > 0 => number("Gives", given),
-        PowerRole::Stores if got > given => number("Charging", got - given),
-        PowerRole::Stores if given > got => number("Giving", given - got),
-        _ => None,
-    }
+    } = power;
+    let (name, watts) = match role {
+        PowerRole::Uses if power.short => {
+            return Some(Line::Meter {
+                name: "Gets".into(),
+                value: format!("{} of {}", format_power(got), format_power(needed)),
+                fraction: fraction(got, needed),
+                color: theme.made_first,
+            });
+        }
+        PowerRole::Uses => ("Uses", needed),
+        PowerRole::Makes => ("Gives", given),
+        PowerRole::Stores if got >= given => ("Charging", got - given),
+        PowerRole::Stores => ("Giving", given - got),
+    };
+    (watts > 0).then(|| Line::Number(name.into(), format_power(watts)))
 }
 
 /// Why the machines on a power line go without, as seen from `from`.
 fn why_short(content: &Content, theme: &UiTheme, from: IVec3, line: &PowerLine) -> Line {
     let (text, color) = if line.frozen {
         ("Part of its line isn't loaded".to_owned(), theme.text_dim)
-    } else if !line.is_full() {
+    } else if !line.held_back {
         ("Not enough power on its line".to_owned(), theme.made_first)
     } else if let Some(weakest) = weak_link(content, theme, from, line) {
         return weakest;
@@ -416,7 +438,7 @@ fn wire_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &PowerLine) 
     if line.frozen {
         let text = "Stopped: part of it isn't loaded";
         lines.push(Line::Status(text.into(), theme.text_dim));
-    } else if line.short && line.is_full() {
+    } else if line.held_back {
         color = theme.missing;
         lines.push(Line::Status("Can't carry enough".into(), color));
         lines.extend(weak_link(content, theme, pos, line));
@@ -434,20 +456,21 @@ fn wire_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &PowerLine) 
         color,
     });
     if line.needed > 0 {
-        lines.push(Line::Number("Needed", format_power(line.needed)));
+        lines.push(Line::Number("Needed".into(), format_power(line.needed)));
     }
     if line.made > 0 || line.needed > 0 {
-        lines.push(Line::Number("Made", format_power(line.made)));
+        lines.push(Line::Number("Made".into(), format_power(line.made)));
     }
     if line.capacity > 0 {
         let (stored, capacity) = (format_energy(line.stored), format_energy(line.capacity));
-        lines.push(Line::Number("Stored", format!("{stored} of {capacity}")));
+        let value = format!("{stored} of {capacity}");
+        lines.push(Line::Number("Stored".into(), value));
     }
     lines
 }
 
 /// Which way `to` is and how far, in blocks: `6 blocks west`, `9 blocks
-/// north-east, 3 up`. North is -Z and east +X, as blocks' directions are.
+/// north-east, 3 up`.
 pub fn way(to: IVec3) -> String {
     const EIGHTHS: [&str; 8] = [
         "north",
@@ -465,8 +488,7 @@ pub fn way(to: IVec3) -> String {
     if flat == Vec2::ZERO {
         return format!("{} {vertical}", blocks(to.y.unsigned_abs()));
     }
-    let eighth = flat.x.atan2(-flat.y) / std::f32::consts::FRAC_PI_4;
-    let side = EIGHTHS[eighth.round().rem_euclid(8.0) as usize % 8];
+    let side = EIGHTHS[eighth(flat.x.atan2(-flat.y))];
     let along = format!("{} {side}", blocks(flat.length().round() as u32));
     match to.y {
         0 => along,

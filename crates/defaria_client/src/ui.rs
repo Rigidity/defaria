@@ -60,7 +60,7 @@ pub use bar::{Bar, bar, line_bar};
 pub use button::{
     Faded, Plain, Prominent, UiButton, button, button_node, plain_button, set_prominent,
 };
-pub use fluid::{NO_FLUID, fluid_color, fluid_name, format_fluid};
+pub use fluid::{NO_FLUID, bright_fluid_color, fluid_color, fluid_name, format_fluid};
 pub use icon::ItemIcon;
 pub use pointer::{DRAG_DISTANCE, PointerTravel, UiPointer};
 pub use row::{Mark, PickRow, mark, pick_row};

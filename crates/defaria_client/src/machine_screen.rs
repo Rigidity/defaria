@@ -741,15 +741,25 @@ pub(crate) fn fuel_only(content: &Content, machine: &Machine) -> bool {
             .any(|port| content.networks[port.network].solver == Solver::Energy)
 }
 
+/// What a machine in `state` says of the recipe it's on, over this `fire`:
+/// [`status_text`], about its fuel only if that's all it runs on.
+pub fn working_text(
+    content: &Content,
+    state: BlockState,
+    progress: &RecipeProgress,
+    fire: Option<&Burning>,
+) -> String {
+    let machine = content.machine(state);
+    let fuel = machine.is_some_and(|machine| fuel_only(content, machine));
+    status_text(progress, fire.filter(|_| fuel))
+}
+
 /// What the status line says for `progress`: while it runs, how far along
-/// it is, in whole seconds of how many it takes.
+/// it is ([`progress_text`]).
 pub fn status_text(progress: &RecipeProgress, fire: Option<&Burning>) -> String {
     match progress.status {
         RecipeStatus::Idle => "Idle".to_owned(),
-        RecipeStatus::Running => {
-            let done = progress.ticks / TICKS_PER_SECOND;
-            format!("{done} of {}", seconds(progress.total))
-        }
+        RecipeStatus::Running => progress_text(progress),
         RecipeStatus::NoEnergy if fire.is_some_and(Burning::is_lit) => "Heating up".to_owned(),
         RecipeStatus::NoEnergy if fire.is_some() => "Needs fuel".to_owned(),
         RecipeStatus::NoEnergy => "Needs energy".to_owned(),
@@ -759,6 +769,12 @@ pub fn status_text(progress: &RecipeProgress, fire: Option<&Burning>) -> String 
         RecipeStatus::NeedsHeat(_) => "Needs hotter fuel".to_owned(),
         RecipeStatus::OutputFull => "Output full".to_owned(),
     }
+}
+
+/// How far along the recipe is, in whole seconds of how many it takes.
+pub fn progress_text(progress: &RecipeProgress) -> String {
+    let done = progress.ticks / TICKS_PER_SECOND;
+    format!("{done} of {}", seconds(progress.total))
 }
 
 /// How full, from 0 to 1.
@@ -939,10 +955,7 @@ pub fn show_progress(
     let Ok((progress, fire)) = machines.get(screen.machine) else {
         return;
     };
-    let fuel = content
-        .machine(screen.state)
-        .is_some_and(|machine| fuel_only(&content, machine));
-    let status = status_text(progress, fire.filter(|_| fuel));
+    let status = working_text(&content, screen.state, progress, fire);
     for (mut bar, mut tooltip) in &mut bars {
         let wanted = progress.fraction();
         if bar.fraction != wanted {

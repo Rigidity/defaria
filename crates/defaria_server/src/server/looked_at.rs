@@ -18,10 +18,12 @@ use crate::{
 };
 use defaria_core::{
     block_edit::crosshair_target,
-    content::{Content, ItemState, Solver},
-    looked_at::{LookedAt, MOST_KINDS, MachinePower, PowerLine, PowerRole},
-    machine::{Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks},
-    net::{MachineContents, ServerMessage},
+    content::{Content, ItemState, Machine, Solver},
+    looked_at::{
+        Doing, LookedAt, MOST_KINDS, MachineDoing, MachinePower, PowerLine, has_more, power_role,
+    },
+    machine::{Burning, EnergyBuffer, MachineStatus, Slots, Tanks},
+    net::ServerMessage,
     player::Eyes,
     recipe::RecipeProgress,
     world::Voxels,
@@ -85,15 +87,12 @@ struct Known<'w, 's> {
         'w,
         's,
         (
-            (
-                Option<&'static Slots>,
-                Option<&'static Tanks>,
-                Option<&'static EnergyBuffer>,
-                Option<&'static RecipeProgress>,
-                Option<&'static MachineActive>,
-                Option<&'static Burning>,
-                Option<&'static MachineStatus>,
-            ),
+            Option<&'static Slots>,
+            Option<&'static Tanks>,
+            Option<&'static EnergyBuffer>,
+            Option<&'static RecipeProgress>,
+            Option<&'static Burning>,
+            Option<&'static MachineStatus>,
             Option<&'static Ports>,
             Option<&'static EnergyMoved>,
         ),
@@ -103,74 +102,46 @@ struct Known<'w, 's> {
 impl Known<'_, '_> {
     /// What there is to tell of the block at `pos`, if anything.
     fn of(&self, pos: IVec3) -> Option<LookedAt> {
-        let state = self.voxels.get(pos)?;
-        if self.content.machine(state).is_some() {
-            return self.machine(pos);
-        }
-        self.content.conduit(state)?;
-        Some(LookedAt {
-            pos,
-            machine: default(),
-            items: Vec::new(),
-            more_kinds: 0,
-            energy: None,
-            line: Some(self.line(self.networks.at(pos)?, pos)?),
-        })
+        let state = self
+            .voxels
+            .get(pos)
+            .filter(|&state| has_more(&self.content, state))?;
+        let doing = match self.content.machine(state) {
+            Some(machine) => Doing::Machine(Box::new(self.machine(pos, machine)?)),
+            None => Doing::Line(self.line(self.networks.at(pos)?, pos)?),
+        };
+        Some(LookedAt { pos, doing })
     }
 
-    fn machine(&self, pos: IVec3) -> Option<LookedAt> {
-        let (parts, ports, moved) = self.machines.get(self.entities.get(pos)?).ok()?;
-        let (slots, tanks, energy, progress, active, burning, status) = parts;
+    fn machine(&self, pos: IVec3, machine: &Machine) -> Option<MachineDoing> {
+        let (slots, tanks, energy, progress, burning, status, ports, moved) =
+            self.machines.get(self.entities.get(pos)?).ok()?;
         let (items, more_kinds) = slots.map(kinds).unwrap_or_default();
-        let (does, joined) = ports.map_or((None, None), |ports| self.power_ports(ports));
-        let moved = moved.map(|moved| moved.last_second(self.clock.ticks));
-        Some(LookedAt {
-            pos,
-            machine: MachineContents {
-                slots: None,
-                tanks: tanks.cloned(),
-                energy: energy.copied(),
-                progress: progress.cloned(),
-                active: active.copied(),
-                burning: burning.cloned(),
-                status: status.cloned(),
-            },
+        let power = power_role(&self.content, machine).map(|_| {
+            let moved = moved.map(|moved| moved.0.total(self.clock.ticks));
+            let moved = moved.unwrap_or_default();
+            MachinePower {
+                given: moved.given,
+                got: moved.got,
+                needed: moved.needed,
+                short: moved.is_short(),
+                too_slow: moved.is_too_slow(),
+            }
+        });
+        // The first it's joined to.
+        let line = (ports.iter().flat_map(|ports| &ports.0))
+            .find_map(|port| self.line(port.network?, pos));
+        Some(MachineDoing {
             items,
             more_kinds,
-            energy: does.map(|does| {
-                let moved = moved.unwrap_or_default();
-                MachinePower {
-                    does,
-                    given: moved.given,
-                    got: moved.got,
-                    needed: moved.needed,
-                    short: moved.is_short(),
-                }
-            }),
-            line: joined.and_then(|id| self.line(id, pos)),
+            tanks: tanks.cloned(),
+            energy: energy.copied(),
+            progress: progress.cloned(),
+            burning: burning.cloned(),
+            status: status.cloned(),
+            power,
+            line,
         })
-    }
-
-    /// What a machine does on power lines, if it has a port for one, and
-    /// the first it's joined to.
-    fn power_ports(&self, ports: &Ports) -> (Option<PowerRole>, Option<NetworkId>) {
-        let (mut gives, mut takes, mut joined) = (false, false, None);
-        for port in &ports.0 {
-            let kind = (self.content.networks.iter()).find(|kind| kind.id == port.kind);
-            if kind.is_none_or(|kind| kind.solver != Solver::Energy) {
-                continue;
-            }
-            gives |= port.role.gives();
-            takes |= port.role.takes();
-            joined = joined.or(port.network);
-        }
-        let does = match (gives, takes) {
-            (true, true) => Some(PowerRole::Stores),
-            (true, false) => Some(PowerRole::Makes),
-            (false, true) => Some(PowerRole::Uses),
-            (false, false) => None,
-        };
-        (does, joined)
     }
 
     /// How the power line `id` is doing, as seen from `pos`; `None` for a
@@ -194,6 +165,7 @@ impl Known<'_, '_> {
             stored: did.stored,
             capacity: did.capacity,
             short: did.is_short(),
+            held_back: did.is_held_back(),
             frozen: network.is_frozen(),
             weakest,
         })

@@ -27,6 +27,7 @@
 pub mod energy;
 mod graph;
 mod item;
+pub mod last_second;
 pub mod remembered;
 mod state;
 pub mod tick;

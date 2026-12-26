@@ -1,12 +1,88 @@
-//! How what the server says is worded.
+//! What's under the crosshair, and how what the server says of it is
+//! worded.
+
+use std::time::Duration;
+
+use bevy::ecs::system::RunSystemOnce;
 
 use super::*;
 use defaria_core::{
-    content::{block, fixture},
-    machine::EnergyBuffer,
-    net::MachineContents,
+    content::{block, fixture, slab},
+    machine::{Burning, EnergyBuffer, MachineStatus, Tank, Tanks},
     recipe::RecipeProgress,
+    testing::{chunk_app, insert_chunk, test_content},
+    world::{Chunk, VoxelBlock, VoxelFluid},
 };
+
+/// What a player looking straight down at `block`, with `fluid` in its
+/// voxel, sees with `held` in hand.
+fn seen_below(
+    block: impl Into<VoxelBlock>,
+    fluid: Option<VoxelFluid>,
+    held: Option<&str>,
+) -> Option<Seen> {
+    let mut app = chunk_app(fixture().clone(), Duration::from_millis(10));
+    insert_chunk(&mut app, IVec3::ZERO, Chunk::default());
+    app.update();
+    let (at, block) = (IVec3::new(4, 4, 4), block.into());
+    let held = held.map(|id| fixture().default_item(id).unwrap());
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            assert!(voxels.set_block(at, block));
+            if fluid.is_some() {
+                assert!(voxels.set_fluid(at, fluid));
+            }
+            let eyes = Transform::from_xyz(4.5, 6.5, 4.5).looking_to(Vec3::NEG_Y, Vec3::Z);
+            seen(fixture(), &voxels, &eyes, held)
+        })
+        .unwrap()
+}
+
+/// A bucket sees fluid, on its own or round a plant, where anything else
+/// looks through it; and a block, or the half of two, as anything does.
+#[test]
+fn a_bucket_sees_fluid_and_blocks() {
+    let bucket = Some("fixture:bucket");
+    let water = VoxelFluid::of(block("water"), 400);
+    let at = IVec3::new(4, 4, 4);
+    assert_eq!(
+        seen_below(BlockState::AIR, water, bucket),
+        Some(Seen::Fluid(block("water")))
+    );
+    assert_eq!(seen_below(BlockState::AIR, water, None), None);
+    assert_eq!(
+        seen_below(block("sapling"), water, bucket),
+        Some(Seen::Fluid(block("water")))
+    );
+    let sapling = Some(Seen::Block(at, block("sapling")));
+    assert_eq!(seen_below(block("sapling"), water, None), sapling);
+    assert_eq!(seen_below(block("sapling"), None, bucket), sapling);
+    let halves = [slab("slab(stone)", "bottom"), slab("slab(planks)", "top")];
+    for held in [bucket, None] {
+        assert_eq!(
+            seen_below(VoxelBlock::Halves(halves), None, held),
+            Some(Seen::Block(at, halves[1]))
+        );
+    }
+}
+
+/// The mod something's from is said only when there are several; and an
+/// item that no mod defines still has a name.
+#[test]
+fn a_panel_names_things() {
+    let named = |content: &Content, seen| {
+        let panel = panel_for(content, &UiTheme::default(), seen, None);
+        (panel.name, panel.from)
+    };
+    let stone = Seen::Block(IVec3::ZERO, block("stone"));
+    assert_eq!(named(fixture(), stone), ("Stone".into(), None));
+    let two = test_content(&[]);
+    let stone = Seen::Block(IVec3::ZERO, two.default_state("fixture:stone").unwrap());
+    let (_, from) = named(&two, stone);
+    assert_eq!(from.as_deref(), Some(two.mods[0].name.as_str()));
+    let missing = Seen::Item(ItemState::MISSING);
+    assert_eq!(named(fixture(), missing).0, "Missing item");
+}
 
 /// A line that an iron wire six blocks west of (9, 0, 0) holds back.
 fn held_back() -> PowerLine {
@@ -21,6 +97,7 @@ fn held_back() -> PowerLine {
         stored: 0,
         capacity: 100_000,
         short: true,
+        held_back: true,
         frozen: false,
         weakest: Some((IVec3::new(3, 0, 0), iron)),
     }
@@ -38,31 +115,33 @@ fn words(name: &str, of: LookedAt) -> Vec<String> {
         .collect()
 }
 
-fn of(line: Option<PowerLine>, energy: Option<MachinePower>) -> LookedAt {
+fn wire(line: PowerLine) -> LookedAt {
     LookedAt {
         pos: IVec3::new(9, 0, 0),
-        machine: default(),
-        items: Vec::new(),
-        more_kinds: 0,
-        energy,
-        line,
+        doing: Doing::Line(line),
     }
 }
 
-fn uses(got: u64, needed: u64) -> Option<MachinePower> {
+fn machine(doing: MachineDoing) -> LookedAt {
+    LookedAt {
+        pos: IVec3::new(9, 0, 0),
+        doing: Doing::Machine(Box::new(doing)),
+    }
+}
+
+fn gets(got: u64, needed: u64) -> Option<MachinePower> {
     Some(MachinePower {
-        does: PowerRole::Uses,
-        given: 0,
         got,
         needed,
         short: got < needed,
+        ..default()
     })
 }
 
 #[test]
 fn a_wire_says_how_its_line_is_doing() {
     assert_eq!(
-        words("wire", of(Some(held_back()), None)),
+        words("wire", wire(held_back())),
         [
             "Can't carry enough",
             "Held back by Iron Wire, 6 blocks west",
@@ -74,75 +153,104 @@ fn a_wire_says_how_its_line_is_doing() {
     );
     let mut at_it = held_back();
     at_it.weakest = at_it.weakest.map(|(_, state)| (IVec3::new(9, 0, 0), state));
-    let said = words("wire", of(Some(at_it), None));
+    let said = words("wire", wire(at_it));
     assert_eq!(said[1], "This is its weakest part");
     // Too little made, on a line that could carry more.
     let too_little = PowerLine {
         limit: 1000,
+        held_back: false,
+        ..held_back()
+    };
+    assert_eq!(words("wire", wire(too_little))[0], "Not enough power");
+    let stopped = PowerLine {
+        frozen: true,
         ..held_back()
     };
     assert_eq!(
-        words("wire", of(Some(too_little), None))[0],
-        "Not enough power"
+        words("wire", wire(stopped))[0],
+        "Stopped: part of it isn't loaded"
     );
     let idle = PowerLine {
         limit: 1000,
         ..default()
     };
-    assert_eq!(
-        words("wire", of(Some(idle), None)),
-        ["Carries: 0 W of 1 kW"]
-    );
+    assert_eq!(words("wire", wire(idle)), ["Carries: 0 W of 1 kW"]);
 }
 
-/// A machine that's short says why, and not twice; one with enough says
-/// what it's working on.
+/// A furnace part way through a recipe.
+fn furnace(status: RecipeStatus, line: Option<PowerLine>, power: Option<MachinePower>) -> LookedAt {
+    machine(MachineDoing {
+        progress: Some(RecipeProgress {
+            recipe: Some("fixture:smelt".into()),
+            ticks: 20,
+            total: 80,
+            status,
+            ..default()
+        }),
+        energy: Some(EnergyBuffer {
+            stored: 1500,
+            capacity: 10_000,
+            ..default()
+        }),
+        power,
+        line,
+        ..default()
+    })
+}
+
+/// A machine that's short says why, and not twice, and the same whether
+/// or not it can pay for this very tick; one with enough says what it's
+/// working on.
 #[test]
 fn a_furnace_says_why_it_waits() {
-    let furnace = |status, line, energy| LookedAt {
-        machine: MachineContents {
-            progress: Some(RecipeProgress {
-                ticks: 20,
-                total: 80,
-                status,
-                ..default()
-            }),
-            energy: Some(EnergyBuffer {
-                stored: 1500,
-                capacity: 10_000,
-                ..default()
-            }),
-            ..default()
-        },
-        ..of(line, energy)
+    let says = |of| words("electric_furnace", of);
+    for status in [RecipeStatus::NoEnergy, RecipeStatus::Running] {
+        assert_eq!(
+            says(furnace(status, Some(held_back()), gets(330, 1000))),
+            [
+                "Short of power",
+                "Held back by Iron Wire, 6 blocks west",
+                "Progress: 1 of 4 s",
+                "Gets: 330 W of 1 kW",
+            ]
+        );
+    }
+    let why = |line, power| says(furnace(RecipeStatus::NoEnergy, Some(line), power))[1].clone();
+    let too_little = PowerLine {
+        held_back: false,
+        ..held_back()
     };
     assert_eq!(
-        words(
-            "electric_furnace",
-            furnace(RecipeStatus::NoEnergy, Some(held_back()), uses(330, 1000))
-        ),
-        [
-            "Short of power",
-            "Held back by Iron Wire, 6 blocks west",
-            "Gets: 330 W of 1 kW",
-        ]
+        why(too_little, gets(330, 1000)),
+        "Not enough power on its line"
     );
+    let alike = PowerLine {
+        weakest: None,
+        ..held_back()
+    };
     assert_eq!(
-        words(
-            "electric_furnace",
-            furnace(RecipeStatus::Running, Some(default()), uses(500, 500))
-        ),
+        why(alike, gets(330, 1000)),
+        "Its line can't carry over 680 W"
+    );
+    let too_slow = gets(1000, 3000).map(|power| MachinePower {
+        too_slow: true,
+        ..power
+    });
+    assert_eq!(why(default(), too_slow), "Can't take power any faster");
+    assert_eq!(
+        says(furnace(
+            RecipeStatus::Running,
+            Some(default()),
+            gets(500, 500)
+        )),
         [
-            "Working: 1 of 4 s",
+            "Progress: 1 of 4 s",
             "Uses: 500 W",
             "Stored: 1.5 kJ of 10 kJ"
         ]
     );
     assert_eq!(
-        words(
-            "electric_furnace",
-            furnace(RecipeStatus::NoEnergy, None, uses(0, 0))
-        ),
+        says(furnace(RecipeStatus::NoEnergy, None, gets(0, 0))),
         ["Not joined to any power", "Stored: 1.5 kJ of 10 kJ"]
     );
     // Its line's stopped, so nothing says it was short.
@@ -151,33 +259,91 @@ fn a_furnace_says_why_it_waits() {
         ..default()
     };
     assert_eq!(
-        words(
-            "electric_furnace",
-            furnace(RecipeStatus::NoEnergy, Some(stopped), uses(0, 0))
-        ),
+        says(furnace(RecipeStatus::NoEnergy, Some(stopped), gets(0, 0))),
         [
             "Part of its line isn't loaded",
             "Needs energy",
             "Stored: 1.5 kJ of 10 kJ"
         ]
     );
+    let full = says(furnace(
+        RecipeStatus::OutputFull,
+        Some(default()),
+        gets(0, 0),
+    ));
+    assert_eq!(full[0], "Output full");
+}
+
+/// What a machine's script says of it comes first, over what the engine
+/// does.
+#[test]
+fn what_a_script_says_comes_first() {
+    let mut of = furnace(RecipeStatus::NoEnergy, Some(held_back()), gets(330, 1000));
+    let Doing::Machine(doing) = &mut of.doing else {
+        unreachable!()
+    };
+    doing.status = Some(MachineStatus("Too hot".into()));
+    let said = words("electric_furnace", of);
+    assert_eq!(said[..2], ["Too hot", "Short of power"]);
+}
+
+/// A machine that burns fuel says how much is left; tanks say what's in
+/// them, or that they're empty.
+#[test]
+fn fires_and_tanks_are_shown() {
+    let fire = |left, status| {
+        machine(MachineDoing {
+            progress: Some(RecipeProgress {
+                status,
+                ..default()
+            }),
+            burning: Some(Burning {
+                left,
+                total: 200,
+                ..default()
+            }),
+            ..default()
+        })
+    };
+    let lit = words("forge", fire(100, RecipeStatus::Idle));
+    assert_eq!(lit[0], "Idle");
+    assert!(lit[1].starts_with("Fuel: "), "{lit:?}");
+    // Not that it needs energy, as it runs on nothing but fuel.
+    let out = words("forge", fire(0, RecipeStatus::NoEnergy));
+    assert_eq!(out, ["Needs fuel"]);
+    let tank = |fluid: Option<&str>, amount| Tank {
+        fluid: fluid.map(Into::into),
+        amount,
+        capacity: 4000,
+        ..default()
+    };
+    let tanks = machine(MachineDoing {
+        tanks: Some(Tanks(vec![
+            tank(Some("fixture:water"), 2500),
+            tank(None, 0),
+        ])),
+        ..default()
+    });
+    assert_eq!(
+        words("tank", tanks),
+        ["Water: 2,500 L of 4,000 L", "Empty: 0 L of 4,000 L"]
+    );
 }
 
 #[test]
-fn a_battery_says_which_way_it_goes() {
-    let battery = |given, got| {
-        let energy = MachinePower {
-            does: PowerRole::Stores,
+fn generators_and_batteries_say_which_way_power_goes() {
+    let says = |name, given, got| {
+        let power = Some(MachinePower {
             given,
             got,
-            needed: 0,
-            short: false,
-        };
-        words("battery", of(None, Some(energy)))
+            ..default()
+        });
+        words(name, machine(MachineDoing { power, ..default() }))
     };
-    assert_eq!(battery(0, 960), ["Charging: 960 W"]);
-    assert_eq!(battery(40, 0), ["Giving: 40 W"]);
-    assert!(battery(0, 0).is_empty());
+    assert_eq!(says("battery", 0, 960), ["Charging: 960 W"]);
+    assert_eq!(says("battery", 40, 0), ["Giving: 40 W"]);
+    assert!(says("battery", 0, 0).is_empty());
+    assert_eq!(says("creative_generator", 170, 0), ["Gives: 170 W"]);
 }
 
 #[test]

@@ -31,6 +31,8 @@
 //! players see of the wire they look at (`server::looked_at`), and
 //! [`EnergyMoved`] what each machine gave, got and needed.
 
+use std::ops::AddAssign;
+
 use bevy::{
     platform::collections::{HashMap, HashSet},
     prelude::*,
@@ -38,13 +40,13 @@ use bevy::{
 
 use super::{
     NetworkId, NetworkSystems, Networks,
+    last_second::LastSecond,
     tick::{NetworkClock, NetworkTick, on_network_tick},
 };
 use crate::machine::{MachinePorts, lit::Lit};
 use defaria_core::{
     content::{Content, Solver},
     machine::{EnergyBuffer, MachineActive},
-    network::TICKS_PER_SECOND,
 };
 
 pub struct EnergyPlugin;
@@ -53,6 +55,7 @@ impl Plugin for EnergyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<EnergyLimits>()
             .init_resource::<EnergyReport>()
+            .register_type::<EnergyMoved>()
             .register_required_components::<EnergyBuffer, EnergyMoved>()
             .add_systems(Update, find_limits.after(NetworkSystems))
             .add_systems(
@@ -95,18 +98,29 @@ fn find_limits(networks: Res<Networks>, content: Res<Content>, mut limits: ResMu
         if content.networks[network.kind()].solver != Solver::Energy {
             continue;
         }
-        let carries = || {
-            (network.conduits().iter()).filter_map(|&pos| {
-                let conduit = content.conduit(networks.state(pos)?)?;
-                Some((pos, conduit.throughput.max(0.0).floor() as u64))
-            })
-        };
-        let watts = carries().map(|(_, watts)| watts).min().unwrap_or(0);
-        let mixed = carries().any(|(_, other)| other > watts);
-        let weakest = (carries().filter(|&(_, own)| mixed && own == watts))
-            .map(|(pos, _)| pos)
-            .collect();
-        limits.0.insert(id, EnergyLimit { watts, weakest });
+        let mut limit = EnergyLimit::default();
+        // Whether any carries more than the weakest.
+        let mut mixed = false;
+        for &pos in network.conduits() {
+            let Some(conduit) = networks.state(pos).and_then(|state| content.conduit(state)) else {
+                continue;
+            };
+            let watts = conduit.throughput.max(0.0).floor() as u64;
+            if limit.weakest.is_empty() || watts < limit.watts {
+                mixed |= !limit.weakest.is_empty();
+                limit.watts = watts;
+                limit.weakest.clear();
+            }
+            if watts == limit.watts {
+                limit.weakest.push(pos);
+            } else {
+                mixed = true;
+            }
+        }
+        if !mixed {
+            limit.weakest.clear();
+        }
+        limits.0.insert(id, limit);
     }
 }
 
@@ -282,66 +296,80 @@ pub struct NetworkEnergy {
     /// Its throughput, in watts.
     pub limit: u64,
     pub frozen: bool,
-    /// What moved on each of the last second's ticks, by tick within the
-    /// second.
-    window: [NetworkTickEnergy; TICKS_PER_SECOND as usize],
+    moved: LastSecond<LineEnergy>,
 }
 
-/// What moved on a network on one tick, in joules.
+/// What a network moved, in joules.
 #[derive(Debug, Clone, Copy, Default)]
-struct NetworkTickEnergy {
+struct LineEnergy {
     produced: u64,
     consumed: u64,
     carried: u64,
     needed: u64,
+    /// How much of what its consumers needed, and could have taken, it
+    /// didn't bring them.
     unmet: u64,
+    /// How much of that was while it carried all it can.
+    held_back: u64,
+}
+
+impl AddAssign for LineEnergy {
+    fn add_assign(&mut self, more: Self) {
+        self.produced += more.produced;
+        self.consumed += more.consumed;
+        self.carried += more.carried;
+        self.needed += more.needed;
+        self.unmet += more.unmet;
+        self.held_back += more.held_back;
+    }
 }
 
 impl NetworkEnergy {
-    fn over_the_second(&self, of: impl Fn(&NetworkTickEnergy) -> u64) -> u64 {
-        self.window.iter().map(of).sum()
-    }
-
     /// What producers gave in the last second.
     pub fn produced(&self) -> u64 {
-        self.over_the_second(|tick| tick.produced)
+        self.moved.total_then().produced
     }
 
     /// What consumers took in the last second.
     pub fn consumed(&self) -> u64 {
-        self.over_the_second(|tick| tick.consumed)
+        self.moved.total_then().consumed
     }
 
     /// All that moved along it in the last second, to and from storage
     /// too: what its throughput limits.
     pub fn carried(&self) -> u64 {
-        self.over_the_second(|tick| tick.carried)
+        self.moved.total_then().carried
     }
 
     /// What its consumers needed to keep running in the last second.
     pub fn needed(&self) -> u64 {
-        self.over_the_second(|tick| tick.needed)
+        self.moved.total_then().needed
     }
 
     /// Whether some of its consumers went without in the last second: they
-    /// got less than they needed, and what they held didn't make it up.
+    /// got less than they needed, and what they held didn't make it up. One
+    /// that can't take what it needs any faster isn't its doing.
     pub fn is_short(&self) -> bool {
-        self.over_the_second(|tick| tick.unmet) > 0 && self.consumed() < self.needed()
+        let moved = self.moved.total_then();
+        moved.unmet > 0 && moved.consumed < moved.needed
+    }
+
+    /// Whether it's short because it carried all it can, rather than for
+    /// want of energy.
+    pub fn is_held_back(&self) -> bool {
+        let moved = self.moved.total_then();
+        self.is_short() && moved.held_back * 2 > moved.unmet
     }
 }
 
 /// What a machine gave its energy networks, got from them and needed, over
 /// the last second: every machine with an [`EnergyBuffer`] has one.
-#[derive(Component, Debug, Clone, Default)]
-pub struct EnergyMoved {
-    /// By tick within the second.
-    window: [MachineEnergy; TICKS_PER_SECOND as usize],
-    /// The last network tick the machine was on a network, from 1.
-    last: u64,
-}
+#[derive(Component, Reflect, Debug, Clone, Default)]
+#[reflect(Component)]
+pub struct EnergyMoved(pub LastSecond<MachineEnergy>);
 
 /// What a machine gave, got and needed, in joules.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Reflect, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MachineEnergy {
     pub given: u64,
     pub got: u64,
@@ -349,6 +377,19 @@ pub struct MachineEnergy {
     pub needed: u64,
     /// How much of that it neither held nor got.
     pub unmet: u64,
+    /// How much of that it couldn't have taken, by its own `max_in`,
+    /// however much there was.
+    pub too_fast: u64,
+}
+
+impl AddAssign for MachineEnergy {
+    fn add_assign(&mut self, more: Self) {
+        self.given += more.given;
+        self.got += more.got;
+        self.needed += more.needed;
+        self.unmet += more.unmet;
+        self.too_fast += more.too_fast;
+    }
 }
 
 impl MachineEnergy {
@@ -357,31 +398,11 @@ impl MachineEnergy {
     pub fn is_short(&self) -> bool {
         self.unmet > 0 && self.got < self.needed
     }
-}
 
-impl EnergyMoved {
-    /// What moved on network tick `tick`, to change.
-    fn on(&mut self, tick: u64) -> &mut MachineEnergy {
-        let seconds = TICKS_PER_SECOND as u64;
-        // The ticks since it was last on a network, when nothing moved.
-        for missed in (self.last + 1).max(tick.saturating_sub(seconds) + 1)..=tick {
-            self.window[(missed % seconds) as usize] = default();
-        }
-        self.last = tick;
-        &mut self.window[(tick % seconds) as usize]
-    }
-
-    /// The last second's total, now that network tick `now` has run.
-    pub fn last_second(&self, now: u64) -> MachineEnergy {
-        let seconds = TICKS_PER_SECOND as u64;
-        ((now + 1).saturating_sub(seconds).max(1)..=self.last)
-            .map(|tick| self.window[(tick % seconds) as usize])
-            .fold(default(), |sum: MachineEnergy, tick| MachineEnergy {
-                given: sum.given + tick.given,
-                got: sum.got + tick.got,
-                needed: sum.needed + tick.needed,
-                unmet: sum.unmet + tick.unmet,
-            })
+    /// Whether it's short because it takes energy too slowly, rather than
+    /// for want of it.
+    pub fn is_too_slow(&self) -> bool {
+        self.is_short() && self.too_fast * 2 > self.unmet
     }
 }
 
@@ -421,7 +442,6 @@ fn solve(
     mut moved: Query<&mut EnergyMoved, Without<crate::simulation::Frozen>>,
     mut report: ResMut<EnergyReport>,
 ) {
-    let slot = (clock.ticks.saturating_sub(1) % TICKS_PER_SECOND as u64) as usize;
     let mut ids: Vec<NetworkId> = networks
         .iter()
         .filter(|(_, n)| content.networks[n.kind()].solver == Solver::Energy)
@@ -451,13 +471,10 @@ fn solve(
         let entry = report.networks.entry(id).or_default();
         entry.frozen = network.is_frozen();
         entry.limit = limit.unwrap_or(0);
-        let (frozen, Some(limit)) = (network.is_frozen(), limit) else {
-            entry.window[slot] = default();
-            continue;
-        };
-        if frozen {
-            entry.window[slot] = default();
-        } else {
+        // Nothing yet this tick.
+        entry.moved.on(clock.ticks);
+        let Some(limit) = limit else { continue };
+        if !network.is_frozen() {
             // What each needs to run this tick, whatever it holds.
             let running: Vec<u64> = (machines.iter())
                 .map(|&(entity, gives, takes)| {
@@ -506,23 +523,22 @@ fn solve(
                 })
                 .collect();
             let flow = balance(&members, clock.share(limit));
+            let carried = flow.consumed + flow.charged;
             let mut unmet = 0;
             for (i, &(entity, _, _)) in machines.iter().enumerate() {
                 let (give, take) = (flow.given[i], flow.taken[i]);
-                let went_without = match running[i] {
-                    0 => 0,
-                    _ => members[i].need.saturating_sub(take),
-                };
-                unmet += went_without;
+                let Member { need, demand, .. } = members[i];
+                unmet += need.min(demand).saturating_sub(take);
                 if let Ok(mut moved) = moved.get_mut(entity) {
-                    let tick = moved.on(clock.ticks);
+                    let tick = moved.0.on(clock.ticks);
                     tick.given += give;
                     tick.got += take;
                     if running[i] > 0 {
                         // On several networks it needs it once, and the
                         // last to serve it says what it went without.
                         tick.needed = running[i];
-                        tick.unmet = went_without;
+                        tick.unmet = need.saturating_sub(take);
+                        tick.too_fast = need.saturating_sub(demand.max(take));
                     }
                 }
                 if give == 0 && take == 0 {
@@ -536,12 +552,17 @@ fn solve(
                 entry.0 += give;
                 entry.1 += take;
             }
-            entry.window[slot] = NetworkTickEnergy {
+            *entry.moved.on(clock.ticks) = LineEnergy {
                 produced: flow.produced,
                 consumed: flow.consumed,
-                carried: flow.consumed + flow.charged,
+                carried,
                 needed: running.iter().sum(),
                 unmet,
+                held_back: if carried >= clock.share(limit) {
+                    unmet
+                } else {
+                    0
+                },
             };
         }
         entry.stored = 0;

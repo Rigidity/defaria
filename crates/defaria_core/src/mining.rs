@@ -38,7 +38,7 @@
 use bevy::prelude::*;
 
 use crate::{
-    block_edit::crosshair_target,
+    block_edit::{Hit, crosshair_target},
     content::{BlockState, Content, ItemState},
     game_mode::GameMode,
     hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, held_item},
@@ -212,7 +212,11 @@ pub struct Aimed {
 
 /// The block under the crosshair of a player with these eyes.
 pub fn aim(content: &Content, eyes: &Transform, voxels: &Voxels) -> Option<Aimed> {
-    let hit = crosshair_target(eyes, content, voxels)?;
+    aimed_at(voxels, crosshair_target(eyes, content, voxels)?)
+}
+
+/// The block `hit`, or the half of two.
+pub fn aimed_at(voxels: &Voxels, hit: Hit) -> Option<Aimed> {
     let block = voxels.block(hit.block)?;
     let part = block.part_index(hit.shape_box);
     Some(Aimed {

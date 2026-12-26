@@ -16,7 +16,7 @@ use std::f32::consts::TAU;
 
 use bevy::{picking::hover::Hovered, prelude::*};
 
-use super::fluid::{fluid_color, fluid_name, format_fluid};
+use super::fluid::{bright_fluid_color, fluid_name, format_fluid};
 use super::{ItemIcon, Tooltip, UiTheme, UiWidgetSystems, icon::show_icons};
 use defaria_core::{
     content::{BlockState, Content, ItemBar, ItemState},
@@ -104,13 +104,6 @@ impl SlotFluid {
             format_fluid(self.amount),
             format_fluid(self.capacity)
         )
-    }
-
-    /// The ring's color: the fluid's hue, light enough to stand out on
-    /// the ring's dark track.
-    fn color(self, content: &Content) -> Color {
-        let color = Hsla::from(fluid_color(content, self.fluid));
-        color.with_lightness(color.lightness.max(0.55)).into()
     }
 }
 
@@ -450,7 +443,8 @@ impl SlotRing {
             Self::Number => {
                 shown_number(content, slot).map(|(bar, number)| (number / bar.max, bar.color))
             }
-            Self::Fluid => (slot.fluid).map(|fluid| (fluid.fraction(), fluid.color(content))),
+            Self::Fluid => (slot.fluid)
+                .map(|fluid| (fluid.fraction(), bright_fluid_color(content, fluid.fluid))),
         }
     }
 }
