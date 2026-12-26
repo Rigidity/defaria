@@ -36,5 +36,7 @@ mod wrap;
 pub use area::{Area, Lane};
 pub use file::{Counts, recording};
 pub use history::{Frame, History, KEPT, catch_up, history};
+#[cfg(any(test, feature = "test-support"))]
+pub use record::timed;
 pub use record::{Tick, frame_number, gpu_time, is_on, mark_frame, now, restart, set_on, task};
 pub use wrap::{rewrap, time_systems};

@@ -39,6 +39,8 @@ pub fn set_on(on: bool) {
     if on {
         drain();
         super::history::start();
+    } else {
+        super::history::stop();
     }
     ON.store(on, Ordering::Relaxed);
 }
@@ -91,6 +93,14 @@ fn register(name: String, lane: Lane, place: impl FnOnce() -> (Area, Kind)) -> u
         kind,
     }));
     number
+}
+
+/// Everything that's timed, for tests that something is.
+#[cfg(any(test, feature = "test-support"))]
+pub fn timed() -> Vec<(String, Lane)> {
+    (sources().iter())
+        .map(|source| (source.name.clone(), source.lane))
+        .collect()
 }
 
 pub(super) fn sources() -> Vec<Arc<Source>> {

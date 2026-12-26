@@ -160,6 +160,19 @@ mod tests {
         );
     }
 
+    /// The line of a frame at 60 a second is dashed, clear of the words.
+    #[test]
+    fn a_smooth_frame_has_a_line() {
+        let theme = UiTheme::default();
+        let pixels = paint(&[Column::default(); COLUMNS], 10, 50.0, &theme);
+        let drawn: Vec<_> = (pixels.chunks(4).enumerate())
+            .filter(|(_, pixel)| pixel[3] > 0)
+            .map(|(at, _)| (at % COLUMNS, 9 - at / COLUMNS))
+            .collect();
+        assert_eq!(drawn[..3], [(64, 6), (65, 6), (68, 6)]);
+        assert!(drawn.iter().all(|&(_, up)| up == 6));
+    }
+
     #[test]
     fn hitches_stand_out() {
         let theme = UiTheme::default();

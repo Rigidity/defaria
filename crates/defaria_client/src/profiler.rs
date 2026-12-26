@@ -245,6 +245,7 @@ mod tests {
         assert!(!app.world().contains_resource::<Saving>());
 
         press(&mut app, SHOW_KEY);
+        assert!(!profile::is_on(), "not in the frame its setting's saved");
         app.update();
         assert!(profile::is_on());
         assert!(app.world().resource::<PlayerSettings>().0.show_profiler);

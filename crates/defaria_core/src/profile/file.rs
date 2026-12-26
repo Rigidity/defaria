@@ -36,6 +36,12 @@ pub fn recording(history: &History, counts: &Counts) -> String {
             .collect();
         json!({ "all": all, "slowest": slowest })
     };
+    let ended = [&history.frames, &history.ticks]
+        .into_iter()
+        .filter_map(|frames| frames.back())
+        .map(|frame| frame.at + (f64::from(frame.ms) * 1e6) as u64)
+        .max()
+        .unwrap_or(history.began);
     let mut totals: Vec<_> = (sources.iter().zip(&history.totals))
         .filter(|(_, total)| total.runs > 0)
         .collect();
@@ -60,6 +66,7 @@ pub fn recording(history: &History, counts: &Counts) -> String {
         "counts": counts,
         "frames": frames(&history.frames),
         "server_ticks": frames(&history.ticks),
+        "recorded_ms": round(ended.saturating_sub(history.began) as f32 / 1e6),
         "systems": totals,
     })
     .to_string()
@@ -101,9 +108,11 @@ mod tests {
         let mut history = History::default();
         (history.frames).extend([frame(1, 5_000_000, 4.0), frame(2, 9_000_000, 40.5)]);
         history.frames[1].gpu = Some(2.25);
+        history.began = 500_000;
         let text = recording(&history, &vec![("chunks", 12.0)]);
         let saved: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(saved["counts"]["chunks"], 12.0);
+        assert_eq!(saved["recorded_ms"], 49.0);
         assert_eq!(
             saved["frames"]["all"],
             json!([[0.0, 4.0], [4.0, 40.5, 2.25]])

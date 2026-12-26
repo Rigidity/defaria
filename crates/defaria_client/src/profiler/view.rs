@@ -150,9 +150,11 @@ fn show_panel(
                         Node {
                             position_type: PositionType::Absolute,
                             top: px(0),
-                            left: px(4),
+                            padding: UiRect::horizontal(px(4)),
                             ..default()
                         },
+                        // Over the columns behind it.
+                        BackgroundColor(theme.pod.with_alpha(1.0)),
                     ));
                 for place in 0..lines_of(of) {
                     panel
@@ -214,8 +216,8 @@ fn draw_graphs(
     }
 }
 
-/// Whether it's `every` since the last time it was. Unlike Bevy's
-/// `on_real_timer`, at once the first time, so the panel never opens empty.
+/// Whether it's `every` since the last time it was, or
+/// it's the first time.
 fn due(last: &mut Option<Duration>, now: Duration, every: Duration) -> bool {
     let due = last.is_none_or(|last| now.saturating_sub(last) >= every);
     if due {
@@ -303,12 +305,13 @@ fn write_lines(
     mut rows: Query<(&LineOf, &mut Node, &Children)>,
     mut texts: Query<(&mut Text, &mut TextColor)>,
 ) {
-    if !due(&mut since, time.elapsed(), WORDS_EVERY) {
-        return;
-    }
     let now = now();
     let [client, server] = {
         let history = history();
+        // Nothing to say till a frame has ended, and then at once.
+        if history.frames.is_empty() || !due(&mut since, time.elapsed(), WORDS_EVERY) {
+            return;
+        }
         [
             lines(&history.frames, now, FRAMES),
             lines(&history.ticks, now, TICKS),
@@ -381,7 +384,18 @@ mod tests {
         );
         let quick = Frame::told(99 * SECOND + SECOND / 2, None, &[(Area::Drawing, 4.0)]);
         let old = Frame::told(10 * SECOND, None, &[(Area::Drawing, 400.0)]);
-        let lines = lines(&[old, slow, quick].into(), 100 * SECOND, 3);
+        // Too little of it unknown to say.
+        let known = Frame::told(
+            98 * SECOND,
+            None,
+            &[
+                (Area::Meshing, 10.0),
+                (Area::Fluids, 9.0),
+                (Area::Interface, 8.0),
+                (Area::Unknown, 1.0),
+            ],
+        );
+        let lines = lines(&[old, slow, known, quick].into(), 100 * SECOND, 3);
         let said: Vec<_> = (lines.iter())
             .map(|line| (line.left.as_str(), line.right.as_str(), line.kind))
             .collect();
@@ -395,6 +409,10 @@ mod tests {
                 ("Fluids", "9.0", Part),
                 ("Interface", "7.0", Part),
                 ("Not accounted for", "5.0", Part),
+                ("28.0 ms", "2 s ago", Quick),
+                ("Terrain meshing", "10.0", Part),
+                ("Fluids", "9.0", Part),
+                ("Interface", "8.0", Part),
                 ("4.0 ms", "0 s ago", Quick),
                 ("Drawing", "4.0", Part),
             ]

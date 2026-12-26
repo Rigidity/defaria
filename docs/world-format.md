@@ -573,11 +573,19 @@ computer. `defaria_core::profile::recording` writes it:
   where it's known, and `slowest`, the 200 slowest in detail: `at_ms`,
   `ms`, `gpu_ms`, `areas` (`[name, ms]`, which add up to `ms`) and
   `systems` (the few that took the most of it, as `[name, ms]`).
-- `systems`: everything timed, the most first: its `name`, what it's `of`
+- `recorded_ms`: how long it had been recording, which `systems` covers.
+- `systems`: everything timed since the profiler was turned on, which can
+  be longer ago than the first frame kept, the most first: its `name`, what it's `of`
   (`game`, `extract`, `render`, `server` or `task`), its `area`, how many
   times it ran (`runs`), its time in all (`ms`) and its `worst_ms`.
 
 Times are in milliseconds, and starts count from the first frame kept.
+
+The area "Not accounted for" is when nothing that's timed was running: what
+Bevy does between systems, or, when it's most of a slow frame, often the
+system giving the processor to other programs. "Helping the server" is the
+server's work, done by a thread of the client's while it waited, and
+"Helping the game" the other way round.
 
 `servers.json5`: the saved servers, as the Multiplayer screen lists them
 (in the file's order, new ones last), each with its name (only shown;

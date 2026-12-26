@@ -36,6 +36,9 @@ pub enum Area {
     /// The server's systems, run by the thread the game's frames are on
     /// while it waited for its own: they share the threads they run on.
     Borrowed,
+    /// The game's systems, run by a thread of the server's while it waited
+    /// for its own.
+    Lent,
     /// The rest of Bevy.
     Engine,
     /// The profiler, the headless runner and other developer tools.
@@ -45,7 +48,7 @@ pub enum Area {
 }
 
 impl Area {
-    pub const ALL: [Area; 25] = [
+    pub const ALL: [Area; 26] = [
         Area::Meshing,
         Area::Lighting,
         Area::Chunks,
@@ -68,6 +71,7 @@ impl Area {
         Area::Window,
         Area::Server,
         Area::Borrowed,
+        Area::Lent,
         Area::Engine,
         Area::Tools,
         Area::Unknown,
@@ -97,6 +101,7 @@ impl Area {
             Area::Window => "Window events",
             Area::Server => "Server's tick",
             Area::Borrowed => "Helping the server",
+            Area::Lent => "Helping the game",
             Area::Engine => "Engine",
             Area::Tools => "Developer tools",
             Area::Unknown => "Not accounted for",
@@ -299,9 +304,25 @@ mod tests {
         ] {
             assert_eq!(area(name, lane), expected, "{name}");
         }
+    }
+
+    /// The systems told apart by name are still called that.
+    #[test]
+    fn some_systems_go_by_name() {
+        use bevy::{core_pipeline::schedule::camera_driver, render::renderer::render_system};
+        use std::any::type_name_of_val;
+        let render = |name| place(name, Lane::Render);
+        let waits = (Area::Screen, Kind::Waits);
+        assert_eq!(render(type_name_of_val(&render_system)), waits);
+        assert_eq!(render("bevy_render::view::window::prepare_windows"), waits);
+        assert_eq!(render(type_name_of_val(&camera_driver)).1, Kind::Runs);
         assert_eq!(
-            place("bevy_render::view::window::prepare_windows", Lane::Render),
-            (Area::Screen, Kind::Waits)
+            render("bevy_render::render_resource::pipeline_cache::process_pipeline_queue_system"),
+            (Area::Shaders, Kind::Work)
+        );
+        assert_eq!(
+            place("defaria::integrated::keep_pace_with_the_server", Lane::Game),
+            (Area::Tools, Kind::Sleeps)
         );
     }
 }

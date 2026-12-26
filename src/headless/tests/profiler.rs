@@ -4,7 +4,7 @@
 
 use bevy::prelude::*;
 use defaria_client::profiler::ProfilerPanel;
-use defaria_core::profile::{self, Area, Frame};
+use defaria_core::profile::{self, Area, Frame, Lane};
 use serde_json::Value;
 
 use crate::headless::{Script, run_more, test_game};
@@ -63,7 +63,10 @@ fn f9_records_frames_and_the_servers_ticks() {
         run_more(&mut app, "wait 2");
         assert!(!profile::is_on());
         assert!(panel(&mut app).is_empty());
-        run_more(&mut app, "hold F9 1\nwait 30\n");
+        run_more(
+            &mut app,
+            "hold F9 1\nfill 40 60 90 44 64 94 stone\nwait 30\n",
+        );
         assert!(profile::is_on());
         profile::catch_up();
         let history = profile::history().clone();
@@ -82,6 +85,8 @@ fn f9_records_frames_and_the_servers_ticks() {
         let saved = profile::recording(&history, &Vec::new());
         let path = saved.split('"').find(|word| word.contains('/'));
         assert_eq!(path, None);
+        // Work given to other threads is in it.
+        assert!(saved.contains("meshing a changed chunk"));
 
         // Long enough that the words are written again.
         std::thread::sleep(std::time::Duration::from_millis(600));
@@ -112,6 +117,34 @@ fn f9_records_frames_and_the_servers_ticks() {
         assert!(!profile::is_on());
         assert!(panel(&mut app).is_empty());
     });
+}
+
+/// Systems a plugin adds as it finishes are timed too, and the render
+/// world's.
+#[test]
+fn every_plugins_systems_are_timed() {
+    use bevy::{app::SubApp, render::RenderApp};
+    fn added_late() {}
+    fn draws() {}
+    struct Late;
+    impl Plugin for Late {
+        fn build(&self, _: &mut App) {}
+        fn finish(&self, app: &mut App) {
+            app.add_systems(Update, added_late);
+        }
+    }
+    let mut app = App::new();
+    let mut render = SubApp::new();
+    render.add_systems(bevy::render::Render, draws);
+    app.insert_sub_app(RenderApp, render);
+    app.add_plugins((Late, crate::TimeSystemsPlugin));
+    app.finish();
+    let lane = |name: &str| {
+        let timed = profile::timed();
+        (timed.into_iter()).find_map(|(system, lane)| system.ends_with(name).then_some(lane))
+    };
+    assert_eq!(lane("::added_late"), Some(Lane::Game));
+    assert_eq!(lane("::draws"), Some(Lane::Render));
 }
 
 /// `profile` records without the panel; one that saves on the same frame as

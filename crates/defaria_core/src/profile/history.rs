@@ -11,7 +11,7 @@ use std::{
 
 use super::{
     area::{Area, Lane},
-    record::{Marks, Span, drain, is_on, open, sources},
+    record::{Marks, Span, drain, now, open, sources},
     split::{AREAS, Whose, split},
 };
 
@@ -94,7 +94,9 @@ pub struct History {
     pub frames: VecDeque<Frame>,
     /// The server's, oldest first.
     pub ticks: VecDeque<Frame>,
-    /// By source.
+    /// When recording began, as [`now`](super::now) counts.
+    pub(super) began: u64,
+    /// By source, since then.
     pub(super) totals: Vec<Total>,
 }
 
@@ -122,12 +124,15 @@ pub fn history() -> MutexGuard<'static, History> {
 /// Forgets the last recording, and splits the next as it's made.
 pub(super) fn start() {
     *open(&SPLITTING) = Pending::default();
-    *history() = History::default();
+    *history() = History {
+        began: now(),
+        ..History::default()
+    };
     let recording = RECORDING.fetch_add(1, Ordering::Relaxed) + 1;
     let splitting = move || {
         loop {
             std::thread::sleep(EVERY);
-            if !is_on() || RECORDING.load(Ordering::Relaxed) != recording {
+            if RECORDING.load(Ordering::Relaxed) != recording {
                 return;
             }
             catch_up();
@@ -139,6 +144,11 @@ pub(super) fn start() {
     {
         bevy::log::warn!("no thread for the frame profiler: {error}");
     }
+}
+
+/// Stops splitting.
+pub(super) fn stop() {
+    RECORDING.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Splits every frame that has ended, now.
@@ -372,13 +382,15 @@ mod tests {
             ]
         );
         // The server's, over more than one of them.
-        let (_, ticks) = take(
+        let (ended, ticks) = take(
             Marks {
                 ticks: vec![(11 * MS, 41 * MS)],
+                gpu: vec![(2, 2.5)],
                 ..frames(&[(4, 40), (5, 50)])
             },
             vec![span(30, 41, fluids, 2)],
         );
+        assert_eq!(ended[1].gpu, Some(2.5), "known only later");
         assert_eq!(ticks.len(), 1);
         assert_eq!(
             ticks[0].areas(),

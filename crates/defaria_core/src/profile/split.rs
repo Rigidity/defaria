@@ -31,7 +31,8 @@ pub(super) enum Whose {
 /// How many sources of a frame are kept.
 const MOST: usize = 8;
 
-/// What holds up `whose` frame first is lowest; None never does.
+/// What holds up `whose` frame first is lowest; None does only inside
+/// something that does.
 fn rank(whose: Whose, source: &Source, thread: u32) -> Option<u8> {
     match (whose, source.lane, source.kind) {
         (Whose::Client { .. }, Lane::Game | Lane::Extract, _) => Some(0),
@@ -53,7 +54,8 @@ fn rank(whose: Whose, source: &Source, thread: u32) -> Option<u8> {
 /// Divides the frame from `from` to `to` among `spans`: each moment goes to
 /// those running then that held it up first ([`rank`]), in equal parts. Of a
 /// thread's nested ones it goes to the innermost, which holds the frame up
-/// as much as any it's in: a system waits for the tasks it runs.
+/// as much as any it's in: a system that waits for its tasks runs whatever
+/// else is queued for its thread, the other side's systems among it.
 pub(super) fn split<'a>(
     whose: Whose,
     from: u64,
@@ -78,7 +80,7 @@ pub(super) fn split<'a>(
         end: u64,
         source: u32,
         thread: u32,
-        rank: u8,
+        rank: Option<u8>,
     }
     let ran: Vec<Ran> = (within.into_iter())
         .filter_map(|span| {
@@ -91,7 +93,7 @@ pub(super) fn split<'a>(
                 end: span.end.min(to),
                 source: span.source,
                 thread: span.thread,
-                rank: rank(whose, from_what, span.thread)?,
+                rank: rank(whose, from_what, span.thread),
             })
         })
         .collect();
@@ -117,7 +119,7 @@ pub(super) fn split<'a>(
         // Each thread's innermost, all it's in, and its rank.
         let innermost = || {
             (running.iter()).filter_map(|(_, spans)| {
-                let rank = spans.iter().map(|&span| ran[span].rank).min()?;
+                let rank = spans.iter().filter_map(|&span| ran[span].rank).min()?;
                 Some((&ran[*spans.last()?], spans, rank))
             })
         };
@@ -146,6 +148,7 @@ pub(super) fn split<'a>(
                         Area::Borrowed
                     }
                 }
+                (Whose::Server, Lane::Game | Lane::Extract | Lane::Render) => Area::Lent,
                 _ => of.area,
             };
             areas[area as usize] += part;
@@ -279,6 +282,15 @@ mod tests {
         assert_eq!(
             areas(CLIENT, 10, &[(0, 10, 8, 0), (1, 10, 5, 0), drawing]),
             [(Area::Server, 10.0)]
+        );
+        // Each side's threads run the other's work while they wait.
+        assert_eq!(
+            areas(CLIENT, 10, &[(0, 10, 0, 1), (1, 10, 5, 1)]),
+            [(Area::Meshing, 1.0), (Area::Borrowed, 9.0)]
+        );
+        assert_eq!(
+            areas(Whose::Server, 10, &[(0, 10, 5, 1), (1, 10, 0, 1)]),
+            [(Area::Fluids, 1.0), (Area::Lent, 9.0)]
         );
         // What only runs others counts when none of them does.
         assert_eq!(
