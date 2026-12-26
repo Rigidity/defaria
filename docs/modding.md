@@ -1603,10 +1603,12 @@ On a planet without `mending`, damage lasts until the block breaks.
 
 Mining steadily never loses anything to it. The delay counts from when the
 player who hit the block could hit again: later for a tool with a long
-`interval`, or one that [overheats](#tools-that-heat-up) and has to vent.
-A hit that would break the block, but for the player having no room for what
-it gives or a script keeping its tree up, puts mending off as well. One with
-something that can't damage the block doesn't. With several players on a block, the last of these to be up counts.
+`interval`, or one that the hit [overheats](#tools-that-heat-up), which has
+to vent (heat a script adds as it's hit isn't counted). A hit that would
+break the block, but for the player having no room for what it gives or a
+script keeping its tree up, puts mending off as well. A hit with something
+that can't damage the block doesn't. When several players hit a block, the
+latest of their times counts.
 
 Blocks mend by the world's time, so they go on while their chunk isn't
 loaded, or while everyone's on another planet, and stop while the game is

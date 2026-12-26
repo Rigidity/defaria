@@ -276,7 +276,7 @@ fn receive(
                             if let Some(mut chunk) = entity.get_mut::<Chunk>() {
                                 chunk
                                     .bypass_change_detection()
-                                    .damage(local, damage, &clock);
+                                    .leave_damage_at(local, damage, &clock);
                             }
                         });
                 }

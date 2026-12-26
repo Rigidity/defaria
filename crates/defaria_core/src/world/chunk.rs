@@ -681,7 +681,7 @@ impl Chunk {
     /// [`Self::set_damage_at`], which first forgets the damage that has
     /// mended by `clock` if there's no room for another block's, so what's
     /// kept doesn't grow for good.
-    pub fn damage(&mut self, pos: IVec3, damage: [PartDamage; 2], clock: &MendClock) {
+    pub fn leave_damage_at(&mut self, pos: IVec3, damage: [PartDamage; 2], clock: &MendClock) {
         let full = self.damage.len() == self.damage.capacity();
         if full && !self.damage.contains_key(&(Self::index_of(pos) as u16)) {
             (self.damage).retain(|_, damage| clock.damage(*damage) != [0; 2]);

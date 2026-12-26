@@ -262,7 +262,7 @@ impl Voxels<'_, '_> {
         }
         chunk
             .bypass_change_detection()
-            .damage(local, damage, &clock);
+            .leave_damage_at(local, damage, &clock);
         self.damages.write(DamageChanged { pos });
         true
     }
