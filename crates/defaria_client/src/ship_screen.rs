@@ -11,7 +11,7 @@
 //! - It opens beside the view's middle, so the ship can be seen, outlined
 //!   (`ship_outline`), which a button turns off and on.
 //! - E or Escape closes it, and it closes by itself when the pad or seat
-//!   goes.
+//!   goes, or the player does, to another planet.
 //! - Launching isn't built yet: its button does nothing, and the screen
 //!   says so.
 
@@ -19,7 +19,7 @@ use bevy::{prelude::*, ui::InteractionDisabled, ui_widgets::Activate};
 
 use crate::{
     input::actions::Actions,
-    machine_screen::{Replaced, machine_name},
+    machine_screen::{Replaced, close_on_server, machine_name},
     net::{FromServer, ToServer},
     session::GameState,
     ship_outline::ShipOutline,
@@ -48,7 +48,12 @@ impl Plugin for ShipScreenPlugin {
             .add_systems(
                 Update,
                 (
-                    (open_ship_screen, take_reports, close_on_server).chain(),
+                    (
+                        open_ship_screen,
+                        take_reports,
+                        close_on_server::<ShipScreen>,
+                    )
+                        .chain(),
                     close_ship_screen.run_if(not(typing)),
                     (show_report, label_outline_button),
                 )
@@ -111,21 +116,6 @@ fn take_reports(mut messages: MessageReader<FromServer>, mut screens: Query<&mut
             for mut shown in &mut screens {
                 shown.0 = Some(report.clone());
             }
-        }
-    }
-}
-
-fn close_on_server(
-    mut commands: Commands,
-    mut messages: MessageReader<FromServer>,
-    screens: Query<Entity, With<ShipScreen>>,
-) {
-    if messages
-        .read()
-        .any(|FromServer(message)| matches!(message, ServerMessage::CloseScreen))
-    {
-        for screen in &screens {
-            commands.entity(screen).try_despawn();
         }
     }
 }
