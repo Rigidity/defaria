@@ -589,6 +589,11 @@ impl Editor {
         };
         if disk.as_deref() == Some(baseline) {
             self.conflicts.remove(file);
+            if keep {
+                return Err(format!(
+                    "{file} was restored. Save normally to write your changes."
+                ));
+            }
             return Ok(());
         }
         // A passive scan must not silently authorize replacing a
@@ -883,6 +888,22 @@ impl Editor {
     /// in every file, and saving them. Files with unsaved changes it touches
     /// are saved too. Returns the renamed file.
     pub fn rename(&mut self, file: &FileRef, new_name: &str) -> Result<FileRef, String> {
+        self.rescan();
+        let mut sources = BTreeMap::new();
+        let index =
+            crate::refs::RefIndex::build_with_sources(&self.project, &self.docs, |file, text| {
+                sources.insert(file.clone(), text);
+            });
+        self.rename_indexed(file, new_name, &index, &sources)
+    }
+
+    fn rename_indexed(
+        &mut self,
+        file: &FileRef,
+        new_name: &str,
+        index: &crate::refs::RefIndex,
+        sources: &BTreeMap<FileRef, String>,
+    ) -> Result<FileRef, String> {
         use crate::refs::{RefIndex, RefKind};
 
         check_name(new_name)?;
@@ -892,14 +913,9 @@ impl Editor {
             reserved(def, new_name)?;
         }
         let renamed = FileRef::new(&file.module, &kind.path_of(new_name));
-        self.rescan();
         if self.project.path_of(&renamed).exists() || self.is_dirty(&renamed) {
             return Err(format!("{renamed} is already there"));
         }
-        let mut sources = BTreeMap::new();
-        let index = RefIndex::build_with_sources(&self.project, &self.docs, |file, text| {
-            sources.insert(file.clone(), text);
-        });
         let namespace = index
             .namespaces
             .get(&file.module)
@@ -2145,6 +2161,28 @@ mod tests {
     }
 
     #[test]
+    fn keep_and_recreate_does_not_replace_a_restored_original() {
+        let root = scratch("restore-original");
+        let mut editor = Editor::new(Project::scan(&root));
+        let file = FileRef::new("demo", "materials/rock.json5");
+        let path = editor.project.path_of(&file);
+        editor.open(&file).unwrap();
+        let original = fs::read(&path).unwrap();
+        editor
+            .set(&parse_path("name"), Json::String("Changed".into()))
+            .unwrap();
+        fs::remove_file(&path).unwrap();
+        editor.rescan();
+        fs::write(&path, &original).unwrap();
+        assert!(editor.keep(&file).is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(editor.is_dirty(&file));
+        assert!(!editor.conflicts.contains_key(&file));
+        editor.save(&file).unwrap();
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn recreating_restores_missing_folders_and_moving_never_clobbers() {
         let root = scratch("recreate-folder");
         let mut editor = Editor::new(Project::scan(&root));
@@ -2160,6 +2198,33 @@ mod tests {
         assert_eq!(fs::read_to_string(other).unwrap(), "-- outside");
         assert_eq!(fs::read_to_string(path).unwrap(), "-- mine");
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_reference_changed_after_indexing_stops_the_move() {
+        let root = test_mods("rename-after-index");
+        let mut editor = Editor::new(Project::scan(&root));
+        let cube = FileRef::new("fixture", "models/cube.json5");
+        let rock = FileRef::new("fixture", "blocks/cobblestone.json5");
+        let mut sources = BTreeMap::new();
+        let index = crate::refs::RefIndex::build_with_sources(
+            &editor.project,
+            &editor.docs,
+            |file, text| {
+                sources.insert(file.clone(), text);
+            },
+        );
+        let path = editor.project.path_of(&rock);
+        fs::write(&path, "{model:'cross'}").unwrap();
+        assert!(
+            editor
+                .rename_indexed(&cube, "other", &index, &sources)
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), "{model:'cross'}");
+        assert!(editor.project.path_of(&cube).exists());
+        assert!(!root.join("fixture/models/other.json5").exists());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
