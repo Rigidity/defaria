@@ -102,7 +102,8 @@ pub struct FarTiles(pub HashMap<Tile, Entity>);
 /// Tiles the server has dropped, still drawn until finer land covers
 /// them (so there's no hole while it comes), or until the world around
 /// the player has settled (what replaces them has come) and
-/// [`RETIRE_SECONDS`] have passed, or [`MAX_RETIRE_SECONDS`].
+/// [`RETIRE_SECONDS`] have passed, or [`MAX_RETIRE_SECONDS`]. Not on the
+/// way to another planet: nothing there replaces them.
 #[derive(Resource, Default)]
 pub struct RetiringTiles(pub HashMap<Tile, (Entity, f32)>);
 
@@ -222,8 +223,8 @@ fn ask_for_distant_land(
     }
 }
 
-/// Spawns, replaces and drops the tiles the server says, and those of
-/// the levels it no longer sends.
+/// Spawns, replaces and drops the tiles the server says, those of the
+/// levels it no longer sends, and those of a planet left.
 fn receive_far_land(
     mut commands: Commands,
     mut messages: MessageReader<FromServer>,
@@ -301,6 +302,17 @@ fn receive_far_land(
                         .map(|(_, (e, _))| e),
                 );
                 for entity in gone.collect::<Vec<_>>() {
+                    commands.entity(entity).despawn();
+                }
+            }
+            // On another planet: the last one's land goes at once, rather
+            // than stand in the new one's until that comes. The server has
+            // dropped it all by now, and the new planet's comes after this,
+            // on the same stream.
+            ServerMessage::Planet { .. } => {
+                let left = (tiles.0.drain().map(|(_, entity)| entity))
+                    .chain(retiring.0.drain().map(|(_, (entity, _))| entity));
+                for entity in left {
                     commands.entity(entity).despawn();
                 }
             }
@@ -944,6 +956,45 @@ mod tests {
                 .0
                 .contains_key(&tile)
         );
+    }
+
+    /// Going to another planet, none of the last one's land is drawn there,
+    /// dropped or not, and the new one's comes as it would have.
+    #[test]
+    fn a_planet_left_takes_its_land_with_it() {
+        let mut app = app();
+        let terrain = terrain();
+        let tile = |x: i32| Tile {
+            level: 1,
+            coord: IVec3::new(x, 0, 2),
+        };
+        let column = |x: i32| ServerMessage::FarColumn(vec![terrain.far_tile(tile(x))]);
+        let planet = |id: &str, visit: u32| ServerMessage::Planet {
+            id: id.into(),
+            visit,
+        };
+        send(&mut app, planet("fixture:home", 0));
+        send(&mut app, column(1));
+        send(&mut app, column(2));
+        mesh(&mut app);
+        let old = [1, 2].map(|x| tile_entity(&app, tile(x)).expect("the tile"));
+        send(&mut app, ServerMessage::FarDrop(tile(1)));
+        app.update();
+        assert!(app.world().get_entity(old[0]).is_ok(), "drawn a while yet");
+        // All in one frame, as in single player.
+        send(&mut app, ServerMessage::FarDrop(tile(2)));
+        send(&mut app, planet("fixture:masses", 1));
+        send(&mut app, column(1));
+        app.update();
+        for old in old {
+            assert!(app.world().get_entity(old).is_err(), "gone at once");
+        }
+        assert!(app.world().resource::<RetiringTiles>().0.is_empty());
+        let new = tile_entity(&app, tile(1)).expect("the new planet's");
+        mesh(&mut app);
+        assert!(app.world().get_entity(new).is_ok());
+        let mut tiles = app.world_mut().query::<&FarTile>();
+        assert_eq!(tiles.iter(app.world()).count(), 1);
     }
 
     /// A tile is split once finer land covers any of its eighths, and

@@ -9,8 +9,12 @@
 
 use std::time::{Duration, Instant};
 
-use bevy::{ecs::system::RunSystemOnce, math::DVec3, prelude::*};
-use defaria_client::{chat::ChatLog, prediction::Prediction};
+use bevy::{ecs::system::RunSystemOnce, math::DVec3, platform::collections::HashSet, prelude::*};
+use defaria_client::{
+    chat::ChatLog,
+    far::{FarOverride, FarTile},
+    prediction::Prediction,
+};
 use defaria_core::{
     content::{Content, ItemState},
     day::WorldTime,
@@ -343,6 +347,45 @@ fn client_has_only_this_planet(app: &mut App) {
     let client = app.world().resource::<ChunkMap>().len();
     assert!(sent > 0);
     assert_eq!(client, sent, "the client's chunks are the server's");
+}
+
+/// Going to another planet, none of the last one's distant land is drawn
+/// there, even from far off its start, where what's drawn over the start is
+/// coarse, and nothing on the planet arrived on has loaded to cover it.
+#[test]
+fn distant_land_stays_on_its_planet() {
+    let folder = temp_folder("planets-distant-land");
+    let mut app = game(&folder);
+    app.insert_resource(FarOverride(3));
+    run_more(&mut app, "camera 600 120 90 0 0\nsettle");
+    let drawn = |app: &mut App| -> HashSet<Entity> {
+        let mut tiles = app.world_mut().query_filtered::<Entity, With<FarTile>>();
+        tiles.iter(app.world()).collect()
+    };
+    let home = drawn(&mut app);
+    assert!(!home.is_empty());
+    let on = |app: &App| {
+        app.world()
+            .resource::<Content>()
+            .planet()
+            .map(|planet| planet.id.clone())
+    };
+    assert_eq!(on(&app).as_deref(), Some(HOME));
+    run_more(&mut app, &format!("wait 1\nplanet {MASSES}"));
+    for _ in 0..600 {
+        if on(&app).as_deref() == Some(MASSES) {
+            break;
+        }
+        app.update();
+    }
+    assert_eq!(on(&app).as_deref(), Some(MASSES));
+    app.update();
+    assert!(
+        drawn(&mut app).is_disjoint(&home),
+        "home's land on {MASSES}"
+    );
+    run_more(&mut app, "settle");
+    assert!(!drawn(&mut app).is_empty(), "{MASSES} has its own");
 }
 
 /// Arriving on a planet that pulls less, the player jumps higher there, and
