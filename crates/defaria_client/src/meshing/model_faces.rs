@@ -109,7 +109,9 @@ impl FaceIndex {
     /// corner of its model face in its voxel, a fluid's at its height.
     pub fn position(&self, vertex: &Vertex) -> Vec3 {
         let mut pos = self.face(vertex.face).positions[vertex.corner as usize];
-        if vertex.wrapped {
+        if let Some(moved) = vertex.moved {
+            pos = moved;
+        } else if vertex.wrapped {
             pos.y *= vertex.height;
         }
         vertex.voxel.as_vec3() + pos

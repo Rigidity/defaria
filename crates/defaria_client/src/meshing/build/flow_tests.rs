@@ -1,13 +1,14 @@
 //! Fluid faces' flow in the mesh (see `meshing::scroll`): which faces flow,
 //! which way, and that neighbouring faces agree where they meet.
 
-use bevy::{mesh::VertexAttributeValues, prelude::*};
+use bevy::{mesh::VertexAttributeValues, platform::collections::HashMap, prelude::*};
 
 use super::decoded::{ATTRIBUTE_FACE, BACK_FACE, FLOWING, TEXTURE_BITS, WRAPPED};
 use super::{ATTRIBUTE_FLOW, Neighborhood, OPEN_SKY};
 use defaria_core::{
     content::{BlockState, FULL_FLUID, block, fixture},
-    world::{CHUNK_SIZE, FLUID_STEPS, VoxelFluid, filled, fluid_step},
+    light::ChunkLight,
+    world::{CHUNK_SIZE, Chunk, FLUID_STEPS, VoxelFluid, filled, fluid_step},
 };
 
 /// One fluid face of a mesh (its front), as drawn.
@@ -453,4 +454,122 @@ fn backs_flow_as_their_fronts() {
         flowing += back.flowing() as usize;
     }
     assert!(flowing > 0, "something flows");
+}
+
+/// A cliff at x < 4 under a ledge at y = 10, and `fluid` 4 sixteenths deep
+/// going over it, two wide, to a pool on the floor.
+fn cliff(fluid: &'static str) -> impl Fn(IVec3) -> Option<(&'static str, u16, u16)> {
+    let quarter = FULL_FLUID / 4;
+    move |pos| {
+        let ground = pos.y <= FLOOR || pos.x < 4 && pos.y < 10;
+        let near = (-3..12).contains(&pos.x) && (-3..12).contains(&pos.z);
+        let wet = (4..6).contains(&pos.z);
+        match pos.x {
+            _ if near && ground => Some(("stone", FLUID_STEPS, FULL_FLUID)),
+            0..=3 if wet && pos.y == 10 => Some((fluid, 4, quarter)),
+            4 if wet && (FLOOR + 2..=10).contains(&pos.y) => Some((fluid, 4, quarter)),
+            4..=6 if (3..7).contains(&pos.z) && pos.y == FLOOR + 1 => Some((fluid, 4, quarter)),
+            _ => None,
+        }
+    }
+}
+
+/// Fluid falling over a ledge is drawn as a sheet against the cliff, as
+/// thick as what falls and as wide as the ledge, flowing straight down, down
+/// to the pool it lands in, which stays level.
+#[test]
+fn a_fall_is_drawn_as_a_sheet() {
+    let faces = fluid_faces(IVec3::ZERO, &cliff("water"));
+    let falling: Vec<&Face> = faces
+        .iter()
+        .filter(|f| f.normal.y == 0.0 && f.positions.iter().all(|p| p.x >= 4.0))
+        .filter(|f| f.positions.iter().any(|p| p.y > FLOOR as f32 + 2.0))
+        .collect();
+    assert!(!falling.is_empty());
+    for face in &falling {
+        for p in &face.positions {
+            assert!((4.0..=4.25).contains(&p.x), "{face:?}");
+            assert!((4.0..=6.0).contains(&p.z), "{face:?}");
+        }
+        assert!(face.flows.iter().all(|f| f.distance(Vec2::Y) < 1e-3));
+    }
+    // Its front, whole: two wide, and from the pool up to where it dips
+    // over the ledge.
+    let front = falling.iter().filter(|f| f.normal == Vec3::X);
+    let area: f32 = front
+        .map(|f| f.positions[0].distance(f.positions[1]) * f.positions[1].distance(f.positions[2]))
+        .sum();
+    let height = 10.125 - (FLOOR as f32 + 1.25);
+    assert!(
+        (area - 2.0 * height).abs() < 0.2,
+        "{area}, not {height} by 2"
+    );
+    // The pool under it is flat, and none of it is missing.
+    let pool = faces
+        .iter()
+        .filter(|f| f.normal == Vec3::Y && f.positions.iter().all(|p| p.y == FLOOR as f32 + 1.25));
+    assert_eq!(pool.count(), 12);
+}
+
+/// What's beside a fall thinner than its voxel shows past it: leaves'
+/// side, which standing lava hides.
+#[test]
+fn blocks_show_past_a_fall() {
+    let leaves = IVec3::new(5, 7, 4);
+    let falls = cliff("lava");
+    let scene = |fluid: u16| {
+        neighborhood(IVec3::ZERO, &|pos| match falls(pos) {
+            _ if pos == leaves => Some(("leaves", FLUID_STEPS, FULL_FLUID)),
+            Some(("lava", ..)) if pos.x == 4 && pos.y > FLOOR + 1 => {
+                Some(("lava", fluid, FULL_FLUID / FLUID_STEPS * fluid))
+            }
+            there => there,
+        })
+    };
+    let shown = |n: Neighborhood| {
+        let mesh = n.meshes(fixture()).cutout;
+        mesh.count_vertices() / 4
+    };
+    assert_eq!(shown(scene(4)), 6, "beside a thin fall");
+    assert_eq!(shown(scene(FLUID_STEPS)), 5, "beside standing lava");
+}
+
+/// A fall that began chunks above keeps to the side it came over in every
+/// chunk it goes through, and they meet where the chunks do.
+#[test]
+fn a_tall_fall_is_one_sheet_through_the_chunks() {
+    let size = CHUNK_SIZE as i32;
+    let ledge = 3 * size + 5;
+    let coords = (-1..=1).flat_map(|x| (-1..=4).map(move |y| IVec3::new(x, y, 0)));
+    let chunks: HashMap<IVec3, Chunk> = coords
+        .map(|coord| {
+            let mut chunk = Chunk::default();
+            for (x, y, z) in Chunk::positions() {
+                let local = IVec3::new(x as i32, y as i32, z as i32);
+                let pos = coord * size + local;
+                if pos.x < 0 && pos.y == ledge - 1 {
+                    chunk.set(x, y, z, block("stone"));
+                }
+                // Over a thin ledge, with nothing behind it on the way down.
+                let over = (-3..0).contains(&pos.x) && pos.y == ledge;
+                if pos.z == 8 && (over || pos.x == 0 && pos.y <= ledge) {
+                    let water = VoxelFluid::of(block("water"), FULL_FLUID / 4);
+                    chunk.set_fluid_at(local, water, FULL_FLUID);
+                }
+            }
+            (coord, chunk)
+        })
+        .collect();
+    let light = ChunkLight::default();
+    for y in 0..3 {
+        let at = |offset: IVec3| Some((chunks.get(&(IVec3::Y * y + offset))?, &light));
+        let mut n = Neighborhood::gather(at);
+        n.gather_falls(fixture(), at);
+        n.find_falls(fixture());
+        for y in -1..=size {
+            let fall = n.falls[&IVec3::new(0, y, 8)];
+            assert!(fall.has_sheet(0), "at {y}: {fall:?}");
+            assert_eq!(fall.amount, 0.25);
+        }
+    }
 }

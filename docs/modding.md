@@ -727,7 +727,9 @@ through it into a basin only as fast as the gap lets it. The world's sea (its pl
 from it fills to the sea's level, and fluid poured into it goes into the
 sea, which keeps what it gives and takes in, and stands lower or higher
 by that spread over its area. What spills
-over a ledge falls from it as a stream. Fluid only flows into the room
+over a ledge falls from it as a sheet against the side it came over, as
+wide as the ledge and as thick as what's falling, and that's as much of
+the voxel as there is to swim in or be burned by. Fluid only flows into the room
 blocks leave (all of air's voxel, half a slab's) and into the same fluid:
 two different fluids that touch stop there, unless they react (see
 [Reactions](#reactions)).
@@ -771,8 +773,7 @@ blocks (1 is a full block):
   of water whatever its speed, since a step moves at most a quarter of the
   difference across an opening; lava's 0.4 makes it ooze.
 - **`fall`**: how much falls into the voxel below in a step, from a
-  sliver to 1. Under 1, a stream poured off a ledge falls as a thin
-  column.
+  sliver to 1. Under 1, what goes over a ledge falls as a thinner sheet.
 - **`film`**: fluid thinner than this stays where it is on dry ground
   (it still runs off an edge). Water's sixteenth lets a block of it spread
   thin over a wide puddle; lava's 0.45 keeps it in a thick blob.

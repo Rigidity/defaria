@@ -4,7 +4,7 @@ use bevy::{ecs::system::RunSystemOnce, time::TimeUpdateStrategy};
 
 use defaria_core::{
     content::{
-        BlockState, block, fixture,
+        BlockState, FULL_FLUID, block, fixture,
         hazard::{Atmosphere, AtmosphereWhen},
         slab,
     },
@@ -15,6 +15,7 @@ use defaria_core::{
     testing::MAX_HEALTH,
     weather::Weather,
     world::VoxelBlock,
+    world::VoxelFluid,
     world::Voxels,
 };
 
@@ -327,6 +328,38 @@ fn what_the_body_touches() {
         .unwrap();
     app.update();
     assert_eq!(touching(&mut app, on_floor), 1);
+}
+
+/// Lava falling past burns who's in it, not who stands in front of it in
+/// the same block: a fall is only as thick as what falls.
+#[test]
+fn a_fall_burns_only_where_it_is() {
+    let mut app = app(burning(&[block("lava")]));
+    // A thin sheet of it against the wall to the west, two high, coming
+    // over that.
+    let wall = FEET - IVec3::X;
+    app.world_mut()
+        .run_system_once(move |mut world: Voxels| {
+            for y in -2..2 {
+                world.set(wall + IVec3::Y * y, block("stone"));
+            }
+            world.set(FEET - IVec3::Y, BlockState::AIR);
+            let lava = VoxelFluid::of(block("lava"), FULL_FLUID / 8);
+            for pos in [
+                wall + IVec3::Y * 2,
+                FEET + IVec3::Y * 2,
+                FEET + IVec3::Y,
+                FEET,
+            ] {
+                assert!(world.set_fluid(pos, lava));
+            }
+        })
+        .unwrap();
+    app.update();
+    let half_width = defaria_core::player::SIZE.x / 2.0;
+    let feet = |gap: f64| FEET.as_dvec3() + DVec3::new(half_width + gap, 0.0, 0.5);
+    assert_eq!(touching(&mut app, feet(0.05)), 1, "in it");
+    assert_eq!(touching(&mut app, feet(0.2)), 0, "in front of it");
 }
 
 /// A stat a hazard drains reaches none, and hurts, even one whose own

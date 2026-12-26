@@ -43,6 +43,8 @@
 //! by default, every face of a block that gives off light at full
 //! brightness; or those its `glows` names, as brightly as it says.
 
+use std::cell::Cell;
+
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
@@ -63,7 +65,11 @@ use defaria_core::{
         SideTexture, Vertex,
     },
     light::{CHANNELS, ChunkLight, Light, part_full_dim},
-    world::{CHUNK_SIZE, Chunk, FLUID_STEPS, FluidTop, VoxelFluid, axis_of, fluid_surface},
+    world::{
+        CHUNK_SIZE, Chunk, ChunkCoord, FLUID_STEPS, FluidTop, VoxelFluid, axis_of,
+        fluid_fall::{self, Fall, FallCell, Falls, SIDES, Shape},
+        fluid_surface,
+    },
 };
 
 /// The smallest difference in level between two neighbouring voxels of a
@@ -123,6 +129,10 @@ pub(super) struct Neighborhood {
     /// second (excluded): all the middle chunk's unless a piece of it (see
     /// [`Self::of_piece`]).
     drawn: Option<(IVec3, IVec3)>,
+    /// The falls in the middle chunk and one voxel around it (see
+    /// [`fluid_fall`]): until [`Self::build`] finds the rest, only those
+    /// in the layer above it, which can begin far further up.
+    falls: HashMap<IVec3, Fall>,
 }
 
 impl Neighborhood {
@@ -154,6 +164,179 @@ impl Neighborhood {
                 .collect();
         }
         neighborhood
+    }
+
+    /// Finds the falls coming into the chunk from above, which are followed
+    /// up to where they begin, in the chunks that `chunk` gives by their
+    /// offset, however far up.
+    pub fn gather_falls<'a>(
+        &mut self,
+        content: &Content,
+        chunk: impl Fn(IVec3) -> Option<(&'a Chunk, &'a ChunkLight)>,
+    ) {
+        // The chunk last read: a fall is a run of voxels.
+        let last = Cell::new((IVec3::ZERO, chunk(IVec3::ZERO)));
+        let cell = |pos: IVec3| {
+            let (coord, local) = ChunkCoord::split(pos);
+            if last.get().0 != coord.0 {
+                last.set((coord.0, chunk(coord.0)));
+            }
+            let chunk = last.get().1;
+            chunk.map_or_else(FallCell::default, |(chunk, _)| {
+                FallCell::of(content, chunk, local)
+            })
+        };
+        let size = CHUNK_SIZE as i32;
+        for z in -1..=size {
+            for x in -1..=size {
+                let pos = IVec3::new(x, size, z);
+                if let Some(kind) = self.fluid(pos)
+                    && let Some(fall) = (Falls { kind, cell }).find(pos)
+                {
+                    self.falls.insert(pos, fall);
+                }
+            }
+        }
+    }
+
+    /// Finds the falls in the middle chunk and around it, down from those
+    /// [`Self::gather_falls`] found above it. Distant land has none: its
+    /// voxels are too big to be drawn thinner.
+    fn find_falls(&mut self, content: &Content) {
+        if self.drawn.is_some() || self.fluids.iter().all(|(fluid, _)| fluid.is_none()) {
+            return;
+        }
+        let size = CHUNK_SIZE as i32;
+        for y in (-1..size).rev() {
+            for z in -1..=size {
+                for x in -1..=size {
+                    let pos = IVec3::new(x, y, z);
+                    let Some(kind) = self.fluid(pos) else {
+                        continue;
+                    };
+                    let above = self.falls.get(&(pos + IVec3::Y)).copied();
+                    let fall = self.falls_of(content, kind).at(pos, above);
+                    if let Some(fall) = fall {
+                        self.falls.insert(pos, fall);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The falls of the fluid `kind`, as far as the neighbourhood reaches.
+    fn falls_of(&self, content: &Content, kind: BlockState) -> Falls<impl Fn(IVec3) -> FallCell> {
+        let range = -MARGIN..CHUNK_SIZE as i32 + MARGIN;
+        let cell = move |pos: IVec3| {
+            if !pos.to_array().iter().all(|c| range.contains(c)) {
+                return FallCell::default();
+            }
+            let (fluid, step) = self.fluids[Self::index(pos)];
+            FallCell {
+                fluid: fluid.map(|fluid| fluid.kind),
+                step,
+                room: content.state(self.block(pos)).fluid_room,
+            }
+        };
+        Falls { kind, cell }
+    }
+
+    /// The faces of the `fall` of `fluid` at `pos`, as thick as what falls
+    /// (see [`fluid_fall`]): all round it, but where it meets the fall
+    /// beside it, above it or below it, or the fluid it lands in.
+    fn falling_faces(
+        &self,
+        content: &Content,
+        fluid: BlockState,
+        pos: IVec3,
+        fall: Fall,
+        faces: &FaceIndex,
+        builder: &mut MeshBuilder,
+        opaque: &impl Fn(IVec3) -> bool,
+    ) {
+        let state = content.state(fluid);
+        let top = self.fluid_top(content, fluid, pos);
+        let covered = self.fluid(pos + IVec3::Y) == Some(fluid);
+        let same = |at: IVec3| self.fluid(at) == Some(fluid);
+        let find = |at: IVec3| self.falls.get(&at).copied().filter(|_| same(at));
+        let boxes = fluid_fall::boxes(pos, fall, find, &top, covered);
+        for fluid_fall::FallBox { against, corners } in boxes.into_iter().flatten() {
+            for (index, model) in state.faces.iter().enumerate() {
+                let (Some(side), Some(id)) = (model.cull, faces.id(fluid, index)) else {
+                    continue;
+                };
+                let next = pos + side.normal();
+                let upright = side.normal().y == 0;
+                if !upright && (same(next) || !fall.falling) {
+                    continue;
+                }
+                let moved: Vec<Vec3> = model
+                    .vertices
+                    .iter()
+                    .map(|v| {
+                        let [x, y, z] = v.pos.to_array().map(|c| (c > 0.5) as usize);
+                        corners[x][y][z]
+                    })
+                    .collect();
+                // Whether it lies in the voxel's side.
+                let axis = axis_of(side.normal());
+                let edge = if side.normal()[axis] > 0 { 1.0 } else { 0.0 };
+                let flush = moved.iter().all(|v| (v[axis] - edge).abs() < 1e-3);
+                if upright && flush && same(next) {
+                    // It meets the fall there if that's as thick.
+                    let meets = find(next).is_none_or(|there| match against {
+                        Some(against) => there.has_sheet(against) || there.shape == Shape::Full,
+                        None => there.shape != Shape::Sheets,
+                    });
+                    if meets {
+                        continue;
+                    }
+                }
+                if flush && self.hides(content, fluid, next, side) {
+                    continue;
+                }
+                let face = BakedFace {
+                    vertices: model
+                        .vertices
+                        .iter()
+                        .zip(&moved)
+                        .map(|(v, &pos)| Vertex { pos, uv: v.uv })
+                        .collect(),
+                    cull: None,
+                    ..model.clone()
+                };
+                // Lit from the voxel in front, as a whole block's face is:
+                // its own is darkened by what's in it. Landing in an opaque
+                // fluid, that's the voxel over it.
+                let front = if opaque(next) && !fall.falling {
+                    IVec3::Y
+                } else {
+                    IVec3::ZERO
+                };
+                let shaded = BakedFace {
+                    cull: model.cull.filter(|_| !opaque(next + front)),
+                    ..model.clone()
+                };
+                let flow = if upright {
+                    scroll::to_uv(model.normal, Vec3::NEG_Y)
+                } else {
+                    Vec2::ZERO
+                };
+                let surface = FluidSurface {
+                    heights: vec![1.0; moved.len()],
+                    flows: vec![flow; moved.len()],
+                    flowing: upright,
+                    moved: Some(moved),
+                };
+                let shading = self.shade_face(content, pos + front, &shaded, opaque);
+                for back in [false, true]
+                    .into_iter()
+                    .take(1 + state.double_sided as usize)
+                {
+                    builder.push(pos, id, &face, &shading, back, Some(&surface), 0);
+                }
+            }
+        }
     }
 
     /// The voxels of `cells` from `min` to `max` (excluded), under open
@@ -256,6 +439,7 @@ impl Neighborhood {
             fluids,
             halves: HashMap::new(),
             drawn: None,
+            falls: HashMap::new(),
         }
     }
 
@@ -305,12 +489,31 @@ impl Neighborhood {
     }
 
     /// Whether the voxel at `next`, on the `side` of a face of `own`,
-    /// hides it (see [`Content::hides`]): its block does, or its fluid.
+    /// hides it (see [`Content::hides`]): its block does, or its fluid,
+    /// unless that's a fall thinner than the voxel.
     fn hides(&self, content: &Content, own: BlockState, next: IVec3, side: Direction) -> bool {
         content.hides(own, self.block(next), side)
             || self
                 .fluid(next)
                 .is_some_and(|fluid| content.hides(own, fluid, side))
+                && !self.falls.get(&next).is_some_and(Fall::is_thin)
+    }
+
+    /// Whether the side `side` of a voxel of fluid shows past the same
+    /// fluid in the voxel at `next` on that side: it's a fall thinner than
+    /// its voxel, and has no sheet against the side.
+    fn shows_past_fall(&self, next: IVec3, side: Direction) -> bool {
+        let Some(fall) = self.falls.get(&next).filter(|fall| fall.falling) else {
+            return false;
+        };
+        match side {
+            Direction::Up => true,
+            Direction::Down => false,
+            _ => {
+                let sheet = SIDES.iter().position(|&s| s == -side.normal());
+                fall.is_thin() && !sheet.is_some_and(|sheet| fall.has_sheet(sheet))
+            }
+        }
     }
 
     /// The top of the fluid of block `fluid` at `pos` (see [`FluidTop`]),
@@ -319,11 +522,15 @@ impl Neighborhood {
     /// drawn, up the room its block leaves (see [`fluid_surface`]), so a
     /// slab in a pond slopes and meets the water around it like any voxel.
     fn fluid_top(&self, content: &Content, fluid: BlockState, pos: IVec3) -> FluidTop {
-        FluidTop::of(fluid, pos, |at| {
-            let (here, step) = self.fluids[Self::index(at)];
-            let room = content.state(self.block(at)).fluid_room;
-            here.map(|here| (here.kind, fluid_surface(step, room)))
-        })
+        let falls = self.falls_of(content, fluid);
+        if self.drawn.is_none() {
+            return falls.top(pos);
+        }
+        let height = |at| {
+            let there = (falls.cell)(at);
+            (there.fluid == Some(fluid)).then(|| fluid_surface(there.step, there.room))
+        };
+        FluidTop::of(pos, height, |_| false)
     }
 
     /// How high the fluid at `pos` stands, as flow measures it: its amount
@@ -408,6 +615,13 @@ impl Neighborhood {
         let Some(definition) = &state.fluid else {
             return;
         };
+        if let Some(&fall) = self.falls.get(&pos) {
+            self.falling_faces(content, fluid, pos, fall, faces, builder, opaque);
+            if fall.falling {
+                return;
+            }
+            // The rest is what it lands in.
+        }
         // Built only once a face shows: most of a sea shows none.
         let mut top = None;
         for (index, face) in state.faces.iter().enumerate() {
@@ -418,7 +632,10 @@ impl Neighborhood {
                 continue;
             };
             let next = pos + side.normal();
-            if block.occludes(side) || self.fluid(next) == Some(fluid) {
+            if block.occludes(side) {
+                continue;
+            }
+            if self.fluid(next) == Some(fluid) && !self.shows_past_fall(next, side) {
                 continue;
             }
             let top = *top.get_or_insert_with(|| self.fluid_top(content, fluid, pos));
@@ -477,6 +694,7 @@ impl Neighborhood {
                     .iter()
                     .map(|v| top.at_vertex(v.pos))
                     .collect(),
+                moved: None,
                 flowing: corners.iter().any(|flow| flow.length() > 1e-3),
                 flows: corners,
             };
@@ -524,7 +742,8 @@ impl Neighborhood {
     /// leaving out each face its neighbour on its `cull` side hides (see
     /// [`Content::hides`]), with ambient occlusion and light at every
     /// corner. `faces` is the model face table built from `content`.
-    pub fn build(&self, content: &Content, faces: &FaceIndex) -> ChunkMeshes {
+    pub fn build(mut self, content: &Content, faces: &FaceIndex) -> ChunkMeshes {
+        self.find_falls(content);
         let opaque: Vec<bool> = self
             .blocks
             .iter()
@@ -608,7 +827,7 @@ impl Neighborhood {
     #[cfg(test)]
     pub fn meshes(&self, content: &Content) -> ChunkMeshes {
         let faces = super::model_faces::ModelFaces::new(content);
-        let built = self.build(content, &faces.index);
+        let built = self.clone().build(content, &faces.index);
         let decode = |mesh: Mesh| decoded::with_attributes(mesh, &faces.index);
         ChunkMeshes {
             opaque: decode(built.opaque),
@@ -876,6 +1095,9 @@ fn either_way(normal: Vec3) -> Vec3 {
 /// flow (see [`scroll`]).
 struct FluidSurface {
     heights: Vec<f32>,
+    /// Where each vertex is in the voxel instead, on a fall (see
+    /// [`fluid_fall`]).
+    moved: Option<Vec<Vec3>>,
     flows: Vec<Vec2>,
     /// Whether any corner flows.
     flowing: bool,
@@ -948,6 +1170,9 @@ impl MeshBuilder {
                 wrapped: surface.is_some(),
                 lit_from_front: shading.lit_from_front,
                 height: surface.map_or(0.0, |surface| surface.heights[index]),
+                moved: surface
+                    .and_then(|surface| surface.moved.as_ref())
+                    .map(|moved| moved[index]),
                 pieces,
                 light: light[index],
                 light_twist,

@@ -14,6 +14,7 @@ use crate::content::BlockState;
 
 mod chunk;
 mod chunk_array;
+pub mod fluid_fall;
 mod fluid_top;
 mod kept;
 mod reader;

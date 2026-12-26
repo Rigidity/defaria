@@ -574,7 +574,19 @@ mod tests {
             "const HEIGHT_STEPS: f32 = {}.0;",
             packed::HEIGHT_STEPS
         )));
-        assert!(shader.contains("f32(field(words, HEIGHT)) / HEIGHT_STEPS"));
+        // And where a fall's corner is, as `packed::place_of`.
+        use defaria_core::world::fluid_fall::{ACROSS_STEPS, UP_STEPS};
+        for line in [
+            format!("const ACROSS: u32 = {}u;", ACROSS_STEPS + 1),
+            format!("const UP_STEPS: f32 = {UP_STEPS}.0;"),
+            "let height = field(words, HEIGHT);".into(),
+            "if height > u32(HEIGHT_STEPS) {".into(),
+            "local = fall_corner(height - u32(HEIGHT_STEPS) - 1u);".into(),
+            "let across = vec2<f32>(vec2<u32>(steps % ACROSS, (steps / ACROSS) % ACROSS)) / f32(ACROSS - 1u);".into(),
+            "return vec3<f32>(across.x, f32(steps / (ACROSS * ACROSS)) / UP_STEPS, across.y);".into(),
+        ] {
+            assert!(shader.contains(&line), "the shader doesn't say {line}");
+        }
         // The model face table's entries, as `ModelFace::words` writes
         // them: four corners' position and u, their v, the normal and
         // the layer.
@@ -607,7 +619,7 @@ mod tests {
             "return vec3<f32>(-round(normal.z), 0.0, round(normal.x));",
             "return position.xz;",
             "return vec2<f32>(dot(position, across(normal)), -position.y);",
-            "local.y = local.y * f32(field(words, HEIGHT)) / HEIGHT_STEPS;",
+            "local.y = local.y * f32(height) / HEIGHT_STEPS;",
             "let position = voxel + local;",
             // Backs and fluids a hair farther than they are, so what's in
             // the same plane wins. (Reversed depth: smaller is farther.)

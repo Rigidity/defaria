@@ -166,11 +166,13 @@ pub fn remesh_changed_chunks(
         if awaiting {
             continue;
         }
-        let neighborhood = Neighborhood::gather(|offset| {
+        let around = |offset| {
             let (_, _, chunk, light, ..) =
                 chunks.get(map.get(ChunkCoord(coord.0 + offset))?).ok()?;
             Some((chunk.into_inner(), light.into_inner()))
-        });
+        };
+        let mut neighborhood = Neighborhood::gather(around);
+        neighborhood.gather_falls(&content, around);
         if meshed && !background.contains(&coord) {
             now.push((entity, neighborhood));
         } else {
@@ -193,11 +195,11 @@ pub fn remesh_changed_chunks(
     }
 
     let built = ComputeTaskPool::get().scope(|scope| {
-        for (entity, neighborhood) in &now {
+        for (entity, neighborhood) in now {
             let (content, faces) = (&content, &faces.index);
             scope.spawn(async move {
                 let _time = profile::part("meshing a changed chunk", Area::Meshing);
-                (*entity, neighborhood.build(content, faces))
+                (entity, neighborhood.build(content, faces))
             });
         }
     });
