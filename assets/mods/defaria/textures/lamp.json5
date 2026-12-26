@@ -1,6 +1,8 @@
-// A glowing warm white crystal: the gravel speckle in bright colors.
+// A warm white lamp: glowing glass in a copper cage. The coloured lamps are
+// the same in their own glass.
 {
   layers: [
-    { image: "gravel", palette: ["#9a6a2a", "#e0aa4a", "#f8dc8a", "#fff8dc"] },
+    { image: "lamp_cage", palette: ["#3e1d12", "#642f1c", "#8e4a2c", "#b66a44", "#dc9668"] },
+    { image: "lamp_glass", palette: ["#d98722", "#f4a733", "#fcc44a", "#fff07a", "#fffbd2"] },
   ],
 }
