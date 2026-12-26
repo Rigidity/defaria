@@ -4720,13 +4720,17 @@ millions of blocks out. The camera's `Transform`, the chunk meshes'
 positions and the shaders are `f32`, as Bevy's are.
 
 **Decision.** Keep drawing in `f32` world coordinates for now; only the
-physics is exact far out.
+physics is exact far out. The one exception is the hand in first person,
+a tenth of a block from the eyes, where it already jittered by pixels a few
+hundred blocks out (2026-12-26): it's drawn from the eyes, with no world
+position (`crates/defaria_client/src/hand/material.rs`).
 
-**What's wrong with it.** `f32` has about 7 significant digits. A few
-hundred thousand blocks out, the camera and the meshes start to visibly
-wobble and the outline drifts off its block; around 16 million blocks out,
-a block is smaller than the gap between two `f32` values. The crosshair's
-raycast is `f32` too.
+**What's wrong with it.** `f32` has about 7 significant digits. By our
+sums, a block two blocks away jumps by up to a pixel or two (of 1440 down
+the screen) as the view turns ten thousand blocks out, and by twenty a
+hundred thousand out, where the outline drifts off its block too; around
+16 million blocks out, a block is smaller than the gap between two `f32`
+values. The crosshair's raycast is `f32` too.
 
 **What should replace it.** Camera-relative drawing: keep positions in
 `f64` (or chunk plus offset), and each frame move the world, not the
@@ -4734,8 +4738,9 @@ camera, so the camera stays at the origin and nearby meshes are drawn with
 small coordinates. Bevy's big-space crate does this. The raycast should take
 the `f64` eye position and step in chunk-local coordinates.
 
-**When to revisit.** When anyone plays far out, or before adding anything
-that sends the player a long way (teleports, long travel).
+**When to revisit.** When anyone plays thousands of blocks out, or before
+adding anything that sends the player a long way (teleports, long travel),
+or anything else that's drawn as close to the eyes as the hand.
 
 ## Sky light comes in where nothing above stops it, loaded or not (2026-11-24, 2026-12-01)
 
