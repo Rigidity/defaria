@@ -40,8 +40,10 @@ pub struct DistantMap {
 
 /// The distant land of one tile of the map.
 pub struct DistantTile {
-    /// Its squares' tops, with the level of detail each is from.
-    squares: [Option<(u8, [u8; 3])>; (SQUARES * SQUARES) as usize],
+    /// Its squares' tops, with the level of detail each is from. Boxed, as
+    /// the map moves its tiles whenever it grows, and there are tens of
+    /// thousands.
+    squares: Box<[Option<(u8, [u8; 3])>; (SQUARES * SQUARES) as usize]>,
     version: u32,
 }
 
@@ -73,7 +75,7 @@ impl DistantMap {
         (self.waiting).retain(|column| column.iter().all(|cells| cells.tile.level <= levels));
         self.tiles.retain(|_, tile| {
             let mut dropped = false;
-            for square in &mut tile.squares {
+            for square in tile.squares.iter_mut() {
                 if square.is_some_and(|(level, _)| level > levels) {
                     *square = None;
                     dropped = true;
@@ -93,7 +95,7 @@ impl DistantMap {
         let size = IVec2::splat(SQUARES);
         let place = square.rem_euclid(size);
         let tile = (self.tiles.entry(square.div_euclid(size))).or_insert_with(|| DistantTile {
-            squares: [None; (SQUARES * SQUARES) as usize],
+            squares: Box::new([None; (SQUARES * SQUARES) as usize]),
             version: 0,
         });
         let known = &mut tile.squares[(place.y * SQUARES + place.x) as usize];
@@ -211,6 +213,13 @@ mod tests {
         map.take(1, IVec2::new(-3, -1), &flat(far));
         map.take(5, IVec2::splat(-1), &flat([4; 3]));
         assert_eq!(color(&map, -90, -1), Some(far));
+    }
+
+    /// A map of tens of thousands grows within a frame only if they're
+    /// quick to move.
+    #[test]
+    fn tiles_are_small_to_move() {
+        assert!(size_of::<DistantTile>() <= 16);
     }
 
     /// Turned down, only the levels still sent stay, and turned off, none.
