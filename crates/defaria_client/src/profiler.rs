@@ -29,7 +29,8 @@ use defaria_core::{
     world::ChunkMap,
 };
 
-pub use view::ProfilerPanel;
+pub use graph::COLUMNS;
+pub use view::{Graph, ProfilerPanel};
 
 /// Shows and hides the profiler. A function key, as it's a tool rather
 /// than something played with, so it can't be rebound.
@@ -81,7 +82,9 @@ fn show_or_hide(keys: Res<ButtonInput<KeyCode>>, mut settings: ResMut<PlayerSett
 
 fn record_while_shown(settings: Res<PlayerSettings>, always: Option<Res<AlwaysRecord>>) {
     let on = settings.0.show_profiler || always.is_some();
-    if on != profile::is_on() {
+    // Not in the frame the settings are saved for it, which would head the
+    // list of the slowest.
+    if on != profile::is_on() && !(on && settings.is_changed()) {
         profile::set_on(on);
     }
 }
@@ -222,6 +225,14 @@ mod tests {
         keys.clear();
     }
 
+    fn finish_saving(app: &mut App) {
+        let started = std::time::Instant::now();
+        while app.world().contains_resource::<Saving>() {
+            assert!(started.elapsed().as_secs() < 20, "never saved");
+            app.update();
+        }
+    }
+
     /// The key turns it, and the recording, on and off; saving writes a
     /// file only while it's on, a new one each time, and says where.
     #[test]
@@ -234,20 +245,28 @@ mod tests {
         assert!(!app.world().contains_resource::<Saving>());
 
         press(&mut app, SHOW_KEY);
+        app.update();
         assert!(profile::is_on());
         assert!(app.world().resource::<PlayerSettings>().0.show_profiler);
         for number in 1..=2 {
             app.update();
             press(&mut app, SAVE_KEY);
-            while app.world().contains_resource::<Saving>() {
-                app.update();
-            }
+            finish_saving(&mut app);
             let path = folder.join(format!("{RECORDINGS}/frames-{number}.json"));
             let saved = std::fs::read_to_string(&path).unwrap();
             assert!(saved.contains("\"all\":[["), "has frames: {saved}");
             let notice = app.world().resource::<NoticeQueue>().0.back().cloned();
             assert_eq!(notice.unwrap().title, path.display().to_string());
         }
+
+        // Where it can't be written, it says so.
+        let recordings = folder.join(RECORDINGS);
+        std::fs::remove_dir_all(&recordings).unwrap();
+        std::fs::write(&recordings, "in the way").unwrap();
+        press(&mut app, SAVE_KEY);
+        finish_saving(&mut app);
+        let notice = app.world().resource::<NoticeQueue>().0.back().cloned();
+        assert_eq!(notice.unwrap().heading, "Couldn't save the frame times");
 
         press(&mut app, SHOW_KEY);
         assert!(!profile::is_on());

@@ -73,12 +73,14 @@ fn runs_schedules(name: &str) -> bool {
 /// has run.
 pub fn time_systems(world: &mut World, lane: Lane) {
     rewrap(world, |name, schedule, inner| {
-        let lane = match lane {
-            Lane::Render if schedule.contains("ExtractSchedule") => Lane::Extract,
+        // The commands of what hands a frame over are applied once it is, on
+        // the threads that draw.
+        let runs = match lane {
+            Lane::Render if schedule == "ExtractSchedule" => Lane::Extract,
             lane => lane,
         };
         Box::new(Timed {
-            runs: source(name.to_owned(), name, lane),
+            runs: source(name.to_owned(), name, runs),
             applies: source(format!("{name} (its commands)"), name, lane),
             inner,
         })
@@ -165,7 +167,7 @@ impl System for Timed {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Area, catch_up, history, mark_frame, set_on};
+    use super::super::{Area, catch_up, history, mark_frame, restart, set_on, task};
     use super::*;
     use std::time::Duration;
 
@@ -182,6 +184,22 @@ mod tests {
 
     fn sleepy() {
         std::thread::sleep(Duration::from_millis(3));
+    }
+
+    /// What hands a frame over is told from what draws it.
+    #[test]
+    fn handing_over_is_a_lane_of_its_own() {
+        fn hands_over() {}
+        let mut world = World::new();
+        let mut schedules = Schedules::new();
+        schedules.add_systems(bevy::render::ExtractSchedule, hands_over);
+        world.insert_resource(schedules);
+        time_systems(&mut world, Lane::Render);
+        let lanes: Vec<Lane> = (super::super::record::sources().iter())
+            .filter(|source| source.name.contains("::hands_over"))
+            .map(|source| source.lane)
+            .collect();
+        assert_eq!(lanes, [Lane::Extract, Lane::Render]);
     }
 
     /// Wrapped systems run as they did, in their order, and while it's on,
@@ -223,12 +241,30 @@ mod tests {
                 assert!(frame.areas().iter().any(|(area, _)| *area == Area::World));
             }
         }
+        // Work on other threads is in the totals, by its own name.
+        let runs = |name: &str| -> u64 {
+            let sources = super::super::record::sources();
+            (sources.iter().zip(&history().totals))
+                .filter(|(source, _)| source.name == name)
+                .map(|(_, total)| total.runs)
+                .sum()
+        };
+        drop(task("a test's task", Area::Meshing));
+        catch_up();
+        assert_eq!(runs("a test's task"), 1);
+
         set_on(false);
+        assert!(task("a test's task", Area::Meshing).is_none());
         app.update();
         catch_up();
         assert_eq!(history().frames.len(), 2, "stopped");
         set_on(true);
-        assert!(history().frames.is_empty(), "started over");
+        app.update();
+        app.update();
+        catch_up();
+        assert_eq!(history().frames.len(), 1);
+        restart();
+        assert!(is_on() && history().frames.is_empty(), "started over");
         set_on(false);
     }
 }

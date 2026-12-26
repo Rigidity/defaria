@@ -13,12 +13,10 @@ use defaria_core::profile::{Area, Frame, History, history, now};
 const GRAPH_EVERY: Duration = Duration::from_millis(100);
 const WORDS_EVERY: Duration = Duration::from_millis(500);
 
-/// How far back the slowest frames listed are from.
-const SLOWEST_OF: u64 = 30;
 /// How many of the client's and of the server's are listed, and how many
 /// areas of each.
 const FRAMES: usize = 3;
-const TICKS: usize = 2;
+const TICKS: usize = 1;
 const PARTS: usize = 3;
 /// Time not accounted for is said however little else there's room for,
 /// when it's this share of a frame.
@@ -129,8 +127,9 @@ fn show_panel(
                     Graph::Client => ("Frames", "F9 hides, F8 saves"),
                     Graph::Server => ("Server's ticks", ""),
                 };
+                let title = format!("{title}, last {} s", graph::SECONDS);
                 panel.spawn(row(0.0)).with_children(|row| {
-                    row.spawn(text(title, theme.text));
+                    row.spawn(text(&title, theme.text));
                     row.spawn(text(beside, theme.text_dim));
                 });
                 panel
@@ -215,7 +214,8 @@ fn draw_graphs(
     }
 }
 
-/// Whether it's `every` since the last time it was.
+/// Whether it's `every` since the last time it was. Unlike Bevy's
+/// `on_real_timer`, at once the first time, so the panel never opens empty.
 fn due(last: &mut Option<Duration>, now: Duration, every: Duration) -> bool {
     let due = last.is_none_or(|last| now.saturating_sub(last) >= every);
     if due {
@@ -267,7 +267,7 @@ fn lines(frames: &std::collections::VecDeque<Frame>, now: u64, count: usize) -> 
         right: gpu(middle(&|frame| frame.gpu)),
         kind: LineKind::Now,
     }];
-    for frame in History::slowest(frames, ago(SLOWEST_OF), count) {
+    for frame in History::slowest(frames, ago(graph::SECONDS), count) {
         let seconds = now.saturating_sub(frame.at) / SECOND;
         let when = format!("{seconds} s ago");
         let right = match gpu(frame.gpu) {
@@ -328,7 +328,7 @@ fn write_lines(
                 })),
                 ..row(match line.kind {
                     LineKind::Part => 12.0,
-                    _ => 0.0,
+                    LineKind::Now | LineKind::Frame | LineKind::Hitch => 0.0,
                 })
             },
             None => Node {

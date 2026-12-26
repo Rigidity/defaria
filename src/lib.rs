@@ -46,11 +46,20 @@ impl Plugin for GamePlugin {
             IntegratedServerPlugin,
             crate::connecting::BackgroundConnectPlugin,
             crate::mod_reload::ModReloadPlugin,
+            // Last, so that it finishes after them.
+            TimeSystemsPlugin,
         ));
     }
+}
 
-    /// Times the systems for the frame profiler, now that every plugin has
-    /// added its own, and while the render world's are still at hand
+/// Times every system for the frame profiler.
+struct TimeSystemsPlugin;
+
+impl Plugin for TimeSystemsPlugin {
+    fn build(&self, _: &mut App) {}
+
+    /// Now that the plugins before it have added theirs (some do in their own
+    /// `finish`), and while the render world's are still at hand
     /// (pipelined rendering takes them in `cleanup`).
     fn finish(&self, app: &mut App) {
         profile::time_systems(app.world_mut(), Lane::Game);

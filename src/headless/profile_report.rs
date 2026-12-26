@@ -10,17 +10,28 @@ use defaria_core::profile::{self, Frame, History, recording};
 /// How many of a frame's areas and systems are printed.
 const PARTS: usize = 6;
 
-/// Does what a `profile` command asks. A report starts the recording over,
-/// so the next is of the frames after it.
-pub(super) fn run(world: &mut World, frame: u32, profile: Profile) {
+/// Does what a frame's `profile` commands ask, of the same recording. A
+/// report starts it over, so the next is of the frames after it.
+pub(super) fn run_all(world: &mut World, frame: u32, asked: Vec<Profile>) {
+    if asked.is_empty() {
+        return;
+    }
     profile::catch_up();
+    let reports = (asked.iter()).any(|profile| matches!(profile, Profile::Report(_)));
+    for profile in asked {
+        run(world, frame, profile);
+    }
+    if reports {
+        profile::restart();
+    }
+}
+
+fn run(world: &mut World, frame: u32, profile: Profile) {
     match profile {
         Profile::Report(count) => {
             for line in report(&profile::history(), count) {
                 println!("[frame {frame}] {line}");
             }
-            profile::set_on(false);
-            profile::set_on(true);
         }
         Profile::Save(path) => {
             let counts = world

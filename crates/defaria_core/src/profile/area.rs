@@ -229,7 +229,6 @@ pub(super) fn place(name: &str, lane: Lane) -> (Area, Kind) {
             ("bevy_light::", Drawing),
             ("bevy_mesh::", Drawing),
             ("bevy_sprite", Drawing),
-            ("bevy_sprite_render::", Drawing),
             ("", Engine),
         ],
     };

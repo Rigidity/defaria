@@ -145,7 +145,7 @@ pub(super) fn start() {
 pub fn catch_up() {
     let mut pending = open(&SPLITTING);
     let (marks, spans) = drain();
-    pending.take(marks, spans, &mut |found| found.add_to(&mut history()));
+    pending.take(marks, spans).add_to(&mut history());
 }
 
 /// What's recorded of frames that haven't ended.
@@ -169,7 +169,7 @@ struct Found {
 }
 
 impl Pending {
-    fn take(&mut self, marks: Marks, new: Vec<Span>, found: &mut dyn FnMut(Found)) {
+    fn take(&mut self, marks: Marks, new: Vec<Span>) -> Found {
         let sources = sources();
         let mut totals = vec![Total::default(); sources.len()];
         for span in &new {
@@ -225,12 +225,12 @@ impl Pending {
             let servers = sources[span.source as usize].lane == Lane::Server;
             span.end > from || (servers && span.end > self.ticked.max(forget))
         });
-        found(Found {
+        Found {
             frames,
             ticks: server,
             gpu: marks.gpu,
             totals,
-        });
+        }
     }
 }
 
@@ -272,9 +272,14 @@ impl Found {
             all.nanos += new.nanos;
             all.worst = all.worst.max(new.worst);
         }
+        // The server's go too once there's none any more.
+        let ends = [&history.frames, &history.ticks];
+        let last = (ends.iter().filter_map(|frames| frames.back()))
+            .map(|frame| frame.at)
+            .max()
+            .unwrap_or(0);
+        let from = last.saturating_sub(KEPT.as_nanos() as u64);
         for frames in [&mut history.frames, &mut history.ticks] {
-            let last = frames.back().map_or(0, |frame| frame.at);
-            let from = last.saturating_sub(KEPT.as_nanos() as u64);
             while frames.front().is_some_and(|frame| frame.at < from) {
                 frames.pop_front();
             }
@@ -329,7 +334,7 @@ mod tests {
         let mut pending = Pending::default();
         let mut history = History::default();
         let mut take = |marks: Marks, spans| {
-            pending.take(marks, spans, &mut |found| found.add_to(&mut history));
+            pending.take(marks, spans).add_to(&mut history);
             (history.frames.clone(), history.ticks.clone())
         };
         let frames = |frames: &[(u64, u64)]| Marks {
@@ -381,18 +386,43 @@ mod tests {
         );
     }
 
+    /// What a server did is kept for its frame to end, but not for ever: it
+    /// may never.
+    #[test]
+    fn a_server_that_never_ends_its_frame_is_forgotten() {
+        let path = "defaria_server::fluid::test";
+        let fluids = source("history-test".into(), path, Lane::Server);
+        let mut pending = Pending::default();
+        let begins = |n, at| Marks {
+            frames: vec![(n, at * MS)],
+            ..Marks::default()
+        };
+        let ran = Span {
+            start: 0,
+            end: 5 * MS,
+            source: fluids,
+            thread: 1,
+        };
+        pending.take(begins(1, 10_000), vec![ran]);
+        assert_eq!(pending.spans.len(), 1);
+        pending.take(begins(2, 21_000), Vec::new());
+        assert!(pending.spans.is_empty());
+    }
+
     #[test]
     fn a_minute_is_kept() {
         let second = 1000 * MS;
         let mut history = History::default();
         let found = Found {
             frames: (0..200).map(|n| frame(n, n * second, 5.0)).collect(),
-            ticks: Vec::new(),
+            ticks: (0..150).map(|n| frame(n, n * second, 1.0)).collect(),
             gpu: Vec::new(),
             totals: Vec::new(),
         };
         found.add_to(&mut history);
         assert_eq!(history.frames.front().unwrap().number, 139);
         assert_eq!(history.frames.back().unwrap().number, 199);
+        // The server's stopped, and go as the client's go on.
+        assert_eq!(history.ticks.front().unwrap().number, 139);
     }
 }

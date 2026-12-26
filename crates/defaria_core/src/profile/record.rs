@@ -43,6 +43,12 @@ pub fn set_on(on: bool) {
     ON.store(on, Ordering::Relaxed);
 }
 
+/// Forgets what's recorded, and goes on recording.
+pub fn restart() {
+    set_on(false);
+    set_on(true);
+}
+
 /// Nanoseconds since the process first asked.
 pub fn now() -> u64 {
     START.elapsed().as_nanos() as u64
@@ -67,11 +73,15 @@ struct Sources {
 
 /// The number of the source called `name`, placed by `path`.
 pub(super) fn source(name: String, path: &str, lane: Lane) -> u32 {
+    register(name, lane, || place(path, lane))
+}
+
+fn register(name: String, lane: Lane, place: impl FnOnce() -> (Area, Kind)) -> u32 {
     let mut sources = open(&SOURCES);
     if let Some(&number) = sources.numbers.get(&(name.clone(), lane)) {
         return number;
     }
-    let (area, kind) = place(path, lane);
+    let (area, kind) = place();
     let number = sources.all.len() as u32;
     sources.numbers.insert((name.clone(), lane), number);
     sources.all.push(Arc::new(Source {
@@ -152,27 +162,9 @@ pub struct TaskTime {
 
 impl Drop for TaskTime {
     fn drop(&mut self) {
-        let number = task_source(self.name, self.area);
+        let number = register(self.name.to_owned(), Lane::Task, || (self.area, Kind::Work));
         add(number, self.start);
     }
-}
-
-fn task_source(name: &'static str, area: Area) -> u32 {
-    let mut sources = open(&SOURCES);
-    if let Some(&number) = sources.numbers.get(&(name.to_owned(), Lane::Task)) {
-        return number;
-    }
-    let number = sources.all.len() as u32;
-    sources
-        .numbers
-        .insert((name.to_owned(), Lane::Task), number);
-    sources.all.push(Arc::new(Source {
-        name: name.to_owned(),
-        lane: Lane::Task,
-        area,
-        kind: Kind::Work,
-    }));
-    number
 }
 
 /// When frames began and the server's ran, and how long the GPU took.

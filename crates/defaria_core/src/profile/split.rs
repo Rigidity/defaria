@@ -39,7 +39,7 @@ fn rank(whose: Whose, source: &Source, thread: u32) -> Option<u8> {
         // once its systems are done.
         (Whose::Client { .. }, Lane::Render, Kind::Work) => Some(1),
         (Whose::Client { .. }, Lane::Render, Kind::Runs) => Some(2),
-        (Whose::Client { .. }, Lane::Render, _) => Some(3),
+        (Whose::Client { .. }, Lane::Render, Kind::Waits | Kind::Sleeps) => Some(3),
         // Other apps' work that landed on the game's own thread while it
         // waited: it can't go on till that's done.
         (Whose::Client { thread: own }, Lane::Server | Lane::Task, _) => {
@@ -51,8 +51,9 @@ fn rank(whose: Whose, source: &Source, thread: u32) -> Option<u8> {
 }
 
 /// Divides the frame from `from` to `to` among `spans`: each moment goes to
-/// those running then that held it up first ([`rank`]), in equal parts, and
-/// of a thread's nested ones, to the innermost.
+/// those running then that held it up first ([`rank`]), in equal parts. Of a
+/// thread's nested ones it goes to the innermost, which holds the frame up
+/// as much as any it's in: a system waits for the tasks it runs.
 pub(super) fn split<'a>(
     whose: Whose,
     from: u64,
@@ -113,23 +114,38 @@ pub(super) fn split<'a>(
         if start >= end {
             return;
         }
-        let innermost = || (running.iter()).filter_map(|(_, spans)| Some(&ran[*spans.last()?]));
-        let Some(first) = innermost().map(|span| span.rank).min() else {
+        // Each thread's innermost, all it's in, and its rank.
+        let innermost = || {
+            (running.iter()).filter_map(|(_, spans)| {
+                let rank = spans.iter().map(|&span| ran[span].rank).min()?;
+                Some((&ran[*spans.last()?], spans, rank))
+            })
+        };
+        let Some(first) = innermost().map(|(.., rank)| rank).min() else {
             let window = end.saturating_sub(handed_over.max(start));
             areas[Area::Window as usize] += window as f64;
             areas[Area::Unknown as usize] += (end - start - window) as f64;
             return;
         };
-        let sharing = innermost().filter(|span| span.rank == first).count();
+        let sharing = innermost().filter(|&(.., rank)| rank == first).count();
         let part = (end - start) as f64 / sharing as f64;
-        for span in innermost().filter(|span| span.rank == first) {
+        for (span, stack, _) in innermost().filter(|&(.., rank)| rank == first) {
             let of = source(span.source);
             if of.kind == Kind::Sleeps {
                 slept += part;
                 continue;
             }
             let area = match (whose, of.lane) {
-                (Whose::Client { .. }, Lane::Server) => Area::Borrowed,
+                (Whose::Client { .. }, Lane::Server) => {
+                    // Stepped by the client itself, or only on its thread.
+                    let stepped =
+                        (stack.iter()).any(|&outer| source(ran[outer].source).area == Area::Server);
+                    if stepped {
+                        Area::Server
+                    } else {
+                        Area::Borrowed
+                    }
+                }
                 _ => of.area,
             };
             areas[area as usize] += part;
@@ -186,6 +202,9 @@ mod tests {
             (Lane::Extract, Area::Drawing, Kind::Work),
             (Lane::Server, Area::Fluids, Kind::Work),
             (Lane::Game, Area::Tools, Kind::Sleeps),
+            (Lane::Task, Area::Meshing, Kind::Work),
+            (Lane::Game, Area::Server, Kind::Work),
+            (Lane::Render, Area::Engine, Kind::Runs),
         ]
         .into_iter()
         .map(|(lane, area, kind)| Source {
@@ -240,6 +259,36 @@ mod tests {
         assert_eq!(
             areas(CLIENT, 10, &[(0, 10, 0, 1), (4, 10, 1, 1)]),
             [(Area::Meshing, 4.0), (Area::Interface, 6.0)]
+        );
+    }
+
+    /// What a system runs or waits for on its own thread holds the frame up
+    /// as the system does, whatever's drawn beside it.
+    #[test]
+    fn whats_in_a_system_counts_as_it_does() {
+        let drawing = (0, 10, 2, 1);
+        assert_eq!(
+            areas(CLIENT, 10, &[(0, 10, 0, 0), (1, 10, 7, 0), drawing]),
+            [(Area::Meshing, 10.0)]
+        );
+        assert_eq!(
+            areas(CLIENT, 10, &[(0, 10, 0, 0), (1, 10, 5, 0), drawing]),
+            [(Area::Meshing, 1.0), (Area::Borrowed, 9.0)]
+        );
+        // The server stepped in the client's frame.
+        assert_eq!(
+            areas(CLIENT, 10, &[(0, 10, 8, 0), (1, 10, 5, 0), drawing]),
+            [(Area::Server, 10.0)]
+        );
+        // What only runs others counts when none of them does.
+        assert_eq!(
+            areas(CLIENT, 10, &[(0, 10, 9, 1), (2, 5, 2, 2)]),
+            [(Area::Drawing, 3.0), (Area::Engine, 7.0)]
+        );
+        // A task on its own there holds it up too, but not one elsewhere.
+        assert_eq!(
+            areas(CLIENT, 10, &[(0, 4, 7, 0), (4, 10, 7, 1)]),
+            [(Area::Meshing, 4.0), (Area::Unknown, 6.0)]
         );
     }
 

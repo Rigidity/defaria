@@ -1,7 +1,7 @@
 # The frame profiler: F9 shows it, with the last frames' times, the slowest
 # and what they went on, and the server's ticks; a big change to the world
-# makes a slow one; the smallest interface; F8 saves a recording; and F9
-# puts it away. `profile` prints the same.
+# makes a slow one; F8 saves a recording; the small interface (which only
+# differs in a big frame: add --size 3840x2160); and F9 puts it away. `profile` prints the same.
 # Run: cargo headless scenarios/profiler.txt
 mods test-mods                          # the engine's test content
 wait 5
@@ -26,7 +26,7 @@ hold MouseLeft 1
 wait 3
 screenshot target/scenarios/profiler/2-settings.png
 wait 1
-cursor 180 438                          # Small
+cursor 258 438                          # Small
 wait 2
 hold MouseLeft 1
 wait 2
