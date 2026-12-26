@@ -9,8 +9,8 @@ use defaria_core::{
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     inventory::{Inventory, ItemStack},
-    mending::Damage,
-    mining::damage_share,
+    mending::{Damage, Mending},
+    mining::{FULL_DAMAGE, damage_share},
     save::{DataFolder, WorldFolder},
     streaming::StreamingSettings,
     testing::temp_folder,
@@ -141,21 +141,33 @@ fn players_share_a_blocks_damage() {
 fn players_see_a_block_mend() {
     let mut game = test_multiplayer(2);
     game.settle();
+    // A client's first script starts only once its fog has opened, however
+    // many frames that takes: get it over with before the block's hit, as
+    // they'd be part of what it mends for.
+    game.run(0, "wait 1");
     let stone = IVec3::new(64, 100, 88);
     let share = 60_000;
-    game.server
+    let Mending { delay, time } = fixture().mending().unwrap();
+    let mends_from = game
+        .server
         .world_mut()
-        .run_system_once(move |mut voxels: Voxels| {
+        .run_system_once(move |mut voxels: Voxels, time: Res<WorldTime>| {
             voxels.set(stone, block("stone"));
             voxels.set_damage(stone, [share, 0]);
+            time.ticks + delay
         })
         .unwrap();
+    // How far into its mending it is, in ticks, and what's left of it.
     let mut after = |seconds: u64| {
-        let mut time = game.server.world_mut().resource_mut::<WorldTime>();
-        time.ticks += seconds * 20;
+        let mut time_now = game.server.world_mut().resource_mut::<WorldTime>();
+        time_now.ticks += seconds * 20;
         // The clients hear the time each second.
         game.run(0, "wait 65");
+        let now = game.server.world().resource::<WorldTime>().ticks;
+        let mending = now.saturating_sub(mends_from);
+        let mended = mending.min(time) * u64::from(FULL_DAMAGE) / time;
         let [on_server, ..] = voxel(&mut game.server, stone).1;
+        assert_eq!(on_server, share.saturating_sub(mended as u16));
         for client in &mut game.clients {
             let [on_client, ..] = voxel(client, stone).1;
             // They're a few ticks apart, of 55 each.
@@ -164,12 +176,12 @@ fn players_see_a_block_mend() {
                 "{on_client} {on_server}"
             );
         }
-        on_server
+        (mending, on_server)
     };
-    assert_eq!(after(5), share);
-    let left = after(25);
-    assert!((30_000..45_000).contains(&left), "{left}");
-    assert_eq!(after(45), 0);
+    assert_eq!(after(5), (0, share));
+    let (mending, left) = after(25);
+    assert!((1..time).contains(&mending) && left > 0, "{mending} {left}");
+    assert_eq!(after(45).1, 0);
 }
 
 /// Mining switches to a tool that works for the player on the client too,
