@@ -28,6 +28,8 @@ pub mod fade;
 use fade::{Fade, FadedIn};
 
 use crate::{
+    fly_camera::EyeView,
+    fog::{ChunkFog, MIN_SCALE},
     meshing::{self, Meshed, ModelFaces},
     net::{FromServer, ServerConnection, ToServer},
     session::GameState,
@@ -61,6 +63,7 @@ impl Plugin for FarLandPlugin {
                 (
                     ask_for_distant_land,
                     receive_far_land,
+                    expire_tiles,
                     remesh_on_new_content,
                     show_far_meshes,
                     show_whole_columns,
@@ -101,7 +104,7 @@ struct AskedFor(Option<u8>);
 pub struct FarTiles(pub HashMap<Tile, Entity>);
 
 /// Tiles the server has dropped, still drawn until finer land covers
-/// them (so there's no hole while it comes), or until the world around
+/// them or fills the view up to the fog, or until the world around
 /// the player has settled (what replaces them has come) and
 /// [`RETIRE_SECONDS`] have passed, or [`MAX_RETIRE_SECONDS`]. Not on the
 /// way to another planet: nothing there replaces them.
@@ -448,6 +451,52 @@ fn show_far_meshes(
     }
 }
 
+/// Stop drawing dropped tiles before working out what they cover.
+fn expire_tiles(
+    mut commands: Commands,
+    mut retiring: ResMut<RetiringTiles>,
+    mut changes: ResMut<CoverageChanges>,
+    time: Res<Time>,
+    status: Option<Res<StreamingStatus>>,
+    fog: Option<Res<ChunkFog>>,
+    camera: Query<&GlobalTransform, With<EyeView>>,
+) {
+    if retiring.0.is_empty() {
+        return;
+    }
+    // After a jump a single coarse eighth can span more than the
+    // entire band of loaded chunks, so it will never be fully covered.
+    // Once the chunks fill the view, retire tiles reaching into it:
+    // anything missing beyond is in the fog. At minimum scale the fog
+    // can still reach past the chunks, and when open to distant land
+    // (ordinary flight) the view still depends on those tiles.
+    // Both fog and camera are from the last PostUpdate.
+    let view = fog
+        .filter(|fog| !fog.far && fog.target > MIN_SCALE)
+        .and_then(|fog| {
+            let eyes = camera.iter().next()?.translation().xz();
+            Some((eyes, fog.scale * fog.shape.sideways))
+        });
+    let now = time.elapsed_secs();
+    let settled = status.is_some_and(|status| status.settled);
+    retiring.0.retain(|tile, &mut (entity, since)| {
+        let waited = now - since;
+        let expired = waited > MAX_RETIRE_SECONDS || settled && waited > RETIRE_SECONDS;
+        if expired
+            || view.is_some_and(|(eyes, radius)| {
+                let min = tile.origin().xz().as_vec2();
+                let max = min + (tile.chunks() * CHUNK_SIZE as i32) as f32;
+                eyes.distance_squared(eyes.clamp(min, max)) <= radius * radius
+            })
+        {
+            changes.include(*tile);
+            commands.entity(entity).despawn();
+            return false;
+        }
+        true
+    });
+}
+
 /// Hides what finer land draws: each eighth of a tile that's split
 /// whose eighth is drawn finer, by a drawn chunk or a meshed finer tile;
 /// a whole tile once all its eighths are, and splits a whole one when
@@ -456,7 +505,6 @@ fn hide_covered_pieces(
     mut commands: Commands,
     tiles: Res<FarTiles>,
     mut retiring: ResMut<RetiringTiles>,
-    time: Res<Time>,
     map: Res<ChunkMap>,
     drawn: Query<(), With<Meshed>>,
     meshed: Query<(), (With<FarPieces>, Without<FarWaiting>)>,
@@ -473,7 +521,7 @@ fn hide_covered_pieces(
         Query<&FarTile, Changed<FarPieces>>,
         RemovedComponents<FarWaiting>,
     ),
-    (timer, status): (Option<Res<FarTaskTimer>>, Option<Res<StreamingStatus>>),
+    timer: Option<Res<FarTaskTimer>>,
     (fading, children, materials, material): (
         Query<&Fade>,
         Query<&Children>,
@@ -498,22 +546,6 @@ fn hide_covered_pieces(
         if let Ok((tile, ..)) = far.get(entity) {
             changes.include(tile.tile);
         }
-    }
-    // Dropped a while ago, with what replaces it come: gone, covered or
-    // not, before anything is worked out from it.
-    let now = time.elapsed_secs();
-    let settled = status.is_some_and(|status| status.settled);
-    let timed_out: Vec<(Tile, Entity)> = (retiring.0.iter())
-        .filter(|(_, (_, since))| {
-            let waited = now - since;
-            waited > MAX_RETIRE_SECONDS || settled && waited > RETIRE_SECONDS
-        })
-        .map(|(tile, (entity, _))| (*tile, *entity))
-        .collect();
-    for &(tile, entity) in &timed_out {
-        retiring.0.remove(&tile);
-        changes.include(tile);
-        commands.entity(entity).despawn();
     }
     let mut gone = Vec::new();
     // Each piece to show or not, and when what covers it started fading
@@ -1071,6 +1103,57 @@ mod tests {
         assert!(split(&app, fine));
         assert!(!visible(&app, fine, 0));
         assert!((1..8).all(|p| visible(&app, fine, p)));
+    }
+
+    /// While only the chunks are in view after a jump, even a tile
+    /// straddling their edge can go once they reach the fog. At the
+    /// minimum fog distance there may still be gaps in them.
+    #[test]
+    fn retiring_land_in_view_goes_once_the_chunks_fill_the_view() {
+        let mut app = app();
+        app.world_mut()
+            .spawn((EyeView, GlobalTransform::from_translation(Vec3::X)));
+        let near = Tile {
+            level: 5,
+            coord: IVec3::NEG_X,
+        };
+        let far = Tile {
+            level: 5,
+            coord: IVec3::X,
+        };
+        let terrain = terrain();
+        for tile in [near, far] {
+            send(
+                &mut app,
+                ServerMessage::FarColumn(vec![terrain.far_tile(tile)]),
+            );
+        }
+        mesh(&mut app);
+        let entity = tile_entity(&app, near).unwrap();
+        let beyond = tile_entity(&app, far).unwrap();
+        for tile in [near, far] {
+            send(&mut app, ServerMessage::FarDrop(tile));
+        }
+        app.insert_resource(ChunkFog {
+            far: true,
+            target: 1.0,
+            ..default()
+        });
+        app.update();
+        assert!(
+            app.world().get_entity(entity).is_ok(),
+            "still relying on distant land"
+        );
+        app.insert_resource(ChunkFog::default());
+        app.update();
+        assert!(app.world().get_entity(entity).is_ok(), "still loading");
+        app.world_mut().resource_mut::<ChunkFog>().target = 0.5;
+        app.update();
+        assert!(
+            app.world().get_entity(entity).is_err(),
+            "coarse land over drawn chunks"
+        );
+        assert!(app.world().get_entity(beyond).is_ok(), "outside the view");
     }
 
     /// A dropped tile is still drawn while what replaces it comes, and

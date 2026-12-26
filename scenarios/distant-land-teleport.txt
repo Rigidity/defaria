@@ -1,0 +1,18 @@
+# Run with --far 5 --radius 24 --server-thread. Look back down at land
+# that started in 32-block cells. Once the fog opens the hillside should
+# be ordinary blocks, even while the rest of the world streams in.
+camera 10000 70 0 0 -45
+wait 4
+settle
+wait 45
+time set noon
+weather clear 600
+wait 5
+timing
+tp 0 46 0
+wait 12
+screenshot target/scenarios/distant-land-teleport/arriving.png
+wait 138
+screenshot target/scenarios/distant-land-teleport/hillside.png
+wait 150
+timing
