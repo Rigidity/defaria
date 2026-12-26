@@ -782,32 +782,6 @@ impl Editor {
                 ));
             }
         }
-        // A key it renames (a food's stat) mustn't land on a key that's
-        // there already, which the rename would then fail on halfway.
-        for reference in uses.iter().filter(|u| u.key) {
-            let text = reference.renamed(new_name, &namespace);
-            let value = match self.docs.get(&reference.file) {
-                Some(doc) => doc.value.clone().ok(),
-                None => fs::read_to_string(self.project.path_of(&reference.file))
-                    .ok()
-                    .and_then(|text| Json::parse(&text).ok()),
-            };
-            let parent = &reference.path[..reference.path.len().saturating_sub(1)];
-            let taken = value
-                .as_ref()
-                .and_then(|value| value.at(parent))
-                .and_then(|parent| match parent {
-                    Json::Object(members) => Some(members.iter().any(|(k, _)| *k == text)),
-                    _ => None,
-                })
-                .unwrap_or(false);
-            if taken {
-                return Err(format!(
-                    "{} already has `{text}` beside `{}`: rename that first",
-                    reference.file, reference.text
-                ));
-            }
-        }
         // Other mods' patches of it move with it: each to its new name,
         // which mustn't be taken.
         let patch_moves: Vec<(FileRef, FileRef)> = uses
@@ -843,7 +817,12 @@ impl Editor {
                 .entry(reference.file.clone())
                 .or_insert_with(|| value.clone());
             if reference.key {
-                value.rename(&reference.path, &text)?;
+                value.rename(&reference.path, &text).map_err(|error| {
+                    format!(
+                        "{}: can't rename `{}`: {error}",
+                        reference.file, reference.text
+                    )
+                })?;
             } else {
                 value.set(&reference.path, Json::String(text))?;
             }
@@ -1458,6 +1437,29 @@ mod tests {
             error.contains("undo history") && error.contains("reopen"),
             "{error}"
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn fixing_a_draft_key_collision_keeps_the_rename_pending() {
+        let root = test_mods("rename-draft-key");
+        let mut editor = Editor::new(Project::scan(&root));
+        let ration = FileRef::new("fixture", "items/ration.json5");
+        editor.open(&ration).unwrap();
+        let doc = editor.current().unwrap();
+        let both = "{food:{feeds:{hunger:1, /* new */ appetite:2}}}";
+        doc.type_json(both[..both.len() - 1].into(), 0.0);
+        assert!(doc.undo());
+        editor
+            .rename(&FileRef::new("fixture", "stats/hunger.json5"), "appetite")
+            .unwrap();
+        assert!(editor.redo());
+        editor.current().unwrap().type_json(both.into(), 1.0);
+        assert_eq!(editor.docs[&ration].text(), both);
+        assert!(editor.save(&ration).is_err());
+        let doc = editor.current().unwrap();
+        doc.type_json(both.replace("appetite:2", ""), 2.0);
+        assert_eq!(doc.text(), "{food:{feeds:{appetite:1, /* new */ }}}");
         fs::remove_dir_all(root).unwrap();
     }
 

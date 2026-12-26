@@ -304,8 +304,14 @@ fn render(
                 out.push_str(newline);
                 line_comment = false;
             }
+            let start = out.len();
             for fragment in [p.lead, p.colon, p.body, p.before_comma, p.trail] {
                 keep_comments(out, fragment, newline);
+            }
+            // The following entry often supplies its own newline.
+            if out[start..].ends_with(newline) {
+                out.truncate(out.len() - newline.len());
+                line_comment = true;
             }
             removed.next();
         }
@@ -328,6 +334,15 @@ fn render(
         let comma = i + 1 < after.len() || trailing;
         if let Some(j) = indices[i] {
             let p = &parts[j];
+            // Keep a note at the very start of a list from becoming
+            // the preceding row's trailing comment on a later move.
+            if i > 0
+                && j == 0
+                && p.lead.contains(EOL)
+                && p.lead.trim_start_matches(horizontal).starts_with('/')
+            {
+                out.push_str(newline);
+            }
             // The first row of an inline list has no separator. When it
             // moves, borrow the space from the destination position.
             if i != j
@@ -362,7 +377,7 @@ fn render(
                 out.push(',');
             }
             out.push_str(p.trail);
-            line_comment = !p.trail.is_empty();
+            line_comment = !p.trail.is_empty() && (i + 1 < after.len() || j + 1 != parts.len());
         } else {
             if let Some(indent) = indent {
                 out.push_str(newline);
@@ -498,6 +513,15 @@ mod tests {
 
     #[test]
     fn deleting_a_row_keeps_other_gaps() {
+        let middle = RowEdit {
+            list: vec![],
+            from: 1,
+            to: None,
+        };
+        assert_eq!(
+            edit("[1,\n 2, // note\n 3]", "[1,3]", Some(middle)),
+            "[1, // note\n 3]"
+        );
         let remove = RowEdit {
             list: vec![],
             from: 0,
@@ -507,6 +531,21 @@ mod tests {
             edit("[1, 2,   3, 4]", "[2,3,4]", Some(remove)),
             "[2,   3, 4]"
         );
+    }
+
+    #[test]
+    fn notes_at_the_edges_of_a_collection_stay_in_place() {
+        assert_eq!(edit("{a:1, /* end */}", "{a:2}", None), "{a:2, /* end */}");
+        let swap = || {
+            Some(RowEdit {
+                list: vec![],
+                from: 0,
+                to: Some(1),
+            })
+        };
+        let moved = edit("[// one\n 1, 2]", "[2,1]", swap());
+        let again = edit(&moved, "[1,2]", swap());
+        assert!(again.contains("// one\n 1"), "{again}");
     }
 
     #[test]
