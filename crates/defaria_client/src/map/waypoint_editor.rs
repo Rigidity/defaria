@@ -39,7 +39,7 @@ const SWATCH: f32 = 36.0;
 const SWATCH_GAP: f32 = 4.0;
 
 /// The editor's root; despawning it closes it.
-#[derive(Component, Reflect, Debug, Clone, Copy)]
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 #[require(UiScreen, OverOtherScreens)]
 pub struct WaypointEditor {

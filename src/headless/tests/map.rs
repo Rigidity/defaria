@@ -290,6 +290,49 @@ fn the_map_screen_is_dragged_and_zoomed() {
     assert_eq!(view(&mut app), None);
 }
 
+/// WASD and the arrows move the map while they're held, and not the player,
+/// nor the map while a waypoint's named.
+#[test]
+fn the_keys_move_the_map_screen() {
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    settle(&mut app);
+    let center = |app: &mut App| {
+        let mut views = (app.world_mut()).query_filtered::<&MapView, With<MapCanvas>>();
+        views.single(app.world()).unwrap().center
+    };
+    let feet = |app: &mut App| {
+        let mut body = app.world_mut().query_filtered::<&Body, With<LocalPlayer>>();
+        body.single(app.world()).unwrap().position
+    };
+    run_more(
+        &mut app,
+        "camera 40.5 90 -12.5 0 0\nhold MouseLeft 1\nwait 2\nhold KeyM 1\nwait 5",
+    );
+    let (opened, stood) = (center(&mut app), feet(&mut app));
+    run_more(&mut app, "hold KeyD 30\nwait 2");
+    let east = center(&mut app);
+    assert!(east.x > opened.x + 50.0, "{opened} to {east}");
+    assert_eq!(east.y, opened.y);
+    run_more(&mut app, "hold ArrowLeft 30\nwait 2");
+    assert!(center(&mut app).abs_diff_eq(opened, 0.1));
+    assert_eq!(feet(&mut app), stood);
+
+    // A place marked, and its name typed: the map stays, and so do the
+    // letters.
+    run_more(
+        &mut app,
+        "cursor 500 300\nwait 2\nhold MouseLeft 1\nwait 3\ntype wasd\n\
+         hold KeyW 10\nhold ArrowLeft 10\nwait 2",
+    );
+    let before = center(&mut app);
+    assert!(before.abs_diff_eq(opened, 0.1));
+    run_more(&mut app, "hold Enter 1\nwait 3");
+    let named = app.world().resource::<Waypoints>();
+    assert_eq!(named.iter().next().unwrap().1.name, "wasd");
+    run_more(&mut app, "hold KeyW 10\nwait 2");
+    assert!(center(&mut app).y < before.y);
+}
+
 /// Where the interface is two of the window's pixels to each of its own,
 /// the land still goes with the pointer, and a waypoint in the world is
 /// still over its place.

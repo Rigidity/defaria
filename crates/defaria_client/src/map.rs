@@ -126,6 +126,7 @@ impl Plugin for MapPlugin {
                     explore::explore.run_if(chunks_are_the_maps),
                     distant::map_distant_land,
                     screen::toggle_map.run_if(not(typing)),
+                    screen::move_with_the_keys.run_if(not(typing)),
                     waypoint_editor::mark_where_the_player_is
                         .run_if(playing)
                         .run_if(not(typing)),
