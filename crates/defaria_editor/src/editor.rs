@@ -1482,6 +1482,26 @@ mod tests {
     }
 
     #[test]
+    fn a_patch_that_would_break_the_starter_stops_creation() {
+        let root = scratch("patched-starter");
+        let patcher = root.join("patcher");
+        fs::create_dir_all(patcher.join("patches/demo/stats")).unwrap();
+        fs::write(
+            patcher.join(MANIFEST),
+            "{id:'patcher',name:'Patcher',dependencies:['demo']}",
+        )
+        .unwrap();
+        fs::write(patcher.join("patches/demo/stats/example.json5"), "{max:0}").unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        let error = editor
+            .create("demo", DefKind::Stats, "example")
+            .unwrap_err();
+        assert!(error.contains("max"), "{error}");
+        assert!(!root.join("demo/stats/example.json5").exists());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn starters_only_use_their_own_mod_and_declared_dependencies() {
         let root = scratch("starter-refs");
         let other = root.join("another");
@@ -1489,6 +1509,11 @@ mod tests {
         fs::write(other.join(MANIFEST), "{id:'another',name:'Another'}").unwrap();
         let mut editor = Editor::new(Project::scan(&root));
         editor.create_image("another", "outside", 1).unwrap();
+        fs::copy(
+            other.join("images/outside.png"),
+            other.join("images/Export.png"),
+        )
+        .unwrap();
         assert!(editor.create("demo", DefKind::Textures, "example").is_err());
         fs::write(
             root.join("demo").join(MANIFEST),

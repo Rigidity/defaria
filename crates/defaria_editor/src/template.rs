@@ -1,7 +1,7 @@
 //! Starting definitions. A schema describes a field's type, but cannot
 //! tell us which models, items or pairs of fluids the mods provide.
 
-use defaria_core::content::{Content, DefKind, HAND, load, title_case};
+use defaria_core::content::{Content, DefKind, HAND, check_name, load, shaped_parts, title_case};
 use serde_json::json;
 
 use crate::{
@@ -41,6 +41,19 @@ pub fn starter(project: &Project, file: &FileRef, kind: DefKind) -> Result<Strin
     Ok(text)
 }
 
+// A shape can pick up blocks from unrelated mods by tag. Both halves
+// of its id must be available when only the dependencies are installed.
+fn available(id: &str, module: &str, dependencies: &[String]) -> bool {
+    let allowed = |name: &str| {
+        name.split_once(':')
+            .is_some_and(|(owner, _)| owner == module || dependencies.iter().any(|d| d == owner))
+    };
+    match shaped_parts(id) {
+        Some((shape, block)) => allowed(shape) && allowed(block),
+        None => allowed(id),
+    }
+}
+
 fn definition(
     content: &Content,
     manifest: &defaria_core::content::schema::Manifest,
@@ -50,12 +63,7 @@ fn definition(
     use DefKind::*;
     let title = title_case(name);
     let module = manifest.id.as_str();
-    // A mod must keep working when unrelated mods are uninstalled.
-    let allowed = |id: &str| {
-        id.split_once(':').is_some_and(|(owner, _)| {
-            owner == module || manifest.dependencies.iter().any(|d| d == owner)
-        })
-    };
+    let allowed = |id: &str| available(id, module, &manifest.dependencies);
     let prefix = format!("{module}:");
     let local = |id: &str| id.strip_prefix(&prefix).unwrap_or(id).to_owned();
     let solid = || {
@@ -116,6 +124,7 @@ fn definition(
                 }) && let Some(id) = path
                     .strip_prefix("images/")
                     .and_then(|s| s.strip_suffix(".png"))
+                    && check_name(id).is_ok()
                 {
                     return Ok(local(&format!("{}:{id}", source.manifest.id)));
                 }
@@ -224,4 +233,18 @@ fn definition(
         Clues => json!({"title":title}),
     };
     Ok(Json::from_serde(&starter))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_local_shape_matching_an_unrelated_mod_by_tag_is_not_a_starter() {
+        let id = "demo:cut(other:rock)";
+        assert!(!available(id, "demo", &[]));
+        assert!(!available(id, "other", &[]));
+        assert!(available(id, "demo", &["other".into()]));
+        assert!(available("demo:cut(demo:rock)", "demo", &[]));
+    }
 }
