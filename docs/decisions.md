@@ -5703,8 +5703,9 @@ Shortcuts to revisit:
 ## The hand is drawn close, inside the body, not in a pass of its own (2026-12-01)
 
 **What we did.** The first-person hand and what it holds (`hand`) are
-children of the view, drawn by the same camera as the world, but small
-and close: everything within `hand::MAX_REACH` (0.17 blocks) of the
+drawn by the same camera as the world, but small and close, and from the
+eyes rather than from where they are in the world (`hand/material.rs`; see
+"Physics is precise far away, but drawing isn't"): everything within `hand::MAX_REACH` (0.17 blocks) of the
 eyes, which is inside the player's own body: the body reaches 0.18 above
 the eyes standing (0.2 swimming flat) and 0.3 to each side, and keeps
 walls and ceilings that far away, so the hand never reaches into one. A
@@ -5722,8 +5723,9 @@ the hand is inside them like the eyes. Another mod's player can't swing or
 hold things differently, and boxes have no texture.
 
 **What should replace it.** A second camera drawing only the hand over
-the world with its own depth and fixed field of view, if the hand needs
-to reach further or look the same at every field of view. The
+the world with its own depth, if the hand needs to reach further. A
+projection of its own in the hand's shader, if it should look the same at
+every field of view. The
 pose as part of the `look`, once a second player needs its own; a textured
 model for the hand, once there's art for one.
 

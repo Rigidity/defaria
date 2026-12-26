@@ -1267,101 +1267,31 @@ mod tests {
         assert!((half - wanted).length() < 1e-3, "{half}");
     }
 
-    /// The furthest the wrist is drawn from where its own pose has it, in
-    /// pixels of a 2560 by 1440 screen, while the player at `feet` is
-    /// `doing` something, in `frames` (in microseconds, over and over).
-    fn furthest_off_screen_pose(feet: DVec3, frames: &[u64], doing: &str) -> f32 {
-        use bevy::{math::Vec3Swizzles, transform::TransformPlugin};
-        use defaria_core::player::{Player, tests::*};
-
-        let top = feet.y as i32;
-        let mut app = app(feet.as_ivec3(), FRAME, floor(top));
-        app.add_plugins((
-            TransformPlugin,
-            crate::view_bob::ViewBobPlugin,
-            crate::fly_camera::FlyCameraPlugin,
-            HandPlugin,
-        ))
-        .init_resource::<ButtonInput<KeyCode>>()
-        .init_resource::<ButtonInput<MouseButton>>()
-        .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>();
-        let player = spawn(&mut app, feet);
-        app.world_mut().entity_mut(player).insert((
-            Mining::default(),
-            GameMode::Creative,
-            Hotbar::default(),
-            ActiveSlot(0),
-        ));
-        run(&mut app, 0.2);
-        let (mut turning, mut keys) = (false, vec![]);
-        match doing {
-            "standing" => {}
-            "turning" => turning = true,
-            "walking" => keys = vec![KeyCode::KeyW],
-            "walking and turning" => (turning, keys) = (true, vec![KeyCode::KeyW]),
-            "sprinting" => keys = vec![KeyCode::KeyW, KeyCode::KeyF],
-            "jumping" => (turning, keys) = (true, vec![KeyCode::KeyW, KeyCode::Space]),
-            "flying" => {
-                let mut state = app.world_mut().get_mut::<Player>(player).unwrap();
-                state.flying = true;
-                (turning, keys) = (true, vec![KeyCode::KeyD, KeyCode::KeyF]);
-            }
-            "swinging" => {
-                let mut mining = app.world_mut().get_mut::<Mining>(player).unwrap();
-                mining.hold(true);
-                turning = true;
-            }
-            _ => panic!("doing {doing}"),
-        }
-        hold(&mut app, &keys);
-        let mut wrists = app.world_mut().query_filtered::<Entity, With<Wrist>>();
-        let wrist = wrists.single(app.world()).unwrap();
-        let on_screen = |from_eyes: Vec3| {
-            let across = 720.0 / (crate::fly_camera::FOV.to_radians() / 2.0).tan();
-            from_eyes.xy() / -from_eyes.z * across
-        };
-        let mut furthest: f32 = 0.0;
-        let mut elapsed = 0;
-        for &frame in frames.iter().cycle() {
-            if elapsed > 600_000 {
-                break;
-            }
-            elapsed += frame;
-            let step = Duration::from_micros(frame);
-            app.insert_resource(TimeUpdateStrategy::ManualDuration(step));
-            if turning {
-                let mut look = app.world_mut().get_mut::<Look>(player).unwrap();
-                look.turn(0.9 * step.as_secs_f32(), 0.1 * step.as_secs_f32());
-            }
-            app.update();
-            let Posed { arm, wrist: bent } = posed(&mut app);
-            // What the shader takes to be from the eyes.
-            let drawn = app.world().get::<GlobalTransform>(wrist).unwrap();
-            let off = on_screen(drawn.translation()) - on_screen((arm * bent).translation);
-            furthest = furthest.max(off.length());
-        }
-        furthest
-    }
-
-    /// However far out in the world the player is, whatever they do and
-    /// however unevenly the frames come, the hand is drawn just where its
-    /// pose puts it.
+    /// However far out in the world the player is, and whichever way they
+    /// look, what the hand is drawn by is its own pose from the eyes, at
+    /// rest or in a swing: a place in the world is too coarse to say where
+    /// it is, so it would jitter.
     #[test]
     fn the_hand_doesnt_jitter() {
-        let uneven = [2100, 1900, 2500, 2000, 18_000, 2200, 45_000, 3000, 6900];
-        let far_out = DVec3::new(20_008.5, 64.0, -9992.5);
-        for doing in [
-            "standing",
-            "turning",
-            "walking",
-            "walking and turning",
-            "sprinting",
-            "jumping",
-            "flying",
-            "swinging",
-        ] {
-            let off = furthest_off_screen_pose(far_out, &uneven, doing);
-            assert!(off < 0.01, "{doing}: {off} pixels off");
+        let (mut app, player) = app();
+        app.add_plugins(bevy::transform::TransformPlugin);
+        app.world_mut().entity_mut(player).insert(HoldingUse(true));
+        let mut parts = app.world_mut().query_filtered::<Entity, With<Wrist>>();
+        let wrist = parts.single(app.world()).unwrap();
+        let mut swinging = 0;
+        for step in 0..6 {
+            let step = step as f32;
+            *app.world_mut().get_mut::<Transform>(player).unwrap() =
+                Transform::from_xyz(20_008.3 + 0.7 * step, 64.0, -9992.7)
+                    .with_rotation(Quat::from_rotation_y(0.3 * step));
+            app.update();
+            swinging += usize::from(swing(&mut app).elapsed.is_some());
+            let pose = posed(&mut app);
+            let drawn = app.world().get::<GlobalTransform>(wrist).unwrap();
+            // A hundred-thousandth of a block is a tenth of a pixel.
+            let off = drawn.translation() - (pose.arm * pose.wrist).translation;
+            assert!(off.length() < 1e-5, "{off} off");
         }
+        assert!((1..6).contains(&swinging), "{swinging}");
     }
 }

@@ -120,4 +120,17 @@ mod tests {
         let hand = HandMaterial::new(LinearRgba::WHITE, None, AlphaMode::Blend);
         assert!(hand.depth_bias() > 2.0 * furthest);
     }
+
+    /// Cut-out things are cut out by the shader, and only they are.
+    #[test]
+    fn the_shader_cuts_out_what_the_alpha_mode_says() {
+        for (alpha_mode, cutoff) in [
+            (AlphaMode::Mask(0.5), 0.5),
+            (AlphaMode::Blend, 0.0),
+            (AlphaMode::Opaque, 0.0),
+        ] {
+            let material = HandMaterial::new(LinearRgba::WHITE, None, alpha_mode);
+            assert_eq!(material.cutoff, cutoff, "{alpha_mode:?}");
+        }
+    }
 }
