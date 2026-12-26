@@ -140,6 +140,16 @@ exec /bin/cp "$@"
         self.invoke()
         self.assertEqual((self.target / DEP).read_text(), "original")
 
+    def test_retry_cleans_abandoned_worktree_copy(self):
+        self.invoke(save=True)
+        path = self.fake_tool("cp", '[ "$2" = --version ] && exit 1\n'
+                              '/bin/cp "$@" || exit 1\nkill -KILL "$PPID"\n')
+        self.invoke(fail=True, PATH=path)
+        self.assertFalse((self.target / "debug").exists())
+        self.invoke()
+        self.assertEqual((self.target / DEP).read_text(), "original")
+        self.assertFalse(list(self.target.glob(".defaria-seed.*")))
+
     def test_failed_dependency_batch(self):
         self.invoke(save=True)
         write(self.source / DEP, "updated")
@@ -225,19 +235,30 @@ exec /bin/cp "$@"
 
     @unittest.skipUnless(sys.platform == "darwin", "requires macOS tools")
     def test_dylib_is_local_and_signed_before_publication(self):
+        # Only the profile's incremental directory is excluded from discovery.
+        self.target = self.root / "incremental/target"
+        (self.root / "worktree").rename(self.target.parent)
         lib = Path("debug/libexample.dylib")
         subprocess.run(["cc", "-dynamiclib", "-Wl,-headerpad_max_install_names",
                         "-x", "c", "-", "-o", self.source / lib],
                        input=b"int example(void) {return 0;}", check=True)
+        nested = Path("debug/build/example/hash/out") / lib.name
+        (self.source / nested).parent.mkdir(parents=True)
+        shutil.copy2(self.source / lib, self.source / nested)
         self.invoke(save=True)
         self.invoke(fail=True, PATH=self.fake_tool("codesign", "exit 1\n"))
         self.assertFalse((self.target / "debug").exists())
-        self.invoke()
-        for root, expected in ((self.seed, self.source), (self.target, self.target)):
-            name = subprocess.check_output(["otool", "-D", root / lib], text=True)
-            self.assertEqual(name.splitlines()[1], str(expected / lib))
-            self.assertEqual((root / lib).stat().st_mtime_ns, (self.source / lib).stat().st_mtime_ns)
-        subprocess.run(["codesign", "--verify", self.target / lib], check=True)
+        for repair in (False, True):
+            if repair:
+                shutil.copy2(self.source / lib, self.target / nested)
+            self.invoke()
+            for path in (lib, nested):
+                installed = self.target / path
+                name = subprocess.check_output(["otool", "-D", installed], text=True)
+                self.assertEqual(name.splitlines()[1], str(installed))
+                self.assertEqual(installed.stat().st_mtime_ns, (self.source / lib).stat().st_mtime_ns)
+                subprocess.run(["codesign", "--verify", installed], check=True)
+                self.assertEqual((self.seed / path).read_bytes(), (self.source / lib).read_bytes())
 
     def test_reject_shared_directories_and_links(self):
         self.invoke(fail=True, CARGO_TARGET_DIR=self.source)

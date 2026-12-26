@@ -121,8 +121,8 @@ linked_dylibs() {
         [ ! -L "${profile%/}" ] || continue
         for linked in "$profile"*.dylib; do
             [ -e "$linked" ] || continue
-            find "$profile" -type f -name "$(basename "$linked")" \
-                -not -path '*/incremental/*' || return 1
+            find "$profile" -type d -name incremental -prune -o \
+                -type f -name "$(basename "$linked")" -print || return 1
         done
     done
 }
@@ -180,18 +180,33 @@ check_seed() {
     done
 }
 
-# The save stage is named for the seed so the next invocation can recover
-# even if a hard kill prevented the EXIT trap between the two renames.
-finish_save() {
-    if [ -d "$saving/old" ] && [ ! -e "$seed" ]; then
-        mv "$saving/old" "$seed" || exit 1
+# Both stages live on the destination filesystem. A stable name and the
+# directory lock let the next invocation finish cleanup even after SIGKILL.
+finish_stage() {
+    if [ "$stage" = "$saving" ] && [ -d "$stage/old" ] && [ ! -e "$seed" ]; then
+        mv "$stage/old" "$seed" || exit 1
     fi
-    rm -rf "$saving/old" "$saving/new"
-    rm -f "$saving/.in-progress"
-    rmdir "$saving"
+    rm -rf "$stage/old" "$stage/new"
+    rm -f "$stage/.in-progress"
+    rmdir "$stage"
+}
+
+recover_stage() {
+    stage=$1
+    if [ ! -L "$stage" ] && [ -f "$stage/.in-progress" ]; then
+        finish_stage
+    fi
 }
 
 stage_copy() {
+    # A kill just before creating or just after removing the marker leaves
+    # an empty directory. Never take over a nonempty unmarked directory.
+    if [ -d "$stage" ]; then
+        rmdir "$stage"
+    fi
+    mkdir -m 700 "$stage"
+    trap finish_stage EXIT
+    touch "$stage/.in-progress"
     new=$stage/new
     if [ -d "$seed" ]; then
         copy "$seed" "$new"
@@ -206,15 +221,6 @@ save() {
         echo "seed-worktree-target: $target doesn't exist; build first" >&2
         exit 1
     fi
-    stage=$saving
-    # A kill just before creating or just after removing the marker leaves
-    # an empty directory. Never take over a nonempty unmarked directory.
-    if [ -d "$stage" ]; then
-        rmdir "$stage"
-    fi
-    mkdir -m 700 "$stage"
-    trap finish_save EXIT
-    touch "$stage/.in-progress"
     stage_copy
     [ -f "$target/CACHEDIR.TAG" ] && copy "$target/CACHEDIR.TAG" "$new/"
     # Only profile directories: screenshots and scenario output stay behind.
@@ -254,14 +260,15 @@ save() {
 }
 
 seed_here() {
+    mkdir -p "$target"
+    exec 8< "$target"
+    python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)'
+    recover_stage "$target/.defaria-seed.restore"
     if [ -d "$target/debug" ]; then
         own_dylibs "$target"
         echo "seed-worktree-target: $target/debug already exists, skipping"
         exit 0
     fi
-    mkdir -p "$target"
-    stage=$(mktemp -d "$target/.defaria-seed.XXXXXXXX")
-    trap 'rm -rf "$stage"' EXIT
     stage_copy
     remove_game_artifacts "$new"
     own_dylibs "$new"
@@ -298,9 +305,7 @@ if [ -d "$parent" ]; then
 fcntl.flock(9, fcntl.LOCK_EX if sys.argv[1] else fcntl.LOCK_SH)
 if not sys.argv[1] and os.path.exists(sys.argv[2]):
     fcntl.flock(9, fcntl.LOCK_EX)' "${1-}" "$saving"
-    if [ ! -L "$saving" ] && [ -f "$saving/.in-progress" ]; then
-        finish_save
-    fi
+    recover_stage "$saving"
 fi
 
 trap 'exit 1' HUP INT TERM
