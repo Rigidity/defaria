@@ -9,9 +9,14 @@
 //! by block light's rules, a box of [`Reach`] the shader reads, so it
 //! stops at walls (and the covered sides of blocks that aren't whole, such
 //! as slabs), is dimmed by water and goes around corners. That's spread
-//! again only when the light moves into another voxel, its levels change
-//! or the chunks around it do. Faces turned away from a light don't get
-//! it.
+//! again whenever the light moves, its levels change or the chunks around
+//! it do. Faces turned away from a light don't get it.
+//!
+//! A moving light is spread on a task, so it costs the frame next to
+//! nothing: what one frame starts, the next one shows. Only that is a
+//! frame old. The light itself is drawn where it is, so it doesn't lag
+//! behind its player. What would show for that frame, such as a block
+//! broken beside it, is waited for ([`Kept::refresh`]).
 //!
 //! Only the [`MAX_DYNAMIC_LIGHTS`] nearest the camera are drawn.
 //!
@@ -23,12 +28,17 @@
 
 pub(crate) mod reach;
 
+use std::sync::Arc;
+
 use bevy::{
-    asset::RenderAssetUsages, platform::collections::HashMap, prelude::*,
+    asset::RenderAssetUsages,
+    platform::collections::HashMap,
+    prelude::*,
     render::storage::ShaderBuffer,
+    tasks::{ComputeTaskPool, Task},
 };
 
-use reach::{REACH_CENTRE, REACH_SIZE, Reach, spread};
+use reach::{MOVED, PARTS, REACH_CENTRE, REACH_SIZE, Reach, in_parts, spread};
 
 use crate::{
     fly_camera::EyeView,
@@ -36,7 +46,7 @@ use crate::{
     voxel_material::{BlockMaterial, GpuDynamicLight, Lighting, MAX_DYNAMIC_LIGHTS},
 };
 use defaria_core::{
-    content::Content,
+    content::{BlockState, Content},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar, item_light},
     inventory::Inventory,
@@ -44,7 +54,7 @@ use defaria_core::{
     player::{EYE_HEIGHT, LocalPlayer, Player, SIZE},
     replication::HandLight,
     streaming::StreamingSettings,
-    world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
+    world::{CHUNK_SIZE, Chunk, ChunkArray, ChunkCoord, ChunkMap},
 };
 
 pub struct DynamicLightPlugin;
@@ -208,16 +218,26 @@ pub fn held_light(levels: Vec3) -> impl Bundle {
     )
 }
 
-/// A light's [`Reach`] as last spread, and what it was spread from, so
-/// it's spread again only when one of those changes.
-#[derive(Debug)]
-struct Spread {
-    voxel: IVec3,
+/// What a light is spread from: while it's the same, so is its reach.
+#[derive(Debug, Clone, PartialEq)]
+struct Basis {
+    /// Where it is, in parts of a block ([`in_parts`]).
+    at: IVec3,
     /// Its brightest channel's level, rounded up.
     levels: u8,
     /// The chunk entities its box covers, in order (none for one not
     /// loaded).
     chunks: Vec<Option<Entity>>,
+}
+
+/// A light's [`Reach`] as last spread, and what's kept to spread it again.
+#[derive(Debug)]
+struct Spread {
+    /// What it was last spread from, or is being.
+    basis: Basis,
+    voxels: Arc<Voxels>,
+    /// The spread from `basis`, until it's in `reach`.
+    task: Option<Task<Reach>>,
     reach: Reach,
     /// Changes each time the reach does, so the buffer is rebuilt only
     /// then.
@@ -229,7 +249,7 @@ struct Spread {
 /// holds, and the lighting the other does.
 #[derive(Default)]
 struct Kept {
-    table: Option<LightTable>,
+    table: Option<Arc<LightTable>>,
     spreads: HashMap<Entity, Spread>,
     generation: u64,
     in_buffer: Vec<u64>,
@@ -237,10 +257,18 @@ struct Kept {
 }
 
 impl Kept {
-    /// Brings the spreads of the `drawn` lights up to date, spreading again
-    /// each one that's moved into another voxel, changed its levels, or
-    /// whose box covers a chunk that changed, loaded or went; and forgets
-    /// the rest. All of them when the content (so the light rules) changed.
+    /// Brings the spreads of the `drawn` lights up to date, and forgets the
+    /// rest. First those the last frame started are taken; they've had a
+    /// frame, so there's seldom any wait. Then each light that's moved,
+    /// changed its levels, or whose box covers a chunk that changed, loaded
+    /// or went is spread again, for the next frame to take.
+    ///
+    /// Until then a light is drawn where it is now with the reach of where
+    /// it was, which nobody sees after a step. It's waited for where they
+    /// would: a light that's new, brighter or [`MOVED`] too far would show
+    /// dark edges, and one beside a block that changed would leave what
+    /// that uncovered dark for a frame. All of them are new when the content
+    /// (so the light rules) changed.
     fn refresh(
         &mut self,
         drawn: &[(Entity, DynamicLight, Vec3)],
@@ -248,50 +276,96 @@ impl Kept {
         map: &ChunkMap,
         chunks: &Query<Ref<Chunk>>,
     ) {
-        if content.is_changed() || self.table.is_none() {
-            self.table = Some(LightTable::new(content));
+        if content.is_changed() {
+            self.table = None;
             self.spreads.clear();
         }
-        let table = self.table.as_ref().unwrap();
+        let table = self
+            .table
+            .get_or_insert_with(|| Arc::new(LightTable::new(content)))
+            .clone();
         self.spreads
             .retain(|entity, _| drawn.iter().any(|(e, ..)| e == entity));
+        self.take(|_| true);
+        let mut wanted_now = Vec::new();
         for (entity, light, position) in drawn {
-            let voxel = position.floor().as_ivec3();
+            let at = in_parts(*position);
+            let voxel = at.div_euclid(IVec3::splat(PARTS));
             let levels = light.levels.max_element().clamp(0.0, 255.0).ceil() as u8;
-            let covered = box_chunks(map, voxel);
-            let kept = self.spreads.get(entity);
-            let current = kept.is_some_and(|spread| {
-                spread.voxel == voxel
-                    && spread.levels == levels
-                    && spread.chunks == covered
-                    && covered
-                        .iter()
-                        .flatten()
-                        .all(|&chunk| chunks.get(chunk).is_ok_and(|chunk| !chunk.is_changed()))
-            });
-            if current {
-                continue;
-            }
-            let reach = spread(table, voxel, f32::from(levels), voxel_reader(map, chunks));
-            // A change that left the reach as it was (water moving far off
-            // in a chunk it covers) needn't upload it again.
-            let generation = match kept {
-                Some(spread) if spread.reach == reach => spread.generation,
-                _ => {
-                    self.generation += 1;
-                    self.generation
-                }
+            let basis = Basis {
+                at,
+                levels,
+                chunks: box_chunks(map, voxel),
             };
+            let changed = basis
+                .chunks
+                .iter()
+                .flatten()
+                .any(|&chunk| chunks.get(chunk).is_ok_and(|chunk| chunk.is_changed()));
+            let kept = self.spreads.remove(entity);
+            let (kept, now) = match kept {
+                Some(kept) if kept.basis == basis && !changed => {
+                    self.spreads.insert(*entity, kept);
+                    continue;
+                }
+                Some(kept) => {
+                    let moved = (at - kept.basis.at).as_vec3().length() / PARTS as f32;
+                    let now = changed || kept.basis.levels != levels || moved > MOVED;
+                    (Some(kept), now)
+                }
+                None => (None, true),
+            };
+            let voxels = match &kept {
+                Some(kept) if kept.basis.chunks == basis.chunks && !changed => kept.voxels.clone(),
+                _ => Arc::new(Voxels::around(voxel, &basis.chunks, chunks)),
+            };
+            let task = ComputeTaskPool::get().spawn({
+                let (table, voxels) = (table.clone(), voxels.clone());
+                async move { spread(&table, at, f32::from(levels), |pos| voxels.at(pos)) }
+            });
+            let (reach, generation) = kept.map_or_else(
+                || (Reach::dark(voxel), 0),
+                |kept| (kept.reach, kept.generation),
+            );
             self.spreads.insert(
                 *entity,
                 Spread {
-                    voxel,
-                    levels,
-                    chunks: covered,
+                    basis,
+                    voxels,
+                    task: Some(task),
                     reach,
                     generation,
                 },
             );
+            if now {
+                wanted_now.push(*entity);
+            }
+        }
+        self.take(|entity| wanted_now.contains(&entity));
+    }
+
+    /// Takes the reaches being spread for the lights that are `wanted`,
+    /// helping with the pool's work until they're done.
+    fn take(&mut self, wanted: impl Fn(Entity) -> bool) {
+        let (spreads, tasks): (Vec<_>, Vec<_>) = self
+            .spreads
+            .iter_mut()
+            .filter(|(entity, _)| wanted(**entity))
+            .filter_map(|(_, spread)| spread.task.take().map(|task| (spread, task)))
+            .unzip();
+        let reaches = ComputeTaskPool::get().scope(|scope| {
+            for task in tasks {
+                scope.spawn(task);
+            }
+        });
+        for (spread, reach) in spreads.into_iter().zip(reaches) {
+            // One that came out as it was (a light moving in the open, or
+            // water far off in a chunk it covers) needn't be uploaded again.
+            if spread.generation == 0 || spread.reach != reach {
+                self.generation += 1;
+                spread.generation = self.generation;
+                spread.reach = reach;
+            }
         }
     }
 }
@@ -374,13 +448,17 @@ fn reach_bytes(spreads: &[&Spread]) -> Vec<u8> {
     bytes
 }
 
+/// The coordinates of the first and last chunks a light's box around
+/// `voxel` covers.
+fn box_corners(voxel: IVec3) -> (IVec3, IVec3) {
+    let origin = voxel - IVec3::splat(REACH_CENTRE);
+    let last = origin + IVec3::splat(REACH_SIZE as i32 - 1);
+    (ChunkCoord::split(origin).0.0, ChunkCoord::split(last).0.0)
+}
+
 /// The chunks a light's box around `voxel` covers, in order.
 fn box_chunks(map: &ChunkMap, voxel: IVec3) -> Vec<Option<Entity>> {
-    let origin = voxel - IVec3::splat(REACH_CENTRE);
-    let low = ChunkCoord::split(origin).0.0;
-    let high = ChunkCoord::split(origin + IVec3::splat(REACH_SIZE as i32 - 1))
-        .0
-        .0;
+    let (low, high) = box_corners(voxel);
     let mut covered = Vec::new();
     for z in low.z..=high.z {
         for y in low.y..=high.y {
@@ -392,28 +470,48 @@ fn box_chunks(map: &ChunkMap, voxel: IVec3) -> Vec<Option<Entity>> {
     covered
 }
 
-/// Reads what light sees in a voxel of the client's chunks: `None` in one
-/// that isn't loaded. Keeps the last chunk it found, as a light's voxels
-/// are read near one another.
-fn voxel_reader<'a>(
-    map: &'a ChunkMap,
-    chunks: &'a Query<Ref<Chunk>>,
-) -> impl FnMut(IVec3) -> Option<Lit> + 'a {
-    let mut last: Option<(ChunkCoord, Option<&'a Chunk>)> = None;
-    move |pos| {
+/// What light sees in the chunks a light's box covers, as they were when it
+/// was taken, for a task to read while the world goes on changing. Cheap to
+/// take: most chunks are one block throughout, or few enough kinds to keep
+/// in a few bits a voxel ([`ChunkArray`]).
+#[derive(Debug)]
+struct Voxels {
+    /// The first and last chunks' coordinates.
+    low: IVec3,
+    high: IVec3,
+    /// Each chunk's blocks and fluid, x fastest, then y, then z; `None` for
+    /// one not loaded.
+    chunks: Vec<Option<(ChunkArray<BlockState>, ChunkArray<(BlockState, u16)>)>>,
+}
+
+impl Voxels {
+    /// The chunks a light's box around `voxel` covers, its [`box_chunks`].
+    fn around(voxel: IVec3, covered: &[Option<Entity>], chunks: &Query<Ref<Chunk>>) -> Self {
+        let (low, high) = box_corners(voxel);
+        let chunks = covered
+            .iter()
+            .map(|chunk| {
+                let chunk = chunks.get((*chunk)?).ok()?;
+                Some((chunk.voxels().clone(), chunk.fluid_layer().clone()))
+            })
+            .collect();
+        Self { low, high, chunks }
+    }
+
+    /// What light sees in the voxel `pos` of a covered chunk: `None` if the
+    /// chunk isn't loaded.
+    fn at(&self, pos: IVec3) -> Option<Lit> {
         let (coord, local) = ChunkCoord::split(pos);
-        let chunk = match last {
-            Some((at, chunk)) if at == coord => chunk,
-            _ => {
-                let chunk = map
-                    .get(coord)
-                    .and_then(|entity| chunks.get(entity).ok())
-                    .map(Ref::into_inner);
-                last = Some((coord, chunk));
-                chunk
-            }
-        };
-        Some(Lit::at(chunk?, Chunk::index_of(local)))
+        let (at, size) = (coord.0 - self.low, self.high - self.low + 1);
+        let chunk = &self.chunks[(at.x + size.x * (at.y + size.y * at.z)) as usize];
+        let (blocks, fluids) = chunk.as_ref()?;
+        let index = Chunk::index_of(local);
+        let (fluid, amount) = fluids.get(index);
+        Some(Lit {
+            block: blocks.get(index),
+            fluid,
+            amount,
+        })
     }
 }
 
@@ -745,9 +843,9 @@ mod tests {
         assert_eq!(reach.at(IVec3::new(9, 8, 8)), 0);
     }
 
-    /// A light that moves into another voxel is spread again from there.
+    /// A light that jumps is spread again from there at once.
     #[test]
-    fn a_light_that_moves_is_spread_from_where_it_went() {
+    fn a_light_that_jumps_is_spread_from_where_it_went() {
         let (mut app, light) = lit_app(&[IVec3::ZERO], 6.0, Vec3::splat(2.5));
         let far = IVec3::new(12, 2, 2);
         assert_eq!(first_reach(&app).at(far), UNREACHED, "out of its reach");
@@ -798,7 +896,77 @@ mod tests {
             .remove(ChunkCoord(IVec3::X));
         app.world_mut().despawn(chunk);
         app.update();
+        // Nothing to see there, so the next frame does.
+        app.update();
         assert_eq!(first_reach(&app).at(across), UNREACHED, "gone again");
+    }
+
+    /// Moves `light` to `at`.
+    fn put(app: &mut App, light: Entity, at: Vec3) {
+        app.world_mut()
+            .get_mut::<Transform>(light)
+            .unwrap()
+            .translation = at;
+    }
+
+    /// A light that takes a step is drawn where it is at once, and its
+    /// reach from there is there the next frame: spread from that very
+    /// spot, not the middle of its voxel.
+    #[test]
+    fn a_steps_reach_is_a_frame_behind_the_light() {
+        // Beyond the only chunk loaded nothing's lit, so what's in it, as
+        // the light nears a wall's end, says where it was spread from.
+        let (mut app, light) = lit_app(&[IVec3::ZERO], 14.0, Vec3::splat(8.5));
+        let stone = defaria_core::content::block("stone");
+        let chunk = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(IVec3::ZERO))
+            .unwrap();
+        let mut voxels = app.world_mut().get_mut::<Chunk>(chunk).unwrap();
+        for y in 0..16 {
+            for z in 0..10 {
+                voxels.set(10, y, z, stone);
+            }
+        }
+        app.update();
+        let behind = IVec3::new(12, 8, 8);
+        // Out to z = 10 and back to 8: four steps the straight way doesn't
+        // take.
+        assert_eq!(first_reach(&app).at(behind), 4 * PARTS as u8);
+
+        let step = Vec3::new(8.5, 8.5, 8.75);
+        put(&mut app, light, step);
+        app.update();
+        let drawn = lighting(&app).dynamic[0].position;
+        assert_eq!(drawn, step.extend(0.0), "drawn where it is");
+        assert_eq!(first_reach(&app).at(behind), 4 * PARTS as u8, "as it was");
+        app.update();
+        // A quarter nearer the wall's end, and as much farther from what's
+        // behind it: the way there is a quarter shorter, and the straight
+        // line a quarter longer.
+        assert_eq!(first_reach(&app).at(behind), 4 * PARTS as u8 - 8);
+    }
+
+    /// A light walked across chunks a step a frame is always spread from
+    /// where it was the frame before, with nothing dark on the way.
+    #[test]
+    fn a_walking_light_is_never_out() {
+        let coords: Vec<IVec3> = (-1..=2).map(|x| IVec3::new(x, 0, 0)).collect();
+        let (mut app, light) = lit_app(&coords, 14.0, Vec3::new(2.5, 8.5, 8.5));
+        let mut x: f32 = 2.5;
+        for _ in 1..200 {
+            let was = x.floor() as i32;
+            x += 0.13;
+            put(&mut app, light, Vec3::new(x, 8.5, 8.5));
+            app.update();
+            let reach = first_reach(&app);
+            assert_eq!(reach.origin.x, was - REACH_CENTRE);
+            for off in -9..=9 {
+                let pos = IVec3::new(x.floor() as i32 + off, 8, 8);
+                assert_eq!(reach.at(pos), 0, "at {pos} from {x}");
+            }
+        }
     }
 
     /// Other content, so other light rules, spreads every light again.

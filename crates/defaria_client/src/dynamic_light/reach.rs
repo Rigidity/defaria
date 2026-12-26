@@ -1,24 +1,27 @@
-//! Where a dynamic light gets to: spread through the voxels from the one
-//! it's in, by the same steps as block light (`LightTable::step_cost`), so
-//! it stops at a wall, a closed door, the covered side of a slab, and is
-//! dimmed by water, as a torch on the ground would be.
+//! Where a dynamic light gets to: spread through the voxels from where it
+//! is, by the same steps as block light (`Crossing::step`), so it stops at
+//! a wall, a closed door, the covered side of a slab, and is dimmed by
+//! water, as a torch on the ground would be.
 //!
 //! What's kept for each voxel is its *detour*: how many more levels the
-//! light lost getting there than the straight line would cost (the steps'
-//! cost less the blocks between them, counted along the axes). In the open
-//! it's 0, behind a pillar a few, past a filter its filter, and
+//! light lost getting to its middle than the straight line would cost (the
+//! steps' cost less the blocks between them, counted along the axes). In
+//! the open it's 0, behind a pillar a few, past a filter its filter, and
 //! [`UNREACHED`] where it doesn't get at all. The shader takes it off the
 //! light's level less its distance, so the light keeps its round, smooth
 //! falloff in the open and goes around corners as block light does.
+//!
+//! The light starts from where it is in its voxel, not from the voxel's
+//! middle, and detours are kept in parts of a level ([`PARTS`]), so they
+//! change a little at a time as it moves, rather than all at once as it
+//! crosses into the next voxel.
 //!
 //! The voxels are kept in a box [`REACH_SIZE`] on a side with the light's
 //! voxel at [`REACH_CENTRE`] in it, x fastest, then y, then z, a byte
 //! each, as the shader reads them.
 
-use std::collections::VecDeque;
-
 use bevy::prelude::*;
-use defaria_core::light::{DIRECTIONS, LightTable, Lit};
+use defaria_core::light::{Crossing, DIRECTIONS, LightTable, Lit};
 
 /// The voxels a side of a light's box.
 pub const REACH_SIZE: usize = 32;
@@ -28,14 +31,22 @@ pub const REACH_CENTRE: i32 = 16;
 pub const REACH_BYTES: usize = REACH_SIZE * REACH_SIZE * REACH_SIZE;
 /// The detour of a voxel the light doesn't reach.
 pub const UNREACHED: u8 = u8::MAX;
+/// The parts of a level detours are kept in, and of a block a light's
+/// position is rounded down to. The most a byte holds is then nearly 16 levels,
+/// more than any light has.
+pub const PARTS: i32 = 16;
+
+/// How far a light may move, in blocks, before what it was last spread to
+/// no longer does for where it is.
+pub const MOVED: f32 = 0.8;
 
 /// How much nearer the shader may measure a light than the spread does,
-/// voxel middle to voxel middle: the light anywhere in its own voxel
-/// (√3/2), the point it measures to anywhere across the face's voxel
-/// (√2/2), and half a voxel more for a face lit from the voxel behind its
-/// point (the back of a double-sided face). A voxel that near the edge of
-/// the light's reach is still spread to.
-const SLACK: f32 = 2.1;
+/// to a voxel's middle: the point it measures to anywhere across the
+/// face's voxel (√2/2), half a voxel more for a face lit from the voxel
+/// behind its point (the back of a double-sided face), and the light moved
+/// on since. A voxel that near the edge of the light's reach is still
+/// spread to.
+const SLACK: f32 = 1.3 + MOVED;
 
 /// A light's detours, around the voxel it's in.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,7 +58,16 @@ pub struct Reach {
 }
 
 impl Reach {
-    /// The detour at world voxel `pos`: [`UNREACHED`] outside the box.
+    /// The box around the voxel `from`, with nothing in it reached.
+    pub fn dark(from: IVec3) -> Self {
+        Self {
+            origin: from - IVec3::splat(REACH_CENTRE),
+            detours: vec![UNREACHED; REACH_BYTES],
+        }
+    }
+
+    /// The detour at world voxel `pos`, in [`PARTS`]: [`UNREACHED`]
+    /// outside the box.
     #[cfg(test)]
     pub fn at(&self, pos: IVec3) -> u8 {
         index(pos - self.origin).map_or(UNREACHED, |i| self.detours[i])
@@ -63,85 +83,211 @@ fn index(at: IVec3) -> Option<usize> {
     Some((at.x + size * (at.y + size * at.z)) as usize)
 }
 
-/// Spreads a light of `reach` levels (its brightest channel's) from the
-/// voxel `from`, reading the voxels with `voxel`, which is `None` for one
+/// A position in [`PARTS`] of a block, as a light is spread from. Rounded
+/// down, so it's in the voxel it was: a light just short of a wall isn't put
+/// in it.
+pub fn in_parts(position: Vec3) -> IVec3 {
+    (position * PARTS as f32).floor().as_ivec3()
+}
+
+/// Voxels to go on from, the cheapest to reach first: a stack per cost,
+/// each linked through the entries.
+#[derive(Default)]
+struct Queue {
+    /// Per cost, one more than the index of the entry on top (0 for none).
+    tops: Vec<u32>,
+    /// A voxel, and the entry under it as in `tops`.
+    entries: Vec<(IVec3, u32)>,
+}
+
+impl Queue {
+    fn push(&mut self, cost: usize, pos: IVec3) {
+        if self.tops.len() <= cost {
+            self.tops.resize(cost + 1, 0);
+        }
+        self.entries.push((pos, self.tops[cost]));
+        self.tops[cost] = self.entries.len() as u32;
+    }
+
+    fn pop(&mut self, cost: usize) -> Option<IVec3> {
+        let top = self.tops[cost].checked_sub(1)?;
+        let (pos, under) = self.entries[top as usize];
+        self.tops[cost] = under;
+        Some(pos)
+    }
+}
+
+/// The voxels of a light's box, each read once.
+struct Voxels<'a, F> {
+    table: &'a LightTable,
+    origin: IVec3,
+    voxel: F,
+    read: Vec<Option<Option<Crossing>>>,
+}
+
+impl<F: FnMut(IVec3) -> Option<Lit>> Voxels<'_, F> {
+    /// The index in the box of `pos`, and what its voxel does to light, if
+    /// it's in the box and loaded.
+    fn get(&mut self, pos: IVec3) -> Option<(usize, Crossing)> {
+        let i = index(pos - self.origin)?;
+        let crossing = *self.read[i]
+            .get_or_insert_with(|| (self.voxel)(pos).map(|lit| self.table.crossing(lit)));
+        Some((i, crossing?))
+    }
+}
+
+/// Where the spread of a light `at` starts: of the eight voxels whose
+/// middles are around it, those it gets to straight from its own. Each with
+/// its index in the box, and what getting to its middle costs, in parts of
+/// a level.
+///
+/// Along each axis the light is part of the way from one middle to the
+/// next, and pays for what's left of that. What a whole step along the axis
+/// costs is blended between the four beside each other by how near the
+/// light is to each, so every start's cost changes evenly as it moves:
+/// also through the surface of water, where the steps in it cost more than
+/// those over it.
+fn starts<F: FnMut(IVec3) -> Option<Lit>>(
+    voxels: &mut Voxels<F>,
+    at: IVec3,
+) -> Vec<(IVec3, usize, u32)> {
+    let parts = IVec3::splat(PARTS);
+    // The one of the eight nearest the box's corner, and how far past its
+    // middle the light is. The eight are counted by their bits: x, y, z.
+    let low = (at - parts / 2).div_euclid(parts);
+    let past = at - (low * PARTS + parts / 2);
+    let pos = |corner: usize| low + IVec3::from_array([0, 1, 2].map(|a| (corner >> a & 1) as i32));
+    let around: [_; 8] = std::array::from_fn(|corner| voxels.get(pos(corner)));
+    let loses = |from: usize, to: usize| match (around[from], around[to]) {
+        (Some((_, from)), Some((_, to))) => f32::from(from.loses(to)),
+        _ => 1.0,
+    };
+    // How much of the way to the corner's side of an axis is behind it, and
+    // so how much of what's there it feels.
+    let near = |corner: usize, axis: usize| {
+        let past = past[axis] as f32 / PARTS as f32;
+        if corner >> axis & 1 == 1 {
+            past
+        } else {
+            1.0 - past
+        }
+    };
+    // What a step along each axis costs where the light is, down and up it.
+    let steps: [[f32; 2]; 3] = std::array::from_fn(|axis| {
+        let mut costs = [0.0; 2];
+        for below in (0..8).filter(|corner| corner >> axis & 1 == 0) {
+            let above = below | 1 << axis;
+            let weight: f32 = (0..3)
+                .filter(|&other| other != axis)
+                .map(|other| near(below, other))
+                .product();
+            costs[0] += weight * loses(above, below);
+            costs[1] += weight * loses(below, above);
+        }
+        costs
+    });
+    let own = at.div_euclid(parts);
+    let own = (0..8)
+        .find(|&corner| pos(corner) == own)
+        .expect("around it");
+    let mut starts = Vec::with_capacity(8);
+    let mut reached = [false; 8];
+    let mut next = vec![own];
+    while let Some(corner) = next.pop() {
+        let Some((i, here)) = around[corner] else {
+            continue;
+        };
+        if std::mem::replace(&mut reached[corner], true) {
+            continue;
+        }
+        let cost: f32 = (0..3)
+            .map(|axis| (1.0 - near(corner, axis)) * steps[axis][corner >> axis & 1])
+            .sum();
+        starts.push((pos(corner), i, (cost * PARTS as f32).round() as u32));
+        for (direction, step) in DIRECTIONS.into_iter().enumerate() {
+            // Straight there: only on from its own, along each axis once.
+            let on = (0..8).find(|&to| pos(to) == pos(corner) + step);
+            if let Some(to) = on
+                && (corner ^ own) & (corner ^ to) == 0
+                && let Some((_, there)) = around[to]
+                && here.step(there, direction).is_some()
+            {
+                next.push(to);
+            }
+        }
+    }
+    starts
+}
+
+/// Spreads a light of `reach` levels (its brightest channel's) from `at`
+/// ([`in_parts`]), reading the voxels with `voxel`, which is `None` for one
 /// that isn't loaded (light doesn't go there).
 pub fn spread(
     table: &LightTable,
-    from: IVec3,
+    at: IVec3,
     reach: f32,
-    mut voxel: impl FnMut(IVec3) -> Option<Lit>,
+    voxel: impl FnMut(IVec3) -> Option<Lit>,
 ) -> Reach {
-    let origin = from - IVec3::splat(REACH_CENTRE);
-    let mut detours = vec![UNREACHED; REACH_BYTES];
-    // What each voxel cost to reach, and what's been read of the voxels
-    // (each once).
-    let mut costs = vec![u16::MAX; REACH_BYTES];
-    let mut read: Vec<Option<Option<Lit>>> = vec![None; REACH_BYTES];
-    let mut lit = |pos: IVec3, read: &mut Vec<Option<Option<Lit>>>| {
-        let i = index(pos - origin).expect("in the box");
-        *read[i].get_or_insert_with(|| voxel(pos))
+    let parts = IVec3::splat(PARTS);
+    let from = at.div_euclid(parts);
+    let mut spread = Reach::dark(from);
+    let mut voxels = Voxels {
+        table,
+        origin: spread.origin,
+        voxel,
+        read: vec![None; REACH_BYTES],
     };
-    // Costs only go up a step at a time, by a level or a few, so a queue
-    // per cost takes the cheapest first, as Dijkstra's does.
-    let mut queues: Vec<VecDeque<IVec3>> = Vec::new();
-    let push = |queues: &mut Vec<VecDeque<IVec3>>, cost: u16, pos: IVec3| {
-        let cost = cost as usize;
-        if queues.len() <= cost {
-            queues.resize_with(cost + 1, VecDeque::new);
-        }
-        queues[cost].push_back(pos);
-    };
-    if lit(from, &mut read).is_none() {
-        return Reach { origin, detours };
+    // Where the light is from a voxel's middle.
+    let away = |pos: IVec3| at - (pos * PARTS + parts / 2);
+    // What each voxel cost to reach. Costs only go up from there, so a
+    // stack per cost takes the cheapest first, as Dijkstra's does.
+    let mut costs = vec![u32::MAX; REACH_BYTES];
+    let mut queue = Queue::default();
+    for (pos, i, cost) in starts(&mut voxels, at) {
+        costs[i] = cost;
+        queue.push(cost as usize, pos);
     }
-    costs[index(from - origin).unwrap()] = 0;
-    push(&mut queues, 0, from);
     let mut cost = 0;
-    while cost < queues.len() {
-        let Some(pos) = queues[cost].pop_front() else {
+    while cost < queue.tops.len() {
+        let Some(pos) = queue.pop(cost) else {
             cost += 1;
             continue;
         };
-        let i = index(pos - origin).unwrap();
+        let (i, here) = voxels.get(pos).expect("only loaded voxels are queued");
         if costs[i] as usize != cost {
             // Reached more cheaply since it was queued.
             continue;
         }
-        let offset = pos - from;
-        let detour = cost as i32 - offset.abs().element_sum();
+        let away = away(pos).abs();
+        let detour = cost as i32 - away.element_sum();
         // No light left here: what the shader would see is the level less
         // the distance, less the detour. Going on only costs more (the
         // detour never shrinks along a path, and the distance only grows
         // as it does), so it stops.
-        if offset.as_vec3().length() - SLACK + detour as f32 >= reach {
+        if (away.as_vec3().length() + detour as f32) / PARTS as f32 - SLACK >= reach {
             continue;
         }
-        let here = lit(pos, &mut read).expect("only loaded voxels are queued");
         // The faces lit from a voxel of part-full fluid are under it, so
         // dimmed as it dims what it passes on, as the mesher dims block
         // light on them; the light spreading on from it pays that anyway.
-        let under = i32::from(table.part_full_dim(here));
-        detours[i] = (detour + under).clamp(0, i32::from(UNREACHED) - 1) as u8;
+        let under = i32::from(here.out) * PARTS;
+        spread.detours[i] = (detour + under).clamp(0, i32::from(UNREACHED) - 1) as u8;
         for (direction, step) in DIRECTIONS.into_iter().enumerate() {
             let next = pos + step;
-            let Some(n) = index(next - origin) else {
+            let Some((n, there)) = voxels.get(next) else {
                 continue;
             };
-            let Some(there) = lit(next, &mut read) else {
+            let Some(step_cost) = here.step(there, direction) else {
                 continue;
             };
-            let Some(step_cost) = table.step_cost(here, there, direction) else {
-                continue;
-            };
-            let next_cost = cost as u16 + u16::from(step_cost);
+            let next_cost = cost as u32 + u32::from(step_cost) * PARTS as u32;
             if next_cost < costs[n] {
                 costs[n] = next_cost;
-                push(&mut queues, next_cost, next);
+                queue.push(next_cost as usize, next);
             }
         }
     }
-    Reach { origin, detours }
+    spread
 }
 
 #[cfg(test)]
@@ -169,11 +315,22 @@ mod tests {
         LightTable::new(fixture())
     }
 
+    /// The reach of a light of 14 levels in the middle of the voxel at the
+    /// origin.
+    fn from_the_middle(voxel: impl FnMut(IVec3) -> Option<Lit>) -> Reach {
+        spread(&table(), IVec3::splat(PARTS / 2), 14.0, voxel)
+    }
+
+    /// `levels` as a detour's kept.
+    fn levels(levels: u8) -> u8 {
+        levels * PARTS as u8
+    }
+
     /// In the open there's no detour anywhere the light reaches, and it
     /// reaches as far as its levels (with the slack), round, not a diamond.
     #[test]
     fn in_the_open_the_light_goes_straight() {
-        let reach = spread(&table(), IVec3::ZERO, 14.0, world(&HashMap::new(), &[]));
+        let reach = from_the_middle(world(&HashMap::new(), &[]));
         assert_eq!(reach.at(IVec3::ZERO), 0);
         assert_eq!(reach.at(IVec3::new(10, 0, 0)), 0);
         // Diagonally, 9 blocks away in a straight line but 21 along the
@@ -199,10 +356,10 @@ mod tests {
                 blocks.insert(IVec3::new(2, y, z), stone);
             }
         }
-        let reach = spread(&table(), IVec3::ZERO, 14.0, world(&blocks, &[]));
+        let reach = from_the_middle(world(&blocks, &[]));
         assert_eq!(reach.at(IVec3::new(2, 0, 0)), UNREACHED, "inside it");
         // Straight through would be 3 steps; over the top it's 7.
-        assert_eq!(reach.at(IVec3::new(3, 0, 0)), 4);
+        assert_eq!(reach.at(IVec3::new(3, 0, 0)), levels(4));
         assert_eq!(reach.at(IVec3::new(1, 0, 0)), 0, "on the light's side");
     }
 
@@ -222,7 +379,7 @@ mod tests {
                 }
             }
         }
-        let reach = spread(&table(), IVec3::ZERO, 14.0, world(&blocks, &[]));
+        let reach = from_the_middle(world(&blocks, &[]));
         assert_eq!(reach.at(IVec3::new(5, 0, 0)), UNREACHED);
         assert_eq!(reach.at(IVec3::new(2, 0, 0)), 0);
     }
@@ -240,7 +397,7 @@ mod tests {
                 blocks.insert(IVec3::new(x, -1, z), slab);
             }
         }
-        let reach = spread(&table(), IVec3::ZERO, 14.0, world(&blocks, &[]));
+        let reach = from_the_middle(world(&blocks, &[]));
         assert_eq!(reach.at(IVec3::new(0, -1, 0)), 0, "the slab's own voxel");
         assert_eq!(reach.at(IVec3::new(0, -2, 0)), UNREACHED, "under it");
 
@@ -253,7 +410,7 @@ mod tests {
                 blocks.insert(IVec3::new(x, 1, z), top);
             }
         }
-        let reach = spread(&table(), IVec3::ZERO, 14.0, world(&blocks, &[]));
+        let reach = from_the_middle(world(&blocks, &[]));
         assert_eq!(reach.at(IVec3::new(3, 1, 0)), 0);
         assert_eq!(reach.at(IVec3::new(3, 2, 0)), UNREACHED);
     }
@@ -266,7 +423,7 @@ mod tests {
         let water = block("water");
         let full = fixture().state(water).light_filter;
         let puddle = IVec3::new(3, 0, 0);
-        let reach = spread(&table(), IVec3::ZERO, 14.0, move |pos| {
+        let reach = from_the_middle(move |pos| {
             let mut lit = Lit::from(BlockState::AIR);
             if pos == puddle {
                 lit.fluid = water;
@@ -274,7 +431,11 @@ mod tests {
             }
             Some(lit)
         });
-        assert_eq!(reach.at(puddle), full, "nearly full: as dim as full");
+        assert_eq!(
+            reach.at(puddle),
+            levels(full),
+            "nearly full: as dim as full"
+        );
         assert_eq!(reach.at(IVec3::new(2, 0, 0)), 0, "beside it, open");
     }
 
@@ -283,25 +444,156 @@ mod tests {
     #[test]
     fn water_dims_it() {
         let water: Vec<IVec3> = (2..=6).map(|x| IVec3::new(x, 0, 0)).collect();
-        let reach = spread(&table(), IVec3::ZERO, 14.0, world(&HashMap::new(), &water));
+        let reach = from_the_middle(world(&HashMap::new(), &water));
         let filter = fixture().state(block("water")).light_filter;
         assert!(filter > 0);
         // Into the water, its filter more than the steps.
-        assert_eq!(reach.at(IVec3::new(2, 0, 0)), filter);
+        assert_eq!(reach.at(IVec3::new(2, 0, 0)), levels(filter));
         // Past it, around it over the top is cheaper than through.
-        assert_eq!(reach.at(IVec3::new(7, 0, 0)), 2.min(5 * filter));
+        assert_eq!(reach.at(IVec3::new(7, 0, 0)), levels(2.min(5 * filter)));
     }
 
     /// Nothing is spread into what isn't loaded, nor from a light in a
     /// voxel that isn't.
     #[test]
     fn unloaded_voxels_are_dark() {
-        let reach = spread(&table(), IVec3::ZERO, 14.0, |pos| {
-            (pos.x < 3).then_some(Lit::from(BlockState::AIR))
-        });
+        let reach = from_the_middle(|pos| (pos.x < 3).then_some(Lit::from(BlockState::AIR)));
         assert_eq!(reach.at(IVec3::new(2, 0, 0)), 0);
         assert_eq!(reach.at(IVec3::new(3, 0, 0)), UNREACHED);
-        let reach = spread(&table(), IVec3::ZERO, 14.0, |_| None);
+        let reach = from_the_middle(|_| None);
         assert!(reach.detours.iter().all(|&d| d == UNREACHED));
+    }
+
+    /// The most that what the shader takes off a light of 14 levels (its
+    /// distance and its detour) changes, at the middle of any voxel of the
+    /// layer it's in that it reaches before and after, for each part of a
+    /// block it moves along `path`, and where.
+    fn worst_step(
+        path: impl Iterator<Item = IVec3>,
+        voxel: impl Fn(IVec3) -> Option<Lit>,
+    ) -> (f32, String) {
+        let table = table();
+        let taken = |at: IVec3, reach: &Reach, pos: IVec3| {
+            let away = (at - (pos * PARTS + PARTS / 2)).as_vec3().length();
+            // Dark is dark, however far past it.
+            let detour = f32::from(reach.at(pos));
+            ((away + detour) / PARTS as f32).min(14.0)
+        };
+        let mut worst = (0.0, String::new());
+        let mut last: Option<(IVec3, Reach)> = None;
+        for at in path {
+            let reach = spread(&table, at, 14.0, &voxel);
+            if let Some((before, was)) = &last {
+                assert_eq!((at - *before).abs().element_sum(), 1, "a part at a time");
+                for x in -9..=9 {
+                    for y in -2..=2 {
+                        for z in -9..=9 {
+                            let pos = IVec3::new(x, y, z);
+                            let step = (taken(at, &reach, pos) - taken(*before, was, pos)).abs();
+                            if step > worst.0 {
+                                worst = (step, format!("{step} at {pos}, from {before} to {at}"));
+                            }
+                        }
+                    }
+                }
+            }
+            last = Some((at, reach));
+        }
+        worst
+    }
+
+    /// Along x through the middles of three voxels, a part at a time, a
+    /// little off the middle of the other axes.
+    fn along_x() -> impl Iterator<Item = IVec3> {
+        (-PARTS..=2 * PARTS).map(|x| IVec3::new(x, 5, 11))
+    }
+
+    /// As a light moves, what each voxel gets of it changes a little at a
+    /// time, never all at once as it crosses into another voxel: a part of a
+    /// block costs a part of a level in the open, and as many times that as
+    /// water dims it, or as a step around a corner takes (it's no nearer in
+    /// a straight line).
+    #[test]
+    fn light_changes_evenly_as_it_moves() {
+        let part = 1.0 / PARTS as f32;
+        let (step, at) = worst_step(along_x(), |_| Some(Lit::from(BlockState::AIR)));
+        assert!(step <= part * 1.01, "in the open: {at}");
+
+        let water = block("water");
+        let filter = f32::from(fixture().state(water).light_filter);
+        assert!(filter > 0.0);
+        let full = Lit {
+            block: BlockState::AIR,
+            fluid: water,
+            amount: FULL_FLUID,
+        };
+        let (step, at) = worst_step(along_x(), |_| Some(full));
+        assert!(step <= part * (1.0 + filter) * 1.01, "in water: {at}");
+
+        // A wall two blocks off with an end, so voxels behind it are lit
+        // around the corner.
+        let stone = block("stone");
+        let (step, at) = worst_step(along_x(), |pos| {
+            let wall = pos.z == 3 && pos.x < 1;
+            Some(Lit::from(if wall { stone } else { BlockState::AIR }))
+        });
+        assert!(step <= part * 2.01, "round a corner: {at}");
+    }
+
+    /// Nor all at once as it goes from air into water, whether that's full
+    /// voxels of it or a surface part-way up one.
+    #[test]
+    fn light_changes_evenly_into_water() {
+        let water = block("water");
+        for surface in [FULL_FLUID, FULL_FLUID * 7 / 8, FULL_FLUID / 2] {
+            // Down through the surface, which is in the voxel at y = 0.
+            let down = (-PARTS * 2..=PARTS * 2).rev().map(|y| IVec3::new(5, y, 11));
+            let (step, at) = worst_step(down, |pos| {
+                let mut lit = Lit::from(BlockState::AIR);
+                if pos.y <= 0 {
+                    lit.fluid = water;
+                    lit.amount = if pos.y == 0 { surface } else { FULL_FLUID };
+                }
+                Some(lit)
+            });
+            // Quicker than in the water, as each part of a block down also
+            // makes what it goes sideways cost more. From one voxel's
+            // middle to the next's it's a few levels; never one at once.
+            assert!(step <= 0.5, "{surface} of water: {at}");
+        }
+    }
+
+    /// A light a hair short of a wall is still on its side of it.
+    #[test]
+    fn a_light_against_a_wall_stays_out_of_it() {
+        let at = in_parts(Vec3::new(0.99, 0.5, 0.5));
+        assert_eq!(at.div_euclid(IVec3::splat(PARTS)), IVec3::ZERO);
+        let at = in_parts(Vec3::new(-0.01, 0.5, 0.5));
+        assert_eq!(at.div_euclid(IVec3::splat(PARTS)), -IVec3::X);
+    }
+
+    /// It starts only at voxels it gets to straight from its own: right
+    /// beside a wall, none of it starts on the other side, nor past one that
+    /// covers only the side between.
+    #[test]
+    fn it_doesnt_start_through_a_wall() {
+        // As near the voxel at x = 1 as it can be.
+        let at = IVec3::new(PARTS - 1, PARTS / 2, PARTS / 2);
+        let wall = block("stone");
+        let reach = spread(&table(), at, 14.0, |pos| {
+            Some(Lit::from(if pos.x == 1 { wall } else { BlockState::AIR }))
+        });
+        assert_eq!(reach.at(IVec3::ZERO), 0);
+        assert_eq!(reach.at(IVec3::new(1, 0, 0)), UNREACHED);
+        assert_eq!(reach.at(IVec3::new(2, 0, 0)), UNREACHED);
+
+        // A floor of bottom slabs at y = 1, seen from just under it.
+        let slab = block_with("slab(stone)", &[("half", "bottom")]);
+        let at = IVec3::new(PARTS / 2, PARTS - 1, PARTS / 2);
+        let reach = spread(&table(), at, 14.0, |pos| {
+            Some(Lit::from(if pos.y == 1 { slab } else { BlockState::AIR }))
+        });
+        assert_eq!(reach.at(IVec3::ZERO), 0);
+        assert_eq!(reach.at(IVec3::new(0, 1, 0)), UNREACHED);
     }
 }

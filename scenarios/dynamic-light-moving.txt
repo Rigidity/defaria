@@ -1,0 +1,82 @@
+# A light that moves: what it lights changes evenly, never all at once as
+# it crosses into another block, and it costs the frame next to nothing.
+# First a light passes a block's edge under water and beside a wall's end,
+# seen just before it and just after: the two of each pair look the same.
+# Then the player flies back and forth with one in hand, in the open, under
+# water and past a wall's end, timed (compare the `timing` lines, and
+# `update_lighting` among the `systems`, between runs on the same machine).
+# Run: cargo headless scenarios/dynamic-light-moving.txt
+mods test-mods                     # the engine's test content
+wait 5
+fill 40 40 40 70 48 52 stone       # a sealed room, for only the light to light
+fill 41 41 41 69 47 51 water       # full of water
+fill 40 40 60 70 48 72 stone       # and another
+fill 41 41 61 69 47 71 air         # full of air
+fill 41 41 66 55 47 66 stone       # with a wall half its length
+
+# Under water.
+camera 46.5 44.5 46.5 -90 -12
+light 53.95 43.5 46.5 14 13 11
+wait 2
+screenshot target/scenarios/dynamic-light-moving/0-water-before-an-edge.png
+wait 1
+light off
+light 54.05 43.5 46.5 14 13 11
+wait 2
+screenshot target/scenarios/dynamic-light-moving/1-water-past-it.png
+wait 1
+light off
+
+# The far side of the wall's end.
+camera 50.5 45.5 70.5 -55 -20
+light 53.95 43.5 63.5 14 13 11
+wait 2
+screenshot target/scenarios/dynamic-light-moving/2-corner-before-an-edge.png
+wait 1
+light off
+light 54.05 43.5 63.5 14 13 11
+wait 2
+screenshot target/scenarios/dynamic-light-moving/3-corner-past-it.png
+wait 1
+light off
+
+# In hand, in the open.
+player-light 14 13 11
+camera 64 56 92 0 -20
+wait 30
+timing
+systems 6
+hold KeyW 60
+hold KeyS 60
+hold KeyW 60
+hold KeyS 60
+timing
+systems 6
+
+# Under water.
+camera 44 44.5 46.5 -90 0
+wait 30
+timing
+systems 6
+hold KeyW 60
+hold KeyS 60
+hold KeyW 60
+hold KeyS 60
+timing
+systems 6
+screenshot target/scenarios/dynamic-light-moving/4-in-hand-under-water.png
+wait 1
+
+# Along the wall, past its end.
+camera 50 44.5 63.5 -90 0
+wait 30
+timing
+systems 6
+hold KeyW 40
+hold KeyS 40
+hold KeyW 40
+hold KeyS 40
+hold KeyW 40
+hold KeyS 40
+timing
+systems 6

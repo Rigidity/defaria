@@ -1124,7 +1124,7 @@ load") and shapes should move to the same storage.
 **When to revisit.** When quarter blocks or small pieces come, when a
 see-through, glowing or scripted half should share a voxel, or when
 scripts need to read a voxel's halves.
-## Dynamic lights spread on the client, a box each, every time they move a block (2026-11-29)
+## Dynamic lights spread on the client, a box each, every time they move (2026-11-29, changed 2026-12-26)
 
 **Context.** Moving lights (a torch in hand) aren't baked into the
 chunks' light: the shader lights each pixel from the nearest
@@ -1132,34 +1132,39 @@ chunks' light: the shader lights each pixel from the nearest
 Until now they shone through walls.
 
 **Decision.** The client spreads each drawn light through the voxels
-around it by block light's own step (`LightTable::step_cost`, shared
-with the server's flood fill), within a box 32 voxels a side, and keeps
-each voxel's *detour*: how much more the light lost getting there than
-the straight line along the axes, or that it doesn't get there. The
+around it by block light's own rules (`LightTable::crossing`, tested
+against the server's flood fill's), within a box 32 voxels a side, and
+keeps each voxel's *detour*: how much more the light lost getting there
+than the straight line along the axes, or that it doesn't get there. The
 boxes go to the shader in a storage buffer (half a megabyte with every
 light drawn), which takes the detour off the light's level less its
 straight distance, blended across a face with its neighbours as the
-mesher blends block light, leaving out voxels it doesn't reach. A light
-is spread again when it moves into another voxel,
-its levels change, or a chunk its box covers changes or loads, and
-uploaded again only if that changed its reach; about a millisecond and
-a half each in a dev build, on the main thread.
+mesher blends block light, leaving out voxels it doesn't reach.
 
-**What's wrong with it.** Light crossing a voxel border recomputes the
-whole box and uploads every light's again, and every chunk change near
-a light (water flowing, say) spreads it again, so many moving lights
-near flowing water cost several milliseconds a frame. The detour is a
-whole number of levels a voxel, so the edge of a shadow is as blocky
-as block light's, smoothed only across a face. Faces turned away from
-a light get none of it, unlike block light, which lights every face of
-a voxel it reaches. Lights past the nearest
+The light is spread from where it is, to a sixteenth of a block, and
+detours are kept in sixteenths of a level. At first it was spread from
+the middle of its voxel in whole levels, so everything it lit under water
+or around a corner jumped by up to two levels each time it crossed into
+the next. Now that changes evenly, but every step is another spread, so
+they run on a task (on the compute pool, from copies of the chunks'
+blocks and fluid): what one frame starts the next one shows, with the
+light itself drawn where it is. A light that's new, changed its levels or
+jumped, or that a chunk changed around, is waited for in the frame, so
+nothing it should light is dark for one.
+
+**What's wrong with it.** Every chunk change near a light (water flowing,
+say) spreads it again within the frame, and a moving light under water or
+near walls uploads every light's box each frame, so many lights near
+flowing water still cost. The detour is one a voxel, so the edge of a
+shadow is as blocky as block light's, smoothed only across a face. Faces
+turned away from a light get none of it, unlike block light, which lights
+every face of a voxel it reaches. Lights past the nearest
 `MAX_DYNAMIC_LIGHTS` aren't drawn at all.
 
-**What should replace it.** Spreading on a task, or only the part of
-the box a change touches; uploading only the boxes that changed (a
-buffer with a slot per light, written in place); and, if shadows need
-to be sharper, the detour at the corners of each voxel rather than its
-middle.
+**What should replace it.** Spreading only the part of the box a chunk
+change touches; uploading only the boxes that changed (a buffer with a
+slot per light, written in place); and, if shadows need to be sharper,
+the detour at the corners of each voxel rather than its middle.
 
 ## Day and night: colours through the day, no sun, no relighting (2026-11-29)
 
