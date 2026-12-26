@@ -1544,6 +1544,42 @@ mod tests {
     }
 
     #[test]
+    fn a_model_patch_can_change_a_fallback_without_affecting_the_block() {
+        let root = scratch("patched-model");
+        fs::remove_file(root.join("demo/materials/rock.json5")).unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        editor.create_image("demo", "surface", 1).unwrap();
+        editor.create("demo", DefKind::Textures, "surface").unwrap();
+        let models = root.join("demo/models");
+        fs::create_dir_all(&models).unwrap();
+        fs::copy(
+            defaria_core::content::assets_dir()
+                .join(defaria_core::content::TEST_MODS_DIR)
+                .join("fixture/models/cube.json5"),
+            models.join("cube.json5"),
+        )
+        .unwrap();
+        let patcher = root.join("patcher");
+        fs::create_dir_all(patcher.join("patches/demo/models")).unwrap();
+        fs::write(
+            patcher.join(MANIFEST),
+            "{id:'patcher',name:'Patcher',dependencies:['demo']}",
+        )
+        .unwrap();
+        fs::write(
+            patcher.join("patches/demo/models/cube.json5"),
+            "{slots:{up:'all'}}",
+        )
+        .unwrap();
+        editor.rescan();
+        editor.create("demo", DefKind::Blocks, "example").unwrap();
+        editor.create("demo", DefKind::Shapes, "slab").unwrap();
+        let errors = crate::check::check(&editor.project, &[]);
+        assert!(errors.is_empty(), "{errors:#?}");
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn a_recipe_does_not_depend_on_another_mod_patching_in_an_item() {
         let root = scratch("patched-item");
         let mut editor = Editor::new(Project::scan(&root));
@@ -1600,11 +1636,11 @@ mod tests {
         assert!(!root.join("fixture/reactions/example.json5").exists());
 
         // A dependent mod takes the first available pair. One remains.
-        fs::copy(
-            root.join("fixture/blocks/water.json5"),
-            root.join("fixture/blocks/third.json5"),
-        )
-        .unwrap();
+        // The tank shows each fluid using the material of the same name.
+        for folder in ["blocks", "materials"] {
+            let folder = root.join("fixture").join(folder);
+            fs::copy(folder.join("water.json5"), folder.join("third.json5")).unwrap();
+        }
         let extra = root.join("extra");
         fs::create_dir_all(extra.join("reactions")).unwrap();
         fs::write(
@@ -1622,7 +1658,8 @@ mod tests {
             .create("fixture", DefKind::Reactions, "example")
             .unwrap();
         assert!(editor.docs[&file].text().contains("water"));
-        assert!(crate::check::check(&editor.project, &[]).is_empty());
+        let errors = crate::check::check(&editor.project, &[]);
+        assert!(errors.is_empty(), "{errors:#?}");
         fs::remove_dir_all(root).unwrap();
     }
 

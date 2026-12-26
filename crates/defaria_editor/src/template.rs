@@ -130,10 +130,16 @@ fn definition(
             .filter(|m| {
                 allowed(&m.id)
                     && !m.slots.is_empty()
-                    && installed
-                        .models
-                        .get(&m.id)
-                        .is_some_and(|other| other.slots == m.slots)
+                    && installed.models.get(&m.id).is_some_and(|other| {
+                        // A block fills the required slots. A patch can
+                        // change fallbacks without changing those bindings.
+                        kind == Shapes
+                            || (m.slots.iter().all(|(key, fallback)| {
+                                fallback.is_some() || other.slots.contains_key(key)
+                            }) && other.slots.iter().all(|(key, fallback)| {
+                                fallback.is_some() || m.slots.get(key) == Some(&None)
+                            }))
+                    })
             })
             .max_by_key(|m| {
                 (
