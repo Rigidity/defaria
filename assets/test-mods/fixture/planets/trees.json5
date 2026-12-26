@@ -4,7 +4,7 @@
 // docs/modding.md.
 {
   kit: "kit",
-  player: "human",
+  player: "gatherer",
   // Where a survival player dies, holding what they carried.
   grave: "gravestone",
   cracks: "mining",

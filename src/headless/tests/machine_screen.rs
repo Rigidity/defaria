@@ -954,6 +954,66 @@ fn dragging_hotbar_to_machine_moves_carried_items() {
     );
 }
 
+/// Items a survival player collects by being near them, with a machine's
+/// screen open, go to the shortcut that's run out of them, which moves them
+/// on as it does any others. A new kind takes the free slot.
+#[test]
+fn a_shortcut_moves_items_collected_with_the_screen_open() {
+    use super::inventory_screen::{drag, hotbar, hotbar_slot_at};
+    use bevy::{ecs::system::RunSystemOnce, math::DVec3};
+    use defaria_core::content::PickupRules;
+    use defaria_server::dropped_item::drop_item;
+    let mut app = game();
+    // Standing on a floor, with the last slot free.
+    run_more(
+        &mut app,
+        "hotbar 9 none\nhotbar 1 stone[ore=fixture:iron]\n\
+         camera 64.5 70.95 92.5 0 0\nwait 2\nfill 60 68 84 68 68 94 stone\nwait 3\n\
+         hold KeyC 1\nwait 28",
+    );
+    let server = crate::headless::server(&mut app);
+    let mut content = server.resource_mut::<Content>();
+    let glass = content.default_item("fixture:glass").unwrap();
+    content.players.get_mut("fixture:human").unwrap().pickup = Some(PickupRules {
+        reach: 1.5,
+        delay: 1.0,
+    });
+    let collect = |app: &mut App, stack: ItemStack| {
+        crate::headless::server(app)
+            .run_system_once(move |mut commands: Commands| {
+                let at = DVec3::new(64.5, 69.0, 91.5);
+                drop_item(&mut commands, stack.clone(), at, DVec3::ZERO);
+            })
+            .unwrap();
+        run_more(app, "wait 5");
+    };
+    let item = ore(&app);
+    open(&mut app);
+    let mut bar = hotbar(&mut app);
+    assert_eq!((bar.0[0], bar.0[8]), (Some(item), None));
+    let quick = hotbar_slot_at(&mut app, 0);
+    let slot = slot_at(&mut app, 0, 0);
+    run_more(&mut app, &drag("MouseLeft", quick, slot));
+    assert_eq!(carried(&mut app, item), 0);
+
+    collect(&mut app, ItemStack::new(item, 5));
+    assert!(is_open(&mut app));
+    assert_eq!(carried(&mut app, item), 5);
+    assert_eq!(hotbar(&mut app), bar, "in the slot it had, and no other");
+    collect(&mut app, ItemStack::new(glass, 2));
+    let free = bar.0.iter().position(Option::is_none).unwrap();
+    bar.0[free] = Some(glass);
+    assert_eq!(hotbar(&mut app), bar);
+
+    // Half of the five, then everything back out onto the shortcut.
+    run_more(&mut app, &drag("MouseRight", quick, slot));
+    assert_eq!(input(&app), Some(ItemStack::new(item, 33)));
+    assert_eq!(carried(&mut app, item), 2);
+    run_more(&mut app, &drag("MouseLeft", slot, quick));
+    assert_eq!((input(&app), carried(&mut app, item)), (None, 35));
+    assert_eq!(hotbar(&mut app), bar);
+}
+
 /// The same transfer routes in both modes. Keep input and fuel separate
 /// so that starting a recipe can't consume any of the stacks we count.
 #[test]

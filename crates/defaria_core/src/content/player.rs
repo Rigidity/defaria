@@ -6,7 +6,7 @@ use bevy::{color::Color, math::Vec3};
 
 pub use super::schema::{
     FallDef as FallRules, HandBoxDef as HandBox, HandLookDef as HandLook, JumpDef as JumpRules,
-    PlayerDef as PlayerRules,
+    PickupDef as PickupRules, PlayerDef as PlayerRules,
 };
 use super::{
     bake::{check_amount, check_interval, hex_color},
@@ -80,6 +80,7 @@ pub(super) static NO_PLANET: PlayerRules = PlayerRules {
         height: 1.0,
         rise: 0.3,
     },
+    pickup: None,
     hand: HandDef {
         damage: 0.0,
         interval: 1.0,
@@ -124,6 +125,15 @@ pub(super) fn check_player(def: &PlayerRules) -> Result<(), String> {
             "`jump.rise` must be from {shortest} to {longest} seconds, not {}",
             def.jump.rise
         ));
+    }
+    if let Some(pickup) = def.pickup {
+        if !(pickup.reach > 0.0 && pickup.reach <= MAX_REACH) {
+            return Err(format!(
+                "`pickup.reach` must be over 0, to {MAX_REACH} blocks, not {}",
+                pickup.reach
+            ));
+        }
+        check_amount("pickup.delay", pickup.delay)?;
     }
     check_amount("hand.damage", def.hand.damage)?;
     check_interval("hand.interval", def.hand.interval)?;
@@ -448,6 +458,14 @@ mod tests {
             (
                 "{ jump: { rise: 0.05 } }",
                 "`jump.rise` must be from 0.1 to 3 seconds, not 0.05",
+            ),
+            (
+                "{ pickup: { reach: 0, delay: 1 } }",
+                "`pickup.reach` must be over 0, to 32 blocks, not 0",
+            ),
+            (
+                "{ pickup: { reach: 1, delay: -1 } }",
+                "`pickup.delay` must be a number of at least 0, not -1",
             ),
             (
                 "{ hand: { damage: -0.1 } }",

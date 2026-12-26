@@ -719,6 +719,7 @@ mod tests {
             eyes: Transform::default(),
             target: None,
             sneak: true,
+            on_item: false,
         };
         let player = app
             .world_mut()

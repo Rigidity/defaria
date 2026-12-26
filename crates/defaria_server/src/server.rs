@@ -1964,6 +1964,7 @@ mod tests {
             eyes: Transform::default(),
             target: None,
             sneak,
+            on_item: false,
         };
         let mut connection = Connection::new(server);
         connection.inbox = vec![

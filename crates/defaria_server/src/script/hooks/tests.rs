@@ -550,6 +550,7 @@ fn right_click(app: &mut App, player: Entity, pos: IVec3) -> bool {
                 at: Vec3::new(0.5, 1.0, 0.5),
             }),
             sneak: false,
+            on_item: false,
         })));
     app.update();
     let action = app.world().get::<UseAction>(player).unwrap();

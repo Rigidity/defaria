@@ -279,7 +279,22 @@ pub fn crosshair_target(transform: &Transform, content: &Content, voxels: &Voxel
 /// it.
 pub fn solid_target(transform: &Transform, content: &Content, voxels: &Voxels) -> Option<Hit> {
     let reach = content.player_rules().reach;
-    raycast(camera_ray(transform), reach, |pos| {
+    solid_along(camera_ray(transform), reach, content, voxels)
+}
+
+/// Whether nothing solid (as [`solid_target`] has it) is on the straight
+/// line between two points.
+pub fn clear_between(from: Vec3, to: Vec3, content: &Content, voxels: &Voxels) -> bool {
+    let Ok((direction, length)) = Dir3::new_and_length(to - from) else {
+        return true;
+    };
+    solid_along(Ray3d::new(from, direction), length, content, voxels).is_none()
+}
+
+/// The first block within `reach` along `ray` with a box it meets that
+/// collides.
+fn solid_along(ray: Ray3d, reach: f32, content: &Content, voxels: &Voxels) -> Option<Hit> {
+    raycast(ray, reach, |pos| {
         voxels.get(pos).map_or(Cow::Borrowed(&[][..]), |state| {
             if content.reads_around(state) {
                 content.collision(state, &around(voxels, pos))
@@ -747,6 +762,7 @@ mod tests {
                             at: Vec3::ZERO,
                         }),
                         sneak,
+                        on_item: false,
                     };
                     claimed_before_placing(&content, &voxels, &using, stone)
                 })
@@ -784,6 +800,7 @@ mod tests {
                             at: Vec3::ZERO,
                         }),
                         sneak,
+                        on_item: false,
                     };
                     claimed_before_placing(&content, &voxels, &using, item)
                 })
@@ -822,6 +839,7 @@ mod tests {
                             at: Vec3::ZERO,
                         }),
                         sneak,
+                        on_item: false,
                     };
                     claimed_before_placing(&content, &voxels, &using, stone)
                 })

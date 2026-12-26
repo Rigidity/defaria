@@ -4,8 +4,9 @@
 //! blocks, as the player's does. Stacks of the same kind close together
 //! merge into one. A player picks one up by using it (right click on it,
 //! the first step of a use, [`UseStep::PickUp`]), taking as much of it as
-//! they can carry; walking past leaves it lying. One left lying for
-//! [`LIFETIME`] seconds of loaded time is gone.
+//! they can carry, or by walking near it, if their rules say so
+//! ([`collect`]). One left lying for [`LIFETIME`] seconds of loaded time
+//! is gone.
 //!
 //! The server owns them and shows them to clients as
 //! [`Replicated`] entities of [`Kind::Item`], which they draw lying flat
@@ -75,20 +76,34 @@ const AIR_DRAG: f64 = 0.67;
 const THROW_SPEED: f64 = 6.0;
 const THROW_LIFT: f64 = 2.0;
 
+mod collect;
+
+pub use collect::LeftBy;
+
 pub struct DroppedItemPlugin;
 
 impl Plugin for DroppedItemPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<DroppedItem>()
+            .register_type::<LeftBy>()
             .add_message::<SoundAt>()
             .add_observer(spawn_saved_items)
             .add_systems(FixedUpdate, fall)
             .add_systems(
                 Update,
                 (
-                    // Thrown before the save, which takes the thrower too: an
-                    // item is never in neither.
-                    (throw, age, merge).chain().before(BeforeChunkSave),
+                    // Before the save, which takes the players too: an item
+                    // thrown or collected is never in both or neither.
+                    (
+                        throw,
+                        age,
+                        merge,
+                        // One used this frame is the use's, not theirs for
+                        // being near it.
+                        collect::collect.after(UseStep::PickUp),
+                    )
+                        .chain()
+                        .before(BeforeChunkSave),
                     pick_up.in_set(UseStep::PickUp),
                     record_items.in_set(BeforeChunkSave),
                     despawn_unloaded.after(crate::streaming::UnloadChunks),
@@ -101,6 +116,7 @@ impl Plugin for DroppedItemPlugin {
 /// An item lying in the world. Its place is its [`Body`]'s.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 #[reflect(Component)]
+#[require(LeftBy)]
 pub struct DroppedItem {
     pub stack: ItemStack,
     /// Seconds it's lain, loaded.
@@ -208,11 +224,12 @@ fn throw(
     mut sounds: MessageWriter<SoundAt>,
     shapes: WorldShapes,
     mut players: Query<
-        (&Connection, &mut Inventory, Option<&GameMode>, Eyes),
+        (Entity, &Connection, &mut Inventory, Option<&GameMode>, Eyes),
         (With<Player>, Without<Dead>),
     >,
 ) {
-    for (connection, mut inventory, mode, eyes) in &mut players {
+    let wait = (content.player_rules().pickup).map_or(0.0, |pickup| pickup.delay);
+    for (player, connection, mut inventory, mode, eyes) in &mut players {
         for message in connection.inbox() {
             let ClientMessage::Drop(stack) = message else {
                 continue;
@@ -244,7 +261,8 @@ fn throw(
                 count,
                 ..stack.clone()
             };
-            drop_item(&mut commands, stack, body.position, velocity);
+            let item = drop_item(&mut commands, stack, body.position, velocity);
+            commands.entity(item).insert(LeftBy::thrower(player, wait));
             let at = body.position.as_vec3();
             sounds.write_batch(SoundAt::game(&content, GameSound::Drop, at));
         }
@@ -264,17 +282,19 @@ fn age(time: Res<Time>, mut commands: Commands, mut items: Query<(Entity, &mut D
 
 /// Stacks of a kind close together become one: the bigger takes the
 /// smaller (the older of two the same size), keeping the younger age, so
-/// merging doesn't hurry either away. Unique items stay apart.
+/// merging doesn't hurry either away, and left by whoever left either.
+/// Unique items stay apart.
 fn merge(
     content: Res<Content>,
     mut commands: Commands,
-    mut items: Query<(Entity, &Body, &mut DroppedItem)>,
+    mut items: Query<(Entity, &Body, &mut DroppedItem, &mut LeftBy)>,
 ) {
     let mut gone: HashSet<Entity> = HashSet::new();
     let all: Vec<(Entity, DVec3, ItemStack)> = items
         .iter()
-        .filter(|(_, _, item)| !is_unique(&content, item.stack.item))
-        .map(|(entity, body, item)| (entity, body.position, item.stack.clone()))
+        // (One just picked up has none left, and is about to go.)
+        .filter(|(_, _, item, _)| item.stack.count > 0 && !is_unique(&content, item.stack.item))
+        .map(|(entity, body, item, _)| (entity, body.position, item.stack.clone()))
         .collect();
     for (i, (a, at_a, stack_a)) in all.iter().enumerate() {
         for (b, at_b, stack_b) in &all[i + 1..] {
@@ -293,15 +313,16 @@ fn merge(
             };
             let a_keeps = (first.stack.count, first.age) >= (second.stack.count, second.age);
             let (keep, lose) = if a_keeps { (*a, *b) } else { (*b, *a) };
-            let Ok((_, _, mut kept)) = items.get_mut(keep) else {
+            let Ok([(_, _, mut kept, mut kept_left), (_, _, mut lost, lost_left)]) =
+                items.get_many_mut([keep, lose])
+            else {
                 continue;
             };
             kept.stack.count = count;
             kept.age = first.age.min(second.age);
+            kept_left.also(&lost_left);
             // Not saved again before it's gone (as one picked up isn't).
-            if let Ok((_, _, mut lost)) = items.get_mut(lose) {
-                lost.stack.count = 0;
-            }
+            lost.stack.count = 0;
             gone.insert(lose);
             commands.entity(lose).despawn();
         }
@@ -310,7 +331,8 @@ fn merge(
 
 /// A player using the item under its crosshair (in front of any block)
 /// takes as much of it as it can carry, and the use is the pickup's:
-/// even when none fits, so it doesn't place a block over the item. The
+/// even when none fits, so it doesn't place a block over the item, and
+/// when the item the client saw is gone (they'd just collected it). The
 /// use aims from where the client says the eyes were; the item must be
 /// in reach of where the server has them too.
 fn pick_up(
@@ -333,10 +355,13 @@ fn pick_up(
             .iter()
             .filter(|(_, _, item)| item.stack.count > 0)
             .map(|(entity, body, _)| (entity, body.position));
-        let Some(target) = targeted_item(&content, &using.eyes, solid.as_ref(), lying) else {
+        let target = targeted_item(&content, &using.eyes, solid.as_ref(), lying);
+        if target.is_some() || using.on_item {
+            action.claim();
+        }
+        let Some(target) = target else {
             continue;
         };
-        action.claim();
         let Ok((entity, body, mut item)) = items.get_mut(target) else {
             continue;
         };
@@ -350,19 +375,31 @@ fn pick_up(
         {
             continue;
         }
-        let had = item.stack.count;
-        match inventory.add(&content, item.stack.clone()) {
-            None => {
-                item.stack.count = 0;
-                commands.entity(entity).despawn();
-            }
-            Some(left) => item.stack.count = left.count,
-        }
-        if item.stack.count < had {
-            let at = body.position.as_vec3();
-            sounds.write_batch(SoundAt::game(&content, GameSound::Pickup, at));
+        let at = body.position;
+        take(&content, &mut inventory, &mut item, at, &mut sounds);
+        if item.stack.count == 0 {
+            commands.entity(entity).despawn();
         }
     }
+}
+
+/// Moves as much of an item lying `at` as fits into a player's inventory,
+/// which isn't marked changed if none does. An item with none left is to
+/// be despawned: until it is, its count of 0 keeps it from being taken,
+/// merged or saved again.
+fn take(
+    content: &Content,
+    inventory: &mut Mut<Inventory>,
+    item: &mut DroppedItem,
+    at: DVec3,
+    sounds: &mut MessageWriter<SoundAt>,
+) {
+    if inventory.room_for(content, &item.stack) == 0 {
+        return;
+    }
+    let left = inventory.add(content, item.stack.clone());
+    item.stack.count = left.map_or(0, |left| left.count);
+    sounds.write_batch(SoundAt::game(content, GameSound::Pickup, at.as_vec3()));
 }
 
 /// Writes each chunk being saved's items into its [`SavedEntities`], and

@@ -5370,9 +5370,14 @@ what they break, and mining could then do the same through
 
 **Also provisional.** A dropped item lies flat on the ground, a block as
 a small copy of its model and an item as its tile extruded (#460),
-turned its own way. It lasts five minutes of loaded time (`LIFETIME`),
-and is picked up only by right clicking it (#460, settled with the
-designer), so walking over items leaves them. It's lit by the block and sky light where it lies, as blocks are, but
+turned its own way. It lasts five minutes of loaded time (`LIFETIME`).
+It's picked up by right clicking it, and, where the player's rules have
+`pickup` (the base game's do), by walking near it. #460 had settled on
+right clicking alone; a playtest found that a chore after felling a tree
+(#625). A player doesn't collect what they threw, or what's left of what
+they couldn't carry, until they've been out of its reach
+(`dropped_item::LeftBy`, which isn't saved: someone who rejoins beside
+what they threw away collects it). It's lit by the block and sky light where it lies, as blocks are, but
 not by dynamic lights (a lamp in a player's hand), and it ignores the
 fog (whose falloff tinted it red).
 It isn't in the way of placing a block, as players are: the block goes

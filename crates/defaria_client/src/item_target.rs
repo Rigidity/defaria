@@ -6,8 +6,9 @@
 //! it up: the server takes it
 //! (`defaria_server::dropped_item`). The use still goes to the server, as
 //! every use does; this side notes in its [`UseStep::PickUp`] that it's
-//! on an item ([`UseOnItem`]), so it doesn't predict placing a block
-//! over it (`edit_prediction`).
+//! on an item (`Use::on_item`), so it doesn't predict placing a block
+//! over it (`edit_prediction`), and the server doesn't place one either
+//! if the item's gone by then.
 
 use bevy::{
     prelude::*,
@@ -34,7 +35,6 @@ pub struct ItemTargetPlugin;
 impl Plugin for ItemTargetPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TargetedItem>()
-            .init_resource::<UseOnItem>()
             .register_type::<TargetedItem>()
             .add_systems(
                 Update,
@@ -53,12 +53,6 @@ impl Plugin for ItemTargetPlugin {
 #[derive(Resource, Reflect, Debug, Default, Clone, Copy, PartialEq)]
 #[reflect(Resource)]
 pub struct TargetedItem(pub Option<Entity>);
-
-/// Whether this frame's use is on a dropped item, which the server will
-/// pick up: set at [`UseStep::PickUp`], which runs whenever there's a use,
-/// for the steps after it.
-#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct UseOnItem(pub bool);
 
 /// The dropped items drawn, and where their feet are.
 fn lying<'a>(
@@ -115,23 +109,23 @@ fn outline_the_item(
     );
 }
 
-/// Notes whether the local player's use is on an item, as the server
-/// will find it (`defaria_server::dropped_item`).
+/// Notes in the local player's use whether it's on an item, as they see
+/// it: the server picks it up (`defaria_server::dropped_item`).
 fn note_a_use_on_an_item(
     content: Res<Content>,
     voxels: Voxels,
-    players: Query<&UseAction, With<LocalPlayer>>,
+    mut players: Query<&mut UseAction, With<LocalPlayer>>,
     replicas: Query<(Entity, &Replica, &DrawnPose)>,
-    mut on_item: ResMut<UseOnItem>,
 ) {
-    let found = players
-        .iter()
-        .filter_map(|action| action.pending())
-        .any(|using| {
-            let block = solid_target(&using.eyes, &content, &voxels);
-            targeted_item(&content, &using.eyes, block.as_ref(), lying(&replicas)).is_some()
-        });
-    on_item.set_if_neq(UseOnItem(found));
+    for mut action in &mut players {
+        let Some(mut using) = action.pending() else {
+            continue;
+        };
+        let block = solid_target(&using.eyes, &content, &voxels);
+        using.on_item =
+            targeted_item(&content, &using.eyes, block.as_ref(), lying(&replicas)).is_some();
+        action.set_if_neq(UseAction(Some(using)));
+    }
 }
 
 #[cfg(test)]
@@ -154,7 +148,6 @@ mod tests {
             std::time::Duration::from_millis(16),
         );
         app.add_plugins(UseActionPlugin)
-            .init_resource::<UseOnItem>()
             .add_systems(Update, note_a_use_on_an_item.in_set(UseStep::PickUp));
         let item = fixture().default_item("fixture:stone").unwrap();
         app.world_mut().spawn((
@@ -182,18 +175,15 @@ mod tests {
                 eyes: Transform::from_xyz(0.0, 1.6, 0.0).looking_at(at, Vec3::Y),
                 target: None,
                 sneak: false,
+                on_item: false,
             });
             app.update();
-            let left = app.world().get::<UseAction>(player).unwrap().0.is_some();
-            (app.world().resource::<UseOnItem>().0, left)
+            let left = app.world().get::<UseAction>(player).unwrap().0;
+            left.map(|using| using.on_item)
         };
-        assert_eq!(
-            use_toward(&mut app, Vec3::new(0.0, 0.1, -2.0)),
-            (true, true)
-        );
-        assert_eq!(
-            use_toward(&mut app, Vec3::new(3.0, 0.1, -2.0)),
-            (false, true)
-        );
+        let on = use_toward(&mut app, Vec3::new(0.0, 0.1, -2.0));
+        assert_eq!(on, Some(true));
+        let past = use_toward(&mut app, Vec3::new(3.0, 0.1, -2.0));
+        assert_eq!(past, Some(false));
     }
 }

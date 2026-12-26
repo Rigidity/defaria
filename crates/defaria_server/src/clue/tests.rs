@@ -79,6 +79,7 @@ fn use_at(app: &mut App, player: Entity, target: Option<IVec3>, sneak: bool) {
                 at: Vec3::new(0.5, 1.0, 0.5),
             }),
             sneak,
+            on_item: false,
         })));
     app.update();
 }

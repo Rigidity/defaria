@@ -4,12 +4,17 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
-use bevy::{ecs::system::RunSystemOnce, math::DVec3, time::TimeUpdateStrategy};
+use bevy::{app::Plugins, ecs::system::RunSystemOnce, math::DVec3, time::TimeUpdateStrategy};
 
 use super::*;
-use crate::testing::{HOME, move_loader, world_app};
+use crate::{
+    inventory::InventoryPlugin,
+    streaming::SaveNow,
+    testing::{HOME, finish_saving, move_loader, world_app},
+};
 use defaria_core::{
     content::{ItemState, block, fixture},
+    identity::PlayerId,
     inventory::model::ItemData,
     physics::{PhysicsPlugin, STEP},
     testing::{chunk_app, insert_chunk, temp_folder},
@@ -19,8 +24,12 @@ use defaria_core::{
 /// The world around [`HOME`] with dropped items, a stone floor at y 44
 /// over x and z 0 to 15, and clear air above it.
 fn app(folder: Option<&std::path::Path>) -> App {
+    app_with(DroppedItemPlugin, folder)
+}
+
+fn app_with<M>(plugins: impl Plugins<M>, folder: Option<&std::path::Path>) -> App {
     let mut app = world_app(fixture().clone())
-        .plugins(DroppedItemPlugin)
+        .plugins(plugins)
         .folder(folder)
         .build();
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
@@ -179,6 +188,7 @@ fn use_at(app: &mut App, player: Entity, eyes: Vec3, at: Vec3) {
         eyes,
         target,
         sneak: false,
+        on_item: false,
     });
 }
 
@@ -492,10 +502,7 @@ fn a_missing_item_is_thrown_only_if_carried() {
 /// player or in the world, not both or neither.
 #[test]
 fn an_item_thrown_as_the_world_is_saved_is_saved_once() {
-    use crate::{
-        inventory::InventoryPlugin, server::Connection, streaming::SaveNow, testing::finish_saving,
-    };
-    use defaria_core::identity::PlayerId;
+    use crate::server::Connection;
 
     let folder = temp_folder("dropped-item-thrown");
     let mut app = world_app(fixture().clone())
@@ -521,12 +528,17 @@ fn an_item_thrown_as_the_world_is_saved_is_saved_once() {
     let mut connection = app.world_mut().get_mut::<Connection>(player).unwrap();
     connection.set_inbox(vec![]);
     finish_saving(&mut app);
-    // As the game would find it, had it been killed now.
-    let saved = crate::save::player::read(&folder, id).unwrap().unwrap();
+    assert_eq!(saved_lamps(&folder, id), (1, 2));
+}
+
+/// How many lamps the world in `folder` has with player `id` and lying
+/// about, as the game would find it had it been killed now.
+fn saved_lamps(folder: &std::path::Path, id: PlayerId) -> (u32, u32) {
+    let saved = crate::save::player::read(folder, id).unwrap().unwrap();
     let (saved, ..) = crate::inventory::player::load(&saved, fixture());
-    let mut app = self::app(Some(&folder));
-    let dropped: u32 = items(&mut app).iter().map(|(_, stack)| stack.count).sum();
-    assert_eq!((saved.count(lamp()), dropped), (1, 2));
+    let mut app = app(Some(folder));
+    let lying = items(&mut app).iter().map(|(_, stack)| stack.count).sum();
+    (saved.count(lamp()), lying)
 }
 
 /// A player standing against a wall throws into it: the item stays on
@@ -685,4 +697,306 @@ fn an_item_only_rises_out_of_a_block_over_its_middle() {
     let now = items(&mut app)[0].0;
     let on_top = DVec3::new(8.95, 5.0, 8.05);
     assert!(now.distance(on_top) < 1e-3, "on the block: {now}");
+}
+
+/// [`app`], its players collecting what's within a block and a half of
+/// their bodies, and what they threw half a second later at the soonest.
+fn collecting() -> App {
+    let mut app = app(None);
+    let_players_collect(&mut app);
+    app
+}
+
+fn let_players_collect(app: &mut App) {
+    let mut content = app.world_mut().resource_mut::<Content>();
+    content.players.get_mut("fixture:human").unwrap().pickup =
+        Some(defaria_core::content::PickupRules {
+            reach: 1.5,
+            delay: 0.5,
+        });
+}
+
+fn held(app: &App, player: Entity) -> u32 {
+    let inventory = app.world().get::<Inventory>(player).unwrap();
+    inventory.count(lamp()) + inventory.count(stone())
+}
+
+fn walk_to(app: &mut App, player: Entity, feet: DVec3) {
+    let mut body = app.world_mut().get_mut::<Body>(player).unwrap();
+    body.teleport(feet);
+    app.update();
+}
+
+/// Where the players of these tests stand, and away from there.
+const HERE: DVec3 = DVec3::new(8.5, 45.0, 8.5);
+const AWAY: DVec3 = DVec3::new(2.5, 45.0, 8.5);
+
+#[test]
+fn walking_near_an_item_collects_it() {
+    let mut app = collecting();
+    let player = player_at(&mut app, AWAY, Inventory::new());
+    // From the body's side (0.35 out), 1.4 and 1.6 blocks to each's.
+    let near = HERE + DVec3::X * (0.35 + 1.4 + SIZE / 2.0);
+    let far = HERE - DVec3::Z * (0.35 + 1.6 + SIZE / 2.0);
+    drop(&mut app, ItemStack::new(lamp(), 3), near);
+    drop(&mut app, ItemStack::new(stone(), 2), far);
+    frames(&mut app, 3);
+    assert_eq!(held(&app, player), 0);
+    app.world_mut()
+        .entity_mut(player)
+        .insert(Dead("test".into()));
+    walk_to(&mut app, player, HERE);
+    assert_eq!(held(&app, player), 0, "the dead collect nothing");
+    app.world_mut().entity_mut(player).remove::<Dead>();
+    app.update();
+    assert_eq!(held(&app, player), 3);
+    app.update();
+    assert_eq!(items(&mut app).len(), 1, "the one out of reach");
+}
+
+/// Of two players in reach, the nearer collects it.
+#[test]
+fn the_nearest_player_collects_an_item() {
+    let mut app = collecting();
+    let further = player_at(&mut app, HERE + DVec3::X * 1.4, Inventory::new());
+    let nearer = player_at(&mut app, HERE - DVec3::X, Inventory::new());
+    drop(&mut app, ItemStack::new(lamp(), 1), HERE);
+    app.update();
+    assert_eq!((held(&app, further), held(&app, nearer)), (0, 1));
+}
+
+/// What a player drops at their own feet stays there until they've gone
+/// away and come back; anyone else collects it at once.
+#[test]
+fn what_a_player_throws_stays_thrown() {
+    let throw_down = |app: &mut App, link: &mut Vec<_>| {
+        let (client, server) = defaria_core::net::link();
+        link.push(client);
+        let mut inventory = Inventory::new();
+        inventory.add(fixture(), ItemStack::new(lamp(), 4));
+        let player = player_at(app, HERE, inventory);
+        let mut connection = crate::server::Connection::new(server);
+        connection.set_inbox(vec![ClientMessage::Drop(ItemStack::new(lamp(), 1))]);
+        // Straight down.
+        let down = defaria_core::player::Look {
+            pitch: -defaria_core::player::MAX_PITCH,
+            ..default()
+        };
+        app.world_mut()
+            .entity_mut(player)
+            .insert((connection, down));
+        app.update();
+        let mut connection = app.world_mut().get_mut::<Connection>(player).unwrap();
+        connection.set_inbox(vec![]);
+        player
+    };
+    let mut links = Vec::new();
+    let mut app = collecting();
+    let player = throw_down(&mut app, &mut links);
+    frames(&mut app, 60);
+    assert_eq!(
+        held(&app, player),
+        3,
+        "still at their feet three seconds on"
+    );
+    walk_to(&mut app, player, AWAY);
+    walk_to(&mut app, player, HERE);
+    assert_eq!(held(&app, player), 4);
+
+    // Gone and back before the delay is up: once it is.
+    let mut app = collecting();
+    let player = throw_down(&mut app, &mut links);
+    walk_to(&mut app, player, AWAY);
+    walk_to(&mut app, player, HERE);
+    assert_eq!(held(&app, player), 3);
+    frames(&mut app, 20);
+    assert_eq!(held(&app, player), 4);
+
+    // Anyone else, at once.
+    let mut app = collecting();
+    let player = throw_down(&mut app, &mut links);
+    let other = player_at(&mut app, HERE + DVec3::X, Inventory::new());
+    frames(&mut app, 2);
+    assert_eq!((held(&app, player), held(&app, other)), (3, 1));
+}
+
+/// A player takes what they can carry and leaves the rest alone: their
+/// inventory isn't touched while they stand by it, nor filled up again as
+/// they make room, until they've been away.
+#[test]
+fn what_doesnt_fit_is_left_lying() {
+    #[derive(Resource, Default, Clone, Copy, PartialEq, Debug)]
+    struct Changes {
+        inventories: u32,
+        sounds: u32,
+    }
+    let mut app = collecting();
+    app.init_resource::<Changes>().add_systems(
+        Last,
+        |changed: Query<(), Changed<Inventory>>,
+         mut heard: MessageReader<SoundAt>,
+         mut changes: ResMut<Changes>| {
+            changes.inventories += changed.iter().count() as u32;
+            changes.sounds += heard.read().count() as u32;
+        },
+    );
+    let each = ItemStack::new(lamp(), 1).weight(fixture());
+    let inventory = Inventory::new().with_max_weight(each * 3.5);
+    let player = player_at(&mut app, HERE, inventory);
+    let item = drop(&mut app, ItemStack::new(lamp(), 5), HERE + DVec3::X);
+    app.update();
+    let lying = |app: &App| app.world().get::<DroppedItem>(item).unwrap().stack.count;
+    assert_eq!((held(&app, player), lying(&app)), (3, 2));
+    let changes = |app: &App| *app.world().resource::<Changes>();
+    let before = changes(&app);
+    assert_eq!(before.sounds, 1, "collecting sounds");
+    frames(&mut app, 20);
+    assert_eq!(changes(&app), before);
+    // Nor when they come back with no room at all.
+    walk_to(&mut app, player, AWAY);
+    walk_to(&mut app, player, HERE);
+    assert_eq!((held(&app, player), lying(&app)), (3, 2));
+    assert_eq!(changes(&app), before);
+
+    // Room for one more.
+    let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+    inventory.remove_kind(&ItemStack::new(lamp(), 1), 1);
+    frames(&mut app, 20);
+    assert_eq!((held(&app, player), lying(&app)), (2, 2));
+    walk_to(&mut app, player, AWAY);
+    walk_to(&mut app, player, HERE);
+    assert_eq!((held(&app, player), lying(&app)), (3, 1));
+}
+
+/// What's collected in the frame the world's saved, all of a stack or as
+/// much as fits, is saved once: with the player or in the world, not both
+/// or neither, though the last save has it all in the world.
+#[test]
+fn an_item_collected_as_the_world_is_saved_is_saved_once() {
+    for (room, taken) in [(9.5, 5), (3.5, 3)] {
+        let folder = temp_folder(&format!("dropped-item-collected-{taken}"));
+        let mut app = app_with((DroppedItemPlugin, InventoryPlugin), Some(&folder));
+        let_players_collect(&mut app);
+        let id = PlayerId([4; 32]);
+        let player = app
+            .world_mut()
+            .spawn((id, defaria_core::player::player(AWAY, default())))
+            .id();
+        let each = ItemStack::new(lamp(), 1).weight(fixture());
+        let inventory = Inventory::new().with_max_weight(each * room);
+        app.world_mut().entity_mut(player).insert(inventory);
+        drop(&mut app, ItemStack::new(lamp(), 5), HERE + DVec3::X);
+        let save = |app: &mut App| {
+            *app.world_mut().resource_mut::<SaveNow>() = SaveNow::Now;
+            app.update();
+            assert_eq!(*app.world().resource::<SaveNow>(), SaveNow::No, "it did");
+        };
+        save(&mut app);
+        finish_saving(&mut app);
+        // Sees that it's written, so the next can start.
+        app.update();
+        assert_eq!(held(&app, player), 0);
+        assert_eq!(saved_lamps(&folder, id), (0, 5));
+
+        let mut body = app.world_mut().get_mut::<Body>(player).unwrap();
+        body.teleport(HERE);
+        save(&mut app);
+        assert_eq!(held(&app, player), taken, "collected in that frame");
+        finish_saving(&mut app);
+        assert_eq!(saved_lamps(&folder, id), (taken, 5 - taken));
+    }
+}
+
+/// Stacks that merge are left by whoever left either, so throwing some
+/// onto a bigger pile doesn't have the thrower collect the pile.
+#[test]
+fn merging_keeps_who_left_it() {
+    let mut app = collecting();
+    let player = player_at(&mut app, AWAY, Inventory::new());
+    let pile = drop(&mut app, ItemStack::new(lamp(), 5), HERE);
+    let thrown = drop(&mut app, ItemStack::new(lamp(), 1), HERE + DVec3::X * 3.0);
+    let mut item = app.world_mut().entity_mut(thrown);
+    item.insert(LeftBy::thrower(player, 0.0));
+    item.get_mut::<Body>().unwrap().teleport(HERE);
+    // Beside it as they merge, so it isn't forgotten.
+    walk_to(&mut app, player, HERE);
+    frames(&mut app, 3);
+    assert_eq!(held(&app, player), 0);
+    assert_eq!(app.world().get::<DroppedItem>(pile).unwrap().stack.count, 6);
+}
+
+/// Items don't come through a wall, but do from below the edge of a ledge.
+#[test]
+fn items_are_collected_only_in_the_open() {
+    let mut app = collecting();
+    app.world_mut()
+        .run_system_once(|mut voxels: Voxels| {
+            for z in 0..16 {
+                for y in 45..48 {
+                    assert!(voxels.set(IVec3::new(9, y, z), block("stone")));
+                }
+                // A block to stand on, on this side of the wall.
+                voxels.set(IVec3::new(5, 45, z), block("stone"));
+            }
+        })
+        .unwrap();
+    let player = player_at(&mut app, HERE, Inventory::new());
+    drop(
+        &mut app,
+        ItemStack::new(lamp(), 1),
+        DVec3::new(10.2, 45.0, 8.5),
+    );
+    frames(&mut app, 3);
+    assert_eq!(held(&app, player), 0, "behind the wall");
+    walk_to(&mut app, player, AWAY);
+    drop(
+        &mut app,
+        ItemStack::new(stone(), 1),
+        DVec3::new(6.6, 45.0, 8.5),
+    );
+    walk_to(&mut app, player, DVec3::new(5.5, 46.0, 8.5));
+    assert_eq!(held(&app, player), 1, "down off the ledge");
+}
+
+/// An item in an opening a block high beside the player's feet is
+/// collected, though nothing higher up them sees it.
+#[test]
+fn items_are_collected_from_under_things() {
+    let mut app = collecting();
+    app.world_mut()
+        .run_system_once(|mut voxels: Voxels| {
+            for z in 0..16 {
+                for y in 46..49 {
+                    assert!(voxels.set(IVec3::new(9, y, z), block("stone")));
+                }
+            }
+        })
+        .unwrap();
+    let player = player_at(&mut app, HERE, Inventory::new());
+    let at = DVec3::new(9.6, 45.0, 8.5);
+    drop(&mut app, ItemStack::new(lamp(), 1), at);
+    frames(&mut app, 3);
+    assert_eq!(held(&app, player), 1);
+}
+
+/// A use on an item that was collected before the use came is still the
+/// pickup's, so the block in hand isn't placed where it lay. One on no
+/// item is left for the steps after.
+#[test]
+fn a_use_on_an_item_just_collected_does_nothing_else() {
+    let mut app = collecting();
+    let player = player_at(&mut app, HERE, Inventory::new());
+    let at = HERE + DVec3::X;
+    drop(&mut app, ItemStack::new(lamp(), 1), at);
+    frames(&mut app, 3);
+    assert_eq!(held(&app, player), 1, "collected");
+    for on_item in [true, false] {
+        let eyes = HERE.as_vec3() + Vec3::Y * 1.56;
+        use_at(&mut app, player, eyes, at.as_vec3());
+        let mut action = app.world_mut().get_mut::<UseAction>(player).unwrap();
+        action.0.as_mut().unwrap().on_item = on_item;
+        app.update();
+        let left = app.world().get::<UseAction>(player).unwrap().pending();
+        assert_eq!(left.is_none(), on_item);
+    }
 }

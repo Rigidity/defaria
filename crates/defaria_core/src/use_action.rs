@@ -129,6 +129,10 @@ pub struct Use {
     /// (a machine's screen, a script's `on_use`) or pours rather than
     /// takes with a fluid container.
     pub sneak: bool,
+    /// The client had a dropped item under the crosshair. The use is on
+    /// the item then even if the server finds none: it was just collected
+    /// or taken, and what's in hand isn't placed or used in its stead.
+    pub on_item: bool,
 }
 
 /// Whether some player has a use no step has claimed yet.
