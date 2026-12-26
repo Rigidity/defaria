@@ -114,14 +114,13 @@ pub fn corner_line(theme: &UiTheme, text: impl Into<String>) -> impl Bundle {
         Text::new(text),
         theme.text_font(),
         TextColor(theme.text),
-        TextShadow {
-            offset: Vec2::splat(1.0),
-            ..default()
-        },
         Node {
             display: Display::None,
+            padding: UiRect::axes(px(10), px(2)),
+            border_radius: BorderRadius::MAX,
             ..default()
         },
+        BackgroundColor(theme.pod),
         Pickable::IGNORE,
     )
 }

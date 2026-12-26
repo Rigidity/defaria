@@ -1,6 +1,6 @@
-//! The minimap: the land around the player, at the top of the HUD's
-//! corner over the readouts, with north up and an arrow in the middle
-//! that turns the way the player faces. A setting turns it off.
+//! The minimap: the land around the player in a ring, at the top of the
+//! HUD's corner over the readouts, with north up and an arrow in the
+//! middle that turns the way the player faces. A setting turns it off.
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -10,7 +10,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 
-use super::draw::{MapView, OnMap};
+use super::draw::{MapView, OnMap, RoundMap};
 use crate::{
     readouts::{HudCorner, show_line},
     settings::PlayerSettings,
@@ -18,13 +18,24 @@ use crate::{
 };
 use defaria_core::player::{LocalPlayer, Look};
 
-/// How wide and tall the minimap is, in logical pixels: a pixel a block.
+/// How wide the minimap is, in logical pixels: a pixel a block.
 const SIZE: f32 = 160.0;
+/// How wide the ring around it is.
+const RING: f32 = 8.0;
+/// How wide it is with its ring, which is how wide what's under it goes.
+pub const ACROSS: f32 = SIZE + 2.0 * RING;
+/// How big the badge saying which way's north is, in the ring's middle.
+const BADGE: f32 = 20.0;
 
-/// The minimap's root.
+/// The minimap.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct Minimap;
+
+/// The ring the [`Minimap`] is in.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct MinimapRing;
 
 /// An arrow on a map that turns the way the player faces.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
@@ -102,45 +113,63 @@ pub fn spawn_minimap(
 ) {
     let arrow = ArrowImage(images.add(arrow_image()));
     let center = DVec2::ZERO;
-    let minimap = commands
+    let round = |across: f32| Node {
+        width: px(across),
+        height: px(across),
+        border_radius: BorderRadius::MAX,
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        ..default()
+    };
+    let minimap = (
+        Name::new("Minimap"),
+        Minimap,
+        MapView { center, zoom: 1.0 },
+        RoundMap,
+        Node {
+            border: UiRect::all(px(1)),
+            overflow: Overflow::clip(),
+            ..round(SIZE)
+        },
+        BackgroundColor(theme.panel),
+        BorderColor::all(theme.text),
+        Pickable::IGNORE,
+        children![(player_arrow(&theme, &arrow), OnMap(center))],
+    );
+    let badge = (
+        Node {
+            position_type: PositionType::Absolute,
+            top: px((RING - BADGE) / 2.0 - theme.panel_edge),
+            border: UiRect::all(px(theme.panel_edge)),
+            ..round(BADGE)
+        },
+        BackgroundColor(theme.panel),
+        BorderColor::all(theme.panel_border),
+        Pickable::IGNORE,
+        children![(
+            Text::new("N"),
+            theme.text_font(),
+            TextColor(theme.text),
+            Pickable::IGNORE,
+        )],
+    );
+    let ring = commands
         .spawn((
-            Name::new("Minimap"),
-            Minimap,
-            MapView { center, zoom: 1.0 },
+            MinimapRing,
             Node {
-                width: px(SIZE),
-                height: px(SIZE),
-                border: UiRect::all(px(1)),
-                overflow: Overflow::clip(),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
+                border: UiRect::all(px(theme.panel_edge)),
+                // Room for the badge.
+                margin: UiRect::top(px((BADGE - RING) / 2.0)),
                 display: Display::None,
-                ..default()
+                ..round(ACROSS)
             },
             BackgroundColor(theme.panel),
             BorderColor::all(theme.panel_border),
             Pickable::IGNORE,
-            children![
-                (player_arrow(&theme, &arrow), OnMap(center)),
-                (
-                    Text::new("N"),
-                    theme.text_font(),
-                    TextColor(theme.text),
-                    TextShadow {
-                        offset: Vec2::splat(1.0),
-                        ..default()
-                    },
-                    Node {
-                        position_type: PositionType::Absolute,
-                        top: px(0),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ),
-            ],
+            children![minimap, badge],
         ))
         .id();
-    commands.entity(*corner).insert_children(0, &[minimap]);
+    commands.entity(*corner).insert_children(0, &[ring]);
     commands.insert_resource(arrow);
 }
 
@@ -148,11 +177,14 @@ pub fn spawn_minimap(
 pub fn follow_the_player(
     settings: Res<PlayerSettings>,
     player: Option<Single<&Transform, With<LocalPlayer>>>,
-    mut minimaps: Query<(&mut MapView, &mut Node), With<Minimap>>,
+    mut minimaps: Query<&mut MapView, With<Minimap>>,
+    mut rings: Query<&mut Node, With<MinimapRing>>,
 ) {
     let shown = player.filter(|_| settings.0.show_minimap);
-    for (mut view, mut node) in &mut minimaps {
-        show_line(&mut node, shown.is_some());
+    for mut ring in &mut rings {
+        show_line(&mut ring, shown.is_some());
+    }
+    for mut view in &mut minimaps {
         if let Some(player) = &shown {
             let center = player.translation.xz().as_dvec2();
             view.set_if_neq(MapView { center, ..*view });

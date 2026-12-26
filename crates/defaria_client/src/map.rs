@@ -80,9 +80,12 @@ pub struct CloseTheMap;
 
 impl Plugin for MapPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<MapView>()
+        app.add_plugins(UiMaterialPlugin::<draw::RoundTile>::default())
+            .register_type::<MapView>()
             .register_type::<minimap::Minimap>()
+            .register_type::<minimap::MinimapRing>()
             .register_type::<minimap::PlayerArrow>()
+            .register_type::<draw::RoundMap>()
             .register_type::<draw::OnMap>()
             .register_type::<draw::HeldAtEdge>()
             .register_type::<markers::Marker>()

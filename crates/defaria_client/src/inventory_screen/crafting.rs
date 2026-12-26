@@ -1017,11 +1017,11 @@ fn spawn_hud(mut commands: Commands, theme: Res<UiTheme>) {
                 left: px(BOTTOM),
                 // Level with the hotbar's slots' bottom edge, growing up.
                 bottom: px(BOTTOM),
-                padding: UiRect::all(px(theme.slot_gap)),
-                border_radius: BorderRadius::MAX,
+                padding: UiRect::axes(px(theme.slot_gap * 2.0), px(theme.slot_gap)),
+                border_radius: BorderRadius::all(px(theme.panel_radius)),
                 ..default()
             },
-            BackgroundColor(theme.backdrop),
+            BackgroundColor(theme.pod),
             Visibility::Hidden,
             Pickable::IGNORE,
         ))

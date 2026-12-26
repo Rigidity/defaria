@@ -52,7 +52,7 @@ screenshot target/scenarios/tool-art/9-copper-wrench.png
 wait 1
 hold KeyE 1                      # open the inventory
 wait 3
-cursor 840 90                    # the search box, at the top
+cursor 840 141                    # the search box, at the top
 wait 1
 hold MouseLeft 1
 wait 1
@@ -60,7 +60,7 @@ type category:tools
 wait 2
 screenshot target/scenarios/tool-art/10-inventory.png
 wait 1
-cursor 840 300                   # the list, to see the rest of it
+cursor 840 351                   # the list, to see the rest of it
 scroll -20
 wait 5
 screenshot target/scenarios/tool-art/11-inventory-end.png

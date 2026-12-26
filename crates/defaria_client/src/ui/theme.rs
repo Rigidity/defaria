@@ -47,6 +47,8 @@ pub struct UiTheme {
     pub panel_border: Color,
     /// Behind a screen, over the world.
     pub backdrop: Color,
+    /// Behind what the HUD says over the world.
+    pub pod: Color,
     /// Behind the pause menu and the screens from it, and the stars there.
     pub space: Color,
     pub far_star: Color,
@@ -131,6 +133,7 @@ impl Default for UiTheme {
             panel: ink.with_alpha(0.98),
             panel_border: line,
             backdrop: Color::srgba_u8(8, 9, 20, 115),
+            pod: ink.with_alpha(0.86),
             space: ink,
             far_star: paper,
             orbit: dim_line,

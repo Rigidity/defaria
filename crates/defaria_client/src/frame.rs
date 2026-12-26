@@ -14,7 +14,6 @@
 use bevy::{prelude::*, ui_widgets::Activate};
 
 use crate::{
-    hotbar_ui::hotbar_height,
     inventory_screen::search::SearchArea,
     ui::{ItemIcon, UiButton, UiScreen, UiTheme, button::button_node, screen::StaysOnEscape},
 };
@@ -25,8 +24,6 @@ pub const SIZE: Vec2 = Vec2::new(860.0, 548.0);
 /// Slots in a row of the left half, and of the right.
 pub const LEFT_COLUMNS: usize = 7;
 pub const RIGHT_COLUMNS: usize = 8;
-/// Between the frame and the hotbar's room.
-const ABOVE_HOTBAR: f32 = 12.0;
 /// Between the frame's edge and what's in it.
 const PADDING: f32 = 16.0;
 /// Above what's in it, clear of the title.
@@ -67,8 +64,7 @@ pub fn frame_root(theme: &UiTheme) -> impl Bundle {
             width: percent(100),
             height: percent(100),
             justify_content: JustifyContent::Center,
-            align_items: AlignItems::FlexEnd,
-            padding: UiRect::bottom(px(hotbar_height(theme) + ABOVE_HOTBAR)),
+            align_items: AlignItems::Center,
             ..default()
         },
         BackgroundColor(theme.backdrop),
@@ -326,13 +322,14 @@ mod tests {
         assert!(spare >= 16.0, "{spare} between them");
     }
 
-    /// The frame, with its title above it, fits over the hotbar in the
-    /// least room screens are laid out in.
+    /// The frame, in the middle of the least room screens are laid out in,
+    /// is clear of the hotbar, and its title of the top.
     #[test]
     fn the_frame_fits_over_the_hotbar() {
         let theme = UiTheme::default();
-        let room = crate::ui::scale::ROOM.y - hotbar_height(&theme) - ABOVE_HOTBAR;
-        assert!(room >= SIZE.y + TITLE_HEIGHT / 2.0, "{room}");
+        let room = (crate::ui::scale::ROOM.y - SIZE.y) / 2.0;
+        assert!(room > crate::hotbar_ui::hotbar_height(&theme), "{room}");
+        assert!(room > TITLE_HEIGHT / 2.0, "{room}");
     }
 
     /// Clicking the button closes the menu it's on, and no other.

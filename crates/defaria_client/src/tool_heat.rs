@@ -17,7 +17,7 @@ use crate::{
     net::FromServer,
     particles::{Burst, effect_burst},
     session::GameState,
-    ui::UiTheme,
+    ui::{Bar, UiTheme, bar::DOT, line_bar},
 };
 use defaria_core::{
     content::{Content, HeatLook, HeatStats, ItemState},
@@ -28,16 +28,10 @@ use defaria_core::{
     tool_heat::{ToolHeat, ToolHeats, cool_tools},
 };
 
-/// The bar, in pixels, and how far under the middle of the screen it is:
-/// under the mining hint.
+/// How wide the bar is, in pixels, and how far under the middle of the
+/// screen: under the mining hint.
 const WIDTH: f32 = 120.0;
-const HEIGHT: f32 = 8.0;
 const BELOW: f32 = 48.0;
-/// How far the mark sticks out of it.
-const MARK: f32 = 3.0;
-/// The line around it, so it shows how full it is in the dark too.
-const EDGE: f32 = 1.0;
-const EDGE_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.45);
 
 pub struct ToolHeatPlugin;
 
@@ -79,10 +73,10 @@ fn take_heat(
 #[reflect(Component)]
 pub struct HeatBar;
 
-/// How full it is, the mark on it where the tool works faster, and the
+/// The bar in it, the mark on that where the tool works faster, and the
 /// word under it.
 #[derive(Component)]
-struct HeatFill;
+struct HeatLine;
 #[derive(Component)]
 struct HotMark;
 #[derive(Component)]
@@ -100,7 +94,7 @@ fn spawn_bar(mut commands: Commands, theme: Res<UiTheme>) {
                 padding: UiRect::top(px(BELOW)),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
-                row_gap: px(MARK + 2.0),
+                row_gap: px(4),
                 ..default()
             },
             Visibility::Hidden,
@@ -108,39 +102,35 @@ fn spawn_bar(mut commands: Commands, theme: Res<UiTheme>) {
             DespawnOnExit(GameState::Playing),
         ))
         .with_children(|root| {
+            let cold = Bar {
+                fraction: 0.0,
+                color: theme.text,
+                vertical: false,
+            };
             root.spawn((
                 Node {
-                    width: px(WIDTH + 2.0 * EDGE),
-                    height: px(HEIGHT + 2.0 * EDGE),
-                    border: UiRect::all(px(EDGE)),
+                    padding: UiRect::axes(px(DOT), px(4)),
                     border_radius: BorderRadius::MAX,
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
-                BorderColor::all(EDGE_COLOR),
+                BackgroundColor(theme.pod),
                 Pickable::IGNORE,
             ))
-            .with_children(|bar| {
-                bar.spawn((
-                    HeatFill,
-                    Node {
-                        height: percent(100),
-                        border_radius: BorderRadius::MAX,
-                        ..default()
-                    },
-                    BackgroundColor(Color::NONE),
+            .with_children(|pod| {
+                pod.spawn((
+                    HeatLine,
+                    line_bar(&theme, cold, px(WIDTH)),
                     Pickable::IGNORE,
-                ));
-                bar.spawn((
+                ))
+                .with_child((
                     HotMark,
                     Node {
                         position_type: PositionType::Absolute,
-                        top: px(-MARK),
                         width: px(2),
-                        height: px(HEIGHT + 2.0 * MARK),
+                        height: px(DOT),
                         ..default()
                     },
-                    BackgroundColor(Color::WHITE),
+                    BackgroundColor(theme.text),
                     Pickable::IGNORE,
                 ));
             });
@@ -197,8 +187,8 @@ fn show_heat(
     content: Res<Content>,
     players: Query<Holding, With<LocalPlayer>>,
     mut bars: Query<&mut Visibility, With<HeatBar>>,
-    mut fills: Query<(&mut Node, &mut BackgroundColor), With<HeatFill>>,
-    mut marks: Query<&mut Node, (With<HotMark>, Without<HeatFill>)>,
+    mut lines: Query<&mut Bar, With<HeatLine>>,
+    mut marks: Query<&mut Node, With<HotMark>>,
     mut words: Query<&mut Text, With<HeatWord>>,
 ) {
     let held = (players.iter().next()).and_then(|holding| in_hand(&content, holding));
@@ -212,16 +202,17 @@ fn show_heat(
         return;
     };
     let (color, word) = shown_heat(look, &stats, &heat);
-    let share = |of: f32| percent(of * 100.0);
-    for (mut node, mut background) in &mut fills {
-        if node.width != share(heat.heat) {
-            node.width = share(heat.heat);
-        }
-        background.set_if_neq(BackgroundColor(color));
+    for mut line in &mut lines {
+        line.set_if_neq(Bar {
+            fraction: heat.heat,
+            color,
+            ..*line
+        });
     }
-    for mut node in &mut marks {
-        if node.left != share(stats.hot) {
-            node.left = share(stats.hot);
+    let at = percent(stats.hot * 100.0);
+    for mut mark in &mut marks {
+        if mark.left != at {
+            mark.left = at;
         }
     }
     for mut text in &mut words {

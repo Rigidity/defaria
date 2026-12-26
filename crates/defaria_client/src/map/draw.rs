@@ -8,7 +8,8 @@ use bevy::{
     math::DVec2,
     platform::collections::HashMap,
     prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat},
+    shader::ShaderRef,
 };
 
 use super::{
@@ -37,6 +38,30 @@ pub struct MapView {
     pub zoom: f32,
 }
 
+/// A [`MapView`] that's a circle, as wide as its node: what's held at its
+/// edge stays in it too ([`HeldAtEdge`]).
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct RoundMap;
+
+/// A tile of a [`RoundMap`], cut off outside its circle, which the UI
+/// can't do itself: `assets/shaders/round_map.wesl`.
+#[derive(AsBindGroup, Asset, TypePath, Debug, Clone)]
+pub struct RoundTile {
+    /// Its middle, then its radius, in the window's pixels.
+    #[uniform(0)]
+    circle: Vec4,
+    #[texture(1)]
+    #[sampler(2)]
+    image: Handle<Image>,
+}
+
+impl UiMaterial for RoundTile {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/round_map.wesl".into()
+    }
+}
+
 /// The node in a [`MapView`] its tiles are children of, which moves them,
 /// from the corner of the tile `origin`. The tiles are as big as its zoom
 /// has them, rather than scaled: the UI softens a node's edges before it's
@@ -50,6 +75,8 @@ pub struct MapSheet {
     map: u32,
     /// How many of the screen's pixels a tile is across, for its zoom.
     across: f32,
+    /// The circle they're cut off outside, on a [`RoundMap`].
+    circle: Option<Vec4>,
 }
 
 /// The images of the tiles, as last painted.
@@ -107,8 +134,13 @@ pub fn tiles_shown(view: &MapView, size: Vec2) -> (IVec2, IVec2) {
 /// The size of the inside of a view's border, in logical pixels: what's in
 /// it is placed from there, and the map's middle is its middle.
 pub fn inner_size(node: &ComputedNode) -> Vec2 {
+    inner_pixels(node) * node.inverse_scale_factor()
+}
+
+/// [`inner_size`] in the window's pixels.
+fn inner_pixels(node: &ComputedNode) -> Vec2 {
     let border = node.border.min_inset + node.border.max_inset;
-    (node.size() - border).max(Vec2::ZERO) * node.inverse_scale_factor()
+    (node.size() - border).max(Vec2::ZERO)
 }
 
 /// Where `block` (east, then south) is in a view of `size`, in logical
@@ -136,10 +168,24 @@ pub struct OnMap(pub DVec2);
 #[reflect(Component)]
 pub struct HeldAtEdge(pub f32);
 
+/// `at`, in a view of `size`, or the nearest place to it `inside` the
+/// view's edge: towards it from the middle, on a `round` one.
+fn held_at_edge(at: Vec2, size: Vec2, inside: f32, round: bool) -> Vec2 {
+    if round {
+        let middle = size / 2.0;
+        let reach = (middle.min_element() - inside).max(0.0);
+        return middle + (at - middle).clamp_length_max(reach);
+    }
+    at.clamp(
+        Vec2::splat(inside),
+        (size - inside).max(Vec2::splat(inside)),
+    )
+}
+
 /// Puts what's [`OnMap`] where its view has it, hidden until the view has
 /// a size.
 pub fn place_on_maps(
-    views: Query<(&MapView, &ComputedNode, &Children)>,
+    views: Query<(&MapView, &ComputedNode, &Children, Has<RoundMap>)>,
     mut placed: Query<(
         &OnMap,
         Option<&HeldAtEdge>,
@@ -148,7 +194,7 @@ pub fn place_on_maps(
         &mut Visibility,
     )>,
 ) {
-    for (view, node, children) in &views {
+    for (view, node, children, round) in &views {
         let size = inner_size(node);
         let mut placed = placed.iter_many_mut(children);
         while let Some(child) = placed.fetch_next() {
@@ -164,10 +210,7 @@ pub fn place_on_maps(
             let half = own.size() * own.inverse_scale_factor() / 2.0;
             let mut at = place_in_view(view, size, on_map.0);
             if let Some(&HeldAtEdge(inside)) = held {
-                at = at.clamp(
-                    Vec2::splat(inside),
-                    (size - inside).max(Vec2::splat(inside)),
-                );
+                at = held_at_edge(at, size, inside, round);
             }
             let at = at - half;
             let translation = Val2::px(at.x, at.y);
@@ -209,14 +252,22 @@ pub fn show_maps(
     distant: Res<DistantMap>,
     mut images: ResMut<MapImages>,
     mut assets: ResMut<Assets<Image>>,
-    views: Query<(&MapView, &ComputedNode, &Children, &InheritedVisibility)>,
+    mut round_tiles: Option<ResMut<Assets<RoundTile>>>,
+    views: Query<(
+        &MapView,
+        &ComputedNode,
+        &Children,
+        &InheritedVisibility,
+        Option<&UiGlobalTransform>,
+        Has<RoundMap>,
+    )>,
     mut sheets: Query<(&mut MapSheet, &mut UiTransform)>,
 ) {
     let images = &mut *images;
     images.frame = images.frame.wrapping_add(1);
     let frame = images.frame;
     let mut paints = PAINTED_A_FRAME;
-    for (view, node, children, visible) in &views {
+    for (view, node, children, visible, at, round) in &views {
         let size = inner_size(node);
         if !visible.get() || size.min_element() <= 0.0 {
             continue;
@@ -236,11 +287,17 @@ pub fn show_maps(
         // tile across.
         let pixel = node.inverse_scale_factor();
         let across = TILE_SIZE as f32 * view.zoom / pixel;
-        if !corners || sheet.map != images.map || sheet.across != across {
+        let circle = at.filter(|_| round).map(|at| {
+            let radius = inner_pixels(node).min_element() / 2.0;
+            at.translation.extend(radius).extend(0.0)
+        });
+        let same = sheet.map == images.map && sheet.across == across && sheet.circle == circle;
+        if !corners || !same {
             // Started again, from a new corner, so its places stay small.
             sheet.origin = first - margin;
             sheet.map = images.map;
             sheet.across = across;
+            sheet.circle = circle;
             for (_, (tile, _)) in sheet.tiles.drain() {
                 commands.entity(tile).despawn();
             }
@@ -280,7 +337,8 @@ pub fn show_maps(
                     // Painted into another image, once it's been out of
                     // sight long enough to be dropped.
                     if *shows != image {
-                        commands.entity(*node).insert(ImageNode::new(image.clone()));
+                        let mut node = commands.entity(*node);
+                        show_tile(&mut node, image.clone(), circle, &mut round_tiles);
                         *shows = image;
                     }
                     continue;
@@ -298,14 +356,9 @@ pub fn show_maps(
                         height: px(size.y),
                         ..default()
                     };
-                    commands
-                        .spawn((
-                            ImageNode::new(image.clone()),
-                            node,
-                            Pickable::IGNORE,
-                            ChildOf(sheet_entity),
-                        ))
-                        .id()
+                    let mut tile = commands.spawn((node, Pickable::IGNORE, ChildOf(sheet_entity)));
+                    show_tile(&mut tile, image.clone(), circle, &mut round_tiles);
+                    tile.id()
                 };
                 sheet.tiles.insert(tile, (node, image));
             }
@@ -314,6 +367,23 @@ pub fn show_maps(
     images
         .images
         .retain(|_, painted| frame.wrapping_sub(painted.shown) < KEPT_FRAMES);
+}
+
+/// Has a tile's node show `image`, only within `circle` if there is one.
+fn show_tile(
+    tile: &mut EntityCommands,
+    image: Handle<Image>,
+    circle: Option<Vec4>,
+    round_tiles: &mut Option<ResMut<Assets<RoundTile>>>,
+) {
+    match (circle, round_tiles) {
+        (Some(circle), Some(tiles)) => {
+            tile.insert(MaterialNode(tiles.add(RoundTile { circle, image })));
+        }
+        _ => {
+            tile.insert(ImageNode::new(image));
+        }
+    }
 }
 
 impl MapImages {
@@ -396,6 +466,25 @@ mod tests {
         assert_eq!(place_in_view(&near, size, east), Vec2::new(60.0, 40.0));
         assert_eq!(block_at(&near, Vec2::new(10.0, 0.0)), east);
     }
+
+    /// What's off a map stays at its edge: along the sides of a square
+    /// one, and on a circle inside a round one's, the way it is.
+    #[test]
+    fn a_round_maps_edge_is_its_circle() {
+        let size = Vec2::splat(100.0);
+        let held = |at: Vec2, round| held_at_edge(at, size, 10.0, round);
+        let near = Vec2::new(60.0, 40.0);
+        let corner = Vec2::new(250.0, 250.0);
+        for round in [false, true] {
+            assert_eq!(held(near, round), near);
+            let east = held(Vec2::new(500.0, 50.0), round);
+            assert!(east.abs_diff_eq(Vec2::new(90.0, 50.0), 1e-4), "{east}");
+        }
+        assert_eq!(held(corner, false), Vec2::splat(90.0));
+        let at = held(corner, true) - size / 2.0;
+        assert!((at.length() - 40.0).abs() < 1e-4 && at.x == at.y, "{at}");
+    }
+
     /// A map with a view of its first tile, and nothing on it.
     fn viewing() -> (App, Entity) {
         let mut app = App::new();

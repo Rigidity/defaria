@@ -64,10 +64,10 @@ give ingot 6                      # two short of one of iron alone
 wait 1
 hold KeyE 1                      # and its recipe
 wait 10
-cursor 840 90
+cursor 840 141
 hold MouseLeft 1
 type drill
 wait 10
-cursor 652 141
+cursor 652 192
 wait 30
 screenshot target/scenarios/drill/8-inventory.png

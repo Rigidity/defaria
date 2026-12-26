@@ -1,17 +1,16 @@
-//! The player's stats on the HUD (see `defaria_core::stats`): a bar for
-//! each, in the row above the hotbar (`hotbar_ui::AboveHotbar`), with
-//! how much of it the player has: health first, on the left, then the
-//! mods' stats in their `order`, in their colours. The row is shared
-//! out between them, at most half of it each. They show in survival
-//! only, since creative players aren't hurt; in creative the row takes
-//! no room. The bars are built again when the content changes (joining
-//! a server with other mods).
+//! The player's stats on the HUD (see `defaria_core::stats`): a line for
+//! each, in the pod left of the hotbar (`hotbar_ui::StatsPod`), with its
+//! name, a bar and how much of it the player has: health first, at the
+//! top, then the mods' stats in their `order`, in their colours. They show
+//! in survival only, since creative players aren't hurt. The lines are
+//! built again when the content changes (joining a server with other
+//! mods).
 //!
 //! The server sends the player's stats when they change
 //! (`ServerMessage::Stats`), which this puts on the local player; losing
 //! health flashes the screen for a moment, red unless the player's rules
 //! say otherwise (`health.flash`). A stat that `warns`
-//! (`content::StatWarns`) has its bar pulse while it does, and flashes the
+//! (`content::StatWarns`) has its line pulse while it does, and flashes the
 //! screen in its colour as it starts to.
 
 use std::f32::consts::TAU;
@@ -19,9 +18,10 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 
 use crate::{
-    hotbar_ui::{ABOVE_HOTBAR_HEIGHT, AboveHotbar, hotbar_width},
+    hotbar_ui::{StatsPod, pod_line, pod_row},
     net::FromServer,
-    ui::{Bar, UiTheme, bar},
+    readouts::show_line,
+    ui::{Bar, UiTheme},
 };
 use defaria_core::{
     content::{Content, StatWarns},
@@ -66,15 +66,16 @@ impl Plugin for StatsHudPlugin {
 #[reflect(Component)]
 pub struct StatBar(pub String);
 
-/// The numbers on a [`StatBar`].
+/// The number on a stat's line.
 #[derive(Component, Debug, Clone)]
 struct StatLabel(String);
 
-/// A [`StatBar`] whose stat warns: when, and the bar's own colour, which it
-/// pulses from.
-#[derive(Component, Debug, Clone, Copy)]
-struct WarningBar {
+/// A part of the line of a stat that warns, which pulses while it does.
+#[derive(Component, Debug, Clone)]
+struct Warning {
+    stat: String,
     warns: StatWarns,
+    /// The stat's own colour.
     color: Color,
 }
 
@@ -112,83 +113,51 @@ fn stat_bars(theme: &UiTheme, content: &Content) -> Vec<ShownStat> {
     std::iter::once(health).chain(others).collect()
 }
 
-/// What a stat's bar says: how much, of how much. Shown in whole
-/// numbers, rounded up, so a player with any health left never reads 0.
-pub fn stat_text(value: f32, max: f32) -> String {
-    format!("{} / {}", value.ceil(), max.ceil())
+/// What a stat's line says: how much there is, in whole numbers, rounded
+/// up, so a player with any health left never reads 0.
+pub fn stat_text(value: f32) -> String {
+    format!("{}", value.ceil())
 }
 
-/// A bar for each stat, in the row above the hotbar, as it's spawned and
+/// A line for each stat, in the pod left of the hotbar, as it's spawned and
 /// again when the content changes.
 fn build_stat_bars(
     mut commands: Commands,
     theme: Res<UiTheme>,
     content: Res<Content>,
-    rows: Query<(Entity, Ref<AboveHotbar>)>,
-    bars: Query<Entity, With<StatBar>>,
+    pods: Query<(Entity, Ref<StatsPod>)>,
 ) {
-    for (row, added) in &rows {
+    for (pod, added) in &pods {
         if !(added.is_added() || content.is_changed()) {
             continue;
         }
-        for bar in &bars {
-            commands.entity(bar).despawn();
-        }
-        let stats = stat_bars(&theme, &content);
-        let columns = stats.len().max(2) as f32;
-        let width = (hotbar_width(&theme) - (columns - 1.0) * theme.slot_gap) / columns;
-        commands.entity(row).with_children(|row| {
-            for stat in stats {
-                spawn_stat_bar(row, &theme, stat, width);
+        commands.entity(pod).despawn_children();
+        commands.entity(pod).with_children(|pod| {
+            for stat in stat_bars(&theme, &content) {
+                spawn_stat(pod, &theme, stat);
             }
         });
     }
 }
 
-fn spawn_stat_bar(row: &mut ChildSpawnerCommands, theme: &UiTheme, stat: ShownStat, width: f32) {
-    let ShownStat {
-        id,
-        name,
-        color,
-        warns,
-    } = stat;
-    let shown = Bar {
+fn spawn_stat(pod: &mut ChildSpawnerCommands, theme: &UiTheme, stat: ShownStat) {
+    let full = Bar {
         fraction: 1.0,
-        color,
+        color: stat.color,
         vertical: false,
     };
-    let mut spawned = row.spawn((
-        Name::new(name),
-        StatBar(id.clone()),
-        bar(theme, shown, width, ABOVE_HOTBAR_HEIGHT),
-        Pickable::IGNORE,
-    ));
-    if let Some(warns) = warns {
-        spawned.insert(WarningBar { warns, color });
+    let mut row = pod.spawn((Name::new(stat.name.clone()), pod_row(), Pickable::IGNORE));
+    row.with_children(|row| {
+        let parts = ((), StatBar(stat.id.clone()), StatLabel(stat.id.clone()));
+        pod_line(row, theme, &stat.name, full, parts);
+    });
+    if let Some(warns) = stat.warns {
+        row.insert(Warning {
+            stat: stat.id,
+            warns,
+            color: stat.color,
+        });
     }
-    spawned.with_child((
-        // Centred over the bar.
-        Node {
-            position_type: PositionType::Absolute,
-            width: percent(100),
-            height: percent(100),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            ..default()
-        },
-        Pickable::IGNORE,
-        children![(
-            StatLabel(id),
-            Text::default(),
-            theme.text_font(),
-            TextColor(theme.text),
-            TextShadow {
-                offset: Vec2::splat(1.0),
-                ..default()
-            },
-            Pickable::IGNORE,
-        )],
-    ));
 }
 
 /// Puts the stats the server sent on the local player, flashing the
@@ -241,34 +210,39 @@ fn flashed(theme: &UiTheme, content: &Content, before: &Stats, now: &Stats) -> O
         })
 }
 
-/// The bar of a stat that's warning pulses, its frame too, which is all
-/// that shows of one at none; any other is its own colour.
+/// The line of a stat that's warning pulses, its words too, for one at
+/// none has little of a bar; any other's is its own colour.
 fn pulse_bars(
     time: Res<Time>,
     theme: Res<UiTheme>,
     player: Option<Single<&Stats, With<LocalPlayer>>>,
-    mut bars: Query<(&StatBar, &WarningBar, &mut Bar, &mut BorderColor)>,
+    lines: Query<(Entity, &Warning)>,
+    children: Query<&Children>,
+    mut bars: Query<&mut Bar>,
+    mut texts: Query<&mut TextColor>,
 ) {
     let Some(stats) = player else {
         return;
     };
     let along = 0.5 - 0.5 * (time.elapsed_secs_wrapped() * PULSES * TAU).cos();
-    for (StatBar(id), warning, mut bar, mut frame) in &mut bars {
-        let warns = (stats.get(id)).is_some_and(|stat| warning.warns.at(stat.value));
-        let (color, edge) = if warns {
-            let flash = warning.warns.flash;
-            let to = flash.unwrap_or_else(|| Color::BLACK.mix(&warning.color, DIMMEST));
-            let lit = flash.unwrap_or(warning.color);
-            (
-                warning.color.mix(&to, along),
-                theme.slot_edge.mix(&lit, along),
-            )
+    for (line, Warning { stat, warns, color }) in &lines {
+        let low = (stats.get(stat)).is_some_and(|stat| warns.at(stat.value));
+        let (bar_color, text_color) = if low {
+            let to = (warns.flash).unwrap_or_else(|| Color::BLACK.mix(color, DIMMEST));
+            let lit = warns.flash.unwrap_or(*color);
+            (color.mix(&to, along), theme.text.mix(&lit, along))
         } else {
-            (warning.color, theme.slot_edge)
+            (*color, theme.text)
         };
-        frame.set_if_neq(BorderColor::all(edge));
-        if bar.color != color {
-            bar.color = color;
+        for part in children.iter_descendants(line) {
+            if let Ok(mut bar) = bars.get_mut(part)
+                && bar.color != bar_color
+            {
+                bar.color = bar_color;
+            }
+            if let Ok(mut text) = texts.get_mut(part) {
+                text.set_if_neq(TextColor(text_color));
+            }
         }
     }
 }
@@ -276,7 +250,7 @@ fn pulse_bars(
 /// Each bar shows its stat, in survival, once the server's sent them.
 fn show_stats(
     player: Option<Single<(Option<Ref<Stats>>, Option<Ref<GameMode>>), With<LocalPlayer>>>,
-    mut rows: Query<&mut Node, With<AboveHotbar>>,
+    mut pods: Query<&mut Node, With<StatsPod>>,
     mut bars: Query<(&StatBar, &mut Bar)>,
     mut labels: Query<(&StatLabel, &mut Text)>,
 ) {
@@ -286,11 +260,8 @@ fn show_stats(
     };
     let survival = mode.as_ref().is_some_and(|mode| !mode.is_creative());
     let shown = survival && stats.is_some();
-    let display = if shown { Display::Flex } else { Display::None };
-    for mut row in &mut rows {
-        if row.display != display {
-            row.display = display;
-        }
+    for mut pod in &mut pods {
+        show_line(&mut pod, shown);
     }
     let Some(stats) = stats else {
         return;
@@ -308,7 +279,7 @@ fn show_stats(
         let Some(stat) = stats.get(id) else {
             continue;
         };
-        let wanted = stat_text(stat.value, stat.max);
+        let wanted = stat_text(stat.value);
         if text.0 != wanted {
             text.0 = wanted;
         }
@@ -348,7 +319,6 @@ mod tests {
     use bevy::time::TimeUpdateStrategy;
 
     use super::*;
-    use crate::{hotbar_ui::AboveHotbar, net::FromServer};
 
     fn app() -> (App, Entity) {
         let mut app = App::new();
@@ -360,7 +330,7 @@ mod tests {
             .insert_resource(defaria_core::content::fixture().clone())
             .add_message::<FromServer>()
             .add_plugins((crate::ui::bar::BarPlugin, StatsHudPlugin));
-        app.world_mut().spawn((AboveHotbar, Node::default()));
+        app.world_mut().spawn((StatsPod, Node::default()));
         let player = app
             .world_mut()
             .spawn((LocalPlayer, GameMode::Survival))
@@ -380,24 +350,23 @@ mod tests {
         Stats::with_values(&[(HEALTH.to_string(), health)].into(), content)
     }
 
-    /// The health bar, whether its row shows, and what it says.
+    /// The health bar, whether its pod shows, and what it says.
     fn health_bar(app: &mut App) -> (Bar, bool, String) {
         let world = app.world_mut();
         let shown = world
-            .query_filtered::<&Node, With<AboveHotbar>>()
+            .query_filtered::<&Node, With<StatsPod>>()
             .single(world)
             .unwrap()
             .display
             != Display::None;
-        let (entity, bar) = world
-            .query::<(Entity, &Bar, &StatBar)>()
-            .iter(world)
-            .find(|(_, _, stat)| stat.0 == HEALTH)
-            .map(|(entity, bar, _)| (entity, *bar))
+        let bar = (world.query::<(&Bar, &StatBar)>().iter(world))
+            .find(|(_, stat)| stat.0 == HEALTH)
+            .map(|(bar, _)| *bar)
             .unwrap();
-        let label = world.get::<Children>(entity).unwrap()[1];
-        let label = world.get::<Children>(label).unwrap()[0];
-        let text = world.get::<Text>(label).unwrap().0.clone();
+        let text = (world.query::<(&Text, &StatLabel)>().iter(world))
+            .find(|(_, stat)| stat.0 == HEALTH)
+            .map(|(text, _)| text.0.clone())
+            .unwrap();
         (bar, shown, text)
     }
 
@@ -418,7 +387,7 @@ mod tests {
         let (bar, shown, text) = health_bar(&mut app);
         assert!(shown);
         assert!((bar.fraction - 0.642).abs() < 1e-6);
-        assert_eq!(text, "65 / 100");
+        assert_eq!(text, "65");
         assert!(flash(&mut app) > 0.0);
         for _ in 0..10 {
             app.update();
@@ -432,23 +401,23 @@ mod tests {
         assert!(!health_bar(&mut app).1);
     }
 
-    /// Health's bar, then each of the content's stats', in its colour,
-    /// sharing the row; built again for other content.
+    /// Health's bar, then under it each of the content's stats', in its
+    /// colour; built again for other content.
     #[test]
     fn a_bar_for_each_stat() {
         let (mut app, _) = app();
         let bars = |app: &mut App| {
             let world = app.world_mut();
-            let row = world
-                .query_filtered::<&Children, With<AboveHotbar>>()
+            let pod = world
+                .query_filtered::<Entity, With<StatsPod>>()
                 .single(world)
-                .unwrap()
-                .to_vec();
-            (row.iter())
-                .map(|&bar| {
-                    let world = app.world();
-                    let id = world.get::<StatBar>(bar).unwrap().0.clone();
-                    (id, world.get::<Bar>(bar).unwrap().color)
+                .unwrap();
+            let mut children = world.query::<&Children>();
+            let children = children.query(world);
+            (children.iter_descendants_depth_first(pod))
+                .filter_map(|part| {
+                    let id = world.get::<StatBar>(part)?.0.clone();
+                    Some((id, world.get::<Bar>(part)?.color))
                 })
                 .collect::<Vec<_>>()
         };
@@ -519,24 +488,24 @@ mod tests {
         // Hurt, in health's own colour, whatever hunger's at.
         send(&mut app, with(90.0, 22.0));
         assert_eq!(Some(screen(&mut app).color), content.hurt_flash());
-        // At none, the bar's empty: its frame pulses.
-        let frame = |app: &mut App| {
+        // At none, the bar's empty: its words pulse.
+        let words = |app: &mut App| {
             let world = app.world_mut();
-            (world.query::<(&StatBar, &BorderColor)>().iter(world))
+            (world.query::<(&StatLabel, &TextColor)>().iter(world))
                 .find(|(stat, _)| stat.0 == hunger.id)
-                .map(|(_, frame)| *frame)
+                .map(|(_, color)| *color)
                 .unwrap()
         };
-        let still = BorderColor::all(UiTheme::default().slot_edge);
+        let still = TextColor(UiTheme::default().text);
         send(&mut app, with(90.0, 0.0));
-        let frames = (0..10).map(|_| {
+        let pulsed = (0..10).filter(|_| {
             app.update();
-            frame(&mut app)
+            words(&mut app) != still
         });
-        assert!(frames.filter(|&frame| frame != still).count() > 5);
+        assert!(pulsed.count() > 5);
         send(&mut app, with(90.0, 80.0));
         assert_eq!(pulse(&mut app), 0.0, "fed");
-        assert_eq!(frame(&mut app), still);
+        assert_eq!(words(&mut app), still);
     }
 
     /// Health warns too, and with no colour of its own only its bar does,
@@ -578,8 +547,8 @@ mod tests {
 
     #[test]
     fn stats_read_in_whole_numbers_rounded_up() {
-        assert_eq!(stat_text(100.0, 100.0), "100 / 100");
-        assert_eq!(stat_text(0.2, 100.0), "1 / 100");
-        assert_eq!(stat_text(0.0, 100.0), "0 / 100");
+        assert_eq!(stat_text(100.0), "100");
+        assert_eq!(stat_text(0.2), "1");
+        assert_eq!(stat_text(0.0), "0");
     }
 }

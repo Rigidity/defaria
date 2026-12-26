@@ -14,19 +14,19 @@ hold MouseLeft 1
 wait 3
 screenshot target/scenarios/controls/0-controls.png
 wait 1
-cursor 532 268                     # Jump's binding: waits for a key
+cursor 532 319                     # Jump's binding: waits for a key
 wait 2
 hold MouseLeft 1
 wait 2
 hold KeyV 1                        # V jumps now
 wait 2
-cursor 532 306                     # Sneak's binding, on V too
+cursor 532 357                     # Sneak's binding, on V too
 wait 2
 hold MouseLeft 1
 wait 2
 hold KeyV 1
 wait 2
-cursor 532 496                     # Use's binding, waiting
+cursor 532 547                     # Use's binding, waiting
 wait 2
 hold MouseLeft 1
 wait 3
