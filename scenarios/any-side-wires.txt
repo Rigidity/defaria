@@ -1,8 +1,9 @@
 # Wires join any side of the machines that make, store or use power. Each
 # kind stands by itself with copper wire on its front, back, left, right
 # and top, then a power line that never touches a machine's back: it runs
-# from a generator's side past the sides of a battery and a crusher and the
-# front of an electric furnace, and all of them run. Last, a field of solar panels
+# from the sides of two generators past the sides of a battery and a crusher
+# and the front of an electric furnace, and all of them run, the battery
+# charging on what's left. Last, a field of solar panels
 # wired across their tops.
 # Run: cargo headless scenarios/any-side-wires.txt
 camera 24 107 40 0 -30
@@ -51,21 +52,25 @@ fill 38 100 31 38 100 31 wire
 # The line.
 fill 10 100 12 10 100 12 combustion_generator[facing=south]
 fill 11 100 12 20 100 12 wire
+fill 11 100 13 11 100 13 combustion_generator[facing=east]
 fill 13 100 13 13 100 13 battery[facing=east]
 fill 15 100 11 15 100 11 electric_furnace[facing=south]
 fill 20 100 13 20 100 13 crusher[facing=west]
 # The panels, and a lamp on their wire.
 fill 28 100 10 32 100 12 solar_panel
-fill 28 101 11 32 101 11 wire
+fill 28 101 10 32 101 12 wire
 fill 33 101 11 33 101 11 powered_lamp
 wait 2
 put 10 100 12 fuel 8 coal
+put 11 100 13 fuel 8 coal
 put 15 100 11 input 5 ore_lump[metal=iron]
 put 20 100 13 input 20 ore_lump[metal=iron]
 wait 400
 network 12 100 12
 network 30 101 11
 inspect MachineActive
+inspect EnergyBuffer
+inspect RecipeProgress
 camera 14.5 103 36 -20 -25
 wait 5
 screenshot target/scenarios/any-side-wires/generator-furnace-crusher.png

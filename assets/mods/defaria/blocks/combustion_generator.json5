@@ -1,8 +1,8 @@
 // Burns fuel into electricity: anything with a `fuel` stat (logs,
 // planks, sticks, charcoal, coal) in its fuel slot, 1 kW for the fuel's
 // seconds, as the furnace burns it for heat. Its front faces you as you
-// place it; wires join any side, which copper sockets mark, and tubes put
-// fuel in through its top.
+// place it; wires join any side (copper sockets mark the plain ones), and
+// tubes put fuel in through its top.
 // It glows while it burns, and waits (keeping what's burning) while its
 // buffer is full.
 {

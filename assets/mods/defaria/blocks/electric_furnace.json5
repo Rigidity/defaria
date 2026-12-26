@@ -1,8 +1,8 @@
 // Smelts with electricity: ore into ingots, sand into glass (`smelting`
 // recipes), twice as fast as the furnace. Its front faces you as you
-// place it; wires join any side, which copper sockets mark, and tubes put
-// items in through its top and take them out of its bottom. It glows while
-// it works.
+// place it; wires join any side (copper sockets mark the plain ones), and
+// tubes put items in through its top and take them out of its bottom. It
+// glows while it works.
 {
   name: "Electric Furnace",
   properties: {
