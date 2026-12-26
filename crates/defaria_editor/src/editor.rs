@@ -44,7 +44,46 @@ struct Snapshot {
     source: String,
     draft: Option<String>,
     // Drafts in history can only be patched once their syntax is valid.
-    pending: Vec<(crate::refs::Use, String)>,
+    pending: Vec<PendingRename>,
+}
+
+/// An incomplete draft may add or move references. Remember which names
+/// resolved to the target, then find their paths when the draft parses.
+#[derive(Debug, Clone, PartialEq)]
+struct PendingRename {
+    names: Vec<(crate::refs::RefKind, String)>,
+    namespace: String,
+    new_name: String,
+}
+
+impl PendingRename {
+    fn apply(&self, file: &FileRef, schema: &Schema, value: &mut Json, history: bool) {
+        let found = crate::refs::uses_in(file, Node::root(schema.as_value()), value);
+        for reference in found.iter().rev() {
+            if !self
+                .names
+                .iter()
+                .any(|(kind, name)| *kind == reference.kind && name == reference.name())
+            {
+                continue;
+            }
+            let next = reference.renamed(&self.new_name, &self.namespace);
+            if reference.key {
+                // In history the renamed key replaces a key already there.
+                // Never remove a key the user just typed into a draft.
+                if value.rename(&reference.path, &next).is_err() && history {
+                    let mut taken = reference.path.clone();
+                    if let Some(Step::Key(last)) = taken.last_mut() {
+                        *last = next.clone();
+                    }
+                    value.remove(&taken);
+                    let _ = value.rename(&reference.path, &next);
+                }
+            } else {
+                let _ = value.set(&reference.path, Json::String(next));
+            }
+        }
+    }
 }
 
 impl Document {
@@ -99,16 +138,12 @@ impl Document {
         match Json::parse(&text) {
             Ok(mut value) => {
                 let mut text = text;
-                for (reference, replacement) in self.current.pending.drain(..) {
+                if !self.current.pending.is_empty()
+                    && let Some(schema) = Editor::schema_of(&self.file)
+                {
                     let before = value.clone();
-                    if reference.key {
-                        if value.rename(&reference.path, &replacement).is_err() {
-                            continue;
-                        }
-                    } else if value.at(&reference.path) == Some(&Json::String(reference.text)) {
-                        let _ = value.set(&reference.path, Json::String(replacement));
-                    } else {
-                        continue;
+                    for rename in self.current.pending.drain(..) {
+                        rename.apply(&self.file, &schema, &mut value, false);
                     }
                     match write::patch(&text, &before, &value, None) {
                         Ok(patched) => text = patched,
@@ -818,40 +853,42 @@ impl Editor {
             let Some((schema, resolve_in)) = index.reading(doc_file) else {
                 continue;
             };
+            // Bare and qualified ids can resolve differently. A block
+            // also provides an item unless that name is already taken.
+            let mut names = Vec::new();
+            let mut kinds = vec![kind];
+            if kind == RefKind::Def(DefKind::Blocks) {
+                kinds.push(RefKind::Def(DefKind::Items));
+            }
+            for candidate in kinds {
+                for name in [
+                    file.name().to_owned(),
+                    format!("{namespace}:{}", file.name()),
+                ] {
+                    if index.resolve(candidate, &name, &resolve_in)
+                        == crate::refs::Resolved::Found(file.clone())
+                    {
+                        names.push((candidate, name));
+                    }
+                }
+            }
+            let rename = PendingRename {
+                names,
+                namespace: namespace.clone(),
+                new_name: new_name.into(),
+            };
+            if doc.has_draft() {
+                doc.current.pending.push(rename.clone());
+            }
             for step in doc.undo.iter_mut().chain(doc.redo.iter_mut()) {
+                if step.draft.is_some() {
+                    step.pending.push(rename.clone());
+                }
                 let Ok(mut snapshot) = Json::parse(&step.source) else {
                     continue;
                 };
                 let before = snapshot.clone();
-                let found =
-                    crate::refs::uses_in(doc_file, Node::root(schema.as_value()), &snapshot);
-                for reference in found.iter().rev() {
-                    // By what it resolves to, as the index files uses: an
-                    // item field naming a block is a use of the block.
-                    let names_it = index.resolve(reference.kind, reference.name(), &resolve_in)
-                        == crate::refs::Resolved::Found(file.clone());
-                    if !names_it {
-                        continue;
-                    }
-                    let text = reference.renamed(new_name, &namespace);
-                    if step.draft.is_some() {
-                        step.pending.push((reference.clone(), text.clone()));
-                    }
-                    if reference.key {
-                        // A key the snapshot has already: the renamed one
-                        // takes its place.
-                        if snapshot.rename(&reference.path, &text).is_err() {
-                            let mut taken = reference.path.clone();
-                            if let Some(Step::Key(last)) = taken.last_mut() {
-                                *last = text.clone();
-                            }
-                            snapshot.remove(&taken);
-                            let _ = snapshot.rename(&reference.path, &text);
-                        }
-                    } else {
-                        let _ = snapshot.set(&reference.path, Json::String(text));
-                    }
-                }
+                rename.apply(doc_file, &schema, &mut snapshot, true);
                 if snapshot != before {
                     step.source = write::patch(&step.source, &before, &snapshot, None)?;
                 }
@@ -1327,6 +1364,62 @@ mod tests {
         assert_eq!(doc.text(), r#"{model:"block", /* keep */ name:'New'}"#);
         alternate.type_json(alternate.text().replace("cube", "other") + "}", 1.0);
         assert_eq!(alternate.text(), original.replace("cube", "other") + "}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_renamed_reference_can_move_while_the_draft_is_incomplete() {
+        let root = test_mods("rename-moved-draft");
+        let mut editor = Editor::new(Project::scan(&root));
+        let texture = FileRef::new("fixture", "textures/axe.json5");
+        editor.open(&texture).unwrap();
+        let doc = editor.current().unwrap();
+        doc.type_json(
+            "{layers:[{image:'items/axe_head'},{image:'items/axe_handle'}]".into(),
+            0.0,
+        );
+        assert!(doc.undo());
+        editor
+            .rename(
+                &FileRef::new("fixture", "images/items/axe_handle.png"),
+                "items/grip",
+            )
+            .unwrap();
+        let doc = editor.current().unwrap();
+        assert!(doc.redo());
+        doc.type_json(doc.text() + "}", 1.0);
+        assert_eq!(
+            doc.text(),
+            r#"{layers:[{image:'items/axe_head'},{image:"items/grip"}]}"#
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_failed_layout_edit_rolls_back_without_moving_files() {
+        let root = test_mods("rename-duplicate");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("fixture", "blocks/cobblestone.json5");
+        let cube = FileRef::new("fixture", "models/cube.json5");
+        let original = "{name:'A', /* keep */ name:'B',model:'cube'}";
+        fs::write(editor.project.path_of(&rock), original).unwrap();
+        editor.open(&rock).unwrap();
+        let before = editor.docs[&rock].value.clone();
+        assert!(
+            editor
+                .set(&parse_path("name"), Json::String("C".into()))
+                .is_err()
+        );
+        assert!(editor.rename(&cube, "block").is_err());
+        assert!(editor.project.path_of(&cube).is_file());
+        assert_eq!(
+            fs::read_to_string(editor.project.path_of(&rock)).unwrap(),
+            original
+        );
+        let doc = &editor.docs[&rock];
+        assert!(!doc.dirty() && !doc.can_undo());
+        assert_eq!(doc.value, before);
+        assert_eq!(doc.text(), original);
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -124,6 +124,7 @@ struct Entry<'a> {
     before_comma: &'a str,
     comma: bool,
     trail: &'a str,
+    line_comment: bool,
 }
 
 fn entries(mut input: Cursor<'_>, object: bool) -> (Vec<Entry<'_>>, &str) {
@@ -145,29 +146,38 @@ fn entries(mut input: Cursor<'_>, object: bool) -> (Vec<Entry<'_>>, &str) {
         };
         let body = input.value();
         let mut rest = Cursor(input.0);
-        let before_comma;
         rest.space();
         let comma = rest.0.starts_with(',');
-        if comma {
-            before_comma = input.space();
+        let before_comma = if comma {
+            let gap = input.space();
             input.take(1);
+            gap
         } else {
-            // A final row without a comma can still have inline notes.
-            let start = input.0;
-            let mut inline = Cursor(start.trim_start_matches([' ', '\t']));
-            while inline.0.starts_with("/*") && inline.comment().is_some() {
-                input.0 = inline.0;
-                inline.0 = inline.0.trim_start_matches([' ', '\t']);
-            }
-            before_comma = &start[..start.len() - input.0.len()];
-        }
+            ""
+        };
+        // After a comma, a block note on the next value's line leads
+        // that value. At the end of a line it belongs to this one.
         let start = input.0;
         let mut inline = Cursor(start.trim_start_matches([' ', '\t']));
-        if inline.0.starts_with("//") {
+        let mut notes = start;
+        while inline.0.starts_with("/*") && inline.comment().is_some() {
+            notes = inline.0;
+            inline.0 = inline.0.trim_start_matches([' ', '\t']);
+        }
+        let line_comment = inline.0.starts_with("//");
+        if line_comment {
             inline.comment();
             input = inline;
+        } else if inline.0.is_empty() || inline.0.starts_with(EOL) {
+            input.0 = notes;
         }
         let trail = &start[..start.len() - input.0.len()];
+        // Insert a new comma after a final block note, before any //.
+        let (before_comma, trail) = if comma {
+            (before_comma, trail)
+        } else {
+            trail.split_at(start.len() - notes.len())
+        };
         entries.push(Entry {
             lead,
             key,
@@ -176,6 +186,7 @@ fn entries(mut input: Cursor<'_>, object: bool) -> (Vec<Entry<'_>>, &str) {
             before_comma,
             comma,
             trail,
+            line_comment,
         });
     }
 }
@@ -345,7 +356,7 @@ fn render(
                 out.push(',');
             }
             out.push_str(p.trail);
-            line_comment = !p.trail.is_empty();
+            line_comment = p.line_comment;
         } else {
             if let Some(indent) = indent {
                 out.push_str(newline);
@@ -442,6 +453,25 @@ mod tests {
             let result = edit(source, "[1]", None);
             assert_eq!(result.matches("/*").count(), 1, "{result}");
         }
+    }
+
+    #[test]
+    fn block_notes_after_commas_follow_the_row_on_their_line() {
+        let swap = || {
+            Some(RowEdit {
+                list: vec![],
+                from: 0,
+                to: Some(1),
+            })
+        };
+        assert_eq!(
+            edit("[\n  1, /* one */\n  2, /* two */\n]", "[2,1]", swap()),
+            "[\n  2, /* two */\n  1, /* one */\n]"
+        );
+        assert_eq!(
+            edit("[1, /* two */ 2]", "[2,1]", swap()),
+            "[/* two */ 2, 1]"
+        );
     }
 
     #[test]

@@ -1306,6 +1306,51 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn moving_identical_rows_in_the_form_moves_their_distinct_comments() {
+        let ctx = Context::default();
+        let mut editor = Editor::new(Project::scan(&mods_dir()));
+        let mut ui_state = EditorUi::default();
+        let file = FileRef::new("defaria", "materials/oak.json5");
+        editor.open(&file).unwrap();
+        let before = "{palette:['#333333' /* one */, '#333333' /* two */]}";
+        editor.current().unwrap().type_json(before.into(), 0.0);
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| draw(ui.ctx(), &mut editor, &mut ui_state, 1.0))
+                .shapes
+        };
+        frame(vec![]);
+        let arrow = frame(vec![])
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "⏷" => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        frame(vec![egui::Event::PointerMoved(arrow)]);
+        for pressed in [true, false] {
+            frame(vec![egui::Event::PointerButton {
+                pos: arrow,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            }]);
+        }
+        let doc = editor.current().unwrap();
+        assert_eq!(
+            doc.text(),
+            "{palette:['#333333' /* two */, '#333333' /* one */]}"
+        );
+        assert!(doc.dirty() && doc.undo());
+        assert_eq!(doc.text(), before);
+    }
+
     /// Escape closes the delete window, and deletes nothing.
     #[test]
     fn escape_cancels_deleting() {
