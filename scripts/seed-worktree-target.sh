@@ -115,23 +115,31 @@ if contains(seed, target) or contains(target, seed):
 # Renaming breaks a dylib's ad-hoc signature, so it's signed again, and it
 # keeps its mtime, so cargo doesn't think it changed. Proc macros are left
 # alone: rustc opens them by path.
-own_dylibs() {
-    [ "$(uname)" = Darwin ] || return 0
+linked_dylibs() {
     for profile in "$1"/*/; do
         [ -e "$profile.cargo-lock" ] || continue
         [ ! -L "${profile%/}" ] || continue
         for linked in "$profile"*.dylib; do
             [ -e "$linked" ] || continue
             find "$profile" -type f -name "$(basename "$linked")" \
-                -not -path '*/incremental/*'
+                -not -path '*/incremental/*' || return 1
         done
-    done | while IFS= read -r lib; do
+    done
+}
+
+own_dylibs() {
+    [ "$(uname)" = Darwin ] || return 0
+    libs=$(linked_dylibs "$1")
+    while IFS= read -r lib; do
+        [ -n "$lib" ] || continue
         dest=$target/${lib#"$1"/}
         names=$(otool -D "$lib")
         name=$(printf '%s\n' "$names" | sed -n 2p)
         case $name in
-        "$dest" | '' | @*) continue ;;
+        '') echo "seed-worktree-target: missing install name in $lib" >&2; exit 1 ;;
+        "$dest" | @*) continue ;;
         esac
+        [ "${2-}" != --check ] || continue
         stamp=$(mktemp)
         touch -r "$lib" "$stamp"
         if ! install_name_tool -id "$dest" "$lib" ||
@@ -141,6 +149,21 @@ own_dylibs() {
         fi
         touch -r "$stamp" "$lib"
         rm -f "$stamp"
+    done <<EOF
+$libs
+EOF
+}
+
+check_profile() {
+    if [ ! -f "$1/.cargo-lock" ]; then
+        echo "seed-worktree-target: invalid profile $1" >&2
+        exit 1
+    fi
+    for dir in build deps incremental .fingerprint; do
+        if [ -e "$1/$dir" ] && [ ! -d "$1/$dir" ]; then
+            echo "seed-worktree-target: expected a directory at $1/$dir" >&2
+            exit 1
+        fi
     done
 }
 
@@ -153,10 +176,7 @@ check_seed() {
         if [ "$entry" = "$new/CACHEDIR.TAG" ] && [ -f "$entry" ]; then
             continue
         fi
-        if [ ! -f "$entry/.cargo-lock" ]; then
-            echo "seed-worktree-target: invalid profile $entry" >&2
-            exit 1
-        fi
+        check_profile "$entry"
     done
 }
 
@@ -187,6 +207,11 @@ save() {
         exit 1
     fi
     stage=$saving
+    # A kill just before creating or just after removing the marker leaves
+    # an empty directory. Never take over a nonempty unmarked directory.
+    if [ -d "$stage" ]; then
+        rmdir "$stage"
+    fi
     mkdir -m 700 "$stage"
     trap finish_save EXIT
     touch "$stage/.in-progress"
@@ -197,6 +222,7 @@ save() {
         [ -e "$profile.cargo-lock" ] || continue
         [ ! -L "${profile%/}" ] || continue
         check_links "$profile"
+        check_profile "$profile"
         name=$(basename "$profile")
         mkdir -p "$new/$name"
         for entry in "$profile".[!.]* "$profile"*; do
@@ -219,6 +245,7 @@ save() {
     done
     check_seed
     remove_game_artifacts "$new"
+    own_dylibs "$new" --check
     if [ -d "$seed" ]; then
         mv "$seed" "$stage/old"
     fi

@@ -51,6 +51,8 @@ class Seed(unittest.TestCase):
     def test_save_merge_and_seed(self):
         self.invoke()
         self.assertFalse((self.target / "debug").exists())
+        fingerprint = Path("debug/.fingerprint/bevy-123/lib-bevy")
+        write(self.source / fingerprint, "dependency fingerprint")
         write(self.source / "CACHEDIR.TAG")
         write(self.source / "scenarios/shot.png")
         for name in ("defaria", "build/defaria_core/out/test", "deps/libdefaria_client.rlib",
@@ -70,6 +72,7 @@ class Seed(unittest.TestCase):
             self.assertTrue((self.target / name).is_file(), name)
         self.assertFalse(list(self.target.rglob("*defaria*")))
         for root in (self.source, self.seed, self.target):
+            self.assertEqual((root / fingerprint).read_text(), "dependency fingerprint")
             info = (root / DEP).stat()
             self.assertEqual(info.st_nlink, 1)
             self.assertEqual(info.st_mtime, 1600000000)
@@ -182,6 +185,36 @@ exec /bin/cp "$@"
         write(self.seed / "debug")
         self.invoke(fail=True)
         self.assertFalse((self.target / "debug").exists())
+
+    def test_recover_empty_stage_only(self):
+        stage = self.seed.parent / ".defaria-seed.seed"
+        stage.mkdir(parents=True)
+        self.invoke(save=True)
+        self.assertFalse(stage.exists())
+        write(stage / "unrelated", "keep")
+        self.invoke(save=True, fail=True)
+        self.assertEqual((stage / "unrelated").read_text(), "keep")
+
+    def test_file_in_place_of_dependency_directory(self):
+        write(self.source / "debug/deps")
+        self.invoke(save=True, fail=True)
+        self.assertFalse(self.seed.exists())
+        write(self.seed / "debug/.cargo-lock")
+        write(self.seed / "debug/deps")
+        self.invoke(fail=True)
+        self.assertFalse((self.target / "debug").exists())
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires macOS tools")
+    def test_corrupt_library(self):
+        self.invoke(save=True)
+        lib = Path("debug/libexample.dylib")
+        write(self.seed / lib, "corrupt")
+        self.invoke(fail=True)
+        self.assertFalse((self.target / "debug").exists())
+        (self.seed / lib).unlink()
+        write(self.source / lib, "corrupt")
+        self.invoke(save=True, fail=True)
+        self.assertFalse((self.seed / lib).exists())
 
     def test_malformed_seed(self):
         write(self.seed / "debug/deps/defaria-stale")
