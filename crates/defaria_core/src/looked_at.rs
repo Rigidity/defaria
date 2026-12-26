@@ -150,6 +150,9 @@ pub enum LineState {
     Fine,
     /// Some of the machines on it went without, for want of power.
     Short,
+    /// They did, and some of its machines are too far from any player to
+    /// run, or in land that isn't loaded: maybe those that make its power.
+    TooFar,
     /// Some went without because it carried all it can.
     HeldBack,
 }

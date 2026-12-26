@@ -38,6 +38,7 @@ use defaria_core::{
         Doing, LineState, LookedAt, MachineDoing, MachinePower, PowerLine, PowerRole, Supply,
         has_more, power_role,
     },
+    machine::Tank,
     mining::aimed_at,
     net::ServerMessage,
     player::{Eyes, LocalPlayer},
@@ -49,6 +50,9 @@ use defaria_core::{
 /// The longest the panel waits for the server to say how a block is doing
 /// before it shows its name alone, in seconds.
 const PATIENCE: f32 = 0.25;
+/// How many of a machine's tanks it shows, at most, so it stays clear of the
+/// crosshair.
+const MOST_TANKS: usize = 3;
 /// How wide the panel is at least, and at most.
 const NARROWEST: f32 = 200.0;
 const WIDEST: f32 = 360.0;
@@ -329,26 +333,31 @@ fn machine_lines(
             Supply::TooSlow => {
                 lines.push(status("Can't take power any faster", theme.made_first));
             }
-            Supply::Short => lines.push(why_short(content, theme, pos, line)),
+            Supply::Short => lines.extend(why_short(content, theme, pos, line)),
             Supply::Enough if line.state == LineState::Stopped => {
-                lines.push(why_short(content, theme, pos, line));
+                lines.extend(why_short(content, theme, pos, line));
             }
             Supply::Enough => {}
         }
     }
 
     if let Some(progress) = &of.progress {
-        // One that's short stops and starts, many times a second.
+        // One that's short stops and starts, many times a second, and waits
+        // before it starts the next.
         let working = match progress.status {
             RecipeStatus::Running => true,
-            RecipeStatus::NoEnergy => short && progress.recipe.is_some(),
+            RecipeStatus::NoEnergy => short,
             RecipeStatus::Idle | RecipeStatus::NeedsHeat(_) | RecipeStatus::OutputFull => false,
         };
-        let waits = progress.status == RecipeStatus::NoEnergy && (short || unjoined);
+        let waits = progress.status == RecipeStatus::NoEnergy && unjoined;
         if working {
             lines.push(Line::Meter {
                 name: "Progress".into(),
-                value: progress_text(progress),
+                value: if progress.recipe.is_some() {
+                    progress_text(progress)
+                } else {
+                    "Not started".into()
+                },
                 fraction: progress.fraction(),
                 color: theme.progress,
             });
@@ -364,6 +373,11 @@ fn machine_lines(
             let text = working_text(content, state, progress, of.burning.as_ref());
             lines.push(Line::Status(text, color));
         }
+    } else if of.burning.as_ref().is_some_and(|fire| !fire.is_lit())
+        && (of.energy.as_ref()).is_some_and(|energy| energy.room() > 0)
+    {
+        // A generator, which has no recipe to say so.
+        lines.push(status("Needs fuel", theme.made_first));
     }
     if let Some(fire) = of.burning.as_ref().filter(|fire| fire.is_lit()) {
         lines.push(Line::Meter {
@@ -380,7 +394,16 @@ fn machine_lines(
         let stored = (energy.stored, energy.capacity);
         lines.push(Line::out_of("Stored", stored, format_energy, theme.energy));
     }
-    for tank in of.tanks.iter().flat_map(|tanks| &tanks.0) {
+    // Those with something in them, or one that hasn't, if none have.
+    let tanks = || of.tanks.iter().flat_map(|tanks| &tanks.0);
+    let full: Vec<&Tank> = tanks().filter(|tank| tank.amount > 0).collect();
+    let more = full.len().saturating_sub(MOST_TANKS);
+    let shown = (full.into_iter()).take(MOST_TANKS).chain(
+        tanks()
+            .next()
+            .filter(|_| tanks().all(|tank| tank.amount == 0)),
+    );
+    for tank in shown {
         let fluid = tank.fluid.as_deref();
         let state = fluid.and_then(|id| content.default_state(id));
         lines.push(Line::out_of(
@@ -389,6 +412,10 @@ fn machine_lines(
             format_fluid,
             bright_fluid_color(content, state),
         ));
+    }
+    if more > 0 {
+        let tanks = if more == 1 { "tank" } else { "tanks" };
+        lines.push(status(&format!("{more} more {tanks}"), theme.text_dim));
     }
     if !of.items.is_empty() {
         lines.push(Line::Items(of.items.clone(), of.more_kinds));
@@ -415,20 +442,21 @@ fn power_line(theme: &UiTheme, role: PowerRole, power: MachinePower) -> Option<L
     (watts > 0).then(|| Line::Number(name.into(), format_power(watts)))
 }
 
-/// Why the machines on a power line go without, as seen from `from`.
-fn why_short(content: &Content, theme: &UiTheme, from: IVec3, line: &PowerLine) -> Line {
+/// Why the machines on a power line go without, as seen from `from`:
+/// nothing on one that's fine by now.
+fn why_short(content: &Content, theme: &UiTheme, from: IVec3, line: &PowerLine) -> Option<Line> {
     let says = |text: &str, color| Line::Status(text.to_owned(), color);
-    match line.state {
+    Some(match line.state {
         LineState::Stopped => says("Part of its line isn't loaded", theme.text_dim),
-        LineState::Fine | LineState::Short => {
-            says("Not enough power on its line", theme.made_first)
-        }
+        LineState::Fine => return None,
+        LineState::Short => says("Not enough power on its line", theme.made_first),
+        LineState::TooFar => says("Part of its line is too far away to run", theme.made_first),
         LineState::HeldBack => weak_link(content, theme, from, line).unwrap_or_else(|| {
             let carries = format_power(line.limit);
             let text = format!("Its line can't carry over {carries}");
             says(&text, theme.missing)
         }),
-    }
+    })
 }
 
 /// Which wire holds a line back, and where it is from `from`.
@@ -460,6 +488,11 @@ fn wire_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &PowerLine) 
         }
         LineState::Short => {
             lines.push(Line::Status("Not enough power".into(), theme.made_first));
+        }
+        LineState::TooFar => {
+            lines.push(Line::Status("Not enough power".into(), theme.made_first));
+            let text = "Part of it is too far away to run";
+            lines.push(Line::Status(text.into(), theme.made_first));
         }
     }
     let carries = (line.carried, line.limit);

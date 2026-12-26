@@ -268,6 +268,22 @@ fn a_furnace_says_why_it_waits() {
             "Stored: 1.5 kJ of 10 kJ"
         ]
     );
+    // Between recipes, its progress keeps its place.
+    let mut between = furnace(RecipeStatus::NoEnergy, Some(held_back()), gets(330, 1000));
+    if let Doing::Machine(doing) = &mut between.doing {
+        doing.progress.as_mut().unwrap().recipe = None;
+    }
+    assert_eq!(says(between)[2], "Progress: Not started");
+    let too_far = PowerLine {
+        state: LineState::TooFar,
+        ..default()
+    };
+    assert_eq!(
+        why(too_far, gets(330, 1000)),
+        "Part of its line is too far away to run"
+    );
+    // Its line's just been mended.
+    assert_eq!(why(default(), gets(330, 1000)), "Progress: 1 of 4 s");
     let full = says(furnace(
         RecipeStatus::OutputFull,
         Some(default()),
@@ -340,17 +356,45 @@ fn fires_and_tanks_are_shown() {
         capacity: 4000,
         ..default()
     };
-    let tanks = machine(MachineDoing {
-        tanks: Some(Tanks(vec![
-            tank(Some("fixture:water"), 2500),
-            tank(None, 0),
-        ])),
-        ..default()
-    });
-    assert_eq!(
-        words("tank", tanks),
-        ["Water: 2,500 L of 4,000 L", "Empty: 0 L of 4,000 L"]
-    );
+    let says = |tanks: Vec<Tank>| {
+        let tanks = Some(Tanks(tanks));
+        words("tank", machine(MachineDoing { tanks, ..default() }))
+    };
+    let (water, empty) = (|| tank(Some("fixture:water"), 2500), || tank(None, 0));
+    let line = "Water: 2,500 L of 4,000 L";
+    assert_eq!(says(vec![empty(), water()]), [line]);
+    assert_eq!(says(vec![empty(), empty()]), ["Empty: 0 L of 4,000 L"]);
+    // Only the first few, so the panel stays clear of the crosshair.
+    let four = (0..4).map(|_| water()).collect();
+    assert_eq!(says(four), [line, line, line, "1 more tank"]);
+}
+
+/// A generator that's out of fuel says so, unless it's full and so needs
+/// none.
+#[test]
+fn a_generator_says_it_needs_fuel() {
+    let says = |stored, left| {
+        words(
+            "combustion_generator",
+            machine(MachineDoing {
+                energy: Some(EnergyBuffer {
+                    stored,
+                    capacity: 10_000,
+                    ..default()
+                }),
+                burning: Some(Burning {
+                    left,
+                    total: 200,
+                    ..default()
+                }),
+                ..default()
+            }),
+        )[0]
+        .clone()
+    };
+    assert_eq!(says(0, 0), "Needs fuel");
+    assert!(says(0, 100).starts_with("Fuel: "));
+    assert!(says(10_000, 0).starts_with("Stored: "));
 }
 
 #[test]

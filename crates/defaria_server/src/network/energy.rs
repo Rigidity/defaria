@@ -468,7 +468,12 @@ fn solve(
         machines.retain(|m| buffers.contains(m.0));
         let entry = report.networks.entry(id).or_default();
         entry.frozen = network.is_frozen();
-        entry.limit = limit.unwrap_or(0);
+        // What it did under another limit says nothing of how it does now.
+        let watts = limit.unwrap_or(0);
+        if entry.limit != watts {
+            entry.limit = watts;
+            entry.moved = default();
+        }
         // Nothing yet this tick.
         entry.moved.on(clock.ticks);
         let Some(limit) = limit else { continue };

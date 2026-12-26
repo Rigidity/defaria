@@ -44,7 +44,9 @@ machines only filling their buffers. A line that carried all it can on most
 of the ticks it went short is held back by its wires, rather than wanting
 for power; if they differ, it says which is the weakest and where. A
 machine whose own `max_in` is too low for what it needs says that, and its
-line isn't blamed.
+line isn't blamed. A short line with a machine that no player's near
+enough for it to run says so, whatever that machine does, since one that
+isn't loaded can't be asked.
 
 **What's wrong with it.** The words, which numbers show and their order are
 the engine's, as on machine screens, so a mod can't hide a machine's

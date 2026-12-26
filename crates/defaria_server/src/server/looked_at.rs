@@ -17,6 +17,7 @@ use crate::{
         NetworkClock, NetworkId, Networks,
         energy::{EnergyLimits, EnergyMoved, EnergyReport},
     },
+    simulation::Frozen,
 };
 use defaria_core::{
     block_edit::crosshair_target,
@@ -86,6 +87,7 @@ struct Known<'w, 's> {
     networks: Res<'w, Networks>,
     limits: Res<'w, EnergyLimits>,
     report: Res<'w, EnergyReport>,
+    frozen: Query<'w, 's, (), With<Frozen>>,
     machines: Query<
         'w,
         's,
@@ -103,6 +105,12 @@ struct Known<'w, 's> {
 }
 
 impl Known<'_, '_> {
+    /// Whether the machine at `pos` waits, as no player's near enough for
+    /// it to run or its chunk isn't loaded.
+    fn is_too_far(&self, pos: IVec3) -> bool {
+        (self.entities.get(pos)).is_none_or(|machine| self.frozen.contains(machine))
+    }
+
     /// What there is to tell of the block at `pos`, if anything.
     fn of(&self, pos: IVec3) -> Option<LookedAt> {
         let state = self
@@ -179,7 +187,11 @@ impl Known<'_, '_> {
             } else if did.is_held_back() {
                 LineState::HeldBack
             } else if did.is_short() {
-                LineState::Short
+                if network.ports().iter().any(|port| self.is_too_far(port.pos)) {
+                    LineState::TooFar
+                } else {
+                    LineState::Short
+                }
             } else {
                 LineState::Fine
             },

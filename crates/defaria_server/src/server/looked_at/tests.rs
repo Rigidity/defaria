@@ -149,6 +149,46 @@ fn a_line_says_what_holds_it_back() {
     assert!(power.got < 20);
     let first = machine(&mut app, &mut client, v(3, 5, 4));
     assert_eq!(first.power.unwrap().supply, Supply::Enough);
+
+    // Mended, it's not said to be held back for what it did before.
+    app.world_mut()
+        .run_system_once(|mut world: Voxels| {
+            for x in [7, 11] {
+                assert!(world.set(v(x, 4, 4), block("wire")));
+            }
+        })
+        .unwrap();
+    for _ in 0..20 {
+        app.update();
+    }
+    let line = wire(&mut app, &mut client, v(3, 4, 4));
+    assert_eq!((line.state, line.limit), (LineState::Fine, 1000));
+}
+
+/// A line that's short, with a generator too far from any player to run,
+/// says that's why.
+#[test]
+fn a_line_with_a_machine_too_far_away_says_so() {
+    let generator = v(3, 4, 4);
+    let mut voxels = vec![
+        (generator, block("creative_generator")),
+        (v(8, 5, 4), block("powered_lamp")),
+    ];
+    voxels.extend((4..10).map(|x| (v(x, 4, 4), block("wire"))));
+    let (mut app, mut client) = app(voxels);
+    let line = wire(&mut app, &mut client, v(5, 4, 4));
+    assert_eq!(line.state, LineState::Fine);
+    let entity = (app.world().resource::<BlockEntities>().get(generator)).unwrap();
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(Frozen { since: 0 });
+    for _ in 0..200 {
+        app.update();
+    }
+    let line = wire(&mut app, &mut client, v(6, 4, 4));
+    assert_eq!((line.state, line.made), (LineState::TooFar, 0));
+    let lamp = machine(&mut app, &mut client, v(8, 5, 4));
+    assert_eq!(lamp.line.unwrap().state, LineState::TooFar);
 }
 
 /// A generator, a battery it charges and a furnace starved by an iron
