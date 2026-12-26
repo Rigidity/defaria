@@ -138,7 +138,10 @@ impl Plugin for ClientPlugin {
             defaria_client::controls_screen::ControlsScreenPlugin,
             defaria_client::far::FarLandPlugin,
             defaria_client::item_target::ItemTargetPlugin,
-            defaria_client::hand::HandPlugin,
+            (
+                defaria_client::hand::HandPlugin,
+                defaria_client::hand::material::HandMaterialPlugin,
+            ),
             (
                 defaria_client::readouts::ReadoutsPlugin,
                 defaria_client::map::MapPlugin,

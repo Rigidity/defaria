@@ -4741,13 +4741,17 @@ millions of blocks out. The camera's `Transform`, the chunk meshes'
 positions and the shaders are `f32`, as Bevy's are.
 
 **Decision.** Keep drawing in `f32` world coordinates for now; only the
-physics is exact far out.
+physics is exact far out. The one exception is the hand in first person,
+a tenth of a block from the eyes, where it already jittered by pixels a few
+hundred blocks out (2026-12-26): it's drawn from the eyes, with no world
+position (`crates/defaria_client/src/hand/material.rs`).
 
-**What's wrong with it.** `f32` has about 7 significant digits. A few
-hundred thousand blocks out, the camera and the meshes start to visibly
-wobble and the outline drifts off its block; around 16 million blocks out,
-a block is smaller than the gap between two `f32` values. The crosshair's
-raycast is `f32` too.
+**What's wrong with it.** `f32` has about 7 significant digits. By our
+sums, a block two blocks away jumps by up to a pixel or two (of 1440 down
+the screen) as the view turns ten thousand blocks out, and by twenty a
+hundred thousand out, where the outline drifts off its block too; around
+16 million blocks out, a block is smaller than the gap between two `f32`
+values. The crosshair's raycast is `f32` too.
 
 **What should replace it.** Camera-relative drawing: keep positions in
 `f64` (or chunk plus offset), and each frame move the world, not the
@@ -4755,8 +4759,9 @@ camera, so the camera stays at the origin and nearby meshes are drawn with
 small coordinates. Bevy's big-space crate does this. The raycast should take
 the `f64` eye position and step in chunk-local coordinates.
 
-**When to revisit.** When anyone plays far out, or before adding anything
-that sends the player a long way (teleports, long travel).
+**When to revisit.** When anyone plays thousands of blocks out, or before
+adding anything that sends the player a long way (teleports, long travel),
+or anything else that's drawn as close to the eyes as the hand.
 
 ## Sky light comes in where nothing above stops it, loaded or not (2026-11-24, 2026-12-01)
 
@@ -5719,8 +5724,9 @@ Shortcuts to revisit:
 ## The hand is drawn close, inside the body, not in a pass of its own (2026-12-01)
 
 **What we did.** The first-person hand and what it holds (`hand`) are
-children of the view, drawn by the same camera as the world, but small
-and close: everything within `hand::MAX_REACH` (0.17 blocks) of the
+drawn by the same camera as the world, but small and close, and from the
+eyes rather than from where they are in the world (`hand/material.rs`; see
+"Physics is precise far away, but drawing isn't"): everything within `hand::MAX_REACH` (0.17 blocks) of the
 eyes, which is inside the player's own body: the body reaches 0.18 above
 the eyes standing (0.2 swimming flat) and 0.3 to each side, and keeps
 walls and ceilings that far away, so the hand never reaches into one. A
@@ -5738,8 +5744,9 @@ the hand is inside them like the eyes. Another mod's player can't swing or
 hold things differently, and boxes have no texture.
 
 **What should replace it.** A second camera drawing only the hand over
-the world with its own depth and fixed field of view, if the hand needs
-to reach further or look the same at every field of view. The
+the world with its own depth, if the hand needs to reach further. A
+projection of its own in the hand's shader, if it should look the same at
+every field of view. The
 pose as part of the `look`, once a second player needs its own; a textured
 model for the hand, once there's art for one.
 

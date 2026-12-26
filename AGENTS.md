@@ -1037,10 +1037,12 @@ relative path.
   changes: a new one goes there, as an `Amount` (a slider) or a `Switch`
   (a toggle).
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.
-- `crates/defaria_client/src/hand.rs` (and `hand/mesh.rs`): the local
+- `crates/defaria_client/src/hand.rs` (and `hand/`): the local
   player's hand in first person and what it holds (a block's model, an
-  item's tile extruded), small and close under the `EyeView`, inside the
-  body so it never reaches into a wall; it swings with each hit and on using,
+  item's tile extruded), small and close to the `EyeView`, inside the
+  body so it never reaches into a wall, and drawn from the eyes rather
+  than from where it is in the world (`hand/material.rs`), so it never
+  jitters far out; it swings with each hit and on using,
   and is lit by the light at the eyes. Its boxes are the planet's
   player's `look` (`content::HandLook`), and `HandPose`'s `POSE` how it's
   held and swings.
