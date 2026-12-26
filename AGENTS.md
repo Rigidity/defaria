@@ -762,7 +762,7 @@ relative path.
 - `crates/defaria_client/src/frame.rs`: the frame the inventory and
   machines' screens open in, one size and place for all, with its title
   and a button to close it, and two halves to fill (`frame`). What the
-  player carries, for the right one, is
+  player carries, always in the left one, is
   `inventory_screen::carried::carried`: sorted (the player's
   `sort_items` setting) and searched, with the picked item and its
   buttons at the bottom. New menus use it too.

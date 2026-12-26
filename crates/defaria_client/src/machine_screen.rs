@@ -12,12 +12,12 @@
 //!   machine's block entity goes, because the machine was broken (or
 //!   replaced by another block) or its chunk unloaded.
 //! - **Layout:** in the frame every menu opens in ([`crate::frame`]), the
-//!   machine on the left: a row of its slot groups (a recipe machine's
+//!   machine on the right: a row of its slot groups (a recipe machine's
 //!   inputs, then its progress and status, then its outputs and any other
 //!   groups), a bar per tank in its fluid's color, and its energy, each
 //!   named (its `label`, or its name in title case), with its numbers
 //!   under it, and at the bottom what its script says it's doing. On the
-//!   right, what the player carries, as the inventory screen shows it. A
+//!   left, what the player carries, as the inventory screen shows it. A
 //!   slot group of more than four is a square-ish grid (nine is three by
 //!   three). A machine too wide for its half wraps its parts onto more
 //!   lines, and they scroll if they're then too tall.
@@ -38,7 +38,7 @@ use bevy::{
 };
 
 use crate::{
-    frame::{FrameTitle, LEFT_COLUMNS, frame, frame_root},
+    frame::{FrameTitle, RIGHT_COLUMNS, frame, frame_root},
     input::actions::Actions,
     inventory_screen::{
         carried::{ItemUse, carried},
@@ -68,7 +68,7 @@ use defaria_core::{
 /// Slot groups up to this size are one row; bigger ones are square-ish.
 pub const GROUP_ROW: usize = 4;
 /// The most slots in a row of a slot group; more wrap.
-pub const GROUP_COLUMNS: usize = LEFT_COLUMNS;
+pub const GROUP_COLUMNS: usize = RIGHT_COLUMNS;
 /// The most rows a slot group shows at once (more scroll).
 pub const MACHINE_ROWS: f32 = 8.0;
 /// A tank's or the energy buffer's bar, in logical pixels.
@@ -476,7 +476,10 @@ pub fn spawn_machine_screen(
         icon: item_for_block(content, screen.state),
         close: key,
     };
-    let left = |half: &mut ChildSpawnerCommands| {
+    // Clicks go to the machine, not another list.
+    let left =
+        |half: &mut ChildSpawnerCommands| carried(half, theme, None, ItemUse::Put, SendsToMachine);
+    let right = |half: &mut ChildSpawnerCommands| {
         half.spawn((
             MachinePanel,
             Scrollable {
@@ -534,9 +537,6 @@ pub fn spawn_machine_screen(
             TextColor(theme.text_dim),
         ));
     };
-    // Clicks go to the machine, not another list.
-    let right =
-        |half: &mut ChildSpawnerCommands| carried(half, theme, None, ItemUse::Put, SendsToMachine);
     commands
         .spawn((
             Name::new(format!("{name} screen")),

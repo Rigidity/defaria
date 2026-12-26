@@ -14,7 +14,7 @@ hold KeyE 1                      # open the inventory
 wait 3
 screenshot target/scenarios/base-tools/1-inventory.png
 wait 1
-cursor 438 90                    # the search box, at the top
+cursor 840 90                    # the search box, at the top
 wait 1
 hold MouseLeft 1
 wait 1

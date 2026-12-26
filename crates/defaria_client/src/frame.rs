@@ -2,11 +2,12 @@
 //! whatever's in it, so nothing jumps from one to the next.
 //!
 //! It's in the middle of the window, over the hotbar, which stays
-//! clickable. Its title is a pill on its top line, with a button to close
-//! it at the other end, and it's in two halves with a line between: what
-//! the menu is about on the left, and on the right, usually, what the
-//! player carries (`inventory_screen::carried`). A search box in a half
-//! searches that half.
+//! clickable. Its title is a pill in the middle of its top line, with a
+//! button to close it at the right end, and it's in two halves with a line
+//! between: usually, what the player carries on the left
+//! (`inventory_screen::carried`), and on the right what the menu is about
+//! (crafting, a machine, a crate). A search box in a half searches that
+//! half.
 //!
 //! A menu spawns its root with [`frame_root`] and, in it, a [`frame`].
 
@@ -22,8 +23,8 @@ use defaria_core::content::ItemState;
 /// How big the frame is, its edge included, in the UI's pixels.
 pub const SIZE: Vec2 = Vec2::new(860.0, 548.0);
 /// Slots in a row of the left half, and of the right.
-pub const LEFT_COLUMNS: usize = 8;
-pub const RIGHT_COLUMNS: usize = 7;
+pub const LEFT_COLUMNS: usize = 7;
+pub const RIGHT_COLUMNS: usize = 8;
 /// Between the frame and the hotbar's room.
 const ABOVE_HOTBAR: f32 = 12.0;
 /// Between the frame's edge and what's in it.
@@ -31,10 +32,10 @@ const PADDING: f32 = 16.0;
 /// Above what's in it, clear of the title.
 const TOP_PADDING: f32 = 36.0;
 /// How tall the title and the button to close are, and how far in from
-/// the frame's sides.
+/// the frame's side the button is.
 const TITLE_HEIGHT: f32 = 44.0;
 const CLOSE_HEIGHT: f32 = 32.0;
-const TITLE_INSET: f32 = 28.0;
+const CLOSE_INSET: f32 = 28.0;
 
 /// What a [`frame`] is titled.
 #[derive(Debug, Clone, Default)]
@@ -139,12 +140,19 @@ fn on_the_line(theme: &UiTheme, height: f32) -> Val {
 }
 
 fn title_pill(frame: &mut ChildSpawnerCommands, theme: &UiTheme, title: &FrameTitle) {
-    frame
-        .spawn((
+    // As wide as the frame, for the pill to be in the middle of.
+    let line = Node {
+        position_type: PositionType::Absolute,
+        top: on_the_line(theme, TITLE_HEIGHT),
+        left: px(0),
+        right: px(0),
+        justify_content: JustifyContent::Center,
+        ..default()
+    };
+    let mut line = frame.spawn((line, Pickable::IGNORE));
+    line.with_children(|line| {
+        line.spawn((
             Node {
-                position_type: PositionType::Absolute,
-                top: on_the_line(theme, TITLE_HEIGHT),
-                left: px(TITLE_INSET),
                 height: px(TITLE_HEIGHT),
                 padding: UiRect::horizontal(px(22)),
                 border: UiRect::all(px(theme.panel_edge)),
@@ -174,6 +182,7 @@ fn title_pill(frame: &mut ChildSpawnerCommands, theme: &UiTheme, title: &FrameTi
                 TextLayout::no_wrap(),
             ));
         });
+    });
 }
 
 /// The button that closes the menu, saying which key does too.
@@ -193,7 +202,7 @@ fn close_button(frame: &mut ChildSpawnerCommands, theme: &UiTheme, key: String) 
             Node {
                 position_type: PositionType::Absolute,
                 top: on_the_line(theme, CLOSE_HEIGHT),
-                right: px(TITLE_INSET),
+                right: px(CLOSE_INSET),
                 height: px(CLOSE_HEIGHT),
                 column_gap: px(8),
                 ..button_node(theme)
