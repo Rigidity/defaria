@@ -1,7 +1,7 @@
 -- A solar panel (blocks/solar_panel.json5): makes energy from the sky
 -- light on its top, `max_generate` (60 W) in open sky (sky light 15) in
 -- full daylight, less as less sky reaches it or the day is dimmer (at
--- night), none with a block on it.
+-- night), none with a solid block on it.
 --
 -- Its data keeps what it's made in all (`made`, in joules) and the
 -- fraction of a joule it's owed toward the next tick (`carry`).

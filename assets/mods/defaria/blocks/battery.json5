@@ -1,31 +1,22 @@
-// Stores energy. It faces you as you place it, and wires
-// join it on its front and back only: the copper sockets.
+// Stores energy. Its front faces you as you place it, and wires join it
+// on any side (copper sockets mark the plain ones).
 {
   name: "Battery",
   properties: {
-    // Facing you: the opposite of the way you look.
+    // Facing you: the opposite of the way you look. The first is what its
+    // icon shows, and south is a side that icons show.
     facing: {
-      values: ["north", "south", "east", "west"],
+      values: ["south", "north", "east", "west"],
       place: { from: "look", values: { north: "south", south: "north", east: "west", west: "east" } },
     },
   },
   model: "cube",
-  textures: {
-    side: "battery_side",
-    end: "machine_top",
-    north: "energy_port",
-    south: "energy_port",
-  },
+  // The cube's north face is the front; it turns to face `facing`.
+  textures: { all: "energy_port", north: "battery_side" },
   variants: [
-    {
-      when: { facing: ["east", "west"] },
-      textures: {
-        north: "battery_side",
-        south: "battery_side",
-        east: "energy_port",
-        west: "energy_port",
-      },
-    },
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
   ],
   hardness: 2,
   made_of: "iron",
@@ -33,7 +24,7 @@
   category: "machines",
   machine: {
     facing: "facing",
-    ports: [{ faces: ["front", "back"], network: "electric", role: "store" }],
+    ports: [{ faces: ["front", "back", "left", "right", "up", "down"], network: "electric", role: "store" }],
     // Joules, and watts; see docs/decisions.md.
     energy: { capacity: 100000, max_in: 1000, max_out: 1000 },
   },

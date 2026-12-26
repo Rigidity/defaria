@@ -12,11 +12,10 @@
   model: "cube",
   // The cube's north face is the front; it turns to face `facing`.
   textures: {
-    side: "machine_side",
+    side: "energy_port",
     up: "item_port",
     down: "item_port",
     north: "separator_front",
-    south: "energy_port",
   },
   variants: [
     { when: { lit: "true" }, textures: { north: "separator_front_lit" }, light: [6, 4, 2], glows: { north: 8 } },
@@ -31,7 +30,7 @@
   machine: {
     facing: "facing",
     ports: [
-      { faces: ["back"], network: "electric", role: "consume" },
+      { faces: ["front", "back", "left", "right", "up", "down"], network: "electric", role: "consume" },
       { faces: ["up"], network: "item", role: "input", slots: "input" },
       { faces: ["down"], network: "item", role: "output", slots: "output" },
     ],

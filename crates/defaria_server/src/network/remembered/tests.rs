@@ -480,6 +480,55 @@ fn a_chunk_known_for_a_port_alone_stays_known_over_a_restart() {
     assert_eq!(ports(&app), (1, false));
 }
 
+/// A machine that takes wires on more sides than when the world was saved
+/// is joined by the wires already beside it as the world loads, and runs.
+#[test]
+fn wires_join_a_machines_new_ports_as_the_world_loads() {
+    let folder = temp_folder("remembered-new-ports");
+    let with = |faces: &str| {
+        let oven = format!(
+            r#"{{
+                name: "Oven", model: "fixture:cube", textures: {{ all: "fixture:crate_side" }},
+                properties: {{ lit: ["false", "true"] }},
+                machine: {{
+                    ports: [{{ faces: [{faces}], network: "fixture:electric", role: "consume" }}],
+                    energy: {{ capacity: 20, max_in: 20, use: 20 }},
+                    active_state: {{ lit: "true" }},
+                }},
+            }}"#
+        );
+        test_content(&[("blocks/oven.json5", &oven)])
+    };
+    let before = with(r#""up""#);
+    let (oven, wire) = (IVec3::new(7, 40, Z), IVec3::new(6, 40, Z));
+    let mut voxels = vec![
+        (IVec3::new(2, 40, Z), block("creative_generator")),
+        (oven, before.default_state("test:oven").unwrap()),
+    ];
+    voxels.extend((3..=6).map(|x| (IVec3::new(x, 40, Z), block("wire"))));
+    voxels.extend((2..=7).map(|x| (IVec3::new(x, 39, Z), block("stone"))));
+    let mut app = app_with(before, Some(&folder), HOME);
+    set(&mut app, &voxels);
+    ticks(&mut app, 20);
+    let ports = |app: &App| {
+        let networks = app.world().resource::<Networks>();
+        networks
+            .get(networks.at(wire).unwrap())
+            .unwrap()
+            .ports()
+            .len()
+    };
+    assert_eq!((ports(&app), lit(&app, oven)), (1, false));
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+
+    let after = with(r#""up", "down", "north", "south", "east", "west""#);
+    let mut app = app_with(after, Some(&folder), HOME);
+    ticks(&mut app, 40);
+    assert_eq!((ports(&app), lit(&app, oven)), (2, true));
+}
+
 /// The game exiting on the very frame a chunk of pipes the file doesn't
 /// list loads (they're still waiting to give back their copies, with no
 /// network yet) doubles nothing over the next restart: their copies stay

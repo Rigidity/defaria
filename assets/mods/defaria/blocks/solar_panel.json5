@@ -2,7 +2,7 @@
 // the less sky light falls on its top or the dimmer the day (a tenth at
 // night), and none roofed over. Its script
 // (scripts/solar_panel.luau) does that, and counts what it's made in its
-// data. Wires join it on its sides and bottom.
+// data. Wires join it on any side: one lying on its cells shades nothing.
 {
   name: "Solar Panel",
   model: "cube",
@@ -19,7 +19,7 @@
   script: "solar_panel",
   machine: {
     ports: [
-      { faces: ["down", "north", "south", "east", "west"], network: "electric", role: "produce" },
+      { faces: ["up", "down", "north", "south", "east", "west"], network: "electric", role: "produce" },
     ],
     // Joules, and watts: `max_generate` is the most its script may make.
     energy: { capacity: 2000, max_out: 1000, max_generate: 60 },
