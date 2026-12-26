@@ -555,6 +555,7 @@ fn hide_covered_pieces(
         }
     }
     let mut gone = Vec::new();
+    let mut still_fading = Vec::new();
     // Each piece to show or not, and when what covers it started fading
     // in, if it's fading in.
     let mut shows: Vec<(Entity, bool, Option<f32>)> = Vec::new();
@@ -619,10 +620,17 @@ fn hide_covered_pieces(
                 Child::Chunk(coord) => fading_in(map.get(coord)),
                 Child::Tile(child) => fading_in(tile_at(child)),
             });
-        // A dropped tile goes once covered.
-        if retiring.0.contains_key(&tile.tile) && covered.iter().all(|&c| c) {
-            gone.push((tile.tile, entity));
-            continue;
+        // Even a fully covered tile may still be backing a fade that
+        // began before the drop. Recheck it until the fade finishes.
+        if let Some(&(_, since)) = retiring.0.get(&tile.tile)
+            && covered.iter().all(|&c| c)
+        {
+            if cover_start.iter().flatten().any(|&start| start < since) {
+                still_fading.push(tile.tile);
+            } else {
+                gone.push((tile.tile, entity));
+                continue;
+            }
         }
         match pieces {
             FarPieces::Eighths(eighths) => {
@@ -646,6 +654,7 @@ fn hide_covered_pieces(
             }
         }
     }
+    changes.0.extend(still_fading);
     // Covered: faded out as what covers it fades in, in step with it, so
     // between them every pixel's drawn (see `fade`); hidden at once if
     // what covers it is already whole. Uncovered: shown at once, whole.
@@ -1180,6 +1189,36 @@ mod tests {
         fog.scale = 60.0 / fog.shape.sideways;
         app.update();
         assert!(app.world().get_entity(beyond).is_err(), "now in view");
+    }
+
+    #[test]
+    fn all_eight_chunks_still_need_their_backing_while_fading_in() {
+        let mut app = app();
+        app.insert_resource(FarLevels(1));
+        let tile = Tile {
+            level: 1,
+            coord: IVec3::ZERO,
+        };
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain().far_tile(tile)]),
+        );
+        mesh(&mut app);
+        fades(&mut app);
+        let backing = tile_entity(&app, tile).unwrap();
+        for piece in 0..8 {
+            let Child::Chunk(coord) = tile.child(piece) else {
+                unreachable!()
+            };
+            defaria_core::testing::insert_chunk(&mut app, coord.0, Meshed);
+        }
+        app.update();
+        send(&mut app, ServerMessage::FarDrop(tile));
+        app.update();
+        assert!(app.world().get_entity(backing).is_ok());
+        fades(&mut app);
+        app.update();
+        assert!(app.world().get_entity(backing).is_err());
     }
 
     /// A dropped tile is still drawn while what replaces it comes, and
