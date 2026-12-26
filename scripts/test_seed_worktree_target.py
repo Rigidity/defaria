@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the worktree seed with tiny Cargo projects without compiling Rust."""
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shutil
@@ -149,6 +150,23 @@ exec /bin/cp "$@"
         self.invoke()
         self.assertEqual((self.target / DEP).read_text(), "original")
         self.assertFalse(list(self.target.glob(".defaria-seed.*")))
+
+    def test_concurrent_runs(self):
+        # Two saves and two seeds of one worktree, all at once, with copies
+        # slow enough to overlap if the locks didn't keep them apart.
+        self.invoke(save=True)
+        write(self.source / "debug/deps/newer.rlib")
+        path = self.fake_tool("cp", '[ "$2" = --version ] && exit 1\n'
+                              'sleep 0.2\nexec /bin/cp "$@"\n')
+        with ThreadPoolExecutor() as pool:
+            runs = [pool.submit(self.invoke, save=save, PATH=path)
+                    for save in (True, False, True, False)]
+        for run in runs:
+            run.result()
+        for root in (self.source, self.seed, self.target):
+            self.assertEqual((root / DEP).read_text(), "original")
+        self.assertTrue((self.seed / "debug/deps/newer.rlib").is_file())
+        self.assertFalse(list(self.root.rglob(".defaria-seed.*")))
 
     def test_failed_dependency_batch(self):
         self.invoke(save=True)
