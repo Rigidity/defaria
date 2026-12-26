@@ -1,19 +1,36 @@
 //! Moving items between two places: two inventories, or an inventory and
-//! the creative catalog, which gives out and takes in any number of
-//! anything. Plain functions, so the rules are tested without a screen.
+//! the creative catalog, which gives out a stack at a time and takes in any
+//! number of anything. Plain functions, so the rules are tested without a screen.
 
-use super::{Inventory, ItemStack};
-use crate::content::Content;
+use super::{Inventory, ItemStack, model::is_unique};
+use crate::content::{Content, ItemState};
 
 /// One side of a move: an inventory, or the catalog (`None`).
 pub type Side<'a> = Option<&'a mut Inventory>;
 
+/// The most the catalog gives at once of an item that stacks.
+pub const CATALOG_BATCH: u32 = 100;
+
+/// The most of `item` the catalog gives at once: one of a unique item, each
+/// of which is an entry of its own, as a slot holds one.
+pub fn catalog_stack(content: &Content, item: ItemState) -> u32 {
+    if is_unique(content, item) {
+        1
+    } else {
+        CATALOG_BATCH
+    }
+}
+
 /// Moves up to `count` of `kind`'s item with its data (the copies like the
 /// one clicked, not any of the item) from `from` to `to`: no more than
-/// `from` has, nor than `to`'s weight limit lets in.
+/// `from` has (or the catalog gives at once, [`catalog_stack`]), nor than
+/// `to`'s weight limit lets in.
 /// Returns how many moved.
 pub fn transfer(content: &Content, from: Side, to: Side, kind: &ItemStack, count: u32) -> u32 {
-    let available = from.as_ref().map_or(u32::MAX, |from| from.count_kind(kind));
+    let available = (from.as_ref()).map_or_else(
+        || catalog_stack(content, kind.item),
+        |from| from.count_kind(kind),
+    );
     let room = to
         .as_ref()
         .map_or(u32::MAX, |to| to.room_for(content, kind));
@@ -87,6 +104,25 @@ mod tests {
         assert_eq!(transfer(content, None, Some(&mut a), &stone(), 100), 100);
         assert_eq!(transfer(content, Some(&mut a), None, &stone(), 30), 30);
         assert_eq!(a.count(stone().item), 70);
+    }
+
+    /// However many are asked for: a stack, which for a unique item is one.
+    #[test]
+    fn the_catalog_gives_a_stack_at_a_time() {
+        let content = fixture();
+        let mut a = Inventory::new();
+        let all = transfer(content, None, Some(&mut a), &stone(), u32::MAX);
+        assert_eq!(all, CATALOG_BATCH);
+        let wrench = ItemStack::one(content.default_item("fixture:wrench").unwrap());
+        assert!(is_unique(content, wrench.item));
+        let one = transfer(content, None, Some(&mut a), &wrench, u32::MAX);
+        assert_eq!((one, a.count(wrench.item)), (1, 1));
+        // Another click is another.
+        transfer(content, None, Some(&mut a), &wrench, 1);
+        assert_eq!(a.count(wrench.item), 2);
+        // Several go back at once.
+        a.add(content, ItemStack::new(stone().item, 400));
+        assert_eq!(transfer(content, Some(&mut a), None, &stone(), 500), 500);
     }
 
     #[test]
