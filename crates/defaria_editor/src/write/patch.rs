@@ -2,6 +2,8 @@
 //! already checked the syntax. We need only find token boundaries, so we
 //! can reuse the literal spelling and all the space between tokens.
 
+use json5::char::is_json5_whitespace as space;
+
 use crate::value::{Json, Step};
 
 /// Which row was moved or deleted matters even for identical values.
@@ -39,8 +41,8 @@ pub fn patch(
 
 const EOL: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
 
-fn space(c: char) -> bool {
-    c.is_whitespace() || c == '\u{feff}'
+fn horizontal(c: char) -> bool {
+    space(c) && !EOL.contains(&c)
 }
 
 struct Cursor<'a>(&'a str);
@@ -124,7 +126,6 @@ struct Entry<'a> {
     before_comma: &'a str,
     comma: bool,
     trail: &'a str,
-    line_comment: bool,
 }
 
 fn entries(mut input: Cursor<'_>, object: bool) -> (Vec<Entry<'_>>, &str) {
@@ -158,11 +159,11 @@ fn entries(mut input: Cursor<'_>, object: bool) -> (Vec<Entry<'_>>, &str) {
         // After a comma, a block note on the next value's line leads
         // that value. At the end of a line it belongs to this one.
         let start = input.0;
-        let mut inline = Cursor(start.trim_start_matches([' ', '\t']));
+        let mut inline = Cursor(start.trim_start_matches(horizontal));
         let mut notes = start;
         while inline.0.starts_with("/*") && inline.comment().is_some() {
             notes = inline.0;
-            inline.0 = inline.0.trim_start_matches([' ', '\t']);
+            inline.0 = inline.0.trim_start_matches(horizontal);
         }
         let line_comment = inline.0.starts_with("//");
         if line_comment {
@@ -176,7 +177,7 @@ fn entries(mut input: Cursor<'_>, object: bool) -> (Vec<Entry<'_>>, &str) {
         let (before_comma, trail) = if comma {
             (before_comma, trail)
         } else {
-            trail.split_at(start.len() - notes.len())
+            trail.split_at(trail.len().min(start.len() - notes.len()))
         };
         entries.push(Entry {
             lead,
@@ -186,7 +187,6 @@ fn entries(mut input: Cursor<'_>, object: bool) -> (Vec<Entry<'_>>, &str) {
             before_comma,
             comma,
             trail,
-            line_comment,
         });
     }
 }
@@ -293,6 +293,7 @@ fn render(
         .enumerate()
         .filter(|(i, _)| !used[*i])
         .peekable();
+    // Keep an end-of-line note on a line of its own even after a move.
     let mut line_comment = false;
     for i in 0..=after.len() {
         while let Some(&(j, p)) = removed.peek() {
@@ -315,7 +316,7 @@ fn render(
                 .get(i)
                 .and_then(|j| *j)
                 .map_or(end, |j| parts[j].lead)
-                .trim_start_matches([' ', '\t'])
+                .trim_start_matches(horizontal)
                 .starts_with(EOL)
         {
             out.push_str(newline);
@@ -329,7 +330,12 @@ fn render(
             let p = &parts[j];
             // The first row of an inline list has no separator. When it
             // moves, borrow the space from the destination position.
-            if i != j && i < parts.len() && !p.lead.contains(EOL) && !parts[i].lead.contains(EOL) {
+            if i != j
+                && (i == 0 || j == 0)
+                && i < parts.len()
+                && !p.lead.contains(EOL)
+                && !parts[i].lead.contains(EOL)
+            {
                 let gap = parts[i].lead;
                 out.push_str(&gap[..gap.len() - gap.trim_start_matches(space).len()]);
                 out.push_str(p.lead.trim_start_matches(space));
@@ -356,7 +362,7 @@ fn render(
                 out.push(',');
             }
             out.push_str(p.trail);
-            line_comment = p.line_comment;
+            line_comment = !p.trail.is_empty();
         } else {
             if let Some(indent) = indent {
                 out.push_str(newline);
@@ -471,6 +477,35 @@ mod tests {
         assert_eq!(
             edit("[1, /* two */ 2]", "[2,1]", swap()),
             "[/* two */ 2, 1]"
+        );
+    }
+
+    #[test]
+    fn inline_notes_allow_json5_space_and_stay_trailing_across_moves() {
+        let source = "{a:1 /* note */\u{00a0}}";
+        assert_eq!(edit(source, "{a:2}", None), source.replace('1', "2"));
+        let swap = || {
+            Some(RowEdit {
+                list: vec![],
+                from: 0,
+                to: Some(1),
+            })
+        };
+        let moved = edit("[1, 2, /* two */\n3]", "[2,1,3]", swap());
+        let again = edit(&moved, "[1,2,3]", swap());
+        assert!(again.contains("2, /* two */"), "{again}");
+    }
+
+    #[test]
+    fn deleting_a_row_keeps_other_gaps() {
+        let remove = RowEdit {
+            list: vec![],
+            from: 0,
+            to: None,
+        };
+        assert_eq!(
+            edit("[1, 2,   3, 4]", "[2,3,4]", Some(remove)),
+            "[2,   3, 4]"
         );
     }
 

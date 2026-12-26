@@ -632,6 +632,11 @@ fn open_file(
             let parsed = Json::parse(&text);
             if let Err(error) = &parsed {
                 ui.label(RichText::new(error).color(ERROR));
+            } else if has_draft {
+                ui.colored_label(
+                    ERROR,
+                    "Can't apply a pending rename. Check for duplicate keys or Revert.",
+                );
             }
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let response = ui.add(
@@ -1320,8 +1325,10 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            ctx.run_ui(input, |ui| draw(ui.ctx(), &mut editor, &mut ui_state, 1.0))
-                .shapes
+            let mut output =
+                ctx.run_ui(input, |ui| draw(ui.ctx(), &mut editor, &mut ui_state, 1.0));
+            output.textures_delta.clear();
+            output.shapes
         };
         frame(vec![]);
         let arrow = frame(vec![])

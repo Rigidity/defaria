@@ -57,7 +57,13 @@ struct PendingRename {
 }
 
 impl PendingRename {
-    fn apply(&self, file: &FileRef, schema: &Schema, value: &mut Json, history: bool) {
+    fn apply(
+        &self,
+        file: &FileRef,
+        schema: &Schema,
+        value: &mut Json,
+        history: bool,
+    ) -> Result<(), String> {
         let found = crate::refs::uses_in(file, Node::root(schema.as_value()), value);
         for reference in found.iter().rev() {
             if !self
@@ -71,18 +77,22 @@ impl PendingRename {
             if reference.key {
                 // In history the renamed key replaces a key already there.
                 // Never remove a key the user just typed into a draft.
-                if value.rename(&reference.path, &next).is_err() && history {
+                if let Err(error) = value.rename(&reference.path, &next) {
+                    if !history {
+                        return Err(error);
+                    }
                     let mut taken = reference.path.clone();
                     if let Some(Step::Key(last)) = taken.last_mut() {
                         *last = next.clone();
                     }
                     value.remove(&taken);
-                    let _ = value.rename(&reference.path, &next);
+                    value.rename(&reference.path, &next)?;
                 }
             } else {
-                let _ = value.set(&reference.path, Json::String(next));
+                value.set(&reference.path, Json::String(next))?;
             }
         }
+        Ok(())
     }
 }
 
@@ -142,18 +152,23 @@ impl Document {
                     && let Some(schema) = Editor::schema_of(&self.file)
                 {
                     let before = value.clone();
-                    for rename in self.current.pending.drain(..) {
-                        rename.apply(&self.file, &schema, &mut value, false);
-                    }
-                    match write::patch(&text, &before, &value, None) {
+                    let renamed = self.current.pending.iter().try_for_each(|rename| {
+                        rename.apply(&self.file, &schema, &mut value, false)
+                    });
+                    match renamed.and_then(|()| write::patch(&text, &before, &value, None)) {
                         Ok(patched) => text = patched,
-                        Err(_) => value = before,
+                        Err(_) => {
+                            self.current.draft = Some(text);
+                            self.redo.clear();
+                            return;
+                        }
                     }
                 }
                 self.value = Ok(value);
                 if self.has_draft() {
                     // Completing a draft is a single edit from the last good text.
                     self.current.draft = None;
+                    self.current.pending.clear();
                     self.undo.pop();
                     self.redo.clear();
                 }
@@ -811,6 +826,7 @@ impl Editor {
         }
         let mut touched = Vec::new();
         let mut docs = self.docs.clone();
+        let mut originals = BTreeMap::new();
         for reference in uses.iter().filter(|u| !u.patch) {
             if !docs.contains_key(&reference.file) {
                 let text = fs::read_to_string(self.project.path_of(&reference.file))
@@ -823,13 +839,14 @@ impl Editor {
             let doc = docs.get_mut(&reference.file).unwrap();
             let text = reference.renamed(new_name, &namespace);
             let value = doc.value.as_mut().map_err(|error| error.clone())?;
-            let before = value.clone();
+            originals
+                .entry(reference.file.clone())
+                .or_insert_with(|| value.clone());
             if reference.key {
                 value.rename(&reference.path, &text)?;
             } else {
                 value.set(&reference.path, Json::String(text))?;
             }
-            doc.current.source = write::patch(&doc.current.source, &before, value, None)?;
             let target = if reference.file == *file {
                 &renamed
             } else {
@@ -841,6 +858,11 @@ impl Editor {
             if !touched.contains(target) {
                 touched.push(target.clone());
             }
+        }
+        for (path, before) in originals {
+            let doc = docs.get_mut(&path).unwrap();
+            let value = doc.value.as_ref().map_err(Clone::clone)?;
+            doc.current.source = write::patch(&doc.current.source, &before, value, None)?;
         }
         // Every open file's history is renamed too, so undo or redo never
         // brings the old name back, though the file names it no more.
@@ -888,9 +910,10 @@ impl Editor {
                     continue;
                 };
                 let before = snapshot.clone();
-                rename.apply(doc_file, &schema, &mut snapshot, true);
+                rename.apply(doc_file, &schema, &mut snapshot, true)?;
                 if snapshot != before {
-                    step.source = write::patch(&step.source, &before, &snapshot, None)?;
+                    step.source = write::patch(&step.source, &before, &snapshot, None)
+                        .map_err(|error|format!("Can't update the undo history of {doc_file}. Save your edits and reopen the editor before renaming. {error}"))?;
                 }
             }
         }
@@ -1359,6 +1382,11 @@ mod tests {
             .unwrap();
         let doc = editor.current().unwrap();
         assert!(doc.redo());
+        let mut duplicate = doc.clone();
+        duplicate.type_json("{name:'A', name:'B', model:'cube'}".into(), 1.0);
+        assert!(duplicate.has_draft());
+        duplicate.type_json("{name:'B', model:'cube'}".into(), 2.0);
+        assert_eq!(duplicate.text(), r#"{name:'B', model:"block"}"#);
         let mut alternate = doc.clone();
         doc.type_json(doc.text() + "}", 1.0);
         assert_eq!(doc.text(), r#"{model:"block", /* keep */ name:'New'}"#);
@@ -1420,6 +1448,16 @@ mod tests {
         assert!(!doc.dirty() && !doc.can_undo());
         assert_eq!(doc.value, before);
         assert_eq!(doc.text(), original);
+        editor
+            .current()
+            .unwrap()
+            .type_json("{name:'B',model:'cube'}".into(), 1.0);
+        editor.save(&rock).unwrap();
+        let error = editor.rename(&cube, "block").unwrap_err();
+        assert!(
+            error.contains("undo history") && error.contains("reopen"),
+            "{error}"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
