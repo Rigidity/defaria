@@ -1050,6 +1050,9 @@ pub struct BakedFace {
     /// The texture's layer in the block texture array.
     pub layer: u32,
     pub cull: Option<Direction>,
+    /// The light level it's drawn at, at least, however dark it is: 0 for
+    /// one that doesn't glow, and [`MAX_LIGHT`] for one drawn fully lit.
+    pub glow: u8,
 }
 
 impl BakedFace {

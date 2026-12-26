@@ -569,6 +569,26 @@ block, so a level-15 colour reaches 14 blocks and colours shift as they
 fade. A block that gives off light is drawn fully lit. Variants can set
 `light` too; a later one replaces an earlier one's.
 
+**`glows`** says which faces glow instead, by their texture slot, and how
+brightly each is drawn at least, however dark it is: a level from 0 to
+15. The other faces are lit as any block's are. So a machine that's
+working can show its fire without its whole casing shining:
+
+```json5
+// What the electric furnace's lit variant sets.
+{
+  when: { lit: "true" },
+  textures: { north: "electric_furnace_front_lit" },
+  light: [6, 4, 2],
+  glows: { north: 10 },
+}
+```
+
+A slot takes in the sides that fall back to it, and turns with `rotate`,
+as in `textures`. `glows` lights nothing around the block,
+which is `light`'s job; either works without the other. A variant's
+replaces the block's whole, and `glows: {}` is no faces.
+
 Its item gives off the same light in the player's hand, while they have
 one (or play in creative): a torch lights the way as it's carried, for
 everyone who can see the player carrying it. The light is the state its

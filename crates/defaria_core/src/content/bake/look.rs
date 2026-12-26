@@ -13,6 +13,7 @@ pub(super) struct Look<'d> {
     pub(super) model: Option<&'d str>,
     pub(super) rotate: Option<[i32; 3]>,
     pub(super) light: Option<[u8; 3]>,
+    pub(super) glows: Option<&'d BTreeMap<String, u8>>,
     pub(super) render: Option<Render>,
     pub(super) gives_off: Option<&'d GivesOffDef>,
     pub(super) textures: BTreeMap<&'d str, &'d TextureRef>,
@@ -24,6 +25,7 @@ pub(super) fn look<'d>(block: &'d BlockDef, whens: &[When], index: &[usize]) -> 
         model: block.model.as_deref(),
         rotate: block.rotate,
         light: block.light,
+        glows: block.glows.as_ref(),
         render: block.render,
         gives_off: block.gives_off.as_ref(),
         textures: block
@@ -38,6 +40,7 @@ pub(super) fn look<'d>(block: &'d BlockDef, whens: &[When], index: &[usize]) -> 
             look.model = variant.model.as_deref().or(look.model);
             look.rotate = variant.rotate.or(look.rotate);
             look.light = variant.light.or(look.light);
+            look.glows = variant.glows.as_ref().or(look.glows);
             look.render = variant.render.or(look.render);
             look.gives_off = variant.gives_off.as_ref().or(look.gives_off);
             look.textures.extend(

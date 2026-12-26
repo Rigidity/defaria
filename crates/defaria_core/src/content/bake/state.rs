@@ -47,6 +47,13 @@ pub(super) fn bake_state(
     textures: &Textures,
 ) -> Result<State, String> {
     let light = check_light(look.light.unwrap_or_default())?;
+    if let Some((slot, level)) =
+        (look.glows.into_iter().flatten()).find(|&(_, &level)| level > MAX_LIGHT)
+    {
+        return Err(format!(
+            "`glows` draws `{slot}` at level {level}; the most is {MAX_LIGHT}"
+        ));
+    }
     let light_filter = def.light_filter;
     if light_filter > MAX_LIGHT {
         return Err(format!(
@@ -216,6 +223,11 @@ fn bake_part(
                 .collect(),
             layer,
             cull: face.cull.map(rotate_direction),
+            glow: match look.glows {
+                Some(glows) => slot_glow(&face.slot, model, glows),
+                None if state.light != [0; 3] => MAX_LIGHT,
+                None => 0,
+            },
         });
     }
     let turn_box = |b: &BlockBox| {
@@ -281,6 +293,15 @@ fn slot_texture(slot: &str, model: &Model, textures: &HashMap<&str, u32>) -> Res
             None => return Err(format!("no texture for slot `{slot}`")),
         }
     }
+}
+
+/// How brightly `slot` glows, by a block's `glows`: as it says for it, or
+/// for the nearest of its fallbacks there; 0 if for none.
+fn slot_glow(slot: &str, model: &Model, glows: &BTreeMap<String, u8>) -> u8 {
+    let next = |at: &&str| model.slots.get(*at).and_then(Option::as_deref);
+    std::iter::successors(Some(slot), next)
+        .find_map(|at| glows.get(at).copied())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
