@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use defaria_core::effect::{BlockEffect, BlockEffectKind};
 use defaria_core::mining::{
     Aimed, Blocked, FULL_DAMAGE, HitBlocked, Mining, MiningSystems, aim, damage_share, hit_damage,
-    hit_wear, mend, tool_slot, wear_for,
+    hit_wear, tool_slot, wear_for,
 };
 
 use crate::{
@@ -23,12 +23,11 @@ use crate::{
 };
 use defaria_core::{
     content::{BlockState, Content, ItemState},
-    game_mode::{GameMode, harvest, rolled, use_up, with_all},
+    game_mode::{GameMode, harvest, rolled, with_all},
     hotbar::{ActiveSlot, Hotbar, held_item},
     inventory::Inventory,
     player::{Eyes, Player},
-    tool_heat::{Pace, ToolHeats, pace},
-    use_action::{UseAction, UseStep},
+    tool_heat::{Pace, ToolHeats, busy, pace},
     world::{RemeshChunks, VoxelBlock, Voxels},
 };
 
@@ -68,7 +67,6 @@ impl Plugin for MiningPlugin {
                         .in_set(MiningSystems)
                         .after(BlockEditSystems)
                         .before(RemeshChunks),
-                    mend_block.in_set(UseStep::Mend),
                 ),
             );
     }
@@ -256,7 +254,9 @@ fn land_hits(
         };
         let mut damage = voxels.damage(pos);
         let hardness = content.state(state).hardness;
-        let left = FULL_DAMAGE - damage[hit.part];
+        let before = damage[hit.part];
+        let left = FULL_DAMAGE - before;
+        let busy = busy(&content, hit.item, hit.heat, hit.seconds);
         let cut = carriers.get(player).ok().and_then(|(inventory, _)| {
             let player = players.get(player).ok()?;
             felling::plan(&content, &voxels, inventory, player, &hit, left, &fells.0)
@@ -283,6 +283,7 @@ fn land_hits(
                     hit,
                 });
             } else {
+                voxels.hit(pos, hit.part, before, busy);
                 blocked.write(HitBlocked {
                     player,
                     pos,
@@ -302,7 +303,7 @@ fn land_hits(
             why = hit.blocked;
             BlockEffectKind::Blocked
         } else if damage[hit.part] < FULL_DAMAGE {
-            voxels.set_damage(pos, damage);
+            voxels.hit(pos, hit.part, damage[hit.part], busy);
             BlockEffectKind::Hit
         } else if break_block(
             &content,
@@ -322,6 +323,7 @@ fn land_hits(
             });
             BlockEffectKind::Broken
         } else {
+            voxels.hit(pos, hit.part, before, busy);
             why = Some(Blocked::Full);
             BlockEffectKind::Blocked
         };
@@ -406,41 +408,6 @@ fn harvest_resting(
             let drops = || left.unwrap_or_else(|| rolled(content, resting, held, rng));
             leave_drops(content, resting, drops, pos, commands);
         }
-    }
-}
-
-/// Mends the damaged block each player uses with something that mends it
-/// in hand, using one up.
-fn mend_block(
-    content: Res<Content>,
-    mut players: Query<(
-        &mut UseAction,
-        &Hotbar,
-        &ActiveSlot,
-        Option<&mut Inventory>,
-        Option<&GameMode>,
-    )>,
-    mut voxels: Voxels,
-    mut effects: MessageWriter<BlockEffect>,
-) {
-    for (mut action, hotbar, active, inventory, mode) in &mut players {
-        let (Some(using), Some(item)) = (action.pending(), hotbar.item(*active)) else {
-            continue;
-        };
-        let Some(mend) = mend(&content, &voxels, &using, item) else {
-            continue;
-        };
-        let mode = mode.copied().unwrap_or_default();
-        if !use_up(mode, inventory.map(Mut::into_inner), item) {
-            continue;
-        }
-        action.claim();
-        voxels.set_damage(mend.pos, mend.damage);
-        effects.write(BlockEffect {
-            pos: mend.pos,
-            state: mend.state,
-            kind: BlockEffectKind::Mended,
-        });
     }
 }
 

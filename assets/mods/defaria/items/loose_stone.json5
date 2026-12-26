@@ -1,2 +1,0 @@
-// Used on a damaged block of its rock, mends it a little.
-{ mends: { material: "{rock}", amount: 0.5 } }

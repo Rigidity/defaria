@@ -1511,7 +1511,8 @@ A block without `support` stands anywhere, in mid-air too.
 Players mine by hitting blocks. Each hit takes some of the block's
 [hardness](#hardness-weight-and-stats) off it, and the block breaks once
 it's all gone. The damage stays when they stop: it's saved with the world
-and every player sees it, as [cracks](#cracks). Holding the button hits
+and every player sees it, as [cracks](#cracks), until the block
+[mends](#mending). Holding the button hits
 as often as the tool in hand can, and clicking is the same hits made one at
 a time, so a block takes as many either way. Each half of a voxel of two
 (a [double slab](#halves)) is damaged on its own.
@@ -1537,12 +1538,12 @@ Which tool a block needs comes from what it's made of:
   for of the same kind: stone holding an ore that needs a level 2 pickaxe
   needs one, though the rock needs only level 0.
 - A block whose hardness is a number has no main material. **`made_of`**
-  names one: it gives the block its tool, its [sounds](#sounds) where it
-  names none, and what [mends](#mending) it. It can also name another
+  names one: it gives the block its tool, and its [sounds](#sounds) where
+  it names none. It can also name another
   than the mix's main one, `{property}` for that property's material, or
   `#tag` for any material with the tag, where a block doesn't keep which it
-  was made with: a crate made of any wood is `made_of: "#wood"`, and any
-  wood mends it. Those must all need the same kind of tool.
+  was made with: a crate made of any wood is `made_of: "#wood"`. Those must
+  all need the same kind of tool.
 - **`tool`** on the block is over all that: its `kind`, its `level` or
   both. `kind: "hand"` makes a block break by hand whatever it's made of.
 
@@ -1585,12 +1586,34 @@ another takes its place, and stays as the same block's properties change
 
 #### Mending
 
-Using (right click) a block's own item on a damaged block of it mends it
-whole, using the item up. Another block with the same main material (or
-`made_of`) gives back as much as its own hardness: stone on a furnace,
-planks on a crate. So does an item with [`mends`](#items), as much as that
-says, on blocks of the material it names: an ingot on a machine made of its
-metal. Sneaking places the block instead.
+A damaged block that's left alone mends by itself, its cracks drawing back
+until it's whole, on a [planet](#planets) that says how:
+
+```json5
+// planets/home.json5
+mending: { delay: 10, time: 60 },
+```
+
+- **`delay`**: how many seconds after its last hit a block starts to, from
+  1 to 86400 (a day).
+- **`time`**: how many seconds one that was about to break then takes to be
+  whole, over 0 and up to 86400. A block half as damaged takes half as long.
+
+On a planet without `mending`, damage lasts until the block breaks.
+
+Mining steadily never loses anything to it. The delay counts from when the
+player who hit the block could hit again: later for a tool with a long
+`interval`, or one that [overheats](#tools-that-heat-up) and has to vent.
+A hit that would break the block, if the player had room for what it gives,
+puts mending off as well. One with something that can't damage the block
+doesn't. With several players on a block, the last of these to be up counts.
+
+Blocks mend by the world's time, so they go on while their chunk isn't
+loaded, or while everyone's on another planet, and stop while the game is
+paused. Moving the time on with the `time` command mends them as much as
+waiting would have. A chunk that loads starts the delay again from when it
+was saved. Scripts read how damaged a block is now with `block.damage`, and
+`block:set_damage` starts the delay as a hit does.
 
 ### Sounds
 
@@ -2197,7 +2220,6 @@ The base game and the test mods have the same three: `slab` and
   fluid_container: { capacity: 1 },  // optional: it holds fluid (a bucket)
   // optional: it's a tool (see below)
   tool: { kind: "pickaxe", damage: { materials: { head: 1 } }, level: 1 },
-  mends: { material: "{head}", amount: 1 }, // optional: mends blocks made of a material (see below)
   food: { feeds: { hunger: 30 }, time: 1.5 },  // optional: it's eaten
   sounds: { break: "shatter" },  // optional: sounds of its own (see below)
   tags: ["tool"],        // optional: groups it's in (see below)
@@ -2421,10 +2443,6 @@ nothing in creative. Scripts read it as `hit.heat` and change it with
 
 A worn tool is mended by a hand recipe with `repair` (see
 [Repairing](#repairing)).
-
-`mends: { material, amount }` makes it [mend](#mending) damaged blocks made
-of a material, one or its own (`"{metal}"`), taking `amount` of hardness
-of damage back for each one used.
 
 `fluid_container` makes it hold some of one fluid, up to `capacity`
 blocks of it (a bucket holds 1). Right click with it in hand:
@@ -3088,12 +3106,14 @@ planet doesn't move existing worlds onto it. With no planet, a world
 can't be played. A planet (or a feature) with a mistake in it is
 reported, naming the field, and left out.
 
-A planet also picks, by id, what a new player starts with there
+A planet also picks what a new player starts with there
 (**`kit`**, from [`kits/`](#kits)), the cracks drawn on a block
-being mined (**`cracks`**, from [`cracks/`](#cracks)) and the
+being mined (**`cracks`**, from [`cracks/`](#cracks)), how damaged blocks
+mend (**`mending`**, see [Mending](#mending)) and the
 [gravestone](#gravestones) that holds what a survival player who dies
 carried (**`grave`**, a block with `grave`). Left out, new players start
-with nothing, mining shows no cracks, and dying keeps everything. Its
+with nothing, mining shows no cracks, damage never mends, and dying keeps
+everything. Its
 **`gravity`** (0.1 to 4, default 1) is how hard players and dropped items
 are pulled down there: at 0.5 a jump goes about twice as high as the
 player's [`jump`](#players) says, and a fall speeds up half as fast and
@@ -3115,6 +3135,7 @@ is under [Hazards](#hazards), and its **`music`** under
   kit: "kit",                       // what new players start with (kits/)
   player: "human",                  // the rules players play by (players/)
   cracks: "mining",                 // the cracks drawn as blocks are mined (cracks/)
+  mending: { delay: 10, time: 60 }, // optional: how damaged blocks mend, in seconds
   grave: "gravestone",              // the block a dead player's things are left in
   gravity: 1,                       // optional: how hard it pulls, 1 being usual
   sky: { ... },                     // its days and colours, below

@@ -24,9 +24,10 @@ use crate::{
     },
     day::WorldTime,
     light::{ChunkLight, Light},
+    mending::{Damage, MendClock},
     mining::FULL_DAMAGE,
     script::{CallError, Caller, ScriptRuntime},
-    world::{Chunk, ChunkCoord, ChunkMap, Damage, VoxelFluid},
+    world::{Chunk, ChunkCoord, ChunkMap, VoxelFluid},
 };
 
 /// The running call's world function, as app data: looked up on every
@@ -313,7 +314,7 @@ pub trait WorldView {
     fn block(&self, pos: IVec3) -> Option<BlockState>;
     /// The fluid in the voxel at `pos`, if it's loaded and has some.
     fn fluid(&self, pos: IVec3) -> Option<VoxelFluid>;
-    /// How damaged the block at `pos` is.
+    /// How damaged the block at `pos` is now.
     fn damage(&self, pos: IVec3) -> Damage;
     /// The light at `pos`, if it's loaded.
     fn light(&self, pos: IVec3) -> Option<Light>;
@@ -350,7 +351,10 @@ impl WorldView for ChunkReader<'_, '_> {
     }
 
     fn damage(&self, pos: IVec3) -> Damage {
-        (self.at(pos)).map_or([0; 2], |(chunk, _, local)| chunk.damage_at(local))
+        let clock = MendClock::new(&self.content, &self.time);
+        (self.at(pos)).map_or([0; 2], |(chunk, _, local)| {
+            clock.damage(chunk.damage_at(local))
+        })
     }
 
     fn fluid(&self, pos: IVec3) -> Option<VoxelFluid> {

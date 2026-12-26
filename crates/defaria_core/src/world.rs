@@ -22,7 +22,7 @@ mod voxels;
 #[cfg(any(test, feature = "test-support"))]
 pub use chunk::split_fluid;
 pub use chunk::{
-    CHUNK_SIZE, CHUNK_VOLUME, Chunk, Damage, FLUID_STEPS, RainHad, SavedEntity, Stem, TreePiece,
+    CHUNK_SIZE, CHUNK_VOLUME, Chunk, FLUID_STEPS, RainHad, SavedEntity, Stem, TreePiece,
     VoxelBlock, VoxelFluid, axis_of, filled, fluid_step, fluid_surface, offsets_within,
     sticky_step, touching_offsets,
 };

@@ -8,6 +8,7 @@ use crate::{
     block_entity::BlockEntityData,
     content::{BlockState, FULL_FLUID},
     light::ChunkLight,
+    mending::{Damage, MendClock, PartDamage},
     world::{
         ChunkArray,
         kept::{Kept, KeptVoxel},
@@ -63,9 +64,9 @@ pub struct Chunk {
     /// [`VoxelBlock::Halves`]), by voxel index. The voxel's own state is
     /// the engine's `combined` one for their axis.
     halves: HashMap<u16, [BlockState; 2]>,
-    /// How damaged each damaged voxel's block is, by voxel index (see
-    /// [`Chunk::damage_at`]). Only those that are.
-    damage: HashMap<u16, Damage>,
+    /// How damaged each damaged voxel's block was left, by voxel index
+    /// (see [`Chunk::damage_at`]). Some may have mended since.
+    damage: HashMap<u16, [PartDamage; 2]>,
     /// Server-only membership, including overlaps between crowns.
     #[serde(skip)]
     pub trees: Vec<TreePiece>,
@@ -144,11 +145,6 @@ impl TreePiece {
         }
     }
 }
-
-/// How damaged the block in a voxel is, as a share of
-/// [`FULL_DAMAGE`](crate::mining::FULL_DAMAGE), which would break it: its
-/// one block's first, or each of its two halves'.
-pub type Damage = [u16; 2];
 
 /// An entity (a dropped item) as it's saved with the chunk it's in: what
 /// kind it is, which says who reads it (`item`), and its data, which
@@ -660,30 +656,51 @@ impl Chunk {
         self.halves.get(&(Self::index_of(pos) as u16)).copied()
     }
 
-    /// How damaged the block in the voxel at a chunk-local position is:
-    /// zeros for one that isn't.
-    pub fn damage_at(&self, pos: IVec3) -> Damage {
+    /// How damaged the block in the voxel at a chunk-local position was
+    /// left, and when it mends: how damaged it is now is a
+    /// [`MendClock`]'s to say. Nothing for one that isn't damaged.
+    pub fn damage_at(&self, pos: IVec3) -> [PartDamage; 2] {
         if self.damage.is_empty() {
-            return [0; 2];
+            return default();
         }
         let index = Self::index_of(pos) as u16;
         self.damage.get(&index).copied().unwrap_or_default()
     }
 
     /// Sets how damaged the block in the voxel at a chunk-local position
-    /// is.
-    pub fn set_damage_at(&mut self, pos: IVec3, damage: Damage) {
+    /// is, and when it mends.
+    pub fn set_damage_at(&mut self, pos: IVec3, damage: [PartDamage; 2]) {
         let index = Self::index_of(pos) as u16;
-        if damage == [0; 2] {
+        if damage.iter().all(|part| part.share == 0) {
             self.damage.remove(&index);
         } else {
             self.damage.insert(index, damage);
         }
     }
 
-    /// Every voxel whose block is damaged, by index, and how much.
-    pub fn damaged(&self) -> impl Iterator<Item = (usize, Damage)> + '_ {
-        (self.damage.iter()).map(|(&index, &damage)| (index as usize, damage))
+    /// Forgets the damage that has mended by `clock`, if there's room to
+    /// save: called as damage is added, it looks through what's kept only
+    /// each time that has doubled, so it stays cheap however much there is.
+    pub fn forget_mended(&mut self, clock: &MendClock) {
+        if self.damage.len() == self.damage.capacity() {
+            (self.damage).retain(|_, damage| clock.damage(*damage) != [0; 2]);
+        }
+    }
+
+    /// Every voxel whose block is damaged at `clock`, by index, and how
+    /// much.
+    pub fn damaged(&self, clock: MendClock) -> impl Iterator<Item = (usize, Damage)> + '_ {
+        (self.damage.iter())
+            .map(move |(&index, &damage)| (index as usize, clock.damage(damage)))
+            .filter(|(_, damage)| *damage != [0; 2])
+    }
+
+    /// Has all its damage mend `ticks` sooner: for a chunk saved at a later
+    /// time than the world's now.
+    pub fn mend_sooner(&mut self, ticks: u64) {
+        for part in self.damage.values_mut().flatten() {
+            part.mends_from = part.mends_from.saturating_sub(ticks);
+        }
     }
 
     /// The block in the voxel at a chunk-local position: its state, or its

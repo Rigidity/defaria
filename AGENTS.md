@@ -797,7 +797,7 @@ relative path.
 - `crates/defaria_core/src/use_action.rs`: right click as a `UseAction` on the player (a
   `Use`: the eyes, the crosshair's block, Shift), set by `input::using` and
   acted on in order of precedence by the steps of `UseStep` (the wrench,
-  a fluid container, mending a damaged block, a block's script, reading a block that holds a
+  a fluid container, a block's script, reading a block that holds a
   clue, a machine's screen, an item's script or analysing the item,
   eating food, placing), each claiming the use when it's theirs. New things
   that do something on right click add a step there, not another reader
@@ -810,10 +810,14 @@ relative path.
   works, for both sides: hits a set time apart (`Mining`, on the
   player: whether the button's held, and the wait for the next hit), what
   one does to a block (`hit_rule`, from the tool the block's materials
-  need, `State::tool`, and the one in hand, `Content::tool`), and mending
-  (`mend`). `crates/defaria_server/src/mining.rs` lands them: `strike` aims
+  need, `State::tool`, and the one in hand, `Content::tool`).
+  `crates/defaria_core/src/mending.rs`: damaged blocks mending by
+  themselves, as their planet's `mending` says. Nothing runs for it: a chunk
+  keeps each one's damage as it was left and when it mends from
+  (`PartDamage`), and a `MendClock` works out what's left now, so read
+  damage through `Voxels::damage`. `crates/defaria_server/src/mining.rs` lands them: `strike` aims
   each, scripts change it (`HitFilter`, `script/hit.rs`), and `land_hits`
-  damages the block (`Chunk::damage_at`, kept in the world, saved, and sent
+  damages the block (`Voxels::hit`, kept in the world, saved, and sent
   as `ServerMessage::Damage`) or breaks it. The hit that finishes a tree
   that's felled whole (`mining/felling.rs`, by its feature's `felling`)
   queues a `Fell` instead, which scripts change (`FellFilter`,
@@ -1012,7 +1016,7 @@ relative path.
 - Sounds: `crates/defaria_client/src/sound.rs` plays a `PlaySound`
   (one of `Content::sounds`, mod data in `sounds/`, named by
   materials' and blocks' `sounds`) where it happens: for each
-  `BlockEffect` (broken, placed, mended, each hit of mining, `Hit`, and
+  `BlockEffect` (broken, placed, each hit of mining, `Hit`, and
   those that do nothing, `Blocked`),
   every player's footsteps, and each `defaria_core::effect::SoundAt` the
   server writes (sent as `ServerMessage::Sound`): a script's

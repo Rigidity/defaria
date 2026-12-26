@@ -174,7 +174,7 @@ fn click(app: &mut App, player: Entity) -> Option<u32> {
 fn target(app: &mut App) -> (BlockState, u16) {
     let mut chunks = app.world_mut().query::<&Chunk>();
     let chunk = chunks.single(app.world()).unwrap();
-    (chunk.at(TARGET), chunk.damage_at(TARGET)[0])
+    (chunk.at(TARGET), chunk.damage_at(TARGET)[0].share)
 }
 
 /// A block's `on_hit` says how much a hit takes off it, even one with

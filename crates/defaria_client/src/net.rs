@@ -19,6 +19,7 @@ use bevy::{platform::collections::HashSet, prelude::*};
 use crate::session::GameState;
 use defaria_core::{
     hotbar::{ActiveSlot, Hotbar, SlotEdit},
+    mending::MendClock,
     mining::Mining,
     net::{ClientLink, ClientMessage, PlayerState, ServerMessage},
     player::{EYE_HEIGHT, LocalPlayer, Look},
@@ -271,8 +272,11 @@ fn receive(
                     commands
                         .entity(entity)
                         .queue(move |mut entity: EntityWorldMut| {
+                            let clock = MendClock::new(entity.resource(), entity.resource());
                             if let Some(mut chunk) = entity.get_mut::<Chunk>() {
-                                chunk.bypass_change_detection().set_damage_at(local, damage);
+                                let chunk = chunk.bypass_change_detection();
+                                chunk.forget_mended(&clock);
+                                chunk.set_damage_at(local, damage);
                             }
                         });
                 }

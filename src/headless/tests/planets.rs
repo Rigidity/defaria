@@ -575,6 +575,44 @@ fn place(app: &mut App, pos: IVec3, block: &str) {
     );
 }
 
+/// A damaged block on a planet that has stopped has mended, by that
+/// planet's own rule, for as long as everyone was away.
+#[test]
+fn a_block_mends_on_a_planet_left_behind() {
+    let folder = temp_folder("planets-mending");
+    let mut app = game(&folder);
+    go(&mut app, MASSES);
+    let pos = feet(&mut app).as_ivec3() + IVec3::new(2, 1, 0);
+    place(&mut app, pos, "fixture:stone");
+    server(&mut app)
+        .run_system_once(move |mut voxels: Voxels| voxels.set_damage(pos, [u16::MAX - 1, 0]))
+        .unwrap();
+    let damage = |app: &mut App| {
+        run_more(app, "wait 1");
+        let world = server(app);
+        let time = world.resource::<WorldTime>().ticks;
+        let damage = world
+            .run_system_once(move |voxels: Voxels| voxels.damage(pos)[0])
+            .unwrap();
+        (time, f64::from(damage) / f64::from(u16::MAX))
+    };
+    let (hit_at, all) = damage(&mut app);
+    assert!(all > 0.99, "{all}");
+    go(&mut app, HOME);
+    until_running(&mut app, &[HOME]);
+    // Half a minute more than it took to stop.
+    server(&mut app).resource_mut::<WorldTime>().ticks += 600;
+    go(&mut app, MASSES);
+    let (back_at, left) = damage(&mut app);
+    let away = (back_at - hit_at) as f64 / 20.0;
+    // From two seconds after it was hit, or after its planet was saved.
+    let most = 1.0 - (away - 2.0) / 90.0;
+    assert!(
+        (most - 0.01..most + 0.06).contains(&left),
+        "{left} left, {away} seconds later"
+    );
+}
+
 /// A planet with a chunk loader on it keeps running with nobody there,
 /// and runs from the start when the world's played again.
 #[test]

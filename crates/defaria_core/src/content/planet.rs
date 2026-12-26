@@ -17,12 +17,13 @@ use super::{
     qualify,
     schema::{
         BiomeDef, CavesDef, CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef,
-        LandDef, MassesDef, MusicDef, PlacedFeatureDef, PlacementDef, PlanetBiomesDef, PlanetDef,
-        PoolsPlacementDef, RingDef, RocksPlacementDef, ShapeDef, StateDef, StructuresPlacementDef,
-        SurfaceDef,
+        LandDef, MassesDef, MendingDef, MusicDef, PlacedFeatureDef, PlacementDef, PlanetBiomesDef,
+        PlanetDef, PoolsPlacementDef, RingDef, RocksPlacementDef, ShapeDef, StateDef,
+        StructuresPlacementDef, SurfaceDef,
     },
     sky::{Sky, bake_sky},
 };
+use crate::mending::{Mending, ticks};
 
 /// The most layers a noise may have.
 pub const MAX_OCTAVES: u32 = 8;
@@ -88,6 +89,8 @@ pub struct Planet {
     /// The cracks drawn on a block being mined here, by id (in
     /// [`Content::crack_sets`]).
     pub cracks: Option<String>,
+    /// How damaged blocks mend by themselves here; none if they don't.
+    pub mending: Option<Mending>,
     /// Its sky and days.
     pub sky: Sky,
     /// How it rains; none if it never does.
@@ -549,6 +552,11 @@ impl Content {
             .map_or(1.0, |planet| f64::from(planet.gravity))
     }
 
+    /// How damaged blocks mend on the world's planet, if they do.
+    pub fn mending(&self) -> Option<Mending> {
+        self.planet()?.mending
+    }
+
     /// The crack images the world's planet names, as asset paths: none
     /// if it names none. What [`Self::cracks`] is kept as.
     pub(super) fn planets_cracks(&self) -> Vec<String> {
@@ -557,6 +565,32 @@ impl Content {
             .cloned()
             .unwrap_or_default()
     }
+}
+
+/// The longest damaged blocks may take to start mending, or to mend: a
+/// day, in seconds.
+pub const MAX_MENDING: f32 = 86_400.0;
+
+/// How a planet's damaged blocks mend, checked.
+fn bake_mending(def: &MendingDef) -> Result<Mending, String> {
+    // Less, and a hit landing a little late could find some of the last
+    // one's damage gone.
+    if !(1.0..=MAX_MENDING).contains(&def.delay) {
+        return Err(format!(
+            "`delay` must be from 1 to {MAX_MENDING}, not {}",
+            def.delay
+        ));
+    }
+    if !(def.time > 0.0 && def.time <= MAX_MENDING) {
+        return Err(format!(
+            "`time` must be more than 0, and at most {MAX_MENDING}, not {}",
+            def.time
+        ));
+    }
+    Ok(Mending {
+        delay: ticks(def.delay),
+        time: ticks(def.time),
+    })
 }
 
 /// Bakes planet `id`, from mod `namespace`.
@@ -634,6 +668,10 @@ pub fn bake_planet(
             "`gravity` must be from {weakest} to {strongest}, not {gravity}"
         ));
     }
+    let mending = (def.mending.as_ref())
+        .map(bake_mending)
+        .transpose()
+        .map_err(|error| format!("`mending`: {error}"))?;
     let atmosphere = super::hazard::bake_atmosphere(&def.atmosphere, namespace, content)?;
     let mut biomes = def
         .biomes
@@ -719,6 +757,7 @@ pub fn bake_planet(
         player,
         gravity,
         cracks,
+        mending,
         sky,
         weather,
         ground,
@@ -2187,6 +2226,30 @@ mod tests {
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
         content.set_planet("test:mine").unwrap();
         assert_eq!(content.grave(), None);
+    }
+
+    /// Damaged blocks mend as the planet says, and not at all if it doesn't.
+    #[test]
+    fn a_planet_says_how_blocks_mend() {
+        let home = fixture().mending().unwrap();
+        assert_eq!((home.delay, home.time), (200, 1200));
+        for (mending, error) in [
+            (
+                "{ delay: 0.5, time: 60 }",
+                "`mending`: `delay` must be from 1 to 86400, not 0.5",
+            ),
+            (
+                "{ delay: 10, time: 0 }",
+                "`mending`: `time` must be more than 0, and at most 86400, not 0",
+            ),
+        ] {
+            let errors = load(&planet_with("  mending", mending)).errors.join("\n");
+            assert!(errors.contains(error), "{errors}");
+        }
+        let mut content = load(&planet_with("  mending", "null"));
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        content.set_planet("test:mine").unwrap();
+        assert_eq!(content.mending(), None);
     }
 
     /// A planet's gravity is the engine's unless it says, within bounds, and

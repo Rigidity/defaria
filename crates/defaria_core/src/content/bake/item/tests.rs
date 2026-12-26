@@ -343,38 +343,6 @@ fn tools() {
     assert!(errors(&bad).contains(error), "{}", errors(&bad));
 }
 
-/// `mends` names a material, or the item's own.
-#[test]
-fn items_mend_a_material() {
-    let content = materials(&[(
-        "items/ingot.json5",
-        r##"{ texture: "a", properties: { metal: { materials: "#metal" } },
-             mends: { material: "{metal}", amount: 1.5 } }"##,
-    )]);
-    assert!(content.errors.is_empty(), "{}", errors(&content));
-    let mends = content
-        .default_item_info("test:ingot")
-        .unwrap()
-        .mends
-        .as_ref();
-    let mends = mends.unwrap();
-    assert_eq!((mends.material.as_str(), mends.amount), ("test:iron", 1.5));
-    for (mends, error) in [
-        (
-            r#"material: "mud", amount: 1"#,
-            "`mends.material`: no material `test:mud`",
-        ),
-        (
-            r#"material: "iron", amount: 0"#,
-            "`mends.amount` must be more than 0, not 0",
-        ),
-    ] {
-        let text = format!(r#"{{ texture: "a", mends: {{ {mends} }} }}"#);
-        let bad = materials(&[("items/bad.json5", Box::leak(text.into_boxed_str()))]);
-        assert!(errors(&bad).contains(error), "{}", errors(&bad));
-    }
-}
-
 /// Properties have display names (their `name`, or their own in title
 /// case), and blocks and items descriptions, filled in from property
 /// values, line by line; a block's item takes its block's unless it has

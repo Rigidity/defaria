@@ -874,9 +874,13 @@ The existing format 10 entity list
 carries these records, so old chunks stay readable. Unmarked logs
 and leaves are treated as placed. Leaf timers are rebuilt on load.
 
-**Damage** is what hits have taken off a block and nobody has mended (see
-"Mining" in `docs/modding.md`): a share of its hardness, of 65535, which
-would break it, so it holds if a mod changes how hard the block is. Entries
+**Damage** is what hits have taken off a block, less what has mended by
+the chunk's time (see "Mending" in `docs/modding.md`): a share of its
+hardness, of 65535, which would break it, so it holds if a mod changes how
+hard the block is. When a block was last hit isn't saved: it loads as if
+that was at the chunk's time, so it has mended for as long as the chunk
+was away, less the planet's delay. (So damage saved before blocks mended by
+themselves goes the same way.) One that's whole by then has no entry. Entries
 are in increasing index order. One in a voxel whose block no mod defines
 any more is lost, though the block is kept. Format 10 added it.
 

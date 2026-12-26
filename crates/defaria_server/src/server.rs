@@ -1954,7 +1954,7 @@ mod tests {
             matches!(message, ServerMessage::Damage { .. })
         });
         assert!(
-            matches!(sent.last(), Some(ServerMessage::Damage { pos: at, damage: [500, 0] }) if *at == pos)
+            matches!(sent.last(), Some(ServerMessage::Damage { pos: at, damage }) if *at == pos && damage.map(|part| part.share) == [500, 0])
         );
         assert!(!sent.iter().any(changed), "only the damage");
     }

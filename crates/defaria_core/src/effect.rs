@@ -30,8 +30,6 @@ pub enum BlockEffectKind {
     Hit,
     /// A player hit it with something that can't damage it.
     Blocked,
-    /// A player mended it.
-    Mended,
 }
 
 /// A mod's particle effect ([`Content::particles`](crate::content::Content::particles))

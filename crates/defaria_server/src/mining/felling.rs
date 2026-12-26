@@ -1,6 +1,6 @@
 //! Decide again at each landed hit, after scripts and earlier players'
-//! hits. The cracks are ordinary permanent block damage, so changing
-//! axes, sneaking and mending need no private mining session.
+//! hits. The cracks are ordinary block damage, so changing axes,
+//! sneaking and logs mending need no private mining session.
 
 use super::*;
 use crate::dropped_item::drop_item;

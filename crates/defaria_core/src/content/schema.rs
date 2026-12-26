@@ -779,9 +779,8 @@ pub struct BlockDef {
     /// `when` matches. Left out, its own item; `[]`, nothing.
     #[serde(default)]
     pub drops: Option<Vec<DropDef>>,
-    /// The material it counts as made of: whose tool mines it, whose
-    /// sounds it makes where it names none, and what mends it. Left out,
-    /// the one that counts most in its `hardness`; a block whose hardness
+    /// The material it counts as made of: whose tool mines it, and whose
+    /// sounds it makes where it names none. Left out, the one that counts most in its `hardness`; a block whose hardness
     /// is a number needs this to have one. `{property}` is that property's
     /// material, and `#tag` any of those with the tag, which must all need
     /// the same kind of tool.
@@ -1768,6 +1767,10 @@ pub struct PlanetDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "cracks"))]
     pub cracks: Option<String>,
+    /// How damaged blocks mend by themselves here. Left out, they don't:
+    /// damage lasts until the block breaks.
+    #[serde(default)]
+    pub mending: Option<MendingDef>,
     /// The gravestone put where a survival player dies here, holding what
     /// they carried: a block with `grave`, by id. Left out, dying keeps
     /// everything.
@@ -1810,6 +1813,19 @@ pub struct PlanetDef {
     /// out. Left out, none.
     #[serde(default)]
     pub ambience: Vec<AmbienceDef>,
+}
+
+/// A planet's `mending`: how a damaged block left alone gets whole again.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MendingDef {
+    /// Seconds after its last hit before a block starts to, at least 1. A
+    /// tool that takes long between hits, or has to vent, puts it off for
+    /// longer, so mining steadily never loses anything.
+    pub delay: f32,
+    /// Seconds one about to break then takes to be whole. One less damaged
+    /// takes as much less.
+    pub time: f32,
 }
 
 /// One of a planet's `ambience`: a sound looped while the player is
@@ -3871,10 +3887,6 @@ pub struct ItemDef {
     /// that need that kind, its level and how it wears.
     #[serde(default)]
     pub tool: Option<ItemToolDef>,
-    /// Using it on a damaged block of a material mends it. (A block's own
-    /// item mends it without this.)
-    #[serde(default)]
-    pub mends: Option<MendsDef>,
     /// What eating it, wearing it out and overheating it sound like,
     /// where that isn't what every item sounds like.
     #[serde(default)]
@@ -4141,19 +4153,6 @@ pub struct HeatWordsDef {
     /// While it vents.
     #[serde(default)]
     pub over: String,
-}
-
-/// `mends` on an item: using it (right click) on a damaged block of the
-/// material takes back damage, using one up.
-#[derive(Deserialize, JsonSchema, Debug, Clone)]
-#[serde(deny_unknown_fields)]
-pub struct MendsDef {
-    /// The material blocks it mends are made of (see
-    /// [`BlockDef::made_of`]): one, or `{property}` for the item's own.
-    #[schemars(extend("x-ref" = "materials"))]
-    pub material: String,
-    /// How much hardness one gives back.
-    pub amount: f32,
 }
 
 /// A number a block or item works out per state, such as its hardness or

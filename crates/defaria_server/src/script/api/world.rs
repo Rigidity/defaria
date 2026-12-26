@@ -36,6 +36,7 @@ use defaria_core::{
     inventory::ItemStack,
     light::{ChunkLight, Light},
     machine::{EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks},
+    mending::Damage,
     mining::FULL_DAMAGE,
     script::{
         CallError, Caller, ScriptRuntime,
@@ -43,7 +44,7 @@ use defaria_core::{
         charge_steps,
     },
     weather::Weather,
-    world::{ChunkCoord, ChunkMap, Damage, VoxelBlock, VoxelFluid, Voxels},
+    world::{ChunkCoord, ChunkMap, VoxelBlock, VoxelFluid, Voxels},
 };
 
 /// The parts of a machine's block entity a machine handle reaches.

@@ -12,7 +12,8 @@
 //! holding two halves (a double slab) is saved as the engine's
 //! `combined` state for their axis, and its halves, each an index into
 //! the palette, in a list of their own after the voxels. The damage of
-//! the blocks that have some is a list too, at the end.
+//! the blocks that have some is a list too, at the end: how much each has
+//! when the chunk was saved.
 //!
 //! Blocks and fluids no loaded mod defines are read as air and no fluid
 //! (and a block of a material none does as one of its block's default
@@ -42,10 +43,9 @@ use defaria_core::{
         BlockState, COMBINED, Content, Direction, FULL_FLUID, Property, State, StateName,
         lacks_value, split_axis, value_gone,
     },
+    mending::{Damage, MendClock, Mending, PartDamage},
     mining::FULL_DAMAGE,
-    world::{
-        CHUNK_VOLUME, Chunk, Damage, KeptVoxel, RainHad, SavedEntity, Stem, TreePiece, VoxelFluid,
-    },
+    world::{CHUNK_VOLUME, Chunk, KeptVoxel, RainHad, SavedEntity, Stem, TreePiece, VoxelFluid},
 };
 
 /// The chunk format this build writes.
@@ -77,6 +77,8 @@ pub struct StateNames {
     halves: Vec<Option<Direction>>,
     /// The `combined` block's states, by axis, if any mod has halves.
     combined: Option<[BlockState; 3]>,
+    /// How damaged blocks mend on the world's planet.
+    mending: Option<Mending>,
 }
 
 impl StateNames {
@@ -123,6 +125,15 @@ impl StateNames {
                 .collect(),
             halves: content.states.iter().map(|state| state.half).collect(),
             combined: content.combined_states(),
+            mending: content.mending(),
+        }
+    }
+
+    /// What says how damaged blocks are at `ticks` of the world's time.
+    fn mend_clock(&self, ticks: u64) -> MendClock {
+        MendClock {
+            now: ticks,
+            mending: self.mending,
         }
     }
 
@@ -392,8 +403,8 @@ pub fn encode(chunk: &Chunk, ticks: u64, names: &StateNames) -> Vec<u8> {
         write_text(&mut payload, &entity.kind);
         write_value(&mut payload, &entity.data);
     }
-    // Damaged blocks, in voxel order.
-    let mut damaged: Vec<(usize, Damage)> = chunk.damaged().collect();
+    // Damaged blocks, in voxel order, as they are at `ticks`.
+    let mut damaged: Vec<(usize, Damage)> = chunk.damaged(names.mend_clock(ticks)).collect();
     damaged.sort_unstable();
     write_varint(&mut payload, damaged.len() as u64);
     for (index, [mut low, mut high]) in damaged {
@@ -638,6 +649,9 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
         }
     }
     let damaged = reader.length(CHUNK_VOLUME)?;
+    // What's left mends as if last hit when it was saved: the time since
+    // counts, however long.
+    let mends_from = names.mend_clock(ticks).after_damage();
     for _ in 0..damaged {
         let index = reader.length(CHUNK_VOLUME - 1)?;
         let mut share = || {
@@ -655,6 +669,10 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
             None => [low, 0],
         };
         if !chunk.at(pos).is_air() {
+            let damage = damage.map(|share| match share {
+                0 => PartDamage::default(),
+                share => PartDamage { share, mends_from },
+            });
             chunk.set_damage_at(pos, damage);
         }
     }
@@ -1048,6 +1066,46 @@ mod tests {
         }
     }
 
+    /// Damage as it loads from a chunk saved at 0 with it: mending after
+    /// the planet's delay from then.
+    fn saved_damage(damage: Damage) -> [PartDamage; 2] {
+        let mends_from = fixture().mending().unwrap().delay;
+        damage.map(|share| match share {
+            0 => PartDamage::default(),
+            share => PartDamage { share, mends_from },
+        })
+    }
+
+    /// A chunk is saved with what's left of its damage by then, and that
+    /// goes on mending for as long as it's away, from the delay after it
+    /// was saved: so do chunks from before damage mended. What has all
+    /// gone isn't saved.
+    #[test]
+    fn damage_mends_while_its_chunk_is_away() {
+        let names = names();
+        let Mending { delay, time } = fixture().mending().unwrap();
+        let clock = |now| names.mend_clock(now);
+        let (pos, old) = (IVec3::new(1, 2, 3), IVec3::new(4, 5, 6));
+        let mut chunk = Chunk::filled(block("stone"));
+        let hit = |share, at| PartDamage {
+            share,
+            mends_from: clock(at).after_damage(),
+        };
+        chunk.set_damage_at(pos, [hit(60_000, 1000), default()]);
+        chunk.set_damage_at(old, [hit(100, 10), default()]);
+        // Halfway through mending.
+        let saved = 1000 + delay + time / 2;
+        let loaded = decode_chunk(&encode(&chunk, saved, &names), &names).unwrap();
+        let left = clock(saved).damage(chunk.damage_at(pos));
+        assert!((27_000..27_500).contains(&left[0]), "{left:?}");
+        let after = |ticks: u64| clock(saved + ticks).damage(loaded.damage_at(pos));
+        assert_eq!(after(0), left);
+        assert_eq!(after(delay), left);
+        assert!(after(delay + time / 4)[0] < left[0] / 2);
+        assert_eq!(after(delay + time / 2), [0; 2]);
+        assert_eq!(loaded.damage_at(old), saved_damage([0; 2]), "whole already");
+    }
+
     #[test]
     fn chunks_round_trip() {
         let names = names();
@@ -1079,8 +1137,8 @@ mod tests {
         }
         // Damaged blocks, one of them two halves.
         let mut damaged = Chunk::filled(block("stone"));
-        damaged.set_damage_at(IVec3::ZERO, [1, 0]);
-        damaged.set_damage_at(IVec3::new(15, 3, 9), [u16::MAX - 1, 0]);
+        damaged.set_damage_at(IVec3::ZERO, saved_damage([1, 0]));
+        damaged.set_damage_at(IVec3::new(15, 3, 9), saved_damage([u16::MAX - 1, 0]));
         let half = |half| {
             let id = "fixture:slab(fixture:stone)";
             fixture().block_state(id, &[("half", half)]).unwrap()
@@ -1091,9 +1149,9 @@ mod tests {
         };
         let at = IVec3::new(4, 4, 4);
         damaged.set_halves_at(at, fixture().voxel_state(both).unwrap(), halves);
-        damaged.set_damage_at(at, [300, 40_000]);
+        damaged.set_damage_at(at, saved_damage([300, 40_000]));
         let decoded = decode_chunk(&encode(&damaged, 0, &names), &names).unwrap();
-        assert_eq!(decoded.damage_at(at), [300, 40_000]);
+        assert_eq!(decoded.damage_at(at), saved_damage([300, 40_000]));
         // Water, some of it not full, and some of it in slabs; lava.
         let mut pond = Chunk::default();
         let water = |amount| VoxelFluid::of(block("water"), amount);
@@ -1173,7 +1231,7 @@ mod tests {
         assert_eq!(names.name(state), "combined[axis=y]");
         let mut chunk = Chunk::default();
         chunk.set_halves_at(IVec3::new(1, 2, 3), state, halves);
-        chunk.set_damage_at(IVec3::new(1, 2, 3), [500, 700]);
+        chunk.set_damage_at(IVec3::new(1, 2, 3), saved_damage([500, 700]));
         chunk.set(2, 2, 3, bottom);
         chunk.set(3, 2, 3, top);
         // Halves whose block isn't anywhere else in the chunk still name
@@ -1200,7 +1258,10 @@ mod tests {
             loaded.block_at(IVec3::new(1, 2, 3)),
             VoxelBlock::One(bottom)
         );
-        assert_eq!(loaded.damage_at(IVec3::new(1, 2, 3)), [500, 0]);
+        assert_eq!(
+            loaded.damage_at(IVec3::new(1, 2, 3)),
+            saved_damage([500, 0])
+        );
         assert_eq!(loaded.at(IVec3::new(3, 2, 3)), BlockState::AIR);
         // Without the stone slab, the low half, the planks top stays.
         let mut changed = content.clone();
@@ -1208,11 +1269,14 @@ mod tests {
         let loaded = decode_chunk(&saved, &StateNames::new(&changed)).unwrap();
         assert_eq!(loaded.block_at(IVec3::new(1, 2, 3)), VoxelBlock::One(top));
         // Its own damage, not the one that's gone's.
-        assert_eq!(loaded.damage_at(IVec3::new(1, 2, 3)), [700, 0]);
+        assert_eq!(
+            loaded.damage_at(IVec3::new(1, 2, 3)),
+            saved_damage([700, 0])
+        );
         let again = encode(&loaded, 0, &StateNames::new(&changed));
         let back = decode_chunk(&again, &names).unwrap();
         assert_eq!(back.block_at(IVec3::new(1, 2, 3)), both);
-        assert_eq!(back.damage_at(IVec3::new(1, 2, 3)), [0, 700]);
+        assert_eq!(back.damage_at(IVec3::new(1, 2, 3)), saved_damage([0, 700]));
         let mut swapped = content.clone();
         for state in &mut swapped.states {
             if state.half == Some(Direction::Down) {

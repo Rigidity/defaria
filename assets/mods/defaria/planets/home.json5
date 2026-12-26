@@ -8,6 +8,9 @@
   grave: "gravestone",
   // Mining shows the cracks in cracks/mining.json5.
   cracks: "mining",
+  // PROVISIONAL, until it's played: a block nobody has hit for 10 seconds
+  // starts to mend, and one about to break is whole a minute later.
+  mending: { delay: 10, time: 60 },
   // A day and its night take 24 minutes: an hour of the clock a minute.
   // A new world starts in the morning. Long nights, lit dimly blue, and
   // short warm sunrises and sunsets between them and the day.
