@@ -41,6 +41,7 @@ pub struct Refs<'a> {
 pub struct Output {
     /// Whether the value changed.
     pub changed: bool,
+    pub row: Option<write::RowEdit>,
     /// A file a reference's button asked to open.
     pub open: Option<FileRef>,
 }
@@ -62,6 +63,7 @@ fn show_with(
     let mut form = Form {
         id,
         changed: false,
+        row: None,
         open,
         refs,
         reference: None,
@@ -79,6 +81,7 @@ fn show_with(
     }
     Output {
         changed: form.changed,
+        row: form.row,
         open: form.goto,
     }
 }
@@ -86,6 +89,7 @@ fn show_with(
 struct Form<'a> {
     id: Id,
     changed: bool,
+    row: Option<write::RowEdit>,
     /// Whether folds start open, however deep.
     open: bool,
     refs: Option<Refs<'a>>,
@@ -681,15 +685,22 @@ impl Form<'_> {
             }
         });
         let (i, action) = action;
-        match action {
-            RowAction::None => return,
-            RowAction::Remove => {
-                list.remove(i);
-            }
-            RowAction::MoveUp if i > 0 => list.swap(i, i - 1),
-            RowAction::MoveDown if i + 1 < list.len() => list.swap(i, i + 1),
+        let to = match action {
+            RowAction::Remove => None,
+            RowAction::MoveUp if i > 0 => Some(i - 1),
+            RowAction::MoveDown if i + 1 < list.len() => Some(i + 1),
             _ => return,
+        };
+        if let Some(to) = to {
+            list.swap(i, to);
+        } else {
+            list.remove(i);
         }
+        self.row = Some(write::RowEdit {
+            list: path.clone(),
+            from: i,
+            to,
+        });
         self.changed = true;
     }
 

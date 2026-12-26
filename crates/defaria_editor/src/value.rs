@@ -19,10 +19,24 @@ pub enum Json {
 
 /// A number, kept as an integer when it was written as one, so `3` stays
 /// `3` and not `3.0`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub enum Number {
     Int(i64),
     Float(f64),
+}
+
+// Source edits must be comparable even when a JSON5 file contains NaN.
+// Keep signed zero distinct, as the writer does.
+impl PartialEq for Number {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Int(a), Self::Int(b)) => a == b,
+            (Self::Float(a), Self::Float(b)) => {
+                a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+            }
+            _ => false,
+        }
+    }
 }
 
 impl Number {

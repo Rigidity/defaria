@@ -5,7 +5,7 @@
 wait 3
 open defaria/blocks/stone.json5
 wait 3
-click 600 128   # the name field
+click 600 115   # the name field
 wait 2
 type {
 settle

@@ -44,7 +44,10 @@ editor with Luau colored, and a script that doesn't load shows its
 error at its line; "Open externally" opens it in your own editor (with
 `luau-lsp`, for completion), and what's saved there shows in the
 editor.
-Saving writes the file in one style, without its comments.
+The forms keep comments and the layout of untouched values. Moving a
+list entry moves its notes with it. Removing an entry leaves its
+comments for you to keep or delete in the JSON5 tab. That tab saves
+your exact text, including changes to just comments or spacing.
 
 ## A mod folder
 

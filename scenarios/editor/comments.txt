@@ -1,0 +1,18 @@
+# A change in the form, saved and undone. The JSON5 tab keeps the notes.
+open defaria/blocks/stone.json5
+settle
+wait 6
+screenshot target/scenarios/editor/comments/form.png
+wait 2
+set .name "Carved {rock}"
+save
+tab json5
+wait 6
+screenshot target/scenarios/editor/comments/json5.png
+wait 2
+undo
+expect .name "{rock}"
+redo
+expect .name "Carved {rock}"
+unsaved 0
+errors 0

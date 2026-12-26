@@ -535,7 +535,7 @@ fn execute(
         }
         Command::Expect(path, expected) => {
             let doc = editor.current().ok_or("no file is open")?;
-            if doc.draft.is_some() {
+            if doc.has_draft() {
                 return Err(format!("{} has JSON5 that doesn't read", doc.file));
             }
             let value = doc.value.as_ref().map_err(Clone::clone)?;

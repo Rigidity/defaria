@@ -45,9 +45,6 @@ pub struct EditorUi {
     pub search: String,
     /// The loader's check of the mods as edited.
     pub checker: Checker,
-    /// The JSON5 tab's text, for the file it's of, and the value it was
-    /// written from (to notice the value changing elsewhere).
-    raw: Option<(FileRef, Json, String)>,
     /// The file being added, whose name is being typed.
     pub adding: Option<Adding>,
     /// A file waiting for its deletion to be confirmed.
@@ -570,13 +567,6 @@ fn open_file(
             ui_state.deleting = Some(file.clone());
         }
     });
-    if doc.has_comments() {
-        ui.label(
-            RichText::new("Saving rewrites this file in one style, without its comments.")
-                .weak()
-                .small(),
-        );
-    }
     if let Some(errors) = errors.get(&file) {
         for error in errors {
             ui.label(RichText::new(error).color(ERROR));
@@ -607,14 +597,16 @@ fn open_file(
     };
     ui.separator();
     let mut changed = false;
+    let has_draft = doc.has_draft();
     match ui_state.tab {
         Tab::Form => match &mut doc.value {
-            Ok(_) if doc.draft.is_some() => {
+            Ok(_) if has_draft => {
                 ui.label(RichText::new("The JSON5 typed in this file doesn't read.").color(ERROR));
                 ui.label("Fix it in the JSON5 tab, or Revert.");
             }
             Ok(value) => {
                 let before = value.clone();
+                let mut row = None;
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     let id = Id::new(("form", &file));
                     let refs = refs_index.as_ref().map(|(_, index)| form::Refs {
@@ -622,11 +614,12 @@ fn open_file(
                         module: &file.module,
                     });
                     let output = form::show(ui, id, Node::root(schema.as_value()), value, refs);
+                    row = output.row;
                     changed |= output.changed;
                     goto = goto.take().or(output.open);
                 });
-                if changed {
-                    doc.changed_from(before, now);
+                if changed && let Err(error) = doc.changed_from(before, Some(now), row.as_ref()) {
+                    editor.status = Some(error);
                 }
             }
             Err(error) => {
@@ -635,49 +628,14 @@ fn open_file(
             }
         },
         Tab::Json5 => {
-            let written = doc.value.as_ref().ok().cloned();
-            let stale = match (&ui_state.raw, &written) {
-                // Text that doesn't read is only shown while it's the
-                // draft: a revert or undo that drops it shows the file.
-                // A draft not shown (redo brought it back) is shown.
-                (Some((raw_file, _, text)), _)
-                    if raw_file == &file
-                        && doc.draft.as_ref().is_some_and(|draft| draft != text) =>
-                {
-                    true
-                }
-                // With no draft, the text shown is the file's: a revert or
-                // undo that drops a draft shows the file again.
-                (Some((raw_file, _, text)), _)
-                    if raw_file == &file
-                        && doc.draft.is_none()
-                        && match &doc.value {
-                            // Any text that reads to the value is the file.
-                            Ok(value) => Json::parse(text).ok().as_ref() != Some(value),
-                            Err(_) => *text != doc.disk_text,
-                        } =>
-                {
-                    true
-                }
-                (Some((raw_file, was, _)), Some(value)) => raw_file != &file || was != value,
-                (Some((raw_file, _, _)), None) => raw_file != &file,
-                (None, _) => true,
-            };
-            if stale {
-                ui_state.raw = Some((
-                    file.clone(),
-                    written.clone().unwrap_or(Json::Null),
-                    doc.text(),
-                ));
-            }
-            let (_, was, text) = ui_state.raw.as_mut().unwrap();
-            let parsed = Json::parse(text);
+            let mut text = doc.text();
+            let parsed = Json::parse(&text);
             if let Err(error) = &parsed {
                 ui.label(RichText::new(error).color(ERROR));
             }
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let response = ui.add(
-                    TextEdit::multiline(text)
+                    TextEdit::multiline(&mut text)
                         .id(Id::new(("json5", &file)))
                         .code_editor()
                         .desired_width(f32::INFINITY)
@@ -686,28 +644,8 @@ fn open_file(
                 if !response.changed() {
                     return;
                 }
-                match Json::parse(text) {
-                    Ok(value) => {
-                        if doc.draft.take().is_some() {
-                            changed = true;
-                        }
-                        if doc.value.as_ref().ok() != Some(&value) {
-                            let before = doc.value.as_ref().ok().cloned();
-                            doc.value = Ok(value.clone());
-                            *was = value;
-                            if let Some(before) = before {
-                                doc.changed_from(before, now);
-                            }
-                            changed = true;
-                        }
-                    }
-                    // Kept as a draft, so it isn't lost and the check
-                    // shows where it goes wrong.
-                    Err(_) => {
-                        doc.set_draft(text.clone());
-                        changed = true;
-                    }
-                }
+                doc.type_json(text, now);
+                changed = true;
             });
         }
     }
@@ -1292,12 +1230,11 @@ mod tests {
         };
         frame(&mut editor, &mut ui_state);
         // What typing does: the text shown, kept as the draft.
-        ui_state.raw.as_mut().unwrap().2 = "XYZZY".into();
-        editor.docs.get_mut(&rock).unwrap().draft = Some("XYZZY".into());
+        editor.current().unwrap().type_json("XYZZY".into(), 0.0);
         frame(&mut editor, &mut ui_state);
         assert!(editor.undo());
         frame(&mut editor, &mut ui_state);
-        assert_eq!(ui_state.raw.as_ref().unwrap().2, "{ broken");
+        assert_eq!(editor.docs[&rock].text(), "{ broken");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1337,23 +1274,21 @@ mod tests {
             |editor: &mut Editor| editor.current().unwrap().revert(),
         ] {
             frame(&mut editor, &mut ui_state);
-            ui_state.raw.as_mut().unwrap().2 = "XYZZY".into();
-            editor.current().unwrap().set_draft("XYZZY".into());
+            editor.current().unwrap().type_json("XYZZY".into(), 0.0);
             frame(&mut editor, &mut ui_state);
             drop_it(&mut editor);
             frame(&mut editor, &mut ui_state);
-            let shown = Json::parse(&ui_state.raw.as_ref().unwrap().2).unwrap();
+            let shown = Json::parse(&editor.docs[&rock].text()).unwrap();
             assert_eq!(Some(&shown), editor.docs[&rock].value.as_ref().ok());
         }
         // Redo brings the undone draft back into view.
-        ui_state.raw.as_mut().unwrap().2 = "XYZZY".into();
-        editor.current().unwrap().set_draft("XYZZY".into());
+        editor.current().unwrap().type_json("XYZZY".into(), 0.0);
         frame(&mut editor, &mut ui_state);
         assert!(editor.undo());
         frame(&mut editor, &mut ui_state);
         assert!(editor.redo());
         frame(&mut editor, &mut ui_state);
-        assert_eq!(ui_state.raw.as_ref().unwrap().2, "XYZZY");
+        assert_eq!(editor.docs[&rock].text(), "XYZZY");
         std::fs::remove_dir_all(root).unwrap();
     }
 
