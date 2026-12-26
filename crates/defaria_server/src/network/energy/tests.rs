@@ -557,6 +557,52 @@ fn a_machine_on_two_networks_keeps_its_rates() {
     assert_eq!(buffer(&app, battery).stored - start, 1000);
 }
 
+/// A machine that one network touches on several sides is on it once: a
+/// lamp with wire round three of its sides takes a lamp's power.
+#[test]
+fn a_machine_touched_on_several_sides_counts_once() {
+    let mut app = app();
+    let at = v(5, 4, 5);
+    let mut voxels = vec![(GENERATOR, block("creative_generator")), (at, lamp())];
+    voxels.extend(line(v(3, 4, 4), v(6, 4, 4), wire()));
+    voxels.extend([v(6, 4, 5), v(6, 4, 6), v(5, 4, 6)].map(|pos| (pos, wire())));
+    set(&mut app, &voxels);
+    let networks = app.world().resource::<Networks>();
+    let id = networks.at(v(5, 4, 4)).unwrap();
+    assert_eq!(networks.at(v(5, 4, 6)), Some(id));
+    let ports = networks.get(id).unwrap().ports().iter();
+    assert_eq!(ports.filter(|port| port.pos == at).count(), 3);
+    ticks(&mut app, 40);
+    assert!(lit(&app, at));
+    let energy = report(&app, v(5, 4, 4));
+    assert_eq!((energy.produced(), energy.consumed()), (20, 20));
+}
+
+/// Networks that touch the same machine aren't joined through it: a lamp
+/// passes nothing on, and a battery only what it stores.
+#[test]
+fn networks_dont_join_through_a_machine() {
+    for (between, passes_on) in [("powered_lamp", false), ("battery", true)] {
+        let mut app = app();
+        let (at, end) = (v(6, 4, 5), v(6, 4, 9));
+        let mut voxels = vec![
+            (GENERATOR, block("creative_generator")),
+            (at, block(between)),
+            (end, lamp()),
+        ];
+        voxels.extend(line(v(3, 4, 4), v(6, 4, 4), wire()));
+        voxels.extend(line(v(6, 4, 6), v(6, 4, 8), wire()));
+        set(&mut app, &voxels);
+        let networks = app.world().resource::<Networks>();
+        let (near, far) = (networks.at(v(6, 4, 4)), networks.at(v(6, 4, 6)));
+        assert!(near.is_some() && far.is_some() && near != far);
+        let before = balance_sheet(&mut app);
+        ticks(&mut app, 40);
+        assert_eq!(lit(&app, end), passes_on, "{between}");
+        assert_eq!(balance_sheet(&mut app), before);
+    }
+}
+
 /// A network the solver hasn't run yet, as one just split off, still has
 /// an energy line, with nothing moved; and one split off a powered line
 /// says so from the frame it splits.

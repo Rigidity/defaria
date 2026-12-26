@@ -1,7 +1,8 @@
 // Burns fuel into electricity: anything with a `fuel` stat (logs,
 // planks, sticks, charcoal, coal) in its fuel slot, 1 kW for the fuel's
 // seconds, as the furnace burns it for heat. Its front faces you as you
-// place it; wires join its back, and tubes put fuel in through its top.
+// place it; wires join any side, which copper sockets mark, and tubes put
+// fuel in through its top.
 // It glows while it burns, and waits (keeping what's burning) while its
 // buffer is full.
 {
@@ -20,9 +21,8 @@
   textures: {
     side: "combustion_generator_side",
     up: "item_port",
-    down: "machine_top",
+    down: "energy_port",
     north: "combustion_generator_front",
-    south: "energy_port",
   },
   variants: [
     { when: { lit: "true" }, textures: { north: "combustion_generator_front_lit" }, light: [6, 4, 2], glows: { north: 10 } },
@@ -37,7 +37,7 @@
   machine: {
     facing: "facing",
     ports: [
-      { faces: ["back"], network: "electric", role: "produce" },
+      { faces: ["front", "back", "left", "right", "up", "down"], network: "electric", role: "produce" },
       { faces: ["up"], network: "item", role: "input" },
     ],
     // Joules, and watts: four generators fill a copper wire.

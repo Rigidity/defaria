@@ -1,7 +1,8 @@
 // Smelts with electricity: ore into ingots, sand into glass (`smelting`
 // recipes), twice as fast as the furnace. Its front faces you as you
-// place it; wires join its back, and tubes put items in through its top
-// and take them out of its bottom. It glows while it works.
+// place it; wires join any side, which copper sockets mark, and tubes put
+// items in through its top and take them out of its bottom. It glows while
+// it works.
 {
   name: "Electric Furnace",
   properties: {
@@ -16,11 +17,10 @@
   model: "cube",
   // The cube's north face is the front; it turns to face `facing`.
   textures: {
-    side: "machine_side",
+    side: "energy_port",
     up: "item_port",
     down: "item_port",
     north: "electric_furnace_front",
-    south: "energy_port",
   },
   variants: [
     { when: { lit: "true" }, textures: { north: "electric_furnace_front_lit" }, light: [6, 4, 2], glows: { north: 10 } },
@@ -35,7 +35,7 @@
   machine: {
     facing: "facing",
     ports: [
-      { faces: ["back"], network: "electric", role: "consume" },
+      { faces: ["front", "back", "left", "right", "up", "down"], network: "electric", role: "consume" },
       { faces: ["up"], network: "item", role: "input", slots: "input" },
       { faces: ["down"], network: "item", role: "output", slots: "output" },
     ],
