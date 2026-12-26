@@ -81,27 +81,28 @@ pub struct UiWidgetSystems;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<UiTheme>()
-            .configure_sets(
-                PostUpdate,
-                UiWidgetSystems.before(bevy::ui::UiSystems::Prepare),
-            )
-            .add_plugins((
-                font::FontPlugin,
-                scale::ScalePlugin,
-                screen::ScreenPlugin,
-                pointer::PointerPlugin,
-                bar::BarPlugin,
-                button::ButtonPlugin,
-                slider::SliderPlugin,
-                toggle::TogglePlugin,
-                row::RowPlugin,
-                text_field::TextFieldPlugin,
-                scroll::ScrollPlugin,
-                icon::IconPlugin,
-                slot::SlotPlugin,
-                tooltip::TooltipPlugin,
-            ));
+        app.configure_sets(
+            PostUpdate,
+            UiWidgetSystems.before(bevy::ui::UiSystems::Prepare),
+        )
+        .add_plugins((
+            // Before the font, which goes in the theme.
+            theme::ThemePlugin,
+            font::FontPlugin,
+            scale::ScalePlugin,
+            screen::ScreenPlugin,
+            pointer::PointerPlugin,
+            bar::BarPlugin,
+            button::ButtonPlugin,
+            slider::SliderPlugin,
+            toggle::TogglePlugin,
+            row::RowPlugin,
+            text_field::TextFieldPlugin,
+            scroll::ScrollPlugin,
+            icon::IconPlugin,
+            slot::SlotPlugin,
+            tooltip::TooltipPlugin,
+        ));
         #[cfg(feature = "dev")]
         app.add_plugins(gallery::GalleryPlugin);
     }

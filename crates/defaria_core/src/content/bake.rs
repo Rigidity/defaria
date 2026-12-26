@@ -1,7 +1,7 @@
 //! Parses the definition files and resolves the references between them,
 //! in dependency order: categories, network kinds, materials, textures,
 //! models, blocks (the shapes' with them), items, recipes, reactions,
-//! features, biomes, players, planets, kits, stats, clues and quests.
+//! features, biomes, players, planets, kits, stats, themes, clues and quests.
 //!
 //! Each definition that fails is reported once, naming its file, and left
 //! out; definitions referring to it then fail with "no such …".
@@ -168,6 +168,7 @@ use super::{
     stat::bake_stat,
     support,
     system::bake_system,
+    theme::bake_theme,
 };
 use block::add_block;
 pub(super) use block::check_some_tool;
@@ -220,6 +221,7 @@ struct Defs {
     biomes: Vec<Def<BiomeDef>>,
     planets: Vec<Def<PlanetDef>>,
     systems: Vec<Def<SystemDef>>,
+    themes: Vec<Def<ThemeDef>>,
     kits: Vec<Def<KitDef>>,
     players: Vec<Def<PlayerDef>>,
     cracks: Vec<Def<CracksDef>>,
@@ -401,6 +403,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         planets: Vec::new(),
         world_planet: 0,
         systems: Vec::new(),
+        theme: None,
         crack_sets,
         cracks: Vec::new(),
         kits: BTreeMap::new(),
@@ -726,6 +729,13 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     for def in &defs.systems {
         match bake_system(&def.id, &def.def, &def.namespace, &content) {
             Ok(system) => content.systems.push(system),
+            Err(error) => report(&def.file, Err(error)),
+        }
+    }
+    for def in &defs.themes {
+        match bake_theme(&def.def) {
+            // The first is the one used.
+            Ok(theme) => _ = content.theme.get_or_insert(theme),
             Err(error) => report(&def.file, Err(error)),
         }
     }

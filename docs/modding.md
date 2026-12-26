@@ -67,6 +67,7 @@ assets/mods/<folder>/
   features/          things the terrain generator puts in the world: blocks, trees, structures, veins, pools and rocks
   biomes/            kinds of land a planet's climate picks: their ground and shape
   planets/           worlds: their ground, seas, land, sky, weather, and the features they place
+  themes/            the interface's colours
   systems/           star systems: which planets go round a star, for the pause menu's chart
   structures/        saved boxes of blocks that structure features place
   kits/              what a new player starts with
@@ -3752,6 +3753,68 @@ A planet is drawn in the colours of its `ground.top`, `ground.shore` and
 A planet in more than one system is shown in the first loaded. One in none
 has only stars behind the pause menu. The chart is all a system is for: it
 doesn't change a planet's sky.
+
+## Themes
+
+`themes/<name>.json5`: the interface's colours. Every menu and the HUD are
+drawn in the first theme loaded, so the base game's. With none, they're
+plain grey.
+
+```json5
+// themes/orbit.json5
+{
+  panel: "#0e1022",
+  raised: "#1b1e3b",
+  sunk: "#080914",
+  picked: "#3a3350",
+  line: "#6d709a",
+  faint_line: "#4b4f7a",
+  text: "#ece7d8",
+  faint_text: "#9d9fbb",
+  accent: "#ffc45c",
+  good: "#8bd48b",
+  partly: "#e8a054",
+  bad: "#f07066",
+  energy: "#ffe08a",
+  fire: "#f28c26",
+  health: "#e04840",
+  grave: "#9999a8",
+  waypoints: ["#f2594d", "#fa9e33", "#fae04d"],
+}
+```
+
+Each is a colour as `#rrggbb`, and all are needed:
+
+- `panel`: behind everything in a menu and on the HUD, and the space
+  behind the star chart.
+- `raised`: what stands out from a panel: slots and buttons.
+- `sunk`: what's sunk into one: text fields. It also dims the world behind
+  a menu.
+- `picked`: behind what's picked, such as a row of a list.
+- `line` and `faint_line`: the lines around panels, and those around slots
+  and the star chart's orbits.
+- `text` and `faint_text`: words, and those that matter less. What the
+  pointer's on has a line in `text`.
+- `accent`: the line around what's picked, and the button a menu is mostly
+  for (its words are in `panel`, so the two need to differ well).
+- `good`, `partly` and `bad`: what's done or there's enough of, what there
+  will be once more is made, and what's missing or was refused.
+- `energy`, `fire` and `health`: the bars of stored energy, burning fuel
+  and the player's health. A [stat](#stats) has a `color` of its own.
+- `grave`: the markers of the player's gravestones.
+- `waypoints`: the colours a waypoint may have, 1 to 10. Waypoints are
+  saved with their colour's place in this list, so add new ones at the end.
+
+To give the base game other colours, [patch](#patches) its theme with those
+to change:
+
+```json5
+// patches/defaria/themes/orbit.json5
+{ accent: "#7fd6ff", line: "#5c8f9a" }
+```
+
+Sizes and shapes (the round slots, how thick the lines are) are the
+engine's.
 
 ## Features
 

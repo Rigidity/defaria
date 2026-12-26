@@ -302,9 +302,9 @@ fn keep_focus(
 fn line_color(theme: &UiTheme, kind: ChatKind) -> Color {
     match kind {
         ChatKind::Said => theme.text,
-        ChatKind::Notice => Color::srgb(0.95, 0.85, 0.35),
+        ChatKind::Notice => theme.energy,
         ChatKind::Output => theme.text_dim,
-        ChatKind::Refused => Color::srgb(1.0, 0.45, 0.4),
+        ChatKind::Refused => theme.missing,
     }
 }
 
@@ -350,7 +350,7 @@ fn show_lines(
                 border_radius: BorderRadius::new(top, top, bottom, bottom),
                 ..default()
             },
-            BackgroundColor(theme.slot),
+            BackgroundColor(theme.pod),
             Pickable::IGNORE,
             children![(
                 Text::new(line_text(line)),
@@ -384,7 +384,7 @@ fn fade_lines(
         } else {
             line_alpha(now - line.at)
         };
-        let backdrop = theme.slot;
+        let backdrop = theme.pod;
         background.set_if_neq(BackgroundColor(
             backdrop.with_alpha(backdrop.alpha() * alpha),
         ));
