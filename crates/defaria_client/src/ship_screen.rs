@@ -8,9 +8,11 @@
 //! - The server sends the ship's report as it changes (`ship::ShipReport`,
 //!   from `defaria_server::ship`); where it gets to is worked out here by
 //!   the same rules (`ship::trips`).
-//! - It opens beside the view's middle, so the ship can be seen, outlined
-//!   (`ship_outline`), which a button turns off and on. The minimap's corner is
-//!   hidden meanwhile.
+//! - It's a `frame::panel` at the right of the window, as tall as the frame
+//!   other menus open in, rather than that frame, which would cover the ship:
+//!   it's to be seen, outlined (`ship_outline`), which a button turns off and
+//!   on. For the same reason the world isn't dimmed behind it. The minimap's
+//!   corner, under the panel, is hidden meanwhile.
 //! - E or Escape closes it, and it closes by itself when the pad or seat
 //!   goes, or the player does, to another planet.
 //! - Launching isn't built yet: its button does nothing, and the screen
@@ -19,25 +21,25 @@
 use bevy::{prelude::*, ui::InteractionDisabled, ui_widgets::Activate};
 
 use crate::{
+    frame::{self, Framed, button_row, dim_label, panel, spawn_close_button},
     input::actions::Actions,
     machine_screen::{Replaced, close_on_server, machine_name},
     net::{FromServer, ToServer},
     readouts::HudCorner,
     session::GameState,
     ship_outline::ShipOutline,
-    ui::{UiScreen, UiTheme, button, format_count, format_fluid, scroll_panel, typing},
+    ui::{
+        UiScreen, UiTheme, button, format_count, format_fluid, screen::CloseScreens, scroll_panel,
+        typing,
+    },
 };
 use defaria_core::{
-    content::{BlockState, Content, FULL_FLUID},
+    content::{Content, FULL_FLUID},
     net::{ClientMessage, ServerMessage},
     settings::Action,
     ship::{Back, Problem, ShipReport, ShipStats, Short, Trip, trips},
 };
 
-/// How wide the screen's panel is inside, in logical pixels.
-const WIDTH: f32 = 470.0;
-/// How tall the part that scrolls is.
-const HEIGHT: f32 = 380.0;
 /// How far the panel is from the window's edge.
 const MARGIN: f32 = 24.0;
 
@@ -53,11 +55,11 @@ impl Plugin for ShipScreenPlugin {
                     (
                         open_ship_screen,
                         take_reports,
-                        close_on_server::<ShipScreen>,
+                        close_on_server::<ShipScreen>.in_set(CloseScreens),
                     )
                         .chain(),
-                    close_ship_screen.run_if(not(typing)),
-                    (show_report, label_outline_button, clear_corner),
+                    close_ship_screen.run_if(not(typing)).in_set(CloseScreens),
+                    (show_report, label_outline_button, clear_corner).after(CloseScreens),
                 )
                     .chain(),
             );
@@ -94,6 +96,7 @@ fn open_ship_screen(
     mut messages: MessageReader<FromServer>,
     content: Res<Content>,
     theme: Res<UiTheme>,
+    actions: Actions,
     open: Query<Entity, With<ShipScreen>>,
     mut outline: ResMut<ShipOutline>,
 ) {
@@ -107,7 +110,9 @@ fn open_ship_screen(
         }
         if content.shows_ship(state) {
             outline.show(pos);
-            spawn_ship_screen(&mut commands, &theme, &content, pos, state);
+            let key = actions.binding(Action::Inventory).label();
+            let title = machine_name(&content, state);
+            spawn_ship_screen(&mut commands, &theme, ShipScreen { pos }, &title, &key);
         }
     }
 }
@@ -159,17 +164,20 @@ fn tell_the_server_it_closed(
     }
 }
 
+/// Spawns the screen `screen`, titled `title`. `key` closes it, as its
+/// button says.
 fn spawn_ship_screen(
     commands: &mut Commands,
     theme: &UiTheme,
-    content: &Content,
-    pos: IVec3,
-    state: BlockState,
+    screen: ShipScreen,
+    title: &str,
+    key: &str,
 ) {
     commands
         .spawn((
             Name::new("Ship screen"),
-            ShipScreen { pos },
+            screen,
+            Framed,
             DespawnOnExit(GameState::Playing),
             Node {
                 position_type: PositionType::Absolute,
@@ -177,77 +185,53 @@ fn spawn_ship_screen(
                 height: percent(100),
                 justify_content: JustifyContent::FlexEnd,
                 align_items: AlignItems::Center,
-                padding: UiRect::all(px(MARGIN)),
+                padding: UiRect::right(px(MARGIN)),
                 ..default()
             },
+            // Over the hotbar, which stays clickable.
+            Pickable::IGNORE,
         ))
         .with_children(|root| {
-            root.spawn((
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(10),
-                    padding: UiRect::all(px(theme.panel_padding)),
-                    border: UiRect::all(px(1)),
-                    max_height: percent(100),
+            panel(root, theme, title, px(frame::SIZE.y), |panel| {
+                let top = Node {
+                    justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
+                    flex_shrink: 0.0,
                     ..default()
-                },
-                BackgroundColor(theme.panel),
-                BorderColor::all(theme.panel_border),
-            ))
-            .with_children(|panel| {
-                panel.spawn((
-                    Node {
-                        justify_content: JustifyContent::SpaceBetween,
-                        column_gap: px(28),
-                        ..default()
-                    },
-                    children![
-                        (
-                            Text::new(machine_name(content, state)),
-                            theme.title_font(),
-                            TextColor(theme.text),
-                        ),
-                        (
-                            Verdict,
-                            Text::default(),
-                            theme.title_font(),
-                            TextColor(theme.text_dim),
-                        ),
-                    ],
-                ));
-                scroll_panel(
-                    panel,
-                    theme,
-                    Node {
-                        width: px(WIDTH),
-                        height: px(HEIGHT),
-                        // Shorter in a short window.
-                        flex_shrink: 1.0,
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(4),
-                        ..default()
-                    },
-                    theme.slot_size,
-                    (Report, Name::new("Ship report")),
-                    |_| {},
-                );
-                panel
-                    .spawn(Node {
-                        justify_content: JustifyContent::SpaceBetween,
+                };
+                panel.spawn(top).with_children(|top| {
+                    top.spawn((
+                        Verdict,
+                        Text::default(),
+                        theme.title_font(),
+                        TextColor(theme.text_dim),
+                    ));
+                    top.spawn((OutlineButton, button(theme, HIDE)))
+                        .observe(toggle_outline);
+                });
+                let list = Node {
+                    // The panel's height, but for the rows over and under it.
+                    height: percent(100),
+                    min_width: px(0),
+                    flex_grow: 1.0,
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(4),
+                    ..default()
+                };
+                let extra = (Report, Name::new("Ship report"));
+                scroll_panel(panel, theme, list, theme.slot_size, extra, |_| {});
+                button_row(panel, |row| {
+                    spawn_close_button(row, theme, key, "close");
+                    let launching = Node {
                         align_items: AlignItems::Center,
                         column_gap: px(12),
                         ..default()
-                    })
-                    .with_children(|row| {
-                        row.spawn((OutlineButton, button(theme, HIDE)))
-                            .observe(toggle_outline);
-                        row.spawn((
-                            Text::new("Launching isn't built yet"),
-                            theme.text_font(),
-                            TextColor(theme.text_dim),
-                        ));
-                        row.spawn((button(theme, "Launch"), InteractionDisabled));
+                    };
+                    row.spawn(launching).with_children(|launching| {
+                        launching.spawn(dim_label(theme, "Launching isn't built yet"));
+                        launching.spawn((button(theme, "Launch"), InteractionDisabled));
                     });
+                });
             });
         });
 }
@@ -300,8 +284,8 @@ fn show_report(
             .entity(entity)
             .despawn_children()
             .with_children(|list| {
-                for line in lines(&content, report) {
-                    spawn_line(list, &theme, line);
+                for (n, line) in lines(&content, report).into_iter().enumerate() {
+                    spawn_line(list, &theme, line, n == 0);
                 }
             });
     }
@@ -341,7 +325,7 @@ pub enum Line {
     Under(String, Tone),
 }
 
-fn spawn_line(list: &mut ChildSpawnerCommands, theme: &UiTheme, line: Line) {
+fn spawn_line(list: &mut ChildSpawnerCommands, theme: &UiTheme, line: Line, first: bool) {
     let text = |text: &str, tone: Tone| {
         (
             Text::new(text),
@@ -360,7 +344,7 @@ fn spawn_line(list: &mut ChildSpawnerCommands, theme: &UiTheme, line: Line) {
             theme.title_font(),
             TextColor(theme.text),
             Node {
-                margin: UiRect::top(px(8)),
+                margin: UiRect::top(px(if first { 0.0 } else { 10.0 })),
                 ..node
             },
         )),
