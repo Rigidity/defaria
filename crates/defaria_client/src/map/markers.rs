@@ -25,6 +25,10 @@ use crate::{fly_camera::EyeView, settings::PlayerSettings, ui::UiTheme};
 const SIZE: f32 = 8.0;
 /// How wide the area around a marker is that can be clicked.
 const CLICK_SIZE: f32 = 20.0;
+/// How tall each line of the text under a marker is, and how far under its
+/// middle the first starts.
+const LINE: f32 = 22.0;
+const UNDER: f32 = 10.0;
 /// How wide the text under a marker may get.
 const TEXT_WIDTH: f32 = 240.0;
 /// How far from the crosshair a marker in the world says its name, in
@@ -125,20 +129,23 @@ fn text_under(theme: &UiTheme, text: String, color: Color, line: f32) -> impl Bu
         Node {
             position_type: PositionType::Absolute,
             left: px(-TEXT_WIDTH / 2.0),
-            top: px(SIZE + line * theme.font_size),
+            top: px(UNDER + line * LINE),
             width: px(TEXT_WIDTH),
             justify_content: JustifyContent::Center,
             ..default()
         },
         Pickable::IGNORE,
+        // Dark behind it, whatever it's over.
         children![(
             Text::new(text),
             theme.text_font(),
             TextColor(color),
-            TextShadow {
-                offset: Vec2::splat(1.0),
+            Node {
+                padding: UiRect::axes(px(8), px(1)),
+                border_radius: BorderRadius::MAX,
                 ..default()
             },
+            BackgroundColor(theme.pod.with_alpha(theme.pod.alpha() * color.alpha())),
             Pickable::IGNORE,
         )],
     )

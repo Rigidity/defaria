@@ -191,9 +191,16 @@ pub fn frame(
         frame
             .spawn((half(RIGHT_COLUMNS), SearchArea))
             .with_children(right);
-        title_pill(frame, theme, &title);
-        close_button(frame, theme, &title);
+        title_line(frame, theme, &title);
     });
+}
+
+/// The title and the button to close, on the top line of the node they're
+/// spawned in: a [`frame`], or a screen that has none and still wants them
+/// (the map).
+pub fn title_line(parent: &mut ChildSpawnerCommands, theme: &UiTheme, title: &FrameTitle) {
+    title_pill(parent, theme, title);
+    close_button(parent, theme, title);
 }
 
 /// Where something `height` tall goes for the middle of the frame's top
@@ -281,15 +288,23 @@ pub fn dim_label(theme: &UiTheme, text: impl Into<String>) -> impl Bundle {
 /// The button that closes the menu, saying which key does too.
 fn close_button(frame: &mut ChildSpawnerCommands, theme: &UiTheme, title: &FrameTitle) {
     let word = if title.back { "back" } else { "close" };
-    frame
-        .spawn((
+    // Solid behind it, so what it's over doesn't show through.
+    let back = (
+        Node {
+            position_type: PositionType::Absolute,
+            top: on_the_line(theme, CLOSE_HEIGHT),
+            right: px(CLOSE_INSET),
+            border_radius: BorderRadius::MAX,
+            ..default()
+        },
+        BackgroundColor(theme.panel.with_alpha(1.0)),
+    );
+    frame.spawn(back).with_children(|back| {
+        back.spawn((
             Name::new("Close"),
             CloseButton,
             UiButton,
             Node {
-                position_type: PositionType::Absolute,
-                top: on_the_line(theme, CLOSE_HEIGHT),
-                right: px(CLOSE_INSET),
                 height: px(CLOSE_HEIGHT),
                 column_gap: px(8),
                 ..button_node(theme)
@@ -299,6 +314,7 @@ fn close_button(frame: &mut ChildSpawnerCommands, theme: &UiTheme, title: &Frame
             children![key_pill(theme, title.close.clone()), dim_label(theme, word),],
         ))
         .observe(close_its_screen);
+    });
 }
 
 /// The button on a frame that closes its menu. A menu that stays on
@@ -369,9 +385,8 @@ mod tests {
         let button = buttons
             .iter(app.world())
             .find(|&button| {
-                let world = app.world();
-                let frame = world.get::<ChildOf>(button).unwrap().parent();
-                world.get::<ChildOf>(frame).unwrap().parent() == crate_menu
+                let parent = |&node: &Entity| Some(app.world().get::<ChildOf>(node)?.parent());
+                std::iter::successors(Some(button), parent).any(|node| node == crate_menu)
             })
             .unwrap();
         app.world_mut().trigger(Activate { entity: button });

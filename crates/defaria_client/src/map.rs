@@ -93,7 +93,7 @@ impl Plugin for MapPlugin {
             .register_type::<waypoint_editor::WaypointEditor>()
             .register_type::<screen::MapScreen>()
             .register_type::<screen::MapCanvas>()
-            .register_type::<screen::MapBar>()
+            .register_type::<screen::MapPod>()
             .register_type::<screen::MapPointerText>()
             .init_resource::<WorldMap>()
             .init_resource::<MapOf>()

@@ -1,10 +1,11 @@
 //! The map screen: the whole map, to look over, from edge to edge of the
-//! window with a bar along the bottom.
+//! window, with its title and the button to close it at the top, as a menu's
+//! frame has them, and the rest in pods along the bottom.
 //!
 //! - M opens it where the player is, and closes it (Escape does too).
 //! - Dragging moves it, and the wheel zooms about the pointer, a step at
 //!   a time, as the buttons do about the middle.
-//! - The bar says the coordinates of the block the pointer's over, and
+//! - The pod at the bottom left says the coordinates of the block the pointer's over, and
 //!   the height of the land there where it's been explored.
 //! - Clicking a place marks it, and clicking a waypoint changes it
 //!   ([`super::waypoint_editor`]).
@@ -25,16 +26,24 @@ use super::{
     waypoint_editor::{WaypointEditor, mark_on_click},
 };
 use crate::{
+    frame::{FrameTitle, dim_label, title_line},
     input::actions::Actions,
     net::FromServer,
     session::GameState,
-    ui::{UiPointer, UiScreen, UiTheme, button},
+    ui::{UiPointer, UiScreen, UiTheme, button, button_node},
 };
 
 /// The zooms there are, in logical pixels a block.
 const ZOOMS: [f32; 6] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0];
 /// How far a touchpad scrolls for a step of zoom, in logical pixels.
 const SCROLL_STEP: f32 = 60.0;
+/// How far down the line is that the title and the button to close are on.
+const TITLE_LINE: f32 = 36.0;
+/// Between the pods and the window's edges, and how tall the pods are.
+const POD_INSET: f32 = 16.0;
+const POD_HEIGHT: f32 = 44.0;
+/// How wide and tall a zoom button is.
+const ZOOM_BUTTON: f32 = 32.0;
 
 /// The map screen's root; despawning it closes it.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
@@ -50,12 +59,12 @@ pub struct MapCanvas {
     scrolled: f32,
 }
 
-/// The bar along the bottom, over the map.
+/// A pod over the map: what's under it isn't what the pointer's on.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
-pub struct MapBar;
+pub struct MapPod;
 
-/// The line in the bar saying where the pointer is.
+/// The line in the bottom left pod saying where the pointer is.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct MapPointerText;
@@ -109,7 +118,12 @@ pub fn toggle_map(
             center: player.translation.xz().as_dvec2(),
             zoom: ZOOMS[zoom.0],
         };
-        spawn_map_screen(&mut commands, &theme, view, &arrow);
+        let title = FrameTitle {
+            name: "Map".into(),
+            close: actions.binding(Action::Map).label(),
+            ..default()
+        };
+        spawn_map_screen(&mut commands, &theme, &title, view, &arrow);
     }
 }
 
@@ -129,16 +143,36 @@ pub fn close_on_another_planet(
     }
 }
 
-fn spawn_map_screen(commands: &mut Commands, theme: &UiTheme, view: MapView, arrow: &ArrowImage) {
-    let bar = Node {
-        width: percent(100),
-        align_items: AlignItems::Center,
-        column_gap: px(10),
-        padding: UiRect::all(px(theme.panel_padding)),
-        border: UiRect::top(px(1)),
-        ..default()
-    };
-    let text = |text: &str, color| (Text::new(text), theme.text_font(), TextColor(color));
+/// A pod along the bottom of the map, with `left` and `right` as far as it
+/// is from the window's sides.
+fn pod(theme: &UiTheme, left: Val, right: Val) -> impl Bundle {
+    (
+        MapPod,
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: px(POD_INSET),
+            left,
+            right,
+            height: px(POD_HEIGHT),
+            padding: UiRect::horizontal(px(16)),
+            column_gap: px(8),
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(theme.panel_edge)),
+            border_radius: BorderRadius::MAX,
+            ..default()
+        },
+        BackgroundColor(theme.panel),
+        BorderColor::all(theme.panel_border),
+    )
+}
+
+fn spawn_map_screen(
+    commands: &mut Commands,
+    theme: &UiTheme,
+    title: &FrameTitle,
+    view: MapView,
+    arrow: &ArrowImage,
+) {
     commands
         .spawn((
             Name::new("Map"),
@@ -148,7 +182,6 @@ fn spawn_map_screen(commands: &mut Commands, theme: &UiTheme, view: MapView, arr
                 position_type: PositionType::Absolute,
                 width: percent(100),
                 height: percent(100),
-                align_items: AlignItems::FlexEnd,
                 ..default()
             },
             // Solid: none of the world shows where nothing's explored.
@@ -171,31 +204,56 @@ fn spawn_map_screen(commands: &mut Commands, theme: &UiTheme, view: MapView, arr
             .observe(drag_the_map)
             .observe(scroll_the_map)
             .observe(mark_on_click);
-            // Over the map, and in the pointer's way to what's under it.
+            // The rest is over the map, and in the pointer's way to it.
             root.spawn((
-                Name::new("Map bar"),
-                MapBar,
-                bar,
-                BackgroundColor(theme.panel),
-                BorderColor::all(theme.panel_border),
-            ))
-            .with_children(|row| {
-                row.spawn((MapPointerText, text("", theme.text)));
-                row.spawn(Node {
-                    flex_grow: 1.0,
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: px(TITLE_LINE),
+                    left: px(0),
+                    right: px(0),
                     ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|line| title_line(line, theme, title));
+            root.spawn((
+                Name::new("Map pointer"),
+                // Till the pointer's on the map.
+                Visibility::Hidden,
+                pod(theme, px(POD_INSET), auto()),
+                children![(
+                    MapPointerText,
+                    Text::default(),
+                    TextLayout::no_wrap(),
+                    theme.text_font(),
+                    TextColor(theme.text),
+                )],
+            ));
+            root.spawn((Name::new("Map controls"), pod(theme, auto(), px(POD_INSET))))
+                .with_children(|row| {
+                    row.spawn(dim_label(
+                        theme,
+                        "Click to mark a place, drag to move, scroll to zoom",
+                    ));
+                    let round = Node {
+                        width: px(ZOOM_BUTTON),
+                        height: px(ZOOM_BUTTON),
+                        padding: UiRect::ZERO,
+                        margin: UiRect::left(px(8)),
+                        ..button_node(theme)
+                    };
+                    row.spawn((Name::new("Zoom out"), button(theme, "-")))
+                        .insert(round.clone())
+                        .observe(zoom_button(-1));
+                    row.spawn((Name::new("Zoom in"), button(theme, "+")))
+                        .insert(Node {
+                            margin: UiRect::ZERO,
+                            ..round
+                        })
+                        .observe(zoom_button(1));
+                    row.spawn((Name::new("Centre on me"), button(theme, "Centre on me")))
+                        .observe(centre_on_the_player);
                 });
-                row.spawn(text(
-                    "Click to mark a place, drag to move, scroll to zoom",
-                    theme.text_dim,
-                ));
-                row.spawn((Name::new("Zoom out"), button(theme, "-")))
-                    .observe(zoom_button(-1));
-                row.spawn((Name::new("Zoom in"), button(theme, "+")))
-                    .observe(zoom_button(1));
-                row.spawn((Name::new("Centre on me"), button(theme, "Centre on me")))
-                    .observe(centre_on_the_player);
-            });
         });
 }
 
@@ -275,28 +333,38 @@ pub fn offset_in(
     offset.abs().cmple(half).all().then_some(offset)
 }
 
-/// Says what's under the pointer, unless that's the bar.
+/// Says what's under the pointer. On a pod, it goes on saying what was
+/// before.
 pub fn say_where_the_pointer_is(
     pointer: UiPointer,
     map: Res<WorldMap>,
     canvases: Query<(&MapView, &ComputedNode, &UiGlobalTransform), With<MapCanvas>>,
-    bars: Query<(&ComputedNode, &UiGlobalTransform), With<MapBar>>,
-    mut texts: Query<&mut Text, With<MapPointerText>>,
+    pods: Query<(&ComputedNode, &UiGlobalTransform), With<MapPod>>,
+    mut texts: Query<(&mut Text, &ChildOf), With<MapPointerText>>,
+    mut shown: Query<&mut Visibility>,
 ) {
     let Ok((view, node, at)) = canvases.single() else {
         return;
     };
     let pointer = pointer.position();
-    let on_the_bar = (bars.iter()).any(|(node, at)| offset_in(node, at, pointer).is_some());
-    let over = offset_in(node, at, pointer).filter(|_| !on_the_bar);
-    let said = over.map_or_else(String::new, |offset| {
+    if (pods.iter()).any(|(node, at)| offset_in(node, at, pointer).is_some()) {
+        return;
+    }
+    let said = offset_in(node, at, pointer).map_or_else(String::new, |offset| {
         let block = block_at(view, offset).floor().as_ivec2();
         match map.top(block) {
             Some(top) => format!("X {}  Y {}  Z {}", block.x, top.height, block.y),
             None => format!("X {}  Z {}", block.x, block.y),
         }
     });
-    for mut text in &mut texts {
+    for (mut text, pod) in &mut texts {
+        if let Ok(mut pod) = shown.get_mut(pod.0) {
+            pod.set_if_neq(if said.is_empty() {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            });
+        }
         if text.0 != said {
             text.0.clone_from(&said);
         }

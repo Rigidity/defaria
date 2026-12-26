@@ -1,5 +1,5 @@
 //! Making a waypoint and changing one: a small screen with its name,
-//! colour and whether it shows, opened by P for where the player stands,
+//! colour and whether it shows, in a small panel, opened by P for where the player stands,
 //! by clicking a place on the map screen, or by clicking a waypoint there
 //! to change or remove it. Nothing changes until it's saved.
 
@@ -7,6 +7,8 @@ use bevy::{
     input_focus::{FocusCause, InputFocus},
     picking::events::PointerClick,
     prelude::*,
+    ui::Checked,
+    ui_widgets::ValueChange,
 };
 use defaria_core::{physics::Body, player::LocalPlayer, settings::Action};
 
@@ -17,19 +19,24 @@ use super::{
     waypoints::{MAX_NAME, Waypoint, WaypointId, Waypoints},
 };
 use crate::{
+    frame::{button_row, dim_label, panel},
     input::actions::Actions,
     readouts::feet_voxel,
     session::GameState,
     ui::{
-        OverOtherScreens, PointerTravel, TextField, UiPointer, UiScreen, UiTheme, button,
+        OverOtherScreens, PointerTravel, Prominent, TextField, UiPointer, UiScreen, UiTheme,
+        button, set_toggle,
         text_field::{TextFieldInput, text_field_holding},
+        toggle,
     },
 };
 
 /// How wide the name's field is, in logical pixels.
-const NAME_WIDTH: f32 = 300.0;
-/// How wide a colour to pick is.
-const SWATCH: f32 = 28.0;
+const NAME_WIDTH: f32 = 444.0;
+/// How wide a colour to pick is, with the ring around the one picked.
+const SWATCH: f32 = 36.0;
+/// Between the ring and the colour in it.
+const SWATCH_GAP: f32 = 4.0;
 
 /// The editor's root; despawning it closes it.
 #[derive(Component, Reflect, Debug, Clone, Copy)]
@@ -47,13 +54,9 @@ pub struct WaypointEditor {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Swatch(u8);
 
-/// The button for whether it shows.
+/// The toggle for whether it shows.
 #[derive(Component, Debug, Clone, Copy)]
-pub struct ShownButton;
-
-fn shown_text(shown: bool) -> &'static str {
-    if shown { "Shown: on" } else { "Shown: off" }
-}
+pub struct ShownToggle;
 
 /// The marking key (P unless rebound) marks the block the player's feet
 /// are in.
@@ -147,7 +150,6 @@ fn open(
     waypoint: &Waypoint,
     unnamed: String,
 ) {
-    let text = |text: String, color| (Text::new(text), theme.text_font(), TextColor(color));
     let at = waypoint.block();
     let editor = WaypointEditor {
         of,
@@ -173,74 +175,87 @@ fn open(
             BackgroundColor(theme.backdrop),
         ))
         .with_children(|root| {
-            root.spawn((
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(10),
-                    padding: UiRect::all(px(theme.panel_padding)),
-                    border: UiRect::all(px(1)),
-                    ..default()
-                },
-                // Solid: the map or the world's behind it.
-                BackgroundColor(theme.panel.with_alpha(1.0)),
-                BorderColor::all(theme.panel_border),
-            ))
-            .with_children(|panel| {
-                let title = if of.is_some() {
-                    "Waypoint"
-                } else {
-                    "New waypoint"
-                };
-                panel.spawn((Text::new(title), theme.title_font(), TextColor(theme.text)));
+            let title = if of.is_some() {
+                "Waypoint"
+            } else {
+                "New waypoint"
+            };
+            panel(root, theme, title, auto(), |panel| {
                 panel.spawn((
                     Name::new("Waypoint name"),
                     text_field_holding(theme, NAME_WIDTH, unnamed, MAX_NAME, &waypoint.name),
                 ));
-                panel.spawn(text(
-                    format!("X {}  Y {}  Z {}", at.x, at.y, at.z),
-                    theme.text_dim,
-                ));
-                let row = Node {
-                    column_gap: px(10),
-                    justify_content: JustifyContent::SpaceBetween,
-                    ..default()
-                };
-                panel.spawn(row.clone()).with_children(|row| {
-                    for color in 0..theme.waypoints.len() as u8 {
-                        row.spawn((
-                            Name::new(format!("Waypoint colour {}", color + 1)),
-                            Swatch(color),
-                            Node {
-                                width: px(SWATCH),
-                                height: px(SWATCH),
-                                border: UiRect::all(px(theme.slot_border)),
-                                ..default()
-                            },
-                            BackgroundColor(theme.waypoint_color(color)),
-                            BorderColor::all(theme.slot_edge),
-                        ))
-                        .observe(pick_the_color);
-                    }
+                panel.spawn(row()).with_children(|row| {
+                    row.spawn(label(theme, "Place"));
+                    let place = format!("X {}  Y {}  Z {}", at.x, at.y, at.z);
+                    row.spawn(dim_label(theme, place));
                 });
-                panel
-                    .spawn((
-                        Name::new("Waypoint shown"),
-                        ShownButton,
-                        button(theme, shown_text(waypoint.shown)),
-                    ))
-                    .observe(turn_shown);
-                panel.spawn(row).with_children(|row| {
-                    row.spawn((Name::new("Save waypoint"), button(theme, "Save")))
-                        .observe(save_on_click);
+                panel.spawn(row()).with_children(|row| {
+                    row.spawn(label(theme, "Colour"));
+                    row.spawn(Node::default()).with_children(|colors| {
+                        for color in 0..theme.waypoints.len() as u8 {
+                            colors.spawn(swatch(theme, color)).observe(pick_the_color);
+                        }
+                    });
+                });
+                panel.spawn(row()).with_children(|row| {
+                    row.spawn(label(theme, "Show it in the world and on the minimap"));
+                    row.spawn((Name::new("Waypoint shown"), ShownToggle, toggle(theme)))
+                        .observe(turn_shown);
+                });
+                button_row(panel, |row| {
+                    row.spawn((Name::new("Cancel waypoint"), button(theme, "Cancel")))
+                        .observe(cancel_on_click);
                     if of.is_some() {
                         row.spawn((Name::new("Remove waypoint"), button(theme, "Remove")))
                             .observe(remove_on_click);
                     }
-                    row.spawn((Name::new("Cancel waypoint"), button(theme, "Cancel")))
-                        .observe(cancel_on_click);
+                    row.spawn((Name::new("Save waypoint"), Prominent, button(theme, "Save")))
+                        .observe(save_on_click);
                 });
             });
         });
+}
+
+/// A line of the editor: what it's for at the left, and it at the right.
+fn row() -> Node {
+    Node {
+        min_height: px(SWATCH),
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::SpaceBetween,
+        ..default()
+    }
+}
+
+fn label(theme: &UiTheme, text: &str) -> impl Bundle {
+    (Text::new(text), theme.text_font(), TextColor(theme.text))
+}
+
+/// The colour numbered `color`, to pick.
+fn swatch(theme: &UiTheme, color: u8) -> impl Bundle {
+    (
+        Name::new(format!("Waypoint colour {}", color + 1)),
+        Swatch(color),
+        Node {
+            width: px(SWATCH),
+            height: px(SWATCH),
+            padding: UiRect::all(px(SWATCH_GAP)),
+            border: UiRect::all(px(theme.slot_border)),
+            border_radius: BorderRadius::MAX,
+            ..default()
+        },
+        BorderColor::all(Color::NONE),
+        children![(
+            Node {
+                width: percent(100),
+                height: percent(100),
+                border_radius: BorderRadius::MAX,
+                ..default()
+            },
+            BackgroundColor(theme.waypoint_color(color)),
+            Pickable::IGNORE,
+        )],
+    )
 }
 
 /// The name has the keyboard while it's open, so it can be typed at once,
@@ -278,33 +293,29 @@ fn pick_the_color(
     }
 }
 
-fn turn_shown(click: On<PointerClick>, mut editor: Single<&mut WaypointEditor>) {
-    if click.button == PointerButton::Primary {
-        editor.shown = !editor.shown;
-    }
+fn turn_shown(change: On<ValueChange<bool>>, mut editor: Single<&mut WaypointEditor>) {
+    editor.shown = change.value;
 }
 
-/// The colour picked is framed, and the button says whether it shows.
+/// The colour picked has a ring, and the toggle says whether it shows.
 pub fn show_the_choices(
+    mut commands: Commands,
     theme: Res<UiTheme>,
     editors: Query<&WaypointEditor, Changed<WaypointEditor>>,
     mut swatches: Query<(&Swatch, &mut BorderColor)>,
-    buttons: Query<&Children, With<ShownButton>>,
-    mut texts: Query<&mut Text>,
+    toggles: Query<(Entity, Has<Checked>), With<ShownToggle>>,
 ) {
     for editor in &editors {
         for (swatch, mut border) in &mut swatches {
             let picked = swatch.0 == editor.color;
             border.set_if_neq(BorderColor::all(if picked {
-                theme.text
+                theme.slot_selected
             } else {
-                theme.slot_edge
+                Color::NONE
             }));
         }
-        for label in buttons.iter().flatten() {
-            if let Ok(mut text) = texts.get_mut(*label) {
-                text.0 = shown_text(editor.shown).into();
-            }
+        for (toggle, checked) in &toggles {
+            set_toggle(&mut commands, toggle, editor.shown, checked);
         }
     }
 }

@@ -251,14 +251,15 @@ fn the_map_screen_is_dragged_and_zoomed() {
     let size = canvases.single(app.world()).unwrap().size;
     assert_eq!(size, Vec2::new(1280.0, 720.0));
 
-    // It says where the pointer is, but for over its bar.
+    // It says where the pointer is, but for over its pods.
     let said = |app: &mut App| {
         let mut texts = (app.world_mut()).query_filtered::<&Text, With<MapPointerText>>();
         texts.single(app.world()).unwrap().0.clone()
     };
     assert!(said(&mut app).starts_with("X "), "{}", said(&mut app));
-    run_more(&mut app, "cursor 300 710\nwait 2");
-    assert_eq!(said(&mut app), "");
+    let before = said(&mut app);
+    run_more(&mut app, "cursor 1000 682\nwait 2");
+    assert_eq!(said(&mut app), before);
     run_more(&mut app, "cursor 500 300\nwait 2");
 
     // The land goes with the pointer: the middle goes the other way.
