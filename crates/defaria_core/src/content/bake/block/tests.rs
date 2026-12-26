@@ -1,7 +1,7 @@
 use super::*;
 use crate::content::{
-    BakedFace, BlockBox, Direction, SideTexture, bake::state::side_texture, bake::test_util::*,
-    test_mod as content,
+    BakedFace, BlockBox, Direction, MAX_LIGHT, SideTexture, bake::state::side_texture,
+    bake::test_util::*, test_mod as content,
 };
 
 #[test]
@@ -224,6 +224,58 @@ fn translucent_faces_hide_only_faces_with_their_texture() {
     );
 }
 
+/// A block that gives off light is drawn fully lit all over, unless
+/// `glows` says which faces are and how brightly: by slot, a side with
+/// none of its own taking its fallback's.
+#[test]
+fn faces_glow_as_the_block_says() {
+    let content = content(&[
+        (
+            "models/box.json5",
+            r#"{ boxes: [{ from: [0, 0, 0], to: [1, 1, 1] }] }"#,
+        ),
+        (
+            "blocks/oven.json5",
+            r#"{
+                properties: { lit: ["off", "all", "front", "sides", "none"] },
+                model: "box",
+                textures: { all: "a" },
+                variants: [
+                    { when: { lit: { not: "off" } }, light: [4, 2, 1] },
+                    { when: { lit: "front" }, glows: { north: 9 } },
+                    { when: { lit: "sides" }, glows: { side: 3, north: 9 } },
+                    { when: { lit: "none" }, glows: {} },
+                ],
+            }"#,
+        ),
+    ]);
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    let oven = content.block("test:oven").unwrap();
+    let glow = |lit, side| {
+        let state = content.state(oven.state(&[("lit", lit)]).unwrap());
+        let face = state.faces.iter().find(|face| face.cull == Some(side));
+        face.unwrap().glow
+    };
+    use Direction::{East, North, South, Up};
+    let faces = [North, South, East, Up];
+    assert_eq!(faces.map(|side| glow("off", side)), [0; 4]);
+    assert_eq!(faces.map(|side| glow("all", side)), [MAX_LIGHT; 4]);
+    assert_eq!(faces.map(|side| glow("front", side)), [9, 0, 0, 0]);
+    assert_eq!(faces.map(|side| glow("sides", side)), [9, 3, 3, 0]);
+    assert_eq!(faces.map(|side| glow("none", side)), [0; 4]);
+}
+
+/// A slot no model has, or a level past the most, is a mistake.
+#[test]
+fn glow_mistakes_are_reported() {
+    for (glows, error) in [("{ lid: 3 }", "slot `lid`"), ("{ all: 16 }", "level 16")] {
+        let file = format!(r#"{{ model: "quad", textures: {{ all: "a" }}, glows: {glows} }}"#);
+        let content = content(&[("blocks/oven.json5", &file)]);
+        assert!(content.block("test:oven").is_none());
+        assert!(errors(&content).contains(error), "{}", errors(&content));
+    }
+}
+
 /// A side's faces bake to the one texture they share, or none, or
 /// mixed; mixed never matches, and no faces match anything.
 #[test]
@@ -233,6 +285,7 @@ fn a_side_bakes_to_its_faces_texture() {
         normal: Vec3::Y,
         layer,
         cull,
+        glow: 0,
     };
     let up = Some(Direction::Up);
     let side = |faces: &[BakedFace]| side_texture(faces, Direction::Up);

@@ -152,6 +152,7 @@ mod tests {
             normal,
             layer: 0,
             cull: None,
+            glow: 0,
         }
     }
 

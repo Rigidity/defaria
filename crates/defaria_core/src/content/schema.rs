@@ -658,6 +658,12 @@ pub struct BlockDef {
     /// The light the block gives off: red, green and blue levels, 0 to 15.
     #[serde(default)]
     pub light: Option<[u8; 3]>,
+    /// Which of its faces glow, by their texture slot, and how brightly
+    /// each is drawn at least, however dark it is: a light level, 0 to 15.
+    /// The others are lit as any block's are. Left out, a block that gives
+    /// off light is drawn fully lit all over.
+    #[serde(default)]
+    pub glows: Option<BTreeMap<String, u8>>,
     /// How many levels light loses passing into the block, on top of the
     /// level per block it always loses: 0 to 15. Left out, 0.
     #[serde(default)]
@@ -3714,6 +3720,9 @@ pub struct VariantDef {
     /// The light the block gives off: red, green and blue levels, 0 to 15.
     #[serde(default)]
     pub light: Option<[u8; 3]>,
+    /// Which of its faces glow and how brightly, replacing the block's.
+    #[serde(default)]
+    pub glows: Option<BTreeMap<String, u8>>,
     /// How the variant's faces are drawn, replacing the block's.
     #[serde(default)]
     pub render: Option<Render>,

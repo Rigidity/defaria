@@ -5,6 +5,7 @@ use defaria_core::{
     content::{
         Direction, FULL_FLUID, Render, block, block_with, fixture, grass, sand, slab, test_mod,
     },
+    testing::test_content,
     world::{VoxelBlock, split_fluid},
 };
 
@@ -657,6 +658,64 @@ fn light_sources_glow() {
     );
     assert_eq!(shading.occlusion, [OPEN; 4]);
     assert_eq!(shading.light, [[0, 255, 255, 255]; 4]);
+}
+
+/// A face that glows is drawn at its level at least, brighter where the
+/// light around it is, and keeps its shadows; the block's other faces are
+/// lit as any block's are.
+#[test]
+fn faces_glow_at_their_own_level() {
+    let content = test_content(&[(
+        "blocks/oven.json5",
+        r#"{
+            model: "fixture:cube",
+            textures: { all: "fixture:machine_side" },
+            light: [4, 2, 1],
+            glows: { up: 9 },
+        }"#,
+    )]);
+    let pos = IVec3::new(5, 5, 5);
+    let blocks = [
+        (pos, content.default_state("test:oven").unwrap()),
+        (pos + IVec3::new(1, 1, 0), block("stone")),
+    ];
+    let mesh = neighborhood(&blocks, |_| Light::new(0, [12, 0, 0])).mesh(&content);
+    let up = shading(&mesh, pos, IVec3::Y);
+    assert_eq!(up.light, [[0, 12 * 17, 9 * 17, 9 * 17]; 4]);
+    assert_ne!(up.occlusion, [OPEN; 4]);
+    let west = shading(&mesh, pos, IVec3::NEG_X);
+    assert_eq!(west.light, [[0, 12 * 17, 0, 0]; 4]);
+}
+
+/// In a voxel of two halves, each half's faces glow as its own block's do.
+#[test]
+fn a_half_glows_beside_one_that_doesnt() {
+    let content = test_content(&[(
+        "blocks/ember.json5",
+        r#"{
+            model: "fixture:slab_top",
+            textures: { all: "fixture:machine_side" },
+            glows: { up: 9 },
+        }"#,
+    )]);
+    let pos = IVec3::splat(5);
+    // Its number isn't the fixture's: shapes' blocks come after every mod's.
+    let bottom = content
+        .block_state("fixture:slab(fixture:stone)", &[("half", "bottom")])
+        .unwrap();
+    let ember = content.default_state("test:ember").unwrap();
+    let halves = content.combine(bottom, ember).unwrap();
+    let VoxelBlock::Halves(pair) = halves else {
+        panic!("not two halves");
+    };
+    let state = content.voxel_state(halves).unwrap();
+    let mesh = neighborhood(&[(pos, state)], |_| Light::new(0, [2, 0, 0]))
+        .with_halves(pos, pair)
+        .mesh(&content);
+    let up = shading(&mesh, pos, IVec3::Y);
+    assert_eq!(up.light, [[0, 9 * 17, 9 * 17, 9 * 17]; 4]);
+    let down = shading(&mesh, pos, IVec3::NEG_Y);
+    assert_eq!(down.light, [[0, 2 * 17, 0, 0]; 4]);
 }
 
 /// A triangle's three vertices are its first three corners, each with its

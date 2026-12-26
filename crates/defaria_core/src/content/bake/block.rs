@@ -157,7 +157,13 @@ pub(super) fn add_block(
     let named = block
         .textures
         .keys()
-        .chain(block.variants.iter().flat_map(|v| v.textures.keys()));
+        .chain(block.variants.iter().flat_map(|v| v.textures.keys()))
+        .chain(block.glows.iter().flat_map(|glows| glows.keys()))
+        .chain(
+            (block.variants.iter())
+                .flat_map(|v| v.glows.iter())
+                .flat_map(|glows| glows.keys()),
+        );
     if let Some(slot) = named
         .into_iter()
         .find(|slot| !slots.contains(slot.as_str()))

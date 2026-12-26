@@ -1,11 +1,12 @@
 // A chunk loader that needs power: it loads the chunks around it only
-// while it's lit, and its own chunk alone when it isn't.
+// while it's lit, and its own chunk alone when it isn't. It
+// lights what's around it, but its own faces don't glow.
 {
   name: "Beacon",
   properties: { lit: ["false", "true"] },
   model: "cube",
   textures: { all: "chunk_loader" },
-  variants: [{ when: { lit: "true" }, light: [10, 12, 15] }],
+  variants: [{ when: { lit: "true" }, light: [10, 12, 15], glows: {} }],
   hardness: 2,
   weight: 4,
   category: "machines",

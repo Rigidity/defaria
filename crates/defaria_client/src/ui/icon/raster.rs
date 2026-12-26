@@ -364,6 +364,7 @@ mod tests {
             normal: Vec3::Y,
             layer,
             cull: None,
+            glow: 0,
         };
         let tiles = vec![
             [255, 0, 0, 255].repeat((TILE_SIZE * TILE_SIZE) as usize),

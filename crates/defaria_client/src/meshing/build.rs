@@ -39,8 +39,9 @@
 //! their texture coordinates, the face's normal and its texture), its
 //! light and ambient occlusion, and a fluid face's height and flow.
 //!
-//! Faces of blocks that give off light are drawn at full brightness, so
-//! light sources glow.
+//! A face that glows ([`BakedFace::glow`]) is drawn at its level at least:
+//! by default, every face of a block that gives off light at full
+//! brightness; or those its `glows` names, as brightly as it says.
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -479,7 +480,7 @@ impl Neighborhood {
                 flowing: corners.iter().any(|flow| flow.length() > 1e-3),
                 flows: corners,
             };
-            let shading = self.shade_face(content, pos, &shading, state.emits_light(), opaque);
+            let shading = self.shade_face(content, pos, &shading, opaque);
             for back in [false, true]
                 .into_iter()
                 .take(1 + state.double_sided as usize)
@@ -511,7 +512,7 @@ impl Neighborhood {
                 let Some(id) = faces.id(half, index) else {
                     continue;
                 };
-                let shading = self.shade_face(content, pos, face, false, opaque);
+                let shading = self.shade_face(content, pos, face, opaque);
                 let pieces = self.pieces(content, pos, half, face);
                 builder.push(pos, id, face, &shading, false, None, pieces);
             }
@@ -559,7 +560,6 @@ impl Neighborhood {
                 continue;
             }
             let state = content.state(voxel);
-            let glows = state.emits_light();
             let builder = &mut builders[state.render as usize];
             // Its own faces, then those of its parts drawn by the blocks
             // next to it, numbered after its own in the face table.
@@ -579,7 +579,7 @@ impl Neighborhood {
                 let Some(id) = faces.id(voxel, index) else {
                     continue;
                 };
-                let shading = self.shade_face(content, pos, face, glows, &opaque_at);
+                let shading = self.shade_face(content, pos, face, &opaque_at);
                 let pieces = self.pieces(content, pos, voxel, face);
                 for back in [false, true]
                     .into_iter()
@@ -666,7 +666,6 @@ impl Neighborhood {
         content: &Content,
         pos: IVec3,
         face: &BakedFace,
-        glows: bool,
         opaque: &impl Fn(IVec3) -> bool,
     ) -> FaceShading {
         let mut corners = [CornerShading::default(); 4];
@@ -690,9 +689,12 @@ impl Neighborhood {
         }
         // A triangle has no fourth corner: it's blended flat (see
         // `packed`), and corner 3 is left dark.
-        if glows {
-            for corner in &mut corners {
-                corner.light[1..].fill(u8::MAX);
+        let glow = (face.glow as f32 * LEVEL_STEP).round() as u8;
+        for corner in &mut corners {
+            for level in &mut corner.light[1..] {
+                *level = glow.max(*level);
+            }
+            if face.glow == MAX_LIGHT {
                 corner.occlusion = OPEN;
             }
         }

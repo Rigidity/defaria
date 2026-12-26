@@ -1,12 +1,13 @@
 // Smelts what an electric furnace does by burning logs instead: at half
-// its speed, but for less energy. Its fuel slot holds more than the usual
+// its speed, but for less energy. Working, its sides glow dimly and its
+// ends don't. Its fuel slot holds more than the usual
 // 100.
 {
   name: "Forge",
   properties: { lit: ["false", "true"] },
   model: "cube",
   textures: { side: "machine_side", end: "item_port" },
-  variants: [{ when: { lit: "true" }, light: [14, 9, 4] }],
+  variants: [{ when: { lit: "true" }, light: [14, 9, 4], glows: { side: 8 } }],
   hardness: 2,
   weight: 4,
   category: "machines",
