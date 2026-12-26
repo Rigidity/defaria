@@ -3895,7 +3895,8 @@ Each is a colour as `#rrggbb`, and all are needed:
 - `accent`: the line around what's picked, and the button a menu is mostly
   for (its words are in `panel`, so the two need to differ well).
 - `good`, `partly` and `bad`: what's done or there's enough of, what there
-  will be once more is made, and what's missing or was refused.
+  will be once more is made or is worth a second look, and what's missing
+  or was refused.
 - `energy`, `fire` and `health`: the bars of stored energy, burning fuel
   and the player's health. A [stat](#stats) has a `color` of its own.
 - `grave`: the markers of the player's gravestones.

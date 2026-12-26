@@ -228,7 +228,9 @@ pub fn open_machine_screen(
         };
         for screen in &open {
             // Replaced, not closed: the server's sending the new one.
-            commands.entity(screen).insert(Replaced).despawn();
+            // Escape may close it this frame too.
+            let mut screen = commands.entity(screen);
+            screen.try_insert(Replaced).try_despawn();
         }
         if content.shows_ship(state) {
             // `ship_screen`'s.

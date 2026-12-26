@@ -2209,7 +2209,8 @@ pub struct ThemeDef {
     pub accent: String,
     /// What's done, or there's enough of.
     pub good: String,
-    /// What there will be enough of, once more is made.
+    /// What there will be enough of, once more is made, or what's worth a
+    /// second look.
     pub partly: String,
     /// What's missing, or was refused.
     pub bad: String,

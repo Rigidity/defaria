@@ -101,6 +101,8 @@ pub fn panel(
             flex_direction: FlexDirection::Column,
             width: px(PANEL.x),
             height,
+            // A window with less room than it needs gets a smaller one.
+            max_height: percent(100),
             flex_shrink: 0.0,
             row_gap: px(10),
             padding: UiRect {
@@ -130,6 +132,7 @@ pub fn button_row(panel: &mut ChildSpawnerCommands, fill: impl FnOnce(&mut Child
     panel
         .spawn(Node {
             justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
             column_gap: px(10),
             margin: UiRect::top(auto()),
             flex_shrink: 0.0,
