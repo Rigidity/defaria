@@ -549,6 +549,7 @@ next change. It has no format version: settings are added with defaults.
   show_minimap: true,      // the HUD's minimap
   show_waypoints: true,    // waypoints in the world and on the minimap
   show_profiler: false,    // the frame profiler
+  show_looked_at: true,    // the name of what you look at, and how a machine or wire is doing
   bindings: {              // the actions rebound; the rest are the defaults
     jump: "KeyV",          // a KeyCode name (either side's Shift, Ctrl, Alt
     use: "MouseMiddle",    // or Super is the Left one), MouseLeft, MouseRight,

@@ -563,7 +563,7 @@ handle is the machine's own **machine handle**, `m`: everything a
 | `m.active` | Whether it looks like it's working: in its `active_state`. A machine with less than half the power it needs isn't, though it works on some ticks. |
 | `m:set_active(on)` | Sets it working or not, which puts its block in its `active_state` (or back). A recipe machine, or one with `energy.use`, sets this itself every tick, over the script's. Returns whether it changed. |
 | `m.status` | What it last said it's doing, or nil. |
-| `m:set_status(text)` | Says what it's doing, such as `"Too dark"`, beside its name on its screen, if it has one (it has slots, tanks or `recipes`): one line, cut to 40 characters. It's kept, and saved, until it's set again; nil takes it back. Shown as well as what the engine says of a recipe machine. Returns whether it changed. |
+| `m:set_status(text)` | Says what it's doing, such as `"Too dark"`, beside its name on its screen, if it has one (it has slots, tanks or `recipes`), and at the top of the screen while a player looks at it: one line, cut to 40 characters. It's kept, and saved, until it's set again; nil takes it back. Shown as well as what the engine says of a recipe machine. Returns whether it changed. |
 
 **Energy** is in joules, rates in watts:
 

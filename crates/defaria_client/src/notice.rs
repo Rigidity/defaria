@@ -3,7 +3,9 @@
 //! [`ServerMessage::Notice`]). Anything queues one ([`NoticeQueue`]); each
 //! shows for [`NOTICE_TIME`] seconds, [`MAX_NOTICES`] at once at most,
 //! the rest waiting their turn. While a menu's open they're beside its
-//! frame, not over its title.
+//! frame, not over its title. They're in a column at the top of the
+//! screen ([`HudTop`]), which what the player looks at is in too
+//! (`looked_at`), under them, so neither covers the other.
 
 use std::collections::VecDeque;
 
@@ -70,7 +72,11 @@ impl NoticeQueue {
 #[reflect(Component)]
 pub struct Notice(pub f32);
 
-/// Where the notices go, at the top of the screen.
+/// The column in the middle of the top of the screen.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct HudTop;
+
+/// Where the notices go, first in it.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Notices;
 
@@ -78,27 +84,31 @@ pub struct Notices;
 const SIDE: f32 = 8.0;
 
 pub fn spawn_notices(mut commands: Commands) {
+    let column = Node {
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        row_gap: px(6),
+        ..default()
+    };
     commands.spawn((
-        Name::new("Notices"),
-        Notices,
+        Name::new("Top of the HUD"),
+        HudTop,
         Node {
             position_type: PositionType::Absolute,
             width: percent(100),
-            top: px(24),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            row_gap: px(6),
-            ..default()
+            top: px(12),
+            ..column.clone()
         },
         Pickable::IGNORE,
         // Over the screens.
         GlobalZIndex(2),
+        children![(Name::new("Notices"), Notices, column, Pickable::IGNORE)],
     ));
 }
 
 /// The notices are in the middle of the top, or while a menu's open, at the
 /// left of its frame.
-fn make_way(menus: Query<(), With<Framed>>, mut roots: Query<&mut Node, With<Notices>>) {
+fn make_way(menus: Query<(), With<Framed>>, mut roots: Query<&mut Node, With<HudTop>>) {
     let (left, width) = if menus.is_empty() {
         (px(0), percent(100))
     } else {
@@ -212,7 +222,7 @@ mod tests {
             .add_systems(Update, make_way);
         let right = |app: &mut App| {
             app.update();
-            let mut roots = app.world_mut().query_filtered::<&Node, With<Notices>>();
+            let mut roots = app.world_mut().query_filtered::<&Node, With<HudTop>>();
             let root = roots.single(app.world()).unwrap();
             (root.left, root.width)
         };

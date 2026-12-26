@@ -27,6 +27,7 @@ pub mod inventory_screen;
 pub mod item_target;
 pub mod journal;
 pub mod lighting;
+pub mod looked_at;
 pub mod machine_screen;
 pub mod map;
 pub mod menu;

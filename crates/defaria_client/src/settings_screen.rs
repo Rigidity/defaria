@@ -169,6 +169,7 @@ impl Group {
                         Choice::Size(InterfaceSize::Large),
                     ],
                 ),
+                Row::Switch(Switch::LookedAt),
                 Row::Switch(Switch::Minimap),
                 Row::Switch(Switch::Waypoints),
                 Row::Switch(Switch::Coordinates),
@@ -435,6 +436,8 @@ pub enum Switch {
     Minimap,
     /// Waypoints in the world and on the minimap (`map::markers`).
     Waypoints,
+    /// What the player looks at (`looked_at`).
+    LookedAt,
 }
 
 impl Switch {
@@ -450,6 +453,7 @@ impl Switch {
             Self::Direction => "Which way you face",
             Self::Minimap => "Minimap",
             Self::Waypoints => "Waypoints",
+            Self::LookedAt => "What you look at",
         }
     }
 
@@ -492,6 +496,7 @@ impl Switch {
             Self::Direction => &mut settings.show_direction,
             Self::Minimap => &mut settings.show_minimap,
             Self::Waypoints => &mut settings.show_waypoints,
+            Self::LookedAt => &mut settings.show_looked_at,
         }
     }
 }

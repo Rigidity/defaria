@@ -78,6 +78,26 @@ fn sharing_out_is_exact_and_within_caps() {
     }
 }
 
+/// What a machine moved is counted over the last second, whenever it was
+/// last on a network: ticks it wasn't are ticks nothing moved.
+#[test]
+fn what_a_machine_moved_is_the_last_seconds() {
+    let mut moved = EnergyMoved::default();
+    assert_eq!(moved.last_second(0), default());
+    for tick in 1..=50 {
+        moved.on(tick).got += 2;
+    }
+    assert_eq!(moved.last_second(50).got, 40);
+    // Off the network for five ticks, and then for good.
+    assert_eq!(moved.last_second(55).got, 30);
+    moved.on(56).got += 7;
+    assert_eq!(moved.last_second(56).got, 14 * 2 + 7);
+    assert_eq!(moved.last_second(75).got, 7);
+    assert_eq!(moved.last_second(76), default());
+    moved.on(500).got += 1;
+    assert_eq!(moved.last_second(500).got, 1);
+}
+
 /// More supply than demand: every consumer gets what it asked for, and
 /// producers give only that.
 #[test]
@@ -263,6 +283,13 @@ fn buffer(app: &App, pos: IVec3) -> EnergyBuffer {
     *app.world().get::<EnergyBuffer>(entity).unwrap()
 }
 
+/// What the machine at `pos` gave, got and needed in the last second.
+fn moved(app: &App, pos: IVec3) -> MachineEnergy {
+    let entity = app.world().resource::<BlockEntities>().get(pos).unwrap();
+    let now = app.world().resource::<NetworkClock>().ticks;
+    (app.world().get::<EnergyMoved>(entity).unwrap()).last_second(now)
+}
+
 fn charge(app: &mut App, pos: IVec3, stored: u64) {
     let entity = app.world().resource::<BlockEntities>().get(pos).unwrap();
     app.world_mut()
@@ -395,6 +422,21 @@ fn a_generator_lights_lamps_and_charges_a_battery() {
     assert_eq!(energy.limit, 1000);
     assert_eq!(energy.produced(), 1000);
     assert_eq!(energy.consumed(), 40);
+    assert_eq!((energy.carried(), energy.needed()), (1000, 40));
+    assert!(!energy.is_short());
+    // Its wires are all alike, so none of them is the weakest.
+    let id = app.world().resource::<Networks>().at(v(6, 4, 4)).unwrap();
+    assert!(
+        app.world().resource::<EnergyLimits>().0[&id]
+            .weakest
+            .is_empty()
+    );
+    assert_eq!(
+        (moved(&app, GENERATOR).given, moved(&app, BATTERY).got),
+        (1000, 960)
+    );
+    let lamp = moved(&app, v(5, 5, 4));
+    assert_eq!((lamp.got, lamp.needed, lamp.unmet), (20, 20, 0));
     assert!(
         buffer(&app, BATTERY).stored >= 1800,
         "{:?}",
@@ -427,6 +469,16 @@ fn a_thin_wire_limits_the_whole_network() {
     let energy = report(&app, v(3, 4, 4));
     assert_eq!(energy.limit, 170);
     assert_eq!(energy.consumed(), 170);
+    // It says so: the ten needed more, and which wire's to blame.
+    assert_eq!((energy.carried(), energy.needed()), (170, 200));
+    assert!(energy.is_short());
+    let id = app.world().resource::<Networks>().at(v(3, 4, 4)).unwrap();
+    let limits = app.world().resource::<EnergyLimits>();
+    assert_eq!(limits.0[&id].weakest, [v(7, 4, 4)]);
+    assert!(!moved(&app, v(3, 5, 4)).is_short());
+    let last = moved(&app, v(12, 5, 4));
+    assert!(last.is_short() && last.got < 20, "{last:?}");
+    assert_eq!((last.needed, last.given), (20, 0));
     // Short of power, the lamps it can light stay lit, tick after tick
     // (8 J a tick, 160 W), and the last ones wait, dark.
     for _ in 0..10 {

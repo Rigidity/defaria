@@ -32,6 +32,7 @@ pub mod hotbar;
 pub mod identity;
 pub mod inventory;
 pub mod light;
+pub mod looked_at;
 pub mod machine;
 pub mod mending;
 pub mod mining;

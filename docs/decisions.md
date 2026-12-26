@@ -24,6 +24,43 @@ if the table goes out of date, and a script's time told apart by mod.
 **When to revisit.** If a frame's time is often under the wrong name, or
 mods' scripts turn out to be what's slow.
 
+## What you look at is named by the client, and the server adds how it's doing (2026-12-26)
+
+**Context.** Nothing in the game said how a power line, a battery or a
+lamp was doing, and a starved furnace looks like a working one. The user
+asked for a panel naming whatever you look at, with what its block entity
+has to say, kept short.
+
+**Decision.** The client names what's under its own crosshair at once, from
+the content, and draws the panel (`defaria_client::looked_at`). For a
+machine or a wire the server says the rest (`LookedAt`,
+`defaria_server::server::looked_at`): at once when a player looks at
+another block, then at most four times a second and only as it changes, so
+nobody's client knows more of the world than the block it looks at. Power
+is counted over the last second for each line (`NetworkEnergy`) and each
+machine (`EnergyMoved`). A line or machine is *short* when it got less
+than it needed and what it held didn't make that up, which leaves out
+machines only filling their buffers. When a full line's wires differ, it
+says which wire holds it back and where; when they're all alike, none is
+to blame.
+
+**What's wrong with it.** The words, which numbers show and their order are
+the engine's, as on machine screens, so a mod can't hide a machine's
+secrets or name its own numbers but through its script's one line
+(`m:set_status`). What a machine's script spends (`m.energy:take`) isn't
+counted as needed, since the script never says what it wanted, so such a
+machine never says it's short. A machine on several lines tells of the
+first. Pipes and tubes are only named: their solvers don't count what
+moves in a second. The server answers players who turned the panel off
+too.
+
+**What should replace it.** Fluid and item networks counting what they
+move, and saying where it's stuck. For mods, a field of a block that hides
+the panel's lines or adds some, once a real machine needs one.
+
+**When to revisit.** With the readout for pipes and tubes, or when a mod
+wants to say more, or less, than this does.
+
 ## The star chart doesn't know where players have been (2026-12-25)
 
 **Context.** The pause menu shows the star system as a chart (#631), from
@@ -3591,8 +3628,8 @@ into big tiered machines, with burning out as a choice per network kind.
 Recipes (#115) that slow down rather than stop.
 
 **When to revisit.** When players build networks big enough that one
-thin wire is a surprise, when machine screens (#119) show power, or when
-power shows in frame times.
+thin wire is a surprise even though looking at the line says which it is,
+or when power shows in frame times.
 
 ## Machine slots limit both count and weight (2026-12-25)
 

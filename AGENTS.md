@@ -878,7 +878,8 @@ relative path.
   `NetworkTick::Solve`: moves energy between machines' `EnergyBuffer`s
   by their ports' roles, capped by the network's weakest wire, makes it
   in generators and uses it up in machines with `use`, and reports each
-  network's (`EnergyReport`).
+  network's (`EnergyReport`) and each machine's last second
+  (`EnergyMoved`).
   `crates/defaria_server/src/network/item.rs` is the item solver: tubes carry items, as
   entities (`network/item/transit.rs`), between machines' slot groups, round-robin, inputs before stores,
   through port filters, at the slowest tube's rate; and creative
@@ -930,6 +931,13 @@ relative path.
   from the Settings screen saves what was played.
   `crates/defaria_client/src/profiler.rs` is what's shown (`view.rs`,
   `graph.rs`), saving it, and the GPU's time (`gpu.rs`).
+- What the player looks at: `crates/defaria_client/src/looked_at.rs` is the
+  panel at the top of the screen (in `notice`'s `HudTop`, under the
+  notices): the block's icon and name, which the client knows, and lines
+  on how a machine or wire is doing (`lines`), from what the server sends
+  of it (`defaria_core::looked_at::LookedAt`,
+  `crates/defaria_server/src/server/looked_at.rs`). A new block entity
+  part worth seeing at a glance goes there too.
 - The map: `crates/defaria_client/src/map.rs` (and `map/`), the client's
   own, made from the chunks it's sent: `explore.rs` works out the columns
   near the player as their chunks come and change, `surface.rs` what's
