@@ -1633,7 +1633,7 @@ fn the_list_scrolls_to_what_is_being_made() {
     let item = content.saved_item_name(item).unwrap();
     run_more(
         &mut app,
-        &format!("put 64 70 89 fuel 9 charcoal\nput 64 70 89 input {count} {item}\nwait 10"),
+        &format!("put 64 70 89 fuel 9 log\nput 64 70 89 input {count} {item}\nwait 10"),
     );
     let (_, list, row) = last(&mut app);
     assert!(row.max.y <= list.max.y + 1.0, "{row:?} isn't in {list:?}");

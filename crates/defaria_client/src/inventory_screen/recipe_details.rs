@@ -60,8 +60,8 @@ impl Plugin for RecipeDetailsPlugin {
 }
 
 /// How tall the details are: a heading, three things it takes and the
-/// buttons.
-const HEIGHT: f32 = 184.0;
+/// buttons, or two things and the ways to make it.
+const HEIGHT: f32 = 194.0;
 /// Between one of the things it takes and the next.
 const ROW_GAP: f32 = 2.0;
 /// The icon of one of them.

@@ -1,0 +1,70 @@
+# Things with several recipes, each listed once: a torch in the crafting list,
+# copper ingots in the recipe book and a furnace, before and as it smelts them.
+camera 48.5 82.56 47.5 0 -20
+settle
+fill 38 80 36 58 80 56 stone
+fill 38 81 36 58 90 56 air
+fill 48 81 44 48 81 44 furnace[facing=south]
+give stick 9
+give leaves 3
+give charcoal 6
+give stone[ore=copper] 5
+give metal_dust[metal=copper] 5
+give ore_lump[metal=copper] 3
+give planks 140
+give wrench 1
+hotbar 1 stick
+hotbar 2 planks
+hotbar 3 wrench
+wait 5
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+wait 20
+hold KeyE 1
+wait 8
+cursor 735 142
+wait 2
+hold MouseLeft 1
+wait 2
+type torch
+wait 8
+cursor 655 192
+wait 2
+hold MouseLeft 1
+wait 8
+screenshot target/scenarios/recipe-ways/1-torch.png
+wait 1
+hold Escape 1
+wait 4
+hold KeyR 1
+wait 8
+cursor 400 142
+wait 2
+hold MouseLeft 1
+wait 2
+type copper ingot
+wait 8
+cursor 400 400
+wait 1
+scroll -40
+wait 6
+cursor 400 570
+wait 2
+hold MouseLeft 1
+wait 6
+screenshot target/scenarios/recipe-ways/2-book.png
+wait 1
+hold Escape 1
+wait 4
+hold Digit4 1
+wait 4
+hold MouseRight 1
+wait 10
+screenshot target/scenarios/recipe-ways/3-furnace.png
+wait 1
+put 48 81 44 fuel 3 charcoal
+put 48 81 44 input 3 metal_dust[metal=copper]
+wait 60
+screenshot target/scenarios/recipe-ways/4-smelting.png
+wait 2
