@@ -63,9 +63,9 @@ fill 33 101 11 33 101 11 powered_lamp
 wait 2
 put 10 100 12 fuel 8 coal
 put 11 100 13 fuel 8 coal
-put 15 100 11 input 5 ore_lump[metal=iron]
-put 20 100 13 input 20 ore_lump[metal=iron]
-wait 400
+put 15 100 11 input 10 ore_lump[metal=iron]
+put 20 100 13 input 40 ore_lump[metal=iron]
+wait 1500                                                 # the crusher's buffer fills first
 network 12 100 12
 network 30 101 11
 inspect MachineActive
