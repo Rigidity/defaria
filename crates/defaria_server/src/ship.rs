@@ -1,6 +1,5 @@
-//! Ships on launch pads: using a pad or a seat over one (right click,
-//! without Shift) opens the ship's screen on the player's client, which is
-//! sent what the ship adds up to (a [`ShipReport`]) as it changes.
+//! Ships on launch pads: using a pad's controls (right click, without
+//! Shift) opens the ship's screen on the player's client, which is sent what the ship adds up to (a [`ShipReport`]) as it changes.
 //!
 //! `defaria_core::ship` finds the ship; this weighs what's in it, which
 //! only the server knows: its machines' slots and tanks, and what its
@@ -41,7 +40,7 @@ impl Plugin for ShipPlugin {
 /// The ship screen a client has open.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct OpenShip {
-    /// The seat or pad it was opened on.
+    /// The controls it was opened on.
     pub(crate) pos: IVec3,
     last: Option<ShipReport>,
     /// Seconds until it's looked at again.
@@ -63,7 +62,7 @@ fn open_ship_screens(
         let Some(state) = voxels.get(hit.block) else {
             continue;
         };
-        if !content.shows_ship(state) {
+        if !content.is_launch_control(state) {
             continue;
         }
         // Used: nothing is placed against it.
@@ -100,7 +99,7 @@ fn send_ship_reports(
         }
         open.due = EVERY;
         let pos = open.pos;
-        if !(ships.voxels.get(pos)).is_some_and(|state| content.shows_ship(state)) {
+        if !(ships.voxels.get(pos)).is_some_and(|state| content.is_launch_control(state)) {
             connection.ship = None;
             connection.send(ServerMessage::CloseScreen);
             continue;
@@ -123,7 +122,7 @@ pub struct Ships<'w, 's> {
 }
 
 impl Ships<'_, '_> {
-    /// The ship on the pad at `pos`, or under the seat there, if `pilot`
+    /// The ship on the pad at `pos`, or whose controls are there, if `pilot`
     /// and whoever is in its cabin flew it.
     pub fn report(&self, content: &Content, pos: IVec3, pilot: Entity) -> ShipReport {
         let layout = find(content, pos, |pos| self.voxels.get(pos));
@@ -131,7 +130,7 @@ impl Ships<'_, '_> {
         if layout.blocks.is_empty() {
             return ShipReport {
                 problems,
-                stats: None,
+                ..default()
             };
         }
 
@@ -212,6 +211,7 @@ impl Ships<'_, '_> {
         ShipReport {
             problems,
             stats: Some(stats),
+            fuels: fuels.into_iter().map(str::to_owned).collect(),
         }
     }
 }

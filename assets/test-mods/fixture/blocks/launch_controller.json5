@@ -1,0 +1,11 @@
+// Shows what the ship on the launch pad it touches adds up to. See "Ships"
+// in docs/modding.md.
+{
+  name: "Launch Controller",
+  model: "cube",
+  textures: { all: "machine_side" },
+  launch_control: true,
+  hardness: 2,
+  weight: 4,
+  category: "machines",
+}

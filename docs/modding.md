@@ -1889,7 +1889,7 @@ A shape can't be made of it.
 
 ### Ships
 
-A ship is built of ordinary blocks on a launch pad. Two fields make the
+A ship is built of ordinary blocks on a launch pad. Three fields make the
 blocks it needs, and each planet says [where it is](#where-ships-go) for
 them. For now a pad only checks the ship on it: nothing launches yet.
 
@@ -1900,11 +1900,19 @@ and a ship is built in the space over it:
 launch_pad: {
   max_size: 16,     // the most blocks long and wide a pad can be, 1 to 32
   height: 16,       // how many blocks high a ship on it can be, 1 to 32
-  // The colours the ship is outlined in: around everything that would
-  // lift, and, seen through walls, around what's wrong with it.
+  // The colours the ship is outlined in: around its outside, and, seen
+  // through walls, around what's wrong with it.
   outline: { ship: "#7fe0ff", problem: "#ff6a4a" },
 },
 ```
+
+**`launch_control: true`** makes a block a pad's controls: using it (right
+click) opens the ship's screen. It works on the pad it touches: beside it, or
+a block up or down from there, corners too, so on ground the pad is sunk into
+or lies on. Touching two pads, it's the nearer one's. The pad itself opens
+nothing, so blocks are placed on it like on any other, and one block of
+controls does for a whole pad. They're never part of the ship. Neither pads
+nor their controls have block entities.
 
 **`ship`** gives a block a job on a ship, at least one of these:
 
@@ -1921,10 +1929,10 @@ ship: {
 ```
 
 `lift` and `burn` can come from the block's materials, as its `hardness`
-can (`{ base: 50, stat: "hardness", materials: { metal: 1 } }`). A seat or a
-`launch_pad` can't be a machine, a `launch_pad` can't have `ship`, and
-neither field works on a block with [shapes](#shapes). None of them shares
-its voxel with a slab.
+can (`{ base: 50, stat: "hardness", materials: { metal: 1 } }`). A
+`launch_pad` can't be a machine or have `ship`, a block with
+`launch_control` can't be any of those, and none of the three works on a
+block with [shapes](#shapes) or shares its voxel with a slab.
 
 - **The ship** is every block in the pad's space joined face to face to
   its one seat. Blocks that can't be mined, fluids and what placing a
@@ -1944,9 +1952,10 @@ its voxel with a slab.
 - **Fuel** is what its tanks hold of any fluid its thrusters burn. With
   several kinds of thruster, it burns their average, by lift.
 
-Using (right clicking) the pad or the seat opens the ship's screen, which
-says what's wrong in plain words, what the ship adds up to, and the fuel
-each planet takes and what's short. A ship that couldn't come straight
+The ship's screen says what's wrong in plain words, what the ship adds up
+to, how to add fuel if it's short, and the fuel each planet takes. The
+outline goes round the outside of the ship: what's in its cabin lifts too,
+but isn't outlined, and nor is a block with no collision, such as a torch. A ship that couldn't come straight
 back is only warned about.
 
 ### Scripts
@@ -4839,8 +4848,8 @@ items, though they're kept for when it's back.
 
 The trials there are now:
 
-- `ship`: the first ship (#489): a launch pad that finds the ship on it,
-  checks its cabin and shows what it adds up to. Nothing launches yet.
+- `ship`: the first ship (#489): a launch pad whose controller finds the
+  ship on it, checks its cabin and shows what it adds up to. Nothing launches yet.
   `/planet ship:yard` goes to a flat field with a row of sample ships, one
   ready to fly and four that aren't, and `/planet defaria:home` comes
   back. `ship:near` and `ship:far` are only somewhere for the screen to

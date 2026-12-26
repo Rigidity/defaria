@@ -88,12 +88,43 @@ fn a_ship_is_what_is_joined_to_its_seat() {
     assert!(ship.cabin.contains(&SEAT));
     let pad = ship.pad.unwrap();
     assert_eq!((pad.min, pad.max), (IVec3::Y, IVec3::new(4, 6, 4)));
-    // From the seat, and from any of the pad's blocks, it's the same ship.
-    for at in [SEAT, IVec3::new(4, 0, 3)] {
-        let again = blocks.find(at);
-        assert_eq!(sorted(again.blocks), sorted(ship.blocks.clone()));
-        assert_eq!(again.pad, ship.pad);
+    // From any of the pad's blocks, it's the same ship.
+    let again = blocks.find(IVec3::new(4, 0, 3));
+    assert_eq!(sorted(again.blocks), sorted(ship.blocks));
+    assert_eq!(again.pad, ship.pad);
+}
+
+/// A pad's controls find it from beside it, on the ground it's sunk in or
+/// lies on, and at its corners, but not a block away; and they're no part of
+/// the ship, though it reaches the pad's edge beside them.
+#[test]
+fn a_pads_controls_touch_it() {
+    let ship = boxed().ship();
+    let controls = block("launch_controller");
+    for at in [
+        [2, 0, 5],
+        [2, 1, 5],
+        [2, -1, 5],
+        [-1, 1, -1],
+        [5, 0, 4],
+        [3, -1, 3],
+    ] {
+        let mut blocks = boxed();
+        blocks.one(at, controls);
+        assert_eq!(blocks.find(at.into()), ship, "{at:?}");
     }
+    for at in [[2, 0, 6], [2, 2, 5], [6, 1, 5]] {
+        let mut blocks = boxed();
+        blocks.one(at, controls);
+        let problems = blocks.find(at.into()).problems;
+        assert_eq!(problems, [Problem::NoPad], "{at:?}");
+    }
+    // Beside two pads, the nearer one: its side before another's edge.
+    let mut blocks = boxed();
+    blocks.set([6, 1, 0], [7, 1, 1], block("launch_pad"));
+    blocks.one([5, 1, 1], controls);
+    let near = blocks.find(IVec3::new(5, 1, 1)).pad.unwrap();
+    assert_eq!(near.min, IVec3::new(6, 2, 0));
 }
 
 #[test]
@@ -155,9 +186,6 @@ fn a_ship_has_one_seat_over_a_pad() {
     assert_eq!(sorted(two.in_the_way), [[1, 2, 1], SEAT.to_array()]);
     blocks.set([1, 2, 1], [3, 3, 3], BlockState::AIR);
     assert_eq!(blocks.ship().problems, [Problem::NoSeat]);
-    let mut blocks = boxed();
-    blocks.set([0, 0, 0], [4, 0, 4], block("stone"));
-    assert_eq!(blocks.find(SEAT).problems, [Problem::NoPad]);
 }
 
 #[test]

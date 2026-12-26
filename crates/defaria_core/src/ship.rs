@@ -4,10 +4,11 @@
 //! and a planet's `space`); see "Ships" in `docs/modding.md`.
 //!
 //! - **The pad** is a level rectangle of one launch pad block, and its
-//!   space is the box over it, as high as the block says.
+//!   space is the box over it, as high as the block says. Its controls, a
+//!   block touching it, show the ship on it.
 //! - **The ship** is every block in that space joined face to face to its
-//!   one seat. Blocks nobody can mine and what placing a block replaces
-//!   (grass) never join. A block joined to it from outside the space
+//!   one seat. Blocks nobody can mine, what placing a block replaces
+//!   (grass) and a pad's controls never join. A block joined to it from outside the space
 //!   stops it, so a ship is never torn out of what it's part of.
 //! - **The cabin** is the air over the seat, closed in by the ship's own
 //!   blocks (the pad isn't one). Air passes between two voxels unless
@@ -22,14 +23,14 @@ use serde::{Deserialize, Serialize};
 
 use cabin::{Air, Gaps};
 
-use crate::content::{BlockState, Content, Direction, MAX_SHIP_SIZE, Planet};
+use crate::content::{BlockState, Content, Direction, Planet};
 
 mod cabin;
 
 /// Something that keeps a ship from flying anywhere.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Problem {
-    /// The seat isn't over a launch pad.
+    /// The controls don't touch a launch pad.
     NoPad,
     /// Part of the pad or its space isn't loaded.
     NotLoaded,
@@ -95,11 +96,12 @@ fn joins(content: &Content, state: BlockState) -> bool {
         && !content.state(state).is_fluid()
         && content.is_mineable(state)
         && content.launch_pad(state).is_none()
+        && !content.is_launch_control(state)
 }
 
 /// The ship on the launch pad that the voxel at `at` is part of, or that
-/// the seat at `at` is over, with `read` giving the world's blocks (`None`
-/// where it isn't loaded).
+/// it touches (as the pad's controls do), with `read` giving the world's
+/// blocks (`None` where it isn't loaded).
 pub fn find(
     content: &Content,
     at: IVec3,
@@ -125,9 +127,14 @@ fn find_pad(
     read: &mut impl FnMut(IVec3) -> Option<BlockState>,
 ) -> Result<Pad, Problem> {
     let mut start = None;
-    // The pad itself, or under the seat.
-    for down in 0..=MAX_SHIP_SIZE as i32 {
-        let pos = at - IVec3::Y * down;
+    // The pad itself, or the nearest touching it: a side before an edge,
+    // before a corner.
+    let mut near: Vec<IVec3> = (0..27)
+        .map(|i| unpack(i, IVec3::splat(3)) - IVec3::ONE)
+        .collect();
+    near.sort_by_key(|step| step.length_squared());
+    for step in near {
+        let pos = at + step;
         let state = read(pos).ok_or(Problem::NotLoaded)?;
         if let Some(pad) = content.launch_pad(state) {
             start = Some((pos, state, pad));
@@ -339,6 +346,8 @@ pub struct ShipReport {
     pub problems: Vec<Problem>,
     /// None if there's no ship to add up.
     pub stats: Option<ShipStats>,
+    /// The fluids its thrusters burn, by id.
+    pub fuels: Vec<String>,
 }
 
 /// A trip to another planet, for a ship as it is.

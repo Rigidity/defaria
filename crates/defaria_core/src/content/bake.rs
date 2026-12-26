@@ -375,6 +375,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             drops_unsupported: false,
             respawn: false,
             launch_pad: None,
+            launch_control: false,
             contact: None,
             script: None,
             support: None,

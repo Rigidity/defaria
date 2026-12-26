@@ -69,6 +69,7 @@ fn half_side(state: &State, block: &Block) -> Option<Direction> {
         && state.machine.is_none()
         && state.ship.is_none()
         && block.launch_pad.is_none()
+        && !block.launch_control
         && block.block_entity.is_none()
         && block.script.is_none()
         && block.connections.is_none()
@@ -165,6 +166,7 @@ pub(super) fn add_combined(content: &mut Content, errors: &mut Vec<String>) {
         drops_unsupported: false,
         respawn: false,
         launch_pad: None,
+        launch_control: false,
         contact: None,
         script: None,
         support: None,

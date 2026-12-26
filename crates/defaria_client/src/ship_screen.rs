@@ -1,5 +1,5 @@
-//! The ship's screen: using (right clicking) a launch pad, or a seat over
-//! one, shows what the ship there adds up to, before anything flies.
+//! The ship's screen: using (right clicking) a launch pad's controls shows
+//! what the ship on it adds up to, before anything flies.
 //!
 //! - It says what keeps the ship from flying, in plain words, first; then
 //!   its weight, lift, fuel and life support; then each planet ships go
@@ -13,8 +13,8 @@
 //!   it's to be seen, outlined (`ship_outline`), which a button turns off and
 //!   on. For the same reason the world isn't dimmed behind it. The minimap's
 //!   corner, under the panel, is hidden meanwhile.
-//! - E or Escape closes it, and it closes by itself when the pad or seat
-//!   goes, or the player does, to another planet.
+//! - E or Escape closes it, and it closes by itself when the controls
+//!   go, or the player does, to another planet.
 //! - Launching isn't built yet: its button does nothing, and the screen
 //!   says so.
 
@@ -71,7 +71,7 @@ impl Plugin for ShipScreenPlugin {
 #[reflect(Component)]
 #[require(UiScreen, Shown)]
 pub struct ShipScreen {
-    /// The seat or pad it was opened on.
+    /// The controls it was opened on.
     pub pos: IVec3,
 }
 
@@ -110,7 +110,7 @@ fn open_ship_screen(
             let mut screen = commands.entity(screen);
             screen.try_insert(Replaced).try_despawn();
         }
-        if content.shows_ship(state) {
+        if content.is_launch_control(state) {
             outline.show(pos);
             let key = actions.binding(Action::Inventory).label();
             let title = machine_name(&content, state);
@@ -406,8 +406,15 @@ pub fn lines(content: &Content, report: &ShipReport) -> Vec<Line> {
         // Nothing to burn fuel yet.
         return lines;
     }
-    lines.push(Line::Heading("Where it could go".into()));
     let trips = trips(content, stats);
+    let short = |trip: &Trip| matches!(trip.short, Some(Short::By(_)));
+    if stats.fuel_room > 0.0
+        && trips.iter().any(short)
+        && let Some(how) = how_to_fuel(content, &report.fuels)
+    {
+        lines.push(Line::Note(how, Tone::Warning));
+    }
+    lines.push(Line::Heading("Where it could go".into()));
     if trips.is_empty() {
         let nowhere = "No other planet can be reached from here by ship";
         lines.push(Line::Note(nowhere.into(), Tone::Dim));
@@ -468,6 +475,29 @@ fn stat_lines(stats: &ShipStats, gravity: f32) -> Vec<Line> {
         lines.push(Line::Note(words, Tone::Warning));
     }
     lines
+}
+
+/// How to put fuel in its tanks, which takes `fuels`, by id.
+fn how_to_fuel(content: &Content, fuels: &[String]) -> Option<String> {
+    let names: Vec<&str> = (fuels.iter())
+        .filter_map(|id| content.default_state(id))
+        .map(|state| content.block_of(state).name.as_str())
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    let fuel = names.join(" or ");
+    let bucket = (content.items.iter()).find(|item| item.fluid_capacity.is_some());
+    Some(match bucket {
+        Some(bucket) => format!(
+            "To add fuel: right click a tank on the ship with a {} of {fuel}, or pipe it in, \
+             then take the pipe away",
+            bucket.name
+        ),
+        None => {
+            format!("To add fuel: pipe {fuel} into a tank on the ship, then take the pipe away")
+        }
+    })
 }
 
 /// `lifts`: nothing but fuel is in the way. Until then, no trip reads as
@@ -537,7 +567,7 @@ fn trip_lines(stats: &ShipStats, trip: &Trip, lifts: bool) -> Vec<Line> {
 /// What to do about a problem.
 pub fn problem_words(problem: &Problem) -> String {
     match *problem {
-        Problem::NoPad => "There's no launch pad under this seat: build the ship on one".into(),
+        Problem::NoPad => "There's no launch pad touching this: lay one next to it".into(),
         Problem::NotLoaded => "It's too far away to check: come closer".into(),
         Problem::PadShape => "The pad isn't a full rectangle: fill it in".into(),
         Problem::PadTooBig(most) => {

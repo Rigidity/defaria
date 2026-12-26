@@ -276,7 +276,7 @@ pub enum ServerMessage {
     /// from it is checked against this. Not reliable: it's sent again as
     /// the player moves.
     Moved { tick: u32, motion: Motion },
-    /// Open the screen of the machine, ship's seat or launch pad at this
+    /// Open the screen of the machine or launch pad's controls at this
     /// voxel, in this state.
     OpenScreen { pos: IVec3, state: BlockState },
     /// What the machine whose screen is open holds, when it changes.
@@ -986,6 +986,7 @@ mod tests {
                     hull: 71.0,
                     ..default()
                 }),
+                fuels: vec!["fixture:water".into()],
             }),
             ServerMessage::CloseScreen,
             ServerMessage::LookedAt(None),

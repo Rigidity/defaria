@@ -233,7 +233,7 @@ pub fn open_machine_screen(
             let mut screen = commands.entity(screen);
             screen.try_insert(Replaced).try_despawn();
         }
-        if content.shows_ship(state) {
+        if content.is_launch_control(state) {
             // `ship_screen`'s.
             continue;
         }

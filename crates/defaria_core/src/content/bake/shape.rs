@@ -165,6 +165,7 @@ fn shaped(shape: &Def<BlockShapeDef>, block: &Def<BlockDef>) -> Result<Def<Block
         (base.respawn, "`respawn`"),
         (base.ship.is_some(), "`ship`"),
         (base.launch_pad.is_some(), "`launch_pad`"),
+        (base.launch_control, "`launch_control`"),
         (base.script.is_some(), "`script`"),
         (base.support.is_some(), "`support`"),
         (!base.parts.is_empty(), "`parts`"),

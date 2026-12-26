@@ -1,5 +1,5 @@
-//! What blocks do on a ship (a block's `ship`), and launch pads (its
-//! `launch_pad`): see "Ships" in `docs/modding.md`. Finding the ship on a
+//! What blocks do on a ship (a block's `ship`), and launch pads and their
+//! controls (its `launch_pad` and `launch_control`): see "Ships" in `docs/modding.md`. Finding the ship on a
 //! pad, and what its blocks add up to, are `crate::ship`.
 
 use bevy::prelude::*;
@@ -142,9 +142,9 @@ impl Content {
         self.block_of(state).launch_pad.as_ref()
     }
 
-    /// Whether using `state` shows what a ship adds up to.
-    pub fn shows_ship(&self, state: BlockState) -> bool {
-        self.is_ship_seat(state) || self.launch_pad(state).is_some()
+    /// Whether using `state` shows the ship on the launch pad beside it.
+    pub fn is_launch_control(&self, state: BlockState) -> bool {
+        self.block_of(state).launch_control
     }
 }
 
@@ -235,19 +235,27 @@ mod tests {
     }
 
     #[test]
-    fn a_seat_is_no_machine() {
-        let both = r#"{
-            model: "fixture:cube",
-            textures: { all: "fixture:stone" },
-            machine: { slots: { items: 1 } },
-            ship: { seat: true },
-        }"#;
-        let content = Content::from_mods(test_mods(&[("blocks/both.json5", both)]));
-        let errors = content.errors.join("\n");
-        assert!(
-            errors.contains("a ship's `seat` can't be a `machine`"),
-            "{errors}"
-        );
+    fn a_launch_pads_controls_do_nothing_else() {
+        for other in [
+            "machine: { slots: { items: 1 } }",
+            "ship: { seat: true }",
+            r##"launch_pad: { max_size: 5, height: 5, outline: { ship: "#fff", problem: "#f00" } }"##,
+        ] {
+            let both = format!(
+                r#"{{
+                    model: "fixture:cube",
+                    textures: {{ all: "fixture:stone" }},
+                    launch_control: true,
+                    {other},
+                }}"#
+            );
+            let content = Content::from_mods(test_mods(&[("blocks/both.json5", &both)]));
+            let errors = content.errors.join("\n");
+            assert!(
+                errors.contains("a block with `launch_control` can't be"),
+                "{other}: {errors}"
+            );
+        }
     }
 
     #[test]

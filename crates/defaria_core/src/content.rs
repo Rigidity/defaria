@@ -632,6 +632,8 @@ pub struct Block {
     pub respawn: bool,
     /// The ships built on it, if it's a launch pad.
     pub launch_pad: Option<LaunchPad>,
+    /// Whether using it shows the ship on the launch pad beside it.
+    pub launch_control: bool,
     /// What it does to a survival player in it or touching it.
     pub contact: Option<hazard::Contact>,
     /// The id of the script whose hooks run for it.
@@ -1577,14 +1579,14 @@ impl Content {
     /// Whether using `state` (right click, without Shift) is the block's,
     /// before what's in hand: a machine with a screen opens it, a
     /// gravestone gives back what it holds, a respawn block sets the
-    /// player's respawn point, and a ship's seat and its pad show what the
-    /// ship adds up to. (A scripted block's `on_use` is the
+    /// player's respawn point, and a launch pad's controls show what the
+    /// ship on it adds up to. (A scripted block's `on_use` is the
     /// scripts'.)
     pub fn opens_on_use(&self, state: BlockState) -> bool {
         self.machine(state).is_some_and(crate::machine::has_screen)
             || self.is_grave(state)
             || self.is_respawn(state)
-            || self.shows_ship(state)
+            || self.is_launch_control(state)
     }
 
     /// The block `state` is a state of.

@@ -24,6 +24,7 @@ fn report(stats: ShipStats) -> ShipReport {
     ShipReport {
         problems: stats.problems(1.0),
         stats: Some(stats),
+        fuels: vec!["fixture:water".into()],
     }
 }
 
@@ -91,6 +92,7 @@ fn what_it_lifts_is_by_the_planets_gravity() {
     let report = ShipReport {
         problems: stats.problems(content.gravity() as f32),
         stats: Some(stats),
+        ..default()
     };
     assert_eq!(report.problems, []);
     assert_eq!(
@@ -219,6 +221,52 @@ fn an_empty_ship_needs_fuel() {
     assert!(lines.contains(&note(loose, Tone::Warning)));
 }
 
+/// Short of fuel, with room for it: it says what to do with what.
+#[test]
+fn it_says_how_to_add_fuel() {
+    let how = |content: &Content, stats: ShipStats| {
+        lines(content, &report(stats))
+            .into_iter()
+            .find_map(|line| match line {
+                Line::Note(words, _) if words.starts_with("To add fuel") => Some(words),
+                _ => None,
+            })
+    };
+    let content = fixture();
+    let empty = ShipStats {
+        fuel: 0.0,
+        cargo: 0.0,
+        fuel_room: 16.0,
+        ..stats()
+    };
+    assert_eq!(
+        how(content, empty).unwrap(),
+        "To add fuel: right click a tank on the ship with a Bucket of Water, or pipe it in, \
+         then take the pipe away"
+    );
+    let mut no_buckets = content.clone();
+    for item in &mut no_buckets.items {
+        item.fluid_capacity = None;
+    }
+    let words = how(&no_buckets, empty).unwrap();
+    assert!(words.starts_with("To add fuel: pipe Water into a tank"));
+    // Full tanks or none need more tanks, and a ship with fuel for
+    // everywhere needs nothing.
+    let full = ShipStats {
+        fuel_room: 0.0,
+        ..empty
+    };
+    let plenty = ShipStats {
+        fuel: 1000.0,
+        fuel_room: 16.0,
+        ..stats()
+    };
+    assert_eq!(
+        [full, plenty].map(|stats| how(content, stats)),
+        [None, None]
+    );
+}
+
 /// No tank at all, or only one of something else.
 #[test]
 fn a_ship_with_no_tank_for_fuel_isnt_told_its_tanks_are_full() {
@@ -293,7 +341,7 @@ fn a_trip_no_fuel_covers_is_out_of_reach() {
 fn a_pad_with_no_ship_says_only_why() {
     let report = ShipReport {
         problems: vec![Problem::NoSeat],
-        stats: None,
+        ..default()
     };
     assert_eq!(
         lines(fixture(), &report),

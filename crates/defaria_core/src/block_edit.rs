@@ -819,8 +819,9 @@ mod tests {
         assert!(!claimed(&mut app, true));
     }
 
-    /// Using a launch pad or a seat shows the ship, so the client doesn't
-    /// predict a block placed against it, unless the player sneaks.
+    /// Using a launch pad's controls shows the ship, so the client doesn't
+    /// predict a block placed against them, unless the player sneaks. The
+    /// pad and the seat are built on like any block.
     #[test]
     fn a_ship_is_shown_not_placed_against() {
         use bevy::ecs::system::RunSystemOnce;
@@ -829,6 +830,7 @@ mod tests {
         let mut chunk = crate::world::Chunk::filled(BlockState::AIR);
         chunk.set(1, 1, 1, block("launch_pad"));
         chunk.set(3, 1, 1, block("ship_seat"));
+        chunk.set(5, 1, 1, block("launch_controller"));
         crate::testing::insert_chunk(&mut app, IVec3::ZERO, chunk);
         let stone = content.default_item("fixture:stone");
         let claimed = |app: &mut App, at: IVec3, sneak: bool| {
@@ -850,8 +852,9 @@ mod tests {
                 })
                 .unwrap()
         };
-        for at in [IVec3::ONE, IVec3::new(3, 1, 1)] {
-            assert!(claimed(&mut app, at, false));
+        for (x, shows) in [(1, false), (3, false), (5, true)] {
+            let at = IVec3::new(x, 1, 1);
+            assert_eq!(claimed(&mut app, at, false), shows);
             assert!(!claimed(&mut app, at, true));
         }
     }

@@ -3,10 +3,12 @@
 // cabin and no fuel; one with a crate of iron too heavy to lift; and one
 // with a wing reaching outside its pad's space. Each is 40 planks, 4 glass,
 // a seat, life support, a tank, thrusters and a crate, less what's missing.
+// Each pad's controller is on the ground at its south side.
 {
   key: {
     ".": "air",
     P: "ship:launch_pad",
+    c: "ship:launch_controller[facing=south]",
     "#": "defaria:planks[wood=defaria:oak]",
     G: "defaria:glass",
     T: "ship:thruster",
@@ -35,7 +37,7 @@
       ".........................................",
       ".........................................",
       ".........................................",
-      ".........................................",
+      "..c........c........c........c......c....",
       ".........................................",
     ],
     [

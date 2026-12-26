@@ -22,6 +22,8 @@ use crate::{
 
 /// The pad's lowest corner. The world's loaded around it.
 const PAD: IVec3 = IVec3::new(4, 31, 4);
+/// The pad's controls, beside it.
+const CONTROLS: IVec3 = IVec3::new(2, 0, 5);
 const SEAT: IVec3 = IVec3::new(2, 3, 2);
 const TANK: IVec3 = IVec3::new(2, 1, 2);
 const CRATE: IVec3 = IVec3::new(1, 3, 1);
@@ -63,6 +65,7 @@ fn app_with(content: &Content) -> App {
         fill([x, 1, 2], [x, 1, 2], block("thruster"));
     }
     blocks.push((TANK, VoxelBlock::One(block("tank"))));
+    blocks.push((CONTROLS, VoxelBlock::One(block("launch_controller"))));
     blocks.push((SEAT, VoxelBlock::One(block("ship_seat"))));
     blocks.push((CRATE, VoxelBlock::One(block("crate"))));
     blocks.push((IVec3::new(3, 3, 3), VoxelBlock::One(block("life_support"))));
@@ -103,7 +106,7 @@ fn spawn_player(app: &mut App, at: [f64; 3]) -> (Entity, ClientLink) {
 fn report(app: &mut App, pilot: Entity) -> ShipReport {
     app.world_mut()
         .run_system_once(move |content: Res<Content>, ships: Ships| {
-            ships.report(&content, PAD, pilot)
+            ships.report(&content, PAD + CONTROLS, pilot)
         })
         .unwrap()
 }
@@ -126,7 +129,11 @@ fn entity_at(app: &App, pos: IVec3) -> Entity {
 fn a_built_ship_adds_up() {
     let mut app = app();
     let (pilot, _client) = spawn_player(&mut app, [-0.5, 1.0, -0.5]);
-    let ShipReport { problems, stats } = report(&mut app, pilot);
+    let ShipReport {
+        problems,
+        stats,
+        fuels,
+    } = report(&mut app, pilot);
     let stats = stats.unwrap();
     assert_eq!(problems, []);
     // 100 of the box, less its 18 inside; the seat, the crate and life
@@ -136,6 +143,7 @@ fn a_built_ship_adds_up() {
     assert!((stats.hull - (82.0 * plank() + parts)).abs() < 1e-3);
     assert_eq!((stats.cargo, stats.carried), (0.0, 0.0));
     assert_eq!((stats.lift, stats.burn), (300.0, 0.01));
+    assert_eq!(fuels, ["fixture:water"]);
     assert_eq!((stats.fuel, stats.fuel_room), (0.0, 16.0));
     // What fuel would weigh, with none aboard.
     let water = fixture().state(block("water")).weight;
@@ -192,7 +200,7 @@ fn what_tanks_and_crates_hold_and_travellers_carry_is_weight() {
     let both = stats(&mut app, pilot);
     assert_eq!(both.travellers, 2);
     assert!((both.carried - 2.0 * load).abs() < 1e-3);
-    // From the seat, the pilot's the one inside, counted once.
+    // A pilot who's inside is counted once.
     let one = stats(&mut app, inside);
     assert_eq!(one.travellers, 1);
     assert!((one.carried - load).abs() < 1e-3);
@@ -354,7 +362,7 @@ fn screens(client: &mut ClientLink) -> Vec<ServerMessage> {
 }
 
 #[test]
-fn using_a_pad_or_a_seat_opens_the_same_report() {
+fn using_a_pads_controls_opens_its_report() {
     let mut app = app();
     app.insert_resource(TimeUpdateStrategy::ManualDuration(STEP));
     let claimed = |app: &App, player| {
@@ -362,25 +370,22 @@ fn using_a_pad_or_a_seat_opens_the_same_report() {
         action.pending().is_none()
     };
     let (pilot, mut client) = spawn_player(&mut app, [-0.5, 1.0, -0.5]);
-    use_block(&mut app, pilot, IVec3::ZERO, true);
-    assert_eq!(screens(&mut client), [], "with Shift, blocks are placed");
-    assert!(!claimed(&app, pilot));
-    let ship = report(&mut app, pilot);
-    for (pos, state) in [
-        (IVec3::ZERO, block("launch_pad")),
-        (SEAT, block("ship_seat")),
-    ] {
-        use_block(&mut app, pilot, pos, false);
-        assert!(claimed(&app, pilot), "or what's in hand is placed too");
-        let open = ServerMessage::OpenScreen {
-            pos: PAD + pos,
-            state,
-        };
-        assert_eq!(
-            screens(&mut client),
-            [open, ServerMessage::Ship(ship.clone())]
-        );
+    // Blocks are placed against the pad and the seat, and with Shift
+    // against the controls.
+    for (pos, sneak) in [(IVec3::ZERO, false), (SEAT, false), (CONTROLS, true)] {
+        use_block(&mut app, pilot, pos, sneak);
+        assert_eq!(screens(&mut client), [], "{pos}");
+        assert!(!claimed(&app, pilot), "{pos}");
     }
+    let ship = report(&mut app, pilot);
+    use_block(&mut app, pilot, CONTROLS, false);
+    assert!(claimed(&app, pilot), "or what's in hand is placed too");
+    let open = ServerMessage::OpenScreen {
+        pos: PAD + CONTROLS,
+        state: block("launch_controller"),
+    };
+    let first = [open, ServerMessage::Ship(ship.clone())];
+    assert_eq!(screens(&mut client), first);
     // Nothing changes, nothing's sent; something does, and it's sent once.
     let wait = |app: &mut App| (0..30).for_each(|_| app.update());
     wait(&mut app);
@@ -393,10 +398,22 @@ fn using_a_pad_or_a_seat_opens_the_same_report() {
     let loaded = report(&mut app, pilot);
     assert_ne!(loaded, ship);
     assert_eq!(screens(&mut client), [ServerMessage::Ship(loaded)]);
-    // The seat goes.
-    set(&mut app, &[(SEAT, VoxelBlock::One(BlockState::AIR))]);
+    // The controls go.
+    set(&mut app, &[(CONTROLS, VoxelBlock::One(BlockState::AIR))]);
     wait(&mut app);
     assert_eq!(screens(&mut client), [ServerMessage::CloseScreen]);
     let connection = app.world().get::<Connection>(pilot).unwrap();
     assert!(connection.ship.is_none());
+}
+
+/// Pads, their controls and seats keep nothing of their own: only what
+/// holds something does.
+#[test]
+fn a_pad_is_no_block_entity() {
+    let app = app();
+    let index = app.world().resource::<BlockEntities>();
+    for pos in [IVec3::ZERO, CONTROLS, SEAT] {
+        assert!(index.get(PAD + pos).is_none(), "{pos}");
+    }
+    assert!(index.get(PAD + TANK).is_some());
 }

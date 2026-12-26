@@ -1,0 +1,26 @@
+// Beside a launch pad, it shows what the ship there adds up to. One's
+// enough for a pad.
+{
+  name: "Launch Controller",
+  description: "Put it beside a launch pad, and use it to check the ship there",
+  properties: {
+    // Facing you: the opposite of the way you look.
+    facing: {
+      // South first, so its icon shows its front.
+      values: ["south", "north", "east", "west"],
+      place: { from: "look", values: { north: "south", south: "north", east: "west", west: "east" } },
+    },
+  },
+  model: "defaria:cube",
+  textures: { side: "defaria:machine_side", end: "defaria:machine_top", north: "launch_controller_front" },
+  variants: [
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+  ],
+  launch_control: true,
+  hardness: 2,
+  made_of: "defaria:iron",
+  weight: 4,
+  category: "defaria:machines",
+}

@@ -765,10 +765,15 @@ pub struct BlockDef {
     #[serde(default)]
     pub ship: Option<ShipPartDef>,
     /// It's a launch pad: a rectangle of it, level, is one pad, and a ship
-    /// is built in the space above it. Using it (right click, without
-    /// Shift) shows what the ship there adds up to.
+    /// is built in the space above it. A block with `launch_control` beside
+    /// it shows what the ship adds up to.
     #[serde(default)]
     pub launch_pad: Option<LaunchPadDef>,
+    /// Using it (right click, without Shift) shows what the ship on the
+    /// launch pad it touches adds up to: beside the pad, or a block up or
+    /// down from there, corners too. It's never part of a ship.
+    #[serde(default)]
+    pub launch_control: bool,
     /// What it does to a survival player in it or touching it: a fluid
     /// they're in, a block they stand on or press against. Lava burns.
     #[serde(default)]
@@ -1769,8 +1774,7 @@ pub struct StateDef {
 #[serde(deny_unknown_fields)]
 pub struct ShipPartDef {
     /// It's the seat a ship is flown from: a ship is what's joined to its
-    /// one seat, which must be in an enclosed cabin. Using it (right click,
-    /// without Shift) shows what the ship adds up to, as its pad does.
+    /// one seat, which must be in an enclosed cabin.
     #[serde(default)]
     pub seat: bool,
     /// It lifts the ship, burning fuel.

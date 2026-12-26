@@ -1174,16 +1174,16 @@ relative path.
   on a pad (`find`: what's joined to its seat, its cabin's air and the
   gaps in it, which `ship/cabin.rs` picks), and has what one adds up to
   (`ShipStats`) and the trips that allows (`trips`); what blocks do on
-  one, and pads, are
-  `crates/defaria_core/src/content/ship.rs` (a block's `ship` and
-  `launch_pad`), and where planets are is a planet's `space`.
-  `crates/defaria_server/src/ship.rs` opens its screen on using a pad or
-  a seat, weighs what's aboard (`Ships::report`) and sends it as it
+  one, and pads and their controls, are
+  `crates/defaria_core/src/content/ship.rs` (a block's `ship`,
+  `launch_pad` and `launch_control`), and where planets are is a planet's `space`.
+  `crates/defaria_server/src/ship.rs` opens its screen on using a pad's
+  controls, weighs what's aboard (`Ships::report`) and sends it as it
   changes (`ServerMessage::Ship`).
   `crates/defaria_client/src/ship_screen.rs` is the screen (a
   `frame::panel` at the side, not the frame, so the ship can be seen), and
-  `crates/defaria_client/src/ship_outline.rs` outlines the ship and,
-  through walls, what's wrong with it. Nothing launches yet.
+  `crates/defaria_client/src/ship_outline.rs` outlines the ship's
+  outside and, through walls, what's wrong with it. Nothing launches yet.
 - `crates/defaria_server/src/light.rs` (and `crates/defaria_server/src/light/`): block and sky light
   spreading; the levels (`Light`, `ChunkLight`) are
   `crates/defaria_core/src/light.rs`. `crates/defaria_server/src/light/sky.rs`

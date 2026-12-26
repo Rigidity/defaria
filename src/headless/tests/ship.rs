@@ -1,5 +1,5 @@
-//! Ships on launch pads through the whole game: building one, using its
-//! pad and seat, and what the screen says and outlines as it's built.
+//! Ships on launch pads through the whole game: building one, using the
+//! pad's controls, and what the screen says and outlines as it's built.
 
 use bevy::{
     ecs::system::RunSystemOnce,
@@ -28,6 +28,7 @@ use defaria_core::{
     settings::InterfaceSize,
     ship::{Problem, trips},
     use_action::Use,
+    world::Voxels,
 };
 use defaria_server::{ship::Ships, streaming::WorldSource};
 
@@ -36,14 +37,15 @@ use crate::headless::{Script, run_more, server, server_world, settle, test_game}
 /// A 5 by 5 pad in the air in front of the player, with a sealed ship on
 /// it: a box of planks on two thrusters and a tank, with a seat, life
 /// support and a crate inside, two thousand litres of fuel, and the player
-/// looking down at the pad's near edge.
+/// looking down at the pad's controls, beside its near edge.
 fn game() -> App {
-    let mut app = test_game(Script::parse("camera 64.5 72.5 93.5 0 -55\nwait 2").unwrap());
+    let mut app = test_game(Script::parse("camera 64.5 72.7 93.9 0 -80\nwait 2").unwrap());
     settle(&mut app);
     run_more(
         &mut app,
         "fill 58 66 80 70 80 95 air\n\
          fill 62 70 88 66 70 92 launch_pad\n\
+         fill 64 70 93 64 70 93 launch_controller\n\
          fill 62 72 88 66 75 92 planks\n\
          fill 63 73 89 65 74 91 air\n\
          fill 63 71 90 63 71 90 thruster\n\
@@ -101,7 +103,7 @@ fn corner_shown(app: &mut App) -> bool {
 }
 
 #[test]
-fn the_pad_shows_the_ship_as_it_is_built() {
+fn the_controls_show_the_ship_as_it_is_built() {
     let mut app = game();
     run_more(&mut app, "hold MouseRight 1\nwait 5");
     assert!(is_open(&mut app), "the screen didn't open");
@@ -145,8 +147,8 @@ fn the_pad_shows_the_ship_as_it_is_built() {
     run_more(&mut app, "put 63 73 89 items 20 stone\nwait 40");
     assert_ne!(weight(&mut app), before);
 
-    // The outline stays once it closes, until its pad goes; and the pad
-    // opens it again.
+    // The outline stays once it closes, until its controls go; and they
+    // open it again.
     run_more(&mut app, "hold KeyE 1\nwait 3");
     assert!(!is_open(&mut app));
     assert!(app.world().resource::<ShipOutline>().shown());
@@ -156,8 +158,65 @@ fn the_pad_shows_the_ship_as_it_is_built() {
     assert!(says(&mut app, "The ship"));
     run_more(&mut app, "hold Escape 1\nwait 3");
     assert!(!is_open(&mut app));
-    run_more(&mut app, "fill 62 70 88 66 70 92 air\nwait 40");
+    run_more(&mut app, "fill 64 70 93 64 70 93 air\nwait 40");
     assert!(!app.world().resource::<ShipOutline>().shown());
+}
+
+/// What's in the cabin isn't outlined, whatever it is: a torch in a corner,
+/// a crate, the seat.
+#[test]
+fn whats_inside_the_ship_isnt_outlined() {
+    let mut app = game();
+    run_more(&mut app, "hold MouseRight 1\nwait 40");
+    let lines = |app: &App| app.world().resource::<ShipOutline>().ship.lines.clone();
+    let before = lines(&app);
+    // Well inside the hull, a block thick.
+    let inside = |at: Vec3| {
+        at.cmpgt(Vec3::new(62.5, 72.5, 88.5)).all() && at.cmplt(Vec3::new(66.5, 75.5, 92.5)).all()
+    };
+    assert!(
+        before
+            .iter()
+            .all(|&(from, to)| !inside(from) && !inside(to))
+    );
+    run_more(&mut app, "fill 63 74 89 63 74 89 torch\nwait 40");
+    assert_eq!(says(&mut app, "Fix first"), false);
+    assert_eq!(lines(&app).len(), before.len());
+    // Nor is a torch on the outside of it.
+    run_more(&mut app, "fill 64 76 90 64 76 90 torch\nwait 40");
+    assert_eq!(lines(&app).len(), before.len());
+}
+
+/// Building on the pad and the seat takes no Shift: neither opens anything.
+#[test]
+fn blocks_are_placed_on_the_pad_and_the_seat() {
+    let mut app = game();
+    run_more(
+        &mut app,
+        "fill 62 71 88 66 76 92 air\nfill 64 71 90 64 71 90 ship_seat\nwait 2\n\
+         give 10 stone\nhotbar 1 stone\nwait 2",
+    );
+    let stone = |app: &mut App, at: IVec3| {
+        let world = server(app);
+        world
+            .run_system_once(move |content: Res<Content>, voxels: Voxels| {
+                voxels.get(at) == content.default_state("fixture:stone")
+            })
+            .unwrap()
+    };
+    run_more(
+        &mut app,
+        "camera 63.5 73.5 93.5 0 -45\nwait 2\nhold MouseRight 1\nwait 5",
+    );
+    assert!(!is_open(&mut app));
+    assert!(stone(&mut app, IVec3::new(63, 71, 91)));
+    // The side of the seat.
+    run_more(
+        &mut app,
+        "camera 64.5 73.5 93.5 0 -42\nwait 2\nhold MouseRight 1\nwait 5",
+    );
+    assert!(!is_open(&mut app));
+    assert!(stone(&mut app, IVec3::new(64, 71, 91)));
 }
 
 #[test]
@@ -174,30 +233,21 @@ fn a_ship_over_its_pads_limit_is_refused() {
     assert_eq!(outline.problems.lines.len(), 12);
 }
 
-/// From inside the cabin, the seat shows the same ship, and it's outlined
-/// until the player's far away. A crate opened after it is on its own.
+/// The outline stays until the player's far away, and a crate opened
+/// meanwhile is on its own.
 #[test]
-fn the_seat_shows_the_same_ship() {
+fn the_outline_stays_while_the_players_near() {
     let mut app = game();
-    // Standing by the crate, looking down at the seat.
+    run_more(&mut app, "hold MouseRight 1\nwait 5\nhold KeyE 1\nwait 3");
+    assert!(!is_open(&mut app));
     run_more(
         &mut app,
-        "camera 64.5 74.6 91.4 0 -60\nwait 2\nhold MouseRight 1\nwait 5",
-    );
-    assert!(is_open(&mut app));
-    let mut screens = app.world_mut().query::<&ShipScreen>();
-    let pos = screens.single(app.world()).unwrap().pos;
-    assert_eq!(pos, IVec3::new(64, 73, 90));
-    assert!(!says(&mut app, "Fix first"), "{:#?}", lines(&mut app));
-    assert!(!app.world().resource::<ShipOutline>().ship.lines.is_empty());
-
-    run_more(
-        &mut app,
-        "hold KeyE 1\nwait 3\ncamera 64.5 74.6 91.4 40 -40\nwait 2\nhold MouseRight 1\nwait 5",
+        "camera 64.5 74.6 91.4 40 -40\nwait 2\nhold MouseRight 1\nwait 5",
     );
     assert!(!is_open(&mut app));
     let mut machines = app.world_mut().query::<&MachineScreen>();
     assert_eq!(machines.iter(app.world()).count(), 1);
+    assert!(app.world().resource::<ShipOutline>().shown());
     run_more(&mut app, "hold KeyE 1\ncamera 64.5 74.6 160 0 0\nwait 40");
     assert!(!app.world().resource::<ShipOutline>().shown());
 }
@@ -207,7 +257,7 @@ fn the_seat_shows_the_same_ship() {
 #[test]
 fn a_ships_screen_and_a_machines_replace_each_other() {
     let mut app = game();
-    let (pad, crate_) = (IVec3::new(64, 70, 92), IVec3::new(63, 73, 89));
+    let (controls, crate_) = (IVec3::new(64, 70, 93), IVec3::new(63, 73, 89));
     let use_block = |app: &mut App, block: IVec3| {
         let using = Use {
             eyes: Transform::default(),
@@ -232,18 +282,18 @@ fn a_ships_screen_and_a_machines_replace_each_other() {
         let machines = machines.iter(app.world()).count();
         (is_open(app), machines)
     };
-    use_block(&mut app, pad);
+    use_block(&mut app, controls);
     use_block(&mut app, crate_);
     run_more(&mut app, "wait 5");
     assert_eq!(open(&mut app), (false, 1));
-    // Were the ship's still open on the server, its pad going would close
-    // the crate's.
-    run_more(&mut app, "fill 62 70 88 66 70 92 air\nwait 40");
+    // Were the ship's still open on the server, its controls going would
+    // close the crate's.
+    run_more(&mut app, "fill 64 70 93 64 70 93 air\nwait 40");
     assert_eq!(open(&mut app), (false, 1));
 
-    run_more(&mut app, "fill 62 70 88 66 70 92 launch_pad\nwait 2");
+    run_more(&mut app, "fill 64 70 93 64 70 93 launch_controller\nwait 2");
     use_block(&mut app, crate_);
-    use_block(&mut app, pad);
+    use_block(&mut app, controls);
     run_more(&mut app, "wait 5");
     assert_eq!(open(&mut app), (true, 0));
     run_more(&mut app, "fill 63 73 89 63 73 89 air\nwait 40");
@@ -262,13 +312,15 @@ fn going_to_another_planet_closes_the_screen() {
     assert!(!is_open(&mut app));
 }
 
-/// The screen closes when its pad goes.
+/// The screen closes when the controls go; without the pad, it says so.
 #[test]
-fn the_screen_closes_with_its_pad() {
+fn the_screen_closes_with_its_controls() {
     let mut app = game();
     run_more(&mut app, "hold MouseRight 1\nwait 5");
     assert!(is_open(&mut app));
     run_more(&mut app, "fill 62 70 88 66 70 92 air\nwait 40");
+    assert!(says(&mut app, "no launch pad touching this"));
+    run_more(&mut app, "fill 64 70 93 64 70 93 air\nwait 40");
     assert!(!is_open(&mut app));
 }
 
@@ -470,9 +522,12 @@ fn the_shipyards_ships_show_what_each_is_for() {
     let world = server(&mut app);
     let mut reports = (0..5).map(|i| {
         let pad = yard.min + IVec3::new(9 * i, 0, 2);
+        let controls = pad + IVec3::new(if i == 4 { 0 } else { 2 }, 1, 5);
         world
-            .run_system_once(move |content: Res<Content>, ships: Ships| {
-                let report = ships.report(&content, pad, pilot);
+            .run_system_once(move |content: Res<Content>, voxels: Voxels, ships: Ships| {
+                let state = voxels.get(controls).unwrap();
+                assert!(content.is_launch_control(state), "ship {i} has none");
+                let report = ships.report(&content, controls, pilot);
                 let flies = report.stats.is_some_and(|stats| {
                     trips(&content, &stats)
                         .iter()

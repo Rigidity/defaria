@@ -211,7 +211,8 @@ designer can still change.
 - *Blocks add up.* Weight, lift, fuel and life support are totals, so
   where a part goes doesn't matter, beyond the cabin having to be closed
   in. Nothing has to be piped or wired aboard.
-- *The parts are data* (`ship`, `launch_pad`, a planet's `space`). The
+- *The parts are data* (`ship`, `launch_pad`, `launch_control`, a planet's
+  `space`). The
   engine has the rule for what's joined, what closes a cabin and what a
   trip burns, with every number in it from a mod.
 - *Both sides find the ship.* The server finds it, weighs what only it
@@ -220,6 +221,14 @@ designer can still change.
   blocks, to outline it, rather than being sent every block. Both look
   again four times a second while they need to, rather than following each
   edit.
+- *A pad's controls are a block of their own*, beside it (since the designer
+  played it on 2026-12-26, and found that using the pad for the screen meant
+  holding Shift to build on it). The seat opens nothing either, for the same
+  reason, until it has a use of its own (#490).
+- *Only the ship's outside is outlined*, with what's closed in, or would be
+  once the cabin's gaps are filled, taken as part of it. Around each block
+  that lifts, the lines of what's inside showed through the hull's corners
+  and said nothing a player could use.
 - *The pilot is whoever has the screen open*, wherever they stand, so a
   ship can be checked from outside with the weight of its pilot's pack.
 - *The content is a trial*, the mod `ship` in `assets/trial-mods/`, which

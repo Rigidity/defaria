@@ -1,8 +1,9 @@
 // A level rectangle of these is a launch pad, and the ship is built on top
-// of it. 25 of them make the first ship's 5 by 5.
+// of it. 25 of them make the first ship's 5 by 5. A plain block to build on:
+// the Launch Controller beside it opens the ship's screen.
 {
   name: "Launch Pad",
-  description: "Lay a flat rectangle, build a ship on it, and use it to check the ship. Hold Shift to place blocks on it.",
+  description: "Lay a flat rectangle and build a ship on it. A Launch Controller beside it checks the ship.",
   model: "defaria:cube",
   textures: { all: "launch_pad" },
   launch_pad: {
