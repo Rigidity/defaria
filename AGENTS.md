@@ -109,8 +109,10 @@ Run them all with `cargo nextest run --workspace`, which is quicker than
   would run another worktree's code. Before the first build in a new
   worktree, run `scripts/seed-worktree-target.sh` to reuse compiled
   dependencies, on macOS or Linux. T3 Code runs it when it creates a
-  worktree. Nimis isn't set up to, so there, run it yourself. After changing
-  the script, run `scripts/test_seed_worktree_target.py`, which CI doesn't.
+  worktree, and so does Nimis on a computer where the project's setup script
+  is set (the README has the command). Anywhere else, or if there's no
+  `target/debug`, run it yourself. After changing the script, run
+  `scripts/test_seed_worktree_target.py`, which CI doesn't.
 - After adding, removing or updating a dependency (anything that changes
   `Cargo.lock`, or Bevy's features), run
   `scripts/seed-worktree-target.sh --save` yourself once `cargo quick-test` and
