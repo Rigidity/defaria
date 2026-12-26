@@ -11,7 +11,8 @@
 //! health flashes the screen for a moment, red unless the player's rules
 //! say otherwise (`health.flash`). A stat that `warns`
 //! (`content::StatWarns`) has its line pulse while it does, and flashes the
-//! screen in its colour as it starts to.
+//! screen in its colour as it starts to. How strongly is the player's
+//! `screen_flashes` setting.
 
 use std::f32::consts::TAU;
 
@@ -21,6 +22,7 @@ use crate::{
     hotbar_ui::{StatsPod, pod_line, pod_row},
     net::FromServer,
     readouts::show_line,
+    settings::PlayerSettings,
     ui::{Bar, UiTheme},
 };
 use defaria_core::{
@@ -45,7 +47,8 @@ pub struct StatsHudPlugin;
 
 impl Plugin for StatsHudPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<Stats>()
+        app.init_resource::<PlayerSettings>()
+            .register_type::<Stats>()
             .register_type::<StatBar>()
             .register_type::<ScreenFlash>()
             .add_systems(Startup, spawn_flash)
@@ -303,11 +306,16 @@ fn spawn_flash(mut commands: Commands) {
     ));
 }
 
-/// The colour fades as the flash runs out.
-fn fade_flash(time: Res<Time>, mut flashes: Query<(&mut ScreenFlash, &mut BackgroundColor)>) {
+/// The colour fades as the flash runs out, from as strong as the player's
+/// settings have it.
+fn fade_flash(
+    time: Res<Time>,
+    settings: Res<PlayerSettings>,
+    mut flashes: Query<(&mut ScreenFlash, &mut BackgroundColor)>,
+) {
     for (mut flash, mut color) in &mut flashes {
         flash.left = (flash.left - time.delta_secs()).max(0.0);
-        let alpha = FLASH_ALPHA * flash.left / FLASH_TIME;
+        let alpha = FLASH_ALPHA * settings.0.screen_flashes * flash.left / FLASH_TIME;
         color.set_if_neq(BackgroundColor(flash.color.with_alpha(alpha)));
     }
 }
@@ -389,6 +397,20 @@ mod tests {
         assert!((bar.fraction - 0.642).abs() < 1e-6);
         assert_eq!(text, "65");
         assert!(flash(&mut app) > 0.0);
+        // As strong as the player has it, down to nothing.
+        let alpha = |app: &mut App| {
+            let world = app.world_mut();
+            let mut flashes = world.query_filtered::<&BackgroundColor, With<ScreenFlash>>();
+            flashes.single(world).unwrap().0.alpha()
+        };
+        assert!(alpha(&mut app) > 0.0);
+        app.world_mut()
+            .resource_mut::<PlayerSettings>()
+            .0
+            .screen_flashes = 0.0;
+        app.update();
+        assert!(flash(&mut app) > 0.0);
+        assert_eq!(alpha(&mut app), 0.0);
         for _ in 0..10 {
             app.update();
         }

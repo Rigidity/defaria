@@ -5,7 +5,7 @@
 
 pub mod bindings;
 
-use std::{io, path::Path};
+use std::{io, ops::RangeInclusive, path::Path};
 
 use bevy::reflect::Reflect;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -26,6 +26,23 @@ pub struct Settings {
     pub volume: f32,
     /// How loud music is, 0 (none) to 1, on top of `volume`.
     pub music: f32,
+    /// How much of the world is seen, up and down, in degrees
+    /// ([`FIELDS_OF_VIEW`]).
+    pub field_of_view: f32,
+    /// How much of the widening of the view as the player sprints or flies
+    /// is shown, 0 (none) to 1.
+    pub speed_widening: f32,
+    /// How much of the view's sway as the player walks is shown, 0 (none)
+    /// to 1.
+    pub view_bob: f32,
+    /// How strongly the screen flashes as the player's hurt or a stat
+    /// warns, 0 (not at all) to 1.
+    pub screen_flashes: f32,
+    /// How far the view turns as the mouse moves, times the usual
+    /// ([`MOUSE_SENSITIVITIES`]).
+    pub mouse_sensitivity: f32,
+    /// Whether moving the mouse up looks down.
+    pub invert_mouse: bool,
     /// Levels of distant land drawn beyond the loaded chunks (see
     /// [`crate::far`]), 0 (none, the default) to [`crate::far::MAX_LEVELS`].
     pub distant_land: u8,
@@ -115,16 +132,26 @@ impl SortItems {
     pub const ALL: [Self; 3] = [Self::Kind, Self::Heaviest, Self::Newest];
 }
 
+/// The fields of view a player may pick, in degrees up and down.
+pub const FIELDS_OF_VIEW: RangeInclusive<f32> = 50.0..=110.0;
+/// The mouse sensitivities a player may pick, times the usual.
+pub const MOUSE_SENSITIVITIES: RangeInclusive<f32> = 0.1..=4.0;
 /// The render distances a player may pick, in chunks.
-pub const RENDER_DISTANCES: std::ops::RangeInclusive<i32> = 6..=48;
+pub const RENDER_DISTANCES: RangeInclusive<i32> = 6..=48;
 /// The simulation distances a player may pick, in chunks.
-pub const SIMULATION_DISTANCES: std::ops::RangeInclusive<i32> = 2..=32;
+pub const SIMULATION_DISTANCES: RangeInclusive<i32> = 2..=32;
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             volume: 0.8,
             music: 0.5,
+            field_of_view: 70.0,
+            speed_widening: 1.0,
+            view_bob: 1.0,
+            screen_flashes: 1.0,
+            mouse_sensitivity: 1.0,
+            invert_mouse: false,
             distant_land: 0,
             render_distance: crate::streaming::StreamingSettings::default().surface,
             simulation_distance: crate::streaming::StreamingSettings::default().simulation,
@@ -200,17 +227,28 @@ impl Settings {
         let render_distance = self
             .render_distance
             .clamp(*RENDER_DISTANCES.start(), *RENDER_DISTANCES.end());
-        let level = |value: f32, default: f32| {
+        let within = |value: f32, range: RangeInclusive<f32>, default: f32| {
             if value.is_finite() {
-                value.clamp(0.0, 1.0)
+                value.clamp(*range.start(), *range.end())
             } else {
                 default
             }
         };
+        let level = |value: f32, default: f32| within(value, 0.0..=1.0, default);
         let defaults = Self::default();
         Self {
             volume: level(self.volume, defaults.volume),
             music: level(self.music, defaults.music),
+            field_of_view: within(self.field_of_view, FIELDS_OF_VIEW, defaults.field_of_view),
+            speed_widening: level(self.speed_widening, defaults.speed_widening),
+            view_bob: level(self.view_bob, defaults.view_bob),
+            screen_flashes: level(self.screen_flashes, defaults.screen_flashes),
+            mouse_sensitivity: within(
+                self.mouse_sensitivity,
+                MOUSE_SENSITIVITIES,
+                defaults.mouse_sensitivity,
+            ),
+            invert_mouse: self.invert_mouse,
             distant_land: self.distant_land.min(crate::far::MAX_LEVELS),
             switch_tools: self.switch_tools,
             interface_size: self.interface_size,
@@ -246,6 +284,12 @@ mod tests {
         let mut quiet = Settings {
             volume: 0.25,
             music: 0.1,
+            field_of_view: 95.0,
+            speed_widening: 0.25,
+            view_bob: 0.0,
+            screen_flashes: 0.5,
+            mouse_sensitivity: 2.5,
+            invert_mouse: true,
             distant_land: 2,
             switch_tools: false,
             interface_size: InterfaceSize::Small,

@@ -5,15 +5,18 @@
 //! few tenths of a second. It's kept per physics step and
 //! drawn between steps, like the player's position.
 //!
-//! It scales the [`EyeView`]'s projection from [`FOV`], so it changes what
-//! the player sees but not what they aim at.
+//! It scales the [`EyeView`]'s projection from the player's `field_of_view`,
+//! by as much of the widening as their `speed_widening` says (both in
+//! `settings::Settings`), so it changes what the player sees but not what
+//! they aim at.
 
 use bevy::prelude::*;
 
-use crate::fly_camera::{EyeView, FOV};
+use crate::{fly_camera::EyeView, settings::PlayerSettings};
 use defaria_core::{
     feel::{FEEL, ease},
     player::{Player, PlayerMovement},
+    settings::Settings,
 };
 
 /// How much wider the view is while sprinting.
@@ -25,7 +28,8 @@ pub struct FovPlugin;
 
 impl Plugin for FovPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(give_the_player_a_widening)
+        app.init_resource::<PlayerSettings>()
+            .add_observer(give_the_player_a_widening)
             .add_systems(FixedUpdate, ease_widening.after(PlayerMovement))
             .add_systems(
                 RunFixedMainLoop,
@@ -34,7 +38,7 @@ impl Plugin for FovPlugin {
     }
 }
 
-/// How much wider than [`FOV`] the view is, now and before the last
+/// How much wider than the player's field of view the view is, now and before the last
 /// physics step.
 #[derive(Component, Reflect, Debug, Clone, Copy)]
 #[reflect(Component)]
@@ -54,10 +58,11 @@ impl Default for Widening {
 
 impl Widening {
     /// The field of view in radians, `fraction` of the way through the
-    /// step after the last one.
-    pub fn fov(&self, fraction: f64) -> f32 {
+    /// step after the last one, as `settings` have it.
+    pub fn fov(&self, settings: &Settings, fraction: f64) -> f32 {
         let scale = self.previous_scale + (self.scale - self.previous_scale) * fraction;
-        FOV.to_radians() * scale as f32
+        let widening = (scale as f32 - 1.0) * settings.speed_widening;
+        settings.field_of_view.to_radians() * (1.0 + widening)
     }
 }
 
@@ -93,6 +98,7 @@ fn ease_widening(time: Res<Time>, mut players: Query<(&Player, &mut Widening)>) 
 /// physics steps.
 fn widen_the_view(
     time: Res<Time<Fixed>>,
+    settings: Res<PlayerSettings>,
     players: Query<&Widening>,
     parents: Query<&ChildOf>,
     mut views: Query<(Entity, &mut Projection), With<EyeView>>,
@@ -106,7 +112,7 @@ fn widen_the_view(
             continue;
         };
         if let Projection::Perspective(perspective) = &mut *projection {
-            let fov = widening.fov(fraction);
+            let fov = widening.fov(&settings.0, fraction);
             // Only on a change, so the camera isn't marked changed
             // every frame.
             if perspective.fov != fov {
@@ -119,7 +125,7 @@ fn widen_the_view(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fly_camera::give_the_player_a_camera;
+    use crate::fly_camera::{FOV, give_the_player_a_camera};
     use bevy::math::DVec3;
     use defaria_core::player::tests::{FRAME, app, floor, hold, run, spawn};
 
@@ -197,5 +203,37 @@ mod tests {
         assert_eq!(target(&player), SPRINT_WIDENING);
         player.flying = true;
         assert_eq!(target(&player), SPRINT_WIDENING * FLYING_WIDENING);
+    }
+
+    /// The player's field of view is where it widens from, by as much as
+    /// they've asked for, and changes at once with the setting.
+    #[test]
+    fn the_view_widens_as_the_settings_say() {
+        let (mut app, _, view) = setup();
+        let set = |app: &mut App, field_of_view: f32, speed_widening: f32| {
+            app.insert_resource(PlayerSettings(Settings {
+                field_of_view,
+                speed_widening,
+                ..default()
+            }));
+            app.update();
+            fov(app, view)
+        };
+        assert!((set(&mut app, 90.0, 1.0) - 90.0).abs() < 1e-3);
+        let wide = Widening {
+            scale: 1.2,
+            previous_scale: 1.2,
+        };
+        let widened = |speed_widening: f32| {
+            let settings = Settings {
+                field_of_view: 90.0,
+                speed_widening,
+                ..default()
+            };
+            wide.fov(&settings, 0.5).to_degrees()
+        };
+        assert!((widened(1.0) - 108.0).abs() < 1e-3);
+        assert!((widened(0.5) - 99.0).abs() < 1e-3);
+        assert!((widened(0.0) - 90.0).abs() < 1e-3);
     }
 }

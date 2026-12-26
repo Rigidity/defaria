@@ -519,6 +519,12 @@ next change. It has no format version: settings are added with defaults.
 {
   volume: 0.8,        // how loud everything is, 0 (silent) to 1
   music: 0.5,         // how loud music is, 0 (none) to 1, times `volume`
+  field_of_view: 70,  // degrees seen up and down, 50 to 110
+  speed_widening: 1,  // how much the view widens sprinting and flying, sways
+  view_bob: 1,        // walking, and flashes as you're hurt: each 0 (not at
+  screen_flashes: 1,  // all) to 1
+  mouse_sensitivity: 1,   // times the usual, 0.1 to 4
+  invert_mouse: false,    // moving the mouse up looks down
   distant_land: 0,    // levels of distant land past the loaded chunks,
                       // 0 (none) to 5, each reaching twice as far
   render_distance: 24,     // chunks out the land is loaded and drawn in full,
