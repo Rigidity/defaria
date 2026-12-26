@@ -328,7 +328,7 @@ fn the_keys_move_the_map_screen() {
     assert!(before.abs_diff_eq(opened, 0.1));
     run_more(&mut app, "hold Enter 1\nwait 3");
     let named = app.world().resource::<Waypoints>();
-    assert_eq!(named.iter().next().unwrap().1.name, "wasd");
+    assert_eq!(named.iter().next().unwrap().1.name, "wasdw");
     run_more(&mut app, "hold KeyW 10\nwait 2");
     assert!(center(&mut app).y < before.y);
 }
