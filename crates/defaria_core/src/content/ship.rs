@@ -1,6 +1,7 @@
 //! What blocks do on a ship (a block's `ship`), and launch pads and their
-//! controls (its `launch_pad` and `launch_control`): see "Ships" in `docs/modding.md`. Finding the ship on a
-//! pad, and what its blocks add up to, are `crate::ship`.
+//! controls (its `launch_pad` and `launch_control`): see "Ships" in
+//! `docs/modding.md`. Finding the ship on a pad, and what its blocks add up
+//! to, are `crate::ship`.
 
 use bevy::prelude::*;
 

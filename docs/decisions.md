@@ -212,9 +212,8 @@ designer can still change.
   where a part goes doesn't matter, beyond the cabin having to be closed
   in. Nothing has to be piped or wired aboard.
 - *The parts are data* (`ship`, `launch_pad`, `launch_control`, a planet's
-  `space`). The
-  engine has the rule for what's joined, what closes a cabin and what a
-  trip burns, with every number in it from a mod.
+  `space`). The engine has the rule for what's joined, what closes a cabin
+  and what a trip burns, with every number in it from a mod.
 - *Both sides find the ship.* The server finds it, weighs what only it
   knows (what crates and tanks hold, and what players carry) and sends a
   small report. The client finds it again, from its own copy of the
@@ -223,8 +222,8 @@ designer can still change.
   edit.
 - *A pad's controls are a block of their own*, beside it (since the designer
   played it on 2026-12-26, and found that using the pad for the screen meant
-  holding Shift to build on it). The seat opens nothing either, for the same
-  reason, until it has a use of its own (#490).
+  holding Shift to build on it). The seat opens nothing either, which is the
+  designer's call too.
 - *Only the ship's outside is outlined*, with what's closed in, or would be
   once the cabin's gaps are filled, taken as part of it. Around each block
   that lifts, the lines of what's inside showed through the hull's corners

@@ -101,9 +101,13 @@ pub struct Lines {
 }
 
 impl Lines {
-    /// Around these blocks.
-    fn around(blocks: &HashSet<IVec3>, color: Color) -> Self {
-        let lines = edges(blocks);
+    /// Around these blocks, with nothing below the height `floor`: what's
+    /// under them hides lines along their bottom.
+    fn around(blocks: &HashSet<IVec3>, floor: f32, color: Color) -> Self {
+        let mut lines = edges(blocks);
+        for (from, to) in &mut lines {
+            (from.y, to.y) = (from.y.max(floor), to.y.max(floor));
+        }
         let corners = corners(&lines);
         Self {
             color,
@@ -169,6 +173,8 @@ fn follow_ship(
         return;
     }
     let layout = find(&content, at, |pos| voxels.get(pos));
+    // Just over the pad's top.
+    let floor = layout.pad.map_or(f32::MIN, |pad| pad.min.y as f32 + OUT);
     let pad = layout.pad.and_then(|pad| content.launch_pad(pad.block));
     let (Some(ship), Some(problem)) = (
         pad.map(|pad| pad.ship_color),
@@ -182,9 +188,10 @@ fn follow_ship(
         (voxels.get(*pos)).is_some_and(|state| !content.state(state).collision.is_empty())
     };
     let hull = layout.blocks.iter().copied().filter(has_shape);
-    outline.ship = Lines::around(&outside(hull.chain(layout.gaps.iter().copied())), ship);
+    let shape = outside(hull.chain(layout.gaps.iter().copied()));
+    outline.ship = Lines::around(&shape, floor, ship);
     let wrong = [layout.gaps, layout.in_the_way].concat();
-    outline.problems = Lines::around(&wrong.into_iter().collect(), problem);
+    outline.problems = Lines::around(&wrong.into_iter().collect(), f32::MIN, problem);
 }
 
 fn draw_ship(
@@ -237,8 +244,9 @@ fn outside(blocks: impl Iterator<Item = IVec3>) -> HashSet<IVec3> {
 const OUT: f32 = 0.01;
 
 /// The edges of these blocks taken together, as whole voxels grown by
-/// [`OUT`] all round: a line for each voxel's length of them, ending
-/// exactly where those it meets do.
+/// [`OUT`] all round: a line for each voxel's length of them, ending where
+/// those it meets do. (But for the tiny steps, twice [`OUT`] long, where
+/// blocks touch only at a point.)
 fn edges(blocks: &HashSet<IVec3>) -> Vec<(Vec3, Vec3)> {
     let mut seen = HashSet::new();
     let mut lines = Vec::new();
@@ -437,6 +445,24 @@ mod tests {
         }
         // A block's eight, three pairs of lines at each.
         assert_eq!(corners(&edges_of(&[IVec3::ZERO])).len(), 24);
+    }
+
+    /// Standing on a pad, a ship's bottom edges are over it, not in it, and
+    /// still meet the lines up from them.
+    #[test]
+    fn lines_along_the_pad_are_over_it() {
+        let blocks: HashSet<IVec3> = filled(IVec3::Y, IVec3::new(2, 2, 1)).collect();
+        let pad = 1.0;
+        let sunk = Lines::around(&blocks, f32::MIN, Color::WHITE);
+        let ship = Lines::around(&blocks, pad + OUT, Color::WHITE);
+        let lowest = |lines: &Lines| {
+            let ends = lines.lines.iter().flat_map(|(from, to)| [from.y, to.y]);
+            ends.fold(f32::MAX, f32::min)
+        };
+        assert!(lowest(&sunk) < pad);
+        assert!(lowest(&ship) > pad);
+        assert_eq!(ship.lines.len(), sunk.lines.len());
+        assert_eq!(ship.corners.len(), sunk.corners.len());
     }
 
     /// What's inside a closed hull makes no lines, whichever corner it's in.

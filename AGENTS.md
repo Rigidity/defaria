@@ -1176,7 +1176,8 @@ relative path.
   (`ShipStats`) and the trips that allows (`trips`); what blocks do on
   one, and pads and their controls, are
   `crates/defaria_core/src/content/ship.rs` (a block's `ship`,
-  `launch_pad` and `launch_control`), and where planets are is a planet's `space`.
+  `launch_pad` and `launch_control`), and where planets are is a planet's
+  `space`.
   `crates/defaria_server/src/ship.rs` opens its screen on using a pad's
   controls, weighs what's aboard (`Ships::report`) and sends it as it
   changes (`ServerMessage::Ship`).

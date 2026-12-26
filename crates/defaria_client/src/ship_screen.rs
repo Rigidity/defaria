@@ -2,7 +2,8 @@
 //! what the ship on it adds up to, before anything flies.
 //!
 //! - It says what keeps the ship from flying, in plain words, first; then
-//!   its weight, lift, fuel and life support; then each planet ships go
+//!   its weight, lift, fuel and life support, with how to add fuel if more
+//!   would take it somewhere; then each planet ships go
 //!   to, nearest first, with the fuel it takes, what's short, and a
 //!   warning if the ship couldn't come straight back.
 //! - The server sends the ship's report as it changes (`ship::ShipReport`,
@@ -372,13 +373,17 @@ fn spawn_line(list: &mut ChildSpawnerCommands, theme: &UiTheme, line: Line, firs
     .insert(line);
 }
 
+/// Whether more fuel is all a trip takes.
+fn fuel_does(trip: &Trip) -> bool {
+    matches!(trip.short, Some(Short::By(_))) && trip.over.is_none()
+}
+
 /// Whether the ship flies, in a word or two.
 pub fn verdict(content: &Content, report: &ShipReport) -> (String, Tone) {
     let Some(stats) = report.stats.filter(|_| report.problems.is_empty()) else {
         return ("Can't fly".into(), Tone::Bad);
     };
     let trips = trips(content, &stats);
-    let fuel_does = |trip: &Trip| matches!(trip.short, Some(Short::By(_))) && trip.over.is_none();
     if trips.is_empty() {
         ("Nowhere to fly".into(), Tone::Warning)
     } else if trips.iter().any(|trip| trip.short.is_none()) {
@@ -410,9 +415,11 @@ pub fn lines(content: &Content, report: &ShipReport, sneak: &str) -> Vec<Line> {
         return lines;
     }
     let trips = trips(content, stats);
-    let short = |trip: &Trip| matches!(trip.short, Some(Short::By(_)));
+    // Fuel weighs too: it's no help to a ship that's too heavy.
+    let heavy = |problem: &Problem| matches!(problem, Problem::TooHeavy(_));
     if stats.fuel_room > 0.0
-        && trips.iter().any(short)
+        && !report.problems.iter().any(heavy)
+        && trips.iter().any(fuel_does)
         && let Some(how) = how_to_fuel(content, &report.fuels, sneak)
     {
         lines.push(Line::Note(how, Tone::Warning));
@@ -494,7 +501,8 @@ fn how_to_fuel(content: &Content, fuels: &[String], sneak: &str) -> Option<Strin
         .and_then(|item| content.item_name(item));
     Some(match bucket {
         Some(bucket) => format!(
-            "To add fuel: hold {sneak} and right click a tank on the ship with a {bucket} of {fuel}"
+            "To add fuel: stand by a tank on the ship, hold {sneak} and right click it with a \
+             {bucket} of {fuel}"
         ),
         None => {
             format!("To add fuel: pipe {fuel} into a tank on the ship, then take the pipe away")

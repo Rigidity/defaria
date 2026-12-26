@@ -244,7 +244,8 @@ fn it_says_how_to_add_fuel() {
     };
     assert_eq!(
         how(content, empty).unwrap(),
-        "To add fuel: hold Shift and right click a tank on the ship with a Bucket of Water"
+        "To add fuel: stand by a tank on the ship, hold Shift and right click it with a \
+         Bucket of Water"
     );
     let mut no_buckets = content.clone();
     for item in &mut no_buckets.items {
@@ -263,10 +264,19 @@ fn it_says_how_to_add_fuel() {
         fuel_room: 16.0,
         ..stats()
     };
-    assert_eq!(
-        [full, plenty].map(|stats| how(content, stats)),
-        [None, None]
-    );
+    // Nor does fuel help one that's too heavy, or that it'd make so.
+    let heavy = ShipStats {
+        hull: 400.0,
+        ..empty
+    };
+    let laden = ShipStats {
+        hull: 199.5,
+        ..empty
+    };
+    assert_eq!(laden.problems(1.0), []);
+    for stats in [full, plenty, heavy, laden] {
+        assert_eq!(how(content, stats), None, "{stats:?}");
+    }
 }
 
 /// No tank at all, or only one of something else.

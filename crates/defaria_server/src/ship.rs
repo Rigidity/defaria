@@ -1,5 +1,6 @@
 //! Ships on launch pads: using a pad's controls (right click, without
-//! Shift) opens the ship's screen on the player's client, which is sent what the ship adds up to (a [`ShipReport`]) as it changes.
+//! Shift) opens the ship's screen on the player's client, which is sent
+//! what the ship adds up to (a [`ShipReport`]) as it changes.
 //!
 //! `defaria_core::ship` finds the ship; this weighs what's in it, which
 //! only the server knows: its machines' slots and tanks, and what its

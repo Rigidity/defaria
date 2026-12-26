@@ -8,8 +8,9 @@
 //!   block touching it, show the ship on it.
 //! - **The ship** is every block in that space joined face to face to its
 //!   one seat. Blocks nobody can mine, what placing a block replaces
-//!   (grass) and a pad's controls never join. A block joined to it from outside the space
-//!   stops it, so a ship is never torn out of what it's part of.
+//!   (grass) and a pad's controls never join. A block joined to it from
+//!   outside the space stops it, so a ship is never torn out of what it's
+//!   part of.
 //! - **The cabin** is the air over the seat, closed in by the ship's own
 //!   blocks (the pad isn't one). Air passes between two voxels unless
 //!   either's block covers the side between them, so a slab closes only

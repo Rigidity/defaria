@@ -1953,10 +1953,12 @@ block with [shapes](#shapes) or shares its voxel with a slab.
   several kinds of thruster, it burns their average, by lift.
 
 The ship's screen says what's wrong in plain words, what the ship adds up
-to, how to add fuel if it's short, and the fuel each planet takes. The
-outline goes round the outside of the ship: what's in its cabin lifts too,
-but isn't outlined, and nor is a block with no collision, such as a torch. A ship that couldn't come straight
-back is only warned about.
+to, how to add fuel if it's short, and the fuel each planet takes. A ship
+that couldn't come straight back is only warned about.
+
+The outline goes round the outside of the ship. What's in a cabin that's
+closed, or would be with the outlined gaps filled, lifts too but isn't
+outlined, and nor is a block with no collision, such as a torch.
 
 ### Scripts
 
