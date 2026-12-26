@@ -433,7 +433,7 @@ fn shown_recipes(
     let recipes = hand_recipes(content, inventory, have, known, matches);
     // Each with its ways, and whether any can be made.
     let mut shown: Vec<(Offered, usize, bool)> = Vec::new();
-    for first in offered(recipes.iter().copied(), None) {
+    for first in offered(recipes.iter().copied(), picked) {
         if first.recipe.makes().is_none() {
             shown.push((first, 1, first.craftable));
             continue;
@@ -1503,6 +1503,25 @@ mod tests {
             let tile = shown.iter().find(|(entry, ..)| entry.recipe == picked);
             assert_eq!(tile.map(|(entry, ..)| entry.ways), Some(2));
         }
+        // Nor does it lose it when it can't be made at all, and what else
+        // its templates make can.
+        let mut birch = Inventory::new();
+        for item in ["log", "planks"] {
+            let item = content.item(&format!("fixture:{item}")).unwrap();
+            let item = item.state(&[("wood", "fixture:birch")]).unwrap();
+            birch.add(&content, ItemStack::new(item, 1));
+        }
+        let have = craftable_items(&birch);
+        let picked = "test:b[wood=fixture:oak]";
+        let filter = ListFilter::default();
+        let shown = shown_recipes(&content, &filter, &birch, &have, known, Some(picked));
+        let tiles: Vec<(&str, usize, bool)> = (shown.iter())
+            .map(|(entry, _, can_make)| (entry.recipe.as_str(), entry.ways, *can_make))
+            .collect();
+        assert!(tiles.contains(&(picked, 2, false)), "{tiles:?}");
+        assert!(tiles.contains(&("test:a[wood=fixture:birch]", 2, true)));
+        let recipe = content.recipe(picked).unwrap();
+        assert_eq!(hand_ways(&content, &birch, recipe, known).len(), 2);
     }
 
     /// A tile stays as what it's of becomes something the player can make.
