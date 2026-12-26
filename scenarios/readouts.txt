@@ -13,7 +13,7 @@ wait 1
 camera -40.5 101.6 52.5 180 0           # and south, on the other side
 hold Escape 1                           # the pause menu
 wait 3
-cursor 640 352                          # Settings
+cursor 100 259                          # Settings
 wait 2
 hold MouseLeft 1
 wait 3

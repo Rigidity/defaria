@@ -2083,6 +2083,38 @@ pub struct SkyDef {
     pub planets: Vec<SkyPlanetDef>,
 }
 
+/// `systems/<name>.json5`: a star and the orbits round it, which the pause
+/// menu shows as a chart while the player's on one of its planets.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct SystemDef {
+    /// The star's color, as `#rrggbb`.
+    pub star: String,
+    /// The orbits, the nearest the star first: 1 to 12.
+    pub orbits: Vec<OrbitDef>,
+}
+
+/// An orbit round a system's star, and what's on it.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct OrbitDef {
+    /// The planet on it (`planets/`), by id. None yet: the chart shows
+    /// somewhere nobody's been.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "planets"))]
+    pub planet: Option<String>,
+    /// How far round the star it's drawn, 0 to 1 clockwise from the right:
+    /// 0.25 is below the star, 0.5 left of it.
+    pub at: f64,
+    /// How big it's drawn, 0.5 to 2: 1 by default.
+    #[serde(default = "usual_size")]
+    pub size: f64,
+}
+
+fn usual_size() -> f64 {
+    1.0
+}
+
 /// Another planet in the sky.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]

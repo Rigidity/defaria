@@ -10,7 +10,10 @@ use bevy::{
     ui_widgets::{Activate, SliderRange, ValueChange, checkbox_self_update, slider_self_update},
 };
 
-use super::{ItemSlot, UiScreen, UiTheme, button, item_slot, slider, text_field, toggle, typing};
+use super::{
+    ItemSlot, UiScreen, UiTheme, button, item_slot, plain_button, slider, text_field, toggle,
+    typing,
+};
 use defaria_core::content::Content;
 
 pub struct GalleryPlugin;
@@ -93,6 +96,7 @@ fn spawn_gallery(commands: &mut Commands, theme: &UiTheme, content: &Content) {
                 panel.spawn(row()).with_children(|buttons| {
                     buttons.spawn(button(theme, "Button")).observe(count_clicks);
                     buttons.spawn((button(theme, "Disabled"), InteractionDisabled));
+                    buttons.spawn(plain_button(theme, "Plain"));
                 });
                 panel
                     .spawn(text_field(theme, 320.0, "Type here", 32))

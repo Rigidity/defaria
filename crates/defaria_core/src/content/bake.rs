@@ -167,6 +167,7 @@ use super::{
     schema::*,
     stat::bake_stat,
     support,
+    system::bake_system,
 };
 use block::add_block;
 pub(super) use block::check_some_tool;
@@ -218,6 +219,7 @@ struct Defs {
     features: Vec<Def<FeatureDef>>,
     biomes: Vec<Def<BiomeDef>>,
     planets: Vec<Def<PlanetDef>>,
+    systems: Vec<Def<SystemDef>>,
     kits: Vec<Def<KitDef>>,
     players: Vec<Def<PlayerDef>>,
     cracks: Vec<Def<CracksDef>>,
@@ -398,6 +400,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         structures: BTreeMap::new(),
         planets: Vec::new(),
         world_planet: 0,
+        systems: Vec::new(),
         crack_sets,
         cracks: Vec::new(),
         kits: BTreeMap::new(),
@@ -719,6 +722,13 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     }
     content.planets = shown;
     content.cracks = content.planets_cracks();
+    // After every planet that's left, which their orbits name.
+    for def in &defs.systems {
+        match bake_system(&def.id, &def.def, &def.namespace, &content) {
+            Ok(system) => content.systems.push(system),
+            Err(error) => report(&def.file, Err(error)),
+        }
+    }
     // Before quests, whose goals name them.
     bake_clues(
         (defs.clues.iter()).map(|def| {

@@ -19,7 +19,7 @@ screenshot target/scenarios/minimap/2-east.png
 wait 1
 hold Escape 1                      # the pause menu
 wait 3
-cursor 640 352                     # Settings
+cursor 100 259                     # Settings
 wait 2
 hold MouseLeft 1
 wait 3

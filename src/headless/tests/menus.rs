@@ -6,9 +6,10 @@ use defaria_client::{
     menu::{MenuPage, NameField, SeedField},
     pause::PauseMenu,
     session::{GameState, WorldsFolder},
+    star_chart::StarSky,
 };
 use defaria_core::{
-    content::block,
+    content::{Content, block},
     player::LocalPlayer,
     save::WorldFolder,
     testing::temp_folder,
@@ -104,7 +105,40 @@ fn escape_pauses_and_resumes() {
     assert_eq!(state(&app), GameState::Playing);
 }
 
-/// **Main menu** leaves the world for the main menu: the client keeps
+/// The words on screen.
+fn words(app: &mut App) -> Vec<String> {
+    let mut texts = app.world_mut().query::<&Text>();
+    texts.iter(app.world()).map(|text| text.0.clone()).collect()
+}
+
+/// The pause menu says where the player is and when, on the chart of the
+/// star system their planet's in, and its stars stay behind the settings.
+/// On a planet in no system there's no chart.
+#[test]
+fn the_pause_menu_charts_the_star_system() {
+    let (mut app, _) = game("menus-chart");
+    run_more(&mut app, "time set sunset\nwait 2\nhold Escape 1\nwait 3");
+    let said = words(&mut app);
+    let count_of = |text: &str| said.iter().filter(|said| *said == text).count();
+    assert_eq!(count_of("You are here"), 1);
+    assert_eq!(count_of("Not visited"), 2, "the orbits with no planet");
+    assert_eq!(count_of("Day 1, 18:00"), 1, "{said:?}");
+    assert_eq!(count::<StarSky>(&mut app), 1);
+
+    click(&mut app, "Settings");
+    assert_eq!(count::<PauseMenu>(&mut app), 0);
+    assert_eq!(count::<StarSky>(&mut app), 1);
+    run_more(&mut app, "hold Escape 1\nwait 2\nhold Escape 1\nwait 2");
+    assert_eq!(count::<StarSky>(&mut app), 0);
+
+    let mut content = app.world_mut().resource_mut::<Content>();
+    content.set_planet("fixture:pools").unwrap();
+    run_more(&mut app, "hold Escape 1\nwait 3");
+    assert_eq!(count::<PauseMenu>(&mut app), 1);
+    assert!(!words(&mut app).contains(&"You are here".to_string()));
+}
+
+/// **Save and leave** leaves the world for the main menu: the client keeps
 /// nothing of it, and its server goes. A new world, named and seeded on
 /// its screen, is created in the world list's folder and played; leaving
 /// it saves it, and playing it again from the list finds it as it was.
@@ -119,7 +153,7 @@ fn worlds_are_created_left_and_played_again() {
     let clicks = |app: &App| {
         (app.world().resource::<defaria_client::sound::SoundLog>()).count("fixture:click")
     };
-    click(&mut app, "Main menu");
+    click(&mut app, "Save and leave");
     assert_eq!(state(&app), GameState::Menu);
     let before = clicks(&app);
     assert_eq!(page(&mut app), Some(MenuPage::Main));
@@ -152,7 +186,7 @@ fn worlds_are_created_left_and_played_again() {
     run_more(&mut app, "fill 64 70 64 64 70 64 glass\nwait 2");
     run_more(&mut app, "hold MouseLeft 1\nwait 1\nhold Escape 1\nwait 2");
     assert_eq!(state(&app), GameState::Playing);
-    click(&mut app, "Main menu");
+    click(&mut app, "Save and leave");
     assert_eq!(state(&app), GameState::Menu);
 
     // Back in from the list: it's still there.
@@ -180,7 +214,7 @@ fn worlds_are_deleted_after_asking() {
         defaria_core::save::create_world(&worlds, name, 1, "fixture:home").unwrap();
     }
     run_more(&mut app, "hold Escape 1\nwait 2");
-    click(&mut app, "Main menu");
+    click(&mut app, "Save and leave");
     click(&mut app, "Singleplayer");
     // The current world (played from the temporary data folder) isn't in
     // this list: only these three.
@@ -212,9 +246,7 @@ fn worlds_are_deleted_after_asking() {
 
 /// Escape on a menu page leaves it open (its **Back** goes back), and a
 /// long world list scrolls rather than pushing its buttons off screen.
-/// (A second click right after **Main menu** lands on **Quit**, which
-/// ignores clicks for its first moments; a run can't tell that exit from
-/// its script's own end, so that's only exercised here.)
+/// A quick second click on a button does nothing on the page it opened.
 #[test]
 fn the_menus_stay_usable() {
     let (mut app, worlds) = game("menus-usable");
@@ -223,13 +255,13 @@ fn the_menus_stay_usable() {
             .unwrap();
     }
     run_more(&mut app, "hold Escape 1\nwait 2");
-    let main_menu = at(&mut app, "Main menu");
-    // Twice, quickly: the second lands on Quit.
+    // Twice, quickly.
+    let leave = at(&mut app, "Save and leave");
     run_more(
         &mut app,
         &format!(
             "cursor {} {}\nwait 1\nhold MouseLeft 1\nwait 2\nhold MouseLeft 1\nwait 3",
-            main_menu.x, main_menu.y
+            leave.x, leave.y
         ),
     );
     assert_eq!(page(&mut app), Some(MenuPage::Main));
