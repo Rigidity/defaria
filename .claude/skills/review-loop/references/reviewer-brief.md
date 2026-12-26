@@ -22,7 +22,7 @@ Your focus this round: <Correctness | Tests | Simplification and architecture | 
 
 Rules:
 - Don't edit files in the repo. Write scratch files, scenario scripts and screenshots to <scratch dir>/ (absolute paths; scenario screenshot paths are relative to the working directory otherwise).
-- Never open the game window: no `cargo run`, `cargo play`, `cargo shot` or `--screenshot`. To see the game, run `cargo headless <script>`; the script format is documented at the top of src/headless.rs.
+- Never open the game window: no `cargo run`, `cargo play`, `cargo play-optimized`, `cargo shot` or `--screenshot`. To see the game, run `cargo headless <script>`; the script format is documented at the top of src/headless.rs.
 - Don't run `cargo clean`, and don't add `--release` or `--no-default-features`; each builds a second copy of Bevy. Other reviewers are building in parallel and share the target directory: if cargo prints `Blocking waiting for file lock`, wait for it.
 - To check whether a test would catch a regression by breaking the code (a mutant), or to run the base for comparison, never edit the repo. Use a scratch worktree with its own target directory, seeded with a compiled Bevy so it doesn't spend 10 minutes building one:
   ```sh

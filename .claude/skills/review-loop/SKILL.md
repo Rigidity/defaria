@@ -15,7 +15,7 @@ The loop is: **scope and write the brief → implement → verify yourself → r
 
 These apply to you and to every reviewer:
 
-- **Never open the game window.** No `cargo run`, `cargo play`, `cargo shot` or `--screenshot`. Use `cargo headless <script>` to see the game. The user plays the windowed game themselves.
+- **Never open the game window.** No `cargo run`, `cargo play`, `cargo play-optimized`, `cargo shot` or `--screenshot`. Use `cargo headless <script>` to see the game. The user plays the windowed game themselves.
 - **Keep Bevy builds shared.** Don't run `cargo clean`, don't add `--release` or `--no-default-features` while iterating (each builds a second copy of Bevy), and don't change Bevy's version or features, `rust-toolchain.toml` or `[profile.*]` unless that's the task.
 - **One build at a time.** Every worktree of this project shares one target directory (set in the `.cargo/config.toml` above the worktrees). Parallel cargo commands wait on each other. If cargo prints `Blocking waiting for file lock`, wait; don't kill anything.
 - **Screenshots go to the scratchpad**, not the repo: scenario `screenshot` paths are relative to the working directory, so use absolute scratchpad paths.

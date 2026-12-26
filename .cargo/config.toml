@@ -1,6 +1,10 @@
 [alias]
-# Optimized build without dev features, for profiling / playtesting.
-play = "run --release --no-default-features"
+# Play the game: the ordinary dev build, sharing the one compiled Bevy.
+# Usage: cargo play [-- --mods FOLDER --data DIR]
+play = "run"
+# Optimized build without dev features, for profiling and for judging
+# performance or smoothness. Compiles its own Bevy, which takes many minutes.
+play-optimized = "run --release --no-default-features"
 # Shipping build: no dynamic linking, fat LTO, stripped.
 dist = "build --profile dist --no-default-features"
 # Render N frames, save a PNG, exit. Usage: cargo shot [path] (defaults below).

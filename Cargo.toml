@@ -115,7 +115,7 @@ defaria_server = { workspace = true, features = ["test-support"] }
 # share ONE compiled copy of Bevy. Different feature sets mean a second full
 # Bevy build, so every crate's `dev` turns on the same Bevy features (and
 # `cargo test -p <crate>` on its own builds the same Bevy as the rest). Only
-# `cargo dist` (see .cargo/config.toml) turns it off.
+# `cargo play-optimized` and `cargo dist` (see .cargo/config.toml) turn it off.
 # Never ship with it: dynamic linking needs libbevy_dylib next to the binary.
 default = ["dev"]
 dev = [

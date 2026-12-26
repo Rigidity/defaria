@@ -14,12 +14,14 @@ cargo run                    # dev build: dynamic linking, asset hot reload, BRP
 cargo test                   # headless tests
 cargo shot                   # render 60 frames, save target/screenshot.png, exit
 cargo headless <script>      # no window: play a scripted scenario (see scenarios/)
-cargo play                   # optimized build without dev features
+cargo play                   # play the dev build (the same as cargo run)
+cargo play-optimized         # optimized build without dev features, for judging performance
 cargo dist                   # shipping build (fat LTO, stripped, panic=abort)
 ```
 
 The `dev` feature is on by default so every cargo command shares one compiled
-Bevy. Only `cargo play` and `cargo dist` turn it off. Never ship a dev build.
+Bevy. Only `cargo play-optimized` and `cargo dist` turn it off. Never ship a
+dev build.
 
 ### Build performance notes
 

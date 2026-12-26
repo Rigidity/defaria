@@ -70,9 +70,9 @@ what should replace it.
 | Content editor, headless (a copy of the mods) | `cargo editor --headless <script> [--mods FOLDER]` |
 | Shipping build | `cargo dist` |
 
-`cargo run`, `cargo play` and `cargo shot` open the game window, and
-`cargo editor` without `--headless` the content editor's. They're for
-the user; see "Don't open the game window" below.
+`cargo run`, `cargo play`, `cargo play-optimized` and `cargo shot` open the
+game window, and `cargo editor` without `--headless` the content editor's.
+They're for the user; see "Don't open the game window" below.
 
 Before you finish, run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`
 and `cargo quick-test`, this one before pushing to `main` too. CI runs the
@@ -98,6 +98,10 @@ Run them all with `cargo nextest run --workspace`, which is quicker than
   reload, BRP) is on by default so every command shares one compiled Bevy.
   Don't add `--release` or `--no-default-features` while iterating; that builds
   a second copy of Bevy.
+- A build you prepare for the user to playtest is a dev build (`cargo build`,
+  which `cargo play` then runs), unless they're judging performance or
+  smoothness. Only then is it the optimized one that `cargo play-optimized`
+  runs (`cargo build --release --no-default-features`).
 - `[profile.ci]` (Bevy at opt-level 1, no debug info) is for CI only. Don't
   use `--profile ci` locally; it builds another copy of Bevy.
 - If cargo prints `Blocking waiting for file lock`, another build is using this
@@ -122,9 +126,9 @@ Run them all with `cargo nextest run --workspace`, which is quicker than
 ## Don't open the game window
 
 Don't launch the game window yourself: no `cargo run`, `cargo play`,
-`cargo shot` or `--screenshot` runs. The user plays the game and judges how it
-feels. Only open the window when the user explicitly asks. Use headless mode
-(below) to see the game instead.
+`cargo play-optimized`, `cargo shot` or `--screenshot` runs. The user plays
+the game and judges how it feels. Only open the window when the user
+explicitly asks. Use headless mode (below) to see the game instead.
 
 Likewise, leave the user's saved worlds alone: don't read, write or delete
 anything in `~/Library/Application Support/Defaria` (see
