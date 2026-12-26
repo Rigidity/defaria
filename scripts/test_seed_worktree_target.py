@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Exercise the worktree seed with tiny Cargo projects and no compilation."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().with_name("seed-worktree-target.sh")
+DEP = Path("debug/build/bevy/hash/out/library")
+
+
+def write(path, text=""):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+class Seed(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="seed test ")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.seed = self.root / "cache" / "seed"
+        self.source = self.root / "source" / "target"
+        self.target = self.root / "worktree" / "target"
+        for checkout in (self.source.parent, self.target.parent):
+            subprocess.run(["git", "init", "-q", checkout], check=True)
+            shutil.copyfile(SCRIPT.parents[1] / "rust-toolchain.toml", checkout / "rust-toolchain.toml")
+            write(checkout / "Cargo.toml", '[package]\nname = "defaria"\nversion = "0.1.0"\n')
+            write(checkout / "src/lib.rs")
+        write(self.source / "debug/.cargo-lock")
+        write(self.source / DEP, "original")
+        (self.source / DEP).chmod(0o755)
+        os.utime(self.source / DEP, (1600000000, 1600000000))
+
+    def invoke(self, save=False, fail=False, **overrides):
+        env = dict(os.environ)
+        for key in ("CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR", "GIT_DIR", "GIT_WORK_TREE"):
+            env.pop(key, None)
+        env["DEFARIA_TARGET_SEED"] = self.seed
+        env.update(overrides)
+        result = subprocess.run(
+            [SCRIPT, "--save"] if save else [SCRIPT],
+            cwd=self.source.parent if save else self.target.parent,
+            env=env, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode != 0, fail, result.stdout + result.stderr)
+
+    def test_save_merge_and_seed(self):
+        self.invoke()
+        self.assertFalse((self.target / "debug").exists())
+        write(self.source / "CACHEDIR.TAG")
+        write(self.source / "scenarios/shot.png")
+        for name in ("defaria", "build/defaria_core/out/test", "deps/libdefaria_client.rlib",
+                     "incremental/defaria_editor-123/part", ".fingerprint/defaria_server-123/lib"):
+            write(self.source / "debug" / name)
+        self.invoke(save=True)
+        self.assertFalse((self.seed / "scenarios").exists())
+        self.assertFalse(list(self.seed.rglob("*defaria*")))
+        write(self.seed / "debug/deps/older.rlib")
+        write(self.source / "debug/deps/newer.rlib")
+        self.invoke(save=True)
+        write(self.seed / "debug/deps/defaria-stale")
+        write(self.target / "scenarios/keep")
+        self.invoke()
+        for name in ("CACHEDIR.TAG", "debug/.cargo-lock", "debug/deps/older.rlib",
+                     "debug/deps/newer.rlib", "scenarios/keep"):
+            self.assertTrue((self.target / name).is_file(), name)
+        self.assertFalse(list(self.target.rglob("*defaria*")))
+        for root in (self.source, self.seed, self.target):
+            info = (root / DEP).stat()
+            self.assertEqual(info.st_nlink, 1)
+            self.assertEqual(info.st_mtime, 1600000000)
+            self.assertTrue(info.st_mode & 0o100)
+        write(self.target / DEP, "changed")
+        self.invoke()
+        self.assertEqual((self.target / DEP).read_text(), "changed")
+        self.assertEqual((self.seed / DEP).read_text(), "original")
+        self.assertEqual((self.source / DEP).read_text(), "original")
+
+    def test_plain_copy_without_clone_flags(self):
+        # A Linux cp without GNU extensions must still preserve timestamps.
+        tools = self.root / "bin"
+        write(tools / "uname", "#!/bin/sh\necho Linux\n")
+        write(tools / "cp", '#!/bin/sh\n[ "$1" = -Rp ] || exit 1\nexec /bin/cp "$@"\n')
+        for tool in tools.iterdir():
+            tool.chmod(0o755)
+        path = f"{tools}:{os.environ['PATH']}"
+        self.invoke(save=True, PATH=path)
+        self.invoke(PATH=path)
+        self.assertEqual((self.target / DEP).stat().st_mtime, 1600000000)
+        write(self.target / DEP, "changed")
+        self.assertEqual((self.seed / DEP).read_text(), "original")
+
+    def test_failed_copies_are_discarded(self):
+        self.invoke(save=True)
+        # Emulate a copy that runs out of space after creating debug/.
+        fake = self.root / "bin/cp"
+        write(fake, '#!/bin/sh\n[ "$2" = --version ] && exit 1\n'
+                    'for dest do :; done\nmkdir -p "$dest/debug"\nexit 1\n')
+        fake.chmod(0o755)
+        path = f"{fake.parent}:{os.environ['PATH']}"
+        self.invoke(fail=True, PATH=path)
+        self.invoke(save=True, fail=True, PATH=path)
+        self.assertFalse((self.target / "debug").exists())
+        self.assertFalse(list(self.root.rglob(".defaria-seed.*")))
+        self.assertEqual((self.seed / DEP).read_text(), "original")
+        self.invoke()
+        self.assertTrue((self.target / DEP).exists())
+
+    def test_reject_shared_directories_and_links(self):
+        self.invoke(fail=True, CARGO_TARGET_DIR=self.source)
+        self.invoke(fail=True, CARGO_BUILD_BUILD_DIR=self.source)
+        self.invoke(save=True, fail=True, DEFARIA_TARGET_SEED=self.source / "nested")
+        self.invoke(save=True)
+        (self.seed / "debug/deps").symlink_to(self.source / "debug")
+        self.invoke(fail=True)
+        self.assertFalse((self.target / "debug").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

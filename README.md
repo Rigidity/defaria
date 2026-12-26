@@ -27,7 +27,13 @@ Bevy. Only `cargo play` and `cargo dist` turn it off. Never ship a dev build.
   so debug builds run at near-release speed while edit-to-rebuild stays ~2s on an M3 Max.
 - macOS's default linker (ld-prime) is already as fast as lld/sold, so no linker override.
 - `tracing` max levels compile out `trace` logs in debug and everything below `warn` in release.
-- New git worktrees: `scripts/seed-worktree-target.sh` clones the main checkout's
-  `target/` with APFS copy-on-write, so the worktree doesn't rebuild Bevy from scratch.
+- To reuse Bevy in new worktrees on macOS or Linux, run
+  `scripts/seed-worktree-target.sh --save` after building and testing. Run
+  `scripts/seed-worktree-target.sh` in each fresh worktree before its first build.
+  Each gets a private `target/` with just the dependencies. APFS and Linux
+  filesystems with reflinks can share disk blocks until a file changes.
+  Otherwise budget a full copy per worktree and temporary space for another
+  copy when updating the seed. Set `DEFARIA_TARGET_SEED` to move the cache
+  from `~/.cache/cargo-targets/defaria-seed` to the worktrees' filesystem.
 - Not enabled (nightly-only, optional): `-Zshare-generics=y`, `-Zthreads=0`, and the
   Cranelift backend (Bevy's docs warn it can crash Bevy apps on macOS).

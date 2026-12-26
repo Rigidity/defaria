@@ -5,10 +5,9 @@
 #   scripts/seed-worktree-target.sh --save   make this worktree's target/ the seed
 #
 # The seed is a target directory holding only the dependencies (Bevy and
-# the rest), with none of the game crate's artifacts. Seeding clones it with
-# APFS copy-on-write (`cp -c`): it takes a few seconds, and disk blocks stay
-# shared until one side rewrites them. Without it a new worktree spends about
-# 10 minutes compiling Bevy.
+# the rest), with none of the game crates' artifacts. Copies use copy-on-write
+# where available. Otherwise allow disk space for a full copy per worktree
+# and another temporary copy when updating the seed.
 #
 # Each worktree needs its own target/. Cargo names the game's artifacts with
 # a hash that doesn't include the checkout's path, and decides they are fresh
@@ -37,16 +36,42 @@ seed=${DEFARIA_TARGET_SEED:-$HOME/.cache/cargo-targets/defaria-seed}
 here=$(git rev-parse --show-toplevel)
 target=$here/target
 
+# Both macOS cp -c and GNU cp --reflink=auto fall back to independent
+# copies. Keep Cargo's mtimes and modes even on that path. Never use links.
+clone_flag=
+case $(uname) in
+Darwin) clone_flag=-c ;;
+Linux)
+    if cp --reflink=auto --version >/dev/null 2>&1; then
+        clone_flag=--reflink=auto
+    fi
+    ;;
+esac
+
+copy() {
+    cp ${clone_flag:+"$clone_flag"} -Rp "$@"
+}
+
+# Don't follow a link into another checkout when updating or pruning a
+# copy. Check the staged tree before using it as a destination, too.
+check_links() {
+    link=$(find "$1" -type l -print -quit)
+    if [ -n "$link" ]; then
+        echo "seed-worktree-target: refusing symbolic link $link" >&2
+        exit 1
+    fi
+}
+
 # Every unit of the game crate (lib, bin, tests, build outputs) is named
 # `defaria…` or `libdefaria…` in a profile directory and its subdirectories.
-game_artifacts() {
+remove_game_artifacts() {
     for profile in "$1"/*/; do
         [ -e "$profile.cargo-lock" ] || continue
         for dir in "$profile" "$profile"build/ "$profile"deps/ \
             "$profile"incremental/ "$profile".fingerprint/; do
             [ -d "$dir" ] || continue
             find "$dir" -maxdepth 1 -mindepth 1 \
-                \( -name 'defaria*' -o -name 'libdefaria*' \)
+                \( -name 'defaria*' -o -name 'libdefaria*' \) -exec rm -rf {} +
         done
     done
 }
@@ -54,13 +79,24 @@ game_artifacts() {
 # The target directory cargo uses here must be target/, not one shared with
 # other checkouts through a parent .cargo/config.toml or CARGO_TARGET_DIR.
 check_target_dir() {
-    actual=$(cargo metadata --format-version 1 --no-deps |
-        python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
-    if [ "$actual" != "$target" ]; then
-        echo "seed-worktree-target: cargo builds into $actual, not $target." >&2
-        echo "  Remove the target-dir setting (or CARGO_TARGET_DIR) that shares it." >&2
-        exit 1
-    fi
+    cargo metadata --format-version 1 --no-deps | python3 -c '
+import json
+from pathlib import Path
+import sys
+
+metadata = json.load(sys.stdin)
+seed, target = map(Path, sys.argv[1:])
+for key in ("target_directory", "build_directory"):
+    actual = Path(metadata.get(key, target))
+    if actual != target:
+        sys.exit(f"seed-worktree-target: cargo {key} is {actual}, expected {target}. "
+                 "Remove the override that shares it.")
+if seed.is_symlink() or target.is_symlink():
+    sys.exit("seed-worktree-target: seed and target must not be symbolic links")
+seed, target = seed.resolve(), target.resolve()
+if seed == target or seed in target.parents or target in seed.parents:
+    sys.exit("seed-worktree-target: seed and target must be separate directories")
+' "$seed" "$target"
 }
 
 # Names each dylib binaries link against (those cargo puts at the top of a
@@ -76,9 +112,10 @@ own_dylibs() {
     [ "$(uname)" = Darwin ] || return 0
     for profile in "$target"/*/; do
         [ -e "$profile.cargo-lock" ] || continue
+        [ ! -L "${profile%/}" ] || continue
         for linked in "$profile"*.dylib; do
             [ -e "$linked" ] || continue
-            find "$profile" -name "$(basename "$linked")" \
+            find "$profile" -type f -name "$(basename "$linked")" \
                 -not -path '*/incremental/*'
         done
     done | while read -r lib; do
@@ -98,22 +135,35 @@ own_dylibs() {
     done
 }
 
+# Stage the copy on the destination filesystem. A failed copy (for example
+# when the disk fills up) must not leave a partial debug/ or replace a seed.
+stage_copy() {
+    mkdir -p "$1"
+    stage=$(mktemp -d "$1/.defaria-seed.XXXXXXXX")
+    new=$stage/new
+    trap 'if [ -d "$stage/old" ] && [ ! -e "$seed" ]; then
+        mv "$stage/old" "$seed" || exit 1
+    fi
+    rm -rf "$stage"' EXIT
+    if [ -d "$seed" ]; then
+        copy "$seed" "$new"
+        check_links "$new"
+    else
+        mkdir "$new"
+    fi
+}
+
 save() {
     if [ ! -d "$target" ]; then
         echo "seed-worktree-target: $target doesn't exist; build first" >&2
         exit 1
     fi
-    new=$seed.new.$$
-    rm -rf "$new"
-    if [ -d "$seed" ]; then
-        cp -cR "$seed" "$new"
-    else
-        mkdir -p "$new"
-    fi
-    [ -f "$target/CACHEDIR.TAG" ] && cp -c "$target/CACHEDIR.TAG" "$new/"
+    stage_copy "$(dirname "$seed")"
+    [ -f "$target/CACHEDIR.TAG" ] && copy "$target/CACHEDIR.TAG" "$new/"
     # Only profile directories: screenshots and scenario output stay behind.
     for profile in "$target"/*/; do
         [ -e "$profile.cargo-lock" ] || continue
+        [ ! -L "${profile%/}" ] || continue
         name=$(basename "$profile")
         mkdir -p "$new/$name"
         # Clone build/ one package at a time, so a large build/defaria is
@@ -126,25 +176,23 @@ save() {
             build)
                 mkdir -p "$new/$name/build"
                 for package in "$entry"/*; do
-                    case $(basename "$package") in
+                    [ -e "$package" ] || continue
+                    case ${package##*/} in
                     defaria*) ;;
-                    *) cp -cR "$package" "$new/$name/build/" ;;
+                    *) copy "$package" "$new/$name/build/" ;;
                     esac
                 done
                 ;;
-            *) cp -cR "$entry" "$new/$name/" ;;
+            *) copy "$entry" "$new/$name/" ;;
             esac
         done
     done
-    game_artifacts "$new" | while read -r path; do rm -rf "$path"; done
+    check_links "$new"
+    remove_game_artifacts "$new"
     if [ -d "$seed" ]; then
-        mv "$seed" "$seed.old.$$"
-        mv "$new" "$seed"
-        rm -rf "$seed.old.$$"
-    else
-        mkdir -p "$(dirname "$seed")"
-        mv "$new" "$seed"
+        mv "$seed" "$stage/old"
     fi
+    mv "$new" "$seed"
     echo "seed-worktree-target: added $target to the seed ($seed)"
 }
 
@@ -157,12 +205,18 @@ seed_here() {
     if [ -d "$target/debug" ]; then
         own_dylibs
         echo "seed-worktree-target: $target/debug already exists, skipping"
-        echo "  (its dylibs are named by their own paths)"
         exit 0
     fi
-    mkdir -p "$target"
-    cp -cR "$seed/" "$target"
-    game_artifacts "$target" | while read -r path; do rm -rf "$path"; done
+    stage_copy "$target"
+    remove_game_artifacts "$new"
+    # Cargo metadata or an earlier build may have created target/ already.
+    # Publish whole profiles only, leaving existing outputs untouched.
+    for entry in "$new"/*; do
+        [ -e "$entry" ] || continue
+        dest=$target/${entry##*/}
+        [ ! -e "$dest" ] && [ ! -L "$dest" ] || continue
+        mv "$entry" "$target/"
+    done
     own_dylibs
     echo "seed-worktree-target: seeded $target from $seed"
 }
