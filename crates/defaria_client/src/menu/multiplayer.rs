@@ -209,6 +209,7 @@ fn server_row(list: &mut ChildSpawnerCommands, theme: &UiTheme, server: SavedSer
             min_width: px(240),
             padding: UiRect::axes(px(theme.button_padding), px(theme.button_padding / 2.0)),
             border: UiRect::all(px(theme.slot_border)),
+            border_radius: BorderRadius::all(px(theme.panel_radius)),
             ..default()
         })
         .with_children(|entry| {

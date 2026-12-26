@@ -36,6 +36,7 @@ pub fn button_node(theme: &UiTheme) -> Node {
     Node {
         padding: UiRect::axes(px(theme.button_padding), px(theme.button_padding / 2.0)),
         border: UiRect::all(px(theme.slot_border)),
+        border_radius: BorderRadius::MAX,
         justify_content: JustifyContent::Center,
         align_items: AlignItems::Center,
         ..default()

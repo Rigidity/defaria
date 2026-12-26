@@ -88,9 +88,10 @@ fn hovering_a_slot_shows_its_name() {
     let mut slots = app
         .world_mut()
         .query::<(&Tooltip, &bevy::ui::UiGlobalTransform)>();
+    // The one in the list: the hotbar's has no room for the box under it.
     let at = slots
         .iter(app.world())
-        .find(|(tip, _)| tip.0 == "Stone")
+        .find(|(tip, at)| tip.0 == "Stone" && at.translation.y < 360.0)
         .unwrap()
         .1
         .translation;

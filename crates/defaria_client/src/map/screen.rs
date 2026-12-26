@@ -199,9 +199,10 @@ fn spawn_map_screen(commands: &mut Commands, theme: &UiTheme, view: MapView, arr
         });
 }
 
-fn drag_the_map(drag: On<PointerDrag>, mut views: Query<&mut MapView>) {
+fn drag_the_map(drag: On<PointerDrag>, scale: Res<UiScale>, mut views: Query<&mut MapView>) {
     if let Ok(mut view) = views.get_mut(drag.entity) {
-        let moved = drag.delta.as_dvec2() / f64::from(view.zoom);
+        // The drag is in the window's pixels, and the zoom in the UI's.
+        let moved = drag.delta.as_dvec2() / f64::from(scale.0 * view.zoom);
         view.center -= moved;
     }
 }

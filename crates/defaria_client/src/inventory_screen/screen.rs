@@ -136,7 +136,8 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool)
                 Node {
                     flex_direction: FlexDirection::Column,
                     padding: UiRect::all(px(theme.panel_padding)),
-                    border: UiRect::all(px(1)),
+                    border: UiRect::all(px(theme.panel_edge)),
+                    border_radius: BorderRadius::all(px(theme.panel_radius)),
                     row_gap: px(10),
                     ..default()
                 },

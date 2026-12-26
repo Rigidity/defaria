@@ -174,7 +174,8 @@ fn spawn_book(commands: &mut Commands, theme: &UiTheme, book: RecipeBook) {
                     flex_direction: FlexDirection::Column,
                     row_gap: px(8),
                     padding: UiRect::all(px(theme.panel_padding)),
-                    border: UiRect::all(px(1)),
+                    border: UiRect::all(px(theme.panel_edge)),
+                    border_radius: BorderRadius::all(px(theme.panel_radius)),
                     width: px(BOOK_WIDTH),
                     ..default()
                 },

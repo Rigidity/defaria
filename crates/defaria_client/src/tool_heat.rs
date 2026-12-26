@@ -113,6 +113,7 @@ fn spawn_bar(mut commands: Commands, theme: Res<UiTheme>) {
                     width: px(WIDTH + 2.0 * EDGE),
                     height: px(HEIGHT + 2.0 * EDGE),
                     border: UiRect::all(px(EDGE)),
+                    border_radius: BorderRadius::MAX,
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
@@ -124,6 +125,7 @@ fn spawn_bar(mut commands: Commands, theme: Res<UiTheme>) {
                     HeatFill,
                     Node {
                         height: percent(100),
+                        border_radius: BorderRadius::MAX,
                         ..default()
                     },
                     BackgroundColor(Color::NONE),

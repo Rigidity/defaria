@@ -269,7 +269,8 @@ pub fn spawn_journal(commands: &mut Commands, theme: &UiTheme) {
                 Node {
                     column_gap: px(theme.panel_padding),
                     padding: UiRect::all(px(theme.panel_padding)),
-                    border: UiRect::all(px(1)),
+                    border: UiRect::all(px(theme.panel_edge)),
+                    border_radius: BorderRadius::all(px(theme.panel_radius)),
                     height: px(PANEL_HEIGHT),
                     ..default()
                 },
@@ -375,6 +376,7 @@ fn clue_row(theme: &UiTheme, index: usize, title: &str) -> impl Bundle {
             column_gap: px(8),
             padding: UiRect::axes(px(6), px(3)),
             border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(theme.row_radius)),
             ..default()
         },
         BackgroundColor(Color::NONE),

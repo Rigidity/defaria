@@ -22,6 +22,28 @@ of the game doesn't look.
 **When to revisit.** When worlds are kept on shared folders, or synced between
 computers: two of those don't see each other's locks.
 
+## The interface's look and size are the engine's (2026-12-25)
+
+**Context.** The interface was redrawn in one look, Orbit: dark ink, thin
+lines, round slots with rings for what they hold (#631). It also stayed the
+same number of pixels on every screen, so it was tiny on a big one.
+
+**Decision.** Colours, corners and line widths are all in `UiTheme`
+(`crates/defaria_client/src/ui/theme.rs`), which every widget and screen
+reads, but it's a Rust constant, as it was. The interface grows with the
+window in half steps (`ui/scale.rs`), so that screens always have at least
+1280×720 of its pixels to lay out in, and the player may have it smaller.
+
+**What's wrong with it.** A mod can't change the look, though it's
+something a player sees, and belongs in data. At half steps the pixel
+font's strokes aren't all the same width.
+
+**What should replace it.** A theme in a mod's files, read into `UiTheme`,
+with the base game's holding what's in Rust now.
+
+**When to revisit.** Once every screen is in the new look, as the fields the
+theme needs are still changing until then (the last step of #631).
+
 ## The map is the client's own, of the land near the player (2026-12-25)
 
 **Context.** Players asked for a map, a minimap and waypoints. The world

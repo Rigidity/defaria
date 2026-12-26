@@ -97,12 +97,16 @@ pub fn scroll_panel(
                 // shrinks (filtering it, say).
                 Node {
                     width: px(theme.scrollbar_width),
+                    border_radius: BorderRadius::MAX,
                     ..default()
                 },
                 Visibility::Hidden,
                 BackgroundColor(theme.scrollbar_track),
                 children![(
-                    ScrollbarThumb::default(),
+                    ScrollbarThumb {
+                        border_radius: BorderRadius::MAX,
+                        ..default()
+                    },
                     BackgroundColor(theme.scrollbar_thumb),
                 )],
             ));

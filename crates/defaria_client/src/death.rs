@@ -85,7 +85,8 @@ pub fn spawn_death_screen(commands: &mut Commands, theme: &UiTheme, how: &str) {
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Stretch,
                     padding: UiRect::all(px(theme.panel_padding)),
-                    border: UiRect::all(px(1)),
+                    border: UiRect::all(px(theme.panel_edge)),
+                    border_radius: BorderRadius::all(px(theme.panel_radius)),
                     row_gap: px(10),
                     min_width: px(260),
                     ..default()

@@ -96,18 +96,20 @@ fn track_travel(drag: On<PointerDrag>, mut travel: ResMut<PointerTravel>) {
 #[derive(SystemParam)]
 pub struct UiPointer<'w, 's> {
     pointers: Query<'w, 's, (&'static PointerId, &'static PointerLocation)>,
+    scale: Option<Res<'w, UiScale>>,
 }
 
 impl UiPointer<'_, '_> {
-    /// Where the mouse is, in logical pixels of what it points at (the
-    /// window, or the headless runner's image). `None` before it first
-    /// moves.
+    /// Where the mouse is over what it points at (the window, or the
+    /// headless runner's image), in the UI's pixels, which are as many
+    /// logical ones as [`UiScale`] says: to place a node there. `None`
+    /// before it first moves.
     pub fn position(&self) -> Option<Vec2> {
         self.pointers
             .iter()
             .find(|(id, _)| id.is_mouse())
             .and_then(|(_, location)| location.location())
-            .map(|location| location.position)
+            .map(|location| location.position / self.scale.as_ref().map_or(1.0, |scale| scale.0))
     }
 }
 
