@@ -9,13 +9,14 @@
 use bevy::{picking::events::PointerClick, prelude::*};
 
 use super::{
-    MenuClick, MenuError, MenuPage, PlayWorld, ToPlay, capitalized, open_page, show_worlds, wrapped,
+    MenuClick, MenuError, MenuPage, PlayWorld, ToPlay, capitalized, list_node, open_page,
+    show_worlds, wrapped,
 };
-use crate::ui::{UiTheme, button, scroll_panel};
+use crate::{
+    frame::button_row,
+    ui::{UiTheme, button, scroll_panel},
+};
 
-/// How tall the list of mods' errors is at most, in logical pixels, before
-/// it scrolls, so the buttons under it are always on screen.
-const ERROR_LIST_HEIGHT: f32 = 200.0;
 /// How many of the errors the page lists: more are only in the log.
 const ERRORS_LISTED: usize = 50;
 
@@ -49,9 +50,10 @@ pub(super) fn refused_page(
         |panel, theme| {
             panel.spawn((RefusedText, wrapped(theme, capitalized(why))));
             panel.spawn(wrapped(theme, lost));
-            panel
-                .spawn((Name::new("Back"), button(theme, "Back")))
-                .observe(show_worlds);
+            button_row(panel, |row| {
+                row.spawn((Name::new("Back"), button(theme, "Back")))
+                    .observe(show_worlds);
+            });
         },
     );
 }
@@ -75,9 +77,10 @@ pub(super) fn unsaved_page(
                 theme,
                 "Some of what changed since it was last saved is lost.",
             ));
-            panel
-                .spawn((Name::new("Back"), button(theme, "Back")))
-                .observe(show_worlds);
+            button_row(panel, |row| {
+                row.spawn((Name::new("Back"), button(theme, "Back")))
+                    .observe(show_worlds);
+            });
         },
     );
 }
@@ -98,21 +101,21 @@ pub(super) fn mod_errors_page(
         MenuPage::ModErrors,
         "Some mods didn't load",
         |panel, theme| {
-            let list = Node {
-                flex_direction: FlexDirection::Column,
-                row_gap: px(10),
-                max_height: px(ERROR_LIST_HEIGHT),
-                flex_grow: 1.0,
-                ..default()
-            };
-            scroll_panel(panel, theme, list, 46.0, Name::new("Mod errors"), |list| {
-                for error in errors.iter().take(ERRORS_LISTED) {
-                    list.spawn(wrapped(theme, error));
-                }
-                if let Some(more @ 1..) = errors.len().checked_sub(ERRORS_LISTED) {
-                    list.spawn(wrapped(theme, format!("And {more} more, in the log.")));
-                }
-            });
+            scroll_panel(
+                panel,
+                theme,
+                list_node(),
+                46.0,
+                Name::new("Mod errors"),
+                |list| {
+                    for error in errors.iter().take(ERRORS_LISTED) {
+                        list.spawn(wrapped(theme, error));
+                    }
+                    if let Some(more @ 1..) = errors.len().checked_sub(ERRORS_LISTED) {
+                        list.spawn(wrapped(theme, format!("And {more} more, in the log.")));
+                    }
+                },
+            );
             panel.spawn(wrapped(
                 theme,
                 "What these define is missing, or shows as something plainer, until they load. \
@@ -120,18 +123,16 @@ pub(super) fn mod_errors_page(
                  is gone.",
             ));
             panel.spawn((MenuError, wrapped(theme, "")));
-            // Back first, where the cursor is likely to be after clicking a
-            // world, so a second click there doesn't play it.
-            panel
-                .spawn((Name::new("Back"), button(theme, "Back")))
-                .observe(show_worlds);
-            panel
-                .spawn((
+            button_row(panel, |row| {
+                row.spawn((Name::new("Back"), button(theme, "Back")))
+                    .observe(show_worlds);
+                row.spawn((
                     Name::new("Play anyway"),
                     world,
                     button(theme, "Play anyway"),
                 ))
                 .observe(play_anyway);
+            });
         },
     );
 }

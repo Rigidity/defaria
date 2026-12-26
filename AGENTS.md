@@ -767,7 +767,9 @@ relative path.
   player carries, always in the left one, is
   `inventory_screen::carried::carried`: sorted (the player's
   `sort_items` setting) and searched, with the picked item and its
-  buttons at the bottom. New menus use it too.
+  buttons at the bottom. New menus use it too. What needs less, such as
+  the main menu's pages and the death screen, goes in a `panel`, the
+  smaller one, with its buttons in a `button_row`.
 - `crates/defaria_client/src/input.rs` (and `input/`): the local player's
   keys and mouse as its intents: `movement` (WASD, jump, sneak, sprint,
   double-tap to fly, N to fly through blocks, into `Controls`), `using` (right click into a
@@ -1089,8 +1091,10 @@ relative path.
 - Star systems: `crates/defaria_core/src/content/system.rs` bakes
   `systems/` in a mod (a star, and which planets are on the orbits round
   it); `crates/defaria_client/src/star_chart.rs` draws the one the
-  player's in on the pause menu, over the far stars that the screens
-  opened from it have too, with two UI shaders
+  player's in beside the pause menu's list, and the last one played in
+  (at first, the first planet's) beside the main menu's
+  (`list_and_chart`), over the far stars that the pages opened from both
+  have too, with two UI shaders
   (`assets/shaders/star_chart.wesl` and `stars.wesl`).
 - Weather: `crates/defaria_core/src/weather.rs` is the world's
   `Weather` (how hard it's raining, and when that changes); a planet's

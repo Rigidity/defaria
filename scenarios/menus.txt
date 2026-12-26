@@ -14,23 +14,23 @@ hold MouseLeft 1
 wait 3
 screenshot target/scenarios/menus/1-main-menu.png
 wait 1
-cursor 640 328                     # Singleplayer: the (empty) world list
+cursor 100 204                     # Singleplayer: the (empty) world list
 wait 30
 hold MouseLeft 1
 wait 3
 screenshot target/scenarios/menus/2-no-worlds.png
 wait 1
-cursor 640 367                     # New world
+cursor 812 524                     # New world
 wait 30
 hold MouseLeft 1
 wait 3
-cursor 640 301                     # name it
+cursor 640 245                     # name it
 wait 30
 hold MouseLeft 1
 wait 1
 type Alps
 wait 1
-cursor 640 377                     # seed it
+cursor 640 321                     # seed it
 wait 30
 hold MouseLeft 1
 wait 1
@@ -38,7 +38,7 @@ type 42
 wait 2
 screenshot target/scenarios/menus/3-new-world.png
 wait 1
-cursor 640 433                     # Create, and play it
+cursor 830 524                     # Create, and play it
 wait 30
 hold MouseLeft 1
 wait 3
@@ -53,9 +53,15 @@ cursor 100 369
 wait 30
 hold MouseLeft 1
 wait 3
-cursor 640 328
+cursor 100 204
 wait 30
 hold MouseLeft 1
 wait 3
 screenshot target/scenarios/menus/5-world-list.png
+wait 1
+cursor 824 225                     # Delete, which asks first
+wait 30
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/menus/6-delete-world.png
 inspect MenuPage

@@ -6,7 +6,7 @@ use defaria_client::{
     menu::{MenuPage, NameField, SeedField},
     pause::PauseMenu,
     session::{GameState, WorldsFolder},
-    star_chart::StarSky,
+    star_chart::{StarChart, StarSky},
 };
 use defaria_core::{
     content::{Content, block},
@@ -136,6 +136,28 @@ fn the_pause_menu_charts_the_star_system() {
     run_more(&mut app, "hold Escape 1\nwait 3");
     assert_eq!(count::<PauseMenu>(&mut app), 1);
     assert!(!words(&mut app).contains(&"You are here".to_string()));
+}
+
+/// The main menu has the chart too, but says nothing on it of where the
+/// player is, who's nowhere yet. Its pages keep the stars, without the
+/// chart.
+#[test]
+fn the_main_menu_charts_the_system_with_nobody_in_it() {
+    let (mut app, _) = game("menus-main-chart");
+    run_more(&mut app, "hold Escape 1\nwait 3");
+    click(&mut app, "Save and leave");
+    assert_eq!(page(&mut app), Some(MenuPage::Main));
+    assert_eq!(count::<StarChart>(&mut app), 1);
+    assert_eq!(count::<StarSky>(&mut app), 1);
+    let said = words(&mut app);
+    for text in ["You are here", "Not visited"] {
+        assert!(!said.contains(&text.to_string()), "{said:?}");
+    }
+
+    click(&mut app, "Singleplayer");
+    assert_eq!(page(&mut app), Some(MenuPage::Worlds));
+    assert_eq!(count::<StarChart>(&mut app), 0);
+    assert_eq!(count::<StarSky>(&mut app), 1);
 }
 
 /// **Save and leave** leaves the world for the main menu: the client keeps

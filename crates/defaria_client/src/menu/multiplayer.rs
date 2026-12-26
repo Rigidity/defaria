@@ -20,14 +20,18 @@ use defaria_core::{
     server_list::{MAX_ADDRESS, MAX_NAME, SavedServer, ServerList},
 };
 
-use super::{MenuClick, MenuError, MenuPage, back_to_main, capitalized, open_page, wrapped};
+use super::{
+    FIELD_WIDTH, MenuClick, MenuError, MenuPage, back_to_main, capitalized, list_node, list_row,
+    open_page, wrapped,
+};
 use crate::{
     connecting::{
         CancelConnect, Connect, ConnectRequestSystems, ConnectStatus, ServerTarget,
         short_fingerprint,
     },
+    frame::button_row,
     session::GameState,
-    ui::{UiTheme, button, scroll_panel, text_field_holding, typing},
+    ui::{Prominent, UiTheme, button, scroll_panel, text_field_holding, typing},
 };
 
 pub struct MultiplayerMenuPlugin;
@@ -46,13 +50,6 @@ impl Plugin for MultiplayerMenuPlugin {
         );
     }
 }
-
-/// How tall the server list is at most, in logical pixels, before it
-/// scrolls: about five servers.
-const SERVER_LIST_HEIGHT: f32 = 300.0;
-
-/// How wide the server screens' fields are.
-const FIELD_WIDTH: f32 = 300.0;
 
 /// The server a list entry (or its **Edit**) is for.
 #[derive(Component, Debug, Clone)]
@@ -159,29 +156,25 @@ pub(super) fn servers_page(
                     TextColor(theme.text_dim),
                 ));
             }
-            if !servers.is_empty() {
-                let node = Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(10),
-                    max_height: px(SERVER_LIST_HEIGHT),
-                    flex_grow: 1.0,
-                    ..default()
-                };
-                scroll_panel(panel, theme, node, 62.0, Name::new("Server list"), |list| {
-                    for server in servers {
-                        server_row(list, theme, server);
+            let none = servers.is_empty();
+            let node = list_node();
+            scroll_panel(panel, theme, node, 62.0, Name::new("Server list"), |list| {
+                for server in servers {
+                    server_row(list, theme, server);
+                }
+            });
+            button_row(panel, |row| {
+                row.spawn((Name::new("Back"), button(theme, "Back")))
+                    .observe(back_to_main);
+                // Adding changes the file, which can't be read.
+                if list.is_ok() {
+                    let mut add = row.spawn((Name::new("Add server"), button(theme, "Add server")));
+                    add.observe(show_add_server);
+                    if none {
+                        add.insert(Prominent);
                     }
-                });
-            }
-            // Adding changes the file, which can't be read.
-            if list.is_ok() {
-                panel
-                    .spawn((Name::new("Add server"), button(theme, "Add server")))
-                    .observe(show_add_server);
-            }
-            panel
-                .spawn((Name::new("Back"), button(theme, "Back")))
-                .observe(back_to_main);
+                }
+            });
         },
     );
 }
@@ -190,46 +183,25 @@ pub(super) fn servers_page(
 /// **Edit**.
 fn server_row(list: &mut ChildSpawnerCommands, theme: &UiTheme, server: SavedServer) {
     let name = server.shown_name().to_string();
-    list.spawn(Node {
-        column_gap: px(8),
-        ..default()
-    })
-    .with_children(|row| {
-        row.spawn((
+    let entry = list_row(
+        list,
+        theme,
+        &name,
+        server.address.clone(),
+        (
             Name::new(format!("Server: {name}")),
             ServerEntry(server.clone()),
-            button(theme, name.clone()),
-        ))
-        // Two lines: the name, and the address under it, dim (a level
-        // down, so the button doesn't colour it as its label).
-        .insert(Node {
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::FlexStart,
-            flex_grow: 1.0,
-            min_width: px(240),
-            padding: UiRect::axes(px(theme.button_padding), px(theme.button_padding / 2.0)),
-            border: UiRect::all(px(theme.slot_border)),
-            border_radius: BorderRadius::all(px(theme.panel_radius)),
-            ..default()
-        })
-        .with_children(|entry| {
-            entry
-                .spawn((Node::default(), Pickable::IGNORE))
-                .with_child((
-                    Text::new(server.address.clone()),
-                    theme.text_font(),
-                    TextColor(theme.text_dim),
-                    Pickable::IGNORE,
-                ));
-        })
-        .observe(join_server);
-        row.spawn((
-            Name::new(format!("Edit: {name}")),
-            ServerEntry(server),
-            button(theme, "Edit"),
-        ))
-        .observe(show_edit_server);
-    });
+        ),
+        |row| {
+            row.spawn((
+                Name::new(format!("Edit: {name}")),
+                ServerEntry(server),
+                button(theme, "Edit"),
+            ))
+            .observe(show_edit_server);
+        },
+    );
+    list.commands().entity(entry).observe(join_server);
 }
 
 fn show_add_server(
@@ -296,24 +268,19 @@ fn server_form(
             text_field_holding(theme, FIELD_WIDTH, "host:port", MAX_ADDRESS, &address),
         ));
         panel.spawn((MenuError, wrapped(theme, "")));
-        match editing {
-            Some(_) => {
-                panel
-                    .spawn((Name::new("Save"), button(theme, "Save")))
-                    .observe(save_server);
-                panel
-                    .spawn((Name::new("Remove"), button(theme, "Remove")))
-                    .observe(remove_server);
-            }
-            None => {
-                panel
-                    .spawn((Name::new("Add"), button(theme, "Add")))
+        button_row(panel, |row| {
+            row.spawn((Name::new("Back"), button(theme, "Back")))
+                .observe(back_to_servers);
+            if editing.is_none() {
+                row.spawn((Name::new("Add"), Prominent, button(theme, "Add")))
                     .observe(add_server);
+                return;
             }
-        }
-        panel
-            .spawn((Name::new("Back"), button(theme, "Back")))
-            .observe(back_to_servers);
+            row.spawn((Name::new("Remove"), button(theme, "Remove")))
+                .observe(remove_server);
+            row.spawn((Name::new("Save"), Prominent, button(theme, "Save")))
+                .observe(save_server);
+        });
     });
     if let Some(server) = editing {
         commands
@@ -454,16 +421,16 @@ pub(super) fn status_page(
                 MenuPage::Connecting,
                 "Connecting",
                 |panel, theme| {
-                    panel.spawn(wrapped(theme, server.name.clone()));
                     panel.spawn((
-                        ConnectStepText,
-                        Text::new(step.describe()),
+                        Text::new(server.name.clone()),
                         theme.text_font(),
                         TextColor(theme.text),
                     ));
-                    panel
-                        .spawn((Name::new("Cancel"), button(theme, "Cancel")))
-                        .observe(cancel_connecting);
+                    panel.spawn((ConnectStepText, wrapped(theme, step.describe())));
+                    button_row(panel, |row| {
+                        row.spawn((Name::new("Cancel"), button(theme, "Cancel")))
+                            .observe(cancel_connecting);
+                    });
                 },
             );
             commands.entity(root).insert(StatusServer(server.clone()));
@@ -523,20 +490,25 @@ fn error_page(
                         ),
                     ),
                 ));
-                panel
-                    .spawn((
+            }
+            button_row(panel, |row| {
+                row.spawn((Name::new("Back"), button(theme, "Back")))
+                    .observe(back_to_servers);
+                if let Some(key) = new_key {
+                    row.spawn((
                         Name::new("Trust new key"),
                         TrustKey(key.to_string()),
                         button(theme, "Trust new key"),
                     ))
                     .observe(trust_new_key);
-            }
-            panel
-                .spawn((Name::new("Try again"), button(theme, "Try again")))
+                }
+                row.spawn((
+                    Name::new("Try again"),
+                    Prominent,
+                    button(theme, "Try again"),
+                ))
                 .observe(try_again);
-            panel
-                .spawn((Name::new("Back"), button(theme, "Back")))
-                .observe(back_to_servers);
+            });
         },
     );
     commands.entity(root).insert(StatusServer(server.clone()));

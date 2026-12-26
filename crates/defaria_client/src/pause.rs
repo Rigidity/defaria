@@ -30,16 +30,13 @@ use crate::{
     session::GameState,
     settings::PlayerSettings,
     settings_screen::spawn_settings_screen,
-    star_chart::{StarChart, star_sky},
+    star_chart::{StarChart, list_and_chart, list_title},
     ui::{
         UiScreen, UiTheme, plain_button, playing,
         screen::{CloseOnEscapeSystems, StaysOnEscape},
         typing,
     },
 };
-
-/// How wide the menu's list is; the chart has the rest.
-const LIST_WIDTH: f32 = 340.0;
 
 pub struct PausePlugin;
 
@@ -215,32 +212,9 @@ fn spawn_pause_menu(commands: &mut Commands, theme: &UiTheme, playing: &Playing)
             },
         ))
         .with_children(|root| {
-            root.spawn(star_sky(theme));
-            root.spawn((
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::FlexStart,
-                    width: px(LIST_WIDTH),
-                    height: percent(100),
-                    flex_shrink: 0.0,
-                    padding: UiRect::axes(px(48), px(64)),
-                    row_gap: px(4),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
-            .with_children(|list| pause_list(list, theme, playing.name(), leave_label));
-            root.spawn((
-                Node {
-                    flex_grow: 1.0,
-                    height: percent(100),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                Pickable::IGNORE,
-                children![(StarChart, Pickable::IGNORE)],
-            ));
+            list_and_chart(root, theme, StarChart { here: true }, |list| {
+                pause_list(list, theme, playing.name(), leave_label);
+            });
         });
 }
 
@@ -250,31 +224,7 @@ fn pause_list(
     name: Option<String>,
     leave_label: &'static str,
 ) {
-    list.spawn((
-        Text::new("Paused"),
-        TextFont {
-            font_size: (theme.big_font_size * 1.5).into(),
-            ..theme.big_font()
-        },
-        TextColor(theme.text),
-        TextLayout::no_wrap(),
-    ));
-    // Always there, so what's under it stays put.
-    list.spawn((
-        Node {
-            width: percent(100),
-            height: px(20),
-            margin: UiRect::bottom(px(28)),
-            // A long name's cut off.
-            overflow: Overflow::clip(),
-            ..default()
-        },
-        Pickable::IGNORE,
-        children![(
-            dim_label(theme, name.unwrap_or_default()),
-            TextLayout::no_wrap(),
-        )],
-    ));
+    list_title(list, theme, "Paused", name.unwrap_or_default());
     list.spawn((Name::new("Resume"), plain_button(theme, "Resume")))
         .observe(resume);
     list.spawn((Name::new("Settings"), plain_button(theme, "Settings")))
