@@ -513,31 +513,34 @@ fn open_file(
         let deleted = disk.is_none();
         let mut reload = false;
         let mut keep = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.colored_label(
-                ERROR,
-                if deleted {
-                    "Deleted on disk"
-                } else {
-                    "Changed on disk"
-                },
-            );
-            reload = ui
-                .button(if deleted {
-                    "Discard edits"
-                } else {
-                    "Reload from disk"
-                })
-                .on_hover_text("Discard your edits and use what's on disk")
-                .clicked();
-            keep = ui
-                .button(if deleted {
-                    "Keep and recreate"
-                } else {
-                    "Keep and save"
-                })
-                .on_hover_text("Replace the file on disk with your edits")
-                .clicked();
+        // A release after a rescan must not click a different action.
+        ui.push_id((&file, deleted), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    ERROR,
+                    if deleted {
+                        "Deleted on disk"
+                    } else {
+                        "Changed on disk"
+                    },
+                );
+                reload = ui
+                    .button(if deleted {
+                        "Discard edits"
+                    } else {
+                        "Reload from disk"
+                    })
+                    .on_hover_text("Discard your edits and use what's on disk")
+                    .clicked();
+                keep = ui
+                    .button(if deleted {
+                        "Keep and recreate"
+                    } else {
+                        "Keep and save"
+                    })
+                    .on_hover_text("Replace the file on disk with your edits")
+                    .clicked();
+            });
         });
         if reload {
             report(editor, |editor| {
@@ -1351,6 +1354,60 @@ mod tests {
         assert!(editor.redo());
         frame(&mut editor, &mut ui_state);
         assert_eq!(editor.docs[&rock].text(), "XYZZY");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn releasing_a_conflict_button_after_the_file_returns_cannot_overwrite_it() {
+        let root = std::env::temp_dir().join(format!("defaria-reappeared-{}", std::process::id()));
+        let folder = root.join("demo");
+        std::fs::create_dir_all(folder.join("materials")).unwrap();
+        std::fs::write(folder.join("mod.json5"), "{id:'demo',name:'Demo'}").unwrap();
+        let file = FileRef::new("demo", "materials/rock.json5");
+        let path = folder.join(&file.path);
+        std::fs::write(&path, "{name:'Old'}").unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        editor.open(&file).unwrap();
+        editor
+            .current()
+            .unwrap()
+            .type_json("{name:'Mine'}".into(), 0.0);
+        std::fs::remove_file(&path).unwrap();
+        editor.rescan();
+        let ctx = Context::default();
+        let mut state = EditorUi::default();
+        let mut frame = |editor: &mut Editor, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| draw(ui.ctx(), editor, &mut state, 1.0));
+            output.textures_delta.clear();
+            output.shapes
+        };
+        frame(&mut editor, vec![]);
+        let pos = frame(&mut editor, vec![])
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Keep and recreate" => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(&mut editor, vec![egui::Event::PointerMoved(pos)]);
+        frame(&mut editor, vec![button(true)]);
+        std::fs::write(&path, "{name:'Back'}").unwrap();
+        editor.rescan();
+        frame(&mut editor, vec![button(false)]);
+        assert!(editor.is_dirty(&file));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "{name:'Back'}");
         std::fs::remove_dir_all(root).unwrap();
     }
 

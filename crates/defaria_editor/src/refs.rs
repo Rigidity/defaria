@@ -147,6 +147,15 @@ impl RefIndex {
     /// Indexes the project's files, reading those open in `docs` as they
     /// are there and the rest from disk.
     pub fn build(project: &Project, docs: &BTreeMap<FileRef, Document>) -> RefIndex {
+        Self::build_with_sources(project, docs, |_, _| {})
+    }
+
+    /// During rename, stage edits against exactly the text we indexed.
+    pub fn build_with_sources(
+        project: &Project,
+        docs: &BTreeMap<FileRef, Document>,
+        mut remember: impl FnMut(&FileRef, String),
+    ) -> RefIndex {
         let mut index = RefIndex::default();
         for module in &project.mods {
             let namespace = module.id.clone().unwrap_or_else(|| module.folder.clone());
@@ -201,7 +210,11 @@ impl RefIndex {
                 Some(doc) => doc.value.clone().ok(),
                 None => std::fs::read_to_string(project.path_of(&file))
                     .ok()
-                    .and_then(|text| Json::parse(&text).ok()),
+                    .and_then(|text| {
+                        let value = Json::parse(&text).ok();
+                        remember(&file, text);
+                        value
+                    }),
             };
             let Some(value) = value else { continue };
             let Some(schema) = schemas

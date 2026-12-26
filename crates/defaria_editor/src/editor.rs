@@ -24,6 +24,16 @@ fn create_new(path: &std::path::Path, contents: impl AsRef<[u8]>) -> std::io::Re
     fs::File::create_new(path)?.write_all(contents.as_ref())
 }
 
+fn verify_source(project: &Project, file: &FileRef, source: &str) -> Result<(), String> {
+    let disk = fs::read(project.path_of(file)).map_err(|e| format!("{file}: {e}"))?;
+    if disk != source.as_bytes() {
+        return Err(format!(
+            "{file} changed on disk during rename. Check it and try again."
+        ));
+    }
+    Ok(())
+}
+
 /// Create the new name exclusively. A file created while references
 /// were being collected must never be replaced by a rename.
 fn move_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
@@ -448,7 +458,7 @@ impl Editor {
 
     /// Shows `file`, reading it if it isn't open yet.
     pub fn open(&mut self, file: &FileRef) -> Result<(), String> {
-        if !self.project.contains(file) {
+        if !self.project.contains(file) && !self.is_dirty(file) {
             return Err(format!("no file {file}"));
         }
         if file.kind().is_form() && !self.docs.contains_key(file) {
@@ -886,7 +896,10 @@ impl Editor {
         if self.project.path_of(&renamed).exists() || self.is_dirty(&renamed) {
             return Err(format!("{renamed} is already there"));
         }
-        let index = RefIndex::build(&self.project, &self.docs);
+        let mut sources = BTreeMap::new();
+        let index = RefIndex::build_with_sources(&self.project, &self.docs, |file, text| {
+            sources.insert(file.clone(), text);
+        });
         let namespace = index
             .namespaces
             .get(&file.module)
@@ -904,7 +917,9 @@ impl Editor {
         }
         // Each file it rewrites must be one that can be saved: refused
         // before anything changes, not halfway.
-        for touched in uses.iter().map(|u| &u.file).chain([file]) {
+        let affected: std::collections::BTreeSet<_> =
+            uses.iter().map(|u| &u.file).chain([file]).collect();
+        for &touched in &affected {
             self.check_disk(touched, false)?;
             if let Some(doc) = self.docs.get(touched)
                 && (doc.has_draft() || doc.value.is_err())
@@ -935,8 +950,7 @@ impl Editor {
         let mut originals = BTreeMap::new();
         for reference in uses.iter().filter(|u| !u.patch) {
             if !docs.contains_key(&reference.file) {
-                let text = fs::read_to_string(self.project.path_of(&reference.file))
-                    .map_err(|error| format!("{}: {error}", reference.file))?;
+                let text = sources[&reference.file].clone();
                 docs.insert(
                     reference.file.clone(),
                     Document::read(reference.file.clone(), text),
@@ -1043,8 +1057,11 @@ impl Editor {
                 return Err(format!("{target} is already there"));
             }
         }
-        for touched in uses.iter().map(|u| &u.file).chain([file]) {
+        for touched in affected {
             self.check_disk(touched, false)?;
+            if let Some(text) = sources.get(touched) {
+                verify_source(&self.project, touched, text)?;
+            }
         }
         move_file(&self.project.path_of(file), &to).map_err(|error| format!("{file}: {error}"))?;
         self.docs = docs;
@@ -2146,6 +2163,30 @@ mod tests {
     }
 
     #[test]
+    fn rename_refuses_changes_since_indexing_and_protects_the_source() {
+        let root = scratch("rename-stale");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        let mut sources = BTreeMap::new();
+        crate::refs::RefIndex::build_with_sources(&editor.project, &editor.docs, |file, text| {
+            sources.insert(file.clone(), text);
+        });
+        let path = editor.project.path_of(&rock);
+        editor.open(&rock).unwrap();
+        editor
+            .set(&parse_path("name"), Json::String("Mine".into()))
+            .unwrap();
+        fs::write(&path, "{name:'New'}").unwrap();
+        assert!(verify_source(&editor.project, &rock, &sources[&rock]).is_err());
+        assert!(editor.delete(&rock).is_err());
+        assert!(editor.rename(&rock, "other").is_err());
+        assert!(editor.is_dirty(&rock));
+        assert_eq!(fs::read_to_string(path).unwrap(), "{name:'New'}");
+        assert!(!root.join("demo/materials/other.json5").exists());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn revert_does_not_discard_a_deleted_files_draft() {
         let root = scratch("revert-deleted");
         let mut editor = Editor::new(Project::scan(&root));
@@ -2160,6 +2201,17 @@ mod tests {
         assert!(editor.conflicts[&rock].is_none());
         assert!(editor.reload(&rock).is_err());
         assert_eq!(editor.docs[&rock].text(), "{ oops");
+        let path = editor.project.path_of(&rock);
+        fs::write(&path, "{name:'Back'}").unwrap();
+        assert!(editor.discard_deleted(&rock).is_err());
+        assert!(editor.keep(&rock).is_err());
+        assert_eq!(editor.docs[&rock].text(), "{ oops");
+        editor.rescan();
+        assert!(editor.conflicts[&rock].is_some());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{name:'Back'}");
+        fs::remove_file(path).unwrap();
+        editor.rescan();
+        editor.open(&rock).unwrap();
         editor.discard_deleted(&rock).unwrap();
         assert!(editor.open.is_none() && !editor.any_dirty());
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
