@@ -347,7 +347,7 @@ impl Form<'_> {
             .response
             .on_hover_text(schema.description().unwrap_or("Which form it's written in"));
         if choice != picked {
-            *value = forms[choice].new_value();
+            *value = forms[choice].switch_to(value);
             self.changed = true;
         }
         choice
@@ -1287,9 +1287,12 @@ mod tests {
             .unwrap()
         };
         let kinds = [
-            ("{ } TrunkForm", "{ trunk: [0, 0], crown: { layers: [] } }"),
-            ("{ } StructureForm", r#"{ structure: "" }"#),
-            ("{ } ScriptForm", r#"{ script: "" }"#),
+            (
+                "trunk and crown",
+                "{ trunk: [0, 0], crown: { layers: [] } }",
+            ),
+            ("from structure", r#"{ structure: "" }"#),
+            ("from script", r#"{ script: "" }"#),
         ];
         let mut value = tree(kinds[0].1);
         for i in 0..kinds.len() {

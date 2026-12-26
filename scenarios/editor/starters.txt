@@ -1,0 +1,17 @@
+# Forms show plain choices. Every new file is checked before any edits.
+open defaria/blocks/stone.json5
+errors 0
+wait 6
+screenshot target/scenarios/editor/starters/choices.png
+wait 2
+new defaria blocks example
+errors 0
+wait 6
+screenshot target/scenarios/editor/starters/block.png
+wait 2
+new defaria stats example
+errors 0
+wait 6
+screenshot target/scenarios/editor/starters/stat.png
+wait 2
+unsaved 0

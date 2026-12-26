@@ -9,8 +9,8 @@ screenshot target/scenarios/editor/players/human.png
 wait 1
 new defaria players robot
 expect-open defaria/players/robot.json5
-# Nothing filled in yet: no health to live on.
-errors some
+# The starter is playable before any edits.
+errors 0
 set .health.max 40
 set .health.regen null
 set .max_weight 900

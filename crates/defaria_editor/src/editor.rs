@@ -834,7 +834,7 @@ impl Editor {
     }
 
     /// Makes a new definition, `name` of `kind` in mod `module`, from its
-    /// schema's simplest value, saves it and opens it.
+    /// checked starter, saves it and opens it.
     pub fn create(&mut self, module: &str, kind: DefKind, name: &str) -> Result<FileRef, String> {
         check_name(name)?;
         reserved(kind, name)?;
@@ -846,12 +846,11 @@ impl Editor {
         if path.exists() || self.is_dirty(&file) {
             return Err(format!("{file} is already there"));
         }
-        let schema = kind.schema();
-        let value = Node::root(schema.as_value()).new_value();
+        let text = crate::template::starter(&self.project, &file, kind)?;
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(|error| error.to_string())?;
         }
-        create_new(&path, write::to_json5(&value)).map_err(|error| error.to_string())?;
+        create_new(&path, text).map_err(|error| error.to_string())?;
         self.rescan();
         self.open(&file)?;
         self.generation += 1;
@@ -1417,15 +1416,51 @@ mod tests {
     fn files_are_made_and_deleted() {
         let root = scratch("create");
         let mut editor = Editor::new(Project::scan(&root));
-        assert!(editor.create("demo", DefKind::Blocks, "Bad Name").is_err());
-        let file = editor.create("demo", DefKind::Blocks, "thing").unwrap();
-        assert_eq!(file, FileRef::new("demo", "blocks/thing.json5"));
+        assert!(editor.create("demo", DefKind::Stats, "Bad Name").is_err());
+        let file = editor.create("demo", DefKind::Stats, "thing").unwrap();
+        assert_eq!(file, FileRef::new("demo", "stats/thing.json5"));
         assert!(editor.project.contains(&file));
-        assert!(editor.create("demo", DefKind::Blocks, "thing").is_err());
+        assert!(editor.create("demo", DefKind::Stats, "thing").is_err());
         editor.delete(&file).unwrap();
         assert!(!editor.project.contains(&file));
         assert_eq!(editor.open, None);
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn every_new_file_loads_in_the_base_game() {
+        let root = std::env::temp_dir().join(format!("defaria-starters-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        crate::headless::copy_folder(&defaria_core::content::assets_dir().join("mods"), &root)
+            .unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        let module = editor.project.mods[0].folder.clone();
+        for kind in DefKind::ALL {
+            let file = editor
+                .create(&module, kind, "example")
+                .unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+            assert_eq!(editor.open.as_ref(), Some(&file));
+            assert!(!editor.any_dirty());
+            let errors = crate::check::check(&editor.project, &[]);
+            assert!(errors.is_empty(), "{kind:?}: {errors:#?}");
+            editor.delete(&file).unwrap();
+        }
+        editor.create_image(&module, "example", 1).unwrap();
+        editor.create_script(&module, "example").unwrap();
+        assert!(crate::check::check(&editor.project, &[]).is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_reaction_needs_an_unused_pair_of_fluids() {
+        let root = test_mods("reaction-template");
+        let mut editor = Editor::new(Project::scan(&root));
+        let error = editor
+            .create("fixture", DefKind::Reactions, "example")
+            .unwrap_err();
+        assert!(error.contains("two fluids"), "{error}");
+        assert!(!root.join("fixture/reactions/example.json5").exists());
+        fs::remove_dir_all(root).unwrap();
     }
 
     /// A copy of the test mods, for tests that rename and save.
