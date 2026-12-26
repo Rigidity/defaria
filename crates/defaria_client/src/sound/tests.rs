@@ -303,6 +303,7 @@ mod playing {
                 r#"{ files: ["ring"], volume: 0.5, pitch: 0.2 }"#,
             ),
             ("sounds/hush.json5", r#"{ files: [] }"#),
+            ("sounds/pop.json5", r#"{ files: ["ring"], gap: 0.12 }"#),
             ("sounds/broken.ogg", "OggS but nothing after"),
             ("sounds/broken.json5", r#"{ files: ["broken"] }"#),
         ]);
@@ -443,6 +444,33 @@ mod playing {
         let log = app.world().resource::<SoundLog>().total().clone();
         let expected = [("fixture:eat".to_string(), 1), ("test:ring".to_string(), 1)];
         assert_eq!(log, BTreeMap::from(expected));
+    }
+
+    /// A sound with a gap plays once for many at once, and again once the
+    /// gap's gone by; those left out don't count. One too far off to hear
+    /// doesn't keep a near one quiet, and other sounds aren't held up.
+    #[test]
+    fn a_sound_with_a_gap_doesnt_pile_up() {
+        let mut app = app();
+        let pop = app.world().resource::<Content>().sound("test:pop").unwrap();
+        let far = Vec3::X * (HEARD_WITHIN + 1.0);
+        for at in [far, Vec3::ZERO, Vec3::X, Vec3::Y] {
+            app.world_mut().write_message(PlaySound {
+                sound: pop,
+                at: Some(at),
+            });
+        }
+        app.update();
+        let count = |app: &App| app.world().resource::<SoundLog>().count("test:pop");
+        assert_eq!((players(&mut app).len(), count(&app)), (1, 2));
+        // 50 and 100 ms later is too soon; 150 isn't.
+        play(&mut app, "test:pop", Vec3::ZERO);
+        play(&mut app, "test:pop", Vec3::ZERO);
+        assert_eq!(players(&mut app).len(), 1);
+        play(&mut app, "test:ring", Vec3::ZERO);
+        assert_eq!(players(&mut app).len(), 2);
+        play(&mut app, "test:pop", Vec3::ZERO);
+        assert_eq!((players(&mut app).len(), count(&app)), (3, 3));
     }
 
     /// A sound with no files, or too far off to hear, plays nothing, but

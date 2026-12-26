@@ -488,26 +488,38 @@ fn check_sound_files(
 /// Plays each [`PlaySound`]: one of its variants at random, its pitch
 /// varied, where it happens, if that file has loaded and decodes.
 /// Counted in the [`SoundLog`] whether or not there's anything to play it
-/// on.
+/// on. One sooner after the last than its [`gap`](defaria_core::content::Sound::gap) is left out, and
+/// isn't counted; one too far off to hear holds up none that's near.
 fn play_sounds(
     mut requests: MessageReader<PlaySound>,
     content: Res<Content>,
     mut log: ResMut<SoundLog>,
     files: Res<SoundFiles>,
     listeners: Query<&GlobalTransform, With<SpatialListener>>,
+    // Real time: buttons click while the game's is paused.
+    time: Res<Time<Real>>,
+    mut last: Local<HashMap<u32, f64>>,
     mut dice: Local<Dice>,
     mut commands: Commands,
 ) {
+    let now = time.elapsed_secs_f64();
     for request in requests.read() {
         let Some(sound) = content.sounds.get(request.sound as usize) else {
             continue;
         };
-        log.note(&sound.id);
         let far = request.at.is_some_and(|at| {
             listeners
                 .iter()
                 .all(|ear| ear.translation().distance(at) > HEARD_WITHIN)
         });
+        if sound.gap > 0.0 && !far {
+            let since = last.get(&request.sound).map(|last| now - last);
+            if since.is_some_and(|since| since < sound.gap as f64) {
+                continue;
+            }
+            last.insert(request.sound, now);
+        }
+        log.note(&sound.id);
         if sound.files.is_empty() || far {
             continue;
         }

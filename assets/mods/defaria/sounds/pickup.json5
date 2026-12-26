@@ -1,6 +1,11 @@
-// An item picked up. A placeholder (see CREDITS.md).
+// An item picked up: soft and low, since walking over items plays it a
+// lot. Made from Kenney's plucks by scripts/soften-sound.py. A
+// placeholder (see CREDITS.md).
 {
-  files: ["pluck_001", "pluck_002"],
-  volume: 0.5,
+  files: ["pickup_1", "pickup_2", "pickup_3"],
+  volume: 0.18,
+  pitch: 0.08,
+  // Many at once are one sound.
+  gap: 0.15,
   plays: ["pickup"],
 }

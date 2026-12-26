@@ -28,6 +28,8 @@ pub struct Sound {
     pub volume: f32,
     /// How far its pitch varies each way, as a share.
     pub pitch: f32,
+    /// The least time between one playing and the next, in seconds.
+    pub gap: f32,
 }
 
 /// The most a sound's pitch may vary each way.
@@ -53,6 +55,9 @@ pub fn bake_sound(
             def.pitch
         ));
     }
+    if def.gap.is_nan() || def.gap < 0.0 {
+        return Err(format!("`gap` is {}; it can't be less than 0", def.gap));
+    }
     let mut problems = Vec::new();
     let mut present = Vec::new();
     for file in &def.files {
@@ -76,6 +81,7 @@ pub fn bake_sound(
             files: present,
             volume: def.volume,
             pitch: def.pitch,
+            gap: def.gap,
         },
         problems,
     ))

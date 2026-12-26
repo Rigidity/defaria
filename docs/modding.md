@@ -3023,9 +3023,14 @@ little, so a run of footsteps doesn't sound mechanical.
   files: ["stone_1", "stone_2", "stone_3"],  // sounds/stone_1.ogg, ...
   volume: 0.8,   // how loud, 0 to 1 (default 1)
   pitch: 0.1,    // its pitch varies by up to this share each way, 0 to 0.5 (default 0.1)
+  gap: 0,        // the least seconds between one playing and the next (default 0)
   plays: [],     // what else in the game it's the sound of (default none)
 }
 ```
+
+A sound with a `gap` that would play sooner than that after its last is
+left out, wherever it is: a dozen items picked up at once make one soft
+sound rather than a dozen on top of each other.
 
 Besides blocks, a sound can be the sound of things the engine does,
 listed in `plays`:
