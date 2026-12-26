@@ -460,7 +460,7 @@ fn expire_tiles(
     status: Option<Res<StreamingStatus>>,
     fog: Option<Res<ChunkFog>>,
     camera: Query<&GlobalTransform, With<EyeView>>,
-    fading: Query<&ChunkCoord, With<Fade>>,
+    fading: Query<(&ChunkCoord, &Fade)>,
 ) {
     if retiring.0.is_empty() {
         return;
@@ -487,12 +487,13 @@ fn expire_tiles(
             || view.is_some_and(|(eyes, radius)| {
                 let min = tile.origin().xz().as_vec2();
                 let max = min + (tile.chunks() * CHUNK_SIZE as i32) as f32;
-                // A chunk still fading in needs its backing tile even
-                // though the fog already counts it as drawn.
+                // Only fades already underway at the drop can need
+                // this tile. New ones start over active tiles only.
                 eyes.distance_squared(eyes.clamp(min, max)) <= radius * radius
-                    && !fading
-                        .iter()
-                        .any(|coord| Tile::of_chunk(tile.level, coord.0) == *tile)
+                    && (waited >= fade::FADE_SECONDS
+                        || !fading.iter().any(|(coord, fade)| {
+                            fade.start < since && Tile::of_chunk(tile.level, coord.0) == *tile
+                        }))
             })
         {
             changes.include(*tile);
@@ -1156,6 +1157,16 @@ mod tests {
         app.insert_resource(ChunkFog::default());
         app.update();
         assert!(app.world().get_entity(entity).is_ok(), "still loading");
+        // A fade begun after the drop has its own backing.
+        let start = app.world().resource::<Time>().elapsed_secs();
+        app.world_mut().spawn((
+            ChunkCoord(IVec3::Z * near.chunks()),
+            Fade {
+                start,
+                out: false,
+                despawn: false,
+            },
+        ));
         let mut fog = app.world_mut().resource_mut::<ChunkFog>();
         fog.target = 1.0;
         fog.scale = 50.0 / fog.shape.sideways;
