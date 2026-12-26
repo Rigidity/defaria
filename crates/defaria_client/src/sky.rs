@@ -156,9 +156,9 @@ fn forget_the_time(mut clock: ResMut<SkyClock>) {
 }
 
 /// Puts the planet's sky at the time of day in the clear color and sky
-/// light, if it has changed by a step of 8-bit color: changing the light
-/// prepares the chunks' materials again, so it isn't done every frame.
-/// With no planet, they're left as they are.
+/// light, if it has changed by a step of 8-bit color, so the chunks'
+/// lighting isn't uploaded again every frame. With no planet, they're
+/// left as they are.
 fn color_the_sky(
     content: Res<Content>,
     clock: Res<SkyClock>,

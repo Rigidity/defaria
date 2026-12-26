@@ -827,7 +827,7 @@ mod tests {
         assert_eq!(first_reach(&app).at(IVec3::new(10, 8, 8)), 0);
     }
 
-    /// How many times the reach buffer's been put again.
+    /// How many times either buffer's been put again.
     #[derive(Resource, Default)]
     struct Uploads(usize);
 
@@ -837,15 +837,16 @@ mod tests {
         mut uploads: ResMut<Uploads>,
     ) {
         uploads.0 += (events.read())
-            .filter(|event| event.is_modified(&block.reach))
+            .filter(|event| event.is_modified(&block.reach) || event.is_modified(&block.lighting))
             .count();
     }
 
-    /// The detours are uploaded again only when a light's reach changes:
+    /// The lighting isn't uploaded again while it's the same, and the
+    /// detours only when a light's reach changes:
     /// not every frame, nor for a change in a chunk it covers that leaves
     /// its reach as it was.
     #[test]
-    fn an_unchanged_reach_isnt_uploaded_again() {
+    fn unchanged_lighting_isnt_uploaded_again() {
         let (mut app, _) = lit_app(&[IVec3::ZERO], 4.0, Vec3::splat(2.5));
         app.init_resource::<Uploads>()
             .add_systems(Last, count_uploads);
