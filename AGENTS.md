@@ -520,8 +520,8 @@ The code is a Cargo workspace of five crates:
   block, drawn by the client's own `MeshingPlugin` and voxel material
   into an image (`preview3d.rs`), the script editor (`code.rs`; the
   check loads the scripts on both sides, so their load errors show at
-  their lines), saving (`write.rs`,
-  which drops comments) and its headless script runner (`headless.rs`,
+  their lines), saving (`write.rs` and
+  `write/patch.rs`, which keeps comments) and its headless script runner (`headless.rs`,
   documented at its top; scenarios in `scenarios/editor/`). It depends
   on core and the client, for drawing as the game draws.
 - **`defaria`** (the root: `src/`): the one binary. `GamePlugin`, headless

@@ -763,9 +763,11 @@ editor` as an app and window of its own. Forms are built at run time
 from the JSON Schema that `schemars` derives from `schema.rs`, so a new
 field shows up in the editor with nothing more to write. The game's own
 loader (`Content::from_mods`) checks the files as they're edited, unsaved
-changes included, in the background. A file is read into a value and
-written back in one style (`write.rs`), so saving a file drops its
-comments and its own layout. `defaria_core` depends on `bevy_egui` in
+changes included, in the background. The editor keeps each version's original
+JSON5 text alongside its parsed value. Form edits splice into that
+text (`write/patch.rs`) and check the result against the JSON5 reader
+before accepting it. This supersedes the earlier decision to defer
+preserving comments (#280). `defaria_core` depends on `bevy_egui` in
 its `dev` feature only so every crate built alone compiles Bevy with the
 same features as the workspace.
 
@@ -776,9 +778,7 @@ the `Content` of the latest check, whose images are all held in memory
 there, unsaved edits included); a camera renders it into an image egui
 shows.
 
-**What's wrong with it.** Saving loses the base game's explanatory
-comments (#280 is a lossless JSON5 tree, closed as not a goal for now).
-The editor can't sit beside the game in one window: the game would need
+**What's wrong with it.** The editor can't sit beside the game in one window: the game would need
 an egui context on a window or camera of its own, and closing the editor
 window exits the app. Nor can it share the game's app as it is: the 3D
 preview owns app-wide things the game has its own of (it inserts the
@@ -797,15 +797,13 @@ shows a block's states as they're baked, so connections, corners and
 neighbour-drawn parts, which the server sets from the blocks around,
 show as their defaults.
 
-**What should replace it.** A lossless JSON5 tree, if comments in mod
-files matter again. For the editor in the game, an `EditorPlugin` option
+**What should replace it.** For the editor in the game, an `EditorPlugin` option
 to draw on a second window's egui context and not exit on close, the
 app-wide settings moved to the standalone app (`src/editor.rs`), and the
 preview's meshing given a world of its own (a sub-app, or its own
 `Content` and chunks on a render layer of their own).
 
-**When to revisit.** When the user wants comments kept, or the editor
-in the game.
+**When to revisit.** When the user wants the editor in the game.
 
 ## Chunk loader blocks: 16 a world, past that placed but idle, and free (2026-12-01)
 

@@ -3,9 +3,9 @@
 //! in double quotes, and anything that fits on its line kept on it
 //! (`{ image: "leaves", material: "$wood" }`), the rest one item a line
 //! with a comma after each.
-//!
-//! Comments aren't kept: the editor holds values, not text, so a file it
-//! saves loses them (keeping them isn't a goal for now; see #280).
+
+mod patch;
+pub use patch::{RowEdit, patch};
 
 use std::fmt::Write;
 
@@ -248,7 +248,7 @@ mod tests {
     }
 
     /// Every JSON5 file under `assets/` reads back as the same value once
-    /// written, so saving a file changes only its comments and layout.
+    /// written, even when formatted from scratch.
     #[test]
     fn every_asset_file_survives_writing() {
         let mut checked = 0;
