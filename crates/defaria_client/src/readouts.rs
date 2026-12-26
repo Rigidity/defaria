@@ -13,7 +13,10 @@ use bevy::{
     time::Real,
 };
 
-use crate::{settings::PlayerSettings, ui::UiTheme};
+use crate::{
+    settings::PlayerSettings,
+    ui::{UiTheme, theme::ThemeSystems},
+};
 use defaria_core::{
     physics::{Body, EPSILON},
     player::{LocalPlayer, Look},
@@ -31,7 +34,7 @@ impl Plugin for ReadoutsPlugin {
         app.register_type::<Readout>()
             .init_resource::<FrameRate>()
             // Before `Startup`, when others add their lines.
-            .add_systems(PreStartup, spawn_corner)
+            .add_systems(PreStartup, spawn_corner.after(ThemeSystems))
             .add_systems(Update, (measure_frame_rate, show_readouts).chain());
     }
 }

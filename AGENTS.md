@@ -752,7 +752,9 @@ relative path.
   arches) standing on it.
   Only `streaming`, which runs it, uses it outside tests.
 - `crates/defaria_client/src/ui.rs` (and `crates/defaria_client/src/ui/`): the UI toolkit that the HUD and screens are
-  built from: the theme, screens (`UiScreen`, and the `playing` run
+  built from: the theme (`ui/theme.rs`, whose colours are the first
+  `themes/` file's, `content::Theme`; never write a colour in a screen),
+  screens (`UiScreen`, and the `playing` run
   condition gameplay input runs under), the pointer (Bevy's picking),
   scrolling, the pixel font, buttons, text fields (and the `typing` run
   condition), item icons, item slots, bars and tooltips. Build new UI from these,

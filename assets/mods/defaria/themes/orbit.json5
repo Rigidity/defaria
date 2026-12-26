@@ -1,0 +1,30 @@
+// The interface's colours: dark ink, thin lines and amber, as a star chart's
+// drawn. See "Themes" in docs/modding.md.
+{
+  panel: "#0e1022",
+  raised: "#1b1e3b",
+  sunk: "#080914",
+  picked: "#3a3350",
+  line: "#6d709a",
+  faint_line: "#4b4f7a",
+  text: "#ece7d8",
+  faint_text: "#9d9fbb",
+  accent: "#ffc45c",
+  good: "#8bd48b",
+  partly: "#e8a054",
+  bad: "#f07066",
+  energy: "#ffe08a",
+  fire: "#f28c26",
+  health: "#e04840",
+  grave: "#9999a8",
+  waypoints: [
+    "#f2594d", // red
+    "#fa9e33", // orange
+    "#fae04d", // yellow
+    "#80e059", // green
+    "#59d9e6", // cyan
+    "#668cff", // blue
+    "#c773f2", // purple
+    "#f2f2f2", // white
+  ],
+}

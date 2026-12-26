@@ -207,6 +207,7 @@ pub(super) fn parse_file(
         Kind::Biomes => push!(biomes),
         Kind::Planets => push!(planets),
         Kind::Systems => push!(systems),
+        Kind::Themes => push!(themes),
         Kind::Kits => push!(kits),
         Kind::Players => push!(players),
         Kind::Cracks => push!(cracks),

@@ -174,9 +174,6 @@ pub struct BurnBar;
 #[derive(Component, Debug, Clone, Copy)]
 pub struct BurnText;
 
-/// The fuel's bar's colour: a flame's.
-pub const FLAME: Color = Color::srgb(0.95, 0.55, 0.15);
-
 /// The numbers under a tank's bar: what it holds, of how much.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct TankText(usize);
@@ -541,7 +538,7 @@ pub fn spawn_machine_screen(
             }
             if machine.burns.is_some() {
                 section(row, theme, "Burning", |section| {
-                    section.spawn((BurnBar, level_bar(theme, FLAME)));
+                    section.spawn((BurnBar, level_bar(theme, theme.fire)));
                     section.spawn((BurnText, numbers_text(theme)));
                 });
             }

@@ -2094,6 +2094,50 @@ pub struct SystemDef {
     pub orbits: Vec<OrbitDef>,
 }
 
+/// `themes/<name>.json5`: the interface's colours, each as `#rrggbb`. The
+/// menus and the HUD are drawn in the first theme loaded; a mod changes
+/// another's with a patch.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeDef {
+    /// Behind everything in a menu and on the HUD, and the space behind the
+    /// star chart.
+    pub panel: String,
+    /// What stands out from a panel: slots and buttons.
+    pub raised: String,
+    /// What's sunk into one: text fields, and the world behind a menu.
+    pub sunk: String,
+    /// Behind what's picked: a row of a list, the slot in hand.
+    pub picked: String,
+    /// The lines around panels.
+    pub line: String,
+    /// Fainter lines, in a panel: around slots, and the star chart's orbits.
+    pub faint_line: String,
+    /// Words, and the line around what the pointer's on.
+    pub text: String,
+    /// Words that matter less.
+    pub faint_text: String,
+    /// The line around what's picked, and the button a menu is mostly for.
+    pub accent: String,
+    /// What's done, or there's enough of.
+    pub good: String,
+    /// What there will be enough of, once more is made.
+    pub partly: String,
+    /// What's missing, or was refused.
+    pub bad: String,
+    /// Bars of stored energy.
+    pub energy: String,
+    /// Bars of burning fuel.
+    pub fire: String,
+    /// The bar of the player's health.
+    pub health: String,
+    /// The markers of the player's gravestones.
+    pub grave: String,
+    /// The colours a waypoint may have, 1 to 10. Waypoints are saved with
+    /// their colour's place here, so add new ones at the end.
+    pub waypoints: Vec<String>,
+}
+
 /// An orbit round a system's star, and what's on it.
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
