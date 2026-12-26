@@ -659,6 +659,117 @@ fn a_powered_furnace_smelts_and_lights_up() {
     assert!(report.used >= 4000);
 }
 
+/// A furnace that's lit goes dark when its power's cut, partway through a
+/// recipe, and stays so; with power again it goes on and is lit. Before
+/// it ever had power, it's dark. The voxel, which is what's drawn, says
+/// the same.
+#[test]
+fn a_furnace_is_dark_while_it_waits_for_power() {
+    let mut app = app();
+    let furnace = IVec3::new(2, 4, 4);
+    let wire = IVec3::new(2, 4, 3);
+    set(
+        &mut app,
+        vec![
+            (
+                furnace,
+                block_with("electric_furnace", &[("facing", "south")]),
+            ),
+            (IVec3::new(2, 4, 2), block("creative_generator")),
+        ],
+    );
+    let e = entity(&app, furnace);
+    app.world_mut()
+        .get_mut::<Slots>(e)
+        .unwrap()
+        .group_mut("input")
+        .unwrap()
+        .insert(fixture(), ItemStack::new(ore(STONE, IRON), 8));
+    let looks = |app: &mut App| {
+        let active = app.world().get::<MachineActive>(e).unwrap().0;
+        let lit = if active { "true" } else { "false" };
+        let facing = [("facing", "south"), ("lit", lit)];
+        assert_eq!(get(app, furnace), block_with("electric_furnace", &facing));
+        active
+    };
+    let status = |app: &App| app.world().get::<RecipeProgress>(e).unwrap().clone();
+    ticks(&mut app, 30);
+    assert_eq!(status(&app).status, RecipeStatus::NoEnergy);
+    assert!(!looks(&mut app), "never powered");
+
+    set(&mut app, vec![(wire, block("wire"))]);
+    ticks(&mut app, 3);
+    assert_eq!(status(&app).status, RecipeStatus::Running);
+    ticks(&mut app, 10);
+    assert!(looks(&mut app), "powered");
+
+    set(&mut app, vec![(wire, BlockState::AIR)]);
+    let drain = |app: &mut App| app.world_mut().get_mut::<EnergyBuffer>(e).unwrap().stored = 0;
+    drain(&mut app);
+    ticks(&mut app, 5);
+    assert!(looks(&mut app), "a moment without");
+    ticks(&mut app, 10);
+    let waiting = status(&app);
+    assert_eq!(waiting.status, RecipeStatus::NoEnergy);
+    assert!(waiting.recipe.is_some(), "it's partway");
+    for _ in 0..30 {
+        assert!(!looks(&mut app), "cut off");
+        ticks(&mut app, 1);
+    }
+
+    set(&mut app, vec![(wire, block("wire"))]);
+    ticks(&mut app, 20);
+    assert!(status(&app).ticks > waiting.ticks, "it went on");
+    assert!(looks(&mut app), "power back");
+}
+
+/// Short of power, a furnace runs on some ticks and waits on the others,
+/// and never blinks: with three quarters of what it needs it stays lit,
+/// and with a quarter it goes dark, though it still smelts.
+#[test]
+fn a_furnace_short_of_power_doesnt_blink() {
+    for (watts, settled) in [(375, true), (125, false)] {
+        let mut app = app();
+        let furnace = IVec3::new(2, 4, 4);
+        set(&mut app, vec![(furnace, block("electric_furnace"))]);
+        let e = entity(&app, furnace);
+        app.world_mut()
+            .get_mut::<Slots>(e)
+            .unwrap()
+            .group_mut("input")
+            .unwrap()
+            .insert(fixture(), ItemStack::new(ore(STONE, IRON), 8));
+        let mut looks = Vec::new();
+        let mut ran = 0;
+        for tick in 0..200 {
+            let mut buffer = app.world_mut().get_mut::<EnergyBuffer>(e).unwrap();
+            buffer.stored += watts * (tick + 1) / 20 - watts * tick / 20;
+            ticks(&mut app, 1);
+            looks.push(app.world().get::<MachineActive>(e).unwrap().0);
+            let progress = app.world().get::<RecipeProgress>(e).unwrap();
+            ran += usize::from(progress.status == RecipeStatus::Running);
+        }
+        assert!((20..180).contains(&ran), "{ran} at {watts} W");
+        let changes = looks.windows(2).filter(|two| two[0] != two[1]).count();
+        assert!(changes <= 2, "{changes} changes at {watts} W");
+        assert!(looks[100..].iter().all(|&lit| lit == settled), "{watts} W");
+
+        // Done, but with no room for what it made: it looks the same.
+        let glass = fixture().default_item("fixture:glass").unwrap();
+        let mut machine = app.world_mut().entity_mut(e);
+        let mut slots = machine.get_mut::<Slots>().unwrap();
+        slots.group_mut("output").unwrap().slots[0] = Some(ItemStack::new(glass, 1));
+        machine.get_mut::<EnergyBuffer>().unwrap().stored = 100;
+        let mut progress = machine.get_mut::<RecipeProgress>().unwrap();
+        assert!(progress.recipe.is_some());
+        progress.ticks = progress.total - 1;
+        ticks(&mut app, 20);
+        let progress = app.world().get::<RecipeProgress>(e).unwrap();
+        assert_eq!(progress.status, RecipeStatus::OutputFull);
+        assert_eq!(app.world().get::<MachineActive>(e).unwrap().0, settled);
+    }
+}
+
 /// Two furnaces on a generator that just covers both their recipes both
 /// run: neither fills its buffer with the power the other needs, even
 /// one that could take twenty times what the generator gives.

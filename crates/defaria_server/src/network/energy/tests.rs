@@ -15,7 +15,7 @@ use crate::{
 };
 use defaria_core::{
     content::{BlockState, block, fixture},
-    testing::{chunk_app, insert_chunk, unload_chunk},
+    testing::{chunk_app, insert_chunk, test_content, unload_chunk},
     world::{Chunk, Voxels},
 };
 
@@ -199,7 +199,11 @@ fn balancing_never_makes_or_loses_energy() {
 // Whole networks.
 
 fn app() -> App {
-    let mut app = chunk_app(fixture().clone(), Duration::from_millis(10));
+    app_with(fixture().clone())
+}
+
+fn app_with(content: Content) -> App {
+    let mut app = chunk_app(content, Duration::from_millis(10));
     app.add_plugins((
         ConnectionsPlugin,
         NetworkCorePlugin,
@@ -312,6 +316,64 @@ fn build(app: &mut App, end: i32, lamps: &[i32]) {
     voxels.extend(line(v(3, 4, 4), v(end, 4, 4), wire()));
     voxels.extend(lamps.iter().map(|&x| (v(x, 5, 4), lamp())));
     set(app, &voxels);
+}
+
+/// A new powered lamp is lit on the first tick it's paid for, and short of
+/// power it's steady rather than blinking: lit on three quarters of what
+/// it uses, dark on a quarter. With no power it goes out.
+#[test]
+fn a_lamp_short_of_power_doesnt_blink() {
+    let at = v(5, 5, 4);
+    for (watts, settled) in [(20, true), (15, true), (5, false), (0, false)] {
+        let mut app = app();
+        set(&mut app, &[(at, lamp())]);
+        ticks(&mut app, 3);
+        assert!(!lit(&app, at));
+        charge(&mut app, at, 1);
+        ticks(&mut app, 1);
+        assert!(lit(&app, at), "at once");
+        let mut looks = vec![true];
+        for tick in 0..200 {
+            let stored = buffer(&app, at).stored;
+            charge(
+                &mut app,
+                at,
+                stored + watts * (tick + 1) / 20 - watts * tick / 20,
+            );
+            ticks(&mut app, 1);
+            looks.push(lit(&app, at));
+        }
+        let changes = looks.windows(2).filter(|two| two[0] != two[1]).count();
+        assert_eq!(changes, usize::from(!settled), "{watts} W");
+        assert_eq!(looks[100], settled, "{watts} W");
+    }
+}
+
+/// A lamp that uses less than a joule a tick is steady too: a 1 W one pays
+/// once a second, and lights with the first.
+#[test]
+fn a_slow_lamp_doesnt_blink() {
+    let content = test_content(&[(
+        "blocks/ember.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" },
+             properties: { lit: ["false", "true"] },
+             machine: { ports: [{ faces: ["up"], network: "fixture:electric", role: "consume" }],
+                        energy: { capacity: 1, max_in: 1, use: 1 },
+                        active_state: { lit: "true" } } }"#,
+    )]);
+    let at = v(5, 5, 4);
+    let ember = content.default_state("test:ember").unwrap();
+    let mut app = app_with(content);
+    set(&mut app, &[(at, ember)]);
+    charge(&mut app, at, 1);
+    ticks(&mut app, 20);
+    assert!(lit(&app, at));
+    // Paid every other second.
+    for second in 0..30 {
+        charge(&mut app, at, second % 2);
+        ticks(&mut app, 20);
+        assert!(lit(&app, at), "after {second} seconds");
+    }
 }
 
 /// A generator over a copper wire lights every lamp and charges the
@@ -432,9 +494,9 @@ fn a_split_leaves_one_half_unpowered() {
     assert!(lit(&app, v(5, 5, 4)));
     assert!(!lit(&app, v(9, 5, 4)) && !lit(&app, v(11, 5, 4)));
     assert_eq!(report(&app, v(10, 4, 4)).produced(), 0);
-    // Mending it powers them again.
+    // Mending it powers them again, and they're lit half a second later.
     set(&mut app, &[(v(7, 4, 4), wire())]);
-    ticks(&mut app, 5);
+    ticks(&mut app, 12);
     assert!(lit(&app, v(9, 5, 4)) && lit(&app, v(11, 5, 4)));
 }
 

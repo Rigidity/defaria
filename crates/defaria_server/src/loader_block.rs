@@ -279,7 +279,7 @@ fn start_loading(
 
 /// Loads the patch of each loader that loads `while_active` once its
 /// machine works, and only its own chunk once that's been idle for
-/// [`IDLE_SECONDS`]. A recipe machine that's stuck partway, with no energy
+/// [`IDLE_SECONDS`]. A recipe machine that's stuck partway, with no fuel
 /// or no room for what it makes, isn't working, though it's still in its
 /// `active_state`.
 fn load_while_active(

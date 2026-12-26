@@ -3421,10 +3421,17 @@ needs saving. Energy is drawn (or, for a generator, made) a tick's exact
 share at a time from the machine's own buffer, so a recipe uses exactly
 its energy; without it, or without room, the machine **waits** where it
 is rather than running slower. It stays active (lit) while it holds a
-recipe, waiting or not, so short power doesn't make it blink; this is
-provisional, for the user to confirm (going dark after a second or so of
-waiting would show a stalled machine, but a full generator feeding a
-small load runs one tick in fifty and would still blink). Outputs go in
+recipe and waits for room or fuel, but goes dark while it waits for power,
+the designer's call: a dark machine is one to go and power. Only a
+machine whose buffer has a `max_in` does, so fuel furnaces and generators
+stay as they were (a full generator feeding a small load runs one tick in
+fifty, and would blink). So that some power doesn't make it blink either,
+it counts up on ticks it runs and down on those it waits, and changes at
+10 either way, half a second (`STEADY_TICKS` in
+`crates/defaria_server/src/machine/lit.rs`, an engine constant until a
+mod needs another): lit on at least half its power, dark on less, though
+it still works then, slowly. Machines with `use` (powered lamps) go by
+the same count. Outputs go in
 when every tick has run, or it waits until they fit. Generators are
 recipe machines with an `{ energy }` output, so energy enters the world
 at them; the base game's combustion generator burns logs, planks, coal
@@ -3434,9 +3441,8 @@ and anything else to a slot group when a machine has both by one name.
 
 **What's wrong with it.** Taken inputs are lost if the machine is
 broken mid-recipe (as everything in a machine is, for now) or the recipe
-disappears from the mods. A machine waiting for power or room looks the
-same as one working, and a furnace whose output is full stays lit until
-it's emptied. Outputs are checked against
+disappears from the mods. A machine waiting for room looks the same as
+one working: a furnace whose output is full stays lit until it's emptied. Outputs are checked against
 the slots at the start and again at the end, so something filling the
 output meanwhile leaves the finished recipe waiting. The first recipe
 that fits wins, so two recipes with overlapping inputs depend on load
@@ -3526,7 +3532,7 @@ on one network don't even out between themselves, and a battery between
 two networks passes energy through in one tick. In a shortage the
 smallest machines always win, whatever matters more to the player, and
 which of equal ones run goes by position; the one the power runs out on
-gets part of its demand and may turn on and off (relighting each time).
+gets part of its demand (it doesn't blink: see `machine/lit.rs`).
 `use` is all or
 nothing: a machine can't run slower on less power. Every buffer that
 changes is saved again on that frame (the block entities' way), and the
@@ -3540,9 +3546,7 @@ for a block's item to name the state its icon shows).
 limits (a max-flow solve when the network changes, cached), then loss
 over distance from `conductivity`. Voltage tiers only if the game grows
 into big tiered machines, with burning out as a choice per network kind.
-A rolling average or a little hysteresis on machines' active states so
-short power doesn't flicker, and recipes (#115) that slow down rather
-than stop.
+Recipes (#115) that slow down rather than stop.
 
 **When to revisit.** When players build networks big enough that one
 thin wire is a surprise, when machine screens (#119) show power, or when
