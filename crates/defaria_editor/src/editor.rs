@@ -574,10 +574,18 @@ impl Editor {
             self.conflicts.remove(file);
             return Ok(());
         }
-        if keep && self.conflicts.get(file) == Some(&disk) {
-            return Ok(());
+        // A passive scan must not silently authorize replacing a
+        // subsequent version under the same warning.
+        if keep {
+            if self.conflicts.get(file) == Some(&disk) {
+                return Ok(());
+            }
+            self.conflicts.insert(file.clone(), disk);
+            return Err(format!(
+                "{file} changed again. Review it before keeping your edits."
+            ));
         }
-        self.conflicts.insert(file.clone(), disk);
+        self.conflicts.entry(file.clone()).or_insert(disk);
         Err(format!(
             "{file} changed on disk. Reload it or keep your edits."
         ))
@@ -589,14 +597,28 @@ impl Editor {
         self.save_checked(file, true)
     }
 
+    /// Only the explicit discard button can close a deleted file.
+    /// Ordinary Revert needs a file to read, and preserves undo.
+    pub fn discard_deleted(&mut self, file: &FileRef) -> Result<(), String> {
+        if self.conflicts.get(file) != Some(&None)
+            || self
+                .project
+                .path_of(file)
+                .try_exists()
+                .map_err(|e| e.to_string())?
+        {
+            return Err(format!("{file} is back on disk. Reload it instead."));
+        }
+        self.close(file);
+        self.generation += 1;
+        self.status = Some(format!("Discarded edits to {file}"));
+        Ok(())
+    }
+
     /// Discard local edits only after successfully reading the new file.
     pub fn reload(&mut self, file: &FileRef) -> Result<(), String> {
         let path = self.project.path_of(file);
-        if self.conflicts.get(file) == Some(&None)
-            && !path.try_exists().map_err(|e| e.to_string())?
-        {
-            self.close(file);
-        } else if let Some(image) = self.images.get_mut(file) {
+        if let Some(image) = self.images.get_mut(file) {
             let bytes = fs::read(path).map_err(|e| format!("{file}: {e}"))?;
             *image = ImageDoc::read(file.clone(), bytes)?;
         } else {
@@ -854,6 +876,15 @@ impl Editor {
             .cloned()
             .unwrap_or_else(|| file.module.clone());
         let uses = index.uses.get(file).cloned().unwrap_or_default();
+        // A conflict may refer to this file only in the outside version.
+        if !self.conflicts.is_empty() {
+            let disk = RefIndex::build(&self.project, &BTreeMap::new());
+            for reference in disk.uses.get(file).into_iter().flatten() {
+                if self.conflicts.contains_key(&reference.file) {
+                    self.check_disk(&reference.file, false)?;
+                }
+            }
+        }
         // Each file it rewrites must be one that can be saved: refused
         // before anything changes, not halfway.
         for touched in uses.iter().map(|u| &u.file).chain([file]) {
@@ -1782,6 +1813,18 @@ mod tests {
         editor.rescan();
         assert_eq!(editor.images[&file].get(2, 2), Ink::Level(1).rgba());
         assert!(editor.images[&file].dirty());
+        assert!(editor.conflicts.contains_key(&file));
+        fs::write(editor.project.path_of(&file), b"invalid").unwrap();
+        assert!(editor.reload(&file).is_err());
+        assert!(editor.conflicts.contains_key(&file));
+        assert_eq!(editor.images[&file].get(2, 2), Ink::Level(1).rgba());
+        fs::write(editor.project.path_of(&file), elsewhere.png()).unwrap();
+        editor.reload(&file).unwrap();
+        assert!(!editor.is_dirty(&file));
+        assert_eq!(editor.images[&file].get(3, 3), Ink::Level(2).rgba());
+        editor.current_image().unwrap().paint(2, 2, Ink::Level(1));
+        elsewhere.paint(4, 3, Ink::Level(3));
+        fs::write(editor.project.path_of(&file), elsewhere.png()).unwrap();
         assert!(editor.save(&file).is_err());
         assert!(editor.conflicts.contains_key(&file));
         editor.keep(&file).unwrap();
@@ -1843,6 +1886,12 @@ mod tests {
         fs::write(editor.project.path_of(&file), "-- again\n").unwrap();
         editor.rescan();
         assert_eq!(editor.scripts[&file].text, "-- mine\n");
+        assert!(editor.conflicts.contains_key(&file));
+        editor.reload(&file).unwrap();
+        assert_eq!(editor.scripts[&file].text, "-- again\n");
+        assert!(!editor.is_dirty(&file));
+        assert!(editor.undo());
+        fs::write(editor.project.path_of(&file), "-- third\n").unwrap();
         assert!(editor.save(&file).is_err());
         assert!(editor.conflicts.contains_key(&file));
         editor.keep(&file).unwrap();
@@ -2037,12 +2086,30 @@ mod tests {
         assert!(!editor.is_dirty(&other));
         assert!(editor.conflicts.contains_key(&rock));
         fs::write(&path, "// Changed again\n{}").unwrap();
+        editor.rescan();
+        assert!(editor.save(&rock).is_err());
         assert!(editor.keep(&rock).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "// Changed again\n{}");
         editor.keep(&rock).unwrap();
         assert!(!editor.any_dirty());
         assert!(editor.conflicts.is_empty());
         assert_eq!(fs::read_to_string(path).unwrap(), editor.docs[&rock].text());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn revert_does_not_discard_a_deleted_files_draft() {
+        let root = scratch("revert-deleted");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        editor.current().unwrap().type_json("{ oops".into(), 0.0);
+        fs::remove_file(editor.project.path_of(&rock)).unwrap();
+        editor.rescan();
+        assert!(editor.reload(&rock).is_err());
+        assert_eq!(editor.docs[&rock].text(), "{ oops");
+        editor.discard_deleted(&rock).unwrap();
+        assert!(editor.open.is_none() && !editor.any_dirty());
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
@@ -2086,7 +2153,18 @@ mod tests {
         assert!(editor.rename(&cube, "block").is_err());
         assert!(editor.project.path_of(&cube).is_file());
         assert!(!root.join("fixture/models/block.json5").exists());
-        assert_eq!(fs::read_to_string(path).unwrap(), "{model:'cube'}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{model:'cube'}");
+        editor
+            .set(&parse_path("model"), Json::String("cross".into()))
+            .unwrap();
+        assert!(editor.rename(&cube, "block").is_err());
+        assert!(editor.project.path_of(&cube).is_file());
+        editor
+            .set(&parse_path("model"), Json::String("cube".into()))
+            .unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(editor.rename(&cube, "block").is_err());
+        assert!(editor.project.path_of(&cube).is_file());
         assert!(editor.conflicts.contains_key(&rock));
         fs::remove_dir_all(root).unwrap();
     }

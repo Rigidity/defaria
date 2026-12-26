@@ -161,7 +161,13 @@ impl RefIndex {
             index.namespaces.insert(module.folder.clone(), namespace);
         }
         let mut schemas: HashMap<String, Option<schemars::Schema>> = HashMap::new();
-        for file in project.files() {
+        // An externally deleted file may still have unsaved edits.
+        // Include its references so a rename can't strand those edits.
+        let deleted = docs
+            .iter()
+            .filter(|(file, doc)| doc.dirty() && !project.contains(file))
+            .map(|(file, _)| file.clone());
+        for file in project.files().chain(deleted) {
             // A definition, read with its kind's schema; or another mod's
             // patch of one, read with the patched kind's, its bare ids the
             // patched mod's.

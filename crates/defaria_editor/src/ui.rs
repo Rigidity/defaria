@@ -211,7 +211,8 @@ fn menu_bar(ui: &mut Ui, editor: &mut Editor) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.label(RichText::new(editor.project.root.display().to_string()).weak());
             if let Some(status) = &editor.status {
-                ui.label(status);
+                ui.add(egui::Label::new(status.as_str()).truncate())
+                    .on_hover_text(status);
             }
         });
     });
@@ -539,7 +540,13 @@ fn open_file(
                 .clicked();
         });
         if reload {
-            report(editor, |editor| editor.reload(&file));
+            report(editor, |editor| {
+                if deleted {
+                    editor.discard_deleted(&file)
+                } else {
+                    editor.reload(&file)
+                }
+            });
             return;
         }
         if keep {
