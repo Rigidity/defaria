@@ -1575,7 +1575,7 @@ that hit is made with it. (One that's [venting](#tools-that-heat-up) is
 picked only if no other can.) It's the same check of kind and level, so a mod's
 tools work with nothing more to say; it doesn't know what scripts do to
 hits. They aren't switched back after, nor while what they hold does
-damage, however slowly. A player can turn it off on the pause menu.
+damage, however slowly. A player can turn it off in the settings.
 
 What damage a block has goes with it: it's gone once the block breaks or
 another takes its place, and stays as the same block's properties change
@@ -3052,7 +3052,7 @@ there is reported, and the sound plays the others; a sound with no
 `files` plays nothing. A file that isn't Ogg Vorbis (Opus in an Ogg
 file, say), or is cut short, is reported in the log as it loads and
 never plays. Sounds play where they happen, quieter farther
-off, at the volume the player sets on the pause menu. Headless runs and
+off, at the volume the player sets in the settings. Headless runs and
 tests play nothing, but count what would have played (the headless
 `sounds` command).
 
@@ -3390,7 +3390,7 @@ player plays, at random; with none, it looks again a little later. A
 track plays to its end wherever the player goes. Tracks play as they
 are, not from a place and at their own pitch (a sound's `pitch` isn't
 used for music), at their sound's `volume` times the player's music
-volume and overall volume (on the pause menu).
+volume and overall volume (in the settings).
 Headless runs and tests count each as it starts (the `sounds`
 command). Left out, the planet has no music.
 

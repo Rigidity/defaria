@@ -3,13 +3,15 @@
 //! button it's bound to. Clicking one's binding waits for the next key
 //! or mouse button pressed and binds the action to it (Escape gives up
 //! waiting; function keys, Enter and keys with no name aren't taken, and
-//! the line under the list says why).
-//! Bindings two actions share are shown in red, and said below the list.
-//! **Default** puts one action back, **Reset all** every one, and
-//! **Back** returns to the pause menu. The bindings are the player's
-//! settings, saved as they change (`settings`).
+//! the line at the bottom says why).
+//! Bindings two actions share are shown in red, and said at the bottom.
+//! **Default**, beside an action that isn't on its own, puts it back, and
+//! **Reset all** every one. The bindings are the player's settings, saved
+//! as they change (`settings`).
 //!
-//! While it's open the game stays paused, as with the pause menu.
+//! It's in the frame every menu opens in, and one of the pause menu's
+//! screens (`pause::FromPauseMenu`): the game stays paused, and leaving it
+//! goes back there.
 
 use bevy::{
     input::InputSystems,
@@ -19,19 +21,70 @@ use bevy::{
 use defaria_core::settings::{Action, Binding, Bindings};
 
 use crate::{
-    connecting::ConnectStatus,
+    frame::{FrameTitle, frame, frame_root},
     input::actions::note_typed_keys,
-    pause::spawn_pause_menu,
+    pause::FromPauseMenu,
     session::GameState,
     settings::PlayerSettings,
-    ui::{UiButton, UiScreen, UiTheme, button, button_node, scroll_panel},
+    ui::{UiButton, UiTheme, button, button_node, scroll_panel},
 };
 
-/// How tall the list of actions is, in logical pixels.
-const LIST_HEIGHT: f32 = 400.0;
-/// How wide each part of a row is.
-const NAME_WIDTH: f32 = 210.0;
-const BINDING_WIDTH: f32 = 150.0;
+/// How wide a binding's button is.
+const BINDING_WIDTH: f32 = 112.0;
+/// How far a turn of the wheel scrolls: a row.
+const LINE: f32 = 38.0;
+
+/// The actions as they're listed, under headings: in the left half, and in
+/// the right.
+const LEFT: [(&str, &[Action]); 2] = [
+    (
+        "Moving",
+        &[
+            Action::Forward,
+            Action::Back,
+            Action::Left,
+            Action::Right,
+            Action::Jump,
+            Action::Sneak,
+            Action::Sprint,
+            Action::Noclip,
+        ],
+    ),
+    (
+        "Hands",
+        &[Action::Mine, Action::Use, Action::Drop, Action::GameMode],
+    ),
+];
+const RIGHT: [(&str, &[Action]); 2] = [
+    (
+        "Menus",
+        &[
+            Action::Inventory,
+            Action::RecipeBook,
+            Action::Quests,
+            Action::Journal,
+            Action::Map,
+            Action::Waypoint,
+            Action::Chat,
+            Action::Command,
+            Action::Pause,
+        ],
+    ),
+    (
+        "Hotbar",
+        &[
+            Action::Hotbar1,
+            Action::Hotbar2,
+            Action::Hotbar3,
+            Action::Hotbar4,
+            Action::Hotbar5,
+            Action::Hotbar6,
+            Action::Hotbar7,
+            Action::Hotbar8,
+            Action::Hotbar9,
+        ],
+    ),
+];
 
 pub struct ControlsScreenPlugin;
 
@@ -57,7 +110,7 @@ impl Plugin for ControlsScreenPlugin {
 /// The Controls screen's root.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
-#[require(UiScreen)]
+#[require(FromPauseMenu)]
 pub struct ControlsScreen;
 
 /// The text on an action's binding button.
@@ -65,7 +118,12 @@ pub struct ControlsScreen;
 #[reflect(Component)]
 pub struct BindingLabel(pub Action);
 
-/// The line under the list: which bindings are shared, or why a key
+/// The button that puts an action back on its own binding, hidden while
+/// it's on it.
+#[derive(Component, Debug, Clone, Copy)]
+struct DefaultButton(Action);
+
+/// The line at the bottom: which bindings are shared, or why a key
 /// wasn't taken.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
@@ -83,104 +141,106 @@ pub struct Rebinding {
     refused: Option<&'static str>,
 }
 
-/// Opens the Controls screen.
-pub fn spawn_controls_screen(commands: &mut Commands, theme: &UiTheme) {
-    commands
-        .spawn((
-            Name::new("Controls"),
-            ControlsScreen,
-            DespawnOnExit(GameState::Playing),
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(theme.backdrop),
-        ))
-        .with_children(|root| {
-            root.spawn((
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Stretch,
-                    padding: UiRect::all(px(theme.panel_padding)),
-                    border: UiRect::all(px(theme.panel_edge)),
-                    border_radius: BorderRadius::all(px(theme.panel_radius)),
-                    row_gap: px(10),
-                    ..default()
-                },
-                BackgroundColor(theme.panel),
-                BorderColor::all(theme.panel_border),
-            ))
-            .with_children(|panel| {
-                panel.spawn((
-                    Text::new("Controls"),
-                    theme.title_font(),
-                    TextColor(theme.text),
-                    Node {
-                        align_self: AlignSelf::Center,
-                        ..default()
-                    },
-                ));
-                panel.spawn((
-                    Text::new("Click a binding, then press a key or button. Esc cancels."),
-                    theme.text_font(),
-                    TextColor(theme.text_dim),
-                ));
-                scroll_panel(
-                    panel,
-                    theme,
-                    Node {
-                        height: px(LIST_HEIGHT),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(4),
-                        ..default()
-                    },
-                    32.0,
-                    Name::new("Actions"),
-                    |list| {
-                        for action in Action::ALL {
-                            action_row(list, theme, action);
-                        }
-                    },
-                );
-                panel.spawn((
-                    ControlsStatus,
-                    Text::new(""),
-                    theme.text_font(),
-                    TextColor(theme.health),
-                    // A line's height even when empty, so the panel
-                    // doesn't jump as it fills.
-                    Node {
-                        min_height: px(theme.font_size * 1.25),
-                        ..default()
-                    },
-                ));
-                panel
-                    .spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        justify_content: JustifyContent::SpaceBetween,
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        row.spawn((Name::new("Reset all"), button(theme, "Reset all")))
-                            .observe(reset_all);
-                        row.spawn((Name::new("Back"), button(theme, "Back")))
-                            .observe(back);
-                    });
-            });
-        });
+impl Rebinding {
+    /// Whether the mouse button held was just bound, so its click isn't one
+    /// on the screen.
+    pub fn is_swallowing(&self) -> bool {
+        self.swallow.is_some()
+    }
 }
 
-/// A row of the list: what `action` does, its binding, and a button
-/// putting it back on its default.
+/// Opens the Controls screen.
+pub fn spawn_controls_screen(commands: &mut Commands, theme: &UiTheme) {
+    let title = FrameTitle {
+        name: "Controls".into(),
+        back: true,
+        close: "Esc".into(),
+        ..default()
+    };
+    let left = |half: &mut ChildSpawnerCommands| {
+        action_list(half, theme, &LEFT);
+        half.spawn((
+            Text::new("Click a binding, then press a key or button. Esc cancels."),
+            theme.text_font(),
+            TextColor(theme.text_dim),
+        ));
+    };
+    let right = |half: &mut ChildSpawnerCommands| {
+        action_list(half, theme, &RIGHT);
+        half.spawn(Node {
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::SpaceBetween,
+            column_gap: px(12),
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                ControlsStatus,
+                Text::default(),
+                theme.text_font(),
+                TextColor(theme.health),
+                Node {
+                    flex_shrink: 1.0,
+                    ..default()
+                },
+            ));
+            // The button keeps its width beside a long line.
+            row.spawn((Name::new("Reset all"), button(theme, "Reset all")))
+                .insert(Node {
+                    flex_shrink: 0.0,
+                    ..button_node(theme)
+                })
+                .observe(reset_all);
+        });
+    };
+    commands
+        .spawn((
+            Name::new("Controls screen"),
+            ControlsScreen,
+            DespawnOnExit(GameState::Playing),
+            frame_root(theme),
+        ))
+        .with_children(|root| frame(root, theme, title, (), left, right));
+}
+
+/// Actions under their headings, taking the room there is and scrolling.
+fn action_list(
+    half: &mut ChildSpawnerCommands,
+    theme: &UiTheme,
+    groups: &[(&'static str, &'static [Action])],
+) {
+    let list = Node {
+        flex_direction: FlexDirection::Column,
+        flex_grow: 1.0,
+        height: percent(100),
+        row_gap: px(2),
+        ..default()
+    };
+    scroll_panel(half, theme, list, LINE, Name::new("Actions"), |list| {
+        for (index, &(name, actions)) in groups.iter().enumerate() {
+            list.spawn((
+                Text::new(name),
+                theme.title_font(),
+                TextColor(theme.text),
+                Node {
+                    margin: UiRect::vertical(px(4)).with_top(px(if index > 0 { 12 } else { 0 })),
+                    ..default()
+                },
+            ));
+            for &action in actions {
+                action_row(list, theme, action);
+            }
+        }
+    });
+}
+
+/// A row of the list: what `action` does, a button putting it back on its
+/// own binding, and its binding.
 fn action_row(list: &mut ChildSpawnerCommands, theme: &UiTheme, action: Action) {
     list.spawn(Node {
-        flex_direction: FlexDirection::Row,
         align_items: AlignItems::Center,
         column_gap: px(8),
+        flex_shrink: 0.0,
         ..default()
     })
     .with_children(|row| {
@@ -189,16 +249,32 @@ fn action_row(list: &mut ChildSpawnerCommands, theme: &UiTheme, action: Action) 
             theme.text_font(),
             TextColor(theme.text),
             Node {
-                width: px(NAME_WIDTH),
+                flex_grow: 1.0,
                 ..default()
             },
         ));
+        row.spawn((
+            Name::new(format!("Default {}", action.name())),
+            DefaultButton(action),
+            button(theme, "Default"),
+            Visibility::Hidden,
+        ))
+        .observe(
+            move |click: On<PointerClick>,
+                  rebinding: Res<Rebinding>,
+                  mut settings: ResMut<PlayerSettings>| {
+                if is_left_click(&click, &rebinding) && !settings.0.bindings.is_default(action) {
+                    settings.0.bindings.reset(action);
+                }
+            },
+        );
         let label = action.default_binding().label();
         row.spawn((
             Name::new(format!("Bind {}", action.name())),
             UiButton,
             Node {
                 width: px(BINDING_WIDTH),
+                flex_shrink: 0.0,
                 ..button_node(theme)
             },
             BackgroundColor(theme.button),
@@ -220,19 +296,6 @@ fn action_row(list: &mut ChildSpawnerCommands, theme: &UiTheme, action: Action) 
         .observe(
             move |click: On<PointerClick>, mut rebinding: ResMut<Rebinding>| {
                 start_waiting(&click, &mut rebinding, action);
-            },
-        );
-        row.spawn((
-            Name::new(format!("Default {}", action.name())),
-            button(theme, "Default"),
-        ))
-        .observe(
-            move |click: On<PointerClick>,
-                  rebinding: Res<Rebinding>,
-                  mut settings: ResMut<PlayerSettings>| {
-                if is_left_click(&click, &rebinding) && !settings.0.bindings.is_default(action) {
-                    settings.0.bindings.reset(action);
-                }
             },
         );
     });
@@ -261,27 +324,6 @@ fn reset_all(
         if settings.0.bindings != Bindings::default() {
             settings.0.bindings.reset_all();
         }
-    }
-}
-
-fn back(
-    click: On<PointerClick>,
-    mut commands: Commands,
-    rebinding: Res<Rebinding>,
-    screens: Query<Entity, With<ControlsScreen>>,
-    theme: Res<UiTheme>,
-    status: Option<Res<ConnectStatus>>,
-    settings: Res<PlayerSettings>,
-) {
-    if !is_left_click(&click, &rebinding) {
-        return;
-    }
-    // The pause menu first, so no frame is without a screen (which would
-    // lock the cursor) or unpaused.
-    let on_a_server = status.is_some_and(|status| status.is_on_a_server());
-    spawn_pause_menu(&mut commands, &theme, on_a_server, &settings.0);
-    for screen in &screens {
-        commands.entity(screen).try_despawn();
     }
 }
 
@@ -378,6 +420,7 @@ fn show_the_bindings(
     opened: Query<(), Added<ControlsScreen>>,
     mut labels: Query<(&BindingLabel, &mut Text, &mut TextColor)>,
     mut status: Query<&mut Text, (With<ControlsStatus>, Without<BindingLabel>)>,
+    mut defaults: Query<(&DefaultButton, &mut Visibility)>,
 ) {
     if !settings.is_changed() && !rebinding.is_changed() && opened.is_empty() {
         return;
@@ -393,6 +436,13 @@ fn show_the_bindings(
         };
         text.set_if_neq(Text::new(shown));
         color.set_if_neq(TextColor(tint));
+    }
+    for (&DefaultButton(action), mut visibility) in &mut defaults {
+        visibility.set_if_neq(if bindings.is_default(action) {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
     }
     for mut text in &mut status {
         text.set_if_neq(Text::new(status_text(bindings, rebinding.refused)));
@@ -416,6 +466,17 @@ mod tests {
             "E does Jump (twice: fly) and Inventory and Chat"
         );
         assert_eq!(status_text(&bindings, Some("No")), "No");
+    }
+
+    /// Every action is on the screen, once.
+    #[test]
+    fn every_action_is_listed_once() {
+        let mut listed: Vec<Action> = (LEFT.iter().chain(&RIGHT))
+            .flat_map(|(_, actions)| actions.iter().copied())
+            .collect();
+        assert_eq!(listed.len(), Action::ALL.len());
+        listed.sort_by_key(|&action| Action::ALL.iter().position(|&a| a == action));
+        assert_eq!(listed, Action::ALL);
     }
 
     fn app() -> App {

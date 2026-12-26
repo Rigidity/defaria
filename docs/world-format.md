@@ -507,10 +507,9 @@ player), until it's fixed.
 ```
 
 `settings.json5`: the player's settings, read as the game starts and
-written whenever they change (the pause menu's volume, music, distant
-land, interface size, tool switching, HUD readouts, minimap and
-waypoints, and the Controls screen's bindings). Left out, a
-setting is its default; a file that doesn't parse is reported, and the
+written whenever they change (on the Settings and Controls screens, and
+the order of what's carried). Left out, a setting is its default; a file
+that doesn't parse is reported, and the
 defaults are used (and written over it at the next change). It has no
 format version: settings are added with defaults.
 

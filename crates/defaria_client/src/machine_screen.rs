@@ -511,6 +511,7 @@ pub fn spawn_machine_screen(
         name: name.clone(),
         icon: item_for_block(content, screen.state),
         close: key,
+        ..default()
     };
     // Clicks go to the machine, not another list.
     let left =

@@ -1,6 +1,6 @@
 //! The readouts at the top right of the HUD: the frame rate, where the
 //! local player is and which way it faces, each shown or not by its own
-//! setting (`defaria_core::settings`, on the pause menu).
+//! setting (`defaria_core::settings`, on the Settings screen).
 //!
 //! They're lines of one column ([`HudCorner`]), which other modules may
 //! add lines of their own to (`noclip_hud`), and more than lines (the

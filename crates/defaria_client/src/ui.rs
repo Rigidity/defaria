@@ -13,6 +13,10 @@
 //! - [`bar`]: bars filled part of the way ([`bar`](bar::bar)), for
 //!   tanks, energy and progress.
 //! - [`button`]: buttons ([`button`](button::button)), on Bevy's.
+//! - [`slider`]: a knob to drag along a line ([`slider`](slider::slider)),
+//!   on Bevy's.
+//! - [`toggle`]: a switch that's on or off ([`toggle`](toggle::toggle)),
+//!   on Bevy's checkbox.
 //! - [`text_field`]: single-line text fields ([`text_field`]), on Bevy's
 //!   text input, and the [`typing`] run condition.
 //! - [`font`]: the pixel font every text uses.
@@ -41,9 +45,11 @@ pub mod pointer;
 pub mod scale;
 pub mod screen;
 pub mod scroll;
+pub mod slider;
 pub mod slot;
 pub mod text_field;
 pub mod theme;
+pub mod toggle;
 pub mod tooltip;
 
 use bevy::prelude::*;
@@ -55,9 +61,11 @@ pub use icon::ItemIcon;
 pub use pointer::{DRAG_DISTANCE, PointerTravel, UiPointer};
 pub use screen::{OverOtherScreens, UiScreen, playing};
 pub use scroll::scroll_panel;
+pub use slider::slider;
 pub use slot::{ItemSlot, OwnTooltip, SlotFluid, item_slot};
 pub use text_field::{TextField, text_field, text_field_holding, typing};
 pub use theme::UiTheme;
+pub use toggle::{set_toggle, toggle};
 pub use tooltip::Tooltip;
 
 pub struct UiPlugin;
@@ -82,6 +90,8 @@ impl Plugin for UiPlugin {
                 pointer::PointerPlugin,
                 bar::BarPlugin,
                 button::ButtonPlugin,
+                slider::SliderPlugin,
+                toggle::TogglePlugin,
                 text_field::TextFieldPlugin,
                 scroll::ScrollPlugin,
                 icon::IconPlugin,

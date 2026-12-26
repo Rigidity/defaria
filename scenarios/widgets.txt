@@ -5,7 +5,7 @@ camera 64 56 92 0 -37.9          # the start's view, flying
 wait 2
 hold F10 1                       # open the gallery
 wait 3
-cursor 513 301                   # hover the button
+cursor 513 284                   # hover the button
 wait 2
 screenshot target/scenarios/widgets/0-hover.png
 wait 1
@@ -14,7 +14,7 @@ wait 1
 hold MouseLeft 1
 wait 2
 inspect Gallery
-cursor 640 349                   # click the text field: it takes the keyboard
+cursor 640 332                   # click the text field: it takes the keyboard
 wait 1
 hold MouseLeft 1
 wait 1

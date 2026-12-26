@@ -19,13 +19,19 @@ screenshot target/scenarios/minimap/2-east.png
 wait 1
 hold Escape 1                      # the pause menu
 wait 3
-cursor 540 489                     # Show minimap: off
+cursor 640 352                     # Settings
+wait 2
+hold MouseLeft 1
+wait 3
+cursor 1028 227                    # Minimap: off
 wait 2
 hold MouseLeft 1
 wait 2
 screenshot target/scenarios/minimap/3-off.png
 wait 1
-hold Escape 1
+hold Escape 1                      # back to the pause menu
+wait 3
+hold Escape 1                      # and to the world
 wait 5
 timing
 hold KeyW 300

@@ -4991,7 +4991,7 @@ where neighbouring land is at another level. Cells are lit by full sky
 light but in the sea, dimmed by depth. The fog moves out to the furthest
 level, and `settle` waits for the distant land. It's off unless the
 player turns it on (#448): the setting (`settings.json5`'s
-`distant_land`, on the pause menu) says how many levels the client asks
+`distant_land`, on the Settings screen) says how many levels the client asks
 the server for, which makes at most `StreamingSettings::far` (3 on a
 dedicated server, every level in single player) and says how many it
 sends (`ServerMessage::FarLevels`), and off it makes, sends and draws
@@ -5666,8 +5666,8 @@ Shortcuts to revisit:
   flowing toward a frozen chunk waits at its edge as at an unloaded one.
 - The distances are global on a server (`--radius`, `--simulation`); a
   player's `settings.json5` sets them only in single player, and only
-  from the next world entered (there are no pause menu rows for them
-  yet). Per-player distances would need each player's reach on the
+  from the next world entered (the Settings screen has the render
+  distance, as "View distance", and says so). Per-player distances would need each player's reach on the
   server, as distant land's levels are.
 - Whether a chunk is simulated is worked out for every loaded chunk
   each time a player crosses into another chunk: a few thousand checks,
