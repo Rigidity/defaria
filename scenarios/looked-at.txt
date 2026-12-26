@@ -66,10 +66,11 @@ wait 20
 clue fixture:waystone
 wait 20
 screenshot target/scenarios/looked-at/8-item-under-a-notice.png
-wait 1
 inspect LookedAtPanel                                     # in words
-fill 24 40 36 24 40 36 air                                # a hollow in the floor
-pour 24 40 36 1 water
+wait 1
+fill 24 39 36 24 39 36 stone                              # a hollow in the floor
+fill 24 40 36 24 40 36 air
+pour 24 40 36 water 1
 hotbar 1 bucket
 camera 24.5 42.5 37.5 0 -50
 wait 20

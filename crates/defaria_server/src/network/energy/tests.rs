@@ -544,7 +544,7 @@ fn a_machine_that_takes_too_little_is_to_blame_itself() {
         r#"{
             name: "Slow lamp",
             model: "fixture:cube",
-            textures: { all: "fixture:stone" },
+            textures: { all: "fixture:powered_lamp" },
             machine: {
                 ports: [{ faces: ["down"], network: "fixture:electric", role: "consume" }],
                 energy: { capacity: 20, max_in: 10, use: 20 },
