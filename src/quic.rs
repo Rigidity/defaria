@@ -99,7 +99,7 @@ pub use defaria_core::server_list::DEFAULT_PORT;
 
 /// The protocol's version: a client and server of different ones refuse
 /// each other.
-pub const PROTOCOL: u32 = 25;
+pub const PROTOCOL: u32 = 26;
 
 const ALPN: &[u8] = b"defaria/25";
 /// Frames bigger than this are deflated.

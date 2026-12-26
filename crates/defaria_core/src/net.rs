@@ -27,7 +27,7 @@ use crate::{
     content::{BlockState, ItemState},
     crafting::CraftView,
     game_mode::GameMode,
-    hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar},
+    hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, SlotEdit},
     inventory::{Inventory, ItemStack},
     light::ChunkLight,
     machine::{Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks},
@@ -71,8 +71,8 @@ pub enum ClientMessage {
     /// [`PlayerState::hand`] answers. Sending only what changed preserves
     /// pickups and tool switches the client hasn't heard about yet.
     Hand {
-        /// None leaves the slot alone, Some(None) clears it.
-        slots: [Option<Option<ItemState>>; HOTBAR_SLOTS],
+        /// `None` leaves the slot alone.
+        slots: [Option<SlotEdit>; HOTBAR_SLOTS],
         active: Option<ActiveSlot>,
         change: u32,
     },
@@ -159,8 +159,16 @@ pub enum Transfer {
         group: usize,
         index: usize,
         stack: ItemStack,
-        bind: Option<usize>,
+        bind: Option<Bind>,
     },
+}
+
+/// The hotbar slot what's taken out of a machine goes on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Bind {
+    pub slot: usize,
+    /// What the client showed there ([`SlotEdit::saw`]).
+    pub saw: Option<ItemState>,
 }
 
 /// What a server sends a client.
@@ -1033,8 +1041,14 @@ mod tests {
             ClientMessage::SwitchTools(false),
             ClientMessage::Hand {
                 slots: std::array::from_fn(|i| match i {
-                    0 => Some(Some(stone)),
-                    1 => Some(None),
+                    0 => Some(SlotEdit {
+                        saw: None,
+                        item: Some(stone),
+                    }),
+                    1 => Some(SlotEdit {
+                        saw: Some(stone),
+                        item: None,
+                    }),
                     _ => None,
                 }),
                 active: Some(ActiveSlot(2)),
@@ -1057,7 +1071,10 @@ mod tests {
                     data: crate::inventory::model::ItemData::holding("fixture:water", 500),
                     ..ItemStack::new(stone, 3)
                 },
-                bind: Some(4),
+                bind: Some(Bind {
+                    slot: 4,
+                    saw: Some(stone),
+                }),
             }),
             ClientMessage::Transfer(Transfer::Catalog {
                 kind: ItemStack::new(stone, 1),

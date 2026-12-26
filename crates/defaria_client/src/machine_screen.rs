@@ -51,7 +51,7 @@ use crate::{
         carried::{ItemUse, carried},
         crafting::seconds,
         gesture::amount_of as amount,
-        list::ListEntry,
+        list::EntryClicks,
         screen::rule,
     },
     net::{FromServer, ToServer},
@@ -1009,22 +1009,16 @@ pub fn send_to_machine(
 pub fn click_player_entry(
     click: On<PointerClick>,
     keys: Res<ButtonInput<KeyCode>>,
-    travel: Res<PointerTravel>,
-    entries: Query<(&ListEntry, &ChildOf)>,
+    clicks: EntryClicks,
+    parents: Query<&ChildOf>,
     lists: Query<(), With<SendsToMachine>>,
     screen: Option<Single<&MachineScreen>>,
     mut to_server: MessageWriter<ToServer>,
 ) {
-    let Ok((entry, parent)) = entries.get(click.entity) else {
+    let (Some(entry), Ok(parent)) = (clicks.clicked(&click), parents.get(click.entity)) else {
         return;
     };
-    if !lists.contains(parent.parent())
-        || click.button == PointerButton::Middle
-        || !travel.is_click(click.button)
-    {
-        return;
-    }
-    if screen.is_none() {
+    if !lists.contains(parent.parent()) || screen.is_none() {
         return;
     }
     let count = amount(entry.stack.count, click.button, shift(&keys));

@@ -23,6 +23,10 @@
 //! `PointerDragDrop`, `PointerDragEnd`). A press that moves more than
 //! `ui::DRAG_DISTANCE` is a drag, not a click, even if it ends where it
 //! started ([`PointerTravel`]). A dragged item's icon follows the pointer.
+//!
+//! Both are of what the entry showed when it was pressed
+//! ([`PressedEntries`]): items arriving since may have put another kind
+//! there. A drag takes the kind pressed, and a click does nothing.
 
 use bevy::{
     picking::{
@@ -33,7 +37,7 @@ use bevy::{
     prelude::*,
 };
 
-use super::list::{ItemList, ListEntry, ListSource, Owner};
+use super::list::{EntryClicks, ItemList, ListEntry, ListSource, Owner, PressedEntries};
 use crate::{
     hotbar_ui::{HotbarInput, HotbarSlot},
     input::actions::{Actions, TypedKeys},
@@ -46,7 +50,7 @@ use defaria_core::{
     hotbar::Hotbar,
     inventory::{Inventory, ItemStack, transfer::half},
     machine::Slots,
-    net::{ClientMessage, Transfer},
+    net::{Bind, ClientMessage, Transfer},
     player::LocalPlayer,
     settings::{Action, Binding},
 };
@@ -153,25 +157,17 @@ fn sends_to(
 fn click_entry(
     click: On<PointerClick>,
     keys: Res<ButtonInput<KeyCode>>,
-    entries: Query<&ListEntry>,
+    clicks: EntryClicks,
     parents: Query<&ChildOf>,
     lists: Query<&ItemList>,
-    travel: Res<PointerTravel>,
     mut to_server: MessageWriter<ToServer>,
 ) {
-    let Ok(entry) = entries.get(click.entity) else {
+    let Some(entry) = clicks.clicked(&click) else {
         return;
     };
     let Some(to) = sends_to(click.entity, &parents, &lists) else {
         return;
     };
-    if click.button == PointerButton::Middle {
-        return;
-    }
-    // The end of a drag that came back where it started isn't a click.
-    if !travel.is_click(click.button) {
-        return;
-    }
     let shift = crate::machine_screen::shift(&keys);
     let count = amount(entry, click.button, shift);
     move_items(&mut to_server, entry.source, to, &entry.stack, count);
@@ -179,7 +175,8 @@ fn click_entry(
 
 fn start_drag(
     drag: On<PointerDragStart>,
-    entries: Query<&ListEntry>,
+    entries: Query<(), With<ListEntry>>,
+    pressed: Res<PressedEntries>,
     slots: Query<&HotbarSlot>,
     machine_slots: Query<&MachineSlot>,
     screen: Option<Single<&MachineScreen>>,
@@ -194,7 +191,9 @@ fn start_drag(
     {
         return;
     }
-    let source = if let Ok(entry) = entries.get(drag.entity) {
+    let source = if entries.contains(drag.entity)
+        && let Some(entry) = pressed.get(drag.button)
+    {
         Source::Entry(entry.clone())
     } else if let Ok(&HotbarSlot(index)) = slots.get(drag.entity)
         && (drag.button == PointerButton::Primary || screen.is_some())
@@ -316,7 +315,10 @@ fn drop_on(
                     count: count(stack.count),
                     ..stack.clone()
                 },
-                bind,
+                bind: bind.map(|slot| Bind {
+                    slot,
+                    saw: bar.0[slot],
+                }),
             })));
         }
         _ => {}
