@@ -463,9 +463,9 @@ fn a_split_leaves_one_half_unpowered() {
     assert!(lit(&app, v(5, 5, 4)));
     assert!(!lit(&app, v(9, 5, 4)) && !lit(&app, v(11, 5, 4)));
     assert_eq!(report(&app, v(10, 4, 4)).produced(), 0);
-    // Mending it powers them again.
+    // Mending it powers them again, and they're lit half a second later.
     set(&mut app, &[(v(7, 4, 4), wire())]);
-    ticks(&mut app, 5);
+    ticks(&mut app, 12);
     assert!(lit(&app, v(9, 5, 4)) && lit(&app, v(11, 5, 4)));
 }
 

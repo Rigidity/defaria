@@ -700,6 +700,7 @@ fn a_furnace_is_dark_while_it_waits_for_power() {
     set(&mut app, vec![(wire, block("wire"))]);
     ticks(&mut app, 3);
     assert_eq!(status(&app).status, RecipeStatus::Running);
+    ticks(&mut app, 10);
     assert!(looks(&mut app), "powered");
 
     set(&mut app, vec![(wire, BlockState::AIR)]);
