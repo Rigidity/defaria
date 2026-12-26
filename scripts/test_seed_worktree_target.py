@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the worktree seed with tiny Cargo projects and no compilation."""
+"""Exercise the worktree seed with tiny Cargo projects without compiling Rust."""
 import os
 from pathlib import Path
 import shutil
@@ -94,36 +94,94 @@ class Seed(unittest.TestCase):
         write(self.target / DEP, "changed")
         self.assertEqual((self.seed / DEP).read_text(), "original")
 
+    def fake_tool(self, name, body):
+        tool = self.root / "bin" / name
+        write(tool, "#!/bin/sh\n" + body)
+        tool.chmod(0o755)
+        return f"{tool.parent}:{os.environ['PATH']}"
+
+    def test_lock_during_copy(self):
+        # Probe the lock independently while cp runs. No timing assumptions.
+        path = self.fake_tool("cp", """[ "$2" = --version ] && exit 1
+python3 - <<'PYTHON' || exit 1
+import fcntl, os
+parent = os.path.dirname(os.environ["DEFARIA_TARGET_SEED"])
+fd = os.open(parent, os.O_RDONLY)
+if os.environ["OP"] == "read":
+    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+try:
+    mode = fcntl.LOCK_EX if os.environ["OP"] == "read" else fcntl.LOCK_SH
+    fcntl.flock(fd, mode | fcntl.LOCK_NB)
+except BlockingIOError:
+    pass
+else:
+    raise SystemExit("seed is unlocked")
+PYTHON
+exec /bin/cp "$@"
+""")
+        self.invoke(save=True, PATH=path, OP="save")
+        self.invoke(PATH=path, OP="read")
+
     def test_failed_copies_are_discarded(self):
         self.invoke(save=True)
-        # Emulate a copy that runs out of space after creating debug/.
-        fake = self.root / "bin/cp"
-        write(fake, '#!/bin/sh\n[ "$2" = --version ] && exit 1\n'
-                    'for dest do :; done\nmkdir -p "$dest/debug"\nexit 1\n')
-        fake.chmod(0o755)
-        path = f"{fake.parent}:{os.environ['PATH']}"
-        self.invoke(fail=True, PATH=path)
-        self.invoke(save=True, fail=True, PATH=path)
-        self.assertFalse((self.target / "debug").exists())
-        self.assertFalse(list(self.root.rglob(".defaria-seed.*")))
-        self.assertEqual((self.seed / DEP).read_text(), "original")
-        self.invoke()
-        self.assertTrue((self.target / DEP).exists())
-
-    def test_interrupt_during_copy_and_retry(self):
-        self.invoke(save=True)
-        fake = self.root / "bin/cp"
-        write(fake, '#!/bin/sh\n[ "$2" = --version ] && exit 1\n'
-                    'for dest do :; done\nmkdir -p "$dest/debug"\nkill -TERM "$PPID"\n')
-        fake.chmod(0o755)
-        path = f"{fake.parent}:{os.environ['PATH']}"
-        self.invoke(fail=True, PATH=path)
-        self.invoke(save=True, fail=True, PATH=path)
-        self.assertFalse((self.target / "debug").exists())
-        self.assertFalse(list(self.root.rglob(".defaria-seed.*")))
-        self.assertEqual((self.seed / DEP).read_text(), "original")
+        # Interrupt a copy or run out of space after creating debug/.
+        for failure in ("exit 1", 'kill -TERM "$PPID"'):
+            with self.subTest(failure=failure):
+                path = self.fake_tool("cp", '[ "$2" = --version ] && exit 1\n'
+                                      'for dest do :; done\nmkdir -p "$dest/debug"\n' + failure)
+                self.invoke(fail=True, PATH=path)
+                self.invoke(save=True, fail=True, PATH=path)
+                self.assertFalse((self.target / "debug").exists())
+                self.assertFalse(list(self.root.rglob(".defaria-seed.*")))
+                self.assertEqual((self.seed / DEP).read_text(), "original")
         self.invoke()
         self.assertEqual((self.target / DEP).read_text(), "original")
+
+    def test_failed_dependency_batch(self):
+        self.invoke(save=True)
+        write(self.source / DEP, "updated")
+        path = self.fake_tool("cp", 'for dest do :; done\n'
+                              'case "$dest" in */build/) exit 1;; esac\nexec /bin/cp "$@"\n')
+        self.invoke(save=True, fail=True, PATH=path)
+        self.assertEqual((self.seed / DEP).read_text(), "original")
+
+    def test_recover_seed_when_publication_fails(self):
+        self.invoke(save=True)
+        write(self.source / DEP, "updated")
+        path = self.fake_tool("mv", 'case "$1" in */new)\n'
+                    '  if [ "$INTERRUPT" = yes ]; then kill -KILL "$PPID"; fi\n'
+                    '  exit 1;;\nesac\nexec /bin/mv "$@"\n')
+        self.invoke(save=True, fail=True, PATH=path, INTERRUPT="no")
+        self.assertEqual((self.seed / DEP).read_text(), "original")
+        self.invoke(save=True, fail=True, PATH=path, INTERRUPT="yes")
+        self.invoke()
+        self.assertEqual((self.target / DEP).read_text(), "original")
+        self.assertFalse(list(self.root.rglob(".defaria-seed.*")))
+        self.invoke(save=True)
+        self.assertEqual((self.seed / DEP).read_text(), "updated")
+
+    def test_reject_aliased_target(self):
+        alias = self.source.with_name("TARGET")
+        if not alias.exists():
+            self.skipTest("case-sensitive filesystem")
+        game = self.source / "debug/defaria"
+        write(game, "keep")
+        for seed in (alias, alias / "nested"):
+            self.invoke(save=True, fail=True, DEFARIA_TARGET_SEED=seed)
+            self.assertEqual(game.read_text(), "keep")
+
+    def test_bad_profile_does_not_replace_a_good_seed(self):
+        self.invoke(save=True)
+        write(self.source / DEP, "updated")
+        (self.source / "release/.cargo-lock").mkdir(parents=True)
+        self.invoke(save=True, fail=True)
+        self.assertEqual((self.seed / DEP).read_text(), "original")
+        self.assertFalse((self.seed / "release").exists())
+
+    def test_seed_with_file_in_place_of_profile(self):
+        write(self.seed / "debug")
+        self.invoke(fail=True)
+        self.assertFalse((self.target / "debug").exists())
 
     def test_malformed_seed(self):
         write(self.seed / "debug/deps/defaria-stale")
@@ -139,10 +197,7 @@ class Seed(unittest.TestCase):
                         "-x", "c", "-", "-o", self.source / lib],
                        input=b"int example(void) {return 0;}", check=True)
         self.invoke(save=True)
-        fake = self.root / "bin/codesign"
-        write(fake, "#!/bin/sh\nexit 1\n")
-        fake.chmod(0o755)
-        self.invoke(fail=True, PATH=f"{fake.parent}:{os.environ['PATH']}")
+        self.invoke(fail=True, PATH=self.fake_tool("codesign", "exit 1\n"))
         self.assertFalse((self.target / "debug").exists())
         self.invoke()
         for root, expected in ((self.seed, self.source), (self.target, self.target)):
