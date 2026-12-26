@@ -15,10 +15,10 @@ Playtest notes from the implementer:
 
 Read the change with `git diff <base>...HEAD` (and `git log <base>..HEAD` for the commit messages). Read AGENTS.md first; it's short and it's the repo's contract. Read the surrounding code as needed. <For round 2+: "Since the last round, these areas changed: <files/functions>. Look closely there, but review the whole diff.">
 
-Your focus this round: <Correctness | Tests | Simplification and architecture | Playtest>. Other reviewers cover the other areas, so stay on yours.
-<Or, with a single code reviewer: "You cover three focuses: correctness, tests, and simplification and architecture. A separate reviewer playtests the change.">
+Your focus this round: <Correctness | Tests | Simplification and architecture | Security | Playtest>. Other reviewers cover the other areas, so stay on yours.
+<Or, with a single code reviewer: "You cover all of these focuses: correctness, tests, simplification and architecture<, security>. A separate reviewer playtests the change.">
 
-<the checklist for that focus, from below, or the first three for a single code reviewer>
+<the checklist for that focus, from below, or the one for each focus a single code reviewer covers>
 
 Rules:
 - Don't edit files in the repo. Write scratch files, scenario scripts and screenshots to <scratch dir>/ (absolute paths; scenario screenshot paths are relative to the working directory otherwise).
@@ -119,6 +119,15 @@ Performance:
 - If the change works around a gap in the headless runner (an ad-hoc test harness, timing code in a test, a TODO to check visually), the runner should be extended instead.
 - Dead code, unused parameters, and comments that restate the code.
 
+## Checklist: security
+
+- Permissions: is each check made on the server, on every path to the action, and refused when it can't tell? Can a player who isn't an operator do or see something new?
+- Messages: does the server check what a client claims (positions, ids, amounts, what it holds), and does the client check what a server sends? Can a message of any size or shape crash, stall or fill the memory or disk of the other side?
+- Mods: can a mod or its scripts, including one a server sends, reach files, the network or other players' data beyond what the script API means to allow, or run without a limit?
+- Private data: does the change send, log or show a player's key (`identity.pem`), address, saved servers or paths on their computer? Are files that hold secrets still created readable only by their owner?
+- Names and text from other players: can they pass for someone else or for the game itself?
+- Leaking a key, running code outside the script sandbox, or acting without permission is a blocker.
+
 ## Checklist: playtest
 
 Your job is to play the change headless and look at it the way a player would. Spend most of your effort running things and looking at screenshots, not reading code.
@@ -133,4 +142,5 @@ Your job is to play the change headless and look at it the way a player would. S
 - Use `inspect` to check state the screenshots can't show precisely (positions, angles, counts), and compare it with what the input should have produced.
 - Performance: if the change could affect it (meshing, many entities, per-frame work), time a long scenario (600+ frames) on the branch and on the base (a scratch worktree at `<base>`, as described in the rules). Startup takes a few seconds, so short runs don't measure anything. If the runner can't measure what you need (per-frame times, for example), report that as a finding: the runner should be extended.
 - Report what you saw in each screenshot that matters, with its path, so the implementer can look at the same image.
+- For something players interact with: can a new player find it, tell what to do, see whether it worked, and recover from a mistake?
 - Feel is the user's call: if something works but might feel wrong (too fast, too twitchy), report it as minor with "For the user: yes" rather than as a bug.
