@@ -83,13 +83,28 @@ fn groups_and_rows_read_well() {
     assert_eq!(group_name("smelting"), "Smelting");
     assert_eq!(group_name("fuel_burning"), "Fuel burning");
     let content = fixture();
-    let text = row_text(content, content.recipe(STICKS).unwrap(), None);
-    assert!(
-        text.starts_with("4 Oak Stick from 2 Oak Planks ("),
-        "{text}"
-    );
+    let ways = ways(content, content.recipe(STICKS).unwrap());
+    let part = |icon: &str, text: &str| Part {
+        icon: (content.item(icon).unwrap()).state(&[("wood", "fixture:oak")]),
+        text: text.to_owned(),
+    };
+    assert_eq!(ways.len(), 1);
+    assert!(ways[0].machines.is_empty());
+    assert_eq!(ways[0].gives, [part("fixture:stick", "4 Oak Stick")]);
+    assert_eq!(ways[0].takes, [part("fixture:planks", "2 Oak Planks")]);
 }
 
+/// Whether `way` is one of the machine called `name`.
+fn by(way: &&Way, name: &str) -> bool {
+    way.machines.iter().any(|machine| machine == name)
+}
+
+fn takes(way: &Way) -> Vec<&str> {
+    way.takes.iter().map(|part| part.text.as_str()).collect()
+}
+
+/// A recipe that a fire and a powered machine both make says what each
+/// takes.
 #[test]
 fn shared_smelting_recipes_distinguish_fire_from_power() {
     let content = fixture();
@@ -100,24 +115,13 @@ fn shared_smelting_recipes_distinguish_fire_from_power() {
     recipe
         .inputs
         .extend([RecipeInput::Energy(500), RecipeInput::Energy(1000)]);
-    let rows = descriptions(content, &recipe, "smelting");
-    assert!(
-        rows.iter()
-            .all(|row| row.matches(" J").count() <= 1 && row.matches("fuel").count() <= 1)
-    );
-    recipe.tags.push("another".into());
-    assert_eq!(descriptions(content, &recipe, "another").len(), 1);
-    let forge = rows.iter().find(|row| row.starts_with("Forge")).unwrap();
-    assert!(
-        forge.contains("hot fuel") && forge.ends_with("(6 s)"),
-        "{forge}"
-    );
-    assert!(!forge.contains(" J") && !forge.contains(" W"));
-    assert!(
-        rows.iter()
-            .any(|row| row.contains("1500 J") && row.ends_with("(3 s)")),
-        "{rows:?}"
-    );
+    let ways = ways(content, &recipe);
+    let forge = ways.iter().find(|way| by(way, "Forge")).unwrap();
+    assert_eq!(takes(forge), ["1 Sand", "Hot fuel"]);
+    assert_eq!(forge.time, "6 s");
+    let electric = ways.iter().find(|way| by(way, "Electric Furnace")).unwrap();
+    assert_eq!(takes(electric), ["1 Sand", "1.5 kJ"]);
+    assert_eq!(electric.time, "3 s");
 }
 
 #[test]
@@ -145,17 +149,13 @@ fn the_book_checks_the_buffer_and_names_stored_heat() {
     let content = fixture();
     let mut recipe = content.recipe("fixture:smelt_sand").unwrap().clone();
     recipe.ticks = 1;
-    let rows = descriptions(content, &recipe, "smelting");
-    assert!(rows.iter().all(|row| !row.starts_with("Forge")));
+    assert!(!ways(content, &recipe).iter().any(|way| by(&way, "Forge")));
     recipe
         .inputs
         .retain(|input| !matches!(input, RecipeInput::Energy(_)));
     recipe.outputs = vec![RecipeOutput::Energy(10)];
-    let rows = descriptions(content, &recipe, "smelting");
-    assert!(
-        rows.iter().any(|row| row.starts_with("Forge")
-            && row.contains("stored heat")
-            && !row.contains(" J")),
-        "{rows:?}"
-    );
+    let ways = ways(content, &recipe);
+    let forge = ways.iter().find(|way| by(way, "Forge")).unwrap();
+    let gives: Vec<&str> = forge.gives.iter().map(|part| part.text.as_str()).collect();
+    assert_eq!(gives, ["stored heat"]);
 }

@@ -2,13 +2,15 @@
 //! clue found (`journal`), what a mod's script says (`player:notify`,
 //! [`ServerMessage::Notice`]). Anything queues one ([`NoticeQueue`]); each
 //! shows for [`NOTICE_TIME`] seconds, [`MAX_NOTICES`] at once at most,
-//! the rest waiting their turn.
+//! the rest waiting their turn. While a menu's open they're beside its
+//! frame, not over its title.
 
 use std::collections::VecDeque;
 
 use bevy::prelude::*;
 
 use crate::{
+    frame::{BESIDE, Framed},
     net::{FromServer, ReceiveSystems},
     session::GameState,
     ui::UiTheme,
@@ -36,7 +38,9 @@ impl Plugin for NoticePlugin {
             .add_systems(OnEnter(GameState::Playing), forget_notices)
             .add_systems(OnExit(GameState::Playing), forget_notices)
             .add_systems(PreUpdate, notices_from_the_server.after(ReceiveSystems))
-            .add_systems(Update, show_notices);
+            .add_systems(Update, show_notices)
+            // Once a menu has opened or closed.
+            .add_systems(PostUpdate, make_way.before(bevy::ui::UiSystems::Prepare));
     }
 }
 
@@ -70,6 +74,9 @@ pub struct Notice(pub f32);
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Notices;
 
+/// From the window's side to the notices beside a menu.
+const SIDE: f32 = 8.0;
+
 pub fn spawn_notices(mut commands: Commands) {
     commands.spawn((
         Name::new("Notices"),
@@ -87,6 +94,22 @@ pub fn spawn_notices(mut commands: Commands) {
         // Over the screens.
         GlobalZIndex(2),
     ));
+}
+
+/// The notices are in the middle of the top, or while a menu's open, at the
+/// left of its frame.
+fn make_way(menus: Query<(), With<Framed>>, mut roots: Query<&mut Node, With<Notices>>) {
+    let (left, width) = if menus.is_empty() {
+        (px(0), percent(100))
+    } else {
+        (px(SIDE), px(BESIDE - 2.0 * SIDE))
+    };
+    for mut root in &mut roots {
+        if root.width != width {
+            root.left = left;
+            root.width = width;
+        }
+    }
 }
 
 pub fn forget_notices(
@@ -179,6 +202,31 @@ pub fn show_notices(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A menu opening moves the notices out of its frame's way, and closing
+    /// it puts them back.
+    #[test]
+    fn notices_make_way_for_a_menu() {
+        let mut app = App::new();
+        app.add_systems(Startup, spawn_notices)
+            .add_systems(Update, make_way);
+        let right = |app: &mut App| {
+            app.update();
+            let mut roots = app.world_mut().query_filtered::<&Node, With<Notices>>();
+            let root = roots.single(app.world()).unwrap();
+            (root.left, root.width)
+        };
+        let middle = (px(0), percent(100));
+        right(&mut app);
+        assert_eq!(right(&mut app).1, middle.1);
+        let menu = app.world_mut().spawn(Framed).id();
+        let (Val::Px(left), Val::Px(width)) = right(&mut app) else {
+            panic!("not beside the frame");
+        };
+        assert!(left + width < BESIDE);
+        app.world_mut().despawn(menu);
+        assert_eq!(right(&mut app), middle);
+    }
 
     /// What the server's scripts say is queued, only so many waiting;
     /// what the game itself queues still is.

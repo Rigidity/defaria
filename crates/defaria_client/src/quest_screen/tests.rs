@@ -225,8 +225,32 @@ fn the_screen_lists_and_shows_quests() {
     send(&mut app, log(&["fixture:waystone"]));
     press_j(&mut app);
     assert_eq!(screens(&mut app), 1);
-    let mut rows = app.world_mut().query::<&QuestRow>();
-    assert_eq!(rows.iter(app.world()).count(), fixture().quests.len());
+    let rows = |app: &mut App| {
+        let world = app.world_mut();
+        let mut marks = world.query::<&Mark>();
+        let mut rows = world.query::<(&QuestRow, &PickRow, &Children)>();
+        let mut rows: Vec<_> = (rows.iter(world))
+            .map(|(row, pick, children)| {
+                let id = fixture().quests[row.0].id.as_str();
+                (
+                    id,
+                    pick.picked,
+                    *marks.query(world).get(children[0]).unwrap(),
+                )
+            })
+            .collect();
+        rows.sort_by_key(|&(id, ..)| id);
+        rows
+    };
+    let listed = rows(&mut app);
+    assert_eq!(listed.len(), fixture().quests.len());
+    for row in [
+        ("fixture:waystone", false, Mark::Done),
+        ("fixture:descend", true, Mark::Open),
+        ("fixture:tools", false, Mark::Later),
+    ] {
+        assert!(listed.contains(&row), "{row:?}: {listed:?}");
+    }
     app.update();
     let shown = texts(&mut app);
     for text in [
@@ -234,21 +258,22 @@ fn the_screen_lists_and_shows_quests() {
         "Machines",
         "Going Down",
         "Go below height 0",
-        "open",
+        "First Steps · open",
     ] {
         assert!(shown.iter().any(|t| t == text), "{text}: {shown:?}");
     }
-    assert!(shown.iter().any(|t| t == "Shown on the HUD"), "{shown:?}");
+    assert!(
+        shown.iter().any(|t| t == "Shown under the minimap"),
+        "{shown:?}"
+    );
 
     // Another quest: its goals, with how far they are, and its rewards.
     app.world_mut().resource_mut::<PickedQuest>().0 = Some("fixture:gather".into());
     app.update();
     let shown = texts(&mut app);
-    assert!(
-        shown
-            .iter()
-            .any(|t| t == "[ ] Have 2 ingots of any metal (0/2)")
-    );
+    for text in ["Have 2 ingots of any metal", "0 of 2"] {
+        assert!(shown.iter().any(|t| t == text), "{text}: {shown:?}");
+    }
     let mut slots = app.world_mut().query::<&ItemSlot>();
     assert_eq!(slots.iter(app.world()).count(), 1, "four sticks");
     let mut buttons = app.world_mut().query::<&TrackButton>();

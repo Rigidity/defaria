@@ -10,8 +10,8 @@
 //!   at that clue (`ServerMessage::ReadClue`).
 //! - On the left, the clues found, grouped by their place or thread,
 //!   those found since the journal was last open marked new; on the
-//!   right, the clue picked: its text, and the clues it links to, those
-//!   not found yet unnamed.
+//!   right, the clue picked: its text, and the clues it links to, which
+//!   clicking picks, those not found yet unnamed.
 //!
 //! Clues are read from `Content` as they're shown, so a world with other
 //! mods (joining a server) shows its own.
@@ -24,22 +24,22 @@ use bevy::{
 };
 
 use crate::{
+    frame::{FrameTitle, RIGHT_COLUMNS, columns_width, dim_label, frame, frame_root},
     input::actions::Actions,
     net::FromServer,
     notice::NoticeQueue,
+    quest_screen::list_heading,
     session::GameState,
-    ui::{UiScreen, UiTheme, scroll_panel, typing},
+    ui::{
+        Mark, PickRow, UiScreen, UiTheme, mark, pick_row,
+        row::{ROW_GAP, ROW_HEIGHT},
+        scroll_panel, typing,
+    },
 };
 use defaria_core::{clue::ClueLog, content::Content, net::ServerMessage, settings::Action};
 
 /// What a notice of a clue found says above its title.
 pub const NOTICE_HEADING: &str = "Clue found";
-/// How wide the list of clues is, in logical pixels.
-const LIST_WIDTH: f32 = 260.0;
-/// How wide the clue picked is shown, in logical pixels.
-const DETAILS_WIDTH: f32 = 420.0;
-/// How tall the journal's panel is, in logical pixels.
-const PANEL_HEIGHT: f32 = 440.0;
 
 pub struct JournalPlugin;
 
@@ -50,6 +50,7 @@ impl Plugin for JournalPlugin {
             .init_resource::<PickedClue>()
             .register_type::<Journal>()
             .register_type::<ClueRow>()
+            .register_type::<ClueLink>()
             // Left, and again on entering: a world joined has its own.
             .add_systems(OnEnter(GameState::Playing), forget_clues)
             .add_systems(OnExit(GameState::Playing), forget_clues)
@@ -96,6 +97,12 @@ pub struct Journal {
 #[reflect(Component)]
 pub struct ClueRow(pub usize);
 
+/// A clue linked to by the one picked, which clicking picks: its index in
+/// `Content::clues`.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+#[reflect(Component)]
+pub struct ClueLink(pub usize);
+
 /// Where the journal lists the clues found.
 #[derive(Component, Debug, Clone, Copy)]
 struct ClueList;
@@ -103,14 +110,6 @@ struct ClueList;
 /// Where the clue picked is shown.
 #[derive(Component, Debug, Clone, Copy)]
 struct ClueDetails;
-
-/// A row's mark: `new`, or nothing.
-#[derive(Component, Debug, Clone, Copy)]
-struct RowMark;
-
-/// A row's title.
-#[derive(Component, Debug, Clone, Copy)]
-struct RowTitle;
 
 /// The clues `log` holds, grouped by thread, each with its clues'
 /// indices in `Content::clues`, in load order; threads in the order of
@@ -185,6 +184,7 @@ fn open_at_read(
     mut from_server: MessageReader<FromServer>,
     open: Query<(), With<Journal>>,
     screens: Query<(), With<UiScreen>>,
+    actions: Actions,
     theme: Res<UiTheme>,
     content: Res<Content>,
     mut picked: ResMut<PickedClue>,
@@ -202,7 +202,11 @@ fn open_at_read(
         }
         picked.set_if_neq(PickedClue(Some(id.clone())));
         if !opened {
-            spawn_journal(&mut commands, &theme);
+            spawn_journal(
+                &mut commands,
+                &theme,
+                actions.binding(Action::Journal).label(),
+            );
             opened = true;
         }
     }
@@ -243,73 +247,53 @@ fn toggle_journal(
     let kept = (picked.0.as_deref()).filter(|id| log.knows(id) && content.clue(id).is_some());
     let pick = first_new.copied().or(kept).or(listed.first().copied());
     picked.set_if_neq(PickedClue(pick.map(str::to_owned)));
-    spawn_journal(&mut commands, &theme);
+    spawn_journal(
+        &mut commands,
+        &theme,
+        actions.binding(Action::Journal).label(),
+    );
 }
 
 /// Spawns the journal: the list on the left (filled by [`fill_list`]),
-/// the clue picked on the right (filled by [`show_details`]).
-pub fn spawn_journal(commands: &mut Commands, theme: &UiTheme) {
-    commands
-        .spawn((
-            Name::new("Journal"),
-            Journal::default(),
-            DespawnOnExit(GameState::Playing),
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(theme.backdrop),
-        ))
-        .with_children(|root| {
-            root.spawn((
-                Node {
-                    column_gap: px(theme.panel_padding),
-                    padding: UiRect::all(px(theme.panel_padding)),
-                    border: UiRect::all(px(theme.panel_edge)),
-                    border_radius: BorderRadius::all(px(theme.panel_radius)),
-                    height: px(PANEL_HEIGHT),
-                    ..default()
-                },
-                BackgroundColor(theme.panel),
-                BorderColor::all(theme.panel_border),
-            ))
-            .with_children(|panel| {
-                let height = px(PANEL_HEIGHT - 2.0 * theme.panel_padding);
-                scroll_panel(
-                    panel,
-                    theme,
-                    Node {
-                        width: px(LIST_WIDTH),
-                        height,
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(4),
-                        ..default()
-                    },
-                    theme.font_size * 2.0,
-                    (Name::new("Clue list"), ClueList),
-                    |_| {},
-                );
-                // Scrolling, for a clue with much to say.
-                scroll_panel(
-                    panel,
-                    theme,
-                    Node {
-                        width: px(DETAILS_WIDTH),
-                        height,
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(8),
-                        ..default()
-                    },
-                    theme.font_size * 2.0,
-                    (Name::new("Clue"), ClueDetails),
-                    |_| {},
-                );
-            });
-        });
+/// the clue picked on the right (filled by [`show_details`]). `key` closes
+/// it, as its frame says.
+pub fn spawn_journal(commands: &mut Commands, theme: &UiTheme, key: String) {
+    let title = FrameTitle {
+        name: "Journal".into(),
+        close: key,
+        ..default()
+    };
+    let column = |row_gap| Node {
+        flex_direction: FlexDirection::Column,
+        height: percent(100),
+        row_gap: px(row_gap),
+        ..default()
+    };
+    let list = |half: &mut ChildSpawnerCommands| {
+        let node = Node {
+            flex_grow: 1.0,
+            ..column(ROW_GAP)
+        };
+        let extra = (Name::new("Clue list"), ClueList);
+        scroll_panel(half, theme, node, ROW_HEIGHT + ROW_GAP, extra, |_| {});
+    };
+    let details = |half: &mut ChildSpawnerCommands| {
+        // Scrolling, for a clue with much to say.
+        let scrollbar = theme.scrollbar_gap + theme.scrollbar_width;
+        let node = Node {
+            width: px(columns_width(theme, RIGHT_COLUMNS) - scrollbar),
+            ..column(8.0)
+        };
+        let extra = (Name::new("Clue"), ClueDetails);
+        scroll_panel(half, theme, node, theme.font_size * 2.0, extra, |_| {});
+    };
+    (commands.spawn((
+        Name::new("Journal"),
+        Journal::default(),
+        DespawnOnExit(GameState::Playing),
+        frame_root(theme),
+    )))
+    .with_children(|root| frame(root, theme, title, (), list, details));
 }
 
 /// Lists the clues found as the journal opens, and again as more are
@@ -342,104 +326,69 @@ fn fill_list(
         list.with_children(|list| {
             let threads = threads(&log, &content);
             if threads.is_empty() {
-                list.spawn((
-                    Text::new("Nothing found yet"),
-                    theme.text_font(),
-                    TextColor(theme.text_dim),
-                ));
+                list.spawn(dim_label(&theme, "Nothing found yet"));
             }
             for (n, (thread, indices)) in threads.into_iter().enumerate() {
-                list.spawn((
-                    Text::new(thread),
-                    theme.title_font(),
-                    TextColor(theme.text),
-                    Node {
-                        margin: UiRect::top(px(if n == 0 { 0.0 } else { 10.0 })),
-                        ..default()
-                    },
-                ));
+                list.spawn(list_heading(&theme, thread, n == 0));
                 for i in indices {
-                    list.spawn(clue_row(&theme, i, &content.clues[i].title))
-                        .observe(pick_row);
+                    let title = &content.clues[i].title;
+                    list.spawn((ClueRow(i), pick_row(&theme)))
+                        .insert(Name::new(format!("Clue {title}")))
+                        .with_children(|row| {
+                            row.spawn(mark(Mark::None));
+                            row.spawn(words(&theme, title));
+                        })
+                        .observe(pick_clue);
                 }
             }
         });
     }
 }
 
-/// A clue's row in the list: its mark, then its title.
-fn clue_row(theme: &UiTheme, index: usize, title: &str) -> impl Bundle {
+/// A row's words, that the pointer passes through.
+fn words(theme: &UiTheme, text: &str) -> impl Bundle {
     (
-        Name::new(format!("Clue {title}")),
-        ClueRow(index),
-        Node {
-            column_gap: px(8),
-            padding: UiRect::axes(px(6), px(3)),
-            border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(theme.row_radius)),
-            ..default()
-        },
-        BackgroundColor(Color::NONE),
-        BorderColor::all(Color::NONE),
-        children![
-            (
-                RowMark,
-                Text::default(),
-                theme.text_font(),
-                TextColor(theme.progress),
-                Node {
-                    min_width: px(theme.font_size * 2.5),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ),
-            (
-                RowTitle,
-                Text::new(title),
-                theme.text_font(),
-                TextColor(theme.text),
-                Pickable::IGNORE,
-            ),
-        ],
+        Text::new(text),
+        theme.text_font(),
+        TextColor(theme.text),
+        Pickable::IGNORE,
     )
 }
 
-/// A click on a row picks its clue.
-fn pick_row(
+/// A click on a row, or a link, picks its clue.
+fn pick_clue(
     click: On<PointerClick>,
     rows: Query<&ClueRow>,
+    links: Query<&ClueLink>,
     content: Res<Content>,
     mut picked: ResMut<PickedClue>,
 ) {
     if click.button != PointerButton::Primary {
         return;
     }
-    if let Ok(&ClueRow(i)) = rows.get(click.entity)
+    let row = rows.get(click.entity).map(|row| row.0);
+    let link = || links.get(click.entity).map(|link| link.0);
+    if let Ok(i) = row.or_else(|_| link())
         && let Some(clue) = content.clues.get(i)
     {
         picked.set_if_neq(PickedClue(Some(clue.id.clone())));
     }
 }
 
-/// Each row says whether its clue is new, and the picked one is framed.
+/// Each row has a mark while its clue is new, and the picked one is
+/// marked.
 fn show_rows(
     picked: Res<PickedClue>,
     content: Res<Content>,
-    theme: Res<UiTheme>,
     journals: Query<&Journal>,
-    mut rows: Query<(
-        Ref<ClueRow>,
-        &Children,
-        &mut BorderColor,
-        &mut BackgroundColor,
-    )>,
-    mut marks: Query<&mut Text, With<RowMark>>,
+    mut rows: Query<(Ref<ClueRow>, &Children, &mut PickRow)>,
+    mut marks: Query<&mut Mark>,
 ) {
     let changed = picked.is_changed();
     let Ok(journal) = journals.single() else {
         return;
     };
-    for (row, children, mut border, mut background) in &mut rows {
+    for (row, children, mut pick) in &mut rows {
         if !(changed || row.is_added()) {
             continue;
         }
@@ -447,19 +396,14 @@ fn show_rows(
             continue;
         };
         let is_picked = picked.0.as_deref() == Some(clue.id.as_str());
-        *border = BorderColor::all(if is_picked {
-            theme.slot_selected
-        } else {
-            Color::NONE
-        });
-        background.0 = if is_picked { theme.slot } else { Color::NONE };
+        pick.set_if_neq(PickRow { picked: is_picked });
         for &child in children {
             if let Ok(mut mark) = marks.get_mut(child) {
-                mark.0 = if journal.new.contains(&clue.id) {
-                    "new".into()
+                mark.set_if_neq(if journal.new.contains(&clue.id) {
+                    Mark::New
                 } else {
-                    String::new()
-                };
+                    Mark::None
+                });
             }
         }
     }
@@ -530,15 +474,25 @@ fn clue_details(
     if links.is_empty() {
         return;
     }
-    details.spawn((
-        Text::new("Linked to"),
-        theme.title_font(),
-        TextColor(theme.text),
-    ));
+    details.spawn(list_heading(theme, "Linked to", false));
     for link in links {
-        let found = log.knows(&content.clues[link].id);
-        let color = if found { theme.text } else { theme.text_dim };
-        details.spawn(text(format!("- {}", link_text(log, content, link)), color));
+        if log.knows(&content.clues[link].id) {
+            details
+                .spawn((ClueLink(link), pick_row(theme)))
+                .with_child(words(theme, &link_text(log, content, link)))
+                .observe(pick_clue);
+        } else {
+            let row = Node {
+                min_height: px(ROW_HEIGHT),
+                align_items: AlignItems::Center,
+                // Level with the rows' words.
+                padding: UiRect::left(px(10.0 + theme.panel_edge)),
+                ..default()
+            };
+            details
+                .spawn(row)
+                .with_child(dim_label(theme, link_text(log, content, link)));
+        }
     }
 }
 

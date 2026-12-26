@@ -153,7 +153,8 @@ fn spawn_chat(mut commands: Commands, theme: Res<UiTheme>) {
             Node {
                 position_type: PositionType::Absolute,
                 left: px(LEFT),
-                bottom: px(hotbar_height(&theme) + 8.0),
+                // Clear of what's being made, beside the hotbar.
+                bottom: px(hotbar_height(&theme) + 20.0),
                 width: px(WIDTH),
                 max_width: percent(60),
                 flex_direction: FlexDirection::Column,
