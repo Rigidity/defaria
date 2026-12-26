@@ -313,7 +313,14 @@ fn the_map_goes_by_the_interfaces_pixels() {
         (app.world_mut()).query_filtered::<(&Camera, &GlobalTransform), With<EyeView>>();
     let (camera, eyes) = cameras.single(app.world()).unwrap();
     let place = camera.world_to_viewport(eyes, at).unwrap() / 2.0;
-    assert_eq!(shown, Val2::px(place.x.round(), place.y.round()));
+    let (Val::Px(x), Val::Px(y)) = (shown.x, shown.y) else {
+        panic!("{shown:?}");
+    };
+    // To the nearest of the window's pixels.
+    assert!(
+        Vec2::new(x, y).abs_diff_eq(place, 0.26),
+        "{x} {y}, not {place}"
+    );
     assert!(
         place.distance(Vec2::ZERO) > 50.0,
         "it's away from the corner"
@@ -332,6 +339,19 @@ fn the_map_goes_by_the_interfaces_pixels() {
     );
     let moved = (opened - center(&mut app).0) * zoom;
     assert!(moved.abs_diff_eq(DVec2::new(50.0, 20.0), 0.01), "{moved}");
+
+    // A click marks the block that's under the pointer, a quarter of the
+    // way across the window and three down it.
+    run_more(
+        &mut app,
+        "cursor 640 1080\nwait 2\nhold MouseLeft 1\nwait 3\ntype Far\nwait 3\nhold Enter 1\nwait 3",
+    );
+    let (center, zoom) = center(&mut app);
+    let under = (center + DVec2::new(-320.0, 180.0) / zoom).floor();
+    let waypoints = app.world().resource::<Waypoints>();
+    let (_, far) = waypoints.iter().last().unwrap();
+    assert_eq!(far.name, "Far");
+    assert_eq!(DVec2::new(far.at[0].into(), far.at[2].into()), under);
 }
 
 /// P marks where the player is; a click on the map marks the land there,

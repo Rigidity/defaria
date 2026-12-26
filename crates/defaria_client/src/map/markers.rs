@@ -315,6 +315,12 @@ fn distance_text(blocks: f32) -> String {
     }
 }
 
+/// `at`, in the UI's pixels, moved to the nearest of the screen's own, of
+/// which there are `scale` to each.
+fn whole_pixels(at: Vec2, scale: f32) -> Vec2 {
+    (at * scale).round() / scale
+}
+
 /// Puts the markers in the world over their places as the camera sees them
 /// this frame.
 pub fn place_in_the_world(
@@ -337,6 +343,7 @@ pub fn place_in_the_world(
     let eye = view.translation();
     // The camera answers in the window's pixels, and nodes go by the UI's.
     let middle = camera.logical_viewport_size().unwrap_or_default() / scale.0 / 2.0;
+    let screens = camera.target_scaling_factor().unwrap_or(1.0) * scale.0;
     for (marker, mut transform, mut visibility) in &mut markers {
         let far = marker.at.distance(eye);
         let seen = (far >= NEAREST)
@@ -347,8 +354,9 @@ pub fn place_in_the_world(
             continue;
         };
         visibility.set_if_neq(Visibility::Inherited);
-        // Whole pixels, so its text stays sharp.
-        let translation = Val2::px(at.x.round(), at.y.round());
+        // So its text stays sharp.
+        let sharp = whole_pixels(at, screens);
+        let translation = Val2::px(sharp.x, sharp.y);
         if transform.translation != translation {
             transform.translation = translation;
         }
@@ -376,6 +384,16 @@ pub fn place_in_the_world(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A marker's on one of the screen's pixels where the interface has one
+    /// and a half to each of its own, and as near its place as they go.
+    #[test]
+    fn markers_go_on_the_screens_pixels() {
+        for (place, scale) in [(151.3, 1.5), (152.0, 1.5), (99.6, 1.0), (77.2, 3.0)] {
+            let at = whole_pixels(Vec2::splat(place / scale), scale) * scale;
+            assert!((at.x - place.round()).abs() < 1e-3, "{place}: {at}");
+        }
+    }
 
     #[test]
     fn distances_read_in_metres_then_kilometres() {
