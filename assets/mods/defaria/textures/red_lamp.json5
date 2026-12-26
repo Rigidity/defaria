@@ -2,6 +2,6 @@
 {
   layers: [
     { image: "lamp_cage", palette: ["#3e1d12", "#642f1c", "#8e4a2c", "#b66a44", "#dc9668"] },
-    { image: "lamp_glass", palette: ["#8a1414", "#cc2e26", "#f25a48", "#ff9c86", "#ffe0d6"] },
+    { image: "lamp_glass", palette: ["#8e1212", "#c8281f", "#ee4434", "#ff705a", "#ffbfae"] },
   ],
 }
