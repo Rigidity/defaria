@@ -15,22 +15,47 @@ use crate::{
 /// creating it. Unrelated errors shouldn't prevent fixing a missing file.
 pub fn starter(project: &Project, file: &FileRef, kind: DefKind) -> Result<String, String> {
     let content = check::load_caught(project, &[], &[]);
-    let module = project
-        .module(&file.module)
-        .and_then(|entry| entry.id.as_deref())
-        .ok_or("Fix the mod's manifest before adding files")?;
-    let value = definition(&content, module, kind, file.name())?;
+    let dir = format!("{}/{}", project.label, file.module);
+    let source = content
+        .sources
+        .iter()
+        .find(|source| source.files.dir == dir)
+        .ok_or_else(|| {
+            format!("Fix this mod's manifest or missing dependencies before adding {file}")
+        })?;
+    let value = definition(&content, &source.manifest, kind, file.name())?;
     let text = write::to_json5(&value);
     let proposed = check::load_caught(project, &[(file.clone(), text.clone())], &[]);
     if let Some(error) = proposed.errors.iter().find(|e| !content.errors.contains(e)) {
         return Err(format!("Can't create {file}: {error}"));
     }
+    if !proposed
+        .sources
+        .iter()
+        .any(|source| source.files.dir == dir && source.files.files.contains_key(&file.path))
+    {
+        return Err(format!(
+            "The loader skipped {file}. Check the mod's manifest."
+        ));
+    }
     Ok(text)
 }
 
-fn definition(content: &Content, module: &str, kind: DefKind, name: &str) -> Result<Json, String> {
+fn definition(
+    content: &Content,
+    manifest: &defaria_core::content::schema::Manifest,
+    kind: DefKind,
+    name: &str,
+) -> Result<Json, String> {
     use DefKind::*;
     let title = title_case(name);
+    let module = manifest.id.as_str();
+    // A mod must keep working when unrelated mods are uninstalled.
+    let allowed = |id: &str| {
+        id.split_once(':').is_some_and(|(owner, _)| {
+            owner == module || manifest.dependencies.iter().any(|d| d == owner)
+        })
+    };
     let prefix = format!("{module}:");
     let local = |id: &str| id.strip_prefix(&prefix).unwrap_or(id).to_owned();
     let solid = || {
@@ -39,12 +64,14 @@ fn definition(content: &Content, module: &str, kind: DefKind, name: &str) -> Res
             .iter()
             .skip(1)
             .filter(|b| {
-                !content.state(b.default_state()).is_fluid()
+                allowed(&b.id)
+                    && !content.state(b.default_state()).is_fluid()
                     && !b.has_block_entity()
                     && !content.state(b.default_state()).collision.is_empty()
             })
             .max_by_key(|b| {
                 (
+                    b.id.starts_with(&prefix),
                     content.state(b.default_state()).is_opaque(),
                     b.properties.is_empty(),
                 )
@@ -56,9 +83,10 @@ fn definition(content: &Content, module: &str, kind: DefKind, name: &str) -> Res
         content
             .models
             .values()
-            .filter(|m| !m.slots.is_empty())
+            .filter(|m| allowed(&m.id) && !m.slots.is_empty())
             .max_by_key(|m| {
                 (
+                    m.id.starts_with(&prefix),
                     m.occludes.len(),
                     std::cmp::Reverse(m.slots.values().filter(|v| v.is_none()).count()),
                 )
@@ -69,12 +97,16 @@ fn definition(content: &Content, module: &str, kind: DefKind, name: &str) -> Res
         content
             .textures
             .iter()
-            .find(|t| t.id == t.template)
+            .filter(|t| allowed(&t.id) && t.id == t.template)
+            .min_by_key(|t| !t.id.starts_with(&prefix))
             .map(|t| local(&t.id))
             .ok_or("Add a texture with no material inputs first")
     };
     let image = || {
-        for source in &*content.sources {
+        for owner in std::iter::once(&manifest.id).chain(&manifest.dependencies) {
+            let Some(source) = content.sources.iter().find(|s| s.manifest.id == *owner) else {
+                continue;
+            };
             for path in &source.files.images {
                 if source.files.image_bytes.get(path).is_some_and(|bytes| {
                     matches!(
@@ -118,17 +150,19 @@ fn definition(content: &Content, module: &str, kind: DefKind, name: &str) -> Res
             let item = content
                 .items
                 .iter()
-                .find(|i| i.properties.is_empty())
+                .filter(|i| allowed(&i.id) && i.properties.is_empty())
+                .min_by_key(|i| !i.id.starts_with(&prefix))
                 .ok_or("Add an item first")?;
             let item = local(&item.id);
             json!({"tags":HAND,"inputs":[{"item":item}],"outputs":[{"item":item}],"time":1,"hidden":true})
         }
         Reactions => {
-            let fluids: Vec<_> = content
+            let mut fluids: Vec<_> = content
                 .blocks
                 .iter()
-                .filter(|b| content.state(b.default_state()).is_fluid())
+                .filter(|b| allowed(&b.id) && content.state(b.default_state()).is_fluid())
                 .collect();
+            fluids.sort_by_key(|b| !b.id.starts_with(&prefix));
             let (a, b) = fluids
                 .iter()
                 .enumerate()
@@ -150,12 +184,18 @@ fn definition(content: &Content, module: &str, kind: DefKind, name: &str) -> Res
         Features => json!({"type":"block","block":solid()?}),
         Biomes => json!({"climate":{}}),
         Planets => {
-            let player = content.players.keys().next().ok_or("Add a player first")?;
+            let player = content
+                .players
+                .keys()
+                .filter(|id| allowed(id))
+                .min_by_key(|id| !id.starts_with(&prefix))
+                .ok_or("Add a player first")?;
             let ground = json!({"block":solid()?});
             let sea = content
                 .blocks
                 .iter()
-                .find(|b| content.state(b.default_state()).is_fluid())
+                .filter(|b| allowed(&b.id) && content.state(b.default_state()).is_fluid())
+                .min_by_key(|b| !b.id.starts_with(&prefix))
                 .ok_or("Add a fluid block first")?;
             json!({
                 "player":local(player),

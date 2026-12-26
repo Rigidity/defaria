@@ -353,6 +353,12 @@ impl<'a> Node<'a> {
                 },
                 Json::String(_),
             ) if items.fits(value) => Json::Array(vec![value.clone()]),
+            (Shape::List { items, .. }, Json::String(_)) if items.ref_name() == Some("GrowDef") => {
+                Json::Array(vec![Json::Object(vec![("feature".into(), value.clone())])])
+            }
+            (Shape::String, Json::Array(items)) if matches!(items.as_slice(),[Json::Object(fields)] if fields.len()==1 && fields[0].0=="feature" && self.fits(&fields[0].1)) => {
+                items[0].get("feature").unwrap().clone()
+            }
             (Shape::String, Json::Array(items)) if items.len() == 1 && self.fits(&items[0]) => {
                 items[0].clone()
             }
@@ -443,6 +449,22 @@ mod tests {
         assert_eq!(Node::pick(&forms, &Json::String("stone".into())), 0);
         assert_eq!(Node::pick(&forms, &bound), 1);
         assert_eq!(field("item").new_value(), Json::Bool(true));
+    }
+
+    #[test]
+    fn a_feature_id_fits_the_list_form_too() {
+        let schema = DefKind::Planets.schema();
+        let root = Node::root(schema.as_value());
+        let Shape::Variants(forms) = root
+            .with(&schema.as_value()["$defs"]["FeatureChoiceDef"])
+            .shape()
+        else {
+            panic!()
+        };
+        let id = Json::String("ruin".into());
+        let list = forms[1].switch_to(&id);
+        assert_eq!(list, Json::parse("[{feature:'ruin'}]").unwrap());
+        assert_eq!(forms[0].switch_to(&list), id);
     }
 
     #[test]

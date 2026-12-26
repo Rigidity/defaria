@@ -1103,6 +1103,19 @@ mod tests {
     }
 
     #[test]
+    fn support_form_choices_keep_text_and_distinguish_rules() {
+        let mut value = Json::parse("{support:'stone'}").unwrap();
+        assert!(click_each(DefKind::Blocks, &mut value, &["text", "list"]));
+        assert_eq!(value, Json::parse("{support:['stone']}").unwrap());
+        assert!(click_each(
+            DefKind::Blocks,
+            &mut value,
+            &["which blocks", "a support rule"]
+        ));
+        assert_eq!(value, Json::parse("{support:{solid:true}}").unwrap());
+    }
+
+    #[test]
     fn buttons_add_to_and_reorder_a_list() {
         let mut value = coal();
         assert!(click(DefKind::Materials, &mut value, "+ Add"));

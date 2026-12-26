@@ -31,8 +31,8 @@ kind, each shown as a form made from its schema (what a field means is
 its label's hover text), checked by the game's loader as it's edited.
 Use the + beside a kind to name a new file. The editor checks a new
 definition with the mods on disk before writing it. A block starts with
-a model and textures from the mods. If a necessary file is missing, add
-it first. New files are saved immediately. ⌘S saves all unsaved edits.
+a model and textures from the mod or its declared dependencies. If a
+necessary file is missing, add it first. New files are saved immediately. ⌘S saves all unsaved edits.
 A field that names another definition lists what it can name, opens
 it, and shows red if it names nothing; each file lists what uses it,
 and renaming one rewrites every reference to it. Images open in a pixel

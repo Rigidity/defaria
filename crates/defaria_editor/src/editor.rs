@@ -854,7 +854,11 @@ impl Editor {
         self.rescan();
         self.open(&file)?;
         self.generation += 1;
-        self.status = Some(format!("Made {file}"));
+        self.status = Some(if kind == DefKind::Recipes {
+            format!("Made {file}. Clear hidden or teach the recipe to make it available.")
+        } else {
+            format!("Made {file}")
+        });
         Ok(file)
     }
 
@@ -1440,6 +1444,9 @@ mod tests {
                 .create(&module, kind, "example")
                 .unwrap_or_else(|e| panic!("{kind:?}: {e}"));
             assert_eq!(editor.open.as_ref(), Some(&file));
+            if kind == DefKind::Recipes {
+                assert!(editor.status.as_deref().unwrap().contains("Clear hidden"));
+            }
             assert!(!editor.any_dirty());
             let errors = crate::check::check(&editor.project, &[]);
             assert!(errors.is_empty(), "{kind:?}: {errors:#?}");
@@ -1449,6 +1456,54 @@ mod tests {
         editor.create_script(&module, "example").unwrap();
         assert!(crate::check::check(&editor.project, &[]).is_empty());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_the_actual_starter_even_when_another_mod_is_broken() {
+        let root = scratch("bad-starter");
+        for (name, extra) in [
+            ("server_only", "side:'server'"),
+            ("skipped", "dependencies:['missing']"),
+        ] {
+            let dir = root.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join(MANIFEST),
+                format!("{{id:'{name}',name:'Other',{extra}}}"),
+            )
+            .unwrap();
+            let mut editor = Editor::new(Project::scan(&root));
+            assert!(editor.create(name, DefKind::Stats, "example").is_err());
+            assert!(!dir.join("stats/example.json5").exists());
+        }
+        let mut editor = Editor::new(Project::scan(&root));
+        editor.create("demo", DefKind::Stats, "example").unwrap();
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn starters_only_use_their_own_mod_and_declared_dependencies() {
+        let root = scratch("starter-refs");
+        let other = root.join("another");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join(MANIFEST), "{id:'another',name:'Another'}").unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        editor.create_image("another", "outside", 1).unwrap();
+        assert!(editor.create("demo", DefKind::Textures, "example").is_err());
+        fs::write(
+            root.join("demo").join(MANIFEST),
+            "{id:'demo',name:'Demo',dependencies:['another']}",
+        )
+        .unwrap();
+        editor.rescan();
+        let file = editor
+            .create("demo", DefKind::Textures, "borrowed")
+            .unwrap();
+        assert!(editor.docs[&file].text().contains("another:outside"));
+        editor.create_image("demo", "mine", 1).unwrap();
+        let file = editor.create("demo", DefKind::Textures, "own").unwrap();
+        assert!(editor.docs[&file].text().contains("mine"));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
     #[test]
