@@ -14,6 +14,8 @@
 //! - `open <mod>/<path>`: open a file (`open defaria/blocks/stone.json5`).
 //! - `set <path> <json5>`: set a value in the open file (`set
 //!   .layers[0].image "stone"`), adding the key if it's missing.
+//! - `outside <json5>`: simulate another editor saving the open form in
+//!   the headless copy, then scan for changes.
 //! - `remove <path>`: remove a key or a list's item from the open file.
 //! - `undo`, `redo` (failing when there's nothing to undo or redo),
 //!   `save`, `save-all`.
@@ -94,6 +96,7 @@ pub enum Command {
     Open(FileRef),
     Set(Vec<Step>, Json),
     Remove(Vec<Step>),
+    Outside(String),
     Undo,
     Redo,
     Save,
@@ -198,6 +201,10 @@ fn parse_command(line: &str) -> Result<Command, String> {
                 .split_once(char::is_whitespace)
                 .ok_or("set needs <path> <json5>")?;
             Command::Set(parse_path(path), Json::parse(value.trim())?)
+        }
+        "outside" => {
+            Json::parse(rest)?;
+            Command::Outside(rest.into())
         }
         "remove" => Command::Remove(parse_path(rest)),
         "undo" => Command::Undo,
@@ -467,6 +474,11 @@ fn execute(
         Command::Open(file) => editor.open(&file)?,
         Command::Set(path, value) => editor.set(&path, value)?,
         Command::Remove(path) => editor.remove(&path)?,
+        Command::Outside(text) => {
+            let file = editor.current().ok_or("open a form first")?.file.clone();
+            fs::write(editor.project.path_of(&file), text).map_err(|e| e.to_string())?;
+            editor.rescan();
+        }
         Command::Undo => {
             if !editor.undo() {
                 return Err("nothing to undo".into());
@@ -690,6 +702,11 @@ mod tests {
                 (10, Command::Unsaved(2)),
             ]
         );
+        assert_eq!(
+            parse_command("outside {a:1}").unwrap(),
+            Command::Outside("{a:1}".into())
+        );
+        assert!(parse_command("outside {").is_err());
         assert!(EditorScript::parse("frobnicate").is_err());
         assert!(EditorScript::parse("new defaria nonsense x").is_err());
     }

@@ -19,6 +19,11 @@ use crate::{
     write,
 };
 
+fn create_new(path: &std::path::Path, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
+    use std::io::Write;
+    fs::File::create_new(path)?.write_all(contents.as_ref())
+}
+
 /// Edits closer together than this, in seconds, undo as one (typing a
 /// word, dragging a number).
 pub const UNDO_GROUP: f64 = 0.75;
@@ -407,6 +412,8 @@ pub struct Editor {
     pub generation: u64,
     /// The last thing that happened worth telling, such as a failed save.
     pub status: Option<String>,
+    /// The outside version the editor warned about, or None for a deletion.
+    pub conflicts: BTreeMap<FileRef, Option<Vec<u8>>>,
 }
 
 impl Editor {
@@ -419,6 +426,7 @@ impl Editor {
             open: None,
             generation: 0,
             status: None,
+            conflicts: BTreeMap::new(),
         }
     }
 
@@ -545,44 +553,112 @@ impl Editor {
         redone
     }
 
+    /// Compare the actual bytes, even when a write didn't change the size
+    /// or timestamp. None on disk means a file deleted elsewhere.
+    fn check_disk(&mut self, file: &FileRef, keep: bool) -> Result<(), String> {
+        let baseline = if let Some(doc) = self.docs.get(file) {
+            doc.disk_text.as_bytes()
+        } else if let Some(script) = self.scripts.get(file) {
+            script.saved.as_bytes()
+        } else if let Some(image) = self.images.get(file) {
+            &image.disk
+        } else {
+            return Ok(());
+        };
+        let disk = match fs::read(self.project.path_of(file)) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(format!("{file}: {error}")),
+        };
+        if disk.as_deref() == Some(baseline) {
+            self.conflicts.remove(file);
+            return Ok(());
+        }
+        if keep && self.conflicts.get(file) == Some(&disk) {
+            return Ok(());
+        }
+        self.conflicts.insert(file.clone(), disk);
+        Err(format!(
+            "{file} changed on disk. Reload it or keep your edits."
+        ))
+    }
+
+    /// Keep the local version, replacing only the disk version the
+    /// conflict was raised for.
+    pub fn keep(&mut self, file: &FileRef) -> Result<(), String> {
+        self.save_checked(file, true)
+    }
+
+    /// Discard local edits only after successfully reading the new file.
+    pub fn reload(&mut self, file: &FileRef) -> Result<(), String> {
+        let path = self.project.path_of(file);
+        if self.conflicts.get(file) == Some(&None)
+            && !path.try_exists().map_err(|e| e.to_string())?
+        {
+            self.close(file);
+        } else if let Some(image) = self.images.get_mut(file) {
+            let bytes = fs::read(path).map_err(|e| format!("{file}: {e}"))?;
+            *image = ImageDoc::read(file.clone(), bytes)?;
+        } else {
+            let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
+            if let Some(doc) = self.docs.get_mut(file) {
+                doc.disk_text = text;
+                doc.revert();
+            } else if let Some(script) = self.scripts.get_mut(file) {
+                script.saved = text.clone();
+                script.set_text(text);
+            }
+        }
+        self.conflicts.remove(file);
+        self.generation += 1;
+        self.status = Some(format!("Reloaded {file}"));
+        Ok(())
+    }
+
     /// Saves `file`, if it's open and changed.
     pub fn save(&mut self, file: &FileRef) -> Result<(), String> {
+        self.save_checked(file, false)
+    }
+
+    fn save_checked(&mut self, file: &FileRef, keep: bool) -> Result<(), String> {
+        if !self.is_dirty(file) {
+            return Ok(());
+        }
+        let bytes = if let Some(script) = self.scripts.get(file) {
+            script.text.as_bytes().to_vec()
+        } else if let Some(image) = self.images.get(file) {
+            image.png()
+        } else {
+            let doc = &self.docs[file];
+            if doc.value.is_err() || doc.has_draft() {
+                return Err(format!("{file} doesn't read, so it can't be saved"));
+            }
+            doc.current.source.as_bytes().to_vec()
+        };
         let path = self.project.path_of(file);
+        // Compare after encoding, immediately before the write.
+        self.check_disk(file, keep)?;
+        let recreate = self.conflicts.get(file) == Some(&None);
+        if recreate {
+            create_new(&path, &bytes)
+        } else {
+            fs::write(&path, &bytes)
+        }
+        .map_err(|error| format!("{file}: {error}"))?;
         if let Some(script) = self.scripts.get_mut(file) {
-            if !script.dirty() {
-                return Ok(());
-            }
-            fs::write(&path, &script.text).map_err(|error| format!("{file}: {error}"))?;
-            script.saved = script.text.clone();
-            self.project.restamp(file);
-            self.status = Some(format!("Saved {file}"));
-            return Ok(());
-        }
-        if let Some(image) = self.images.get_mut(file) {
-            if !image.dirty() {
-                return Ok(());
-            }
-            let bytes = image.png();
-            fs::write(&path, &bytes).map_err(|error| format!("{file}: {error}"))?;
+            script.saved.clone_from(&script.text);
+        } else if let Some(image) = self.images.get_mut(file) {
             image.mark_saved(bytes);
+        } else if let Some(doc) = self.docs.get_mut(file) {
+            doc.last_edit = None;
+            doc.disk_text.clone_from(&doc.current.source);
+        }
+        self.conflicts.remove(file);
+        if recreate {
+            self.rescan();
+        } else {
             self.project.restamp(file);
-            self.status = Some(format!("Saved {file}"));
-            return Ok(());
         }
-        let Some(doc) = self.docs.get_mut(file) else {
-            return Ok(());
-        };
-        let (Ok(_), None) = (&doc.value, &doc.current.draft) else {
-            return Err(format!("{file} doesn't read, so it can't be saved"));
-        };
-        if !doc.dirty() {
-            return Ok(());
-        }
-        let text = doc.text();
-        fs::write(&path, &text).map_err(|error| format!("{file}: {error}"))?;
-        self.project.restamp(file);
-        doc.last_edit = None;
-        doc.disk_text = text;
         self.status = Some(format!("Saved {file}"));
         Ok(())
     }
@@ -652,7 +728,7 @@ impl Editor {
         }
         let file = FileRef::new(module, &format!("scripts/{name}.luau"));
         let path = self.project.path_of(&file);
-        if path.exists() {
+        if path.exists() || self.is_dirty(&file) {
             return Err(format!("{file} is already there"));
         }
         if let Some(folder) = path.parent() {
@@ -663,7 +739,7 @@ impl Editor {
             .next()
             .unwrap_or(name)
             .replace(['-', '.'], "_");
-        fs::write(&path, script_template(&short)).map_err(|error| error.to_string())?;
+        create_new(&path, script_template(&short)).map_err(|error| error.to_string())?;
         self.rescan();
         self.open(&file)?;
         self.generation += 1;
@@ -685,7 +761,7 @@ impl Editor {
         }
         let file = FileRef::new(module, &format!("images/{name}.png"));
         let path = self.project.path_of(&file);
-        if path.exists() {
+        if path.exists() || self.is_dirty(&file) {
             return Err(format!("{file} is already there"));
         }
         let mut image = ImageDoc::blank(file.clone(), frames);
@@ -693,7 +769,7 @@ impl Editor {
             fs::create_dir_all(folder).map_err(|error| error.to_string())?;
         }
         let bytes = image.png();
-        fs::write(&path, &bytes).map_err(|error| error.to_string())?;
+        create_new(&path, &bytes).map_err(|error| error.to_string())?;
         image.mark_saved(bytes);
         self.images.insert(file.clone(), image);
         self.rescan();
@@ -713,7 +789,7 @@ impl Editor {
         }
         let file = FileRef::new(module, &format!("{}/{name}.json5", kind.folder()));
         let path = self.project.path_of(&file);
-        if path.exists() {
+        if path.exists() || self.is_dirty(&file) {
             return Err(format!("{file} is already there"));
         }
         let schema = kind.schema();
@@ -721,7 +797,7 @@ impl Editor {
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(|error| error.to_string())?;
         }
-        fs::write(&path, write::to_json5(&value)).map_err(|error| error.to_string())?;
+        create_new(&path, write::to_json5(&value)).map_err(|error| error.to_string())?;
         self.rescan();
         self.open(&file)?;
         self.generation += 1;
@@ -734,17 +810,23 @@ impl Editor {
         if file.path == MANIFEST {
             return Err("a mod's manifest can't be deleted here".into());
         }
+        self.check_disk(file, false)?;
         fs::remove_file(self.project.path_of(file)).map_err(|error| format!("{file}: {error}"))?;
+        self.close(file);
+        self.rescan();
+        self.generation += 1;
+        self.status = Some(format!("Deleted {file}"));
+        Ok(())
+    }
+
+    fn close(&mut self, file: &FileRef) {
+        self.conflicts.remove(file);
         self.docs.remove(file);
         self.images.remove(file);
         self.scripts.remove(file);
         if self.open.as_ref() == Some(file) {
             self.open = None;
         }
-        self.rescan();
-        self.generation += 1;
-        self.status = Some(format!("Deleted {file}"));
-        Ok(())
     }
 
     /// Renames `file` to `new_name` (its name in its kind's folder:
@@ -761,7 +843,8 @@ impl Editor {
             reserved(def, new_name)?;
         }
         let renamed = FileRef::new(&file.module, &kind.path_of(new_name));
-        if self.project.path_of(&renamed).exists() {
+        self.rescan();
+        if self.project.path_of(&renamed).exists() || self.is_dirty(&renamed) {
             return Err(format!("{renamed} is already there"));
         }
         let index = RefIndex::build(&self.project, &self.docs);
@@ -774,6 +857,7 @@ impl Editor {
         // Each file it rewrites must be one that can be saved: refused
         // before anything changes, not halfway.
         for touched in uses.iter().map(|u| &u.file).chain([file]) {
+            self.check_disk(touched, false)?;
             if let Some(doc) = self.docs.get(touched)
                 && (doc.has_draft() || doc.value.is_err())
             {
@@ -794,7 +878,7 @@ impl Editor {
             })
             .collect();
         for (_, to) in &patch_moves {
-            if self.project.path_of(to).exists() {
+            if self.project.path_of(to).exists() || self.is_dirty(to) {
                 return Err(format!("{to} is already there: rename that patch first"));
             }
         }
@@ -979,6 +1063,11 @@ impl Editor {
         let project = Project::scan(&self.project.root);
         let mut changed = project != self.project;
         self.project = project;
+        let dirty = self.dirty_files();
+        self.conflicts.retain(|file, _| dirty.contains(file));
+        for file in dirty {
+            let _ = self.check_disk(&file, false);
+        }
         let project = &self.project;
         self.docs
             .retain(|file, doc| project.contains(file) || doc.dirty());
@@ -1693,7 +1782,9 @@ mod tests {
         editor.rescan();
         assert_eq!(editor.images[&file].get(2, 2), Ink::Level(1).rgba());
         assert!(editor.images[&file].dirty());
-        editor.save(&file).unwrap();
+        assert!(editor.save(&file).is_err());
+        assert!(editor.conflicts.contains_key(&file));
+        editor.keep(&file).unwrap();
         assert!(!editor.rescan());
         // Deleted elsewhere with changes: they stay.
         let image = editor.current_image().unwrap();
@@ -1752,7 +1843,9 @@ mod tests {
         fs::write(editor.project.path_of(&file), "-- again\n").unwrap();
         editor.rescan();
         assert_eq!(editor.scripts[&file].text, "-- mine\n");
-        editor.save(&file).unwrap();
+        assert!(editor.save(&file).is_err());
+        assert!(editor.conflicts.contains_key(&file));
+        editor.keep(&file).unwrap();
         assert!(!editor.rescan());
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
@@ -1915,11 +2008,87 @@ mod tests {
         assert_eq!(doc.current.draft, None);
         assert!(!doc.dirty());
         assert!(doc.undo());
+        assert_eq!(doc.text(), "{ name:");
         assert_eq!(
             doc.value.as_ref().unwrap().get("name"),
             Some(&Json::String("Stone".into()))
         );
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn saving_checks_before_the_next_scan_and_keep_only_resolves_one_version() {
+        let root = scratch("conflict");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        editor
+            .set(&parse_path("name"), Json::String("Mine".into()))
+            .unwrap();
+        let other = editor.create_script("demo", "timer").unwrap();
+        editor
+            .current_script()
+            .unwrap()
+            .set_text("-- changed".into());
+        let path = editor.project.path_of(&rock);
+        fs::write(&path, "// Changed outside\n{}").unwrap();
+        assert!(editor.save_all().is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "// Changed outside\n{}");
+        assert!(!editor.is_dirty(&other));
+        assert!(editor.conflicts.contains_key(&rock));
+        fs::write(&path, "// Changed again\n{}").unwrap();
+        assert!(editor.keep(&rock).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "// Changed again\n{}");
+        editor.keep(&rock).unwrap();
+        assert!(!editor.any_dirty());
+        assert!(editor.conflicts.is_empty());
+        assert_eq!(fs::read_to_string(path).unwrap(), editor.docs[&rock].text());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn reload_and_revert_restore_a_draft_on_undo_even_over_broken_json() {
+        let root = scratch("draft-revert");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        let path = editor.project.path_of(&rock);
+        editor.current().unwrap().type_json("{ oops".into(), 1.0);
+        fs::write(path, "{ broken").unwrap();
+        editor.rescan();
+        assert!(editor.conflicts.contains_key(&rock));
+        editor.reload(&rock).unwrap();
+        assert_eq!(editor.docs[&rock].text(), "{ broken");
+        assert!(!editor.any_dirty());
+        assert!(editor.undo());
+        assert_eq!(editor.docs[&rock].text(), "{ oops");
+        assert!(editor.redo());
+        assert!(!editor.any_dirty());
+        assert!(editor.undo());
+        editor.current().unwrap().revert();
+        assert!(editor.undo());
+        assert_eq!(editor.docs[&rock].text(), "{ oops");
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_conflicting_reference_stops_a_rename_before_any_file_moves() {
+        let root = test_mods("rename-conflict");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("fixture", "blocks/cobblestone.json5");
+        let cube = FileRef::new("fixture", "models/cube.json5");
+        editor.open(&rock).unwrap();
+        editor
+            .set(&parse_path("name"), Json::String("Mine".into()))
+            .unwrap();
+        let path = editor.project.path_of(&rock);
+        fs::write(&path, "{model:'cube'}").unwrap();
+        assert!(editor.rename(&cube, "block").is_err());
+        assert!(editor.project.path_of(&cube).is_file());
+        assert!(!root.join("fixture/models/block.json5").exists());
+        assert_eq!(fs::read_to_string(path).unwrap(), "{model:'cube'}");
+        assert!(editor.conflicts.contains_key(&rock));
+        fs::remove_dir_all(root).unwrap();
     }
 
     /// A file deleted on disk while it has changes stays open, with them.
@@ -1935,7 +2104,12 @@ mod tests {
         fs::remove_file(root.join("demo/materials/rock.json5")).unwrap();
         assert!(editor.rescan());
         assert!(editor.docs[&rock].dirty());
-        assert_eq!(editor.open, Some(rock));
+        assert_eq!(editor.open, Some(rock.clone()));
+        assert!(editor.save(&rock).is_err());
+        assert!(editor.conflicts.contains_key(&rock));
+        assert!(editor.create("demo", DefKind::Materials, "rock").is_err());
+        editor.keep(&rock).unwrap();
+        assert!(editor.project.contains(&rock));
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 

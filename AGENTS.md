@@ -522,7 +522,8 @@ The code is a Cargo workspace of five crates:
   check loads the scripts on both sides, so their load errors show at
   their lines), saving (`write.rs` and
   `write/patch.rs`, which keeps comments) and its headless script runner (`headless.rs`,
-  documented at its top; scenarios in `scenarios/editor/`). It depends
+  documented at its top; `outside <json5>` changes the open form on disk
+  in the temporary copy; scenarios in `scenarios/editor/`). It depends
   on core and the client, for drawing as the game draws.
 - **`defaria`** (the root: `src/`): the one binary. `GamePlugin`, headless
   mode, dev tools, and the end-to-end tests that need the whole game.

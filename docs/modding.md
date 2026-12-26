@@ -49,6 +49,12 @@ list entry moves its notes with it. Removing an entry leaves its
 comments for you to keep or delete in the JSON5 tab. That tab saves
 your exact text, including changes to just comments or spacing.
 
+When another editor changes a file, an unedited copy reloads automatically.
+For unsaved edits, follow the link in Problems. **Reload from disk** takes
+the outside version. **Keep and save** replaces it with yours. A deleted
+file can be recreated or its edits discarded. Save all skips conflicts
+and saves the other files. Undo after Revert restores even incomplete JSON5.
+
 ## A mod folder
 
 ```text
