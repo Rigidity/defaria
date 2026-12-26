@@ -476,6 +476,7 @@ empty, and nothing is saved over the file. The code is in
   profile.json5        the player's name
   servers.json5        the saved servers, and their keys
   settings.json5       the player's settings
+  profiles/            the frame profiler's recordings (see below)
   mod-cache/           mods fetched from servers, by hash (see below)
   worlds/              the saved worlds
   server-world/        a dedicated server's world, unless given --world
@@ -535,6 +536,7 @@ format version: settings are added with defaults.
   show_direction: true,    // and the nearest of eight compass directions
   show_minimap: true,      // the HUD's minimap
   show_waypoints: true,    // waypoints in the world and on the minimap
+  show_profiler: false,    // the frame profiler, which F9 turns on too
   bindings: {              // the actions rebound; the rest are the defaults
     jump: "KeyV",          // a KeyCode name (either side's Shift, Ctrl, Alt
     use: "MouseMiddle",    // or Super is the Left one), MouseLeft, MouseRight,
@@ -555,6 +557,27 @@ action's default isn't kept. A single letter or digit is that key
 The distances apply to single player, from the next world entered; a
 dedicated server sets its own (`--radius` and `--simulation`), and
 `--radius` or `--simulation` on the game's command line override them.
+
+`profiles/frames-<n>.json`: what the frame profiler recorded in the last
+minute, saved by F8 while it's shown (or by a scenario's `profile save`).
+The game never reads one. It holds times, counts and the names of the
+engine's own systems, and nothing of the world, its players or the
+computer. `defaria_core::profile::recording` writes it:
+
+- `format`: 1.
+- `counts`: how much there was to do as it was saved: `chunks`,
+  `entities`, `meshes_drawn`, the distances in use, the window's size, and
+  whether it's an `optimized_build` (1 or 0) with the `dev_features`.
+- `frames` and `server_ticks`: the client's frames and the server's. Each
+  has `all`, every one as `[start, length]`, with the GPU's time third
+  where it's known, and `slowest`, the 200 slowest in detail: `at_ms`,
+  `ms`, `gpu_ms`, `areas` (`[name, ms]`, which add up to `ms`) and
+  `systems` (the few that took the most of it, as `[name, ms]`).
+- `systems`: everything timed, the most first: its `name`, what it's `of`
+  (`game`, `extract`, `render`, `server` or `task`), its `area`, how many
+  times it ran (`runs`), its time in all (`ms`) and its `worst_ms`.
+
+Times are in milliseconds, and starts count from the first frame kept.
 
 `servers.json5`: the saved servers, as the Multiplayer screen lists them
 (in the file's order, new ones last), each with its name (only shown;

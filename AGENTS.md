@@ -225,6 +225,10 @@ changes.
    tasks on their workers, the render world's and the integrated
    server's too, then the slowest frame by wall-clock time, broken down
    by each system's wall-clock time) and
+   `profile` (the spread of the frame times and the server's tick times,
+   and where the slowest few went, by area and system, as the game's own
+   profiler has them, in a run with `--server-thread` too; `profile save
+   <path>` writes its recording) and
    `settle` (wait for the world around the camera to load and clear of fog,
    after a `camera` jump somewhere new, and print how many frames and
    seconds that took) and `reload-mods` (load the mods folder again and
@@ -451,7 +455,8 @@ goes, or rebuild what's cached from it when it changes.
 - The game must be playable without function keys (many laptop keyboards
   need Fn for them): bind gameplay actions to letters, digits and the like
   (C switches creative and survival, E opens the inventory). F-keys are
-  only for developer tools, such as the widget gallery (F10, dev builds).
+  only for developer tools, such as the widget gallery (F10, dev builds)
+  and the frame profiler (F9, and F8 to save what it recorded).
   Gameplay reads its keys and buttons through `input::actions::Actions`
   (`actions.just_pressed(Action::Inventory)`), never `ButtonInput`
   directly, so the player can rebind them on the Controls screen
@@ -905,6 +910,17 @@ relative path.
   (a `settings_screen::Switch`). A new line there is a
   `corner_line` added to the column, as `noclip_hud`'s is. The minimap
   and the tracked quest are in it too, so they never overlap.
+- The frame profiler: `crates/defaria_core/src/profile.rs` (and
+  `profile/`) times every system of both sides and the render world, while
+  it's on, by wrapping each as its app is built (`wrap.rs`,
+  `time_systems`), into spans kept by thread (`record.rs`). A thread of its
+  own splits each frame's time among areas (`split.rs`), so that they add
+  up to it, and keeps the last minute (`history.rs`). `area.rs` says which
+  area each module's systems are, by its path: give a new module that
+  isn't what its crate's others are a line there. Work handed to a thread
+  pool isn't a system: time it with `profile::task`.
+  `crates/defaria_client/src/profiler.rs` is what's shown (`view.rs`,
+  `graph.rs`), its keys, and the GPU's time (`gpu.rs`).
 - The map: `crates/defaria_client/src/map.rs` (and `map/`), the client's
   own, made from the chunks it's sent: `explore.rs` works out the columns
   near the player as their chunks come and change, `surface.rs` what's

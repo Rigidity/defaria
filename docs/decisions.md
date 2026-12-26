@@ -3,6 +3,28 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## The profiler names areas by where systems are, in Rust (2026-12-26)
+
+**Context.** The frame profiler says what a slow frame went on in words a
+player knows ("Fluids", "Terrain meshing"), for hundreds of systems, most of
+them Bevy's.
+
+**Decision.** A table in Rust (`defaria_core::profile::area`) gives each
+system an area by its module's path. Its words are in Rust too, and so are
+its keys: F9 and F8, which can't be rebound. It's a developer's tool, about
+the engine and not any mod's content.
+
+**What's wrong with it.** A new module counts as its crate's rest until
+it's given a line. All mods' scripts are one area, so it can't say which
+mod's are slow. Work on a thread pool shows only where it's timed by hand.
+Every system pays for a check of whether it's on, even when it's off.
+
+**What should replace it.** An area said where a plugin adds its systems,
+if the table goes out of date, and a script's time told apart by mod.
+
+**When to revisit.** If a frame's time is often under the wrong name, or
+mods' scripts turn out to be what's slow.
+
 ## The star chart doesn't know where players have been (2026-12-25)
 
 **Context.** The pause menu shows the star system as a chart (#631), from
