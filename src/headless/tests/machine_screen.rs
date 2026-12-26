@@ -1591,3 +1591,57 @@ fn the_list_keeps_its_height_through_a_smelt() {
         assert!(said.contains(status), "{status} isn't in {said:?}");
     }
 }
+
+/// The list scrolls to what the machine's making as it starts on it, and
+/// then leaves the player to scroll.
+#[test]
+fn the_list_scrolls_to_what_is_being_made() {
+    let mut app = game();
+    run_more(&mut app, "fill 64 70 89 64 70 89 forge\nwait 3");
+    open(&mut app);
+    // Room for two or so of its rows.
+    let world = app.world_mut();
+    let mut lists = world.query_filtered::<&mut Node, With<MakesList>>();
+    lists.single_mut(world).unwrap().max_height = px(60);
+    run_more(&mut app, "wait 2");
+    // The last of the list, and where the list and its row are.
+    let last = |app: &mut App| -> (String, Rect, Rect) {
+        let world = app.world_mut();
+        let rect = |world: &World, entity: Entity| {
+            let at = world.get::<UiGlobalTransform>(entity).unwrap().translation;
+            Rect::from_center_size(at, world.get::<ComputedNode>(entity).unwrap().size)
+        };
+        let mut lists = world.query_filtered::<(Entity, &Children), With<MakesList>>();
+        let (list, rows) = lists.single(world).unwrap();
+        let row = *rows.last().unwrap();
+        let recipe = world.get::<MakesRow>(row).unwrap().recipes[0].clone();
+        (recipe, rect(world, list), rect(world, row))
+    };
+    let (recipe, list, row) = last(&mut app);
+    assert!(row.max.y > list.max.y, "it's below what shows at first");
+    let content = app.world().resource::<Content>().clone();
+    let takes = content.recipe(&recipe).unwrap().inputs.iter();
+    let (item, count) = takes
+        .filter_map(|input| match input {
+            defaria_core::content::RecipeInput::Item { items, count, .. } => {
+                Some((items[0], *count))
+            }
+            _ => None,
+        })
+        .next()
+        .unwrap();
+    let item = content.saved_item_name(item).unwrap();
+    run_more(
+        &mut app,
+        &format!("put 64 70 89 fuel 9 charcoal\nput 64 70 89 input {count} {item}\nwait 10"),
+    );
+    let (_, list, row) = last(&mut app);
+    assert!(row.max.y <= list.max.y + 1.0, "{row:?} isn't in {list:?}");
+    let at = list.center();
+    run_more(
+        &mut app,
+        &format!("cursor {} {}\nscroll 30\nwait 10", at.x, at.y),
+    );
+    let (_, list, row) = last(&mut app);
+    assert!(row.max.y > list.max.y, "the player scrolled away");
+}

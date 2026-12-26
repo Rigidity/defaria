@@ -116,6 +116,14 @@ impl Recipe {
         self.id.split_once('[').map_or(&self.id, |(file, _)| file)
     }
 
+    /// The item it's a way to make: the first it gives. Lists of recipes
+    /// show those of one item together, as ways to make it. None for one
+    /// that gives no item, or mends one.
+    pub fn makes(&self) -> Option<ItemState> {
+        let first = self.item_outputs().next()?;
+        self.repair.is_none().then_some(first.item)
+    }
+
     /// Whether it has `tag`.
     pub fn has_tag(&self, tag: &str) -> bool {
         self.tags.iter().any(|t| t == tag)

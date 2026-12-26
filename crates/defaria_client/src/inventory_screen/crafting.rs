@@ -1,5 +1,5 @@
-//! Crafting on the inventory screen, in survival: every hand recipe as a
-//! slot showing what it makes, and the queue of what's being made (see
+//! Crafting on the inventory screen, in survival: everything made by hand as
+//! a slot, whichever recipe makes it, and the queue of what's being made (see
 //! `defaria_core::crafting`; the server runs the queue).
 //!
 //! - The recipes stay in one order (by their item's category, then item),
@@ -15,6 +15,9 @@
 //!   made first.
 //! - Two buttons over the grid ([`ShowButton`]) show every recipe, or only
 //!   those the player can make now.
+//! - An item that several recipes make (a torch, of leaves or of charcoal)
+//!   is one slot, for the one picked of them, or else the first they can
+//!   make. `recipe_details` has buttons that pick another ([`hand_ways`]).
 //! - The search box narrows the recipes as it does the item lists, by
 //!   what they make.
 //! - The queue, under the recipes, shows each job's item, how many are to
@@ -158,6 +161,8 @@ pub struct ShowButton(pub ShowRecipes);
 #[reflect(Component)]
 pub struct RecipeEntry {
     pub recipe: String,
+    /// How many recipes make it by hand, this one included.
+    pub ways: usize,
 }
 
 /// The row showing the queue.
@@ -302,22 +307,29 @@ pub fn crafting_section(panel: &mut ChildSpawnerCommands, theme: &UiTheme, colum
         });
 }
 
-/// What the grid shows, in order: a slot for each hand recipe that makes
-/// (or, while a tool it mends is worn, repairs)
-/// an item the filter matches, by the item's category, then the item, then
-/// load order. Of a templated recipe's combinations (a pickaxe of each
-/// rock and wood), only those the player can make show, or, if they can
-/// make none, the first, faded.
-fn shown_recipes(
-    content: &Content,
-    filter: &ListFilter,
+/// A hand recipe the player may pick.
+#[derive(Clone, Copy)]
+struct Offered<'a> {
+    recipe: &'a Recipe,
+    /// What it makes, or the tool it mends.
+    item: ItemState,
+    craftable: bool,
+}
+
+/// The hand recipes for the items `wanted`, in load order: those that make
+/// one (or, while a tool they mend is worn, repair it). Of a templated
+/// recipe's combinations (a pickaxe of each rock and wood), only those the
+/// player can make, or, if they can make none, the first.
+fn offered<'a>(
+    content: &'a Content,
     inventory: &Inventory,
     have: &BTreeMap<ItemState, u32>,
     known: Known,
-) -> Vec<(RecipeEntry, ItemSlot)> {
-    // Each template's matching recipes, in load order.
-    let mut groups: Vec<(&str, Vec<(usize, &Recipe, ItemState, u32, Craftable)>)> = Vec::new();
-    for (order, recipe) in content.hand_recipes().enumerate() {
+    wanted: impl Fn(ItemState) -> bool,
+) -> Vec<Offered<'a>> {
+    // Each template's, in load order.
+    let mut groups: Vec<(&str, Vec<Offered>)> = Vec::new();
+    for recipe in content.hand_recipes() {
         // Only those the player knows.
         if !known.allows(&recipe.id) {
             continue;
@@ -330,15 +342,15 @@ fn shown_recipes(
         let Some(item) = crafting::shown_item(content, inventory, recipe) else {
             continue;
         };
-        let count = recipe
-            .item_outputs()
-            .next()
-            .map_or(1, |output| output.min.max(1));
-        if !filter.0.matches(content, item) {
+        if !wanted(item) {
             continue;
         }
-        let craftable = status(content, inventory, have, recipe, known);
-        let shown = (order, recipe, item, count, craftable);
+        let craftable = status(content, inventory, have, recipe, known) != Craftable::No;
+        let shown = Offered {
+            recipe,
+            item,
+            craftable,
+        };
         match groups
             .iter_mut()
             .find(|(template, _)| *template == recipe.template())
@@ -347,38 +359,90 @@ fn shown_recipes(
             None => groups.push((recipe.template(), vec![shown])),
         }
     }
-    let mut shown: Vec<_> = groups
+    groups
         .into_iter()
-        .flat_map(|(_, recipes)| {
-            let can: Vec<_> = recipes
-                .iter()
-                .copied()
-                .filter(|&(.., craftable)| craftable != Craftable::No)
-                .collect();
-            if can.is_empty() {
-                recipes.into_iter().take(1).collect()
+        .flat_map(|(_, mut recipes)| {
+            if recipes.iter().any(|offered| offered.craftable) {
+                recipes.retain(|offered| offered.craftable);
             } else {
-                can
+                recipes.truncate(1);
             }
+            recipes
         })
-        .collect();
+        .collect()
+}
+
+/// The hand recipes for what `recipe` makes, as the grid offers them: the
+/// ways to make it. Only itself for a repair.
+pub fn hand_ways<'a>(
+    content: &'a Content,
+    inventory: &Inventory,
+    recipe: &'a Recipe,
+    known: Known,
+) -> Vec<&'a Recipe> {
+    let Some(item) = recipe.makes() else {
+        return vec![recipe];
+    };
+    let have = craftable_items(inventory);
+    (offered(content, inventory, &have, known, |made| made == item).into_iter())
+        .map(|offered| offered.recipe)
+        .filter(|way| way.makes().is_some())
+        .collect()
+}
+
+/// What the grid shows, in order: a slot for each item the filter matches
+/// that a hand recipe makes, and for each repair, by the item's category,
+/// then the item, then load order. Of an item's recipes, it's the one
+/// that's `picked`, or the first the player can make, or the first, faded.
+fn shown_recipes(
+    content: &Content,
+    filter: &ListFilter,
+    inventory: &Inventory,
+    have: &BTreeMap<ItemState, u32>,
+    known: Known,
+    picked: Option<&str>,
+) -> Vec<(RecipeEntry, ItemSlot)> {
+    let matches = |item| filter.0.matches(content, item);
+    let mut shown: Vec<(Offered, usize)> = Vec::new();
+    for offered in offered(content, inventory, have, known, matches) {
+        let made = offered.recipe.makes();
+        let same = (shown.iter_mut()).find(|(o, _)| made.is_some() && o.recipe.makes() == made);
+        let Some((there, ways)) = same else {
+            shown.push((offered, 1));
+            continue;
+        };
+        *ways += 1;
+        let is_picked = |offered: &Offered| picked == Some(offered.recipe.id.as_str());
+        let better = offered.craftable && !there.craftable;
+        if is_picked(&offered) || (better && !is_picked(there)) {
+            *there = offered;
+        }
+    }
     let category = |item: ItemState| {
         content
             .item_of(item)
             .and_then(|item| item.category)
             .unwrap_or(usize::MAX)
     };
-    shown.sort_by_key(|&(order, _, item, ..)| (category(item), item, order));
+    // Those alike stay in load order.
+    shown.sort_by_key(|(offered, _)| (category(offered.item), offered.item));
     shown
         .into_iter()
-        .map(|(_, recipe, item, count, craftable)| {
+        .map(|(offered, ways)| {
+            let Offered {
+                recipe,
+                item,
+                craftable,
+            } = offered;
             let entry = RecipeEntry {
                 recipe: recipe.id.clone(),
+                ways,
             };
+            let given = recipe.item_outputs().next();
             let slot = ItemSlot {
                 item: Some(item),
-                count,
-                faded: craftable == Craftable::No,
+                count: given.map_or(1, |output| output.min.max(1)),
+                faded: !craftable,
                 // A repair shows how worn what it mends is, which tells it
                 // from the recipe making a new one.
                 durability: crafting::most_worn(content, inventory, recipe)
@@ -442,7 +506,9 @@ fn refresh_recipes(
             continue;
         }
         let have = craftable_items(&inventory);
-        let mut wanted = shown_recipes(&content, &filter, &inventory, &have, known.known());
+        let pick = picked.0.as_deref();
+        let known = known.known();
+        let mut wanted = shown_recipes(&content, &filter, &inventory, &have, known, pick);
         let can_make = wanted.iter().filter(|(_, slot)| !slot.faded).count();
         counts.set_if_neq(RecipeCounts {
             can_make,
@@ -455,9 +521,7 @@ fn refresh_recipes(
         }
         let same = children.len() == wanted.len()
             && children.iter().zip(&wanted).all(|(&child, (entry, _))| {
-                entries
-                    .get(child)
-                    .is_ok_and(|(there, _)| there.recipe == entry.recipe)
+                (entries.get(child)).is_ok_and(|(there, _)| there == entry)
             });
         if same {
             for (&child, (_, slot)) in children.iter().zip(wanted) {
@@ -477,7 +541,7 @@ fn refresh_recipes(
                     continue;
                 };
                 let faded = content.recipe(&entry.recipe).is_none_or(|recipe| {
-                    status(&content, &inventory, &have, recipe, known.known()) == Craftable::No
+                    status(&content, &inventory, &have, recipe, known) == Craftable::No
                 });
                 let selected = is_picked(entry);
                 if (slot.faded, slot.selected) != (faded, selected) {
@@ -669,7 +733,10 @@ fn describe_recipes(
             continue;
         };
         let is_picked = picked.0.as_ref() == Some(&entry.recipe);
-        let text = describe(&content, &inventory, recipe, known.known(), is_picked);
+        let mut text = describe(&content, &inventory, recipe, known.known(), is_picked);
+        if entry.ways > 1 {
+            text.push_str(&format!("\n{} ways to make it", entry.ways));
+        }
         if tooltip.0 != text {
             tooltip.0 = text;
         }
@@ -1135,6 +1202,7 @@ mod tests {
                 &Inventory::new(),
                 &have,
                 Known::All,
+                None,
             )
             .into_iter()
             .filter(|(entry, _)| entry.recipe.starts_with("fixture:rock_pickaxe"))
@@ -1170,12 +1238,67 @@ mod tests {
             &Inventory::new(),
             &Default::default(),
             Known::All,
+            None,
         );
         assert!(!shown.is_empty());
         assert!(
             shown
                 .iter()
                 .all(|(entry, _)| entry.recipe.starts_with("fixture:sticks"))
+        );
+    }
+
+    /// An item two recipes make is one tile: for the one picked, or else one
+    /// that can be made. A search and what's known narrow both.
+    #[test]
+    fn an_item_with_two_recipes_is_one_tile() {
+        let content = defaria_core::testing::test_content(&[
+            (
+                "recipes/a.json5",
+                r#"{ tags: "hand", inputs: [{ item: "fixture:stone" }, { item: "fixture:glass" }],
+                     outputs: [{ item: "fixture:bucket" }], time: 1 }"#,
+            ),
+            (
+                "recipes/b.json5",
+                r#"{ tags: "hand", inputs: [{ item: "fixture:stone" }, { item: "fixture:lamp" }],
+                     outputs: [{ item: "fixture:bucket", count: 5 }], time: 1 }"#,
+            ),
+        ]);
+        let both: std::collections::BTreeSet<String> =
+            ["test:a", "test:b"].map(str::to_owned).into();
+        let item = |id| content.default_item(id).unwrap();
+        let mut lamps = Inventory::new();
+        lamps.add(&content, ItemStack::new(item("fixture:stone"), 1));
+        lamps.add(&content, ItemStack::new(item("fixture:lamp"), 1));
+        let tiles = |inventory: &Inventory, picked| -> Vec<(String, usize, u32, bool)> {
+            let have = craftable_items(inventory);
+            let filter = ListFilter::default();
+            let known = Known::Only(&both);
+            (shown_recipes(&content, &filter, inventory, &have, known, picked).into_iter())
+                .map(|(entry, slot)| (entry.recipe, entry.ways, slot.count, slot.faded))
+                .collect()
+        };
+        let nothing = Inventory::new();
+        assert_eq!(tiles(&nothing, None), [("test:a".to_owned(), 2, 1, true)]);
+        let made = [("test:b".to_owned(), 2, 5, false)];
+        assert_eq!(tiles(&lamps, None), made);
+        assert_eq!(
+            tiles(&nothing, Some("test:b")),
+            [("test:b".to_owned(), 2, 5, true)]
+        );
+        assert_eq!(
+            tiles(&lamps, Some("test:a")),
+            [("test:a".to_owned(), 2, 1, true)]
+        );
+
+        let recipe = content.recipe("test:a").unwrap();
+        let ways = hand_ways(&content, &nothing, recipe, Known::Only(&both));
+        let names = super::super::recipe_details::way_names(&content, &ways);
+        assert_eq!(names, ["Glass", "Lamp"], "what they don't share");
+        let one = ["test:a".to_owned()].into();
+        assert_eq!(
+            hand_ways(&content, &nothing, recipe, Known::Only(&one)).len(),
+            1
         );
     }
 
@@ -1198,6 +1321,7 @@ mod tests {
                 inventory,
                 &have,
                 Known::All,
+                None,
             )
             .into_iter()
             .filter(|(entry, _)| entry.recipe.starts_with("fixture:repair_pickaxe"))
@@ -1222,6 +1346,7 @@ mod tests {
             &inventory,
             &have,
             Known::All,
+            None,
         )
         .into_iter()
         .find(|(entry, _)| entry.recipe.starts_with("fixture:repair_pickaxe"))
@@ -1251,6 +1376,7 @@ mod tests {
                 &Inventory::new(),
                 &Default::default(),
                 known,
+                None,
             )
             .into_iter()
             .map(|(entry, _)| entry.recipe)

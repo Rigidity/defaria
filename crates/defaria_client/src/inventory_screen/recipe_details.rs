@@ -3,6 +3,10 @@
 //! whether the player has enough, and buttons to make one, five or all
 //! they can.
 //!
+//! When the player knows other recipes for the same item, a button for each
+//! picks it, named by what sets it apart ([`WayButton`]): there's one torch,
+//! made with leaves or with charcoal.
+//!
 //! It's the same height whatever's picked, so nothing around it moves; a
 //! recipe that takes more than fits scrolls. The pick is remembered while
 //! the screen is closed ([`PickedRecipe`]).
@@ -12,11 +16,15 @@ use std::collections::BTreeMap;
 use bevy::{prelude::*, ui::InteractionDisabled, ui_widgets::Activate};
 
 use super::{
-    crafting::{CRAFT_BATCH, KnownByServer, UNIQUE_BATCH, made_text, most, seconds, unique_output},
+    crafting::{
+        CRAFT_BATCH, KnownByServer, UNIQUE_BATCH, hand_ways, made_text, most, seconds,
+        unique_output,
+    },
     list::ListSystems,
     screen::format_weight,
 };
 use crate::{
+    frame::dim_label,
     net::ToServer,
     session::GameState,
     ui::{ItemIcon, Prominent, UiTheme, button, screen::CloseScreens, scroll_panel},
@@ -37,10 +45,17 @@ impl Plugin for RecipeDetailsPlugin {
         app.init_resource::<PickedRecipe>()
             .register_type::<RecipeDetails>()
             .register_type::<MakeButton>()
+            .register_type::<WayButton>()
             .add_observer(make)
+            .add_observer(pick_way)
             .add_systems(OnEnter(GameState::Playing), forget_pick)
             // After the screen spawns, so it opens showing the pick.
-            .add_systems(Update, show_details.after(ListSystems).after(CloseScreens));
+            .add_systems(
+                Update,
+                (show_details, show_ways)
+                    .after(ListSystems)
+                    .after(CloseScreens),
+            );
     }
 }
 
@@ -65,6 +80,16 @@ pub struct RecipeDetails;
 /// shows now (`None` within for nothing picked).
 #[derive(Component, Debug, Clone, Default, PartialEq)]
 struct DetailsBody(Option<Option<Details>>);
+
+/// The row of the ways to make what's picked, gone while there's one, and
+/// those it has now: each recipe's id, and what it's called.
+#[derive(Component, Debug, Clone, Default, PartialEq)]
+struct WayRow(Vec<(String, String)>);
+
+/// A button that picks another recipe for what's picked, by its id.
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq)]
+#[reflect(Component)]
+pub struct WayButton(pub String);
 
 /// The row of buttons, hidden while nothing's picked.
 #[derive(Component, Debug, Clone, Copy)]
@@ -285,6 +310,21 @@ pub fn recipe_details(panel: &mut ChildSpawnerCommands, theme: &UiTheme) {
                     flex_basis: px(0),
                     min_height: px(0),
                     ..column()
+                },
+            ));
+            details.spawn((
+                WayRow::default(),
+                Node {
+                    display: Display::None,
+                    column_gap: px(8),
+                    // More than fit go on another line, which what it takes
+                    // scrolls to leave room for.
+                    flex_wrap: FlexWrap::Wrap,
+                    row_gap: px(4),
+                    align_items: AlignItems::Center,
+                    flex_shrink: 0.0,
+                    margin: beside_scrollbar(theme),
+                    ..default()
                 },
             ));
             details
@@ -511,6 +551,115 @@ fn show_details(
     }
     for mut text in &mut can_make {
         write(&mut text, details.can_make());
+    }
+}
+
+/// What each of several recipes for the same item is called: the first
+/// thing it takes that not all the others do, or how many it gives, or its
+/// number.
+pub fn way_names(content: &Content, ways: &[&Recipe]) -> Vec<String> {
+    fn taken(recipe: &Recipe) -> impl Iterator<Item = &Vec<ItemState>> {
+        recipe.inputs.iter().filter_map(|input| match input {
+            RecipeInput::Item { items, .. } => Some(items),
+            _ => None,
+        })
+    }
+    let own = |way: &Recipe| {
+        let everywhere = |items: &Vec<ItemState>| {
+            (ways.iter()).all(|other| taken(other).any(|others| others == items))
+        };
+        let own = taken(way).find(|items| !everywhere(items));
+        own.map(|items| input_name(content, items))
+    };
+    let given = |way: &Recipe| way.item_outputs().next().map(|output| output.max);
+    let by_count = |way: &Recipe| {
+        let alike = (ways.iter()).filter(|other| given(other) == given(way));
+        let count = given(way).filter(|_| alike.count() == 1)?;
+        Some(format!("{count} at once"))
+    };
+    (ways.iter().enumerate())
+        .map(|(n, way)| {
+            (own(way).or_else(|| by_count(way))).unwrap_or_else(|| format!("Way {}", n + 1))
+        })
+        .collect()
+}
+
+/// Keeps the ways to make what's picked in step: the buttons are spawned
+/// again only when there are others, so one held down still clicks.
+fn show_ways(
+    mut commands: Commands,
+    theme: Res<UiTheme>,
+    content: Res<Content>,
+    known: Res<KnownByServer>,
+    picked: Res<PickedRecipe>,
+    player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
+    mut rows: Query<(Entity, &mut WayRow, &mut Node)>,
+    buttons: Query<(Entity, &WayButton, Has<Prominent>)>,
+) {
+    let Some(inventory) = player else {
+        return;
+    };
+    let changed =
+        picked.is_changed() || inventory.is_changed() || known.is_changed() || content.is_changed();
+    for (entity, mut row, mut node) in &mut rows {
+        if !(changed || row.is_added()) {
+            continue;
+        }
+        let recipe = (picked.0.as_ref())
+            .filter(|id| known.known().allows(id))
+            .and_then(|id| content.recipe(id));
+        let ways = recipe.map_or_else(Vec::new, |recipe| {
+            let mut ways = hand_ways(&content, &inventory, recipe, known.known());
+            // What's picked stays, when it can no longer be made.
+            if !ways.iter().any(|way| way.id == recipe.id) {
+                ways.push(recipe);
+            }
+            ways
+        });
+        let wanted: Vec<(String, String)> = if ways.len() > 1 {
+            let names = way_names(&content, &ways);
+            let ids = ways.iter().map(|way| way.id.clone());
+            ids.zip(names).collect()
+        } else {
+            Vec::new()
+        };
+        if row.0 == wanted {
+            continue;
+        }
+        node.display = if wanted.is_empty() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        commands
+            .entity(entity)
+            .despawn_related::<Children>()
+            .with_children(|row| {
+                if !wanted.is_empty() {
+                    row.spawn(dim_label(&theme, "Ways to make it:"));
+                }
+                for (id, name) in &wanted {
+                    row.spawn((WayButton(id.clone()), button(&theme, name.clone())));
+                }
+            });
+        row.0 = wanted;
+    }
+    for (button, WayButton(id), on) in &buttons {
+        match (picked.0.as_ref() == Some(id), on) {
+            (true, false) => {
+                commands.entity(button).insert(Prominent);
+            }
+            (false, true) => {
+                commands.entity(button).remove::<Prominent>();
+            }
+            _ => {}
+        }
+    }
+}
+
+fn pick_way(pressed: On<Activate>, buttons: Query<&WayButton>, mut picked: ResMut<PickedRecipe>) {
+    if let Ok(WayButton(id)) = buttons.get(pressed.entity) {
+        picked.set_if_neq(PickedRecipe(Some(id.clone())));
     }
 }
 

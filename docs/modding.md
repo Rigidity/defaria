@@ -2809,6 +2809,12 @@ in a furnace that it can't smelt.
 - **`time`**: how long it takes, in seconds, counted in network ticks (20
   a second). Crafting by hand takes it too.
 
+**Several ways to make one item.** Recipes whose first item output is the
+same item, in the same state, are ways to make that item, so the player
+sees it once: one tile in the crafting list, one row in the recipe book
+and in a machine's list, with each way to make it on its page. A torch
+from leaves and a torch from charcoal are two files and one torch.
+
 **Materials.** `materials` names materials the inputs and outputs use:
 the recipe is made once for each combination, with `{name}` in them
 filled with the material's id. A combination that names something that

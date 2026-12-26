@@ -7,8 +7,10 @@
 //! - The one it's making now is marked, and those the player has nothing
 //!   for are dim. What there's enough for as the screen opens is first,
 //!   and rows keep their order from then, so none moves as it's clicked.
-//! - Recipes of one file that give the same (charcoal, of any wood) are
-//!   one row, for whichever of them the player has the most for.
+//! - Recipes for the same item (an ingot, of dust or of a chunk of ore)
+//!   are one row that says what each takes, and puts in what one that's
+//!   already in the machine takes, or else what the player has the most for.
+//! - The list scrolls to what the machine makes as it starts on it.
 
 use std::collections::BTreeMap;
 
@@ -29,7 +31,7 @@ use crate::{
     recipe_book::book_known,
     ui::{
         ItemIcon, PointerTravel, Tooltip, UiTheme, UiWidgetSystems, fluid_name, format_fluid,
-        scroll_panel,
+        scroll::ShowChild, scroll_panel,
     },
 };
 use defaria_core::{
@@ -53,7 +55,7 @@ impl Plugin for MakesPlugin {
             .add_observer(put_in_what_it_takes)
             .add_systems(
                 Update,
-                (list_makes, show_enough)
+                (list_makes, show_enough, scroll_to_the_running)
                     .chain()
                     .after(super::open_machine_screen)
                     .after(ListSystems),
@@ -86,9 +88,16 @@ pub struct MakesRow {
     pub enough: u32,
 }
 
-/// The icon of the row's input with this index.
+/// The icon of an input, by its index, of one of the row's ways: the
+/// recipe file `way`, an index into [`by_file`]'s.
 #[derive(Component, Debug, Clone, Copy)]
-struct InputIcon(usize);
+struct InputIcon {
+    way: usize,
+    input: usize,
+}
+
+/// The most ways a row shows the inputs of.
+const WAYS_SHOWN: usize = 2;
 
 /// The row's words that are dim while there's nothing for it.
 #[derive(Component, Debug, Clone, Copy)]
@@ -127,7 +136,8 @@ pub fn makes_section(half: &mut ChildSpawnerCommands, theme: &UiTheme, machine: 
 }
 
 /// The rows for `machine`: the recipes it can run that the player knows,
-/// in load order, with those of one file that give the same together.
+/// in load order, with those for the same item ([`Recipe::makes`]) together,
+/// and of one file's those that give the same.
 fn makes<'a>(content: &'a Content, machine: &Machine, known: Known) -> Vec<Vec<&'a Recipe>> {
     let mut rows: Vec<Vec<&Recipe>> = Vec::new();
     let Some(spec) = &machine.recipes else {
@@ -137,9 +147,10 @@ fn makes<'a>(content: &'a Content, machine: &Machine, known: Known) -> Vec<Vec<&
         if !known.allows(&recipe.id) || !content.can_run(machine, recipe) {
             continue;
         }
-        let same = rows
-            .iter_mut()
-            .find(|row| row[0].template() == recipe.template() && row[0].outputs == recipe.outputs);
+        let same = rows.iter_mut().find(|row| match recipe.makes() {
+            Some(item) => row[0].makes() == Some(item),
+            None => row[0].template() == recipe.template() && row[0].outputs == recipe.outputs,
+        });
         match same {
             Some(row) => row.push(recipe),
             None => rows.push(vec![recipe]),
@@ -161,17 +172,50 @@ fn enough(content: &Content, have: &BTreeMap<ItemState, u32>, recipe: &Recipe) -
         .unwrap_or(0)
 }
 
-/// Of a row's `recipes`, the one there's the most for, the first of
-/// several, and how many times over.
+/// Of a row's `recipes`, the one to put in for, and how many times over
+/// there's enough: one that takes what's already in the machine (`there`),
+/// or there's no room for another's; then the one there's the most for, the
+/// first of several.
 fn best<'a>(
     content: &'a Content,
     have: &BTreeMap<ItemState, u32>,
+    there: &[ItemState],
     recipes: &[String],
 ) -> Option<(&'a Recipe, u32)> {
+    let goes_on = |recipe: &Recipe| {
+        (recipe.inputs.iter()).any(|input| match input {
+            RecipeInput::Item { items, keep, .. } => {
+                !keep && items.iter().any(|item| there.contains(item))
+            }
+            _ => false,
+        })
+    };
     (recipes.iter().rev())
         .filter_map(|id| content.recipe(id))
         .map(|recipe| (recipe, enough(content, have, recipe)))
-        .max_by_key(|&(_, enough)| enough)
+        .max_by_key(|&(recipe, enough)| (enough > 0, goes_on(recipe), enough))
+}
+
+/// The row's recipes by the file they're from, in order: its ways.
+fn by_file(recipes: &[String]) -> Vec<Vec<String>> {
+    let file = |id: &String| id.split('[').next().unwrap_or_default().to_owned();
+    let mut files: Vec<Vec<String>> = Vec::new();
+    for id in recipes {
+        match files.iter_mut().find(|way| file(&way[0]) == file(id)) {
+            Some(way) => way.push(id.clone()),
+            None => files.push(vec![id.clone()]),
+        }
+    }
+    files
+}
+
+/// The items in the machine's slots, once each.
+fn items_in(slots: &Slots) -> Vec<ItemState> {
+    let stacks = (slots.0.iter()).flat_map(|group| group.slots.iter().flatten());
+    let mut items: Vec<ItemState> = stacks.map(|stack| stack.item).collect();
+    items.sort();
+    items.dedup();
+    items
 }
 
 /// What a recipe gives, in words.
@@ -278,21 +322,34 @@ fn makes_row(
         BorderColor::all(Color::NONE),
     ))
     .with_children(|row| {
-        let needs = needs(content, &BTreeMap::new(), recipe, false);
-        for (index, needed) in needs.iter().enumerate() {
-            if needed.count > 1 {
-                row.spawn(words(needed.count.to_string()));
+        let ids: Vec<String> = recipes.iter().map(|recipe| recipe.id.clone()).collect();
+        let ways = by_file(&ids);
+        for (way, ids) in ways.iter().take(WAYS_SHOWN).enumerate() {
+            let Some(recipe) = content.recipe(&ids[0]) else {
+                continue;
+            };
+            if way > 0 {
+                row.spawn(words("or".to_owned()));
             }
-            row.spawn((InputIcon(index), icon(needed.icon)));
+            let needs = needs(content, &BTreeMap::new(), recipe, false);
+            for (input, needed) in needs.iter().enumerate() {
+                if needed.count > 1 {
+                    row.spawn(words(needed.count.to_string()));
+                }
+                row.spawn((InputIcon { way, input }, icon(needed.icon)));
+            }
+            for input in &recipe.inputs {
+                if let RecipeInput::Fluid { fluid, amount } = input {
+                    let name = fluid_name(content, fluid);
+                    row.spawn(words(format!("{} {name}", format_fluid(*amount))));
+                }
+            }
         }
-        for input in &recipe.inputs {
-            if let RecipeInput::Fluid { fluid, amount } = input {
-                let name = fluid_name(content, fluid);
-                row.spawn(words(format!("{} {name}", format_fluid(*amount))));
-            }
+        if ways.len() > WAYS_SHOWN {
+            row.spawn(words(format!("or {} more", ways.len() - WAYS_SHOWN)));
         }
         // Any fuel does for the rest, so it goes without saying.
-        if burns && recipe.min_heat > 0 {
+        if burns && recipes.iter().all(|recipe| recipe.min_heat > 0) {
             row.spawn(words("and hot fuel".to_owned()));
         }
         row.spawn(words("makes".to_owned()));
@@ -315,20 +372,27 @@ fn makes_row(
 fn show_enough(
     content: Res<Content>,
     player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
+    screen: Option<Single<&MachineScreen>>,
+    machines: Query<&Slots>,
     mut rows: Query<(&mut MakesRow, &mut Tooltip, &Children)>,
     mut icons: Query<(&InputIcon, &mut ItemIcon)>,
-    mut texts: Query<&mut Text, With<EnoughText>>,
+    mut texts: Query<&mut Text, (With<EnoughText>, Without<MadeText>)>,
+    mut names: Query<&mut Text, With<MadeText>>,
+    mut there: Local<Vec<ItemState>>,
 ) {
     let Some(inventory) = player else {
         return;
     };
     let new = rows.iter_mut().any(|(row, ..)| row.is_added());
-    if !(new || inventory.is_changed()) {
+    let slots = screen.and_then(|screen| machines.get(screen.machine).ok());
+    let now = slots.map(items_in).unwrap_or_default();
+    if !(new || inventory.is_changed() || *there != now) {
         return;
     }
+    *there = now;
     let have = craftable_items(&inventory);
     for (mut row, mut tooltip, children) in &mut rows {
-        let Some((recipe, enough)) = best(&content, &have, &row.recipes) else {
+        let Some((recipe, enough)) = best(&content, &have, &there, &row.recipes) else {
             continue;
         };
         if row.enough != enough {
@@ -339,24 +403,69 @@ fn show_enough(
         } else {
             String::new()
         };
-        let tip = if enough > 0 {
-            "Click: put in for 1, Shift: for all"
+        let ways = by_file(&row.recipes);
+        // With several ways, which one it's for.
+        let what = if ways.len() > 1 {
+            let taken = needs(&content, &have, recipe, false);
+            let taken = taken.iter().filter(|needed| !needed.keep);
+            let names: Vec<String> = taken.map(|needed| needed.name.clone()).collect();
+            format!("{} ", names.join(" and "))
         } else {
-            ""
+            String::new()
+        };
+        let tip = if enough > 0 {
+            format!("Click: put in {what}for 1, Shift: for all")
+        } else {
+            String::new()
         };
         if tooltip.0 != tip {
-            tip.clone_into(&mut tooltip.0);
+            tooltip.0 = tip;
         }
-        let needs = needs(&content, &have, recipe, false);
+        // Each way shows what the player has most of, of what it takes.
+        let shown: Vec<Vec<Option<ItemState>>> = (ways.iter().take(WAYS_SHOWN))
+            .map(|way| {
+                let of_way = best(&content, &have, &there, way);
+                let needs = of_way.map(|(recipe, _)| needs(&content, &have, recipe, false));
+                (needs.iter().flatten()).map(|needed| needed.icon).collect()
+            })
+            .collect();
         for &child in children {
-            if let Ok((input, mut icon)) = icons.get_mut(child) {
-                let item = needs.get(input.0).and_then(|needed| needed.icon);
+            if let Ok((at, mut icon)) = icons.get_mut(child) {
+                let item = (shown.get(at.way)).and_then(|way| *way.get(at.input)?);
                 icon.set_if_neq(ItemIcon(item));
+            }
+            // Its ways may not give as many.
+            if let Ok(mut name) = names.get_mut(child) {
+                name.set_if_neq(Text(gives_text(&content, recipe)));
             }
             if let Ok(mut there) = texts.get_mut(child) {
                 there.set_if_neq(Text(text.clone()));
             }
         }
+    }
+}
+
+/// Scrolls the list to what the machine's making, as it starts on it (or as
+/// the list opens or is filled again): from then on it's the player's to
+/// scroll.
+fn scroll_to_the_running(
+    mut commands: Commands,
+    screen: Option<Single<&MachineScreen>>,
+    machines: Query<&RecipeProgress>,
+    rows: Query<(Entity, &MakesRow, &ChildOf)>,
+    mut last: Local<Option<Entity>>,
+) {
+    let progress = screen.and_then(|screen| machines.get(screen.machine).ok());
+    // Nothing, between one and the next of the same, isn't another.
+    let Some(recipe) = progress.and_then(|progress| progress.recipe.as_ref()) else {
+        return;
+    };
+    let running = rows.iter().find(|(_, row, _)| row.recipes.contains(recipe));
+    if let Some((row, _, list)) = running
+        && *last != Some(row)
+    {
+        *last = Some(row);
+        commands.entity(list.parent()).insert(ShowChild(row));
     }
 }
 
@@ -451,23 +560,16 @@ fn put_in_what_it_takes(
         return;
     }
     let have = craftable_items(&inventory);
-    let Some((recipe, enough)) = best(&content, &have, &row.recipes) else {
+    let slots = machines.get(screen.machine).ok();
+    let in_machine = slots.map(items_in).unwrap_or_default();
+    let Some((recipe, enough)) = best(&content, &have, &in_machine, &row.recipes) else {
         return;
     };
     if enough == 0 {
         return;
     }
     let times = amount_of(enough, click.button, shift(&keys));
-    let slots = machines.get(screen.machine).ok();
-    let there = |item| {
-        slots.is_some_and(|slots| {
-            let mut stacks = slots
-                .0
-                .iter()
-                .flat_map(|group| group.slots.iter().flatten());
-            stacks.any(|stack| stack.item == item)
-        })
-    };
+    let there = |item| in_machine.contains(&item);
     for transfer in ingredients(&inventory, recipe, times, there) {
         to_server.write(ToServer(ClientMessage::Transfer(transfer)));
     }
@@ -528,15 +630,57 @@ mod tests {
         inventory.add(&content, ItemStack::new(log(&content, "fixture:oak"), 3));
         inventory.add(&content, ItemStack::new(log(&content, "fixture:birch"), 9));
         let have = craftable_items(&inventory);
-        let (recipe, enough) = best(&content, &have, &ids).unwrap();
+        let (recipe, enough) = best(&content, &have, &[], &ids).unwrap();
         assert!(recipe.id.contains("birch"), "{}", recipe.id);
         assert_eq!(enough, 4);
         // With nothing for any of them, the first.
-        let (recipe, enough) = best(&content, &Default::default(), &ids).unwrap();
+        let (recipe, enough) = best(&content, &Default::default(), &[], &ids).unwrap();
         assert_eq!((&recipe.id, enough), (&ids[0], 0));
 
         let none = Default::default();
         assert!(makes(&content, kiln, Known::Only(&none)).is_empty());
+    }
+
+    /// Recipes for the same item are one row whatever their files: it puts
+    /// in what goes on with what's in the machine, or else what there's
+    /// the most for.
+    #[test]
+    fn two_recipes_for_an_item_are_one_row() {
+        let content = test_content(&[
+            (
+                "blocks/kiln.json5",
+                r#"{ name: "Kiln", model: "fixture:cube", textures: { all: "fixture:glass" },
+                     machine: { slots: { input: 1, output: 1 }, recipes: "testing" } }"#,
+            ),
+            (
+                "recipes/a.json5",
+                r#"{ tags: "testing", inputs: [{ item: "fixture:stone" }],
+                     outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+            ),
+            (
+                "recipes/b.json5",
+                r#"{ tags: "testing", inputs: [{ item: "fixture:lamp", count: 2 }],
+                     outputs: [{ item: "fixture:glass", count: 3 }], time: 1 }"#,
+            ),
+        ]);
+        let kiln = content.default_state("test:kiln").unwrap();
+        let rows = makes(&content, content.machine(kiln).unwrap(), Known::All);
+        assert_eq!(rows.len(), 1);
+        let ids: Vec<String> = rows[0].iter().map(|recipe| recipe.id.clone()).collect();
+        assert_eq!(by_file(&ids), [["test:a"], ["test:b"]]);
+
+        let item = |id| content.default_item(id).unwrap();
+        let (stone, lamp) = (item("fixture:stone"), item("fixture:lamp"));
+        let put_in = |have: &[(ItemState, u32)], there: &[ItemState]| {
+            let have = have.iter().copied().collect();
+            let (recipe, enough) = best(&content, &have, there, &ids).unwrap();
+            (recipe.id.clone(), enough)
+        };
+        let both = [(stone, 5), (lamp, 4)];
+        assert_eq!(put_in(&both, &[]), ("test:a".to_owned(), 5));
+        assert_eq!(put_in(&both, &[lamp]), ("test:b".to_owned(), 2));
+        // With none left of what's in there, the other.
+        assert_eq!(put_in(&[(stone, 5)], &[lamp]), ("test:a".to_owned(), 5));
     }
 
     /// Putting in what it takes takes only what's needed of each stack, and

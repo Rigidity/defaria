@@ -159,3 +159,48 @@ fn the_book_checks_the_buffer_and_names_stored_heat() {
     let gives: Vec<&str> = forge.gives.iter().map(|part| part.text.as_str()).collect();
     assert_eq!(gives, ["stored heat"]);
 }
+
+/// Two recipes for the same item are one row of their group, and either's
+/// page has every way that's known to make it, whoever makes it so.
+#[test]
+fn an_item_is_one_row_with_every_way_on_its_page() {
+    let recipe = |tag: &str, takes: &str, count: u32| {
+        format!(
+            r#"{{ tags: "{tag}", inputs: [{{ item: "fixture:{takes}" }}],
+                  outputs: [{{ item: "fixture:bucket", count: {count} }}], time: 1 }}"#
+        )
+    };
+    let (a, b, c) = (
+        recipe("hand", "stone", 1),
+        recipe("hand", "lamp", 5),
+        recipe("smelting", "glass", 1),
+    );
+    let content = defaria_core::testing::test_content(&[
+        ("recipes/a.json5", &a),
+        ("recipes/b.json5", &b),
+        ("recipes/c.json5", &c),
+    ]);
+    let known: BTreeSet<String> = ["test:a", "test:b", "test:c"].map(str::to_owned).into();
+    let new = |id: &str| id == "test:b";
+    let (groups, count, _) = book(&content, Known::Only(&known), &new, &ItemQuery::default());
+    assert_eq!(count, 3);
+    assert_eq!(groups.len(), 2, "by hand, and smelted");
+    let [by_hand] = groups[0].1.as_slice() else {
+        panic!("{:?}", ids(&groups));
+    };
+    assert_eq!((by_hand.recipe.id.as_str(), by_hand.recipes), ("test:a", 2));
+    assert_eq!((by_hand.more, by_hand.new), (0, true));
+    assert_eq!(groups[1].1[0].recipes, 1);
+
+    let page = |id: &str, known| -> Vec<String> {
+        let recipe = content.recipe(id).unwrap();
+        let page = on_its_page(&content, recipe, known);
+        page.iter().map(|(recipe, _)| recipe.id.clone()).collect()
+    };
+    let all = Known::Only(&known);
+    assert_eq!(page("test:a", all), ["test:a", "test:b", "test:c"]);
+    assert_eq!(page("test:c", all), ["test:c", "test:a", "test:b"]);
+    // Not what they don't know.
+    let two = ["test:a".to_owned(), "test:c".to_owned()].into();
+    assert_eq!(page("test:a", Known::Only(&two)), ["test:a", "test:c"]);
+}

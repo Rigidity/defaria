@@ -181,7 +181,7 @@ fn analysing_notes_teaches_their_recipes() {
             .iter()
             .any(|line| line == "Nothing new to learn from the Carpenter's Notes")
     );
-    // Kept, and the book has it, new.
+    // Kept, and the book has it, new, with the other way to make planks.
     let notes = defaria_core::content::fixture()
         .default_item("fixture:carpenters_notes")
         .unwrap();
@@ -196,6 +196,9 @@ fn analysing_notes_teaches_their_recipes() {
     let book = rows(&mut app);
     let row = book
         .iter()
-        .find(|row| row.recipe.starts_with("fixture:split_planks"));
-    assert!(row.is_some_and(|row| row.new), "{book:?}");
+        .find(|row| row.recipe.starts_with("fixture:planks"));
+    assert!(
+        row.is_some_and(|row| row.new && row.recipes == 2),
+        "{book:?}"
+    );
 }
