@@ -683,8 +683,39 @@ fn faces_glow_at_their_own_level() {
     let up = shading(&mesh, pos, IVec3::Y);
     assert_eq!(up.light, [[0, 12 * 17, 9 * 17, 9 * 17]; 4]);
     assert_ne!(up.occlusion, [OPEN; 4]);
-    let east = shading(&mesh, pos, IVec3::NEG_X);
-    assert_eq!(east.light, [[0, 12 * 17, 0, 0]; 4]);
+    let west = shading(&mesh, pos, IVec3::NEG_X);
+    assert_eq!(west.light, [[0, 12 * 17, 0, 0]; 4]);
+}
+
+/// In a voxel of two halves, each half's faces glow as its own block's do.
+#[test]
+fn a_half_glows_beside_one_that_doesnt() {
+    let content = test_content(&[(
+        "blocks/ember.json5",
+        r#"{
+            model: "fixture:slab_top",
+            textures: { all: "fixture:machine_side" },
+            glows: { up: 9 },
+        }"#,
+    )]);
+    let pos = IVec3::splat(5);
+    // Its number isn't the fixture's: shapes' blocks come after every mod's.
+    let bottom = content
+        .block_state("fixture:slab(fixture:stone)", &[("half", "bottom")])
+        .unwrap();
+    let ember = content.default_state("test:ember").unwrap();
+    let halves = content.combine(bottom, ember).unwrap();
+    let VoxelBlock::Halves(pair) = halves else {
+        panic!("not two halves");
+    };
+    let state = content.voxel_state(halves).unwrap();
+    let mesh = neighborhood(&[(pos, state)], |_| Light::new(0, [2, 0, 0]))
+        .with_halves(pos, pair)
+        .mesh(&content);
+    let up = shading(&mesh, pos, IVec3::Y);
+    assert_eq!(up.light, [[0, 9 * 17, 9 * 17, 9 * 17]; 4]);
+    let down = shading(&mesh, pos, IVec3::NEG_Y);
+    assert_eq!(down.light, [[0, 2 * 17, 0, 0]; 4]);
 }
 
 /// A triangle's three vertices are its first three corners, each with its

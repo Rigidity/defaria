@@ -566,8 +566,18 @@ none of the block's models has is an error.
 `light` makes the block give off light: a level from 0 to 15 for each of
 red, green and blue. Each colour spreads on its own and drops one level per
 block, so a level-15 colour reaches 14 blocks and colours shift as they
-fade. A block that gives off light is drawn fully lit. Variants can set
-`light` too; a later one replaces an earlier one's.
+fade. A block that gives off light is drawn fully lit, unless its `glows`
+says otherwise. Variants can set `light` too; a later one replaces an
+earlier one's.
+
+Its item gives off the same light in the player's hand, while they have
+one (or play in creative): a torch lights the way as it's carried, for
+everyone who can see the player carrying it. The light is the state its
+item places, at the eyes, and moves with them. It
+goes where block light from there would: it stops at walls and at the
+sides blocks cover, is dimmed by water and goes around corners, though
+in the open it reaches a round distance as far as the levels say, not
+block light's diamond (see `crates/defaria_client/src/dynamic_light.rs`).
 
 **`glows`** says which faces glow instead, by their texture slot, and how
 brightly each is drawn at least, however dark it is: a level from 0 to
@@ -585,18 +595,9 @@ working can show its fire without its whole casing shining:
 ```
 
 A slot takes in the sides that fall back to it, and turns with `rotate`,
-as in `textures`. `glows` lights nothing around the block,
-which is `light`'s job; either works without the other. A variant's
+as in `textures`. `glows` lights nothing around the block, which is
+`light`'s job; either works without the other. A variant's `glows`
 replaces the block's whole, and `glows: {}` is no faces.
-
-Its item gives off the same light in the player's hand, while they have
-one (or play in creative): a torch lights the way as it's carried, for
-everyone who can see the player carrying it. The light is the state its
-item places, at the eyes, and moves with them. It
-goes where block light from there would: it stops at walls and at the
-sides blocks cover, is dimmed by water and goes around corners, though
-in the open it reaches a round distance as far as the levels say, not
-block light's diamond (see `crates/defaria_client/src/dynamic_light.rs`).
 
 Light doesn't pass through a side a block covers (its model's
 `occludes`), going in or out, but it passes through every other side, and
@@ -932,10 +933,10 @@ and scenarios), so property names and values can't be empty or contain
 ```
 
 For each state the game starts from the block's own `model`, `textures`,
-`rotate` and `light`, then applies every variant whose `when` matches, in
-order. A later variant's `model`, `rotate` and `light` replace earlier
-ones, and its `textures` are merged in slot by slot. A `when` value may be one value or
-a list of any that match: `{ when: { axis: ["x", "z"] } }`. A variant with
+`rotate`, `light` and `glows`, then applies every variant whose `when`
+matches, in order. A later variant's `model`, `rotate`, `light` and
+`glows` replace earlier ones, and its `textures` are merged in slot by
+slot. A `when` value may be one value or a list of any that match: `{ when: { axis: ["x", "z"] } }`. A variant with
 no `when` always applies.
 
 - **`rotate`** turns the model about its center: `[x, y, z]` degrees, in
@@ -2126,9 +2127,9 @@ tags: ["cuttable"],
 - **`blocks`** is an id or `#tag`, or a list of them. An id with no block
   is an error; a tag no block has picks none.
 - The shaped block is its block's: its properties, textures, `light`,
-  `render`, hardness, stats, category and item, its name in the shape's
+  `glows`, `render`, hardness, stats, category and item, its name in the shape's
   `name`, and its block's variants that read only properties it keeps,
-  for their textures, name, `light` and `render`. It weighs what its block
+  for their textures, name, `light`, `glows` and `render`. It weighs what its block
   does times the share of its voxel its boxes fill, has that share of its
   block's `fuel` and any other stat a machine
   [burns](#burning-fuel) (so cutting planks makes no fuel), and leaves the rest
