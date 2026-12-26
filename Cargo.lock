@@ -2763,6 +2763,7 @@ dependencies = [
  "rodio",
  "serde",
  "tracing",
+ "wgpu",
 ]
 
 [[package]]
@@ -2771,6 +2772,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bevy_egui",
+ "bevy_utils",
  "json5",
  "jsonschema",
  "mlua",

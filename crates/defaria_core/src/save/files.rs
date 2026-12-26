@@ -13,6 +13,7 @@ use bevy::{prelude::*, tasks::IoTaskPool};
 use serde::Serialize;
 
 use super::write_atomically;
+use crate::profile::{self, Area};
 
 /// The world's files waiting to be written: [`put`](Self::put) while the
 /// game runs, and written on another thread after a frame that put any
@@ -177,6 +178,7 @@ impl WorldFiles {
         }
         let files = self.clone();
         let flush = async move {
+            let _time = profile::task("writing the world's files", Area::Saving);
             files.flush();
             files.waiting().in_background = false;
         };

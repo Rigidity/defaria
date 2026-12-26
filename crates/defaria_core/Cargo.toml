@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 bevy = { workspace = true }
+# Unused here: turns on systems' names (see the root Cargo.toml).
+bevy_utils = { workspace = true }
 json5 = { workspace = true }
 mlua = { workspace = true }
 postcard = { workspace = true }

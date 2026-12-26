@@ -32,7 +32,8 @@ pub use integrated::{
     ExitOnRefusal, IntegratedServer, IntegratedServerPlugin, ServerThread, StepServer,
 };
 
-use bevy::prelude::*;
+use bevy::{prelude::*, render::RenderApp};
+use defaria_core::profile::{self, Lane};
 
 /// The game as it's played: the client, drawing and playing what a server
 /// sends, and a server for it in this process ([`IntegratedServerPlugin`]).
@@ -45,7 +46,26 @@ impl Plugin for GamePlugin {
             IntegratedServerPlugin,
             crate::connecting::BackgroundConnectPlugin,
             crate::mod_reload::ModReloadPlugin,
+            // Last, so that it finishes after them.
+            TimeSystemsPlugin,
         ));
+    }
+}
+
+/// Times every system for the frame profiler.
+struct TimeSystemsPlugin;
+
+impl Plugin for TimeSystemsPlugin {
+    fn build(&self, _: &mut App) {}
+
+    /// Now that the plugins before it have added theirs (some do in their own
+    /// `finish`), and while the render world's are still at hand
+    /// (pipelined rendering takes them in `cleanup`).
+    fn finish(&self, app: &mut App) {
+        profile::time_systems(app.world_mut(), Lane::Game);
+        if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            profile::time_systems(render.world_mut(), Lane::Render);
+        }
     }
 }
 
@@ -123,6 +143,7 @@ impl Plugin for ClientPlugin {
                 defaria_client::readouts::ReadoutsPlugin,
                 defaria_client::map::MapPlugin,
                 defaria_client::noclip_hud::NoclipHudPlugin,
+                defaria_client::profiler::ProfilerPlugin,
             ),
             defaria_client::notice::NoticePlugin,
             defaria_client::journal::JournalPlugin,

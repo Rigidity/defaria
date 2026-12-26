@@ -33,6 +33,7 @@ mod multiplayer;
 mod planets;
 mod player_save;
 mod prediction;
+mod profiler;
 mod quests;
 mod recipe_book;
 mod refused;

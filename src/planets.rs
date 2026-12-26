@@ -39,6 +39,7 @@ use defaria_core::{
     content::Content,
     day::WorldTime,
     identity::PlayerId,
+    profile::Tick,
     save::{
         NewWorldPlanet, SaveFailure, WorldFiles, WorldFolder, WorldLock, WorldRefused, check_world,
     },
@@ -334,6 +335,7 @@ impl Planets {
     /// Runs a frame of every planet's app, `delta` long (or as long as
     /// they each measure, with `None`), then does what's between them.
     pub fn update(&mut self, delta: Option<Duration>) {
+        let _tick = Tick::begin();
         if std::mem::take(&mut self.stopped) {
             self.planets.iter_mut().for_each(Planet::go_on);
         }

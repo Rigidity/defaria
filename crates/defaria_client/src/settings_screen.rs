@@ -17,6 +17,7 @@ use crate::{
     frame::{FrameTitle, frame, frame_root},
     inventory_screen::screen::rule,
     pause::{FromPauseMenu, GoBack},
+    profiler::{SavedText, save_button},
     session::GameState,
     settings::PlayerSettings,
     ui::{Prominent, UiTheme, UiWidgetSystems, button, set_toggle, slider, toggle},
@@ -133,6 +134,8 @@ pub enum Switch {
     SwitchTools,
     /// The HUD's readouts (`readouts`).
     FrameRate,
+    /// The frame profiler (`profiler`).
+    Profiler,
     Coordinates,
     Direction,
     /// The HUD's minimap (`map::minimap`).
@@ -143,18 +146,20 @@ pub enum Switch {
 
 impl Switch {
     /// What's on the screen while playing, from its top down.
-    const ON_SCREEN: [Switch; 5] = [
+    const ON_SCREEN: [Switch; 6] = [
         Self::Minimap,
         Self::Waypoints,
         Self::Coordinates,
         Self::Direction,
         Self::FrameRate,
+        Self::Profiler,
     ];
 
     fn name(self) -> &'static str {
         match self {
             Self::SwitchTools => "Switch to the right tool",
             Self::FrameRate => "Frames a second",
+            Self::Profiler => "Frame profiler",
             Self::Coordinates => "Coordinates",
             Self::Direction => "Which way you face",
             Self::Minimap => "Minimap",
@@ -166,6 +171,7 @@ impl Switch {
         match self {
             Self::SwitchTools => &mut settings.switch_tools,
             Self::FrameRate => &mut settings.show_frame_rate,
+            Self::Profiler => &mut settings.show_profiler,
             Self::Coordinates => &mut settings.show_coordinates,
             Self::Direction => &mut settings.show_direction,
             Self::Minimap => &mut settings.show_minimap,
@@ -233,6 +239,14 @@ pub fn spawn_settings_screen(commands: &mut Commands, theme: &UiTheme, settings:
         for switch in Switch::ON_SCREEN {
             switch_row(half, theme, switch);
         }
+        // Where the profiler's recording went, once it's saved.
+        half.spawn((
+            SavedText,
+            Text::default(),
+            TextLayout::linebreak(LineBreak::WordOrCharacter),
+            theme.text_font(),
+            TextColor(theme.text_dim),
+        ));
         half.spawn(Node {
             justify_content: JustifyContent::SpaceBetween,
             margin: UiRect::top(auto()),
@@ -332,7 +346,17 @@ fn switch_row(half: &mut ChildSpawnerCommands, theme: &UiTheme, switch: Switch) 
             theme.text_font(),
             TextColor(theme.text),
         ));
-        row.spawn((Name::new(switch.name()), switch, toggle(theme)));
+        row.spawn(Node {
+            align_items: AlignItems::Center,
+            column_gap: px(12),
+            ..default()
+        })
+        .with_children(|end| {
+            if switch == Switch::Profiler {
+                end.spawn(save_button(theme));
+            }
+            end.spawn((Name::new(switch.name()), switch, toggle(theme)));
+        });
     });
 }
 

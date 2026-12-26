@@ -67,7 +67,7 @@ impl Plugin for PausePlugin {
                         .run_if(not(typing))
                         .before_ignore_deferred(open_pause_menu)
                         .before_ignore_deferred(CloseOnEscapeSystems),
-                    note_paused.after(CloseOnEscapeSystems),
+                    note_paused.after(CloseOnEscapeSystems).in_set(NotePaused),
                 ),
             )
             .add_systems(OnExit(GameState::Playing), stop_pausing);
@@ -90,6 +90,10 @@ pub struct FromPauseMenu;
 /// Goes back to the pause menu from the screen opened from it.
 #[derive(Event, Debug, Clone, Copy)]
 pub struct GoBack;
+
+/// Where [`Paused`] is kept up to date.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct NotePaused;
 
 /// Whether the player is paused: the pause menu, or a screen from it, is
 /// open.

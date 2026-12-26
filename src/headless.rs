@@ -86,6 +86,8 @@
 //! | `camera <x> <y> <z> <yaw> <pitch>` | Put the camera (the player's eyes) at a position, turned `yaw` degrees left of north (−Z) and tilted `pitch` degrees up. The player stops there, flying, so the view stays put until input moves it. |
 //! | `timing` | Print the mean, 95th percentile and worst wall-clock frame time since the last `timing` (or the start), and if any `fill` ran since, how many voxels they changed (not ones already that block, nor ones in unloaded chunks) and how long the fills took (setting them, not relighting or remeshing, which come in the frames after). |
 //! | `systems [<count>]` | Print, for the frames since the last `systems` (or the start), the busiest frame (the one whose systems used the most CPU time) and the `count` systems (12 by default) that used the most CPU in it, each with its CPU time there, its mean and worst per frame over all those frames, and its wall-clock time there; then, if it's another frame, the slowest frame by wall-clock time and the `count` systems that took the most wall-clock time in it, with the same columns. Render-world systems are marked `render:` and the integrated server's `server:` (the server is stepped by `integrated::step_server`, whose wall-clock time is the whole server frame, so a frame the server slows shows its systems). CPU time is barely changed by other work on the machine, where wall-clock time can be. Systems run in parallel, and the asynchronous distant land tasks are counted separately (summed across workers on completion), and other work handed to threads and deferred commands is omitted, so the times don't add up to the frame's. The runner's own systems count too (an `inspect` of thousands of entities can make its frame the busiest). Only a script that uses `systems` times them (see `system_timing`). |
+//! | `profile [<count>]` | Print how the frame times since the last `profile` (or the start, and at most the last minute) are spread, and the server's tick times, then the `count` slowest of each (3 by default): what each went on, by the areas the game's own profiler shows, which add up to it, and by the systems that took the most of it. Unlike `systems` it says what the frame waited for, and has the server's systems when it's on its own thread (`--server-thread`). Only a script that uses `profile` records. |
+//! | `profile save <path>` | Save what's been recorded since the last `profile` before this frame (so one just after a `profile` saves what it printed) as the game's own profiler does (`docs/world-format.md`). |
 //! | `type <text>` | Type the text (the rest of the line), a key press and release per character, into whatever has the keyboard. |
 //! | `random-ticks <n>` | Pick `n` voxels in each loaded chunk for random ticks each tick (1 by default, at most 4096, a chunk's voxels), so blocks that grow or spread on random ticks (see `script::random_tick`) do it quickly enough to watch. |
 //! | `evaporation <speed>` | Make films of fluid evaporate `speed` times as fast as their fluid's rate (1 by default, 0 stops them, at most 1000), so puddles dry up in seconds rather than minutes (see `fluid::evaporation`). |
@@ -113,6 +115,7 @@
 //! | `player-light <r> <g> <b>`, `player-light off` | Put a light in the player's hand, at its eyes, of those red, green and blue levels (0 to 15, as a block's `light`), in place of any it held; or take it away. The player holds none to start with. It's apart from the light the item in hand gives off (a torch's; see `dynamic_light`), which `hotbar` puts there. |
 //! | `light <x> <y> <z> <r> <g> <b>`, `light off` | Put a dynamic light of those red, green and blue levels at a position in the world, where it stays, beside any put there before (to look at how one is shadowed from somewhere else, as a held light can't be from the eyes holding it); or take every one away. |
 //! | `distant-land <levels>` | Draw that many levels of distant land beyond the loaded chunks (0 to 5; 0, none, as the settings have it by default), whatever the settings say, as `--far` does: the client asks the server for it, and the tiles come (follow it with `settle`) or go. |
+//! | `gallery` | Open the widget gallery (`ui::gallery`), a screen with every widget, if no other screen is open. Dev builds only. |
 //! | `reload-mods` | Load the mods folder again and play on with it, as editing a mod does in the windowed game (`mod_reload`): the world saves, restarts with the new content and loads again around the player, so follow it with `settle`. The world must be on disk (`--world`); a world in memory, or mods with new errors, fail the run. |
 //!
 //! The mouse commands (`cursor`, mouse buttons, `scroll`) also drive
@@ -183,6 +186,7 @@ mod capture;
 mod input;
 mod memory;
 mod pipelines;
+mod profile_report;
 mod runner;
 mod script;
 mod system_timing;

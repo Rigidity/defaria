@@ -126,6 +126,9 @@ impl Plugin for HeadlessPlugin {
         if timed {
             super::system_timing::time_systems(app);
         }
+        if (self.script.commands.iter()).any(|c| matches!(c, Command::Profile(_))) {
+            app.init_resource::<defaria_client::profiler::AlwaysRecord>();
+        }
         // Before the first frame, when play starts and the player's camera
         // spawns (the initial state is entered before `PreStartup`).
         if self.rendering {
@@ -188,6 +191,8 @@ pub(super) struct ScriptRunner {
     pub(super) filled: (usize, Duration),
     /// `systems` reports due at the end of this frame, by how many systems.
     pub(super) system_reports: Vec<usize>,
+    /// `profile` commands to handle at the end of this frame.
+    pub(super) profiles: Vec<super::script::Profile>,
     /// Wall-clock frame times since the last `timing`.
     pub(super) frame_times: Vec<Duration>,
     /// How long the last frame slept to keep pace with a server running
@@ -228,6 +233,7 @@ impl ScriptRunner {
             && !self.memory_report
             && !self.sounds_report
             && self.system_reports.is_empty()
+            && self.profiles.is_empty()
     }
 }
 
@@ -428,6 +434,7 @@ fn run_script(
             Command::Camera { .. }
             | Command::Lookups { .. }
             | Command::ReloadMods
+            | Command::Gallery
             | Command::PlayerLight(_)
             | Command::Light(_)
             | Command::DistantLand(_) => runner.world_commands.push(command),
@@ -457,6 +464,7 @@ fn run_script(
             }
             Command::Timing => runner.timing = true,
             Command::Systems(count) => runner.system_reports.push(count),
+            Command::Profile(profile) => runner.profiles.push(profile),
             Command::Settle => {
                 runner.settling = Some(0);
                 break;

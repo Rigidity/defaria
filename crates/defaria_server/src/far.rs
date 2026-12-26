@@ -35,6 +35,7 @@ use defaria_core::{
     content::{BlockState, Content, Direction, FULL_FLUID},
     far::{self, Tile, TileCells},
     net::{ClientMessage, ServerMessage},
+    profile::{self, Area},
     save::WorldFiles,
     streaming::StreamingSettings,
     world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap, VoxelChanged, VoxelFluid},
@@ -345,7 +346,10 @@ fn send_far_land(
                 saved,
                 full: full.clone(),
             };
-            let task = far::FarTaskTimer::spawn(timer.as_deref(), move || make(sources, column));
+            let task = far::FarTaskTimer::spawn(timer.as_deref(), move || {
+                let _time = profile::task("making distant land", Area::DistantLand);
+                make(sources, column)
+            });
             far.making.push((column, task));
         }
         // Sent, once the client has its chunks and there's room.

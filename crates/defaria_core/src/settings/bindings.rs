@@ -4,7 +4,7 @@
 //! ([`Action::default_binding`]), so a change to a default reaches every
 //! player who hasn't chosen otherwise.
 //!
-//! Function keys are never bound: they're for developer tools; nor are
+//! Function keys are never bound, as the game never uses them; nor are
 //! Enter (the chat line and text fields take it) or a key with no name,
 //! which couldn't be saved ([`Binding::refusal`]). Escape and the UI's
 //! own keys (Shift-click, the wheel) aren't actions; they're the UI's.
@@ -257,8 +257,8 @@ impl Binding {
         self.refusal()
     }
 
-    /// Why it can't be bound, if it can't: a function key (F1 and up)
-    /// is for developer tools; Enter is the chat line's and text
+    /// Why it can't be bound, if it can't: the game never uses function
+    /// keys (F1 and up); Enter is the chat line's and text
     /// fields'; a key with no name couldn't be saved.
     pub fn refusal(self) -> Option<&'static str> {
         match self {
@@ -266,13 +266,13 @@ impl Binding {
                 Some("Enter is for the chat line and text fields.")
             }
             Binding::Key(KeyCode::Unidentified(_)) => Some("That key has no name to save."),
-            _ if self.is_function_key() => Some("Function keys are for developer tools."),
+            _ if self.is_function_key() => Some("The game doesn't use function keys."),
             _ => None,
         }
     }
 
-    /// Whether it's a function key (F1 and up), which gameplay never
-    /// binds: they're for developer tools.
+    /// Whether it's a function key (F1 and up), which the game never
+    /// uses.
     pub fn is_function_key(self) -> bool {
         let Binding::Key(key) = self else {
             return false;

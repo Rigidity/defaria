@@ -140,6 +140,8 @@ pub(super) fn observe(world: &mut World) {
             println!("[frame {frame}] {line}");
         }
     }
+    let profiles = std::mem::take(&mut world.resource_mut::<ScriptRunner>().profiles);
+    super::profile_report::run_all(world, frame, profiles);
     for name in inspections {
         // The client's first; what only the server has (block entities,
         // networks, the simulation's state), the server's.

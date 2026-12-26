@@ -41,19 +41,19 @@
 //! wall clock.
 
 use std::{
-    any::TypeId,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use bevy::{
     ecs::{
-        schedule::{ApplyDeferred, SystemWithAccess},
+        schedule::SystemWithAccess,
         system::{Adapt, AdapterSystem, RunSystemError, SystemIn},
     },
     prelude::*,
     render::RenderApp,
 };
+use defaria_core::profile::rewrap;
 
 /// A system's wall-clock and CPU nanoseconds since the clocks were last
 /// read.
@@ -176,52 +176,14 @@ impl Adapt<SystemWithAccess> for Timed {
 }
 
 /// Wraps every system in `world`'s schedules that haven't run yet in a
-/// [`Timed`] adapter, named with `prefix`.
+/// [`Timed`] adapter, named with `prefix`, but those that only run other
+/// schedules: the report shows what they ran instead.
 fn wrap_schedules(world: &mut World, clocks: &mut SystemClocks, prefix: &str) {
-    let Some(mut schedules) = world.get_resource_mut::<Schedules>() else {
-        return;
-    };
-    for (_, schedule) in schedules.iter_mut() {
-        // A schedule that has run has moved its systems out of its graph,
-        // already initialized; only wrap ones that haven't.
-        if schedule.systems().is_ok() {
-            continue;
-        }
-        let systems = &mut schedule.graph_mut().systems;
-        let keys: Vec<_> = systems.iter().map(|(key, ..)| key).collect();
-        for key in keys {
-            let Some(slot) = systems.get_mut(key) else {
-                continue;
-            };
-            // An `ApplyDeferred` is found by its type, to sync commands at
-            // it, so it can't be wrapped.
-            if runs_schedules(&slot.name().to_string())
-                || slot.system_type() == TypeId::of::<ApplyDeferred>()
-            {
-                continue;
-            }
-            let placeholder: Box<dyn System<In = (), Out = ()>> =
-                Box::new(IntoSystem::into_system(|| {}));
-            let inner = std::mem::replace(slot, SystemWithAccess::new(placeholder));
-            let name = inner.name();
-            let clock = clocks.clock(format!("{prefix}{}", short_name(&name.to_string())));
-            *slot = SystemWithAccess::new(Box::new(AdapterSystem::new(Timed(clock), inner, name)));
-        }
-    }
-}
-
-/// Whether a system is one that runs other schedules (the main schedule's,
-/// the fixed loop's and the render world's), whose time is all of theirs: left untimed, so
-/// the report shows what they ran instead.
-fn runs_schedules(name: &str) -> bool {
-    [
-        "::run_main",
-        "::run_fixed_main",
-        "::run_fixed_main_schedule",
-        "::run_render_schedule",
-    ]
-    .iter()
-    .any(|suffix| name.ends_with(suffix))
+    rewrap(world, |name, _, inner| {
+        let clock = clocks.clock(format!("{prefix}{}", short_name(name)));
+        let name = inner.name();
+        Box::new(AdapterSystem::new(Timed(clock), inner, name))
+    });
 }
 
 /// A system's name without the game's crate path: `terrain::remesh…`
