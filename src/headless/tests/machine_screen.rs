@@ -412,7 +412,7 @@ fn a_row_of_what_it_makes_puts_in_what_it_takes() {
     let world = app.world_mut();
     let mut rows = world.query::<(&MakesRow, &UiGlobalTransform)>();
     let ready: Vec<_> = (rows.iter(world))
-        .filter(|(row, _)| row.recipes.iter().any(|id| id.contains("iron")))
+        .filter(|(row, _)| row.recipes().any(|id| id.contains("iron")))
         .map(|(row, at)| (row.clone(), at.translation))
         .collect();
     let (row, at) = ready.iter().find(|(row, _)| row.enough == 30).unwrap();
@@ -824,7 +824,7 @@ fn the_screen_shows_labels_and_what_the_script_says() {
             ),
             (
                 "scripts/box.luau",
-                "function on_tick(m)\n\tm:set_status(if m.slots.items:count() > 0 then \"Pleased\" else \"Waiting\")\nend\n",
+                "function on_tick(m)\n\tm:set_status(if m.slots.items:count() > 1 then nil elseif m.slots.items:count() > 0 then \"Pleased\" else \"Waiting\")\nend\n",
             ),
         ])
     };
@@ -861,6 +861,18 @@ fn the_screen_shows_labels_and_what_the_script_says() {
     run_more(&mut app, "put 64 70 89 items 1 log\nwait 10");
     let shown = texts(&mut app);
     assert!(shown.iter().any(|shown| shown == "Pleased"), "{shown:?}");
+    // Its line is kept while it says nothing.
+    let line = |app: &mut App| {
+        let world = app.world_mut();
+        let mut lines =
+            world.query_filtered::<(&ComputedNode, &UiGlobalTransform), With<ScriptStatusText>>();
+        let (node, at) = lines.single(world).unwrap();
+        (node.size.y, at.translation.y)
+    };
+    let saying = line(&mut app);
+    run_more(&mut app, "put 64 70 89 items 1 log\nwait 10");
+    assert!(!texts(&mut app).iter().any(|shown| shown == "Pleased"));
+    assert_eq!(line(&mut app), saying);
 }
 
 /// The fixture and a test mod with a block whose item's script has
@@ -1551,97 +1563,202 @@ fn a_new_kind_moves_over_for_an_output_dragged_to_its_slot() {
     }
 }
 
-/// How tall the machine's parts and the list of what it makes are.
-fn heights(app: &mut App) -> (f32, f32) {
+/// Where each of the machine's parts is, and the list of what it makes.
+fn layout(app: &mut App) -> Vec<Rect> {
     let world = app.world_mut();
-    let mut parts = world.query_filtered::<&ComputedNode, With<MachineParts>>();
-    let parts = parts.single(world).unwrap().size.y;
-    let mut list = world.query_filtered::<&ComputedNode, With<MakesList>>();
-    (parts, list.single(world).unwrap().size.y)
+    let mut parts = world.query_filtered::<&Children, With<MachineParts>>();
+    let mut shown = parts.single(world).unwrap().to_vec();
+    let mut list = world.query_filtered::<Entity, With<MakesList>>();
+    shown.push(list.single(world).unwrap());
+    shown.into_iter().map(|part| rect(world, part)).collect()
 }
 
-/// Nothing the machine says of itself changes how its screen is laid out:
-/// from no fuel, through its fire going out halfway and being lit again, to
-/// the last of what it makes.
+fn rect(world: &World, entity: Entity) -> Rect {
+    let at = world.get::<UiGlobalTransform>(entity).unwrap().translation;
+    Rect::from_center_size(at, world.get::<ComputedNode>(entity).unwrap().size)
+}
+
+/// What the machine in front of the camera has made, and is making.
+fn output(app: &App) -> (u32, Option<String>) {
+    let world = crate::headless::server_world(app);
+    let entity = world.resource::<BlockEntities>().get(FURNACE).unwrap();
+    let slots = world.get::<Slots>(entity).unwrap();
+    let made = slots.group("output").unwrap().slots[0].as_ref();
+    let progress = world.get::<RecipeProgress>(entity).unwrap();
+    (made.map_or(0, |stack| stack.count), progress.recipe.clone())
+}
+
+/// Nothing the machine says of itself moves anything on its screen: from no
+/// fuel, through its fire going out halfway and being lit again, to the
+/// last of what it makes.
 #[test]
 fn the_list_keeps_its_height_through_a_smelt() {
     let mut app = game();
     run_more(&mut app, "fill 64 70 89 64 70 89 forge\nwait 3");
     open(&mut app);
-    let before = heights(&mut app);
+    let before = layout(&mut app);
     let mut said = std::collections::BTreeSet::new();
-    for step in [
-        "wait 1",
-        "put 64 70 89 input 3 stone[ore=fixture:iron]\nwait 1",
-        "put 64 70 89 fuel 1 log\nwait 1",
-        "put 64 70 89 fuel 2 log\nwait 1",
+    let mut last = Vec::new();
+    for (step, samples) in [
+        ("wait 1", 5),
+        ("put 64 70 89 input 3 stone[ore=fixture:iron]\nwait 1", 5),
+        ("put 64 70 89 fuel 1 log\nwait 1", 200),
+        ("put 64 70 89 fuel 2 log\nwait 1", 200),
     ] {
+        // One log isn't enough for them all: the fire went out halfway.
+        if step.contains("fuel 2") {
+            assert_eq!(last, ["Needs fuel", "Out"]);
+            assert!(output(&app).0 < 3);
+        }
         run_more(&mut app, step);
-        for _ in 0..200 {
+        for _ in 0..samples {
             run_more(&mut app, "wait 6");
             let world = app.world_mut();
-            let mut texts = world.query_filtered::<&Text, Or<(With<StatusText>, With<BurnText>)>>();
-            let texts: Vec<String> = texts.iter(world).map(|text| text.0.clone()).collect();
-            assert_eq!(heights(&mut app), before, "saying {texts:?}");
-            said.extend(texts);
+            let mut status = world.query_filtered::<&Text, With<StatusText>>();
+            let mut burning = world.query_filtered::<&Text, With<BurnText>>();
+            last = vec![
+                status.single(world).unwrap().0.clone(),
+                burning.single(world).unwrap().0.clone(),
+            ];
+            assert_eq!(layout(&mut app), before, "saying {last:?}");
+            said.extend(last.clone());
         }
     }
     // It went through all of it.
-    for status in ["Idle", "Needs fuel", "Out", "1 s\nleft"] {
-        assert!(said.contains(status), "{status} isn't in {said:?}");
+    assert!(said.iter().any(|text| text.contains(" of ")), "{said:?}");
+    for words in ["Idle", "1 s\nleft"] {
+        assert!(said.contains(words), "{words} isn't in {said:?}");
     }
+    assert_eq!(output(&app).0, 3);
 }
 
 /// The list scrolls to what the machine's making as it starts on it, and
-/// then leaves the player to scroll.
+/// as the screen opens on one that's at work, and then leaves the player to
+/// scroll, through the next of the same.
 #[test]
 fn the_list_scrolls_to_what_is_being_made() {
     let mut app = game();
+    // Room for one or so of its rows, from when it's spawned.
+    app.world_mut()
+        .add_observer(|list: On<Add<MakesList>>, mut nodes: Query<&mut Node>| {
+            nodes.get_mut(list.entity).unwrap().max_height = px(60);
+        });
     run_more(&mut app, "fill 64 70 89 64 70 89 forge\nwait 3");
     open(&mut app);
-    // Room for two or so of its rows.
-    let world = app.world_mut();
-    let mut lists = world.query_filtered::<&mut Node, With<MakesList>>();
-    lists.single_mut(world).unwrap().max_height = px(60);
-    run_more(&mut app, "wait 2");
-    // The last of the list, and where the list and its row are.
-    let last = |app: &mut App| -> (String, Rect, Rect) {
+    // The list, and its row of `recipe`, or else its last.
+    let find = |app: &mut App, recipe: Option<&String>| -> (String, Rect, Rect) {
         let world = app.world_mut();
-        let rect = |world: &World, entity: Entity| {
-            let at = world.get::<UiGlobalTransform>(entity).unwrap().translation;
-            Rect::from_center_size(at, world.get::<ComputedNode>(entity).unwrap().size)
-        };
         let mut lists = world.query_filtered::<(Entity, &Children), With<MakesList>>();
         let (list, rows) = lists.single(world).unwrap();
-        let row = *rows.last().unwrap();
-        let recipe = world.get::<MakesRow>(row).unwrap().recipes[0].clone();
+        let is_it = |row: &Entity| {
+            let row = world.get::<MakesRow>(*row).unwrap();
+            recipe.is_none_or(|recipe| row.recipes().any(|id| id == recipe))
+        };
+        let row = rows.iter().rev().find(is_it).unwrap();
+        let recipe = world.get::<MakesRow>(row).unwrap().ways[0][0].clone();
         (recipe, rect(world, list), rect(world, row))
     };
-    let (recipe, list, row) = last(&mut app);
-    assert!(row.max.y > list.max.y, "it's below what shows at first");
+    let shows = |(_, list, row): &(String, Rect, Rect)| {
+        row.min.y >= list.min.y - 1.0 && row.max.y <= list.max.y + 1.0
+    };
+    let last = find(&mut app, None);
+    assert!(!shows(&last), "it's below what shows at first");
+    let recipe = last.0;
     let content = app.world().resource::<Content>().clone();
-    let takes = content.recipe(&recipe).unwrap().inputs.iter();
-    let (item, count) = takes
-        .filter_map(|input| match input {
+    let (item, count) = (content.recipe(&recipe).unwrap().inputs.iter())
+        .find_map(|input| match input {
             defaria_core::content::RecipeInput::Item { items, count, .. } => {
                 Some((items[0], *count))
             }
             _ => None,
         })
-        .next()
         .unwrap();
     let item = content.saved_item_name(item).unwrap();
+    let two = count * 2;
     run_more(
         &mut app,
-        &format!("put 64 70 89 fuel 9 log\nput 64 70 89 input {count} {item}\nwait 10"),
+        &format!("put 64 70 89 fuel 9 log\nput 64 70 89 input {two} {item}\nwait 10"),
     );
-    let (_, list, row) = last(&mut app);
-    assert!(row.max.y <= list.max.y + 1.0, "{row:?} isn't in {list:?}");
-    let at = list.center();
+    let now = find(&mut app, Some(&recipe));
+    assert!(shows(&now), "{now:?}");
+    let at = now.1.center();
     run_more(
         &mut app,
         &format!("cursor {} {}\nscroll 30\nwait 10", at.x, at.y),
     );
-    let (_, list, row) = last(&mut app);
-    assert!(row.max.y > list.max.y, "the player scrolled away");
+    assert!(!shows(&find(&mut app, Some(&recipe))), "scrolled away");
+    // The next of the same leaves it there.
+    for _ in 0..200 {
+        if output(&app).0 > 0 {
+            break;
+        }
+        run_more(&mut app, "wait 6");
+    }
+    run_more(&mut app, "wait 10");
+    assert_eq!(output(&app).1.as_ref(), Some(&recipe), "on the next");
+    assert!(
+        !shows(&find(&mut app, Some(&recipe))),
+        "still scrolled away"
+    );
+    // Opened again, it's shown.
+    run_more(&mut app, "hold KeyE 1\nwait 3");
+    assert!(!is_open(&mut app));
+    open(&mut app);
+    let again = find(&mut app, Some(&recipe));
+    assert!(shows(&again), "{again:?}");
+}
+
+/// With two ways to make a thing, a click puts in more of what's in the
+/// machine, and the row says so.
+#[test]
+fn a_row_goes_on_with_what_is_in_the_machine() {
+    let content = test_content(&[
+        (
+            "blocks/kiln.json5",
+            r#"{ name: "Kiln", model: "fixture:cube", textures: { all: "fixture:glass" },
+                 machine: { slots: { input: 1, output: 1 }, recipes: "testing" } }"#,
+        ),
+        (
+            "recipes/a.json5",
+            r#"{ tags: "testing", inputs: [{ item: "fixture:stone" }],
+                 outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+        ),
+        (
+            "recipes/b.json5",
+            r#"{ tags: "testing", inputs: [{ item: "fixture:lamp", count: 2 }],
+                 outputs: [{ item: "fixture:glass", count: 3 }], time: 1 }"#,
+        ),
+    ]);
+    let lamp = content.default_item("fixture:lamp").unwrap();
+    let mut app = test_game(Script::parse("camera 64.5 70.5 92.5 0 0\nwait 2").unwrap());
+    app.insert_resource(content);
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 60 66 84 68 74 92 air\n\
+         fill 64 70 89 64 70 89 test:kiln\n\
+         wait 2\n\
+         hold MouseLeft 1\n\
+         wait 1",
+    );
+    open(&mut app);
+    let row = |app: &mut App| {
+        let world = app.world_mut();
+        let mut rows = world.query::<(&MakesRow, &Tooltip, &UiGlobalTransform)>();
+        let (row, tip, at) = rows.single(world).unwrap();
+        assert_eq!(row.ways.len(), 2);
+        (tip.0.clone(), at.translation)
+    };
+    let stone = stone(&app);
+    let (lamps, stones) = (carried(&mut app, lamp), carried(&mut app, stone));
+    assert!(stones > lamps / 2, "{stones} and {lamps}");
+    let (tip, _) = row(&mut app);
+    assert!(tip.contains("Stone"), "what there's most of: {tip}");
+    // Enough for one, and one that's left in the slot after.
+    run_more(&mut app, "put 64 70 89 input 3 lamp\nwait 5");
+    let (tip, at) = row(&mut app);
+    assert!(tip.contains("Lamp"), "{tip}");
+    run_more(&mut app, &click("MouseLeft", at));
+    assert_eq!(carried(&mut app, lamp), lamps - 2);
+    assert_eq!(carried(&mut app, stone), stones);
 }

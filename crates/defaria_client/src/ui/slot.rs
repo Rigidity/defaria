@@ -1,5 +1,5 @@
 //! The item slot widget: a circle showing an item's icon and, for more
-//! than one, how many, on a [`slot_badge`] at the bottom of its edge. Rings around its edge, filled
+//! than one, how many, on a [`slot_badge`] over its edge. Rings around its edge, filled
 //! clockwise from the top, show numbers of the item's ([`SlotRing`]), one
 //! inside another when it has several: how much is left of a tool that's
 //! worn, green to red; the number of its data an item with a `bar`
@@ -233,14 +233,16 @@ pub fn item_slot(theme: &UiTheme, slot: ItemSlot) -> impl Bundle {
                     ..default()
                 },
             ),
-            (
-                SlotCount,
-                slot_badge(theme, count_text(count), theme.text),
-                Node {
+            slot_badge(
+                theme,
+                UiRect {
                     right: px(-theme.slot_border),
                     bottom: px(-theme.slot_border),
-                    ..badge_node()
+                    ..UiRect::all(auto())
                 },
+                SlotCount,
+                count_text(count),
+                theme.text,
             ),
             slot_ring(SlotRing::Wear),
             slot_ring(SlotRing::Number),
@@ -250,37 +252,42 @@ pub fn item_slot(theme: &UiTheme, slot: ItemSlot) -> impl Bundle {
     )
 }
 
-/// How tall a badge is, its edge included.
-const BADGE: f32 = 18.0;
-
-/// Where a [`slot_badge`] is and how big: whoever spawns one says which
-/// corner. It hides itself while it says nothing ([`hide_empty_badges`]).
-pub fn badge_node() -> Node {
-    Node {
-        display: Display::None,
-        position_type: PositionType::Absolute,
-        // Round for one digit, and longer for more.
-        min_width: px(BADGE),
-        height: px(BADGE),
-        padding: UiRect::horizontal(px(BADGE / 4.0)),
-        border_radius: BorderRadius::all(px(BADGE / 2.0)),
-        justify_content: JustifyContent::Center,
-        align_items: AlignItems::Center,
-        ..default()
-    }
-}
-
 /// Something short on a slot's edge, such as how many it holds, on a solid
 /// badge: over the edge itself, and whatever's behind the slot, it couldn't
-/// be read. Goes with a [`badge_node`].
-pub fn slot_badge(theme: &UiTheme, text: impl Into<String>, color: Color) -> impl Bundle {
+/// be read. `at` is how far from the slot's sides it is, inside its border,
+/// and `marker` goes on the text. It's hidden while it says nothing
+/// ([`hide_empty_badges`]).
+pub fn slot_badge(
+    theme: &UiTheme,
+    at: UiRect,
+    marker: impl Bundle,
+    text: impl Into<String>,
+    color: Color,
+) -> impl Bundle {
     (
         SlotBadge,
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            left: at.left,
+            right: at.right,
+            top: at.top,
+            bottom: at.bottom,
+            // Round for one digit, and longer for more.
+            min_width: px(theme.badge),
+            height: px(theme.badge),
+            padding: UiRect::horizontal(px(theme.badge / 4.0)),
+            border_radius: BorderRadius::MAX,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
         BackgroundColor(theme.panel.with_alpha(1.0)),
         // Over the rings and the icon.
         ZIndex(1),
         Pickable::IGNORE,
         children![(
+            marker,
             Text::new(text),
             TextLayout::no_wrap(),
             theme.text_font(),
@@ -296,11 +303,11 @@ pub fn slot_badge(theme: &UiTheme, text: impl Into<String>, color: Color) -> imp
 pub struct SlotBadge;
 
 fn hide_empty_badges(
-    mut badges: Query<(&Children, &mut Node), With<SlotBadge>>,
-    texts: Query<&Text, Changed<Text>>,
+    texts: Query<(&Text, &ChildOf), Changed<Text>>,
+    mut badges: Query<&mut Node, With<SlotBadge>>,
 ) {
-    for (children, mut node) in &mut badges {
-        let Some(text) = children.iter().find_map(|child| texts.get(child).ok()) else {
+    for (text, badge) in &texts {
+        let Ok(mut node) = badges.get_mut(badge.parent()) else {
             continue;
         };
         let display = if text.0.is_empty() {
@@ -374,8 +381,8 @@ fn show_slot_items(
     content: Res<Content>,
     mut slots: Query<(&ItemSlot, &Children, &mut Tooltip, Has<OwnTooltip>), Changed<ItemSlot>>,
     mut icons: Query<&mut ItemIcon, With<SlotIcon>>,
-    counts: Query<&Children, With<SlotCount>>,
-    mut texts: Query<&mut Text>,
+    badges: Query<&Children, With<SlotBadge>>,
+    mut counts: Query<&mut Text, With<SlotCount>>,
 ) {
     for (slot, children, mut tooltip, own) in &mut slots {
         // Its name, property values and description.
@@ -408,9 +415,8 @@ fn show_slot_items(
             if let Ok(mut icon) = icons.get_mut(child) {
                 icon.set_if_neq(ItemIcon(slot.item));
             }
-            if let Ok(count) = counts.get(child)
-                && let Ok(mut text) = texts.get_mut(count[0])
-            {
+            let badge = badges.get(child).ok().and_then(|badge| badge.first());
+            if let Some(Ok(mut text)) = badge.map(|&count| counts.get_mut(count)) {
                 // A dimmed slot shows its 0.
                 let count = if slot.dimmed {
                     slot.count.to_string()

@@ -25,7 +25,7 @@ use crate::{
     readouts::show_line,
     session::GameState,
     ui::bar::DOT,
-    ui::slot::{badge_node, hotbar_fluid, slot_badge, slot_number},
+    ui::slot::{hotbar_fluid, slot_badge, slot_number},
     ui::{Bar, ItemSlot, PointerTravel, UiTheme, item_slot, line_bar, playing, typing},
 };
 use defaria_core::{
@@ -323,15 +323,12 @@ fn spawn_hotbar(mut commands: Commands, theme: Res<UiTheme>) {
 }
 
 fn slot_key(theme: &UiTheme, index: usize) -> impl Bundle {
-    (
-        SlotKey(index),
-        slot_badge(theme, "", theme.text_dim),
-        Node {
-            left: px(-theme.slot_border),
-            top: px(-theme.slot_border),
-            ..badge_node()
-        },
-    )
+    let at = UiRect {
+        left: px(-theme.slot_border),
+        top: px(-theme.slot_border),
+        ..UiRect::all(auto())
+    };
+    slot_badge(theme, at, SlotKey(index), "", theme.text_dim)
 }
 
 fn fill_hand_pod(pod: &mut ChildSpawnerCommands, theme: &UiTheme) {
@@ -429,11 +426,8 @@ fn show_hotbar(
 }
 
 /// Each slot has the key that picks it, where that's short enough to fit.
-fn show_keys(actions: Actions, keys: Query<(&SlotKey, &Children)>, mut texts: Query<&mut Text>) {
-    for (&SlotKey(index), children) in &keys {
-        let Ok(mut text) = texts.get_mut(children[0]) else {
-            continue;
-        };
+fn show_keys(actions: Actions, mut keys: Query<(&SlotKey, &mut Text)>) {
+    for (&SlotKey(index), mut text) in &mut keys {
         let mut label = actions.binding(Action::HOTBAR[index]).label();
         if label.chars().count() > 1 {
             label.clear();
@@ -743,8 +737,8 @@ mod tests {
         let keys = |app: &mut App| {
             app.update();
             let world = app.world_mut();
-            let mut keys: Vec<_> = (world.query::<(&SlotKey, &Children)>().iter(world))
-                .map(|(key, badge)| (key.0, world.get::<Text>(badge[0]).unwrap().0.clone()))
+            let mut keys: Vec<_> = (world.query::<(&SlotKey, &Text)>().iter(world))
+                .map(|(key, text)| (key.0, text.0.clone()))
                 .collect();
             keys.sort();
             keys.into_iter().map(|(_, key)| key).collect::<Vec<_>>()

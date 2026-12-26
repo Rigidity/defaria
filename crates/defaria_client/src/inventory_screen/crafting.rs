@@ -163,6 +163,8 @@ pub struct RecipeEntry {
     pub recipe: String,
     /// How many recipes make it by hand, this one included.
     pub ways: usize,
+    /// Whether the player can make it now, by any of them.
+    pub can_make: bool,
 }
 
 /// The row showing the queue.
@@ -403,15 +405,17 @@ fn shown_recipes(
     picked: Option<&str>,
 ) -> Vec<(RecipeEntry, ItemSlot)> {
     let matches = |item| filter.0.matches(content, item);
-    let mut shown: Vec<(Offered, usize)> = Vec::new();
+    // Each with its ways, and whether any can be made.
+    let mut shown: Vec<(Offered, usize, bool)> = Vec::new();
     for offered in offered(content, inventory, have, known, matches) {
         let made = offered.recipe.makes();
-        let same = (shown.iter_mut()).find(|(o, _)| made.is_some() && o.recipe.makes() == made);
-        let Some((there, ways)) = same else {
-            shown.push((offered, 1));
+        let same = (shown.iter_mut()).find(|(o, ..)| made.is_some() && o.recipe.makes() == made);
+        let Some((there, ways, can_make)) = same else {
+            shown.push((offered, 1, offered.craftable));
             continue;
         };
         *ways += 1;
+        *can_make |= offered.craftable;
         let is_picked = |offered: &Offered| picked == Some(offered.recipe.id.as_str());
         let better = offered.craftable && !there.craftable;
         if is_picked(&offered) || (better && !is_picked(there)) {
@@ -425,10 +429,10 @@ fn shown_recipes(
             .unwrap_or(usize::MAX)
     };
     // Those alike stay in load order.
-    shown.sort_by_key(|(offered, _)| (category(offered.item), offered.item));
+    shown.sort_by_key(|(offered, ..)| (category(offered.item), offered.item));
     shown
         .into_iter()
-        .map(|(offered, ways)| {
+        .map(|(offered, ways, can_make)| {
             let Offered {
                 recipe,
                 item,
@@ -437,6 +441,7 @@ fn shown_recipes(
             let entry = RecipeEntry {
                 recipe: recipe.id.clone(),
                 ways,
+                can_make,
             };
             let given = recipe.item_outputs().next();
             let slot = ItemSlot {
@@ -509,13 +514,13 @@ fn refresh_recipes(
         let pick = picked.0.as_deref();
         let known = known.known();
         let mut wanted = shown_recipes(&content, &filter, &inventory, &have, known, pick);
-        let can_make = wanted.iter().filter(|(_, slot)| !slot.faded).count();
+        let can_make = wanted.iter().filter(|(entry, _)| entry.can_make).count();
         counts.set_if_neq(RecipeCounts {
             can_make,
             all: wanted.len(),
         });
         let is_picked = |entry: &RecipeEntry| picked.0.as_ref() == Some(&entry.recipe);
-        wanted.retain(|(_, slot)| *shows == ShowRecipes::All || !slot.faded);
+        wanted.retain(|(entry, _)| *shows == ShowRecipes::All || entry.can_make);
         for (entry, slot) in &mut wanted {
             slot.selected = is_picked(entry);
         }
@@ -1299,6 +1304,80 @@ mod tests {
         assert_eq!(
             hand_ways(&content, &nothing, recipe, Known::Only(&one)).len(),
             1
+        );
+    }
+
+    /// An item stays among what can be made while any way to make it can
+    /// be, whichever's picked.
+    #[test]
+    fn an_item_can_be_made_if_any_way_can() {
+        let content = defaria_core::testing::test_content(&[
+            (
+                "recipes/a.json5",
+                r#"{ tags: "hand", inputs: [{ item: "fixture:glass" }],
+                     outputs: [{ item: "fixture:bucket" }], time: 1 }"#,
+            ),
+            (
+                "recipes/b.json5",
+                r#"{ tags: "hand", inputs: [{ item: "fixture:lamp" }],
+                     outputs: [{ item: "fixture:bucket" }], time: 1 }"#,
+            ),
+        ]);
+        let mut inventory = Inventory::new();
+        let lamp = content.default_item("fixture:lamp").unwrap();
+        inventory.add(&content, ItemStack::new(lamp, 1));
+        let both = ["test:a", "test:b"].map(str::to_owned).into();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(content)
+            .init_resource::<UiTheme>()
+            .insert_resource(KnownByServer(Some(both)))
+            .insert_resource(ShowRecipes::CanMake)
+            .insert_resource(PickedRecipe(Some("test:b".to_owned())))
+            .add_systems(Update, refresh_recipes);
+        let player = app.world_mut().spawn((LocalPlayer, inventory)).id();
+        let grid = app.world_mut().spawn(RecipeGrid::default()).id();
+        app.update();
+        assert_eq!(tiles(&mut app), [("test:b".to_owned(), false)]);
+        app.insert_resource(PickedRecipe(Some("test:a".to_owned())));
+        app.update();
+        assert_eq!(tiles(&mut app), [("test:a".to_owned(), true)]);
+        let counts = |app: &App| *app.world().get::<RecipeCounts>(grid).unwrap();
+        assert_eq!((counts(&app).can_make, counts(&app).all), (1, 1));
+        app.world_mut().entity_mut(player).insert(Inventory::new());
+        app.update();
+        assert!(tiles(&mut app).is_empty(), "nothing to make it from");
+        assert_eq!((counts(&app).can_make, counts(&app).all), (0, 1));
+    }
+
+    /// Three ways that share what they take in pairs are still told apart.
+    #[test]
+    fn three_ways_have_three_names() {
+        let recipe = |a: &str, b: &str| {
+            format!(
+                r#"{{ tags: "hand", inputs: [{{ item: "fixture:{a}" }}, {{ item: "fixture:{b}" }}],
+                      outputs: [{{ item: "fixture:bucket" }}], time: 1 }}"#
+            )
+        };
+        let (a, b, c) = (
+            recipe("glass", "stone"),
+            recipe("glass", "lamp"),
+            recipe("stone", "lamp"),
+        );
+        let content = defaria_core::testing::test_content(&[
+            ("recipes/a.json5", &a),
+            ("recipes/b.json5", &b),
+            ("recipes/c.json5", &c),
+        ]);
+        let ways = ["test:a", "test:b", "test:c"].map(|id| content.recipe(id).unwrap());
+        let names = super::super::recipe_details::way_names(&content, &ways);
+        assert_eq!(
+            names,
+            [
+                "Glass and Stone or similar",
+                "Glass and Lamp",
+                "Stone or similar and Lamp"
+            ]
         );
     }
 

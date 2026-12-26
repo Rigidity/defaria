@@ -54,7 +54,10 @@ pub struct Scrollable {
 }
 
 /// On a [`Scrollable`]: scrolls it, once, just as far as brings this child
-/// of its into view.
+/// of its into view, as laid out this frame.
+///
+/// Bevy's `ScrollIntoView` acts only on a `ScrollArea`, which these aren't,
+/// and by the last frame's layout, which a child just spawned isn't in.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
 pub struct ShowChild(pub Entity);

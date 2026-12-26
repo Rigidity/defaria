@@ -49,6 +49,48 @@ fn the_book_groups_what_is_known() {
     assert!(groups[0].1[0].new);
 }
 
+/// A file that shares only some of what it makes with another keeps a row
+/// of its own, or its recipe would be on no page. A row counts the recipes
+/// on its page.
+#[test]
+fn every_known_recipe_is_on_some_rows_page() {
+    let content = defaria_core::testing::test_content(&[
+        (
+            "recipes/a.json5",
+            r##"{ tags: "testing", materials: { wood: "#wood" }, inputs: [{ item: "fixture:stone" }],
+                  outputs: [{ item: "fixture:planks", properties: { wood: "{wood}" } }], time: 1 }"##,
+        ),
+        (
+            "recipes/b.json5",
+            r#"{ tags: "testing", inputs: [{ item: "fixture:glass" }],
+                 outputs: [{ item: "fixture:planks", properties: { wood: "fixture:spruce" } }], time: 1 }"#,
+        ),
+    ]);
+    let known: BTreeSet<String> = (content.recipes.iter())
+        .map(|recipe| recipe.id.clone())
+        .filter(|id| id.starts_with("test:"))
+        .collect();
+    let known = Known::Only(&known);
+    let (groups, ..) = book(&content, known, &|_| false, &ItemQuery::default());
+    let [(_, rows)] = groups.as_slice() else {
+        panic!("{:?}", ids(&groups));
+    };
+    assert_ne!(rows[0].recipe.makes(), rows[1].recipe.makes());
+    let mut shown = Vec::new();
+    for entry in rows {
+        let page = on_its_page(&content, entry.recipe, known);
+        let page: Vec<&str> = page.iter().map(|(way, _)| way.template()).collect();
+        shown.push((entry.recipe.template(), entry.recipes, entry.more, page));
+    }
+    assert_eq!(
+        shown,
+        [
+            ("test:a", 1, 2, vec!["test:a"]),
+            ("test:b", 2, 0, vec!["test:b", "test:a"]),
+        ]
+    );
+}
+
 /// Searching keeps recipes taking or giving a matching item.
 #[test]
 fn searching_narrows_the_book() {

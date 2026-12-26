@@ -554,32 +554,49 @@ fn show_details(
     }
 }
 
-/// What each of several recipes for the same item is called: the first
-/// thing it takes that not all the others do, or how many it gives, or its
-/// number.
+/// What each of several recipes for the same item is called: something
+/// only it takes, or else all it takes that they don't all; then, if that
+/// doesn't tell it from the others, how many it gives, or its number.
 pub fn way_names(content: &Content, ways: &[&Recipe]) -> Vec<String> {
-    fn taken(recipe: &Recipe) -> impl Iterator<Item = &Vec<ItemState>> {
-        recipe.inputs.iter().filter_map(|input| match input {
-            RecipeInput::Item { items, .. } => Some(items),
-            _ => None,
+    let taken: Vec<Vec<&Vec<ItemState>>> = (ways.iter())
+        .map(|way| {
+            (way.inputs.iter())
+                .filter_map(|input| match input {
+                    RecipeInput::Item { items, .. } => Some(items),
+                    RecipeInput::Fluid { .. } | RecipeInput::Energy(_) => None,
+                })
+                .collect()
         })
-    }
-    let own = |way: &Recipe| {
-        let everywhere = |items: &Vec<ItemState>| {
-            (ways.iter()).all(|other| taken(other).any(|others| others == items))
-        };
-        let own = taken(way).find(|items| !everywhere(items));
-        own.map(|items| input_name(content, items))
-    };
+        .collect();
+    let takers = |items: &Vec<ItemState>| taken.iter().filter(|way| way.contains(&items)).count();
+    let by_what_it_takes: Vec<String> = (taken.iter())
+        .map(|way| {
+            let own = way.iter().find(|items| takers(items) == 1);
+            let own = own.map(|items| input_name(content, items));
+            own.unwrap_or_else(|| {
+                let some = way.iter().filter(|items| takers(items) < ways.len());
+                let names: Vec<String> = some.map(|items| input_name(content, items)).collect();
+                names.join(" and ")
+            })
+        })
+        .collect();
     let given = |way: &Recipe| way.item_outputs().next().map(|output| output.max);
-    let by_count = |way: &Recipe| {
-        let alike = (ways.iter()).filter(|other| given(other) == given(way));
-        let count = given(way).filter(|_| alike.count() == 1)?;
-        Some(format!("{count} at once"))
-    };
-    (ways.iter().enumerate())
-        .map(|(n, way)| {
-            (own(way).or_else(|| by_count(way))).unwrap_or_else(|| format!("Way {}", n + 1))
+    (ways.iter().zip(&by_what_it_takes).enumerate())
+        .map(|(n, (way, name))| {
+            if !name.is_empty()
+                && by_what_it_takes
+                    .iter()
+                    .filter(|other| *other == name)
+                    .count()
+                    == 1
+            {
+                return name.clone();
+            }
+            let alike = ways.iter().filter(|other| given(other) == given(way));
+            match given(way) {
+                Some(count) if alike.count() == 1 => format!("{count} at once"),
+                _ => format!("Way {}", n + 1),
+            }
         })
         .collect()
 }
@@ -736,6 +753,21 @@ mod tests {
             ]
         );
         assert_eq!(cant.can_make(), "can't make it yet");
+    }
+
+    /// Ways that take the same are told apart by how many they give, or
+    /// numbered.
+    #[test]
+    fn ways_that_take_the_same_are_still_told_apart() {
+        let content = fixture();
+        let recipe = |id| content.recipe(id).unwrap();
+        let saw = recipe("fixture:planks[wood=fixture:oak]");
+        let split = recipe("fixture:split_planks[wood=fixture:oak]");
+        assert_eq!(
+            way_names(content, &[saw, split]),
+            ["4 at once", "6 at once"]
+        );
+        assert_eq!(way_names(content, &[saw, saw]), ["Way 1", "Way 2"]);
     }
 
     /// Two inputs of the same thing are one, so that having enough for

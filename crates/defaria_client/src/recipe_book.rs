@@ -226,7 +226,8 @@ fn spawn_book(commands: &mut Commands, theme: &UiTheme, book: RecipeBook, key: S
 
 /// One row of the book: the first known combination of a recipe file, how
 /// many more things its combinations make, and whether any is new. Files
-/// that make the same item are one row, `recipes` of them.
+/// whose first makes the same item are one row, and `recipes` is how many
+/// of the group's are on its page ([`on_its_page`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry<'a> {
     pub recipe: &'a Recipe,
@@ -243,7 +244,6 @@ impl Entry<'_> {
         self.makes.extend(other.makes);
         self.more = self.makes.len() - 1;
         self.new |= other.new;
-        self.recipes += other.recipes;
     }
 }
 
@@ -299,23 +299,23 @@ pub fn book<'a>(
             // Hand first, then the rest by name.
             let key = (tag != HAND, tag.clone());
             let group = groups.entry(key).or_default();
-            // It may join up entries that had nothing in common.
-            let mut entry = entry.clone();
-            let mut at = None;
-            for n in (0..group.len()).rev() {
-                if !group[n].makes.is_disjoint(&entry.makes) {
-                    let mut first = group.remove(n);
-                    first.take_in(entry);
-                    entry = first;
-                    at = Some(n);
-                }
+            // Only one that shows the same: its page has this one's then.
+            let same = (group.iter_mut())
+                .find(|there| shown.makes().is_some() && there.recipe.makes() == shown.makes());
+            match same {
+                Some(there) => there.take_in(entry.clone()),
+                None => group.push(entry.clone()),
             }
-            group.insert(at.unwrap_or(group.len()), entry);
         }
     }
-    let groups = groups
-        .into_iter()
-        .map(|((_, tag), entries)| (tag, entries))
+    let groups = (groups.into_iter())
+        .map(|((_, tag), mut entries)| {
+            for entry in &mut entries {
+                let page = on_its_page(content, entry.recipe, known);
+                entry.recipes = page.iter().filter(|(way, _)| way.has_tag(&tag)).count();
+            }
+            (tag, entries)
+        })
         .collect();
     (groups, known_files, total)
 }
@@ -530,7 +530,7 @@ fn fill_book(
         let kept = listed().find(|entry| picked.0.as_ref() == Some(&entry.recipe.id));
         // Or what makes the same, if it's now another's row.
         let makes = (picked.0.as_ref()).and_then(|id| content.recipe(id)?.makes());
-        let alike = listed().find(|entry| makes.is_some_and(|item| entry.makes.contains(&item)));
+        let alike = listed().find(|entry| makes.is_some() && entry.recipe.makes() == makes);
         let pick = (first_new.or(kept).or(alike)).or(listed().next());
         picked.set_if_neq(PickedEntry(pick.map(|entry| entry.recipe.id.clone())));
         for &child in children.into_iter().flatten() {
