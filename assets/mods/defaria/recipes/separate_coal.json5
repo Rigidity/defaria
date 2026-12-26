@@ -1,0 +1,6 @@
+{
+  tags: ["separating"],
+  inputs: [{ item: "stone", when: { ore: "coal" } }, { energy: 1000 }],
+  outputs: [{ item: "coal", count: [1, 2] }],
+  time: 2,
+}

@@ -1,0 +1,7 @@
+{
+  tags: ["separating"],
+  materials: { metal: "#metal" },
+  inputs: [{ item: "stone", when: { ore: "{metal}" } }, { energy: 1000 }],
+  outputs: [{ item: "ore_lump", properties: { metal: "{metal}" } }],
+  time: 2,
+}

@@ -1,0 +1,1 @@
+{ layers: [{ image: "items/metal_dust", material: "$metal" }] }

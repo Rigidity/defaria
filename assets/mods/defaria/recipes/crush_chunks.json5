@@ -1,0 +1,7 @@
+{
+  tags: ["crushing"],
+  materials: { metal: "#metal" },
+  inputs: [{ item: "ore_lump", when: { metal: "{metal}" }, count: 4 }, { energy: 3000 }],
+  outputs: [{ item: "metal_dust", properties: { metal: "{metal}" }, count: 5 }],
+  time: 6,
+}

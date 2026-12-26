@@ -2,7 +2,7 @@
 // recipe so saved stacks and running furnaces still work.
 {
   name: "{metal} Chunk",
-  description: "Smelts into an ingot",
+  description: "Smelt directly or crush four into five dust",
   properties: { metal: { materials: "#metal", default: "iron" } },
   texture: { texture: "ore_lump", materials: { metal: "{metal}" } },
   upright_in_hand: true,

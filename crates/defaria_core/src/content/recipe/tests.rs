@@ -816,7 +816,7 @@ fn items_teach_hidden_recipes() {
 /// Only refining takes intact ore. In particular, crafting missing
 /// ingredients must never silently cut an ore block into plain stone.
 #[test]
-fn base_rocky_ore_is_only_split_by_hand() {
+fn base_rocky_ore_is_split_by_hand_or_machine() {
     let content = Content::load(crate::content::MODS_DIR);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
     for ore in [
@@ -847,10 +847,15 @@ fn base_rocky_ore_is_only_split_by_hand() {
                     .any(|input| blocks.iter().any(|&block| input.takes(block)))
             })
             .collect();
-        let &[recipe] = uses.as_slice() else {
-            panic!("{ore}: {uses:?}")
-        };
-        assert!(recipe.has_tag(HAND));
+        assert_eq!(uses.len(), 2, "{ore}: {uses:?}");
+        let recipe = uses.iter().find(|r| r.has_tag(HAND)).unwrap();
+        let powered = uses.iter().find(|r| r.has_tag("separating")).unwrap();
+        assert_eq!(
+            powered.inputs,
+            [recipe.inputs[0].clone(), RecipeInput::Energy(1000)]
+        );
+        assert_eq!(powered.ticks, 2 * TICKS_PER_SECOND);
+        assert_eq!(powered.outputs, recipe.outputs);
         assert_eq!(recipe.ticks, TICKS_PER_SECOND);
         assert_eq!(
             recipe.inputs,
@@ -908,4 +913,66 @@ fn the_base_game_smelts_ore_into_ingots() {
             .recipe("defaria:smelt_ore_lump[metal=defaria:coal]")
             .is_none()
     );
+}
+
+/// Crushing is optional and only pays out on a full batch of one metal.
+/// A dust melt costs the same as melting an existing chunk.
+#[test]
+fn base_crusher_turns_four_matching_chunks_into_five_ingots_via_dust() {
+    let content = Content::load(crate::content::MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let runs = |machine: &str, recipe: &Recipe| {
+        let machine = content
+            .machine(content.default_state(machine).unwrap())
+            .unwrap();
+        recipe.runs_on(&machine.recipes.as_ref().unwrap().tags)
+    };
+    for metal in ["defaria:copper", "defaria:gold", "defaria:iron"] {
+        let recipe = |name: &str| {
+            content
+                .recipe(&format!("defaria:{name}[metal={metal}]"))
+                .unwrap()
+        };
+        let dust = item(&content, "defaria:metal_dust", &[("metal", metal)]);
+        let chunk = item(&content, "defaria:ore_lump", &[("metal", metal)]);
+        assert!(runs("defaria:separator", recipe("separate_ore")));
+        let crush = recipe("crush_chunks");
+        assert!(runs("defaria:crusher", crush));
+        assert_eq!(crush.ticks, 6 * TICKS_PER_SECOND);
+        assert_eq!(
+            crush.inputs,
+            [
+                RecipeInput::Item {
+                    items: vec![chunk],
+                    count: 4,
+                    keep: false
+                },
+                RecipeInput::Energy(3000),
+            ]
+        );
+        assert_eq!(
+            crush.outputs,
+            [RecipeOutput::Item(ItemOutput::exactly(dust, 5))]
+        );
+        let melt = recipe("smelt_dust");
+        assert_eq!(melt.min_heat, 1);
+        assert_eq!(melt.min_heat, recipe("smelt_ore_lump").min_heat);
+        for furnace in ["defaria:furnace", "defaria:electric_furnace"] {
+            assert!(runs(furnace, melt));
+            assert!(runs(furnace, recipe("smelt_ore_lump")));
+        }
+        assert_eq!(
+            melt.inputs,
+            [
+                RecipeInput::Item {
+                    items: vec![dust],
+                    count: 1,
+                    keep: false
+                },
+                RecipeInput::Energy(6000),
+            ]
+        );
+        assert_eq!(melt.ticks, 12 * TICKS_PER_SECOND);
+        assert_eq!(melt.outputs, recipe("smelt_ore_lump").outputs);
+    }
 }
