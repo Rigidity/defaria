@@ -1,0 +1,6 @@
+{
+  "source": "drafts/ores/lump-apricot-cubes_1.png",
+  "layers": {
+    "items/metal_chunk": { "key": "m", "levels": [0, 7] }
+  }
+}

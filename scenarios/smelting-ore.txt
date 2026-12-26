@@ -1,5 +1,5 @@
-# The base game's furnace smelting iron ore into ingots on coal: one
-# lump of coal's sixty seconds smelts five lumps of ore (twelve seconds
+# The base game's furnace smelting iron chunks into ingots on coal: one
+# lump of coal's sixty seconds smelts five chunks (twelve seconds
 # each), so after 25 seconds two ingots are out and the coal still burns.
 # Run: cargo headless scenarios/smelting-ore.txt
 camera 48.5 82.5 47.5 0 -15         # in front of it, looking north
@@ -14,4 +14,8 @@ put 48 81 44 fuel 1 coal
 wait 1530                           # 25 seconds and a bit
 inspect Slots
 inspect Burning
+hold MouseLeft 1
+wait 2
+hold MouseRight 1
+wait 12
 screenshot target/scenarios/smelting-ore/lit.png

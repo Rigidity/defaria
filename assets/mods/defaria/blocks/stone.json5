@@ -1,5 +1,5 @@
 // Any rock, with or without ore in it. Each rock is its own item, and
-// so is each ore in each rock (for building in creative).
+// so is each ore in each rock.
 {
   name: "{rock}",
   properties: {
@@ -23,14 +23,6 @@
   made_of: "{rock}",
   weight: { materials: { rock: 1 } },
   category: "natural",
-  // Mined, plain rock gives itself; ore gives what's in it, not the rock:
-  // a lump of metal ore to smelt, or lumps of coal. An `#ore` that isn't
-  // a `#metal` needs a rule of its own here, or it gives nothing.
-  drops: [
-    { item: "stone", properties: { rock: "{rock}" }, when: { ore: "none" } },
-    { item: "ore_lump", properties: { metal: "{ore}" }, when: { ore: "#metal" } },
-    { item: "coal", count: [1, 2], when: { ore: "coal" } },
-  ],
-  // Cut into slabs and stairs (`shapes/`).
+  // Mining drops the whole block. Only plain rock can be cut.
   tags: ["cuttable"],
 }

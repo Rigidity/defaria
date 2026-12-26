@@ -2,7 +2,7 @@
 {
   tags: ["hand"],
   materials: { rock: "#rock" },
-  inputs: [{ item: "stone", when: { rock: "{rock}" } }],
+  inputs: [{ item: "stone", when: { rock: "{rock}", ore: "none" } }],
   outputs: [{ item: "cobblestone", properties: { rock: "{rock}" } }],
   time: 0.5,
 }

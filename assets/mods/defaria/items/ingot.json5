@@ -1,5 +1,5 @@
 // PLACEHOLDER for the content pass. A bar of any metal, as a furnace
-// smelts out of a lump of ore.
+// smelts out of a metal chunk.
 {
   name: "{metal} Ingot",
   properties: { metal: { materials: "#metal", default: "iron" } },
