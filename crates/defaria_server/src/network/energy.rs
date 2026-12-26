@@ -437,16 +437,9 @@ fn use_energy(
         if buffer.uses == 0 {
             continue;
         }
-        // One that burns fuel for it, with no power coming in, is lit
-        // exactly while it pays.
-        let powered = buffer.max_in > 0;
         let due = clock.share(buffer.uses);
         if due == 0 {
-            // Nothing owed on this tick: it goes on as it was.
-            if powered && let Some((mut active, mut lit)) = active {
-                let working = lit.same(active.0);
-                active.set_if_neq(MachineActive(working));
-            }
+            // Nothing owed on this tick: it stays as it was.
             continue;
         }
         let paid = buffer.stored >= due;
@@ -455,7 +448,9 @@ fn use_energy(
             report.used += due;
         }
         if let Some((mut active, mut lit)) = active {
-            let working = if powered {
+            // One that burns fuel for it, with no power coming in, is lit
+            // exactly while it pays.
+            let working = if buffer.max_in > 0 {
                 lit.tick(paid, active.0)
             } else {
                 paid

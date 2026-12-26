@@ -15,7 +15,7 @@ use crate::{
 };
 use defaria_core::{
     content::{BlockState, block, fixture},
-    testing::{chunk_app, insert_chunk, unload_chunk},
+    testing::{chunk_app, insert_chunk, test_content, unload_chunk},
     world::{Chunk, Voxels},
 };
 
@@ -199,7 +199,11 @@ fn balancing_never_makes_or_loses_energy() {
 // Whole networks.
 
 fn app() -> App {
-    let mut app = chunk_app(fixture().clone(), Duration::from_millis(10));
+    app_with(fixture().clone())
+}
+
+fn app_with(content: Content) -> App {
+    let mut app = chunk_app(content, Duration::from_millis(10));
     app.add_plugins((
         ConnectionsPlugin,
         NetworkCorePlugin,
@@ -342,6 +346,33 @@ fn a_lamp_short_of_power_doesnt_blink() {
         let changes = looks.windows(2).filter(|two| two[0] != two[1]).count();
         assert_eq!(changes, usize::from(!settled), "{watts} W");
         assert_eq!(looks[100], settled, "{watts} W");
+    }
+}
+
+/// A lamp that uses less than a joule a tick is steady too: a 1 W one pays
+/// once a second, and lights with the first.
+#[test]
+fn a_slow_lamp_doesnt_blink() {
+    let content = test_content(&[(
+        "blocks/ember.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" },
+             properties: { lit: ["false", "true"] },
+             machine: { ports: [{ faces: ["up"], network: "fixture:electric", role: "consume" }],
+                        energy: { capacity: 1, max_in: 1, use: 1 },
+                        active_state: { lit: "true" } } }"#,
+    )]);
+    let at = v(5, 5, 4);
+    let ember = content.default_state("test:ember").unwrap();
+    let mut app = app_with(content);
+    set(&mut app, &[(at, ember)]);
+    charge(&mut app, at, 1);
+    ticks(&mut app, 20);
+    assert!(lit(&app, at));
+    // Paid every other second.
+    for second in 0..30 {
+        charge(&mut app, at, second % 2);
+        ticks(&mut app, 20);
+        assert!(lit(&app, at), "after {second} seconds");
     }
 }
 

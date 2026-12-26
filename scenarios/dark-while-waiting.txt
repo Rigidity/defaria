@@ -22,21 +22,21 @@ fill 10 101 19 12 101 19 wire
 fill 8 101 20 8 101 20 electric_furnace[facing=south]
 fill 10 101 20 10 101 20 crusher[facing=south]
 fill 12 101 20 12 101 20 separator[facing=south]
-fill 11 102 19 11 102 19 wire
-fill 11 102 20 11 102 20 powered_lamp
+fill 11 101 20 11 101 20 powered_lamp
 fill 14 101 20 14 101 20 furnace[facing=south]
 # One generator, 1000 W, for six crushers at 500 W each.
 fill 17 101 18 17 101 18 combustion_generator[facing=north]
 fill 17 101 19 22 101 19 wire
 fill 17 101 20 22 101 20 crusher[facing=south]
-# Three panels at 60 W, and six.
-fill 25 101 19 25 104 19 wire
-fill 24 104 18 26 104 18 wire
-fill 24 105 18 26 105 18 solar_panel
+# Three panels at 60 W, and six, outside behind the wall.
+fill 25 101 17 25 101 19 wire
+fill 24 101 18 24 101 18 solar_panel
+fill 26 101 18 26 101 18 solar_panel
+fill 25 101 16 25 101 16 solar_panel
 fill 25 101 20 25 101 20 crusher[facing=south]
-fill 30 101 19 30 104 19 wire
-fill 29 104 17 31 104 18 wire
-fill 29 105 17 31 105 18 solar_panel
+fill 30 101 16 30 101 19 wire
+fill 29 101 16 29 101 18 solar_panel
+fill 31 101 16 31 101 18 solar_panel
 fill 30 101 20 30 101 20 crusher[facing=south]
 wait 2
 put 8 101 18 fuel 8 coal
@@ -76,8 +76,8 @@ wait 5
 screenshot target/scenarios/dark-while-waiting/a-third-and-three-quarters.png
 wait 1
 # Each empties its buffer, then waits.
-fill 8 101 19 12 101 19 air
-fill 11 102 19 11 102 19 air
+fill 8 101 19 8 101 19 air
+fill 10 101 19 12 101 19 air
 wait 1600
 camera 11 101.1 26 0 -3
 wait 5
@@ -85,7 +85,6 @@ screenshot target/scenarios/dark-while-waiting/power-cut.png
 wait 1
 fill 8 101 19 8 101 19 wire
 fill 10 101 19 12 101 19 wire
-fill 11 102 19 11 102 19 wire
 wait 60
 screenshot target/scenarios/dark-while-waiting/power-back.png
 wait 1

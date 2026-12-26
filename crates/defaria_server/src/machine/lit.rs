@@ -14,7 +14,8 @@
 use bevy::prelude::*;
 
 /// How many more ticks a machine runs than it waits before it's lit, or
-/// waits than it runs before it's dark: half a second.
+/// waits than it runs before it's dark: half a second (longer for one that
+/// uses less than a joule a tick, 20 W, and so pays on fewer of them).
 pub const STEADY_TICKS: u8 = 10;
 
 /// Whether a machine that takes power looks lit, beside its
@@ -28,8 +29,6 @@ pub struct Lit {
     enough: bool,
     /// From 0 to [`STEADY_TICKS`].
     level: u8,
-    /// Whether it ran on the last tick it had to pay for.
-    ran: bool,
 }
 
 impl Default for Lit {
@@ -37,7 +36,6 @@ impl Default for Lit {
         Self {
             enough: true,
             level: STEADY_TICKS,
-            ran: false,
         }
     }
 }
@@ -47,7 +45,6 @@ impl Lit {
     /// waited through for energy. Returns whether it's lit now, given
     /// whether it `was`: one that's dark isn't lit by a tick it waits.
     pub fn tick(&mut self, ran: bool, was: bool) -> bool {
-        self.ran = ran;
         self.level = if ran {
             (self.level + 1).min(STEADY_TICKS)
         } else {
@@ -61,10 +58,10 @@ impl Lit {
         self.enough && (ran || was)
     }
 
-    /// A network tick on which it had nothing to pay, as it uses less than
-    /// a joule a tick: the same as its last.
-    pub fn same(&mut self, was: bool) -> bool {
-        self.tick(self.ran, was)
+    /// Whether it has enough power to be lit while it has work, as when
+    /// it's waiting for something else.
+    pub fn enough(&self) -> bool {
+        self.enough
     }
 }
 

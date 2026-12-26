@@ -2849,7 +2849,7 @@ straight away. The machine is in its `active_state` while it holds a
 recipe, running or waiting for room or fuel. One that takes power
 (`energy.max_in`) leaves it while it waits for that, so a player sees
 which machines have no power: it goes dark half a second after its power
-stops, and with some of the power it needs it stays lit if that's half or
+stops, is lit again half a second after it's back, and with some of the power it needs it stays lit if that's half or
 more of it and dark if it's less, rather than blinking. Whatever put the inputs in its slots
 and tanks (a player, a tube, a pipe, a script), it runs on them the same.
 

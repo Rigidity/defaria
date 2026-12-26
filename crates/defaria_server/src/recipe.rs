@@ -211,6 +211,8 @@ pub fn run_recipes(
                 // With or without a recipe: one it can't pay to start is
                 // work too. It ran if it paid for the end of the last.
                 RecipeStatus::NoEnergy if powered => lit.tick(holdings.used > 0, active.0),
+                // Waiting for room, so one that was short stays dark.
+                RecipeStatus::OutputFull if powered => progress.recipe.is_some() && lit.enough(),
                 _ => progress.recipe.is_some(),
             };
             active.set_if_neq(MachineActive(working));

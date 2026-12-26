@@ -753,6 +753,20 @@ fn a_furnace_short_of_power_doesnt_blink() {
         let changes = looks.windows(2).filter(|two| two[0] != two[1]).count();
         assert!(changes <= 2, "{changes} changes at {watts} W");
         assert!(looks[100..].iter().all(|&lit| lit == settled), "{watts} W");
+
+        // Done, but with no room for what it made: it looks the same.
+        let glass = fixture().default_item("fixture:glass").unwrap();
+        let mut machine = app.world_mut().entity_mut(e);
+        let mut slots = machine.get_mut::<Slots>().unwrap();
+        slots.group_mut("output").unwrap().slots[0] = Some(ItemStack::new(glass, 1));
+        machine.get_mut::<EnergyBuffer>().unwrap().stored = 100;
+        let mut progress = machine.get_mut::<RecipeProgress>().unwrap();
+        assert!(progress.recipe.is_some());
+        progress.ticks = progress.total - 1;
+        ticks(&mut app, 20);
+        let progress = app.world().get::<RecipeProgress>(e).unwrap();
+        assert_eq!(progress.status, RecipeStatus::OutputFull);
+        assert_eq!(app.world().get::<MachineActive>(e).unwrap().0, settled);
     }
 }
 
