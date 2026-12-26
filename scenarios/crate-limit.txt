@@ -15,7 +15,7 @@ screenshot target/scenarios/crate-limit/logs.png
 wait 1
 put 64 70 89 items 51 stone
 wait 5
-cursor 640 184
+cursor 840 122
 wait 18
 screenshot target/scenarios/crate-limit/stone.png
 wait 2

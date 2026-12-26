@@ -14,10 +14,12 @@
 //! - **Layout:** in the frame every menu opens in ([`crate::frame`]), the
 //!   machine on the right: a row of its slot groups (a recipe machine's
 //!   inputs, then its progress and status, then its outputs and any other
-//!   groups), a bar per tank in its fluid's color, and its energy, each
-//!   named (its `label`, or its name in title case), with its numbers
-//!   under it, and at the bottom what its script says it's doing. On the
-//!   left, what the player carries, as the inventory screen shows it. A
+//!   groups) and a bar per tank in its fluid's color, each named (its
+//!   `label`, or its name in title case), then a line of its energy, and
+//!   at the bottom what its script says it's doing. On the
+//!   left, what the player carries, as the inventory screen shows it,
+//!   with what the machine won't take dim. A recipe machine lists what it
+//!   makes under its parts ([`makes`]). A
 //!   slot group of more than four is a square-ish grid (nine is three by
 //!   three). A machine too wide for its half wraps its parts onto more
 //!   lines, and they scroll if they're then too tall.
@@ -30,7 +32,12 @@
 //!   button), into the slot group it's dropped on first, if it's dropped
 //!   on a slot (any group but a recipe machine's outputs). The same clicks on a machine's slot move its items to the
 //!   player. Moves never make or lose items, and keep to the player's
-//!   weight limit and the slots' sizes ([`super::exchange`]).
+//!   weight limit and the slots' sizes ([`super::exchange`]). Buttons
+//!   take all of a slot group ([`moving`]), and what a recipe takes goes in
+//!   with a click on it ([`makes`]).
+
+pub mod makes;
+pub mod moving;
 
 use bevy::{
     picking::{events::PointerClick, pointer::PointerButton},
@@ -42,15 +49,17 @@ use crate::{
     input::actions::Actions,
     inventory_screen::{
         carried::{ItemUse, carried},
+        crafting::seconds,
         gesture::amount_of as amount,
         list::ListEntry,
+        screen::rule,
     },
     net::{FromServer, ToServer},
     ui::slot::{slot_fluid, slot_number},
     ui::{
         Bar, ItemSlot, NO_FLUID, PointerTravel, Tooltip, UiScreen, UiTheme, bar, bar::DOT,
-        fluid_color, fluid_name, format_fluid, item_slot, line_bar, scroll::Scrollable,
-        scroll_panel, typing,
+        fluid_color, fluid_name, format_fluid, item_slot, line_bar, screen::CloseScreens,
+        scroll::Scrollable, scroll_panel, typing,
     },
 };
 use defaria_core::{
@@ -61,6 +70,7 @@ use defaria_core::{
         Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks, exchange::input_groups,
     },
     net::{ClientMessage, MachineContents, ServerMessage, Transfer},
+    network::TICKS_PER_SECOND,
     recipe::{RecipeProgress, RecipeStatus},
     settings::Action,
 };
@@ -71,7 +81,7 @@ pub const GROUP_ROW: usize = 4;
 pub const GROUP_COLUMNS: usize = RIGHT_COLUMNS;
 /// The most rows a slot group shows at once (more scroll).
 pub const MACHINE_ROWS: f32 = 8.0;
-/// A tank's or the energy buffer's bar, in logical pixels.
+/// How wide a tank's or the fuel's bar is, in logical pixels.
 pub const LEVEL_WIDTH: f32 = 24.0;
 /// The recipe progress bar, in logical pixels.
 pub const PROGRESS_WIDTH: f32 = 112.0;
@@ -86,6 +96,7 @@ impl Plugin for MachineScreenPlugin {
             .register_type::<EnergyBar>()
             .register_type::<ProgressBar>()
             .register_type::<BurnBar>()
+            .add_plugins((makes::MakesPlugin, moving::MovingPlugin))
             .add_observer(click_machine_slot)
             .add_observer(click_player_entry)
             .add_observer(tell_the_server_it_closed)
@@ -93,8 +104,15 @@ impl Plugin for MachineScreenPlugin {
                 Update,
                 (
                     // The view a screen opens with is there for its contents.
-                    (open_machine_screen, show_machine_contents, close_on_server).chain(),
-                    close_machine_screen.run_if(not(typing)),
+                    (
+                        open_machine_screen,
+                        show_machine_contents,
+                        close_on_server.in_set(CloseScreens),
+                    )
+                        .chain(),
+                    close_machine_screen
+                        .run_if(not(typing))
+                        .in_set(CloseScreens),
                     (
                         show_slots,
                         show_tanks,
@@ -163,7 +181,7 @@ pub const FLAME: Color = Color::srgb(0.95, 0.55, 0.15);
 #[derive(Component, Debug, Clone, Copy)]
 pub struct TankText(usize);
 
-/// The numbers under the energy bar.
+/// The numbers beside the energy bar.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct EnergyText;
 
@@ -176,9 +194,14 @@ pub struct StatusText;
 #[derive(Component, Debug, Clone, Copy)]
 pub struct ScriptStatusText;
 
-/// The machine's parts, on its half of the screen, where the player's items are dropped.
+/// The machine's half of the screen, where the player's items are dropped.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct MachinePanel;
+
+/// The machine's parts, at the top of its half: they scroll if they don't
+/// fit.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct MachineParts;
 
 /// On the player's inventory list in a machine screen: clicks send its
 /// items to the machine.
@@ -366,13 +389,15 @@ pub fn section(
 
 /// The slots of slot group `group`, `count` of them, under its name. A
 /// group of more than [`MACHINE_ROWS`] rows scrolls, that many rows tall,
-/// so a big one still fits on the screen.
+/// so a big one still fits on the screen. `take` has a button under it that
+/// empties it, and says whether it's what the machine made.
 pub fn group_section(
     row: &mut ChildSpawnerCommands,
     theme: &UiTheme,
     name: &str,
     group: usize,
     count: usize,
+    take: Option<bool>,
 ) {
     let columns = group_columns(count);
     let rows = count.div_ceil(columns);
@@ -405,6 +430,9 @@ pub fn group_section(
         } else {
             section.spawn(grid).with_children(slots);
         }
+        if let Some(made) = take {
+            moving::take_button(section, theme, group, made);
+        }
     });
 }
 
@@ -435,7 +463,10 @@ pub fn numbers_text(theme: &UiTheme) -> impl Bundle {
     )
 }
 
-/// How tall a tank's or the energy buffer's bar is: two slots.
+/// How wide the energy's numbers are: "999.9 kJ of 999.9 kJ" fits.
+const ENERGY_WIDTH: f32 = 150.0;
+
+/// How tall a tank's or the fuel's bar is: two slots.
 pub fn level_height(theme: &UiTheme) -> f32 {
     2.0 * theme.slot_size + theme.slot_gap
 }
@@ -451,7 +482,8 @@ pub fn spawn_machine_screen(
     let Some(machine) = content.machine(screen.state) else {
         return;
     };
-    let name = machine_name(content, screen.state);
+    let state = screen.state;
+    let name = machine_name(content, state);
     // Inputs, the progress, then the outputs and the rest.
     let inputs = input_groups(machine);
     let outputs = machine
@@ -469,7 +501,11 @@ pub fn spawn_machine_screen(
         .collect();
     let group = |row: &mut ChildSpawnerCommands, index: usize| {
         let spec = &machine.slots[index];
-        group_section(row, theme, &spec.display_name(), index, spec.count as usize);
+        // Out of what it made, or of a machine that only holds things.
+        let made = outputs.contains(&index);
+        let take = (made || machine.recipes.is_none()).then_some(made);
+        let count = spec.count as usize;
+        group_section(row, theme, &spec.display_name(), index, count, take);
     };
     let title = FrameTitle {
         name: name.clone(),
@@ -479,23 +515,21 @@ pub fn spawn_machine_screen(
     // Clicks go to the machine, not another list.
     let left =
         |half: &mut ChildSpawnerCommands| carried(half, theme, None, ItemUse::Put, SendsToMachine);
-    let right = |half: &mut ChildSpawnerCommands| {
+    let parts = |half: &mut ChildSpawnerCommands| {
         half.spawn((
-            MachinePanel,
+            MachineParts,
             Scrollable {
                 line: theme.slot_size + theme.slot_gap,
             },
             Node {
                 overflow: Overflow::scroll_y(),
-                flex_grow: 1.0,
-                flex_basis: px(0),
                 min_height: px(0),
                 justify_content: JustifyContent::Center,
                 // Every part's name on one line.
                 align_items: AlignItems::FlexStart,
                 align_content: AlignContent::FlexStart,
                 flex_wrap: FlexWrap::Wrap,
-                column_gap: px(28),
+                column_gap: px(20),
                 row_gap: px(16),
                 ..default()
             },
@@ -522,11 +556,26 @@ pub fn spawn_machine_screen(
                     section.spawn((TankText(index), numbers_text(theme)));
                 });
             }
+        });
+    };
+    let right = |half: &mut ChildSpawnerCommands| {
+        let whole = Node {
+            flex_direction: FlexDirection::Column,
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            min_height: px(0),
+            row_gap: px(12),
+            ..default()
+        };
+        half.spawn((MachinePanel, whole)).with_children(|half| {
+            parts(half);
             if machine.energy.is_some() && !fuel_only(content, machine) {
-                section(row, theme, "Energy", |section| {
-                    section.spawn((EnergyBar, level_bar(theme, theme.energy)));
-                    section.spawn((EnergyText, numbers_text(theme)));
-                });
+                half.spawn(rule(theme));
+                energy_row(half, theme);
+            }
+            if machine.recipes.is_some() {
+                half.spawn(rule(theme));
+                makes::makes_section(half, theme, state);
             }
         });
         // At the bottom, so nothing moves as it comes and goes.
@@ -546,7 +595,7 @@ pub fn spawn_machine_screen(
         .with_children(|root| frame(root, theme, title, (), left, right));
 }
 
-/// A vertical bar for a tank or the energy buffer, empty to start with.
+/// A vertical bar for a tank or what's burning, empty to start with.
 pub fn level_bar(theme: &UiTheme, color: Color) -> impl Bundle {
     (
         bar(
@@ -561,6 +610,53 @@ pub fn level_bar(theme: &UiTheme, color: Color) -> impl Bundle {
         ),
         Tooltip::default(),
     )
+}
+
+/// The machine's energy, in a line across its half: a bar, and how much it
+/// holds of what it can.
+fn energy_row(half: &mut ChildSpawnerCommands, theme: &UiTheme) {
+    let color = theme.energy;
+    let level = Bar {
+        fraction: 0.0,
+        color,
+        vertical: false,
+    };
+    let row = Node {
+        align_items: AlignItems::Center,
+        column_gap: px(16),
+        flex_shrink: 0.0,
+        ..default()
+    };
+    half.spawn(row).with_children(|row| {
+        row.spawn((
+            Text::new("Energy"),
+            theme.text_font(),
+            TextColor(theme.text_dim),
+        ));
+        // Takes what the words leave.
+        let space = Node {
+            flex_grow: 1.0,
+            ..default()
+        };
+        row.spawn(space).with_children(|space| {
+            let line = line_bar(theme, level, percent(100));
+            space.spawn((EnergyBar, line, Tooltip::default()));
+        });
+        // As wide whatever it says, so the bar's length holds still.
+        row.spawn((
+            Node {
+                width: px(ENERGY_WIDTH),
+                justify_content: JustifyContent::FlexEnd,
+                ..default()
+            },
+            children![(
+                EnergyText,
+                Text::default(),
+                theme.text_font(),
+                TextColor(theme.text),
+            )],
+        ));
+    });
 }
 
 /// The recipe's progress bar and the status under it.
@@ -619,11 +715,15 @@ pub(crate) fn fuel_only(content: &Content, machine: &Machine) -> bool {
             .any(|port| content.networks[port.network].solver == Solver::Energy)
 }
 
-/// What the status line says for `progress`.
+/// What the status line says for `progress`: while it runs, how far along
+/// it is, in whole seconds of how many it takes.
 pub fn status_text(progress: &RecipeProgress, fire: Option<&Burning>) -> String {
     match progress.status {
         RecipeStatus::Idle => "Idle".to_owned(),
-        RecipeStatus::Running => format!("{}%", (progress.fraction() * 100.0).floor()),
+        RecipeStatus::Running => {
+            let done = progress.ticks / TICKS_PER_SECOND;
+            format!("{done} of {}", seconds(progress.total))
+        }
         RecipeStatus::NoEnergy if fire.is_some_and(Burning::is_lit) => "Heating up".to_owned(),
         RecipeStatus::NoEnergy if fire.is_some() => "Needs fuel".to_owned(),
         RecipeStatus::NoEnergy => "Needs energy".to_owned(),
@@ -755,7 +855,8 @@ pub fn show_energy(
             tooltip.0 = text;
         }
     }
-    let text = level_numbers(format_energy(energy.stored), format_energy(energy.capacity));
+    let (stored, capacity) = (format_energy(energy.stored), format_energy(energy.capacity));
+    let text = format!("{stored} of {capacity}");
     for mut line in &mut numbers {
         if line.0 != text {
             line.0.clone_from(&text);
@@ -767,9 +868,7 @@ pub fn show_energy(
 /// that nothing is.
 pub fn burning_text(burning: &Burning) -> String {
     if burning.is_lit() {
-        let seconds = burning
-            .left
-            .div_ceil(defaria_core::network::TICKS_PER_SECOND);
+        let seconds = burning.left.div_ceil(TICKS_PER_SECOND);
         format!("{seconds} s\nleft")
     } else {
         "Out".to_owned()

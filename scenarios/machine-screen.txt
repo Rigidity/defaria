@@ -5,7 +5,7 @@
 # Shift-clicking its input takes the ore left there to the player, and a
 # click on the player's sand puts one in. E closes it; then the
 # generator's screen shows its fuel slot, its lava tank and its energy,
-# with their numbers under the bars. Last, a crate's nine slots are three
+# with their numbers beside the bars. Last, a crate's nine slots are three
 # by three, in the same frame; a forge calls its fuel slot what its mod
 # does ("Logs").
 # Run: cargo headless scenarios/machine-screen.txt
@@ -36,7 +36,7 @@ wait 3
 inspect MachineScreen
 screenshot target/scenarios/machine-screen/0-furnace.png
 wait 1
-cursor 695 121                                            # the input slot
+cursor 725 121                                            # the input slot
 wait 1
 press ShiftLeft
 wait 1
@@ -48,7 +48,7 @@ cursor 408 217                                            # the player's sand
 wait 1
 hold MouseLeft 1                                          # one into the furnace
 wait 2
-cursor 695 121                                            # its name in a tooltip
+cursor 725 121                                            # its name in a tooltip
 wait 2
 inspect Slots
 screenshot target/scenarios/machine-screen/1-ore-taken.png
@@ -59,7 +59,7 @@ camera 33.5 41.5 33.5 0 0                                 # in front of the gene
 wait 2
 hold MouseRight 1
 wait 3
-cursor 911 169                                            # its tank's name in a tooltip
+cursor 940 169                                            # its tank's name in a tooltip
 wait 2
 screenshot target/scenarios/machine-screen/2-generator.png
 wait 1
