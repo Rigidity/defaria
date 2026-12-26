@@ -57,7 +57,7 @@ hold MouseLeft 1
 wait 1
 hold KeyE 1
 wait 3
-cursor 840 90
+cursor 840 141
 wait 1
 hold MouseLeft 1
 wait 1

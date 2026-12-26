@@ -869,7 +869,7 @@ hazard a planet brings and gear protects against.
 a most for each `StatKind`, of which there is one, health (100). The
 server changes them (`defaria_server::stats`), sends them to the player's
 client when they change, and saves them in the player's file; the HUD
-draws a bar for each kind above the hotbar, two to a row, in survival.
+draws a line for each kind left of the hotbar, in survival.
 Damage is a `Damage` message anything can send; only falls and the
 `health` command do now. A fall past 6 blocks takes 3 a block, so about
 40 blocks kills, counted from the highest point since the player last

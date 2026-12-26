@@ -1,6 +1,6 @@
 # What the test mods' stats and items warn with: hunger's bar pulses and
 # the screen flashes its colour as it gets low (`warns`), health's bar dims
-# and brightens (its frame too, as an empty bar has nothing else to show),
+# and brightens (its words too, as an empty bar has little else to show),
 # being hurt flashes the player's own red (`flash`), and the
 # hand lamp's slot shows how charged it is (`bar`), which using it drains.
 # Run: cargo headless scenarios/warnings-and-bars.txt
@@ -51,6 +51,6 @@ screenshot target/scenarios/warnings-and-bars/7-starving.png
 wait 1
 hold KeyE 1
 wait 20
-cursor 432 680                   # over the lamp, on the hotbar
+cursor 416 684                   # over the lamp, on the hotbar
 wait 3
 screenshot target/scenarios/warnings-and-bars/8-inventory.png

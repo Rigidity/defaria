@@ -1290,6 +1290,7 @@ fn clicks_do_nothing_while_the_cursor_is_free() {
 fn the_crosshair_hides_while_a_screen_is_open() {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
+        .init_resource::<crate::ui::UiTheme>()
         .add_systems(Startup, spawn_crosshair)
         .add_systems(Update, show_crosshair);
     let shown = |app: &mut App| {

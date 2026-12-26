@@ -14,7 +14,7 @@ use bevy::{
 
 use crate::{
     fly_camera::FlyCameraSystems,
-    ui::{UiScreen, playing},
+    ui::{UiScreen, UiTheme, playing},
 };
 use defaria_core::{
     block_edit::{aims_at_fluid, around, crosshair_target, fluid_shape, fluid_target, target_at},
@@ -127,19 +127,13 @@ pub fn show_crosshair(
     }
 }
 
-pub fn spawn_crosshair(mut commands: Commands) {
-    // Two thin bars crossing at the middle of the screen.
-    let bar = |width: f32, height: f32| {
-        (
-            Node {
-                position_type: PositionType::Absolute,
-                width: px(width),
-                height: px(height),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.8)),
-        )
-    };
+/// How big the crosshair's dot is, and its dark edge, which shows it
+/// against the sky.
+const DOT: f32 = 6.0;
+const DOT_EDGE: f32 = 2.0;
+
+pub fn spawn_crosshair(mut commands: Commands, theme: Res<UiTheme>) {
+    let across = px(DOT + 2.0 * DOT_EDGE);
     commands.spawn((
         Name::new("Crosshair"),
         Crosshair,
@@ -151,6 +145,17 @@ pub fn spawn_crosshair(mut commands: Commands) {
             ..default()
         },
         Pickable::IGNORE,
-        children![bar(16.0, 2.0), bar(2.0, 16.0)],
+        children![(
+            Node {
+                width: across,
+                height: across,
+                border: UiRect::all(px(DOT_EDGE)),
+                border_radius: BorderRadius::MAX,
+                ..default()
+            },
+            BackgroundColor(theme.text),
+            BorderColor::all(theme.panel),
+            Pickable::IGNORE,
+        )],
     ));
 }

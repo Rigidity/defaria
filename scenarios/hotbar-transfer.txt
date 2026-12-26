@@ -9,17 +9,17 @@ hold MouseLeft 1
 wait 1
 hold MouseRight 1
 wait 5
-cursor 588 680
+cursor 584 684
 wait 2
 press MouseLeft
 wait 2
-cursor 560 455
+cursor 560 506
 wait 2
-cursor 725 122
+cursor 725 173
 wait 2
 release MouseLeft
 wait 4
-cursor 340 300
+cursor 340 351
 wait 3
 inspect Slots
 inspect Inventory

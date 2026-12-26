@@ -902,7 +902,7 @@ relative path.
   for it), `tile.rs` a square of it and its file, `store.rs` the tiles by
   world and planet (`WorldMap`), read and written in the background, and
   `draw.rs` anything with a `MapView`, which only moves the tiles'
-  images: the minimap (`minimap.rs`) and the map screen (M,
+  images, and is a circle with `RoundMap`: the minimap (`minimap.rs`) and the map screen (M,
   `screen.rs`). Past what's explored it shows distant land
   (`distant.rs`). `waypoints.rs` is the places the player has marked
   (`Waypoints`, a file beside the tiles), made and changed in
@@ -921,7 +921,9 @@ relative path.
   `crates/defaria_core/src/hotbar.rs`: the hotbar (`Hotbar`, nine slots
   naming kinds of item) and `ActiveSlot`;
   `crates/defaria_client/src/hotbar_ui.rs` shows it, with how many the
-  player has, and picks the slot with the number keys and wheel.
+  player has and each slot's key, picks the slot with the number keys and
+  wheel, and has a pod on either side: the player's stats, and what's in
+  hand with how much they carry (`HandPod`).
 - `crates/defaria_core/src/physics.rs`: boxes colliding with block shapes (swept, sliding,
   stepping up), in `FixedUpdate`. `crates/defaria_core/src/player.rs`: the player's
   walking, jumping, sneaking, sprinting and flying: a
@@ -1057,8 +1059,9 @@ relative path.
   after every physics step and hurts them on landing. Their client is
   sent them as they change (`ServerMessage::Stats`), and they're saved
   in the player's file. `crates/defaria_client/src/stats_hud.rs` draws a
-  bar of each above the hotbar (`hotbar_ui::AboveHotbar`), which pulses
-  while the stat `warns` (`content::StatWarns`), and flashes the screen
+  line for each in the pod left of the hotbar (`hotbar_ui::StatsPod`),
+  which pulses while the stat `warns` (`content::StatWarns`), and flashes
+  the screen
   (`ScreenFlash`) as one starts to or the player's hurt, and
   `crates/defaria_client/src/death.rs` is the death screen. Something
   new that hurts a player writes a `Damage`.

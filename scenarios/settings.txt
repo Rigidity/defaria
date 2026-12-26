@@ -13,27 +13,27 @@ hold MouseLeft 1
 wait 3
 screenshot target/scenarios/settings/0-settings.png
 wait 1
-cursor 468 117                     # the volume's knob
+cursor 468 168                     # the volume's knob
 wait 2
 press MouseLeft                    # dragged left
 wait 1
-cursor 420 117
+cursor 420 168
 wait 1
-cursor 380 117
+cursor 380 168
 wait 2
 release MouseLeft
 wait 2
-cursor 500 155                     # near the end of the music's line
+cursor 500 206                     # near the end of the music's line
 wait 2
 hold MouseLeft 1
 wait 2
-cursor 1028 117                    # the toggle
+cursor 1028 168                    # the toggle
 wait 2
 hold MouseLeft 1
 wait 2
 screenshot target/scenarios/settings/1-changed.png
 wait 1
-cursor 332 387                     # Medium
+cursor 332 438                     # Medium
 wait 2
 hold MouseLeft 1
 wait 3

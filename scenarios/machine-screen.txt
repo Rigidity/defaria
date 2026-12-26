@@ -36,7 +36,7 @@ wait 3
 inspect MachineScreen
 screenshot target/scenarios/machine-screen/0-furnace.png
 wait 1
-cursor 725 121                                            # the input slot
+cursor 725 172                                            # the input slot
 wait 1
 press ShiftLeft
 wait 1
@@ -44,11 +44,11 @@ hold MouseLeft 1                                          # all of its ore to th
 wait 2
 release ShiftLeft
 wait 1
-cursor 408 217                                            # the player's sand
+cursor 408 268                                            # the player's sand
 wait 1
 hold MouseLeft 1                                          # one into the furnace
 wait 2
-cursor 725 121                                            # its name in a tooltip
+cursor 725 172                                            # its name in a tooltip
 wait 2
 inspect Slots
 screenshot target/scenarios/machine-screen/1-ore-taken.png
@@ -59,7 +59,7 @@ camera 33.5 41.5 33.5 0 0                                 # in front of the gene
 wait 2
 hold MouseRight 1
 wait 3
-cursor 940 169                                            # its tank's name in a tooltip
+cursor 940 220                                            # its tank's name in a tooltip
 wait 2
 screenshot target/scenarios/machine-screen/2-generator.png
 wait 1

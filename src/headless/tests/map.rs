@@ -9,7 +9,7 @@ use defaria_client::{
         WORLD_MAPS,
         draw::{HeldAtEdge, MapView, OnMap},
         markers::InWorld,
-        minimap::Minimap,
+        minimap::{Minimap, MinimapRing},
         screen::{MapCanvas, MapPointerText, MapScreen},
         store::WorldMap,
         tile::{TILE_SIZE, Top},
@@ -102,7 +102,7 @@ fn the_huds_corner_stacks_what_it_shows() {
         .collect();
     let (first, _) = shown[0];
     let (last, _) = shown[shown.len() - 1];
-    assert!(world.get::<Minimap>(first).is_some());
+    assert!(world.get::<MinimapRing>(first).is_some());
     assert!(world.get::<QuestHud>(last).is_some());
     assert!(shown.len() >= 4, "the coordinates and direction between");
     let right = shown[0].1.max.x;
@@ -210,11 +210,11 @@ fn the_minimap_follows_the_player_and_its_setting() {
     let mut app = test_game(Script::parse("wait 1").unwrap());
     settle(&mut app);
     let minimap = |app: &mut App| {
-        let mut minimaps = app
-            .world_mut()
-            .query_filtered::<(&MapView, &Node), With<Minimap>>();
-        let (view, node) = minimaps.single(app.world()).unwrap();
-        (node.display != Display::None).then_some(view.center)
+        let mut minimaps = app.world_mut().query_filtered::<&MapView, With<Minimap>>();
+        let center = minimaps.single(app.world()).unwrap().center;
+        let mut rings = app.world_mut().query_filtered::<&Node, With<MinimapRing>>();
+        let ring = rings.single(app.world()).unwrap();
+        (ring.display != Display::None).then_some(center)
     };
     run_more(&mut app, "camera 40.5 90 -12.5 0 0\nwait 5");
     let center = minimap(&mut app).expect("on unless it's turned off");

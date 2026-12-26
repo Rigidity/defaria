@@ -4,7 +4,10 @@
 //!   or in a screen (unless a text field has the keyboard).
 //! - The mouse wheel steps through the slots while playing: away from you
 //!   is the slot to the left, toward you the one to the right, wrapping.
-//! - Switching slots shows the item's name above the hotbar for a moment.
+//! - Each slot has the key that picks it on it.
+//! - On its left are the player's stats ([`StatsPod`], which `stats_hud`
+//!   fills), and on its right what's in hand and how much of what they can
+//!   carry they do ([`HandPod`]).
 //! - With a screen open, clicking a slot makes it active and right clicking
 //!   clears it. Items are dragged onto slots from the inventory screen, and
 //!   slots dragged onto each other (see `inventory_screen::gesture`).
@@ -18,12 +21,15 @@ use bevy::{
 
 use crate::{
     input::actions::Actions,
+    inventory_screen::screen::format_weight,
+    readouts::show_line,
     session::GameState,
+    ui::bar::DOT,
     ui::slot::{hotbar_fluid, slot_number},
-    ui::{ItemSlot, PointerTravel, UiTheme, item_slot, playing, typing},
+    ui::{Bar, ItemSlot, PointerTravel, UiTheme, item_slot, line_bar, playing, typing},
 };
 use defaria_core::{
-    content::{Content, ItemState},
+    content::Content,
     game_mode::GameMode,
     hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, step_slot},
     inventory::Inventory,
@@ -34,10 +40,6 @@ use defaria_core::{
 /// Wheel movement in logical pixels (from a touchpad) that counts as one
 /// notch.
 const PIXELS_PER_STEP: f32 = 40.0;
-/// How long the item name shows after switching, in seconds, and how much
-/// of the end of that it spends fading out.
-const NAME_TIME: f32 = 2.0;
-const NAME_FADE: f32 = 0.5;
 
 pub struct HotbarUiPlugin;
 
@@ -53,7 +55,7 @@ impl Plugin for HotbarUiPlugin {
                         cycle_with_wheel.run_if(playing),
                     )
                         .in_set(HotbarInput),
-                    (show_hotbar, show_active_name).after(HotbarInput),
+                    (show_hotbar, show_keys, show_hand).after(HotbarInput),
                     hide_out_of_play,
                 ),
             );
@@ -113,41 +115,120 @@ fn cycle_with_wheel(
 #[reflect(Component)]
 pub struct HotbarSlot(pub usize);
 
-/// The item name shown above the hotbar after switching, and the seconds
-/// left before it's gone.
-#[derive(Component, Debug, Clone, Copy, Default)]
-struct ActiveItemName(f32);
-
-/// From the bottom of the window to the hotbar, and from the bar to the
-/// item name above it, in logical pixels.
-pub const BOTTOM: f32 = 12.0;
-const NAME_GAP: f32 = 8.0;
-
-/// The height of the row just above the hotbar that the HUD puts the
-/// player's stats in ([`AboveHotbar`]), in logical pixels.
-pub const ABOVE_HOTBAR_HEIGHT: f32 = 22.0;
-
-/// How much of the bottom of the window the hotbar, the row above it and
-/// its item name take up, in logical pixels, so screens can leave it
-/// uncovered.
-pub fn hotbar_height(theme: &UiTheme) -> f32 {
-    // A line of text is about 1.2 times its font size.
-    let name = theme.title_font_size * 1.2;
-    BOTTOM + theme.slot_size + 2.0 * theme.slot_gap + 2.0 * NAME_GAP + ABOVE_HOTBAR_HEIGHT + name
-}
-
-/// How wide the hotbar is, in logical pixels.
-pub fn hotbar_width(theme: &UiTheme) -> f32 {
-    let slots = HOTBAR_SLOTS as f32;
-    slots * theme.slot_size + (slots - 1.0) * theme.slot_gap + 2.0 * theme.slot_gap
-}
-
-/// The row just above the hotbar, as wide as it and
-/// [`ABOVE_HOTBAR_HEIGHT`] tall, below the item name: where the HUD shows
-/// the player's stats (`stats_hud`), which spawns them in it and hides it
-/// when there are none to show. (Screens leave room for it either way.)
+/// The key that picks a slot, in its corner.
 #[derive(Component, Debug, Clone, Copy)]
-pub struct AboveHotbar;
+struct SlotKey(usize);
+
+/// From the bottom of the window to the hotbar, in logical pixels.
+pub const BOTTOM: f32 = 12.0;
+/// Between two slots, joined by a line, and between the hotbar and the pods
+/// beside it.
+const SLOT_GAP: f32 = 8.0;
+const POD_GAP: f32 = 20.0;
+/// How wide a pod beside the hotbar is at least, and the line of a number
+/// in one.
+const POD_WIDTH: f32 = 216.0;
+const POD_LINE: f32 = 96.0;
+
+/// How much of the bottom of the window the hotbar takes up, in logical
+/// pixels, so screens can leave it uncovered.
+pub fn hotbar_height(theme: &UiTheme) -> f32 {
+    BOTTOM + theme.slot_size
+}
+
+/// The pod left of the hotbar, for the player's stats (`stats_hud`), which
+/// fills it a [`pod_line`] at a time and hides it when there are none to
+/// show. More than two grow it upward.
+#[derive(Component, Reflect, Debug, Clone, Copy)]
+#[reflect(Component)]
+pub struct StatsPod;
+
+/// The pod right of the hotbar: the name of what's in hand, and in survival
+/// how much the player carries.
+#[derive(Component, Reflect, Debug, Clone, Copy)]
+#[reflect(Component)]
+pub struct HandPod;
+
+/// What a [`HandPod`] says.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+enum HandText {
+    Name,
+    Load,
+}
+
+/// The [`HandPod`]'s line of how much the player carries, and its bar.
+#[derive(Component, Debug, Clone, Copy)]
+struct LoadLine;
+#[derive(Component, Debug, Clone, Copy)]
+struct LoadBar;
+
+/// A pod beside the hotbar, as tall as it, hidden.
+fn pod(theme: &UiTheme) -> impl Bundle {
+    (
+        Node {
+            min_width: px(POD_WIDTH),
+            min_height: px(theme.slot_size),
+            padding: UiRect::axes(px(16), px(4)),
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::Center,
+            row_gap: px(2),
+            border_radius: BorderRadius::all(px(theme.slot_size / 2.0)),
+            display: Display::None,
+            ..default()
+        },
+        BackgroundColor(theme.pod),
+        Pickable::IGNORE,
+    )
+}
+
+/// A line of a pod: a name, `bar`, and a number, which are `named`, `barred`
+/// and `numbered` besides.
+pub fn pod_line(
+    line: &mut ChildSpawnerCommands,
+    theme: &UiTheme,
+    name: &str,
+    bar: Bar,
+    (named, barred, numbered): (impl Bundle, impl Bundle, impl Bundle),
+) {
+    let text = |text: &str| {
+        (
+            Text::new(text),
+            TextLayout::no_wrap(),
+            theme.text_font(),
+            TextColor(theme.text),
+            Pickable::IGNORE,
+        )
+    };
+    line.spawn((named, text(name)));
+    line.spawn((
+        Node {
+            // The dot reaches past either end of its line.
+            margin: UiRect::horizontal(px(DOT)),
+            ..default()
+        },
+        Pickable::IGNORE,
+        children![(barred, line_bar(theme, bar, px(POD_LINE)), Pickable::IGNORE)],
+    ));
+    line.spawn((
+        Node {
+            min_width: px(28),
+            justify_content: JustifyContent::FlexEnd,
+            ..default()
+        },
+        Pickable::IGNORE,
+        children![(numbered, text(""))],
+    ));
+}
+
+/// The row a [`pod_line`] goes in: its name on the left, the rest on the
+/// right, under the other lines'.
+pub fn pod_row() -> Node {
+    Node {
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::SpaceBetween,
+        ..default()
+    }
+}
 
 /// The hotbar's root node.
 #[derive(Component, Debug, Clone, Copy)]
@@ -168,6 +249,19 @@ fn hide_out_of_play(
 }
 
 fn spawn_hotbar(mut commands: Commands, theme: Res<UiTheme>) {
+    // As wide as each other, so the hotbar's in the middle between them.
+    let side = |justify_content| {
+        (
+            Node {
+                flex_basis: px(0),
+                flex_grow: 1.0,
+                justify_content,
+                align_items: AlignItems::FlexEnd,
+                ..default()
+            },
+            Pickable::IGNORE,
+        )
+    };
     commands
         .spawn((
             Name::new("Hotbar"),
@@ -176,46 +270,96 @@ fn spawn_hotbar(mut commands: Commands, theme: Res<UiTheme>) {
                 position_type: PositionType::Absolute,
                 bottom: px(BOTTOM),
                 width: percent(100),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                row_gap: px(NAME_GAP),
+                align_items: AlignItems::FlexEnd,
+                column_gap: px(POD_GAP),
                 ..default()
             },
+            Pickable::IGNORE,
         ))
         .with_children(|root| {
-            root.spawn((
-                ActiveItemName::default(),
-                Text::default(),
-                theme.title_font(),
-                TextColor(Color::NONE),
-                name_shadow(0.0),
-            ));
-            root.spawn((
-                AboveHotbar,
-                Node {
-                    width: px(hotbar_width(&theme)),
-                    height: px(ABOVE_HOTBAR_HEIGHT),
-                    column_gap: px(theme.slot_gap),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
+            root.spawn(side(JustifyContent::FlexEnd))
+                .with_child((StatsPod, pod(&theme)));
             root.spawn((
                 Node {
-                    column_gap: px(theme.slot_gap),
-                    padding: UiRect::all(px(theme.slot_gap)),
-                    border_radius: BorderRadius::MAX,
+                    align_items: AlignItems::Center,
                     ..default()
                 },
-                BackgroundColor(theme.backdrop),
                 // A drag let go between two slots isn't thrown.
                 crate::inventory_screen::gesture::ThrowsOutside,
             ))
             .with_children(|bar| {
                 for index in 0..HOTBAR_SLOTS {
-                    bar.spawn((HotbarSlot(index), item_slot(&theme, ItemSlot::default())));
+                    if index > 0 {
+                        bar.spawn((
+                            Node {
+                                width: px(SLOT_GAP),
+                                height: px(theme.slot_border),
+                                ..default()
+                            },
+                            BackgroundColor(theme.slot_edge),
+                        ));
+                    }
+                    // Slots are see-through, for a panel's sake: over the
+                    // world they have something dark behind them.
+                    bar.spawn((
+                        Node {
+                            border_radius: BorderRadius::MAX,
+                            ..default()
+                        },
+                        BackgroundColor(theme.pod),
+                    ))
+                    .with_children(|back| {
+                        back.spawn((HotbarSlot(index), item_slot(&theme, ItemSlot::default())))
+                            .with_child(slot_key(&theme, index));
+                    });
                 }
             });
+            root.spawn(side(JustifyContent::FlexStart))
+                .with_children(|side| {
+                    side.spawn((HandPod, pod(&theme)))
+                        .with_children(|pod| fill_hand_pod(pod, &theme));
+                });
+        });
+}
+
+fn slot_key(theme: &UiTheme, index: usize) -> impl Bundle {
+    (
+        SlotKey(index),
+        Text::default(),
+        theme.text_font(),
+        TextColor(theme.text_dim),
+        TextShadow {
+            offset: Vec2::splat(1.0),
+            ..default()
+        },
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(2),
+            top: px(-theme.slot_border),
+            ..default()
+        },
+        ZIndex(1),
+        Pickable::IGNORE,
+    )
+}
+
+fn fill_hand_pod(pod: &mut ChildSpawnerCommands, theme: &UiTheme) {
+    pod.spawn((
+        HandText::Name,
+        Text::default(),
+        TextLayout::no_wrap(),
+        theme.title_font(),
+        TextColor(theme.text),
+        Pickable::IGNORE,
+    ));
+    pod.spawn((LoadLine, pod_row(), Pickable::IGNORE))
+        .with_children(|line| {
+            let empty = Bar {
+                fraction: 0.0,
+                color: theme.text,
+                vertical: false,
+            };
+            pod_line(line, theme, "Load", empty, ((), LoadBar, HandText::Load));
         });
 }
 
@@ -293,74 +437,70 @@ fn show_hotbar(
     }
 }
 
-/// Shows the active item's name when the slot or its item changes, then
-/// fades it out.
-fn show_active_name(
-    time: Res<Time>,
-    player: Option<Single<(Ref<Hotbar>, Ref<ActiveSlot>), With<LocalPlayer>>>,
-    content: Res<Content>,
-    theme: Res<UiTheme>,
-    mut names: Query<(
-        &mut ActiveItemName,
-        &mut Text,
-        &mut TextColor,
-        &mut TextShadow,
-    )>,
-    // The active slot's item last frame, so the name shows again when the
-    // item changes as well as the slot.
-    mut last_item: Local<Option<Option<ItemState>>>,
-) {
-    let Some(player) = player else {
-        return;
-    };
-    let (hotbar, active) = player.into_inner();
-    // Not for the starting slot, only when the slot or its item changes
-    // after.
-    let item = hotbar.item(*active);
-    let switched =
-        (active.is_changed() || last_item.is_some_and(|last| last != item)) && !active.is_added();
-    *last_item = Some(item);
-    for (mut left, mut text, mut color, mut shadow) in &mut names {
-        if switched {
-            let name = item.and_then(|item| content.item_name(item));
-            text.0 = name.unwrap_or_default().to_owned();
-            left.0 = NAME_TIME;
-        } else if left.0 > 0.0 {
-            left.0 = (left.0 - time.delta_secs()).max(0.0);
-        } else {
-            continue;
+/// Each slot has the key that picks it, where that's short enough to fit.
+fn show_keys(actions: Actions, mut keys: Query<(&SlotKey, &mut Text)>) {
+    for (&SlotKey(index), mut text) in &mut keys {
+        let mut label = actions.binding(Action::HOTBAR[index]).label();
+        if label.chars().count() > 1 {
+            label.clear();
         }
-        let alpha = (left.0 / NAME_FADE).min(1.0);
-        color.0 = theme.text.with_alpha(alpha);
-        // The shadow fades with the text, or it would stay behind.
-        *shadow = name_shadow(alpha);
+        if text.0 != label {
+            text.0 = label;
+        }
     }
 }
 
-/// A shadow one pixel of the pixel font down and right.
-fn text_shadow() -> TextShadow {
-    TextShadow {
-        offset: Vec2::splat(1.0),
-        ..default()
+/// What's in hand, and how much the player carries of what they can.
+fn show_hand(
+    player: Option<Single<(&Hotbar, &ActiveSlot, &Inventory), With<LocalPlayer>>>,
+    content: Res<Content>,
+    mut pods: Query<&mut Node, With<HandPod>>,
+    mut lines: Query<&mut Node, (With<LoadLine>, Without<HandPod>)>,
+    mut bars: Query<&mut Bar, With<LoadBar>>,
+    mut texts: Query<(&HandText, &mut Text)>,
+) {
+    let (name, load) = match player {
+        Some(player) => {
+            let (hotbar, active, inventory) = player.into_inner();
+            let name = (hotbar.item(*active)).and_then(|item| content.item_name(item));
+            let load = (inventory.max_weight).map(|max| (inventory.weight(&content), max));
+            (name.unwrap_or_default(), load)
+        }
+        None => ("", None),
+    };
+    for mut pod in &mut pods {
+        show_line(&mut pod, !name.is_empty() || load.is_some());
     }
-}
-
-/// The name's shadow, as visible as the text at `alpha`.
-fn name_shadow(alpha: f32) -> TextShadow {
-    let shadow = text_shadow();
-    TextShadow {
-        color: shadow.color.with_alpha(shadow.color.alpha() * alpha),
-        ..shadow
+    for mut line in &mut lines {
+        show_line(&mut line, load.is_some());
+    }
+    let (weight, max) = load.unwrap_or((0.0, 1.0));
+    for mut bar in &mut bars {
+        let fraction = weight / max;
+        if bar.fraction != fraction {
+            bar.fraction = fraction;
+        }
+    }
+    for (which, mut text) in &mut texts {
+        let said = match which {
+            HandText::Name => name.to_owned(),
+            HandText::Load => format_weight(weight),
+        };
+        if text.0 != said {
+            text.0 = said;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::PlayerSettings;
     use bevy::time::TimeUpdateStrategy;
     use defaria_core::{
         content::fixture,
         inventory::{ItemStack, player::new_player},
+        settings::Binding,
     };
     use std::time::Duration;
 
@@ -560,55 +700,68 @@ mod tests {
         assert_eq!(first, fixture().default_item("fixture:stone"));
     }
 
+    /// The pod says what's in hand, and in survival how much is carried of
+    /// what can be; with nothing to say, it's gone.
     #[test]
-    fn switching_shows_the_item_name_then_fades_it() {
+    fn the_pod_says_whats_in_hand_and_the_load() {
         let mut app = app();
+        let said = |app: &mut App| {
+            app.update();
+            let world = app.world_mut();
+            let shows = |node: &Node| node.display != Display::None;
+            let pod = (world.query_filtered::<&Node, With<HandPod>>()).single(world);
+            let pod = shows(pod.unwrap());
+            let line = (world.query_filtered::<&Node, With<LoadLine>>()).single(world);
+            let line = shows(line.unwrap());
+            let bar = (world.query_filtered::<&Bar, With<LoadBar>>()).single(world);
+            let bar = bar.unwrap().fraction;
+            let mut texts = world.query::<(&HandText, &Text)>();
+            let text = |which| {
+                let (_, text) = (texts.iter(world)).find(|(at, _)| **at == which).unwrap();
+                text.0.clone()
+            };
+            let texts = [HandText::Name, HandText::Load].map(text);
+            (pod, texts, line.then_some(bar))
+        };
         set_active(&mut app, 5);
-        app.update();
-        let mut names = app
-            .world_mut()
-            .query::<(&Text, &TextColor, &TextShadow, &ActiveItemName)>();
-        let (text, color, shadow, _) = names.single(app.world()).unwrap();
-        assert_eq!(text.0, "Oak Log");
-        assert_eq!(color.0.alpha(), 1.0);
-        assert_eq!(shadow.color, text_shadow().color);
-        // 0.1 s a frame: 1.6 s on, 0.4 s are left, partway through the fade.
-        for _ in 0..16 {
-            app.update();
-        }
-        let (_, color, shadow, _) = names.single(app.world()).unwrap();
-        let alpha = 0.4 / NAME_FADE;
-        assert!(
-            (color.0.alpha() - alpha).abs() < 1e-3,
-            "{}",
-            color.0.alpha()
-        );
-        let full = text_shadow().color.alpha();
-        assert!(
-            (shadow.color.alpha() - full * alpha).abs() < 1e-3,
-            "{}",
-            shadow.color.alpha()
-        );
-        for _ in 0..5 {
-            app.update();
-        }
-        // Gone, shadow and all.
-        let (_, color, shadow, _) = names.single(app.world()).unwrap();
-        assert_eq!(color.0.alpha(), 0.0);
-        assert_eq!(shadow.color.alpha(), 0.0);
+        let (pod, [name, _], load) = said(&mut app);
+        assert!(pod);
+        assert_eq!((name.as_str(), load), ("Oak Log", None));
+
+        let content = fixture();
+        let (mut inventory, mut hotbar) = player_mut(&mut app);
+        let weight = inventory.weight(content);
+        inventory.max_weight = Some(weight * 4.0);
+        hotbar.assign(5, None);
+        let (pod, [name, load], bar) = said(&mut app);
+        assert!(pod);
+        assert_eq!((name.as_str(), load), ("", format_weight(weight)));
+        assert!((bar.unwrap() - 0.25).abs() < 1e-6);
+
+        player_mut(&mut app).0.max_weight = None;
+        assert!(!said(&mut app).0);
     }
 
-    /// The starting slot's name doesn't show at startup.
+    /// Each slot has the key bound to it, unless its name's too long to fit.
     #[test]
-    fn no_name_shows_before_switching() {
+    fn the_slots_say_their_keys() {
         let mut app = app();
-        app.update();
-        let mut names = app
-            .world_mut()
-            .query::<(&Text, &TextColor, &TextShadow, &ActiveItemName)>();
-        let (text, color, shadow, _) = names.single(app.world()).unwrap();
-        assert_eq!((text.0.as_str(), color.0.alpha()), ("", 0.0));
-        assert_eq!(shadow.color.alpha(), 0.0);
+        let keys = |app: &mut App| {
+            app.update();
+            let world = app.world_mut();
+            let mut keys: Vec<_> = (world.query::<(&SlotKey, &Text)>().iter(world))
+                .map(|(key, text)| (key.0, text.0.clone()))
+                .collect();
+            keys.sort();
+            keys.into_iter().map(|(_, key)| key).collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&mut app).concat(), "123456789");
+        let mut settings = PlayerSettings::default();
+        let bindings = &mut settings.0.bindings;
+        bindings.set(Action::HOTBAR[0], Binding::Key(KeyCode::KeyZ));
+        bindings.set(Action::HOTBAR[1], Binding::Mouse(MouseButton::Back));
+        app.insert_resource(settings);
+        assert_eq!(keys(&mut app)[..3], ["Z", "", "3"]);
     }
 
     /// Touchpad pixels are physical: on a window at scale 2, a step takes

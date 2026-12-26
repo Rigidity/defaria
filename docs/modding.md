@@ -4270,7 +4270,7 @@ error.
 
 `stats/<name>.json5`: a survival stat every player has beside health,
 such as hunger. Health is the engine's own (dying reads it); each stat a
-mod defines is another bar above the hotbar, in survival, and is saved
+mod defines is another line left of the hotbar, in survival, and is saved
 with the player.
 
 ```json5
@@ -4320,7 +4320,7 @@ with the player.
   and one with `at_none` one above 0.
 - `warns`: when its bar warns the player, by pulsing: while it's under
   `below`, over `above` (for one that builds up), or either. `flash` is
-  the colour it and its frame pulse, `#rrggbb`, which the whole screen flashes once
+  the colour it and its words pulse, `#rrggbb`, which the whole screen flashes once
   too as the warning starts. Without one the bar dims and brightens, and
   the screen doesn't flash. Default: it doesn't warn. The test mods'
   hunger has `warns: { below: 25, flash: "#ffe08a" }`.

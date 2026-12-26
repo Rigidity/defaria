@@ -24,6 +24,7 @@ use bevy::{
 
 use crate::{
     input::actions::Actions,
+    map::minimap,
     net::FromServer,
     notice::NoticeQueue,
     readouts::HudCorner,
@@ -43,8 +44,6 @@ const LIST_WIDTH: f32 = 260.0;
 const DETAILS_WIDTH: f32 = 420.0;
 /// How tall the screen's panel is, in logical pixels.
 const PANEL_HEIGHT: f32 = 440.0;
-/// How wide the HUD's quest is, at most, in logical pixels.
-const HUD_WIDTH: f32 = 300.0;
 
 pub struct QuestScreenPlugin;
 
@@ -220,10 +219,6 @@ fn spawn_hud(mut commands: Commands, theme: Res<UiTheme>, corner: Single<Entity,
             Text::default(),
             font,
             TextColor(color),
-            TextShadow {
-                offset: Vec2::splat(1.0),
-                ..default()
-            },
             Pickable::IGNORE,
         )
     };
@@ -233,13 +228,16 @@ fn spawn_hud(mut commands: Commands, theme: Res<UiTheme>, corner: Single<Entity,
         ChildOf(*corner),
         Node {
             margin: UiRect::top(px(8)),
-            max_width: px(HUD_WIDTH),
+            // As the minimap over it, clear of the menus' frame.
+            width: px(minimap::ACROSS),
+            padding: UiRect::axes(px(12), px(8)),
             flex_direction: FlexDirection::Column,
-            align_items: AlignItems::FlexEnd,
             row_gap: px(4),
+            border_radius: BorderRadius::all(px(theme.row_radius)),
             display: Display::None,
             ..default()
         },
+        BackgroundColor(theme.pod),
         Pickable::IGNORE,
         children![
             text(HudText::Title, theme.title_font(), theme.text),
