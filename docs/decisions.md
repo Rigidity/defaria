@@ -1153,9 +1153,11 @@ jumped, or that a chunk changed around, is waited for in the frame, so
 nothing it should light is dark for one.
 
 **What's wrong with it.** Every chunk change near a light (water flowing,
-say) spreads it again within the frame, and a moving light under water or
-near walls uploads every light's box each frame, so many lights near
-flowing water still cost. The detour is one a voxel, so the edge of a
+say) spreads it again within the frame, and while any light moves every
+light's box is uploaded each frame, so many lights near flowing water
+still cost. A light still changes all at once in one place: crossing a
+block's edge right beside a gap that's open only diagonally, what's
+through the gap gets up to a level more or less. The detour is one a voxel, so the edge of a
 shadow is as blocky as block light's, smoothed only across a face. Faces
 turned away from a light get none of it, unlike block light, which lights
 every face of a voxel it reaches. Lights past the nearest

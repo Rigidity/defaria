@@ -3,9 +3,9 @@
 # First a light passes a block's edge under water, seen just before it and
 # just after, then one round the end of a wall: the two of each pair look
 # the same. Then the player flies back and forth with one in hand, in the
-# open, under water and round the wall, timed (compare the `timing` lines,
-# and `update_lighting` among the `systems`, between runs on the same
-# machine).
+# open, under water and round the wall, timed (compare the `timing` lines
+# between runs on the same machine, and `update_lighting` among the
+# `systems`, which leaves out the spreading, on other threads).
 # Run: cargo headless scenarios/dynamic-light-moving.txt
 mods test-mods                          # the engine's test content
 evaporation 0
