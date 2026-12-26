@@ -546,11 +546,24 @@ fn a_loader_can_burn_fuel() {
     assert_eq!(reach(&app), Reach::round(0));
 }
 
-/// A recipe that's stuck partway, out of energy, doesn't keep a loader
-/// loading, though its machine still shows it.
+/// A recipe that's stuck partway doesn't keep a loader loading: out of
+/// energy, which darkens its machine, or with no room for what it made,
+/// though its machine still shows that one.
 #[test]
 fn a_stuck_recipe_doesnt_keep_a_loader_loading() {
+    // A hundred seconds of work, two of them on what it has; and one,
+    // whose output's taken up meanwhile.
+    stuck_partway("time: 100", 10000, false);
+    stuck_partway("time: 1", 100, true);
+}
+
+fn stuck_partway(time: &str, energy: u64, full: bool) {
     use defaria_core::machine::{EnergyBuffer, Slots};
+    let recipe = format!(
+        r#"{{ tags: "offering", {time},
+             inputs: [{{ item: "fixture:log", count: 1 }}, {{ energy: {energy} }}],
+             outputs: [{{ item: "fixture:lamp", count: 1 }}] }}"#
+    );
     let content = defaria_core::testing::test_content(&[
         (
             "blocks/altar.json5",
@@ -562,12 +575,7 @@ fn a_stuck_recipe_doesnt_keep_a_loader_loading() {
                             energy: { capacity: 200, max_in: 200 },
                             recipes: "offering", active_state: { lit: "true" } } }"#,
         ),
-        (
-            "recipes/offering.json5",
-            r#"{ tags: "offering", time: 100,
-                 inputs: [{ item: "fixture:log", count: 1 }, { energy: 10000 }],
-                 outputs: [{ item: "fixture:lamp", count: 1 }] }"#,
-        ),
+        ("recipes/offering.json5", recipe.as_str()),
     ]);
     let altar = content.default_state("test:altar").unwrap();
     let log = content.default_item("fixture:log").unwrap();
@@ -582,11 +590,17 @@ fn a_stuck_recipe_doesnt_keep_a_loader_loading() {
         .unwrap()
         .stored = 200;
     let reach = |app: &App| app.world().resource::<LoaderBlocks>().loaders[&LOADER].reach;
-    // Two seconds of its hundred, on what it has.
-    ticks(&mut app, 20);
+    ticks(&mut app, 10);
+    if full {
+        let glass = content.default_item("fixture:glass").unwrap();
+        let glass = defaria_core::inventory::ItemStack::new(glass, 1);
+        let mut slots = app.world_mut().get_mut::<Slots>(entity).unwrap();
+        assert!(slots.0[1].insert(&content, glass).is_none());
+    }
+    ticks(&mut app, 5);
     assert_eq!(reach(&app), Reach::round(1));
     ticks(&mut app, 300);
-    assert!(lit(&app, LOADER), "partway through");
+    assert_eq!(lit(&app, LOADER), full);
     assert_eq!(reach(&app), Reach::round(0));
 }
 

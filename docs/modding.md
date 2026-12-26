@@ -1946,8 +1946,9 @@ Every field is optional; `machine: {}` is a machine with nothing.
   and watts. Two more rates, also 0 if left out, make and use energy:
   **`generate`**, what it makes on its own each second while its buffer
   has room (a creative generator), and **`use`**, what it uses up each
-  second while it works: it works, and is in its `active_state`, exactly
-  while its buffer pays for that (a powered lamp). Machines that do work
+  second while it works: it works, and is in its `active_state`, while
+  its buffer pays for that (a powered lamp; short of power, it's lit or
+  dark [as a recipe machine is](#recipes)). Machines that do work
   for recipes or scripts leave `use` out and are made active by those.
   **`max_generate`**, also 0 if left out, is the most the machine's
   [script](scripting.md#machines) may make each second, for a generator
@@ -2845,8 +2846,11 @@ energy; while its buffer can't pay, or a generator's has no room, it
 waits where it is, and goes on when it can. When every tick has run, the
 outputs go in, or it waits until they fit, and the next recipe starts
 straight away. The machine is in its `active_state` while it holds a
-recipe, running or waiting for energy or room, so it doesn't blink while
-power is short. Whatever put the inputs in its slots
+recipe, running or waiting for room or fuel. One that takes power
+(`energy.max_in`) leaves it while it waits for that, so a player sees
+which machines have no power: it goes dark half a second after its power
+stops, and with some of the power it needs it stays lit if that's half or
+more of it and dark if it's less, rather than blinking. Whatever put the inputs in its slots
 and tanks (a player, a tube, a pipe, a script), it runs on them the same.
 
 ## Crafting

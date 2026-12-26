@@ -1548,7 +1548,8 @@ pub struct EnergyDef {
     pub max_generate: Attribute,
     /// What it uses up each second while it's working; it works (and is
     /// in its `active_state`) only while its buffer pays for it: a
-    /// powered lamp.
+    /// powered lamp. With some of the power it needs, it's steadily lit
+    /// or dark rather than blinking.
     #[serde(default = "zero", rename = "use")]
     pub uses: Attribute,
 }

@@ -11,9 +11,11 @@
 //! and a generator's recipe puts its energy in, so it stops (keeping its
 //! progress) while the buffer can't pay, or has no room, and goes on when
 //! it can. Once every tick has run, the outputs go in, or it waits until
-//! they fit, and the next recipe starts on the same tick. The machine is
-//! active ([`MachineActive`]) while it holds a recipe, running or waiting,
-//! so a machine short of power or room doesn't blink on and off.
+//! they fit, and the next recipe starts on the same tick.
+//!
+//! The machine is active ([`MachineActive`]) while it holds a recipe,
+//! running or waiting for room or fuel. One that takes power (its buffer
+//! has a `max_in`) isn't while it waits for that ([`Lit`]).
 //!
 //! `RecipeProgress` (in `defaria_core::recipe`) is the block entity part
 //! that keeps which recipe is running and how far it's got, saved with
@@ -26,6 +28,7 @@ use defaria_core::recipe::{RecipeProgress, RecipeStatus};
 use crate::{
     block_edit::DropRng,
     block_entity::{BlockEntity, RegisterBlockEntityPart},
+    machine::lit::Lit,
     network::{
         NetworkTick,
         energy::{EnergyNeed, EnergyReport},
@@ -156,7 +159,7 @@ pub fn run_recipes(
             Option<&mut Tanks>,
             Option<&mut EnergyBuffer>,
             Option<&defaria_core::machine::Burning>,
-            Option<&mut MachineActive>,
+            Option<(&mut MachineActive, &mut Lit)>,
         ),
         Without<crate::simulation::Frozen>,
     >,
@@ -170,7 +173,7 @@ pub fn run_recipes(
             new.status = RecipeStatus::Idle;
             new.start_cost = 0;
             progress.set_if_neq(new);
-            if let Some(mut active) = active {
+            if let Some((mut active, _)) = active {
                 active.set_if_neq(MachineActive(false));
             }
             continue;
@@ -201,8 +204,16 @@ pub fn run_recipes(
         if let (Some(mut energy), Some(new)) = (energy, holdings.energy) {
             energy.set_if_neq(new);
         }
-        if let Some(mut active) = active {
-            active.set_if_neq(MachineActive(progress.recipe.is_some()));
+        if let Some((mut active, mut lit)) = active {
+            let powered = holdings.energy.is_some_and(|energy| energy.max_in > 0);
+            let working = match progress.status {
+                RecipeStatus::Running if powered => lit.tick(true, active.0),
+                // With or without a recipe: one it can't pay to start is
+                // work too. It ran if it paid for the end of the last.
+                RecipeStatus::NoEnergy if powered => lit.tick(holdings.used > 0, active.0),
+                _ => progress.recipe.is_some(),
+            };
+            active.set_if_neq(MachineActive(working));
         }
         report.used += holdings.used;
         report.generated += holdings.generated;

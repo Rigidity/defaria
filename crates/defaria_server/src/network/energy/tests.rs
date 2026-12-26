@@ -314,6 +314,37 @@ fn build(app: &mut App, end: i32, lamps: &[i32]) {
     set(app, &voxels);
 }
 
+/// A new powered lamp is lit on the first tick it's paid for, and short of
+/// power it's steady rather than blinking: lit on three quarters of what
+/// it uses, dark on a quarter. With no power it goes out.
+#[test]
+fn a_lamp_short_of_power_doesnt_blink() {
+    let at = v(5, 5, 4);
+    for (watts, settled) in [(20, true), (15, true), (5, false), (0, false)] {
+        let mut app = app();
+        set(&mut app, &[(at, lamp())]);
+        ticks(&mut app, 3);
+        assert!(!lit(&app, at));
+        charge(&mut app, at, 1);
+        ticks(&mut app, 1);
+        assert!(lit(&app, at), "at once");
+        let mut looks = vec![true];
+        for tick in 0..200 {
+            let stored = buffer(&app, at).stored;
+            charge(
+                &mut app,
+                at,
+                stored + watts * (tick + 1) / 20 - watts * tick / 20,
+            );
+            ticks(&mut app, 1);
+            looks.push(lit(&app, at));
+        }
+        let changes = looks.windows(2).filter(|two| two[0] != two[1]).count();
+        assert_eq!(changes, usize::from(!settled), "{watts} W");
+        assert_eq!(looks[100], settled, "{watts} W");
+    }
+}
+
 /// A generator over a copper wire lights every lamp and charges the
 /// battery with the rest of what the wire carries.
 #[test]

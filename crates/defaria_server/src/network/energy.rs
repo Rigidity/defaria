@@ -22,7 +22,8 @@
 //!    throughput: its weakest conduit's. A frozen network is skipped, so
 //!    its machines keep what they hold.
 //! 3. Machines that `use` energy pay for the tick from their buffer, and
-//!    are active ([`MachineActive`]) while they can.
+//!    are active ([`MachineActive`]) while they can; with power for only
+//!    some ticks, as [`Lit`] has it.
 //!
 //! So energy enters the world only at generators and leaves only at
 //! machines that use it. [`EnergyReport`] keeps what each network stored,
@@ -37,7 +38,7 @@ use super::{
     NetworkId, NetworkSystems, Networks,
     tick::{NetworkClock, NetworkTick, on_network_tick},
 };
-use crate::machine::MachinePorts;
+use crate::machine::{MachinePorts, lit::Lit};
 use defaria_core::{
     content::{Content, Solver},
     machine::{EnergyBuffer, MachineActive},
@@ -427,7 +428,7 @@ fn solve(
 fn use_energy(
     clock: Res<NetworkClock>,
     mut machines: Query<
-        (&mut EnergyBuffer, Option<&mut MachineActive>),
+        (&mut EnergyBuffer, Option<(&mut MachineActive, &mut Lit)>),
         Without<crate::simulation::Frozen>,
     >,
     mut report: ResMut<EnergyReport>,
@@ -436,9 +437,16 @@ fn use_energy(
         if buffer.uses == 0 {
             continue;
         }
+        // One that burns fuel for it, with no power coming in, is lit
+        // exactly while it pays.
+        let powered = buffer.max_in > 0;
         let due = clock.share(buffer.uses);
         if due == 0 {
-            // Nothing owed on this tick: it stays as it was.
+            // Nothing owed on this tick: it goes on as it was.
+            if powered && let Some((mut active, mut lit)) = active {
+                let working = lit.same(active.0);
+                active.set_if_neq(MachineActive(working));
+            }
             continue;
         }
         let paid = buffer.stored >= due;
@@ -446,8 +454,13 @@ fn use_energy(
             buffer.drain(due);
             report.used += due;
         }
-        if let Some(mut active) = active {
-            active.set_if_neq(MachineActive(paid));
+        if let Some((mut active, mut lit)) = active {
+            let working = if powered {
+                lit.tick(paid, active.0)
+            } else {
+                paid
+            };
+            active.set_if_neq(MachineActive(working));
         }
     }
 }
