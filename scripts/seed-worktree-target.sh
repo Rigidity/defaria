@@ -48,8 +48,9 @@ Linux)
     ;;
 esac
 
+# Saving copies over the last save's files. -f replaces read-only ones.
 copy() {
-    cp ${clone_flag:+"$clone_flag"} -Rp "$@"
+    cp ${clone_flag:+"$clone_flag"} -Rpf "$@"
 }
 
 # Don't follow a link into another checkout when updating or pruning a
@@ -183,7 +184,10 @@ check_seed() {
 # Both stages live on the destination filesystem. A stable name and the
 # directory lock let the next invocation finish cleanup even after SIGKILL.
 finish_stage() {
-    if [ "$stage" = "$saving" ] && [ -d "$stage/old" ] && [ ! -e "$seed" ]; then
+    # The old seed goes back only if the new one wasn't published. Later, it
+    # may be half deleted, and a missing seed is one the user deleted.
+    if [ "$stage" = "$saving" ] && [ -d "$stage/old" ] &&
+        [ -d "$stage/new" ] && [ ! -e "$seed" ]; then
         mv "$stage/old" "$seed" || exit 1
     fi
     rm -rf "$stage/old" "$stage/new"
@@ -243,7 +247,7 @@ save() {
                 find "$entry" -mindepth 1 -maxdepth 1 \
                     ! -name 'defaria*' ! -name 'libdefaria*' \
                     -exec sh -c 'dest=$1; shift; cp "$@" "$dest/"' sh \
-                    "$new/$name/$base" ${clone_flag:+"$clone_flag"} -Rp {} +
+                    "$new/$name/$base" ${clone_flag:+"$clone_flag"} -Rpf {} +
                 ;;
             *) copy "$entry" "$new/$name/" ;;
             esac

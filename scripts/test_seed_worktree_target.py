@@ -56,8 +56,9 @@ class Seed(unittest.TestCase):
         write(self.source / fingerprint, "dependency fingerprint")
         write(self.source / "CACHEDIR.TAG")
         write(self.source / "scenarios/shot.png")
-        for name in ("defaria", "build/defaria_core/out/test", "deps/libdefaria_client.rlib",
-                     "incremental/defaria_editor-123/part", ".fingerprint/defaria_server-123/lib"):
+        game = ("defaria", "build/defaria_core/out/test", "deps/libdefaria_client.rlib",
+                "incremental/defaria_editor-123/part", ".fingerprint/defaria_server-123/lib")
+        for name in game:
             write(self.source / "debug" / name)
         self.invoke(save=True)
         self.assertFalse((self.seed / "scenarios").exists())
@@ -65,7 +66,8 @@ class Seed(unittest.TestCase):
         write(self.seed / "debug/deps/older.rlib")
         write(self.source / "debug/deps/newer.rlib")
         self.invoke(save=True)
-        write(self.seed / "debug/deps/defaria-stale")
+        for name in game:
+            write(self.seed / "debug" / name)
         write(self.target / "scenarios/keep")
         self.invoke()
         for name in ("CACHEDIR.TAG", "debug/.cargo-lock", "debug/deps/older.rlib",
@@ -88,13 +90,16 @@ class Seed(unittest.TestCase):
         # A Linux cp without GNU extensions must still preserve timestamps.
         tools = self.root / "bin"
         write(tools / "uname", "#!/bin/sh\necho Linux\n")
-        write(tools / "cp", '#!/bin/sh\n[ "$1" = -Rp ] || exit 1\nexec /bin/cp "$@"\n')
+        write(tools / "cp", '#!/bin/sh\n[ "$1" = -Rpf ] || exit 1\nexec /bin/cp "$@"\n')
         for tool in tools.iterdir():
             tool.chmod(0o755)
         path = f"{tools}:{os.environ['PATH']}"
         self.invoke(save=True, PATH=path)
         self.invoke(PATH=path)
         self.assertEqual((self.target / DEP).stat().st_mtime, 1600000000)
+        # Build scripts can leave read-only files, which a save replaces.
+        (self.seed / DEP).chmod(0o444)
+        self.invoke(save=True, PATH=path)
         write(self.target / DEP, "changed")
         self.assertEqual((self.seed / DEP).read_text(), "original")
 
@@ -103,6 +108,30 @@ class Seed(unittest.TestCase):
         write(tool, "#!/bin/sh\n" + body)
         tool.chmod(0o755)
         return f"{tool.parent}:{os.environ['PATH']}"
+
+    def test_copy_on_write_is_requested(self):
+        write(self.source / "debug/other/file")
+        for system, flag in (("Darwin", "-c"), ("Linux", "--reflink=auto")):
+            with self.subTest(system=system):
+                log = self.root / f"{system}.log"
+                self.fake_tool("uname", f"echo {system}\n")
+                path = self.fake_tool("cp", '[ "$2" = --version ] && exit 0\n'
+                                      f'echo "$*" >> "{log}"\nshift\nexec /bin/cp "$@"\n')
+                self.invoke(save=True, PATH=path)
+                self.invoke(PATH=path)
+                calls = log.read_text().splitlines()
+                self.assertTrue(any("/debug/build/" in call for call in calls))
+                for call in calls:
+                    self.assertTrue(call.startswith(flag + " -Rpf "), call)
+                shutil.rmtree(self.target)
+
+    def test_existing_profile_is_kept(self):
+        write(self.source / "release/.cargo-lock")
+        self.invoke(save=True)
+        write(self.target / "release/mine", "keep")
+        self.invoke()
+        self.assertEqual((self.target / DEP).read_text(), "original")
+        self.assertEqual([p.name for p in (self.target / "release").iterdir()], ["mine"])
 
     def test_lock_during_copy(self):
         # Probe the lock independently while cp runs. No timing assumptions.
@@ -185,11 +214,29 @@ exec /bin/cp "$@"
         self.invoke(save=True, fail=True, PATH=path, INTERRUPT="no")
         self.assertEqual((self.seed / DEP).read_text(), "original")
         self.invoke(save=True, fail=True, PATH=path, INTERRUPT="yes")
+        # Even if putting the old seed back fails too, it isn't deleted.
+        broken = self.fake_tool("mv", "exit 1\n")
+        self.invoke(fail=True, PATH=broken)
+        self.fake_tool("mv", 'exec /bin/mv "$@"\n')
         self.invoke()
         self.assertEqual((self.target / DEP).read_text(), "original")
         self.assertFalse(list(self.root.rglob(".defaria-seed.*")))
         self.invoke(save=True)
         self.assertEqual((self.seed / DEP).read_text(), "updated")
+
+    def test_deleted_seed_stays_deleted(self):
+        # Killed after publishing, while deleting the old seed.
+        self.invoke(save=True)
+        path = self.fake_tool("rm", 'case "$2" in */old)\n'
+                              '  /bin/rm -rf "$2/debug/.cargo-lock"\n'
+                              '  kill -KILL "$PPID"; exit 1;;\nesac\nexec /bin/rm "$@"\n')
+        self.invoke(save=True, fail=True, PATH=path)
+        self.assertTrue((self.seed / DEP).is_file())
+        shutil.rmtree(self.seed)
+        self.invoke()
+        self.assertFalse((self.target / "debug").exists())
+        self.assertFalse(self.seed.exists())
+        self.assertFalse(list(self.root.rglob(".defaria-seed.*")))
 
     def test_reject_aliased_target(self):
         alias = self.source.with_name("TARGET")
@@ -277,12 +324,25 @@ exec /bin/cp "$@"
                 self.assertEqual(installed.stat().st_mtime_ns, (self.source / lib).stat().st_mtime_ns)
                 subprocess.run(["codesign", "--verify", installed], check=True)
                 self.assertEqual((self.seed / path).read_bytes(), (self.source / lib).read_bytes())
+        # A link to another checkout's build must not get that build renamed.
+        original = (self.source / lib).read_bytes()
+        shutil.rmtree(self.target / "debug")
+        (self.target / "debug").symlink_to(self.source / "debug")
+        self.invoke()
+        self.assertEqual((self.source / lib).read_bytes(), original)
 
     def test_reject_shared_directories_and_links(self):
         self.invoke(fail=True, CARGO_TARGET_DIR=self.source)
         self.invoke(fail=True, CARGO_BUILD_BUILD_DIR=self.source)
         self.invoke(save=True, fail=True, DEFARIA_TARGET_SEED=self.source / "nested")
         self.invoke(save=True)
+        self.target.symlink_to(self.source)
+        self.invoke(fail=True)
+        self.target.unlink()
+        # Copying a linked deps/ would publish a seed without dependencies.
+        (self.source / "debug/deps").symlink_to(self.source / "debug/build")
+        self.invoke(save=True, fail=True)
+        self.assertFalse((self.seed / "debug/deps").exists())
         (self.seed / "debug/deps").symlink_to(self.source / "debug")
         self.invoke(fail=True)
         self.assertFalse((self.target / "debug").exists())

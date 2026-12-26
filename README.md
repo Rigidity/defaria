@@ -28,8 +28,9 @@ Bevy. Only `cargo play` and `cargo dist` turn it off. Never ship a dev build.
 - macOS's default linker (ld-prime) is already as fast as lld/sold, so no linker override.
 - `tracing` max levels compile out `trace` logs in debug and everything below `warn` in release.
 - To reuse Bevy in new worktrees on macOS or Linux, run
-  `scripts/seed-worktree-target.sh --save` after building and testing. Run
-  `scripts/seed-worktree-target.sh` in each fresh worktree before its first build.
+  `scripts/seed-worktree-target.sh --save` after `cargo quick-test` and
+  `cargo clippy --all-targets`. Then run `scripts/seed-worktree-target.sh` in each
+  fresh worktree before its first build (T3 Code does, Nimis isn't set up to).
   Each gets a private `target/` with just the dependencies. APFS and Linux
   filesystems with reflinks can share disk blocks until a file changes.
   Otherwise budget a full copy per worktree and temporary space for another
