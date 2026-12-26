@@ -6,7 +6,10 @@ use defaria_client::machine_screen::*;
 use defaria_client::{
     frame::LEFT_COLUMNS,
     inventory_screen::{carried::ItemButton, list::ListEntry},
-    machine_screen::{makes::MakesRow, moving::TakeButton},
+    machine_screen::{
+        makes::{MakesList, MakesRow},
+        moving::TakeButton,
+    },
     ui::{Bar, ItemSlot, Tooltip, UiTheme},
 };
 use defaria_core::{
@@ -1545,5 +1548,46 @@ fn a_new_kind_moves_over_for_an_output_dragged_to_its_slot() {
             expected.assign(7, Some(axe));
         }
         assert_eq!(hotbar(&mut app), expected);
+    }
+}
+
+/// How tall the machine's parts and the list of what it makes are.
+fn heights(app: &mut App) -> (f32, f32) {
+    let world = app.world_mut();
+    let mut parts = world.query_filtered::<&ComputedNode, With<MachineParts>>();
+    let parts = parts.single(world).unwrap().size.y;
+    let mut list = world.query_filtered::<&ComputedNode, With<MakesList>>();
+    (parts, list.single(world).unwrap().size.y)
+}
+
+/// Nothing the machine says of itself changes how its screen is laid out:
+/// from no fuel, through its fire going out halfway and being lit again, to
+/// the last of what it makes.
+#[test]
+fn the_list_keeps_its_height_through_a_smelt() {
+    let mut app = game();
+    run_more(&mut app, "fill 64 70 89 64 70 89 forge\nwait 3");
+    open(&mut app);
+    let before = heights(&mut app);
+    let mut said = std::collections::BTreeSet::new();
+    for step in [
+        "wait 1",
+        "put 64 70 89 input 3 stone[ore=fixture:iron]\nwait 1",
+        "put 64 70 89 fuel 1 log\nwait 1",
+        "put 64 70 89 fuel 2 log\nwait 1",
+    ] {
+        run_more(&mut app, step);
+        for _ in 0..200 {
+            run_more(&mut app, "wait 6");
+            let world = app.world_mut();
+            let mut texts = world.query_filtered::<&Text, Or<(With<StatusText>, With<BurnText>)>>();
+            let texts: Vec<String> = texts.iter(world).map(|text| text.0.clone()).collect();
+            assert_eq!(heights(&mut app), before, "saying {texts:?}");
+            said.extend(texts);
+        }
+    }
+    // It went through all of it.
+    for status in ["Idle", "Needs fuel", "Out", "1 s\nleft"] {
+        assert!(said.contains(status), "{status} isn't in {said:?}");
     }
 }
