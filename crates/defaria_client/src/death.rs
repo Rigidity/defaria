@@ -12,7 +12,10 @@ use bevy::{
 use crate::{
     net::{FromServer, ToServer},
     session::GameState,
-    ui::{UiScreen, UiTheme, button, screen::StaysOnEscape},
+    ui::{
+        UiScreen, UiTheme, button,
+        screen::{CloseScreens, StaysOnEscape},
+    },
 };
 use defaria_core::net::{ClientMessage, ServerMessage};
 
@@ -21,7 +24,7 @@ pub struct DeathPlugin;
 impl Plugin for DeathPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<DeathScreen>()
-            .add_systems(Update, open_death_screen);
+            .add_systems(Update, open_death_screen.in_set(CloseScreens));
     }
 }
 

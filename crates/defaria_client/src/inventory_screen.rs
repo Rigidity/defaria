@@ -2,6 +2,8 @@
 //! gestures it and other screens are built from.
 //!
 //! - [`crafting`]: crafting by hand, on the screen in survival.
+//! - [`recipe_details`]: what the picked recipe takes, and the buttons
+//!   that make it.
 //! - [`list`]: lists of items on screen, sorted ([`list::ItemList`]).
 //! - [`gesture`]: the mouse on lists and the hotbar.
 //! - [`search`]: search queries for item lists.
@@ -10,6 +12,7 @@
 pub mod crafting;
 pub mod gesture;
 pub mod list;
+pub mod recipe_details;
 pub mod screen;
 pub mod search;
 
@@ -25,6 +28,7 @@ impl Plugin for InventoryScreenPlugin {
             gesture::GesturePlugin,
             screen::ScreenPlugin,
             crafting::CraftingPlugin,
+            recipe_details::RecipeDetailsPlugin,
         ));
     }
 }

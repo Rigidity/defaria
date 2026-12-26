@@ -20,6 +20,7 @@ pub struct ButtonPlugin;
 impl Plugin for ButtonPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<UiButton>()
+            .register_type::<Prominent>()
             .add_systems(PostUpdate, style_buttons.in_set(UiWidgetSystems));
     }
 }
@@ -29,6 +30,13 @@ impl Plugin for ButtonPlugin {
 #[reflect(Component)]
 #[require(bevy::ui_widgets::Button, Hovered)]
 pub struct UiButton;
+
+/// On a [`UiButton`]: filled with the picked colour, so it's the one seen
+/// first. For what a screen is mostly for, or the choice that's on of a
+/// few.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct Prominent;
 
 /// A button's layout, to change some of (`Node { flex_grow: 1.0,
 /// ..button_node(theme) }`) and insert over the [`button`]'s.
@@ -79,6 +87,21 @@ pub fn button_colors(
     }
 }
 
+/// [`button_colors`] for a [`Prominent`] one.
+fn prominent_colors(theme: &UiTheme, hovered: bool, pressed: bool) -> (Color, Color, Color) {
+    let edge = if hovered || pressed {
+        theme.slot_hovered
+    } else {
+        theme.slot_selected
+    };
+    let fill = if pressed {
+        theme.slot_selected.darker(0.1)
+    } else {
+        theme.slot_selected
+    };
+    (fill, edge, theme.text_on_selected)
+}
+
 fn style_buttons(
     theme: Res<UiTheme>,
     mut buttons: Query<
@@ -86,6 +109,7 @@ fn style_buttons(
             &Hovered,
             Has<Pressed>,
             Has<InteractionDisabled>,
+            Has<Prominent>,
             &mut BackgroundColor,
             &mut BorderColor,
             &Children,
@@ -94,8 +118,14 @@ fn style_buttons(
     >,
     mut labels: Query<&mut TextColor>,
 ) {
-    for (hovered, pressed, disabled, mut background, mut border, children) in &mut buttons {
-        let (fill, edge, text) = button_colors(&theme, hovered.get(), pressed, disabled);
+    for (hovered, pressed, disabled, prominent, mut background, mut border, children) in
+        &mut buttons
+    {
+        let (fill, edge, text) = if prominent && !disabled {
+            prominent_colors(&theme, hovered.get(), pressed)
+        } else {
+            button_colors(&theme, hovered.get(), pressed, disabled)
+        };
         background.set_if_neq(BackgroundColor(fill));
         border.set_if_neq(BorderColor::all(edge));
         for &child in children {
@@ -139,5 +169,14 @@ mod tests {
             .insert(InteractionDisabled);
         app.update();
         assert_eq!(look(&app), (theme.slot, theme.text_dim));
+        // A prominent one is filled, but not while it's disabled.
+        app.world_mut().entity_mut(button).insert(Prominent);
+        app.update();
+        assert_eq!(look(&app), (theme.slot, theme.text_dim));
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<(InteractionDisabled, Pressed)>();
+        app.update();
+        assert_eq!(look(&app), (theme.slot_selected, theme.text_on_selected));
     }
 }

@@ -13,12 +13,13 @@
 //!   onto it, and its slots dragged around.
 //! - Items move between the two lists with the mouse as `gesture`
 //!   describes. Moving them into the catalog throws them away.
-//! - The search box at the top left narrows both lists to what matches (see
+//! - The search box at the top left narrows both halves to what matches (see
 //!   `search`).
 
 use bevy::prelude::*;
 
 use super::{
+    crafting::{crafting_section, show_buttons, show_buttons_width},
     list::{ItemList, ListSource, ListSystems, Owner, item_list},
     search::SearchBox,
 };
@@ -156,16 +157,21 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool,
     };
     let left = |half: &mut ChildSpawnerCommands| {
         let width = columns_width(theme, LEFT_COLUMNS);
-        let hint = "Search: words, category:, material:";
-        half.spawn((SearchBox, text_field(theme, width, hint, 64)));
         if creative {
+            let hint = "Search: words, category:, material:";
+            half.spawn((SearchBox, text_field(theme, width, hint, 64)));
             let list = ItemList {
                 source: ListSource::Catalog,
                 sends_to: Some(ListSource::Inventory(Owner::LocalPlayer)),
             };
             item_list(half, theme, list, LEFT_COLUMNS, Name::new("Catalog"));
         } else {
-            super::crafting::crafting_section(half, theme);
+            half.spawn(Node::default()).with_children(|row| {
+                let width = width - show_buttons_width();
+                row.spawn((SearchBox, text_field(theme, width, "Search", 64)));
+                show_buttons(row, theme);
+            });
+            crafting_section(half, theme, LEFT_COLUMNS);
         }
     };
     let right = |half: &mut ChildSpawnerCommands| {

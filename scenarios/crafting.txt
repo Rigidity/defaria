@@ -1,7 +1,8 @@
 # Crafting by hand: in survival, the inventory screen lists the hand
-# recipes. Clicking the stone pickaxe makes the oak sticks it needs from
-# planks first, then the pickaxe; the queue shows it, and its copy shows
-# beside the hotbar once the screen is closed.
+# recipes. Clicking the stone pickaxe shows what it takes, and right
+# clicking it makes five: the oak sticks they need from planks first, then
+# the pickaxes; the queue shows it, and its copy shows beside the hotbar
+# once the screen is closed.
 # Run: cargo headless scenarios/crafting.txt
 mods test-mods                   # the engine's test content
 camera 64 56 92 0 -37.9          # the start's view, flying
@@ -15,6 +16,10 @@ wait 1
 cursor 510 141                   # hover the stone pickaxe
 wait 3
 screenshot target/scenarios/crafting/1-hover.png
+wait 1
+hold MouseLeft 1                 # pick it: what it takes, and its buttons
+wait 3
+screenshot target/scenarios/crafting/1-picked.png
 wait 1
 hold MouseRight 1                # five of them
 wait 30

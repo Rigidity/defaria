@@ -1160,7 +1160,8 @@ relative path.
   `CraftingQueue`, run on network ticks, with what it took given back
   on cancelling or saving; `crates/defaria_client/src/inventory_screen/crafting.rs`
   is the recipes and the queue on the inventory screen in survival, and
-  the queue's copy beside the hotbar.
+  the queue's copy beside the hotbar, and `recipe_details.rs` beside it
+  what the picked recipe takes, with the buttons that make it.
 - `crates/defaria_server/src/fluid_network.rs` (and `crates/defaria_server/src/fluid_network/`): the fluid solver. A
   network is one shared tank (`FluidNet`, in a `NetworkMap`) moving fluid
   between machines' tanks by role, on network ticks (20 Hz); pumps and
