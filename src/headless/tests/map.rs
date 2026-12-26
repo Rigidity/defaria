@@ -251,14 +251,15 @@ fn the_map_screen_is_dragged_and_zoomed() {
     let size = canvases.single(app.world()).unwrap().size;
     assert_eq!(size, Vec2::new(1280.0, 720.0));
 
-    // It says where the pointer is, but for over its bar.
+    // It says where the pointer is, but for over its pods.
     let said = |app: &mut App| {
         let mut texts = (app.world_mut()).query_filtered::<&Text, With<MapPointerText>>();
         texts.single(app.world()).unwrap().0.clone()
     };
     assert!(said(&mut app).starts_with("X "), "{}", said(&mut app));
-    run_more(&mut app, "cursor 300 710\nwait 2");
-    assert_eq!(said(&mut app), "");
+    let before = said(&mut app);
+    run_more(&mut app, "cursor 1000 682\nwait 2");
+    assert_eq!(said(&mut app), before);
     run_more(&mut app, "cursor 500 300\nwait 2");
 
     // The land goes with the pointer: the middle goes the other way.
@@ -312,7 +313,14 @@ fn the_map_goes_by_the_interfaces_pixels() {
         (app.world_mut()).query_filtered::<(&Camera, &GlobalTransform), With<EyeView>>();
     let (camera, eyes) = cameras.single(app.world()).unwrap();
     let place = camera.world_to_viewport(eyes, at).unwrap() / 2.0;
-    assert_eq!(shown, Val2::px(place.x.round(), place.y.round()));
+    let (Val::Px(x), Val::Px(y)) = (shown.x, shown.y) else {
+        panic!("{shown:?}");
+    };
+    // To the nearest of the window's pixels.
+    assert!(
+        Vec2::new(x, y).abs_diff_eq(place, 0.26),
+        "{x} {y}, not {place}"
+    );
     assert!(
         place.distance(Vec2::ZERO) > 50.0,
         "it's away from the corner"
@@ -331,6 +339,19 @@ fn the_map_goes_by_the_interfaces_pixels() {
     );
     let moved = (opened - center(&mut app).0) * zoom;
     assert!(moved.abs_diff_eq(DVec2::new(50.0, 20.0), 0.01), "{moved}");
+
+    // A click marks the block that's under the pointer, a quarter of the
+    // way across the window and three down it.
+    run_more(
+        &mut app,
+        "cursor 640 1080\nwait 2\nhold MouseLeft 1\nwait 3\ntype Far\nwait 3\nhold Enter 1\nwait 3",
+    );
+    let (center, zoom) = center(&mut app);
+    let under = (center + DVec2::new(-320.0, 180.0) / zoom).floor();
+    let waypoints = app.world().resource::<Waypoints>();
+    let (_, far) = waypoints.iter().last().unwrap();
+    assert_eq!(far.name, "Far");
+    assert_eq!(DVec2::new(far.at[0].into(), far.at[2].into()), under);
 }
 
 /// P marks where the player is; a click on the map marks the land there,
