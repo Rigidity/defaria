@@ -534,12 +534,12 @@ fn a_block_left_alone_mends() {
     let two = hits_of(2, 0.7, stone);
     pass(&mut app, 10.0);
     assert_eq!(damage(&mut app, STONE), two, "not yet");
-    // A minute's all of a block: this is a quarter.
-    pass(&mut app, 15.25);
-    let quarter = two[0] - damage(&mut app, STONE)[0];
-    assert!((quarter as f32 / FULL_DAMAGE as f32 - 0.25).abs() < 0.01);
+    // A minute's all of a block: this is a half.
+    pass(&mut app, 30.25);
+    let half = two[0] - damage(&mut app, STONE)[0];
+    assert!((half as f32 / FULL_DAMAGE as f32 - 0.5).abs() < 0.01);
     click(&mut app, EVERY);
-    let left = two[0] - quarter + hits_of(1, 0.7, stone)[0];
+    let left = two[0] - half + hits_of(1, 0.7, stone)[0];
     assert_eq!(damage(&mut app, STONE), [left, 0], "one more, not broken");
     pass(&mut app, 10.0);
     assert_eq!(damage(&mut app, STONE), [left, 0], "put off again");
