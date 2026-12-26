@@ -196,7 +196,7 @@ pub fn remesh_changed_chunks(
         for (entity, neighborhood) in &now {
             let (content, faces) = (&content, &faces.index);
             scope.spawn(async move {
-                let _time = profile::task("meshing a changed chunk", Area::Meshing);
+                let _time = profile::part("meshing a changed chunk", Area::Meshing);
                 (*entity, neighborhood.build(content, faces))
             });
         }

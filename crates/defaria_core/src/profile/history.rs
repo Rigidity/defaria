@@ -233,7 +233,12 @@ impl Pending {
         let forget = from.saturating_sub(LONGEST_TICK.as_nanos() as u64);
         self.spans.retain(|span| {
             let servers = sources[span.source as usize].lane == Lane::Server;
-            span.end > from || (servers && span.end > self.ticked.max(forget))
+            // In the server's frame going on, the client's too: a thread
+            // of the server's may have run it.
+            let ticking = marks
+                .ticking
+                .is_some_and(|began| span.end > began.max(forget));
+            span.end > from || ticking || (servers && span.end > self.ticked.max(forget))
         });
         Found {
             frames,
@@ -419,6 +424,38 @@ mod tests {
         assert_eq!(pending.spans.len(), 1);
         pending.take(begins(2, 21_000), Vec::new());
         assert!(pending.spans.is_empty());
+    }
+
+    /// What a thread of the server's ran for the client is kept till the
+    /// server's frame ends, however many of the client's that takes.
+    #[test]
+    fn a_long_tick_keeps_what_it_did_for_the_game() {
+        let of = |path: &str, lane| source("history-test".into(), path, lane);
+        let fluids = of("defaria_server::fluid::test", Lane::Server);
+        let meshing = of("defaria_client::meshing::test", Lane::Game);
+        let span = |start: u64, end: u64, source| Span {
+            start: start * MS,
+            end: end * MS,
+            source,
+            thread: 1,
+        };
+        let mut pending = Pending::default();
+        let going = Marks {
+            frames: vec![(1, 0), (2, 90 * MS)],
+            ticking: Some(MS),
+            ..Marks::default()
+        };
+        pending.take(going, vec![span(20, 60, meshing)]);
+        let ended = Marks {
+            frames: vec![(3, 210 * MS)],
+            ticks: vec![(MS, 201 * MS)],
+            ..Marks::default()
+        };
+        let found = pending.take(ended, vec![span(1, 201, fluids)]);
+        assert_eq!(
+            found.ticks[0].areas(),
+            [(Area::Fluids, 160.0), (Area::Lent, 40.0)]
+        );
     }
 
     #[test]

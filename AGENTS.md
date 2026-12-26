@@ -918,7 +918,8 @@ relative path.
   up to it, and keeps the last minute (`history.rs`). `area.rs` says which
   area each module's systems are, by its path: give a new module that
   isn't what its crate's others are a line there. Work handed to a thread
-  pool isn't a system: time it with `profile::task`.
+  pool isn't a system: time it with `profile::task`, or `profile::part` if a
+  client's system waits for it.
   `crates/defaria_client/src/profiler.rs` is what's shown (`view.rs`,
   `graph.rs`), its keys, and the GPU's time (`gpu.rs`).
 - The map: `crates/defaria_client/src/map.rs` (and `map/`), the client's

@@ -156,8 +156,19 @@ pub(super) fn add(source: u32, start: u64) {
 /// Times what runs until it's dropped, on a thread no frame waits for, as
 /// `name`, which is of `area`.
 pub fn task(name: &'static str, area: Area) -> Option<TaskTime> {
+    timed_task(name, Lane::Task, area)
+}
+
+/// As [`task`], but for one that a system of the client's waits for: it
+/// holds the frame up as the system does.
+pub fn part(name: &'static str, area: Area) -> Option<TaskTime> {
+    timed_task(name, Lane::Game, area)
+}
+
+fn timed_task(name: &'static str, lane: Lane, area: Area) -> Option<TaskTime> {
     is_on().then(|| TaskTime {
         name,
+        lane,
         area,
         start: now(),
     })
@@ -166,13 +177,14 @@ pub fn task(name: &'static str, area: Area) -> Option<TaskTime> {
 #[must_use]
 pub struct TaskTime {
     name: &'static str,
+    lane: Lane,
     area: Area,
     start: u64,
 }
 
 impl Drop for TaskTime {
     fn drop(&mut self) {
-        let number = register(self.name.to_owned(), Lane::Task, || (self.area, Kind::Work));
+        let number = register(self.name.to_owned(), self.lane, || (self.area, Kind::Work));
         add(number, self.start);
     }
 }
@@ -185,6 +197,8 @@ pub(super) struct Marks {
     /// The thread the frames begin on.
     pub thread: u32,
     pub ticks: Vec<(u64, u64)>,
+    /// When the server's frame going on began.
+    pub ticking: Option<u64>,
     /// Milliseconds, by the frame's number.
     pub gpu: Vec<(u64, f32)>,
 }
@@ -195,6 +209,7 @@ impl Marks {
             frames: Vec::new(),
             thread: 0,
             ticks: Vec::new(),
+            ticking: None,
             gpu: Vec::new(),
         }
     }
@@ -230,14 +245,20 @@ pub struct Tick(Option<u64>);
 
 impl Tick {
     pub fn begin() -> Self {
-        Self(is_on().then(now))
+        let start = is_on().then(now);
+        if start.is_some() {
+            open(&MARKS).ticking = start;
+        }
+        Self(start)
     }
 }
 
 impl Drop for Tick {
     fn drop(&mut self) {
         if let Some(start) = self.0 {
-            open(&MARKS).ticks.push((start, now()));
+            let mut marks = open(&MARKS);
+            marks.ticking = None;
+            marks.ticks.push((start, now()));
         }
     }
 }
@@ -245,7 +266,17 @@ impl Drop for Tick {
 /// Takes what's been recorded since the last time: the marks first, so
 /// every span that ended before the last of them is there.
 pub(super) fn drain() -> (Marks, Vec<Span>) {
-    let marks = std::mem::take(&mut *open(&MARKS));
+    let marks = {
+        let mut marks = open(&MARKS);
+        let ticking = marks.ticking;
+        std::mem::replace(
+            &mut *marks,
+            Marks {
+                ticking,
+                ..Marks::new()
+            },
+        )
+    };
     let threads = open(&THREADS).clone();
     let mut spans = Vec::new();
     for thread in threads {
