@@ -142,7 +142,7 @@ fn chunk_undrawn(
     }
 }
 
-/// The least a dropped tile not yet covered is still drawn.
+/// How old a dropped tile must be for a settled world to discard it.
 pub const RETIRE_SECONDS: f32 = 2.0;
 /// The longest a dropped tile is still drawn, settled or not.
 pub const MAX_RETIRE_SECONDS: f32 = 30.0;
@@ -460,6 +460,7 @@ fn expire_tiles(
     status: Option<Res<StreamingStatus>>,
     fog: Option<Res<ChunkFog>>,
     camera: Query<&GlobalTransform, With<EyeView>>,
+    fading: Query<&ChunkCoord, With<Fade>>,
 ) {
     if retiring.0.is_empty() {
         return;
@@ -486,7 +487,12 @@ fn expire_tiles(
             || view.is_some_and(|(eyes, radius)| {
                 let min = tile.origin().xz().as_vec2();
                 let max = min + (tile.chunks() * CHUNK_SIZE as i32) as f32;
+                // A chunk still fading in needs its backing tile even
+                // though the fog already counts it as drawn.
                 eyes.distance_squared(eyes.clamp(min, max)) <= radius * radius
+                    && !fading
+                        .iter()
+                        .any(|coord| Tile::of_chunk(tile.level, coord.0) == *tile)
             })
         {
             changes.include(*tile);
@@ -1111,15 +1117,18 @@ mod tests {
     #[test]
     fn retiring_land_in_view_goes_once_the_chunks_fill_the_view() {
         let mut app = app();
+        // From 38 blocks beyond each edge of tile zero, the next
+        // column to its south is 38 blocks away, its corner about 54.
+        let eyes = Vec3::new(550.0, 0.0, 550.0);
         app.world_mut()
-            .spawn((EyeView, GlobalTransform::from_translation(Vec3::X)));
+            .spawn((EyeView, GlobalTransform::from_translation(eyes)));
         let near = Tile {
             level: 5,
-            coord: IVec3::NEG_X,
+            coord: IVec3::Z,
         };
         let far = Tile {
             level: 5,
-            coord: IVec3::X,
+            coord: IVec3::ZERO,
         };
         let terrain = terrain();
         for tile in [near, far] {
@@ -1147,13 +1156,19 @@ mod tests {
         app.insert_resource(ChunkFog::default());
         app.update();
         assert!(app.world().get_entity(entity).is_ok(), "still loading");
-        app.world_mut().resource_mut::<ChunkFog>().target = 0.5;
+        let mut fog = app.world_mut().resource_mut::<ChunkFog>();
+        fog.target = 1.0;
+        fog.scale = 50.0 / fog.shape.sideways;
         app.update();
         assert!(
             app.world().get_entity(entity).is_err(),
             "coarse land over drawn chunks"
         );
         assert!(app.world().get_entity(beyond).is_ok(), "outside the view");
+        let mut fog = app.world_mut().resource_mut::<ChunkFog>();
+        fog.scale = 60.0 / fog.shape.sideways;
+        app.update();
+        assert!(app.world().get_entity(beyond).is_err(), "now in view");
     }
 
     /// A dropped tile is still drawn while what replaces it comes, and
@@ -1678,5 +1693,23 @@ mod tests {
         assert!(app.world().get::<fade::FadedIn>(chunk).is_some());
         assert!(app.world().get::<Fade>(alone).is_none());
         assert!(app.world().get::<fade::FadedIn>(alone).is_some());
+
+        // A jump during the fade mustn't leave sky in the dither.
+        let backing = tile_entity(&app, coarse).unwrap();
+        app.world_mut().spawn(EyeView);
+        app.insert_resource(ChunkFog {
+            target: 1.0,
+            ..default()
+        });
+        send(&mut app, ServerMessage::FarDrop(coarse));
+        app.update();
+        assert!(app.world().get::<Fade>(chunk).is_some());
+        assert!(app.world().get_entity(backing).is_ok());
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(100),
+        ));
+        fades(&mut app);
+        app.update();
+        assert!(app.world().get_entity(backing).is_err());
     }
 }
