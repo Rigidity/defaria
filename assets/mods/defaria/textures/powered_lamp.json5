@@ -1,6 +1,7 @@
-// A powered lamp while it's dark: the lamp's crystal in dull greys.
+// A powered lamp while it's dark: the lamp with its glass gone grey.
 {
   layers: [
-    { image: "gravel", palette: ["#3a3a3e", "#5a5a60", "#7c7c84", "#a0a0a8"] },
+    { image: "lamp_cage", palette: ["#3e1d12", "#642f1c", "#8e4a2c", "#b66a44", "#dc9668"] },
+    { image: "lamp_glass", palette: ["#26262b", "#35353b", "#46464e", "#5a5a63", "#74747e"] },
   ],
 }

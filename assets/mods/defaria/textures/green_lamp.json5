@@ -1,6 +1,7 @@
-// A glowing green crystal: the gravel speckle in bright colors.
+// A green lamp: the lamp's copper cage round green glass.
 {
   layers: [
-    { image: "gravel", palette: ["#16602a", "#2ea446", "#74e07a", "#d4ffcc"] },
+    { image: "lamp_cage", palette: ["#3e1d12", "#642f1c", "#8e4a2c", "#b66a44", "#dc9668"] },
+    { image: "lamp_glass", palette: ["#16702a", "#2ea446", "#66d86c", "#a8f5a0", "#e6ffdc"] },
   ],
 }
