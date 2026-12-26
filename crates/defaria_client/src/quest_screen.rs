@@ -23,13 +23,18 @@ use bevy::{
 };
 
 use crate::{
+    frame::{FrameTitle, RIGHT_COLUMNS, columns_width, dim_label, frame, frame_root},
     input::actions::Actions,
     map::minimap,
     net::FromServer,
     notice::NoticeQueue,
     readouts::HudCorner,
     session::GameState,
-    ui::{ItemSlot, UiScreen, UiTheme, button, item_slot, scroll_panel, typing},
+    ui::{
+        ItemSlot, Mark, PickRow, Prominent, UiScreen, UiTheme, button, item_slot, mark, pick_row,
+        row::{ROW_GAP, ROW_HEIGHT},
+        scroll_panel, typing,
+    },
 };
 use defaria_core::{
     content::{Content, Quest},
@@ -37,13 +42,6 @@ use defaria_core::{
     quest::QuestLog,
     settings::Action,
 };
-
-/// How wide the list of quests is, in logical pixels.
-const LIST_WIDTH: f32 = 260.0;
-/// How wide the quest picked is shown, in logical pixels.
-const DETAILS_WIDTH: f32 = 420.0;
-/// How tall the screen's panel is, in logical pixels.
-const PANEL_HEIGHT: f32 = 440.0;
 
 pub struct QuestScreenPlugin;
 
@@ -96,9 +94,12 @@ pub struct QuestScreen;
 #[reflect(Component)]
 pub struct QuestRow(pub usize);
 
-/// Where the quest picked is shown on the screen.
+/// Where the quest picked is shown on the screen, and under it, where it's
+/// tracked from.
 #[derive(Component, Debug, Clone, Copy)]
 struct QuestDetails;
+#[derive(Component, Debug, Clone, Copy)]
+struct QuestFooter;
 
 /// The screen's **Track** button.
 #[derive(Component, Debug, Clone, Copy)]
@@ -133,6 +134,15 @@ impl Status {
             Status::Open
         } else {
             Status::Later
+        }
+    }
+
+    /// The circle at its row's start, and by a goal.
+    fn mark(self) -> Mark {
+        match self {
+            Status::Done => Mark::Done,
+            Status::Open => Mark::Open,
+            Status::Later => Mark::Later,
         }
     }
 
@@ -314,7 +324,8 @@ pub fn toggle_quest_screen(
             hud_quest(&log, &content, &tracked).or((!content.quests.is_empty()).then_some(0));
         picked.0 = first.map(|i| content.quests[i].id.clone());
     }
-    spawn_quest_screen(&mut commands, &theme, &content);
+    let key = actions.binding(Action::Quests).label();
+    spawn_quest_screen(&mut commands, &theme, &content, key);
 }
 
 /// The quest lines, each with its quests' indices: those that follow
@@ -356,140 +367,105 @@ fn depths(content: &Content) -> Vec<usize> {
 }
 
 /// Spawns the quest screen: the list on the left, the quest picked on
-/// the right (filled by [`show_details`]).
-pub fn spawn_quest_screen(commands: &mut Commands, theme: &UiTheme, content: &Content) {
-    commands
-        .spawn((
-            Name::new("Quests"),
-            QuestScreen,
-            DespawnOnExit(GameState::Playing),
+/// the right (filled by [`show_details`]). `key` closes it, as its frame
+/// says.
+pub fn spawn_quest_screen(
+    commands: &mut Commands,
+    theme: &UiTheme,
+    content: &Content,
+    key: String,
+) {
+    let title = FrameTitle {
+        name: "Quests".into(),
+        close: key,
+        ..default()
+    };
+    let list = |half: &mut ChildSpawnerCommands| {
+        let list = Node {
+            flex_direction: FlexDirection::Column,
+            flex_grow: 1.0,
+            height: percent(100),
+            row_gap: px(ROW_GAP),
+            ..default()
+        };
+        let line = ROW_HEIGHT + ROW_GAP;
+        scroll_panel(half, theme, list, line, Name::new("Quest list"), |list| {
+            if content.quests.is_empty() {
+                list.spawn(dim_label(theme, "No quests"));
+            }
+            for (n, (line, quests)) in lines(content).into_iter().enumerate() {
+                list.spawn(list_heading(theme, line, n == 0));
+                for i in quests {
+                    list.spawn((QuestRow(i), pick_row(theme)))
+                        .insert(Name::new(format!("Quest {}", content.quests[i].title)))
+                        .with_children(|row| {
+                            row.spawn(mark(Mark::None));
+                            row.spawn((RowTitle, dim_label(theme, &content.quests[i].title)));
+                        })
+                        .observe(pick_quest);
+                }
+            }
+        });
+    };
+    let details = |half: &mut ChildSpawnerCommands| {
+        // Scrolling, for a quest with much to say.
+        let node = Node {
+            flex_direction: FlexDirection::Column,
+            width: px(columns_width(theme, RIGHT_COLUMNS)
+                - theme.scrollbar_gap
+                - theme.scrollbar_width),
+            height: percent(100),
+            row_gap: px(8),
+            ..default()
+        };
+        scroll_panel(
+            half,
+            theme,
+            node,
+            theme.font_size * 2.0,
+            QuestDetails,
+            |_| {},
+        );
+        half.spawn((
+            QuestFooter,
             Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                justify_content: JustifyContent::Center,
+                height: px(40),
+                flex_shrink: 0.0,
+                justify_content: JustifyContent::FlexEnd,
                 align_items: AlignItems::Center,
                 ..default()
             },
-            BackgroundColor(theme.backdrop),
-        ))
-        .with_children(|root| {
-            root.spawn((
-                Node {
-                    column_gap: px(theme.panel_padding),
-                    padding: UiRect::all(px(theme.panel_padding)),
-                    border: UiRect::all(px(theme.panel_edge)),
-                    border_radius: BorderRadius::all(px(theme.panel_radius)),
-                    height: px(PANEL_HEIGHT),
-                    ..default()
-                },
-                BackgroundColor(theme.panel),
-                BorderColor::all(theme.panel_border),
-            ))
-            .with_children(|panel| {
-                scroll_panel(
-                    panel,
-                    theme,
-                    Node {
-                        width: px(LIST_WIDTH),
-                        height: px(PANEL_HEIGHT - 2.0 * theme.panel_padding),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(4),
-                        ..default()
-                    },
-                    theme.font_size * 2.0,
-                    Name::new("Quest list"),
-                    |list| {
-                        if content.quests.is_empty() {
-                            list.spawn((
-                                Text::new("No quests"),
-                                theme.text_font(),
-                                TextColor(theme.text_dim),
-                            ));
-                        }
-                        for (n, (line, quests)) in lines(content).into_iter().enumerate() {
-                            list.spawn((
-                                Text::new(line),
-                                theme.title_font(),
-                                TextColor(theme.text),
-                                Node {
-                                    margin: UiRect::top(px(if n == 0 { 0.0 } else { 10.0 })),
-                                    ..default()
-                                },
-                            ));
-                            for i in quests {
-                                list.spawn(quest_row(theme, i, &content.quests[i].title))
-                                    .observe(pick_row);
-                            }
-                        }
-                    },
-                );
-                // Scrolling, for a quest with much to say.
-                scroll_panel(
-                    panel,
-                    theme,
-                    Node {
-                        width: px(DETAILS_WIDTH),
-                        height: px(PANEL_HEIGHT - 2.0 * theme.panel_padding),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(8),
-                        ..default()
-                    },
-                    theme.font_size * 2.0,
-                    QuestDetails,
-                    |_| {},
-                );
-            });
-        });
+        ));
+    };
+    (commands.spawn((
+        Name::new("Quests"),
+        QuestScreen,
+        DespawnOnExit(GameState::Playing),
+        frame_root(theme),
+    )))
+    .with_children(|root| frame(root, theme, title, (), list, details));
 }
 
-/// A quest's row in the list: its status, then its title.
-fn quest_row(theme: &UiTheme, index: usize, title: &str) -> impl Bundle {
+/// The heading over some of a list's rows.
+pub fn list_heading(theme: &UiTheme, text: &str, first: bool) -> impl Bundle {
     (
-        Name::new(format!("Quest {title}")),
-        QuestRow(index),
+        Text::new(text),
+        theme.title_font(),
+        TextColor(theme.text),
         Node {
-            column_gap: px(8),
-            padding: UiRect::axes(px(6), px(3)),
-            border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(theme.row_radius)),
+            margin: UiRect::top(px(if first { 0.0 } else { 10.0 })),
             ..default()
         },
-        BackgroundColor(Color::NONE),
-        BorderColor::all(Color::NONE),
-        children![
-            (
-                RowStatus,
-                Text::default(),
-                theme.text_font(),
-                TextColor(theme.text_dim),
-                Node {
-                    min_width: px(theme.font_size * 3.5),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ),
-            (
-                RowTitle,
-                Text::new(title),
-                theme.text_font(),
-                TextColor(theme.text),
-                Pickable::IGNORE,
-            ),
-        ],
+        Pickable::IGNORE,
     )
 }
-
-/// A row's status text.
-#[derive(Component, Debug, Clone, Copy)]
-struct RowStatus;
 
 /// A row's title.
 #[derive(Component, Debug, Clone, Copy)]
 struct RowTitle;
 
 /// A click on a row picks its quest.
-fn pick_row(
+fn pick_quest(
     click: On<PointerClick>,
     rows: Query<&QuestRow>,
     content: Res<Content>,
@@ -505,57 +481,39 @@ fn pick_row(
     }
 }
 
-/// Each row shows its quest's status, and the picked one is framed.
+/// Each row's mark says its quest's status, and the picked one is marked.
 fn show_rows(
     quests: Res<Quests>,
     picked: Res<PickedQuest>,
     content: Res<Content>,
     theme: Res<UiTheme>,
-    mut rows: Query<(
-        Ref<QuestRow>,
-        &Children,
-        &mut BorderColor,
-        &mut BackgroundColor,
-    )>,
-    mut statuses: Query<(&mut Text, &mut TextColor), With<RowStatus>>,
-    mut titles: Query<&mut TextColor, (With<RowTitle>, Without<RowStatus>)>,
+    mut rows: Query<(Ref<QuestRow>, &Children, &mut PickRow)>,
+    mut marks: Query<&mut Mark>,
+    mut titles: Query<&mut TextColor, With<RowTitle>>,
 ) {
     let changed = quests.is_changed() || picked.is_changed();
     if !changed && !rows.iter().any(|(row, ..)| row.is_added()) {
         return;
     }
     let log = quests.0.clone().unwrap_or_default();
-    for (row, children, mut border, mut background) in &mut rows {
-        if !(changed || row.is_added()) {
-            continue;
-        }
+    for (row, children, mut pick) in &mut rows {
         let Some(quest) = content.quests.get(row.0) else {
             continue;
         };
         let status = Status::of(&log, &content, quest);
         let is_picked = picked.0.as_deref() == Some(quest.id.as_str());
-        *border = BorderColor::all(if is_picked {
-            theme.slot_selected
-        } else {
-            Color::NONE
-        });
-        background.0 = if is_picked { theme.slot } else { Color::NONE };
+        pick.set_if_neq(PickRow { picked: is_picked });
+        // Only the open ones stand out.
+        let color = match status {
+            Status::Open => theme.text,
+            Status::Done | Status::Later => theme.text_dim,
+        };
         for &child in children {
-            if let Ok((mut text, mut color)) = statuses.get_mut(child) {
-                text.0 = status.label().into();
-                // Done in the colour of progress made.
-                color.0 = match status {
-                    Status::Done => theme.progress,
-                    Status::Open => theme.text,
-                    Status::Later => theme.text_dim,
-                };
+            if let Ok(mut mark) = marks.get_mut(child) {
+                mark.set_if_neq(status.mark());
             }
-            // Only the open ones stand out.
-            if let Ok(mut color) = titles.get_mut(child) {
-                color.0 = match status {
-                    Status::Open => theme.text,
-                    Status::Done | Status::Later => theme.text_dim,
-                };
+            if let Ok(mut title) = titles.get_mut(child) {
+                title.set_if_neq(TextColor(color));
             }
         }
     }
@@ -571,6 +529,7 @@ fn show_details(
     content: Res<Content>,
     theme: Res<UiTheme>,
     details: Query<(Entity, Ref<QuestDetails>)>,
+    footers: Query<Entity, With<QuestFooter>>,
 ) {
     let changed = quests.is_changed() || picked.is_changed() || tracked.is_changed();
     for (entity, added) in &details {
@@ -583,10 +542,31 @@ fn show_details(
             continue;
         };
         let log = quests.0.clone().unwrap_or_default();
-        let shown = hud_quest(&log, &content, &tracked);
         details.with_children(|details| {
-            quest_details(details, &theme, &content, &log, i, shown == Some(i));
+            quest_details(details, &theme, &content, &log, i);
         });
+        let shown = hud_quest(&log, &content, &tracked) == Some(i);
+        let open = log.is_open(&content, &content.quests[i]);
+        for footer in &footers {
+            let mut footer = commands.entity(footer);
+            footer.despawn_related::<Children>();
+            footer.with_children(|footer| match (open, shown) {
+                (true, true) => {
+                    footer.spawn(dim_label(&theme, "Shown under the minimap"));
+                }
+                (true, false) => {
+                    footer
+                        .spawn((
+                            Name::new("Track"),
+                            TrackButton,
+                            Prominent,
+                            button(&theme, "Track"),
+                        ))
+                        .observe(track_picked);
+                }
+                (false, _) => {}
+            });
+        }
     }
 }
 
@@ -597,23 +577,16 @@ fn quest_details(
     content: &Content,
     log: &QuestLog,
     i: usize,
-    on_hud: bool,
 ) {
     let quest = &content.quests[i];
     let status = Status::of(log, content, quest);
-    let dim = |text: String| {
-        (
-            Text::new(text),
-            theme.text_font(),
-            TextColor(theme.text_dim),
-        )
-    };
     details.spawn((
         Text::new(&quest.title),
         theme.title_font(),
         TextColor(theme.text),
     ));
-    details.spawn(dim(format!("{} · {}", quest.line, status.label())));
+    let line = format!("{} · {}", quest.line, status.label());
+    details.spawn(dim_label(theme, line));
     if !quest.text.is_empty() {
         details.spawn((
             Text::new(&quest.text),
@@ -627,28 +600,38 @@ fn quest_details(
             .filter(|before| !log.is_done(before))
             .map(|before| before.title.as_str())
             .collect();
-        details.spawn(dim(format!("After: {}", after.join(", "))));
+        details.spawn(dim_label(theme, format!("After: {}", after.join(", "))));
     }
-    details.spawn((
-        Text::new("Goals"),
-        theme.title_font(),
-        TextColor(theme.text),
-    ));
-    for goal in 0..quest.goals.len() {
+    details.spawn(list_heading(theme, "Goals", false));
+    for (goal, def) in quest.goals.iter().enumerate() {
         let met = log.is_met(quest, goal);
-        let mark = if met { "[x]" } else { "[ ]" };
-        details.spawn((
-            Text::new(format!("{mark} {}", goal_line(log, quest, goal))),
-            theme.text_font(),
-            TextColor(if met { theme.text_dim } else { theme.text }),
-        ));
+        let color = if met { theme.text_dim } else { theme.text };
+        details
+            .spawn(Node {
+                column_gap: px(10),
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn(mark(if met { Mark::Done } else { Mark::Open }));
+                row.spawn((
+                    Text::new(&def.text),
+                    theme.text_font(),
+                    TextColor(color),
+                    Node {
+                        flex_grow: 1.0,
+                        flex_basis: px(0),
+                        ..default()
+                    },
+                ));
+                if def.count > 1 {
+                    let so_far = format!("{} of {}", log.progress(quest, goal), def.count);
+                    row.spawn(dim_label(theme, so_far));
+                }
+            });
     }
     if !quest.rewards.is_empty() {
-        details.spawn((
-            Text::new("Rewards"),
-            theme.title_font(),
-            TextColor(theme.text),
-        ));
+        details.spawn(list_heading(theme, "Rewards", false));
         details
             .spawn(Node {
                 column_gap: px(theme.slot_gap),
@@ -668,21 +651,6 @@ fn quest_details(
                     ));
                 }
             });
-    }
-    if status == Status::Open {
-        if on_hud {
-            details.spawn(dim("Shown on the HUD".into()));
-        } else {
-            details
-                .spawn(Node {
-                    align_self: AlignSelf::FlexStart,
-                    ..default()
-                })
-                .with_children(|row| {
-                    row.spawn((Name::new("Track"), TrackButton, button(theme, "Track")))
-                        .observe(track_picked);
-                });
-        }
     }
 }
 

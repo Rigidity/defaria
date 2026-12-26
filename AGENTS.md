@@ -761,13 +761,14 @@ relative path.
   `ui/scale.rs` sizes it all to the window (`UiScale`), so lay screens out
   in at least 1280×720 of the UI's pixels, and turn window positions into
   the UI's before comparing them (`UiPointer::position` does).
-- `crates/defaria_client/src/frame.rs`: the frame the inventory and
-  machines' screens open in, one size and place for all, with its title
+- `crates/defaria_client/src/frame.rs`: the frame the inventory,
+  machines, quests, the journal and the recipe book open in, one size and place for all, with its title
   and a button to close it, and two halves to fill (`frame`). What the
   player carries, always in the left one, is
   `inventory_screen::carried::carried`: sorted (the player's
   `sort_items` setting) and searched, with the picked item and its
-  buttons at the bottom. New menus use it too. What needs less, such as
+  buttons at the bottom. New menus use it too. A list to pick from is made
+  of `ui::pick_row`s, on the left, with what's picked on the right. What needs less, such as
   the main menu's pages and the death screen, goes in a `panel`, the
   smaller one, with its buttons in a `button_row`.
 - `crates/defaria_client/src/input.rs` (and `input/`): the local player's
@@ -1171,7 +1172,8 @@ relative path.
   (`hidden` recipes are only learned so, or from a script).
   `crates/defaria_client/src/recipe_book.rs` is the recipe book (R): the
   known recipes by who makes them, searchable, with those learned since
-  it was last opened marked new.
+  it was last opened marked new, and the picked one's page beside them:
+  each way to make it, by hand or in a machine.
 - Crafting by hand: `crates/defaria_core/src/crafting.rs` plans a
   request for a `hand` recipe from what the player carries, making
   missing ingredients with other hand recipes first (`plan`), and is

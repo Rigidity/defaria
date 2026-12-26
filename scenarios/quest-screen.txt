@@ -27,13 +27,13 @@ press KeyJ
 wait 3
 screenshot target/scenarios/quest-screen/2-screen.png     # Going Down picked: the HUD's
 release KeyJ
-cursor 420 256                                            # Gathering's row
+cursor 400 235                                            # Gathering's row
 wait 1
 hold MouseLeft 1                                          # pick it
 wait 3
 screenshot target/scenarios/quest-screen/3-gathering.png
 wait 1
-cursor 598 432                                            # Track
+cursor 1015 596                                           # Track
 wait 1
 hold MouseLeft 1
 wait 3

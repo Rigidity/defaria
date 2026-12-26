@@ -17,6 +17,7 @@
 //!   on Bevy's.
 //! - [`toggle`]: a switch that's on or off ([`toggle`](toggle::toggle)),
 //!   on Bevy's checkbox.
+//! - [`row`]: a list's rows, one of them picked ([`pick_row`]).
 //! - [`text_field`]: single-line text fields ([`text_field`]), on Bevy's
 //!   text input, and the [`typing`] run condition.
 //! - [`font`]: the pixel font every text uses.
@@ -42,6 +43,7 @@ pub mod font;
 pub mod gallery;
 pub mod icon;
 pub mod pointer;
+pub mod row;
 pub mod scale;
 pub mod screen;
 pub mod scroll;
@@ -59,6 +61,7 @@ pub use button::{Plain, Prominent, UiButton, button, button_node, plain_button};
 pub use fluid::{NO_FLUID, fluid_color, fluid_name, format_fluid};
 pub use icon::ItemIcon;
 pub use pointer::{DRAG_DISTANCE, PointerTravel, UiPointer};
+pub use row::{Mark, PickRow, mark, pick_row};
 pub use screen::{OverOtherScreens, UiScreen, playing};
 pub use scroll::scroll_panel;
 pub use slider::slider;
@@ -92,6 +95,7 @@ impl Plugin for UiPlugin {
                 button::ButtonPlugin,
                 slider::SliderPlugin,
                 toggle::TogglePlugin,
+                row::RowPlugin,
                 text_field::TextFieldPlugin,
                 scroll::ScrollPlugin,
                 icon::IconPlugin,

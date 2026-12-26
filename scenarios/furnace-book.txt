@@ -1,23 +1,24 @@
-# Search the book for iron ore to compare the two furnaces.
+# The recipe book: an iron ingot, which the furnace smelts from ore on hot
+# fuel and the electric furnace on power, both ways on the page of the
+# recipe picked.
+# Run: cargo headless scenarios/furnace-book.txt
 camera 48.5 82.5 47.5 0 -15
 settle
-hold MouseLeft 1
+hold MouseLeft 1                 # lock the cursor
 wait 2
-hold KeyR 1
+hold KeyR 1                      # the book, everything in it in creative
 wait 6
-cursor 550 170
+screenshot target/scenarios/furnace-book/0-book.png
+wait 1
+cursor 400 142                   # its search box
 wait 2
 hold MouseLeft 1
 wait 2
 type iron ore category:materials
 wait 8
-screenshot target/scenarios/furnace-book/recipes.png
-wait 1
-cursor 373 254
+cursor 400 209                   # the first of what's left
+wait 2
+hold MouseLeft 1
 wait 6
-screenshot target/scenarios/furnace-book/first-cost.png
-wait 1
-cursor 373 319
-wait 6
-screenshot target/scenarios/furnace-book/second-cost.png
+screenshot target/scenarios/furnace-book/1-ingot.png
 wait 2

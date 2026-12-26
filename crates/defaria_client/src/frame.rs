@@ -47,6 +47,10 @@ pub struct FrameTitle {
     pub back: bool,
 }
 
+/// How wide what's beside the frame may be, in the least room screens are
+/// laid out in.
+pub const BESIDE: f32 = (crate::ui::scale::ROOM.x - SIZE.x) / 2.0;
+
 /// How wide `columns` of slots and their scrollbar are.
 pub fn columns_width(theme: &UiTheme, columns: usize) -> f32 {
     let columns = columns as f32;
@@ -56,9 +60,15 @@ pub fn columns_width(theme: &UiTheme, columns: usize) -> f32 {
         + theme.scrollbar_width
 }
 
+/// Marks the root of a menu with a frame in it.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct Framed;
+
 /// The root of a menu with a frame in it: the whole window, dimmed.
 pub fn frame_root(theme: &UiTheme) -> impl Bundle {
     (
+        Framed,
         Node {
             position_type: PositionType::Absolute,
             width: percent(100),
