@@ -11,8 +11,8 @@
 //! into bursts: a mod's particle effect (`particles/`, such as a
 //! reaction's steam) as its file says, and of blocks: bits of the block, coloured by its
 //! texture ([`block_colors`]), or the effect its `particles` name, fly off
-//! when one is hit or broken, and a puff of bits when one is placed or
-//! mended. [`emitters`] has blocks that give off particles all the time do so.
+//! when one is hit or broken, and a puff of bits when one is placed.
+//! [`emitters`] has blocks that give off particles all the time do so.
 
 pub mod emitters;
 

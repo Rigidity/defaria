@@ -58,7 +58,7 @@ wait 1
 wait 540                            # nine seconds: no less cracked
 inspect Cracks
 wait 1300                           # about a third of a block mended
-inspect Cracks                      # the casing's alone, and less of it
+inspect Cracks                      # less of both, the slab's nearly gone
 screenshot target/scenarios/mining/5-mending.png
 wait 1
 wait 1400
