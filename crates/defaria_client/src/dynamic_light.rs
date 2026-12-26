@@ -494,7 +494,7 @@ mod tests {
     }
 
     #[test]
-    fn the_uniform_holds_the_sky_and_the_lights_that_are_on() {
+    fn the_lighting_holds_the_sky_and_the_lights_that_are_on() {
         let off = DynamicLight {
             on: false,
             ..light(10.0)
@@ -505,17 +505,17 @@ mod tests {
             ((), light(0.0), Vec3::Z),
         ];
         let drawn = nearest(Vec3::ZERO, lights.into_iter());
-        let uniform = lighting_of(
+        let lighting = lighting_of(
             Color::WHITE,
             drawn
                 .into_iter()
                 .map(|(_, light, at)| (light, at, IVec3::new(-16, -16, -16))),
         );
-        assert_eq!(uniform.sky, Vec4::new(1.0, 1.0, 1.0, 0.0));
-        assert_eq!(uniform.dynamic_count, 1);
-        assert_eq!(uniform.dynamic[0].position, Vec4::new(1.0, 0.0, 0.0, 0.0));
-        assert_eq!(uniform.dynamic[0].levels, Vec4::new(10.0, 10.0, 10.0, 0.0));
-        assert_eq!(uniform.dynamic[0].origin, IVec4::new(-16, -16, -16, 0));
+        assert_eq!(lighting.sky, Vec4::new(1.0, 1.0, 1.0, 0.0));
+        assert_eq!(lighting.dynamic_count, 1);
+        assert_eq!(lighting.dynamic[0].position, Vec4::new(1.0, 0.0, 0.0, 0.0));
+        assert_eq!(lighting.dynamic[0].levels, Vec4::new(10.0, 10.0, 10.0, 0.0));
+        assert_eq!(lighting.dynamic[0].origin, IVec4::new(-16, -16, -16, 0));
     }
 
     /// With more lights than the shader draws, it gets the ones whose reach
@@ -527,18 +527,18 @@ mod tests {
         let bright = ((), light(15.0), Vec3::X * 20.0);
         let near = ((), light(5.0), Vec3::X * 2.0);
         let drawn = nearest(Vec3::ZERO, far.chain([bright, near]));
-        let uniform = lighting_of(
+        let lighting = lighting_of(
             Color::WHITE,
             drawn
                 .into_iter()
                 .map(|(_, light, at)| (light, at, IVec3::ZERO)),
         );
-        assert_eq!(uniform.dynamic_count, MAX_DYNAMIC_LIGHTS as u32);
+        assert_eq!(lighting.dynamic_count, MAX_DYNAMIC_LIGHTS as u32);
         // The near light's reach covers the camera by 3, the bright one's
         // misses by 5.
-        assert_eq!(uniform.dynamic[0].position.x, 2.0);
-        assert_eq!(uniform.dynamic[1].position.x, 20.0);
-        assert!(uniform.dynamic.iter().all(|l| l.position.x < 100.0 + 14.0));
+        assert_eq!(lighting.dynamic[0].position.x, 2.0);
+        assert_eq!(lighting.dynamic[1].position.x, 20.0);
+        assert!(lighting.dynamic.iter().all(|l| l.position.x < 100.0 + 14.0));
     }
 
     fn app() -> App {

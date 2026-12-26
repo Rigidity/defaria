@@ -5312,7 +5312,7 @@ doesn't fit an hour a whole number of times jumps once an hour.
 **What should replace it.** The flow solver's own per-voxel flux (what
 moved last step, and which way), kept with the fluid and fed to the
 mesher, with the speed scaled by it; and a clock of our own in the
-lighting uniform that wraps at a multiple of every animation's loop.
+lighting buffer that wraps at a multiple of every animation's loop.
 
 **When to revisit.** If flowing water looks wrong in play, or meshing's
 wider neighbourhood shows up in remesh times.

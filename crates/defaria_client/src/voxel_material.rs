@@ -4,11 +4,12 @@
 //! Bevy's lights don't touch it. The shader lights the block texture's pixels
 //! with the light baked into the mesh (sky and block light, and ambient
 //! occlusion; see `meshing` and `light`) and with the sky's colour and the
-//! dynamic lights in [`Lighting`], a buffer of its own: changing a material
-//! has Bevy prepare every mesh drawn with it again, thousands of them, so
-//! what changes as the game's played is never in the material itself. The shader is `assets/shaders/voxel.wesl` and hot
-//! reloads in dev builds. Its vertex stage is our own too, since chunk
-//! meshes carry their light in custom vertex attributes.
+//! dynamic lights in [`Lighting`]. That's a buffer of its own, as is all
+//! that changes as the game's played: changing a material has Bevy prepare
+//! every mesh drawn with it again, thousands of them. The shader is
+//! `assets/shaders/voxel.wesl` and hot reloads in dev builds. Its vertex
+//! stage is our own too, since chunk meshes carry their light in custom
+//! vertex attributes.
 //!
 //! The material doesn't sample the layer PNGs directly. Once every image
 //! the mods' textures use has loaded, and again whenever one hot reloads,
@@ -225,8 +226,8 @@ const VERTEX_INPUTS: [(MeshVertexAttribute, &str); 2] = [
 /// The materials chunk meshes are drawn with, one per
 /// [`Render`](defaria_core::content::Render), each with a copy for meshes
 /// fading (see [`VoxelMaterial::fading`]), and the images behind them.
-/// They differ only in how they blend: whatever changes one's texture or
-/// images changes all six (see [`BlockMaterial::all`]), and they share the
+/// They differ only in how they blend: whatever changes one's texture
+/// changes all six (see [`BlockMaterial::all`]), and they share the
 /// buffers they're lit from.
 #[derive(Resource, Debug, Clone)]
 pub struct BlockMaterial {
