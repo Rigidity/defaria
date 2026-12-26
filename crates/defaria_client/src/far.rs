@@ -42,7 +42,7 @@ use defaria_core::{
     light::MAX_LIGHT,
     net::{ClientMessage, ServerMessage},
     profile::{self, Area},
-    streaming::{StreamingStatus, StreamingStatusSystems},
+    streaming::{StreamingSettings, StreamingStatus, StreamingStatusSystems},
     world::{CHUNK_SIZE, ChunkCoord, ChunkMap},
 };
 
@@ -461,6 +461,7 @@ fn expire_tiles(
     fog: Option<Res<ChunkFog>>,
     camera: Query<&GlobalTransform, With<EyeView>>,
     fading: Query<(&ChunkCoord, &Fade)>,
+    settings: Option<Res<StreamingSettings>>,
 ) {
     if retiring.0.is_empty() {
         return;
@@ -479,12 +480,22 @@ fn expire_tiles(
             Some((eyes, fog.scale * fog.shape.sideways))
         });
     let now = time.elapsed_secs();
-    let settled = status.is_some_and(|status| status.settled);
+    // A long jump drops thousands of tiles together. While the fog
+    // hides the rest, unload them a few at a time like chunks, before
+    // they all time out on the same frame. Keep batching even if the
+    // world settles. Those in view never wait for this budget.
+    let clear_settled =
+        (view.is_none() || settings.is_none()) && status.is_some_and(|status| status.settled);
+    let mut budget = settings.map_or(0, |settings| settings.unloads_this_frame(retiring.0.len()));
     retiring.0.retain(|tile, &mut (entity, since)| {
         let waited = now - since;
-        let expired = waited > MAX_RETIRE_SECONDS || settled && waited > RETIRE_SECONDS;
+        let expired = waited > MAX_RETIRE_SECONDS || clear_settled && waited > RETIRE_SECONDS;
         if expired
             || view.is_some_and(|(eyes, radius)| {
+                if waited > RETIRE_SECONDS && budget > 0 {
+                    budget -= 1;
+                    return true;
+                }
                 let min = tile.origin().xz().as_vec2();
                 let max = min + (tile.chunks() * CHUNK_SIZE as i32) as f32;
                 // Only fades already underway at the drop can need
@@ -1189,6 +1200,50 @@ mod tests {
         fog.scale = 60.0 / fog.shape.sideways;
         app.update();
         assert!(app.world().get_entity(beyond).is_err(), "now in view");
+    }
+
+    /// Behind the fog, a jump's drops go over several frames even
+    /// before the world settles. With the horizon open we need them all.
+    #[test]
+    fn a_jump_unloads_old_tiles_behind_the_fog_in_batches() {
+        let mut app = app();
+        app.insert_resource(StreamingSettings {
+            unloads_per_frame: 1,
+            ..default()
+        });
+        app.world_mut().spawn(EyeView);
+        app.insert_resource(ChunkFog {
+            far: true,
+            target: 1.0,
+            ..default()
+        });
+        for x in 2..5 {
+            let tile = Tile {
+                level: 5,
+                coord: IVec3::X * x,
+            };
+            let entity = app.world_mut().spawn_empty().id();
+            app.world_mut()
+                .resource_mut::<RetiringTiles>()
+                .0
+                .insert(tile, (entity, 0.0));
+        }
+        for _ in 0..25 {
+            app.update();
+        }
+        let left = |app: &App| app.world().resource::<RetiringTiles>().0.len();
+        assert_eq!(left(&app), 3);
+        app.world_mut().resource_mut::<ChunkFog>().far = false;
+        app.update();
+        assert_eq!(left(&app), 2);
+        app.insert_resource(StreamingStatus {
+            settled: true,
+            ..default()
+        });
+        for remaining in [1, 0] {
+            app.update();
+            assert_eq!(left(&app), remaining);
+        }
     }
 
     #[test]
