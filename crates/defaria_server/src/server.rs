@@ -1957,6 +1957,18 @@ mod tests {
             matches!(sent.last(), Some(ServerMessage::Damage { pos: at, damage }) if *at == pos && damage.map(|part| part.share) == [500, 0])
         );
         assert!(!sent.iter().any(changed), "only the damage");
+        // A hit that only puts its mending off is sent as well.
+        let first = match sent.last() {
+            Some(ServerMessage::Damage { damage, .. }) => damage[0],
+            _ => unreachable!(),
+        };
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| voxels.hit(pos, 0, 500, 5.0))
+            .unwrap();
+        until(&mut app, &mut client, |message| {
+            matches!(message, ServerMessage::Damage { damage: [part, _], .. }
+                if part.share == 500 && part.mends_from > first.mends_from)
+        });
     }
 
     /// Uses that arrive together are acted on one a frame, each once the

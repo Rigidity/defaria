@@ -274,9 +274,9 @@ fn receive(
                         .queue(move |mut entity: EntityWorldMut| {
                             let clock = MendClock::new(entity.resource(), entity.resource());
                             if let Some(mut chunk) = entity.get_mut::<Chunk>() {
-                                let chunk = chunk.bypass_change_detection();
-                                chunk.forget_mended(&clock);
-                                chunk.set_damage_at(local, damage);
+                                chunk
+                                    .bypass_change_detection()
+                                    .damage(local, damage, &clock);
                             }
                         });
                 }

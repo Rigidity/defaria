@@ -780,10 +780,10 @@ pub struct BlockDef {
     #[serde(default)]
     pub drops: Option<Vec<DropDef>>,
     /// The material it counts as made of: whose tool mines it, and whose
-    /// sounds it makes where it names none. Left out, the one that counts most in its `hardness`; a block whose hardness
-    /// is a number needs this to have one. `{property}` is that property's
-    /// material, and `#tag` any of those with the tag, which must all need
-    /// the same kind of tool.
+    /// sounds it makes where it names none. Left out, the one that counts
+    /// most in its `hardness`; a block whose hardness is a number needs this
+    /// to have one. `{property}` is that property's material, and `#tag` any
+    /// of those with the tag, which must all need the same kind of tool.
     #[serde(default)]
     #[schemars(extend("x-ref" = "materials"))]
     pub made_of: Option<String>,

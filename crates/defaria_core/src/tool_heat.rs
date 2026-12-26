@@ -32,9 +32,6 @@ pub const SETTLE: f32 = 0.1;
 /// The heat a tool overheats at.
 const OVERHEATED: f32 = 1.0;
 
-/// How close to that is there: a hair, for hits that don't add up exactly.
-const LEEWAY: f32 = 1e-4;
-
 /// How hot one of a player's tools is.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ToolHeat {
@@ -77,7 +74,8 @@ impl ToolHeat {
             return;
         }
         self.heat = (self.heat + amount).clamp(0.0, OVERHEATED);
-        if self.heat >= OVERHEATED - LEEWAY {
+        // A hair's leeway for hits that don't add up exactly.
+        if self.heat >= OVERHEATED - 1e-4 {
             self.heat = OVERHEATED;
             self.venting = stats.vent;
             self.working = 0.0;
@@ -157,11 +155,16 @@ pub fn cool_tools(time: Res<Time>, content: Res<Content>, mut players: Query<&mu
 /// keeps its player from the next: what it takes, and if it overheats the
 /// tool, as long as that vents.
 pub fn busy(content: &Content, held: Option<ItemState>, heat: f32, seconds: f32) -> f32 {
-    let stats = held.and_then(|item| content.tool(item)?.heat);
-    let vent = stats
-        .filter(|stats| heat + stats.heating * seconds >= OVERHEATED - LEEWAY)
-        .map_or(0.0, |stats| stats.vent);
-    seconds + vent
+    let vent = held.and_then(|item| {
+        let stats = content.tool(item)?.heat?;
+        let mut after = ToolHeat {
+            heat,
+            ..ToolHeat::cold(item)
+        };
+        after.add(&stats, stats.heating * seconds);
+        Some(after.venting)
+    });
+    seconds + vent.unwrap_or(0.0)
 }
 
 /// How a hit made now with an item goes: how long it takes, in seconds,

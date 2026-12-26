@@ -2242,6 +2242,10 @@ mod tests {
                 "{ delay: 10, time: 0 }",
                 "`mending`: `time` must be more than 0, and at most 86400, not 0",
             ),
+            (
+                "{ delay: 10, time: 100000 }",
+                "`mending`: `time` must be more than 0, and at most 86400, not 100000",
+            ),
         ] {
             let errors = load(&planet_with("  mending", mending)).errors.join("\n");
             assert!(errors.contains(error), "{errors}");

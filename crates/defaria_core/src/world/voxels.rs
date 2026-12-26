@@ -224,13 +224,11 @@ impl Voxels<'_, '_> {
     pub fn set_damage(&mut self, pos: IVec3, damage: Damage) -> bool {
         let clock = self.mend_clock();
         self.change_damage(pos, |parts| {
-            let before = clock.damage(*parts);
-            for (part, (before, after)) in parts.iter_mut().zip(before.into_iter().zip(damage)) {
-                if after != before {
-                    *part = damaged(*part, after, clock.after_damage());
+            for (part, share) in parts.iter_mut().zip(damage) {
+                if share != clock.left(*part) {
+                    *part = damaged(*part, share, clock.after_damage());
                 }
             }
-            before != damage
         })
     }
 
@@ -241,19 +239,13 @@ impl Voxels<'_, '_> {
     pub fn hit(&mut self, pos: IVec3, part: usize, share: u16, busy: f32) {
         let mends_from = self.mend_clock().after_hit(busy);
         self.change_damage(pos, |parts| {
-            let before = parts[part];
-            parts[part] = damaged(before, share, mends_from);
-            parts[part] != before
+            parts[part] = damaged(parts[part], share, mends_from);
         });
     }
 
     /// Has `change` change the damage of the block at a world position, and
-    /// returns whether it says it did.
-    fn change_damage(
-        &mut self,
-        pos: IVec3,
-        change: impl FnOnce(&mut [PartDamage; 2]) -> bool,
-    ) -> bool {
+    /// returns whether it did.
+    fn change_damage(&mut self, pos: IVec3, change: impl FnOnce(&mut [PartDamage; 2])) -> bool {
         let clock = self.mend_clock();
         let (coord, local) = ChunkCoord::split(pos);
         let Some(mut chunk) = self
@@ -262,13 +254,15 @@ impl Voxels<'_, '_> {
         else {
             return false;
         };
-        let mut damage = chunk.damage_at(local);
-        if !change(&mut damage) {
+        let before = chunk.damage_at(local);
+        let mut damage = before;
+        change(&mut damage);
+        if damage == before {
             return false;
         }
-        let chunk = chunk.bypass_change_detection();
-        chunk.forget_mended(&clock);
-        chunk.set_damage_at(local, damage);
+        chunk
+            .bypass_change_detection()
+            .damage(local, damage, &clock);
         self.damages.write(DamageChanged { pos });
         true
     }
@@ -650,13 +644,7 @@ impl Voxels<'_, '_> {
 /// `part` damaged as much as `share`, mending from `mends_from`, or later if
 /// something has put that off for longer (another player's slower tool).
 fn damaged(part: PartDamage, share: u16, mends_from: u64) -> PartDamage {
-    match share {
-        0 => PartDamage::default(),
-        _ => PartDamage {
-            share,
-            mends_from: mends_from.max(part.mends_from),
-        },
-    }
+    PartDamage::new(share, mends_from.max(part.mends_from))
 }
 
 /// The damage `after` has in place of `before`, which had `damage`: each
@@ -753,6 +741,16 @@ mod tests {
         assert_eq!(read(&mut app, 400 + 1200 + 200)[0], 60_000);
         assert!(read(&mut app, 400 + 1200 + 220)[0] < 60_000);
         assert_eq!(read(&mut app, 10_000), [0; 2]);
+        // Setting one's damage leaves the other's time alone too.
+        at_time(&mut app, 10_000, move |voxels| {
+            voxels.set_damage(pos, [30_000; 2])
+        });
+        at_time(&mut app, 10_100, move |voxels| {
+            voxels.set_damage(pos, [40_000, 30_000])
+        });
+        let [low, high] = read(&mut app, 10_250);
+        assert_eq!(low, 40_000);
+        assert!(high < 30_000);
     }
 
     /// A block whose properties change goes on mending as it was, and one
@@ -781,6 +779,23 @@ mod tests {
             voxels.set(pos, log("x"));
         });
         assert_eq!(read(&mut app, 501), 0);
+    }
+
+    /// However many blocks of a chunk are damaged, each keeps its own, a
+    /// half's alone too.
+    #[test]
+    fn damage_that_hasnt_mended_is_kept() {
+        let (mut app, _) = voxels_app(Chunk::filled(block("stone")));
+        let hits = (0..200).map(|n| (Chunk::position_of(n), n % 2));
+        for (pos, part) in hits.clone() {
+            at_time(&mut app, 0, move |voxels| voxels.hit(pos, part, 9, 0.0));
+        }
+        for (pos, part) in hits {
+            let mut damage = [0; 2];
+            damage[part] = 9;
+            let kept = at_time(&mut app, 100, move |voxels| voxels.damage(pos));
+            assert_eq!(kept, damage, "{pos}");
+        }
     }
 
     /// Damage that's gone isn't kept for ever, however many blocks are hit.

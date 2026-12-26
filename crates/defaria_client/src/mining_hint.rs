@@ -3,7 +3,7 @@
 //! ([`ServerMessage::HitBlocked`]), beside the dull sound everyone hears
 //! (`sound`), and gone [`HINT_TIME`] later, or once it's out of date: the
 //! player looks at a block (or half of one) it isn't true of or takes
-//! something else in hand, or that block is hit, mended or gone.
+//! something else in hand, or that block is hit or gone.
 
 use bevy::prelude::*;
 

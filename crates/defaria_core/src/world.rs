@@ -219,9 +219,10 @@ pub struct PropertiesUpdated {
     pub displaced: Option<VoxelFluid>,
 }
 
-/// The block in a voxel is more or less damaged than it was, through
-/// [`Voxels::set_damage`] (see `mining`). Not sent when its damage goes
-/// with the block, which [`VoxelChanged`] says.
+/// The block in a voxel was left more or less damaged than it was, or is to
+/// mend later, through [`Voxels::hit`] or [`Voxels::set_damage`] (see
+/// `mining`). Not sent as it mends (see `mending`), nor when its damage
+/// goes with the block, which [`VoxelChanged`] says.
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DamageChanged {
     pub pos: IVec3,

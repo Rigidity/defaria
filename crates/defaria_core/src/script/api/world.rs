@@ -811,3 +811,36 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
     table.set_readonly(true);
     Ok(table)
 }
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+    use crate::{
+        content::{block, fixture},
+        testing::{ChunkMapPlugin, insert_chunk},
+        world::Voxels,
+    };
+
+    /// A client's scripts read how damaged a block is now, as the server's
+    /// do.
+    #[test]
+    fn a_client_reads_damage_as_it_mends() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, ChunkMapPlugin))
+            .insert_resource(fixture().clone());
+        insert_chunk(&mut app, IVec3::ZERO, Chunk::filled(block("stone")));
+        let pos = IVec3::ONE;
+        let world = app.world_mut();
+        (world.run_system_once(move |mut voxels: Voxels| voxels.set_damage(pos, [60_000, 0])))
+            .unwrap();
+        let mut read = |ticks| {
+            world.resource_mut::<WorldTime>().ticks = ticks;
+            (world.run_system_once(move |chunks: ChunkReader| chunks.damage(pos)[0])).unwrap()
+        };
+        assert_eq!(read(200), 60_000);
+        assert!((1..60_000).contains(&read(500)));
+        assert_eq!(read(2000), 0);
+    }
+}

@@ -50,6 +50,15 @@ pub struct PartDamage {
 }
 
 impl PartDamage {
+    /// A part left `share` damaged that mends from `mends_from`: the
+    /// default for one that isn't damaged, whenever that is.
+    pub fn new(share: u16, mends_from: u64) -> Self {
+        match share {
+            0 => Self::default(),
+            _ => Self { share, mends_from },
+        }
+    }
+
     /// Damage that never mends.
     #[cfg(any(test, feature = "test-support"))]
     pub fn lasting(share: u16) -> Self {
@@ -82,7 +91,7 @@ impl MendClock {
             return part.share;
         };
         let spent = self.now.saturating_sub(part.mends_from).min(mending.time);
-        let mended = u128::from(spent) * u128::from(FULL_DAMAGE) / u128::from(mending.time);
+        let mended = spent * u64::from(FULL_DAMAGE) / mending.time;
         part.share.saturating_sub(mended as u16)
     }
 

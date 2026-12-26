@@ -548,21 +548,23 @@ fn a_block_left_alone_mends() {
     assert_eq!(at(&mut app, STONE), stone);
 }
 
+/// Content with a pickaxe, `test:slow`, with `tool` for the rest of its
+/// `tool`, on a planet where blocks start to mend after two seconds.
+fn slow(tool: &str) -> Content {
+    let text = format!(
+        r#"{{ texture: "fixture:moss", unique: true, tool: {{ kind: "pickaxe", damage: 0.15,
+             durability: 100, {tool} }} }}"#
+    );
+    let mut content = test_content(&[("items/slow.json5", Box::leak(text.into_boxed_str()))]);
+    content.set_planet("fixture:masses").unwrap();
+    content
+}
+
 /// However long a tool takes between hits, or vents once it's overheated,
 /// steady hits with it lose nothing in between: a block takes as many as
 /// its hardness says.
 #[test]
 fn steady_hits_lose_nothing_to_mending() {
-    let slow = |tool: &str| {
-        let text = format!(
-            r#"{{ texture: "fixture:moss", unique: true, tool: {{ kind: "pickaxe", damage: 0.15,
-                 durability: 100, {tool} }} }}"#
-        );
-        let mut content = test_content(&[("items/slow.json5", Box::leak(text.into_boxed_str()))]);
-        // Where blocks start to mend after two seconds.
-        content.set_planet("fixture:masses").unwrap();
-        content
-    };
     // A swing longer than the delay, and a vent after every other hit.
     for (content, wait) in [
         (slow("interval: 5"), 5.0),
@@ -624,6 +626,35 @@ fn hits_with_no_room_put_mending_off() {
     assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
     pass(&mut app, 8.0);
     assert!(damage(&mut app, STONE)[0] < once[0]);
+}
+
+/// So does a tool that takes longer between hits than blocks do to start
+/// mending.
+#[test]
+fn slow_hits_with_no_room_put_mending_off() {
+    let content = slow("interval: 5");
+    let item = content.default_item("test:slow").unwrap();
+    let room = item_weight(&content, item);
+    let mut app = app_with(content, Duration::from_secs_f32(STEP));
+    let player = local(&mut app);
+    app.world_mut()
+        .entity_mut(player)
+        .insert(Inventory::new().with_max_weight(room));
+    hold(&mut app, item);
+    let nearly = [FULL_DAMAGE - 100, 0];
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| voxels.set_damage(STONE, nearly))
+        .unwrap();
+    let mut hits = 0;
+    for _ in 0..(16.0 / STEP) as usize {
+        pass(&mut app, STEP);
+        for (_, kind) in run(&mut app, 1, true) {
+            assert_eq!(kind, Blocked);
+            hits += 1;
+        }
+        assert_eq!(damage(&mut app, STONE), nearly, "after {hits} hits");
+    }
+    assert_eq!(hits, 4);
 }
 
 /// What doesn't fit in the player's inventory stays put, at no cost to
@@ -1546,6 +1577,27 @@ mod trees {
             .sum::<u32>();
         assert_eq!(dropped, 3);
         assert_eq!(wear(&mut app), [4000]);
+    }
+
+    /// A tree whose log the player has no room for doesn't mend while they
+    /// keep trying.
+    #[test]
+    fn a_tree_that_doesnt_fit_doesnt_mend_between_hits() {
+        let mut app = tree(4, "iron");
+        let player = local(&mut app);
+        let axe = tool("axe", "iron");
+        let room = item_weight(fixture(), axe);
+        app.world_mut()
+            .entity_mut(player)
+            .insert(Inventory::new().with_max_weight(room));
+        hold(&mut app, axe);
+        assert_eq!(click(&mut app, EVERY), [(0, Hit)]);
+        let once = damage(&mut app, STONE);
+        for _ in 0..4 {
+            pass(&mut app, 8.0);
+            assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
+            assert_eq!(damage(&mut app, STONE), once);
+        }
     }
 
     #[test]

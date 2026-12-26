@@ -678,13 +678,15 @@ impl Chunk {
         }
     }
 
-    /// Forgets the damage that has mended by `clock`, if there's room to
-    /// save: called as damage is added, it looks through what's kept only
-    /// each time that has doubled, so it stays cheap however much there is.
-    pub fn forget_mended(&mut self, clock: &MendClock) {
-        if self.damage.len() == self.damage.capacity() {
+    /// [`Self::set_damage_at`], which first forgets the damage that has
+    /// mended by `clock` if there's no room for another block's, so what's
+    /// kept doesn't grow for good.
+    pub fn damage(&mut self, pos: IVec3, damage: [PartDamage; 2], clock: &MendClock) {
+        let full = self.damage.len() == self.damage.capacity();
+        if full && !self.damage.contains_key(&(Self::index_of(pos) as u16)) {
             (self.damage).retain(|_, damage| clock.damage(*damage) != [0; 2]);
         }
+        self.set_damage_at(pos, damage);
     }
 
     /// Every voxel whose block is damaged at `clock`, by index, and how

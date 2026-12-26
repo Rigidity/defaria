@@ -19,7 +19,7 @@
   ],
   // Half rock, half ore: iron ore is harder to mine than plain stone.
   hardness: { materials: { rock: 1, ore: 1 } },
-  // Mined and mended as its rock is, whatever ore's in it.
+  // Mined as its rock is, whatever ore's in it.
   made_of: "{rock}",
   weight: { materials: { rock: 1 } },
   category: "natural",

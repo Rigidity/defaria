@@ -17,6 +17,7 @@ use crate::{
 use defaria_core::{
     block_entity::Value as Plain,
     content::{BlockState, ItemState, load::order},
+    day::WorldTime,
     effect::{BlockEffect, BlockEffectKind},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
@@ -334,6 +335,27 @@ fn a_script_can_keep_a_tree_up() {
         seen.effects,
         [hit, blocked, blocked].map(|kind| (TARGET, kind))
     );
+}
+
+/// A log of a tree that's kept up doesn't mend while it's still being hit.
+#[test]
+fn hits_on_a_tree_kept_up_put_mending_off() {
+    let (mut app, player) = app("stays", "iron");
+    chop(&mut app, player, 1);
+    let damage = |app: &mut App| {
+        (app.world_mut())
+            .run_system_once(|voxels: Voxels| voxels.damage(TARGET))
+            .unwrap()
+    };
+    let once = damage(&mut app);
+    assert!(once[0] > 0);
+    for _ in 0..4 {
+        app.world_mut().resource_mut::<WorldTime>().ticks += 8 * 20;
+        assert_eq!(chop(&mut app, player, 1), [0; 0]);
+        assert_eq!(damage(&mut app), once);
+    }
+    app.world_mut().resource_mut::<WorldTime>().ticks += 20 * 20;
+    assert!(damage(&mut app)[0] < once[0], "left alone, it mends");
 }
 
 /// A main script has a say over any mod's trees.

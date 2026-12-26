@@ -669,11 +669,7 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
             None => [low, 0],
         };
         if !chunk.at(pos).is_air() {
-            let damage = damage.map(|share| match share {
-                0 => PartDamage::default(),
-                share => PartDamage { share, mends_from },
-            });
-            chunk.set_damage_at(pos, damage);
+            chunk.set_damage_at(pos, damage.map(|share| PartDamage::new(share, mends_from)));
         }
     }
     if !reader.is_done() {
@@ -1070,10 +1066,7 @@ mod tests {
     /// the planet's delay from then.
     fn saved_damage(damage: Damage) -> [PartDamage; 2] {
         let mends_from = fixture().mending().unwrap().delay;
-        damage.map(|share| match share {
-            0 => PartDamage::default(),
-            share => PartDamage { share, mends_from },
-        })
+        damage.map(|share| PartDamage::new(share, mends_from))
     }
 
     /// A chunk is saved with what's left of its damage by then, and that

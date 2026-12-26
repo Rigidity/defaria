@@ -1539,11 +1539,11 @@ Which tool a block needs comes from what it's made of:
   needs one, though the rock needs only level 0.
 - A block whose hardness is a number has no main material. **`made_of`**
   names one: it gives the block its tool, and its [sounds](#sounds) where
-  it names none. It can also name another
-  than the mix's main one, `{property}` for that property's material, or
-  `#tag` for any material with the tag, where a block doesn't keep which it
-  was made with: a crate made of any wood is `made_of: "#wood"`. Those must
-  all need the same kind of tool.
+  it names none. It can also name another than the mix's main one,
+  `{property}` for that property's material, or `#tag` for any material
+  with the tag, where a block doesn't keep which it was made with: a crate
+  made of any wood is `made_of: "#wood"`. Those must all need the same kind
+  of tool.
 - **`tool`** on the block is over all that: its `kind`, its `level` or
   both. `kind: "hand"` makes a block break by hand whatever it's made of.
 
@@ -1604,9 +1604,9 @@ On a planet without `mending`, damage lasts until the block breaks.
 Mining steadily never loses anything to it. The delay counts from when the
 player who hit the block could hit again: later for a tool with a long
 `interval`, or one that [overheats](#tools-that-heat-up) and has to vent.
-A hit that would break the block, if the player had room for what it gives,
-puts mending off as well. One with something that can't damage the block
-doesn't. With several players on a block, the last of these to be up counts.
+A hit that would break the block, but for the player having no room for what
+it gives or a script keeping its tree up, puts mending off as well. One with
+something that can't damage the block doesn't. With several players on a block, the last of these to be up counts.
 
 Blocks mend by the world's time, so they go on while their chunk isn't
 loaded, or while everyone's on another planet, and stop while the game is
