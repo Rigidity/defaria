@@ -1446,6 +1446,10 @@ mod tests {
             assert_eq!(editor.open.as_ref(), Some(&file));
             if kind == DefKind::Recipes {
                 assert!(editor.status.as_deref().unwrap().contains("Clear hidden"));
+                assert_eq!(
+                    editor.docs[&file].value.as_ref().unwrap().get("hidden"),
+                    Some(&Json::Bool(true))
+                );
             }
             assert!(!editor.any_dirty());
             let errors = crate::check::check(&editor.project, &[]);
@@ -1514,6 +1518,12 @@ mod tests {
             other.join("images/Export.png"),
         )
         .unwrap();
+        editor
+            .create("another", DefKind::Textures, "stone")
+            .unwrap();
+        editor.create("another", DefKind::Models, "cube").unwrap();
+        editor.create("another", DefKind::Blocks, "stone").unwrap();
+        assert!(editor.create("demo", DefKind::Features, "example").is_err());
         assert!(editor.create("demo", DefKind::Textures, "example").is_err());
         fs::write(
             root.join("demo").join(MANIFEST),
@@ -1525,9 +1535,47 @@ mod tests {
             .create("demo", DefKind::Textures, "borrowed")
             .unwrap();
         assert!(editor.docs[&file].text().contains("another:outside"));
+        let feature = editor.create("demo", DefKind::Features, "example").unwrap();
+        assert!(editor.docs[&feature].text().contains("another:stone"));
         editor.create_image("demo", "mine", 1).unwrap();
         let file = editor.create("demo", DefKind::Textures, "own").unwrap();
         assert!(editor.docs[&file].text().contains("mine"));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_recipe_does_not_depend_on_another_mod_patching_in_an_item() {
+        let root = scratch("patched-item");
+        let mut editor = Editor::new(Project::scan(&root));
+        editor.create_image("demo", "surface", 1).unwrap();
+        editor.create("demo", DefKind::Textures, "surface").unwrap();
+        editor.create("demo", DefKind::Models, "cube").unwrap();
+        let block = editor.create("demo", DefKind::Blocks, "stone").unwrap();
+        editor.set(&parse_path("item"), Json::Bool(false)).unwrap();
+        editor.save(&block).unwrap();
+        let patcher = root.join("patcher");
+        fs::create_dir_all(patcher.join("patches/demo/blocks")).unwrap();
+        fs::write(
+            patcher.join(MANIFEST),
+            "{id:'patcher',name:'Patcher',dependencies:['demo']}",
+        )
+        .unwrap();
+        fs::write(
+            patcher.join("patches/demo/blocks/stone.json5"),
+            "{item:true}",
+        )
+        .unwrap();
+        editor.rescan();
+        assert!(
+            crate::check::load(&editor.project, &[])
+                .items
+                .iter()
+                .any(|i| i.id == "demo:stone")
+        );
+        assert!(editor.create("demo", DefKind::Recipes, "example").is_err());
+        editor.create("demo", DefKind::Items, "real").unwrap();
+        let file = editor.create("demo", DefKind::Recipes, "example").unwrap();
+        assert!(editor.docs[&file].text().contains("real"));
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 

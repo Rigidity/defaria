@@ -23,7 +23,30 @@ pub fn starter(project: &Project, file: &FileRef, kind: DefKind) -> Result<Strin
         .ok_or_else(|| {
             format!("Fix this mod's manifest or missing dependencies before adding {file}")
         })?;
-    let value = definition(&content, &source.manifest, kind, file.name())?;
+    // A third mod can patch a block to give it an item. Don't make a
+    // recipe depend on that patch just because the item has a local id.
+    // Sources are in dependency order, so one backwards pass suffices.
+    let mut needed = std::collections::BTreeSet::from([source.manifest.id.as_str()]);
+    for other in content.sources.iter().rev() {
+        if needed.contains(other.manifest.id.as_str()) {
+            needed.extend(other.manifest.dependencies.iter().map(String::as_str));
+        }
+    }
+    let isolated;
+    let candidates = if needed.len() == content.sources.len() {
+        &content
+    } else {
+        let mods = content
+            .sources
+            .iter()
+            .filter(|m| needed.contains(m.manifest.id.as_str()))
+            .map(|m| m.files.clone())
+            .collect();
+        isolated = std::panic::catch_unwind(|| Content::from_mods(mods))
+            .map_err(|_| "Could not load this mod with its dependencies")?;
+        &isolated
+    };
+    let value = definition(candidates, &source.manifest, kind, file.name())?;
     let text = write::to_json5(&value);
     let proposed = check::load_caught(project, &[(file.clone(), text.clone())], &[]);
     if let Some(error) = proposed.errors.iter().find(|e| !content.errors.contains(e)) {
