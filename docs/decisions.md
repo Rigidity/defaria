@@ -1152,15 +1152,16 @@ light itself drawn where it is. A light that's new, changed its levels or
 jumped, or that a chunk changed around, is waited for in the frame, so
 nothing it should light is dark for one.
 
-**What's wrong with it.** Every chunk change near a light (water flowing,
-say) spreads it again within the frame, and while any light moves every
-light's box is uploaded each frame, so many lights near flowing water
-still cost. A light still changes all at once in one place: crossing a
-block's edge right beside a gap that's open only diagonally, what's
-through the gap gets up to a level more or less. The detour is one a voxel, so the edge of a
+**What's wrong with it.** Every chunk change near a light (water
+flowing, say) spreads it again within the frame, and while any light
+moves every light's box is uploaded each frame, so many lights near
+flowing water still cost. A light still changes all at once in rare
+places: passing within a block of the corner of a lone block or a gap
+that's open only diagonally, what's behind it gets up to a level more or
+less, a few under water. The detour is one a voxel, so the edge of a
 shadow is as blocky as block light's, smoothed only across a face. Faces
-turned away from a light get none of it, unlike block light, which lights
-every face of a voxel it reaches. Lights past the nearest
+turned away from a light get none of it, unlike block light, which
+lights every face of a voxel it reaches. Lights past the nearest
 `MAX_DYNAMIC_LIGHTS` aren't drawn at all.
 
 **What should replace it.** Spreading only the part of the box a chunk
