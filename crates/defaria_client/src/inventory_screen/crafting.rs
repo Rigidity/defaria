@@ -39,7 +39,7 @@ use bevy::{
 
 use super::{
     list::{ListFilter, ListSystems},
-    recipe_details::{PickedRecipe, needs, recipe_details},
+    recipe_details::{PickedRecipe, needs, recipe_details, way_names},
     screen::InventoryScreen,
 };
 use crate::{
@@ -624,6 +624,30 @@ pub fn seconds(ticks: u32) -> String {
     }
 }
 
+/// Whether the player can make `recipe`, with what's made first.
+pub fn can_make(content: &Content, inventory: &Inventory, recipe: &Recipe, known: Known) -> bool {
+    let have = craftable_items(inventory);
+    status(content, inventory, &have, recipe, known) != Craftable::No
+}
+
+/// What the ways to make what `recipe` does that the player can, now that
+/// they can't make it, are called.
+fn other_ways(
+    content: &Content,
+    inventory: &Inventory,
+    recipe: &Recipe,
+    known: Known,
+) -> Vec<String> {
+    let Some(recipe) = content.recipe(&recipe.id) else {
+        return Vec::new();
+    };
+    let ways = hand_ways(content, inventory, recipe, known);
+    (ways.iter().zip(way_names(content, &ways)))
+        .filter(|(way, _)| can_make(content, inventory, way, known))
+        .map(|(_, name)| name)
+        .collect()
+}
+
 /// How many of `recipe` the player can make, with what's made first, up to
 /// [`MAX_REQUEST`]; a repair, at most once for each worn tool it mends.
 pub fn most(
@@ -677,6 +701,10 @@ pub fn describe(
                 .collect();
             format!("Missing {}", missing.join(", "))
         });
+        let others = other_ways(content, inventory, recipe, known);
+        if !others.is_empty() {
+            lines.push(format!("Can be made another way: {}", others.join(", ")));
+        }
         if !picked {
             lines.push("Click to see what it takes".to_owned());
         }
@@ -1343,7 +1371,17 @@ mod tests {
         let mut inventory = Inventory::new();
         let lamp = content.default_item("fixture:lamp").unwrap();
         inventory.add(&content, ItemStack::new(lamp, 1));
-        let both = ["test:a", "test:b"].map(str::to_owned).into();
+        let both: std::collections::BTreeSet<String> =
+            ["test:a", "test:b"].map(str::to_owned).into();
+        // The one that can't be made says the other can.
+        let says = |recipe: &str, inventory: &Inventory| {
+            let recipe = content.recipe(recipe).unwrap();
+            describe(&content, inventory, recipe, Known::Only(&both), true)
+        };
+        let other = "Can be made another way: Lamp";
+        assert!(says("test:a", &inventory).contains(other));
+        assert!(!says("test:b", &inventory).contains("another way"));
+        assert!(!says("test:a", &Inventory::new()).contains("another way"));
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(content)

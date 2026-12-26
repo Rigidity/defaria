@@ -8,7 +8,7 @@ use defaria_client::inventory_screen::{
     crafting::{CraftQueue, QueueSlot, RecipeEntry, ShowButton, ShowRecipes},
     recipe_details::{MakeButton, PickedRecipe, WayButton},
 };
-use defaria_client::ui::Prominent;
+use defaria_client::ui::{Faded, Prominent};
 use defaria_core::{
     content::{Content, ItemState},
     hotbar::Hotbar,
@@ -262,4 +262,15 @@ fn a_button_picks_another_way_to_make_it() {
     run_more(&mut app, "wait 90");
     let made = inventory(&mut app).count(planks) - before;
     assert_eq!(made, 6, "split, not sawn");
+    // A way there's nothing left for is dim, and may still be picked.
+    let faded = |app: &mut App| -> Vec<bool> {
+        let mut ways = app.world_mut().query::<(&WayButton, Has<Faded>)>();
+        ways.iter(app.world()).map(|(_, faded)| faded).collect()
+    };
+    assert_eq!(faded(&mut app), [false, false]);
+    let server = crate::headless::server(&mut app);
+    let mut players = server.query_filtered::<&mut Inventory, With<defaria_core::player::Player>>();
+    *players.single_mut(server).unwrap() = Inventory::new();
+    run_more(&mut app, "wait 5");
+    assert_eq!(faded(&mut app), [true, true]);
 }

@@ -249,21 +249,23 @@ fn gives_text(content: &Content, recipe: &Recipe) -> String {
     gives.join(", ")
 }
 
-/// Fills new lists, and again when what the player knows changes.
+/// Fills new lists, and again when what the player knows changes: what was
+/// there stays in its order then, and what's new comes after.
 fn list_makes(
     mut commands: Commands,
     theme: Res<UiTheme>,
     content: Res<Content>,
     known: Res<KnownByServer>,
     player: Option<Single<(&Inventory, Option<Ref<GameMode>>), With<LocalPlayer>>>,
-    lists: Query<(Entity, Ref<MakesList>)>,
+    lists: Query<(Entity, Ref<MakesList>, Option<&Children>)>,
+    shown: Query<&MakesRow>,
 ) {
     let Some((inventory, mode)) = player.map(Single::into_inner) else {
         return;
     };
     let mode_changed = mode.as_ref().is_some_and(|mode| mode.is_changed());
     let changed = known.is_changed() || content.is_changed() || mode_changed;
-    for (entity, list) in &lists {
+    for (entity, list, children) in &lists {
         if !(list.is_added() || changed) {
             continue;
         }
@@ -273,8 +275,17 @@ fn list_makes(
             continue;
         };
         let mut rows = makes(&content, machine, known);
-        rows.sort_by_key(|row| {
-            !(row.iter().flatten()).any(|recipe| enough(&content, &have, recipe) > 0)
+        let before: Vec<&MakesRow> = (children.into_iter().flatten())
+            .filter_map(|&row| shown.get(row).ok())
+            .collect();
+        rows.sort_by_cached_key(|row| {
+            let mut recipes = row.iter().flatten();
+            let place = (before.iter()).position(|was| {
+                was.recipes()
+                    .any(|id| row.iter().flatten().any(|r| r.id == *id))
+            });
+            let enough = recipes.any(|recipe| enough(&content, &have, recipe) > 0);
+            (place.unwrap_or(before.len()), !enough)
         });
         commands
             .entity(entity)
@@ -485,8 +496,8 @@ fn show_enough(
     }
 }
 
-/// Scrolls the list to what the machine's making, as it starts on it (or as
-/// the list opens or is filled again): from then on it's the player's to
+/// Scrolls the list to what the machine's making, as it starts on it or as
+/// the list opens: from then on it's the player's to
 /// scroll, through the next of the same, until it's been [`IDLE`].
 fn scroll_to_the_running(
     mut commands: Commands,
@@ -494,7 +505,7 @@ fn scroll_to_the_running(
     screen: Option<Single<&MachineScreen>>,
     machines: Query<&RecipeProgress>,
     rows: Query<(Entity, &MakesRow, &ChildOf)>,
-    mut last: Local<Option<Entity>>,
+    mut last: Local<Option<(Entity, String)>>,
     mut idle: Local<f32>,
 ) {
     let progress = screen.and_then(|screen| machines.get(screen.machine).ok());
@@ -509,11 +520,16 @@ fn scroll_to_the_running(
     let running = rows
         .iter()
         .find(|(_, row, _)| row.recipes().any(|id| id == recipe));
-    if let Some((row, _, list)) = running
-        && *last != Some(row)
-    {
-        *last = Some(row);
-        commands.entity(list.parent()).insert(ShowChild(row));
+    let Some((entity, row, list)) = running else {
+        return;
+    };
+    // By the recipe, as the rows are others once the list is filled again.
+    let same = (last.as_ref()).is_some_and(|(shown_in, before)| {
+        *shown_in == list.parent() && row.recipes().any(|id| id == before)
+    });
+    if !same {
+        *last = Some((list.parent(), recipe.clone()));
+        commands.entity(list.parent()).insert(ShowChild(entity));
     }
 }
 

@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use defaria_client::machine_screen::*;
 use defaria_client::{
     frame::LEFT_COLUMNS,
-    inventory_screen::{carried::ItemButton, list::ListEntry},
+    inventory_screen::{carried::ItemButton, crafting::KnownByServer, list::ListEntry},
     machine_screen::{
         makes::{MakesList, MakesRow},
         moving::TakeButton,
@@ -1701,6 +1701,34 @@ fn the_list_scrolls_to_what_is_being_made() {
         &format!("cursor {} {}\nscroll 30\nwait 10", at.x, at.y),
     );
     assert!(!shows(&find(&mut app, Some(&recipe))), "scrolled away");
+    // Nor does something arriving that there's enough for now move it, or
+    // the rows, not even when the list is filled again.
+    let order = |app: &mut App| -> Vec<Vec<Vec<String>>> {
+        let world = app.world_mut();
+        let mut lists = world.query_filtered::<&Children, With<MakesList>>();
+        let rows = lists.single(world).unwrap().iter();
+        rows.map(|row| world.get::<MakesRow>(row).unwrap().ways.clone())
+            .collect()
+    };
+    let before = order(&mut app);
+    assert!(before.len() > 1);
+    run_more(&mut app, &format!("give {item} {two}\nwait 5"));
+    let enough = |app: &mut App| {
+        let mut rows = app.world_mut().query::<&MakesRow>();
+        let row = (rows.iter(app.world())).find(|row| row.recipes().any(|id| *id == recipe));
+        row.unwrap().enough
+    };
+    assert!(enough(&mut app) > 0);
+    for refilled in [false, true] {
+        if refilled {
+            app.world_mut()
+                .resource_mut::<KnownByServer>()
+                .set_changed();
+            run_more(&mut app, "wait 5");
+        }
+        assert_eq!(order(&mut app), before, "refilled: {refilled}");
+        assert!(!shows(&find(&mut app, Some(&recipe))), "still there");
+    }
     // The next of the same leaves it there.
     for _ in 0..200 {
         if output(&app).0 > 0 {

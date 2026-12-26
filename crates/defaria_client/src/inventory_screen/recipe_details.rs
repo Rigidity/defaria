@@ -5,7 +5,7 @@
 //!
 //! When the player knows other recipes for the same item, a button for each
 //! picks it, named by what sets it apart ([`WayButton`]): there's one torch,
-//! made with leaves or with charcoal.
+//! made with leaves or with charcoal. Those that can't be made now are dim.
 //!
 //! It's the same height whatever's picked, so nothing around it moves; a
 //! recipe that takes more than fits scrolls. The pick is remembered while
@@ -17,7 +17,7 @@ use bevy::{prelude::*, ui::InteractionDisabled, ui_widgets::Activate};
 
 use super::{
     crafting::{
-        CRAFT_BATCH, KnownByServer, UNIQUE_BATCH, hand_ways, made_text, most, seconds,
+        CRAFT_BATCH, KnownByServer, UNIQUE_BATCH, can_make, hand_ways, made_text, most, seconds,
         unique_output,
     },
     list::ListSystems,
@@ -27,7 +27,10 @@ use crate::{
     frame::dim_label,
     net::ToServer,
     session::GameState,
-    ui::{ItemIcon, Prominent, UiTheme, button, screen::CloseScreens, scroll_panel, set_prominent},
+    ui::{
+        Faded, ItemIcon, Prominent, UiTheme, button, screen::CloseScreens, scroll_panel,
+        set_prominent,
+    },
 };
 use defaria_core::{
     content::{Content, ItemState, Recipe, RecipeInput},
@@ -611,6 +614,7 @@ fn show_ways(
     picked: Res<PickedRecipe>,
     player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
     mut rows: Query<(Entity, &mut WayRow, &mut Node)>,
+    buttons: Query<(Entity, &WayButton, Has<Faded>)>,
 ) {
     let Some(inventory) = player else {
         return;
@@ -634,7 +638,23 @@ fn show_ways(
         } else {
             Vec::new()
         };
+        // Those that can't be made now are dim.
+        let faded = |id: &str| {
+            (content.recipe(id))
+                .is_some_and(|way| !can_make(&content, &inventory, way, known.known()))
+        };
         if row.0 == wanted {
+            for (button, WayButton(id), was) in &buttons {
+                match (faded(id), was) {
+                    (true, false) => {
+                        commands.entity(button).insert(Faded);
+                    }
+                    (false, true) => {
+                        commands.entity(button).remove::<Faded>();
+                    }
+                    _ => {}
+                }
+            }
             continue;
         }
         node.display = if wanted.is_empty() {
@@ -650,7 +670,10 @@ fn show_ways(
                     row.spawn(dim_label(&theme, "Ways to make it:"));
                 }
                 for (id, name) in &wanted {
-                    row.spawn((WayButton(id.clone()), button(&theme, name.clone())));
+                    let mut way = row.spawn((WayButton(id.clone()), button(&theme, name.clone())));
+                    if faded(id) {
+                        way.insert(Faded);
+                    }
                 }
             });
         row.0 = wanted;

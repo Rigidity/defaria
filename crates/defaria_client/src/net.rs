@@ -18,6 +18,7 @@ use bevy::{platform::collections::HashSet, prelude::*};
 
 use crate::session::GameState;
 use defaria_core::{
+    game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar, SlotEdit},
     mining::Mining,
     net::{ClientLink, ClientMessage, PlayerState, ServerMessage},
@@ -314,7 +315,15 @@ fn apply_state(
         hand,
         game_mode,
     } = state;
-    commands.entity(entity).insert((inventory, game_mode));
+    commands.entity(entity).insert(inventory);
+    // Only a change of it is one: menus list everything again for it.
+    commands.queue(move |world: &mut World| {
+        if world.get::<GameMode>(entity) != Some(&game_mode)
+            && let Ok(mut player) = world.get_entity_mut(entity)
+        {
+            player.insert(game_mode);
+        }
+    });
     match (hotbar, active) {
         (Some(mut hotbar), Some(mut active)) => {
             // Its newest change is on its way, or about to be sent.
@@ -454,7 +463,6 @@ mod tests {
     use bevy::math::DVec3;
     use defaria_core::{
         content::{ItemState, fixture},
-        game_mode::GameMode,
         inventory::{Inventory, ItemStack},
         light::ChunkLight,
         net::{ServerLink, link},
