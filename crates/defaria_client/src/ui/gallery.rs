@@ -1,5 +1,6 @@
 //! A screen showing every widget, for working on how they look and
-//! behave: F10 opens and closes it. Only in dev builds.
+//! behave: a scenario's `gallery` opens it ([`OpenGallery`]). Only in dev
+//! builds.
 //!
 //! A button counts its clicks into the line under the widgets, and the
 //! text field echoes what's typed there, so a scenario can see both work.
@@ -12,7 +13,6 @@ use bevy::{
 
 use super::{
     ItemSlot, UiScreen, UiTheme, button, item_slot, plain_button, slider, text_field, toggle,
-    typing,
 };
 use defaria_core::content::Content;
 
@@ -20,8 +20,7 @@ pub struct GalleryPlugin;
 
 impl Plugin for GalleryPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<Gallery>()
-            .add_systems(Update, toggle_gallery.run_if(not(typing)));
+        app.register_type::<Gallery>().add_observer(open_gallery);
     }
 }
 
@@ -35,20 +34,18 @@ pub struct Gallery;
 #[derive(Component, Debug, Clone, Copy)]
 struct Report;
 
-fn toggle_gallery(
+/// Opens the gallery, if no screen is open.
+#[derive(Event, Debug, Clone, Copy)]
+pub struct OpenGallery;
+
+fn open_gallery(
+    _: On<OpenGallery>,
     mut commands: Commands,
-    keys: Res<ButtonInput<KeyCode>>,
-    galleries: Query<Entity, With<Gallery>>,
     screens: Query<(), With<UiScreen>>,
     theme: Res<UiTheme>,
     content: Res<Content>,
 ) {
-    if !keys.just_pressed(KeyCode::F10) {
-        return;
-    }
-    if let Some(gallery) = galleries.iter().next() {
-        commands.entity(gallery).try_despawn();
-    } else if screens.is_empty() {
+    if screens.is_empty() {
         spawn_gallery(&mut commands, &theme, &content);
     }
 }

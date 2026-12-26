@@ -240,7 +240,7 @@ changes.
    dense, how many are drawn or hidden behind terrain, and the
    distant land's tiles, meshes and vertices) and `sounds`
    (the sounds that would have played since the last `sounds`: headless
-   runs play none) and `lookups` (time reading every voxel in a box of at
+   runs play none) and `gallery` (open the widget gallery) and `lookups` (time reading every voxel in a box of at
    most 256³ by world position, through a `ChunkReader` and a chunk at a time) and `random-ticks` (pick more
    voxels a chunk for random ticks, so scripted blocks grow or spread
    quickly enough to watch) and `joined` (wait until joining a server is
@@ -452,11 +452,12 @@ goes, or rebuild what's cached from it when it changes.
 
 ## Conventions
 
-- The game must be playable without function keys (many laptop keyboards
-  need Fn for them): bind gameplay actions to letters, digits and the like
-  (C switches creative and survival, E opens the inventory). F-keys are
-  only for developer tools, such as the widget gallery (F10, dev builds)
-  and the frame profiler (F9, and F8 to save what it recorded).
+- The game never uses function keys (F1 and up) for anything, developer
+  tools included. Bind gameplay actions to letters, digits and the like
+  (C switches creative and survival, E opens the inventory). Open a
+  developer tool from the settings, as the frame profiler is, or with a
+  command-line flag or a scenario's command, as the widget gallery is
+  (`gallery`).
   Gameplay reads its keys and buttons through `input::actions::Actions`
   (`actions.just_pressed(Action::Inventory)`), never `ButtonInput`
   directly, so the player can rebind them on the Controls screen
@@ -770,8 +771,8 @@ relative path.
   condition gameplay input runs under), the pointer (Bevy's picking),
   scrolling, the pixel font, buttons, text fields (and the `typing` run
   condition), item icons, item slots, bars and tooltips. Build new UI from these,
-  in the feature's own module. F10 opens a gallery of the widgets in dev
-  builds (`crates/defaria_client/src/ui/gallery.rs`), for working on how they look.
+  in the feature's own module. A scenario's `gallery` opens a gallery of the
+  widgets in dev builds (`crates/defaria_client/src/ui/gallery.rs`), for working on how they look.
   `ui/scale.rs` sizes it all to the window (`UiScale`), so lay screens out
   in at least 1280×720 of the UI's pixels, and turn window positions into
   the UI's before comparing them (`UiPointer::position` does).
@@ -920,8 +921,10 @@ relative path.
   isn't what its crate's others are a line there. Work handed to a thread
   pool isn't a system: time it with `profile::task`, or `profile::part` if a
   client's system waits for it.
+  It's held while the player's in a menu (`profile::hold`), so saving it
+  from the Settings screen saves what was played.
   `crates/defaria_client/src/profiler.rs` is what's shown (`view.rs`,
-  `graph.rs`), its keys, and the GPU's time (`gpu.rs`).
+  `graph.rs`), saving it, and the GPU's time (`gpu.rs`).
 - The map: `crates/defaria_client/src/map.rs` (and `map/`), the client's
   own, made from the chunks it's sent: `explore.rs` works out the columns
   near the player as their chunks come and change, `surface.rs` what's

@@ -56,6 +56,8 @@ pub enum Command {
     Memory,
     /// Print the sounds played since the last `sounds`.
     Sounds,
+    /// Open the widget gallery.
+    Gallery,
     Lookups {
         min: IVec3,
         max: IVec3,
@@ -289,6 +291,10 @@ fn parse_line(line: &str, commands: &mut Vec<Command>) -> Result<(), String> {
             expect(0)?;
             commands.push(Command::Sounds);
         }
+        "gallery" => {
+            expect(0)?;
+            commands.push(Command::Gallery);
+        }
         "reload-mods" => {
             expect(0)?;
             commands.push(Command::ReloadMods);
@@ -462,6 +468,7 @@ mod tests {
              time set noon\n\
              memory\n\
              sounds\n\
+             gallery\n\
              reload-mods\n\
              player-light 15 14 12\n\
              player-light off\n\
@@ -514,6 +521,7 @@ mod tests {
                 server("time set noon"),
                 Command::Memory,
                 Command::Sounds,
+                Command::Gallery,
                 Command::ReloadMods,
                 Command::PlayerLight(Some(Vec3::new(15.0, 14.0, 12.0))),
                 Command::PlayerLight(None),

@@ -434,6 +434,7 @@ fn run_script(
             Command::Camera { .. }
             | Command::Lookups { .. }
             | Command::ReloadMods
+            | Command::Gallery
             | Command::PlayerLight(_)
             | Command::Light(_)
             | Command::DistantLand(_) => runner.world_commands.push(command),

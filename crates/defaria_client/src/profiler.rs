@@ -3,10 +3,12 @@
 //! slowest of them and what each went on, and the same for the server's
 //! ticks, which run on a thread of their own in single player.
 //!
-//! [`SHOW_KEY`] shows and hides it, as does its setting. Only while it's
-//! shown is anything timed (`defaria_core::profile`), and it's there to be
-//! handed over: [`SAVE_KEY`] saves the last minute to a file in the data
-//! folder's `profiles/` ([`recording`]).
+//! Its setting shows and hides it. Only while it's shown is anything timed
+//! (`defaria_core::profile`), and it's there to be handed over: the button
+//! beside the setting ([`SaveButton`]) saves the last minute to a file in
+//! the data folder's `profiles/` ([`recording`]). That's the last minute of
+//! playing: what's recorded is held while a menu's open, so that going there
+//! to save it loses nothing.
 
 mod gpu;
 mod graph;
@@ -18,10 +20,17 @@ use bevy::{
     prelude::*,
     tasks::{IoTaskPool, Task, futures::check_ready},
     time::TimeSystems,
+    ui::InteractionDisabled,
+    ui_widgets::Activate,
     window::PrimaryWindow,
 };
 
-use crate::{notice::NoticeQueue, settings::PlayerSettings};
+use crate::{
+    pause::{NotePaused, Paused},
+    session::GameState,
+    settings::PlayerSettings,
+    ui::{UiTheme, button},
+};
 use defaria_core::{
     profile::{self, Counts, recording},
     save::DataFolder,
@@ -32,11 +41,6 @@ use defaria_core::{
 pub use graph::COLUMNS;
 pub use view::{Graph, ProfilerPanel};
 
-/// Shows and hides the profiler. A function key, as it's a tool rather
-/// than something played with, so it can't be rebound.
-pub const SHOW_KEY: KeyCode = KeyCode::F9;
-/// Saves what it has recorded, while it's shown.
-pub const SAVE_KEY: KeyCode = KeyCode::F8;
 /// Where recordings go, in the data folder.
 pub const RECORDINGS: &str = "profiles";
 
@@ -48,24 +52,25 @@ impl Plugin for ProfilerPlugin {
             First,
             begin_frame.before(TimeSystems).run_if(profile::is_on),
         )
+        .register_type::<SaveButton>()
+        .add_observer(save_recording)
         .add_systems(
             Update,
             (
-                show_or_hide.run_if(resource_exists::<ButtonInput<KeyCode>>),
                 record_while_shown,
-                save_recording
-                    .run_if(profile::is_on)
-                    .run_if(resource_exists::<ButtonInput<KeyCode>>),
                 say_its_saved.run_if(resource_exists::<Saving>),
+                enable_saving.run_if(any_with_component::<SaveButton>),
             )
-                .chain(),
+                .chain()
+                // Held from the frame a menu opens in.
+                .after(NotePaused),
         )
         .add_plugins((view::ViewPlugin, gpu::GpuTimePlugin));
     }
 }
 
-/// Records whether the profiler's shown or not, for a headless run that
-/// reports frames.
+/// Records whether the profiler's shown or not, in menus too, for a headless
+/// run that reports frames.
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct AlwaysRecord;
 
@@ -74,18 +79,22 @@ fn begin_frame(_: &mut World) {
     profile::mark_frame();
 }
 
-fn show_or_hide(keys: Res<ButtonInput<KeyCode>>, mut settings: ResMut<PlayerSettings>) {
-    if keys.just_pressed(SHOW_KEY) {
-        settings.0.show_profiler ^= true;
-    }
-}
-
-fn record_while_shown(settings: Res<PlayerSettings>, always: Option<Res<AlwaysRecord>>) {
+fn record_while_shown(
+    settings: Res<PlayerSettings>,
+    always: Option<Res<AlwaysRecord>>,
+    paused: Option<Res<Paused>>,
+    state: Option<Res<State<GameState>>>,
+) {
     let on = settings.0.show_profiler || always.is_some();
     // Not in the frame the settings are saved for it, which would head the
     // list of the slowest.
     if on != profile::is_on() && !(on && settings.is_changed()) {
         profile::set_on(on);
+    }
+    if profile::is_on() {
+        let playing = state.is_none_or(|state| *state.get() == GameState::Playing);
+        let in_a_menu = paused.is_some_and(|paused| paused.0) || !playing;
+        profile::hold(in_a_menu && always.is_none());
     }
 }
 
@@ -93,9 +102,40 @@ fn record_while_shown(settings: Res<PlayerSettings>, always: Option<Res<AlwaysRe
 #[derive(Resource)]
 struct Saving(Task<io::Result<String>>);
 
-fn save_recording(
+/// The button that saves what's recorded, on the Settings screen.
+#[derive(Component, Reflect, Debug, Clone, Copy)]
+#[reflect(Component)]
+pub struct SaveButton;
+
+/// Where it says where that went.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct SavedText;
+
+pub fn save_button(theme: &UiTheme) -> impl Bundle {
+    let label = "Save the last minute";
+    (Name::new(label), SaveButton, button(theme, label))
+}
+
+/// There has to be something to save, and one's saved at a time.
+fn enable_saving(
     mut commands: Commands,
-    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Query<(Entity, Has<InteractionDisabled>), With<SaveButton>>,
+    saving: Option<Res<Saving>>,
+) {
+    let disable = saving.is_some() || profile::history().frames.is_empty();
+    for (button, disabled) in &buttons {
+        if disable && !disabled {
+            commands.entity(button).insert(InteractionDisabled);
+        } else if !disable && disabled {
+            commands.entity(button).remove::<InteractionDisabled>();
+        }
+    }
+}
+
+fn save_recording(
+    pressed: On<Activate>,
+    mut commands: Commands,
+    buttons: Query<(), With<SaveButton>>,
     folder: Option<Res<DataFolder>>,
     saving: Option<Res<Saving>>,
     counted: Counted,
@@ -103,7 +143,7 @@ fn save_recording(
     let Some(folder) = folder else {
         return;
     };
-    if !keys.just_pressed(SAVE_KEY) || saving.is_some() {
+    if !buttons.contains(pressed.entity) || saving.is_some() {
         return;
     }
     let counts = counted.counts();
@@ -120,24 +160,24 @@ fn save_recording(
 fn say_its_saved(
     mut commands: Commands,
     mut saving: ResMut<Saving>,
-    notices: Option<ResMut<NoticeQueue>>,
+    mut texts: Query<&mut Text, With<SavedText>>,
 ) {
     let Some(saved) = check_ready(&mut saving.0) else {
         return;
     };
     commands.remove_resource::<Saving>();
-    let (heading, title) = match saved {
+    let said = match saved {
         Ok(path) => {
             info!("saved the frame times to {path}");
-            ("Frame times saved", path)
+            format!("Saved to {path}")
         }
         Err(error) => {
             warn!("couldn't save the frame times: {error}");
-            ("Couldn't save the frame times", error.to_string())
+            format!("Couldn't save it: {error}")
         }
     };
-    if let Some(mut notices) = notices {
-        notices.push(heading, &title);
+    for mut text in &mut texts {
+        text.0.clone_from(&said);
     }
 }
 
@@ -209,67 +249,100 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<PlayerSettings>()
-            .init_resource::<NoticeQueue>()
+            .init_resource::<Paused>()
             .insert_resource(DataFolder(folder.to_owned()))
-            .init_resource::<ButtonInput<KeyCode>>()
             .add_plugins(ProfilerPlugin);
         app
     }
 
-    fn press(app: &mut App, key: KeyCode) {
-        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-        keys.press(key);
+    fn show(app: &mut App, on: bool) {
+        app.world_mut()
+            .resource_mut::<PlayerSettings>()
+            .0
+            .show_profiler = on;
         app.update();
-        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-        keys.release(key);
-        keys.clear();
+        assert!(!profile::is_on(), "not on in the frame its setting's saved");
+        app.update();
+        assert_eq!(profile::is_on(), on);
     }
 
-    fn finish_saving(app: &mut App) {
-        let started = std::time::Instant::now();
-        while app.world().contains_resource::<Saving>() {
-            assert!(started.elapsed().as_secs() < 20, "never saved");
-            app.update();
-        }
+    fn pause(app: &mut App, paused: bool) {
+        app.world_mut().resource_mut::<Paused>().0 = paused;
+        app.update();
     }
 
-    /// The key turns it, and the recording, on and off; saving writes a
-    /// file only while it's on, a new one each time, and says where.
+    fn numbers() -> Vec<u64> {
+        profile::catch_up();
+        (profile::history().frames.iter())
+            .map(|frame| frame.number)
+            .collect()
+    }
+
+    /// Its setting starts and stops the recording, which is held in a menu.
+    /// The button there saves it, once there's any, to a new file each time,
+    /// and it says where.
     #[test]
-    fn its_keys_show_it_and_save_a_recording() {
+    fn whats_played_is_saved_from_the_menu() {
         let folder = defaria_core::testing::temp_folder("profiler");
         let mut app = app(&folder);
         app.update();
         assert!(!profile::is_on());
-        press(&mut app, SAVE_KEY);
-        assert!(!app.world().contains_resource::<Saving>());
-
-        press(&mut app, SHOW_KEY);
-        assert!(!profile::is_on(), "not in the frame its setting's saved");
+        let button = app.world_mut().spawn(SaveButton).id();
+        let text = app.world_mut().spawn((SavedText, Text::default())).id();
+        let disabled = |app: &App| app.world().entity(button).contains::<InteractionDisabled>();
+        let save = |app: &mut App| {
+            app.world_mut().trigger(Activate { entity: button });
+            app.world_mut().flush();
+            let started = std::time::Instant::now();
+            while app.world().contains_resource::<Saving>() {
+                assert!(started.elapsed().as_secs() < 20, "never saved");
+                app.update();
+            }
+            app.world().get::<Text>(text).unwrap().0.clone()
+        };
         app.update();
-        assert!(profile::is_on());
-        assert!(app.world().resource::<PlayerSettings>().0.show_profiler);
-        for number in 1..=2 {
+        assert!(disabled(&app), "nothing's recorded");
+
+        // Turned on in the menu, it records once that's closed.
+        pause(&mut app, true);
+        show(&mut app, true);
+        app.update();
+        assert!(numbers().is_empty());
+        pause(&mut app, false);
+        for _ in 0..5 {
             app.update();
-            press(&mut app, SAVE_KEY);
-            finish_saving(&mut app);
-            let path = folder.join(format!("{RECORDINGS}/frames-{number}.json"));
-            let saved = std::fs::read_to_string(&path).unwrap();
-            assert!(saved.contains("\"all\":[["), "has frames: {saved}");
-            let notice = app.world().resource::<NoticeQueue>().0.back().cloned();
-            assert_eq!(notice.unwrap().title, path.display().to_string());
         }
+        pause(&mut app, true);
+        let played = numbers();
+        assert!((4..=5).contains(&played.len()), "{played:?}");
+        for number in 1..=2 {
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!(!disabled(&app));
+            let said = save(&mut app);
+            let path = folder.join(format!("{RECORDINGS}/frames-{number}.json"));
+            assert_eq!(said, format!("Saved to {}", path.display()));
+            let saved = std::fs::read_to_string(&path).unwrap();
+            // The first is the game's own frames; no server's here.
+            let all = saved.split_once("\"all\":[[").unwrap().1;
+            let all = all.split_once("]]").unwrap().0.split("],[").count();
+            assert_eq!(all, played.len(), "none of the menu's");
+        }
+        assert_eq!(numbers(), played);
 
         // Where it can't be written, it says so.
         let recordings = folder.join(RECORDINGS);
         std::fs::remove_dir_all(&recordings).unwrap();
         std::fs::write(&recordings, "in the way").unwrap();
-        press(&mut app, SAVE_KEY);
-        finish_saving(&mut app);
-        let notice = app.world().resource::<NoticeQueue>().0.back().cloned();
-        assert_eq!(notice.unwrap().heading, "Couldn't save the frame times");
+        assert!(save(&mut app).starts_with("Couldn't save it: "));
 
-        press(&mut app, SHOW_KEY);
-        assert!(!profile::is_on());
+        // Back playing, it goes on from there.
+        pause(&mut app, false);
+        app.update();
+        app.update();
+        let after = numbers();
+        assert!(after.starts_with(&played) && after.len() > played.len());
+        show(&mut app, false);
     }
 }

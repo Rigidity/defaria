@@ -32,7 +32,7 @@ static RECORDING: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
     pub number: u64,
-    /// When it began, as [`now`](super::now) counts.
+    /// When it began, as [`History::now`] counts.
     pub at: u64,
     pub ms: f32,
     /// How long the GPU took to draw it, once it has said.
@@ -98,9 +98,30 @@ pub struct History {
     pub(super) began: u64,
     /// By source, since then.
     pub(super) totals: Vec<Total>,
+    /// Since when it's been held (see [`hold`]), if it is; when it last
+    /// went on; and how long it's been held in all, before that. The last
+    /// is left out of when frames began.
+    held_since: Option<u64>,
+    resumed: u64,
+    held: u64,
 }
 
 impl History {
+    /// The time by its own clock, which its frames' `at` count by: it
+    /// stands still while it's held.
+    pub fn now(&self) -> u64 {
+        self.held_since.unwrap_or_else(now) - self.held
+    }
+
+    fn hold(&mut self, on: bool, at: u64) {
+        if on {
+            self.held_since.get_or_insert(at);
+        } else if let Some(since) = self.held_since.take() {
+            self.held += at - since;
+            self.resumed = at;
+        }
+    }
+
     /// The `count` slowest of `frames` that began after `since`, the
     /// slowest first.
     pub fn slowest(frames: &VecDeque<Frame>, since: u64, count: usize) -> Vec<&Frame> {
@@ -149,6 +170,21 @@ pub(super) fn start() {
 /// Stops splitting.
 pub(super) fn stop() {
     RECORDING.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Holds the recording as it is, or goes on with it: no frame that any of
+/// the time between falls in is kept, and those from before don't grow old.
+pub fn hold(on: bool) {
+    if history().held_since.is_some() == on {
+        return;
+    }
+    // What has ended by now belongs with how it was.
+    let mut pending = open(&SPLITTING);
+    let (marks, spans) = drain();
+    let found = pending.take(marks, spans);
+    let mut history = history();
+    found.add_to(&mut history);
+    history.hold(on, now());
 }
 
 /// Splits every frame that has ended, now.
@@ -267,8 +303,20 @@ fn within(windows: &[(u64, u64, u64)], spans: &[Span]) -> Vec<Vec<Span>> {
 
 impl Found {
     fn add_to(self, history: &mut History) {
-        history.frames.extend(self.frames);
-        history.ticks.extend(self.ticks);
+        let holding = history.held_since.is_some();
+        for (kept, new) in [
+            (&mut history.frames, self.frames),
+            (&mut history.ticks, self.ticks),
+        ] {
+            // One going on as it was held, or let go, is part of both.
+            let new = (new.into_iter())
+                .filter(|frame| !holding && frame.at >= history.resumed)
+                .map(|frame| Frame {
+                    at: frame.at - history.held,
+                    ..frame
+                });
+            kept.extend(new);
+        }
         for (number, ms) in self.gpu {
             // One of the last few: they're in order, one apart.
             let frames = &mut history.frames;
@@ -278,6 +326,9 @@ impl Found {
             {
                 frame.gpu = Some(ms);
             }
+        }
+        if holding {
+            return;
         }
         if history.totals.len() < self.totals.len() {
             history.totals.resize(self.totals.len(), Total::default());
@@ -401,6 +452,59 @@ mod tests {
             ticks[0].areas(),
             [(Area::Fluids, 22.0), (Area::Unknown, 8.0)]
         );
+    }
+
+    /// While it's held no frame is added, not even one it was held or let go
+    /// in, and the clock stands still: the frames from before aren't older,
+    /// however long it was.
+    #[test]
+    fn a_held_recording_stays_as_it_was() {
+        const MINUTE: u64 = 60_000;
+        let mut history = History::default();
+        let add = |history: &mut History, ends: &[(u64, u64)]| {
+            let frames = |frames: &[(u64, u64)]| {
+                (frames.iter())
+                    .map(|&(n, at)| frame(n, at * MS, 5.0))
+                    .collect()
+            };
+            let found = Found {
+                frames: frames(ends),
+                ticks: frames(ends),
+                gpu: vec![(1, 2.0)],
+                totals: vec![Total {
+                    runs: 1,
+                    ..Total::default()
+                }],
+            };
+            found.add_to(history);
+        };
+        let kept = |frames: &VecDeque<Frame>| -> Vec<(u64, u64)> {
+            (frames.iter())
+                .map(|frame| (frame.number, frame.at / MS))
+                .collect()
+        };
+        add(&mut history, &[(1, 10), (2, 20)]);
+        history.hold(true, 32 * MS);
+        history.hold(true, 40 * MS);
+        assert_eq!(history.now(), 32 * MS);
+        // It went on as it was held.
+        add(&mut history, &[(3, 30), (4, 40)]);
+        assert_eq!(kept(&history.frames), [(1, 10), (2, 20)]);
+        assert_eq!(kept(&history.ticks), [(1, 10), (2, 20)]);
+        assert_eq!(history.frames[0].gpu, Some(2.0), "known only later");
+        assert_eq!(history.totals[0].runs, 1);
+
+        let end = 32 + 5 * MINUTE;
+        history.hold(false, end * MS);
+        add(&mut history, &[(5, end - 2), (6, end + 8)]);
+        assert_eq!(kept(&history.frames), [(1, 10), (2, 20), (6, 40)]);
+        assert_eq!(kept(&history.ticks), [(1, 10), (2, 20), (6, 40)]);
+        assert_eq!(history.totals[0].runs, 2);
+        // Held again, it counts both.
+        history.hold(true, (end + 20) * MS);
+        history.hold(false, (end + 30) * MS);
+        add(&mut history, &[(7, end + 31)]);
+        assert_eq!(history.frames.back().unwrap().at, 53 * MS);
     }
 
     /// What a server did is kept for its frame to end, but not for ever: it

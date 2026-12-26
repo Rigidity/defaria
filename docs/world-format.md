@@ -536,7 +536,7 @@ format version: settings are added with defaults.
   show_direction: true,    // and the nearest of eight compass directions
   show_minimap: true,      // the HUD's minimap
   show_waypoints: true,    // waypoints in the world and on the minimap
-  show_profiler: false,    // the frame profiler, which F9 turns on too
+  show_profiler: false,    // the frame profiler
   bindings: {              // the actions rebound; the rest are the defaults
     jump: "KeyV",          // a KeyCode name (either side's Shift, Ctrl, Alt
     use: "MouseMiddle",    // or Super is the Left one), MouseLeft, MouseRight,
@@ -559,7 +559,9 @@ dedicated server sets its own (`--radius` and `--simulation`), and
 `--radius` or `--simulation` on the game's command line override them.
 
 `profiles/frames-<n>.json`: what the frame profiler recorded in the last
-minute, saved by F8 while it's shown (or by a scenario's `profile save`).
+minute of playing, saved by the button beside its switch on the Settings
+screen (or by a scenario's `profile save`). Time in menus isn't recorded,
+nor counted in when frames start.
 The game never reads one. It holds times, counts and the names of the
 engine's own systems, and nothing of the world, its players or the
 computer. `defaria_core::profile::recording` writes it:

@@ -22,7 +22,8 @@
 //! client's, as it runs on its own thread in single player.
 //!
 //! A thread of its own ([`history`]) does the splitting and keeps the last
-//! [`KEPT`] of both, so that the frames being measured don't pay for it.
+//! [`KEPT`] of both, so that the frames being measured don't pay for it. It
+//! can be held as it is ([`hold`]), as it is while the player's in a menu.
 //! It's all in statics, since it's about the process: the client's and the
 //! servers' apps, and the threads they share.
 
@@ -35,10 +36,8 @@ mod wrap;
 
 pub use area::{Area, Lane};
 pub use file::{Counts, recording};
-pub use history::{Frame, History, KEPT, catch_up, history};
+pub use history::{Frame, History, KEPT, catch_up, history, hold};
 #[cfg(any(test, feature = "test-support"))]
 pub use record::timed;
-pub use record::{
-    Tick, frame_number, gpu_time, is_on, mark_frame, now, part, restart, set_on, task,
-};
+pub use record::{Tick, frame_number, gpu_time, is_on, mark_frame, part, restart, set_on, task};
 pub use wrap::{rewrap, time_systems};

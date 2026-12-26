@@ -10,9 +10,8 @@ player knows ("Fluids", "Terrain meshing"), for hundreds of systems, most of
 them Bevy's.
 
 **Decision.** A table in Rust (`defaria_core::profile::area`) gives each
-system an area by its module's path. Its words are in Rust too, and so are
-its keys: F9 and F8, which can't be rebound. It's a developer's tool, about
-the engine and not any mod's content.
+system an area by its module's path. Its words are in Rust too. It's a
+developer's tool, about the engine and not any mod's content.
 
 **What's wrong with it.** A new module counts as its crate's rest until
 it's given a line. All mods' scripts are one area, so it can't say which

@@ -115,6 +115,7 @@
 //! | `player-light <r> <g> <b>`, `player-light off` | Put a light in the player's hand, at its eyes, of those red, green and blue levels (0 to 15, as a block's `light`), in place of any it held; or take it away. The player holds none to start with. It's apart from the light the item in hand gives off (a torch's; see `dynamic_light`), which `hotbar` puts there. |
 //! | `light <x> <y> <z> <r> <g> <b>`, `light off` | Put a dynamic light of those red, green and blue levels at a position in the world, where it stays, beside any put there before (to look at how one is shadowed from somewhere else, as a held light can't be from the eyes holding it); or take every one away. |
 //! | `distant-land <levels>` | Draw that many levels of distant land beyond the loaded chunks (0 to 5; 0, none, as the settings have it by default), whatever the settings say, as `--far` does: the client asks the server for it, and the tiles come (follow it with `settle`) or go. |
+//! | `gallery` | Open the widget gallery (`ui::gallery`), a screen with every widget, if no other screen is open. Dev builds only. |
 //! | `reload-mods` | Load the mods folder again and play on with it, as editing a mod does in the windowed game (`mod_reload`): the world saves, restarts with the new content and loads again around the player, so follow it with `settle`. The world must be on disk (`--world`); a world in memory, or mods with new errors, fail the run. |
 //!
 //! The mouse commands (`cursor`, mouse buttons, `scroll`) also drive

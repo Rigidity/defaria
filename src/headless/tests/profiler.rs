@@ -3,7 +3,7 @@
 //! these has a process to itself.
 
 use bevy::prelude::*;
-use defaria_client::profiler::ProfilerPanel;
+use defaria_client::{pause::Paused, profiler::ProfilerPanel, settings::PlayerSettings};
 use defaria_core::profile::{self, Area, Frame, Lane};
 use serde_json::Value;
 
@@ -53,20 +53,26 @@ fn panel(app: &mut App) -> Vec<String> {
     said
 }
 
-/// F9 shows the panel and records the game's own frames and the server's,
-/// each with where its time went, and stops them; the recording has no
-/// path in it.
+fn show(app: &mut App, on: bool) {
+    app.world_mut()
+        .resource_mut::<PlayerSettings>()
+        .0
+        .show_profiler = on;
+    run_more(app, "wait 2\n");
+}
+
+/// Its setting shows the panel and records the game's own frames and the
+/// server's, each with where its time went, and stops them; the pause menu
+/// adds nothing to them; and the recording has no path in it.
 #[test]
-fn f9_records_frames_and_the_servers_ticks() {
-    alone("f9_records_frames_and_the_servers_ticks", || {
+fn its_setting_records_frames_and_the_servers_ticks() {
+    alone("its_setting_records_frames_and_the_servers_ticks", || {
         let mut app = test_game(Script::parse("mods test-mods\nwait 2\n").unwrap());
         run_more(&mut app, "wait 2");
         assert!(!profile::is_on());
         assert!(panel(&mut app).is_empty());
-        run_more(
-            &mut app,
-            "hold F9 1\nfill 40 60 90 44 64 94 stone\nwait 30\n",
-        );
+        show(&mut app, true);
+        run_more(&mut app, "fill 40 60 90 44 64 94 stone\nwait 30\n");
         assert!(profile::is_on());
         profile::catch_up();
         let history = profile::history().clone();
@@ -113,7 +119,27 @@ fn f9_records_frames_and_the_servers_ticks() {
         let graphs: Vec<bool> = graphs.iter(app.world()).map(drawn).collect();
         assert_eq!(graphs, [true, true]);
 
-        run_more(&mut app, "hold F9 1\nwait 2\n");
+        // The menu opens and closes, and only what's before and after counts.
+        let numbers = || {
+            profile::catch_up();
+            let history = profile::history();
+            let of = |frames: &std::collections::VecDeque<Frame>| -> Vec<u64> {
+                frames.iter().map(|frame| frame.number).collect()
+            };
+            (of(&history.frames), of(&history.ticks))
+        };
+        run_more(&mut app, "hold Escape 1\nwait 3\n");
+        assert!(app.world().resource::<Paused>().0);
+        let played = numbers();
+        run_more(&mut app, "wait 20\n");
+        assert_eq!(numbers(), played);
+        run_more(&mut app, "hold Escape 1\nwait 20\n");
+        let after = numbers();
+        assert!(after.0.starts_with(&played.0) && after.1.starts_with(&played.1));
+        let gap = after.0[played.0.len()] - played.0[played.0.len() - 1];
+        assert!(gap >= 20, "{gap}");
+
+        show(&mut app, false);
         assert!(!profile::is_on());
         assert!(panel(&mut app).is_empty());
     });

@@ -17,6 +17,7 @@ use crate::{
     frame::{FrameTitle, frame, frame_root},
     inventory_screen::screen::rule,
     pause::{FromPauseMenu, GoBack},
+    profiler::{SavedText, save_button},
     session::GameState,
     settings::PlayerSettings,
     ui::{Prominent, UiTheme, UiWidgetSystems, button, set_toggle, slider, toggle},
@@ -158,7 +159,7 @@ impl Switch {
         match self {
             Self::SwitchTools => "Switch to the right tool",
             Self::FrameRate => "Frames a second",
-            Self::Profiler => "Frame profiler (F9)",
+            Self::Profiler => "Frame profiler",
             Self::Coordinates => "Coordinates",
             Self::Direction => "Which way you face",
             Self::Minimap => "Minimap",
@@ -238,6 +239,14 @@ pub fn spawn_settings_screen(commands: &mut Commands, theme: &UiTheme, settings:
         for switch in Switch::ON_SCREEN {
             switch_row(half, theme, switch);
         }
+        // Where the profiler's recording went, once it's saved.
+        half.spawn((
+            SavedText,
+            Text::default(),
+            TextLayout::linebreak(LineBreak::WordOrCharacter),
+            theme.text_font(),
+            TextColor(theme.text_dim),
+        ));
         half.spawn(Node {
             justify_content: JustifyContent::SpaceBetween,
             margin: UiRect::top(auto()),
@@ -337,7 +346,17 @@ fn switch_row(half: &mut ChildSpawnerCommands, theme: &UiTheme, switch: Switch) 
             theme.text_font(),
             TextColor(theme.text),
         ));
-        row.spawn((Name::new(switch.name()), switch, toggle(theme)));
+        row.spawn(Node {
+            align_items: AlignItems::Center,
+            column_gap: px(12),
+            ..default()
+        })
+        .with_children(|end| {
+            if switch == Switch::Profiler {
+                end.spawn(save_button(theme));
+            }
+            end.spawn((Name::new(switch.name()), switch, toggle(theme)));
+        });
     });
 }
 

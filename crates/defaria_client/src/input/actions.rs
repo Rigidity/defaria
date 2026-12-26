@@ -2,8 +2,8 @@
 //! button is read through [`Actions`], which looks the action up in the
 //! player's settings (`defaria_core::settings::bindings`), so rebinding
 //! one rebinds it everywhere. Escape and the UI's own keys (Enter,
-//! Shift-click, the wheel) aren't actions, and developer tools stay on
-//! the function keys.
+//! Shift-click, the wheel) aren't actions. Nothing in the game reads a
+//! function key, developer tools included.
 
 use bevy::{
     ecs::system::SystemParam,

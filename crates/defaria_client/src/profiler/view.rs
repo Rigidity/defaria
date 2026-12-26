@@ -6,7 +6,7 @@ use bevy::{prelude::*, time::Real};
 
 use super::graph::{self, COLUMNS, HITCH};
 use crate::{session::GameState, settings::PlayerSettings, ui::UiTheme};
-use defaria_core::profile::{Area, Frame, History, history, now};
+use defaria_core::profile::{Area, Frame, History, history};
 
 /// How often the graphs and the words change: often enough to follow, and
 /// for the words, to be read.
@@ -124,7 +124,7 @@ fn show_panel(
         .with_children(|panel| {
             for of in [Graph::Client, Graph::Server] {
                 let (title, beside) = match of {
-                    Graph::Client => ("Frames", "F9 hides, F8 saves"),
+                    Graph::Client => ("Frames", "Save it in Settings"),
                     Graph::Server => ("Server's ticks", ""),
                 };
                 let title = format!("{title}, last {} s", graph::SECONDS);
@@ -205,7 +205,10 @@ fn draw_graphs(
         return;
     }
     for (&of, node) in &graphs {
-        let columns = graph::columns(of.frames(&history()).iter(), now());
+        let columns = {
+            let history = history();
+            graph::columns(of.frames(&history).iter(), history.now())
+        };
         let top = graph::top(&columns);
         if let Some(mut image) = images.get_mut(&node.image) {
             image.data = Some(graph::paint(&columns, of.height(), top, &theme));
@@ -305,13 +308,13 @@ fn write_lines(
     mut rows: Query<(&LineOf, &mut Node, &Children)>,
     mut texts: Query<(&mut Text, &mut TextColor)>,
 ) {
-    let now = now();
     let [client, server] = {
         let history = history();
         // Nothing to say till a frame has ended, and then at once.
         if history.frames.is_empty() || !due(&mut since, time.elapsed(), WORDS_EVERY) {
             return;
         }
+        let now = history.now();
         [
             lines(&history.frames, now, FRAMES),
             lines(&history.ticks, now, TICKS),

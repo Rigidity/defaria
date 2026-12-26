@@ -1,9 +1,9 @@
-# The widget gallery (F10, dev builds): hover and click a button, then
+# The widget gallery (dev builds): hover and click a button, then
 # type into a text field and edit what's typed.
 # Run: cargo headless scenarios/widgets.txt
 camera 64 56 92 0 -37.9          # the start's view, flying
 wait 2
-hold F10 1                       # open the gallery
+gallery
 wait 3
 cursor 513 284                   # hover the button
 wait 2
