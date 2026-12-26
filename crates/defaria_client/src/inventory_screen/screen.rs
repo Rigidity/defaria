@@ -13,20 +13,21 @@
 //!   onto it, and its slots dragged around.
 //! - Items move between the two lists with the mouse as `gesture`
 //!   describes. Moving them into the catalog throws them away.
-//! - The search box at the top left narrows both halves to what matches (see
+//! - The search box at the top left narrows that half to what matches (see
 //!   `search`).
 
 use bevy::prelude::*;
 
 use super::{
+    carried::{ItemUse, carried},
     crafting::{crafting_section, show_buttons, show_buttons_width},
     list::{ItemList, ListSource, ListSystems, Owner, item_list},
     search::SearchBox,
 };
 use crate::{
-    frame::{FrameTitle, LEFT_COLUMNS, RIGHT_COLUMNS, columns_width, frame, frame_root},
+    frame::{FrameTitle, LEFT_COLUMNS, columns_width, frame, frame_root},
     input::actions::Actions,
-    ui::{Bar, UiScreen, UiTheme, line_bar, text_field, typing},
+    ui::{Bar, UiScreen, UiTheme, text_field, typing},
 };
 use defaria_core::inventory::Inventory;
 use defaria_core::{content::Content, game_mode::GameMode, player::LocalPlayer, settings::Action};
@@ -114,39 +115,6 @@ pub fn rule(theme: &UiTheme) -> impl Bundle {
     )
 }
 
-/// What the player carries, as the right half of a menu's frame shows it:
-/// its weight, and their inventory's list, whose items go to `sends_to`
-/// when clicked. `extra` goes on the list's node.
-pub fn carried(
-    half: &mut ChildSpawnerCommands,
-    theme: &UiTheme,
-    sends_to: Option<ListSource>,
-    extra: impl Bundle,
-) {
-    half.spawn(heading(
-        theme,
-        "You carry",
-        (
-            WeightLabel,
-            Text::default(),
-            theme.text_font(),
-            TextColor(theme.text_dim),
-        ),
-    ));
-    let empty = Bar {
-        fraction: 0.0,
-        color: theme.text,
-        vertical: false,
-    };
-    half.spawn((WeightBar, line_bar(theme, empty, percent(100))));
-    let list = ItemList {
-        source: ListSource::Inventory(Owner::LocalPlayer),
-        sends_to,
-    };
-    let extra = (Name::new("Inventory list"), extra);
-    item_list(half, theme, list, RIGHT_COLUMNS, extra);
-}
-
 /// Spawns the screen, with the catalog in `creative`. `key` closes it, as
 /// its frame says.
 pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool, key: String) {
@@ -176,7 +144,8 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool,
     };
     let right = |half: &mut ChildSpawnerCommands| {
         // In survival there's nowhere for the items to go.
-        carried(half, theme, creative.then_some(ListSource::Catalog), ());
+        let to = creative.then_some(ListSource::Catalog);
+        carried(half, theme, to, ItemUse::Drop, ());
     };
     commands
         .spawn((Name::new("Inventory"), InventoryScreen, frame_root(theme)))
