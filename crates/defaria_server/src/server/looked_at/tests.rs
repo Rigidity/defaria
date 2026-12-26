@@ -17,9 +17,10 @@ use defaria_core::{
     content::{BlockState, block, fixture},
     game_mode::item_for_block,
     inventory::ItemStack,
+    machine::MachineActive,
     net::{ClientLink, link},
     player::{Look, eyes, player},
-    testing::{chunk_app, insert_chunk, unload_chunk},
+    testing::{chunk_app, insert_chunk, test_content, unload_chunk},
     world::Chunk,
 };
 
@@ -35,7 +36,11 @@ fn iron_wire() -> BlockState {
 
 /// A world with these blocks, and a player in it looking at nothing.
 fn app(voxels: Vec<(IVec3, BlockState)>) -> (App, ClientLink) {
-    let mut app = chunk_app(fixture().clone(), Duration::from_millis(10));
+    app_in(fixture().clone(), voxels)
+}
+
+fn app_in(content: Content, voxels: Vec<(IVec3, BlockState)>) -> (App, ClientLink) {
+    let mut app = chunk_app(content, Duration::from_millis(10));
     app.add_plugins((
         ConnectionsPlugin,
         NetworkCorePlugin,
@@ -129,7 +134,7 @@ fn a_line_says_what_holds_it_back() {
     let line = wire(&mut app, &mut client, v(3, 4, 4));
     assert_eq!((line.carried, line.limit), (170, 170));
     assert_eq!((line.made, line.needed), (170, 200));
-    assert!(line.short && line.held_back && !line.frozen);
+    assert_eq!(line.state, LineState::HeldBack);
     let (at, weakest) = line.weakest.unwrap();
     assert_eq!(at, v(7, 4, 4));
     assert_eq!(fixture().state(weakest).name, "Iron Wire");
@@ -140,9 +145,10 @@ fn a_line_says_what_holds_it_back() {
     assert!(last.line.is_some());
     let power = last.power.unwrap();
     assert_eq!(power.needed, 20);
-    assert!(power.short && !power.too_slow && power.got < 20);
+    assert_eq!(power.supply, Supply::Short);
+    assert!(power.got < 20);
     let first = machine(&mut app, &mut client, v(3, 5, 4));
-    assert!(!first.power.unwrap().short);
+    assert_eq!(first.power.unwrap().supply, Supply::Enough);
 }
 
 /// A generator, a battery it charges and a furnace starved by an iron
@@ -183,33 +189,120 @@ fn machines_say_what_they_give_and_get() {
     let furnace = machine(&mut app, &mut client, at);
     let power = furnace.power.unwrap();
     assert_eq!((power.given, power.needed), (0, 500));
-    assert!(power.short && (160..=170).contains(&power.got), "{power:?}");
-    assert!(furnace.line.unwrap().held_back);
+    assert_eq!(power.supply, Supply::Short);
+    assert!((160..=170).contains(&power.got), "{power:?}");
+    assert_eq!(furnace.line.unwrap().state, LineState::HeldBack);
     // Part way through, whether or not it can pay for this very tick.
     assert!(furnace.progress.unwrap().recipe.is_some());
 }
 
-/// A line that reaches into land that isn't loaded says it's stopped.
-#[test]
-fn a_stopped_line_says_so() {
-    let (mut app, mut client) = app(vec![(v(4, 4, 4), block("wire"))]);
-    insert_chunk(&mut app, IVec3::X, Chunk::default());
+/// Joins wires in the chunk to the east, which is loaded for it, to the
+/// line at z = 4, and runs it for over a second.
+fn reach_east(app: &mut App) {
+    insert_chunk(app, IVec3::X, Chunk::default());
     app.update();
     app.world_mut()
         .run_system_once(|mut world: Voxels| {
-            for x in 5..20 {
+            for x in 14..20 {
                 assert!(world.set(v(x, 4, 4), block("wire")));
             }
         })
         .unwrap();
-    for _ in 0..30 {
+    for _ in 0..150 {
         app.update();
     }
-    assert!(!wire(&mut app, &mut client, v(4, 4, 4)).frozen);
-    unload_chunk(&mut app, IVec3::X);
+}
+
+/// Unloads that chunk, so the line stops, and runs for over a second.
+fn lose_east(app: &mut App) {
+    unload_chunk(app, IVec3::X);
     crate::network::remembered::forget_unloaded(app.world_mut(), IVec3::X);
-    app.update();
-    assert!(wire(&mut app, &mut client, v(5, 4, 4)).frozen);
+    for _ in 0..150 {
+        app.update();
+    }
+}
+
+/// A line that reaches into land that isn't loaded says it's stopped, and
+/// that nothing moves on it.
+#[test]
+fn a_stopped_line_says_so() {
+    let mut voxels = vec![
+        (v(3, 4, 4), block("creative_generator")),
+        (v(8, 5, 4), block("powered_lamp")),
+    ];
+    voxels.extend((4..14).map(|x| (v(x, 4, 4), block("wire"))));
+    let (mut app, mut client) = app(voxels);
+    reach_east(&mut app);
+    let line = wire(&mut app, &mut client, v(4, 4, 4));
+    assert_eq!((line.state, line.carried), (LineState::Fine, 20));
+    lose_east(&mut app);
+    let line = wire(&mut app, &mut client, v(5, 4, 4));
+    assert_eq!(line.state, LineState::Stopped);
+    assert_eq!((line.carried, line.made, line.needed), (0, 0, 0));
+}
+
+/// A lamp on two lines, one stopped and one that feeds it, tells of the
+/// one that does, whichever side each is on.
+#[test]
+fn a_machine_on_a_stopped_line_and_a_live_one_tells_of_the_live_one() {
+    for live in [3, 5] {
+        let lamp = v(10, 4, live);
+        let beyond = 2 * live - 4;
+        let mut voxels = vec![
+            (lamp, block("powered_lamp")),
+            (v(8, 4, beyond), block("creative_generator")),
+            (v(9, 4, beyond), block("wire")),
+            (v(10, 4, beyond), block("wire")),
+        ];
+        voxels.extend((10..14).map(|x| (v(x, 4, 4), block("wire"))));
+        let (mut app, mut client) = app(voxels);
+        reach_east(&mut app);
+        lose_east(&mut app);
+        let stub = wire(&mut app, &mut client, v(12, 4, 4));
+        assert_eq!(stub.state, LineState::Stopped);
+        let doing = machine(&mut app, &mut client, lamp);
+        assert_eq!(doing.power.unwrap().supply, Supply::Enough);
+        assert_eq!(doing.line.unwrap().state, LineState::Fine, "{live}");
+    }
+}
+
+/// A machine goes dark ([`Lit`](crate::machine::lit::Lit)) only when it's
+/// short of power, and is lit whenever it has enough: heaters that an iron
+/// wire brings 170 W, a third of what they use, most of it, and all.
+#[test]
+fn a_dark_machine_is_short_of_power() {
+    let at = v(8, 4, 8);
+    for (uses, lit, supply) in [
+        (500, false, Supply::Short),
+        (240, true, Supply::Short),
+        (100, true, Supply::Enough),
+    ] {
+        let heater = format!(
+            r#"{{ model: "fixture:cube", textures: {{ all: "fixture:machine_side" }},
+                 properties: {{ lit: ["false", "true"] }},
+                 machine: {{
+                     ports: [{{ faces: ["west"], network: "fixture:electric", role: "consume" }}],
+                     energy: {{ capacity: 1000, max_in: 1000, use: {uses} }},
+                     active_state: {{ lit: "true" }} }} }}"#
+        );
+        let content = test_content(&[("blocks/heater.json5", &heater)]);
+        let state = |id| content.default_state(id).unwrap();
+        let iron = content.block_state("fixture:wire", &[("metal", "fixture:iron")]);
+        let voxels = vec![
+            (v(5, 4, 8), state("fixture:creative_generator")),
+            (v(6, 4, 8), iron.unwrap()),
+            (v(7, 4, 8), state("fixture:wire")),
+            (at, state("test:heater")),
+        ];
+        let (mut app, mut client) = app_in(content, voxels);
+        for _ in 0..150 {
+            app.update();
+        }
+        let power = machine(&mut app, &mut client, at).power.unwrap();
+        let entity = app.world().resource::<BlockEntities>().get(at).unwrap();
+        let active = app.world().get::<MachineActive>(entity).unwrap().0;
+        assert_eq!((active, power.supply), (lit, supply), "{uses}: {power:?}");
+    }
 }
 
 /// A machine on no line is told of without one, and a block with nothing

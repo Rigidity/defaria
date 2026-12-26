@@ -95,11 +95,19 @@ pub struct MachinePower {
     pub got: u64,
     /// What it needed to keep running, if it uses power.
     pub needed: u64,
-    /// Whether it went without some of that.
-    pub short: bool,
-    /// Whether that's its own doing: it takes power no faster (its
-    /// `max_in`), however much its line has.
-    pub too_slow: bool,
+    pub supply: Supply,
+}
+
+/// Whether a machine got the power it needed over the last second.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Supply {
+    #[default]
+    Enough,
+    /// It went without some of it.
+    Short,
+    /// It went without some of it by its own doing: it takes power no
+    /// faster (its `max_in`), however much its line has.
+    TooSlow,
 }
 
 /// A power line, everything joined by the same wires: what it did over the
@@ -115,14 +123,33 @@ pub struct PowerLine {
     /// What's stored on it, and the most that may be, in joules.
     pub stored: u64,
     pub capacity: u64,
-    /// Whether some of the machines on it went without.
-    pub short: bool,
-    /// Whether that's because it carried all it can, rather than for want
-    /// of power.
-    pub held_back: bool,
-    /// Whether it's stopped, as it reaches into land that isn't loaded.
-    pub frozen: bool,
+    pub state: LineState,
     /// The nearest of its wires that carry the least, and hold it to its
     /// limit: none when they're all alike.
     pub weakest: Option<(IVec3, BlockState)>,
+}
+
+/// How a power line is doing: each more of a reason than the one before
+/// for a machine on it to go without.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+pub enum LineState {
+    /// It reaches into land that isn't loaded, so nothing moves on it.
+    Stopped,
+    #[default]
+    Fine,
+    /// Some of the machines on it went without, for want of power.
+    Short,
+    /// Some went without because it carried all it can.
+    HeldBack,
 }

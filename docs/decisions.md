@@ -51,8 +51,8 @@ the engine's, as on machine screens, so a mod can't hide a machine's
 secrets or name its own numbers but through its script's one line
 (`m:set_status`). What a machine's script spends (`m.energy:take`) isn't
 counted as needed, since the script never says what it wanted, so such a
-machine never says it's short. A machine on several lines tells of the
-first. Pipes and tubes are only named: their solvers don't count what
+machine never says it's short. A machine on several lines tells of one,
+the one with most to do with what it goes without. Pipes and tubes are only named: their solvers don't count what
 moves in a second. The server answers players who turned the panel off
 too.
 

@@ -96,9 +96,7 @@ fn held_back() -> PowerLine {
         needed: 2020,
         stored: 0,
         capacity: 100_000,
-        short: true,
-        held_back: true,
-        frozen: false,
+        state: LineState::HeldBack,
         weakest: Some((IVec3::new(3, 0, 0), iron)),
     }
 }
@@ -133,7 +131,11 @@ fn gets(got: u64, needed: u64) -> Option<MachinePower> {
     Some(MachinePower {
         got,
         needed,
-        short: got < needed,
+        supply: if got < needed {
+            Supply::Short
+        } else {
+            Supply::Enough
+        },
         ..default()
     })
 }
@@ -158,12 +160,12 @@ fn a_wire_says_how_its_line_is_doing() {
     // Too little made, on a line that could carry more.
     let too_little = PowerLine {
         limit: 1000,
-        held_back: false,
+        state: LineState::Short,
         ..held_back()
     };
     assert_eq!(words("wire", wire(too_little))[0], "Not enough power");
     let stopped = PowerLine {
-        frozen: true,
+        state: LineState::Stopped,
         ..held_back()
     };
     assert_eq!(
@@ -217,7 +219,7 @@ fn a_furnace_says_why_it_waits() {
     }
     let why = |line, power| says(furnace(RecipeStatus::NoEnergy, Some(line), power))[1].clone();
     let too_little = PowerLine {
-        held_back: false,
+        state: LineState::Short,
         ..held_back()
     };
     assert_eq!(
@@ -233,7 +235,7 @@ fn a_furnace_says_why_it_waits() {
         "Its line can't carry over 680 W"
     );
     let too_slow = gets(1000, 3000).map(|power| MachinePower {
-        too_slow: true,
+        supply: Supply::TooSlow,
         ..power
     });
     assert_eq!(why(default(), too_slow), "Can't take power any faster");
@@ -255,7 +257,7 @@ fn a_furnace_says_why_it_waits() {
     );
     // Its line's stopped, so nothing says it was short.
     let stopped = PowerLine {
-        frozen: true,
+        state: LineState::Stopped,
         ..default()
     };
     assert_eq!(
@@ -272,6 +274,27 @@ fn a_furnace_says_why_it_waits() {
         gets(0, 0),
     ));
     assert_eq!(full[0], "Output full");
+}
+
+/// A machine that takes power, but can burn fuel for its own, needn't be
+/// joined to any.
+#[test]
+fn one_that_burns_fuel_needs_no_line() {
+    let content = test_content(&[(
+        "blocks/kiln.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" },
+             machine: { ports: [{ faces: ["up"], network: "fixture:electric", role: "consume" }],
+                        slots: { fuel: 1 },
+                        energy: { capacity: 1000, max_in: 100, use: 20 },
+                        burns: { stat: "fuel", slots: "fuel", power: 100 } } }"#,
+    )]);
+    let state = content.default_state("test:kiln").unwrap();
+    let of = machine(MachineDoing {
+        power: gets(0, 20),
+        ..default()
+    });
+    let lines = lines(&content, &UiTheme::default(), state, &of);
+    assert!(!matches!(&lines[..], [Line::Status(..), ..]), "{lines:?}");
 }
 
 /// What a machine's script says of it comes first, over what the engine

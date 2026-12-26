@@ -63,9 +63,10 @@ use crate::{
     },
 };
 use defaria_core::{
-    content::{BlockState, Content, Machine, Solver},
+    content::{BlockState, Content, Machine},
     game_mode::item_for_block,
     inventory::ItemStack,
+    looked_at::power_role,
     machine::{
         Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks, exchange::input_groups,
     },
@@ -734,11 +735,7 @@ fn in_thousands(amount: u64, unit: &str) -> String {
 /// Without a power connection the buffer only carries the fire's heat
 /// from one tick to the next. Generators still show their power output.
 pub(crate) fn fuel_only(content: &Content, machine: &Machine) -> bool {
-    machine.burns.is_some()
-        && !machine
-            .ports
-            .iter()
-            .any(|port| content.networks[port.network].solver == Solver::Energy)
+    machine.burns.is_some() && power_role(content, machine).is_none()
 }
 
 /// What a machine in `state` says of the recipe it's on, over this `fire`:

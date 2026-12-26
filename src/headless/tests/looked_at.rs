@@ -126,4 +126,10 @@ fn a_far_servers_answer_is_waited_for_a_moment() {
     let (name, lines) = after("wait 20");
     assert_eq!(name, "Powered Lamp");
     assert!(lines > 0);
+    // And again, for as long, the next time.
+    assert_eq!(
+        after("camera 61.5 70.5 92.5 0 0\nwait 30").0,
+        "Stone".to_owned()
+    );
+    assert_eq!(after("camera 64.5 70.5 92.5 0 0\nwait 8").0, "Stone");
 }

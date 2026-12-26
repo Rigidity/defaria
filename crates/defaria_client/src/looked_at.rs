@@ -35,7 +35,8 @@ use defaria_core::{
     game_mode::item_for_block,
     hotbar::{ActiveSlot, Hotbar},
     looked_at::{
-        Doing, LookedAt, MachineDoing, MachinePower, PowerLine, PowerRole, has_more, power_role,
+        Doing, LineState, LookedAt, MachineDoing, MachinePower, PowerLine, PowerRole, Supply,
+        has_more, power_role,
     },
     mining::aimed_at,
     net::ServerMessage,
@@ -114,6 +115,23 @@ pub enum Line {
     },
     /// Items and how many of each, and how many kinds more there are.
     Items(Vec<(ItemState, u32)>, u32),
+}
+
+impl Line {
+    /// `amount` out of `most`, both as `format` writes them.
+    fn out_of(
+        name: impl Into<String>,
+        (amount, most): (u64, u64),
+        format: fn(u64) -> String,
+        color: Color,
+    ) -> Self {
+        Self::Meter {
+            name: name.into(),
+            value: format!("{} of {}", format(amount), format(most)),
+            fraction: fraction(amount, most),
+            color,
+        }
+    }
 }
 
 fn spawn_panel(mut commands: Commands, top: Single<Entity, With<HudTop>>) {
@@ -266,7 +284,7 @@ fn panel_of(name: String, icon: Option<ItemState>, id: Option<&str>, content: &C
 
 /// What the server said of a block in `state`, in lines: what's wrong
 /// first.
-pub fn lines(content: &Content, theme: &UiTheme, state: BlockState, of: &LookedAt) -> Vec<Line> {
+fn lines(content: &Content, theme: &UiTheme, state: BlockState, of: &LookedAt) -> Vec<Line> {
     match &of.doing {
         Doing::Machine(machine) => machine_lines(content, theme, state, of.pos, machine),
         Doing::Line(line) => wire_lines(content, theme, of.pos, line),
@@ -295,21 +313,28 @@ fn machine_lines(
     let role = power_role(content, machine);
     let power = of.power.unwrap_or_default();
     let uses = role == Some(PowerRole::Uses);
-    let short = uses && power.short;
-    let unjoined = uses && of.line.is_none();
+    let short = uses && power.supply != Supply::Enough;
+    // One that makes its own doesn't need a line.
+    let makes_its_own = machine.burns.is_some()
+        || (of.energy.as_ref()).is_some_and(|energy| energy.generate + energy.max_generate > 0);
+    let unjoined = uses && of.line.is_none() && !makes_its_own;
     if unjoined {
         lines.push(status("Not joined to any power", theme.made_first));
-    } else if short {
-        lines.push(status("Short of power", theme.made_first));
     }
-    match &of.line {
-        Some(_) if short && power.too_slow => {
-            lines.push(status("Can't take power any faster", theme.made_first));
+    if let Some(line) = of.line.as_ref().filter(|_| uses) {
+        if short {
+            lines.push(status("Short of power", theme.made_first));
         }
-        Some(line) if short || (uses && line.frozen) => {
-            lines.push(why_short(content, theme, pos, line));
+        match power.supply {
+            Supply::TooSlow => {
+                lines.push(status("Can't take power any faster", theme.made_first));
+            }
+            Supply::Short => lines.push(why_short(content, theme, pos, line)),
+            Supply::Enough if line.state == LineState::Stopped => {
+                lines.push(why_short(content, theme, pos, line));
+            }
+            Supply::Enough => {}
         }
-        _ => {}
     }
 
     if let Some(progress) = &of.progress {
@@ -331,7 +356,10 @@ fn machine_lines(
             // Waiting for energy is said above, better.
             let color = match progress.status {
                 RecipeStatus::Idle => theme.text_dim,
-                _ => theme.made_first,
+                RecipeStatus::Running
+                | RecipeStatus::NoEnergy
+                | RecipeStatus::NeedsHeat(_)
+                | RecipeStatus::OutputFull => theme.made_first,
             };
             let text = working_text(content, state, progress, of.burning.as_ref());
             lines.push(Line::Status(text, color));
@@ -349,30 +377,18 @@ fn machine_lines(
     if let Some(energy) = (of.energy.as_ref())
         .filter(|energy| energy.capacity > 0 && !short && !fuel_only(content, machine))
     {
-        lines.push(Line::Meter {
-            name: "Stored".into(),
-            value: format!(
-                "{} of {}",
-                format_energy(energy.stored),
-                format_energy(energy.capacity)
-            ),
-            fraction: fraction(energy.stored, energy.capacity),
-            color: theme.energy,
-        });
+        let stored = (energy.stored, energy.capacity);
+        lines.push(Line::out_of("Stored", stored, format_energy, theme.energy));
     }
     for tank in of.tanks.iter().flat_map(|tanks| &tanks.0) {
         let fluid = tank.fluid.as_deref();
         let state = fluid.and_then(|id| content.default_state(id));
-        lines.push(Line::Meter {
-            name: fluid.map_or_else(|| "Empty".into(), |fluid| fluid_name(content, fluid)),
-            value: format!(
-                "{} of {}",
-                format_fluid(tank.amount),
-                format_fluid(tank.capacity)
-            ),
-            fraction: fraction(tank.amount, tank.capacity),
-            color: bright_fluid_color(content, state),
-        });
+        lines.push(Line::out_of(
+            fluid.map_or_else(|| "Empty".into(), |fluid| fluid_name(content, fluid)),
+            (tank.amount, tank.capacity),
+            format_fluid,
+            bright_fluid_color(content, state),
+        ));
     }
     if !of.items.is_empty() {
         lines.push(Line::Items(of.items.clone(), of.more_kinds));
@@ -387,13 +403,9 @@ fn power_line(theme: &UiTheme, role: PowerRole, power: MachinePower) -> Option<L
         given, got, needed, ..
     } = power;
     let (name, watts) = match role {
-        PowerRole::Uses if power.short => {
-            return Some(Line::Meter {
-                name: "Gets".into(),
-                value: format!("{} of {}", format_power(got), format_power(needed)),
-                fraction: fraction(got, needed),
-                color: theme.made_first,
-            });
+        PowerRole::Uses if power.supply != Supply::Enough => {
+            let gets = (got, needed);
+            return Some(Line::out_of("Gets", gets, format_power, theme.made_first));
         }
         PowerRole::Uses => ("Uses", needed),
         PowerRole::Makes => ("Gives", given),
@@ -405,18 +417,18 @@ fn power_line(theme: &UiTheme, role: PowerRole, power: MachinePower) -> Option<L
 
 /// Why the machines on a power line go without, as seen from `from`.
 fn why_short(content: &Content, theme: &UiTheme, from: IVec3, line: &PowerLine) -> Line {
-    let (text, color) = if line.frozen {
-        ("Part of its line isn't loaded".to_owned(), theme.text_dim)
-    } else if !line.held_back {
-        ("Not enough power on its line".to_owned(), theme.made_first)
-    } else if let Some(weakest) = weak_link(content, theme, from, line) {
-        return weakest;
-    } else {
-        let carries = format_power(line.limit);
-        let text = format!("Its line can't carry over {carries}");
-        (text, theme.missing)
-    };
-    Line::Status(text, color)
+    let says = |text: &str, color| Line::Status(text.to_owned(), color);
+    match line.state {
+        LineState::Stopped => says("Part of its line isn't loaded", theme.text_dim),
+        LineState::Fine | LineState::Short => {
+            says("Not enough power on its line", theme.made_first)
+        }
+        LineState::HeldBack => weak_link(content, theme, from, line).unwrap_or_else(|| {
+            let carries = format_power(line.limit);
+            let text = format!("Its line can't carry over {carries}");
+            says(&text, theme.missing)
+        }),
+    }
 }
 
 /// Which wire holds a line back, and where it is from `from`.
@@ -435,26 +447,23 @@ fn weak_link(content: &Content, theme: &UiTheme, from: IVec3, line: &PowerLine) 
 fn wire_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &PowerLine) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut color = theme.energy;
-    if line.frozen {
-        let text = "Stopped: part of it isn't loaded";
-        lines.push(Line::Status(text.into(), theme.text_dim));
-    } else if line.held_back {
-        color = theme.missing;
-        lines.push(Line::Status("Can't carry enough".into(), color));
-        lines.extend(weak_link(content, theme, pos, line));
-    } else if line.short {
-        lines.push(Line::Status("Not enough power".into(), theme.made_first));
+    match line.state {
+        LineState::Fine => {}
+        LineState::Stopped => {
+            let text = "Stopped: part of it isn't loaded";
+            lines.push(Line::Status(text.into(), theme.text_dim));
+        }
+        LineState::HeldBack => {
+            color = theme.missing;
+            lines.push(Line::Status("Can't carry enough".into(), color));
+            lines.extend(weak_link(content, theme, pos, line));
+        }
+        LineState::Short => {
+            lines.push(Line::Status("Not enough power".into(), theme.made_first));
+        }
     }
-    lines.push(Line::Meter {
-        name: "Carries".into(),
-        value: format!(
-            "{} of {}",
-            format_power(line.carried),
-            format_power(line.limit)
-        ),
-        fraction: fraction(line.carried, line.limit),
-        color,
-    });
+    let carries = (line.carried, line.limit);
+    lines.push(Line::out_of("Carries", carries, format_power, color));
     if line.needed > 0 {
         lines.push(Line::Number("Needed".into(), format_power(line.needed)));
     }
@@ -471,7 +480,7 @@ fn wire_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &PowerLine) 
 
 /// Which way `to` is and how far, in blocks: `6 blocks west`, `9 blocks
 /// north-east, 3 up`.
-pub fn way(to: IVec3) -> String {
+fn way(to: IVec3) -> String {
     const EIGHTHS: [&str; 8] = [
         "north",
         "north-east",

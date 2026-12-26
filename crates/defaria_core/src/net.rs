@@ -776,7 +776,7 @@ impl<Out, In> Link<Out, In> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::looked_at::{Doing, MachineDoing, MachinePower, PowerLine};
+    use crate::looked_at::{Doing, MachineDoing, MachinePower, PowerLine, Supply};
 
     #[test]
     fn a_link_carries_messages_both_ways_in_order() {
@@ -975,7 +975,7 @@ mod tests {
                     power: Some(MachinePower {
                         got: 330,
                         needed: 1000,
-                        short: true,
+                        supply: Supply::Short,
                         ..default()
                     }),
                     ..default()

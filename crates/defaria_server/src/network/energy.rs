@@ -437,9 +437,10 @@ fn solve(
     content: Res<Content>,
     ports: Res<MachinePorts>,
     limits: Res<EnergyLimits>,
-    mut buffers: Query<&mut EnergyBuffer, Without<crate::simulation::Frozen>>,
-    needs: Query<&EnergyNeed, Without<crate::simulation::Frozen>>,
-    mut moved: Query<&mut EnergyMoved, Without<crate::simulation::Frozen>>,
+    mut buffers: Query<
+        (&mut EnergyBuffer, &mut EnergyMoved, Option<&EnergyNeed>),
+        Without<crate::simulation::Frozen>,
+    >,
     mut report: ResMut<EnergyReport>,
 ) {
     let mut ids: Vec<NetworkId> = networks
@@ -449,9 +450,6 @@ fn solve(
         .collect();
     ids.sort();
     report.networks.retain(|id, _| networks.get(*id).is_some());
-    // What each machine has given and taken this tick, over every network
-    // it's on, so its rates hold across them all.
-    let mut used: HashMap<Entity, (u64, u64)> = HashMap::new();
     for id in ids {
         let network = networks.get(id).unwrap();
         let limit = limits.0.get(&id).map(|limit| limit.watts);
@@ -475,32 +473,28 @@ fn solve(
         entry.moved.on(clock.ticks);
         let Some(limit) = limit else { continue };
         if !network.is_frozen() {
-            // What each needs to run this tick, whatever it holds.
-            let running: Vec<u64> = (machines.iter())
-                .map(|&(entity, gives, takes)| {
-                    if gives || !takes {
-                        return 0;
-                    }
-                    clock.share(buffers.get(entity).unwrap().uses)
-                        + needs.get(entity).map_or(0, |need| need.0)
-                })
-                .collect();
-            let members: Vec<Member> = machines
+            // Each, and what it needs to run this tick, whatever it holds.
+            let (members, running): (Vec<Member>, Vec<u64>) = machines
                 .iter()
-                .zip(&running)
-                .map(|(&(entity, gives, takes), running)| {
-                    let buffer = buffers.get(entity).unwrap();
-                    let (given, taken) = used.get(&entity).copied().unwrap_or_default();
+                .map(|&(entity, gives, takes)| {
+                    let (buffer, mut moved, need) = buffers.get_mut(entity).unwrap();
+                    // What it's given and taken this tick on the networks
+                    // before this one: its rates hold across them all.
+                    let MachineEnergy { given, got, .. } = *moved.0.on(clock.ticks);
                     let role = match (gives, takes) {
                         (true, true) => Role::Storage,
                         (true, false) => Role::Producer,
                         _ => Role::Consumer,
                     };
+                    let running = match role {
+                        Role::Consumer => clock.share(buffer.uses) + need.map_or(0, |need| need.0),
+                        Role::Producer | Role::Storage => 0,
+                    };
                     // What it can't pay for this tick from what it
                     // holds, so a machine that can't run on its own is
                     // served before one that can.
                     let need = running.saturating_sub(buffer.stored);
-                    Member {
+                    let member = Member {
                         role,
                         need,
                         offer: if gives {
@@ -514,14 +508,15 @@ fn solve(
                         demand: if takes {
                             clock
                                 .share(buffer.max_in)
-                                .saturating_sub(taken)
+                                .saturating_sub(got)
                                 .min(buffer.room())
                         } else {
                             0
                         },
-                    }
+                    };
+                    (member, running)
                 })
-                .collect();
+                .unzip();
             let flow = balance(&members, clock.share(limit));
             let carried = flow.consumed + flow.charged;
             let mut unmet = 0;
@@ -529,28 +524,23 @@ fn solve(
                 let (give, take) = (flow.given[i], flow.taken[i]);
                 let Member { need, demand, .. } = members[i];
                 unmet += need.min(demand).saturating_sub(take);
-                if let Ok(mut moved) = moved.get_mut(entity) {
-                    let tick = moved.0.on(clock.ticks);
-                    tick.given += give;
-                    tick.got += take;
-                    if running[i] > 0 {
-                        // On several networks it needs it once, and the
-                        // last to serve it says what it went without.
-                        tick.needed = running[i];
-                        tick.unmet = need.saturating_sub(take);
-                        tick.too_fast = need.saturating_sub(demand.max(take));
-                    }
+                let (mut buffer, mut moved, _) = buffers.get_mut(entity).unwrap();
+                let tick = moved.0.on(clock.ticks);
+                tick.given += give;
+                tick.got += take;
+                if running[i] > 0 {
+                    // On several networks it needs it once, and the last to
+                    // serve it says what it went without.
+                    tick.needed = running[i];
+                    tick.unmet = need.saturating_sub(take);
+                    tick.too_fast = need.saturating_sub(demand.max(take));
                 }
                 if give == 0 && take == 0 {
                     continue;
                 }
-                let mut buffer = buffers.get_mut(entity).unwrap();
                 let drained = buffer.drain(give);
                 let filled = buffer.fill(take);
                 debug_assert_eq!((drained, filled), (give, take));
-                let entry = used.entry(entity).or_default();
-                entry.0 += give;
-                entry.1 += take;
             }
             *entry.moved.on(clock.ticks) = LineEnergy {
                 produced: flow.produced,
@@ -569,7 +559,7 @@ fn solve(
         entry.capacity = 0;
         for &(entity, gives, takes) in &machines {
             if gives && takes {
-                let buffer = buffers.get(entity).unwrap();
+                let (buffer, ..) = buffers.get(entity).unwrap();
                 entry.stored += buffer.stored;
                 entry.capacity += buffer.capacity;
             }

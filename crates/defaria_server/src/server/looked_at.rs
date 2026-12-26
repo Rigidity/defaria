@@ -5,6 +5,8 @@
 //! [`BETWEEN`] seconds. Other blocks have nothing to tell; their client
 //! names them itself.
 
+use std::cmp::Reverse;
+
 use bevy::{ecs::system::SystemParam, prelude::*};
 
 use super::{Connection, SendSystems};
@@ -20,7 +22,8 @@ use defaria_core::{
     block_edit::crosshair_target,
     content::{Content, ItemState, Machine, Solver},
     looked_at::{
-        Doing, LookedAt, MOST_KINDS, MachineDoing, MachinePower, PowerLine, has_more, power_role,
+        Doing, LineState, LookedAt, MOST_KINDS, MachineDoing, MachinePower, PowerLine, Supply,
+        has_more, power_role,
     },
     machine::{Burning, EnergyBuffer, MachineStatus, Slots, Tanks},
     net::ServerMessage,
@@ -124,13 +127,20 @@ impl Known<'_, '_> {
                 given: moved.given,
                 got: moved.got,
                 needed: moved.needed,
-                short: moved.is_short(),
-                too_slow: moved.is_too_slow(),
+                supply: if moved.is_too_slow() {
+                    Supply::TooSlow
+                } else if moved.is_short() {
+                    Supply::Short
+                } else {
+                    Supply::Enough
+                },
             }
         });
-        // The first it's joined to.
+        // Of several, the first that has the most to do with what it goes
+        // without: one that's stopped only if they all are.
         let line = (ports.iter().flat_map(|ports| &ports.0))
-            .find_map(|port| self.line(port.network?, pos));
+            .filter_map(|port| self.line(port.network?, pos))
+            .min_by_key(|line| Reverse(line.state));
         Some(MachineDoing {
             items,
             more_kinds,
@@ -164,9 +174,15 @@ impl Known<'_, '_> {
             needed: did.needed(),
             stored: did.stored,
             capacity: did.capacity,
-            short: did.is_short(),
-            held_back: did.is_held_back(),
-            frozen: network.is_frozen(),
+            state: if network.is_frozen() {
+                LineState::Stopped
+            } else if did.is_held_back() {
+                LineState::HeldBack
+            } else if did.is_short() {
+                LineState::Short
+            } else {
+                LineState::Fine
+            },
             weakest,
         })
     }
