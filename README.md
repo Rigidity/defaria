@@ -31,8 +31,8 @@ Bevy. Only `cargo play` and `cargo dist` turn it off. Never ship a dev build.
   `scripts/seed-worktree-target.sh --save` after `cargo quick-test` and
   `cargo clippy --all-targets`. Then run `scripts/seed-worktree-target.sh` in each
   fresh worktree before its first build. T3 Code does it for you, and so does Nimis
-  on each computer where this is the project's setup script (a failing one would
-  stop the thread from starting, hence the fallback):
+  on each computer where the project's setup script in Nimis is set to this (a
+  failing one would stop the thread from starting, hence the fallback):
 
   ```sh
   sh -c '[ ! -f scripts/seed-worktree-target.sh ] || sh scripts/seed-worktree-target.sh || echo "Could not reuse the saved Bevy build. The first build here will compile it."'
