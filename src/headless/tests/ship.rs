@@ -162,8 +162,8 @@ fn the_controls_show_the_ship_as_it_is_built() {
     assert!(!app.world().resource::<ShipOutline>().shown());
 }
 
-/// What's in the cabin isn't outlined, whatever it is: a torch in a corner,
-/// a crate, the seat.
+/// What's in the cabin isn't outlined, whatever it is: loose stones in a
+/// corner, a crate, the seat.
 #[test]
 fn whats_inside_the_ship_isnt_outlined() {
     let mut app = game();
@@ -179,11 +179,11 @@ fn whats_inside_the_ship_isnt_outlined() {
             .iter()
             .all(|&(from, to)| !inside(from) && !inside(to))
     );
-    run_more(&mut app, "fill 63 74 89 63 74 89 torch\nwait 40");
-    assert_eq!(says(&mut app, "Fix first"), false);
+    run_more(&mut app, "fill 63 74 89 63 74 89 loose_stone\nwait 40");
+    assert!(!says(&mut app, "Fix first"));
     assert_eq!(lines(&app).len(), before.len());
-    // Nor is a torch on the outside of it.
-    run_more(&mut app, "fill 64 76 90 64 76 90 torch\nwait 40");
+    // Nor are any on the outside, which have no collision either.
+    run_more(&mut app, "fill 64 76 90 64 76 90 loose_stone\nwait 40");
     assert_eq!(lines(&app).len(), before.len());
 }
 
@@ -206,7 +206,7 @@ fn blocks_are_placed_on_the_pad_and_the_seat() {
     };
     run_more(
         &mut app,
-        "camera 63.5 73.5 93.5 0 -45\nwait 2\nhold MouseRight 1\nwait 5",
+        "camera 63.5 73.5 93.5 0 -50\nwait 2\nhold MouseRight 1\nwait 5",
     );
     assert!(!is_open(&mut app));
     assert!(stone(&mut app, IVec3::new(63, 71, 91)));

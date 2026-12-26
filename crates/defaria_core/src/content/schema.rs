@@ -770,8 +770,8 @@ pub struct BlockDef {
     #[serde(default)]
     pub launch_pad: Option<LaunchPadDef>,
     /// Using it (right click, without Shift) shows what the ship on the
-    /// launch pad it touches adds up to: beside the pad, or a block up or
-    /// down from there, corners too. It's never part of a ship.
+    /// launch pad it touches, corners too, adds up to. It's never part of a
+    /// ship.
     #[serde(default)]
     pub launch_control: bool,
     /// What it does to a survival player in it or touching it: a fluid

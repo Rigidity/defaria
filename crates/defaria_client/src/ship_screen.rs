@@ -269,6 +269,7 @@ fn show_report(
     mut commands: Commands,
     theme: Res<UiTheme>,
     content: Res<Content>,
+    actions: Actions,
     screens: Query<&Shown, Changed<Shown>>,
     mut verdicts: Query<(&mut Text, &mut TextColor), With<Verdict>>,
     reports: Query<Entity, With<Report>>,
@@ -276,6 +277,7 @@ fn show_report(
     let Ok(Shown(Some(report))) = screens.single() else {
         return;
     };
+    let sneak = actions.binding(Action::Sneak).label();
     let (words, tone) = verdict(&content, report);
     for (mut text, mut color) in &mut verdicts {
         text.0 = words.clone();
@@ -286,7 +288,7 @@ fn show_report(
             .entity(entity)
             .despawn_children()
             .with_children(|list| {
-                for (n, line) in lines(&content, report).into_iter().enumerate() {
+                for (n, line) in lines(&content, report, &sneak).into_iter().enumerate() {
                     spawn_line(list, &theme, line, n == 0);
                 }
             });
@@ -388,8 +390,9 @@ pub fn verdict(content: &Content, report: &ShipReport) -> (String, Tone) {
     }
 }
 
-/// What the screen says of a ship, from the top down.
-pub fn lines(content: &Content, report: &ShipReport) -> Vec<Line> {
+/// What the screen says of a ship, from the top down. `sneak` is the key
+/// the player sneaks with.
+pub fn lines(content: &Content, report: &ShipReport, sneak: &str) -> Vec<Line> {
     let mut lines = Vec::new();
     if !report.problems.is_empty() {
         lines.push(Line::Heading("Fix first".into()));
@@ -410,7 +413,7 @@ pub fn lines(content: &Content, report: &ShipReport) -> Vec<Line> {
     let short = |trip: &Trip| matches!(trip.short, Some(Short::By(_)));
     if stats.fuel_room > 0.0
         && trips.iter().any(short)
-        && let Some(how) = how_to_fuel(content, &report.fuels)
+        && let Some(how) = how_to_fuel(content, &report.fuels, sneak)
     {
         lines.push(Line::Note(how, Tone::Warning));
     }
@@ -477,8 +480,9 @@ fn stat_lines(stats: &ShipStats, gravity: f32) -> Vec<Line> {
     lines
 }
 
-/// How to put fuel in its tanks, which takes `fuels`, by id.
-fn how_to_fuel(content: &Content, fuels: &[String]) -> Option<String> {
+/// How to put fuel in its tanks: one of `fuels`, by id. With a bucket, by
+/// holding `sneak`: without it, an empty one takes fuel out again.
+fn how_to_fuel(content: &Content, fuels: &[String], sneak: &str) -> Option<String> {
     let names: Vec<&str> = (fuels.iter())
         .filter_map(|id| content.default_state(id))
         .map(|state| content.block_of(state).name.as_str())
@@ -490,8 +494,7 @@ fn how_to_fuel(content: &Content, fuels: &[String]) -> Option<String> {
     let bucket = (content.items.iter()).find(|item| item.fluid_capacity.is_some());
     Some(match bucket {
         Some(bucket) => format!(
-            "To add fuel: right click a tank on the ship with a {} of {fuel}, or pipe it in, \
-             then take the pipe away",
+            "To add fuel: hold {sneak} and right click a tank on the ship with a {} of {fuel}",
             bucket.name
         ),
         None => {

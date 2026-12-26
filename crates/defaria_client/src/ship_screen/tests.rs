@@ -52,7 +52,7 @@ fn a_ship_that_flies_says_where_to() {
         verdict(fixture(), &report),
         ("Ready to fly".into(), Tone::Good)
     );
-    let lines = lines(fixture(), &report);
+    let lines = lines(fixture(), &report, "Shift");
     assert!(!lines.contains(&Line::Heading("Fix first".into())));
     let plain = |words: &str| (words.to_owned(), Tone::Plain);
     assert_eq!(
@@ -96,7 +96,10 @@ fn what_it_lifts_is_by_the_planets_gravity() {
     };
     assert_eq!(report.problems, []);
     assert_eq!(
-        pair(&lines(&content, &report), "Weight, of what it lifts here"),
+        pair(
+            &lines(&content, &report, "Shift"),
+            "Weight, of what it lifts here"
+        ),
         ("187 of 200".into(), Tone::Plain)
     );
 }
@@ -136,7 +139,7 @@ fn what_is_short_is_said_in_plain_words() {
     });
     let (words, _) = verdict(fixture(), &heavy);
     assert_eq!(words, "Can't fly");
-    let lines = lines(fixture(), &heavy);
+    let lines = lines(fixture(), &heavy, "Shift");
     let first = [
         Line::Heading("Fix first".into()),
         note(
@@ -164,7 +167,7 @@ fn a_ship_that_cant_lift_can_go_nowhere() {
         fuel: 16.0,
         ..stats()
     });
-    let lines = lines(fixture(), &heavy);
+    let lines = lines(fixture(), &heavy, "Shift");
     // 416 × 0.03: there's fuel for it.
     assert_eq!(
         pair(&lines, "Rock World"),
@@ -189,7 +192,7 @@ fn not_coming_back_is_a_warning() {
     });
     let (words, _) = verdict(fixture(), &report);
     assert_eq!(words, "Ready to fly");
-    let lines = lines(fixture(), &report);
+    let lines = lines(fixture(), &report, "Shift");
     let warned = lines.iter().any(|line| {
         matches!(line, Line::Under(words, Tone::Warning)
             if words.starts_with("Warning: it couldn't come back as it is: it'd be"))
@@ -208,7 +211,7 @@ fn an_empty_ship_needs_fuel() {
     });
     let (words, _) = verdict(fixture(), &report);
     assert_eq!(words, "Needs fuel");
-    let lines = lines(fixture(), &report);
+    let lines = lines(fixture(), &report, "Shift");
     // 171 × 0.03 ÷ (1 − 0.03).
     assert!(
         lines.contains(&under("5,289 L short", Tone::Bad)),
@@ -225,7 +228,7 @@ fn an_empty_ship_needs_fuel() {
 #[test]
 fn it_says_how_to_add_fuel() {
     let how = |content: &Content, stats: ShipStats| {
-        lines(content, &report(stats))
+        lines(content, &report(stats), "Shift")
             .into_iter()
             .find_map(|line| match line {
                 Line::Note(words, _) if words.starts_with("To add fuel") => Some(words),
@@ -241,8 +244,7 @@ fn it_says_how_to_add_fuel() {
     };
     assert_eq!(
         how(content, empty).unwrap(),
-        "To add fuel: right click a tank on the ship with a Bucket of Water, or pipe it in, \
-         then take the pipe away"
+        "To add fuel: hold Shift and right click a tank on the ship with a Bucket of Water"
     );
     let mut no_buckets = content.clone();
     for item in &mut no_buckets.items {
@@ -275,7 +277,7 @@ fn a_ship_with_no_tank_for_fuel_isnt_told_its_tanks_are_full() {
         fuel_room: 0.0,
         ..stats()
     });
-    let lines = lines(fixture(), &report);
+    let lines = lines(fixture(), &report, "Shift");
     let says = |words: &str| {
         (lines.iter()).any(|line| matches!(line, Line::Under(under, _) if under.contains(words)))
     };
@@ -293,7 +295,7 @@ fn fuel_too_heavy_to_lift_asks_for_thrusters_too() {
         lift: 200.0,
         ..stats()
     });
-    let lines = lines(fixture(), &report);
+    let lines = lines(fixture(), &report, "Shift");
     // 187 and 107.8 more, of 200.
     let heavy = "That much fuel would make it 95 too heavy: add thrusters too";
     assert_eq!(lines.last(), Some(&under(heavy, Tone::Bad)));
@@ -307,7 +309,7 @@ fn a_ship_with_no_thruster_says_nothing_of_where_to() {
         burn: 0.0,
         ..stats()
     });
-    let lines = lines(fixture(), &report);
+    let lines = lines(fixture(), &report, "Shift");
     assert_eq!(
         lines[1],
         note("Nothing lifts it: add a thruster", Tone::Bad)
@@ -324,7 +326,7 @@ fn a_trip_no_fuel_covers_is_out_of_reach() {
         burn: 0.03,
         ..stats()
     });
-    let lines = lines(fixture(), &report);
+    let lines = lines(fixture(), &report, "Shift");
     let far = pair(&lines, "Masses");
     assert_eq!(far, ("Out of reach".into(), Tone::Bad));
     // Nothing's near enough for this one, so it isn't fuel it needs.
@@ -344,7 +346,7 @@ fn a_pad_with_no_ship_says_only_why() {
         ..default()
     };
     assert_eq!(
-        lines(fixture(), &report),
+        lines(fixture(), &report, "Shift"),
         [
             Line::Heading("Fix first".into()),
             note(&problem_words(&Problem::NoSeat), Tone::Bad),
@@ -375,7 +377,7 @@ fn the_parts_of_a_weight_add_up_to_it() {
         lift: 3000.0,
         ..stats()
     });
-    let lines = lines(fixture(), &report);
+    let lines = lines(fixture(), &report, "Shift");
     assert_eq!(
         pair(&lines, "Weight, of what it lifts here").0,
         "1,098 of 3,000"

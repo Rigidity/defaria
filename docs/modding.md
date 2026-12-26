@@ -1907,9 +1907,9 @@ launch_pad: {
 ```
 
 **`launch_control: true`** makes a block a pad's controls: using it (right
-click) opens the ship's screen. It works on the pad it touches: beside it, or
-a block up or down from there, corners too, so on ground the pad is sunk into
-or lies on. Touching two pads, it's the nearer one's. The pad itself opens
+click) opens the ship's screen. It works on the pad it touches, corners too,
+so it can stand on the ground beside a pad that's sunk in or lies on it.
+Touching two pads, it's the nearer one's. The pad itself opens
 nothing, so blocks are placed on it like on any other, and one block of
 controls does for a whole pad. They're never part of the ship. Neither pads
 nor their controls have block entities.

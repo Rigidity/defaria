@@ -242,7 +242,10 @@ const OUT: f32 = 0.01;
 fn edges(blocks: &HashSet<IVec3>) -> Vec<(Vec3, Vec3)> {
     let mut seen = HashSet::new();
     let mut lines = Vec::new();
-    for &block in blocks {
+    let shows = |&&block: &&IVec3| {
+        (Direction::ALL.iter()).any(|side| !blocks.contains(&(block + side.normal())))
+    };
+    for &block in blocks.iter().filter(shows) {
         for axis in 0..3 {
             let [along, u, v] = [0, 1, 2].map(|i| IVec3::AXES[(axis + i) % 3]);
             for corner in [block, block + u, block + v, block + u + v] {
@@ -255,13 +258,13 @@ fn edges(blocks: &HashSet<IVec3>) -> Vec<(Vec3, Vec3)> {
                 let filled =
                     |at: i32| around.map(|step| blocks.contains(&(corner + step + along * at)));
                 let here = filled(0);
-                // The one that differs from those beside it folds the
-                // surface; two that only touch along the line, each.
+                // The surface folds out round one on its own, and in at an
+                // empty one with both beside it filled: two of those, where
+                // two blocks only touch along the line.
                 for i in 0..4 {
-                    let beside = [here[(i + 1) % 4], here[(i + 3) % 4]];
                     let folds = match here[i] {
-                        true => beside == [false, false],
-                        false => here.iter().filter(|&&filled| filled).count() == 3,
+                        true => here.iter().filter(|&&filled| filled).count() == 1,
+                        false => here[(i + 1) % 4] && here[(i + 3) % 4],
                     };
                     if !folds {
                         continue;
@@ -289,11 +292,12 @@ fn edges(blocks: &HashSet<IVec3>) -> Vec<(Vec3, Vec3)> {
 /// if the line goes on.
 fn past_end(filled: bool, i: usize, next: [bool; 4]) -> f32 {
     let beside = [next[(i + 1) % 4], next[(i + 3) % 4]];
+    let others = beside[0] || beside[1] || next[(i + 2) % 4];
     match (filled, next[i]) {
+        // Something round it starts.
+        (true, _) if others => -OUT,
         // The block ends.
         (true, false) => OUT,
-        // Something beside it starts.
-        (true, true) if beside.contains(&true) => -OUT,
         // Its hollow is filled.
         (false, true) => -OUT,
         // Its sides end.
@@ -375,7 +379,7 @@ mod tests {
     #[test]
     fn lines_meet_at_their_corners() {
         let at = |x, y, z| IVec3::new(x, y, z);
-        let shapes: [&[IVec3]; 5] = [
+        let shapes: [&[IVec3]; 6] = [
             &[at(0, 0, 0)],
             &[at(0, 0, 0), at(1, 0, 0), at(0, 0, 1)],
             // A corner every way: three arms from one block.
@@ -387,6 +391,15 @@ mod tests {
                 at(0, 0, 1),
                 at(1, 0, 1),
                 at(0, 1, 0),
+            ],
+            // Two thrusters under a floor, touching along an edge.
+            &[
+                at(0, 1, 0),
+                at(1, 1, 0),
+                at(0, 1, 1),
+                at(1, 1, 1),
+                at(0, 0, 0),
+                at(1, 0, 1),
             ],
             // A pillar in the middle of one.
             &[
