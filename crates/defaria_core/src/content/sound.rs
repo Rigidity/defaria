@@ -32,6 +32,9 @@ pub struct Sound {
     pub gap: f32,
 }
 
+/// The longest `gap` a sound may have, in seconds.
+const MAX_GAP: f32 = 10.0;
+
 /// The most a sound's pitch may vary each way.
 pub const MAX_PITCH: f32 = 0.5;
 
@@ -55,8 +58,8 @@ pub fn bake_sound(
             def.pitch
         ));
     }
-    if def.gap.is_nan() || def.gap < 0.0 {
-        return Err(format!("`gap` is {}; it can't be less than 0", def.gap));
+    if !(0.0..=MAX_GAP).contains(&def.gap) {
+        return Err(format!("`gap` is {}; it's from 0 to {MAX_GAP}", def.gap));
     }
     let mut problems = Vec::new();
     let mut present = Vec::new();

@@ -473,6 +473,20 @@ mod playing {
         assert_eq!((players(&mut app).len(), count(&app)), (3, 3));
     }
 
+    /// A faint one in the distance doesn't keep one beside the player
+    /// quiet, but one a little nearer than the last is left out.
+    #[test]
+    fn a_near_sound_plays_over_a_far_ones_gap() {
+        let mut app = app();
+        for (distance, playing) in [(40.0, 1), (30.0, 1), (3.0, 2), (0.0, 2), (40.0, 2)] {
+            play(&mut app, "test:pop", Vec3::X * distance);
+            assert_eq!(players(&mut app).len(), playing, "{distance} off");
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                Duration::ZERO,
+            ));
+        }
+    }
+
     /// A sound with no files, or too far off to hear, plays nothing, but
     /// counts.
     #[test]

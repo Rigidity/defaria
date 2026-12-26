@@ -8,7 +8,7 @@ fn sounding(extra: &[(&str, &str)]) -> Content {
         ("sounds/rock_2.ogg", "OggS rock two"),
         (
             "sounds/rock.json5",
-            r#"{ files: ["rock_1", "rock_2"], volume: 0.8, pitch: 0.2 }"#,
+            r#"{ files: ["rock_1", "rock_2"], volume: 0.8, pitch: 0.2, gap: 0.5 }"#,
         ),
         ("sounds/silent.json5", r#"{ files: [] }"#),
         ("sounds/thud.json5", r#"{}"#),
@@ -42,8 +42,8 @@ fn state(content: &Content, id: &str, values: &[(&str, &str)]) -> BlockState {
     content.block_state(&format!("test:{id}"), values).unwrap()
 }
 
-/// Sounds load with their variants' asset paths, volume and pitch;
-/// left out, full volume and a little pitch, and no files at all is a
+/// Sounds load with their variants' asset paths, volume, pitch and gap;
+/// left out, full volume, a little pitch and no gap, and no files at all is a
 /// sound that plays nothing.
 #[test]
 fn sounds_load_their_variants() {
@@ -54,10 +54,10 @@ fn sounds_load_their_variants() {
         rock.files,
         ["mods/test/sounds/rock_1.ogg", "mods/test/sounds/rock_2.ogg"]
     );
-    assert_eq!((rock.volume, rock.pitch), (0.8, 0.2));
+    assert_eq!((rock.volume, rock.pitch, rock.gap), (0.8, 0.2, 0.5));
     let thud = &content.sounds[content.sound("test:thud").unwrap() as usize];
     assert!(thud.files.is_empty());
-    assert_eq!((thud.volume, thud.pitch), (1.0, 0.1));
+    assert_eq!((thud.volume, thud.pitch, thud.gap), (1.0, 0.1, 0.0));
     assert_eq!(
         content
             .sound_bytes("mods/test/sounds/rock_1.ogg")
@@ -114,7 +114,7 @@ fn a_tank_doesnt_sound_like_its_fluid() {
 }
 
 /// Mistakes are reported: a missing variant (the rest still play), a
-/// volume or pitch out of range, and a block or material naming a sound
+/// volume, pitch or gap out of range, and a block or material naming a sound
 /// that isn't there.
 #[test]
 fn sound_mistakes_are_reported() {
@@ -122,6 +122,8 @@ fn sound_mistakes_are_reported() {
         ("sounds/gone.json5", r#"{ files: ["rock_1", "nowhere"] }"#),
         ("sounds/loud.json5", r#"{ volume: 2 }"#),
         ("sounds/wobbly.json5", r#"{ pitch: 0.9 }"#),
+        ("sounds/early.json5", r#"{ gap: -1 }"#),
+        ("sounds/never.json5", r#"{ gap: Infinity }"#),
         (
             "blocks/odd.json5",
             r#"{ model: "quad", textures: { all: "a" }, sounds: { hit: "nothing" } }"#,
@@ -132,6 +134,8 @@ fn sound_mistakes_are_reported() {
         "gone.json5: there's no mods/test/sounds/nowhere.ogg",
         "loud.json5: `volume` is 2",
         "wobbly.json5: `pitch` is 0.9",
+        "early.json5: `gap` is -1",
+        "never.json5: `gap` is inf",
         "odd.json5: `sounds.hit`: no sound `test:nothing`",
     ] {
         assert!(errors.contains(expected), "{expected}\n{errors}");

@@ -189,7 +189,8 @@ pub struct SoundDef {
     pub pitch: f32,
     /// The least time between one playing and the next, in seconds: any
     /// sooner is left out, so many at once don't pile up into one loud
-    /// noise. Left out, 0: they all play.
+    /// noise. One much nearer than the last still plays. 0 to 10; left
+    /// out, 0: they all play.
     #[serde(default)]
     pub gap: f32,
     /// What the engine plays it for, besides the blocks, materials and
