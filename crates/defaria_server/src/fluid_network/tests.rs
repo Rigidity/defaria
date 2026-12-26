@@ -1374,13 +1374,14 @@ fn fluid_limits_follow_the_networks() {
     let id = app.world().resource::<Networks>().at(pipes[0]).unwrap();
     let throughput = |metal: &str| {
         let pipe = state("fixture:pipe", &[("metal", metal)]);
-        fixture().conduit(pipe).unwrap().throughput as f64
+        fixture().conduit(pipe).unwrap().throughput
     };
     let known = |app: &App| {
         app.world()
-            .resource::<solver::FluidLimits>()
-            .known(id)
-            .map(|limits| limits.throughput)
+            .resource::<FluidLimits>()
+            .0
+            .get(&id)
+            .map(|limits| limits.slowest.throughput)
     };
     assert_eq!(known(&app), Some(throughput("fixture:iron")));
     // Copper, keeping the sides they join.
@@ -1462,9 +1463,10 @@ fn fluid_limits_follow_a_change_of_max_temperature() {
     let id = app.world().resource::<Networks>().at(pipes[0]).unwrap();
     let known = |app: &App| {
         app.world()
-            .resource::<solver::FluidLimits>()
-            .known(id)
-            .map(|limits| (limits.throughput, limits.max_temperature))
+            .resource::<FluidLimits>()
+            .0
+            .get(&id)
+            .map(|limits| (limits.slowest.throughput, limits.max_temperature))
     };
     assert_eq!(known(&app), Some((1.0, Some(2000.0))));
     set(&mut app, &[(pipes[0], cool), (pipes[1], cool)]);

@@ -1,7 +1,8 @@
 //! What the server tells a player of the block they look at
 //! ([`ServerMessage::LookedAt`](crate::net::ServerMessage::LookedAt)),
 //! beyond what their client knows itself: what a machine holds and is
-//! doing, and how the power line it or a wire is on is doing. It's kept
+//! doing, how the power line it or a wire is on is doing, and what the
+//! network a pipe or a tube is part of carries. It's kept
 //! small, as it's sent several times a second: `defaria_server`'s
 //! `server::looked_at` works it out, and `defaria_client::looked_at` words
 //! it.
@@ -10,23 +11,19 @@ use bevy::prelude::*;
 
 use crate::{
     content::{BlockState, Content, ItemState, Machine, Solver},
+    fluid::FluidAmount,
     machine::{Burning, EnergyBuffer, MachineStatus, Tanks},
     recipe::RecipeProgress,
 };
 
-/// How many kinds of item in a machine it names, at most.
+/// How many kinds of item in a machine, or on a network of tubes, it names,
+/// at most.
 pub const MOST_KINDS: usize = 5;
 
 /// Whether the server has something to tell of blocks in `state`: the
 /// client waits a moment for it, and the server says nothing of others.
 pub fn has_more(content: &Content, state: BlockState) -> bool {
-    content.machine(state).is_some() || is_power_line(content, state)
-}
-
-/// Whether `state` is a wire.
-fn is_power_line(content: &Content, state: BlockState) -> bool {
-    (content.conduit(state))
-        .is_some_and(|conduit| content.networks[conduit.network].solver == Solver::Energy)
+    content.machine(state).is_some() || content.conduit(state).is_some()
 }
 
 /// What the server knows of a block that the player looks at.
@@ -41,7 +38,11 @@ pub struct LookedAt {
 pub enum Doing {
     Machine(Box<MachineDoing>),
     /// A wire: how the power line it's part of is doing.
-    Line(PowerLine),
+    Wire(PowerLine),
+    /// A pipe: how the pipes it's joined to are doing.
+    Pipe(FluidLine),
+    /// A tube: how the tubes it's joined to are doing.
+    Tube(ItemLine),
 }
 
 /// What a machine holds and how it's getting on.
@@ -155,4 +156,72 @@ pub enum LineState {
     TooFar,
     /// Some went without because it carried all it can.
     HeldBack,
+}
+
+/// Pipes joined together, and what they moved over the last second. They
+/// share what they hold.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FluidLine {
+    pub state: FluidState,
+    /// What they hold, two fluids or more only where others were joined to
+    /// them, and how much they may, in fluid units.
+    pub held: Vec<FluidAmount>,
+    pub capacity: u64,
+    /// How much went in or came out of them, whichever is more, and the
+    /// most that may.
+    pub moved: u64,
+    pub limit: u64,
+    /// The nearest of the pipes that carry the least, and hold them to
+    /// that limit: none when they're all alike.
+    pub slowest: Option<(IVec3, BlockState)>,
+}
+
+/// What stops pipes, if anything does.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum FluidState {
+    #[default]
+    Fine,
+    /// They reach into land that isn't loaded, so nothing moves in them.
+    Stopped,
+    /// They hold several fluids, and take none in until one's left.
+    Mixed,
+    /// A machine on them holds this fluid, by its id, which is too hot for
+    /// them.
+    TooHot(String),
+    /// A machine on them holds this fluid, by its id, which they don't
+    /// take, as they hold another.
+    Refuses(String),
+    /// They're full, and nothing takes it from them.
+    Full,
+}
+
+/// Tubes joined together, and what they moved over the last second.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ItemLine {
+    pub state: ItemLineState,
+    /// The kinds of item on their way through them, and how many of each:
+    /// the first [`MOST_KINDS`].
+    pub items: Vec<(ItemState, u32)>,
+    /// How many kinds more there are.
+    pub more_kinds: u32,
+    /// How many items were sent on their way, and the most that are.
+    pub sent: u32,
+    pub limit: f32,
+    /// The nearest of the tubes that carry the least, and hold them to
+    /// that limit: none when they're all alike.
+    pub slowest: Option<(IVec3, BlockState)>,
+}
+
+/// What stops tubes, if anything does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ItemLineState {
+    #[default]
+    Fine,
+    /// They reach into land that isn't loaded, so nothing moves in them.
+    Stopped,
+    /// An item in them has nowhere to go: which, and in which tube.
+    Stuck(ItemState, IVec3),
+    /// A machine on them has this item to send, and nothing takes it or
+    /// has room for it.
+    Unwanted(ItemState),
 }

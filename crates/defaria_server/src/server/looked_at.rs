@@ -1,6 +1,7 @@
 //! Tells each player what the block they look at is doing, as far as only
 //! the server knows ([`LookedAt`]): what a machine holds and how it's
-//! getting on, and the power line it or a wire is on. At once when they
+//! getting on, the power line it or a wire is on, and what the network of
+//! a pipe or a tube carries and what stops it. At once when they
 //! look at another block, and as it changes no more than every
 //! [`BETWEEN`] seconds. Other blocks have nothing to tell; their client
 //! names them itself.
@@ -12,19 +13,20 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use super::{Connection, SendSystems};
 use crate::{
     block_entity::BlockEntities,
-    machine::Ports,
+    fluid_network::{FluidLimits, FluidMoved, FluidNet, temperature},
+    machine::{MachinePortRef, MachinePorts, Ports},
     network::{
-        NetworkClock, NetworkId, Networks,
+        Carried, ItemRates, ItemsSent, NetworkClock, NetworkId, NetworkMap, Networks,
         energy::{EnergyLimits, EnergyMoved, EnergyReport},
     },
     simulation::Frozen,
 };
 use defaria_core::{
     block_edit::crosshair_target,
-    content::{Content, ItemState, Machine, Solver},
+    content::{Content, FULL_FLUID, ItemState, Machine, Solver},
     looked_at::{
-        Doing, LineState, LookedAt, MOST_KINDS, MachineDoing, MachinePower, PowerLine, Supply,
-        has_more, power_role,
+        Doing, FluidLine, FluidState, ItemLine, ItemLineState, LineState, LookedAt, MOST_KINDS,
+        MachineDoing, MachinePower, PowerLine, Supply, has_more, power_role,
     },
     machine::{Burning, EnergyBuffer, MachineStatus, Slots, Tanks},
     net::ServerMessage,
@@ -88,6 +90,14 @@ struct Known<'w, 's> {
     limits: Res<'w, EnergyLimits>,
     report: Res<'w, EnergyReport>,
     frozen: Query<'w, 's, (), With<Frozen>>,
+    ports: Res<'w, MachinePorts>,
+    pipes: (
+        Res<'w, FluidLimits>,
+        Res<'w, FluidMoved>,
+        Res<'w, NetworkMap<FluidNet>>,
+    ),
+    tubes: (Res<'w, ItemRates>, Res<'w, ItemsSent>),
+    carried: Query<'w, 's, &'static Carried>,
     machines: Query<
         'w,
         's,
@@ -119,7 +129,7 @@ impl Known<'_, '_> {
             .filter(|&state| has_more(&self.content, state))?;
         let doing = match self.content.machine(state) {
             Some(machine) => Doing::Machine(Box::new(self.machine(pos, machine)?)),
-            None => Doing::Line(self.line(self.networks.at(pos)?, pos)?),
+            None => self.conduit(self.networks.at(pos)?, pos)?,
         };
         Some(LookedAt { pos, doing })
     }
@@ -127,7 +137,9 @@ impl Known<'_, '_> {
     fn machine(&self, pos: IVec3, machine: &Machine) -> Option<MachineDoing> {
         let (slots, tanks, energy, progress, burning, status, ports, moved) =
             self.machines.get(self.entities.get(pos)?).ok()?;
-        let (items, more_kinds) = slots.map(kinds).unwrap_or_default();
+        let stacks = slots.into_iter().flat_map(|slots| &slots.0);
+        let stacks = stacks.flat_map(|group| group.slots.iter().flatten());
+        let (items, more_kinds) = kinds(stacks.map(|stack| (stack.item, stack.count)));
         let power = power_role(&self.content, machine).map(|_| {
             let moved = moved.map(|moved| moved.0.total(self.clock.ticks));
             let moved = moved.unwrap_or_default();
@@ -147,7 +159,7 @@ impl Known<'_, '_> {
         // Of several, the first that has the most to do with what it goes
         // without: one that's stopped only if they all are.
         let line = (ports.iter().flat_map(|ports| &ports.0))
-            .filter_map(|port| self.line(port.network?, pos))
+            .filter_map(|port| self.power_line(port.network?, pos))
             .min_by_key(|line| Reverse(line.state));
         Some(MachineDoing {
             items,
@@ -164,20 +176,17 @@ impl Known<'_, '_> {
 
     /// How the power line `id` is doing, as seen from `pos`; `None` for a
     /// network that isn't one.
-    fn line(&self, id: NetworkId, pos: IVec3) -> Option<PowerLine> {
+    fn power_line(&self, id: NetworkId, pos: IVec3) -> Option<PowerLine> {
         let network = self.networks.get(id)?;
         if self.content.networks[network.kind()].solver != Solver::Energy {
             return None;
         }
         let limit = self.limits.0.get(&id)?;
-        let weakest = (limit.weakest.iter())
-            .min_by_key(|at| (at.distance_squared(pos), at.to_array()))
-            .and_then(|&at| Some((at, self.networks.state(at)?)));
         // One the solver hasn't run yet has moved nothing.
         let did = self.report.networks.get(&id).cloned().unwrap_or_default();
         Some(PowerLine {
             carried: did.carried(),
-            limit: limit.watts,
+            limit: limit.throughput.floor() as u64,
             made: did.produced(),
             needed: did.needed(),
             stored: did.stored,
@@ -195,23 +204,133 @@ impl Known<'_, '_> {
             } else {
                 LineState::Fine
             },
-            weakest,
+            weakest: limit.nearest(&self.networks, pos),
+        })
+    }
+
+    /// How the network `id` of the conduit at `pos` is doing.
+    fn conduit(&self, id: NetworkId, pos: IVec3) -> Option<Doing> {
+        let kind = self.networks.get(id)?.kind();
+        Some(match self.content.networks[kind].solver {
+            Solver::Energy => Doing::Wire(self.power_line(id, pos)?),
+            Solver::Fluid => Doing::Pipe(self.fluid_line(id, pos)?),
+            Solver::Item => Doing::Tube(self.item_line(id, pos)?),
+        })
+    }
+
+    /// The machine ports on network `id` that give what's in the machine.
+    fn giving(&self, id: NetworkId) -> impl Iterator<Item = &MachinePortRef> {
+        (self.ports.on(id).iter()).filter(|port| port.role.gives())
+    }
+
+    /// How the pipes of network `id` are doing, as seen from `pos`.
+    fn fluid_line(&self, id: NetworkId, pos: IVec3) -> Option<FluidLine> {
+        let network = self.networks.get(id)?;
+        let (limits, moved, nets) = &self.pipes;
+        let limit = limits.0.get(&id)?;
+        // One the solver hasn't run has moved nothing.
+        let moved = (moved.0.get(&id)).map(|moved| moved.total(self.clock.ticks));
+        let moved = moved.unwrap_or_default();
+        let empty = FluidNet::default();
+        let net = nets.get(id).unwrap_or(&empty);
+        let capacity = (network.capacity() * FULL_FLUID as f64).floor() as u64;
+        // The first fluid a machine on them holds that they won't take.
+        let refused = || {
+            self.giving(id).find_map(|port| {
+                let (_, tanks, ..) = self.machines.get(port.entity?).ok()?;
+                let tank = tanks?.0.get(port.tank?)?;
+                let fluid = tank.fluid.as_ref().filter(|_| tank.amount > 0)?;
+                if !limit.stands(temperature(&self.content, fluid)) {
+                    Some(FluidState::TooHot(fluid.clone()))
+                } else if !net.takes(fluid) {
+                    Some(FluidState::Refuses(fluid.clone()))
+                } else {
+                    None
+                }
+            })
+        };
+        let state = if network.is_frozen() {
+            FluidState::Stopped
+        } else if net.is_mixed() {
+            FluidState::Mixed
+        } else if let Some(refused) = refused() {
+            refused
+        } else if net.total() > 0 && net.total() >= capacity && moved == default() {
+            FluidState::Full
+        } else {
+            FluidState::Fine
+        };
+        let most = (limit.slowest.throughput as f64 * FULL_FLUID as f64).floor() as u64;
+        Some(FluidLine {
+            state,
+            held: net.held.clone(),
+            capacity,
+            // (It may have moved more, before a slower pipe joined it.)
+            moved: moved.into.max(moved.out).min(most),
+            limit: most,
+            slowest: limit.slowest.nearest(&self.networks, pos),
+        })
+    }
+
+    /// How the tubes of network `id` are doing, as seen from `pos`.
+    fn item_line(&self, id: NetworkId, pos: IVec3) -> Option<ItemLine> {
+        let network = self.networks.get(id)?;
+        let (rates, sent) = &self.tubes;
+        let slowest = rates.0.get(&id)?;
+        let sent = (sent.0.get(&id)).map_or(0, |sent| sent.total(self.clock.ticks));
+        let on_the_way = || (self.carried.iter()).filter(|i| self.networks.at(i.tube) == Some(id));
+        let stuck = || {
+            on_the_way()
+                .filter(|item| item.to.is_none())
+                .min_by_key(|item| (item.tube.distance_squared(pos), item.tube.to_array()))
+                .map(|item| ItemLineState::Stuck(item.stack.item, item.tube))
+        };
+        // The first item a machine on them has to send.
+        let unsent = || {
+            self.giving(id).find_map(|port| {
+                let (slots, ..) = self.machines.get(port.entity?).ok()?;
+                let group = slots?.0.get(port.slots?)?;
+                let filter = (self.content.machine(port.state))
+                    .zip(port.filter)
+                    .and_then(|(machine, filter)| machine.filters.get(filter));
+                (group.slots.iter().flatten())
+                    .find(|stack| filter.is_none_or(|filter| filter.passes(stack.item)))
+                    .map(|stack| ItemLineState::Unwanted(stack.item))
+            })
+        };
+        let idle = sent == 0 && on_the_way().next().is_none();
+        let state = if network.is_frozen() {
+            ItemLineState::Stopped
+        } else {
+            stuck()
+                .or_else(|| unsent().filter(|_| idle))
+                .unwrap_or_default()
+        };
+        // In an order that stays the same as they come and go.
+        let mut items: Vec<(ItemState, u32)> = on_the_way()
+            .map(|item| (item.stack.item, item.stack.count))
+            .collect();
+        items.sort_by_key(|(item, _)| item.0);
+        let (items, more_kinds) = kinds(items.into_iter());
+        Some(ItemLine {
+            state,
+            items,
+            more_kinds,
+            sent,
+            limit: slowest.throughput,
+            slowest: slowest.nearest(&self.networks, pos),
         })
     }
 }
 
-/// The first [`MOST_KINDS`] kinds of item in `slots`, how many of each,
+/// The first [`MOST_KINDS`] kinds of item in `stacks`, how many of each,
 /// and how many kinds more there are.
-fn kinds(slots: &Slots) -> (Vec<(ItemState, u32)>, u32) {
+fn kinds(stacks: impl Iterator<Item = (ItemState, u32)>) -> (Vec<(ItemState, u32)>, u32) {
     let mut kinds: Vec<(ItemState, u32)> = Vec::new();
-    for stack in slots
-        .0
-        .iter()
-        .flat_map(|group| group.slots.iter().flatten())
-    {
-        match kinds.iter_mut().find(|(item, _)| *item == stack.item) {
-            Some((_, count)) => *count += stack.count,
-            None => kinds.push((stack.item, stack.count)),
+    for (item, more) in stacks {
+        match kinds.iter_mut().find(|(kind, _)| *kind == item) {
+            Some((_, count)) => *count += more,
+            None => kinds.push((item, more)),
         }
     }
     let more = kinds.len().saturating_sub(MOST_KINDS);

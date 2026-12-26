@@ -8,6 +8,7 @@ use bevy::ecs::system::RunSystemOnce;
 use super::*;
 use defaria_core::{
     content::{block, fixture, slab},
+    fluid::FluidAmount,
     machine::{Burning, EnergyBuffer, MachineStatus, Tank, Tanks},
     recipe::RecipeProgress,
     testing::{chunk_app, insert_chunk, test_content},
@@ -114,17 +115,11 @@ fn words(name: &str, of: LookedAt) -> Vec<String> {
 }
 
 fn wire(line: PowerLine) -> LookedAt {
-    LookedAt {
-        pos: IVec3::new(9, 0, 0),
-        doing: Doing::Line(line),
-    }
+    at_nine(Doing::Wire(line))
 }
 
 fn machine(doing: MachineDoing) -> LookedAt {
-    LookedAt {
-        pos: IVec3::new(9, 0, 0),
-        doing: Doing::Machine(Box::new(doing)),
-    }
+    at_nine(Doing::Machine(Box::new(doing)))
 }
 
 fn gets(got: u64, needed: u64) -> Option<MachinePower> {
@@ -177,6 +172,123 @@ fn a_wire_says_how_its_line_is_doing() {
         ..default()
     };
     assert_eq!(words("wire", wire(idle)), ["Carries: 0 W of 1 kW"]);
+}
+
+/// What's said of the block at (9, 0, 0).
+fn at_nine(doing: Doing) -> LookedAt {
+    LookedAt {
+        pos: IVec3::new(9, 0, 0),
+        doing,
+    }
+}
+
+/// A pipe says what stops it, what it holds and how fast that flows, and
+/// what to change once it can't flow faster.
+#[test]
+fn a_pipe_says_what_it_carries() {
+    let iron = fixture()
+        .block_state("fixture:pipe", &[("metal", "fixture:iron")])
+        .unwrap();
+    let water = |amount| FluidAmount {
+        fluid: "fixture:water".into(),
+        amount,
+    };
+    let flowing = FluidLine {
+        held: vec![water(1200)],
+        capacity: 3000,
+        moved: 1000,
+        limit: 1000,
+        slowest: Some((IVec3::new(9, 2, 0), iron)),
+        ..default()
+    };
+    let says = |line| words("pipe", at_nine(Doing::Pipe(line)));
+    assert_eq!(
+        says(flowing.clone()),
+        [
+            "Water: 1,200 L of 3,000 L",
+            "Flows: 1,000 L/s of 1,000 L/s",
+            "Slowest part: Iron Pipe, 2 blocks up",
+        ]
+    );
+    let slower = FluidLine {
+        moved: 400,
+        ..flowing.clone()
+    };
+    assert_eq!(says(slower).len(), 2, "it could flow faster");
+    let empty = FluidLine {
+        capacity: 3000,
+        limit: 1000,
+        ..default()
+    };
+    assert_eq!(
+        says(empty),
+        ["Empty: 0 L of 3,000 L", "Flows: 0 L/s of 1,000 L/s"]
+    );
+    let lava = || "fixture:lava".to_owned();
+    for (state, text) in [
+        (FluidState::Stopped, "Stopped: part of it isn't loaded"),
+        (FluidState::Full, "Full, and nothing takes it"),
+        (FluidState::TooHot(lava()), "Lava is too hot for it"),
+        (FluidState::Refuses(lava()), "Won't take Lava with Water"),
+        (
+            FluidState::Mixed,
+            "Holds two fluids, so it takes no more in",
+        ),
+    ] {
+        let line = FluidLine {
+            state,
+            ..flowing.clone()
+        };
+        assert_eq!(says(line)[0], text);
+    }
+}
+
+/// A tube says what stops it, how many items it carries and which, and
+/// what to change once it can't carry more.
+#[test]
+fn a_tube_says_what_it_carries() {
+    let planks = fixture().default_item("fixture:planks").unwrap();
+    let name = fixture().item_name(planks).unwrap();
+    let busy = ItemLine {
+        items: vec![(planks, 5)],
+        sent: 2,
+        limit: 2.5,
+        slowest: Some((IVec3::new(9, 0, 0), block("tube"))),
+        ..default()
+    };
+    let says = |line| words("tube", at_nine(Doing::Tube(line)));
+    assert_eq!(
+        says(busy.clone()),
+        [
+            "Carries: 2 of 2.5 items/s",
+            "This is its slowest part",
+            "1 and 0",
+        ]
+    );
+    let slower = ItemLine {
+        sent: 1,
+        ..busy.clone()
+    };
+    assert_eq!(says(slower), ["Carries: 1 of 2.5 items/s", "1 and 0"]);
+    let at = |x| ItemLineState::Stuck(planks, IVec3::new(x, 0, 0));
+    for (state, text) in [
+        (
+            ItemLineState::Stopped,
+            "Stopped: part of it isn't loaded".to_owned(),
+        ),
+        (at(9), format!("Stuck here: {name}")),
+        (at(5), format!("Stuck 4 blocks west: {name}")),
+        (
+            ItemLineState::Unwanted(planks),
+            format!("Nowhere to put {name}"),
+        ),
+    ] {
+        let line = ItemLine {
+            state,
+            ..busy.clone()
+        };
+        assert_eq!(says(line)[0], text);
+    }
 }
 
 /// A furnace part way through a recipe.

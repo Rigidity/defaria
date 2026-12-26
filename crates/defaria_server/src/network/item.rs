@@ -40,7 +40,8 @@ use bevy::{
 };
 
 use super::{
-    NetworkAppExt, NetworkId, NetworkMap, NetworkState, NetworkSystems, Networks, Share,
+    NetworkAppExt, NetworkId, NetworkMap, NetworkState, NetworkSystems, Networks, Share, Slowest,
+    last_second::LastSecond,
     tick::{NetworkClock, NetworkTick, on_network_tick},
 };
 mod changes;
@@ -70,6 +71,7 @@ impl Plugin for ItemNetworkPlugin {
     fn build(&self, app: &mut App) {
         app.add_network_state::<ItemRouting>()
             .init_resource::<ItemRates>()
+            .init_resource::<ItemsSent>()
             .init_resource::<Changes>()
             .register_block_entity_part::<ItemSource>()
             .register_type::<transit::Carried>()
@@ -141,10 +143,10 @@ impl NetworkState for ItemRouting {
     }
 }
 
-/// Each item network's rate, in items a second: the throughput of its
-/// slowest tube.
+/// Each item network's slowest tubes, whose throughput is how many items
+/// it moves a second.
 #[derive(Resource, Debug, Default)]
-pub struct ItemRates(pub HashMap<NetworkId, f32>);
+pub struct ItemRates(pub HashMap<NetworkId, Slowest>);
 
 /// Works out the item networks' rates when the networks change.
 fn measure_rates(networks: Res<Networks>, content: Res<Content>, mut rates: ResMut<ItemRates>) {
@@ -153,20 +155,16 @@ fn measure_rates(networks: Res<Networks>, content: Res<Content>, mut rates: ResM
     }
     rates.0.clear();
     for (id, network) in networks.iter() {
-        if content.networks[network.kind()].solver != Solver::Item {
-            continue;
-        }
-        let rate = network
-            .conduits()
-            .iter()
-            .filter_map(|&pos| content.conduit(networks.state(pos)?))
-            .map(|conduit| conduit.throughput)
-            .reduce(f32::min);
-        if let Some(rate) = rate {
-            rates.0.insert(id, rate.max(0.0));
+        if content.networks[network.kind()].solver == Solver::Item {
+            let slowest = Slowest::of(network, &networks, &content);
+            rates.0.insert(id, slowest);
         }
     }
 }
+
+/// How many items each network sent on their way over the last second.
+#[derive(Resource, Debug, Default)]
+pub struct ItemsSent(pub HashMap<NetworkId, LastSecond<u32>>);
 
 /// A creative machine's endless supply (its block's `emits`): its slot
 /// group `slots` is kept full of `item`. Worked out from the block, so
@@ -231,7 +229,7 @@ fn move_items(
     rates: Res<ItemRates>,
     mut count: CountChanges,
     mut idle: Local<HashMap<NetworkId, (Stamp, u64)>>,
-    mut routing: ResMut<NetworkMap<ItemRouting>>,
+    (mut routing, mut sent_of): (ResMut<NetworkMap<ItemRouting>>, ResMut<ItemsSent>),
     mut slots: Query<&mut Slots, Without<crate::simulation::Frozen>>,
     carried: Query<(Entity, &Carried)>,
     freed: Res<transit::Freed>,
@@ -241,6 +239,7 @@ fn move_items(
     // (So it holds only networks there are.)
     if networks.is_changed() {
         idle.clear();
+        sent_of.0.retain(|&id, _| networks.get(id).is_some());
     }
     let tallies = transit::tallies(&networks, carried.iter());
     let items = || carried.iter().map(|(_, item)| item);
@@ -255,7 +254,7 @@ fn move_items(
         if content.networks[network.kind()].solver != Solver::Item || network.is_frozen() {
             continue;
         }
-        let Some(&rate) = rates.0.get(&id) else {
+        let Some(rate) = rates.0.get(&id).map(|slowest| slowest.throughput) else {
             continue;
         };
         let state = routing.get_mut(id);
@@ -342,7 +341,8 @@ fn move_items(
             );
             sent += 1;
         }
-        state.credit -= sent * 1000;
+        state.credit -= u64::from(sent) * 1000;
+        *sent_of.0.entry(id).or_default().on(clock.ticks) = sent;
         for ((entity, index), group) in keys.into_iter().zip(groups) {
             if let Ok(mut slots) = slots.get_mut(entity)
                 && slots.0[index] != group

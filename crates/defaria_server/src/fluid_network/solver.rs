@@ -18,72 +18,89 @@
 //! while it holds two (see [`FluidNet`]), and never a fluid hotter than its
 //! coolest pipe's `max_temperature`.
 
+use std::ops::AddAssign;
+
 use bevy::{platform::collections::HashMap, prelude::*};
 
 use super::FluidNet;
 use crate::{
     machine::{MachinePortRef, MachinePorts},
-    network::{Network, NetworkClock, NetworkId, NetworkMap, Networks},
+    network::{NetworkClock, NetworkId, NetworkMap, Networks, Slowest, last_second::LastSecond},
 };
 use defaria_core::{
-    content::{BlockState, Content, FULL_FLUID, PortRole, Solver},
+    content::{Content, FULL_FLUID, PortRole, Solver},
     machine::Tanks,
 };
 
-/// What a fluid network's pipes allow: worked out from them when needed,
-/// and kept until the networks change.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// What a fluid network's pipes allow.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Limits {
-    /// The slowest pipe's throughput, in blocks of fluid a second.
-    pub throughput: f64,
+    /// The slowest pipes, whose throughput is in blocks of fluid a second.
+    pub slowest: Slowest,
     /// The coolest pipe's `max_temperature`, if any pipe has one.
     pub max_temperature: Option<f32>,
 }
 
-/// Each fluid network's [`Limits`]: forgotten whenever the networks
-/// change, so it holds only networks there are.
-#[derive(Resource, Debug, Default)]
-pub struct FluidLimits(HashMap<NetworkId, Limits>);
-
-impl FluidLimits {
-    /// The limits worked out for network `id`, if they're kept.
-    pub fn known(&self, id: NetworkId) -> Option<Limits> {
-        self.0.get(&id).copied()
+impl Limits {
+    /// Whether the pipes take fluid at the `temperature` it has, if it has
+    /// one.
+    pub fn stands(&self, temperature: Option<f32>) -> bool {
+        match (self.max_temperature, temperature) {
+            (Some(max), Some(hot)) => hot <= max,
+            _ => true,
+        }
     }
+}
 
-    /// The limits of `network`, worked out if they aren't kept (they're
-    /// forgotten whenever the networks change).
-    pub fn of(
-        &mut self,
-        id: NetworkId,
-        network: &Network,
-        content: &Content,
-        world: impl Fn(IVec3) -> Option<BlockState>,
-    ) -> Limits {
-        if let Some(limits) = self.0.get(&id) {
-            return *limits;
+/// Each fluid network's [`Limits`].
+#[derive(Resource, Debug, Default)]
+pub struct FluidLimits(pub HashMap<NetworkId, Limits>);
+
+/// Works out [`FluidLimits`] again when the networks change: a pipe
+/// placed, broken or changed in place (another metal) may change them
+/// without changing the network's size.
+pub(super) fn find_limits(
+    networks: Res<Networks>,
+    content: Res<Content>,
+    mut limits: ResMut<FluidLimits>,
+) {
+    if !networks.is_changed() {
+        return;
+    }
+    limits.0.clear();
+    for (id, network) in networks.iter() {
+        if content.networks[network.kind()].solver != Solver::Fluid {
+            continue;
         }
-        let mut limits = Limits {
-            throughput: f64::INFINITY,
-            max_temperature: None,
-        };
-        for &pos in network.conduits() {
-            let Some(state) = world(pos) else {
-                continue;
-            };
-            if let Some(conduit) = content.conduit(state) {
-                limits.throughput = limits.throughput.min(conduit.throughput as f64);
-                if let Some(max) = conduit.max_temperature {
-                    limits.max_temperature =
-                        Some(limits.max_temperature.map_or(max, |was: f32| was.min(max)));
-                }
-            }
-        }
-        if !limits.throughput.is_finite() {
-            limits.throughput = 0.0;
-        }
-        self.0.insert(id, limits);
-        limits
+        let max_temperature = (network.conduits().iter())
+            .filter_map(|&pos| content.conduit(networks.state(pos)?)?.max_temperature)
+            .reduce(f32::min);
+        let slowest = Slowest::of(network, &networks, &content);
+        limits.0.insert(
+            id,
+            Limits {
+                slowest,
+                max_temperature,
+            },
+        );
+    }
+}
+
+/// How much fluid each network moved over the last second.
+#[derive(Resource, Debug, Default)]
+pub struct FluidMoved(pub HashMap<NetworkId, LastSecond<FluidFlow>>);
+
+/// How much fluid went into a network's pipes, and out of them, in units.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FluidFlow {
+    pub into: u64,
+    pub out: u64,
+}
+
+impl AddAssign for FluidFlow {
+    fn add_assign(&mut self, more: Self) {
+        self.into += more.into;
+        self.out += more.out;
     }
 }
 
@@ -263,15 +280,14 @@ pub(super) fn run_networks(
     ports: Res<MachinePorts>,
     content: Res<Content>,
     mut nets: ResMut<NetworkMap<FluidNet>>,
-    mut limits: ResMut<FluidLimits>,
+    limits: Res<FluidLimits>,
+    mut moved: ResMut<FluidMoved>,
     mut turns: Local<HashMap<NetworkId, usize>>,
     mut machines: Query<&mut Tanks, Without<crate::simulation::Frozen>>,
 ) {
-    // A pipe placed, broken or changed in place (another metal) may have
-    // changed a network's limits without changing its size.
     if networks.is_changed() {
-        limits.0.clear();
         turns.retain(|&id, _| networks.get(id).is_some());
+        moved.0.retain(|&id, _| networks.get(id).is_some());
     }
     let mut ids: Vec<(NetworkId, &[MachinePortRef])> = ports.iter().collect();
     ids.sort_by_key(|(id, _)| *id);
@@ -282,8 +298,10 @@ pub(super) fn run_networks(
         if network.is_frozen() || content.networks[network.kind()].solver != Solver::Fluid {
             continue;
         }
-        let limit = limits.of(id, network, &content, |pos| networks.state(pos));
-        let budget = units_this_tick(&clock, limit.throughput);
+        let Some(limit) = limits.0.get(&id) else {
+            continue;
+        };
+        let budget = units_this_tick(&clock, limit.slowest.throughput as f64);
         if budget == 0 {
             continue;
         }
@@ -317,11 +335,7 @@ pub(super) fn run_networks(
                 Some((role, i))
             })
             .collect();
-        let max_temperature = limit.max_temperature;
-        let carries = |fluid: &str| match (max_temperature, temperature(&content, fluid)) {
-            (Some(max), Some(hot)) => hot <= max,
-            _ => true,
-        };
+        let carries = |fluid: &str| limit.stands(temperature(&content, fluid));
         let net = nets.get_mut(id);
         let mut step = Step {
             net,
@@ -334,6 +348,10 @@ pub(super) fn run_networks(
         let mut tanks: Vec<&mut defaria_core::machine::Tank> =
             taken.iter_mut().map(|(_, _, tank)| tank).collect();
         step.run(&roles, &mut tanks);
+        *moved.0.entry(id).or_default().on(clock.ticks) = FluidFlow {
+            into: budget - step.budget_in,
+            out: budget - step.budget_out,
+        };
         for (entity, index, tank) in taken {
             if let Ok(mut tanks) = machines.get_mut(entity)
                 && tanks.0[index] != tank

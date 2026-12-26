@@ -9,9 +9,11 @@ use super::*;
 use crate::{
     block_entity::BlockEntityPlugin,
     connections::ConnectionsPlugin,
+    fluid_network::FluidNetworkPlugin,
     machine::MachinePlugin,
-    network::{NetworkCorePlugin, energy::EnergyPlugin},
+    network::{ItemNetworkPlugin, NetworkCorePlugin, energy::EnergyPlugin},
     recipe::RecipePlugin,
+    streaming::{ChunkUnloaded, ChunksSaving},
 };
 use defaria_core::{
     content::{BlockState, block, fixture},
@@ -41,12 +43,17 @@ fn app(voxels: Vec<(IVec3, BlockState)>) -> (App, ClientLink) {
 
 fn app_in(content: Content, voxels: Vec<(IVec3, BlockState)>) -> (App, ClientLink) {
     let mut app = chunk_app(content, Duration::from_millis(10));
+    // What streaming gives the solvers, which save what they hold.
+    app.init_resource::<ChunksSaving>()
+        .add_message::<ChunkUnloaded>();
     app.add_plugins((
         ConnectionsPlugin,
         NetworkCorePlugin,
         BlockEntityPlugin,
         MachinePlugin,
         EnergyPlugin,
+        FluidNetworkPlugin,
+        ItemNetworkPlugin,
         RecipePlugin,
         LookedAtPlugin,
     ));
@@ -76,7 +83,17 @@ fn app_in(content: Content, voxels: Vec<(IVec3, BlockState)>) -> (App, ClientLin
 /// Turns the player to look down at the floor of the voxel at `pos` from
 /// the south, and says what they're told on the next frame.
 fn look_at(app: &mut App, client: &mut ClientLink, pos: IVec3) -> Option<Option<LookedAt>> {
-    let at = pos.as_vec3() + Vec3::new(0.5, 0.03, 0.5);
+    look_at_height(app, client, pos, 0.03)
+}
+
+/// [`look_at`], but this far above the floor.
+fn look_at_height(
+    app: &mut App,
+    client: &mut ClientLink,
+    pos: IVec3,
+    height: f32,
+) -> Option<Option<LookedAt>> {
+    let at = pos.as_vec3() + Vec3::new(0.5, height, 0.5);
     let from = at + Vec3::new(0.0, 1.5, 2.0);
     let mut players = (app.world_mut())
         .query_filtered::<(&mut Transform, &mut Look, &defaria_core::player::Player), With<Connection>>();
@@ -97,7 +114,7 @@ fn look_at(app: &mut App, client: &mut ClientLink, pos: IVec3) -> Option<Option<
 fn machine(app: &mut App, client: &mut ClientLink, pos: IVec3) -> MachineDoing {
     match look_at(app, client, pos).unwrap().unwrap().doing {
         Doing::Machine(machine) => *machine,
-        Doing::Line(line) => panic!("{line:?}"),
+        other => panic!("{other:?}"),
     }
 }
 
@@ -106,8 +123,29 @@ fn wire(app: &mut App, client: &mut ClientLink, pos: IVec3) -> PowerLine {
     let of = look_at(app, client, pos).unwrap().unwrap();
     assert_eq!(of.pos, pos);
     match of.doing {
-        Doing::Line(line) => line,
-        Doing::Machine(machine) => panic!("{machine:?}"),
+        Doing::Wire(line) => line,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// How the pipes joined to the one at `pos` are doing.
+fn pipe(app: &mut App, client: &mut ClientLink, pos: IVec3) -> FluidLine {
+    // Away and back, to hear of them as they are now.
+    look_at(app, client, v(1, 1, 1));
+    let of = look_at_height(app, client, pos, 0.5).unwrap().unwrap();
+    match of.doing {
+        Doing::Pipe(line) => line,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// How the tubes joined to the one at `pos` are doing.
+fn tube(app: &mut App, client: &mut ClientLink, pos: IVec3) -> ItemLine {
+    look_at(app, client, v(1, 1, 1));
+    let of = look_at_height(app, client, pos, 0.5).unwrap().unwrap();
+    match of.doing {
+        Doing::Tube(line) => line,
+        other => panic!("{other:?}"),
     }
 }
 
@@ -409,7 +447,159 @@ fn many_kinds_are_cut_short() {
         *slot = Some(ItemStack::new(ItemState(i as u32), 1));
     }
     let held = slots.0[0].slots.len();
-    let (named, more) = kinds(&slots);
+    let stacks = slots.0[0].slots.iter().flatten();
+    let (named, more) = kinds(stacks.map(|stack| (stack.item, stack.count)));
     let first: Vec<_> = (0..MOST_KINDS as u32).map(|i| (ItemState(i), 1)).collect();
     assert_eq!((named, more as usize), (first, held - MOST_KINDS));
+}
+
+const WATER: &str = "fixture:water";
+const LAVA: &str = "fixture:lava";
+
+fn made_of(name: &str, part: &str, material: &str) -> BlockState {
+    let material = format!("fixture:{material}");
+    fixture()
+        .block_state(&format!("fixture:{name}"), &[(part, &material)])
+        .unwrap()
+}
+
+/// Runs for `frames` of 10 ms, keeping the tank of each machine at one of
+/// these voxels full of a fluid.
+fn run_full(app: &mut App, full: &[(IVec3, &str)], frames: u32) {
+    for _ in 0..frames {
+        for &(at, fluid) in full {
+            let entity = app.world().resource::<BlockEntities>().get(at).unwrap();
+            let mut tanks = app.world_mut().get_mut::<Tanks>(entity).unwrap();
+            tanks.0[0].fill(fluid, 1000);
+        }
+        app.update();
+    }
+}
+
+/// Pipes from a pump to an outlet, one of them slower, say what they hold,
+/// how fast it flows and which is the slowest.
+#[test]
+fn pipes_say_how_fast_they_flow() {
+    let (pump, slow) = (v(2, 4, 4), v(5, 4, 4));
+    let mut voxels = vec![
+        (pump, block("pump")),
+        (
+            v(9, 4, 4),
+            fixture()
+                .block_state("fixture:outlet", &[("facing", "east")])
+                .unwrap(),
+        ),
+    ];
+    voxels.extend((3..9).map(|x| (v(x, 4, 4), made_of("pipe", "metal", "copper"))));
+    voxels.push((slow, made_of("pipe", "metal", "iron")));
+    let (mut app, mut client) = app(voxels);
+
+    let idle = pipe(&mut app, &mut client, v(3, 4, 4));
+    assert_eq!((idle.state, idle.moved), (FluidState::Fine, 0));
+    assert_eq!((idle.held.len(), idle.capacity), (0, 3000));
+    run_full(&mut app, &[(pump, WATER)], 130);
+    let line = pipe(&mut app, &mut client, v(3, 4, 4));
+    assert_eq!((line.moved, line.limit), (1000, 1000));
+    assert_eq!(line.state, FluidState::Fine);
+    assert_eq!(line.slowest.unwrap().0, slow);
+    assert_eq!(line.held[0].fluid, WATER);
+    // And once nothing's pumped, that nothing flows.
+    run_full(&mut app, &[], 400);
+    assert_eq!(pipe(&mut app, &mut client, v(3, 4, 4)).moved, 0);
+}
+
+/// Pipes say why they don't take what a machine on them holds: they're
+/// full, hold another fluid, or two, or can't stand the heat.
+#[test]
+fn pipes_say_what_stops_them() {
+    let (west, east) = (v(2, 4, 4), v(5, 4, 4));
+    let pumps = |metal: &str| {
+        let pipe = made_of("pipe", "metal", metal);
+        app(vec![
+            (west, block("pump")),
+            (v(3, 4, 4), pipe),
+            (v(4, 4, 4), pipe),
+            (east, block("pump")),
+        ])
+    };
+    let (mut app, mut client) = pumps("iron");
+    run_full(&mut app, &[(west, WATER)], 300);
+    let line = pipe(&mut app, &mut client, v(3, 4, 4));
+    assert_eq!((line.state, line.moved), (FluidState::Full, 0));
+    assert_eq!(line.held[0].amount, line.capacity);
+    assert_eq!(line.slowest, None, "they're alike");
+    run_full(&mut app, &[(east, LAVA)], 5);
+    let line = pipe(&mut app, &mut client, v(3, 4, 4));
+    assert_eq!(line.state, FluidState::Refuses(LAVA.into()));
+    let id = app.world().resource::<Networks>().at(v(3, 4, 4)).unwrap();
+    (app.world_mut().resource_mut::<NetworkMap<FluidNet>>())
+        .get_mut(id)
+        .add(LAVA, 10);
+    let line = pipe(&mut app, &mut client, v(3, 4, 4));
+    assert_eq!((line.state, line.held.len()), (FluidState::Mixed, 2));
+
+    let (mut app, mut client) = pumps("copper");
+    run_full(&mut app, &[(east, LAVA)], 5);
+    let line = pipe(&mut app, &mut client, v(3, 4, 4));
+    assert_eq!(line.state, FluidState::TooHot(LAVA.into()));
+    assert!(line.held.is_empty());
+}
+
+/// Tubes from a machine that gives planks to a crate, one of them slower,
+/// say what's on its way, how fast and which is the slowest; and when the
+/// crate's gone, what's stuck, and then what's not sent.
+#[test]
+fn tubes_say_what_they_carry_and_what_is_stuck() {
+    let (slow, crate_at) = (v(6, 5, 4), v(9, 4, 4));
+    let gold = made_of("tube", "frame", "gold");
+    let mut voxels = vec![
+        (v(4, 6, 4), block("item_source")),
+        (crate_at, block("crate")),
+    ];
+    voxels.extend((4..10).map(|x| (v(x, 5, 4), gold)));
+    voxels.push((slow, made_of("tube", "frame", "iron")));
+    let (mut app, mut client) = app(voxels);
+    let planks = fixture().default_item("fixture:planks").unwrap();
+    for _ in 0..150 {
+        app.update();
+    }
+    let line = tube(&mut app, &mut client, v(8, 5, 4));
+    assert_eq!((line.sent, line.limit), (4, 4.0));
+    assert_eq!(line.state, ItemLineState::Fine);
+    assert_eq!(line.slowest.unwrap().0, slow);
+    assert!(matches!(line.items[..], [(item, n)] if item == planks && n > 1));
+
+    let set = |app: &mut App, pos, state| {
+        app.world_mut()
+            .run_system_once(move |mut world: Voxels| assert!(world.set(pos, state)))
+            .unwrap();
+        for _ in 0..150 {
+            app.update();
+        }
+    };
+    set(&mut app, crate_at, BlockState::AIR);
+    let line = tube(&mut app, &mut client, v(8, 5, 4));
+    let ItemLineState::Stuck(item, at) = line.state else {
+        panic!("{line:?}");
+    };
+    assert_eq!((item, line.sent), (planks, 0));
+    // The nearest: none is nearer the one looked at.
+    let mut carried = app.world_mut().query::<&Carried>();
+    let from = |tube: IVec3| tube.distance_squared(v(8, 5, 4));
+    let nearest = (carried.iter(app.world())).map(|item| from(item.tube));
+    assert_eq!(nearest.min(), Some(from(at)));
+    // The tubes built again, with nothing in them.
+    for x in 4..10 {
+        let at = v(x, 5, 4);
+        app.world_mut()
+            .run_system_once(move |mut world: Voxels| assert!(world.set(at, BlockState::AIR)))
+            .unwrap();
+    }
+    app.update();
+    for x in 4..10 {
+        set(&mut app, v(x, 5, 4), gold);
+    }
+    let line = tube(&mut app, &mut client, v(8, 5, 4));
+    assert_eq!(line.state, ItemLineState::Unwanted(planks));
+    assert!(line.items.is_empty());
 }

@@ -555,8 +555,8 @@ fn fills_two_crates(frame: &str, rate: u64) {
         .at(source - IVec3::Y)
         .unwrap();
     assert_eq!(
-        app.world().resource::<ItemRates>().0.get(&id),
-        Some(&(rate as f32))
+        app.world().resource::<ItemRates>().0[&id].throughput,
+        rate as f32
     );
     // Start counting after a tick with both crates on the network. Until
     // then the network saves up the credit it can't spend (up to a tick

@@ -1,7 +1,7 @@
 //! What the player looks at, at the top of the screen: the block's icon
-//! and name, and for a machine or a wire, a few lines on how it's doing:
-//! what's wrong first, then what it's working on, holds, and gets of
-//! power. Shown while no screen is open, unless the player's setting for
+//! and name, and for a machine, a wire, a pipe or a tube, a few lines on
+//! how it's doing: what's wrong first, then what it's working on, holds,
+//! gets of power or carries. Shown while no screen is open, unless the player's setting for
 //! it is off.
 //!
 //! The client names what's under its crosshair itself, at once. The rest
@@ -35,8 +35,8 @@ use defaria_core::{
     game_mode::item_for_block,
     hotbar::{ActiveSlot, Hotbar},
     looked_at::{
-        Doing, LineState, LookedAt, MachineDoing, MachinePower, PowerLine, PowerRole, Supply,
-        has_more, power_role,
+        Doing, FluidLine, FluidState, ItemLine, ItemLineState, LineState, LookedAt, MachineDoing,
+        MachinePower, PowerLine, PowerRole, Supply, has_more, power_role,
     },
     machine::Tank,
     mining::aimed_at,
@@ -343,7 +343,9 @@ fn panel_of(name: String, icon: Option<ItemState>, id: Option<&str>, content: &C
 fn lines(content: &Content, theme: &UiTheme, state: BlockState, of: &LookedAt) -> Vec<Line> {
     match &of.doing {
         Doing::Machine(machine) => machine_lines(content, theme, state, of.pos, machine),
-        Doing::Line(line) => wire_lines(content, theme, of.pos, line),
+        Doing::Wire(line) => wire_lines(content, theme, of.pos, line),
+        Doing::Pipe(line) => pipe_lines(content, theme, of.pos, line),
+        Doing::Tube(line) => tube_lines(content, theme, of.pos, line),
     }
 }
 
@@ -530,8 +532,7 @@ fn wire_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &PowerLine) 
     match line.state {
         LineState::Fine => {}
         LineState::Stopped => {
-            let text = "Stopped: part of it isn't loaded";
-            lines.push(Line::Status(text.into(), theme.text_dim));
+            lines.push(stopped(theme));
         }
         LineState::HeldBack => {
             color = theme.missing;
@@ -559,6 +560,105 @@ fn wire_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &PowerLine) 
         let (stored, capacity) = (format_energy(line.stored), format_energy(line.capacity));
         let value = format!("{stored} of {capacity}");
         lines.push(Line::Number("Stored".into(), value));
+    }
+    lines
+}
+
+/// What a network that reaches into land that isn't loaded says.
+fn stopped(theme: &UiTheme) -> Line {
+    Line::Status("Stopped: part of it isn't loaded".into(), theme.text_dim)
+}
+
+/// Which part of a network that carries all it can is the slowest, looking
+/// at the one at `pos`: what to change for it to carry more.
+fn slowest_part(
+    content: &Content,
+    theme: &UiTheme,
+    pos: IVec3,
+    slowest: Option<(IVec3, BlockState)>,
+) -> Option<Line> {
+    let (at, state) = slowest?;
+    let text = if at == pos {
+        "This is its slowest part".to_owned()
+    } else {
+        let name = &content.state(state).name;
+        format!("Slowest part: {name}, {}", way(at - pos))
+    };
+    Some(Line::Status(text, theme.text_dim))
+}
+
+/// How the pipes joined to the one at `pos` are doing.
+fn pipe_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &FluidLine) -> Vec<Line> {
+    let fluid = |id: &str| fluid_name(content, id);
+    let wrong = |text| Line::Status(text, theme.made_first);
+    let state = match &line.state {
+        FluidState::Fine => None,
+        FluidState::Stopped => Some(stopped(theme)),
+        FluidState::Mixed => Some(wrong("Holds two fluids, so it takes no more in".to_owned())),
+        FluidState::TooHot(hot) => Some(wrong(format!("{} is too hot for it", fluid(hot)))),
+        FluidState::Refuses(other) => Some(wrong(match line.held.first() {
+            Some(held) => format!("Won't take {} with {}", fluid(other), fluid(&held.fluid)),
+            None => format!("Won't take {}", fluid(other)),
+        })),
+        FluidState::Full => Some(wrong("Full, and nothing takes it".to_owned())),
+    };
+    let mut lines = Vec::from_iter(state);
+    for held in &line.held {
+        lines.push(Line::out_of(
+            fluid_name(content, &held.fluid),
+            (held.amount, line.capacity),
+            format_fluid,
+            bright_fluid_color(content, content.default_state(&held.fluid)),
+        ));
+    }
+    if line.held.is_empty() {
+        let holds = (0, line.capacity);
+        let color = bright_fluid_color(content, None);
+        lines.push(Line::out_of("Empty", holds, format_fluid, color));
+    }
+    let flows = (line.moved, line.limit);
+    let rate = |amount| format!("{}/s", format_fluid(amount));
+    lines.push(Line::out_of("Flows", flows, rate, theme.progress));
+    if line.moved > 0 && line.moved >= line.limit {
+        lines.extend(slowest_part(content, theme, pos, line.slowest));
+    }
+    lines
+}
+
+/// How the tubes joined to the one at `pos` are doing.
+fn tube_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &ItemLine) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let name = |item| content.item_name(item).unwrap_or("Missing item");
+    match line.state {
+        ItemLineState::Fine => {}
+        ItemLineState::Stopped => lines.push(stopped(theme)),
+        ItemLineState::Stuck(item, at) => {
+            let name = name(item);
+            let text = if at == pos {
+                format!("Stuck here: {name}")
+            } else {
+                format!("Stuck {}: {name}", way(at - pos))
+            };
+            lines.push(Line::Status(text, theme.made_first));
+        }
+        ItemLineState::Unwanted(item) => {
+            let text = format!("Nowhere to put {}", name(item));
+            lines.push(Line::Status(text, theme.made_first));
+        }
+    }
+    let rate = (line.limit * 10.0).round() / 10.0;
+    lines.push(Line::Meter {
+        name: "Carries".into(),
+        value: format!("{} of {rate} items/s", line.sent),
+        fraction: (line.sent as f32 / line.limit.max(f32::EPSILON)).min(1.0),
+        color: theme.progress,
+    });
+    // As many as whole items make of its rate.
+    if line.sent > 0 && line.sent as f32 >= line.limit.floor() {
+        lines.extend(slowest_part(content, theme, pos, line.slowest));
+    }
+    if !line.items.is_empty() {
+        lines.push(Line::Items(line.items.clone(), line.more_kinds));
     }
     lines
 }

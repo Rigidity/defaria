@@ -29,6 +29,7 @@ mod graph;
 mod item;
 pub mod last_second;
 pub mod remembered;
+mod slowest;
 mod state;
 pub mod tick;
 
@@ -37,9 +38,10 @@ use bevy::prelude::*;
 pub use graph::{Network, NetworkChanged, NetworkId, Networks, Port, Share};
 pub use item::{
     Cursor, Endpoint, ItemNetworkPlugin, ItemRates, ItemRouting, ItemSource, ItemSystems,
-    MAX_MOVES_PER_TICK, route,
+    ItemsSent, MAX_MOVES_PER_TICK, route, transit::Carried,
 };
 pub use remembered::{RememberedConduits, SavingFluid};
+pub use slowest::Slowest;
 pub use state::{
     NetworkAppExt, NetworkMap, NetworkState, NetworkStateSystems, divide, divide_by_share,
 };

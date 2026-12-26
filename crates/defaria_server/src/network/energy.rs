@@ -39,7 +39,7 @@ use bevy::{
 };
 
 use super::{
-    NetworkId, NetworkSystems, Networks,
+    NetworkId, NetworkSystems, Networks, Slowest,
     last_second::LastSecond,
     tick::{NetworkClock, NetworkTick, on_network_tick},
 };
@@ -74,19 +74,10 @@ impl Plugin for EnergyPlugin {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EnergySystems;
 
-/// How much each energy network carries.
+/// Each energy network's weakest wires, whose throughput, in watts, is how
+/// much it carries.
 #[derive(Resource, Debug, Default)]
-pub struct EnergyLimits(pub HashMap<NetworkId, EnergyLimit>);
-
-/// How much an energy network carries, and what holds it to that.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct EnergyLimit {
-    /// Its throughput, in watts: its weakest conduit's.
-    pub watts: u64,
-    /// Its weakest conduits, if others carry more: none when they're all
-    /// alike, as no one of them is to blame.
-    pub weakest: Vec<IVec3>,
-}
+pub struct EnergyLimits(pub HashMap<NetworkId, Slowest>);
 
 /// Works out [`EnergyLimits`] again when the networks change.
 fn find_limits(networks: Res<Networks>, content: Res<Content>, mut limits: ResMut<EnergyLimits>) {
@@ -95,32 +86,10 @@ fn find_limits(networks: Res<Networks>, content: Res<Content>, mut limits: ResMu
     }
     limits.0.clear();
     for (id, network) in networks.iter() {
-        if content.networks[network.kind()].solver != Solver::Energy {
-            continue;
+        if content.networks[network.kind()].solver == Solver::Energy {
+            let slowest = Slowest::of(network, &networks, &content);
+            limits.0.insert(id, slowest);
         }
-        let mut limit = EnergyLimit::default();
-        // Whether any carries more than the weakest.
-        let mut mixed = false;
-        for &pos in network.conduits() {
-            let Some(conduit) = networks.state(pos).and_then(|state| content.conduit(state)) else {
-                continue;
-            };
-            let watts = conduit.throughput.max(0.0).floor() as u64;
-            if limit.weakest.is_empty() || watts < limit.watts {
-                mixed |= !limit.weakest.is_empty();
-                limit.watts = watts;
-                limit.weakest.clear();
-            }
-            if watts == limit.watts {
-                limit.weakest.push(pos);
-            } else {
-                mixed = true;
-            }
-        }
-        if !mixed {
-            limit.weakest.clear();
-        }
-        limits.0.insert(id, limit);
     }
 }
 
@@ -452,7 +421,7 @@ fn solve(
     report.networks.retain(|id, _| networks.get(*id).is_some());
     for id in ids {
         let network = networks.get(id).unwrap();
-        let limit = limits.0.get(&id).map(|limit| limit.watts);
+        let limit = (limits.0.get(&id)).map(|slowest| slowest.throughput.floor() as u64);
         // Each machine once, with every role its ports here have.
         let mut machines: Vec<(Entity, bool, bool)> = Vec::new();
         let mut seen = HashSet::new();

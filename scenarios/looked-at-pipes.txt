@@ -1,0 +1,53 @@
+# What a pipe and a tube say when they're looked at: pipes from a tank of
+# water to an outlet over a basin, held back by an iron one, then empty once
+# the tank is; copper ones by a tank of lava, too hot for them; and tubes
+# from a creative source of planks to a crate, held back by an iron one,
+# then with the crate gone and the planks stuck.
+# Run: cargo headless scenarios/looked-at-pipes.txt
+mods test-mods                                            # the engine's test content
+camera 24.5 42.5 33 0 0                                   # in front of the pipes, looking north
+settle                                                    # so it's loaded, whatever the radius
+wait 5
+fill 18 40 18 42 47 40 stone                              # the room's walls, floor and roof
+fill 19 41 19 41 46 39 air                                # and the air inside
+fill 20 46 34 38 46 34 lamp                               # along the roof
+fill 30 41 28 34 42 32 stone                              # the basin
+fill 31 41 29 33 42 31 air
+fill 22 43 30 22 43 30 tank
+fill 30 42 30 30 42 30 outlet[facing=east]
+fill 22 42 30 29 42 30 pipe[metal=fixture:copper]
+fill 27 42 30 27 42 30 pipe[metal=fixture:iron]
+fill 37 43 30 37 43 30 tank
+fill 36 42 30 38 42 30 pipe[metal=fixture:copper]
+fill 24 44 36 24 44 36 item_source
+fill 24 43 36 33 43 36 tube[frame=fixture:gold]
+fill 30 43 36 30 43 36 tube[frame=fixture:iron]
+fill 33 42 36 33 42 36 crate
+wait 2
+put 22 43 30 fluid 4 water
+put 37 43 30 fluid 1 lava
+hold MouseLeft 1                                          # lock the cursor
+wait 120                                                  # past the first second
+screenshot target/scenarios/looked-at-pipes/0-pipe.png
+wait 1
+camera 37.5 42.5 32 0 0
+wait 20
+screenshot target/scenarios/looked-at-pipes/1-too-hot.png
+wait 1
+camera 26.5 43.5 38 0 0
+wait 150                                                  # the first planks through
+screenshot target/scenarios/looked-at-pipes/2-tube.png
+wait 1
+camera 30.5 43.5 38 0 0                                   # the iron one
+wait 20
+screenshot target/scenarios/looked-at-pipes/3-slowest-tube.png
+wait 1
+fill 33 42 36 33 42 36 air                                # no crate
+camera 26.5 43.5 38 0 0
+wait 90
+screenshot target/scenarios/looked-at-pipes/4-stuck.png
+wait 1
+camera 24.5 42.5 33 0 0                                   # the tank's run dry
+wait 400
+screenshot target/scenarios/looked-at-pipes/5-dry.png
+wait 1

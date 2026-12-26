@@ -53,22 +53,32 @@ the last lines, which matter least, are left out when they don't fit
 under the notices there are (`how_many_fit`), and what very long names push
 past that is cut off.
 
+Pipes and tubes are counted the same way, a network at a time (`FluidMoved`,
+`ItemsSent`). They're never said to be held back, since nobody knows how
+much a tank or a crate would like: at their limit, they say which part is
+the slowest, which is true whether or not more is wanted. What stops them
+is worked out only when a player looks (`FluidState`, `ItemLineState`): pipes
+that are full with nothing taking it, hold two fluids, or are joined to a
+machine with a fluid they don't take or can't stand; and tubes with an item
+that has nowhere to go, or joined to a machine with something to send that
+nothing takes.
+
 **What's wrong with it.** The words, which numbers show and their order are
 the engine's, as on machine screens, so a mod can't hide a machine's
 secrets or name its own numbers but through its script's one line
 (`m:set_status`). What a machine's script spends (`m.energy:take`) isn't
 counted as needed, since the script never says what it wanted, so such a
 machine never says it's short. A machine on several lines tells of one,
-the one with most to do with what it goes without. Pipes and tubes are only named: their solvers don't count what
-moves in a second. The server answers players who turned the panel off
-too.
+the one with most to do with what it goes without. Of several fluids or
+items that are stopped, only one is named. A tube slower than one item a
+second shows 0 on some seconds and 1 on others. The server answers players
+who turned the panel off too.
 
-**What should replace it.** Fluid and item networks counting what they
-move, and saying where it's stuck. For mods, a field of a block that hides
-the panel's lines or adds some, once a real machine needs one.
+**What should replace it.** For mods, a field of a block that hides the
+panel's lines or adds some, once a real machine needs one.
 
-**When to revisit.** With the readout for pipes and tubes, or when a mod
-wants to say more, or less, than this does.
+**When to revisit.** When a mod wants to say more, or less, than this
+does.
 
 ## The star chart doesn't know where players have been (2026-12-25)
 
