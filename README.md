@@ -32,8 +32,15 @@ dev build.
 - To reuse Bevy in new worktrees on macOS or Linux, run
   `scripts/seed-worktree-target.sh --save` after `cargo quick-test` and
   `cargo clippy --all-targets`. Then run `scripts/seed-worktree-target.sh` in each
-  fresh worktree before its first build (T3 Code does, Nimis isn't set up to).
-  Each gets a private `target/` with just the dependencies. APFS and Linux
+  fresh worktree before its first build. T3 Code does it for you, and so does Nimis
+  on each computer where the project's setup script in Nimis is set to this (a
+  failing one would stop the thread from starting, hence the fallback):
+
+  ```sh
+  sh -c '[ ! -f scripts/seed-worktree-target.sh ] || sh scripts/seed-worktree-target.sh || echo "Could not reuse the saved Bevy build. The first build here will compile it."'
+  ```
+
+  Each worktree gets a private `target/` with just the dependencies. APFS and Linux
   filesystems with reflinks can share disk blocks until a file changes.
   Otherwise budget a full copy per worktree and temporary space for another
   copy when updating the seed. Set `DEFARIA_TARGET_SEED` to move the cache
