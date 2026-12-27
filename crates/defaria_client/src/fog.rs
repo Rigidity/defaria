@@ -1446,6 +1446,16 @@ mod tests {
         let fog = app.world().resource::<ChunkFog>();
         assert_eq!(fog.target, 1.0);
         assert!((MIN_SCALE..1.0).contains(&fog.scale));
+
+        // Both streams together: no intervening frame to close the fog.
+        app.world_mut().resource_mut::<ChunkFog>().scale = 1.0;
+        server.send(planet(3));
+        server.send(ServerMessage::ChunksOf { visit: 3 });
+        server.send(loaded(7.0, true));
+        app.update();
+        let fog = app.world().resource::<ChunkFog>();
+        assert_eq!(fog.target, 1.0);
+        assert!((MIN_SCALE..1.0).contains(&fog.scale));
     }
 
     #[test]

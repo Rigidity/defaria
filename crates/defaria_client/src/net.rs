@@ -745,6 +745,14 @@ mod tests {
         });
         app.update();
         assert!(settled(&app));
+        // Both streams agree, but this visit hasn't settled yet.
+        server.send(ServerMessage::Planet {
+            id: "fixture:home".into(),
+            visit: 2,
+        });
+        server.send(ServerMessage::ChunksOf { visit: 2 });
+        app.update();
+        assert!(!settled(&app));
     }
 
     /// What the server sends while the client is still at the menu (it
