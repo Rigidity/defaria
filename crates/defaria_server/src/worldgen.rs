@@ -1016,6 +1016,9 @@ impl Terrain {
                 if inside(pos.x, pos.z)
                     && (0..size).contains(&local.y)
                     && chunk.fluid_at(local).is_none()
+                    // A mod can also scatter this formation's block as
+                    // replaceable cover. Its position decides which it is.
+                    && !plan.rocks.iter().any(|rock| rock.blocks.contains(&pos))
                 {
                     let there = chunk.at(local);
                     if let Some(state) = self.blocks.planted(tree.kind, part, there) {
@@ -2395,6 +2398,63 @@ mod tests {
         );
     }
 
+    /// Even where a tree's crown reaches into a formation, only loose
+    /// pieces scattered on the ground are replaceable by tree parts.
+    #[test]
+    fn rock_that_is_also_cover_keeps_branches_out() {
+        let mut planet = fixture()
+            .planets
+            .iter()
+            .find(|p| p.id == "fixture:rocks")
+            .unwrap()
+            .clone();
+        let stone = block("cobblestone");
+        planet.covers[0].block = stone;
+        for placement in &mut planet.rocks {
+            placement.rock.block = stone;
+        }
+        let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
+        let mut at = generated(&terrain);
+        let mut overlaps = 0;
+        for x in -8..8 {
+            for z in -8..8 {
+                let column = IVec2::new(x, z);
+                let plan = terrain.plan(column);
+                for tree in &plan.trees {
+                    for &(pos, _) in &tree.parts {
+                        if pos.xz().div_euclid(IVec2::splat(CHUNK_SIZE as i32)) == column
+                            && plan.rocks.iter().any(|rock| rock.blocks.contains(&pos))
+                        {
+                            assert_eq!(at(pos), stone, "{pos}");
+                            overlaps += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(overlaps > 0);
+    }
+
+    #[test]
+    fn landmark_clearings_follow_a_start_moved_inland() {
+        let planet = fixture()
+            .planets
+            .iter()
+            .find(|p| p.id == "fixture:rugged")
+            .unwrap();
+        let seed = TerrainSettings::default().seed;
+        let terrain = Terrain::new(seed, planet);
+        let initial = defaria_core::player::start_pose().0.floor().as_ivec3().xz();
+        let dry = terrain
+            .nearest_dry(initial, crate::spawn::DRY_REACH)
+            .unwrap();
+        assert_ne!(dry, initial);
+        assert_ne!(dry, IVec2::ZERO);
+        assert_eq!(terrain.clearing_center(), dry);
+        let old = Terrain::with_generator(seed, LANDMARKS_SINCE - 1, planet);
+        assert_eq!(old.clearing_center(), IVec2::ZERO);
+    }
+
     /// Count open basins per dry area, not per biome (the meadow is much
     /// larger). Sample one column per 64-square across the survey.
     #[test]
@@ -2504,39 +2564,49 @@ mod tests {
         let old = Terrain::with_generator(seed, LANDMARKS_SINCE - 1, &planet);
         assert!(old.settlements.is_empty() && old.ponds.is_empty() && old.outcrops.is_empty());
         assert_eq!(old.clearing_center(), IVec2::ZERO);
-        let terrain = Terrain::new(seed, &planet);
-        let min = IVec2::splat(-512);
-        let huts = terrain.structures(min, -min);
-        assert!(!huts.is_empty());
-        for hut in &huts {
-            let mid = hut.min + hut.size / 2;
-            assert_eq!(terrain.column_at(mid.x, mid.z).biome, DESERT);
-        }
-        let mut shared = planet.biomes.as_ref().unwrap().list[DESERT as usize]
+        // Turning this rectangular box moves the center two blocks along
+        // each axis. On alternating two-block strips it changes sides.
+        let regional = planet.biomes.as_mut().unwrap().list[DESERT as usize]
             .features
             .structures
-            .clone()
+            .as_mut()
             .unwrap();
+        regional.place[0].0.structure = Arc::new(fixture().structures["fixture:bent_oak"].clone());
+        regional.cell = 32;
+        regional.per_thousand = 1000;
+        let mut shared = regional.clone();
+        let terrain = Terrain::new(seed, &planet);
+        let min = IVec2::splat(-512);
+        let sites = terrain.structures(min, -min);
+        for site in &sites {
+            let mid = site.min + site.size / 2;
+            assert_eq!(terrain.column_at(mid.x, mid.z).biome, DESERT);
+        }
+        let in_strip = |x: i32| x.rem_euclid(4) < 2;
+        let strips = terrain.settlements[0].reaching(min, -min, |x, _| in_strip(x).then_some(1));
+        assert!(strips.iter().any(|site| site.turns % 2 == 1));
+        for site in strips {
+            assert!(in_strip(site.min.x + site.size.x / 2));
+        }
         shared.biome = None;
-        shared.cell = 16;
-        shared.per_thousand = 1000;
+        shared.cell = 24;
         planet.structures = Some(shared);
         let combined = Terrain::new(seed, &planet);
         let mut kept = 0;
-        for hut in &huts {
-            let low = hut.min.xz();
-            let high = low + hut.size.xz() - 1;
-            let sites = combined.structures(low, high);
-            let found = sites.contains(hut);
+        for site in &sites {
+            let low = site.min.xz();
+            let high = low + site.size.xz() - 1;
+            let overlaps = combined.structures(low, high);
+            let found = overlaps.contains(site);
             if found {
                 kept += 1;
-                assert_eq!(sites.len(), 1);
+                assert_eq!(overlaps.len(), 1);
             }
             for corner in [low, high] {
-                assert_eq!(combined.structures(corner, corner).contains(hut), found);
+                assert_eq!(combined.structures(corner, corner).contains(site), found);
             }
         }
-        assert!(kept > 0 && kept < huts.len(), "{kept} of {}", huts.len());
+        assert!(kept > 0 && kept < sites.len(), "{kept} of {}", sites.len());
     }
 
     /// The base game's pools are there, each kind, but none
@@ -2546,6 +2616,11 @@ mod tests {
         let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
         assert!(base.errors.is_empty(), "{:#?}", base.errors);
         let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
+        let start = crate::spawn::Start::on(&terrain)
+            .feet
+            .floor()
+            .as_ivec3()
+            .xz();
         let pools = terrain.pools(IVec2::splat(-768), IVec2::splat(767));
         let kinds = terrain.ponds.pools();
         let mut of_kind = vec![0; kinds.len()];
@@ -2556,7 +2631,7 @@ mod tests {
             for pos in pool.fluid.iter().chain(&pool.air) {
                 assert!(pos.xz().as_vec2().length() > clearing as f32, "{pos}");
                 assert!(
-                    (pos.xz() - terrain.clearing_center()).as_vec2().length() > clearing as f32,
+                    (pos.xz() - start).as_vec2().length() > clearing as f32,
                     "{pos}"
                 );
             }
@@ -2663,6 +2738,11 @@ mod tests {
         let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
         assert!(base.errors.is_empty(), "{:#?}", base.errors);
         let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
+        let start = crate::spawn::Start::on(&terrain)
+            .feet
+            .floor()
+            .as_ivec3()
+            .xz();
         let rocks = terrain.rocks(IVec2::splat(-512), IVec2::splat(511));
         let kinds = terrain.outcrops.rocks();
         let mut of_kind = vec![0; kinds.len()];
@@ -2676,10 +2756,7 @@ mod tests {
             let clearing = kind.clearing as f32;
             for column in &rock.columns {
                 assert!(column.as_vec2().length() > clearing, "{column}");
-                assert!(
-                    (*column - terrain.clearing_center()).as_vec2().length() > clearing,
-                    "{column}"
-                );
+                assert!((*column - start).as_vec2().length() > clearing, "{column}");
             }
         }
         assert!(of_kind.iter().all(|&n| n > 0), "{of_kind:?}");

@@ -5965,15 +5965,15 @@ depth, shore) is the nearest biome's alone, so a border is a sharp line
 of blocks. The rock under everything stays the planet's, since the
 generator fills whole chunks of it without looking at their columns
 (`Span::rock`, the surface tracker). A biome places its own features
-(a cover, trees, veins) beside the planet's, which go everywhere; not
-structures yet. Where both have a cover, the biome's rolls first. A
+beside the planet's, which go everywhere. Generator 6 adds pools, rock
+formations and structures to cover, trees and veins. A landmark belongs
+to the biome at its center and can extend into a neighboring biome. Where both have a cover, the biome's rolls first. A
 biome's grass colour is a turf material on its top, not a tint.
 
 **What's wrong with it.** A border between two grounds is a straight
 change of blocks, with no dithering. Rock can't differ by biome, and
 neither can the sea, caves or the land's curves beyond the factors and
-the height. A biome can't place structures, and features stop sharply
-at its border rather than thinning out across it.
+the height. Placement rates change abruptly at a biome border.
 
 **When to revisit.** When the designer's biomes need more than the
 three factors, rock of their own, or softer borders.
@@ -6065,15 +6065,15 @@ model for the hand, once there's art for one.
 
 ## Rock formations are shapes roughened by noise, and only their chunks know they're there (2026-12-02)
 
-**Decision.** A `rock` feature (`worldgen::rocks`) is one of four forms
-(boulder, outcrop, spire, arch), each a shape worked out voxel by voxel
+**Decision.** A `rock` feature (`worldgen::rocks`) is one of five forms
+(boulder, outcrop, spire, column, arch), each a shape worked out voxel by voxel
 from a few numbers picked from the seed, its surface pushed in and out
 by 3D noise. It stands on the ground's top in the column it's placed in,
 and parts on the ground reach down to it where it falls away. Formations
 may overlap one another and go over anything that isn't a fluid, but
 none is placed where it would rest on a pool's basin or the sea, stand
-over a cave's mouth or through a structure. They're the planet's, not a
-biome's, until biomes place them too.
+over a cave's mouth or through a structure. A placement can cover the whole
+planet or belong to a biome.
 
 **What's wrong with it.** The forms are fixed in code: a mod can size and
 roughen them, not draw new ones (a structure can, but can't vary). Like

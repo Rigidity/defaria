@@ -462,6 +462,27 @@ mod tests {
         Some(((x as f32 / 7.0).sin() * 4.0 + (z as f32 / 11.0).cos() * 4.0) as i32)
     }
 
+    #[test]
+    fn a_column_has_a_broad_flat_cap_and_a_wider_foot() {
+        let mut outcrops = biggest(RockFormDef::Column, 10);
+        outcrops.rocks[0].rock.rough = 0.0;
+        let rocks = outcrops.reaching(
+            IVec2::splat(-64),
+            IVec2::splat(63),
+            |_, _| Some(1),
+            0,
+            IVec2::ZERO,
+            |_, _| 0,
+            |_, _| false,
+        );
+        assert!(!rocks.is_empty());
+        for rock in rocks {
+            let area = |y| rock.blocks.iter().filter(|p| p.y == y).count();
+            assert_eq!(rock.top(), 10);
+            assert!(area(0) > area(10) && area(10) > 64);
+        }
+    }
+
     /// However big and rough, a formation's voxels are within
     /// [`ROCK_REACH`] of where it stands, so every chunk it reaches finds
     /// it.
