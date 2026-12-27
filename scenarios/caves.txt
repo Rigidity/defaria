@@ -1,7 +1,9 @@
-# Caves on the base game's planet: a tunnel's mouth in a forest, the
+# Caves on the fixture planet: a tunnel's mouth in a forest, the
 # tunnel under it lit by the sky through the shaft, and a cavern deep
 # down, dark but for a light in the player's hand.
 # Run: cargo headless scenarios/caves.txt
+mods test-mods
+planet fixture:pools
 camera -89 40 -65 0 -50            # over the forest, a shaft's mouth below
 settle
 timing                             # loading it all

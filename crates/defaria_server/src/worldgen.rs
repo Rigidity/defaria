@@ -1863,7 +1863,7 @@ mod tests {
     }
 
     /// The fixture planet with the base game's caves.
-    fn caved() -> Planet {
+    pub(super) fn caved() -> Planet {
         let mut planet = planet().clone();
         let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
         let land = planet.shape.land_mut().unwrap();
@@ -2255,6 +2255,29 @@ mod tests {
             veins.len()
         );
         assert!(ore >= 500, "only {ore} ore");
+    }
+
+    /// The empty-handed start and the harvest in scenarios/wick-lantern.txt
+    /// should stay playable when the base planet's terrain changes.
+    #[test]
+    fn the_base_game_starts_near_tool_and_lantern_materials() {
+        let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
+        assert!(base.errors.is_empty(), "{:#?}", base.errors);
+        let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
+        let mut at = generated(&terrain);
+        for (x, y, z, id) in [
+            (58, 20, 92, "defaria:dead_bush"),
+            (63, 17, 84, "defaria:loose_stone"),
+            (62, 23, 18, "defaria:wick_tip"),
+            (62, 23, 16, "defaria:tuft"),
+            (62, 23, 14, "defaria:tuft"),
+        ] {
+            assert_eq!(
+                at(IVec3::new(x, y, z)),
+                base.default_state(id).unwrap(),
+                "{id}"
+            );
+        }
     }
 
     /// The base game's veins around the start: fuel is plentiful, glass

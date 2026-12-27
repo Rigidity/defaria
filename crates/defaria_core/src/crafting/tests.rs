@@ -252,6 +252,16 @@ fn the_base_game_crafts_from_the_terrain() {
     for id in ["defaria:glass", "defaria:smooth_stone[rock=defaria:stone]"] {
         assert_eq!(recipe(&content, id).tags, ["smelting"], "{id}");
     }
+    let sunstone = recipe(&content, "defaria:sunstone_glass");
+    assert_eq!(sunstone.tags, ["smelting"]);
+    assert!(
+        matches!(&sunstone.inputs[0], RecipeInput::Item { items, count: 1, keep: false, .. }
+        if items == &[content.default_item("defaria:sunstone").unwrap()])
+    );
+    assert_eq!(
+        sunstone.sure_outputs().collect::<Vec<_>>(),
+        [(content.default_item("defaria:glass").unwrap(), 2)]
+    );
 }
 
 /// Check the base mod's recipes alongside its other terrain crafts. The
@@ -269,7 +279,15 @@ fn meadow_plants_make_a_light_by_hand() {
     let lantern = one("defaria:wick_lantern");
     let make = recipe(&content, "defaria:wick_lantern");
     let grass = one("defaria:tuft");
-    assert_eq!(plan(&content, &have(&[(grass, 2)]), make, 1).units, 0);
+    let craft = |carried: &BTreeMap<ItemState, u32>, recipe: &Recipe| {
+        let known = crate::recipe_knowledge::known_recipes(
+            &content,
+            &carried.keys().copied().collect(),
+            &default(),
+        );
+        plan_known(&content, carried, recipe, 1, Known::Only(&known))
+    };
+    assert_eq!(craft(&have(&[(grass, 2)]), make).units, 0);
     for id in [
         "defaria:wick_tip",
         "defaria:bluebell",
@@ -277,13 +295,14 @@ fn meadow_plants_make_a_light_by_hand() {
         "defaria:mushroom",
     ] {
         let carried = have(&[(one(id), 1), (grass, 2)]);
-        let job = plan(&content, &carried, make, 1);
+        assert_eq!(craft(&have(&[(one(id), 1), (grass, 1)]), make).units, 0);
+        let job = craft(&carried, make);
         assert_eq!(job.units, 1, "{id}");
         assert_eq!(job.steps[0].recipe, "defaria:glow_paste");
         assert_eq!(job.steps[1].outputs, [(lantern, 1)]);
         let stone = have(&[(one(id), 1), (one("defaria:stone"), 1)]);
         let tile = recipe(&content, "defaria:light_tile");
-        assert_eq!(plan(&content, &stone, tile, 1).units, 1, "{id}");
+        assert_eq!(craft(&stone, tile).units, 1, "{id}");
     }
 
     let mut bar = Hotbar::default();

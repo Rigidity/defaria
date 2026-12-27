@@ -4,6 +4,7 @@
 # same wood, canopies shouldn't be cut off at chunk borders, and no tree
 # should stand on sand, rock or in water.
 # Run: cargo headless scenarios/forest.txt
+mods test-mods
 camera 64 56 92 -60 -20            # from the start, looking east toward the spruces
 settle
 screenshot target/scenarios/forest/0-start.png

@@ -5,6 +5,7 @@
 # active, and that the water's total stays the same while nothing loads;
 # `fluids` on the cut's box how much has poured into it.
 # Run: cargo headless scenarios/sea-breach.txt
+mods test-mods
 camera 2866 50 70 0 -30
 settle
 timing

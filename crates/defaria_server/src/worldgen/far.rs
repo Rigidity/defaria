@@ -480,13 +480,6 @@ mod tests {
         assert!(open > 0 && ground > 0, "{open} open, {ground} ground");
     }
 
-    /// The base game's terrain, with its trees and caves.
-    fn base() -> (Terrain, defaria_core::content::Content) {
-        let content = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
-        let terrain = Terrain::new(TerrainSettings::default().seed, content.planet().unwrap());
-        (terrain, content)
-    }
-
     /// The cells of the tiles of `level` in the columns around the start.
     fn cells_around(terrain: &Terrain, level: u8) -> Vec<(Tile, Chunk)> {
         let mut tiles = Vec::new();
@@ -511,7 +504,8 @@ mod tests {
     /// where the forests are.
     #[test]
     fn trees_show_past_level_one() {
-        let (terrain, _) = base();
+        let content = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
+        let terrain = Terrain::new(TerrainSettings::default().seed, content.planet().unwrap());
         // The planet's and its biomes' trees.
         let leaves: Vec<BlockState> = terrain
             .blocks
@@ -534,18 +528,20 @@ mod tests {
     /// nothing over it but air, and most are open in the chunks too.
     #[test]
     fn caves_open_to_the_sky() {
-        let (terrain, content) = base();
-        let planet = content.planet().unwrap();
-        let without = Terrain::with_generator(
-            TerrainSettings::default().seed,
-            super::super::CAVES_SINCE - 1,
-            planet,
-        );
+        // Change only the caves. Older generators also change the relief,
+        // and trees reaching over a mouth can change the tile's height band.
+        let mut planet = super::super::tests::caved();
+        planet.trees.clear();
+        let seed = TerrainSettings::default().seed;
+        let terrain = Terrain::new(seed, &planet);
+        planet.shape.land_mut().unwrap().caves = None;
+        let without = Terrain::new(seed, &planet);
         let (mut mouths, mut open) = (0, 0);
-        for ((tile, cells), (_, before)) in cells_around(&terrain, 1)
+        for ((tile, cells), (other, before)) in cells_around(&terrain, 1)
             .into_iter()
             .zip(cells_around(&without, 1))
         {
+            assert_eq!(tile, other);
             for i in 0..4096 {
                 let at = Chunk::position_of(i);
                 let (now, then) = (cells.at(at), before.at(at));
