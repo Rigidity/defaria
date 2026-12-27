@@ -36,7 +36,7 @@ impl Plugin for MovingPlugin {
 }
 
 /// How wide a Take button is, so it doesn't change with what it says.
-const TAKE_WIDTH: f32 = 80.0;
+const TAKE_WIDTH: f32 = 98.0;
 
 /// A button that takes everything out of a slot group, an index into
 /// [`Slots`].

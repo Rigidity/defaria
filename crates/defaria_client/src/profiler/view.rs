@@ -116,7 +116,7 @@ fn show_panel(
                 border_radius: BorderRadius::all(px(theme.row_radius)),
                 ..default()
             },
-            BackgroundColor(theme.pod),
+            BackgroundColor(theme.panel),
             // Under the menus.
             GlobalZIndex(-1),
             Pickable::IGNORE,

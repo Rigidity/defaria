@@ -30,9 +30,9 @@ use crate::{
 };
 
 /// How wide a binding's button is.
-const BINDING_WIDTH: f32 = 112.0;
+const BINDING_WIDTH: f32 = 148.0;
 /// How far a turn of the wheel scrolls: a row.
-const LINE: f32 = 38.0;
+const LINE: f32 = 46.0;
 
 /// The actions as they're listed, under headings: in the left half, and in
 /// the right.
@@ -178,7 +178,7 @@ pub fn spawn_controls_screen(commands: &mut Commands, theme: &UiTheme) {
                 ControlsStatus,
                 Text::default(),
                 theme.text_font(),
-                TextColor(theme.health),
+                TextColor(theme.missing),
                 Node {
                     flex_shrink: 1.0,
                     ..default()
@@ -213,7 +213,7 @@ fn action_list(
         flex_direction: FlexDirection::Column,
         flex_grow: 1.0,
         height: percent(100),
-        row_gap: px(2),
+        row_gap: px(6),
         ..default()
     };
     scroll_panel(half, theme, list, LINE, Name::new("Actions"), |list| {
@@ -257,8 +257,12 @@ fn action_row(list: &mut ChildSpawnerCommands, theme: &UiTheme, action: Action) 
             Name::new(format!("Default {}", action.name())),
             DefaultButton(action),
             button(theme, "Default"),
-            Visibility::Hidden,
         ))
+        .insert(Node {
+            display: Display::None,
+            flex_shrink: 0.0,
+            ..button_node(theme)
+        })
         .observe(
             move |click: On<PointerClick>,
                   rebinding: Res<Rebinding>,
@@ -420,7 +424,7 @@ fn show_the_bindings(
     opened: Query<(), Added<ControlsScreen>>,
     mut labels: Query<(&BindingLabel, &mut Text, &mut TextColor)>,
     mut status: Query<&mut Text, (With<ControlsStatus>, Without<BindingLabel>)>,
-    mut defaults: Query<(&DefaultButton, &mut Visibility)>,
+    mut defaults: Query<(&DefaultButton, &mut Node)>,
 ) {
     if !settings.is_changed() && !rebinding.is_changed() && opened.is_empty() {
         return;
@@ -430,19 +434,23 @@ fn show_the_bindings(
         let (shown, tint) = if rebinding.waiting == Some(action) {
             ("Press a key".to_string(), theme.slot_selected)
         } else if !bindings.conflicts(action).is_empty() {
-            (bindings.get(action).label(), theme.health)
+            (bindings.get(action).label(), theme.missing)
         } else {
             (bindings.get(action).label(), theme.text)
         };
         text.set_if_neq(Text::new(shown));
         color.set_if_neq(TextColor(tint));
     }
-    for (&DefaultButton(action), mut visibility) in &mut defaults {
-        visibility.set_if_neq(if bindings.is_default(action) {
-            Visibility::Hidden
+    for (&DefaultButton(action), mut node) in &mut defaults {
+        // It takes no room while it's hidden, so the names have it.
+        let display = if bindings.is_default(action) {
+            Display::None
         } else {
-            Visibility::Inherited
-        });
+            Display::Flex
+        };
+        if node.display != display {
+            node.display = display;
+        }
     }
     for mut text in &mut status {
         text.set_if_neq(Text::new(status_text(bindings, rebinding.refused)));

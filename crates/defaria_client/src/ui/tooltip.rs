@@ -29,7 +29,7 @@ pub struct Tooltip(pub String);
 pub struct TooltipBox;
 
 /// The widest a tooltip gets, in logical pixels.
-const MAX_WIDTH: f32 = 360.0;
+const MAX_WIDTH: f32 = 420.0;
 
 /// From the pointer to the tooltip's top left corner, in logical pixels.
 const OFFSET: Vec2 = Vec2::new(14.0, 14.0);

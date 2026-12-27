@@ -608,6 +608,20 @@ fn the_panel_stays_put_between_machines() {
     assert_eq!(tops[0], tops[2], "{tops:?}");
 }
 
+/// All that a machine burning fuel has is side by side, which leaves the most
+/// room for what it makes, whatever its Take button says.
+#[test]
+fn a_forges_parts_are_on_one_line() {
+    let mut app = game();
+    run_more(&mut app, "fill 64 70 89 64 70 89 forge\nwait 2");
+    open(&mut app);
+    let world = app.world_mut();
+    let mut slots = world.query_filtered::<(&MachineSlot, &UiGlobalTransform), With<ItemSlot>>();
+    let at: Vec<f32> = slots.iter(world).map(|(_, at)| at.translation.y).collect();
+    assert_eq!(at.len(), 3, "in, fuel and out");
+    assert!(at.iter().all(|y| *y == at[0]), "{at:?}");
+}
+
 /// A machine with three big slot groups, wider together than the window,
 /// wraps them onto more lines: the whole screen stays in the window.
 #[test]

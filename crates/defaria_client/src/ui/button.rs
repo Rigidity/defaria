@@ -89,6 +89,7 @@ pub fn button(theme: &UiTheme, label: impl Into<String>) -> impl Bundle {
             Text::new(label),
             theme.text_font(),
             TextColor(theme.text),
+            TextLayout::no_wrap(),
             // Picking finds the button itself.
             Pickable::IGNORE,
         )],

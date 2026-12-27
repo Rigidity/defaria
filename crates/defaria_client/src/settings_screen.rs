@@ -44,8 +44,8 @@ impl Plugin for SettingsScreenPlugin {
 }
 
 /// How wide a row's name is, and what its slider's at.
-const NAME_WIDTH: f32 = 96.0;
-const AMOUNT_WIDTH: f32 = 68.0;
+const NAME_WIDTH: f32 = 116.0;
+const AMOUNT_WIDTH: f32 = 84.0;
 
 /// The Settings screen's root.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]

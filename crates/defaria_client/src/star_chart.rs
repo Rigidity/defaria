@@ -51,8 +51,10 @@ const MOONS_FROM: f32 = 12.0;
 const MOONS_TO: f32 = 44.0;
 /// Between what's on an orbit and the words beside it.
 const LABEL_GAP: f32 = 10.0;
-/// The room words beside a planet are given.
-const LABEL: Vec2 = Vec2::new(110.0, 44.0);
+/// How wide the words beside a planet are at most: "You are here", bold.
+const LABEL_WIDTH: f32 = 124.0;
+/// What's above and below each line of them.
+const LABEL_PADDING: f32 = 1.0;
 
 pub struct StarChartPlugin;
 
@@ -141,17 +143,14 @@ pub fn list_and_chart(
 pub fn list_title(list: &mut ChildSpawnerCommands, theme: &UiTheme, title: &str, under: String) {
     list.spawn((
         Text::new(title),
-        TextFont {
-            font_size: (theme.big_font_size * 1.5).into(),
-            ..theme.big_font()
-        },
+        theme.name_font(),
         TextColor(theme.text),
         TextLayout::no_wrap(),
     ));
     list.spawn((
         Node {
             width: percent(100),
-            height: px(20),
+            height: px(theme.lines(1)),
             margin: UiRect::bottom(px(28)),
             // Too long a line is cut off.
             overflow: Overflow::clip(),
@@ -311,12 +310,18 @@ fn label_from(placed: &Placed, moons: usize) -> f32 {
     placed.radius + moons + LABEL_GAP
 }
 
+/// How tall the two lines beside a planet are.
+fn label_height(theme: &UiTheme) -> f32 {
+    theme.lines(2) + 4.0 * LABEL_PADDING
+}
+
 /// Whether words go to the left of what's at `placed`, `from` its middle:
 /// where the chart ends or the star is on its right.
-fn label_on_the_left(placed: &Placed, from: f32) -> bool {
+fn label_on_the_left(theme: &UiTheme, placed: &Placed, from: f32) -> bool {
+    let height = label_height(theme);
     let right = Rect::from_corners(
-        placed.at + Vec2::new(from, -LABEL.y / 2.0),
-        placed.at + Vec2::new(from + LABEL.x, LABEL.y / 2.0),
+        placed.at + Vec2::new(from, -height / 2.0),
+        placed.at + Vec2::new(from + LABEL_WIDTH, height / 2.0),
     );
     let star = Rect::from_center_half_size(SIZE / 2.0, Vec2::splat(STAR_RADIUS * 1.5));
     right.max.x > SIZE.x || !right.intersect(star).is_empty()
@@ -336,7 +341,7 @@ fn label(
         return;
     }
     let from = label_from(placed, moons);
-    let on_the_left = label_on_the_left(placed, from);
+    let on_the_left = label_on_the_left(theme, placed, from);
     let (left, right) = if on_the_left {
         (auto(), px(SIZE.x - placed.at.x + from))
     } else {
@@ -348,8 +353,8 @@ fn label(
                 position_type: PositionType::Absolute,
                 left,
                 right,
-                top: px(placed.at.y - LABEL.y / 2.0),
-                height: px(LABEL.y),
+                top: px(placed.at.y - label_height(theme) / 2.0),
+                height: px(label_height(theme)),
                 flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::Center,
                 align_items: if on_the_left {
@@ -371,7 +376,7 @@ fn label(
                     // Over the orbits that pass behind.
                     BackgroundColor(theme.space),
                     Node {
-                        padding: UiRect::axes(px(4), px(1)),
+                        padding: UiRect::axes(px(4), px(LABEL_PADDING)),
                         ..default()
                     },
                     Pickable::IGNORE,
@@ -607,7 +612,8 @@ mod tests {
             radius: 14.0,
             kind: Kind::NoPlanet,
         };
-        let left = |placed: Placed| label_on_the_left(&placed, label_from(&placed, 0));
+        let theme = UiTheme::default();
+        let left = |placed: Placed| label_on_the_left(&theme, &placed, label_from(&placed, 0));
         let middle = SIZE / 2.0;
         assert!(!left(at(middle.x + 100.0, middle.y)));
         assert!(!left(at(60.0, middle.y)));

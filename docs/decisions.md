@@ -77,7 +77,8 @@ player may have it smaller.
 **What's wrong with it.** A mod can give the interface other colours, but
 not square slots or thicker lines, though players see those too. The
 colours of a tank with nothing in it and of a tool's wear are still in Rust.
-At half steps the pixel font's strokes aren't all the same width.
+The pixel font's strokes aren't all the same width, as text's sizes, picked
+to be read, aren't multiples of its grid's 16 pixels.
 
 **What should replace it.** Shapes in the theme: how round panels, slots
 and buttons are and how thick their lines. Sizes should stay the engine's,

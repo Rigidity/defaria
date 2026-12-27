@@ -25,7 +25,7 @@ const RING: f32 = 8.0;
 /// How wide it is with its ring, which is how wide what's under it goes.
 pub const ACROSS: f32 = SIZE + 2.0 * RING;
 /// How big the badge saying which way's north is, in the ring's middle.
-const BADGE: f32 = 20.0;
+const BADGE: f32 = 24.0;
 
 /// The minimap.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]

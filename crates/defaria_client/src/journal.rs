@@ -285,7 +285,7 @@ pub fn spawn_journal(commands: &mut Commands, theme: &UiTheme, key: String) {
             ..column(8.0)
         };
         let extra = (Name::new("Clue"), ClueDetails);
-        scroll_panel(half, theme, node, theme.font_size * 2.0, extra, |_| {});
+        scroll_panel(half, theme, node, theme.lines(1) * 2.0, extra, |_| {});
     };
     (commands.spawn((
         Name::new("Journal"),

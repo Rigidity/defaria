@@ -350,12 +350,14 @@ fn show_lines(
                 border_radius: BorderRadius::new(top, top, bottom, bottom),
                 ..default()
             },
-            BackgroundColor(theme.pod),
+            BackgroundColor(theme.panel),
             Pickable::IGNORE,
             children![(
                 Text::new(line_text(line)),
                 theme.text_font(),
                 TextColor(color),
+                // A player's id is one long word.
+                TextLayout::linebreak(LineBreak::WordOrCharacter),
                 Pickable::IGNORE,
             )],
         ));
@@ -384,7 +386,7 @@ fn fade_lines(
         } else {
             line_alpha(now - line.at)
         };
-        let backdrop = theme.pod;
+        let backdrop = theme.panel;
         background.set_if_neq(BackgroundColor(
             backdrop.with_alpha(backdrop.alpha() * alpha),
         ));

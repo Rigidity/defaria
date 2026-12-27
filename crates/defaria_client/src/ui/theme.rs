@@ -42,11 +42,15 @@ pub struct UiTheme {
     pub scrollbar_gap: f32,
     /// The shortest a scrollbar's thumb gets, however long the content.
     pub scrollbar_min_thumb: f32,
-    /// Multiples of 16, for the pixel font (see [`super::font`]).
-    pub font_size: f32,
-    pub title_font_size: f32,
+    /// How tall text is: its capitals, in the UI's pixels, which are as
+    /// tall in any font ([`super::font`]). There are only these three, and
+    /// titles within a menu are the bold cut of the first. It's never
+    /// smaller on screen than `scale::LEAST_TEXT`.
+    pub text_height: f32,
     /// A menu's title.
-    pub big_font_size: f32,
+    pub title_height: f32,
+    /// The game's name.
+    pub name_height: f32,
     /// The pixel font's bold cut, for titles. Set when the font loads.
     pub bold: Handle<Font>,
 
@@ -54,7 +58,9 @@ pub struct UiTheme {
     pub panel_border: Color,
     /// Behind a screen, over the world.
     pub backdrop: Color,
-    /// Behind what the HUD says over the world.
+    /// Behind what the HUD says over the world, in [`Self::text`]: the
+    /// world shows through too much for dimmer words, which go on
+    /// [`Self::panel`].
     pub pod: Color,
     /// Behind the pause menu and the screens from it, and the stars there.
     pub space: Color,
@@ -133,21 +139,21 @@ impl UiTheme {
             row_radius: 14.0,
             ring: 3.0,
             moon: 14.0,
-            badge: 18.0,
+            badge: 22.0,
             button_padding: 12.0,
             field_padding: 6.0,
             scrollbar_width: 6.0,
             scrollbar_gap: 4.0,
             scrollbar_min_thumb: 24.0,
-            font_size: 16.0,
-            title_font_size: 16.0,
-            big_font_size: 32.0,
+            text_height: 11.25,
+            title_height: 18.0,
+            name_height: 27.0,
             bold: Handle::default(),
 
             panel: panel.with_alpha(0.98),
             panel_border: line,
             backdrop: sunk.with_alpha(0.45),
-            pod: panel.with_alpha(0.86),
+            pod: panel.with_alpha(0.9),
             space: panel,
             far_star: text,
             orbit: faint_line,
@@ -341,5 +347,61 @@ mod tests {
         assert_eq!(text, red, "not one of the theme's");
         let theme = world.resource::<UiTheme>();
         assert_eq!(theme.slot_selected, other.accent);
+    }
+
+    /// Words can be read in every colour the mods' themes have for them, on
+    /// everything they're on: 4.5 to 1, as WCAG asks of text that isn't big.
+    #[test]
+    fn words_stand_out_from_what_they_are_on() {
+        use defaria_core::content::{Content, MODS_DIR};
+        let base = Content::load(MODS_DIR).theme.unwrap();
+        for own in [base, fixture().theme.clone().unwrap()] {
+            let theme = UiTheme::of(&own);
+            // See-through ones with the worst behind them, a white sky, as
+            // the screen blends them: by light.
+            let over = |top: Color, under: Color| {
+                let (top, under) = (top.to_linear(), under.to_linear());
+                Color::from(under.mix(&top.with_alpha(1.0), top.alpha).with_alpha(1.0))
+            };
+            let panel = over(theme.panel, Color::WHITE);
+            let grounds = [
+                ("panel", panel),
+                ("tooltip", over(theme.tooltip, Color::WHITE)),
+                ("button", over(theme.button, panel)),
+                ("hovered", over(theme.button_hovered, panel)),
+                ("picked", over(theme.slot_selected_fill, panel)),
+                ("field", over(theme.field, panel)),
+            ];
+            let words = [
+                ("text", theme.text),
+                ("text_dim", theme.text_dim),
+                ("enough", theme.enough),
+                ("made_first", theme.made_first),
+                ("missing", theme.missing),
+            ];
+            for (on, ground) in grounds {
+                for (which, color) in words {
+                    let contrast = contrast(color.to_srgba(), ground.to_srgba());
+                    assert!(contrast >= 4.5, "{which} on {on} is {contrast}");
+                }
+            }
+            let on_pod = contrast(
+                theme.text.to_srgba(),
+                over(theme.pod, Color::WHITE).to_srgba(),
+            );
+            assert!(on_pod >= 4.5, "text on pods is {on_pod}");
+            let on_amber = contrast(
+                theme.text_on_selected.to_srgba(),
+                theme.slot_selected.to_srgba(),
+            );
+            assert!(on_amber >= 4.5, "{on_amber}");
+        }
+    }
+
+    /// WCAG's contrast of two solid colours, from 1 to 21.
+    fn contrast(a: Srgba, b: Srgba) -> f32 {
+        let light = |color: Srgba| Luminance::luminance(&LinearRgba::from(color)) + 0.05;
+        let (a, b) = (light(a), light(b));
+        a.max(b) / a.min(b)
     }
 }

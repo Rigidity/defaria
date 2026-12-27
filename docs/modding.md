@@ -3839,7 +3839,7 @@ plain grey.
   accent: "#ffc45c",
   good: "#8bd48b",
   partly: "#e8a054",
-  bad: "#f07066",
+  bad: "#f58076",
   energy: "#ffe08a",
   fire: "#f28c26",
   health: "#e04840",
@@ -3869,6 +3869,10 @@ Each is a colour as `#rrggbb`, and all are needed:
 - `grave`: the markers of the player's gravestones.
 - `waypoints`: the colours a waypoint may have, 1 to 10. Waypoints are
   saved with their colour's place in this list, so add new ones at the end.
+
+Words in `text`, `faint_text`, `good`, `partly` and `bad` go on `panel`,
+`raised` and `picked`, so give each a contrast of at least 4.5 to 1 with all
+three, or they're hard to read.
 
 To give the base game other colours, [patch](#patches) its theme with those
 to change:
