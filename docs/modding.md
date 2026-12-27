@@ -258,7 +258,7 @@ The base game's heads:
 | gold | 1.3 | 1 | 170 |
 | iron | 1 | 2 | 540 |
 
-And its drill bodies:
+And its drill and chainsaw bodies:
 
 | Body | `tool_heating` | `tool_cooling` | Works from cold to overheating |
 |---|---|---|---|

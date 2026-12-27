@@ -1060,6 +1060,37 @@ fn a_hit_switches_nothing_when_it_shouldnt() {
     assert_eq!(slot_after(fixture().grave().unwrap(), false, true), 0);
 }
 
+#[test]
+fn a_chainsaw_cannot_cut_rock_dirt_or_metal() {
+    let saw = fixture().default_item("fixture:chainsaw").unwrap();
+    for target in ["stone", "soil", "machine_casing"] {
+        let mut app = app();
+        hold(&mut app, saw);
+        set(&mut app, STONE, block(target));
+        assert_eq!(run(&mut app, 1, true), [(0, Blocked)]);
+        assert_eq!(whys(&mut app), [Why::Kind]);
+        assert_eq!(damage(&mut app, STONE), [0; 2]);
+        assert!(wear(&mut app).is_empty());
+        assert_eq!(heat_of(&mut app, saw), (0.0, 0.0));
+    }
+}
+
+#[test]
+fn a_chainsaw_cuts_until_it_vents() {
+    let saw = fixture().default_item("fixture:chainsaw").unwrap();
+    let mut app = app_with(fixture().clone(), Duration::from_secs_f64(1.0 / FPS as f64));
+    hold(&mut app, saw);
+    let cuts = drill_for(&mut app, saw, block("log"), 5.0, |_| true);
+    assert!(!cuts.is_empty());
+    // Two full hits and half of another per oak log, cold or hot.
+    assert!(cuts.iter().all(|&(_, cost)| cost == 1125), "{cuts:?}");
+    assert!(heat_of(&mut app, saw).1 > 0.0);
+    assert!(run(&mut app, FPS, true).is_empty());
+    run(&mut app, FPS, false);
+    assert_eq!(heat_of(&mut app, saw), (0.0, 0.0));
+    assert!(!run(&mut app, 1, true).is_empty());
+}
+
 /// Frames a second in the drill's tests.
 const FPS: usize = 60;
 
@@ -1383,6 +1414,46 @@ mod trees {
             chunk.set_at(pos, log);
             chunk.mark_tree(pos, &stem);
         }
+    }
+
+    #[test]
+    fn the_first_chainsaw_fells_a_tree_or_cuts_one_log_sneaking() {
+        let saw = fixture().default_item("fixture:chainsaw").unwrap();
+        let axe = tool("axe", "iron");
+        let drill = fixture().default_item("fixture:drill").unwrap();
+        let cut = |height, tool, hot, sneaking| {
+            let mut app = app_with(fixture().clone(), Duration::from_secs_f64(1.0 / FPS as f64));
+            plant(&mut app, STONE - IVec3::Y, height, "fixture:oak");
+            carry(
+                &mut app,
+                &[drill, tool, if tool == saw { axe } else { saw }],
+            );
+            sneak(&mut app, sneaking);
+            if hot {
+                let player = local(&mut app);
+                app.world_mut()
+                    .get_mut::<ToolHeats>(player)
+                    .unwrap()
+                    .add(fixture(), saw, 0.6);
+            }
+            let frame = (0..FPS)
+                .find(|_| {
+                    run(&mut app, 1, true);
+                    at(&mut app, STONE).is_air()
+                })
+                .unwrap();
+            assert_eq!(in_hand(&mut app), 1);
+            for y in 0..height {
+                assert_eq!(at(&mut app, STONE.with_y(y)).is_air(), !sneaking || y == 1);
+            }
+            frame
+        };
+        for (height, cold, hot, swung) in [(4, 24, 13, 15), (7, 36, 19, 30)] {
+            assert_eq!(cut(height, saw, false, false), cold);
+            assert_eq!(cut(height, saw, true, false), hot);
+            assert_eq!(cut(height, axe, false, false), swung);
+        }
+        assert_eq!(cut(7, saw, false, true), 12);
     }
 
     #[test]
