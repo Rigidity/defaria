@@ -220,13 +220,20 @@ impl ItemStack {
     /// Whether it's what a client, which isn't told what's packed in items
     /// but only what that's about, has as `seen`.
     pub fn looks_like(&self, seen: &ItemStack) -> bool {
-        let about =
-            |stack: &ItemStack| stack.data.packed.clone().map(|packed| packed.about.clone());
-        let outside = |stack: &ItemStack| ItemData {
-            packed: None,
-            ..stack.data.clone()
-        };
-        self.item == seen.item && about(self) == about(seen) && outside(self) == outside(seen)
+        let ItemData {
+            fluid,
+            wear,
+            table,
+            packed,
+            missing,
+            copy: _,
+        } = &self.data;
+        let other = &seen.data;
+        self.item == seen.item
+            && (fluid, wear, table, missing)
+                == (&other.fluid, &other.wear, &other.table, &other.missing)
+            && packed.as_ref().map(|packed| &packed.about)
+                == other.packed.as_ref().map(|packed| &packed.about)
     }
 
     /// Whether the two are equal and the same copy: what shows one, or
@@ -326,11 +333,12 @@ impl Inventory {
             .fold(0, |sum: u32, stack| sum.saturating_add(stack.count))
     }
 
-    /// How many it has of what `seen` names that are still as `seen` was:
-    /// for one that names a copy, none if that's changed since.
+    /// How many it has of what `seen` names that are still as `seen` was,
+    /// by all a client's told of them ([`ItemStack::looks_like`]): for one
+    /// that names a copy, none if that's changed since.
     pub fn count_unchanged(&self, seen: &ItemStack) -> u32 {
         (self.entries.iter())
-            .filter(|stack| stack.is(seen) && stack.same_kind(seen))
+            .filter(|stack| stack.is(seen) && stack.looks_like(seen))
             .fold(0, |sum: u32, stack| sum.saturating_add(stack.count))
     }
 

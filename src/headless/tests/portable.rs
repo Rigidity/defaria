@@ -273,3 +273,71 @@ fn a_crate_with_things_in_it_is_the_only_one_in_creative() {
     assert!(loaded(&carried(server(&mut app))).is_empty());
     assert!(loaded(&own_copy(&mut app)).is_empty());
 }
+
+/// Trashing a crate with things in it lists them all first, those in the
+/// crate inside it too. Keeping it loses nothing; saying yes has it gone,
+/// with everything in it, nothing left lying and the plain crate still
+/// there.
+#[test]
+fn trashing_a_loaded_crate_lists_whats_in_it_first() {
+    use super::inventory_screen::{click, close_with, named_at, trash_at, trash_prompt};
+    use defaria_client::inventory_screen::carried::PickedItem;
+    use defaria_core::testing::crate_of;
+    use defaria_server::dropped_item::DroppedItem;
+
+    let mut game = test_multiplayer(1);
+    game.settle();
+    let content = fixture();
+    let of = |id: &str, count| ItemStack::new(content.default_item(id).unwrap(), count);
+    let inner = crate_of(content, &[of("fixture:glass", 12)]);
+    let outer = crate_of(content, &[inner, of("fixture:planks", 9)]);
+    let world = game.server.world_mut();
+    let mut players = world.query_filtered::<&mut Inventory, With<Player>>();
+    let mut inventory = players.single_mut(world).unwrap();
+    let plain = inventory.count(outer.item);
+    inventory.add(content, of("fixture:crate", 1));
+    inventory.add(content, outer.clone());
+    game.run(0, "hold KeyC 1\nwait 2\nhold KeyE 1\nwait 5");
+    let client = &mut game.clients[0];
+    let shown = loaded(&own_copy(client)).remove(0);
+    assert!(
+        shown
+            .data
+            .packed
+            .as_ref()
+            .unwrap()
+            .contents
+            .parts
+            .is_empty()
+    );
+    // Picked without a click, as it may be scrolled out of sight.
+    client.insert_resource(PickedItem(Some(shown.clone())));
+    game.run(0, "wait 2");
+    let open = click("MouseLeft", named_at(&mut game.clients[0], "Trash"));
+    game.run(0, &open);
+    let client = &mut game.clients[0];
+    assert!(trash_prompt(client).unwrap().identical(&shown));
+    let mut texts = client.world_mut().query::<&Text>();
+    let said: Vec<String> = (texts.iter(client.world()).map(|text| text.0.clone())).collect();
+    let name = |id: &str| content.item_full_name(of(id, 1).item).unwrap();
+    for line in [
+        format!("  12 {}", name("fixture:glass")),
+        format!("  9 {}", name("fixture:planks")),
+        format!("  1 {}", name("fixture:crate")),
+        "Trash it and all in it".to_owned(),
+    ] {
+        assert!(said.contains(&line), "{line}: {said:?}");
+    }
+    let keep = named_at(&mut game.clients[0], "Keep");
+    game.run(0, &close_with(keep));
+    assert_eq!(loaded(&carried(game.server.world_mut())), [outer.clone()]);
+
+    game.run(0, &open);
+    let yes = trash_at(&mut game.clients[0], 1);
+    game.run(0, &close_with(yes));
+    let left = carried(game.server.world_mut());
+    assert!(loaded(&left).is_empty());
+    assert_eq!(left.count(outer.item), plain + 1);
+    let world = game.server.world_mut();
+    assert_eq!(world.query::<&DroppedItem>().iter(world).count(), 0);
+}

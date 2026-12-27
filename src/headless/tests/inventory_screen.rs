@@ -84,7 +84,7 @@ fn catalog_at(app: &mut App, item: ItemState) -> Vec2 {
     entry_at(app, ListSource::Catalog, item)
 }
 
-fn mine_at(app: &mut App, item: ItemState) -> Vec2 {
+pub(super) fn mine_at(app: &mut App, item: ItemState) -> Vec2 {
     entry_at(app, ListSource::Inventory(Owner::LocalPlayer), item)
 }
 
@@ -137,7 +137,7 @@ fn flying(app: &mut App) -> bool {
     players.single(app.world()).unwrap().flying
 }
 
-fn click(button: &str, at: Vec2) -> String {
+pub(super) fn click(button: &str, at: Vec2) -> String {
     format!("cursor {} {}\nwait 1\nhold {button} 1\nwait 1", at.x, at.y)
 }
 
@@ -781,24 +781,24 @@ fn a_picked_item_is_dropped_and_the_sort_lasts() {
     assert!(picked.0.as_ref().is_some_and(|stack| stack.item == stone));
 }
 
-fn trash_prompt(app: &mut App) -> Option<ItemStack> {
+pub(super) fn trash_prompt(app: &mut App) -> Option<ItemStack> {
     let mut prompts = app.world_mut().query::<&TrashPrompt>();
     let open = prompts.iter(app.world()).next();
     open.map(|prompt| prompt.stack.clone())
 }
 
 /// Where the trash prompt's button for `count` is.
-fn trash_at(app: &mut App, count: u32) -> Vec2 {
+pub(super) fn trash_at(app: &mut App, count: u32) -> Vec2 {
     button_at(app, |button: &TrashCount| button.0 == count)
 }
 
 /// Clicking a button that closes the trash prompt, and waiting out the
 /// time a second click does nothing.
-fn close_with(at: Vec2) -> String {
+pub(super) fn close_with(at: Vec2) -> String {
     format!("{}\nwait 35", click("MouseLeft", at))
 }
 
-fn named_at(app: &mut App, name: &str) -> Vec2 {
+pub(super) fn named_at(app: &mut App, name: &str) -> Vec2 {
     button_at(app, |named: &Name| named.as_str() == name)
 }
 

@@ -69,6 +69,9 @@ pub struct About {
     pub fluids: Vec<(String, u64)>,
     /// The energy stored in it, in joules.
     pub energy: u64,
+    /// It, or something inside it, is of a block no loaded mod defines, so
+    /// there may be more in it than this says.
+    pub unknown: bool,
 }
 
 /// Some number of one kind of item inside another.
@@ -84,7 +87,7 @@ impl About {
     /// Nothing worth asking about before it's thrown away: at most a
     /// recipe's progress, or the like.
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.fluids.is_empty() && self.energy == 0
+        self.items.is_empty() && self.fluids.is_empty() && self.energy == 0 && !self.unknown
     }
 
     /// How many items are inside, of every kind.
@@ -129,6 +132,7 @@ impl About {
                 self.add_fluid(fluid, amount * count);
             }
             self.energy += packed.about.energy * count;
+            self.unknown |= packed.about.unknown;
         }
     }
 }
@@ -196,7 +200,13 @@ impl Packed {
         let state = (content.item_state(item))
             .and_then(|item| item.block)
             .filter(|&state| content.block_of(state).id == contents.kind);
-        let about = state.map_or_else(About::default, |state| about(content, state, &contents));
+        let about = match state {
+            Some(state) => about(content, state, &contents),
+            None => About {
+                unknown: true,
+                ..About::default()
+            },
+        };
         Some(Self { contents, about })
     }
 }
@@ -412,8 +422,13 @@ mod tests {
         let saved = loaded.data.packed.as_ref().unwrap().save();
         for other in [ItemState::MISSING, item("fixture:stone")] {
             let kept = Packed::load(content, other, &saved).unwrap();
-            assert_eq!(kept.about, About::default());
+            assert!(kept.about.unknown && !kept.about.is_empty());
             assert_eq!(kept.save(), saved);
+            // What it's in says so too.
+            let mut inside = ItemStack::one(other);
+            inside.data.packed = Some(kept.into());
+            let outer = crate_of(&[inside]);
+            assert!(outer.data.packed.unwrap().about.unknown);
         }
         assert_eq!(Packed::load(content, loaded.item, &Value::Int(3)), None);
     }

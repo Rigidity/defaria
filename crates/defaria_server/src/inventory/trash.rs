@@ -162,6 +162,42 @@ mod tests {
         assert_eq!(copies(&app), [had[1].data.copy]);
     }
 
+    /// A crate with things in it goes, with them, only if they're what the
+    /// player was shown, as their client has it (which isn't sent what's in
+    /// it, only what that's about): not once they've changed, nor for
+    /// another with the same in it, nor for a plain one, nor by a client
+    /// that says nothing of what's in it.
+    #[test]
+    fn a_loaded_crate_goes_only_as_it_was_shown() {
+        use defaria_core::{net, testing::crate_of};
+        let content = fixture();
+        let glass = |count| ItemStack::new(item("fixture:glass"), count);
+        let nested = |count| crate_of(content, &[crate_of(content, &[glass(count)])]);
+        let plain = ItemStack::one(item("fixture:crate"));
+        let mut app = app();
+        let had = [nested(3), nested(3), plain.clone()];
+        let who = player(&mut app, &had);
+        let there = carried(&app, who);
+        let shown: ItemStack = net::decode(&net::encode(&there[0])).unwrap();
+        assert!(shown.data.packed.is_some() && shown.data.copy.is_some());
+
+        let mut before = shown.clone();
+        before.data.packed = nested(2).data.packed;
+        let mut silent = shown.clone();
+        silent.data.packed = None;
+        let mut unnamed = shown.clone();
+        unnamed.data.copy = None;
+        ask(&mut app, who, &[before, silent, unnamed]);
+        assert_eq!(carried(&app, who), there);
+        ask(&mut app, who, &[plain.clone()]);
+        assert_eq!(carried(&app, who), there[..2]);
+        // Twice, it's still only the one.
+        ask(&mut app, who, &[shown.clone(), shown]);
+        let left = carried(&app, who);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].data.copy, there[1].data.copy);
+    }
+
     /// Asked about more than there are now, none go: half of ten twice,
     /// the second asked before the first was done, leaves half. More than
     /// there were then is no matter. Tools alike count too.

@@ -5811,14 +5811,16 @@ its data, how many, and how many the player had when asked.
   the machine, nor by dragging or a key, which are easy to do by mistake.
 - **Scripts aren't told,** as they aren't when an item's thrown.
 
-**When items hold other items** (carried crates, bags), the prompt has to
-list what's inside, and the server refuse without that yes (the
-designer's call, 2026-12-27). `also_lost`, which says what goes with an
-item, names every field of `ItemData`, so it won't compile until it says
-something of a new one. What a mod's script keeps in an item's own table
-(`item.data`) isn't mentioned, as only the mod knows what it means. If
-the client is sent only a summary of what's inside, the message has to
-name the item by a number rather than by its data.
+- **What's inside goes too, and is listed** (the designer's call,
+  2026-12-27): everything in a crate that was taken up, those in crates in
+  it and their fluids. The client knows only that summary
+  (`packed::About`), so the message names the crate by its number, and the
+  server refuses unless the summary's the same (`ItemStack::looks_like`).
+
+`also_lost`, which says what else goes with an item, names every field of
+`ItemData`, so it won't compile until it says something of a new one. What
+a mod's script keeps in an item's own table (`item.data`) isn't mentioned,
+as only the mod knows what it means.
 
 ## Dropped items: breaking a block still fills the inventory (2026-12-01)
 

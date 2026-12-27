@@ -15,6 +15,7 @@ pub fn contents_lines(content: &Content, about: &About, kinds: usize) -> Vec<Str
     let weight = format_weight(about.weight);
     let mut lines = vec![match about.count() {
         0 if about.is_empty() => "Partway through its work".to_owned(),
+        0 if about.items.is_empty() && about.unknown => "Holds something".to_owned(),
         0 => format!("What it holds weighs {weight}"),
         1 => format!("Holds 1 item, {weight} in weight"),
         count => format!("Holds {count} items, {weight} in weight"),
@@ -36,6 +37,9 @@ pub fn contents_lines(content: &Content, about: &About, kinds: usize) -> Vec<Str
     }
     if about.energy > 0 {
         lines.push(format!("  {} of charge", format_energy(about.energy)));
+    }
+    if about.unknown {
+        lines.push("  what a mod that isn't loaded kept in it".to_owned());
     }
     lines
 }
@@ -64,6 +68,7 @@ mod tests {
             ],
             fluids: vec![("fixture:water".into(), 1500)],
             energy: 2500,
+            unknown: false,
         };
         assert_eq!(
             contents_lines(content, &about, 2),
@@ -81,6 +86,17 @@ mod tests {
         assert_eq!(
             contents_lines(content, &working, 3),
             ["Partway through its work"]
+        );
+        let unknown = About {
+            unknown: true,
+            ..About::default()
+        };
+        assert_eq!(
+            contents_lines(content, &unknown, 3),
+            [
+                "Holds something",
+                "  what a mod that isn't loaded kept in it"
+            ]
         );
     }
 }
