@@ -506,11 +506,13 @@ fn machine_lines(
             let text = working_text(content, state, progress, of.burning.as_ref(), of.speed);
             lines.push(Line::Status(text, color));
         }
-    } else if of.burning.as_ref().is_some_and(|fire| !fire.is_lit())
-        && (of.energy.as_ref()).is_some_and(|energy| energy.room() > 0)
-    {
+    } else if of.burning.as_ref().is_some_and(|fire| !fire.is_lit()) {
         // A generator, which has no recipe to say so.
-        lines.push(status("Needs fuel", theme.made_first));
+        if paused {
+            lines.push(status("Paused", theme.text));
+        } else if of.energy.as_ref().is_some_and(|energy| energy.room() > 0) {
+            lines.push(status("Needs fuel", theme.made_first));
+        }
     }
     if let Some(fire) = of.burning.as_ref().filter(|fire| fire.is_lit()) {
         lines.push(Line::Meter {

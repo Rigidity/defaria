@@ -946,10 +946,9 @@ pub fn show_energy(
 /// machine's `speed`, whether it's paused, or that
 /// nothing is.
 pub fn burning_text(burning: &Burning, speed: MachineSpeed) -> String {
-    if burning.is_lit() {
-        if speed.is_stopped() {
-            return "Paused".into();
-        }
+    if speed.is_stopped() {
+        "Paused".into()
+    } else if burning.is_lit() {
         let ticks = f64::from(burning.left) / speed.factor();
         let seconds = (ticks / f64::from(TICKS_PER_SECOND)).ceil();
         format!("{seconds} s\nleft")
@@ -1135,6 +1134,8 @@ mod tests {
             let speed = MachineSpeed::of(rate).unwrap();
             assert_eq!(progress_text(&progress, Some(speed)), done);
             assert_eq!(burning_text(&fire, speed), left);
+            let unlit = if rate == 0.0 { "Paused" } else { "Out" };
+            assert_eq!(burning_text(&Burning::default(), speed), unlit);
         }
     }
 

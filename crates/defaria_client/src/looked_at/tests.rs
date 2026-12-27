@@ -540,10 +540,11 @@ fn fires_and_tanks_are_shown() {
 /// none.
 #[test]
 fn a_generator_says_it_needs_fuel() {
-    let says = |stored, left| {
+    let says = |stored, left, speed| {
         words(
             "combustion_generator",
             machine(MachineDoing {
+                speed,
                 energy: Some(EnergyBuffer {
                     stored,
                     capacity: 10_000,
@@ -559,9 +560,11 @@ fn a_generator_says_it_needs_fuel() {
         )[0]
         .clone()
     };
-    assert_eq!(says(0, 0), "Needs fuel");
-    assert!(says(0, 100).starts_with("Fuel: "));
-    assert!(says(10_000, 0).starts_with("Stored: "));
+    assert_eq!(says(0, 0, None), "Needs fuel");
+    assert!(says(0, 100, None).starts_with("Fuel: "));
+    assert!(says(10_000, 0, None).starts_with("Stored: "));
+    let paused = defaria_core::machine::MachineSpeed::of(0.0);
+    assert_eq!(says(0, 0, paused), "Paused");
 }
 
 #[test]
