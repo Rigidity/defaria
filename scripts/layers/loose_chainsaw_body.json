@@ -1,0 +1,15 @@
+{
+  "source": "drafts/tools/chainsaw-body_3.png",
+  "layers": {
+    "items/loose_chainsaw_body": {
+      "key": "b",
+      "colors": ["#d8dcdc", "#8c9090", "#4a4e4e", "#202224"],
+      "levels": [0, 7]
+    },
+    "items/loose_chainsaw_grip": {
+      "key": "g",
+      "colors": ["#ff7a00", "#c85000", "#803800"],
+      "levels": [1, 6]
+    }
+  }
+}
