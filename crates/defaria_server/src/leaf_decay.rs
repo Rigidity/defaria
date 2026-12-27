@@ -462,13 +462,15 @@ mod tests {
         assert!(app.world().resource::<Decay>().leaves.is_empty());
     }
 
+    /// And none that takes a tool: nothing's in hand as it falls.
     #[test]
     fn decay_rolls_the_leafs_own_drops_with_their_counts() {
         let content = test_content(&[
             (
                 "blocks/leaf.json5",
                 r#"{model:"fixture:cube", textures:{all:"fixture:crate_side"},
-                drops:[{item:"fixture:glass",count:2},{item:"fixture:stone"}]}"#,
+                drops:[{item:"fixture:glass",count:2},{item:"fixture:stone"},
+                {item:"leaf",tool:{kind:"axe"}}]}"#,
             ),
             (
                 "features/tree.json5",

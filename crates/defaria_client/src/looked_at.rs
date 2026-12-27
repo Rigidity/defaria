@@ -19,6 +19,7 @@ use crate::{
     machine_screen::{
         burning_text, format_energy, format_power, fraction, fuel_only, progress_text, working_text,
     },
+    mining_hint::tool_words,
     net::{FromServer, ReceiveSystems},
     notice::{self, HudTop, Notices, spawn_notices},
     readouts::eighth,
@@ -32,7 +33,7 @@ use crate::{
 };
 use defaria_core::{
     block_edit::{aims_at_fluid, target_with},
-    content::{BlockState, Content, ItemState, with_article},
+    content::{BlockState, Content, ItemState},
     game_mode::{GameMode, item_for_block},
     hotbar::{ActiveSlot, Hotbar, held_item},
     inventory::Inventory,
@@ -86,7 +87,7 @@ pub struct LookedAtPanel {
     /// What it shows now, unless it's hidden.
     pub shows: Option<Panel>,
     /// What that was worked out from: what's looked at, what the server
-    /// said of it, and the kind of tool that keeps it, if it's not in hand.
+    /// said of it, and the tool that keeps it, if it's not in hand.
     #[reflect(ignore)]
     from: Option<(Seen, Option<LookedAt>, Option<String>)>,
     /// How tall the notices above it were then.
@@ -246,7 +247,10 @@ fn show(
             // A tool the player has run out of keeps nothing.
             let held = (hotbar.zip(active))
                 .and_then(|(hotbar, active)| held_item(hotbar, *active, inventory, *mode));
-            kept_with = (content.kept_with(state, held)).map(|tool| tool.kind.clone());
+            kept_with = (content.kept_with(state, held)).map(|needs| {
+                let tool = held.and_then(|item| content.tool(item));
+                tool_words(&needs.kind, tool.is_some_and(|tool| tool.is(&needs.kind)))
+            });
         }
         seen
     });
@@ -281,7 +285,7 @@ fn show(
         let mut shows = panel_for(&content, &theme, *seen, of.as_ref());
         shows
             .lines
-            .extend(kept_with.as_deref().map(|kind| kept_line(&theme, kind)));
+            .extend(kept_with.as_deref().map(|tool| kept_line(&theme, tool)));
         let fit = how_many_fit(&theme, &shows, tallest(notices));
         shows.lines.truncate(fit);
         shows
@@ -347,14 +351,10 @@ fn panel_for(content: &Content, theme: &UiTheme, seen: Seen, of: Option<&LookedA
     }
 }
 
-/// Says that breaking a block gives it only with this `kind` of tool, which
-/// isn't in hand.
-fn kept_line(theme: &UiTheme, kind: &str) -> Line {
-    let kind = kind.replace('_', " ");
-    Line::Status(
-        format!("Only kept with {}", with_article(&kind)),
-        theme.text_dim,
-    )
+/// Says that breaking a block gives it only with this `tool`, in words
+/// ([`tool_words`]), which isn't in hand.
+fn kept_line(theme: &UiTheme, tool: &str) -> Line {
+    Line::Status(format!("Only kept with {tool}"), theme.text_dim)
 }
 
 /// A panel with no lines yet, of what has this `id`.

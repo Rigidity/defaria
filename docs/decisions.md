@@ -680,8 +680,11 @@ tools without its trees. The generator places any number of `surface`
 features, each where its block's `support` lets it stand.
 
 The generator's version stays: it makes the same land, and a world made
-before gets the stones in what hasn't been changed or saved, so nobody in
-one is left without a first tool.
+before gets the stones and sticks in what hasn't been changed or saved, so
+nobody in one is left without a first tool. Mixing covers' seeds better
+(2026-12-27), so that a biome's second cover doesn't lie a fixed way from
+the planet's first, moved the stones and dead bushes of unsaved land too:
+lone blocks, which leave no seam.
 
 **What's wrong with it.** Loose stones and sticks are the same everywhere,
 placed by chance alone, and don't come back. Each looks like one model,
@@ -707,7 +710,8 @@ any block whose own drop takes a tool (`Content::kept_with`).
 
 **What's wrong with it.** The chances are provisional, and nobody has
 played them. An axe cuts leaves no faster than a hand and doesn't wear on
-them. The panel's words are the engine's, as the mining hint's are.
+them. The panel's words are the engine's, as the mining hint's are. A loose
+stick has no item, so the panel shows its name with no icon.
 
 **When to revisit.** After the designer has played it, or if a tool for
 leaves alone (shears) comes.

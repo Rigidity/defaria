@@ -225,22 +225,16 @@ fn drop_materials_need_no_mod() {
 fn base_leaves_drop_sticks_and_saplings() {
     let content = Content::load(crate::content::MODS_DIR);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
-    let leaves = content.default_state("defaria:leaves").unwrap();
-    let wood = &content.state(leaves).values[0].1;
-    let stick = content
-        .item("defaria:stick")
-        .unwrap()
-        .state(&[("wood", wood)])
-        .unwrap();
-    let sapling = content
-        .item("defaria:sapling")
-        .unwrap()
-        .state(&[("wood", wood)])
-        .unwrap();
-    let drops = content.state(leaves).drops.as_ref().unwrap();
-    for item in [stick, sapling] {
-        let drop = drops.iter().find(|drop| drop.output.item == item).unwrap();
-        assert!(drop.tool.is_none() && drop.output.chance < 1.0, "{drop:?}");
+    for wood in ["defaria:oak", "defaria:birch", "defaria:spruce"] {
+        let of = [("wood", wood)];
+        let leaves = content.block("defaria:leaves").unwrap();
+        let leaves = leaves.state(&of).unwrap();
+        let drops = content.state(leaves).drops.as_ref().unwrap();
+        for id in ["defaria:stick", "defaria:sapling"] {
+            let item = content.item(id).unwrap().state(&of).unwrap();
+            let drop = drops.iter().find(|drop| drop.output.item == item).unwrap();
+            assert!(drop.tool.is_none() && drop.output.chance < 1.0, "{drop:?}");
+        }
     }
 }
 

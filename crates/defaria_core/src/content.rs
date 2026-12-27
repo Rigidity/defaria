@@ -2223,8 +2223,9 @@ mod tests {
     }
 
     /// With nothing but bare hands, a new player of the base game can get a
-    /// rock pickaxe, axe and shovel from what the land has, by hand alone;
-    /// and with those, a furnace and every metal's tools.
+    /// rock pickaxe, axe and shovel from what the land has, by hand alone,
+    /// and with those, before any furnace, what's made of the leaves an axe
+    /// keeps; then a furnace and every metal's tools.
     #[test]
     fn a_new_player_can_make_their_first_tools() {
         use crate::mining::hit_rule;
@@ -2241,7 +2242,9 @@ mod tests {
             land.extend([grow.tree.log, grow.tree.leaves]);
         }
         let recipes = |tag: &str| content.recipes_of(&[tag.to_owned()]).collect::<Vec<_>>();
+        let furnace = content.default_item("defaria:furnace").unwrap();
         let mut have = std::collections::BTreeSet::new();
+        let mut smelting = false;
         loop {
             let before = have.len();
             // Bare hands, and one of each kind of thing they have.
@@ -2255,10 +2258,8 @@ mod tests {
                     }
                 }
             }
-            let furnace = content.default_item("defaria:furnace").unwrap();
-            let smelts = have.contains(&furnace);
             for recipe in (recipes("hand").into_iter())
-                .chain(recipes("smelting").into_iter().filter(|_| smelts))
+                .chain(recipes("smelting").into_iter().filter(|_| smelting))
                 .filter(|recipe| recipe.repair.is_none())
             {
                 let has = |input: &RecipeInput| match input {
@@ -2269,14 +2270,18 @@ mod tests {
                     have.extend(recipe.item_outputs().map(|output| output.item));
                 }
             }
-            if have.len() == before {
+            if have.len() > before {
+                continue;
+            }
+            if smelting {
                 break;
             }
-        }
-        // And, with leaves kept only by an axe, what's made of them.
-        for id in ["torch", "bedroll"] {
-            let item = content.default_item(&format!("defaria:{id}")).unwrap();
-            assert!(have.contains(&item), "no {id}");
+            // All there is without a furnace.
+            for id in ["torch", "bedroll", "furnace"] {
+                let item = content.default_item(&format!("defaria:{id}")).unwrap();
+                assert!(have.contains(&item), "no {id}");
+            }
+            smelting = have.contains(&furnace);
         }
         for kind in ["pickaxe", "axe", "shovel"] {
             for head in ["stone", "copper", "iron", "gold"] {
@@ -2318,17 +2323,31 @@ mod tests {
     /// What breaking `block` with `held` in hand gives, now and then or
     /// always.
     fn could_give(content: &Content, block: BlockState, held: Option<ItemState>) -> Vec<ItemState> {
-        let mut rng = 0;
-        (0..500)
-            .flat_map(|_| content.roll_drops_with(block, held, &mut rng))
-            .map(|(item, _)| item)
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect()
+        match &content.state(block).drops {
+            Some(drops) => (drops.iter())
+                .filter(|drop| drop.comes_with(content, held))
+                .map(|drop| drop.output.item)
+                .collect(),
+            None => (crate::game_mode::item_for_block(content, block).into_iter()).collect(),
+        }
+    }
+
+    /// A loose stick gives a stick of its own wood, and nothing else.
+    #[test]
+    fn a_loose_stick_is_a_stick_of_its_wood() {
+        let content = Content::load(MODS_DIR);
+        for wood in ["defaria:oak", "defaria:birch", "defaria:spruce"] {
+            let of = [("wood", wood)];
+            let loose = content.block("defaria:loose_stick").unwrap();
+            let stick = content.item("defaria:stick").unwrap();
+            let given = could_give(&content, loose.state(&of).unwrap(), None);
+            assert_eq!(given, [stick.state(&of).unwrap()], "{wood}");
+        }
     }
 
     /// What lies loose on each biome's own ground is enough for the rock
-    /// tools, with no trees or shores near.
+    /// tools, with no trees or shores near: its sticks as common as the
+    /// stones.
     #[test]
     fn every_biomes_loose_bits_make_the_rock_tools() {
         use crate::mining::hit_rule;
@@ -2344,6 +2363,13 @@ mod tests {
                 }
                 have.extend(could_give(&content, cover.block, None));
             }
+            let common = |id: &str| {
+                let covers = planet.covers.iter().chain(&biome.features.covers);
+                let of = covers.filter(|cover| content.block_of(cover.block).id == id);
+                of.map(|cover| cover.per_thousand).sum::<u64>()
+            };
+            let stones = common("defaria:loose_stone");
+            assert_eq!(common("defaria:loose_stick"), stones, "biome {i}");
             for recipe in ["rock_pickaxe", "rock_axe", "rock_shovel"] {
                 let id = format!("defaria:{recipe}[");
                 let makes = (content.recipes_of(&["hand".to_owned()]))

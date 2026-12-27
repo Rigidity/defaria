@@ -78,7 +78,7 @@ pub struct BlockDrop {
 
 impl BlockDrop {
     /// Whether breaking the block with `held` in hand can give it.
-    fn comes_with(&self, content: &Content, held: Option<ItemState>) -> bool {
+    pub(super) fn comes_with(&self, content: &Content, held: Option<ItemState>) -> bool {
         self.tool.as_ref().is_none_or(|needs| {
             let tool = held.and_then(|item| content.tool(item));
             tool.is_some_and(|tool| tool.works(needs))
@@ -287,8 +287,10 @@ impl Content {
     /// `held` isn't one: leaves that only an axe keeps. `None` if it gives
     /// itself anyway, or never does.
     pub fn kept_with(&self, state: BlockState, held: Option<ItemState>) -> Option<&BlockTool> {
-        let own = crate::game_mode::item_for_block(self, state)?;
+        // Most blocks go no further than this: the rest isn't quick.
         let drops = self.state(state).drops.as_ref()?;
+        drops.iter().find(|drop| drop.tool.is_some())?;
+        let own = crate::game_mode::item_for_block(self, state)?;
         let mut own = drops.iter().filter(|drop| drop.output.item == own);
         if own.clone().any(|drop| drop.comes_with(self, held)) {
             return None;

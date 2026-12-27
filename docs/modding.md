@@ -1763,7 +1763,8 @@ drops: [
   only what's given: what tool the block needs is its own `tool`. Naming
   one no item is is an error. When it's the block's own item that takes a
   tool, a survival player who looks at the block without that tool in hand
-  is told so under its name: "Only kept with an axe".
+  is told so under its name: "Only kept with an axe", or "a better axe" with
+  one in hand that isn't of its level.
 
 `drops: []` gives nothing. What a block drops goes into the miner's
 inventory, all of it or, if it's too heavy to carry, none, and the
@@ -4160,10 +4161,11 @@ Each leaf is held by the closest height of its tree's trunk or one
 level either side, or on a tree in a shape of its own, by any of its logs
 near enough: a block further than its furthest leaf is from a log. Where
 crowns overlap, either can support the leaf.
-Once unsupported, leaves drop their usual items in the world, spread
-from a fifth of `leaf_decay` to its full duration. Busy forests can take
-longer. Unloaded support waits for its chunk. Reloading checks the
-remaining leaves again and starts their delay afresh.
+Once unsupported, leaves drop in the world what they give with no tool
+in hand (see [Drops](#drops)), spread from a fifth of `leaf_decay` to its
+full duration. Busy forests can take longer. Unloaded support waits for
+its chunk. Reloading checks the remaining leaves again and starts their
+delay afresh.
 
 A tree in a shape of its own may stand by a slope or a rock formation that
 takes the place of some of its logs. The land grows it without the leaves

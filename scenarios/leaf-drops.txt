@@ -49,7 +49,8 @@ hold MouseLeft 240                          # fell it
 wait 5
 inspect Inventory
 camera 65.5 103.6 63.5 0 -10
-wait 4200                                   # its crown falls in about a minute
+wait 300                                    # its crown falls in about three seconds
 screenshot target/scenarios/leaf-drops/3-crown-gone.png
 wait 1
+inspect Inventory                           # what of it lay near enough to pick up
 inspect DroppedItem
