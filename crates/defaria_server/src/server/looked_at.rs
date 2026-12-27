@@ -26,6 +26,7 @@ use crate::{
 use defaria_core::{
     block_edit::crosshair_target,
     content::{Content, FULL_FLUID, ItemState, Machine, Solver},
+    fluid::FluidAmount,
     looked_at::{
         Doing, FluidLine, FluidState, ItemLine, ItemLineState, LineState, LookedAt, MOST_KINDS,
         MachineDoing, MachinePower, PowerLine, Supply, has_more, power_role,
@@ -233,6 +234,19 @@ impl Known<'_, '_> {
         let empty = FluidNet::default();
         let net = self.fluid_nets.get(id).unwrap_or(&empty);
         let capacity = capacity(network);
+        let flowed = moved.moved();
+        let through = moved.fluid.map(|fluid| &self.content.block_of(fluid).id);
+        // What they hold, or if something takes it all as it comes, what
+        // went through them.
+        let mut held = net.held.clone();
+        if held.is_empty()
+            && let Some(fluid) = through
+        {
+            held.push(FluidAmount {
+                fluid: fluid.clone(),
+                amount: 0,
+            });
+        }
         // The first fluid a machine on them holds that they won't take.
         let refused = || {
             let mut giving = (self.ports.on(id).iter()).filter(|port| port.role.gives());
@@ -242,13 +256,12 @@ impl Known<'_, '_> {
                 let fluid = tank.fluid.as_ref().filter(|_| tank.amount > 0)?;
                 if !limits.stands(temperature(&self.content, fluid)) {
                     Some(FluidState::TooHot(fluid.clone()))
-                } else if !net.takes(fluid) {
+                } else {
+                    let holds = held.first().filter(|held| held.fluid != *fluid)?;
                     Some(FluidState::Refuses {
                         fluid: fluid.clone(),
-                        holds: net.held.first()?.fluid.clone(),
+                        holds: holds.fluid.clone(),
                     })
-                } else {
-                    None
                 }
             })
         };
@@ -258,18 +271,18 @@ impl Known<'_, '_> {
             FluidState::Mixed
         } else if let Some(refused) = refused() {
             refused
-        } else if moved == default() && self.reaches_too_far(network) {
+        } else if flowed == 0 && self.reaches_too_far(network) {
             FluidState::TooFar
-        } else if net.total() > 0 && net.total() >= capacity && moved == default() {
+        } else if net.total() > 0 && net.total() >= capacity && flowed == 0 {
             FluidState::Full
         } else {
             FluidState::Fine
         };
         Some(FluidLine {
             state,
-            held: net.held.clone(),
+            held,
             capacity,
-            moved: moved.into.max(moved.out),
+            moved: flowed,
             limit: limits.a_second(FULL_FLUID.into()),
             slowest: limits.nearest_slowest(&self.networks, pos),
         })

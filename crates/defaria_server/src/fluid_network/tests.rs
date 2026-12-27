@@ -119,7 +119,7 @@ fn step_in_turn(
         carries,
     };
     let mut refs: Vec<&mut Tank> = tanks.iter_mut().collect();
-    step.run(ports, &mut refs);
+    step.run(fixture(), ports, &mut refs);
 }
 
 /// Inputs that want more than the pipes give in a tick get the same, to

@@ -636,8 +636,7 @@ fn pipe_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &FluidLine) 
             bright_fluid_color(content, content.default_state(&held.fluid)),
         ));
     }
-    // (Nothing's left in pipes that something takes it all from at once.)
-    if line.held.is_empty() && line.moved == 0 {
+    if line.held.is_empty() {
         let holds = (0, line.capacity);
         let color = bright_fluid_color(content, None);
         lines.push(Line::out_of("Empty", holds, format_fluid, color));

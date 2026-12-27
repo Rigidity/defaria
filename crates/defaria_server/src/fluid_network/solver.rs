@@ -31,7 +31,7 @@ use crate::{
     },
 };
 use defaria_core::{
-    content::{Content, FULL_FLUID, PortRole, Solver},
+    content::{BlockState, Content, FULL_FLUID, PortRole, Solver},
     machine::Tanks,
 };
 
@@ -43,17 +43,45 @@ pub fn capacity(network: &Network) -> u64 {
     (network.capacity() * FULL_FLUID as f64).floor() as u64
 }
 
-/// How much fluid went into a network's pipes, and out of them, in units.
+/// How much fluid went into a network's pipes and out of them, in units, by
+/// the role of the ports it went through.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FluidFlow {
-    pub into: u64,
-    pub out: u64,
+    /// What `output`s gave.
+    pub given: u64,
+    /// What `input`s took.
+    pub used: u64,
+    /// What `store`s gave for the inputs, and what they took.
+    pub lent: u64,
+    pub stored: u64,
+    /// The fluid that was in the pipes when some last moved: they may be
+    /// empty again by the end of the tick.
+    pub fluid: Option<BlockState>,
+}
+
+impl FluidFlow {
+    /// How much flowed through the pipes: what went in, or what came out if
+    /// that's more.
+    pub fn moved(&self) -> u64 {
+        // Stores lend a whole tick's worth to inputs that want any, and
+        // take back what's left on the next. So where they lend, only what
+        // outputs gave can be on its way to them.
+        let stored = if self.lent > 0 {
+            self.stored.saturating_sub(self.lent).min(self.given)
+        } else {
+            self.stored
+        };
+        self.given.max(self.used + stored)
+    }
 }
 
 impl AddAssign for FluidFlow {
     fn add_assign(&mut self, more: Self) {
-        self.into += more.into;
-        self.out += more.out;
+        self.given += more.given;
+        self.used += more.used;
+        self.lent += more.lent;
+        self.stored += more.stored;
+        self.fluid = more.fluid.or(self.fluid);
     }
 }
 
@@ -187,17 +215,21 @@ impl Step<'_> {
     }
 
     /// Moves fluid between the network and `ports`, by role, as the module
-    /// docs say. `tank` gives each port's tank.
+    /// docs say. `tank` gives each port's tank. Returns what moved.
     pub fn run(
         &mut self,
+        content: &Content,
         ports: &[(PortRole, usize)],
         tanks: &mut [&mut defaria_core::machine::Tank],
-    ) {
+    ) -> FluidFlow {
+        let (budget_in, budget_out) = (self.budget_in, self.budget_out);
         for &(role, i) in ports {
             if role == PortRole::Output {
                 self.take_from(tanks[i]);
             }
         }
+        let given = budget_in - self.budget_in;
+        let mut fluid = self.net.held.first().map(|held| held.fluid.clone());
         let inputs: Vec<usize> = ports
             .iter()
             .filter(|(role, _)| *role == PortRole::Input)
@@ -209,6 +241,7 @@ impl Step<'_> {
             .map(|&(_, i)| i)
             .collect();
         self.share_out(&inputs, tanks);
+        let used = budget_out - self.budget_out;
         let hungry = self.budget_out > 0
             && inputs
                 .iter()
@@ -217,11 +250,23 @@ impl Step<'_> {
             for &i in &stores {
                 self.take_from(tanks[i]);
             }
+            fluid = fluid.or_else(|| Some(self.net.held.first()?.fluid.clone()));
             self.share_out(&inputs, tanks);
         } else {
             for &i in &stores {
                 self.give_to(tanks[i]);
             }
+        }
+        let lent = budget_in - given - self.budget_in;
+        let out = budget_out - self.budget_out;
+        let used = if hungry { out } else { used };
+        FluidFlow {
+            given,
+            used,
+            lent,
+            stored: out - used,
+            fluid: (fluid.filter(|_| given + lent + out > 0))
+                .and_then(|fluid| content.default_state(&fluid)),
         }
     }
 }
@@ -300,11 +345,7 @@ pub(super) fn run_networks(
         };
         let mut tanks: Vec<&mut defaria_core::machine::Tank> =
             taken.iter_mut().map(|(_, _, tank)| tank).collect();
-        step.run(&roles, &mut tanks);
-        *moved.on(id, limits, clock.ticks) = FluidFlow {
-            into: budget - step.budget_in,
-            out: budget - step.budget_out,
-        };
+        *moved.on(id, limits, clock.ticks) = step.run(&content, &roles, &mut tanks);
         for (entity, index, tank) in taken {
             if let Ok(mut tanks) = machines.get_mut(entity)
                 && tanks.0[index] != tank

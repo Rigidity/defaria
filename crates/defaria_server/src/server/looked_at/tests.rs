@@ -508,7 +508,11 @@ fn pipes_say_how_fast_they_flow() {
     assert_eq!((line.moved, line.limit), (1000, 1000));
     assert_eq!(line.state, FluidState::Fine);
     assert_eq!(line.slowest.unwrap().0, slow);
-    assert!(line.held.is_empty(), "the outlet takes it all");
+    let through = FluidAmount {
+        fluid: WATER.into(),
+        amount: 0,
+    };
+    assert_eq!(line.held, [through], "the outlet takes it all");
     // And once nothing's pumped, that nothing flows.
     run_full(&mut app, &[], 400);
     assert_eq!(pipe(&mut app, &mut client, v(3, 4, 4)).moved, 0);
@@ -680,6 +684,134 @@ fn pipes_and_tubes_with_a_machine_too_far_away_say_so() {
     }
 }
 
+/// One machine that's too far away to run doesn't stop the others, so pipes
+/// and tubes that carry something don't speak of it.
+#[test]
+fn a_machine_too_far_away_is_no_matter_while_others_run() {
+    let (pump, outlet) = (v(2, 4, 4), v(6, 4, 4));
+    let crate_at = v(7, 4, 9);
+    let mut voxels = vec![
+        (pump, block("pump")),
+        (outlet, block("outlet")),
+        (v(4, 5, 4), block("outlet")),
+        (v(3, 6, 9), block("item_source")),
+        (crate_at, block("crate")),
+        (v(5, 4, 9), block("crate")),
+    ];
+    voxels.extend((3..6).map(|x| (v(x, 4, 4), made_of("pipe", "metal", "iron"))));
+    voxels.extend((3..8).map(|x| (v(x, 5, 9), made_of("tube", "frame", "gold"))));
+    let (mut app, mut client) = app(voxels);
+    freeze(&mut app, outlet);
+    freeze(&mut app, crate_at);
+    run_full(&mut app, &[(pump, WATER)], 60);
+    let line = pipe(&mut app, &mut client, v(4, 4, 4));
+    assert_eq!(line.state, FluidState::Fine);
+    assert!(line.moved > 0);
+    let line = tube(&mut app, &mut client, v(5, 5, 9));
+    assert_eq!(line.state, ItemLineState::Fine);
+    assert!(line.sent > 0);
+}
+
+/// Pipes from a tank to something that uses less than they carry say how
+/// much it uses, though the tank lends them more and takes it back; and
+/// always of what.
+#[test]
+fn pipes_from_a_tank_say_how_much_is_used() {
+    let (tank, outlet) = (v(3, 5, 4), v(6, 4, 4));
+    let mut voxels = vec![(tank, block("tank")), (outlet, block("outlet"))];
+    voxels.extend((3..6).map(|x| (v(x, 4, 4), made_of("pipe", "metal", "iron"))));
+    let (mut app, mut client) = app(voxels);
+    let entity = |app: &App, pos| app.world().resource::<BlockEntities>().get(pos).unwrap();
+    let (tank, outlet) = (entity(&app, tank), entity(&app, outlet));
+    let mut tanks = app.world_mut().get_mut::<Tanks>(tank).unwrap();
+    tanks.0[0].fill(WATER, 8000);
+    // Until the outlet has poured all it can, and is full.
+    for _ in 0..400 {
+        app.update();
+    }
+    let mut ticks = 0;
+    let mut use_some = |app: &mut App| {
+        let now = app.world().resource::<NetworkClock>().ticks;
+        if now != ticks {
+            ticks = now;
+            let mut tanks = app.world_mut().get_mut::<Tanks>(outlet).unwrap();
+            tanks.0[0].drain(1);
+        }
+        app.update();
+    };
+    for _ in 0..150 {
+        use_some(&mut app);
+    }
+    for _ in 0..30 {
+        use_some(&mut app);
+        let line = pipe(&mut app, &mut client, v(4, 4, 4));
+        assert!((15..=21).contains(&line.moved), "{line:?}");
+        assert!(matches!(&line.held[..], [held] if held.fluid == WATER));
+        assert_eq!(line.state, FluidState::Fine);
+    }
+}
+
+/// Two pumps on pipes that an outlet empties as they fill: the one whose
+/// fluid never gets in is named, though they're empty when looked at.
+#[test]
+fn a_fluid_kept_out_of_pipes_that_flow_is_named() {
+    let (west, east) = (v(2, 4, 4), v(5, 4, 4));
+    let pipe_state = made_of("pipe", "metal", "iron");
+    let (mut app, mut client) = app(vec![
+        (west, block("pump")),
+        (v(3, 4, 4), pipe_state),
+        (v(4, 4, 4), pipe_state),
+        (east, block("pump")),
+        (v(4, 5, 4), block("outlet")),
+    ]);
+    let full = [(west, WATER), (east, LAVA)];
+    for _ in 0..4 {
+        run_full(&mut app, &full, 20);
+        let line = pipe(&mut app, &mut client, v(3, 4, 4));
+        assert!(line.moved > 0);
+        let refuses = FluidState::Refuses {
+            fluid: LAVA.into(),
+            holds: WATER.into(),
+        };
+        assert_eq!((line.state, line.held[0].amount), (refuses, 0));
+    }
+}
+
+/// Tubes with an item on its way say nothing's wrong, though there's no
+/// room for the next.
+#[test]
+fn tubes_with_an_item_on_its_way_are_fine() {
+    let content = item_ends();
+    let state = |id: &str| content.default_state(id).unwrap();
+    let planks = content.default_item("fixture:planks").unwrap();
+    let iron = content.block_state("fixture:tube", &[("frame", "fixture:iron")]);
+    let (from, to) = (v(1, 4, 4), v(14, 4, 4));
+    let mut voxels = vec![(from, state("test:giver")), (to, state("test:taker"))];
+    voxels.extend((2..14).map(|x| (v(x, 4, 4), iron.unwrap())));
+    let (mut app, mut client) = app_in(content.clone(), voxels);
+    let taker = app.world().resource::<BlockEntities>().get(to).unwrap();
+    let mut slots = app.world_mut().get_mut::<Slots>(taker).unwrap();
+    let most = slots.0[0].size;
+    for slot in &mut slots.0[0].slots {
+        *slot = Some(ItemStack::new(planks, most));
+    }
+    slots.0[0].slots[8] = Some(ItemStack::new(planks, most - 1));
+    put(&mut app, from, planks, 8);
+    // Sent over a second ago, and not there yet.
+    for _ in 0..200 {
+        app.update();
+    }
+    let line = tube(&mut app, &mut client, v(6, 4, 4));
+    assert_eq!((line.sent, &line.items[..]), (0, &[(planks, 1)][..]));
+    assert_eq!(line.state, ItemLineState::Fine);
+    for _ in 0..400 {
+        app.update();
+    }
+    let line = tube(&mut app, &mut client, v(6, 4, 4));
+    assert!(line.items.is_empty());
+    assert_eq!(line.state, ItemLineState::Unwanted(planks));
+}
+
 /// Pipes that are full as something takes from them now and then don't say
 /// that nothing does.
 #[test]
@@ -756,9 +888,17 @@ fn tubes_only_blame_what_has_nowhere_to_go() {
     };
 
     let (mut app, mut client) = line("test:giver", "test:taker");
-    // At each frame between two network ticks.
-    for later in 0..5 {
-        for _ in 0..500 + later {
+    // Just after a network tick, and later before the next.
+    for later in 0..4 {
+        for _ in 0..500 {
+            app.update();
+        }
+        let ticks = |app: &App| app.world().resource::<NetworkClock>().ticks;
+        let before = ticks(&app);
+        while ticks(&app) == before {
+            app.update();
+        }
+        for _ in 0..later {
             app.update();
         }
         put(&mut app, from, planks, 1);

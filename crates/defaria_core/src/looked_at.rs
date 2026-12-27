@@ -164,7 +164,8 @@ pub enum LineState {
 pub struct FluidLine {
     pub state: FluidState,
     /// What they hold, two fluids or more only where others were joined to
-    /// them, and how much they may, in fluid units.
+    /// them, and how much they may, in fluid units. None of one that
+    /// something takes as fast as it comes.
     pub held: Vec<FluidAmount>,
     pub capacity: u64,
     /// How much went in or came out of them, whichever is more, and the

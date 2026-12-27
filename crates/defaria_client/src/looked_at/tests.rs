@@ -220,15 +220,10 @@ fn a_pipe_says_what_it_carries() {
         limit: 1000,
         ..default()
     };
-    let through = FluidLine {
-        moved: 400,
-        ..empty.clone()
-    };
     assert_eq!(
         says(empty),
         ["Empty: 0 L of 3,000 L", "Flows: 0 L/s of 1,000 L/s"]
     );
-    assert_eq!(says(through), ["Flows: 400 L/s of 1,000 L/s"]);
     let lava = || "fixture:lava".to_owned();
     for (state, text) in [
         (FluidState::Stopped, "Stopped: part of it isn't loaded"),
