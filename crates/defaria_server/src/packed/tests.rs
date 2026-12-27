@@ -81,9 +81,10 @@ fn app() -> App {
             SupportPlugin,
             DurabilityPlugin,
         ))
+        // The machines report what they make and use, with no solver to read
+        // it, from the first tick, which can come as the world loads.
+        .resource(EnergyReport::default())
         .build();
-    // The machines report what they make and use, with no solver to read it.
-    app.init_resource::<EnergyReport>();
     app.init_resource::<Hits>().add_systems(
         Update,
         (
