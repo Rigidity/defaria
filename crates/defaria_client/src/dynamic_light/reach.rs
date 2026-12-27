@@ -11,10 +11,13 @@
 //! light's level less its distance, so the light keeps its round, smooth
 //! falloff in the open and goes around corners as block light does.
 //!
-//! The light starts from where it is in its voxel, not from the voxel's
-//! middle, and detours are kept in parts of a level ([`PARTS`]), so they
-//! change a little at a time as it moves, rather than all at once as it
-//! crosses into the next voxel.
+//! The light is spread from the middles of voxels ([`Flood`]): not only its
+//! own, but each of the eight whose middles are around it ([`starts`]). Its
+//! detours are a blend of theirs, by how near it is to each
+//! ([`Reach::blend`]), kept in parts of a level ([`PARTS`]). So they change
+//! a little at a time as it moves, rather than all at once as it crosses
+//! into the next voxel, and a flood does for as long as the light is near
+//! where it's from.
 //!
 //! The voxels are kept in a box [`REACH_SIZE`] on a side with the light's
 //! voxel at [`REACH_CENTRE`] in it, x fastest, then y, then z, a byte
@@ -48,6 +51,15 @@ pub const MOVED: f32 = 0.8;
 /// spread to.
 const SLACK: f32 = 1.3 + MOVED;
 
+/// The voxels a side of a [`Flood`]'s box, and where the one it's from is in
+/// it. A voxel more each way than a [`Reach`]'s, as it may be from the next
+/// one to the light's.
+const FLOOD_SIZE: usize = REACH_SIZE + 2;
+const FLOOD_CENTRE: i32 = REACH_CENTRE + 1;
+/// How far beyond a light's own [`Reach`] what it's spread through goes,
+/// along each axis.
+pub const FLOOD_MARGIN: i32 = 2;
+
 /// A light's detours, around the voxel it's in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reach {
@@ -73,21 +85,94 @@ impl Reach {
         reached.take(2).count() < 2
     }
 
+    /// What a light `at` ([`in_parts`]) of `reach` levels reaches, from the
+    /// floods from its [`starts`], each with its share.
+    ///
+    /// The cost of getting to a voxel is what it costs from each, on
+    /// average. So it changes evenly as the light moves, and by the time it's
+    /// at a middle, it's the cost from there, as it is from there on. Where
+    /// some of the eight around the light are closed to it, the middle of the
+    /// rest isn't where the light is, and it pays for the way there.
+    pub fn blend<'a>(
+        at: IVec3,
+        reach: f32,
+        floods: impl Iterator<Item = (&'a Flood, f32)> + Clone,
+    ) -> Self {
+        let mut blend = Self::dark(at.div_euclid(IVec3::splat(PARTS)));
+        if floods.clone().next().is_none() {
+            return blend;
+        }
+        let at = at.as_vec3() / PARTS as f32;
+        let middle: Vec3 = floods
+            .clone()
+            .map(|(flood, share)| (flood.from.as_vec3() - at + 0.5) * share)
+            .sum();
+        let back = middle.abs().element_sum();
+        for (row, detours) in blend.detours.chunks_exact_mut(REACH_SIZE).enumerate() {
+            let corner = IVec3::new(0, (row % REACH_SIZE) as i32, (row / REACH_SIZE) as i32);
+            // What it costs on average from the floods that get to each
+            // voxel, and the share of those that don't.
+            let mut costs = [back; REACH_SIZE];
+            let mut missing = [0.0; REACH_SIZE];
+            for (flood, share) in floods.clone() {
+                let start = flood_index(blend.origin + corner - flood.from + FLOOD_CENTRE)
+                    .expect("a flood's box covers the light's");
+                let from = &flood.costs[start..start + REACH_SIZE];
+                for ((cost, missing), &from) in costs.iter_mut().zip(&mut missing).zip(from) {
+                    let reached = from != UNREACHED;
+                    *cost += if reached {
+                        share * f32::from(from)
+                    } else {
+                        0.0
+                    };
+                    *missing += if reached { 0.0 } else { share };
+                }
+            }
+            for (x, detour) in detours.iter_mut().enumerate() {
+                if missing[x] > 0.999 {
+                    continue;
+                }
+                let pos = blend.origin + corner + IVec3::X * x as i32;
+                let away = (pos.as_vec3() + 0.5 - at).abs();
+                // Where it's dark whatever the detour.
+                let dark = reach + SLACK - away.length();
+                let mut taken = costs[x] - away.element_sum();
+                if missing[x] > 0.0 {
+                    // Some of the floods ended before they got there: as
+                    // little as that takes.
+                    taken += missing[x] * (away.element_sum() + dark.max(0.0));
+                }
+                if taken >= dark {
+                    continue;
+                }
+                let parts = (taken * PARTS as f32).round();
+                *detour = parts.clamp(0.0, f32::from(UNREACHED - 1)) as u8;
+            }
+        }
+        blend
+    }
+
     /// The detour at world voxel `pos`, in [`PARTS`]: [`UNREACHED`]
     /// outside the box.
     #[cfg(test)]
     pub fn at(&self, pos: IVec3) -> u8 {
-        index(pos - self.origin).map_or(UNREACHED, |i| self.detours[i])
+        index(pos - self.origin, REACH_SIZE).map_or(UNREACHED, |i| self.detours[i])
     }
 }
 
-/// The index in the box of the voxel `at` from its corner, if it's in it.
-fn index(at: IVec3) -> Option<usize> {
-    let size = REACH_SIZE as i32;
+/// The index in a box `size` a side of the voxel `at` from its corner, if
+/// it's in it.
+fn index(at: IVec3, size: usize) -> Option<usize> {
+    let size = size as i32;
     if at.cmplt(IVec3::ZERO).any() || at.cmpge(IVec3::splat(size)).any() {
         return None;
     }
     Some((at.x + size * (at.y + size * at.z)) as usize)
+}
+
+/// The same in a [`Flood`]'s box.
+fn flood_index(at: IVec3) -> Option<usize> {
+    index(at, FLOOD_SIZE)
 }
 
 /// A position in [`PARTS`] of a block, as a light is spread from. Rounded
@@ -124,52 +209,16 @@ impl Queue {
     }
 }
 
-/// What the voxels of a light's box do to light, each read once.
-struct Crossings<'a, F> {
-    table: &'a LightTable,
-    origin: IVec3,
-    voxel: F,
-    read: Vec<Option<Option<Crossing>>>,
-}
-
-impl<F: FnMut(IVec3) -> Option<Lit>> Crossings<'_, F> {
-    /// The index in the box of `pos`, and what its voxel does to light, if
-    /// it's in the box and loaded.
-    fn get(&mut self, pos: IVec3) -> Option<(usize, Crossing)> {
-        let i = index(pos - self.origin)?;
-        let crossing = *self.read[i]
-            .get_or_insert_with(|| (self.voxel)(pos).map(|lit| self.table.crossing(lit)));
-        Some((i, crossing?))
-    }
-}
-
-/// The orders to go along the three axes in.
-const ORDERS: [[usize; 3]; 6] = [
-    [0, 1, 2],
-    [0, 2, 1],
-    [1, 0, 2],
-    [1, 2, 0],
-    [2, 0, 1],
-    [2, 1, 0],
-];
-
-/// Where the spread of a light `at` starts: of the eight voxels whose
-/// middles are around it, those it gets to straight from its own. Each with
-/// its index in the box, and what getting to its middle costs, in parts of
-/// a level.
-///
-/// The light is somewhere between those middles, so it's spread as a blend
-/// of lights at each, by how near it is to each: a start costs what getting
-/// there from each of them does, on average. So the costs change evenly as
-/// it moves, through the surface of water, where the steps in it cost more
-/// than those over it, and past the end of a wall; and by the time it's at
-/// a middle, they're the costs from that middle, as they are from there on.
-/// Where some of the eight are closed to it, the middle of the rest isn't
-/// where the light is, and it pays for the way there.
-fn starts<F: FnMut(IVec3) -> Option<Lit>>(
-    crossings: &mut Crossings<F>,
+/// Where a light `at` ([`in_parts`]) is spread from: those of the eight
+/// voxels whose middles are around it that it gets to straight from its
+/// own. Each with its share of the light, by how near the light is to it;
+/// together they're 1. None if the light's voxel isn't loaded (see
+/// [`Flood::new`] for `voxel`).
+pub fn starts(
+    table: &LightTable,
     at: IVec3,
-) -> Vec<(IVec3, usize, u32)> {
+    mut voxel: impl FnMut(IVec3) -> Option<Lit>,
+) -> Vec<(IVec3, f32)> {
     let parts = IVec3::splat(PARTS);
     // The one of the eight nearest the box's corner, and how far past its
     // middle the light is. The eight are numbered by a bit an axis, set for
@@ -177,143 +226,144 @@ fn starts<F: FnMut(IVec3) -> Option<Lit>>(
     let low = (at - parts / 2).div_euclid(parts);
     let past = (at - (low * PARTS + parts / 2)).as_vec3() / PARTS as f32;
     let place = |corner: usize| IVec3::from_array([0, 1, 2].map(|a| (corner >> a & 1) as i32));
-    let around: [_; 8] = std::array::from_fn(|corner| crossings.get(low + place(corner)));
-    // The next one along an axis from one of them, and what the step there
-    // costs, if it's open.
-    let step = |from: usize, axis: usize| {
-        let to = from ^ 1 << axis;
-        // Up an axis comes before down it.
-        let direction = 2 * axis + (from >> axis & 1);
-        let ((_, here), (_, there)) = (around[from]?, around[to]?);
-        Some((to, here.step(there, direction)?))
-    };
-    // What going from one to another costs, along each axis once. Where the
-    // orders differ (at a surface), it's the dearest that's open: by a
-    // cheaper one, the light would jump as it passes a middle.
-    let straight = |from: usize, to: usize| -> Option<u32> {
-        let along = |order: &[usize; 3]| {
-            let mut axes = order.iter().filter(|&axis| (from ^ to) >> axis & 1 == 1);
-            axes.try_fold((from, 0), |(at, cost), &axis| {
-                let (next, more) = step(at, axis)?;
-                Some((next, cost + u32::from(more)))
-            })
-        };
-        ORDERS.iter().filter_map(along).map(|(_, cost)| cost).max()
-    };
+    let around: [_; 8] =
+        std::array::from_fn(|corner| Some(table.crossing(voxel(low + place(corner))?)));
 
     let own = (at.div_euclid(parts) - low).dot(IVec3::new(1, 2, 4)) as usize;
     let mut reached = Vec::with_capacity(8);
     let mut next = vec![own];
     while let Some(corner) = next.pop() {
-        if around[corner].is_none() || reached.contains(&corner) {
+        let Some(here) = around[corner].filter(|_| !reached.contains(&corner)) else {
             continue;
-        }
+        };
         reached.push(corner);
         // On along each axis it hasn't gone along yet.
-        let axes = (0..3).filter(|axis| (corner ^ own) >> axis & 1 == 0);
-        next.extend(axes.filter_map(|axis| Some(step(corner, axis)?.0)));
+        for axis in (0..3).filter(|axis| (corner ^ own) >> axis & 1 == 0) {
+            let to = corner ^ 1 << axis;
+            // Up an axis comes before down it.
+            let direction = 2 * axis + (corner >> axis & 1);
+            if around[to].is_some_and(|there| here.step(there, direction).is_some()) {
+                next.push(to);
+            }
+        }
     }
 
-    // How near the light is to each, of all it gets to.
     let near = |corner: usize| -> f32 {
         let past = Vec3::select(place(corner).cmpeq(IVec3::ONE), past, 1.0 - past);
         past.element_product()
     };
     let all: f32 = reached.iter().map(|&corner| near(corner)).sum();
-    let middle: Vec3 = reached
-        .iter()
-        .map(|&corner| place(corner).as_vec3() * near(corner) / all)
-        .sum();
-    let back = (middle - past).abs().element_sum();
-    let cost = |to: usize| -> f32 {
-        let from = |&from: &usize| {
-            // By way of its own voxel, if there's no straight way.
-            let way = straight(from, to)
-                .or_else(|| Some(straight(from, own)? + straight(own, to)?))
-                .expect("both are reached from its own voxel");
-            near(from) / all * way as f32
-        };
-        back + reached.iter().map(from).sum::<f32>()
-    };
     reached
-        .iter()
-        .filter_map(|&corner| {
-            let (i, _) = around[corner]?;
-            let parts = (cost(corner) * PARTS as f32).round() as u32;
-            Some((low + place(corner), i, parts))
-        })
+        .into_iter()
+        .map(|corner| (low + place(corner), near(corner) / all))
+        .filter(|&(_, share)| share > 0.0)
         .collect()
 }
 
-/// Spreads a light of `reach` levels (its brightest channel's) from `at`
-/// ([`in_parts`]), reading the voxels with `voxel`, which is `None` for one
-/// that isn't loaded (light doesn't go there).
+/// Light spread from the middle of a voxel, as far as a light near it needs.
+#[derive(Debug)]
+pub struct Flood {
+    pub from: IVec3,
+    /// The levels lost getting to each voxel of its box, [`FLOOD_SIZE`] a
+    /// side, and to the faces lit from it: [`UNREACHED`] if it doesn't.
+    costs: Vec<u8>,
+}
+
+impl Flood {
+    /// Spreads a light of `reach` levels (its brightest channel's) from the
+    /// middle of `from`, reading the voxels with `voxel`, which is `None`
+    /// for one that isn't loaded (light doesn't go there). It reads none
+    /// further than [`FLOOD_MARGIN`] outside the box of a light it's one of
+    /// the [`starts`] of.
+    pub fn new(
+        table: &LightTable,
+        from: IVec3,
+        reach: f32,
+        mut voxel: impl FnMut(IVec3) -> Option<Lit>,
+    ) -> Self {
+        // The light it's for may be a voxel nearer along each axis.
+        let reach = reach + SLACK + 3f32.sqrt();
+        let origin = from - FLOOD_CENTRE;
+        // What each voxel does to light, read once.
+        let mut read: Vec<Option<Option<Crossing>>> = vec![None; FLOOD_SIZE.pow(3)];
+        let mut crossing = |pos: IVec3| {
+            let i = flood_index(pos - origin)?;
+            let crossing =
+                *read[i].get_or_insert_with(|| voxel(pos).map(|lit| table.crossing(lit)));
+            Some((i, crossing?))
+        };
+        let mut reached = vec![UNREACHED; FLOOD_SIZE.pow(3)];
+        // What each voxel cost to reach. Costs only go up from there, so a
+        // stack per cost takes the cheapest first, as Dijkstra's does.
+        let mut costs = vec![UNREACHED; FLOOD_SIZE.pow(3)];
+        let mut queue = Queue::default();
+        if let Some((i, _)) = crossing(from) {
+            costs[i] = 0;
+            queue.push(0, from);
+        }
+        let mut cost = 0;
+        while usize::from(cost) < queue.tops.len() {
+            let Some(pos) = queue.pop(usize::from(cost)) else {
+                cost += 1;
+                continue;
+            };
+            let (i, here) = crossing(pos).expect("only loaded voxels are queued");
+            if costs[i] != cost {
+                // Reached more cheaply since it was queued.
+                continue;
+            }
+            let away = (pos - from).abs();
+            let detour = i32::from(cost) - away.element_sum();
+            // No light left here: what the shader would see is the level less
+            // the distance, less the detour. Going on only costs more (the
+            // detour never shrinks along a path, and the distance only grows
+            // as it does), so it stops.
+            if away.as_vec3().length() + detour as f32 >= reach {
+                continue;
+            }
+            // The faces lit from a voxel of part-full fluid are under it, so
+            // dimmed as it dims what it passes on, as the mesher dims block
+            // light on them; the light spreading on from it pays that anyway.
+            reached[i] = cost.saturating_add(here.out).min(UNREACHED - 1);
+            for (direction, step) in DIRECTIONS.into_iter().enumerate() {
+                let next = pos + step;
+                let Some((n, there)) = crossing(next) else {
+                    continue;
+                };
+                let Some(more) = here.step(there, direction) else {
+                    continue;
+                };
+                let next_cost = cost.saturating_add(more);
+                if next_cost < costs[n] {
+                    costs[n] = next_cost;
+                    queue.push(usize::from(next_cost), next);
+                }
+            }
+        }
+        Self {
+            from,
+            costs: reached,
+        }
+    }
+}
+
+/// Spreads a light of `reach` levels from `at` ([`in_parts`]).
+#[cfg(test)]
 pub fn spread(
     table: &LightTable,
     at: IVec3,
     reach: f32,
-    voxel: impl FnMut(IVec3) -> Option<Lit>,
+    mut voxel: impl FnMut(IVec3) -> Option<Lit>,
 ) -> Reach {
-    let parts = IVec3::splat(PARTS);
-    let from = at.div_euclid(parts);
-    let mut spread = Reach::dark(from);
-    let mut crossings = Crossings {
-        table,
-        origin: spread.origin,
-        voxel,
-        read: vec![None; REACH_BYTES],
-    };
-    // Where the light is from a voxel's middle.
-    let away = |pos: IVec3| at - (pos * PARTS + parts / 2);
-    // What each voxel cost to reach. Costs only go up from there, so a
-    // stack per cost takes the cheapest first, as Dijkstra's does.
-    let mut costs = vec![u32::MAX; REACH_BYTES];
-    let mut queue = Queue::default();
-    for (pos, i, cost) in starts(&mut crossings, at) {
-        costs[i] = cost;
-        queue.push(cost as usize, pos);
-    }
-    let mut cost = 0;
-    while cost < queue.tops.len() {
-        let Some(pos) = queue.pop(cost) else {
-            cost += 1;
-            continue;
-        };
-        let (i, here) = crossings.get(pos).expect("only loaded voxels are queued");
-        if costs[i] as usize != cost {
-            // Reached more cheaply since it was queued.
-            continue;
-        }
-        let away = away(pos).abs();
-        let detour = cost as i32 - away.element_sum();
-        // No light left here: what the shader would see is the level less
-        // the distance, less the detour. Going on only costs more (the
-        // detour never shrinks along a path, and the distance only grows
-        // as it does), so it stops.
-        if (away.as_vec3().length() + detour as f32) / PARTS as f32 - SLACK >= reach {
-            continue;
-        }
-        // The faces lit from a voxel of part-full fluid are under it, so
-        // dimmed as it dims what it passes on, as the mesher dims block
-        // light on them; the light spreading on from it pays that anyway.
-        let under = i32::from(here.out) * PARTS;
-        spread.detours[i] = (detour + under).clamp(0, i32::from(UNREACHED) - 1) as u8;
-        for (direction, step) in DIRECTIONS.into_iter().enumerate() {
-            let next = pos + step;
-            let Some((n, there)) = crossings.get(next) else {
-                continue;
-            };
-            let Some(step_cost) = here.step(there, direction) else {
-                continue;
-            };
-            let next_cost = cost as u32 + u32::from(step_cost) * PARTS as u32;
-            if next_cost < costs[n] {
-                costs[n] = next_cost;
-                queue.push(next_cost as usize, next);
-            }
-        }
-    }
-    spread
+    let floods: Vec<_> = starts(table, at, &mut voxel)
+        .into_iter()
+        .map(|(from, share)| (Flood::new(table, from, reach, &mut voxel), share))
+        .collect();
+    Reach::blend(
+        at,
+        reach,
+        floods.iter().map(|(flood, share)| (flood, *share)),
+    )
 }
 
 #[cfg(test)]
@@ -609,6 +659,33 @@ mod tests {
                     });
                     assert!(step <= most, "past a wall's end: {at}");
                 }
+            }
+        }
+    }
+
+    /// Nor does what's lit pulse as a light moves along the surface of water,
+    /// dimmer between the middles of voxels than at them.
+    #[test]
+    fn a_light_along_the_surface_doesnt_pulse() {
+        let table = table();
+        let (air, water) = (Lit::from(BlockState::AIR), block("water"));
+        let full = Lit {
+            block: BlockState::AIR,
+            fluid: water,
+            amount: FULL_FLUID,
+        };
+        for y in [-8, 8, 14, 16] {
+            let detours: Vec<f32> = (0..=PARTS)
+                .map(|x| {
+                    let at = IVec3::new(PARTS / 2 + x, y, PARTS / 2);
+                    let voxel = |pos: IVec3| Some(if pos.y <= 0 { full } else { air });
+                    f32::from(spread(&table, at, 14.0, voxel).at(IVec3::new(0, 0, -6)))
+                })
+                .collect();
+            let (first, last) = (detours[0], detours[PARTS as usize]);
+            for (x, detour) in detours.iter().enumerate() {
+                let even = first + (last - first) * x as f32 / PARTS as f32;
+                assert!((detour - even).abs() <= 4.0, "{detours:?} at y {y}");
             }
         }
     }

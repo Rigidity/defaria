@@ -12,8 +12,10 @@
 //! again whenever the light moves, its levels change or the chunks around
 //! it do. Faces turned away from a light don't get it.
 //!
-//! A moving light is spread on a task, so it costs the frame next to
-//! nothing: what one frame starts, the next one shows. Only that is a
+//! A light is a blend of what's spread from the middles of the voxels
+//! around it ([`reach`]), each kept while the light's near it. A moving
+//! light is spread on a task, so it costs the frame next to nothing: what
+//! one frame starts, the next one shows. Only that is a
 //! frame old. The light itself is drawn where it is, so it doesn't lag
 //! behind its player. What would show for that frame, such as a block
 //! broken beside it, is waited for ([`Kept::refresh`]).
@@ -35,10 +37,10 @@ use bevy::{
     platform::collections::HashMap,
     prelude::*,
     render::storage::ShaderBuffer,
-    tasks::{ComputeTaskPool, Task},
+    tasks::{ComputeTaskPool, Task, block_on},
 };
 
-use reach::{MOVED, PARTS, REACH_CENTRE, REACH_SIZE, Reach, in_parts, spread};
+use reach::{FLOOD_MARGIN, Flood, MOVED, PARTS, REACH_CENTRE, REACH_SIZE, Reach, in_parts, starts};
 
 use crate::{
     fly_camera::EyeView,
@@ -235,9 +237,11 @@ struct Spread {
     /// What it was last spread from, or is being.
     basis: Basis,
     snapshot: Arc<Snapshot>,
-    /// The spread from `basis`, until it's in `reach`.
-    task: Option<Task<Reach>>,
+    /// The spread from `basis`, until it's in `reach` and `floods`.
+    task: Option<Task<(Reach, Vec<Arc<Flood>>)>>,
     reach: Reach,
+    /// What `reach` is a blend of.
+    floods: Vec<Arc<Flood>>,
     /// Changes each time the reach does, so the buffer is rebuilt only
     /// then.
     generation: u64,
@@ -325,18 +329,23 @@ impl Kept {
                 }
                 _ => Arc::new(Snapshot::of(&basis.covered, chunks)),
             };
-            let task = ComputeTaskPool::get().spawn({
-                let (table, snapshot) = (table.clone(), snapshot.clone());
-                async move {
-                    let time = if now { profile::part } else { profile::task };
-                    let _time = time("spreading a moving light", Area::Lighting);
-                    spread(&table, at, f32::from(levels), |pos| snapshot.at(pos))
-                }
-            });
-            let (reach, generation) = kept.map_or_else(
-                || (Reach::dark(voxel), 0),
-                |kept| (kept.reach, kept.generation),
+            let (reach, floods, generation) = kept.map_or_else(
+                || (Reach::dark(voxel), Vec::new(), 0),
+                |kept| {
+                    let same = !changed
+                        && kept.basis.levels == levels
+                        && kept.basis.covered.agrees(&basis.covered);
+                    let floods = if same { kept.floods } else { Vec::new() };
+                    (kept.reach, floods, kept.generation)
+                },
             );
+            let spreading = Spreading {
+                table: table.clone(),
+                snapshot: snapshot.clone(),
+                levels: f32::from(levels),
+                now,
+            };
+            let task = ComputeTaskPool::get().spawn(spreading.from(at, floods.clone()));
             self.spreads.insert(
                 *entity,
                 Spread {
@@ -344,6 +353,7 @@ impl Kept {
                     snapshot,
                     task: Some(task),
                     reach,
+                    floods,
                     generation,
                 },
             );
@@ -363,12 +373,19 @@ impl Kept {
             .filter(|(entity, _)| wanted(**entity))
             .filter_map(|(_, spread)| spread.task.take().map(|task| (spread, task)))
             .unzip();
-        let reaches = ComputeTaskPool::get().scope(|scope| {
-            for task in tasks {
-                scope.spawn(task);
-            }
-        });
-        for (spread, reach) in spreads.into_iter().zip(reaches) {
+        // Helping may pick up something long that has nothing to do with
+        // these, so not when they're done.
+        let spread_out: Vec<_> = if tasks.iter().all(Task::is_finished) {
+            tasks.into_iter().map(block_on).collect()
+        } else {
+            ComputeTaskPool::get().scope(|scope| {
+                for task in tasks {
+                    scope.spawn(task);
+                }
+            })
+        };
+        for (spread, (reach, floods)) in spreads.into_iter().zip(spread_out) {
+            spread.floods = floods;
             // One that came out as it was (something changed out of its
             // reach in a chunk it covers) needn't be uploaded again.
             if spread.generation == 0 || spread.reach != reach {
@@ -377,6 +394,60 @@ impl Kept {
                 spread.reach = reach;
             }
         }
+    }
+}
+
+/// What a light is spread by, on the tasks that do it.
+#[derive(Clone)]
+struct Spreading {
+    table: Arc<LightTable>,
+    snapshot: Arc<Snapshot>,
+    /// Its brightest channel's level.
+    levels: f32,
+    /// Whether the frame waits for it.
+    now: bool,
+}
+
+impl Spreading {
+    /// Spreads the light from `at` ([`in_parts`]): a flood from each voxel
+    /// around it, but those it has in `floods`, each a task of its own, and
+    /// the blend of them. Returned with the floods it's of.
+    async fn from(self, at: IVec3, floods: Vec<Arc<Flood>>) -> (Reach, Vec<Arc<Flood>>) {
+        let starts = starts(&self.table, at, |pos| self.snapshot.at(pos));
+        let flood = |&(from, _): &(IVec3, f32)| {
+            if let Some(flood) = floods.iter().find(|flood| flood.from == from) {
+                return Ok(flood.clone());
+            }
+            let this = self.clone();
+            Err(ComputeTaskPool::get().spawn(async move {
+                let _time = this.time();
+                let voxel = |pos| this.snapshot.at(pos);
+                Arc::new(Flood::new(&this.table, from, this.levels, voxel))
+            }))
+        };
+        // All of them started before any is waited for.
+        let started: Vec<_> = starts.iter().map(flood).collect();
+        let mut floods = Vec::with_capacity(started.len());
+        for flood in started {
+            floods.push(match flood {
+                Ok(flood) => flood,
+                Err(task) => task.await,
+            });
+        }
+        let _time = self.time();
+        let shares = starts.iter().map(|&(_, share)| share);
+        let blended = floods.iter().map(Arc::as_ref).zip(shares);
+        (Reach::blend(at, self.levels, blended), floods)
+    }
+
+    /// Times a piece of the work until it's dropped.
+    fn time(&self) -> impl Sized + use<> {
+        let time = if self.now {
+            profile::part
+        } else {
+            profile::task
+        };
+        time("spreading a moving light", Area::Lighting)
     }
 }
 
@@ -458,7 +529,8 @@ fn reach_bytes(spreads: &[&Spread]) -> Vec<u8> {
     bytes
 }
 
-/// The chunks a light's box covers.
+/// The chunks a light's box covers, and what it's spread through beside it
+/// ([`FLOOD_MARGIN`]).
 #[derive(Debug, Clone, PartialEq)]
 struct Covered {
     /// The first and last chunks' coordinates.
@@ -471,8 +543,8 @@ struct Covered {
 impl Covered {
     /// The chunks the box of a light in `voxel` covers.
     fn around(map: &ChunkMap, voxel: IVec3) -> Self {
-        let origin = voxel - IVec3::splat(REACH_CENTRE);
-        let last = origin + IVec3::splat(REACH_SIZE as i32 - 1);
+        let origin = voxel - (REACH_CENTRE + FLOOD_MARGIN);
+        let last = origin + (REACH_SIZE as i32 - 1 + 2 * FLOOD_MARGIN);
         let (low, high) = (ChunkCoord::split(origin).0.0, ChunkCoord::split(last).0.0);
         let mut chunks = Vec::new();
         for z in low.z..=high.z {
@@ -484,6 +556,28 @@ impl Covered {
         }
         Self { low, high, chunks }
     }
+
+    /// Whether what they both cover is the same chunks, so that a flood
+    /// through it is still right.
+    fn agrees(&self, other: &Self) -> bool {
+        let (low, high) = (self.low.max(other.low), self.high.min(other.high));
+        (low.z..=high.z).all(|z| {
+            (low.y..=high.y).all(|y| {
+                (low.x..=high.x).all(|x| {
+                    let coord = IVec3::new(x, y, z);
+                    self.chunks[index_in(self.low, self.high, coord)]
+                        == other.chunks[index_in(other.low, other.high, coord)]
+                })
+            })
+        })
+    }
+}
+
+/// The index of the chunk at `coord` among those from `low` to `high`, x
+/// fastest, then y, then z.
+fn index_in(low: IVec3, high: IVec3, coord: IVec3) -> usize {
+    let (at, size) = (coord - low, high - low + 1);
+    (at.x + size.x * (at.y + size.y * at.z)) as usize
 }
 
 /// The chunks a light's box covers, as they were when it was taken, for a
@@ -513,8 +607,7 @@ impl Snapshot {
     /// chunk isn't loaded.
     fn at(&self, pos: IVec3) -> Option<Lit> {
         let (coord, local) = ChunkCoord::split(pos);
-        let (at, size) = (coord.0 - self.low, self.high - self.low + 1);
-        let chunk = &self.chunks[(at.x + size.x * (at.y + size.y * at.z)) as usize];
+        let chunk = &self.chunks[index_in(self.low, self.high, coord.0)];
         Some(Lit::at(chunk.as_ref()?, Chunk::index_of(local)))
     }
 }

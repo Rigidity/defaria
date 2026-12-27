@@ -234,20 +234,14 @@ pub struct Crossing {
 impl Crossing {
     /// The levels light loses stepping from this voxel into its neighbour
     /// `to`, toward `DIRECTIONS[direction]`, as for block light
-    /// ([`LightTable::offered`] and [`LightTable::passing`]): what it
-    /// [`loses`](Crossing::loses), or `None` through a side either covers,
-    /// which only a block's own light gets out of.
+    /// ([`LightTable::offered`] and [`LightTable::passing`]): a level a
+    /// block, and what part-full fluid in this one and the filters of `to`
+    /// take off. `None` through a side either covers, which only a block's
+    /// own light gets out of.
     pub fn step(self, to: Crossing, direction: usize) -> Option<u8> {
         let covered =
             self.closed & 1 << direction != 0 || to.closed & 1 << opposite(direction) != 0;
-        (!covered).then(|| self.loses(to))
-    }
-
-    /// The levels light loses from the middle of this voxel to the middle of
-    /// a neighbour `to`, if the sides between are open: a level a block, and
-    /// what part-full fluid in this one and the filters of `to` take off.
-    pub fn loses(self, to: Crossing) -> u8 {
-        1u8.saturating_add(self.out).saturating_add(to.into)
+        (!covered).then(|| 1u8.saturating_add(self.out).saturating_add(to.into))
     }
 }
 
