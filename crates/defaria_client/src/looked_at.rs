@@ -245,7 +245,7 @@ fn show(
         {
             // A tool the player has run out of keeps nothing.
             let held = (hotbar.zip(active))
-                .and_then(|(hotbar, active)| held_item(hotbar, active.0, inventory, *mode));
+                .and_then(|(hotbar, active)| held_item(hotbar, *active, inventory, *mode));
             kept_with = (content.kept_with(state, held)).map(|tool| tool.kind.clone());
         }
         seen

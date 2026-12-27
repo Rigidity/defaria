@@ -82,11 +82,12 @@ fn what_the_player_looks_at_is_named() {
 /// is in hand.
 #[test]
 fn a_block_says_which_tool_keeps_it() {
-    let mut app = test_game(Script::parse("camera 64.5 70.5 92.5 0 0\nwait 2").unwrap());
+    let mut app = test_game(Script::parse("camera 64.5 70.7 92.5 0 0\nwait 2").unwrap());
     settle(&mut app);
     run_more(
         &mut app,
-        "fill 60 66 84 68 74 92 air\n\
+        "fill 60 69 84 68 74 94 air\n\
+         fill 60 68 84 68 68 94 stone\n\
          fill 64 69 89 64 69 89 soil[soil=sand]\n\
          fill 64 70 89 64 70 89 dead_bush\n\
          hotbar 1 none\nhotbar 2 axe\n\
