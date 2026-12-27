@@ -423,3 +423,30 @@ fn ways_are_the_nearest_of_eight_and_up_or_down() {
     assert_eq!(of(9, -3, 1), "9 blocks east, 3 down");
     assert_eq!(of(0, 2, 0), "2 blocks up");
 }
+
+/// A panel with more to say than fits above the crosshair says what
+/// matters most, and less of it under notices.
+#[test]
+fn what_does_not_fit_above_the_crosshair_is_left_out() {
+    let theme = UiTheme::default();
+    let status = Line::Status("Short of power".into(), theme.made_first);
+    let meter = Line::out_of("Gets", (1, 2), format_power, theme.energy);
+    let panel = |lines: Vec<Line>| Panel {
+        icon: Some(fixture().default_item("fixture:stone").unwrap()),
+        name: "Machine".into(),
+        from: None,
+        lines,
+    };
+    let fits = |lines: &[&Line], notices| {
+        let lines = lines.iter().map(|&line| line.clone()).collect();
+        how_many_fit(&theme, &panel(lines), notices)
+    };
+    // As much as a furnace short of power has.
+    let furnace = [&status, &status, &meter, &meter, &status];
+    assert_eq!(fits(&furnace, 0.0), 5);
+    assert_eq!(fits(&furnace, 138.0), 3);
+    // One with fuel and three tanks too.
+    let most = [&[&status; 3][..], &[&meter; 6]].concat();
+    assert_eq!(fits(&most, 0.0), 6);
+    assert_eq!(fits(&most, 1000.0), 0);
+}

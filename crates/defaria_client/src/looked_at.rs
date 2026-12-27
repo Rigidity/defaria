@@ -19,14 +19,14 @@ use crate::{
         burning_text, format_energy, format_power, fraction, fuel_only, progress_text, working_text,
     },
     net::{FromServer, ReceiveSystems},
-    notice::{HudTop, spawn_notices},
+    notice::{self, HudTop, Notices, spawn_notices},
     readouts::eighth,
     replication::Replica,
     session::GameState,
     settings::PlayerSettings,
     ui::{
-        Bar, ItemIcon, UiScreen, UiTheme, bright_fluid_color, fluid_name, format_fluid, line_bar,
-        playing,
+        Bar, ItemIcon, UiScreen, UiTheme, bar::DOT, bright_fluid_color, fluid_name, format_fluid,
+        line_bar, playing, scale::ROOM,
     },
 };
 use defaria_core::{
@@ -50,12 +50,15 @@ use defaria_core::{
 /// The longest the panel waits for the server to say how a block is doing
 /// before it shows its name alone, in seconds.
 const PATIENCE: f32 = 0.25;
-/// How many of a machine's tanks it shows, at most, so it stays clear of the
-/// crosshair.
+/// How many of a machine's tanks it shows, at most.
 const MOST_TANKS: usize = 3;
 /// How wide the panel is at least, and at most.
 const NARROWEST: f32 = 240.0;
 const WIDEST: f32 = 440.0;
+/// Between its lines.
+const GAP: f32 = 4.0;
+/// How far it stays above the crosshair, with room for a line that wraps.
+const CLEAR: f32 = 36.0;
 
 pub struct LookedAtPlugin;
 
@@ -83,6 +86,9 @@ pub struct LookedAtPanel {
     /// server said of it.
     #[reflect(ignore)]
     from: Option<(Seen, Option<LookedAt>)>,
+    /// How tall the notices above it were then.
+    #[reflect(ignore)]
+    notices: f32,
 }
 
 /// What the server last said of what the player looks at.
@@ -208,6 +214,7 @@ fn show(
     player: Option<Single<(Eyes, Option<&Hotbar>, Option<&ActiveSlot>), With<LocalPlayer>>>,
     screens: Query<(), With<UiScreen>>,
     panel: Single<(Entity, &mut LookedAtPanel)>,
+    notices: Query<&ComputedNode, With<Notices>>,
 ) {
     let on = settings.is_none_or(|settings| settings.0.show_looked_at) && playing(screens);
     let seen = player.filter(|_| on).and_then(|player| {
@@ -236,12 +243,50 @@ fn show(
     }
 
     let from = seen.map(|seen| (seen, of));
-    if panel.from == from && !content.is_changed() && !theme.is_changed() {
+    let notices = (notices.iter())
+        .map(|node| node.size().y * node.inverse_scale_factor())
+        .sum();
+    if panel.from == from
+        && panel.notices == notices
+        && !content.is_changed()
+        && !theme.is_changed()
+    {
         return;
     }
-    let shows = (from.as_ref()).map(|(seen, of)| panel_for(&content, &theme, *seen, of.as_ref()));
+    let shows = from.as_ref().map(|(seen, of)| {
+        let mut shows = panel_for(&content, &theme, *seen, of.as_ref());
+        let fit = how_many_fit(&theme, &shows, notices);
+        shows.lines.truncate(fit);
+        shows
+    });
     draw(&mut commands, &theme, root, shows.as_ref());
-    *panel = LookedAtPanel { shows, from };
+    *panel = LookedAtPanel {
+        shows,
+        from,
+        notices,
+    };
+}
+
+/// How many of `panel`'s lines fit above the crosshair, under notices this
+/// tall, in the smallest window. The first ones matter most.
+fn how_many_fit(theme: &UiTheme, panel: &Panel, notices: f32) -> usize {
+    let text = theme.lines(1);
+    let words = theme.lines(1 + u32::from(panel.from.is_some()));
+    let title = words.max(panel.icon.map_or(0.0, |_| theme.icon_size));
+    // Its padding is half as much above and below as beside it.
+    let around = theme.panel_padding + 2.0 * theme.panel_edge;
+    let top = notice::TOP + notices + notice::GAP;
+    let mut room = ROOM.y / 2.0 - CLEAR - top - around - title;
+    let fits = |line: &&Line| {
+        room -= GAP
+            + match line {
+                Line::Status(..) | Line::Number(..) => text,
+                Line::Meter { .. } => text + GAP + DOT,
+                Line::Items(..) => text.max(theme.icon_size / 2.0),
+            };
+        room >= 0.0
+    };
+    panel.lines.iter().take_while(fits).count()
 }
 
 /// What to show for what's `seen`, with what the server said `of` it.
@@ -552,7 +597,7 @@ fn draw(commands: &mut Commands, theme: &UiTheme, root: Entity, panel: Option<&P
     root.insert((
         Node {
             flex_direction: FlexDirection::Column,
-            row_gap: px(4),
+            row_gap: px(GAP),
             min_width: px(if panel.lines.is_empty() {
                 0.0
             } else {

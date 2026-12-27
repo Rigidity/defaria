@@ -1,7 +1,7 @@
 //! What the player looks at, named at the top of the screen, through the
 //! whole game.
 
-use bevy::prelude::*;
+use bevy::{prelude::*, ui::UiGlobalTransform};
 use defaria_client::{
     looked_at::{Line, LookedAtPanel, Panel},
     notice::{HudTop, Notices},
@@ -88,6 +88,56 @@ fn the_panel_is_under_the_notices() {
     assert_eq!(under.len(), 2);
     assert!(world.get::<Notices>(under[0]).is_some());
     assert!(world.get::<LookedAtPanel>(under[1]).is_some());
+}
+
+/// However much there is to say of a wire, the panel keeps clear of the
+/// crosshair, under two notices too, and says it all again once they're
+/// gone.
+#[test]
+fn the_panel_keeps_clear_of_the_crosshair() {
+    let mut app = test_game(Script::parse("camera 64.5 70.5 92.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 60 66 84 68 69 92 stone\n\
+         fill 60 70 84 68 74 92 air\n\
+         fill 62 70 89 62 70 89 creative_generator[facing=south]\n\
+         fill 64 70 89 64 70 89 battery[facing=south]\n\
+         fill 66 70 89 66 70 89 electric_furnace[facing=south]\n\
+         fill 62 70 88 66 70 88 wire\n\
+         fill 63 70 88 63 70 88 wire[metal=fixture:iron]\n\
+         wait 2\n\
+         put 66 70 89 input 40 stone[ore=fixture:iron]\n\
+         camera 63.5 72.5 90.5 0 -51\n\
+         wait 90",
+    );
+    let wire = shown(&mut app).unwrap();
+    assert!(wire.lines.len() >= 5, "{wire:?}");
+    // In the UI's pixels, from the top of the window, which is as small as
+    // it gets.
+    let bottom = |app: &mut App| {
+        let world = app.world_mut();
+        let mut panels =
+            world.query_filtered::<(&ComputedNode, &UiGlobalTransform), With<LookedAtPanel>>();
+        let (node, at) = panels.single(world).unwrap();
+        (at.translation.y + node.size().y / 2.0) * node.inverse_scale_factor()
+    };
+    let alone = bottom(&mut app);
+    assert!((200.0..340.0).contains(&alone), "{alone}");
+
+    run_more(
+        &mut app,
+        "clue fixture:fragment\nclue fixture:plaque\nwait 20",
+    );
+    let (under, least) = (shown(&mut app).unwrap(), bottom(&mut app));
+    assert!((alone..340.0).contains(&least), "{least}");
+    let count = under.lines.len();
+    assert!((2..wire.lines.len()).contains(&count), "{under:?}");
+    assert_eq!(under.lines[0], wire.lines[0]);
+
+    run_more(&mut app, "wait 300");
+    assert_eq!(shown(&mut app).unwrap().lines.len(), wire.lines.len());
+    assert_eq!(bottom(&mut app), alone);
 }
 
 /// Far from the server, the panel stays as it was for a moment on turning

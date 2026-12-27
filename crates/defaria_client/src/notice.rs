@@ -80,6 +80,9 @@ pub struct HudTop;
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Notices;
 
+/// From the window's top to [`HudTop`], and between the things in it.
+pub const TOP: f32 = 12.0;
+pub const GAP: f32 = 6.0;
 /// From the window's side to the notices beside a menu.
 const SIDE: f32 = 8.0;
 
@@ -87,7 +90,7 @@ pub fn spawn_notices(mut commands: Commands) {
     let column = Node {
         flex_direction: FlexDirection::Column,
         align_items: AlignItems::Center,
-        row_gap: px(6),
+        row_gap: px(GAP),
         ..default()
     };
     commands.spawn((
@@ -96,7 +99,7 @@ pub fn spawn_notices(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             width: percent(100),
-            top: px(12),
+            top: px(TOP),
             ..column.clone()
         },
         Pickable::IGNORE,
