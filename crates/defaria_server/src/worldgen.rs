@@ -107,8 +107,8 @@ impl TerrainBlocks {
             covers: (features.iter())
                 .flat_map(|features| features.covers.iter().enumerate())
                 .map(|(nth, cover)| {
-                    let nth = (nth as u64).wrapping_mul(NTH_COVER_SALT);
-                    (cover.clone(), salt(cover.biome, COVER_SALT) ^ nth)
+                    let salt = salt(cover.biome, COVER_SALT) ^ nth_cover_salt(nth);
+                    (cover.clone(), salt)
                 })
                 .collect(),
             trees: grow.map(|grow| grow.tree.clone()).collect(),
@@ -1328,6 +1328,17 @@ const FORESTS_SALT: u64 = 0xF0E5_7500_B10E_0001;
 /// are its own whatever the others have: nothing for the planet's.
 fn salt(biome: Option<u8>, salt: u64) -> u64 {
     biome.map_or(0, |biome| (biome as u64 + 1).wrapping_mul(salt))
+}
+
+/// What's mixed into the seed for the `nth` of a planet's or a biome's
+/// covers: nothing for the first. Well mixed itself, as [`hash`] is the
+/// same for two seeds a few bits apart, but for a few columns' shift: one
+/// cover would lie that far from every other.
+fn nth_cover_salt(nth: usize) -> u64 {
+    match nth as u64 {
+        0 => 0,
+        nth => splitmix64(&mut nth.wrapping_mul(NTH_COVER_SALT)),
+    }
 }
 
 /// A well-mixed number from a seed and a column, the same every time.
@@ -3077,6 +3088,34 @@ mod tests {
             hashes.map(|hash| format!("{hash:016x}")),
             ["4b40750d77752ae6", "bbd9e396f1ce205e", "10dd329653a96cee"]
         );
+    }
+
+    /// No two covers of a planet and its biomes lie a fixed way from each
+    /// other, as they would if what's mixed into the seed for them differed
+    /// by few enough columns.
+    #[test]
+    fn covers_lie_apart_from_each_other() {
+        let salts: Vec<u64> = (std::iter::once(None).chain((0..16).map(Some)))
+            .flat_map(|biome| (0..16).map(move |nth| salt(biome, COVER_SALT) ^ nth_cover_salt(nth)))
+            .collect();
+        for (i, a) in salts.iter().enumerate() {
+            for b in &salts[..i] {
+                let (x, z) = ((a ^ b) >> 32, (a ^ b) & u32::MAX as u64);
+                assert!(x.max(z) > 1 << 16, "{a:016x} and {b:016x}");
+            }
+        }
+        // And so they roll: a rare cover is no likelier near a common one.
+        let rolls = |nth, x, z| hash(7 ^ salt(Some(0), COVER_SALT) ^ nth_cover_salt(nth), x, z);
+        let common = |x, z| hash(7, x, z) % 1000 < 80;
+        let rare: Vec<(i32, i32)> = (0..200)
+            .flat_map(|x| (0..200).map(move |z| (x, z)))
+            .filter(|&(x, z)| rolls(1, x, z) % 1000 < 10)
+            .collect();
+        assert!((300..500).contains(&rare.len()), "{}", rare.len());
+        for step in 0..8 {
+            let near = rare.iter().filter(|(x, z)| common(*x, z ^ step)).count();
+            assert!(near * 5 < rare.len(), "{near} at {step}");
+        }
     }
 
     /// A planet's covers each roll their own chance, on the ground each
