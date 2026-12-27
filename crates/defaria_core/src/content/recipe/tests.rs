@@ -880,7 +880,7 @@ fn base_rocky_ore_is_split_by_hand_or_machine() {
             assert_eq!(by_hand.inputs, std::slice::from_ref(&input));
             assert_eq!(powered.inputs, [input, RecipeInput::Energy(1000)]);
             let rest = ItemOutput::exactly(plain, 1);
-            let outputs = [inside.clone(), rest].map(RecipeOutput::Item);
+            let outputs = [inside, rest].map(RecipeOutput::Item);
             assert_eq!(by_hand.outputs, outputs);
             assert_eq!(powered.outputs, outputs);
 
