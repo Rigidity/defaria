@@ -7,6 +7,7 @@ use defaria_client::{
     notice::{HudTop, Notices},
     settings::PlayerSettings,
 };
+use defaria_core::content::Content;
 use defaria_server::command::Operators;
 
 use crate::headless::{
@@ -138,6 +139,31 @@ fn the_panel_keeps_clear_of_the_crosshair() {
     run_more(&mut app, "wait 300");
     assert_eq!(shown(&mut app).unwrap().lines.len(), wire.lines.len());
     assert_eq!(bottom(&mut app), alone);
+
+    // A furnace, with what it holds and the mod it's from, as when there
+    // are several.
+    let mut content = app.world_mut().resource_mut::<Content>();
+    let another = content.mods[0].clone();
+    content.mods.push(another);
+    run_more(&mut app, "camera 66.5 70.5 92.5 0 0\nwait 90");
+    let furnace = shown(&mut app).unwrap();
+    assert!(furnace.from.is_some());
+    assert!(matches!(furnace.lines.last(), Some(Line::Items(..))));
+    let whole = bottom(&mut app);
+    assert!((200.0..340.0).contains(&whole), "{whole}");
+
+    // And one whose name takes many lines, which nothing makes room for.
+    let mut content = app.world_mut().resource_mut::<Content>();
+    for state in &mut content.states {
+        state.name = "A furnace with a very long name ".repeat(8);
+    }
+    run_more(&mut app, "wait 5");
+    assert!(shown(&mut app).unwrap().name.len() > 200);
+    let cut = bottom(&mut app);
+    assert!((whole..352.0).contains(&cut), "{cut}");
+    let world = app.world_mut();
+    let mut panels = world.query_filtered::<&Node, With<LookedAtPanel>>();
+    assert_eq!(panels.single(world).unwrap().overflow, Overflow::clip_y());
 }
 
 /// Far from the server, the panel stays as it was for a moment on turning

@@ -169,11 +169,11 @@ impl Group {
                         Choice::Size(InterfaceSize::Large),
                     ],
                 ),
-                Row::Switch(Switch::LookedAt),
                 Row::Switch(Switch::Minimap),
                 Row::Switch(Switch::Waypoints),
                 Row::Switch(Switch::Coordinates),
                 Row::Switch(Switch::Direction),
+                Row::Switch(Switch::LookedAt),
             ],
             Self::Accessibility => &[
                 Row::Amount(Amount::SpeedWidening),
@@ -480,6 +480,10 @@ impl Switch {
             Self::Waypoints => {
                 "Shows the places you've marked, in the world and on the minimap. \
                  The map always has them."
+            }
+            Self::LookedAt => {
+                "Names what you look at, at the top of the screen, and says how \
+                 machines and wires are doing."
             }
         }
     }
@@ -1055,6 +1059,7 @@ mod tests {
             volume: 0.1,
             music: 0.9,
             show_minimap: false,
+            show_looked_at: false,
             interface_size: InterfaceSize::Small,
             ..default()
         };
@@ -1069,6 +1074,7 @@ mod tests {
         app.update();
         let expected = Settings {
             show_minimap: true,
+            show_looked_at: true,
             interface_size: InterfaceSize::Large,
             ..changed
         };

@@ -439,7 +439,7 @@ fn what_does_not_fit_above_the_crosshair_is_left_out() {
     };
     let fits = |lines: &[&Line], notices| {
         let lines = lines.iter().map(|&line| line.clone()).collect();
-        how_many_fit(&theme, &panel(lines), notices)
+        how_many_fit(&theme, &panel(lines), tallest(notices))
     };
     // As much as a furnace short of power has.
     let furnace = [&status, &status, &meter, &meter, &status];
@@ -447,6 +447,6 @@ fn what_does_not_fit_above_the_crosshair_is_left_out() {
     assert_eq!(fits(&furnace, 138.0), 3);
     // One with fuel and three tanks too.
     let most = [&[&status; 3][..], &[&meter; 6]].concat();
-    assert_eq!(fits(&most, 0.0), 6);
+    assert_eq!(fits(&most, 0.0), 7);
     assert_eq!(fits(&most, 1000.0), 0);
 }

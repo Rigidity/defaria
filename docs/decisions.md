@@ -50,7 +50,8 @@ isn't loaded can't be asked.
 
 The panel never reaches the crosshair, in the smallest window either:
 the last lines, which matter least, are left out when they don't fit
-under the notices there are (`how_many_fit`).
+under the notices there are (`how_many_fit`), and what very long names push
+past that is cut off.
 
 **What's wrong with it.** The words, which numbers show and their order are
 the engine's, as on machine screens, so a mod can't hide a machine's

@@ -58,6 +58,7 @@ const WIDEST: f32 = 440.0;
 /// Between its lines.
 const GAP: f32 = 4.0;
 /// How far it stays above the crosshair, with room for a line that wraps.
+/// What wraps more than that, as only very long names do, is cut off.
 const CLEAR: f32 = 36.0;
 
 pub struct LookedAtPlugin;
@@ -255,11 +256,12 @@ fn show(
     }
     let shows = from.as_ref().map(|(seen, of)| {
         let mut shows = panel_for(&content, &theme, *seen, of.as_ref());
-        let fit = how_many_fit(&theme, &shows, notices);
+        let fit = how_many_fit(&theme, &shows, tallest(notices));
         shows.lines.truncate(fit);
         shows
     });
-    draw(&mut commands, &theme, root, shows.as_ref());
+    let most = tallest(notices) + theme.lines(1);
+    draw(&mut commands, &theme, root, shows.as_ref(), most);
     *panel = LookedAtPanel {
         shows,
         from,
@@ -267,16 +269,21 @@ fn show(
     };
 }
 
-/// How many of `panel`'s lines fit above the crosshair, under notices this
-/// tall, in the smallest window. The first ones matter most.
-fn how_many_fit(theme: &UiTheme, panel: &Panel, notices: f32) -> usize {
+/// How tall the panel may be under notices this tall, to stay above the
+/// crosshair in the smallest window.
+fn tallest(notices: f32) -> f32 {
+    ROOM.y / 2.0 - CLEAR - notice::TOP - notices - notice::GAP
+}
+
+/// How many of `panel`'s lines fit in one this `tall`, if none wrap. The
+/// first ones matter most.
+fn how_many_fit(theme: &UiTheme, panel: &Panel, tall: f32) -> usize {
     let text = theme.lines(1);
     let words = theme.lines(1 + u32::from(panel.from.is_some()));
     let title = words.max(panel.icon.map_or(0.0, |_| theme.icon_size));
     // Its padding is half as much above and below as beside it.
     let around = theme.panel_padding + 2.0 * theme.panel_edge;
-    let top = notice::TOP + notices + notice::GAP;
-    let mut room = ROOM.y / 2.0 - CLEAR - top - around - title;
+    let mut room = tall - around - title;
     let fits = |line: &&Line| {
         room -= GAP
             + match line {
@@ -583,8 +590,9 @@ fn way(to: IVec3) -> String {
     }
 }
 
-/// Puts `panel` on the screen in place of what was there, or nothing.
-fn draw(commands: &mut Commands, theme: &UiTheme, root: Entity, panel: Option<&Panel>) {
+/// Puts `panel` on the screen in place of what was there, at `most` so
+/// tall, or nothing.
+fn draw(commands: &mut Commands, theme: &UiTheme, root: Entity, panel: Option<&Panel>, most: f32) {
     let mut root = commands.entity(root);
     root.despawn_children();
     let Some(panel) = panel else {
@@ -604,6 +612,8 @@ fn draw(commands: &mut Commands, theme: &UiTheme, root: Entity, panel: Option<&P
                 NARROWEST
             }),
             max_width: px(WIDEST),
+            max_height: px(most.max(0.0)),
+            overflow: Overflow::clip_y(),
             padding: UiRect::axes(px(theme.panel_padding), px(theme.panel_padding / 2.0)),
             border: UiRect::all(px(theme.panel_edge)),
             border_radius: BorderRadius::all(px(theme.row_radius)),
