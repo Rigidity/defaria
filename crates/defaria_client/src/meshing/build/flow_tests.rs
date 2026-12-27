@@ -3,11 +3,11 @@
 
 use bevy::{mesh::VertexAttributeValues, platform::collections::HashMap, prelude::*};
 
-use super::decoded::{ATTRIBUTE_FACE, BACK_FACE, FLOWING, TEXTURE_BITS, WRAPPED};
+use super::decoded::{ATTRIBUTE_FACE, ATTRIBUTE_LIGHT, BACK_FACE, FLOWING, TEXTURE_BITS, WRAPPED};
 use super::{ATTRIBUTE_FLOW, Neighborhood, OPEN_SKY};
 use defaria_core::{
     content::{BlockState, FULL_FLUID, block, fixture},
-    light::ChunkLight,
+    light::{ChunkLight, Light},
     world::{CHUNK_SIZE, Chunk, FLUID_STEPS, VoxelFluid, filled, fluid_step},
 };
 
@@ -509,6 +509,43 @@ fn a_fall_is_drawn_as_a_sheet() {
         .iter()
         .filter(|f| f.normal == Vec3::Y && f.positions.iter().all(|p| p.y == FLOOR as f32 + 1.25));
     assert_eq!(pool.count(), 12);
+}
+
+/// A fall of opaque fluid leaves most of its voxels open, though the world
+/// keeps them dark: the pool where it lands is lit as beside it.
+#[test]
+fn a_pool_is_lit_under_an_opaque_fall() {
+    let falls = cliff("lava");
+    let scene = Neighborhood::with_steps(|pos| match falls(pos) {
+        Some(("lava", step, amount)) => {
+            let lava = VoxelFluid::of(block("lava"), amount);
+            (BlockState::AIR, Light::new(0, [0; 3]), (lava, step))
+        }
+        Some((name, ..)) => (block(name), Light::new(0, [0; 3]), (None, 0)),
+        None => (BlockState::AIR, OPEN_SKY, (None, 0)),
+    });
+    let mesh = scene.meshes(fixture()).opaque;
+    let (
+        Some(VertexAttributeValues::Float32x3(positions)),
+        Some(VertexAttributeValues::Float32x3(normals)),
+        Some(VertexAttributeValues::Uint32x4(lights)),
+    ) = (
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION),
+        mesh.attribute(Mesh::ATTRIBUTE_NORMAL),
+        mesh.attribute(ATTRIBUTE_LIGHT),
+    )
+    else {
+        panic!("a mesh with light");
+    };
+    let mut seen = 0;
+    for ((p, normal), light) in positions.iter().zip(normals).zip(lights) {
+        if p[1] == FLOOR as f32 + 1.25 && Vec3::from(*normal) == Vec3::Y {
+            seen += 1;
+            let sky = light.map(|corner| corner & 0xFF);
+            assert_eq!(sky, [255; 4], "at {p:?}");
+        }
+    }
+    assert!(seen >= 48, "the pool shows");
 }
 
 /// A sheet beside one that begins further down, over a lower ledge (as on

@@ -224,6 +224,32 @@ impl Neighborhood {
         }
     }
 
+    /// Lights the voxels that thin falls of opaque fluid leave open. The
+    /// world keeps them dark, as if the fluid filled them, so they get the
+    /// light of the brightest voxel beside them.
+    fn light_falls(&mut self, content: &Content) {
+        let thin = self.falls.iter().filter(|(_, fall)| fall.is_thin());
+        let lit: Vec<_> = thin
+            .filter(|&(&pos, _)| {
+                let fluid = self.fluid(pos);
+                fluid.is_some_and(|fluid| content.state(fluid).is_opaque())
+            })
+            .map(|(&pos, _)| {
+                let mut light = self.light(pos);
+                for beside in SIDES.map(|side| pos + side) {
+                    for channel in 0..CHANNELS {
+                        let level = self.light(beside).get(channel);
+                        light.set(channel, light.get(channel).max(level));
+                    }
+                }
+                (pos, light)
+            })
+            .collect();
+        for (pos, light) in lit {
+            self.light[Self::index(pos)] = light;
+        }
+    }
+
     /// The falls of the fluid `kind`, as far as the neighbourhood reaches.
     fn falls_of(&self, content: &Content, kind: BlockState) -> Falls<impl Fn(IVec3) -> FallCell> {
         let range = -MARGIN..CHUNK_SIZE as i32 + MARGIN;
@@ -747,7 +773,8 @@ impl Neighborhood {
     /// corner. `faces` is the model face table built from `content`.
     pub fn build(mut self, content: &Content, faces: &FaceIndex) -> ChunkMeshes {
         self.find_falls(content);
-        let opaque: Vec<bool> = self
+        self.light_falls(content);
+        let mut opaque: Vec<bool> = self
             .blocks
             .iter()
             .zip(&self.fluids)
@@ -756,6 +783,10 @@ impl Neighborhood {
                     || fluid.is_some_and(|fluid| content.state(fluid.kind).is_opaque())
             })
             .collect();
+        for (&pos, _) in self.falls.iter().filter(|(_, fall)| fall.is_thin()) {
+            // It leaves the rest of its voxel open.
+            opaque[Self::index(pos)] = content.state(self.block(pos)).is_opaque();
+        }
         let opaque_at = |pos: IVec3| opaque[Self::index(pos)];
 
         let mut builders: [MeshBuilder; 3] = Default::default();
