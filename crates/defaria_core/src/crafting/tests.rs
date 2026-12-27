@@ -278,6 +278,9 @@ fn meadow_plants_make_a_light_by_hand() {
     let one = |id| content.default_item(id).unwrap();
     let lantern = one("defaria:wick_lantern");
     let make = recipe(&content, "defaria:wick_lantern");
+    let tile = recipe(&content, "defaria:light_tile");
+    let placed_light = |id| content.state(content.default_state(id).unwrap()).light;
+    assert_ne!(placed_light("defaria:light_tile"), [0; 3]);
     let grass = one("defaria:tuft");
     let craft = |carried: &BTreeMap<ItemState, u32>, recipe: &Recipe| {
         let known = crate::recipe_knowledge::known_recipes(
@@ -294,6 +297,7 @@ fn meadow_plants_make_a_light_by_hand() {
         "defaria:daisy",
         "defaria:mushroom",
     ] {
+        assert_ne!(placed_light(id), [0; 3], "{id}");
         let carried = have(&[(one(id), 1), (grass, 2)]);
         assert_eq!(craft(&have(&[(one(id), 1), (grass, 1)]), make).units, 0);
         let job = craft(&carried, make);
@@ -301,8 +305,9 @@ fn meadow_plants_make_a_light_by_hand() {
         assert_eq!(job.steps[0].recipe, "defaria:glow_paste");
         assert_eq!(job.steps[1].outputs, [(lantern, 1)]);
         let stone = have(&[(one(id), 1), (one("defaria:stone"), 1)]);
-        let tile = recipe(&content, "defaria:light_tile");
-        assert_eq!(craft(&stone, tile).units, 1, "{id}");
+        let job = craft(&stone, tile);
+        assert_eq!(job.units, 1, "{id}");
+        assert_eq!(job.steps[1].outputs, [(one("defaria:light_tile"), 1)]);
     }
 
     let mut bar = Hotbar::default();

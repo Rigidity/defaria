@@ -15,7 +15,7 @@ hold KeyC 1
 wait 20
 hold KeyE 1
 wait 8
-cursor 735 142
+cursor 825 142
 wait 2
 hold MouseLeft 1
 wait 2
@@ -36,7 +36,7 @@ wait 2
 inspect Inventory
 screenshot target/scenarios/cracking-ore/3-done.png
 wait 1
-cursor 735 142
+cursor 825 142
 wait 2
 hold MouseLeft 1
 wait 2

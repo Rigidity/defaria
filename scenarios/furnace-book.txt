@@ -14,9 +14,13 @@ cursor 400 142                   # its search box
 wait 2
 hold MouseLeft 1
 wait 2
-type brindle ingot category:materials
+type brindle ingot
 wait 8
-cursor 400 209                   # the first of what's left
+cursor 400 400
+wait 1
+scroll -40
+wait 6
+cursor 400 570                   # Smelting, below recipes using the ingot
 wait 2
 hold MouseLeft 1
 wait 6
