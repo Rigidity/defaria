@@ -132,14 +132,23 @@ fn a_loose_part_is_listed_with_what_it_goes_with() {
     assert_eq!(view(&inventory, None, 3), None);
     assert!(!has_parts(content, ingot));
 
-    // A body goes with each chain, the broken one said to be.
+    // A body goes with each chain, and with the broken one it's what comes
+    // of it that's said to be.
     let most = durability::most(content, chain(IRON, 0).item).unwrap();
     let inventory = holding([body(COPPER), chain(IRON, most), chain(IRON, 0)]);
     let shown = view(&inventory, None, 0).unwrap();
     let notes: Vec<bool> = (shown.sections[1].choices.iter())
-        .map(|choice| choice.note.ends_with("broken"))
+        .map(|choice| {
+            choice
+                .note
+                .ends_with("would be broken until its chain is mended")
+        })
         .collect();
     assert_eq!(notes, [true, false]);
+    // As it is of a tool that works.
+    let inventory = holding([chain(IRON, most), saw(COPPER, IRON)]);
+    let onto = &view(&inventory, None, 0).unwrap().sections[0].choices[0];
+    assert_eq!(onto.note, "would be broken until its chain is mended");
 }
 
 /// The panel opens from its button for what's picked, asks for what's
@@ -160,11 +169,18 @@ fn the_panel_asks_for_whats_clicked() {
         .add_observer(change)
         .add_systems(Update, show_parts);
     let player = app.world_mut().spawn((LocalPlayer, inventory)).id();
-    let theme = UiTheme::default();
     let opens = app.world_mut().spawn((PartsButton, Node::default())).id();
-    (app.world_mut().commands().spawn(Node::default()))
-        .with_children(|half| parts_panel(half, &theme));
+    let mut commands = app.world_mut().commands();
+    let half = commands
+        .spawn(Node::default())
+        .with_children(parts_panel)
+        .id();
+    let beside = (app.world_mut())
+        .spawn((Node::default(), ChildOf(half)))
+        .id();
+    let hidden = |app: &App| app.world().get::<Visibility>(beside) == Some(&Visibility::Hidden);
     app.update();
+    assert!(!hidden(&app));
     let rows = |app: &mut App| -> Vec<(Entity, PartsChange)> {
         let world = app.world_mut();
         let mut rows = world.query::<(Entity, &ChangeButton)>();
@@ -178,6 +194,7 @@ fn the_panel_asks_for_whats_clicked() {
             .find(|(_, change)| matches!(change, PartsChange::Swap { .. }))
     };
     let (row, asks) = swap(rows(&mut app)).unwrap();
+    assert!(hidden(&app), "what's under it is out of the way");
     app.world_mut().trigger(Activate { entity: row });
     let mut sent = app.world_mut().resource_mut::<Messages<ToServer>>();
     let sent: Vec<_> = sent.drain().map(|ToServer(message)| message).collect();
@@ -207,4 +224,5 @@ fn the_panel_asks_for_whats_clicked() {
     app.update();
     assert_eq!(rows(&mut app), []);
     assert_eq!(*app.world().resource::<PartsOpen>(), PartsOpen(false));
+    assert!(!hidden(&app));
 }

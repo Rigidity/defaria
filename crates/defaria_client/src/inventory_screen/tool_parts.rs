@@ -218,10 +218,14 @@ fn swap(
     };
     let after = tool_parts::change(content, inventory, None, &change).ok()?;
     let after = after.copy(copy)?;
+    // Of the tool, `broken` would seem to be how it is now.
+    let still = (shows.item == tool.item)
+        .then(|| broken_until(content, after))
+        .flatten();
     Some(Choice {
         icon: shows.item,
         name: name(content, shows),
-        note: difference(content, tool, after),
+        note: still.unwrap_or_else(|| difference(content, tool, after)),
         change: Some(change),
     })
 }
@@ -289,7 +293,9 @@ fn loose(
             if let Ok(after) = tool_parts::change(content, inventory, None, &change) {
                 // Two alike differ by how worn they'd be.
                 let made = after.latest(tool);
-                let worn = made.map_or_else(String::new, |made| condition(content, made));
+                let worn = made.map_or_else(String::new, |made| {
+                    broken_until(content, made).unwrap_or_else(|| condition(content, made))
+                });
                 let mut note = format!("with {}", others.join(" and "));
                 if !worn.is_empty() {
                     note = format!("{note}, {worn}");
@@ -335,6 +341,14 @@ fn condition(content: &Content, part: &ItemStack) -> String {
     })
 }
 
+/// That `tool`, which isn't made yet, would be broken, if it would.
+fn broken_until(content: &Content, tool: &ItemStack) -> Option<String> {
+    durability::durability(content, tool).filter(|worn| worn.is_broken())?;
+    let part = content.part_name(tool.item, content.wearing_part(tool.item)?)?;
+    let part = part.to_lowercase();
+    Some(format!("would be broken until its {part} is mended"))
+}
+
 /// How `after`, a tool with another part, differs from it `before`.
 fn difference(content: &Content, before: &ItemStack, after: &ItemStack) -> String {
     let mut says = Vec::new();
@@ -378,8 +392,9 @@ fn more(was: f32, is: f32, up: &str, down: &str) -> Option<String> {
     Some(format!("{}% {way}", percent.abs()))
 }
 
-/// The panel, hidden, to go over all of the half it's spawned in.
-pub fn parts_panel(half: &mut ChildSpawnerCommands, theme: &UiTheme) {
+/// The panel, hidden, to go over all of the half it's spawned in, the rest
+/// of which is hidden while it shows.
+pub fn parts_panel(half: &mut ChildSpawnerCommands) {
     half.spawn((
         Name::new("Tool parts"),
         PartsPanel,
@@ -393,7 +408,6 @@ pub fn parts_panel(half: &mut ChildSpawnerCommands, theme: &UiTheme) {
             row_gap: px(10),
             ..default()
         },
-        BackgroundColor(theme.panel.with_alpha(1.0)),
         ZIndex(1),
     ));
 }
@@ -415,6 +429,9 @@ fn show_parts(
     mut panels: Query<(Entity, &mut Shown, &mut Node), Without<PartsButton>>,
     mut buttons: Query<(Entity, &mut Node, Has<Prominent>), With<PartsButton>>,
     spawned: Query<(), Or<(Added<PartsPanel>, Added<PartsButton>)>>,
+    parents: Query<&ChildOf>,
+    halves: Query<&Children>,
+    mut seen: Query<&mut Visibility>,
 ) {
     if panels.is_empty() {
         // Opened again, a screen shows what it's for.
@@ -453,6 +470,21 @@ fn show_parts(
             continue;
         }
         node.display = display(view.is_some());
+        let half = parents.get(panel).ok().map(ChildOf::parent);
+        let beside = half.and_then(|half| halves.get(half).ok());
+        for &other in beside
+            .into_iter()
+            .flatten()
+            .filter(|&&other| other != panel)
+        {
+            if let Ok(mut visibility) = seen.get_mut(other) {
+                visibility.set_if_neq(if view.is_some() {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                });
+            }
+        }
         commands
             .entity(panel)
             .despawn_related::<Children>()
@@ -484,6 +516,11 @@ fn fill(panel: &mut ChildSpawnerCommands, theme: &UiTheme, view: &PartsView) {
         align_items: AlignItems::Center,
         flex_shrink: 0.0,
         ..default()
+    };
+    // A row that isn't clicked.
+    let still = || Node {
+        padding: UiRect::horizontal(px(10)),
+        ..row()
     };
     let grows = || Node {
         flex_grow: 1.0,
@@ -520,16 +557,15 @@ fn fill(panel: &mut ChildSpawnerCommands, theme: &UiTheme, view: &PartsView) {
                 },
             ));
             if let Some(has) = &section.has {
-                list.spawn(Node {
-                    padding: UiRect::horizontal(px(10)),
-                    ..row()
-                })
-                .with_children(|row| choice(row, theme, has));
+                list.spawn(still())
+                    .with_children(|row| choice(row, theme, has, theme.text));
                 list.spawn((
                     dim_label(
                         theme,
                         if section.choices.is_empty() {
                             section.none.clone()
+                        } else if view.not_now.is_some() {
+                            "You carry these too, which fit:".to_owned()
                         } else {
                             "Click one to change it for:".to_owned()
                         },
@@ -551,13 +587,13 @@ fn fill(panel: &mut ChildSpawnerCommands, theme: &UiTheme, view: &PartsView) {
                 ));
             }
             for offered in &section.choices {
-                let mut row = list.spawn(pick_row(theme));
-                row.with_children(|row| choice(row, theme, offered));
-                match &offered.change {
-                    Some(change) if view.not_now.is_none() => {
-                        row.insert(ChangeButton(change.clone()));
-                    }
-                    _ => {}
+                if let (Some(change), None) = (&offered.change, &view.not_now) {
+                    list.spawn((pick_row(theme), ChangeButton(change.clone())))
+                        .with_children(|row| choice(row, theme, offered, theme.text));
+                } else {
+                    // Nothing happens on a click, so it doesn't light up.
+                    list.spawn(still())
+                        .with_children(|row| choice(row, theme, offered, theme.text_dim));
                 }
             }
         }
@@ -577,8 +613,8 @@ fn fill(panel: &mut ChildSpawnerCommands, theme: &UiTheme, view: &PartsView) {
     });
 }
 
-/// What a row says: an icon, a name, and a note under it.
-fn choice(row: &mut ChildSpawnerCommands, theme: &UiTheme, choice: &Choice) {
+/// What a row says: an icon, a name in `color`, and a note under it.
+fn choice(row: &mut ChildSpawnerCommands, theme: &UiTheme, choice: &Choice, color: Color) {
     row.spawn(icon(choice.icon, ICON));
     let words = Node {
         flex_direction: FlexDirection::Column,
@@ -591,7 +627,7 @@ fn choice(row: &mut ChildSpawnerCommands, theme: &UiTheme, choice: &Choice) {
         words.spawn((
             Text::new(&choice.name),
             theme.text_font(),
-            TextColor(theme.text),
+            TextColor(color),
             Pickable::IGNORE,
         ));
         if !choice.note.is_empty() {

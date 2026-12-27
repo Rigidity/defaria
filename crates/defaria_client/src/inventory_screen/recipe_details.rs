@@ -254,6 +254,8 @@ struct Details {
     most: u32,
     unique: bool,
     repair: bool,
+    /// Whether it's a repair with nothing worn left to mend.
+    mended: bool,
 }
 
 impl Details {
@@ -272,14 +274,14 @@ impl Details {
             most,
             unique: unique_output(content, recipe),
             repair: recipe.repair.is_some(),
+            mended: recipe.repair.is_some()
+                && crafting::repairs_left(content, inventory, recipe) == 0,
         }
     }
 
     fn can_make(&self) -> String {
         match self.most {
-            0 if self.repair && self.needs.iter().all(Needed::enough) => {
-                "nothing to repair".to_owned()
-            }
+            0 if self.mended => "nothing left to mend".to_owned(),
             0 => "can't make it yet".to_owned(),
             most if most >= MAX_REQUEST => format!("enough for {MAX_REQUEST}+"),
             most => format!("enough for {most}"),
@@ -804,6 +806,27 @@ mod tests {
             ]
         );
         assert_eq!(cant.can_make(), "can't make it yet");
+    }
+
+    /// Once the last of what a repair mends is whole, it says so of that,
+    /// whatever's left to mend it with.
+    #[test]
+    fn a_repair_done_says_theres_nothing_left() {
+        let content = fixture();
+        let pickaxe = content.item("fixture:pickaxe").unwrap();
+        let birch = pickaxe
+            .state(&[("head", "fixture:stone"), ("handle", "fixture:birch")])
+            .unwrap();
+        let mut worn = ItemStack::one(birch);
+        let recipe = (content.recipe("fixture:repair_pickaxe[rock=fixture:stone]")).unwrap();
+        for (wear, says) in [(9, "can't make it yet"), (0, "nothing left to mend")] {
+            worn.data.wear = wear;
+            let mut inventory = Inventory::new();
+            inventory.add(content, worn.clone());
+            let details = Details::of(content, &inventory, recipe, Known::All);
+            assert_eq!(details.can_make(), says);
+            assert_eq!(details.icon, Some(birch), "the one carried");
+        }
     }
 
     /// A recipe that gives something else besides says what it all weighs,

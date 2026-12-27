@@ -151,7 +151,7 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool,
             });
             crafting_section(half, theme, RIGHT_COLUMNS);
         }
-        parts_panel(half, theme);
+        parts_panel(half);
     };
     commands
         .spawn((Name::new("Inventory"), InventoryScreen, frame_root(theme)))
