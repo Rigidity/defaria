@@ -38,19 +38,23 @@ pub struct Clouds {
     /// What's shown, easing toward `heard`: how much the sky is greyed,
     /// what's in it hidden and how much rain is drawn.
     pub rain: f32,
-    /// Whether the server has said, in this world: its first word is
-    /// shown at once, as the world was when the player came in.
+    /// Whether the server has said on this visit. Show the first weather
+    /// at once, then ease through changes on the same planet.
     pub told: bool,
 }
 
 fn hear_the_weather(mut messages: MessageReader<FromServer>, mut clouds: ResMut<Clouds>) {
     for message in messages.read() {
-        if let ServerMessage::Weather(rain) = message.0 {
-            clouds.heard = rain.clamp(0.0, 1.0);
-            if !clouds.told {
-                clouds.rain = clouds.heard;
-                clouds.told = true;
+        match message.0 {
+            ServerMessage::Planet { .. } => *clouds = default(),
+            ServerMessage::Weather(rain) => {
+                clouds.heard = rain.clamp(0.0, 1.0);
+                if !clouds.told {
+                    clouds.rain = clouds.heard;
+                    clouds.told = true;
+                }
             }
+            _ => {}
         }
     }
 }
