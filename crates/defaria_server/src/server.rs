@@ -1166,7 +1166,7 @@ pub(crate) fn send_status(
             };
             loaded.around == center
                 && previous == Some(loaded)
-                && loaded.complete.all > reach.radius.max(reach.surface) as f32
+                && loaded.complete.full
                 && chunks.plans_elsewhere(center)
                 && light.as_ref().is_none_or(|queue| {
                     !queue
