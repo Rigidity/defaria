@@ -76,7 +76,12 @@ fn fluid_sides(
     voxel: &impl Fn(IVec3) -> Option<(&'static str, u16, u16)>,
     backs: bool,
 ) -> Vec<Face> {
-    let meshes = neighborhood(chunk, voxel).meshes(fixture());
+    drawn_fluid(chunk, neighborhood(chunk, voxel), backs)
+}
+
+/// The fluid faces of the meshes of `neighborhood`, the chunk at `chunk`'s.
+fn drawn_fluid(chunk: IVec3, neighborhood: Neighborhood, backs: bool) -> Vec<Face> {
+    let meshes = neighborhood.meshes(fixture());
     let fluid_textures: Vec<u32> = ["water", "lava"]
         .iter()
         .flat_map(|name| fixture().state(block(name)).faces.iter().map(|f| f.layer))
@@ -509,6 +514,208 @@ fn a_fall_is_drawn_as_a_sheet() {
         .iter()
         .filter(|f| f.normal == Vec3::Y && f.positions.iter().all(|p| p.y == FLOOR as f32 + 1.25));
     assert_eq!(pool.count(), 12);
+}
+
+/// Looks at the fluid of `voxel`'s world, between `low` and `high`, along
+/// many lines from outside it: the first of its faces each meets, if no
+/// block is before it, is one it sees the front of. Seeing a back means
+/// there's a gap it came in by.
+fn assert_closed(
+    name: &str,
+    voxel: &impl Fn(IVec3) -> Option<(&'static str, u16, u16)>,
+    (low, high): (IVec3, IVec3),
+) {
+    let size = IVec3::splat(CHUNK_SIZE as i32);
+    let chunk_at = |coord: IVec3| {
+        let mut chunk = Chunk::default();
+        for (x, y, z) in Chunk::positions() {
+            let local = IVec3::new(x as i32, y as i32, z as i32);
+            match voxel(coord * size + local) {
+                Some((fluid @ ("water" | "lava"), step, _)) => {
+                    // The amount that's drawn at this step.
+                    let amount = step * (FULL_FLUID / FLUID_STEPS) + 1;
+                    let fluid = VoxelFluid::of(block(fluid), amount.min(FULL_FLUID));
+                    chunk.set_fluid_at(local, fluid, FULL_FLUID);
+                    assert_eq!(chunk.fluid_step_at(local), step, "{name}: at {local}");
+                }
+                Some((name, ..)) => chunk.set(x, y, z, block(name)),
+                None => {}
+            }
+        }
+        chunk
+    };
+    let (first, last) = (low.div_euclid(size), high.div_euclid(size));
+    let mut chunks = HashMap::new();
+    for x in first.x - 1..=last.x + 1 {
+        for y in first.y - 1..=last.y + 1 {
+            for z in first.z - 1..=last.z + 1 {
+                let coord = IVec3::new(x, y, z);
+                chunks.insert(coord, chunk_at(coord));
+            }
+        }
+    }
+    let light = ChunkLight::default();
+    let mut faces = Vec::new();
+    for &coord in chunks.keys() {
+        let at = |offset: IVec3| Some((chunks.get(&(coord + offset))?, &light));
+        let mut neighborhood = Neighborhood::gather(at);
+        neighborhood.gather_falls(fixture(), at);
+        faces.extend(drawn_fluid(coord, neighborhood, false));
+    }
+    assert!(!faces.is_empty());
+
+    // Where along the line each triangle is met, and whether from its front.
+    let triangles: Vec<_> = faces
+        .iter()
+        .flat_map(|face| [[0, 1, 2], [0, 2, 3]].map(|at| (face, at.map(|i| face.positions[i]))))
+        .collect();
+    let meets = |from: Vec3, along: Vec3, face: &Face, [a, b, c]: [Vec3; 3]| {
+        let mut normal = (b - a).cross(c - a);
+        if normal.dot(face.normal) < 0.0 {
+            normal = -normal;
+        }
+        let toward = along.dot(normal);
+        if toward.abs() < 1e-7 {
+            return None;
+        }
+        let distance = (a - from).dot(normal) / toward;
+        let at = from + along * distance;
+        let sides = [(a, b), (b, c), (c, a)].map(|(p, q)| (q - p).cross(at - p).dot(normal));
+        let inside = sides.iter().all(|&s| s >= 0.0) || sides.iter().all(|&s| s <= 0.0);
+        (distance > 0.0 && inside).then_some((distance, toward < 0.0))
+    };
+    let mut seed = 1u32;
+    let mut random = || {
+        // xorshift: the same lines every run.
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as f32 / u32::MAX as f32
+    };
+    let mut seen = 0;
+    for _ in 0..6000 {
+        let to = low.as_vec3()
+            + (high - low + IVec3::ONE).as_vec3()
+                * Vec3::from_array(std::array::from_fn(|_| random()));
+        let away = Vec3::from_array(std::array::from_fn(|_| random() * 2.0 - 1.0));
+        let Some(along) = away.try_normalize() else {
+            continue;
+        };
+        let from = to - along * 60.0;
+        let first = triangles
+            .iter()
+            .filter_map(|&(face, corners)| Some((meets(from, along, face, corners)?, face)))
+            .min_by(|a, b| a.0.0.total_cmp(&b.0.0));
+        let Some(((distance, front), face)) = first else {
+            continue;
+        };
+        // In steps short enough to meet every block on the way.
+        let blocked = (0..).map(|i| i as f32 * 0.01).take_while(|&d| d < distance);
+        let solid = |pos: IVec3| voxel(pos).is_some_and(|(name, ..)| name == "stone");
+        if blocked
+            .into_iter()
+            .any(|d| solid((from + along * d).floor().as_ivec3()))
+        {
+            continue;
+        }
+        seen += 1;
+        let at = from + along * distance;
+        assert!(
+            front,
+            "{name}: along {along} it sees the back, at {at}, of {face:?}"
+        );
+    }
+    assert!(seen > 300, "{name}: only {seen} lines met it");
+}
+
+/// Falls are closed all round, whatever they come over, pass and land in,
+/// and however much falls from voxel to voxel; and where chunks meet.
+#[test]
+fn falls_have_no_gaps() {
+    type Voxel = Option<(&'static str, u16, u16)>;
+    const STONE: Voxel = Some(("stone", FLUID_STEPS, FULL_FLUID));
+    fn water(step: u16) -> Voxel {
+        Some(("water", step, 0))
+    }
+    // How much falls differs from voxel to voxel, as in play.
+    fn lumps(pos: IVec3) -> u16 {
+        2 + (pos.x * 3 + pos.y * 5 + pos.z * 7).rem_euclid(6) as u16
+    }
+    let bounds = (IVec3::new(-3, 0, -3), IVec3::new(5, 12, 6));
+    let around = |pos: IVec3| pos.cmpge(bounds.0).all() && pos.cmple(bounds.1).all();
+
+    // Off a ledge three wide, into a wider pool.
+    let ledge = |pos: IVec3| match pos.x {
+        _ if !around(pos) => None,
+        _ if pos.y == 0 => STONE,
+        ..0 if pos.y < 10 => STONE,
+        ..0 if pos.y == 10 && (0..3).contains(&pos.z) => water(5),
+        0 if (2..=10).contains(&pos.y) && (0..3).contains(&pos.z) => water(lumps(pos)),
+        0..4 if pos.y == 1 && (-2..5).contains(&pos.z) => water(6),
+        _ => None,
+    };
+    assert_closed("a ledge", &ledge, bounds);
+    // The same across chunks' sides and tops, whichever way it faces.
+    for (turn, name) in ["+X", "-X", "+Z", "-Z"].into_iter().enumerate() {
+        let to = IVec3::new(-1, 9, 14);
+        let turned = |pos: IVec3| {
+            let at = pos - to;
+            ledge(match turn {
+                0 => at,
+                1 => IVec3::new(-at.x, at.y, at.z),
+                2 => IVec3::new(at.z, at.y, at.x),
+                _ => IVec3::new(-at.z, at.y, at.x),
+            })
+        };
+        let near = (to - IVec3::new(6, 0, 6), to + IVec3::new(6, 12, 6));
+        assert_closed(name, &turned, near);
+    }
+    // Over the higher ledge down past a lower one, from another side, and
+    // past more water beside it.
+    let lower = |pos: IVec3| match (pos.x, pos.z) {
+        _ if !around(pos) => None,
+        _ if pos.y == 0 => STONE,
+        (..0, _) if pos.y < 10 => STONE,
+        (..0, 0 | 1) if pos.y == 10 => water(4),
+        (_, ..0) if pos.y < 5 => STONE,
+        (0 | 1, -2..0) if pos.y == 5 => water(6),
+        (0, 0 | 1) if (2..=10).contains(&pos.y) => water(4),
+        (1, 0) if (2..=5).contains(&pos.y) => water(lumps(pos)),
+        (0..4, 0..4) if pos.y == 1 => water(5),
+        _ => None,
+    };
+    assert_closed("a lower ledge", &lower, bounds);
+    // Past water on a ledge it's against, further down.
+    let past = |pos: IVec3| match pos.x {
+        _ if !around(pos) || !(0..2).contains(&pos.z) => None,
+        ..0 if pos.y < 5 => STONE,
+        ..0 if pos.y == 5 => water(4),
+        ..0 if pos.y == 9 => STONE,
+        ..0 if pos.y == 10 => water(4),
+        0 if (0..=10).contains(&pos.y) => water(lumps(pos)),
+        _ => None,
+    };
+    assert_closed("a ledge it passes", &past, bounds);
+    // Down a stair of steps a voxel long, between nothing.
+    let stair = |pos: IVec3| {
+        let step = 9 - 2 * pos.z;
+        match pos.x {
+            _ if !around(pos) || !(0..4).contains(&pos.z) => None,
+            0 | 1 if pos.y < step => STONE,
+            0 | 1 if pos.y <= step + 2 => water(4),
+            _ => None,
+        }
+    };
+    assert_closed("a stair", &stair, bounds);
+    // Columns beside each other, and round a bend, with nothing to keep to.
+    let columns = |pos: IVec3| match (pos.x, pos.z) {
+        _ if !around(pos) => None,
+        _ if pos.y == 0 => STONE,
+        (0, 0) | (0, 1) | (1, 1) if pos.y > 1 => water(lumps(pos)),
+        (-1..4, -1..4) if pos.y == 1 => water(5),
+        _ => None,
+    };
+    assert_closed("columns", &columns, (bounds.0, bounds.1.with_y(11)));
 }
 
 /// A fall of opaque fluid leaves most of its voxels open, though the world

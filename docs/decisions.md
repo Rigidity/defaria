@@ -4540,27 +4540,31 @@ the pool's corners around it to a full block too.
 
 **Decision.** The user chose how it looks, from pictures of a thin sheet, a
 narrow stream and what it was: as wide as the ledge and as thick as what's
-falling, and only that much to swim in, so a waterfall can't be climbed.
+falling. A waterfall can't be climbed: only standing fluid holds a player
+up or slows them, so one falls past the water to what it lands in, and
+that's what breaks the fall.
 The world keeps no more than it did. `world::fluid_fall` works the shape
 out from the voxels around: fluid falls where the voxel below has room for
 it, its thickness is the step it's drawn at, and it keeps to the side it
 came over, which is found by following the column up. Falls that meet
 share their corners, so the sheet runs on without steps though what falls
-comes in lumps. Drawing, swimming, the fog and what burns all read it.
+comes in lumps. Drawing, the fog and what burns all read it.
 Fluid pouring in from opposite sides fills the voxel, and goes on down as a
-column in its middle, as does fluid with nothing to keep to.
+column in its middle, as does fluid with nothing to keep to. A single
+voxel of it falling alone fills its voxel too.
 
 A fall's corners are packed in the vertex's height, in the values no
-height uses: sixteenths of a block across and forty-eighths up.
+height uses: sixteenths of a block across, and up it in 192nds, which
+the averages that a surface's corners are at come out even in.
 
 **What's wrong with it.**
 
-- A fall is followed up 64 blocks (`REACH`). Further below its ledge it
-  keeps to the wall behind it instead, which is the same thing but down
-  an overhang, where it turns into a column there.
+- A fall is followed up 64 blocks (`REACH`) past its chunk's top. Further
+  below its ledge it keeps to the wall behind it instead, which is the
+  same thing but down an overhang, where it turns into a column there.
 - A chunk is meshed again when what's in it or beside it changes, so a
-  fall that starts coming over another side of its ledge, two chunks up
-  or more, keeps its shape further down until what falls there changes.
+  fall whose ledge changes or loads later, two chunks up or more, keeps
+  its shape further down until what falls there changes.
 - What falls changes thickness as it goes, a step at a time, so more of
   the chunk's faces change than when it filled the voxel.
 - Aiming (a bucket's, say) still takes the whole voxel, up to the height

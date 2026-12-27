@@ -10,10 +10,11 @@
 
 use bevy::prelude::*;
 
-use super::{Chunk, FLUID_STEPS, FluidTop, fluid_surface};
+use super::{CHUNK_SIZE, Chunk, FLUID_STEPS, FluidTop, fluid_surface};
 use crate::content::{BlockState, Content, FULL_FLUID};
 
-/// How far up a fall is followed to where it came over a ledge. One further
+/// How far up a fall is followed to where it came over a ledge, from the top
+/// of the chunk it's in, so that all of a chunk's go by the same. One further
 /// down than this keeps to the wall behind it instead, if there is one.
 pub const REACH: i32 = 64;
 
@@ -49,9 +50,11 @@ const ROOM_LEFT: u16 = FLUID_STEPS - 3;
 const LIP_ROOM_LEFT: u16 = FLUID_STEPS / 2;
 
 /// How finely a fall's corners are placed in their voxel, across it and up
-/// it, so that a vertex can hold one (see the client's `packed`).
+/// it, so that a vertex can hold one (see the client's `packed`). Up it, a
+/// surface's corners are whole steps, being averages of up to four voxels in
+/// [`FLUID_STEPS`], so falls meet them exactly.
 pub const ACROSS_STEPS: u32 = 16;
-pub const UP_STEPS: u32 = 48;
+pub const UP_STEPS: u32 = 12 * FLUID_STEPS as u32;
 
 /// How fluid falls through a voxel, or into it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -64,6 +67,9 @@ pub struct Fall {
     /// The sides it has come over, here and above: a bit each, by
     /// [`SIDES`].
     sides: u8,
+    /// Those it comes over here first: their sheets begin at the ledge, even
+    /// under a fall from further up.
+    starts: u8,
 }
 
 /// How a [`Fall`] fills its voxel.
@@ -82,6 +88,11 @@ impl Fall {
     /// Whether it has a sheet against the side `side` of [`SIDES`].
     pub fn has_sheet(&self, side: usize) -> bool {
         self.shape == Shape::Sheets && self.sides & (1 << side) != 0
+    }
+
+    /// Whether its sheet against the side `side` begins here.
+    pub fn starts(&self, side: usize) -> bool {
+        self.starts & (1 << side) != 0
     }
 
     /// Whether what's behind it shows past it.
@@ -107,7 +118,7 @@ impl<F: Fn(IVec3) -> FallCell> Falls<F> {
     }
 
     /// Whether the fluid at `pos` falls into the voxel below.
-    fn falling(&self, pos: IVec3) -> bool {
+    pub fn falling(&self, pos: IVec3) -> bool {
         let here = (self.cell)(pos);
         if here.fluid != Some(self.kind) || here.room < FULL_FLUID {
             return false;
@@ -150,13 +161,18 @@ impl<F: Fn(IVec3) -> FallCell> Falls<F> {
         let falling = self.falling(pos);
         let above = above.filter(|above| above.falling);
         let sources = if falling { self.sources(pos) } else { 0 };
-        let mut sides = sources | above.map_or(0, |above| above.sides);
+        let before = above.map_or(0, |above| above.sides);
+        let mut sides = sources | before;
         if sides == 0 && above.is_none() {
-            // Cut off from its ledge, or too far below it: the wall beside
-            // it, unless there's one opposite too.
+            // Down a stair of steps a voxel long, each lands beside the
+            // next. Or it's cut off from its ledge, or too far below it: the
+            // wall beside it. Neither, if there's one opposite too.
+            let lands = |s: IVec3| self.passing(pos + s) && !self.falling(pos + s);
             let solid = |s: IVec3| (self.cell)(pos + s - IVec3::Y).room == 0;
-            if let Some(i) = (0..4).find(|&i| solid(SIDES[i]) && !solid(-SIDES[i])) {
-                sides = 1 << i;
+            let only =
+                |is: &dyn Fn(IVec3) -> bool| SIDES.iter().position(|&side| is(side) && !is(-side));
+            if let Some(side) = only(&lands).or_else(|| only(&solid)) {
+                sides = 1 << side;
             }
         }
         let from = if falling { pos } else { pos + IVec3::Y };
@@ -174,17 +190,25 @@ impl<F: Fn(IVec3) -> FallCell> Falls<F> {
             amount,
             shape,
             sides,
+            starts: sources & !before,
         })
     }
 
     /// The fall at `pos`, if there is one, following it up to where it
     /// began (see [`REACH`]).
     pub fn find(&self, pos: IVec3) -> Option<Fall> {
+        let size = CHUNK_SIZE as i32;
+        self.find_within(pos, (pos.y.div_euclid(size) + 1) * size)
+    }
+
+    /// The fall at `pos` as the chunk whose top is at `chunk_top` sees it
+    /// (see [`REACH`]).
+    pub fn find_within(&self, pos: IVec3, chunk_top: i32) -> Option<Fall> {
         if !self.passing(pos) {
             return None;
         }
         let mut top = pos;
-        while top.y - pos.y < REACH && self.passing(top + IVec3::Y) {
+        while top.y < chunk_top + REACH && self.passing(top + IVec3::Y) {
             top += IVec3::Y;
         }
         (pos.y..=top.y)
@@ -219,8 +243,15 @@ impl<F: Fn(IVec3) -> FallCell> Falls<F> {
         let around = SIDES.map(|side| column(pos + side));
         let falls = |at: IVec3| {
             let offset = at - pos;
-            let side = SIDES.iter().position(|&s| s == offset.with_y(0));
-            side.map_or(own, |side| around[side])[(offset.y + 1) as usize]
+            let column = match offset.with_y(0) {
+                IVec3::ZERO => own,
+                side => match SIDES.iter().position(|&s| s == side) {
+                    Some(side) => around[side],
+                    // Diagonally across, which only columns look at.
+                    None => return self.find(at),
+                },
+            };
+            column[(offset.y + 1) as usize]
         };
         let fall = own[1]?;
         let top = self.top(pos);
@@ -311,17 +342,24 @@ pub fn boxes(
 ) -> [Option<FallBox>; 2] {
     let snap = |v: f32, steps: u32| (v.clamp(0.0, 1.0) * steps as f32).round() / steps as f32;
     let shaped = |against: Option<usize>, across: &dyn Fn(usize, usize, usize) -> Vec2| {
+        let starts = against.is_some_and(|side| fall.starts(side));
         let corner = |x: usize, y: usize, z: usize| {
             let at = across(x, y, z);
             let height = match (y, fall.falling) {
                 // Under more of it, it goes on up.
-                (1, _) if covered => 1.0,
-                (1, _) => {
-                    // Over the ledge it dips, away from its side.
-                    let high = surface.corner(x, z);
-                    let dips = against.is_some_and(|side| [x, z][side / 2] != side % 2);
-                    if dips { high * 0.5 } else { high }
-                }
+                (1, _) if covered && !starts => 1.0,
+                // Over the ledge it dips, away from its side. Under another
+                // fall there's only the ledge's surface to go by.
+                (1, _) => match against {
+                    Some(side) if [x, z][side / 2] != side % 2 => {
+                        let mut from = [x, z];
+                        if covered {
+                            from[side / 2] = side % 2;
+                        }
+                        surface.corner(from[0], from[1]) * 0.5
+                    }
+                    _ => surface.corner(x, z),
+                },
                 (_, true) => 0.0,
                 // Down to what it lands in.
                 (_, false) => surface.at(at),
@@ -345,25 +383,36 @@ pub fn boxes(
             [Some(shaped(None, &across)), None]
         }
         Shape::Column => {
-            // In from each side it isn't joined to more of it on, by half
-            // of what a square of its amount leaves.
+            // In from each side by half of what a square of its amount
+            // leaves, evened out among those that meet at each corner. All
+            // the way out where there are more across the side, or one that
+            // fills its voxel, so that they join with no gaps between.
             let gap = |fall: Fall| (1.0 - fall.amount.sqrt()) / 2.0;
             let across = |x: usize, y: usize, z: usize| {
-                let next = falls(pos + IVec3::Y * (2 * y as i32 - 1));
-                let inset = |side: usize| {
-                    let joined = falls(pos + SIDES[side]).is_some_and(|f| f.shape != Shape::Sheets);
-                    match next.map(|next| (next.shape, next)) {
-                        _ if joined => 0.0,
-                        Some((Shape::Column, next)) => (gap(fall) + gap(next)) / 2.0,
-                        Some((Shape::Full, _)) => 0.0,
-                        _ => gap(fall),
+                let up = IVec3::Y * (2 * y as i32 - 1);
+                let beside = [SIDES[x], SIDES[2 + z]];
+                let column = |at: IVec3| falls(at).filter(|fall| fall.shape != Shape::Sheets);
+                let inset = |axis: usize| {
+                    let (out, along) = (beside[axis], beside[1 - axis]);
+                    let near = [pos, pos + up, pos + along, pos + along + up];
+                    if near.iter().any(|&at| column(at + out).is_some()) {
+                        return 0.0;
                     }
+                    let (mut sum, mut count) = (0.0, 0.0);
+                    for fall in near.into_iter().filter_map(column) {
+                        if fall.shape == Shape::Full {
+                            return 0.0;
+                        }
+                        sum += gap(fall);
+                        count += 1.0;
+                    }
+                    sum / count
                 };
-                let place = |low: usize, end: usize| match end {
-                    0 => inset(low),
-                    _ => 1.0 - inset(low + 1),
+                let place = |axis: usize, end: usize| match end {
+                    0 => inset(axis),
+                    _ => 1.0 - inset(axis),
                 };
-                Vec2::new(place(0, x), place(2, z))
+                Vec2::new(place(0, x), place(1, z))
             };
             [Some(shaped(None, &across)), None]
         }
@@ -574,18 +623,109 @@ mod tests {
         assert_eq!(shaft.height([0, 5, 0], 0.2, 0.5), 0.0);
     }
 
+    /// A sheet keeps to whichever side it came over, as thick there, and
+    /// dips away from it over the ledge.
+    #[test]
+    fn a_sheet_keeps_to_the_side_it_came_over() {
+        for (side, &from) in SIDES.iter().enumerate() {
+            let ledge = |y: i32| from.with_y(y).to_array();
+            let scene = Scene::default()
+                .stone(ledge(0), ledge(9))
+                .water(ledge(10), ledge(10), 4)
+                .water([0, 1, 0], [0, 10, 0], 4);
+            let fall = scene.falls().find(IVec3::new(0, 5, 0)).unwrap();
+            assert!((0..4).all(|s| fall.has_sheet(s) == (s == side)));
+            let near = Vec2::splat(0.5) + from.xz().as_vec2() * 0.3;
+            let past = Vec2::splat(0.5) + from.xz().as_vec2() * 0.2;
+            assert_eq!(scene.height([0, 5, 0], near.x, near.y), 1.0);
+            assert_eq!(scene.height([0, 5, 0], past.x, past.y), 0.0);
+            let lip = scene.boxes(IVec3::new(0, 10, 0))[0].corners;
+            for (x, z) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let against = [x, z][side / 2] == side % 2;
+                assert_eq!(lip[x][1][z].y, if against { 0.25 } else { 0.125 });
+            }
+        }
+    }
+
+    /// Down steps a voxel long each falls against the step it came off,
+    /// not the walls beside the stair.
+    #[test]
+    fn down_a_stair_it_keeps_to_the_steps() {
+        let mut scene =
+            Scene::default()
+                .stone([-1, 0, -9], [-1, 20, 9])
+                .water([0, 10, 0], [0, 10, 0], 4);
+        for z in 0..5 {
+            scene = scene.stone([0, 0, z], [0, 9 - 2 * z, z]);
+            scene = scene.water([0, 8 - 2 * z, z + 1], [0, 10 - 2 * z, z + 1], 4);
+        }
+        for z in 1..4 {
+            for y in [11 - 2 * z, 12 - 2 * z] {
+                let fall = scene.falls().find(IVec3::new(0, y, z)).unwrap();
+                assert!(fall.falling && fall.has_sheet(2), "{fall:?} at {y}, {z}");
+                assert!(!fall.has_sheet(0), "at {y}, {z}");
+            }
+        }
+    }
+
+    /// Water that joins a fall lower down begins at its own ledge, rather
+    /// than reaching up beside the fall.
+    #[test]
+    fn a_lower_ledge_begins_its_own_sheet() {
+        let scene = over_a_ledge(1)
+            .stone([0, 1, -9], [9, 5, -1])
+            .water([0, 6, -2], [0, 6, -1], 4);
+        let [Some(tall), Some(low)] = scene.falls().shape(IVec3::new(0, 6, 0)).unwrap().boxes
+        else {
+            panic!("two sheets");
+        };
+        assert_eq!(tall.corners[0][1][0].y, 1.0);
+        assert_eq!(low.against, Some(2));
+        assert_eq!(low.corners[1][1][0].y, 0.25);
+        assert!((low.corners[1][1][1].y - 0.125).abs() < 0.02);
+        assert_eq!(low.corners[1][0][1].y, 0.0);
+        let below = scene.boxes(IVec3::new(0, 5, 0));
+        assert!(below.iter().all(|sheet| sheet.corners[1][1][0].y == 1.0));
+    }
+
+    /// Columns side by side meet at their corners, though one's thicker,
+    /// and round a bend.
+    #[test]
+    fn columns_meet_at_their_corners() {
+        let shaft = |cells: &[([i32; 2], u16)]| {
+            let mut scene = Scene::default();
+            for &([x, z], step) in cells {
+                scene = scene.water([x, 0, z], [x, 200, z], step);
+            }
+            scene
+        };
+        let scene = shaft(&[([0, 0], 4), ([0, 1], 8), ([1, 1], 6)]);
+        let at = |x, z| scene.boxes(IVec3::new(x, 5, z))[0].corners;
+        assert_eq!(scene.shape([0, 5, 0]), Shape::Column);
+        for (x, y) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            assert_eq!(at(0, 0)[x][y][1].x, at(0, 1)[x][y][0].x);
+            assert_eq!(at(0, 1)[1][y][x].z, at(1, 1)[0][y][x].z);
+        }
+        assert_eq!(at(0, 1)[1][0][0].x, 1.0);
+        assert_eq!(at(0, 0)[1][0][1], Vec3::new(1.0, 0.0, 1.0), "at the bend");
+        assert!(at(0, 0)[1][0][0].x < 1.0);
+    }
+
     /// Down an overhang it stays under the ledge it came over, as far as
     /// it's followed up; past that it keeps to a wall if there's one.
     #[test]
     fn a_tall_fall_stays_in_line() {
-        let tall = REACH + 20;
+        let tall = REACH + CHUNK_SIZE as i32 + 20;
         let fall = Scene::default()
             .water([-1, tall, 0], [-1, tall, 0], 4)
             .water([0, 0, 0], [0, tall, 0], 4);
         let ledge = |scene: Scene| scene.stone([-9, tall - 1, 0], [-1, tall - 1, 0]);
         let overhang = ledge(fall);
         assert_eq!(overhang.shape([0, tall - REACH, 0]), Shape::Sheets);
-        assert_eq!(overhang.shape([0, 5, 0]), Shape::Column);
+        // All of the lowest chunk goes by the same.
+        for y in [5, CHUNK_SIZE as i32 - 1] {
+            assert_eq!(overhang.shape([0, y, 0]), Shape::Column);
+        }
         let cliff = overhang.stone([-9, 0, 0], [-1, tall - 1, 0]);
         for y in [1, 5, tall - REACH, tall - 1] {
             assert!(

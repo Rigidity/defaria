@@ -729,7 +729,8 @@ sea, which keeps what it gives and takes in, and stands lower or higher
 by that spread over its area. What spills
 over a ledge falls from it as a sheet against the side it came over, as
 wide as the ledge and as thick as what's falling, and that's as much of
-the voxel as there is to swim in or be burned by. Fluid only flows into the room
+the voxel as there is to be burned by. Only standing fluid slows a player
+and is swum in, so a fall can't be climbed. Fluid only flows into the room
 blocks leave (all of air's voxel, half a slab's) and into the same fluid:
 two different fluids that touch stop there, unless they react (see
 [Reactions](#reactions)).

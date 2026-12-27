@@ -56,7 +56,7 @@ use bevy::{
 use crate::meshing::{
     connect,
     model_faces::FaceIndex,
-    packed::{self, ATTRIBUTE_FLOW, ATTRIBUTE_PACKED},
+    packed::{self, ATTRIBUTE_FLOW, ATTRIBUTE_PACKED, Place},
     scroll,
 };
 use defaria_core::{
@@ -269,7 +269,7 @@ impl Neighborhood {
 
     /// The faces of the `fall` of `fluid` at `pos`, as thick as what falls
     /// (see [`fluid_fall`]): all round it, but where it meets the fall
-    /// beside it, above it or below it, or the fluid it lands in.
+    /// beside it, above it or below it, or fluid standing there.
     fn falling_faces(
         &self,
         content: &Content,
@@ -286,6 +286,7 @@ impl Neighborhood {
         let same = |at: IVec3| self.fluid(at) == Some(fluid);
         let find = |at: IVec3| self.falls.get(&at).copied().filter(|_| same(at));
         let boxes = fluid_fall::boxes(pos, fall, find, &top, covered);
+        let index_of = |pos: Vec3| pos.to_array().map(|c| (c > 0.5) as usize);
         for fluid_fall::FallBox { against, corners } in boxes.into_iter().flatten() {
             for (index, model) in state.faces.iter().enumerate() {
                 let (Some(side), Some(id)) = (model.cull, faces.id(fluid, index)) else {
@@ -293,14 +294,20 @@ impl Neighborhood {
                 };
                 let next = pos + side.normal();
                 let upright = side.normal().y == 0;
-                if !upright && (same(next) || !fall.falling) {
+                let there = find(next);
+                // Whether the fall there has all of this box where they meet.
+                let meets = there.is_none_or(|there| match against {
+                    Some(against) => there.has_sheet(against) || there.shape == Shape::Full,
+                    None => there.shape != Shape::Sheets,
+                });
+                if !upright && (same(next) && meets || side == Direction::Down && !fall.falling) {
                     continue;
                 }
-                let moved: Vec<Vec3> = model
+                let mut moved: Vec<Vec3> = model
                     .vertices
                     .iter()
                     .map(|v| {
-                        let [x, y, z] = v.pos.to_array().map(|c| (c > 0.5) as usize);
+                        let [x, y, z] = index_of(v.pos);
                         corners[x][y][z]
                     })
                     .collect();
@@ -308,20 +315,34 @@ impl Neighborhood {
                 let axis = axis_of(side.normal());
                 let edge = if side.normal()[axis] > 0 { 1.0 } else { 0.0 };
                 let flush = moved.iter().all(|v| (v[axis] - edge).abs() < 1e-3);
-                // As high as what's there: under more of the fluid, both are
-                // to the top of the voxel.
-                let level = !covered || same(next + IVec3::Y);
-                if upright && flush && level && same(next) {
-                    // It meets the fall there if that's as thick.
-                    let meets = find(next).is_none_or(|there| match against {
-                        Some(against) => there.has_sheet(against) || there.shape == Shape::Full,
-                        None => there.shape != Shape::Sheets,
-                    });
-                    if meets {
+                if upright && flush && same(next) {
+                    // To the top of the voxel, under more of the fluid, but
+                    // where it only comes over its ledge here.
+                    let tall = |at: IVec3, fall: Option<Fall>| {
+                        let starts = |fall: Fall| against.is_some_and(|side| fall.starts(side));
+                        same(at + IVec3::Y) && !fall.is_some_and(starts)
+                    };
+                    if meets && (tall(next, there) || !tall(pos, Some(fall))) {
                         continue;
                     }
+                    if there.is_none_or(|there| !there.falling) {
+                        // Only what's above the surface of what stands there.
+                        let beside = self.fluid_top(content, fluid, next);
+                        for (v, model) in moved.iter_mut().zip(&model.vertices) {
+                            if model.pos.y < 0.5 {
+                                let at = v.xz() - side.normal().xz().as_vec2();
+                                let [x, _, z] = index_of(model.pos);
+                                v.y = v.y.max(beside.at(at)).min(corners[x][1][z].y);
+                            }
+                        }
+                    }
                 }
-                if flush && self.hides(content, fluid, next, side) {
+                let hidden = if same(next) {
+                    content.hides(fluid, self.block(next), side)
+                } else {
+                    self.hides(content, fluid, next, side)
+                };
+                if flush && hidden {
                     continue;
                 }
                 let face = BakedFace {
@@ -352,10 +373,9 @@ impl Neighborhood {
                     Vec2::ZERO
                 };
                 let surface = FluidSurface {
-                    heights: vec![1.0; moved.len()],
                     flows: vec![flow; moved.len()],
                     flowing: upright,
-                    moved: Some(moved),
+                    places: moved.into_iter().map(Place::At).collect(),
                 };
                 let shading = self.shade_face(content, pos + front, &shaded, opaque);
                 for back in [false, true]
@@ -718,12 +738,11 @@ impl Neighborhood {
                 })
                 .collect();
             let surface = FluidSurface {
-                heights: model
+                places: model
                     .vertices
                     .iter()
-                    .map(|v| top.at_vertex(v.pos))
+                    .map(|v| Place::Height(top.at_vertex(v.pos)))
                     .collect(),
-                moved: None,
                 flowing: corners.iter().any(|flow| flow.length() > 1e-3),
                 flows: corners,
             };
@@ -1125,13 +1144,11 @@ fn either_way(normal: Vec3) -> Vec3 {
 }
 
 /// What a fluid face has that a block's doesn't, by its model's vertices:
-/// how high its top stands at each (see `FluidTop::at_vertex`), and its
-/// flow (see [`scroll`]).
+/// where each is (as high as the top stands there, see
+/// `FluidTop::at_vertex`, or on a fall, see [`fluid_fall`]), and its flow
+/// (see [`scroll`]).
 struct FluidSurface {
-    heights: Vec<f32>,
-    /// Where each vertex is in the voxel instead, on a fall (see
-    /// [`fluid_fall`]).
-    moved: Option<Vec<Vec3>>,
+    places: Vec<Place>,
     flows: Vec<Vec2>,
     /// Whether any corner flows.
     flowing: bool,
@@ -1203,10 +1220,7 @@ impl MeshBuilder {
                 flowing: surface.is_some_and(|surface| surface.flowing),
                 wrapped: surface.is_some(),
                 lit_from_front: shading.lit_from_front,
-                height: surface.map_or(0.0, |surface| surface.heights[index]),
-                moved: surface
-                    .and_then(|surface| surface.moved.as_ref())
-                    .map(|moved| moved[index]),
+                place: surface.map_or(Place::default(), |surface| surface.places[index]),
                 pieces,
                 light: light[index],
                 light_twist,

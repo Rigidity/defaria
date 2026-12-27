@@ -137,10 +137,10 @@ const FACE: vec3<u32> = vec3<u32>(3u, 0u, 16u);
 const HEIGHT: vec3<u32> = vec3<u32>(3u, 16u, 16u);
 const PIECES: vec3<u32> = vec3<u32>(3u, 16u, 12u);
 // A block's height in HEIGHT's steps.
-const HEIGHT_STEPS: f32 = 49152.0;
+const HEIGHT_STEPS: f32 = 6144.0;
 // The places a fall's corner can be: across a voxel, and steps up one.
 const ACROSS: u32 = 17u;
-const UP_STEPS: f32 = 48.0;
+const UP_STEPS: f32 = 192.0;
 
 fn field(words: vec4<u32>, at: vec3<u32>) -> u32 {
     return extractBits(words[at.x], at.y, at.z);

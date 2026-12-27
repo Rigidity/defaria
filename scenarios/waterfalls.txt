@@ -1,8 +1,8 @@
 # Falling water is a sheet as wide as the ledge and as thick as what falls:
 # off a one-wide lip and a five-wide one, from close up and from the side,
-# where they land, down steps, off a corner on both its faces, and into a
-# pit from all round. What's behind and beside each shows past it, and no
-# chunk's edge does.
+# where they land, down steps, off a corner on both its faces, into a pit
+# from all round, and down a stair between walls, facing the other way.
+# What's behind and beside each shows past it, and no chunk's edge does.
 # Run: cargo headless scenarios/waterfalls.txt
 mods test-mods                          # the engine's test content
 evaporation 0
@@ -33,11 +33,21 @@ fill 57 200 9 59 203 10 stone
 fill 60 200 14 68 204 22 stone
 fill 61 204 15 67 204 21 water
 fill 64 201 18 64 204 18 air
+# A stair of steps a block long down toward -X, between walls.
+fill 63 200 30 70 211 36 stone
+fill 68 209 31 69 211 35 air
+fill 68 209 31 69 209 35 water
+fill 67 211 31 67 211 35 air
+fill 66 206 31 66 211 35 air
+fill 65 204 31 65 211 35 air
+fill 64 202 31 64 211 35 air
+fill 63 200 31 63 211 35 air
 wait 40
 fill 19 214 17 19 215 17 air            # open the gates
 fill 29 214 17 33 215 17 air
 fill 47 214 19 49 215 20 air
 fill 57 206 4 59 206 4 air
+fill 67 208 31 67 210 35 air
 wait 200
 camera 38 213 45 0 -12
 wait 3
@@ -66,4 +76,8 @@ wait 1
 camera 64.5 207 22 0 -40
 wait 3
 screenshot target/scenarios/waterfalls/pit.png
+wait 1
+camera 58.5 209.5 29.5 -118 -32
+wait 3
+screenshot target/scenarios/waterfalls/stair.png
 wait 1
