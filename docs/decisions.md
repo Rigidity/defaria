@@ -4568,8 +4568,12 @@ the averages that a surface's corners are at come out even in.
   fall whose ledge changes or loads later, two chunks up or more, keeps
   its shape further down until what falls there changes.
 - What stands is told from a fall that fills its voxels by what's around
-  it: ground under it, or more of it behind. The middle of a fall three
-  voxels thick both ways looks like deep water, and can be swum up.
+  it: ground under it, or more of it behind. The inside of a fall two
+  voxels thick or more behind its faces looks like deep water, and can be
+  swum up.
+- What comes over a deep ledge comes in surges, which pile up a few blocks
+  deep where they land before they spread, and hold a player up that high
+  for a moment.
 - Two trickles that meet fill a voxel, thin as each is.
 - What falls changes thickness as it goes, a step at a time, so more of
   the chunk's faces change than when it filled the voxel.

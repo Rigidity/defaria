@@ -145,10 +145,11 @@ impl<F: Fn(IVec3) -> FallCell> Falls<F> {
     }
 
     /// Whether the fluid at `pos` stands there and can hold something up,
-    /// rather than falling on, however much of it: under more of it, with
-    /// nothing beside it, it's a fall that fills its voxels, unless there's
-    /// ground under it or it's the face of a deeper body of it, as in the
-    /// mouth of a gate.
+    /// rather than falling on, however much of it. Under more of it, that's
+    /// where there's ground under it, or deep water: none of it open beside
+    /// it, or the face of such, as in the mouth of a gate. The rest is a fall
+    /// that fills its voxels, and so is what only falls close in, in a corner
+    /// they both run down.
     pub fn stands(&self, pos: IVec3) -> bool {
         let covered = |at: IVec3| self.is(at) && self.is(at + IVec3::Y);
         let open = |at: IVec3| {
@@ -158,11 +159,18 @@ impl<F: Fn(IVec3) -> FallCell> Falls<F> {
             })
         };
         let grounded = |at: IVec3| (self.cell)(at - IVec3::Y).room == 0;
-        let deep = |at: IVec3| covered(at) && !self.falling(at) && !open(at);
+        let closed = |at: IVec3| covered(at) && !self.falling(at) && !open(at);
+        let deep = |at: IVec3| {
+            let beside = || SIDES.iter().map(|&side| at + side);
+            closed(at)
+                && (grounded(at)
+                    || beside().any(closed)
+                    || !beside().any(|there| covered(there) && open(there)))
+        };
         !self.falling(pos)
             && (!covered(pos)
-                || !open(pos)
                 || grounded(pos)
+                || deep(pos)
                 || SIDES.iter().any(|&side| deep(pos + side)))
     }
 
@@ -853,6 +861,35 @@ mod tests {
             assert!(!falls.stands(IVec3::new(0, y, 0)), "at {y}");
         }
         assert!(falls.stands(IVec3::new(0, 1, 0)));
+    }
+
+    /// Nor does one down an inside corner, closed in by the walls and by the
+    /// falls beside it over each; but water in a shaft as narrow does.
+    #[test]
+    fn a_fall_down_a_corner_stands_nowhere() {
+        let falls = Scene::default()
+            .stone([-3, 0, -3], [3, 0, 3])
+            .stone([-1, 1, -1], [-1, 9, 3])
+            .stone([-1, 1, -1], [3, 9, -1])
+            .water([0, 1, 0], [2, 1, 2], 6)
+            .water([0, 2, 0], [0, 9, 2], 15)
+            .water([0, 2, 0], [2, 9, 0], 15);
+        let falls = falls.falls();
+        for y in 3..9 {
+            for (x, z) in [(0, 0), (0, 1), (1, 0), (0, 2), (2, 0)] {
+                assert!(!falls.stands(IVec3::new(x, y, z)), "at {x}, {y}, {z}");
+            }
+        }
+        let shaft = Scene::default()
+            .stone([-1, 0, -1], [1, 0, 1])
+            .stone([-1, 1, -1], [-1, 9, 1])
+            .stone([1, 1, -1], [1, 9, 1])
+            .stone([0, 1, -1], [0, 9, -1])
+            .stone([0, 1, 1], [0, 9, 1])
+            .water([0, 1, 0], [0, 9, 0], FLUID_STEPS);
+        for y in 1..=9 {
+            assert!(shaft.falls().stands(IVec3::new(0, y, 0)), "at {y}");
+        }
     }
 
     /// Water standing in the mouth of a deep gate, with nothing beside it
