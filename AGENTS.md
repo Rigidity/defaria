@@ -842,8 +842,9 @@ relative path.
   `crates/defaria_core/src/durability.rs`: tools wearing out (a tool's
   `durability`, a copy's `ItemData::wear`) and being mended (a hand
   recipe's `repair`); `crates/defaria_server/src/durability.rs` wears
-  the tool in hand on each hit that does damage (`HitLanded`), and
-  breaks it.
+  the tool in hand on each hit that does damage (`HitLanded`); one worn
+  through is broken (`is_broken`), which mining takes for a bare hand
+  (`mining::wielded`).
   `crates/defaria_core/src/tool_heat.rs`: tools that heat up as they work,
   hit more often hot, and vent once they overheat, such as the drill (a
   tool's `heat`): how hot each of a player's is (`ToolHeats`), which both

@@ -172,6 +172,9 @@ pub fn wear_color(durability: Durability) -> Color {
 
 /// The tooltip's line for a tool that wears.
 pub fn durability_text(durability: Durability) -> String {
+    if durability.is_broken() {
+        return "Broken: mend it to use it again".to_owned();
+    }
     let (left, most) = durability.uses();
     format!("Durability: {left} of {most}")
 }
@@ -490,10 +493,14 @@ impl SlotRing {
     fn shown(self, content: &Content, slot: &ItemSlot) -> Option<(f32, Color)> {
         slot.item?;
         match self {
-            // Only once it's worn, as a new tool needs none.
+            // Only once it's worn, as a new tool needs none. Broken, it's
+            // red all round.
             Self::Wear => (slot.durability)
                 .filter(|durability| durability.is_worn())
-                .map(|worn| (worn.fraction(), wear_color(worn))),
+                .map(|worn| match worn.is_broken() {
+                    true => (1.0, wear_color(worn)),
+                    false => (worn.fraction(), wear_color(worn)),
+                }),
             Self::Number => {
                 shown_number(content, slot).map(|(bar, number)| (number / bar.max, bar.color))
             }
@@ -570,9 +577,12 @@ fn style_slots(
         // No item: nothing at all. An image node without an image draws a
         // white box, so it has to be see-through.
         let faded = slot.item.is_some() && (slot.dimmed || slot.faded);
+        let broken = slot.durability.is_some_and(Durability::is_broken);
         let tint = match (slot.item, faded) {
             (None, _) => Color::NONE,
             (Some(_), true) => Color::WHITE.with_alpha(FADED_ICON),
+            // A broken tool's is reddened.
+            (Some(_), false) if broken => Color::WHITE.mix(&theme.missing, 0.6),
             (Some(_), false) => Color::WHITE,
         };
         for &child in children {
@@ -925,6 +935,10 @@ mod ring_tests {
         let (healthy, worn) = (healthy.to_srgba(), worn.to_srgba());
         assert!(healthy.green > worn.green && worn.red > healthy.red);
         assert!(tooltip(&app).ends_with("\nDurability: 10 of 200"));
+        // Broken: all round, and said.
+        set(&mut app, 0);
+        assert_eq!(shown(&app).map(|(_, filled, _)| filled), Some(1.0));
+        assert!(tooltip(&app).ends_with("\nBroken: mend it to use it again"));
         // Not a tool any more: no ring, no line.
         app.world_mut()
             .get_mut::<ItemSlot>(slot)

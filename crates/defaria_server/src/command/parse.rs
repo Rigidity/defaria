@@ -54,6 +54,9 @@ pub enum ServerCommand {
     /// Keep the chunks within `radius` chunks (every way) of a place
     /// loaded and running, undrawn, for as long as the server runs.
     Loader { at: Vec3, radius: i32 },
+    /// Wear the tool in the player's hand by this many uses, or until it
+    /// breaks.
+    Wear(f32),
     /// Say the player's health, or set it (at none, they die).
     Health(Option<f32>),
     /// Say one of the player's stats (`health`, or a mod's, such as
@@ -129,7 +132,7 @@ structure <x0 y0 z0 x1 y1 z1> <mod> <name>, \
 pour <x y z> <fluid> <amount>, \
 put <x y z> <slot group or tank> <amount> <item or fluid>, \
 hotbar <slot 1-9> <item>, \
-give <item> <count> [<fluid> <amount>], \
+give <item> <count> [<fluid> <amount>], wear <uses>, \
 tp <x y z>, loader <x y z> <radius>, health [<amount>], stat <stat> [<amount>], quests, quest <quest>, clues, clue <clue>, \
 drop <x y z> <item> [<count>], \
 random-ticks <n>, evaporation <speed>, \
@@ -148,6 +151,7 @@ pub const NAMES: &[&str] = &[
     "put",
     "hotbar",
     "give",
+    "wear",
     "drop",
     "tp",
     "loader",
@@ -342,6 +346,14 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
                 ));
             }
             ServerCommand::Loader { at, radius }
+        }
+        "wear" => {
+            expect(1)?;
+            let uses: f32 = parse_number(args[0])?;
+            if !uses.is_finite() || uses < 0.0 {
+                return Err(format!("`{uses}` isn't a number of uses: {line}"));
+            }
+            ServerCommand::Wear(uses)
         }
         "health" => ServerCommand::Health(match args {
             [] => None,
@@ -626,6 +638,7 @@ mod tests {
                     count: 7,
                 },
             ),
+            ("wear 12.5", ServerCommand::Wear(12.5)),
             ("health", ServerCommand::Health(None)),
             ("quests", ServerCommand::Quests),
             (
@@ -753,6 +766,9 @@ mod tests {
             "drop 1 2 3 lamp 0",
             "drop 1 2 3 lamp many",
             "drop 1 2 1e30 lamp",
+            "wear",
+            "wear -1",
+            "wear lots",
             "health -1",
             "health 1 2",
             "health lots",

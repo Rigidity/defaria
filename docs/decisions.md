@@ -3,6 +3,29 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## A worn-out tool stays, broken, until it's mended (2026-12-27)
+
+**Context.** A tool that wore through was gone, with all that went into it.
+The designer asked that it stay, and be mended ("It should also not
+disappear, and instead be repairable even after broken").
+
+**Decision.** Broken is a tool whose wear is at its most
+(`durability::is_broken`), and nothing else is kept of it. So it's saved,
+sent, thrown and stored as any worn tool is, and any repair makes it work
+again. Mining takes a broken tool for a bare hand (`mining::wielded`): it
+does no damage to what needs a tool, wears no further, heats up no more and
+fells no trees, and the automatic switch passes it over. A hit it would
+have been good for says so (`Blocked::Broken`). Scripts are told of it
+(`broken` on a carried item) and still hear it break (`on_tool_broke`).
+
+**What's wrong with it.** The words, the red ring and the reddened icon that
+say it's broken are the engine's, the same for every tool.
+
+**What should replace it.** A picture of its own for a broken tool, in its
+item's file.
+
+**When to revisit.** With art for broken heads, or once weapons wear.
+
 ## Blocks keep what they hold as they're broken, in their item (2026-12-27)
 
 **Context.** Players asked to move a crate or a furnace without emptying it
@@ -5881,30 +5904,26 @@ so each copy is its own entry), saved in the player's file and sent
 with the inventory. Each hit of a survival player's that damages a
 block needing the tool wears the copy in hand by the tool's `wear`
 (`defaria_server::durability`, on `HitLanded`; until #478 it was each block
-mined, see "Mining is hits that leave damage"); at its durability it breaks and is gone, rather than
-staying as an unusable tool. The copy in hand is the one the hotbar slot names (`Hotbar::held`). A
+mined, see "Mining is hits that leave damage"); at its durability it breaks (and
+stays, since "A worn-out tool stays, broken, until it's mended"). The copy in hand is the one the hotbar slot names (`Hotbar::held`). A
 hand recipe with `repair` mends the most worn copy of the tools it
 matches by a `share` of its durability; the base game's take one block
 of a rock head's rock, or a stick of a wooden head's wood, for half. The
 tooltip says what's left, and a worn tool's slot shows a bar.
 
-**What's wrong with it.** Breaking loses the tool outright, where an
-unusable tool kept for repair would be gentler. Only
+**What's wrong with it.** Only
 mining wears a tool: a kept tool in a recipe (`keep`) doesn't, and a
 worn tool can't be used as one, since recipes only take items with no
 data of their own. Repairs are hand recipes only, so no machine mends
 tools yet, and a repair's cost doesn't scale with how worn the tool is.
 Nothing is shown or played when a tool breaks.
 
-**What should replace it.** If players find breaking too harsh, a
-broken state kept for repair. Hotbar slots naming one copy (also wanted
-for other unique items). Wear on kept recipe tools, and repairs in
+**What should replace it.** Wear on kept recipe tools, and repairs in
 machines, when automation reaches tools. A notice or sound on breaking,
 with sounds.
 
-**When to revisit.** With weapons and combat (hits wearing weapons), with
-machines that make or mend tools, or when playtests say breaking is too
-harsh.
+**When to revisit.** With weapons and combat (hits wearing weapons), or with
+machines that make or mend tools.
 
 ## Recipes are known from what a player has carried (2026-12-01)
 

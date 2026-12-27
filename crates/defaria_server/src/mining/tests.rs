@@ -1037,6 +1037,43 @@ fn the_copy_in_hand_is_the_one_that_wears() {
     assert_eq!(wears(&app), [WEAR_PER_USE]);
 }
 
+/// A broken pickaxe does nothing to stone, says it's broken and wears no
+/// more; it isn't switched to while another works, and is switched from. On
+/// what needs no tool it's as good as a hand.
+#[test]
+fn a_broken_tool_is_a_bare_hand() {
+    let mut app = app();
+    app.add_plugins(crate::durability::DurabilityPlugin);
+    let pickaxe = tool("pickaxe", "iron");
+    let most = defaria_core::durability::most(fixture(), pickaxe).unwrap();
+    carry(&mut app, &[pickaxe]);
+    let player = local(&mut app);
+    let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+    let copy = inventory.entries()[0].data.copy.unwrap();
+    inventory.copy_mut(copy).unwrap().data.wear = most;
+    let broken = inventory.entries()[0].clone();
+    (app.world_mut().get_mut::<Hotbar>(player).unwrap()).bind(0, &broken);
+    whys(&mut app);
+    set(&mut app, STONE, block("stone"));
+    click(&mut app, EVERY);
+    assert_eq!(whys(&mut app), [Why::Broken]);
+    let worn = |app: &App| {
+        let inventory = app.world().get::<Inventory>(player).unwrap();
+        inventory.copy(copy).unwrap().data.wear
+    };
+    assert_eq!(worn(&app), most);
+
+    // Another that works is switched to, whichever comes first.
+    let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+    assert!(inventory.add(fixture(), ItemStack::one(pickaxe)).is_none());
+    let whole = inventory.latest(pickaxe).unwrap().clone();
+    (app.world_mut().get_mut::<Hotbar>(player).unwrap()).bind(3, &whole);
+    click(&mut app, EVERY);
+    assert_eq!(in_hand(&mut app), 3);
+    assert!(whys(&mut app).is_empty());
+    assert_eq!(worn(&app), most);
+}
+
 /// Holding on from dirt into stone switches without another click, in the
 /// same number of hits as clicking.
 #[test]
@@ -1749,9 +1786,18 @@ mod trees {
                 assert!(!at(&mut app, STONE).is_air());
                 click(&mut app, EVERY);
                 assert!(at(&mut app, STONE + IVec3::Y).is_air());
-                assert_eq!(count(&mut app, axe), 0);
+                // Broken, and still theirs.
+                assert_eq!(count(&mut app, axe), 1);
+                assert!(broken(&mut app, &content, axe));
             }
         }
+    }
+
+    /// Whether the one `tool` the player has is worn through.
+    fn broken(app: &mut App, content: &Content, tool: ItemState) -> bool {
+        let player = local(app);
+        let inventory = app.world().get::<Inventory>(player).unwrap();
+        durability::is_broken(content, inventory.latest(tool).unwrap())
     }
 
     fn sneak(app: &mut App, yes: bool) {
@@ -1984,7 +2030,7 @@ mod trees {
 
     /// Hits the second log up of a tree of 6 felled by `felling`'s rules,
     /// `hits` times, with an axe that has `uses` of 9 left: which logs
-    /// stand, what the hits wore the axe and whether it's still there.
+    /// stand, what the hits wore the axe and whether it still works.
     fn chop(felling: &str, sneaking: bool, uses: f32, hits: usize) -> (Vec<i32>, u32, bool) {
         chop_with(1.0, felling, sneaking, uses, hits)
     }
@@ -2015,7 +2061,7 @@ mod trees {
             .filter(|&y| !at(&mut app, STONE + IVec3::Y * y).is_air())
             .collect();
         let worn = wear(&mut app).iter().sum();
-        (standing, worn, count(&mut app, axe) == 1)
+        (standing, worn, !broken(&mut app, &content, axe))
     }
 
     /// What stands once only the log hit is cut.

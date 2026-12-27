@@ -21,6 +21,8 @@
 //!   `switch_tools` setting).
 //! - A tool may heat up as it works, hit more often once it's hot, and do
 //!   nothing while it vents, having overheated ([`tool_heat`]).
+//! - A tool that's worn through ([`durability`]) does no more than a bare
+//!   hand ([`wielded`]), and is never switched to.
 //! - Creative players break any block at once, with or without a tool: a
 //!   click breaks the target, and holding on breaks the next every
 //!   [`CREATIVE_REPEAT`].
@@ -34,6 +36,7 @@
 //! [`mending`]: crate::mending
 //! [`State::tool`]: crate::content::State::tool
 //! [`tool_heat`]: crate::tool_heat
+//! [`durability`]: crate::durability
 
 use bevy::prelude::*;
 
@@ -41,8 +44,8 @@ use crate::{
     block_edit::{Hit, crosshair_target},
     content::{BlockState, Content, ItemState},
     game_mode::GameMode,
-    hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, held_item},
-    inventory::Inventory,
+    hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, held},
+    inventory::{Inventory, model::Held},
     tool_heat::{ToolHeats, pace},
     world::Voxels,
 };
@@ -78,6 +81,8 @@ pub enum Blocked {
     Kind,
     /// It needs a higher level of the kind of tool in hand.
     Level,
+    /// The tool in hand would do, but it's broken.
+    Broken,
     /// It can't be mined at all (`mineable: false`): a gravestone, which
     /// goes once it's emptied and would lose what it holds.
     Never,
@@ -138,6 +143,35 @@ pub fn hit_damage(
     })
 }
 
+/// The item a player mines with, of what's `held`: that, or nothing if it's
+/// a [broken](crate::durability::is_broken) tool.
+pub fn wielded(
+    content: &Content,
+    inventory: Option<&Inventory>,
+    held: Option<Held>,
+) -> Option<ItemState> {
+    let held = held?;
+    let stack = inventory.and_then(|inventory| inventory.copy(held.copy?));
+    let broken = stack.is_some_and(|stack| crate::durability::is_broken(content, stack));
+    (!broken).then_some(held.item)
+}
+
+/// Why a hit on `state` that [`hit_rule`] stopped, for `blocked`, did
+/// nothing, with `held` in hand and [`wielded`] mined with: that the tool's
+/// broken, if it would have done otherwise.
+pub fn why_blocked(
+    content: &Content,
+    state: BlockState,
+    held: Option<ItemState>,
+    wielded: Option<ItemState>,
+    blocked: Blocked,
+) -> Blocked {
+    match held != wielded && hit_rule(content, state, held).is_ok() {
+        true => Blocked::Broken,
+        false => blocked,
+    }
+}
+
 /// The hotbar slot to switch to for a hit on `state`: the first whose item
 /// can damage it, if what's in hand can't ([`hit_rule`]) and any can. One
 /// that's venting (by `heats`) hits nothing until it's done, so it's only
@@ -150,7 +184,10 @@ pub fn tool_slot(
     inventory: &Inventory,
     heats: Option<&ToolHeats>,
 ) -> Option<ActiveSlot> {
-    let item = |slot| held_item(hotbar, slot, Some(inventory), GameMode::Survival);
+    let item = |slot| {
+        let held = held(hotbar, slot, Some(inventory), GameMode::Survival);
+        wielded(content, Some(inventory), held)
+    };
     let works = |slot: &ActiveSlot| hit_rule(content, state, item(*slot)).is_ok();
     if works(&active) {
         return None;

@@ -46,10 +46,10 @@ use crate::{fly_camera::EyeView, lighting::lit_color, voxel_material::BlockTiles
 use defaria_core::{
     content::{Content, ItemState},
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar, held_item, item_light},
+    hotbar::{ActiveSlot, Hotbar, held, held_item, item_light},
     inventory::Inventory,
     light::{ChunkLight, Light, SKY, SkyLight},
-    mining::Mining,
+    mining::{Mining, wielded},
     player::LocalPlayer,
     tool_heat::{ToolHeats, pace},
     use_action::HoldingUse,
@@ -392,7 +392,12 @@ fn start_swings(
     let mut shakes = None;
     if now.strikes(time.delta_secs(), creative) {
         let mode = mode.copied().unwrap_or_default();
-        let item = hotbar.and_then(|(hotbar, active)| held_item(hotbar, *active, inventory, mode));
+        let held = hotbar.and_then(|(hotbar, active)| held(hotbar, *active, inventory, mode));
+        // A broken tool swings as a bare hand does.
+        let item = match creative {
+            true => held.map(|held| held.item),
+            false => wielded(&content, inventory, held),
+        };
         let steady = (item.and_then(|item| content.tool(item))).is_some_and(|tool| tool.steady);
         match pace(&content, item, heats, creative) {
             None => now.waits(),

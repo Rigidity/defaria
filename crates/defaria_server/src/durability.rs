@@ -1,15 +1,17 @@
 //! Tools wearing out as players mine with them (see
 //! `defaria_core::durability` for the rules): each hit that damages a
 //! block needing the tool in a survival player's hand wears it
-//! ([`HitLanded`]), and one worn through breaks.
+//! ([`HitLanded`]), and one worn through breaks, and stays broken until
+//! it's repaired.
 
 use bevy::prelude::*;
 
 use crate::mining::HitLanded;
 use defaria_core::{
     content::{Content, GameSound, ItemState},
-    durability::{Wore, most, wear},
+    durability::{Wore, durability, most, wear, wear_units},
     effect::SoundAt,
+    hotbar::{ActiveSlot, Hotbar},
     inventory::Inventory,
     mining::MiningSystems,
     physics::Body,
@@ -35,7 +37,7 @@ impl Plugin for DurabilityPlugin {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DurabilitySystems;
 
-/// A player's tool wore through and is gone.
+/// A player's tool wore through: it's broken.
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolBroke {
     pub player: Entity,
@@ -91,19 +93,54 @@ fn wear_tools(
     }
 }
 
+/// Wears the tool in `player`'s hand by `uses`, as hits do: the `wear`
+/// command. What to answer.
+pub fn wear_in_hand(world: &mut World, player: Entity, uses: f32) -> Result<String, String> {
+    world.resource_scope(|world, content: Mut<Content>| {
+        let mut players = world.query::<(&Hotbar, &ActiveSlot, &mut Inventory)>();
+        let Ok((hotbar, &active, mut inventory)) = players.get_mut(world, player) else {
+            return Err("there's no player to wear a tool of".into());
+        };
+        let held = hotbar.held(active, &inventory);
+        let worn = held.filter(|stack| most(&content, stack.item).is_some());
+        let copy = worn.and_then(|stack| stack.data.copy);
+        let copy = copy.ok_or("what's in hand doesn't wear")?;
+        wear(&content, &mut inventory, copy, wear_units(uses));
+        let stack = inventory.copy(copy).ok_or("the tool's gone")?;
+        let (left, most) = durability(&content, stack).map_or((0, 0), |left| left.uses());
+        Ok(format!("{left} of {most} uses left"))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use defaria_core::{
-        content::fixture,
-        durability::WEAR_PER_USE,
-        hotbar::{ActiveSlot, Hotbar},
-        inventory::ItemStack,
-    };
+    use defaria_core::{content::fixture, durability::WEAR_PER_USE, inventory::ItemStack};
+
+    /// The `wear` command wears what's in hand, no further than broken.
+    #[test]
+    fn the_wear_command_wears_whats_in_hand() {
+        let content = fixture();
+        let pickaxe = content.default_item("fixture:pickaxe").unwrap();
+        let mut world = World::new();
+        world.insert_resource(content.clone());
+        let mut inventory = Inventory::new();
+        inventory.add(content, ItemStack::one(pickaxe));
+        let mut hotbar = Hotbar::default();
+        hotbar.bind(0, &inventory.entries()[0]);
+        let player = world.spawn((hotbar, ActiveSlot(0), inventory)).id();
+        let whole = most(content, pickaxe).unwrap() / WEAR_PER_USE;
+        let says = wear_in_hand(&mut world, player, 1.5).unwrap();
+        assert_eq!(says, format!("{} of {whole} uses left", whole - 1));
+        let says = wear_in_hand(&mut world, player, 1e9).unwrap();
+        assert_eq!(says, format!("0 of {whole} uses left"));
+        world.entity_mut(player).insert(ActiveSlot(1));
+        assert!(wear_in_hand(&mut world, player, 1.0).is_err());
+    }
 
     /// Hits with a stone pickaxe in survival until it's worn out: it wears
-    /// by what each hit costs and is gone with the last. (Creative hits
-    /// send no [`HitLanded`]: see `mining`.)
+    /// by what each hit costs, breaks with the last, once, and stays.
+    /// (Creative hits send no [`HitLanded`]: see `mining`.)
     #[test]
     fn hits_wear_the_tool_in_hand_until_it_breaks() {
         let content = fixture();
@@ -147,8 +184,10 @@ mod tests {
         assert_eq!(most, 390 * WEAR_PER_USE);
         hit(&mut app, most - WEAR_PER_USE * 5 / 4 - 1);
         assert_eq!(wear_of(&app), Some(most - 1));
-        hit(&mut app, 1);
-        assert_eq!(wear_of(&app), None);
+        for _ in 0..3 {
+            hit(&mut app, WEAR_PER_USE);
+            assert_eq!(wear_of(&app), Some(most));
+        }
         let broke: Vec<ToolBroke> = app
             .world_mut()
             .resource_mut::<Messages<ToolBroke>>()

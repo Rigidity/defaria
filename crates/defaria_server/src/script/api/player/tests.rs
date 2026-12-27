@@ -140,6 +140,7 @@ function on_use(block, player)
     local held = player.item
     storage.held = if held then held.id else "nothing"
     storage.count = if held then held.count else -1
+    storage.broken = held ~= nil and held.broken == true
     player:change_stat("health", 20)
     player:change_stat("fixture:hunger", -25)
     player:learn("fixture:split_planks")
@@ -695,6 +696,7 @@ fn scripts_care_for_a_player() {
         assert!(!failed);
         assert_eq!(stored(&app, "held"), Plain::Text("fixture:pickaxe".into()));
         assert_eq!(stored(&app, "count"), Plain::Int(1));
+        assert_eq!(stored(&app, "broken"), Plain::Bool(false));
         assert_eq!(stored(&app, "done"), Plain::Bool(true));
         assert_eq!(stored(&app, "raining"), Plain::Bool(true));
         assert_eq!(stored(&app, "rain"), Plain::Float(0.5));
@@ -733,8 +735,8 @@ fn scripts_care_for_a_player() {
 }
 
 /// Losing health to a script is being hurt, and dying of it; wearing a
-/// tool past its durability breaks it, saying so. Nothing's in hand, and
-/// nothing to wear, once it has.
+/// tool past its durability breaks it, saying so once. It's still in hand,
+/// broken.
 #[test]
 fn scripts_hurt_a_player_and_break_their_tool() {
     let (mut app, ada, _client) = app();
@@ -749,7 +751,8 @@ fn scripts_hurt_a_player_and_break_their_tool() {
     let health = |app: &App| app.world().get::<Stats>(ada).unwrap().health();
     use_block(&mut app, "test:harmer");
     assert_eq!(health(&app), MAX_HEALTH - 30.0);
-    assert_eq!(wear_of(&app, ada, pickaxe), None);
+    let most = defaria_core::durability::most(content(), pickaxe);
+    assert_eq!(wear_of(&app, ada, pickaxe), most);
     let broke = ToolBroke {
         player: ada,
         item: pickaxe,
@@ -757,7 +760,8 @@ fn scripts_hurt_a_player_and_break_their_tool() {
     assert_eq!(app.world().resource::<Broke>().0, [broke]);
     app.insert_resource(defaria_core::weather::Weather::default());
     use_block(&mut app, "test:carer");
-    assert_eq!(stored(&app, "held"), Plain::Text("nothing".into()));
+    assert_eq!(stored(&app, "held"), Plain::Text("fixture:pickaxe".into()));
+    assert_eq!(stored(&app, "broken"), Plain::Bool(true));
     assert_eq!(app.world().resource::<Broke>().0.len(), 1);
 
     for _ in 0..4 {
