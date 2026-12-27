@@ -493,6 +493,21 @@ fn a_recipe_a_tick_long_catches_up_in_full() {
     }
 }
 
+/// At 5% speed the press works just as its 1 W supply delivers a joule.
+/// Resume on that tick, with no energy left from the previous second.
+#[test]
+fn catch_up_shares_the_clock_phase_between_power_and_work() {
+    let mut press = Loose::new("test:press");
+    press.put("input", item("test:blank"), 1);
+    press.energy.as_mut().unwrap().generate = 1;
+    let mut parts = press.alone();
+    parts.speed = MachineSpeed::of(0.05).unwrap();
+    parts.first_tick = 19;
+    run_alone(content(), 20, parts, &mut 0);
+    assert_eq!(press.count("output"), 1);
+    assert_eq!(press.energy.unwrap().stored, 0);
+}
+
 /// Leaving out what can't matter changes nothing: machines of every kind,
 /// holding anything and with rates down to a joule a second, end just as
 /// they do run in full on every tick.

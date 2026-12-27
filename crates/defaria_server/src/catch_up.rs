@@ -343,7 +343,8 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
         }
         (last, worked) = (now, false);
         ran += 1;
-        let work = speed.ticks(first_tick.wrapping_add(tick));
+        let tick = first_tick.wrapping_add(tick);
+        let work = speed.ticks(tick);
         if let (Some(burns), Some(burning), Some(slots), Some(buffer)) = (
             burns,
             burning.as_deref_mut(),
