@@ -531,7 +531,7 @@ mod tests {
         // Change only the caves. Older generators also change the relief,
         // and trees reaching over a mouth can change the tile's height band.
         let mut planet = super::super::tests::caved();
-        planet.trees.clear();
+        planet.trees = None;
         let seed = TerrainSettings::default().seed;
         let terrain = Terrain::new(seed, &planet);
         planet.shape.land_mut().unwrap().caves = None;

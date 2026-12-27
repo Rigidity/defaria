@@ -70,3 +70,8 @@ settle
 wait 5
 screenshot target/scenarios/first-planet/black-sand.png
 wait 1
+camera 505 23 39 55 -38
+settle
+wait 5
+screenshot target/scenarios/first-planet/valley-coast.png
+wait 1
