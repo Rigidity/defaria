@@ -1,7 +1,5 @@
-// PLACEHOLDER: as it's drawn on the drill, until it has a picture of its
-// own.
 {
   layers: [
-    { image: "items/drill_bit", material: "$metal" },
+    { image: "items/loose_drill_bit", material: "$metal" },
   ],
 }
