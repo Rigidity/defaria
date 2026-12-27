@@ -756,7 +756,7 @@ pub fn working_text(
     fire: Option<&Burning>,
     speed: Option<MachineSpeed>,
 ) -> String {
-    if progress.status == RecipeStatus::Running {
+    if progress.status == RecipeStatus::Running || speed.is_some_and(MachineSpeed::is_stopped) {
         return progress_text(progress, speed);
     }
     let machine = content.machine(state);

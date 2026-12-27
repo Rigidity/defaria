@@ -442,7 +442,8 @@ fn machine_lines(
     // Short of power, and why.
     let role = power_role(content, machine);
     let power = of.power.unwrap_or_default();
-    let uses = role == Some(PowerRole::Uses);
+    let paused = of.speed.is_some_and(|speed| speed.is_stopped());
+    let uses = role == Some(PowerRole::Uses) && !paused;
     let short = uses && power.supply != Supply::Enough;
     // One that makes its own doesn't need a line.
     let makes_its_own = machine.burns.is_some()
@@ -482,10 +483,10 @@ fn machine_lines(
 
     if let Some(progress) = &of.progress {
         let waits = progress.status == RecipeStatus::NoEnergy && unjoined;
-        if working {
+        if working || paused {
             lines.push(Line::Meter {
                 name: "Progress".into(),
-                value: if progress.recipe.is_some() {
+                value: if progress.recipe.is_some() || paused {
                     progress_text(progress, of.speed)
                 } else {
                     "Not started".into()

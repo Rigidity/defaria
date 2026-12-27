@@ -330,6 +330,21 @@ fn furnace(status: RecipeStatus, line: Option<PowerLine>, power: Option<MachineP
     })
 }
 
+#[test]
+fn a_paused_furnace_shows_its_progress_even_after_a_power_cut() {
+    let mut of = furnace(RecipeStatus::NoEnergy, None, None);
+    let Doing::Machine(machine) = &mut of.doing else {
+        unreachable!()
+    };
+    machine.speed = defaria_core::machine::MachineSpeed::of(0.0);
+    let lines = words("electric_furnace", of);
+    assert!(
+        lines.iter().any(|line| line.contains("Paused at 25%")),
+        "{lines:?}"
+    );
+    assert!(!lines.iter().any(|line| line.contains("Needs energy")));
+}
+
 /// A machine that's short says why, and not twice, and the same whether
 /// or not it can pay for this very tick; one with enough says what it's
 /// working on.
