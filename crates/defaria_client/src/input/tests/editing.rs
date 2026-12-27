@@ -631,7 +631,7 @@ fn blocks_you_walk_through_go_in_the_space_youre_in() {
     assert_eq!(place("test:plate", "test:wall", low), [plate, air]);
     let water = (BlockState::AIR, FULL_FLUID);
     assert_eq!(place("fixture:water", "test:wall", low), [water, air]);
-    for id in ["test:plate", "test:vine", "test:wall", "fixture:water"] {
+    for id in ["test:plate", "test:vine", "fixture:stone", "fixture:water"] {
         assert!(content.default_item(id).is_some(), "{id}");
         assert_eq!(place(id, "test:wall", level), [air, air], "{id}");
     }
