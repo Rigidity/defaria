@@ -2772,13 +2772,25 @@ mod tests {
         let rocks = terrain.rocks(IVec2::splat(-512), IVec2::splat(511));
         let kinds = terrain.outcrops.rocks();
         let regions = &base.planet().unwrap().biomes.as_ref().unwrap().list;
-        for id in ["defaria:rock_arch", "defaria:fossil_stump"] {
-            assert!(
-                kinds.iter().any(|k| k.rock.id == id
-                    && k.biome
-                        .is_some_and(|b| regions[b as usize].id == "defaria:ancient_valleys")),
-                "{id}"
-            );
+        use content::schema::RockFormDef;
+        for (id, form, block) in [
+            ("defaria:rock_arch", RockFormDef::Arch, "defaria:stone"),
+            (
+                "defaria:fossil_stump",
+                RockFormDef::Column,
+                "defaria:petrified_wood",
+            ),
+        ] {
+            let kind = kinds
+                .iter()
+                .find(|k| {
+                    k.rock.id == id
+                        && k.biome
+                            .is_some_and(|b| regions[b as usize].id == "defaria:ancient_valleys")
+                })
+                .unwrap();
+            assert_eq!(kind.rock.form, form);
+            assert_eq!(kind.rock.block, base.default_state(block).unwrap());
         }
         let mut of_kind = vec![0; kinds.len()];
         for rock in &rocks {
