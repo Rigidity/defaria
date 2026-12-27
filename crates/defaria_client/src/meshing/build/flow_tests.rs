@@ -695,6 +695,20 @@ fn falls_have_no_gaps() {
         _ => None,
     };
     assert_closed("a lower ledge", &lower, bounds);
+    // Over one side and past a ledge on the other, with one beside it that
+    // comes only over the lower ledge.
+    let across = |pos: IVec3| match (pos.x, pos.z) {
+        _ if !around(pos) || !(0..2).contains(&pos.z) => None,
+        _ if pos.y == 0 => STONE,
+        (..0, _) if pos.y < 10 => STONE,
+        (..0, 0) if pos.y == 10 => water(4),
+        (1.., _) if pos.y < 5 => STONE,
+        (1.., _) if pos.y == 5 => water(8),
+        (0, 0) if (1..=10).contains(&pos.y) => water(lumps(pos)),
+        (0, 1) if (1..=5).contains(&pos.y) => water(2),
+        _ => None,
+    };
+    assert_closed("joined from across", &across, bounds);
     // Past water on a ledge it's against, further down.
     let past = |pos: IVec3| match pos.x {
         _ if !around(pos) || !(0..2).contains(&pos.z) => None,

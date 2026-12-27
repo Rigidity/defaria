@@ -191,7 +191,7 @@ impl Neighborhood {
             for x in -1..=size {
                 let pos = IVec3::new(x, size, z);
                 if let Some(kind) = self.fluid(pos)
-                    && let Some(fall) = (Falls { kind, cell }).find(pos)
+                    && let Some(fall) = (Falls { kind, cell }).find_within(pos, size)
                 {
                     self.falls.insert(pos, fall);
                 }

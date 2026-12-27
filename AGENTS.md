@@ -991,7 +991,7 @@ relative path.
   counted. `crates/defaria_core/src/fluid.rs` is what both sides see of
   it: `FluidView`, what the player swims in, and `FluidAmount`.
   `crates/defaria_core/src/world/fluid_fall.rs` is the shape of falling
-  fluid, a sheet as thick as what falls, which is drawn, swum in and
+  fluid, a sheet as thick as what falls, which is drawn and
   burned by alike.
   `crates/defaria_server/src/fluid/quiet.rs` redraws (and resends) a chunk
   once the flow in it has gone quiet, and

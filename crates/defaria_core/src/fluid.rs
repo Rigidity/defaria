@@ -124,12 +124,12 @@ impl<'w, 's> FluidView<'w, 's> {
     }
 
     /// The fluid standing in the voxel at `pos` and how high above `xz` in
-    /// it, if it doesn't fall on.
+    /// it, if it stands there (see [`Falls::stands`]).
     fn standing(&self, pos: IVec3, xz: Vec2) -> Option<(BlockState, f32)> {
         let (kind, _) = self.voxel(pos)?;
         let reader = self.reader();
         let falls = falls(&reader, kind);
-        (!falls.falling(pos)).then(|| (kind, falls.top(pos).at(xz)))
+        falls.stands(pos).then(|| (kind, falls.top(pos).at(xz)))
     }
 
     /// The fluid `point` is in, below its surface.
@@ -192,8 +192,10 @@ mod tests {
             .insert_resource(fixture().clone());
         let mut chunk = Chunk::default();
         let water = |part| VoxelFluid::of(block("water"), FULL_FLUID / part);
-        // A thin one at z = 1, and one that fills most of its voxel at 9.
-        for (z, water) in [(1, water(4)), (9, VoxelFluid::of(block("water"), 800))] {
+        // A thin one at z = 1, one that fills most of its voxel at 5, and one
+        // that fills all of it at 9.
+        let thick = VoxelFluid::of(block("water"), 800);
+        for (z, water) in [(1, water(4)), (5, thick), (9, water(1))] {
             for y in 1..10 {
                 chunk.set(3, y as usize, z as usize, block("stone"));
                 chunk.set_fluid_at(IVec3::new(4, y, z), water, FULL_FLUID);
@@ -203,7 +205,7 @@ mod tests {
             }
         }
         // What they land in.
-        for z in [1, 9] {
+        for z in [1, 5, 9] {
             chunk.set(4, 0, z, block("stone"));
             chunk.set_fluid_at(IVec3::new(4, 1, z as i32), water(2), FULL_FLUID);
         }
@@ -213,7 +215,7 @@ mod tests {
                 let water = Some(block("water"));
                 assert_eq!(fluids.fluid_at(Vec3::new(4.2, 5.5, 1.5)), water);
                 assert_eq!(fluids.fluid_at(Vec3::new(4.3, 5.5, 1.5)), None);
-                for z in [1.5, 9.5] {
+                for z in [1.5, 5.5, 9.5] {
                     for x in [4.1, 4.0 + SIZE.x / 2.0] {
                         assert_eq!(fluids.immersion(x, z, 5.0, 5.0 + SIZE.y), None);
                         let (kind, under) = fluids.immersion(x, z, 1.0, 2.0).unwrap();

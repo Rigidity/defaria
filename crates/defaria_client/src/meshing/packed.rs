@@ -22,16 +22,17 @@
 //! chunk's mesh is in one of its 16³ voxels, and where in the voxel comes
 //! from the table, at full precision, so rotated and odd model geometry
 //! costs nothing. The one shape the table can't hold is a fluid's surface,
-//! whose corners stand at heights its neighbours set: the vertex scales
-//! its model corner's height by its own ([`WRAPPED`] faces only), in
-//! steps of [`HEIGHT_STEPS`] a block: exact for every multiple of 1/16,
-//! 1/48 and 1/64 of a block, so for the averages of up to four fluid
-//! steps (see `FluidTop`) of a voxel all fluid can fill, and within a
-//! 100,000th of a block otherwise. The corners of a fall, thinner than its
-//! voxel (see `defaria_core::world::fluid_fall`), are moved across it too:
-//! theirs is one of the places [`ACROSS_STEPS`] across and [`UP_STEPS`] up
-//! a voxel, numbered in the values no height uses. A fluid face's texture coordinates come from where
-//! it is, which the shader works out from the position, as the mesher did.
+//! whose corners stand at heights its neighbours set: the vertex scales its
+//! model corner's height by its own ([`WRAPPED`] faces only), in steps of
+//! [`HEIGHT_STEPS`] a block: exact for every multiple of 1/16, 1/48 and
+//! 1/64 of a block, so for the averages of up to four fluid steps (see
+//! `FluidTop`) of a voxel all fluid can fill, and within a 12,000th of a
+//! block otherwise. The corners of a fall, thinner than its voxel (see
+//! `defaria_core::world::fluid_fall`), are moved across it too: theirs is
+//! one of the places [`ACROSS_STEPS`] across and [`UP_STEPS`] up a voxel,
+//! numbered in the values no height uses. A fluid face's texture
+//! coordinates come from where it is, which the shader works out from the
+//! position, as the mesher did.
 //!
 //! # The twist
 //!
