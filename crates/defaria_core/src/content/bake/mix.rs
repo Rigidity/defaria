@@ -99,8 +99,8 @@ impl Attributes {
 }
 
 /// An attribute, checked against a block's or item's properties: a number,
-/// or a base times a weighted average of one stat of material properties'
-/// materials. Any number a block or item works out per state from its
+/// or a base times a weighted average, or a sum, of one stat of material
+/// properties' materials. Any number a block or item works out per state from its
 /// materials uses this, so each field reads stats the same way.
 pub(in crate::content) struct Mix {
     base: f32,
@@ -110,6 +110,8 @@ pub(in crate::content) struct Mix {
     default: Option<f32>,
     /// Property index and how much it counts.
     shares: Vec<(usize, f32)>,
+    /// Whether the shares add up, rather than average.
+    sum: bool,
 }
 
 impl Mix {
@@ -137,6 +139,7 @@ impl Mix {
                     stat: stat.into(),
                     default: None,
                     shares: Vec::new(),
+                    sum: false,
                 });
             }
             Attribute::Mixed(mixed) => mixed,
@@ -225,12 +228,13 @@ impl Mix {
             stat: stat.into(),
             default: mixed.default,
             shares,
+            sum: mixed.sum,
         })
     }
 
     /// The value for the state with these value indices: a fixed value's
-    /// base, or the base times the shares' weighted average of their
-    /// materials' stat, skipping properties at `none` (`new` checked that
+    /// base, or the base times the shares' weighted average (or sum) of
+    /// their materials' stat, skipping properties at `none` (`new` checked that
     /// not every one is, and that each material has the stat or there's a
     /// default).
     pub(in crate::content) fn value(
@@ -254,6 +258,9 @@ impl Mix {
             total += share;
         }
         debug_assert!(total > 0.0, "every counted property is `none`");
+        if self.sum {
+            return self.base * sum;
+        }
         self.base * sum / total
     }
 }

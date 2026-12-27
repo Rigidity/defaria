@@ -21,7 +21,9 @@
   hardness: { materials: { rock: 1, ore: 1 } },
   // Mined as its rock is, whatever ore's in it.
   made_of: "{rock}",
-  weight: { materials: { rock: 1 } },
+  // The rock and what's in it: a quarter of a block of its ore, which is
+  // what a chunk weighs, so opening ore never makes it heavier.
+  weight: { sum: true, materials: { rock: 1, ore: 0.25 } },
   category: "natural",
   // Mining drops the whole block. Only plain rock can be cut.
   tags: ["cuttable"],

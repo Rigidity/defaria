@@ -2665,6 +2665,9 @@ mod tests {
             &[("rock", "fixture:shale"), ("ore", "fixture:coal")],
         );
         assert_eq!(content.state(ore).name, "Shale Coal Ore");
+        // All of the rock's weight and a quarter of the coal's (`sum`).
+        let coal = &content.materials["fixture:coal"];
+        assert_eq!(content.state(ore).weight, shale.weight + 0.25 * coal.weight);
         let slab = block_with("slab(stone)", &[("rock", "fixture:shale")]);
         assert_eq!(content.state(slab).name, "Shale Slab");
         assert_eq!(content.state(slab).weight, shale.weight / 2.0);

@@ -9,5 +9,6 @@
   hardness: 1.2,
   // What's made of it needs a pickaxe.
   tool: { kind: "pickaxe" },
-  weight: 1.5,
+  // A quarter of it is the two pieces its ore gives at most.
+  weight: 1.6,
 }

@@ -262,7 +262,7 @@ impl Details {
             makes: made_text(content, inventory, recipe),
             about: info.and_then(|info| info.description.clone()),
             time: seconds(recipe.ticks),
-            weight: info.map(|info| format!("weighs {}", format_weight(info.weight))),
+            weight: weight_text(content, recipe, icon),
             needs: needs(content, &have, recipe, most > 0),
             most,
             unique: unique_output(content, recipe),
@@ -280,6 +280,23 @@ impl Details {
             most => format!("enough for {most}"),
         }
     }
+}
+
+/// What `item`, which `recipe` is shown as, weighs, or the most it could
+/// give together if there's something else besides: that's the room it
+/// needs.
+fn weight_text(content: &Content, recipe: &Recipe, item: Option<ItemState>) -> Option<String> {
+    let of = |item| content.item_state(item).map(|info| info.weight);
+    if recipe
+        .item_outputs()
+        .any(|output| Some(output.item) != item)
+    {
+        let all: f32 = (recipe.item_outputs())
+            .filter_map(|output| Some(of(output.item)? * output.max as f32))
+            .sum();
+        return Some(format!("weighs {} in all", format_weight(all)));
+    }
+    Some(format!("weighs {}", format_weight(of(item?)?)))
 }
 
 /// What the list of things it takes leaves for a scrollbar, which the rest
@@ -771,6 +788,37 @@ mod tests {
             ]
         );
         assert_eq!(cant.can_make(), "can't make it yet");
+    }
+
+    /// A recipe that gives something else besides says what it all weighs,
+    /// and any other what one of its item does.
+    #[test]
+    fn a_by_product_counts_in_the_weight() {
+        let content = defaria_core::testing::test_content(&[
+            (
+                "recipes/both.json5",
+                r#"{ tags: "hand", inputs: [{ item: "fixture:moss" }],
+                     outputs: [{ item: "fixture:glass" }, { item: "fixture:stone", count: [1, 2] }], time: 1 }"#,
+            ),
+            (
+                "recipes/one.json5",
+                r#"{ tags: "hand", inputs: [{ item: "fixture:moss" }],
+                     outputs: [{ item: "fixture:stone", count: 2 }], time: 1 }"#,
+            ),
+        ]);
+        let weight = |id: &str| {
+            let item = content.default_item(id).unwrap();
+            content.item_state(item).unwrap().weight
+        };
+        let shown = |id: &str| {
+            let recipe = content.recipe(id).unwrap();
+            Details::of(&content, &Inventory::new(), recipe, Known::All).weight
+        };
+        let (glass, stone) = (weight("fixture:glass"), weight("fixture:stone"));
+        let all = format_weight(glass + 2.0 * stone);
+        assert_eq!(shown("test:both"), Some(format!("weighs {all} in all")));
+        let one = format_weight(stone);
+        assert_eq!(shown("test:one"), Some(format!("weighs {one}")));
     }
 
     /// Three ways that share what they take in pairs are still told apart.

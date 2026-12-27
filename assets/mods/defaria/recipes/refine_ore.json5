@@ -1,8 +1,13 @@
-// Separate the metal by hand before smelting. The loose rock falls away.
+// Crack the metal out of its rock by hand before smelting. The rock it was
+// in comes away whole, with no ore left in it. The chunk is listed first,
+// so this is a way to make chunks: wanting rock never cracks ore for it.
 {
   tags: ["hand"],
-  materials: { metal: "#metal" },
-  inputs: [{ item: "stone", when: { ore: "{metal}" } }],
-  outputs: [{ item: "ore_lump", properties: { metal: "{metal}" } }],
+  materials: { metal: "#metal", rock: "#rock" },
+  inputs: [{ item: "stone", when: { rock: "{rock}", ore: "{metal}" } }],
+  outputs: [
+    { item: "ore_lump", properties: { metal: "{metal}" } },
+    { item: "stone", properties: { rock: "{rock}" } },
+  ],
   time: 1,
 }

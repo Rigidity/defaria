@@ -1,6 +1,6 @@
 {
   name: "Separator",
-  description: "Separates ore into metal chunks or coal",
+  description: "Separates ore into metal chunks or coal, and its rock",
   properties: {
     lit: ["false", "true"],
     // Face the player on placement. South shows the front in the icon.
@@ -36,7 +36,9 @@
     ],
     // The buffer can charge at 1 kW. A running recipe draws 500 W.
     energy: { capacity: 10000, max_in: 1000 },
-    slots: { input: 1, output: 1 },
+    // A slot for what was in the rock and one for the rock. It stops when
+    // either is full, so something has to take the rock away too.
+    slots: { input: 1, output: 2 },
     recipes: "separating",
     active_state: { lit: "true" },
     // Hums while it works.

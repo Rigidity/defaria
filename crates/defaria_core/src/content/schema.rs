@@ -4265,8 +4265,8 @@ pub struct HeatWordsDef {
 }
 
 /// A number a block or item works out per state, such as its hardness or
-/// weight: a number, or a base times a weighted average of one stat of its
-/// material properties' materials.
+/// weight: a number, or a base times a weighted average (or sum) of one
+/// stat of its material properties' materials.
 #[derive(Debug, Clone)]
 pub enum Attribute {
     Fixed(f32),
@@ -4276,7 +4276,7 @@ pub enum Attribute {
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct MixedAttribute {
-    /// Multiplies the average. Default 1.
+    /// Multiplies the average, or the sum. Default 1.
     #[serde(default = "default_one")]
     pub base: f32,
     /// The materials' stat it averages: `hardness`, `weight` or one of
@@ -4290,6 +4290,10 @@ pub struct MixedAttribute {
     /// Material property to how much it counts, such as
     /// `{ rock: 3, ore: 1 }`. A property at `none` doesn't count.
     pub materials: BTreeMap<String, f32>,
+    /// Add up how much each material counts of its stat, rather than
+    /// average them: rock with ore in it weighs the rock and the ore.
+    #[serde(default)]
+    pub sum: bool,
 }
 
 fn default_one() -> f32 {
@@ -4432,7 +4436,7 @@ schema_forms! {
         |g| [g.subschema_for::<OneOrMany>(), g.subschema_for::<NotCondition>()];
     OneOrMany => "A value or a list of values.":
         |g| [g.subschema_for::<String>(), g.subschema_for::<Vec<String>>()];
-    Attribute => "A number a block or item works out per state: a number, or a base times a weighted average of one stat of its material properties' materials.":
+    Attribute => "A number a block or item works out per state: a number, or a base times a weighted average (or sum) of one stat of its material properties' materials.":
         |g| [g.subschema_for::<f32>(), g.subschema_for::<MixedAttribute>()];
     PlaceDef => "How a property is set when the block is placed: `\"face\"`, `\"look\"` or `\"nearest\"`, or `{ from, values }` to say which value each direction gives.":
         |g| [g.subschema_for::<PlaceFrom>(), g.subschema_for::<PlaceSpec>()];
@@ -4617,7 +4621,7 @@ impl Forms for OneOrMany {
 }
 
 impl Forms for Attribute {
-    const EXPECTING: &'static str = "a number, or `{ base, stat, materials, default }`";
+    const EXPECTING: &'static str = "a number, or `{ base, stat, materials, default, sum }`";
 
     fn from_f64<E: de::Error>(value: f64) -> Result<Self, E> {
         Ok(Attribute::Fixed(value as f32))
