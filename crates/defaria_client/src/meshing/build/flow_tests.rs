@@ -483,7 +483,7 @@ fn a_fall_is_drawn_as_a_sheet() {
     let falling: Vec<&Face> = faces
         .iter()
         .filter(|f| f.normal.y == 0.0 && f.positions.iter().all(|p| p.x >= 4.0))
-        .filter(|f| f.positions.iter().any(|p| p.y > FLOOR as f32 + 2.0))
+        .filter(|f| f.positions.iter().any(|p| p.y >= FLOOR as f32 + 2.0))
         .collect();
     assert!(!falling.is_empty());
     for face in &falling {
@@ -509,6 +509,37 @@ fn a_fall_is_drawn_as_a_sheet() {
         .iter()
         .filter(|f| f.normal == Vec3::Y && f.positions.iter().all(|p| p.y == FLOOR as f32 + 1.25));
     assert_eq!(pool.count(), 12);
+}
+
+/// A sheet beside one that begins further down, over a lower ledge (as on
+/// steps), is closed down to where that one begins.
+#[test]
+fn a_fall_is_closed_beside_a_lower_one() {
+    let quarter = FULL_FLUID / 4;
+    let faces = fluid_faces(IVec3::ZERO, &|pos| {
+        let ledge = match pos.z {
+            4 => 10,
+            5 => 7,
+            _ => 0,
+        };
+        match pos.x {
+            0..=3 if pos.y < ledge => Some(("stone", FLUID_STEPS, FULL_FLUID)),
+            0..=3 if pos.y == ledge => Some(("water", 4, quarter)),
+            4 if pos.y <= ledge => Some(("water", 4, quarter)),
+            _ => None,
+        }
+    });
+    for y in [7, 8, 9] {
+        let end = faces.iter().any(|f| {
+            let on = |p: &Vec3| p.z == 5.0 && p.x >= 4.0;
+            let (low, high) = (y as f32, y as f32 + 1.0);
+            f.normal == Vec3::Z
+                && f.positions.iter().all(on)
+                && f.positions.iter().any(|p| p.y == low)
+                && f.positions.iter().any(|p| p.y == high)
+        });
+        assert!(end, "at y {y}");
+    }
 }
 
 /// What's beside a fall thinner than its voxel shows past it: leaves'

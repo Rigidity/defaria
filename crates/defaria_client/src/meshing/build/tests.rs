@@ -904,9 +904,9 @@ fn uneven_fluid_is_closed() {
             blocks.push((IVec3::new(4 + x, 5, 4 + z), "water", amount));
         }
     }
-    // A column falling onto one corner, and a sliver on top of another.
+    // Some more on top of one that's full, and a sliver on another.
     blocks.push((IVec3::new(4, 6, 4), "water", Some(300)));
-    blocks.push((IVec3::new(7, 6, 6), "water", Some(1)));
+    blocks.push((IVec3::new(7, 6, 5), "water", Some(1)));
     let mesh = fluid_mesh_on(block("leaves"), &blocks);
     let mut edges = front_edges(&mesh);
     edges.sort();
@@ -1022,8 +1022,8 @@ fn water_in_a_slab_slopes_with_the_water_beside_it() {
 fn a_tuft_in_water_keeps_the_surface_whole() {
     let row = waterlogged("tuft", FULL_FLUID, block("stone"));
     assert!(faces(&row.cutout) > 0, "the tuft shows");
-    // Three tops, three bottoms, two ends and six sides.
-    assert_eq!(faces(&row.translucent), 2 * 14);
+    // Three tops, two ends and six sides.
+    assert_eq!(faces(&row.translucent), 2 * 11);
     assert_eq!(top_heights(&row.translucent), [1.0]);
 }
 

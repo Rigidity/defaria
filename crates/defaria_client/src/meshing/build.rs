@@ -282,7 +282,10 @@ impl Neighborhood {
                 let axis = axis_of(side.normal());
                 let edge = if side.normal()[axis] > 0 { 1.0 } else { 0.0 };
                 let flush = moved.iter().all(|v| (v[axis] - edge).abs() < 1e-3);
-                if upright && flush && same(next) {
+                // As high as what's there: under more of the fluid, both are
+                // to the top of the voxel.
+                let level = !covered || same(next + IVec3::Y);
+                if upright && flush && level && same(next) {
                     // It meets the fall there if that's as thick.
                     let meets = find(next).is_none_or(|there| match against {
                         Some(against) => there.has_sheet(against) || there.shape == Shape::Full,
