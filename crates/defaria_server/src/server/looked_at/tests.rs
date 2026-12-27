@@ -880,6 +880,20 @@ fn pipes_wait_for_a_tank_or_outlet_too_far_away() {
     }
 }
 
+/// An outlet too far away that was full when it stopped would pour if it
+/// ran, so pipes wait for it all the same.
+#[test]
+fn pipes_wait_for_a_full_outlet_too_far_away() {
+    let (tank, outlet) = (v(3, 5, 4), v(6, 4, 4));
+    let mut voxels = vec![(tank, block("tank")), (outlet, block("outlet"))];
+    voxels.extend((3..6).map(|x| (v(x, 4, 4), made_of("pipe", "metal", "copper"))));
+    let (mut app, mut client) = app(voxels);
+    freeze(&mut app, outlet);
+    run_full(&mut app, &[(tank, WATER), (outlet, WATER)], 120);
+    let line = pipe(&mut app, &mut client, v(4, 4, 4));
+    assert_eq!((line.state, line.moved), (FluidState::TooFar, 0));
+}
+
 /// Both ends of a line too far away to run wait for each other, as in the
 /// middle of a long one.
 #[test]

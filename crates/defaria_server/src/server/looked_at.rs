@@ -138,39 +138,53 @@ impl Known<'_, '_> {
     fn waits_for_far_tanks(&self, id: NetworkId, network: &Network, held: &[FluidAmount]) -> bool {
         // Of all their machines, since two that are too far away may wait
         // for each other.
-        let any = |role: PortRole, is: &dyn Fn(&Tank) -> bool| {
+        let any = |role: PortRole, is: &dyn Fn(&MachinePortRef, &Tank) -> bool| {
             (self.ports.on(id).iter())
                 .filter(|port| port.role == role)
-                .any(|port| self.tank(port).is_some_and(is))
+                .any(|port| self.tank(port).is_some_and(|tank| is(port, tank)))
         };
-        // Whether a tank has room for what they hold, or for what's in
-        // `from`, if anything is.
-        let takes_held = |tank: &Tank| {
-            tank.room() > 0
-                && held
-                    .iter()
-                    .any(|held| held.amount > 0 && tank.takes(&held.fluid))
+        // Whether a machine has room. One that uses fluid up would make some
+        // if it ran.
+        let room = |port: &MachinePortRef, tank: &Tank| {
+            tank.room() > 0 || port.role == PortRole::Input && self.is_too_far(port.pos)
         };
-        let takes_from = |tank: &Tank, from: &Tank| {
-            tank.room() > 0 && (from.fluid.as_ref()).is_none_or(|fluid| tank.takes(fluid))
-        };
-        let gives = |from: &Tank, to: &Tank| from.amount > 0 && takes_from(to, from);
+        let takes =
+            |port: &MachinePortRef, tank: &Tank, fluid: &str| room(port, tank) && tank.takes(fluid);
+        let held: Vec<&str> = (held.iter())
+            .filter(|held| held.amount > 0)
+            .map(|held| held.fluid.as_str())
+            .collect();
+        let takes_held =
+            |port: &MachinePortRef, tank: &Tank| held.iter().any(|fluid| takes(port, tank, fluid));
+        let holds = |tank: &Tank| tank.fluid.clone().filter(|_| tank.amount > 0);
         let far = |port: &MachinePortRef| {
             // It can't be asked.
             let Some(tank) = self.tank(port) else {
                 return true;
             };
             match port.role {
-                // It may have nothing yet, as a pump that isn't running.
-                PortRole::Output => [PortRole::Input, PortRole::Store]
-                    .iter()
-                    .any(|&role| any(role, &|taker| takes_from(taker, tank))),
+                // It may have nothing yet, as a pump that isn't running, so
+                // it's taken to give what they hold, or anything.
+                PortRole::Output => {
+                    let gives = holds(tank).or_else(|| held.first().map(|&held| held.into()));
+                    let wants = |taker: &MachinePortRef, to: &Tank| match &gives {
+                        Some(fluid) => takes(taker, to, fluid),
+                        None => room(taker, to),
+                    };
+                    any(PortRole::Input, &wants) || any(PortRole::Store, &wants)
+                }
                 // It gives only to inputs.
                 PortRole::Store => {
-                    takes_held(tank) || any(PortRole::Input, &|input| gives(tank, input))
+                    takes_held(port, tank)
+                        || holds(tank).is_some_and(|fluid| {
+                            any(PortRole::Input, &|input, to| takes(input, to, &fluid))
+                        })
                 }
                 PortRole::Input => {
-                    takes_held(tank) || any(PortRole::Store, &|store| gives(store, tank))
+                    takes_held(port, tank)
+                        || any(PortRole::Store, &|_, store| {
+                            holds(store).is_some_and(|fluid| takes(port, tank, &fluid))
+                        })
                 }
                 PortRole::Produce | PortRole::Consume => false,
             }

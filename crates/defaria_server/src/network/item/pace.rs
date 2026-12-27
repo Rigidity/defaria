@@ -14,9 +14,14 @@ const KNOWN: usize = 3;
 /// sends slowly: a minute.
 const LONGEST: u64 = 60 * SECOND;
 
-/// What a line sent lately, a second of it at a time, the latest last.
+/// What a line sent lately.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Pace(Vec<Second>);
+pub struct Pace {
+    /// A second of it at a time, the latest last.
+    seconds: Vec<Second>,
+    /// How long it paused when it last seemed to have stopped, in ticks.
+    stopped: Option<u64>,
+}
 
 /// What was sent in the second from an item on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,23 +36,28 @@ impl Pace {
     /// Counts `count` items sent on `tick`.
     pub(super) fn send(&mut self, count: u32, tick: u64) {
         let mut after = None;
-        if let Some(last) = self.0.last_mut() {
+        if let Some(last) = self.seconds.last_mut() {
             let since = tick - last.start;
             if since < SECOND {
                 last.count += count;
                 return;
             }
-            // It had stopped, and what it did then says nothing of now.
-            if since > LONGEST || self.0.len() >= KNOWN && since > self.patience() {
-                self.0.clear();
+            // It had stopped, and what it did then says nothing of now,
+            // unless it did as long before: it's how machines that make
+            // several at once go on.
+            let known = self.seconds.len() >= KNOWN;
+            let again = self.stopped.is_some_and(|before| alike(before, since));
+            if since > LONGEST || known && since > self.patience() && !again {
+                self.seconds.clear();
+                self.stopped = Some(since);
             } else {
                 after = Some(since);
             }
         }
-        if self.0.len() == MOST {
-            self.0.remove(0);
+        if self.seconds.len() == MOST {
+            self.seconds.remove(0);
         }
-        self.0.push(Second {
+        self.seconds.push(Second {
             start: tick,
             count,
             after,
@@ -59,7 +69,7 @@ impl Pace {
     /// one of its pauses to the end of another, over that time. It's `count`
     /// when it's only started, or has stopped.
     pub fn rate(&self, count: u32, now: u64) -> f32 {
-        let [first, .., last] = &self.0[..] else {
+        let [first, .., last] = &self.seconds[..] else {
             return count as f32;
         };
         if now.saturating_sub(last.start) > self.patience() {
@@ -68,12 +78,12 @@ impl Pace {
         // Only its longer pauses, so the whole of each batch is counted
         // however many seconds it takes.
         let longest = self.longest_pause();
-        let mut ends = (self.0.iter()).filter(|at| at.after.is_some_and(|p| 2 * p > longest));
+        let mut ends = (self.seconds.iter()).filter(|at| at.after.is_none_or(|p| 2 * p > longest));
         let (from, to) = match (ends.next(), ends.next_back()) {
             (Some(from), Some(to)) => (from.start, to.start),
             _ => (first.start, last.start),
         };
-        let sent = (self.0.iter())
+        let sent = (self.seconds.iter())
             .filter(|at| (from..to).contains(&at.start))
             .map(|at| u64::from(at.count));
         (sent.sum::<u64>() * SECOND) as f32 / (to - from) as f32
@@ -86,7 +96,7 @@ impl Pace {
     }
 
     fn longest_pause(&self) -> u64 {
-        (self.0.iter())
+        (self.seconds.iter())
             .skip(1)
             .filter_map(|at| at.after)
             .max()
@@ -95,12 +105,17 @@ impl Pace {
 
     /// Of two lines now one: what either did alone says nothing of both.
     pub(super) fn merge(&mut self, other: Self) {
-        if self.0.is_empty() {
+        if self.seconds.is_empty() {
             *self = other;
-        } else if !other.0.is_empty() {
-            self.0.clear();
+        } else if !other.seconds.is_empty() {
+            *self = Self::default();
         }
     }
+}
+
+/// Whether two pauses are about as long.
+fn alike(a: u64, b: u64) -> bool {
+    a.max(b) <= a.min(b) * 3 / 2 + SECOND / 2
 }
 
 #[cfg(test)]
@@ -157,7 +172,7 @@ mod tests {
     #[test]
     fn a_line_that_pauses_has_a_steady_rate() {
         is(every(80, &[0]), 160..2000, 0.25);
-        is(every(120, &[0, 5, 10, 15, 20]), 240..2000, 5.0 / 6.0);
+        is(every(120, &[5, 10, 15, 20, 25]), 245..2000, 5.0 / 6.0);
         let uneven = |tick| match tick % 80 {
             0 => 1,
             40 => 2,
@@ -171,6 +186,22 @@ mod tests {
     fn several_machines_out_of_step_have_a_steady_rate() {
         is(every(240, &[10, 40]), 490..3000, 2.0 / 12.0);
         is_about(every(240, &[10, 40, 150]), 490..3000, 3.0 / 12.0, 0.05);
+    }
+
+    /// Ones whose batches take several seconds, with a longer pause between
+    /// them than any within them: two crushers in step, furnaces started
+    /// one after another, and 16 at a time.
+    #[test]
+    fn a_line_that_sends_for_a_while_and_pauses_has_a_steady_rate() {
+        is(
+            every(120, &[5, 10, 15, 20, 25, 30, 35, 40, 45, 50]),
+            245..3000,
+            10.0 / 6.0,
+        );
+        is(every(240, &[10, 50, 100]), 490..3000, 3.0 / 12.0);
+        let many =
+            |tick: u64| u32::from(tick.is_multiple_of(5) && (5..=80).contains(&(tick % 240)));
+        is(many, 485..3000, 16.0 / 12.0);
     }
 
     /// One that's stopped says so soon, whatever it did before: a few

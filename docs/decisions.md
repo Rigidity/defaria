@@ -70,18 +70,22 @@ may wait for is too far away to run.
 Tubes that carry some items now and then, as a furnace or a crusher makes
 them, go by the last few batches and the time between them (`item::Pace`),
 or they'd read 1, 0, 0, 0. A line that pauses a good deal longer than it
-has before has stopped, and reads 0.
+has before has stopped, and reads 0, unless it paused about as long the
+time before.
 
 **What's wrong with it.** The words, which numbers show and their order are
 the engine's, as on machine screens, so a mod can't hide a machine's
 secrets or name its own numbers but through its script's one line
 (`m:set_status`). What a machine's script spends (`m.energy:take`) isn't
 counted as needed, since the script never says what it wanted, so such a
-machine never says it's short. A machine on several lines tells of one,
-the one with most to do with what it goes without. Of several fluids or
-items that are stopped, only one is named. Tubes that carry two and a half
-items a second, say, show 2 on some seconds and 3 on others. The server
-answers players who turned the panel off too.
+machine never says it's short. A machine on several lines tells of one, the
+one with most to do with what it goes without. Of several fluids or items
+that are stopped, only one is named. Tubes' rate is worked out from the last
+eight seconds they carried anything in, so one that speeds up a lot takes
+about seven to catch up, one that carries for longer than that and then
+pauses may show its speed and then 0, and a crate loaded by hand a few
+times, about as long apart, looks like a slow machine for a while. The
+server answers players who turned the panel off too.
 
 **What should replace it.** For mods, a field of a block that hides the
 panel's lines or adds some, once a real machine needs one.
