@@ -57,22 +57,25 @@ fn on_bar(app: &mut App, item: ItemState) -> usize {
 fn a_broken_chain_is_changed_in_the_pack() {
     let mut app = test_game(Script::parse("camera 40.5 122.56 41.5 0 0\nsettle").unwrap());
     settle(&mut app);
+    // The kit's blocks would push the tools down the list, out of sight, and
+    // take up the bar, which has room for what shouldn't go there.
+    let world = server(&mut app);
+    let mut players = world.query_filtered::<(&mut Inventory, &mut Hotbar), With<Player>>();
+    let (mut inventory, mut hotbar) = players.single_mut(world).unwrap();
+    for stack in inventory.entries().to_vec() {
+        assert!(inventory.remove_kind(&stack, stack.count));
+    }
+    for slot in 0..9 {
+        hotbar.assign(slot, None);
+    }
     run_more(
         &mut app,
-        "give chainsaw 1\nhotbar 1 chainsaw\ngive saw_chain[metal=copper] 1\nwait 2\n\
-         wear 1000000\nhold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 2\nhold KeyE 1\nwait 3",
+        "wait 2\ngive chainsaw 1\nhotbar 1 chainsaw\ngive saw_chain[metal=copper] 1\nwait 2\n\
+         hotbar 2 none\nhotbar 1 chainsaw\nwait 2\nwear 1000000\nhold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 2\nhold KeyE 1\nwait 3",
     );
     let iron = item("fixture:chainsaw", &[("chain", "fixture:iron")]);
     let copper = item("fixture:chainsaw", &[("chain", "fixture:copper")]);
     let chain = |metal| item("fixture:saw_chain", &[("metal", metal)]);
-    // Room on the bar, which the kit filled, for what shouldn't go there.
-    let world = server(&mut app);
-    let mut hotbars = world.query_filtered::<&mut Hotbar, With<Player>>();
-    let mut hotbar = hotbars.single_mut(world).unwrap();
-    for slot in 5..9 {
-        hotbar.assign(slot, None);
-    }
-    run_more(&mut app, "wait 2");
     let (before, tool) = carried(&mut app);
     let tool = tool.expect("it's in hand");
     assert!(is_broken(fixture(), before.copy(tool).unwrap()));
