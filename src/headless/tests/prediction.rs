@@ -236,6 +236,50 @@ fn a_refused_edit_is_rolled_back() {
     assert_eq!(edits(&game, 0), (0, 1));
 }
 
+/// One with things in it stays with the player who couldn't place it, with
+/// all of them.
+#[test]
+fn a_crate_that_isnt_placed_keeps_whats_in_it() {
+    use defaria_core::{
+        hotbar::{ActiveSlot, Hotbar},
+        inventory::Inventory,
+        testing::crate_of,
+    };
+    let (mut game, placed) = over_a_stone();
+    game.run(1, "camera 64.5 62.56 88.5 0 0\nwait 30");
+    let glass = fixture().default_item("fixture:glass").unwrap();
+    let full = crate_of(fixture(), &[ItemStack::new(glass, 12)]);
+    let world = game.server.world_mut();
+    let mut players = world.query_filtered::<(
+        &mut Inventory,
+        &mut Hotbar,
+        &ActiveSlot,
+        &Body,
+    ), With<PlayerInputs>>();
+    // The first: the one above, still flying, in creative. There's only the
+    // one crate there too.
+    let (mut inventory, mut hotbar, active, _) = players
+        .iter_mut(world)
+        .max_by(|a, b| a.3.position.y.total_cmp(&b.3.position.y))
+        .unwrap();
+    inventory.add(fixture(), full.clone());
+    hotbar.bind(active.0, inventory.entries().last().unwrap());
+    game.run(0, "wait 30\nhold MouseRight 1\nwait 1");
+    assert_eq!(voxel(&mut game.clients[0], placed), Some(block("crate")));
+    game.run(0, "wait 30");
+    assert_eq!(voxel(&mut game.server, placed), Some(BlockState::AIR));
+    assert_eq!(voxel(&mut game.clients[0], placed), Some(BlockState::AIR));
+    let world = game.server.world_mut();
+    let mut players = world.query::<&Inventory>();
+    let all = players
+        .iter(world)
+        .flat_map(|inventory| inventory.entries());
+    let crates: Vec<_> = all.filter(|stack| stack.is_loaded()).cloned().collect();
+    assert_eq!(crates, [full]);
+    let mut lying = world.query::<&defaria_server::dropped_item::DroppedItem>();
+    assert_eq!(lying.iter(world).count(), 0);
+}
+
 /// Makes the stone in hand a block with no collision, as a torch is, in
 /// every app. The world's own stone is the same block, so walk on none.
 fn walk_through_stone(game: &mut Multiplayer) {

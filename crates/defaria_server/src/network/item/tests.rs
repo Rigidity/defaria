@@ -1297,21 +1297,7 @@ fn missing_items_in_tubes_are_kept() {
 
 /// A crate with `stack` in it, as breaking it gives.
 fn crate_of(stack: ItemStack) -> ItemStack {
-    use defaria_core::{
-        block_entity::{BlockEntityPart, SavedPart},
-        inventory::packed::Packed,
-    };
-    let state = state("fixture:crate");
-    let mut slots = Slots::new(state, content()).unwrap();
-    assert_eq!(slots.0[0].insert(content(), stack), None);
-    let part = SavedPart {
-        version: Slots::VERSION,
-        value: slots.save(content()),
-    };
-    let mut full = ItemStack::one(item("fixture:crate", &[]));
-    let parts = [(Slots::KEY.to_owned(), part)].into();
-    full.data.packed = Some(Packed::new(content(), state, parts).into());
-    full
+    defaria_core::testing::crate_of(content(), &[stack])
 }
 
 /// So is a crate with things in it, with all of them.
@@ -1342,6 +1328,33 @@ fn tubes_nest_crates_no_deeper_than_three() {
     };
     assert_eq!(holds(&app, line.from), [three]);
     assert_eq!(holds(&app, line.to), [two]);
+}
+
+/// One that can't set off, as another did just now, is back in the slot
+/// it was in, even in a group that wouldn't take it any more.
+#[test]
+fn a_crate_that_cant_leave_goes_back_where_it_was() {
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 2);
+    // Another chute giving into the same tube.
+    let beside = line.tubes[0] + IVec3::Z;
+    set(&mut app, beside, state("test:chute"));
+    let loaded = crate_of(ItemStack::new(planks(), 7));
+    for pos in [line.from, beside] {
+        let entity = (app.world().resource::<BlockEntities>().get(pos)).unwrap();
+        let mut slots = app.world_mut().get_mut::<Slots>(entity).unwrap();
+        slots.0[0].nesting = 0;
+        slots.0[0].slots[0] = Some(loaded.clone());
+        assert_eq!(slots.0[0].room_for(content(), &loaded), 0);
+    }
+    for _ in 0..80 {
+        run_ticks(&mut app, 1);
+        assert_eq!(
+            total(&mut app, &[line.from, beside, line.to], loaded.item),
+            2
+        );
+    }
+    assert_eq!(held(&app, &[line.to], loaded.item), 2);
 }
 
 /// Sends `stack` down a tube, and unloads its chunk and loads it again on

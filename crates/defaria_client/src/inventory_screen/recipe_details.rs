@@ -21,12 +21,12 @@ use super::{
         unique_output,
     },
     list::ListSystems,
-    screen::format_weight,
 };
 use crate::{
     frame::dim_label,
     net::ToServer,
     session::GameState,
+    ui::format::format_weight,
     ui::{
         Faded, ItemIcon, Prominent, UiTheme, button, button_node, screen::CloseScreens,
         scroll_panel, set_prominent,

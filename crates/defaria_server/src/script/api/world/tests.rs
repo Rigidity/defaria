@@ -182,6 +182,14 @@ function on_use(block)
 end
 "#;
 
+/// Breaks itself for its item, having counted this use.
+const TALLY: &str = r#"
+function on_use(block)
+    block.data.uses = (block.data.uses or 0) + 1
+    block:destroy({ drops = true })
+end
+"#;
+
 fn mods() -> Vec<defaria_core::content::load::ModFiles> {
     let block = r#"{ model: "fixture:cube", textures: { all: "fixture:lamp" }, replaceable: true, script: "SCRIPT" }"#;
     let tree = r#"{type:"tree",log:{block:"fixture:log"},leaves:{block:"LEAF"},
@@ -232,6 +240,12 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ("scripts/breaker.luau", BREAKER),
         ("blocks/clanker.json5", &block.replace("SCRIPT", "clanker")),
         ("scripts/clanker.luau", CLANKER),
+        (
+            "blocks/tally.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:lamp" },
+                 script: "tally", block_entity: {} }"#,
+        ),
+        ("scripts/tally.luau", TALLY),
         ("blocks/robber.json5", &block.replace("SCRIPT", "robber")),
         ("scripts/robber.luau", ROBBER),
         ("scripts/planter.luau", PLANTER),
@@ -924,4 +938,18 @@ fn measure_find() {
         println!("{:.3} ms a call", started.elapsed().as_secs_f64() * 10.0);
     }
     assert!(!disabled(&app));
+}
+
+/// The item a block breaks into has its `data` as the script left it, not as
+/// it was before.
+#[test]
+fn a_block_destroyed_keeps_the_data_its_script_just_set() {
+    let mut app = app();
+    use_at(&mut app, "test:tally");
+    assert!(get(&mut app, AT).is_air());
+    let mut items = app.world_mut().query::<&DroppedItem>();
+    let item = items.single(app.world()).unwrap();
+    let packed = item.stack.data.packed.as_ref().unwrap();
+    let data = packed.contents.parts["data"].value.as_table().unwrap();
+    assert_eq!(data["uses"], Plain::Int(1));
 }

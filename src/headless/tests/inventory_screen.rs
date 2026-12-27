@@ -9,7 +9,7 @@ use defaria_client::inventory_screen::{
     search::SearchBox,
     trash::{TrashCount, TrashPrompt},
 };
-use defaria_client::ui::{UiScreen, UiTheme};
+use defaria_client::ui::{UiScreen, UiTheme, format::format_weight};
 use defaria_core::inventory::Inventory;
 use defaria_core::{content::Content, player::LocalPlayer};
 

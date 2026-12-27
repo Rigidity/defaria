@@ -2,8 +2,10 @@
 //! (`defaria_core::inventory::packed`), in words: what its tooltip says,
 //! and anything else that has to tell the player before it's gone.
 
-use super::fluid::{fluid_name, format_fluid};
-use crate::{inventory_screen::screen::format_weight, machine_screen::format_energy};
+use super::{
+    fluid::{fluid_name, format_fluid},
+    format::{format_energy, format_weight},
+};
 use defaria_core::{content::Content, inventory::packed::About};
 
 /// What's in it, a line each: how many items and what it all weighs, then

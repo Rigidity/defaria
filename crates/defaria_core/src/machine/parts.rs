@@ -552,9 +552,7 @@ impl SlotGroup {
     /// How many of `stack`'s item one of its slots holds: none of what's
     /// too many containers deep, or holds something it can't take.
     pub fn slot_size(&self, content: &Content, stack: &ItemStack) -> u32 {
-        if packed::levels(content, stack) > self.nesting
-            || (stack.data.packed.is_some() && !self.loaded)
-        {
+        if packed::levels(content, stack) > self.nesting || (stack.is_loaded() && !self.loaded) {
             return 0;
         }
         Self::capacity(content, stack, self.size)

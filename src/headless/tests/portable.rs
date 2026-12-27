@@ -6,6 +6,7 @@ use defaria_client::mining_hint::MiningHint;
 use defaria_core::{
     content::{BlockState, block, fixture},
     game_mode::GameMode,
+    hotbar::Hotbar,
     inventory::{Inventory, ItemStack},
     machine::Slots,
     player::{LocalPlayer, Player},
@@ -54,10 +55,18 @@ fn own_copy(client: &mut App) -> Inventory {
 /// The loaded crate among what's carried.
 fn loaded(inventory: &Inventory) -> Vec<ItemStack> {
     let stacks = inventory.entries().iter();
-    stacks
-        .filter(|stack| stack.data.packed.is_some())
-        .cloned()
-        .collect()
+    stacks.filter(|stack| stack.is_loaded()).cloned().collect()
+}
+
+/// Has the player carrying a loaded crate put it on their first hotbar slot,
+/// as dragging it there does: the kit fills the bar.
+fn on_first_slot(server: &mut World) {
+    let mut players = server.query_filtered::<(&Inventory, &mut Hotbar), With<Player>>();
+    let mut players = players.iter_mut(server);
+    let (inventory, mut hotbar) = players
+        .find(|(inventory, _)| !loaded(inventory).is_empty())
+        .expect("a player has it");
+    hotbar.bind(0, &loaded(inventory)[0]);
 }
 
 fn count(stacks: &[ItemStack], id: &str) -> u32 {
@@ -92,33 +101,23 @@ fn a_crate_is_moved_with_whats_in_it_across_a_save() {
     assert_eq!(held.len(), 1);
     let about = &held[0].data.packed.as_ref().unwrap().about;
     assert_eq!((about.count(), about.levels), (13, 0));
-    // The client's told what's in it, and isn't given it.
+    // The client's told what's in it. (Over a network it isn't given it:
+    // see `inventory::packed`.)
     let shown = loaded(&own_copy(&mut app));
     let packed = shown[0].data.packed.as_ref().unwrap();
     assert_eq!(&packed.about, about);
-    assert!(packed.contents.parts.is_empty());
-    run_more(&mut app, "command save\nwait 2");
+    on_first_slot(server(&mut app));
+    run_more(&mut app, "wait 1\ncommand save\nwait 2");
     finish_saving(&mut app);
     drop(app);
 
     let mut app = game("wait 2");
     assert_eq!(loaded(&carried(server(&mut app))), held);
-    // Put down where it was, from the hotbar slot it went in.
-    let slot = {
-        let world = server(&mut app);
-        let mut hotbars = world.query_filtered::<&defaria_core::hotbar::Hotbar, With<Player>>();
-        let hotbar = hotbars.single(world).unwrap();
-        (hotbar.0.iter())
-            .position(|&item| item == Some(held[0].item))
-            .expect("it went in the hotbar")
-    };
+    // Put down where it was, from the slot it's still on.
     run_more(
         &mut app,
-        &format!(
-            "camera 64.5 70.7 92.5 0 0\nwait 2\nhold MouseLeft 1\nwait 1\n\
-             hold Digit{} 1\nwait 1\nhold MouseRight 1\nwait 5",
-            slot + 1
-        ),
+        "camera 64.5 70.7 92.5 0 0\nwait 2\nhold MouseLeft 1\nwait 1\n\
+         hold Digit1 1\nwait 1\nhold MouseRight 1\nwait 5",
     );
     assert_eq!(voxel(&mut app, CRATE), block("crate"));
     let inside = in_crate(server_world(&app));
@@ -159,8 +158,7 @@ fn a_crate_too_heavy_stays_and_says_so() {
 }
 
 /// Two players mine one crate at once: one of them has it, with
-/// everything in it, and thrown it lies in the world for both with that
-/// still in it.
+/// everything in it, and throws it with that still in it.
 #[test]
 fn one_of_two_players_gets_the_crate() {
     let mut game = test_multiplayer(2);
@@ -227,4 +225,51 @@ fn one_of_two_players_gets_the_crate() {
     let told: Vec<_> = told.collect();
     assert_eq!(told.len(), 1);
     assert_eq!(&told[0].data.packed.as_ref().unwrap().about, about);
+
+    // Whoever has it throws it: it's in the world, or with the other, who's
+    // near enough to pick it up, with everything still in it.
+    let crate_ = all[0].clone();
+    let has = |client: &mut App| !loaded(&own_copy(client)).is_empty();
+    let winner = (0..2)
+        .find(|&client| has(&mut game.clients[client]))
+        .unwrap();
+    on_first_slot(game.server.world_mut());
+    game.run(winner, "wait 5\nhold Digit1 1\nwait 2\nhold KeyQ 1\nwait 5");
+    assert!(!has(&mut game.clients[winner]));
+    let world = game.server.world_mut();
+    let mut players = world.query_filtered::<&Inventory, With<Player>>();
+    let mut there: Vec<_> = players.iter(world).flat_map(loaded).collect();
+    let mut lying = world.query::<&defaria_server::dropped_item::DroppedItem>();
+    there.extend(lying.iter(world).map(|item| item.stack.clone()));
+    assert_eq!(there, [crate_]);
+}
+
+/// In creative, where placing uses nothing up, one with things in it is
+/// still taken up when it's broken, and gone from the inventory once it's
+/// placed: there's never a second.
+#[test]
+fn a_crate_with_things_in_it_is_the_only_one_in_creative() {
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    settle(&mut app);
+    run_more(&mut app, SCENE);
+    run_more(
+        &mut app,
+        "put 64 70 89 items 12 glass\nwait 1\nhold MouseLeft 1\nwait 5",
+    );
+    assert!(voxel(&mut app, CRATE).is_air(), "it was broken");
+    let world = server(&mut app);
+    let mut players = world.query_filtered::<(&Inventory, &GameMode), With<Player>>();
+    let (inventory, mode) = players.single(world).unwrap();
+    assert!(mode.is_creative());
+    assert_eq!(loaded(inventory).len(), 1);
+    on_first_slot(world);
+    run_more(
+        &mut app,
+        "wait 3\nhold Digit1 1\nwait 2\nhold MouseRight 1\nwait 5",
+    );
+    assert_eq!(voxel(&mut app, CRATE), block("crate"));
+    let inside = in_crate(server_world(&app));
+    assert_eq!(count(&inside, "fixture:glass"), 12);
+    assert!(loaded(&carried(server(&mut app))).is_empty());
+    assert!(loaded(&own_copy(&mut app)).is_empty());
 }

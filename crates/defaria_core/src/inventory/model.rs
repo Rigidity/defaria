@@ -192,7 +192,7 @@ impl ItemStack {
     /// Whether it's an entry of its own wherever it is, one to a slot: a
     /// unique item's, or one with something packed in it.
     pub fn is_alone(&self, content: &Content) -> bool {
-        self.data.packed.is_some() || is_unique(content, self.item)
+        self.is_loaded() || is_unique(content, self.item)
     }
 
     /// Whether `other` is the same kind: they count together, unless each
@@ -211,21 +211,22 @@ impl ItemStack {
         }
     }
 
+    /// Whether it has something packed in it (`inventory::packed`), so it's
+    /// never used up, spent or made into something else.
+    pub fn is_loaded(&self) -> bool {
+        self.data.packed.is_some()
+    }
+
     /// Whether it's what a client, which isn't told what's packed in items
     /// but only what that's about, has as `seen`.
     pub fn looks_like(&self, seen: &ItemStack) -> bool {
-        let outside = |stack: &ItemStack| {
-            let mut stack = ItemStack {
-                count: 1,
-                ..stack.clone()
-            };
-            stack.data.packed = (stack.data.packed.as_ref()).map(|packed| {
-                let about = packed.about.clone();
-                std::sync::Arc::new(Packed { about, ..default() })
-            });
-            stack
+        let about =
+            |stack: &ItemStack| stack.data.packed.clone().map(|packed| packed.about.clone());
+        let outside = |stack: &ItemStack| ItemData {
+            packed: None,
+            ..stack.data.clone()
         };
-        outside(self) == outside(seen)
+        self.item == seen.item && about(self) == about(seen) && outside(self) == outside(seen)
     }
 
     /// Whether the two are equal and the same copy: what shows one, or
@@ -417,7 +418,7 @@ impl Inventory {
 
     /// Whether the copy [`ItemData::copy`] names has something packed in it.
     pub fn is_loaded(&self, copy: u64) -> bool {
-        (self.copy(copy)).is_some_and(|stack| stack.data.packed.is_some())
+        self.copy(copy).is_some_and(ItemStack::is_loaded)
     }
 
     /// Takes the unique copy [`ItemData::copy`] names out. Returns whether
@@ -460,7 +461,7 @@ impl Inventory {
     /// but those with something packed in them, which would be lost.
     pub fn spare(&self, item: ItemState) -> u32 {
         (self.entries.iter())
-            .filter(|stack| stack.item == item && stack.data.packed.is_none())
+            .filter(|stack| stack.item == item && !stack.is_loaded())
             .fold(0, |sum: u32, stack| sum.saturating_add(stack.count))
     }
 
@@ -476,7 +477,7 @@ impl Inventory {
             if left == 0 {
                 break;
             }
-            if stack.item == item && stack.data.packed.is_none() {
+            if stack.item == item && !stack.is_loaded() {
                 let taken = stack.count.min(left);
                 stack.count -= taken;
                 left -= taken;

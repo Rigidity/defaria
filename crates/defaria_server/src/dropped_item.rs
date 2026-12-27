@@ -292,7 +292,7 @@ fn age(time: Res<Time>, mut commands: Commands, mut items: Query<(Entity, &mut D
     let dt = time.delta_secs();
     for (entity, mut item) in &mut items {
         item.age += dt;
-        if item.age >= LIFETIME && item.stack.data.packed.is_none() {
+        if item.age >= LIFETIME && !item.stack.is_loaded() {
             commands.entity(entity).despawn();
         }
     }

@@ -12,6 +12,7 @@ use crate::{
     mining::{HitFilter, HitLanded, IncomingHit, IncomingHits, MiningPlugin},
     network::{NetworkCorePlugin, energy::EnergyReport},
     recipe::RecipePlugin,
+    support::SupportPlugin,
     testing::world_app,
 };
 use defaria_core::{
@@ -34,12 +35,20 @@ const POS: IVec3 = IVec3::new(3, 50, -5);
 fn content() -> &'static Content {
     static CONTENT: OnceLock<Content> = OnceLock::new();
     CONTENT.get_or_init(|| {
-        test_content(&[(
-            "blocks/bin.json5",
-            r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, weight: 3,
-                 hardness: 1.5, machine: { slots: { items: 2 } },
-                 drops: [{ item: "fixture:planks", count: 2 }] }"#,
-        )])
+        test_content(&[
+            (
+                "blocks/bin.json5",
+                r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, weight: 3,
+                     hardness: 1.5, machine: { slots: { items: 2 } },
+                     drops: [{ item: "fixture:planks", count: 2 }] }"#,
+            ),
+            (
+                "blocks/shelf.json5",
+                r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, weight: 1,
+                     hardness: 1, machine: { slots: { items: 2 } },
+                     support: { solid: true }, drops_unsupported: true }"#,
+            ),
+        ])
     })
 }
 
@@ -61,6 +70,7 @@ fn app() -> App {
             BurnerPlugin,
             RecipePlugin,
             MiningPlugin,
+            SupportPlugin,
         ))
         .build();
     // The machines report what they make and use, with no solver to read it.
@@ -471,4 +481,65 @@ fn what_scripts_break_drops_with_whats_in_it() {
     };
     let about = &crate_.data.packed.as_ref().unwrap().about;
     assert_eq!((about.count(), about.items.len()), (12, 1));
+}
+
+/// One placed as what it stands on is broken, on the same frame, lies there
+/// with what's in it, and there's no other.
+#[test]
+fn one_placed_on_a_block_being_broken_is_the_only_one() {
+    let mut app = app();
+    let (below, state) = (
+        POS - IVec3::Y,
+        content().default_state("test:shelf").unwrap(),
+    );
+    set(&mut app, below, "fixture:stone");
+    set(&mut app, POS, "test:shelf");
+    put(&mut app, stack("fixture:glass", 12));
+    let packed = pack(app.world(), POS, state);
+    let mut full = stack("test:shelf", 1);
+    full.data.packed = packed;
+    app.world_mut().run_system_once(clear).unwrap();
+    app.update();
+    app.update();
+    for item in lying_entities(&mut app) {
+        app.world_mut().despawn(item);
+    }
+
+    let miner = player(&mut app, 1000.0, GameMode::Survival);
+    let hit = IncomingHit {
+        pos: below,
+        state: block_state("fixture:stone"),
+        ..hit(&mut app, miner, 100.0)
+    };
+    app.world_mut().resource_mut::<Hits>().next.push(hit);
+    let placed = &mut app.world_mut().resource_mut::<PlacedContents>().0;
+    placed.insert(POS, full.clone());
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| assert!(voxels.set(POS, state)))
+        .unwrap();
+    app.update();
+    app.update();
+    assert!(get(&mut app, below).is_air() && get(&mut app, POS).is_air());
+    let theirs = carried(&app, miner);
+    assert!(
+        theirs.iter().all(|stack| stack.item != full.item),
+        "{theirs:?}"
+    );
+    assert_eq!(lying(&mut app), [full]);
+}
+
+/// Clears the block at [`POS`].
+fn clear(mut voxels: Voxels) {
+    voxels.set(POS, BlockState::AIR);
+}
+
+fn block_state(id: &str) -> BlockState {
+    content().default_state(id).unwrap()
+}
+
+fn lying_entities(app: &mut App) -> Vec<Entity> {
+    let mut items = app
+        .world_mut()
+        .query_filtered::<Entity, With<DroppedItem>>();
+    items.iter(app.world()).collect()
 }

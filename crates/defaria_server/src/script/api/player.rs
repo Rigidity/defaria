@@ -273,7 +273,7 @@ impl ScriptPlayers<'_, '_> {
         let (_, _, inventory, _, mode, .., hand) = self.players.get(entity).ok()?;
         let (hotbar, active) = hand?;
         let item = hotbar.item(*active)?;
-        let count = inventory.map_or(0, |inventory| inventory.count(item));
+        let count = inventory.map_or(0, |inventory| hotbar.count(active.0, inventory));
         if count == 0 && !mode.is_none_or(|mode| mode.is_creative()) {
             return None;
         }
@@ -375,7 +375,7 @@ impl ScriptPlayers<'_, '_> {
                     return Ok(Value::Integer(0));
                 };
                 let states = held(content, &inventory, &matcher)?;
-                let total: u64 = states.iter().map(|&s| inventory.count(s) as u64).sum();
+                let total: u64 = states.iter().map(|&s| inventory.spare(s) as u64).sum();
                 Value::Integer(total.min(i64::MAX as u64) as i64)
             }
             "damage" => {

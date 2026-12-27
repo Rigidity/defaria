@@ -398,6 +398,9 @@ fn machine_mistakes_are_reported() {
             r##"{ tanks: { a: { capacity: 1, accepts: "#liquid" } } }"##,
             "no fluid has tag `liquid`",
         ),
+        (r#"{ slots: { a: 1 }, nesting: 0 }"#, "nesting"),
+        (r#"{ slots: { a: 1 }, nesting: 4 }"#, "nesting"),
+        (r#"{ energy: { capacity: 1 }, nesting: 1 }"#, "nesting"),
     ] {
         let block = format!(
             r#"{{ model: "quad", textures: {{ all: "a" }}, properties: {{ mode: ["off", "idle"] }}, machine: {machine} }}"#

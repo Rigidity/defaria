@@ -86,6 +86,11 @@ fn content() -> &'static Content {
                 r#"{tags:["smelting"],min_heat:1,inputs:[{item:"coke"},{energy:1000}],outputs:[{item:"fixture:ingot"}],time:2}"#,
             ),
             (
+                "blocks/log_box.json5",
+                r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                     stats: { fuel: 1 }, machine: { slots: { items: 1 } } }"#,
+            ),
+            (
                 "items/kindling.json5",
                 r#"{ name: "Kindling", texture: "fixture:glass", stats: { fuel: 1 } }"#,
             ),
@@ -160,6 +165,23 @@ impl Held {
             })
             .sum()
     }
+}
+
+/// A box that burns isn't burned with things in it.
+#[test]
+fn whats_in_a_box_isnt_burned_with_it() {
+    let mut stove = Held::new("stove");
+    let mut full = ItemStack::one(content().default_item("test:log_box").unwrap());
+    full.data.packed = Some(default());
+    let fuel = stove.slots.group_mut("fuel").unwrap();
+    assert_eq!(fuel.room_for(content(), &full), 0);
+    fuel.slots[0] = Some(full.clone());
+    assert_eq!(stove.burn(40, true), 0);
+    let fuel = stove.slots.group_mut("fuel").unwrap();
+    assert_eq!(fuel.slots[0], Some(full.clone()));
+    fuel.slots[0] = Some(ItemStack::one(full.item));
+    assert!(stove.burn(10, true) > 0);
+    assert_eq!(stove.fuel(), 0);
 }
 
 #[test]

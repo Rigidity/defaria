@@ -54,7 +54,7 @@ impl PreviouslyCarried {
 
 /// `stack`'s number, if it has something packed in it.
 fn loaded(stack: &ItemStack) -> Option<u64> {
-    stack.data.copy.filter(|_| stack.data.packed.is_some())
+    stack.data.copy.filter(|_| stack.is_loaded())
 }
 
 /// Start with the kit or save, including items the player chose to
@@ -118,5 +118,65 @@ fn fill_hotbar(
         let mut followed = hotbar.clone();
         followed.follow(inventory);
         hotbar.set_if_neq(followed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use defaria_core::{content::fixture, testing::crate_of};
+
+    /// A crate with things in it goes on the slot plain ones ran out of,
+    /// or else a free one, apart from them; and one the player takes off
+    /// the bar stays off it.
+    #[test]
+    fn a_loaded_crate_goes_on_the_hotbar_once() {
+        let content = fixture();
+        let item = |id: &str| content.default_item(id).unwrap();
+        let (stone, crates) = (item("fixture:stone"), item("fixture:crate"));
+        let loaded = crate_of(content, &[ItemStack::new(stone, 3)]);
+        let mut app = App::new();
+        app.add_observer(start_tracking)
+            .add_systems(Last, fill_hotbar);
+        let mut hotbar = Hotbar::default();
+        hotbar.0[..2].copy_from_slice(&[Some(stone), Some(crates)]);
+        let mut inventory = Inventory::new();
+        inventory.add(content, ItemStack::new(stone, 5));
+        inventory.add(content, ItemStack::new(crates, 1));
+        let player = (app.world_mut())
+            .spawn((Player::default(), inventory, GameMode::Survival, hotbar))
+            .id();
+        app.update();
+        let change = |app: &mut App, change: &dyn Fn(&mut Inventory, &mut Hotbar)| {
+            let mut players = app.world_mut().query::<(&mut Inventory, &mut Hotbar)>();
+            let (mut inventory, mut hotbar) = players.get_mut(app.world_mut(), player).unwrap();
+            change(&mut inventory, &mut hotbar);
+            app.update();
+            let (inventory, hotbar) = players.get(app.world(), player).unwrap();
+            (0..4)
+                .map(|slot| {
+                    let held = hotbar.held(ActiveSlot(slot), inventory);
+                    held.map(|stack| (stack.item, stack.is_loaded()))
+                })
+                .collect::<Vec<_>>()
+        };
+        let (plain, full) = (Some((crates, false)), Some((crates, true)));
+        let rock = Some((stone, false));
+        // With a plain one still there, it has a slot of its own.
+        let slots = change(&mut app, &|inventory, _| {
+            inventory.add(content, loaded.clone());
+        });
+        assert_eq!(slots, [rock, plain, full, None]);
+        // Cleared, it isn't put back.
+        let slots = change(&mut app, &|_, hotbar| hotbar.assign(2, None));
+        assert_eq!(slots, [rock, plain, None, None]);
+        // The plain one placed, another taken up goes where it was.
+        change(&mut app, &|inventory, _| {
+            assert!(inventory.remove(crates, 1));
+        });
+        let slots = change(&mut app, &|inventory, _| {
+            inventory.add(content, loaded.clone());
+        });
+        assert_eq!(slots, [rock, full, None, None]);
     }
 }

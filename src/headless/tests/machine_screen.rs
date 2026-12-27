@@ -10,7 +10,7 @@ use defaria_client::{
         makes::{MakesList, MakesRow},
         moving::TakeButton,
     },
-    ui::{Bar, ItemSlot, Tooltip, UiTheme},
+    ui::{Bar, ItemSlot, Tooltip, UiTheme, format::format_energy},
 };
 use defaria_core::{
     content::{BlockState, Content},

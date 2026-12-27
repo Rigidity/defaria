@@ -33,12 +33,15 @@ mod's blocks keep is kept, and a new kind of part has only to answer
 
 **What's wrong with it.** Only slots spill when a block is replaced or loses
 its support, and the rest is lost. A loaded item's slot shows one mark,
-however full it is. Only blocks can be
+however full it is. Scripts can't tell a loaded item in `player:items()`
+from a plain one, nor see inside it. The tick a block's script asked for
+doesn't go with it: its `on_placed` has to ask again. Only blocks can be
 taken up so, though what's kept (`BlockEntityData`) names no block entity,
 so an entity's item could keep its own the same way.
 
 **What should replace it.** Spilling tanks as fluid in the world where
-there's room, and a hook for scripts as a block is taken up.
+there's room, a hook for scripts as a block is taken up, and what's inside
+on item tables.
 
 **When to revisit.** When vehicles or mobs with inventories come, or a mod
 wants a block that empties itself first.

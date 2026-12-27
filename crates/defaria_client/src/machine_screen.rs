@@ -56,6 +56,7 @@ use crate::{
         screen::rule,
     },
     net::{FromServer, ToServer},
+    ui::format::format_energy,
     ui::slot::{slot_fluid, slot_number},
     ui::{
         Bar, ItemSlot, NO_FLUID, PointerTravel, Tooltip, UiScreen, UiTheme, bar, bar::DOT,
@@ -731,28 +732,6 @@ pub fn progress_section(row: &mut ChildSpawnerCommands, theme: &UiTheme) {
         ));
         words_under(section, theme, px(PROGRESS_WIDTH), StatusText);
     });
-}
-
-/// How much energy, for people: joules, kilojoules or megajoules.
-pub fn format_energy(joules: u64) -> String {
-    in_thousands(joules, "J")
-}
-
-/// Power for people: 680 W, 1.5 kW.
-pub fn format_power(watts: u64) -> String {
-    in_thousands(watts, "W")
-}
-
-fn in_thousands(amount: u64, unit: &str) -> String {
-    let short = |value: f64, prefix: &str| {
-        let text = format!("{value:.1}");
-        format!("{} {prefix}{unit}", text.trim_end_matches(".0"))
-    };
-    match amount {
-        0..1000 => format!("{amount} {unit}"),
-        1000..1_000_000 => short(amount as f64 / 1000.0, "k"),
-        _ => short(amount as f64 / 1_000_000.0, "M"),
-    }
 }
 
 /// Without a power connection the buffer only carries the fire's heat

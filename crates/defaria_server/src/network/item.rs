@@ -328,9 +328,9 @@ fn move_items(
                 .then(|| path(&networks, first, to.tube(), |pos| tubes.clear(pos)))
                 .flatten();
             let Some(way) = way else {
-                // No room to leave, or no way there: it stays.
-                let left = groups[giver.group].insert(&content, moved.stack);
-                debug_assert!(left.is_none(), "it was just taken out");
+                // No room to leave, or no way there: it stays, even where it
+                // couldn't be put now (a group whose mod changed).
+                groups[giver.group].put_back(moved.slot, moved.stack);
                 continue;
             };
             *tubes.counts.entry(first).or_default() += 1;
@@ -407,6 +407,8 @@ impl PortAt {
 pub struct Move {
     pub giver: usize,
     pub taker: usize,
+    /// The slot of the giver's group it was in.
+    pub slot: usize,
     pub stack: ItemStack,
 }
 
@@ -570,8 +572,8 @@ pub fn route_into(
                 if known.into_iter().any(|no| {
                     (no.stack.same_kind(stack)
                         || is_unique(content, stack.item)
-                            && no.stack.data.packed.is_none()
-                            && stack.data.packed.is_none())
+                            && !no.stack.is_loaded()
+                            && !stack.is_loaded())
                         && (store || !no.store)
                         && no.own.is_none_or(|own| own == giver.group)
                 }) {
@@ -599,6 +601,7 @@ pub fn route_into(
                         moves.push(Move {
                             giver: givers[g],
                             taker: takers[t],
+                            slot,
                             stack: taken,
                         });
                         cursor.giver = (g + 1) % givers.len();

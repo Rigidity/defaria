@@ -41,21 +41,14 @@ use crate::{
 /// unless it says less.
 pub const MAX_NESTING: u32 = 3;
 
-/// What a block held when it was taken up.
-#[derive(Reflect, Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+/// What a block held when it was taken up. Two are the same if they hold
+/// the same; a client's have no contents, and go by what it's told of them.
+#[derive(Reflect, Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Packed {
     /// Its block entity, as it's saved. Only on the server.
     #[serde(skip)]
     pub contents: BlockEntityData,
     pub about: About,
-}
-
-/// Two are the same if they hold the same. A client's have no contents,
-/// and go by what it's told of them.
-impl PartialEq for Packed {
-    fn eq(&self, other: &Self) -> bool {
-        self.contents == other.contents && self.about == other.about
-    }
 }
 
 impl Eq for Packed {}
@@ -282,20 +275,7 @@ mod tests {
 
     /// A crate with `stacks` in it, as taken up.
     fn crate_of(stacks: &[ItemStack]) -> ItemStack {
-        let content = fixture();
-        let state = content.default_state("fixture:crate").unwrap();
-        let mut slots = Slots::new(state, content).unwrap();
-        for stack in stacks {
-            assert_eq!(slots.0[0].insert(content, stack.clone()), None);
-        }
-        let part = SavedPart {
-            version: Slots::VERSION,
-            value: slots.save(content),
-        };
-        let mut packed = ItemStack::one(item("fixture:crate"));
-        let parts = [(Slots::KEY.to_owned(), part)].into();
-        packed.data.packed = Some(Packed::new(content, state, parts).into());
-        packed
+        crate::testing::crate_of(fixture(), stacks)
     }
 
     /// What's in a crate in a crate is weighed, counted and named all the
@@ -344,6 +324,36 @@ mod tests {
         let stone = ItemStack::one(item("fixture:stone"));
         assert_eq!(levels(content, &stone), 0);
         assert_eq!(slots.0[0].insert(content, stone), None);
+    }
+
+    /// A machine's `nesting` takes fewer levels than there can be, itself
+    /// counted; what isn't a container goes in whatever it says.
+    #[test]
+    fn a_machine_says_how_deep_what_it_holds_goes() {
+        let block = |nesting: u32| {
+            format!(
+                r#"{{ model: "fixture:cube", textures: {{ all: "fixture:crate_side" }},
+                     machine: {{ slots: {{ items: 3 }}, nesting: {nesting} }} }}"#
+            )
+        };
+        let content = crate::testing::test_content(&[
+            ("blocks/one.json5", &block(1)),
+            ("blocks/two.json5", &block(2)),
+        ]);
+        let of = |stacks: &[ItemStack]| crate::testing::crate_of(&content, stacks);
+        let stone = ItemStack::one(content.default_item("fixture:stone").unwrap());
+        let empty = ItemStack::one(content.default_item("fixture:crate").unwrap());
+        let full = of(std::slice::from_ref(&stone));
+        let two = of(std::slice::from_ref(&empty));
+        for (id, takes) in [
+            ("test:one", [true, false, false, false]),
+            ("test:two", [true, true, true, false]),
+        ] {
+            let state = content.default_state(id).unwrap();
+            let slots = Slots::new(state, &content).unwrap();
+            let room = [&stone, &empty, &full, &two].map(|s| slots.0[0].room_for(&content, s) > 0);
+            assert_eq!(room, takes, "{id}");
+        }
     }
 
     /// Two crates never count together, even just alike, each with a number

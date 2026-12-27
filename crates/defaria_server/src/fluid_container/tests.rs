@@ -667,3 +667,27 @@ fn several_buckets_fill_a_tank_with_shift() {
         assert_eq!(tanks.0[0].amount, left, "with Shift: {pour_only}");
     }
 }
+
+/// A box that also holds fluid isn't filled with things in it, which would
+/// be lost: another is, or none.
+#[test]
+fn a_box_with_things_in_it_isnt_filled() {
+    let content = test_mod(&[(
+        "items/cup.json5",
+        "{ texture: \"a\", fluid_container: { capacity: 1 } }",
+    )]);
+    let cup = content.default_item("test:cup").unwrap();
+    let mut full = ItemStack::one(cup);
+    full.data.packed = Some(default());
+    let mut inventory = Inventory::new();
+    inventory.add(&content, full.clone());
+    assert_eq!(taker(&inventory, cup, FULL, WATER), None);
+    inventory.add(&content, ItemStack::one(cup));
+    let plain = taker(&inventory, cup, FULL, WATER).unwrap();
+    assert!(!plain.is_loaded());
+    with_container(&content, &mut inventory, &plain, FULL, |tank| {
+        tank.fill(WATER, 300)
+    });
+    assert_eq!(inventory.entries()[0], full);
+    assert_eq!(inventory.entries()[1].data, ItemData::holding(WATER, 300));
+}

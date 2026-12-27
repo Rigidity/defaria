@@ -40,6 +40,7 @@ pub mod button;
 mod contents;
 pub mod fluid;
 pub mod font;
+pub mod format;
 #[cfg(feature = "dev")]
 pub mod gallery;
 pub mod icon;

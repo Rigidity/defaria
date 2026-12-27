@@ -109,7 +109,7 @@ A block's script (`script` in its file) can define:
 | Hook | When |
 |---|---|
 | `on_use(block, player)` | A player used the block: right click on it. Using a block whose script defines this doesn't place a block against it; sneaking with something in hand does. On a machine it takes the click from the machine's screen, and with a wrench in hand the wrench takes it. `player` may be nil for uses that aren't a player's. |
-| `on_placed(block)` | The block was put in its voxel, by anyone: a player, a script, a scenario. |
+| `on_placed(block)` | The block was put in its voxel, by anyone: a player, a script, a scenario. One placed with [something in it](modding.md#taking-blocks-up-with-what-they-hold) has it back by then, its `data` too, so set only what isn't there yet (`block.data.count = block.data.count or 0`). The ticks it had asked for aren't kept with it: ask again here. |
 | `on_broken(block, old)` | It was replaced by another block (air, when broken). `block` is the voxel as it is now, and `old` what was there: `{ id, name, state }`. Its block entity, and with it its `data`, is already gone (a machine's too: it gets a block handle, not its machine handle). |
 | `on_neighbour_changed(block, face)` | The block on that face of it (`"up"`, `"north"`, ...) changed, or its properties did. |
 | `on_random_tick(block)` | Now and then, at random: about once a minute on average. For things that grow or spread at their own pace. |
@@ -411,7 +411,7 @@ On the server, a hook can act on any player it's handed, or finds with
 | `player:give(id, count, properties?, data?)` | Puts `count` of item `id` (in its default state, or with some properties set: `{ metal = "defaria:copper" }`; each copy of a unique item with `data`, if given, rather than the item's own) in their inventory, as many as its weight limit lets in (survival has one, creative none), at most 65,536 at once. Returns how many went in. |
 | `player:take(what, count, when?)` | Takes `count` of what a matcher matches (written as for [`block:is`](#blocks): an item id, a `#tag`, a table or a list), or of item `what` with the property values `when`: all of them, or none if they don't have that many, the latest first. One with [something in it](modding.md#taking-blocks-up-with-what-they-hold) (a crate of things) is never taken, nor counted towards them. Returns whether it did. |
 | `player:items(what?, when?)` | What they carry (of what a matcher, or an item and `when`, matches; all of it without one), a list of `{ id, name, state, count, data }`: `data` is a unique copy's own table, changed as a block's `data` is (kept if the hook succeeds). An item no loaded mod defines is listed with the `id` it had, the name `"Missing item"` and an empty `state`; no matcher matches it. |
-| `player:count(what, when?)` | How many they have of what the matcher (or the item and `when`) matches. |
+| `player:count(what, when?)` | How many they have of what the matcher (or the item and `when`) matches, that `player:take` could take: not those with something in them. |
 | `player:damage(amount, cause?)` | Hurts them (in survival), as a fall would; `cause` finishes the death message after their name (`"was zapped"`; `"died"` if left out). |
 | `player:teleport(pos)` | Puts their feet at `pos`, a vector. |
 | `player:tell(text)` | Shows them a line in chat (at most 256 characters). |

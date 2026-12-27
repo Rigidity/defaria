@@ -25,8 +25,7 @@ pub fn catalog_stack(content: &Content, item: ItemState) -> u32 {
 /// like the one clicked, not any of the item) from `from` to `to`: no more than
 /// `from` has (or the catalog gives at once, [`catalog_stack`]), nor than
 /// `to`'s weight limit lets in. The catalog, where what goes in is gone,
-/// takes nothing with something packed in it: that's trashed, having been
-/// asked about.
+/// takes nothing with something packed in it, which would go unasked.
 /// Returns how many moved.
 pub fn transfer(content: &Content, from: Side, to: Side, kind: &ItemStack, count: u32) -> u32 {
     // What's there, not what whoever asks says it is; the catalog's are new.
@@ -37,7 +36,7 @@ pub fn transfer(content: &Content, from: Side, to: Side, kind: &ItemStack, count
             None => return 0,
         },
     };
-    if to.is_none() && kind.data.packed.is_some() {
+    if to.is_none() && kind.is_loaded() {
         return 0;
     }
     let kind = &kind;
@@ -116,7 +115,6 @@ mod tests {
         assert_eq!(a.count(stone().item), 70);
     }
 
-    /// However many are asked for: a stack, which for a unique item is one.
     /// A crate with things in it would take them with it, unasked.
     #[test]
     fn the_catalog_takes_nothing_with_something_in_it() {
@@ -130,6 +128,7 @@ mod tests {
         assert_eq!(inventory.entries(), [loaded]);
     }
 
+    /// However many are asked for: a stack, which for a unique item is one.
     #[test]
     fn the_catalog_gives_a_stack_at_a_time() {
         let content = fixture();

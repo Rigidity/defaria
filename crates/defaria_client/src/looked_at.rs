@@ -16,9 +16,7 @@ use bevy::prelude::*;
 use crate::{
     crosshair::BlockOutlineSystems,
     item_target::TargetedItem,
-    machine_screen::{
-        burning_text, format_energy, format_power, fraction, fuel_only, progress_text, working_text,
-    },
+    machine_screen::{burning_text, fraction, fuel_only, progress_text, working_text},
     mining_hint::tool_words,
     net::{FromServer, ReceiveSystems},
     notice::{self, HudTop, Notices, spawn_notices},
@@ -26,6 +24,7 @@ use crate::{
     replication::Replica,
     session::GameState,
     settings::PlayerSettings,
+    ui::format::{format_energy, format_power},
     ui::{
         Bar, ItemIcon, UiScreen, UiTheme, bar::DOT, bright_fluid_color, fluid_name, format_fluid,
         line_bar, playing, scale::ROOM,

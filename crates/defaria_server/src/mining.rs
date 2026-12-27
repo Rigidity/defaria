@@ -291,6 +291,7 @@ fn land_hits(
     mut voxels: Voxels,
     mut rng: ResMut<DropRng>,
     mut contents: ResMut<HitContents>,
+    placed: Res<PlacedContents>,
     mut mined: MessageWriter<BlockMined>,
     mut landed: MessageWriter<HitLanded>,
     mut blocked: MessageWriter<HitBlocked>,
@@ -359,37 +360,51 @@ fn land_hits(
             continue;
         }
         let mut why = None;
+        let held = contents.held.get(&pos).filter(|_| whole.parts().len() == 1);
+        // What breaking it gives them, if this hit may have to know.
+        let breaks = damage[hit.part] == FULL_DAMAGE;
+        let mut roll = rng.0;
+        let given = (carriers.get(player).ok())
+            .filter(|_| share > 0 && (breaks || held.is_some()))
+            .map(|_| {
+                let held = held.and_then(Option::as_ref);
+                gives(&content, state, hit.item, held, hit.creative, &mut roll)
+            });
         // One that would go with what it holds has to be one they can carry
         // from the first hit, not only the last: a tube may be filling it.
-        let held = contents.held.get(&pos).filter(|_| whole.parts().len() == 1);
-        let too_heavy = held
-            .filter(|_| share > 0 && !hit.creative)
+        let too_heavy = (given.as_ref())
+            .filter(|(gives, _)| {
+                held.is_some()
+                    && !hit.creative
+                    && packed::own_item(&content, state, gives).is_some()
+            })
             .zip(carriers.get(player).ok())
-            .and_then(|(held, (inventory, _))| {
-                let (gives, taken) = gives(&content, state, hit.item, held, &mut rng.0.clone());
-                (taken.then(|| too_heavy(&content, inventory, &gives)))?
-            });
+            .and_then(|((gives, _), (inventory, _))| too_heavy(&content, inventory, gives));
         let kind = if share == 0 {
             why = hit.blocked;
             BlockEffectKind::Blocked
         } else if too_heavy.is_some() {
             why = too_heavy;
             BlockEffectKind::Blocked
-        } else if damage[hit.part] < FULL_DAMAGE {
+        } else if !breaks {
             voxels.hit(pos, hit.part, damage[hit.part], busy);
             BlockEffectKind::Hit
-        } else if let Some(taken) = break_block(
-            &content,
-            &mut voxels,
-            carriers.get_mut(player).ok(),
-            pos,
-            whole,
-            state,
-            hit.item,
-            held.and_then(Option::as_ref),
-            &mut rng.0,
-            &mut commands,
-        ) {
+        } else if let Some(taken) = {
+            rng.0 = roll;
+            break_block(
+                &content,
+                &mut voxels,
+                carriers.get_mut(player).ok(),
+                pos,
+                whole,
+                state,
+                hit.item,
+                given,
+                &placed,
+                &mut rng.0,
+                &mut commands,
+            )
+        } {
             if taken {
                 contents.taken.push((pos, state));
             }
@@ -428,21 +443,29 @@ fn land_hits(
     }
 }
 
-/// What breaking `state` with `tool` in hand gives, rolled from `rng`, and
-/// whether what it `held` goes with it: whether an item placing it again is
-/// among them, which has it in.
+/// What breaking `state` with `tool` in hand gives who does, rolled from
+/// `rng`, and whether what it `held` goes with it: whether an item placing
+/// it again is among them, which has it in. In creative it's that item
+/// alone, if it held anything.
 fn gives(
     content: &Content,
     state: BlockState,
     tool: Option<ItemState>,
-    held: &Option<Arc<Packed>>,
+    held: Option<&Arc<Packed>>,
+    creative: bool,
     rng: &mut u64,
 ) -> (Vec<ItemStack>, bool) {
-    let mut stacks = rolled(content, state, tool, rng);
-    let taken = match held {
-        Some(held) => packed::put_in(content, state, held, &mut stacks),
-        None => packed::own_item(content, state, &stacks).is_some(),
+    let mut stacks = match creative {
+        true => (item_for_block(content, state).filter(|_| held.is_some()))
+            .map(ItemStack::one)
+            .into_iter()
+            .collect(),
+        false => rolled(content, state, tool, rng),
     };
+    let taken = held.is_some_and(|held| packed::put_in(content, state, held, &mut stacks));
+    if creative && !taken {
+        stacks.clear();
+    }
     (stacks, taken)
 }
 
@@ -459,11 +482,10 @@ fn too_heavy(content: &Content, inventory: &Inventory, gives: &[ItemStack]) -> O
     })
 }
 
-/// Breaks the part `state` of the block `whole` at `pos`, giving what it
-/// drops to who mined it with `tool` in hand, with what it `held` in its own
-/// item, in creative too. Returns whether what it held was taken so, or
-/// `None` if it isn't broken: in survival what it drops has to fit in their
-/// inventory, or it stays put.
+/// Breaks the part `state` of the block `whole` at `pos`, giving who mined
+/// it with `tool` in hand what it [`gives`]. Returns whether what it held
+/// went with that, or `None` if it isn't broken: in survival what it drops
+/// has to fit in their inventory, or it stays put.
 fn break_block(
     content: &Content,
     voxels: &mut Voxels,
@@ -472,32 +494,16 @@ fn break_block(
     whole: VoxelBlock,
     state: BlockState,
     tool: Option<ItemState>,
-    held: Option<&Arc<Packed>>,
+    given: Option<(Vec<ItemStack>, bool)>,
+    placed: &PlacedContents,
     rng: &mut u64,
     commands: &mut Commands,
 ) -> Option<bool> {
-    let mut taken = false;
-    if let Some((inventory, mode)) = &mut carrier {
-        let stacks = match (held, mode.is_creative()) {
-            (None, true) => Vec::new(),
-            (None, false) => rolled(content, state, tool, rng),
-            (Some(held), creative) => {
-                let mut stacks = match creative {
-                    true => (item_for_block(content, state).into_iter())
-                        .map(ItemStack::one)
-                        .collect(),
-                    false => rolled(content, state, tool, rng),
-                };
-                taken = packed::put_in(content, state, held, &mut stacks);
-                if creative && !taken {
-                    stacks.clear();
-                }
-                stacks
-            }
-        };
-        if !stacks.is_empty() {
-            give_all(inventory, content, stacks).ok()?;
-        }
+    let (stacks, taken) = given.unwrap_or_default();
+    if let Some((inventory, _)) = &mut carrier
+        && !stacks.is_empty()
+    {
+        give_all(inventory, content, stacks).ok()?;
     }
     // The other half stays.
     voxels.set(pos, content.without(whole, state));
@@ -507,6 +513,7 @@ fn break_block(
         carrier.map(|(inventory, mode)| (inventory.into_inner(), *mode)),
         pos,
         tool,
+        placed,
         rng,
         commands,
     );
@@ -519,12 +526,18 @@ fn harvest_resting(
     mut carrier: Option<(&mut Inventory, GameMode)>,
     pos: IVec3,
     held: Option<ItemState>,
+    placed: &PlacedContents,
     rng: &mut u64,
     commands: &mut Commands,
 ) {
     // What rested on it and needed it (a flower on grass, a wire on a
     // wall) breaks with it, into the same inventory if it fits.
     for pos in around(pos) {
+        // One placed this frame with something in it isn't theirs: it breaks
+        // in `support`, and drops as it was.
+        if placed.0.contains_key(&pos) {
+            continue;
+        }
         if let Some(resting) = unsupported(content, voxels, pos) {
             // What didn't fit, or `None` with nobody to carry it.
             let left = carrier.as_mut().map(|(inventory, mode)| {

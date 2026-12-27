@@ -28,6 +28,7 @@ use crate::{
     block_edit::{BlockEditSystems, DropRng},
     connections::ConnectionSystems,
     dropped_item::drop_item,
+    packed::PlacedContents,
 };
 use defaria_core::{
     content::{BlockState, Content, Direction},
@@ -43,6 +44,7 @@ impl Plugin for SupportPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Unchecked>()
             .init_resource::<DropRng>()
+            .init_resource::<PlacedContents>()
             .add_systems(
                 Update,
                 (note_edits, break_unsupported)
@@ -131,6 +133,7 @@ fn break_unsupported(
     content: Res<Content>,
     mut voxels: Voxels,
     mut rng: ResMut<DropRng>,
+    placed: Res<PlacedContents>,
     mut commands: Commands,
 ) {
     if unchecked.0.is_empty() {
@@ -143,7 +146,11 @@ fn break_unsupported(
         if let Some(state) = unsupported(&content, &voxels, pos) {
             voxels.set(pos, BlockState::AIR);
             let drops = || rolled(&content, state, None, &mut rng.0);
-            leave_drops(&content, state, drops, pos, &mut commands);
+            // One placed this frame with something in it drops as the item it
+            // was (`follow_block_changes`), and gives no other.
+            if !placed.0.contains_key(&pos) {
+                leave_drops(&content, state, drops, pos, &mut commands);
+            }
             queue.extend(around(pos));
         }
     }

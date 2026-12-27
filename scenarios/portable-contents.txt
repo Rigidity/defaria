@@ -1,7 +1,8 @@
-# Blocks taken up with what they hold, in the base game: a crate with stone,
-# a bucket of water and a crate of glass in it, broken, carried and put down
-# again; and one too heavy to pick up, which stays put and says why.
+# Blocks taken up with what they hold: a crate with stone, a bucket and
+# glass in it, broken, carried and put down again; and one too heavy to pick
+# up, which stays put and says why.
 # Run: cargo headless scenarios/portable-contents.txt
+mods test-mods
 camera 64.5 90.7 92.5 0 0
 fill 60 88 84 68 96 96 air
 fill 60 88 84 68 88 96 stone
@@ -25,10 +26,22 @@ screenshot target/scenarios/portable-contents/1-carried.png
 wait 1
 hold KeyE 1
 wait 3
-cursor 302 192                   # over it: what's in it
+cursor 252 498                   # over it: what's in it
 wait 5
 screenshot target/scenarios/portable-contents/2-tooltip.png
 wait 1
+hold Digit2 1                    # into the hotbar's second slot
+wait 1
+hold MouseLeft 1                 # picked
+wait 2
+cursor 562 596                   # Trash: lists what's inside
+wait 1
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/portable-contents/3-trash-asks.png
+wait 1
+hold Escape 1                    # keep it
+wait 40
 hold KeyE 1
 wait 3
 hold Digit2 1
@@ -37,7 +50,7 @@ hold MouseRight 1                # put it down where it was
 wait 5
 hold MouseRight 1                # and look in it
 wait 5
-screenshot target/scenarios/portable-contents/3-put-down.png
+screenshot target/scenarios/portable-contents/4-put-down.png
 wait 1
 hold Escape 1
 wait 3
@@ -45,5 +58,5 @@ put 64 90 89 items 400 stone     # more than anyone can carry
 hold Digit1 1
 wait 1
 hold MouseLeft 60
-screenshot target/scenarios/portable-contents/4-too-heavy.png
+screenshot target/scenarios/portable-contents/5-too-heavy.png
 wait 1

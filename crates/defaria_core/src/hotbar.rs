@@ -147,7 +147,7 @@ impl Hotbar {
             (inventory.entries().iter().rev()).find(|stack| {
                 let copy = stack.data.copy;
                 stack.item == item
-                    && stack.data.packed.is_none()
+                    && !stack.is_loaded()
                     && (copy.is_none() || others().all(|slot| self.copy(slot) != copy))
             })
         })
@@ -225,14 +225,14 @@ impl Hotbar {
         bar
     }
 
-    /// How many of `inventory`'s `slot` stands for: the one it names, or all
-    /// of its kind but those with something packed in them.
+    /// How many of `inventory`'s `slot` stands for: none if it would have
+    /// nothing in hand ([`Hotbar::held`]), the one it names if that has
+    /// something packed in it, or else all of its kind that don't.
     pub fn count(&self, slot: usize, inventory: &Inventory) -> u32 {
-        let named = self.copy(slot).and_then(|copy| inventory.copy(copy));
-        match (named, self.0.get(slot).copied().flatten()) {
-            (Some(stack), _) if stack.data.packed.is_some() => stack.count,
-            (_, Some(item)) => inventory.spare(item),
-            (_, None) => 0,
+        match self.held(ActiveSlot(slot), inventory) {
+            Some(stack) if stack.is_loaded() => stack.count,
+            Some(stack) => inventory.spare(stack.item),
+            None => 0,
         }
     }
 
@@ -438,6 +438,7 @@ mod tests {
         assert_eq!(copy(&bar, &inventory, 0), None);
         bar.follow(&inventory);
         assert_eq!((bar.0[0], bar.copy(0)), (Some(iron), None));
+        assert_eq!(bar.count(0, &inventory), 0, "the third's isn't its own");
         bar.assign(2, None);
         assert_eq!(copy(&bar, &inventory, 0), c.data.copy);
         let survival =
@@ -449,7 +450,7 @@ mod tests {
     /// has a slot of its own if it's bound to one, counted apart.
     #[test]
     fn plain_and_loaded_ones_have_slots_of_their_own() {
-        let content = fixture();
+        let content = crate::content::fixture();
         let crates = content.default_item("fixture:crate").unwrap();
         let mut loaded = ItemStack::one(crates);
         loaded.data.packed = Some(std::sync::Arc::default());
@@ -463,7 +464,7 @@ mod tests {
         bar.follow(&inventory);
         let held = |bar: &Hotbar, inventory: &Inventory, slot| {
             let held = bar.held(ActiveSlot(slot), inventory);
-            held.map(|stack| (stack.count, stack.data.packed.is_some()))
+            held.map(|stack| (stack.count, stack.is_loaded()))
         };
         assert_eq!(held(&bar, &inventory, 0), Some((2, false)));
         assert_eq!(held(&bar, &inventory, 1), Some((1, true)));

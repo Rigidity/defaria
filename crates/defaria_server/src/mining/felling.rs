@@ -203,6 +203,7 @@ pub(super) fn plan(
 /// Brings down the trees felled this frame, as the scripts left them.
 pub(super) fn fell_trees(
     content: Res<Content>,
+    placed: Res<PlacedContents>,
     mut fells: ResMut<IncomingFells>,
     mut inventories: Query<&mut Inventory>,
     mut commands: Commands,
@@ -274,6 +275,7 @@ pub(super) fn fell_trees(
                 Some((&mut inventory, GameMode::Survival)),
                 pos,
                 hit.item,
+                &placed,
                 &mut rng.0,
                 &mut commands,
             );

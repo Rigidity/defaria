@@ -145,7 +145,8 @@ mod tests {
 
     /// Whatever a script may keep, or a mod's file give, can be read back
     /// from where it's nested deepest: an item's `data` in a machine's
-    /// slot.
+    /// slot, or that in crates in one another as deep as they go, lying in
+    /// the world.
     #[test]
     fn the_deepest_data_reads_back_from_a_slot() {
         use defaria_core::{
@@ -165,6 +166,13 @@ mod tests {
             slots.0[0].slots[0] = Some(stack);
             let saved = slots.save(content);
             assert_eq!(round_trip(&saved), saved, "{depth} deep");
+            let inside = slots.0[0].slots[0].take().unwrap();
+            let nested = (0..defaria_core::inventory::packed::MAX_NESTING)
+                .fold(inside, |inner, _| {
+                    defaria_core::testing::crate_of(content, &[inner])
+                });
+            let saved = defaria_core::inventory::saved::save_stack(content, &nested).unwrap();
+            assert_eq!(round_trip(&saved), saved, "{depth} deep in crates");
         }
     }
 

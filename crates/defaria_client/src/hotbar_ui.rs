@@ -21,10 +21,10 @@ use bevy::{
 
 use crate::{
     input::actions::Actions,
-    inventory_screen::screen::format_weight,
     readouts::show_line,
     session::GameState,
     ui::bar::DOT,
+    ui::format::format_weight,
     ui::slot::{hotbar_fluid, item_slot_hanging, slot_badge, slot_number},
     ui::{Bar, ItemSlot, PointerTravel, UiTheme, line_bar, playing, typing},
 };
