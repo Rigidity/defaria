@@ -16,7 +16,7 @@ use defaria_core::{content::Content, player::LocalPlayer};
 use crate::headless::{Script, run_more, settle, test_game};
 use bevy::{
     ui::UiGlobalTransform,
-    ui_widgets::Scrollbar,
+    ui_widgets::{Activate, Scrollbar},
     window::{CursorGrabMode, CursorOptions},
 };
 use defaria_client::{
@@ -783,7 +783,8 @@ fn a_picked_item_is_dropped_and_the_sort_lasts() {
 
 fn trash_prompt(app: &mut App) -> Option<ItemStack> {
     let mut prompts = app.world_mut().query::<&TrashPrompt>();
-    prompts.iter(app.world()).next().map(|open| open.0.clone())
+    let open = prompts.iter(app.world()).next();
+    open.map(|prompt| prompt.stack.clone())
 }
 
 /// Where the trash prompt's button for `count` is.
@@ -791,8 +792,21 @@ fn trash_at(app: &mut App, count: u32) -> Vec2 {
     button_at(app, |button: &TrashCount| button.0 == count)
 }
 
+/// Clicking a button that closes the trash prompt, and waiting out the
+/// time a second click does nothing.
+fn close_with(at: Vec2) -> String {
+    format!("{}\nwait 35", click("MouseLeft", at))
+}
+
 fn named_at(app: &mut App, name: &str) -> Vec2 {
     button_at(app, |named: &Name| named.as_str() == name)
+}
+
+/// A game with a floor under the player, who'd fall to their death once
+/// in survival.
+fn on_a_floor() -> App {
+    let script = "camera 64.5 70 92.5 0 0\nfill 62 67 90 67 67 95 stone\nwait 2";
+    test_game(Script::parse(script).unwrap())
 }
 
 /// Trashing takes a second, separate click: opening the prompt, clicking
@@ -802,7 +816,7 @@ fn named_at(app: &mut App, name: &str) -> Vec2 {
 fn trashing_the_picked_item_has_to_be_confirmed() {
     use defaria_server::dropped_item::DroppedItem;
 
-    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    let mut app = on_a_floor();
     settle(&mut app);
     run_more(
         &mut app,
@@ -819,11 +833,21 @@ fn trashing_the_picked_item_has_to_be_confirmed() {
     run_more(&mut app, &format!("{open}\n{open}"));
     assert_eq!(trash_prompt(&mut app), Some(ItemStack::new(stone, had)));
     let keep = named_at(&mut app, "Keep");
-    run_more(&mut app, &click("MouseLeft", keep));
+    run_more(&mut app, &close_with(keep));
     assert_eq!(trash_prompt(&mut app), None);
     assert!(is_open(&mut app));
 
     run_more(&mut app, &open);
+    // Pressed again some other way, there's still the one.
+    let mut buttons = app.world_mut().query::<(Entity, &Name)>();
+    let button = buttons
+        .iter(app.world())
+        .find(|(_, name)| name.as_str() == "Trash");
+    let entity = button.unwrap().0;
+    app.world_mut().trigger(Activate { entity });
+    run_more(&mut app, "wait 1");
+    let mut prompts = app.world_mut().query::<&TrashPrompt>();
+    assert_eq!(prompts.iter(app.world()).count(), 1);
     let all = trash_at(&mut app, had);
     // Neither is another button of the mouse, nor letting go elsewhere.
     run_more(&mut app, &click("MouseRight", all));
@@ -845,8 +869,7 @@ fn trashing_the_picked_item_has_to_be_confirmed() {
     for count in [1, (had - 1).div_ceil(2)] {
         run_more(&mut app, &open);
         let at = trash_at(&mut app, count);
-        run_more(&mut app, &click("MouseLeft", at));
-        run_more(&mut app, "wait 2");
+        run_more(&mut app, &close_with(at));
         left -= count;
         assert_eq!(trash_prompt(&mut app), None);
         assert_eq!(inventory(&mut app).count(stone), left);
@@ -860,6 +883,74 @@ fn trashing_the_picked_item_has_to_be_confirmed() {
     assert_eq!(inventory(&mut app), expected, "the rest is as it was");
     let world = crate::headless::server(&mut app);
     assert_eq!(world.query::<&DroppedItem>().iter(world).count(), 0);
+}
+
+/// A bucket of water is what's trashed, not the empty one beside it.
+#[test]
+fn trashing_a_filled_bucket_leaves_the_empty_one() {
+    let mut app = on_a_floor();
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "give bucket 1\ngive bucket 1 water 0.5\nwait 3\nhold MouseLeft 1\nwait 1\n\
+         hold KeyC 1\nwait 2\nhold KeyE 1\nwait 3",
+    );
+    let bucket = item(&app, "fixture:bucket");
+    let buckets = |app: &mut App| -> Vec<ItemStack> {
+        let carried = inventory(app);
+        let entries = carried.entries().iter();
+        (entries.filter(|stack| stack.item == bucket).cloned()).collect()
+    };
+    let had = buckets(&mut app);
+    assert_eq!(had.len(), 2);
+    let full = had.iter().find(|stack| stack.data.fluid.is_some());
+    let full = full.unwrap().clone();
+    // Picked without a click: it's scrolled out of sight.
+    app.insert_resource(PickedItem(Some(full.clone())));
+    run_more(&mut app, "wait 2");
+    let at = named_at(&mut app, "Trash");
+    run_more(&mut app, &click("MouseLeft", at));
+    assert_eq!(trash_prompt(&mut app), Some(full));
+    let at = trash_at(&mut app, 1);
+    run_more(&mut app, &close_with(at));
+    assert_eq!(buckets(&mut app), [ItemStack::one(bucket)]);
+}
+
+/// In creative, where a click on an item throws one away, clicking the
+/// prompt's button twice doesn't click the item that was under it. A
+/// while later it can be clicked again.
+#[test]
+fn a_double_click_on_the_prompt_stops_there() {
+    let mut app = open_inventory();
+    let content = app.world().resource::<Content>().clone();
+    let world = crate::headless::server(&mut app);
+    let mut bags = world.query::<&mut Inventory>();
+    let mut bag = bags.single_mut(world).unwrap();
+    for index in 0..content.item_states.len() as u32 {
+        bag.add(&content, ItemStack::new(ItemState(index), 5));
+    }
+    let stone = item(&app, "fixture:stone");
+    app.insert_resource(PickedItem(Some(ItemStack::one(stone))));
+    run_more(&mut app, "wait 3");
+    let before = inventory(&mut app);
+    let at = named_at(&mut app, "Trash");
+    run_more(&mut app, &click("MouseLeft", at));
+    // On an item under the button.
+    let keep = named_at(&mut app, "Keep");
+    let mut entries = app.world_mut().query::<(&ListEntry, &UiGlobalTransform)>();
+    let under = (entries.iter(app.world()))
+        .filter(|(entry, _)| entry.source != ListSource::Catalog)
+        .map(|(_, place)| place.translation)
+        .min_by(|a, b| a.distance(keep).total_cmp(&b.distance(keep)))
+        .unwrap();
+    assert!((under - keep).abs().max_element() < 30.0, "{under} {keep}");
+    let at = keep + (under - keep).clamp(Vec2::new(-28.0, -14.0), Vec2::new(28.0, 14.0));
+    let once = click("MouseLeft", at);
+    run_more(&mut app, &format!("{once}\n{once}\nwait 3"));
+    assert_eq!(trash_prompt(&mut app), None);
+    assert_eq!(inventory(&mut app), before);
+    run_more(&mut app, &format!("wait 35\n{once}\nwait 3"));
+    assert_ne!(inventory(&mut app), before);
 }
 
 /// On a slow connection, with another player there: what arrives while
@@ -899,8 +990,8 @@ fn trashing_on_a_delayed_connection_takes_only_what_was_confirmed() {
     assert_eq!(trash_prompt(client), Some(ItemStack::new(stone, had)));
 
     let at = trash_at(client, had);
-    let twice = click("MouseLeft", at);
-    game.run(0, &format!("{twice}\n{twice}"));
+    let once = click("MouseLeft", at);
+    game.run(0, &format!("{once}\n{once}"));
     give(&mut game, 2);
     game.run(0, "wait 20");
     let client = &mut game.clients[0];
@@ -1065,6 +1156,38 @@ fn hotbar_edits_and_a_pickup_cross_on_a_delayed_connection() {
     assert_eq!(hotbar(&mut game.clients[0]), expected);
     assert_eq!(active(&mut game.clients[0]), ActiveSlot(4));
     assert_eq!(inventory(&mut game.clients[0]).count(axe), 1);
+}
+
+/// Half trashed twice on a slow connection, the second time while the
+/// inventory still shows them all, is half once: that's what both prompts
+/// said would be left.
+#[test]
+fn trashing_half_again_before_the_first_is_done_leaves_half() {
+    use crate::headless::{Conditions, test_multiplayer_over};
+
+    let conditions = Conditions {
+        delay: 30,
+        ..default()
+    };
+    let mut game = test_multiplayer_over(1, conditions);
+    game.settle();
+    game.run(0, "hold KeyC 1\nwait 65\nhold KeyE 1\nwait 3");
+    let client = &mut game.clients[0];
+    let stone = item(client, "fixture:stone");
+    let had = inventory(client).count(stone);
+    let at = mine_at(client, stone);
+    game.run(0, &click("MouseLeft", at));
+    let open = click("MouseLeft", named_at(&mut game.clients[0], "Trash"));
+    for _ in 0..2 {
+        game.run(0, &open);
+        let client = &mut game.clients[0];
+        assert_eq!(inventory(client).count(stone), had);
+        assert_eq!(trash_prompt(client), Some(ItemStack::new(stone, had)));
+        let at = trash_at(client, had / 2);
+        game.run(0, &close_with(at));
+    }
+    game.run(0, "wait 65");
+    assert_eq!(inventory(&mut game.clients[0]).count(stone), had - had / 2);
 }
 
 /// The entry for `item` in the player's list, which shows another kind

@@ -5672,12 +5672,15 @@ drop. It opens a prompt over the inventory
 what goes with them, and buttons for one, half and all with their
 numbers. **Keep**, Escape and closing the inventory lose nothing. Only
 the prompt's buttons send `ClientMessage::Trash`, which names the item,
-its data and how many.
+its data, how many, and how many the player had when asked.
 
 - **The count is of when the prompt opened,** so what arrives since is
   kept. If there are fewer by then, or their data changed, the prompt
   closes, and the server (`defaria_server::inventory::trash`) destroys
-  only copies whose data is still what was confirmed, at most as many.
+  none: on a slow connection the client may not know yet.
+- **A second click does nothing.** Once a button closes the prompt, what
+  was under it can't be clicked for half a second, since in creative a
+  click on an item throws one away.
 - **No undo.** A bin that holds the last thing trashed would need saving,
   or lose it on leaving, and would weigh something or nothing. The prompt
   is protection enough without state of its own.
@@ -5685,12 +5688,14 @@ its data and how many.
   the machine, nor by dragging or a key, which are easy to do by mistake.
 - **Scripts aren't told,** as they aren't when an item's thrown.
 
-**When items hold other items** (carried crates, bags), what's inside has
-to be part of `ItemData` and of what makes two equal, so a change to it
-keeps it from being trashed. `also_lost`, which says what goes with an
-item, names every field of `ItemData`, so it won't compile until it's
-decided what it says about them. Refusing to trash one that isn't empty
-is the safer rule.
+**When items hold other items** (carried crates, bags), the prompt has to
+list what's inside, and the server refuse without that yes (the
+designer's call, 2026-12-27). `also_lost`, which says what goes with an
+item, names every field of `ItemData`, so it won't compile until it says
+something of a new one. What a mod's script keeps in an item's own table
+(`item.data`) isn't mentioned, as only the mod knows what it means. If
+the client is sent only a summary of what's inside, the message has to
+name the item by a number rather than by its data.
 
 ## Dropped items: breaking a block still fills the inventory (2026-12-01)
 

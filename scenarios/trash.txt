@@ -3,6 +3,7 @@
 # Run: cargo headless scenarios/trash.txt
 mods test-mods                                            # the engine's test content
 camera 64 56 92 0 -37.9
+fill 62 53 90 66 53 94 stone     # to stand on, once in survival
 wait 5
 give bucket 1 water 0.5
 hold MouseLeft 1                 # lock the cursor
@@ -37,7 +38,7 @@ wait 1
 hold MouseLeft 1
 wait 3
 screenshot target/scenarios/trash/4-gone.png
-wait 1
+wait 30                          # clicks right after do nothing
 
 cursor 252 400                   # the bucket, below the rest
 wait 1

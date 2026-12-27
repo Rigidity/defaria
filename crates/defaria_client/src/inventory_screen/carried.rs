@@ -58,7 +58,7 @@ impl Plugin for CarriedPlugin {
 
 /// How wide the box that searches the items is.
 const SEARCH_WIDTH: f32 = 160.0;
-/// How tall the picked item's row is, whatever it is.
+/// How tall a line of the picked item's row is, whatever it is.
 const PICKED_HEIGHT: f32 = 40.0;
 /// Between its lines, where its buttons are under it.
 const PICKED_GAP: f32 = 8.0;
@@ -169,9 +169,13 @@ pub fn carried(
     let extra = (Name::new("Inventory list"), extra);
     item_list(half, theme, list, LEFT_COLUMNS, extra);
     half.spawn(rule(theme));
-    let lines = if buttons_under(does) { 2.0 } else { 1.0 };
+    let height = if buttons_under(does) {
+        2.0 * PICKED_HEIGHT + PICKED_GAP
+    } else {
+        PICKED_HEIGHT
+    };
     half.spawn(Node {
-        height: px(PICKED_HEIGHT * lines + PICKED_GAP * (lines - 1.0)),
+        height: px(height),
         flex_shrink: 0.0,
         align_items: AlignItems::Center,
         ..default()
@@ -217,8 +221,7 @@ fn picked_row(bottom: &mut ChildSpawnerCommands, theme: &UiTheme, does: ItemUse)
         ))
         .with_children(|row| {
             let about = Node {
-                // Beside the buttons, it has what room they leave.
-                flex_shrink: 1.0,
+                // Beside the buttons, it shrinks to what room they leave.
                 min_width: px(0),
                 ..line(percent(100))
             };
@@ -455,6 +458,21 @@ fn use_picked(
 mod tests {
     use super::*;
     use defaria_core::content::fixture;
+
+    /// Only the inventory screen's row can trash: a machine's puts in.
+    #[test]
+    fn a_machines_menu_has_no_trash() {
+        for (does, trash) in [(ItemUse::Drop, 1), (ItemUse::Put, 0)] {
+            let mut world = World::new();
+            let theme = UiTheme::default();
+            (world.commands().spawn(Node::default()))
+                .with_children(|bottom| picked_row(bottom, &theme, does));
+            world.flush();
+            let mut names = world.query::<&Name>();
+            let found = names.iter(&world).filter(|name| name.as_str() == "Trash");
+            assert_eq!(found.count(), trash, "{does:?}");
+        }
+    }
 
     /// The picked item's row follows how many are left, and goes once
     /// there are none; its buttons ask for one or all.

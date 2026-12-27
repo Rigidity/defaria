@@ -2,11 +2,12 @@
 //! they've confirmed it (`defaria_client::inventory_screen::trash`).
 //!
 //! The server takes only copies of exactly the kind confirmed, data and
-//! all, and never more than were. If what they had has changed since (a
-//! bucket filled, a tool worn), it isn't what they agreed to lose, so
-//! it's left alone. An item is only ever taken out of the inventory of
-//! the player who asked, here and nowhere else, so none is destroyed
-//! twice or for someone else.
+//! all, no more than were, and none if the player has fewer than when they
+//! were asked: some went since, perhaps by the same answer given twice
+//! while the first was on its way, so what they agreed to is no longer so.
+//! It errs towards keeping items. One is only ever taken out of the
+//! inventory of the player who asked, so none is destroyed for someone
+//! else.
 
 use bevy::prelude::*;
 
@@ -22,16 +23,17 @@ impl Plugin for TrashPlugin {
     }
 }
 
-/// Players' inventories lose what they ask to trash: up to as many as
-/// they asked, of what they have.
+/// Players' inventories lose what they ask to trash, if they still have
+/// all they were asked about.
 fn trash(mut players: Query<(&Connection, &mut Inventory), (With<Player>, Without<Dead>)>) {
     for (connection, mut inventory) in &mut players {
         for message in connection.inbox() {
-            let ClientMessage::Trash(stack) = message else {
+            let ClientMessage::Trash { stack, of } = message else {
                 continue;
             };
-            let count = stack.count.min(inventory.count_kind(stack));
-            if count > 0 {
+            let had = inventory.count_kind(stack);
+            let count = stack.count.min(had);
+            if had >= *of && count > 0 {
                 inventory.remove_kind(stack, count);
             }
         }
@@ -68,9 +70,18 @@ mod tests {
         app.world_mut().spawn(parts).id()
     }
 
-    /// `player` asks to trash each of `stacks`, all in one frame.
+    /// `player` asks to trash each of `stacks`, all in one frame, having
+    /// been asked about just those.
     fn ask(app: &mut App, player: Entity, stacks: &[ItemStack]) {
-        let messages = stacks.iter().cloned().map(ClientMessage::Trash).collect();
+        let asked = stacks.iter().map(|stack| (stack.clone(), stack.count));
+        ask_of(app, player, asked.collect());
+    }
+
+    /// [`ask`], each when they had so many.
+    fn ask_of(app: &mut App, player: Entity, asked: Vec<(ItemStack, u32)>) {
+        let messages = (asked.into_iter())
+            .map(|(stack, of)| ClientMessage::Trash { stack, of })
+            .collect();
         let mut connection = app.world_mut().get_mut::<Connection>(player).unwrap();
         connection.set_inbox(messages);
         app.update();
@@ -100,7 +111,7 @@ mod tests {
         let all = ItemStack::new(stone, 7);
         ask(&mut app, one, &[all.clone(), all]);
         assert_eq!(carried(&app, one), [ItemStack::new(lamp, 4)]);
-        ask(&mut app, one, &[ItemStack::new(lamp, u32::MAX)]);
+        ask_of(&mut app, one, vec![(ItemStack::new(lamp, u32::MAX), 4)]);
         assert_eq!(carried(&app, one), []);
         assert_eq!(carried(&app, other), had);
     }
@@ -123,10 +134,28 @@ mod tests {
         let new = ItemStack::one(worn.item);
         ask(&mut app, who, &[holding(1000), new]);
         assert_eq!(carried(&app, who), had);
-        ask(&mut app, who, &[ItemStack::new(bucket, 5)]);
+        ask(&mut app, who, &[ItemStack::one(bucket)]);
         assert_eq!(carried(&app, who), [holding(500), worn.clone()]);
         ask(&mut app, who, &[worn]);
         assert_eq!(carried(&app, who), [holding(500)]);
+    }
+
+    /// Asked about more than there are now, none go: half of ten twice,
+    /// the second asked before the first was done, leaves half. More than
+    /// there were then is no matter. Tools alike count too.
+    #[test]
+    fn none_go_if_there_are_fewer_than_when_asked() {
+        let mut app = app();
+        let (stone, pickaxe) = (item("fixture:stone"), item("fixture:pickaxe"));
+        let had = [ItemStack::new(stone, 10), ItemStack::new(pickaxe, 2)];
+        let who = player(&mut app, &had);
+        let half = (ItemStack::new(stone, 5), 10);
+        let one = (ItemStack::one(pickaxe), 2);
+        ask_of(&mut app, who, vec![half.clone(), half, one.clone(), one]);
+        let left = [ItemStack::new(stone, 5), ItemStack::one(pickaxe)];
+        assert_eq!(carried(&app, who), left);
+        ask_of(&mut app, who, vec![(ItemStack::new(stone, 2), 4)]);
+        assert_eq!(carried(&app, who)[0], ItemStack::new(stone, 3));
     }
 
     /// What's trashed in the frame the world's saved is gone from the
@@ -150,7 +179,10 @@ mod tests {
         let mut inventory = Inventory::new();
         inventory.add(fixture(), ItemStack::new(stone, 5));
         let mut connection = Connection::new(server);
-        connection.set_inbox(vec![ClientMessage::Trash(ItemStack::new(stone, 3))]);
+        connection.set_inbox(vec![ClientMessage::Trash {
+            stack: ItemStack::new(stone, 3),
+            of: 5,
+        }]);
         let parts = (inventory, connection);
         app.world_mut().entity_mut(player).insert(parts);
         *app.world_mut().resource_mut::<SaveNow>() = SaveNow::Now;

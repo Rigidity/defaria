@@ -5,11 +5,13 @@
 //! - It's about exactly the copies picked, and as many as there were when
 //!   it opened, which its buttons say. More arriving since are kept, and
 //!   if there are fewer (or they've changed) it closes: what it says is
-//!   no longer so.
+//!   no longer so. The server holds to the same.
 //! - **Keep** stands out, Escape does the same, and closing the inventory
 //!   closes it too. None of them asks the server for anything.
-//! - The panel opens away from the button that opened it, so clicking that
-//!   twice confirms nothing.
+//! - Clicking twice does no more than once. The panel opens away from the
+//!   button that opened it, and what was under a button that closes it
+//!   can't be clicked at once ([`SecondClick`]): in creative, a click on an
+//!   item throws one away.
 //!
 //! The server does the destroying (`defaria_server::inventory::trash`).
 
@@ -21,7 +23,7 @@ use super::{
     screen::InventoryScreen,
 };
 use crate::{
-    frame::{button_row, dim_label, panel},
+    frame::{button_row, dim_label, panel, panel_root},
     net::ToServer,
     ui::{
         OverOtherScreens, Prominent, UiScreen, UiTheme, button, fluid_name, format_fluid,
@@ -41,21 +43,40 @@ impl Plugin for TrashPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<TrashPrompt>()
             .register_type::<TrashCount>()
-            .add_systems(Update, close_once_untrue.in_set(CloseScreens));
+            .register_type::<SecondClick>()
+            .add_systems(
+                Update,
+                (close_once_untrue, let_clicks_through).in_set(CloseScreens),
+            );
     }
 }
+
+/// How long after the first click a second one is still part of a double
+/// click, in seconds: as long as picking has it.
+const DOUBLE_CLICK: f32 = 0.5;
 
 /// The panel asking whether to trash these, on its root: despawning it
 /// closes it. It's a child of the inventory screen, and goes with it.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 #[reflect(Component)]
 #[require(UiScreen, OverOtherScreens)]
-pub struct TrashPrompt(pub ItemStack);
+pub struct TrashPrompt {
+    pub stack: ItemStack,
+    /// How many of its kind the player had as it opened: as many as the
+    /// stack, or for a unique item every copy like it.
+    pub of: u32,
+}
 
 /// A button of the panel that trashes this many.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
 pub struct TrashCount(pub u32);
+
+/// Over the whole inventory once a button has closed the panel, unseen,
+/// for as long as a second click may follow the first.
+#[derive(Component, Reflect, Debug, Clone)]
+#[reflect(Component)]
+pub struct SecondClick(Timer);
 
 /// The button in the picked item's row that opens the panel.
 pub fn trash_button(theme: &UiTheme) -> impl Bundle {
@@ -73,13 +94,14 @@ pub fn ask_to_trash(
     screen: Option<Single<Entity, With<InventoryScreen>>>,
     prompts: Query<(), With<TrashPrompt>>,
 ) {
-    // One at a time: the button may have the keyboard still.
+    // One at a time: its buttons are about the only one there is.
     let (Some(inventory), Some(screen), true) = (player, screen, prompts.is_empty()) else {
         return;
     };
     if let Some(stack) = picked_stack(&picked, &inventory) {
+        let of = inventory.count_kind(stack);
         commands.entity(*screen).with_children(|screen| {
-            spawn_prompt(screen, &content, &theme, stack);
+            spawn_prompt(screen, &content, &theme, stack, of);
         });
     }
 }
@@ -89,23 +111,13 @@ fn spawn_prompt(
     content: &Content,
     theme: &UiTheme,
     stack: &ItemStack,
+    of: u32,
 ) {
-    let root = Node {
-        position_type: PositionType::Absolute,
-        width: percent(100),
-        height: percent(100),
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
-        ..default()
+    let prompt = TrashPrompt {
+        stack: stack.clone(),
+        of,
     };
-    let mut root = screen.spawn((
-        Name::new("Trash prompt"),
-        TrashPrompt(stack.clone()),
-        root,
-        // Over the inventory and the hotbar, which can't be clicked now.
-        GlobalZIndex(1),
-        BackgroundColor(theme.backdrop),
-    ));
+    let mut root = screen.spawn((Name::new("Trash prompt"), prompt, panel_root(theme)));
     root.with_children(|root| {
         panel(root, theme, "Trash", auto(), |panel| {
             let about = Node {
@@ -148,10 +160,12 @@ fn spawn_prompt(
                 };
                 row.spawn(counts).with_children(|row| {
                     for count in counts_to_trash(stack.count) {
-                        let label = match count {
-                            _ if stack.count == 1 => "Trash it".to_owned(),
-                            _ if count == stack.count => format!("Trash all {count}"),
-                            _ => format!("Trash {count}"),
+                        let label = if stack.count == 1 {
+                            "Trash it".to_owned()
+                        } else if count == stack.count {
+                            format!("Trash all {count}")
+                        } else {
+                            format!("Trash {count}")
                         };
                         row.spawn((TrashCount(count), button(theme, label)))
                             .observe(trash);
@@ -176,10 +190,13 @@ fn also_lost(content: &Content, stack: &ItemStack) -> Vec<String> {
     // to be told of here too.
     let ItemData {
         fluid,
-        // Its slot shows these.
+        // Its slot shows how worn it is.
         wear: _,
+        // A script's own: what it means only its mod knows. The slot shows
+        // the part of it that's the item's `bar`, if it has one.
         table: _,
         missing,
+        // Only which copy it is.
         copy: _,
     } = &stack.data;
     let each = if stack.count == 1 { "it" } else { "each" };
@@ -202,7 +219,7 @@ fn trash(
     click: On<PointerClick>,
     mut commands: Commands,
     buttons: Query<&TrashCount>,
-    prompt: Single<(Entity, &TrashPrompt)>,
+    prompt: Single<(Entity, &TrashPrompt, &ChildOf)>,
     mut to_server: MessageWriter<ToServer>,
 ) {
     // The left button only (Bevy's buttons take any).
@@ -211,33 +228,66 @@ fn trash(
     else {
         return;
     };
-    let (entity, TrashPrompt(stack)) = *prompt;
-    let stack = stack.clone();
-    to_server.write(ToServer(ClientMessage::Trash(ItemStack { count, ..stack })));
-    commands.entity(entity).try_despawn();
+    let (entity, prompt, screen) = *prompt;
+    let stack = ItemStack {
+        count,
+        ..prompt.stack.clone()
+    };
+    let of = prompt.of;
+    to_server.write(ToServer(ClientMessage::Trash { stack, of }));
+    close(&mut commands, entity, screen);
 }
 
 /// Closes the panel, trashing nothing.
 fn keep(
     click: On<PointerClick>,
     mut commands: Commands,
-    prompt: Single<Entity, With<TrashPrompt>>,
+    prompt: Single<(Entity, &ChildOf), With<TrashPrompt>>,
 ) {
     if click.button == PointerButton::Primary {
-        commands.entity(*prompt).try_despawn();
+        let (entity, screen) = *prompt;
+        close(&mut commands, entity, screen);
     }
 }
 
-/// Closes the panel once the player hasn't all it says: some were used, or
-/// what sets them apart changed.
+/// Closes the panel on `screen` that a click on one of its buttons was
+/// for, and has a second click do nothing.
+fn close(commands: &mut Commands, prompt: Entity, screen: &ChildOf) {
+    commands.entity(prompt).try_despawn();
+    let over = Node {
+        position_type: PositionType::Absolute,
+        width: percent(100),
+        height: percent(100),
+        ..default()
+    };
+    let timer = Timer::from_seconds(DOUBLE_CLICK, TimerMode::Once);
+    // Over the hotbar too, as the panel was.
+    let guard = (SecondClick(timer), over, GlobalZIndex(1));
+    commands.entity(screen.parent()).with_child(guard);
+}
+
+fn let_clicks_through(
+    time: Res<Time>,
+    mut commands: Commands,
+    mut guards: Query<(Entity, &mut SecondClick)>,
+) {
+    for (entity, mut guard) in &mut guards {
+        if guard.0.tick(time.delta()).is_finished() {
+            commands.entity(entity).try_despawn();
+        }
+    }
+}
+
+/// Closes the panel once the player hasn't all it's about: some were used,
+/// or what sets them apart changed.
 fn close_once_untrue(
     mut commands: Commands,
     prompts: Query<(Entity, &TrashPrompt)>,
     player: Option<Single<&Inventory, With<LocalPlayer>>>,
 ) {
-    for (entity, TrashPrompt(stack)) in &prompts {
-        let has = (player.as_ref()).map_or(0, |inventory| inventory.count_kind(stack));
-        if has < stack.count {
+    for (entity, prompt) in &prompts {
+        let has = (player.as_ref()).map_or(0, |inventory| inventory.count_kind(&prompt.stack));
+        if has < prompt.of {
             commands.entity(entity).try_despawn();
         }
     }
@@ -298,8 +348,11 @@ mod tests {
             let mut prompts = app.world_mut().query::<&TrashPrompt>();
             prompts.iter(app.world()).count() == 1
         };
-        let prompt = TrashPrompt(ItemStack::new(bucket, 2));
-        app.world_mut().spawn(prompt.clone());
+        let prompt = |count| TrashPrompt {
+            stack: ItemStack::new(bucket, count),
+            of: count,
+        };
+        app.world_mut().spawn(prompt(2));
         assert!(open(&mut app));
         let carried = |app: &mut App, change: &dyn Fn(&mut Inventory)| {
             change(&mut app.world_mut().get_mut::<Inventory>(player).unwrap());
@@ -313,7 +366,7 @@ mod tests {
         });
         assert!(!open(&mut app));
 
-        app.world_mut().spawn(TrashPrompt(ItemStack::one(bucket)));
+        app.world_mut().spawn(prompt(1));
         assert!(open(&mut app));
         carried(&mut app, &|inventory| {
             let water = ItemData::holding("fixture:water", 500);
