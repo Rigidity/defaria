@@ -584,6 +584,17 @@ fn assert_closed(
         let inside = sides.iter().all(|&s| s >= 0.0) || sides.iter().all(|&s| s <= 0.0);
         (distance > 0.0 && inside).then_some((distance, toward < 0.0))
     };
+    let mut blocks = Vec::new();
+    for x in low.x - 1..=high.x + 1 {
+        for y in low.y - 1..=high.y + 1 {
+            for z in low.z - 1..=high.z + 1 {
+                let pos = IVec3::new(x, y, z);
+                if voxel(pos).is_some_and(|(name, ..)| name == "stone") {
+                    blocks.push(pos.as_vec3());
+                }
+            }
+        }
+    }
     let mut seed = 1u32;
     let mut random = || {
         // xorshift: the same lines every run.
@@ -609,13 +620,12 @@ fn assert_closed(
         let Some(((distance, front), face)) = first else {
             continue;
         };
-        // In steps short enough to meet every block on the way.
-        let blocked = (0..).map(|i| i as f32 * 0.01).take_while(|&d| d < distance);
-        let solid = |pos: IVec3| voxel(pos).is_some_and(|(name, ..)| name == "stone");
-        if blocked
-            .into_iter()
-            .any(|d| solid((from + along * d).floor().as_ivec3()))
-        {
+        let blocked = blocks.iter().any(|&low| {
+            let (a, b) = ((low - from) / along, (low + 1.0 - from) / along);
+            let (into, out) = (a.min(b).max_element(), a.max(b).min_element());
+            into < out && into < distance
+        });
+        if blocked {
             continue;
         }
         seen += 1;
