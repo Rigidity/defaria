@@ -835,78 +835,65 @@ fn base_with_basalt() -> Content {
     content
 }
 
-/// Only refining and separating take intact ore. By hand, a metal's ore
-/// gives its chunk first and then its own rock with no ore in it, whichever
-/// rock that is, so nothing is lost or gained but the ore's place in it.
+/// Ore is opened by hand or in a separator, and nothing else takes it.
+/// Either gives what's in it first (a metal's chunk, or one or two coal) and
+/// then its own rock with no ore in it, whichever rock that is, and never
+/// more weight than the ore had.
 #[test]
 fn base_rocky_ore_is_split_by_hand_or_machine() {
     let content = base_with_basalt();
     let rocks = ["defaria:stone", "test:basalt"];
     let stone = |rock, ore| item(&content, "defaria:stone", &[("rock", rock), ("ore", ore)]);
+    let weight = |item| content.item_state(item).unwrap().weight;
     for ore in [
         "defaria:iron",
         "defaria:copper",
         "defaria:gold",
         "defaria:coal",
     ] {
-        let mut blocks: Vec<_> = rocks.iter().map(|rock| stone(rock, ore)).collect();
-        blocks.sort();
-        let input = |items: Vec<ItemState>| RecipeInput::Item {
-            items,
-            count: 1,
-            keep: false,
-        };
-        // Every recipe that takes the ore: some for a machine, the rest by
-        // hand, and no others.
-        let uses: Vec<&Recipe> = (content.recipes.iter())
-            .filter(|r| {
-                (r.inputs.iter()).any(|input| blocks.iter().any(|&block| input.takes(block)))
-            })
-            .collect();
-        let (powered, by_hand): (Vec<&Recipe>, Vec<&Recipe>) =
-            uses.into_iter().partition(|r| r.has_tag("separating"));
-        let metal = ore != "defaria:coal";
-        let output = if metal {
-            ItemOutput::exactly(item(&content, "defaria:ore_lump", &[("metal", ore)]), 1)
-        } else {
+        let inside = if ore == "defaria:coal" {
             ItemOutput {
                 max: 2,
                 ..ItemOutput::exactly(content.default_item("defaria:coal").unwrap(), 1)
             }
-        };
-        let output = RecipeOutput::Item(output);
-
-        // A machine takes the ore in any rock.
-        assert_eq!(powered.len(), 1, "{ore}: {powered:?}");
-        assert_eq!(
-            powered[0].inputs,
-            [input(blocks.clone()), RecipeInput::Energy(1000)]
-        );
-        assert_eq!(powered[0].outputs, std::slice::from_ref(&output));
-        assert_eq!(powered[0].ticks, 2 * TICKS_PER_SECOND);
-
-        assert!(by_hand.iter().all(|r| r.tags == [HAND]), "{by_hand:?}");
-        assert!(by_hand.iter().all(|r| r.ticks == TICKS_PER_SECOND));
-        if metal {
-            assert_eq!(by_hand.len(), rocks.len(), "{ore}: {by_hand:?}");
-            for rock in rocks {
-                let id = format!("defaria:refine_ore[metal={ore},rock={rock}]");
-                let recipe = content.recipe(&id).unwrap();
-                assert_eq!(recipe.inputs, [input(vec![stone(rock, ore)])]);
-                let left = RecipeOutput::Item(ItemOutput::exactly(stone(rock, NONE), 1));
-                assert_eq!(recipe.outputs, [output.clone(), left]);
-            }
         } else {
-            assert_eq!(by_hand.len(), 1, "{ore}: {by_hand:?}");
-            assert_eq!(by_hand[0].inputs, [input(blocks.clone())]);
-            assert_eq!(by_hand[0].outputs, [output]);
+            ItemOutput::exactly(item(&content, "defaria:ore_lump", &[("metal", ore)]), 1)
+        };
+        for rock in rocks {
+            let (block, plain) = (stone(rock, ore), stone(rock, NONE));
+            let uses: Vec<&Recipe> = (content.recipes.iter())
+                .filter(|r| r.inputs.iter().any(|input| input.takes(block)))
+                .collect();
+            let (powered, by_hand): (Vec<&Recipe>, Vec<&Recipe>) =
+                uses.iter().partition(|r| r.has_tag("separating"));
+            let ([powered], [by_hand]) = (powered.as_slice(), by_hand.as_slice()) else {
+                panic!("{ore} in {rock}: {uses:?}");
+            };
+            assert_eq!(by_hand.tags, [HAND]);
+            assert_eq!(by_hand.ticks, TICKS_PER_SECOND);
+            assert_eq!(powered.ticks, 2 * TICKS_PER_SECOND);
+            let input = RecipeInput::Item {
+                items: vec![block],
+                count: 1,
+                keep: false,
+            };
+            assert_eq!(by_hand.inputs, std::slice::from_ref(&input));
+            assert_eq!(powered.inputs, [input, RecipeInput::Energy(1000)]);
+            let rest = ItemOutput::exactly(plain, 1);
+            let outputs = [inside.clone(), rest].map(RecipeOutput::Item);
+            assert_eq!(by_hand.outputs, outputs);
+            assert_eq!(powered.outputs, outputs);
+
+            // A block weighs its rock and the most that comes out of it.
+            let gives = weight(plain) + inside.max as f32 * weight(inside.item);
+            assert!((weight(block) - gives).abs() < 1e-4, "{ore} in {rock}");
+            // Nothing puts ore back in rock, so the rock is no way to more.
+            assert!(
+                (content.recipes.iter())
+                    .flat_map(Recipe::item_outputs)
+                    .all(|output| output.item != block)
+            );
         }
-        // Nothing puts ore back in rock, so the rock is no way to more.
-        assert!(
-            (content.recipes.iter())
-                .flat_map(Recipe::item_outputs)
-                .all(|output| !blocks.contains(&output.item))
-        );
     }
 }
 
@@ -968,7 +955,6 @@ fn base_crusher_turns_four_matching_chunks_into_five_ingots_via_dust() {
         };
         let dust = item(&content, "defaria:metal_dust", &[("metal", metal)]);
         let chunk = item(&content, "defaria:ore_lump", &[("metal", metal)]);
-        assert!(runs("defaria:separator", recipe("separate_ore")));
         let crush = recipe("crush_chunks");
         assert!(runs("defaria:crusher", crush));
         assert_eq!(crush.ticks, 6 * TICKS_PER_SECOND);

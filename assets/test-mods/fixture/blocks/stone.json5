@@ -15,9 +15,9 @@
       textures: { all: { texture: "ore", materials: { rock: "{rock}", ore: "{ore}" } } },
     },
   ],
-  // Mostly rock: ore counts a quarter.
+  // Mostly rock: ore counts a quarter, and weighs what it adds.
   hardness: { materials: { rock: 3, ore: 1 } },
-  weight: { materials: { rock: 3, ore: 1 } },
+  weight: { sum: true, materials: { rock: 1, ore: 0.25 } },
   category: "natural",
   // Cut into slabs and stairs (`shapes/`).
   tags: ["cuttable"],

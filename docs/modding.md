@@ -845,7 +845,8 @@ of one stat of its material properties' materials:
 ```json5
 // blocks/stone.json5: mostly rock, so ore counts a quarter.
 hardness: { materials: { rock: 3, ore: 1 } },
-weight: { materials: { rock: 3, ore: 1 } },
+// All of the rock's weight, and a quarter of the ore's on top.
+weight: { sum: true, materials: { rock: 1, ore: 0.25 } },
 
 // blocks/stone_bricks.json5: a block of rock.
 weight: { materials: { rock: 1 } },
@@ -862,6 +863,10 @@ stats: { capacity: { base: 500, stat: "conductivity", materials: { metal: 1 }, d
   optional properties is an error (in the state where all are `none`,
   there'd be nothing to average); count one that isn't optional, or
   write a number.
+- **`sum: true`** adds up what each counts for rather than averaging
+  them, for a block that holds one thing inside another. Stone of weight 2
+  with iron ore of weight 3 is `1 × 2 + 0.25 × 3 = 2.75` heavy, and plain
+  stone 2; averaged, the ore would add less than its quarter.
 - **`stat`** is the materials' stat it averages: `hardness`, `weight` or
   one of their [`stats`](#materials). Left out, it's the stat named like
   the field, so `hardness` averages hardness and a conduit's
@@ -870,7 +875,7 @@ stats: { capacity: { base: 500, stat: "conductivity", materials: { metal: 1 }, d
 - **`default`** is the value for a material without the stat. Left out,
   every material a counted property can be must have it: one that doesn't
   is an error naming the material and the stat.
-- **`base`** multiplies the average; it defaults to 1. A material's weight
+- **`base`** multiplies the average or the sum; it defaults to 1. A material's weight
   is per whole block, so a half-height block's base is 0.5 (a
   [shape](#shapes) works that out from its boxes), and a tool's is how
   many blocks of its materials it counts as (a pickaxe is `1`, a stick

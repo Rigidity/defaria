@@ -575,8 +575,8 @@ fn by_products_are_used_but_not_made_for() {
     );
 }
 
-/// The base game's ore gives its chunk and its own rock back, but nothing
-/// made of rock cracks ore to get it.
+/// The base game's ore gives what's in it and its own rock back, but
+/// nothing made of rock cracks ore to get it.
 #[test]
 fn base_ore_is_never_cracked_for_its_rock() {
     let content = Content::load(crate::content::MODS_DIR);
@@ -597,4 +597,10 @@ fn base_ore_is_never_cracked_for_its_rock() {
     // Every ore asked for is cracked, one at a time.
     let refine = "defaria:refine_ore[metal=defaria:iron,rock=defaria:stone]";
     assert_eq!(plan_for(&content, &carried, refine, 50).units, 20);
+    // Nor is coal split for its rock, though it is for its coal.
+    let coal = item(&content, "defaria:stone", &[("ore", "defaria:coal")]);
+    let cobbles = "defaria:cobblestone[rock=defaria:stone]";
+    let split = "defaria:split_coal[rock=defaria:stone]";
+    assert_eq!(plan_for(&content, &[(coal, 5)], cobbles, 1).units, 0);
+    assert_eq!(plan_for(&content, &[(coal, 5)], split, 9).units, 5);
 }

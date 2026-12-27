@@ -1,5 +1,6 @@
 # Five blocks of copper ore through a separator and crusher into an
 # electric furnace. Four yield five ingots. The last waits as a chunk.
+# The separator keeps the rock: only chunks go on to the crusher.
 # Run: cargo headless scenarios/ore-processing.txt
 camera 48.5 83.5 50.5 0 0
 settle
@@ -33,6 +34,14 @@ hold MouseRight 1
 wait 8
 inspect Slots
 screenshot target/scenarios/ore-processing/crusher.png
+wait 1
+hold KeyE 1
+wait 2
+camera 48.5 85.5 47.5 0 0
+wait 2
+hold MouseRight 1
+wait 8
+screenshot target/scenarios/ore-processing/separator.png
 wait 1
 hold KeyE 1
 wait 2

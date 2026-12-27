@@ -222,6 +222,74 @@ fn a_full_output_stops_the_furnace() {
     assert_eq!(furnace.progress.status, RecipeStatus::OutputFull);
 }
 
+/// The base game's separator gives each ore's chunk or coal and its rock,
+/// each in a slot of its own. Once the rock has nowhere to go it stops with
+/// its ore untouched, however much room the chunks have, and goes on when
+/// some is taken away.
+#[test]
+fn a_separator_stops_until_its_rock_is_taken() {
+    let content = Content::load(defaria_core::content::MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let state = content.default_state("defaria:separator").unwrap();
+    let mut progress = RecipeProgress::new(state, &content).unwrap();
+    let mut holdings = Holdings {
+        slots: Slots::new(state, &content),
+        energy: EnergyBuffer::new(state, &content),
+        ..default()
+    };
+    let stone = |values: &[(&str, &str)]| {
+        let item = content.item("defaria:stone").unwrap();
+        item.state(values).unwrap()
+    };
+    let (iron, rock) = (stone(&[("ore", "defaria:iron")]), stone(&[]));
+    let chunk = content.item("defaria:ore_lump").unwrap();
+    let chunk = chunk.state(&[("metal", "defaria:iron")]).unwrap();
+    // A slot holds 100 of weight: 50 stone, at 2 each.
+    let slots = holdings.slots.as_mut().unwrap();
+    let output = slots.group_mut("output").unwrap();
+    assert!(output.insert(&content, ItemStack::new(rock, 49)).is_none());
+    let input = slots.group_mut("input").unwrap();
+    assert!(input.insert(&content, ItemStack::new(iron, 3)).is_none());
+
+    let mut run = |holdings: &mut Holdings, seconds: u32| {
+        for _ in 0..seconds * defaria_core::network::TICKS_PER_SECOND {
+            holdings.energy.as_mut().unwrap().stored = 10_000;
+            step(&content, &mut progress, holdings, &mut 0);
+        }
+        progress.status
+    };
+    let count = |holdings: &mut Holdings, group: &str, item| -> u32 {
+        let slots = holdings.slots.as_mut().unwrap();
+        (slots.group_mut(group).unwrap().slots.iter().flatten())
+            .filter(|stack| stack.item == item)
+            .map(|stack| stack.count)
+            .sum()
+    };
+    // Room for one ore's rock: one is separated, and the next waits whole.
+    assert_eq!(run(&mut holdings, 10), RecipeStatus::OutputFull);
+    assert_eq!(count(&mut holdings, "output", rock), 50);
+    assert_eq!(count(&mut holdings, "output", chunk), 1);
+    assert_eq!(count(&mut holdings, "input", iron), 2);
+    // With its chunk taken away the rock doesn't spread into that slot.
+    let slots = holdings.slots.as_mut().unwrap();
+    let output = slots.group_mut("output").unwrap();
+    let of = |item| move |slot: &Option<ItemStack>| slot.as_ref().is_some_and(|s| s.item == item);
+    let at = output.slots.iter().position(of(chunk)).unwrap();
+    output.take(at, 1);
+    assert_eq!(run(&mut holdings, 5), RecipeStatus::OutputFull);
+    assert_eq!(count(&mut holdings, "output", rock), 50);
+    assert_eq!(count(&mut holdings, "input", iron), 2);
+    // Some of the rock gone, it does the rest.
+    let slots = holdings.slots.as_mut().unwrap();
+    let output = slots.group_mut("output").unwrap();
+    let at = output.slots.iter().position(of(rock)).unwrap();
+    output.take(at, 10);
+    run(&mut holdings, 5);
+    assert_eq!(count(&mut holdings, "output", rock), 42);
+    assert_eq!(count(&mut holdings, "output", chunk), 2);
+    assert_eq!(count(&mut holdings, "input", iron), 0);
+}
+
 /// A machine runs recipes at its own `speed`, for its own `energy`, and
 /// the same catching up; saved part way, it goes on from there. What a
 /// recipe makes isn't scaled.

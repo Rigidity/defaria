@@ -1,7 +1,13 @@
-// Free the same one or two pieces of fuel a vein used to drop.
+// Free the same one or two pieces of fuel a vein used to drop, and the
+// rock they were in. The coal is listed first, so wanting rock never
+// splits it.
 {
   tags: ["hand"],
-  inputs: [{ item: "stone", when: { ore: "coal" } }],
-  outputs: [{ item: "coal", count: [1, 2] }],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "stone", when: { rock: "{rock}", ore: "coal" } }],
+  outputs: [
+    { item: "coal", count: [1, 2] },
+    { item: "stone", properties: { rock: "{rock}" } },
+  ],
   time: 1,
 }
