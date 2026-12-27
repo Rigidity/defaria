@@ -133,6 +133,21 @@ pub(super) struct Neighborhood {
     /// [`fluid_fall`]): until [`Self::build`] finds the rest, only those
     /// in the layer above it, which can begin far further up.
     falls: HashMap<IVec3, Fall>,
+    /// Thin opaque falls two cells out, seen only by walls facing a pool.
+    /// Their light can come from beyond the copied neighbourhood.
+    outer_thin: Vec<(IVec3, Light)>,
+}
+
+/// A thin fall leaves its voxel open to light from beside it.
+fn fall_light(pos: IVec3, read: impl Fn(IVec3) -> Light) -> Light {
+    let mut light = read(pos);
+    for side in SIDES {
+        let beside = read(pos + side);
+        for channel in 0..CHANNELS {
+            light.set(channel, light.get(channel).max(beside.get(channel)));
+        }
+    }
+    light
 }
 
 impl Neighborhood {
@@ -197,6 +212,39 @@ impl Neighborhood {
                 }
             }
         }
+
+        // A wall samples one step past its pool. A thin fall there
+        // needs its own neighbours, so read them while we still can.
+        let Some((wall, _)) = chunk(IVec3::ZERO) else {
+            return;
+        };
+        for side in SIDES {
+            let Some((pool, _)) = chunk(side) else {
+                continue;
+            };
+            if !super::lights_pool_wall(content, pool, wall, -side) {
+                continue;
+            }
+            let across = IVec3::new(side.z.abs(), 0, side.x.abs());
+            let edge = side.max(IVec3::ZERO) * (size - 1) + side * 2;
+            for y in -1..=size {
+                for along in -1..=size {
+                    let pos = edge + IVec3::Y * y + across * along;
+                    if let Some(kind) = self.fluid(pos)
+                        && content.state(kind).is_opaque()
+                        && (Falls { kind, cell })
+                            .find_within(pos, size)
+                            .is_some_and(|fall| fall.is_thin())
+                    {
+                        let light = fall_light(pos, |p| {
+                            let (coord, local) = ChunkCoord::split(p);
+                            chunk(coord.0).map_or(OPEN_SKY, |(_, light)| light.at(local))
+                        });
+                        self.outer_thin.push((pos, light));
+                    }
+                }
+            }
+        }
     }
 
     /// Finds the falls in the middle chunk and around it, down from those
@@ -234,16 +282,7 @@ impl Neighborhood {
                 let fluid = self.fluid(pos);
                 fluid.is_some_and(|fluid| content.state(fluid).is_opaque())
             })
-            .map(|(&pos, _)| {
-                let mut light = self.light(pos);
-                for beside in SIDES.map(|side| pos + side) {
-                    for channel in 0..CHANNELS {
-                        let level = self.light(beside).get(channel);
-                        light.set(channel, light.get(channel).max(level));
-                    }
-                }
-                (pos, light)
-            })
+            .map(|(&pos, _)| (pos, fall_light(pos, |p| self.light(p))))
             .collect();
         for (pos, light) in lit {
             self.light[Self::index(pos)] = light;
@@ -489,6 +528,7 @@ impl Neighborhood {
             halves: HashMap::new(),
             drawn: None,
             falls: HashMap::new(),
+            outer_thin: Vec::new(),
         }
     }
 
@@ -804,6 +844,10 @@ impl Neighborhood {
             .collect();
         for (&pos, _) in self.falls.iter().filter(|(_, fall)| fall.is_thin()) {
             // It leaves the rest of its voxel open.
+            opaque[Self::index(pos)] = content.state(self.block(pos)).is_opaque();
+        }
+        for &(pos, light) in &self.outer_thin {
+            self.light[Self::index(pos)] = light;
             opaque[Self::index(pos)] = content.state(self.block(pos)).is_opaque();
         }
         let opaque_at = |pos: IVec3| opaque[Self::index(pos)];

@@ -105,7 +105,9 @@ impl MeshTask {
 /// A wall facing an opaque pool also sees openings one step beyond
 /// the fluid in front. Check just that border.
 fn lights_pool_wall(content: &Content, pool: &Chunk, wall: &Chunk, side: IVec3) -> bool {
-    if matches!(wall.voxels(), ChunkArray::Uniform(block) if block.is_air()) {
+    if matches!(pool.fluid_layer(), ChunkArray::Uniform((kind, _)) if kind.is_air())
+        || matches!(wall.voxels(), ChunkArray::Uniform(block) if block.is_air())
+    {
         return false;
     }
     let size = CHUNK_SIZE as i32;
