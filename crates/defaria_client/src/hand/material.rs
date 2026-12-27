@@ -110,6 +110,17 @@ mod tests {
         assert!(!shader.contains("position_world_to_clip"));
     }
 
+    /// The shader draws the hand in the field of view it was made for.
+    #[test]
+    fn the_hand_is_drawn_in_its_own_field_of_view() {
+        let shader = std::fs::read_to_string(assets_dir().join(SHADER_PATH)).unwrap();
+        let zoom = 1.0 / (crate::fly_camera::FOV.to_radians() / 2.0).tan();
+        assert!(
+            shader.contains(&format!("const HAND_ZOOM = {zoom:.6};")),
+            "{zoom}"
+        );
+    }
+
     /// Wherever the player is, a see-through thing in hand is sorted nearer
     /// than everything in the world.
     #[test]

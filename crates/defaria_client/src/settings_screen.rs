@@ -35,7 +35,7 @@ use crate::{
 };
 use defaria_core::{
     far::MAX_LEVELS,
-    settings::{InterfaceSize, RENDER_DISTANCES, Settings},
+    settings::{FIELDS_OF_VIEW, InterfaceSize, MOUSE_SENSITIVITIES, RENDER_DISTANCES, Settings},
 };
 
 pub struct SettingsScreenPlugin;
@@ -85,6 +85,8 @@ pub enum Group {
     Sound,
     Controls,
     Interface,
+    /// What may make some players unwell.
+    Accessibility,
     Debugging,
 }
 
@@ -105,11 +107,12 @@ enum Row {
 }
 
 impl Group {
-    pub const ALL: [Group; 5] = [
+    pub const ALL: [Group; 6] = [
         Self::Video,
         Self::Sound,
         Self::Controls,
         Self::Interface,
+        Self::Accessibility,
         Self::Debugging,
     ];
 
@@ -119,6 +122,7 @@ impl Group {
             Self::Sound => "Sound",
             Self::Controls => "Controls",
             Self::Interface => "Interface",
+            Self::Accessibility => "Accessibility",
             Self::Debugging => "Debugging",
         }
     }
@@ -126,11 +130,17 @@ impl Group {
     fn rows(self) -> &'static [Row] {
         match self {
             Self::Video => &[
+                Row::Amount(Amount::FieldOfView),
                 Row::Amount(Amount::ViewDistance),
                 Row::Amount(Amount::DistantLand),
             ],
             Self::Sound => &[Row::Amount(Amount::Volume), Row::Amount(Amount::Music)],
-            Self::Controls => &[Row::Bindings, Row::Switch(Switch::SwitchTools)],
+            Self::Controls => &[
+                Row::Amount(Amount::MouseSensitivity),
+                Row::Switch(Switch::InvertMouse),
+                Row::Bindings,
+                Row::Switch(Switch::SwitchTools),
+            ],
             Self::Interface => &[
                 Row::Choices(
                     "Interface size",
@@ -144,6 +154,11 @@ impl Group {
                 Row::Switch(Switch::Waypoints),
                 Row::Switch(Switch::Coordinates),
                 Row::Switch(Switch::Direction),
+            ],
+            Self::Accessibility => &[
+                Row::Amount(Amount::SpeedWidening),
+                Row::Amount(Amount::ViewBob),
+                Row::Amount(Amount::ScreenFlashes),
             ],
             Self::Debugging => &[
                 Row::Switch(Switch::FrameRate),
@@ -190,6 +205,11 @@ impl Row {
 pub enum Amount {
     Volume,
     Music,
+    FieldOfView,
+    SpeedWidening,
+    ViewBob,
+    ScreenFlashes,
+    MouseSensitivity,
     ViewDistance,
     DistantLand,
 }
@@ -199,6 +219,11 @@ impl Amount {
         match self {
             Self::Volume => "Volume",
             Self::Music => "Music",
+            Self::FieldOfView => "Field of view",
+            Self::SpeedWidening => "Wider at speed",
+            Self::ViewBob => "View bobbing",
+            Self::ScreenFlashes => "Screen flashes",
+            Self::MouseSensitivity => "Sensitivity",
             Self::ViewDistance => "View distance",
             Self::DistantLand => "Distant land",
         }
@@ -208,6 +233,23 @@ impl Amount {
         match self {
             Self::Volume => "How loud everything is.",
             Self::Music => "How loud the music is, beside the rest.",
+            Self::FieldOfView => "How much of the world you see at once, up and down.",
+            Self::SpeedWidening => {
+                "How much wider the view gets while you sprint or fly. \
+                 Turn it down if it makes you queasy."
+            }
+            Self::ViewBob => {
+                "How much the view sways as you walk. \
+                 Turn it down if it makes you queasy."
+            }
+            Self::ScreenFlashes => {
+                "How strongly the screen flashes when you're hurt \
+                 or running low on something."
+            }
+            Self::MouseSensitivity => {
+                "How far you turn as the mouse moves. \
+                 A trackpad may want it higher."
+            }
             Self::ViewDistance => {
                 "How far out the land is drawn in full, in worlds of your own. \
                  Changes when you next open one."
@@ -223,7 +265,19 @@ impl Amount {
     fn range(self) -> (SliderRange, f32) {
         let chunks = RENDER_DISTANCES;
         match self {
-            Self::Volume | Self::Music => (SliderRange::new(0.0, 1.0), 0.05),
+            Self::Volume
+            | Self::Music
+            | Self::SpeedWidening
+            | Self::ViewBob
+            | Self::ScreenFlashes => (SliderRange::new(0.0, 1.0), 0.05),
+            Self::FieldOfView => {
+                let degrees = FIELDS_OF_VIEW;
+                (SliderRange::new(*degrees.start(), *degrees.end()), 1.0)
+            }
+            Self::MouseSensitivity => {
+                let times = MOUSE_SENSITIVITIES;
+                (SliderRange::new(*times.start(), *times.end()), 0.1)
+            }
             Self::ViewDistance => (
                 SliderRange::new(*chunks.start() as f32, *chunks.end() as f32),
                 1.0,
@@ -236,6 +290,11 @@ impl Amount {
         match self {
             Self::Volume => settings.volume,
             Self::Music => settings.music,
+            Self::FieldOfView => settings.field_of_view,
+            Self::SpeedWidening => settings.speed_widening,
+            Self::ViewBob => settings.view_bob,
+            Self::ScreenFlashes => settings.screen_flashes,
+            Self::MouseSensitivity => settings.mouse_sensitivity,
             Self::ViewDistance => settings.render_distance as f32,
             Self::DistantLand => settings.distant_land as f32,
         }
@@ -250,6 +309,11 @@ impl Amount {
         match self {
             Self::Volume => settings.volume = value,
             Self::Music => settings.music = value,
+            Self::FieldOfView => settings.field_of_view = value,
+            Self::SpeedWidening => settings.speed_widening = value,
+            Self::ViewBob => settings.view_bob = value,
+            Self::ScreenFlashes => settings.screen_flashes = value,
+            Self::MouseSensitivity => settings.mouse_sensitivity = value,
             Self::ViewDistance => settings.render_distance = value as i32,
             Self::DistantLand => settings.distant_land = value as u8,
         }
@@ -260,7 +324,13 @@ impl Amount {
         let value = self.get(settings);
         match self {
             _ if value == 0.0 => "Off".to_owned(),
-            Self::Volume | Self::Music => format!("{}%", (value * 100.0).round()),
+            Self::Volume
+            | Self::Music
+            | Self::SpeedWidening
+            | Self::ViewBob
+            | Self::ScreenFlashes
+            | Self::MouseSensitivity => format!("{}%", (value * 100.0).round()),
+            Self::FieldOfView => format!("{value}°"),
             Self::ViewDistance => format!("{value} chunks"),
             Self::DistantLand if value == 1.0 => "1 level".to_owned(),
             Self::DistantLand => format!("{value} levels"),
@@ -277,6 +347,7 @@ pub struct AmountText;
 #[reflect(Component)]
 pub enum Switch {
     SwitchTools,
+    InvertMouse,
     /// The HUD's readouts (`readouts`).
     FrameRate,
     /// The frame profiler (`profiler`).
@@ -293,6 +364,7 @@ impl Switch {
     fn name(self) -> &'static str {
         match self {
             Self::SwitchTools => "Switch to the right tool",
+            Self::InvertMouse => "Mouse up looks down",
             Self::FrameRate => "Frames a second",
             Self::Profiler => "Frame profiler",
             Self::Coordinates => "Coordinates",
@@ -305,6 +377,7 @@ impl Switch {
     fn about(self) -> &'static str {
         match self {
             Self::SwitchTools => "Mining takes out the first tool on your hotbar that works.",
+            Self::InvertMouse => "Turns the mouse's up and down around.",
             Self::FrameRate => "Shows how many frames are drawn a second, at the top right.",
             Self::Profiler => {
                 "Shows how long frames take, and what they spend it on. \
@@ -323,6 +396,7 @@ impl Switch {
     fn of(self, settings: &mut Settings) -> &mut bool {
         match self {
             Self::SwitchTools => &mut settings.switch_tools,
+            Self::InvertMouse => &mut settings.invert_mouse,
             Self::FrameRate => &mut settings.show_frame_rate,
             Self::Profiler => &mut settings.show_profiler,
             Self::Coordinates => &mut settings.show_coordinates,

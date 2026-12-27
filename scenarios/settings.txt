@@ -53,13 +53,19 @@ hold MouseLeft 1
 wait 3
 screenshot target/scenarios/settings/4-interface.png
 wait 1
-cursor 330 308                     # Debugging
+cursor 330 308                     # Accessibility
 wait 2
 hold MouseLeft 1
 wait 3
-screenshot target/scenarios/settings/5-debugging.png
+screenshot target/scenarios/settings/5-accessibility.png
+wait 1
+cursor 330 350                     # Debugging
+wait 2
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/settings/6-debugging.png
 inspect PlayerSettings
 wait 1
 hold Escape 1
 wait 3
-screenshot target/scenarios/settings/6-back.png
+screenshot target/scenarios/settings/7-back.png
