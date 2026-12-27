@@ -3,8 +3,8 @@ use bevy::{ecs::system::RunSystemOnce, platform::collections::HashMap};
 use super::{testing::finish_meshing, *};
 use defaria_core::player::tests::local_player_at;
 use defaria_core::{
-    content::{BlockState, Direction, block, fixture},
-    world::{Voxels, WorldPlugin, spawn_chunk},
+    content::{BlockState, Direction, FULL_FLUID, block, fixture},
+    world::{VoxelFluid, Voxels, WorldPlugin, spawn_chunk},
 };
 use defaria_server::worldgen::{
     Terrain, TerrainSettings,
@@ -192,6 +192,53 @@ fn chunks_awaiting_neighbours_wait_to_be_meshed() {
     assert!(building || shown, "neither building nor rebuilt");
     finish_meshing(&mut app);
     assert_ne!(meshes(&mut app)[&coord], before);
+}
+
+/// A chunk's falls go by where they began, chunks further up: down an
+/// overhang the lowest one still draws a sheet under its ledge.
+#[test]
+fn falls_are_followed_up_through_the_chunks() {
+    let size = CHUNK_SIZE as i32;
+    let ledge = 2 * size + 5;
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .insert_resource(fixture().clone())
+        .add_plugins((AssetPlugin::default(), WorldPlugin, MeshingPlugin))
+        .init_asset::<Mesh>()
+        .insert_resource(BlockMaterial::unloaded(Handle::default()));
+    for coord in (-1..=0).flat_map(|x| (0..3).map(move |y| IVec3::new(x, y, 0))) {
+        let mut chunk = Chunk::default();
+        for (x, y, z) in Chunk::positions() {
+            let local = IVec3::new(x as i32, y as i32, z as i32);
+            let pos = coord * size + local;
+            if pos.x < 0 && pos.y == ledge - 1 {
+                chunk.set(x, y, z, block("stone"));
+            }
+            if pos.z == 8 && (pos.x < 0 && pos.y == ledge || pos.x == 0 && pos.y <= ledge) {
+                let water = VoxelFluid::of(block("water"), FULL_FLUID / 4);
+                chunk.set_fluid_at(local, water, FULL_FLUID);
+            }
+        }
+        app.world_mut()
+            .run_system_once(move |mut commands: Commands, mut map: ResMut<ChunkMap>| {
+                let coord = ChunkCoord(coord);
+                spawn_chunk(&mut commands, &mut map, coord, chunk.clone(), ());
+            })
+            .unwrap();
+    }
+    finish_meshing(&mut app);
+    let lowest = app
+        .world()
+        .resource::<ChunkMap>()
+        .get(ChunkCoord(IVec3::ZERO));
+    let parts = app.world().get::<ChunkParts>(lowest.unwrap()).unwrap();
+    let mesh = &app.world().get::<Mesh3d>(parts.translucent).unwrap().0;
+    let mesh = app.world().resource::<Assets<Mesh>>().get(mesh).unwrap();
+    let positions = testing::positions(&app, mesh);
+    assert!(!positions.is_empty());
+    for pos in positions {
+        assert!((0.0..=0.25).contains(&pos.x), "at {pos}");
+    }
 }
 
 #[test]

@@ -20,7 +20,7 @@ use std::sync::Arc;
 use bevy::{platform::collections::HashMap, prelude::*};
 use defaria_core::content::{BakedFace, BlockState, Content};
 
-use super::packed::{FACE_BITS, Vertex};
+use super::packed::{FACE_BITS, Place, Vertex};
 
 /// The most entries the table can have: as many as a vertex's face index
 /// can name.
@@ -109,8 +109,10 @@ impl FaceIndex {
     /// corner of its model face in its voxel, a fluid's at its height.
     pub fn position(&self, vertex: &Vertex) -> Vec3 {
         let mut pos = self.face(vertex.face).positions[vertex.corner as usize];
-        if vertex.wrapped {
-            pos.y *= vertex.height;
+        match vertex.place {
+            Place::At(at) => pos = at,
+            Place::Height(height) if vertex.wrapped => pos.y *= height,
+            Place::Height(_) => {}
         }
         vertex.voxel.as_vec3() + pos
     }

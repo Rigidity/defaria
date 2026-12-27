@@ -137,7 +137,10 @@ const FACE: vec3<u32> = vec3<u32>(3u, 0u, 16u);
 const HEIGHT: vec3<u32> = vec3<u32>(3u, 16u, 16u);
 const PIECES: vec3<u32> = vec3<u32>(3u, 16u, 12u);
 // A block's height in HEIGHT's steps.
-const HEIGHT_STEPS: f32 = 49152.0;
+const HEIGHT_STEPS: f32 = 6144.0;
+// The places a fall's corner can be: across a voxel, and steps up one.
+const ACROSS: u32 = 17u;
+const UP_STEPS: f32 = 192.0;
 
 fn field(words: vec4<u32>, at: vec3<u32>) -> u32 {
     return extractBits(words[at.x], at.y, at.z);
@@ -244,6 +247,13 @@ fn corner_position(corner: u32) -> vec2<f32> {
     return vec2<f32>(select(0.0, 1.0, corner == 1u || corner == 2u), select(0.0, 1.0, corner >= 2u));
 }
 
+// Where a fall's corner is in its voxel. As `place_of` in
+// crates/defaria_client/src/meshing/packed.rs.
+fn fall_corner(steps: u32) -> vec3<f32> {
+    let across = vec2<f32>(vec2<u32>(steps % ACROSS, (steps / ACROSS) % ACROSS)) / f32(ACROSS - 1u);
+    return vec3<f32>(across.x, f32(steps / (ACROSS * ACROSS)) / UP_STEPS, across.y);
+}
+
 @vertex
 fn vertex(vertex: Vertex) -> VertexOutput {
     var out: VertexOutput;
@@ -257,7 +267,12 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     var local = model.xyz;
     if wrapped {
         // A fluid's surface, at the height its neighbours set.
-        local.y = local.y * f32(field(words, HEIGHT)) / HEIGHT_STEPS;
+        let height = field(words, HEIGHT);
+        local.y = local.y * f32(height) / HEIGHT_STEPS;
+        if height > u32(HEIGHT_STEPS) {
+            // A fall's corner, anywhere in the voxel.
+            local = fall_corner(height - u32(HEIGHT_STEPS) - 1u);
+        }
     }
     let position = voxel + local;
     let back = field(words, BACK) != 0u;

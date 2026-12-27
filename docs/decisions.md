@@ -4527,7 +4527,7 @@ tight in fluid-heavy worlds, store the layer sparsely or as runs.
 
 **Context.** A voxel's fluid is drawn at one of 16 heights by its amount.
 Its top slopes: each corner is at the average height of the voxels of the
-same fluid around it, or a full block beside a column (`FluidTop`, in
+same fluid around it, or a full block beside a standing column (`FluidTop`, in
 `crates/defaria_core/src/world/fluid_top.rs`). Swimming and the fog inside fluid use the same
 corners.
 
@@ -4551,6 +4551,59 @@ one.
 voxel, weighted so a lone full block stays nearly full and flat pools
 against walls stay flat; follow the drawn triangles exactly in
 `FluidTop::at`; give a sloped top its real normal.
+
+## Falling fluid is a sheet, shaped from the voxels around it (2026-12-26)
+
+**Context.** A voxel fluid falls through was drawn as standing fluid is:
+as wide as the voxel, so a trickle over a ledge was a block thick, wider
+than what fed it, and you could swim up it. What lands in a pool raised
+the pool's corners around it to a full block too.
+
+**Decision.** The user chose how it looks, from pictures of a thin sheet, a
+narrow stream and what it was: as wide as the ledge and as thick as what's
+falling. A waterfall can't be climbed: only standing fluid holds a player
+up or slows them, so one falls past the water to what it lands in, and
+that's what breaks the fall.
+The world keeps no more than it did. `world::fluid_fall` works the shape
+out from the voxels around: fluid falls where the voxel below has room for
+it, its thickness is the step it's drawn at, and it keeps to the side it
+came over, which is found by following the column up. Falls that meet
+share their corners, so the sheet runs on without steps though what falls
+comes in lumps. Drawing, the fog and what burns all read it.
+Fluid pouring in from opposite sides fills the voxel, and goes on down as a
+column in its middle, as does fluid with nothing to keep to. So does fluid
+that joins a fall partway down, over a ledge across from the one it came
+over, or beside one with nothing to keep to: it fills the voxel where they
+meet. A single voxel of it falling alone fills its voxel too.
+
+A fall's corners are packed in the vertex's height, in the values no
+height uses: sixteenths of a block across, and up it in 192nds, which
+the averages that a surface's corners are at come out even in.
+
+**What's wrong with it.**
+
+- A fall is followed up 64 blocks (`REACH`) past its chunk's top. Further
+  below its ledge it keeps to the wall behind it instead, which is the
+  same thing but down an overhang, where it turns into a column there.
+- A chunk is meshed again when what's in it or beside it changes, so a
+  fall whose ledge changes or loads later, two chunks up or more, keeps
+  its shape further down until what falls there changes.
+- What stands is told from a fall that fills its voxels by what's around
+  it: ground under it, or more of it behind. The inside of a fall two
+  voxels thick or more behind its faces looks like deep water, and can be
+  swum up.
+- What comes over a deep ledge comes in surges, which pile up a few blocks
+  deep where they land before they spread, and hold a player up that high
+  for a moment.
+- Two trickles that meet fill a voxel, thin as each is.
+- What falls changes thickness as it goes, a step at a time, so more of
+  the chunk's faces change than when it filled the voxel.
+- Aiming (a bucket's, say) still takes the whole voxel, up to the height
+  it's drawn at, and so does light: a fall of lava or oil darkens the
+  voxel it's in as standing fluid does.
+
+**What should replace it.** The side a fall came over, kept with the fluid
+as it falls, if any of this shows in play.
 
 ## Images are named after their materials (2026-11-25)
 

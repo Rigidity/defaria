@@ -127,16 +127,23 @@ pub fn contacts<'c>(
         }
     });
     for pos in voxels_in(near) {
-        if let Some((kind, height)) = fluids.voxel(pos)
-            && content.contact(kind).is_some()
-        {
-            let wet = Aabb::new(
-                pos.as_dvec3(),
-                pos.as_dvec3() + DVec3::new(1.0, f64::from(height), 1.0),
-            );
-            if wet.intersects(&body) {
-                add(content.state(kind).block);
-            }
+        let Some((kind, height)) = fluids.voxel(pos) else {
+            continue;
+        };
+        if content.contact(kind).is_none() {
+            continue;
+        }
+        let wet = |low: Vec3, high: Vec3| {
+            let at = pos.as_dvec3();
+            Aabb::new(at + low.as_dvec3(), at + high.as_dvec3()).intersects(&body)
+        };
+        // One that falls here is only where it's drawn.
+        let touched = match fluids.fall(pos) {
+            Some((_, fall)) => fall.bounds().any(|(low, high)| wet(low, high)),
+            None => wet(Vec3::ZERO, Vec3::ONE.with_y(height)),
+        };
+        if touched {
+            add(content.state(kind).block);
         }
     }
     found

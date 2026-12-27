@@ -3,8 +3,6 @@
 
 use bevy::prelude::*;
 
-use crate::content::BlockState;
-
 /// What one of the voxels around a corner of a fluid's top is to that
 /// corner's height (see [`FluidTop`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -14,7 +12,7 @@ enum AroundCorner {
     /// The same fluid, its surface this high (see
     /// [`fluid_surface`](super::fluid_surface)).
     Surface(f32),
-    /// The same fluid, with the same fluid above it: a column, which
+    /// The same fluid, with the same fluid standing on it: a column, which
     /// raises the corner to a full block.
     Covered,
 }
@@ -23,7 +21,7 @@ enum AroundCorner {
 /// blocks above the voxel's bottom. Each corner is at the average height
 /// of the voxels of the same fluid around it (the four that share its
 /// vertical edge, this one among them), or a full block if any of them
-/// has the same fluid above it. The one diagonally across counts only if
+/// has the same fluid standing on it. The one diagonally across counts only if
 /// either voxel between it and this one holds the fluid too, so fluid
 /// that merely touches at a corner doesn't pull on it. So a flat pool stays flat, a surface
 /// slopes down toward where it flows, and two voxels of the same fluid
@@ -37,30 +35,36 @@ pub struct FluidTop {
 }
 
 impl FluidTop {
-    /// The top of the fluid of block `fluid` at `pos`, with `voxel` giving
-    /// the fluid in the voxel at a position and how high it's drawn there,
-    /// up the room its block leaves (see
-    /// [`fluid_surface`](super::fluid_surface)), or `None` where there's no
-    /// fluid or nothing is loaded, which counts as neither the fluid nor
-    /// anything over it. A voxel the fluid shares with a block (a slab in a
-    /// pond) counts like any other. Meshing and swimming both build it
-    /// here, so they see the same surface.
+    /// The top of the fluid at `pos`, with `voxel` giving how high the same
+    /// fluid is drawn in the voxel at a position, up the room its block
+    /// leaves (see [`fluid_surface`](super::fluid_surface)), or `None` where
+    /// there's none of it or nothing is loaded, which counts as neither the
+    /// fluid nor anything over it. A voxel the fluid shares with a block (a
+    /// slab in a pond) counts like any other. `falling` is whether the fluid
+    /// there falls on into the voxel below: what lands in a voxel doesn't
+    /// fill it to the top, and what falls past doesn't raise what's beside
+    /// it. Meshing and swimming both build it here (through
+    /// [`Falls::top`](super::fluid_fall::Falls::top)), so they see the same
+    /// surface.
     pub fn of(
-        fluid: BlockState,
         pos: IVec3,
-        voxel: impl Fn(IVec3) -> Option<(BlockState, f32)>,
+        voxel: impl Fn(IVec3) -> Option<f32>,
+        falling: impl Fn(IVec3) -> bool,
     ) -> Self {
         Self::around(|offset| {
             let at = pos + IVec3::new(offset.x, 0, offset.y);
-            match voxel(at) {
-                Some((here, height)) if here == fluid => {
-                    if voxel(at + IVec3::Y).is_some_and(|(above, _)| above == fluid) {
-                        AroundCorner::Covered
-                    } else {
-                        AroundCorner::Surface(height)
-                    }
-                }
-                _ => AroundCorner::Other,
+            let Some(height) = voxel(at) else {
+                return AroundCorner::Other;
+            };
+            let above = at + IVec3::Y;
+            if voxel(above).is_none() {
+                AroundCorner::Surface(height)
+            } else if !falling(above) {
+                AroundCorner::Covered
+            } else if falling(at) {
+                AroundCorner::Other
+            } else {
+                AroundCorner::Surface(height)
             }
         })
     }
