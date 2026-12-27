@@ -133,6 +133,21 @@ pub(super) struct Neighborhood {
     /// [`fluid_fall`]): until [`Self::build`] finds the rest, only those
     /// in the layer above it, which can begin far further up.
     falls: HashMap<IVec3, Fall>,
+    /// Thin opaque falls two cells out, seen only by walls facing a pool.
+    /// Their light can come from beyond the copied neighbourhood.
+    outer_thin: Vec<(IVec3, Light)>,
+}
+
+/// A thin fall leaves its voxel open to light from beside it.
+fn fall_light(pos: IVec3, read: impl Fn(IVec3) -> Light) -> Light {
+    let mut light = read(pos);
+    for side in SIDES {
+        let beside = read(pos + side);
+        for channel in 0..CHANNELS {
+            light.set(channel, light.get(channel).max(beside.get(channel)));
+        }
+    }
+    light
 }
 
 impl Neighborhood {
@@ -197,6 +212,39 @@ impl Neighborhood {
                 }
             }
         }
+
+        // A wall samples one step past its pool. A thin fall there
+        // needs its own neighbours, so read them while we still can.
+        let Some((wall, _)) = chunk(IVec3::ZERO) else {
+            return;
+        };
+        for side in SIDES {
+            let Some((pool, _)) = chunk(side) else {
+                continue;
+            };
+            if !super::lights_pool_wall(content, pool, wall, -side) {
+                continue;
+            }
+            let across = IVec3::new(side.z.abs(), 0, side.x.abs());
+            let edge = side.max(IVec3::ZERO) * (size - 1) + side * 2;
+            for y in -1..=size {
+                for along in -1..=size {
+                    let pos = edge + IVec3::Y * y + across * along;
+                    if let Some(kind) = self.fluid(pos)
+                        && content.state(kind).is_opaque()
+                        && (Falls { kind, cell })
+                            .find_within(pos, size)
+                            .is_some_and(|fall| fall.is_thin())
+                    {
+                        let light = fall_light(pos, |p| {
+                            let (coord, local) = ChunkCoord::split(p);
+                            chunk(coord.0).map_or(OPEN_SKY, |(_, light)| light.at(local))
+                        });
+                        self.outer_thin.push((pos, light));
+                    }
+                }
+            }
+        }
     }
 
     /// Finds the falls in the middle chunk and around it, down from those
@@ -234,16 +282,7 @@ impl Neighborhood {
                 let fluid = self.fluid(pos);
                 fluid.is_some_and(|fluid| content.state(fluid).is_opaque())
             })
-            .map(|(&pos, _)| {
-                let mut light = self.light(pos);
-                for beside in SIDES.map(|side| pos + side) {
-                    for channel in 0..CHANNELS {
-                        let level = self.light(beside).get(channel);
-                        light.set(channel, light.get(channel).max(level));
-                    }
-                }
-                (pos, light)
-            })
+            .map(|(&pos, _)| (pos, fall_light(pos, |p| self.light(p))))
             .collect();
         for (pos, light) in lit {
             self.light[Self::index(pos)] = light;
@@ -489,6 +528,7 @@ impl Neighborhood {
             halves: HashMap::new(),
             drawn: None,
             falls: HashMap::new(),
+            outer_thin: Vec::new(),
         }
     }
 
@@ -778,7 +818,7 @@ impl Neighborhood {
                 let Some(id) = faces.id(half, index) else {
                     continue;
                 };
-                let shading = self.shade_face(content, pos, face, opaque, None);
+                let shading = self.shade_block_face(content, pos, face, opaque, None);
                 let pieces = self.pieces(content, pos, half, face);
                 builder.push(pos, id, face, &shading, false, None, pieces);
             }
@@ -804,6 +844,10 @@ impl Neighborhood {
             .collect();
         for (&pos, _) in self.falls.iter().filter(|(_, fall)| fall.is_thin()) {
             // It leaves the rest of its voxel open.
+            opaque[Self::index(pos)] = content.state(self.block(pos)).is_opaque();
+        }
+        for &(pos, light) in &self.outer_thin {
+            self.light[Self::index(pos)] = light;
             opaque[Self::index(pos)] = content.state(self.block(pos)).is_opaque();
         }
         let opaque_at = |pos: IVec3| opaque[Self::index(pos)];
@@ -852,7 +896,7 @@ impl Neighborhood {
                 let Some(id) = faces.id(voxel, index) else {
                     continue;
                 };
-                let shading = self.shade_face(content, pos, face, &opaque_at, surface);
+                let shading = self.shade_block_face(content, pos, face, &opaque_at, surface);
                 let pieces = self.pieces(content, pos, voxel, face);
                 for back in [false, true]
                     .into_iter()
@@ -995,6 +1039,24 @@ impl Neighborhood {
         light
     }
 
+    /// Inset faces meet their own fluid. Walls and floors meet the
+    /// fluid in front of them. A ceiling stays above the pool.
+    fn shade_block_face(
+        &self,
+        content: &Content,
+        pos: IVec3,
+        face: &BakedFace,
+        opaque: &impl Fn(IVec3) -> bool,
+        inside: Option<BlockSurface>,
+    ) -> FaceShading {
+        let surface = match face.cull {
+            None => inside,
+            Some(Direction::Down) => None,
+            Some(side) => self.block_surface(content, pos + side.normal(), opaque),
+        };
+        self.shade_face(content, pos, face, opaque, surface)
+    }
+
     /// The light and ambient occlusion at a face's corners, packed for the
     /// vertex attributes.
     fn shade_face(
@@ -1015,23 +1077,6 @@ impl Neighborhood {
         } else {
             pos
         };
-        // An inset face sees its own fluid. A side against the same
-        // fluid sees the same surface along their shared edge. Faces on
-        // the outside, including a full-height top, keep their usual light.
-        let surface = surface.and_then(|mut s| {
-            if front != pos {
-                if normal.y != 0
-                    || self.fluid(front) != self.fluid(pos)
-                    || self.falls.get(&front).is_some_and(|fall| fall.falling)
-                {
-                    return None;
-                }
-                // The two cells share an edge height, but a slab may
-                // separate their air. Light its wall from outside.
-                s.light = self.surface_light(content, front, s.top, opaque);
-            }
-            Some(s)
-        });
         let exposure = surface.map(|s| s.exposure(face));
         for (corner, vertex) in face.vertices.iter().enumerate() {
             corners[corner] = if let Some(exposure) = &exposure {
@@ -1411,11 +1456,20 @@ impl BlockSurface {
         let [a, b, c, d] = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(x, z)| self.top.corner(x, z));
         let mut heights = [Vec2::ZERO; 4];
         let mut buried = true;
+        let offset = face.cull.map_or(IVec3::ZERO, Direction::normal);
         for (h, v) in heights.iter_mut().zip(&face.vertices) {
-            let Vec3 { x, y, z } = v.pos;
-            let near = a + (b - a) * x + (c - a) * z;
-            let far = d + (c - d) * (1.0 - x) + (b - d) * (1.0 - z);
-            *h = Vec2::new(y - near, y - far);
+            let local = v.pos - offset.as_vec3();
+            let Vec3 { x, y, z } = local;
+            *h = if offset.x != 0 || offset.z != 0 {
+                // In the neighbour's coordinates the wall lies on one
+                // edge. Its height is linear there, whichever triangle
+                // the shader selects in the block's coordinates.
+                Vec2::splat(y - self.top.at(local.xz()))
+            } else {
+                let near = a + (b - a) * x + (c - a) * z;
+                let far = d + (c - d) * (1.0 - x) + (b - d) * (1.0 - z);
+                Vec2::new(y - near, y - far)
+            };
             buried &= y < a.min(b).min(c).min(d);
         }
         // Even a buried face needs the cutoff. A moving light may
