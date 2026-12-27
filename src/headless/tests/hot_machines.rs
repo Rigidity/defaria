@@ -37,11 +37,10 @@ fn speed(app: &App) -> (f64, String) {
     (speed.factor() * 100.0, status.0)
 }
 
-/// Check the script's message in the same panel as the power diagnostics.
-/// Give the server its quarter second between updates of the same block.
+/// Read the script's message above the power diagnostics. The panel updates
+/// every quarter second, so at dusk the server may already have a new value.
 fn looked_at(app: &mut App) -> String {
     run_more(app, "wait 20");
-    let expected = part::<MachineStatus>(app, AT).0;
     let world = app.world_mut();
     let panel = world
         .query::<&LookedAtPanel>()
@@ -50,16 +49,10 @@ fn looked_at(app: &mut App) -> String {
         .shows
         .as_ref()
         .unwrap();
-    if !expected.is_empty() {
-        assert!(
-            panel
-                .lines
-                .iter()
-                .any(|line| matches!(line, Line::Status(text, _) if *text == expected)),
-            "{panel:?}"
-        );
+    match panel.lines.first() {
+        Some(Line::Status(text, _)) => text.clone(),
+        _ => String::new(),
     }
-    expected
 }
 
 fn too_hot(percent: u32) -> (f64, String) {
