@@ -16,7 +16,7 @@ use crate::headless::{Script, run_more, server, server_world, settle, test_game}
 /// Where the machine under test goes, high in open air.
 const AT: IVec3 = IVec3::new(40, 120, 40);
 
-/// The trial,  the player hovering south of [`AT`] and looking at it.
+/// The trial, the player hovering south of [`AT`] and looking at it.
 fn game() -> App {
     let script = "mods trial-mods\ncamera 40.5 120.5 44.5 0 0\nwait 2";
     let mut app = test_game(Script::parse(script).unwrap());
@@ -160,11 +160,12 @@ fn fluid_cools_better_than_air() {
     );
     assert_eq!(speed(&app), (100.0, String::new()));
 
-    for (fluid, percent) in [("oil", 40), ("lava", 25)] {
+    for (fluid, percent) in [("oil", 65), ("lava", 25)] {
         run_more(&mut app, &boxed("electric_furnace"));
         run_more(
             &mut app,
-            &format!("fill 41 120 40 41 120 40 {fluid}\nwait 150"),
+            // Air on the opposite side distinguishes zero from 25% cooling.
+            &format!("fill 39 120 40 39 120 40 air\nfill 41 120 40 41 120 40 {fluid}\nwait 150"),
         );
         assert_eq!(speed(&app), too_hot(percent), "{fluid}");
     }
@@ -266,7 +267,7 @@ fn a_furnace_from_an_older_world_finds_its_speed() {
         .for_each(|mut ticks| *ticks = default());
     run_more(&mut app, "wait 200");
     assert_eq!(speed(&app), (100.0, String::new()));
-    run_more(&mut app, "random-ticks 4096\nwait 120\nrandom-ticks 1");
+    run_more(&mut app, "random-ticks 4096\nwait 120\nrandom-ticks 0");
     assert_eq!(speed(&app), too_hot(25));
     let slots: Slots = part(&app, AT);
     assert_eq!(slots.group("input").unwrap().total(), 5);
