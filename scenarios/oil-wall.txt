@@ -36,3 +36,8 @@ player-light 15 13 9
 wait 12
 screenshot target/scenarios/oil-wall/under.png
 wait 1
+# The depth offset is most visible close to a corner, looking up.
+camera 33.15 111.025 32.16 38 25
+wait 6
+screenshot target/scenarios/oil-wall/under-corner.png
+wait 1
