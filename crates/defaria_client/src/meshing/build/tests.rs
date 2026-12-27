@@ -1953,6 +1953,46 @@ fn oil_under_a_roof_takes_light_from_open_sides() {
     }
 }
 
+/// The air, the sloping oil and the dry wall can all be in separate
+/// chunks. Both triangles of the wall must cut off at the near edge.
+#[test]
+fn a_dry_wall_takes_light_above_the_oil_in_front() {
+    for side in SIDES {
+        let edge = CHUNK_SIZE as i32 - 1;
+        let wall = IVec3::splat(edge) + side.min(IVec3::ZERO) * edge;
+        let front = wall + side;
+        let along = IVec3::new(side.z.abs(), 0, side.x.abs());
+        let mesh = Neighborhood::with_fluid(|p| {
+            if p == front || p == front + along {
+                let depth = if p == front { 1 } else { 3 };
+                (
+                    BlockState::AIR,
+                    Light::DARK,
+                    VoxelFluid::of(block("oil"), FULL_FLUID * depth / 8),
+                )
+            } else if p == front + IVec3::Y {
+                (BlockState::AIR, Light::new(15, [12, 8, 3]), None)
+            } else {
+                (block("stone"), Light::DARK, None)
+            }
+        })
+        .mesh(fixture());
+        let mut seen = 0;
+        for (p, normal, v, gaps) in block_vertices(&mesh) {
+            if v.voxel == wall.as_uvec3() && normal == side.as_vec3() {
+                let local = p - wall.as_vec3();
+                let height = (1.0 + local.dot(along.as_vec3())) / 8.0;
+                assert_eq!(v.light, [255, 204, 136, 51]);
+                assert_eq!(v.openings, packed::ABOVE);
+                assert!(v.lit_from_front);
+                assert!((gaps - Vec2::splat(local.y - height)).abs().max_element() < 0.0001);
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 4);
+    }
+}
+
 /// Only where there is oil on both sides does a slab's outer side
 /// share the surface. The neighbour across the chunk edge sets its slope.
 #[test]

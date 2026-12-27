@@ -102,10 +102,10 @@ impl MeshTask {
 }
 
 /// Light changes normally reach one voxel into a neighbouring mesh.
-/// A wall standing in the same opaque pool on both sides also sees
-/// openings one step beyond the fluid in front. Check just that border.
+/// A wall facing an opaque pool also sees openings one step beyond
+/// the fluid in front. Check just that border.
 fn lights_pool_wall(content: &Content, pool: &Chunk, wall: &Chunk, side: IVec3) -> bool {
-    if matches!(wall.fluid_layer(), ChunkArray::Uniform((kind, _)) if kind.is_air()) {
+    if matches!(wall.voxels(), ChunkArray::Uniform(block) if block.is_air()) {
         return false;
     }
     let size = CHUNK_SIZE as i32;
@@ -122,9 +122,7 @@ fn lights_pool_wall(content: &Content, pool: &Chunk, wall: &Chunk, side: IVec3) 
                 continue;
             }
             let other = at - side * (size - 1);
-            if !wall.at(other).is_air()
-                && wall.fluid_at(other).is_some_and(|f| f.kind == fluid.kind)
-            {
+            if !wall.at(other).is_air() {
                 return true;
             }
         }

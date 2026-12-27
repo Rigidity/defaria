@@ -552,11 +552,16 @@ fn streamed_chunks_are_drawn_once_their_neighbours_load() {
     assert!(drawn > 0 && waiting > 0, "{drawn} drawn, {waiting} waiting");
 }
 
-/// A lamp shines through a window onto a slab across a chunk edge.
-/// The opaque film in front of the slab stops propagation, so the
+/// A lamp shines through a window onto a dry wall or a wet slab.
+/// The opaque film in front of the wall stops propagation, so the
 /// server only changes light on the far side of the border.
 #[test]
 fn a_pool_wall_tracks_a_window_two_voxels_away() {
+    check_pool_wall(false);
+    check_pool_wall(true);
+}
+
+fn check_pool_wall(wet_slab: bool) {
     let mut app = defaria_server::testing::patch_app(fixture().clone());
     with_meshing(&mut app);
     let coord = IVec3::new(1, 3, 2);
@@ -571,14 +576,15 @@ fn a_pool_wall_tracks_a_window_two_voxels_away() {
                     }
                 }
             }
-            let slab =
-                defaria_core::content::block_with("vertical_slab(stone)", &[("half", "east")]);
-            voxels.set(wall, slab);
+            if wet_slab {
+                let slab =
+                    defaria_core::content::block_with("vertical_slab(stone)", &[("half", "east")]);
+                voxels.set(wall, slab);
+                assert!(voxels.pour(wall, block("oil"), FULL_FLUID / 8) > 0);
+            }
             voxels.set(wall + IVec3::X, BlockState::AIR);
             voxels.set(wall + IVec3::X * 2, block("glass"));
-            for at in [wall, wall + IVec3::X] {
-                assert!(voxels.pour(at, block("oil"), FULL_FLUID / 8) > 0);
-            }
+            assert!(voxels.pour(wall + IVec3::X, block("oil"), FULL_FLUID / 8) > 0);
         })
         .unwrap();
     app.update();

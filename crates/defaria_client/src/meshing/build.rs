@@ -778,7 +778,7 @@ impl Neighborhood {
                 let Some(id) = faces.id(half, index) else {
                     continue;
                 };
-                let shading = self.shade_face(content, pos, face, opaque, None);
+                let shading = self.shade_block_face(content, pos, face, opaque, None);
                 let pieces = self.pieces(content, pos, half, face);
                 builder.push(pos, id, face, &shading, false, None, pieces);
             }
@@ -852,7 +852,7 @@ impl Neighborhood {
                 let Some(id) = faces.id(voxel, index) else {
                     continue;
                 };
-                let shading = self.shade_face(content, pos, face, &opaque_at, surface);
+                let shading = self.shade_block_face(content, pos, face, &opaque_at, surface);
                 let pieces = self.pieces(content, pos, voxel, face);
                 for back in [false, true]
                     .into_iter()
@@ -995,6 +995,24 @@ impl Neighborhood {
         light
     }
 
+    /// Inset faces meet their own fluid. A wall, even a dry one, meets
+    /// the surface in front of it. A slab can separate the two air spaces.
+    fn shade_block_face(
+        &self,
+        content: &Content,
+        pos: IVec3,
+        face: &BakedFace,
+        opaque: &impl Fn(IVec3) -> bool,
+        inside: Option<BlockSurface>,
+    ) -> FaceShading {
+        let surface = match face.cull {
+            None => inside,
+            Some(Direction::Up | Direction::Down) => None,
+            Some(side) => self.block_surface(content, pos + side.normal(), opaque),
+        };
+        self.shade_face(content, pos, face, opaque, surface)
+    }
+
     /// The light and ambient occlusion at a face's corners, packed for the
     /// vertex attributes.
     fn shade_face(
@@ -1015,23 +1033,6 @@ impl Neighborhood {
         } else {
             pos
         };
-        // An inset face sees its own fluid. A side against the same
-        // fluid sees the same surface along their shared edge. Faces on
-        // the outside, including a full-height top, keep their usual light.
-        let surface = surface.and_then(|mut s| {
-            if front != pos {
-                if normal.y != 0
-                    || self.fluid(front) != self.fluid(pos)
-                    || self.falls.get(&front).is_some_and(|fall| fall.falling)
-                {
-                    return None;
-                }
-                // The two cells share an edge height, but a slab may
-                // separate their air. Light its wall from outside.
-                s.light = self.surface_light(content, front, s.top, opaque);
-            }
-            Some(s)
-        });
         let exposure = surface.map(|s| s.exposure(face));
         for (corner, vertex) in face.vertices.iter().enumerate() {
             corners[corner] = if let Some(exposure) = &exposure {
@@ -1413,9 +1414,17 @@ impl BlockSurface {
         let mut buried = true;
         for (h, v) in heights.iter_mut().zip(&face.vertices) {
             let Vec3 { x, y, z } = v.pos;
-            let near = a + (b - a) * x + (c - a) * z;
-            let far = d + (c - d) * (1.0 - x) + (b - d) * (1.0 - z);
-            *h = Vec2::new(y - near, y - far);
+            *h = if let Some(side) = face.cull {
+                // In the neighbour's coordinates the wall lies on one
+                // edge. Its height is linear there, whichever triangle
+                // the shader selects in the block's coordinates.
+                let local = v.pos - side.normal().as_vec3();
+                Vec2::splat(y - self.top.at(local.xz()))
+            } else {
+                let near = a + (b - a) * x + (c - a) * z;
+                let far = d + (c - d) * (1.0 - x) + (b - d) * (1.0 - z);
+                Vec2::new(y - near, y - far)
+            };
             buried &= y < a.min(b).min(c).min(d);
         }
         // Even a buried face needs the cutoff. A moving light may
