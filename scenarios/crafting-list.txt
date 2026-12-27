@@ -2,13 +2,12 @@
 # apart: with a little of everything, most can't be made, then with plenty of
 # stone and sticks, stone tools can be and iron ones can't. The hotbar has
 # counts of one to four digits, tools, items that have run out and an empty
-# slot, each with its key. Try it at --size 2560x1440 too, for a bigger
-# interface.
+# slot, each with its key. At --size 2560x1440 the interface is twice as big,
+# so double the `cursor` places too.
 # Run: cargo headless scenarios/crafting-list.txt
 camera 30.5 47.62 33.5 -90 -12
 settle
 give ingot[metal=iron] 1
-give ingot[metal=copper] 1
 give stone 1
 give stick 1
 give log 1
@@ -24,8 +23,8 @@ hotbar 3 torch
 hotbar 4 soil[soil=sand]
 hotbar 5 planks
 hotbar 6 soil[soil=dirt]
-hotbar 7 lamp
-hotbar 9 wrench
+hotbar 7 axe[head=stone]         # none of either: iron still isn't stone
+hotbar 8 axe[head=iron]
 wait 5
 hold MouseLeft 1                 # lock the cursor
 wait 1
