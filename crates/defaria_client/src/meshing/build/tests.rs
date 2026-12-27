@@ -1930,8 +1930,17 @@ fn oil_under_a_roof_takes_light_from_open_sides() {
             })
             .meshes(fixture())
             .cutout;
-            let v = block_vertices(&mesh)[0].2;
+            let vertices = block_vertices(&mesh);
+            let v = vertices[0].2;
             assert_eq!(v.light, if open { FULL } else { [0; 4] });
+            // Even when sealed, a light inside the cell must stop at
+            // the surface on both triangles of the film.
+            if !open {
+                for (p, _, _, gaps) in vertices {
+                    let expected = Vec2::splat(p.y - A.y as f32 - 0.125);
+                    assert!((gaps - expected).abs().max_element() < 0.0001);
+                }
+            }
             let mut mask = if open { 1 << i } else { 0 };
             if opposite {
                 mask |= 1 << (i ^ 1);
