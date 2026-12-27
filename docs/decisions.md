@@ -712,7 +712,8 @@ any block whose own drop takes a tool (`Content::kept_with`).
 
 **What's wrong with it.** The chances are provisional, and nobody has
 played them. An axe cuts leaves no faster than a hand and doesn't wear on
-them. The panel's words are the engine's, as the mining hint's are. A loose
+them. Hitting them with another tool in hand doesn't switch to an axe on the
+hotbar, as anything breaks them. The panel's words are the engine's, as the mining hint's are. A loose
 stick has no item, so the panel shows its name with no icon.
 
 **When to revisit.** After the designer has played it, or if a tool for
