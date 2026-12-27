@@ -554,6 +554,89 @@ fn blocks_arent_placed_into_bodies() {
     assert_eq!(voxel(&app, left, 13, 1, 5), block("slab(stone)"));
 }
 
+/// A block with no collision (a torch) goes on the wall of the space the
+/// player's in, at the eyes as at the feet, and stays bound by its
+/// support. What anything could bump into stays out of the eyes, even
+/// where it misses the body, and so does fluid.
+#[test]
+fn blocks_you_walk_through_go_in_the_space_youre_in() {
+    let content = test_content(&[
+        ("models/m.json5", "{ faces: [], collision: [] }"),
+        // A thin plate on the north side, short of the body.
+        (
+            "models/plate.json5",
+            "{ faces: [], collision: [{ from: [0, 0, 0], to: [1, 1, 0.0625] }] }",
+        ),
+        (
+            "models/solid.json5",
+            r#"{ faces: [], occludes: ["up", "down", "north", "south", "east", "west"] }"#,
+        ),
+        ("blocks/wall.json5", r#"{ model: "solid" }"#),
+        ("blocks/post.json5", r#"{ model: "m" }"#),
+        ("blocks/plate.json5", r#"{ model: "plate" }"#),
+        // Its only collision is a part its neighbours draw.
+        (
+            "blocks/vine.json5",
+            r#"{ model: "m",
+                 parts: [{ model: "plate", next: { north: { block: "wall" } } }] }"#,
+        ),
+        (
+            "blocks/torch.json5",
+            r#"{ model: "m",
+                 properties: { on: {
+                     values: ["down", "north", "south", "east", "west"],
+                     place: { from: "face", values: {
+                         up: "down", north: "south", south: "north", east: "west", west: "east",
+                     } },
+                 } },
+                 support: { side: "{on}", solid: true } }"#,
+        ),
+    ]);
+    assert!(content.errors.is_empty(), "{:?}", content.errors);
+    let state = |id: &str| content.default_state(id).unwrap();
+    let torch = content
+        .block_state("test:torch", &[("on", "north")])
+        .unwrap();
+    // Standing against a wall two blocks high, eyes in the upper voxel.
+    let eyes = Vec3::new(8.5, 8.56, 9.45);
+    let place = |id: &str, wall: &str, at: Vec3| {
+        let mut hotbar = Hotbar::default();
+        hotbar.assign(0, content.default_item(id));
+        let (mut app, entity, _) = app_with(content.clone(), hotbar);
+        let mut chunk = app.world_mut().get_mut::<Chunk>(entity).unwrap();
+        chunk.set(8, 7, 8, state(wall));
+        chunk.set(8, 8, 8, state(wall));
+        let feet = eyes.as_dvec3() - DVec3::Y * defaria_core::player::EYE_HEIGHT;
+        app.world_mut().spawn(Body::new(feet, SIZE, 0.6));
+        look_at(&mut app, eyes, (at - eyes).normalize());
+        click(&mut app, MouseButton::Right);
+        // The feet's voxel, then the eyes': the block and any fluid.
+        [7, 8].map(|y| {
+            (
+                voxel(&app, entity, 8, y as usize, 9),
+                fluid(&app, entity, 8, y, 9),
+            )
+        })
+    };
+    let level = Vec3::new(8.5, 8.5, 9.0);
+    let low = Vec3::new(8.5, 7.5, 9.0);
+    let air = (BlockState::AIR, 0);
+    let torch = (torch, 0);
+    assert_eq!(place("test:torch", "test:wall", level), [air, torch]);
+    assert_eq!(place("test:torch", "test:wall", low), [torch, air]);
+    // A post isn't solid enough to hold it.
+    assert_eq!(place("test:torch", "test:post", level), [air, air]);
+    // The plate misses the body, so only the eyes keep it out.
+    let plate = (state("test:plate"), 0);
+    assert_eq!(place("test:plate", "test:wall", low), [plate, air]);
+    let water = (BlockState::AIR, FULL_FLUID);
+    assert_eq!(place("fixture:water", "test:wall", low), [water, air]);
+    for id in ["test:plate", "test:vine", "fixture:stone", "fixture:water"] {
+        assert!(content.default_item(id).is_some(), "{id}");
+        assert_eq!(place(id, "test:wall", level), [air, air], "{id}");
+    }
+}
+
 use defaria_core::content::slab;
 
 /// Puts the item `id` in the first hotbar slot and in hand.

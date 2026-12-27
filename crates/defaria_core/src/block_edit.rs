@@ -10,7 +10,8 @@
 //!   that locks the cursor doesn't edit anything. The active block is the
 //!   active hotbar slot's (see `hotbar`); an item that places no block
 //!   places nothing. A block that needs support (a plant, see `support`)
-//!   is only placed on a block that supports it.
+//!   is only placed on a block that supports it. Nothing solid goes where
+//!   a body or your eyes are, but a block you walk through (a torch) does.
 //! - A `replaceable` block (a plant) is replaced as air is: the crosshair
 //!   still picks it (by its model's smaller `target` box), so you can
 //!   break it, but a block placed against it goes into its voxel, and
@@ -320,14 +321,15 @@ fn solid_along(ray: Ray3d, reach: f32, content: &Content, voxels: &Voxels) -> Op
 }
 
 /// What placing the block in hand does for `using`, if it can: where it
-/// goes, the voxel's new state and what it replaces. Not into the eyes,
-/// outside the world, over another block (but over one placing replaces:
-/// air, which may hold fluid, or a plant), where what it adds would
-/// overlap one of `bodies`, or where it can't stand (a flower off the
-/// grass); and a fluid block only in creative, since placing one makes
-/// fluid from nothing. Whether a survival player has one to place is the
-/// caller's to check. The server places by it, and a client predicts by
-/// it.
+/// goes, the voxel's new state and what it replaces. Not into the eyes
+/// (but for a block with no collision, such as a torch, which goes on the
+/// wall of the space the player's in), outside the world, over another
+/// block (but over one placing replaces: air, which may hold fluid, or a
+/// plant), where what it adds would overlap one of `bodies`, or where it
+/// can't stand (a flower off the grass); and a fluid block only in
+/// creative, since placing one makes fluid from nothing. Whether a
+/// survival player has one to place is the caller's to check. The server
+/// places by it, and a client predicts by it.
 pub fn placing_for(
     content: &Content,
     voxels: &Voxels,
@@ -357,16 +359,19 @@ pub fn placing_for(
         }
     }
     let Placing { pos, added, .. } = placing;
-    let boxes: Vec<Aabb> = content
-        .state(added)
+    let state = content.state(added);
+    let boxes: Vec<Aabb> = state
         .collision
         .iter()
         .map(|b| Aabb::of_block(pos, b))
         .collect();
     let overlaps = bodies.any(|body| boxes.iter().any(|b| body.intersects(b)));
     let supported = rests(pos, added);
-    let fluid_in_survival = !mode.is_creative() && content.state(added).is_fluid();
-    let into_eyes = pos == using.eyes.translation.floor().as_ivec3();
+    let fluid_in_survival = !mode.is_creative() && state.is_fluid();
+    // Its neighbours may draw parts that collide, so those count too.
+    let walked_through =
+        state.collision.is_empty() && state.next_collision.is_empty() && !state.is_fluid();
+    let into_eyes = !walked_through && pos == using.eyes.translation.floor().as_ivec3();
     (!into_eyes && !overlaps && supported && !fluid_in_survival).then_some(placing)
 }
 

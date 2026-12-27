@@ -236,6 +236,52 @@ fn a_refused_edit_is_rolled_back() {
     assert_eq!(edits(&game, 0), (0, 1));
 }
 
+/// Makes the stone in hand a block with no collision, as a torch is, in
+/// every app. The world's own stone is the same block, so walk on none.
+fn walk_through_stone(game: &mut Multiplayer) {
+    let apps = game.clients.iter_mut().chain([&mut game.server]);
+    for app in apps {
+        let mut content = app.world_mut().resource_mut::<Content>();
+        content.states[block("stone").0 as usize].collision.clear();
+    }
+}
+
+/// A block with no collision goes in the voxel the player's own eyes are
+/// in, at once and on the server.
+#[test]
+fn a_block_you_walk_through_goes_at_your_eyes() {
+    let (mut game, placed) = over_a_stone();
+    walk_through_stone(&mut game);
+    // Eyes in the voxel over the stone, looking down at it.
+    game.run(0, "camera 64.5 61.8 88.5 0 -90\nwait 30");
+    game.run(0, "hold MouseRight 1\nwait 1");
+    assert_eq!(voxel(&mut game.clients[0], placed), Some(block("stone")));
+    assert_eq!(voxel(&mut game.server, placed), Some(BlockState::AIR));
+    game.run(0, "wait 30");
+    assert_eq!(voxel(&mut game.server, placed), Some(block("stone")));
+    assert_eq!(voxel(&mut game.clients[0], placed), Some(block("stone")));
+    assert_eq!(edits(&game, 0), (0, 0), "not rolled back");
+}
+
+/// A block with no collision goes where another player stands, their feet
+/// or their eyes in its voxel, where a solid one is refused
+/// ([`a_refused_edit_is_rolled_back`]).
+#[test]
+fn a_block_you_walk_through_goes_where_another_player_stands() {
+    for eyes in [62.56, 61.5] {
+        let (mut game, placed) = over_a_stone();
+        walk_through_stone(&mut game);
+        game.run(1, &format!("camera 64.5 {eyes} 88.5 0 0\nwait 30"));
+        game.run(0, "hold MouseRight 1\nwait 1");
+        assert_eq!(voxel(&mut game.clients[0], placed), Some(block("stone")));
+        game.run(0, "wait 30");
+        for app in [&mut game.server].into_iter().chain(&mut game.clients) {
+            assert_eq!(voxel(app, placed), Some(block("stone")), "eyes at {eyes}");
+        }
+        assert_eq!(edits(&game, 0), (0, 0), "not rolled back");
+    }
+}
+
 /// A slab, then its other half, placed one after the other faster than
 /// the server answers: the client shows each at once and ends with what
 /// the server has, the whole block.
