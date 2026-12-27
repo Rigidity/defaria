@@ -28,8 +28,8 @@ use crate::{
     net::ToServer,
     session::GameState,
     ui::{
-        Faded, ItemIcon, Prominent, UiTheme, button, screen::CloseScreens, scroll_panel,
-        set_prominent,
+        Faded, ItemIcon, Prominent, UiTheme, button, button_node, screen::CloseScreens,
+        scroll_panel, set_prominent,
     },
 };
 use defaria_core::{
@@ -62,11 +62,16 @@ impl Plugin for RecipeDetailsPlugin {
     }
 }
 
-/// How tall the details are: a heading, three things it takes and the
-/// buttons, or two things and the ways to make it.
-const HEIGHT: f32 = 216.0;
-/// Between one of the things it takes and the next.
-const ROW_GAP: f32 = 2.0;
+/// How tall the details are: a heading (its description on two lines), three
+/// things it takes and the buttons, or, with a line less of heading, two
+/// things and the ways to make it.
+/// The list of recipes has the rest of the frame, so it's no taller than
+/// that takes.
+const HEIGHT: f32 = 171.0;
+/// Between the heading, what it takes and the rows of buttons.
+const PART_GAP: f32 = 3.0;
+/// Above and below the words in a button.
+const BUTTON_PADDING: f32 = 4.0;
 /// The icon of one of them.
 const ROW_ICON: f32 = 24.0;
 
@@ -305,11 +310,19 @@ fn beside_scrollbar(theme: &UiTheme) -> UiRect {
     UiRect::right(px(theme.scrollbar_gap + theme.scrollbar_width))
 }
 
+/// A button's node, a little lower than most.
+fn low_button(theme: &UiTheme) -> Node {
+    Node {
+        padding: UiRect::axes(px(theme.button_padding), px(BUTTON_PADDING)),
+        ..button_node(theme)
+    }
+}
+
 /// The details, to go under the grid.
 pub fn recipe_details(panel: &mut ChildSpawnerCommands, theme: &UiTheme) {
     let column = || Node {
         flex_direction: FlexDirection::Column,
-        row_gap: px(8),
+        row_gap: px(PART_GAP),
         ..default()
     };
     panel
@@ -359,9 +372,12 @@ pub fn recipe_details(panel: &mut ChildSpawnerCommands, theme: &UiTheme) {
                     Visibility::Hidden,
                 ))
                 .with_children(|row| {
-                    row.spawn((MakeButton::One, Prominent, button(theme, "Make 1")));
-                    row.spawn((MakeButton::Few, button(theme, "Make 5")));
-                    row.spawn((MakeButton::All, button(theme, "Make all")));
+                    row.spawn((MakeButton::One, Prominent, button(theme, "Make 1")))
+                        .insert(low_button(theme));
+                    row.spawn((MakeButton::Few, button(theme, "Make 5")))
+                        .insert(low_button(theme));
+                    row.spawn((MakeButton::All, button(theme, "Make all")))
+                        .insert(low_button(theme));
                     row.spawn((
                         CanMake,
                         Text::default(),
@@ -435,10 +451,9 @@ fn body(panel: &mut ChildSpawnerCommands, theme: &UiTheme, details: &Details) {
         flex_direction: FlexDirection::Column,
         flex_grow: 1.0,
         height: percent(100),
-        row_gap: px(ROW_GAP),
         ..default()
     };
-    scroll_panel(panel, theme, list, ROW_ICON + ROW_GAP, (), |list| {
+    scroll_panel(panel, theme, list, ROW_ICON, (), |list| {
         for needed in &details.needs {
             list.spawn(needed_row(theme, needed));
         }
@@ -688,6 +703,7 @@ fn show_ways(
                 }
                 for (id, name) in &wanted {
                     let mut way = row.spawn((WayButton(id.clone()), button(&theme, name.clone())));
+                    way.insert(low_button(&theme));
                     if faded(id) {
                         way.insert(Faded);
                     }

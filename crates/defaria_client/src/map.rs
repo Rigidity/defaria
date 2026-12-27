@@ -48,7 +48,7 @@ use defaria_core::{
 use crate::{
     connecting::ConnectStatus,
     fly_camera::place_the_camera,
-    net::{ChunksOfVisit, FromServer, ReceiveSystems},
+    net::{FromServer, PlanetVisit, ReceiveSystems},
     session::GameState,
     ui::{playing, typing},
 };
@@ -223,8 +223,8 @@ fn open_the_planets_map(
 /// Whether the chunks the client has are of the planet the map is of:
 /// going to another, the chunks and the planet are told of apart, in
 /// either order.
-fn chunks_are_the_maps(of: Res<MapOf>, chunks: Res<ChunksOfVisit>) -> bool {
-    (of.0.as_ref()).is_some_and(|&(_, visit)| chunks.0 == Some(visit))
+fn chunks_are_the_maps(of: Res<MapOf>, visits: Res<PlanetVisit>) -> bool {
+    (of.0.as_ref()).is_some_and(|&(_, visit)| visits.chunks == Some(visit))
 }
 
 fn update_the_map(mut map: ResMut<WorldMap>, time: Res<Time<Real>>) {
@@ -273,7 +273,7 @@ mod tests {
             app.init_resource::<MapOf>()
                 .init_resource::<WorldMap>()
                 .init_resource::<MapImages>()
-                .init_resource::<ChunksOfVisit>()
+                .init_resource::<PlanetVisit>()
                 .init_resource::<Waypoints>()
                 .add_message::<FromServer>()
                 .add_systems(Update, open_the_planets_map);
@@ -289,7 +289,7 @@ mod tests {
                 app.world_mut().write_message(FromServer(message));
             };
             let chunks = |app: &mut App, visit: u32| {
-                app.insert_resource(ChunksOfVisit(Some(visit)));
+                app.world_mut().resource_mut::<PlanetVisit>().chunks = Some(visit);
             };
             assert!(!theirs(&mut app));
             for visit in 0..2 {

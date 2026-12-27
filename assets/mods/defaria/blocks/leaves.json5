@@ -2,6 +2,7 @@
 // what's behind, and light gets through, a level dimmer.
 {
   name: "{wood} Leaves",
+  description: "Cut with an axe to keep them",
   properties: {
     wood: { materials: "#wood", default: "oak" },
   },
@@ -13,12 +14,14 @@
   hardness: 0.2,
   weight: 0.2,
   category: "natural",
-  // Themselves, and now and then a stick (a first tool's handle, before
-  // there's an axe to split a log with) or a sapling of their wood.
+  // Themselves only when cut with an axe in hand, so neither clearing them
+  // nor a felled tree's crown fills the pack. However they break, now and
+  // then a stick or a sapling of their wood. PROVISIONAL chances, until
+  // they're played.
   drops: [
-    { item: "leaves", properties: { wood: "{wood}" } },
-    { item: "stick", properties: { wood: "{wood}" }, chance: 0.2 },
-    { item: "sapling", properties: { wood: "{wood}" }, chance: 0.06 },
+    { item: "leaves", properties: { wood: "{wood}" }, tool: { kind: "axe" } },
+    { item: "stick", properties: { wood: "{wood}" }, chance: 0.05 },
+    { item: "sapling", properties: { wood: "{wood}" }, chance: 0.04 },
   ],
   sounds: { all: "leaves", step: "soil_step" },
 }

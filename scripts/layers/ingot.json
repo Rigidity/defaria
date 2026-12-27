@@ -1,0 +1,9 @@
+{
+  "source": "drafts/materials/ingot-stamped-bar-silver_1.png",
+  "layers": {
+    "items/ingot": {
+      "key": "l",
+      "levels": [0, 7]
+    }
+  }
+}

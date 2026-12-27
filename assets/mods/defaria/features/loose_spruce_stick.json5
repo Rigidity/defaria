@@ -1,0 +1,2 @@
+// A loose stick of spruce, which the cool uplands scatter on any ground.
+{ type: "block", block: "loose_stick", properties: { wood: "spruce" } }

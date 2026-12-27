@@ -1,0 +1,14 @@
+// A crooked stick lying on the ground, 2/16 thick at one end and half that
+// at the other, with a twig off its side. It's walked over, and the
+// crosshair picks a low box around it.
+{
+  boxes: [
+    { from: [0.125, 0, 0.5625], to: [0.375, 0.125, 0.6875] },
+    { from: [0.375, 0, 0.5], to: [0.625, 0.0625, 0.625] },
+    { from: [0.625, 0, 0.5], to: [0.875, 0.0625, 0.5625] },
+    { from: [0.5, 0, 0.3125], to: [0.5625, 0.0625, 0.5] },
+  ],
+  occludes: [],
+  collision: [],
+  target: [{ from: [0.125, 0, 0.3125], to: [0.875, 0.1875, 0.6875] }],
+}

@@ -78,6 +78,72 @@ fn what_the_player_looks_at_is_named() {
     assert_eq!(shown(&mut app), None);
 }
 
+/// A block only an axe keeps says so in survival, until one the player has
+/// is in hand.
+#[test]
+fn a_block_says_which_tool_keeps_it() {
+    let mut app = test_game(Script::parse("camera 64.5 70.7 92.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 60 69 84 68 74 94 air\n\
+         fill 60 68 84 68 68 94 stone\n\
+         fill 64 69 89 64 69 89 soil[soil=sand]\n\
+         fill 64 70 89 64 70 89 dead_bush\n\
+         hotbar 1 none\nhotbar 2 axe\nhotbar 3 axe[head=stone]\n\
+         hold MouseLeft 1\n\
+         hold Digit1 1\nwait 10",
+    );
+    let lines = |app: &mut App| {
+        let bush = shown(app).unwrap();
+        assert_eq!(bush.name, "Dead Bush");
+        let lines = bush.lines.into_iter();
+        lines
+            .map(|line| match line {
+                Line::Status(text, _) => text,
+                line => panic!("{line:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let hint = ["Only kept with an axe"];
+    assert_eq!(lines(&mut app), [""; 0], "in creative");
+    run_more(&mut app, "hold KeyC 1\nwait 5");
+    assert_eq!(lines(&mut app), hint);
+    run_more(&mut app, "hold Digit2 1\nwait 5");
+    assert_eq!(lines(&mut app), hint, "with an axe they've run out of");
+    run_more(&mut app, "give axe 1\nwait 5");
+    assert_eq!(lines(&mut app), [""; 0]);
+    run_more(&mut app, "give axe[head=stone] 1\nhold Digit3 1\nwait 5");
+    assert_eq!(lines(&mut app), ["Only kept with a better axe"]);
+    run_more(&mut app, "hold Digit1 1\nwait 5");
+    assert_eq!(lines(&mut app), hint);
+}
+
+/// Keep looking at the same machine while the selected wrench becomes
+/// unavailable and then usable again.
+#[test]
+fn the_side_shortcut_needs_a_usable_wrench() {
+    let mut app = test_game(Script::parse("camera 64.5 70.7 92.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 60 69 84 68 74 94 air\n\
+         fill 60 68 84 68 68 94 stone\n\
+         fill 64 70 89 64 70 89 crate\n\
+         hotbar 1 wrench\nhold MouseLeft 1\nwait 20",
+    );
+    let shortcut = |app: &mut App| {
+        let panel = shown(app).unwrap();
+        assert_eq!(panel.name, "Crate");
+        matches!(panel.lines.first(), Some(Line::Number(name, _)) if name == "Set sides")
+    };
+    assert!(shortcut(&mut app));
+    run_more(&mut app, "hold KeyC 1\nwait 5");
+    assert!(!shortcut(&mut app));
+    run_more(&mut app, "give wrench 1\nwait 5");
+    assert!(shortcut(&mut app));
+}
+
 /// The panel is under the notices, so one coming doesn't cover it.
 #[test]
 fn the_panel_is_under_the_notices() {

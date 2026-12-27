@@ -12,6 +12,7 @@
   replaceable: true,
   category: "natural",
   support: [{ block: "soil", when: { soil: "sand", turf: "none" } }],
-  // Itself, and a twig cut off it with an axe.
-  drops: [{ item: "dead_bush" }, { item: "stick", tool: { kind: "axe", level: 1 } }],
+  // Cut with a metal axe, itself and a twig, and with a rock one, the twig;
+  // broken any other way, nothing.
+  drops: [{ item: "dead_bush", tool: { kind: "axe", level: 2 } }, { item: "stick", tool: { kind: "axe", level: 1 } }],
 }

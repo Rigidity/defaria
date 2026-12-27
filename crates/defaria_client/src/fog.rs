@@ -54,7 +54,7 @@ use crate::{
     far::{FarLevels, FarPieces, FarTile},
     fly_camera::EyeView,
     meshing::Meshed,
-    net::{FromServer, UnderTheLand},
+    net::{FromServer, PlanetVisit, UnderTheLand},
 };
 use defaria_core::{
     content::BlockState,
@@ -95,6 +95,7 @@ impl Plugin for FogPlugin {
         })
         .init_resource::<ChunkFog>()
         .init_resource::<LoadedLand>()
+        .init_resource::<PlanetVisit>()
         .add_message::<FromServer>()
         .register_type::<LoadedLand>()
         .add_systems(
@@ -539,9 +540,15 @@ fn hear_what_is_loaded(
     mut messages: MessageReader<FromServer>,
     settings: Option<Res<StreamingSettings>>,
     mut loaded: ResMut<LoadedLand>,
+    mut fog: ResMut<ChunkFog>,
 ) {
     for FromServer(message) in messages.read() {
-        if let ServerMessage::Loaded {
+        // The same coordinates on another planet say nothing about
+        // what's drawn here. Keep reports after the marker in this batch.
+        if matches!(message, ServerMessage::ChunksOf { .. }) {
+            *loaded = default();
+            *fog = default();
+        } else if let ServerMessage::Loaded {
             around,
             radius,
             land,
@@ -574,6 +581,7 @@ fn follow_the_drawn_world(
         (Without<Meshed>, Without<AwaitingNeighbours>),
     >,
     loaded: Res<LoadedLand>,
+    visit: Res<PlanetVisit>,
     // Distant land not drawn yet: tiles never meshed.
     far_unmeshed: Query<(), (With<FarTile>, Without<FarPieces>)>,
     time: Res<Time>,
@@ -602,7 +610,8 @@ fn follow_the_drawn_world(
     // It opens out once the distant land's tiles have all been drawn too,
     // then stays out while new ones mesh at its edge. (Going underground, it eases in
     // from the distant land, as from the chunks.)
-    let far = loaded.far_around(camera)
+    let far = !visit.changing()
+        && loaded.far_around(camera)
         && settings.far > 0
         && settings.surface > 0
         && (fog.far || far_unmeshed.is_empty());
@@ -692,7 +701,11 @@ fn follow_the_drawn_world(
     };
     // The eyes' own chunk not here (a jump, as it loads): nothing around
     // is known.
-    let reach = if map.get(eyes).is_some() { reach } else { 0.0 };
+    let reach = if !visit.changing() && map.get(eyes).is_some() {
+        reach
+    } else {
+        0.0
+    };
     fog.approach(reach.max(MIN_SCALE), time.delta_secs());
 }
 
@@ -1380,6 +1393,72 @@ mod tests {
     }
 
     #[test]
+    fn fog_waits_for_the_new_planets_land() {
+        use crate::net::{ClientNetPlugin, ServerConnection};
+        let (mut app, _) = fog_app(settings());
+        let (client, mut server) = defaria_core::net::link();
+        app.add_plugins(ClientNetPlugin)
+            .insert_resource(ServerConnection(client));
+        draw(&mut app, [IVec3::ZERO]);
+        let loaded = |radius, far| ServerMessage::Loaded {
+            around: IVec3::ZERO,
+            radius,
+            land: radius,
+            box_radius: 6,
+            surface: 0,
+            far,
+        };
+        let planet = |visit| ServerMessage::Planet {
+            id: format!("test:planet_{visit}"),
+            visit,
+        };
+        server.send(planet(0));
+        server.send(ServerMessage::ChunksOf { visit: 0 });
+        server.send(loaded(7.0, true));
+        app.update();
+        assert_eq!(app.world().resource::<ChunkFog>().target, 1.0);
+
+        // The sky changed, but the old terrain is still going away.
+        server.send(planet(1));
+        app.update();
+        assert_eq!(app.world().resource::<ChunkFog>().target, MIN_SCALE);
+
+        // Same coordinates, only the camera's chunk here. The last report
+        // from home and the first from here arrive in the same frame.
+        server.send(loaded(7.0, true));
+        server.send(ServerMessage::ChunksOf { visit: 1 });
+        server.send(loaded(1.0, false));
+        app.update();
+        assert_eq!(app.world().resource::<ChunkFog>().target, MIN_SCALE);
+        let land = app.world().resource::<LoadedLand>();
+        assert_eq!(land.now.unwrap().radius, 1.0);
+        assert!(!land.far);
+        server.send(loaded(7.0, true));
+        app.update();
+        assert_eq!(app.world().resource::<ChunkFog>().target, 1.0);
+        // Chunks first: keep the report, but wait for the sky.
+        server.send(ServerMessage::ChunksOf { visit: 2 });
+        server.send(loaded(7.0, true));
+        app.update();
+        assert_eq!(app.world().resource::<ChunkFog>().target, MIN_SCALE);
+        server.send(planet(2));
+        app.update();
+        let fog = app.world().resource::<ChunkFog>();
+        assert_eq!(fog.target, 1.0);
+        assert!((MIN_SCALE..1.0).contains(&fog.scale));
+
+        // Both streams together: no intervening frame to close the fog.
+        app.world_mut().resource_mut::<ChunkFog>().scale = 1.0;
+        server.send(planet(3));
+        server.send(ServerMessage::ChunksOf { visit: 3 });
+        server.send(loaded(7.0, true));
+        app.update();
+        let fog = app.world().resource::<ChunkFog>();
+        assert_eq!(fog.target, 1.0);
+        assert!((MIN_SCALE..1.0).contains(&fog.scale));
+    }
+
+    #[test]
     fn the_fog_opens_as_chunks_are_drawn_and_closes_on_a_gap() {
         let settings = settings();
         let shape = FogShape::new(&settings);
@@ -1598,6 +1677,7 @@ mod tests {
         let mut app = App::new();
         app.add_message::<FromServer>()
             .init_resource::<LoadedLand>()
+            .init_resource::<ChunkFog>()
             .insert_resource(StreamingSettings {
                 surface: 24,
                 ..settings()

@@ -1,5 +1,4 @@
-// PLACEHOLDER: an ingot of any metal (see images/SOURCES.md), until it
-// has art of its own.
+// An ingot of any metal.
 {
   layers: [{ image: "items/ingot", material: "$metal" }],
 }

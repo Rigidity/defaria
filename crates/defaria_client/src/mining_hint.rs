@@ -109,12 +109,21 @@ fn spawn_hint(mut commands: Commands, theme: Res<UiTheme>) {
 
 /// What a block that `blocked` a hit needs, `kind` being its kind of tool.
 pub fn hint_text(blocked: Blocked, kind: &str) -> String {
-    let kind = kind.replace('_', " ");
     match blocked {
-        Blocked::Kind => format!("Needs {}", with_article(&kind)),
-        Blocked::Level => format!("Needs a better {kind}"),
+        Blocked::Kind => format!("Needs {}", tool_words(kind, false)),
+        Blocked::Level => format!("Needs {}", tool_words(kind, true)),
         Blocked::Never => "Can't be broken".into(),
         Blocked::Full => "Too heavy to carry".into(),
+    }
+}
+
+/// A tool of this `kind` in words, or, for a player holding one that isn't
+/// good enough, a `better` one.
+pub fn tool_words(kind: &str, better: bool) -> String {
+    let kind = kind.replace('_', " ");
+    match better {
+        true => format!("a better {kind}"),
+        false => with_article(&kind),
     }
 }
 

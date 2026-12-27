@@ -679,27 +679,60 @@ once some content wants one that differs, or lasts.
 bare hands could mine neither wood nor stone. The designer decided on
 gathered loose bits, not punching trees.
 
-**Decision.** Loose stones (`loose_stone`) lie on any ground, about five in
-each 16 by 16 columns, and break by hand; leaves drop a stick one time in
-five (it was ten), and dead bushes, now on the shores, one or two. Rock
-tools are made from those: four stones for a pickaxe or an axe, two for a
-shovel, and a stick. A stone breaks into four, so a rock head costs half
+**Decision.** Loose stones (`loose_stone`) lie on any ground, two or three
+in each 16 by 16 columns (five, until the designer halved them on
+2026-12-27), and break by hand. As many loose sticks (`loose_stick`) lie
+there, of the biome's own wood, and give the ordinary stick. Dead bushes on
+the shores give one or two, and leaves are a backup (see the next entry).
+Rock tools are made from those: four stones for a pickaxe or an axe, two
+for a shovel, and a stick. A stone breaks into four, so a rock head costs half
 the stone it did, and mending one takes half of that.
 `a_new_player_can_make_their_first_tools` follows what bare hands can
-break and craft, so no change can cut a new player off. The generator places any number of `surface` features, each
-where its block's `support` lets it stand.
+break and craft, so no change can cut a new player off, and
+`every_biomes_loose_bits_make_the_rock_tools` holds each biome to rock
+tools without its trees. The generator places any number of `surface`
+features, each where its block's `support` lets it stand.
 
 The generator's version stays: it makes the same land, and a world made
-before gets the stones in what hasn't been changed or saved, so nobody in
-one is left without a first tool.
+before gets the stones and sticks in what hasn't been changed or saved, so
+nobody in one is left without a first tool. (One from before biomes placed
+features, generator 5, gets the stones alone; dead bushes and leaves still
+give it sticks.) Mixing covers' seeds better
+(2026-12-27), so that a biome's second cover doesn't lie a fixed way from
+the planet's first, moved the stones and dead bushes of unsaved land too:
+lone blocks, which leave no seam.
 
-**What's wrong with it.** Loose stones are the same everywhere, placed by
-chance alone, and don't come back. They look like one model, always turned
-the same way. A tool-less player in a hole of dirt can't dig out of it, only
-jump or build.
+**What's wrong with it.** Loose stones and sticks are the same everywhere,
+placed by chance alone, and don't come back. Each looks like one model,
+always turned the same way. A tool-less player in a hole of dirt can't dig
+out of it, only jump or build.
 
 **When to revisit.** When the biomes are designed, or stones run out near
 where people settle.
+
+## Leaves are kept only when cut with an axe (2026-12-27)
+
+**Context.** Every leaf dropped itself, so felling an oak filled the pack
+with about 90 items nobody asked for. The designer chose keeping leaves
+only for an axe, over leaves that drop rarely and crowns that vanish.
+
+**Decision.** The leaves' own drop takes an axe in hand (a chainsaw is
+one). By hand, and from a felled tree's crown, which falls as if nothing
+were in hand, they give only a stick (one time in 20) or a sapling (one in
+25). So the first torches and a bedroll wait for an axe. As a player who
+has never kept a leaf never sees its description, the panel that names
+what's looked at says "Only kept with an axe" while none is in hand, for
+any block whose own drop takes a tool (`Content::kept_with`).
+
+**What's wrong with it.** The chances are provisional, and nobody has
+played them. An axe cuts leaves no faster than a hand and doesn't wear on
+them. Hitting them with another tool in hand doesn't switch to an axe on
+the hotbar, as anything breaks them. The panel's words are the engine's,
+as the mining hint's are. A loose stick has no item, so the panel shows
+its name with no icon.
+
+**When to revisit.** After the designer has played it, or if a tool for
+leaves alone (shears) comes.
 
 ## A world's planets are server apps of their own, one a planet played (2026-12-02)
 
