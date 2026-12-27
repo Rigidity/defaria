@@ -304,7 +304,8 @@ pub(super) fn run_networks(
             continue;
         }
         // Each machine's tank once, however many of its faces are joined.
-        let mut seen: Vec<(Entity, usize, PortRole)> = Vec::new();
+        let mut taken = Vec::new();
+        let mut roles = Vec::new();
         // The index is sorted by position. Compare only the faces of
         // this tank actually joined to this network.
         for machine in on.chunk_by(|a, b| a.pos == b.pos) {
@@ -324,29 +325,17 @@ pub(super) fn run_networks(
                 } else {
                     port.role
                 };
-                seen.push((entity, tank, role));
-            }
-        }
-        let mut taken: Vec<(Entity, usize, defaria_core::machine::Tank)> = Vec::new();
-        for &(entity, tank, _) in &seen {
-            if let Ok(tanks) = machines.get(entity)
-                && let Some(tank_now) = tanks.0.get(tank)
-            {
-                taken.push((entity, tank, tank_now.clone()));
+                if let Ok(tanks) = machines.get(entity)
+                    && let Some(tank_now) = tanks.0.get(tank)
+                {
+                    roles.push((role, taken.len()));
+                    taken.push((entity, tank, tank_now.clone()));
+                }
             }
         }
         if taken.is_empty() {
             continue;
         }
-        let roles: Vec<(PortRole, usize)> = seen
-            .iter()
-            .filter_map(|&(entity, tank, role)| {
-                let i = taken
-                    .iter()
-                    .position(|&(e, t, _)| e == entity && t == tank)?;
-                Some((role, i))
-            })
-            .collect();
         let carries = |fluid: &str| limits.stands(temperature(&content, fluid));
         let net = nets.get_mut(id);
         let mut step = Step {

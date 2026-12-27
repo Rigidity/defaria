@@ -310,28 +310,50 @@ fn a_survival_player_needs_a_real_wrench_for_every_edit() {
         let mut texts = app.world_mut().query::<&Text>();
         texts.iter(app.world()).any(|text| text.0 == label)
     };
-    let check_columns = |app: &mut App| {
-        use defaria_client::machine_screen::sides::SideButton;
-        for id in ["fixture:item", "fixture:fluid"] {
+    let check_columns = |app: &mut App, fluid_in: bool| {
+        use defaria_client::{machine_screen::sides::SideButton, ui::Prominent};
+        for (id, face, input) in [
+            ("fixture:item", Direction::Up, true),
+            ("fixture:fluid", Direction::West, fluid_in),
+        ] {
             let kind = fixture().network(id).unwrap();
             assert!(has_label(app, &fixture().networks[kind].name));
-            let mut buttons = app.world_mut().query::<&SideButton>();
-            assert!(buttons.iter(app.world()).any(|button| {
-                button.0.is_some_and(|s| {
-                    s.kind == kind && s.face == Direction::North && s.source.is_some()
-                })
-            }));
+            let mut buttons = app
+                .world_mut()
+                .query_filtered::<&SideButton, With<Prominent>>();
+            let selected: Vec<_> = buttons
+                .iter(app.world())
+                .filter_map(|button| button.0)
+                .filter(|s| s.kind == kind && s.face == face)
+                .map(|s| s.source.is_some())
+                .collect();
+            assert_eq!(selected, [input]);
         }
     };
-    check_columns(&mut app);
+    check_columns(&mut app, true);
+    app.world_mut()
+        .write_message(ToServer(ClientMessage::SetSide {
+            pos,
+            change: Some(Side {
+                kind: fixture().network("fixture:fluid").unwrap(),
+                face: Direction::West,
+                source: None,
+            }),
+        }));
+    run_more(&mut app, "wait 5");
+    check_columns(&mut app, false);
     assert!(has_label(&mut app, "Front (S)"));
     run_more(
         &mut app,
         "fill 64 70 89 64 70 89 combustion_generator[facing=east]\nwait 6",
     );
-    check_columns(&mut app);
+    check_columns(&mut app, false);
     assert!(has_label(&mut app, "Front (E)"));
     assert!(!has_label(&mut app, "Front (S)"));
+    app.world_mut()
+        .write_message(ToServer(ClientMessage::SetSide { pos, change: None }));
+    run_more(&mut app, "wait 5");
+    check_columns(&mut app, true);
     app.world_mut()
         .write_message(ToServer(ClientMessage::SetSide {
             pos,
@@ -347,4 +369,21 @@ fn a_survival_player_needs_a_real_wrench_for_every_edit() {
     let world = server(&mut app);
     let e = world.resource::<BlockEntities>().get(pos).unwrap();
     assert_eq!(world.get::<Sides>(e), Some(&Sides::default()));
+
+    // Escape and a refresh arriving in the very same frame must leave
+    // no replacement screen behind.
+    pack(&mut app, true);
+    click(&mut app);
+    assert_eq!(open(&mut app), 1);
+    app.world_mut()
+        .write_message(defaria_client::net::FromServer(
+            defaria_core::net::ServerMessage::Sides {
+                state: fixture()
+                    .block_state("fixture:combustion_generator", &[("facing", "south")])
+                    .unwrap(),
+                settings: Sides::default(),
+            },
+        ));
+    run_more(&mut app, "hold Escape 1\nwait 4");
+    assert_eq!(open(&mut app), 0);
 }

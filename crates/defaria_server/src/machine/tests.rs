@@ -777,3 +777,30 @@ fn wrench_settings_survive_turns_that_temporarily_match_the_default() {
     let loaded = Sides::load(&sides.save(&content), 1, south, &content).unwrap();
     assert!(loaded.port(machine, kind, Direction::East).is_none());
 }
+
+#[test]
+fn replacing_a_machine_discards_wrench_settings_before_connecting() {
+    use defaria_core::machine::sides::Side;
+    let mut app = app(None);
+    let crate_ = state("fixture:crate", &[]);
+    let tube = POS + IVec3::Y;
+    set(&mut app, POS, crate_);
+    set(&mut app, tube, state("fixture:tube", &[]));
+    edit::<Sides>(&mut app, POS, |s| {
+        assert!(s.set(
+            content().machine(crate_).unwrap(),
+            Side {
+                kind: content().network("fixture:item").unwrap(),
+                face: Direction::Up,
+                source: None,
+            }
+        ));
+    });
+    assert!(!content().joined(get(&mut app, tube), Direction::Down));
+    let generator = state("fixture:combustion_generator", &[]);
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| assert!(voxels.set(POS, generator)))
+        .unwrap();
+    app.update();
+    assert!(content().joined(get(&mut app, tube), Direction::Down));
+}

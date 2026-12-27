@@ -149,22 +149,37 @@ pub struct ConnectionSystems;
 
 /// Voxels whose connections may be out of date, for [`connect`].
 #[derive(Resource, Debug, Default)]
-struct Unconnected(HashSet<IVec3>);
+struct Unconnected {
+    positions: HashSet<IVec3>,
+    // Connections run before block entities follow replacements. Old
+    // side settings belong to the previous machine until then.
+    replaced: HashSet<IVec3>,
+}
 
 impl Unconnected {
     /// `pos`, and the six around it, whose neighbour it is.
     fn around(&mut self, pos: IVec3) {
-        self.0.insert(pos);
+        self.positions.insert(pos);
         for side in Direction::ALL {
-            self.0.insert(pos + side.normal());
+            self.positions.insert(pos + side.normal());
         }
     }
 }
 
 /// Each voxel that changed, and the six around it, whose neighbour it is.
-fn around_edits(mut changes: MessageReader<VoxelChanged>, mut pending: ResMut<Unconnected>) {
+fn around_edits(
+    mut changes: MessageReader<VoxelChanged>,
+    mut pending: ResMut<Unconnected>,
+    content: Res<Content>,
+) {
+    pending.replaced.clear();
     for change in changes.read() {
         pending.around(change.pos);
+        if content.machine(change.before).is_some()
+            && content.state(change.before).block != content.state(change.after).block
+        {
+            pending.replaced.insert(change.pos);
+        }
     }
 }
 
@@ -182,7 +197,7 @@ fn around_updates(
     let bare = |state| content.connected_unless(state, |_| true, |_| None);
     for update in updates.read() {
         if bare(update.before) == bare(update.after) {
-            pending.0.insert(update.pos);
+            pending.positions.insert(update.pos);
         } else {
             pending.around(update.pos);
         }
@@ -256,7 +271,7 @@ fn in_loaded_chunks(
         let origin = coord.origin();
         for (index, &state) in chunk.voxels().iter().enumerate() {
             if content.connects(state) {
-                pending.0.insert(origin + Chunk::position_of(index));
+                pending.positions.insert(origin + Chunk::position_of(index));
             }
         }
         for side in Direction::ALL {
@@ -268,7 +283,7 @@ fn in_loaded_chunks(
                 for b in 0..=last {
                     let local = face_voxel(side.opposite(), a, b, last);
                     if content.connects(neighbour.at(local)) {
-                        pending.0.insert(next.origin() + local);
+                        pending.positions.insert(next.origin() + local);
                     }
                 }
             }
@@ -296,7 +311,11 @@ fn connect(
     settings: Query<&Sides>,
     mut voxels: Voxels,
 ) {
-    for pos in pending.0.drain() {
+    let Unconnected {
+        positions,
+        replaced,
+    } = &mut *pending;
+    for pos in positions.drain() {
         let Some(state) = voxels.get(pos) else {
             continue;
         };
@@ -312,10 +331,12 @@ fn connect(
                 let Some(machine) = content.machine(next) else {
                     return false;
                 };
+                let at = pos + side.normal();
                 let sides = blocked
                     .index
                     .as_ref()
-                    .and_then(|i| i.get(pos + side.normal()))
+                    .filter(|_| !replaced.contains(&at))
+                    .and_then(|i| i.get(at))
                     .and_then(|e| settings.get(e).ok());
                 sides.map_or_else(
                     || machine.port(kind, side.opposite()).is_some(),

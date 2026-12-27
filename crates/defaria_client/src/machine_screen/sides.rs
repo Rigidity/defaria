@@ -30,7 +30,7 @@ impl Plugin for SideScreenPlugin {
             .add_systems(
                 Update,
                 (
-                    open,
+                    open.before(CloseScreens),
                     close_on_server::<SideScreen>.in_set(CloseScreens),
                     close.run_if(not(typing)).in_set(CloseScreens),
                     show.after(CloseScreens),
