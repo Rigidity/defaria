@@ -102,13 +102,18 @@ pub fn coordinates_text(feet: DVec3) -> String {
     format!("X {}  Y {}  Z {}", voxel.x, voxel.y, voxel.z)
 }
 
-/// The nearest eighth of a turn to a look's `yaw`: north is -Z, east +X,
-/// as blocks' directions are.
+/// Which eighth of a turn an angle `clockwise` of north is nearest, from
+/// above: 0 is north (-Z), 2 east (+X), as blocks' directions are.
+pub fn eighth(clockwise: f32) -> usize {
+    let eighths = (clockwise / std::f32::consts::FRAC_PI_4).round();
+    eighths.rem_euclid(8.0) as usize % 8
+}
+
+/// The nearest eighth of a turn to a look's `yaw`.
 pub fn direction_text(yaw: f32) -> &'static str {
     const EIGHTHS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
     // Yaw turns left (anticlockwise from above), a compass right.
-    let eighths = (-yaw / std::f32::consts::FRAC_PI_4).round();
-    EIGHTHS[eighths.rem_euclid(8.0) as usize % 8]
+    EIGHTHS[eighth(-yaw)]
 }
 
 /// A line of the [`HudCorner`], not shown yet.

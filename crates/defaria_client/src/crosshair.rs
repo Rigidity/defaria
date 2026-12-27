@@ -17,7 +17,7 @@ use crate::{
     ui::{UiScreen, UiTheme, playing},
 };
 use defaria_core::{
-    block_edit::{aims_at_fluid, around, crosshair_target, fluid_shape, fluid_target, target_at},
+    block_edit::{aims_at_fluid, around, fluid_shape, target_at, target_with},
     content::{BlockState, Content},
     hotbar::{ActiveSlot, Hotbar},
     player::{Eyes, LocalPlayer},
@@ -67,16 +67,12 @@ fn outline_target(
     if cursor.grab_mode == CursorGrabMode::None {
         return;
     }
-    let at_fluid = player.is_some_and(|player| {
+    let held = player.and_then(|player| {
         let (hotbar, active) = player.into_inner();
-        aims_at_fluid(&content, hotbar.item(*active))
+        hotbar.item(*active)
     });
-    let hit = if at_fluid {
-        fluid_target(&camera, &content, &voxels)
-    } else {
-        crosshair_target(&camera, &content, &voxels)
-    };
-    let Some(hit) = hit else {
+    let at_fluid = aims_at_fluid(&content, held);
+    let Some(hit) = target_with(held, &camera, &content, &voxels) else {
         return;
     };
     let (state, partial) = voxels

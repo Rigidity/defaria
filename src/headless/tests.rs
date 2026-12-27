@@ -22,6 +22,7 @@ mod inventory_screen;
 mod item_bar;
 mod joining;
 mod light;
+mod looked_at;
 mod machine_screen;
 mod main_script;
 mod map;

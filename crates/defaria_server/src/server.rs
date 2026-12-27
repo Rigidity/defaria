@@ -10,6 +10,7 @@
 //! movement: the client predicts it, and the server steps it from the
 //! client's inputs ([`movement`]).
 
+pub mod looked_at;
 pub(crate) mod movement;
 pub(crate) mod replication;
 

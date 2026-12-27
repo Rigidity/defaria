@@ -173,6 +173,7 @@ impl Group {
                 Row::Switch(Switch::Waypoints),
                 Row::Switch(Switch::Coordinates),
                 Row::Switch(Switch::Direction),
+                Row::Switch(Switch::LookedAt),
             ],
             Self::Accessibility => &[
                 Row::Amount(Amount::SpeedWidening),
@@ -435,6 +436,8 @@ pub enum Switch {
     Minimap,
     /// Waypoints in the world and on the minimap (`map::markers`).
     Waypoints,
+    /// What the player looks at (`looked_at`).
+    LookedAt,
 }
 
 impl Switch {
@@ -450,6 +453,7 @@ impl Switch {
             Self::Direction => "Which way you face",
             Self::Minimap => "Minimap",
             Self::Waypoints => "Waypoints",
+            Self::LookedAt => "What you look at",
         }
     }
 
@@ -477,6 +481,10 @@ impl Switch {
                 "Shows the places you've marked, in the world and on the minimap. \
                  The map always has them."
             }
+            Self::LookedAt => {
+                "Names what you look at, at the top of the screen, and says how \
+                 machines and wires are doing."
+            }
         }
     }
 
@@ -492,6 +500,7 @@ impl Switch {
             Self::Direction => &mut settings.show_direction,
             Self::Minimap => &mut settings.show_minimap,
             Self::Waypoints => &mut settings.show_waypoints,
+            Self::LookedAt => &mut settings.show_looked_at,
         }
     }
 }
@@ -1050,6 +1059,7 @@ mod tests {
             volume: 0.1,
             music: 0.9,
             show_minimap: false,
+            show_looked_at: false,
             interface_size: InterfaceSize::Small,
             ..default()
         };
@@ -1064,6 +1074,7 @@ mod tests {
         app.update();
         let expected = Settings {
             show_minimap: true,
+            show_looked_at: true,
             interface_size: InterfaceSize::Large,
             ..changed
         };

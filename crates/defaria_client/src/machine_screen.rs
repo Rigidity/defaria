@@ -63,9 +63,10 @@ use crate::{
     },
 };
 use defaria_core::{
-    content::{BlockState, Content, Machine, Solver},
+    content::{BlockState, Content, Machine},
     game_mode::item_for_block,
     inventory::ItemStack,
+    looked_at::power_role,
     machine::{
         Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks, exchange::input_groups,
     },
@@ -711,36 +712,51 @@ pub fn progress_section(row: &mut ChildSpawnerCommands, theme: &UiTheme) {
 
 /// How much energy, for people: joules, kilojoules or megajoules.
 pub fn format_energy(joules: u64) -> String {
-    let short = |value: f64, unit: &str| {
+    in_thousands(joules, "J")
+}
+
+/// Power for people: 680 W, 1.5 kW.
+pub fn format_power(watts: u64) -> String {
+    in_thousands(watts, "W")
+}
+
+fn in_thousands(amount: u64, unit: &str) -> String {
+    let short = |value: f64, prefix: &str| {
         let text = format!("{value:.1}");
-        format!("{} {unit}", text.trim_end_matches(".0"))
+        format!("{} {prefix}{unit}", text.trim_end_matches(".0"))
     };
-    match joules {
-        0..1000 => format!("{joules} J"),
-        1000..1_000_000 => short(joules as f64 / 1000.0, "kJ"),
-        _ => short(joules as f64 / 1_000_000.0, "MJ"),
+    match amount {
+        0..1000 => format!("{amount} {unit}"),
+        1000..1_000_000 => short(amount as f64 / 1000.0, "k"),
+        _ => short(amount as f64 / 1_000_000.0, "M"),
     }
 }
 
 /// Without a power connection the buffer only carries the fire's heat
 /// from one tick to the next. Generators still show their power output.
 pub(crate) fn fuel_only(content: &Content, machine: &Machine) -> bool {
-    machine.burns.is_some()
-        && !machine
-            .ports
-            .iter()
-            .any(|port| content.networks[port.network].solver == Solver::Energy)
+    machine.burns.is_some() && power_role(content, machine).is_none()
+}
+
+/// What a machine in `state` says of the recipe it's on, over this `fire`:
+/// [`status_text`], about its fuel only if that's all it runs on.
+pub fn working_text(
+    content: &Content,
+    state: BlockState,
+    progress: &RecipeProgress,
+    fire: Option<&Burning>,
+) -> String {
+    let machine = content.machine(state);
+    let fuel = machine.is_some_and(|machine| fuel_only(content, machine));
+    status_text(progress, fire.filter(|_| fuel))
 }
 
 /// What the status line says for `progress`: while it runs, how far along
-/// it is, in whole seconds of how many it takes.
+/// it is ([`progress_text`]).
 pub fn status_text(progress: &RecipeProgress, fire: Option<&Burning>) -> String {
     match progress.status {
         RecipeStatus::Idle => "Idle".to_owned(),
-        RecipeStatus::Running => {
-            let done = progress.ticks / TICKS_PER_SECOND;
-            format!("{done} of {}", seconds(progress.total))
-        }
+        RecipeStatus::Running => progress_text(progress),
         RecipeStatus::NoEnergy if fire.is_some_and(Burning::is_lit) => "Heating up".to_owned(),
         RecipeStatus::NoEnergy if fire.is_some() => "Needs fuel".to_owned(),
         RecipeStatus::NoEnergy => "Needs energy".to_owned(),
@@ -750,6 +766,12 @@ pub fn status_text(progress: &RecipeProgress, fire: Option<&Burning>) -> String 
         RecipeStatus::NeedsHeat(_) => "Needs hotter fuel".to_owned(),
         RecipeStatus::OutputFull => "Output full".to_owned(),
     }
+}
+
+/// How far along the recipe is, in whole seconds of how many it takes.
+pub fn progress_text(progress: &RecipeProgress) -> String {
+    let done = progress.ticks / TICKS_PER_SECOND;
+    format!("{done} of {}", seconds(progress.total))
 }
 
 /// How full, from 0 to 1.
@@ -930,10 +952,7 @@ pub fn show_progress(
     let Ok((progress, fire)) = machines.get(screen.machine) else {
         return;
     };
-    let fuel = content
-        .machine(screen.state)
-        .is_some_and(|machine| fuel_only(&content, machine));
-    let status = status_text(progress, fire.filter(|_| fuel));
+    let status = working_text(&content, screen.state, progress, fire);
     for (mut bar, mut tooltip) in &mut bars {
         let wanted = progress.fraction();
         if bar.fraction != wanted {

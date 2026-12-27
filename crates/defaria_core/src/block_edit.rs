@@ -257,6 +257,21 @@ pub fn aims_at_fluid(content: &Content, item: Option<ItemState>) -> bool {
         .is_some_and(|item| item.fluid_capacity.is_some())
 }
 
+/// What's under the crosshair of a camera at `transform` with `held` in
+/// hand: the block, or with what [`aims_at_fluid`], the block or fluid.
+pub fn target_with(
+    held: Option<ItemState>,
+    transform: &Transform,
+    content: &Content,
+    voxels: &Voxels,
+) -> Option<Hit> {
+    if aims_at_fluid(content, held) {
+        fluid_target(transform, content, voxels)
+    } else {
+        crosshair_target(transform, content, voxels)
+    }
+}
+
 /// The ray from the camera through the crosshair.
 fn camera_ray(transform: &Transform) -> Ray3d {
     Ray3d::new(transform.translation, transform.forward())

@@ -103,6 +103,7 @@ impl Plugin for ClientPlugin {
             (
                 cracks::CracksPlugin,
                 mining_hint::MiningHintPlugin,
+                defaria_client::looked_at::LookedAtPlugin,
                 defaria_client::tool_heat::ToolHeatPlugin,
             ),
             machine_screen::MachineScreenPlugin,
@@ -198,7 +199,10 @@ impl Plugin for ServerPlugin {
                 fluid_container::FluidContainerPlugin,
                 support::SupportPlugin,
                 use_action::UseActionPlugin,
-                defaria_server::server::ServerNetPlugin,
+                (
+                    defaria_server::server::ServerNetPlugin,
+                    defaria_server::server::looked_at::LookedAtPlugin,
+                ),
                 defaria_server::chat::ChatPlugin,
                 defaria_server::command::CommandPlugin,
                 defaria_server::day::DayPlugin,

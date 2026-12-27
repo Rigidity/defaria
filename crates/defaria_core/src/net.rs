@@ -30,6 +30,7 @@ use crate::{
     hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, SlotEdit},
     inventory::{Inventory, ItemStack},
     light::ChunkLight,
+    looked_at::LookedAt,
     machine::{Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks},
     player::{Controls, Look, Motion},
     recipe::RecipeProgress,
@@ -281,6 +282,9 @@ pub enum ServerMessage {
     MachineContents(MachineContents),
     /// The machine screen closed (the machine went).
     CloseScreen,
+    /// What the server knows of the block the player looks at, when it
+    /// changes: `None` once that's nothing.
+    LookedAt(Option<LookedAt>),
     /// A replicated entity (`replication`) came into the client's range:
     /// which (its id, for as long as it's in range), what kind, and where.
     Spawn { id: u64, kind: Kind, pose: Pose },
@@ -772,6 +776,7 @@ impl<Out, In> Link<Out, In> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::looked_at::{Doing, MachineDoing, MachinePower, PowerLine, Supply};
 
     #[test]
     fn a_link_carries_messages_both_ways_in_order() {
@@ -961,6 +966,29 @@ mod tests {
             },
             ServerMessage::MachineContents(MachineContents::default()),
             ServerMessage::CloseScreen,
+            ServerMessage::LookedAt(None),
+            ServerMessage::LookedAt(Some(LookedAt {
+                pos: IVec3::new(9, 8, 7),
+                doing: Doing::Machine(Box::new(MachineDoing {
+                    items: vec![(crate::content::ItemState(3), 64)],
+                    more_kinds: 2,
+                    power: Some(MachinePower {
+                        got: 330,
+                        needed: 1000,
+                        supply: Supply::Short,
+                        ..default()
+                    }),
+                    ..default()
+                })),
+            })),
+            ServerMessage::LookedAt(Some(LookedAt {
+                pos: IVec3::new(9, 8, 7),
+                doing: Doing::Line(PowerLine {
+                    limit: 680,
+                    weakest: Some((IVec3::new(3, 8, 7), block("stone"))),
+                    ..default()
+                }),
+            })),
             ServerMessage::Moved { tick: 7, motion },
             ServerMessage::Spawn {
                 id: 42,
