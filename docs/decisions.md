@@ -1130,8 +1130,9 @@ and sky light's colour, which the shader multiplies the voxels' sky
 light levels by. The sky light levels themselves (0 to 15, spread by
 the server) don't change with the time, so nothing is relit or resent
 as the day goes by. The colours are rounded to 8-bit steps before
-they're put in the chunk materials, so the materials change a few times
-a second at dusk and dawn rather than every frame. There's no sun, moon
+they're put in the buffer the chunks are lit from, so it's uploaded a
+few times a second at dusk and dawn rather than every frame (the chunk
+materials never change: Bevy would prepare every mesh again). There's no sun, moon
 or stars, and the sky is one colour from the horizon up. The time only
 goes forward: `time set` moves it on to the next such time of day.
 What depends on the sun goes by daylight, the luminance of the sky
@@ -5314,7 +5315,7 @@ doesn't fit an hour a whole number of times jumps once an hour.
 **What should replace it.** The flow solver's own per-voxel flux (what
 moved last step, and which way), kept with the fluid and fed to the
 mesher, with the speed scaled by it; and a clock of our own in the
-lighting uniform that wraps at a multiple of every animation's loop.
+lighting buffer that wraps at a multiple of every animation's loop.
 
 **When to revisit.** If flowing water looks wrong in play, or meshing's
 wider neighbourhood shows up in remesh times.

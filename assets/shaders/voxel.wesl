@@ -69,7 +69,7 @@ struct Lighting {
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var blocks: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var blocks_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(2) var<uniform> lighting: Lighting;
+@group(constants::MATERIAL_BIND_GROUP) @binding(2) var<storage, read> lighting: Lighting;
 
 // One texture's entry in the animation table. Must match
 // `Animations::words` in crates/defaria_client/src/block_texture.rs.
