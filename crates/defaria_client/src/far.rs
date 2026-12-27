@@ -28,6 +28,8 @@ pub mod fade;
 use fade::{Fade, FadedIn};
 
 use crate::{
+    fly_camera::EyeView,
+    fog::{ChunkFog, MIN_SCALE},
     meshing::{self, Meshed, ModelFaces},
     net::{FromServer, ServerConnection, ToServer},
     session::GameState,
@@ -40,7 +42,7 @@ use defaria_core::{
     light::MAX_LIGHT,
     net::{ClientMessage, ServerMessage},
     profile::{self, Area},
-    streaming::{StreamingStatus, StreamingStatusSystems},
+    streaming::{StreamingSettings, StreamingStatus, StreamingStatusSystems},
     world::{CHUNK_SIZE, ChunkCoord, ChunkMap},
 };
 
@@ -61,6 +63,7 @@ impl Plugin for FarLandPlugin {
                 (
                     ask_for_distant_land,
                     receive_far_land,
+                    expire_tiles,
                     remesh_on_new_content,
                     show_far_meshes,
                     show_whole_columns,
@@ -101,7 +104,7 @@ struct AskedFor(Option<u8>);
 pub struct FarTiles(pub HashMap<Tile, Entity>);
 
 /// Tiles the server has dropped, still drawn until finer land covers
-/// them (so there's no hole while it comes), or until the world around
+/// them or fills the view up to the fog, or until the world around
 /// the player has settled (what replaces them has come) and
 /// [`RETIRE_SECONDS`] have passed, or [`MAX_RETIRE_SECONDS`]. Not on the
 /// way to another planet: nothing there replaces them.
@@ -139,7 +142,7 @@ fn chunk_undrawn(
     }
 }
 
-/// The least a dropped tile not yet covered is still drawn.
+/// How old a dropped tile must be for a settled world to discard it.
 pub const RETIRE_SECONDS: f32 = 2.0;
 /// The longest a dropped tile is still drawn, settled or not.
 pub const MAX_RETIRE_SECONDS: f32 = 30.0;
@@ -448,6 +451,70 @@ fn show_far_meshes(
     }
 }
 
+/// Stop drawing dropped tiles before working out what they cover.
+fn expire_tiles(
+    mut commands: Commands,
+    mut retiring: ResMut<RetiringTiles>,
+    mut changes: ResMut<CoverageChanges>,
+    time: Res<Time>,
+    status: Option<Res<StreamingStatus>>,
+    fog: Option<Res<ChunkFog>>,
+    camera: Query<&GlobalTransform, With<EyeView>>,
+    fading: Query<(&ChunkCoord, &Fade)>,
+    settings: Option<Res<StreamingSettings>>,
+) {
+    if retiring.0.is_empty() {
+        return;
+    }
+    // After a jump a single coarse eighth can span more than the
+    // entire band of loaded chunks, so it will never be fully covered.
+    // Once the chunks fill the view, retire tiles reaching into it:
+    // anything missing beyond is in the fog. At minimum scale the fog
+    // can still reach past the chunks, and when open to distant land
+    // (ordinary flight) the view still depends on those tiles.
+    // Both fog and camera are from the last PostUpdate.
+    let view = fog
+        .filter(|fog| !fog.far && fog.target > MIN_SCALE)
+        .and_then(|fog| {
+            let eyes = camera.iter().next()?.translation().xz();
+            Some((eyes, fog.scale * fog.shape.sideways))
+        });
+    let now = time.elapsed_secs();
+    // A long jump drops thousands of tiles together. While the fog
+    // hides the rest, unload them a few at a time like chunks, before
+    // they all time out on the same frame. Keep batching even if the
+    // world settles. Those in view never wait for this budget.
+    let clear_settled =
+        (view.is_none() || settings.is_none()) && status.is_some_and(|status| status.settled);
+    let mut budget = settings.map_or(0, |settings| settings.unloads_this_frame(retiring.0.len()));
+    retiring.0.retain(|tile, &mut (entity, since)| {
+        let waited = now - since;
+        let expired = waited > MAX_RETIRE_SECONDS || clear_settled && waited > RETIRE_SECONDS;
+        if expired
+            || view.is_some_and(|(eyes, radius)| {
+                if waited > RETIRE_SECONDS && budget > 0 {
+                    budget -= 1;
+                    return true;
+                }
+                let min = tile.origin().xz().as_vec2();
+                let max = min + (tile.chunks() * CHUNK_SIZE as i32) as f32;
+                // Only fades already underway at the drop can need
+                // this tile. New ones start over active tiles only.
+                eyes.distance_squared(eyes.clamp(min, max)) <= radius * radius
+                    && (waited >= fade::FADE_SECONDS
+                        || !fading.iter().any(|(coord, fade)| {
+                            fade.start < since && Tile::of_chunk(tile.level, coord.0) == *tile
+                        }))
+            })
+        {
+            changes.include(*tile);
+            commands.entity(entity).despawn();
+            return false;
+        }
+        true
+    });
+}
+
 /// Hides what finer land draws: each eighth of a tile that's split
 /// whose eighth is drawn finer, by a drawn chunk or a meshed finer tile;
 /// a whole tile once all its eighths are, and splits a whole one when
@@ -456,7 +523,6 @@ fn hide_covered_pieces(
     mut commands: Commands,
     tiles: Res<FarTiles>,
     mut retiring: ResMut<RetiringTiles>,
-    time: Res<Time>,
     map: Res<ChunkMap>,
     drawn: Query<(), With<Meshed>>,
     meshed: Query<(), (With<FarPieces>, Without<FarWaiting>)>,
@@ -473,7 +539,7 @@ fn hide_covered_pieces(
         Query<&FarTile, Changed<FarPieces>>,
         RemovedComponents<FarWaiting>,
     ),
-    (timer, status): (Option<Res<FarTaskTimer>>, Option<Res<StreamingStatus>>),
+    timer: Option<Res<FarTaskTimer>>,
     (fading, children, materials, material): (
         Query<&Fade>,
         Query<&Children>,
@@ -499,23 +565,8 @@ fn hide_covered_pieces(
             changes.include(tile.tile);
         }
     }
-    // Dropped a while ago, with what replaces it come: gone, covered or
-    // not, before anything is worked out from it.
-    let now = time.elapsed_secs();
-    let settled = status.is_some_and(|status| status.settled);
-    let timed_out: Vec<(Tile, Entity)> = (retiring.0.iter())
-        .filter(|(_, (_, since))| {
-            let waited = now - since;
-            waited > MAX_RETIRE_SECONDS || settled && waited > RETIRE_SECONDS
-        })
-        .map(|(tile, (entity, _))| (*tile, *entity))
-        .collect();
-    for &(tile, entity) in &timed_out {
-        retiring.0.remove(&tile);
-        changes.include(tile);
-        commands.entity(entity).despawn();
-    }
     let mut gone = Vec::new();
+    let mut still_fading = Vec::new();
     // Each piece to show or not, and when what covers it started fading
     // in, if it's fading in.
     let mut shows: Vec<(Entity, bool, Option<f32>)> = Vec::new();
@@ -580,10 +631,17 @@ fn hide_covered_pieces(
                 Child::Chunk(coord) => fading_in(map.get(coord)),
                 Child::Tile(child) => fading_in(tile_at(child)),
             });
-        // A dropped tile goes once covered.
-        if retiring.0.contains_key(&tile.tile) && covered.iter().all(|&c| c) {
-            gone.push((tile.tile, entity));
-            continue;
+        // Even a fully covered tile may still be backing a fade that
+        // began before the drop. Recheck it until the fade finishes.
+        if let Some(&(_, since)) = retiring.0.get(&tile.tile)
+            && covered.iter().all(|&c| c)
+        {
+            if cover_start.iter().flatten().any(|&start| start < since) {
+                still_fading.push(tile.tile);
+            } else {
+                gone.push((tile.tile, entity));
+                continue;
+            }
         }
         match pieces {
             FarPieces::Eighths(eighths) => {
@@ -607,6 +665,7 @@ fn hide_covered_pieces(
             }
         }
     }
+    changes.0.extend(still_fading);
     // Covered: faded out as what covers it fades in, in step with it, so
     // between them every pixel's drawn (see `fade`); hidden at once if
     // what covers it is already whole. Uncovered: shown at once, whole.
@@ -1071,6 +1130,150 @@ mod tests {
         assert!(split(&app, fine));
         assert!(!visible(&app, fine, 0));
         assert!((1..8).all(|p| visible(&app, fine, p)));
+    }
+
+    /// While only the chunks are in view after a jump, even a tile
+    /// straddling their edge can go once they reach the fog. At the
+    /// minimum fog distance there may still be gaps in them.
+    #[test]
+    fn retiring_land_in_view_goes_once_the_chunks_fill_the_view() {
+        let mut app = app();
+        // From 38 blocks beyond each edge of tile zero, the next
+        // column to its south is 38 blocks away, its corner about 54.
+        let eyes = Vec3::new(550.0, 0.0, 550.0);
+        app.world_mut()
+            .spawn((EyeView, GlobalTransform::from_translation(eyes)));
+        let near = Tile {
+            level: 5,
+            coord: IVec3::Z,
+        };
+        let far = Tile {
+            level: 5,
+            coord: IVec3::ZERO,
+        };
+        let terrain = terrain();
+        for tile in [near, far] {
+            send(
+                &mut app,
+                ServerMessage::FarColumn(vec![terrain.far_tile(tile)]),
+            );
+        }
+        mesh(&mut app);
+        let entity = tile_entity(&app, near).unwrap();
+        let beyond = tile_entity(&app, far).unwrap();
+        for tile in [near, far] {
+            send(&mut app, ServerMessage::FarDrop(tile));
+        }
+        app.insert_resource(ChunkFog {
+            far: true,
+            target: 1.0,
+            ..default()
+        });
+        app.update();
+        assert!(
+            app.world().get_entity(entity).is_ok(),
+            "still relying on distant land"
+        );
+        app.insert_resource(ChunkFog::default());
+        app.update();
+        assert!(app.world().get_entity(entity).is_ok(), "still loading");
+        // A fade begun after the drop has its own backing.
+        let start = app.world().resource::<Time>().elapsed_secs();
+        app.world_mut().spawn((
+            ChunkCoord(IVec3::Z * near.chunks()),
+            Fade {
+                start,
+                out: false,
+                despawn: false,
+            },
+        ));
+        let mut fog = app.world_mut().resource_mut::<ChunkFog>();
+        fog.target = 1.0;
+        fog.scale = 50.0 / fog.shape.sideways;
+        app.update();
+        assert!(
+            app.world().get_entity(entity).is_err(),
+            "coarse land over drawn chunks"
+        );
+        assert!(app.world().get_entity(beyond).is_ok(), "outside the view");
+        let mut fog = app.world_mut().resource_mut::<ChunkFog>();
+        fog.scale = 60.0 / fog.shape.sideways;
+        app.update();
+        assert!(app.world().get_entity(beyond).is_err(), "now in view");
+    }
+
+    /// Behind the fog, a jump's drops go over several frames even
+    /// before the world settles. With the horizon open we need them all.
+    #[test]
+    fn a_jump_unloads_old_tiles_behind_the_fog_in_batches() {
+        let mut app = app();
+        app.insert_resource(StreamingSettings {
+            unloads_per_frame: 1,
+            ..default()
+        });
+        app.world_mut().spawn(EyeView);
+        app.insert_resource(ChunkFog {
+            far: true,
+            target: 1.0,
+            ..default()
+        });
+        for x in 2..5 {
+            let tile = Tile {
+                level: 5,
+                coord: IVec3::X * x,
+            };
+            let entity = app.world_mut().spawn_empty().id();
+            app.world_mut()
+                .resource_mut::<RetiringTiles>()
+                .0
+                .insert(tile, (entity, 0.0));
+        }
+        for _ in 0..25 {
+            app.update();
+        }
+        let left = |app: &App| app.world().resource::<RetiringTiles>().0.len();
+        assert_eq!(left(&app), 3);
+        app.world_mut().resource_mut::<ChunkFog>().far = false;
+        app.update();
+        assert_eq!(left(&app), 2);
+        app.insert_resource(StreamingStatus {
+            settled: true,
+            ..default()
+        });
+        for remaining in [1, 0] {
+            app.update();
+            assert_eq!(left(&app), remaining);
+        }
+    }
+
+    #[test]
+    fn all_eight_chunks_still_need_their_backing_while_fading_in() {
+        let mut app = app();
+        app.insert_resource(FarLevels(1));
+        let tile = Tile {
+            level: 1,
+            coord: IVec3::ZERO,
+        };
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain().far_tile(tile)]),
+        );
+        mesh(&mut app);
+        fades(&mut app);
+        let backing = tile_entity(&app, tile).unwrap();
+        for piece in 0..8 {
+            let Child::Chunk(coord) = tile.child(piece) else {
+                unreachable!()
+            };
+            defaria_core::testing::insert_chunk(&mut app, coord.0, Meshed);
+        }
+        app.update();
+        send(&mut app, ServerMessage::FarDrop(tile));
+        app.update();
+        assert!(app.world().get_entity(backing).is_ok());
+        fades(&mut app);
+        app.update();
+        assert!(app.world().get_entity(backing).is_err());
     }
 
     /// A dropped tile is still drawn while what replaces it comes, and
@@ -1595,5 +1798,23 @@ mod tests {
         assert!(app.world().get::<fade::FadedIn>(chunk).is_some());
         assert!(app.world().get::<Fade>(alone).is_none());
         assert!(app.world().get::<fade::FadedIn>(alone).is_some());
+
+        // A jump during the fade mustn't leave sky in the dither.
+        let backing = tile_entity(&app, coarse).unwrap();
+        app.world_mut().spawn(EyeView);
+        app.insert_resource(ChunkFog {
+            target: 1.0,
+            ..default()
+        });
+        send(&mut app, ServerMessage::FarDrop(coarse));
+        app.update();
+        assert!(app.world().get::<Fade>(chunk).is_some());
+        assert!(app.world().get_entity(backing).is_ok());
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(100),
+        ));
+        fades(&mut app);
+        app.update();
+        assert!(app.world().get_entity(backing).is_err());
     }
 }
