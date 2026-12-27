@@ -486,7 +486,7 @@ fn machine_lines(
             lines.push(Line::Meter {
                 name: "Progress".into(),
                 value: if progress.recipe.is_some() {
-                    progress_text(progress)
+                    progress_text(progress, of.speed)
                 } else {
                     "Not started".into()
                 },
@@ -502,7 +502,7 @@ fn machine_lines(
                 | RecipeStatus::NeedsHeat(_)
                 | RecipeStatus::OutputFull => theme.made_first,
             };
-            let text = working_text(content, state, progress, of.burning.as_ref());
+            let text = working_text(content, state, progress, of.burning.as_ref(), of.speed);
             lines.push(Line::Status(text, color));
         }
     } else if of.burning.as_ref().is_some_and(|fire| !fire.is_lit())

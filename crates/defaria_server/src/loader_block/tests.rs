@@ -601,7 +601,9 @@ fn stuck_partway(time: &str, energy: u64, full: bool, stopped: bool) {
     ticks(&mut app, 5);
     assert_eq!(reach(&app), Reach::round(1));
     if stopped {
-        app.world_mut().entity_mut(entity).insert(defaria_core::machine::MachineSpeed::of(0.0).unwrap());
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(defaria_core::machine::MachineSpeed::of(0.0).unwrap());
     }
     ticks(&mut app, 300);
     assert_eq!(lit(&app, LOADER), full);

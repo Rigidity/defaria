@@ -719,12 +719,12 @@ fn a_slow_burner_gets_as_much_from_its_fuel() {
         .insert(MachineSpeed::of(0.0).unwrap());
     let (made, left) = (
         stored(&app, OVEN_AT),
-        *app.world().get::<Burning>(e).unwrap(),
+        app.world().get::<Burning>(e).unwrap().clone(),
     );
     ticks(&mut app, 20);
     assert!(!app.world().get::<MachineActive>(e).unwrap().0);
     assert_eq!(stored(&app, OVEN_AT), made);
-    assert_eq!(*app.world().get::<Burning>(e).unwrap(), left);
+    assert_eq!(app.world().get::<Burning>(e).unwrap().clone(), left);
     // Both burn out in the end, 100 J each.
     app.world_mut()
         .entity_mut(e)
@@ -754,6 +754,10 @@ fn a_slow_furnace_doesnt_blink() {
     put(&mut app, OVEN_AT, "input", iron_ore(), 1);
     ticks(&mut app, 4);
     stays(&mut app, true);
+    // Waiting for power long enough darkens it, including on skipped ticks.
+    app.world_mut().get_mut::<EnergyBuffer>(e).unwrap().stored = 0;
+    ticks(&mut app, 60);
+    stays(&mut app, false);
 }
 
 /// A slow burner whose buffer is all but full, drained as fast as it
@@ -824,7 +828,7 @@ fn a_slowed_machine_catches_up_at_its_speed() {
         (
             world.get::<Slots>(e).unwrap().clone(),
             world.get::<RecipeProgress>(e).map(|recipe| recipe.ticks),
-            world.get::<Burning>(e).copied(),
+            world.get::<Burning>(e).cloned(),
             stored(app, at),
         )
     };

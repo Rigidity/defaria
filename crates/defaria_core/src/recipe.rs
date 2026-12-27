@@ -118,10 +118,11 @@ impl RecipeProgress {
                     .map(|tick| share(uses, tick, total))
                     .sum()
             }
-            None if ticks > 0 && matches!(
-                self.status,
-                RecipeStatus::NoEnergy | RecipeStatus::NeedsHeat(_)
-            ) =>
+            None if ticks > 0
+                && matches!(
+                    self.status,
+                    RecipeStatus::NoEnergy | RecipeStatus::NeedsHeat(_)
+                ) =>
             {
                 self.start_cost
             }

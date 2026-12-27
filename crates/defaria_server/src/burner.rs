@@ -91,7 +91,8 @@ fn burn_fuel(
             continue;
         };
         let wants = demand(&content, progress);
-        let (mut new_burning, mut new_slots, mut new_energy) = (burning.clone(), slots.clone(), *energy);
+        let (mut new_burning, mut new_slots, mut new_energy) =
+            (burning.clone(), slots.clone(), *energy);
         let made: u64 = (0..ticks)
             .map(|_| {
                 burn(

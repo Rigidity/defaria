@@ -397,6 +397,7 @@ pub fn script_template(name: &str) -> String {
          -- mod.json5) has the mod-wide hooks instead:\n\
          {main}\
          -- Machines can read m.ports and use m:set_port or m:reset_ports.\n\
+         -- In machine hooks, m:set_speed(0.5) halves recipe and fuel speed.\n\
          -- See docs/scripting.md.\n\
          \n\
          -- A player used it: right click on it, or with it in hand.\n\

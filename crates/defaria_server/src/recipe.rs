@@ -176,12 +176,13 @@ pub fn run_recipes(
     for (block, mut progress, slots, tanks, energy, burning, active, speed) in &mut machines {
         let ticks = clock.work(speed);
         if ticks == 0 {
-            // Between a slow machine's ticks of work it stays as it was; a
-            // stopped one isn't working, however far its recipe got.
-            if speed.is_some_and(|speed| speed.is_stopped())
-                && let Some((mut active, _)) = active
-            {
-                active.set_if_neq(MachineActive(false));
+            // Keep the recipe in charge between work ticks without counting
+            // a skipped tick as a tick with (or without) enough power.
+            if let Some((mut active, lit)) = active {
+                let working = !speed.is_some_and(|speed| speed.is_stopped())
+                    && progress.recipe.is_some()
+                    && (energy.is_none_or(|buffer| buffer.max_in == 0) || lit.enough());
+                active.set_if_neq(MachineActive(working));
             }
             continue;
         }

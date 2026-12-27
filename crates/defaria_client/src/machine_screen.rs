@@ -754,7 +754,11 @@ pub fn working_text(
     state: BlockState,
     progress: &RecipeProgress,
     fire: Option<&Burning>,
+    speed: Option<MachineSpeed>,
 ) -> String {
+    if progress.status == RecipeStatus::Running {
+        return progress_text(progress, speed);
+    }
     let machine = content.machine(state);
     let fuel = machine.is_some_and(|machine| fuel_only(content, machine));
     status_text(progress, fire.filter(|_| fuel))
@@ -765,7 +769,7 @@ pub fn working_text(
 pub fn status_text(progress: &RecipeProgress, fire: Option<&Burning>) -> String {
     match progress.status {
         RecipeStatus::Idle => "Idle".to_owned(),
-        RecipeStatus::Running => progress_text(progress),
+        RecipeStatus::Running => progress_text(progress, None),
         RecipeStatus::NoEnergy if fire.is_some_and(Burning::is_lit) => "Heating up".to_owned(),
         RecipeStatus::NoEnergy if fire.is_some() => "Needs fuel".to_owned(),
         RecipeStatus::NoEnergy => "Needs energy".to_owned(),
@@ -777,8 +781,19 @@ pub fn status_text(progress: &RecipeProgress, fire: Option<&Burning>) -> String 
     }
 }
 
-/// How far along the recipe is, in whole seconds of how many it takes.
-pub fn progress_text(progress: &RecipeProgress) -> String {
+/// Work ticks measure seconds only at the usual speed. At other speeds
+/// show the fraction done, even as the speed or power supply changes.
+pub fn progress_text(progress: &RecipeProgress, speed: Option<MachineSpeed>) -> String {
+    if let Some(speed) = speed
+        && speed != MachineSpeed::default()
+    {
+        let percent = (progress.fraction() * 100.0).floor();
+        return if speed.is_stopped() {
+            format!("Paused at {percent}%")
+        } else {
+            format!("{percent}%")
+        };
+    }
     let done = progress.ticks / TICKS_PER_SECOND;
     format!("{done} of {}", seconds(progress.total))
 }
@@ -928,16 +943,14 @@ pub fn show_energy(
 }
 
 /// What the fuel's numbers say: the seconds left of what's burning at the
-/// machine's `speed` (at its usual one, while it's stopped), or that
+/// machine's `speed`, whether it's paused, or that
 /// nothing is.
 pub fn burning_text(burning: &Burning, speed: MachineSpeed) -> String {
     if burning.is_lit() {
-        let speed = if speed.is_stopped() {
-            1.0
-        } else {
-            speed.factor()
-        };
-        let ticks = f64::from(burning.left) / speed;
+        if speed.is_stopped() {
+            return "Paused".into();
+        }
+        let ticks = f64::from(burning.left) / speed.factor();
         let seconds = (ticks / f64::from(TICKS_PER_SECOND)).ceil();
         format!("{seconds} s\nleft")
     } else {
@@ -975,15 +988,15 @@ pub fn show_burning(
 pub fn show_progress(
     content: Res<Content>,
     screen: Option<Single<&MachineScreen>>,
-    machines: Query<(&RecipeProgress, Option<&Burning>)>,
+    machines: Query<(&RecipeProgress, Option<&Burning>, Option<&MachineSpeed>)>,
     mut bars: Query<(&mut Bar, &mut Tooltip), With<ProgressBar>>,
     mut lines: Query<&mut Text, With<StatusText>>,
 ) {
     let Some(screen) = screen else { return };
-    let Ok((progress, fire)) = machines.get(screen.machine) else {
+    let Ok((progress, fire, speed)) = machines.get(screen.machine) else {
         return;
     };
-    let status = working_text(&content, screen.state, progress, fire);
+    let status = working_text(&content, screen.state, progress, fire, speed.copied());
     for (mut bar, mut tooltip) in &mut bars {
         let wanted = progress.fraction();
         if bar.fraction != wanted {
@@ -1100,6 +1113,30 @@ mod tests {
 
     use super::*;
     use crate::ship_screen::ShipScreen;
+
+    #[test]
+    fn changing_speed_shows_work_done_and_fuel_time_at_the_current_rate() {
+        let progress = RecipeProgress {
+            ticks: 20,
+            total: 80,
+            ..default()
+        };
+        let fire = Burning {
+            left: 60,
+            total: 80,
+            ..default()
+        };
+        for (rate, done, left) in [
+            (0.0, "Paused at 25%", "Paused"),
+            (0.25, "25%", "12 s\nleft"),
+            (1.0, "1 of 4 s", "3 s\nleft"),
+            (1.5, "25%", "2 s\nleft"),
+        ] {
+            let speed = MachineSpeed::of(rate).unwrap();
+            assert_eq!(progress_text(&progress, Some(speed)), done);
+            assert_eq!(burning_text(&fire, speed), left);
+        }
+    }
 
     /// Whether `screen`, open, is still open after `messages` come in one
     /// frame.

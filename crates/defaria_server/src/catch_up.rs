@@ -341,14 +341,14 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
             &mut holdings.energy,
         ) {
             for _ in 0..work {
-            worked |= burn(
-                content,
-                burns,
-                burning,
-                slots,
-                buffer,
-                demand(content, recipe.as_ref()),
-            ) > 0;
+                worked |= burn(
+                    content,
+                    burns,
+                    burning,
+                    slots,
+                    buffer,
+                    demand(content, recipe.as_ref()),
+                ) > 0;
             }
             holdings.heat = Some(burning.available_heat(buffer.stored));
             holdings.queued_heat = Holdings::available_fuel(content, burns, slots, burning);
