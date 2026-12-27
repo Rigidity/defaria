@@ -43,7 +43,7 @@ impl Plugin for ClientNetPlugin {
             .init_resource::<StreamingSettings>()
             .init_resource::<Joined>()
             .init_resource::<ServerSettled>()
-            .init_resource::<ChunksOfVisit>()
+            .init_resource::<PlanetVisit>()
             .add_message::<ToServer>()
             .add_message::<FromServer>()
             .add_message::<ChunkReceived>()
@@ -92,9 +92,19 @@ pub struct ChunkReceived(pub IVec3);
 #[derive(Message, Debug, Clone)]
 pub struct FromServer(pub ServerMessage);
 
-/// Which visit the chunk stream is on ([`ServerMessage::ChunksOf`]).
+/// Control and chunks can arrive in either order. The terrain is ready
+/// to open up only when both streams are on the same visit.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct ChunksOfVisit(pub Option<u32>);
+pub struct PlanetVisit {
+    pub planet: Option<u32>,
+    pub chunks: Option<u32>,
+}
+
+impl PlanetVisit {
+    pub fn changing(&self) -> bool {
+        self.planet != self.chunks
+    }
+}
 
 /// The hotbar and slot in hand the client and server last agreed on, once
 /// the player's first state has arrived. Both change them: the client as
@@ -136,12 +146,12 @@ fn eye_chunk(player: &GlobalTransform) -> IVec3 {
 fn forget_the_server(
     mut joined: ResMut<Joined>,
     mut settled: ResMut<ServerSettled>,
-    mut visit: ResMut<ChunksOfVisit>,
+    mut visit: ResMut<PlanetVisit>,
     mut messages: ResMut<Messages<FromServer>>,
 ) {
     *joined = Joined::default();
     *settled = ServerSettled::default();
-    *visit = ChunksOfVisit::default();
+    *visit = PlanetVisit::default();
     // What it sent and hasn't been read yet is its world's, not the next's
     // (playing again at once, as a mods reload does).
     messages.clear();
@@ -177,7 +187,7 @@ fn receive(
     mut map: ResMut<ChunkMap>,
     mut status: ResMut<StreamingStatus>,
     mut settled: ResMut<ServerSettled>,
-    mut visit: ResMut<ChunksOfVisit>,
+    mut visit: ResMut<PlanetVisit>,
     mut joined: ResMut<Joined>,
     mut touched: Local<HashSet<IVec3>>,
     mut player: Query<
@@ -199,8 +209,12 @@ fn receive(
     };
     for message in connection.0.receive() {
         match message {
+            ServerMessage::Planet { visit: of, .. } => {
+                visit.planet = Some(of);
+                forward.write(FromServer(message));
+            }
             ServerMessage::ChunksOf { visit: of } => {
-                visit.0 = Some(of);
+                visit.chunks = Some(of);
                 settled.0 = None;
                 forward.write(FromServer(message));
             }
@@ -291,11 +305,12 @@ fn receive(
         }
     }
     status.loaded_chunks = map.len();
-    status.settled = settled.0.is_some_and(|around| {
-        player
-            .single()
-            .is_ok_and(|(.., transform)| eye_chunk(transform) == around)
-    });
+    status.settled = !visit.changing()
+        && settled.0.is_some_and(|around| {
+            player
+                .single()
+                .is_ok_and(|(.., transform)| eye_chunk(transform) == around)
+        });
     commands.insert_resource(Touched(std::mem::take(&mut *touched)));
 }
 
@@ -721,6 +736,15 @@ mod tests {
         server.send(ServerMessage::ChunksOf { visit: 1 });
         app.update();
         assert!(!settled(&app), "same chunk on the next planet");
+        server.send(ServerMessage::Settled(Some(IVec3::ZERO)));
+        app.update();
+        assert!(!settled(&app), "still waiting for the planet");
+        server.send(ServerMessage::Planet {
+            id: "fixture:masses".into(),
+            visit: 1,
+        });
+        app.update();
+        assert!(settled(&app));
     }
 
     /// What the server sends while the client is still at the menu (it

@@ -358,8 +358,12 @@ fn rain_stays_on_its_planet() {
     use defaria_client::weather::Clouds;
 
     let mut app = game(&temp_folder("planets-rain"));
+    let sky = |app: &App| app.world().resource::<ClearColor>().0;
+    let dry = sky(&app);
     run_more(&mut app, "weather rain 1 600\nwait 500");
     assert_eq!(app.world().resource::<Clouds>().rain, 1.0);
+    let storm = sky(&app);
+    assert_ne!(dry, storm);
     for (planet, rain) in [(MASSES, 0.0), (HOME, 1.0)] {
         run_more(&mut app, &format!("command planet {planet}"));
         until(&mut app, "arrived", |app| {
@@ -369,6 +373,7 @@ fn rain_stays_on_its_planet() {
         assert!(clouds.told);
         assert_eq!(clouds.heard, rain);
         assert_eq!(clouds.rain, rain, "arriving on {planet}");
+        assert_eq!(sky(&app), if planet == HOME { storm } else { dry });
     }
 }
 

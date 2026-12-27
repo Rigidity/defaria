@@ -24,7 +24,10 @@ impl Plugin for WeatherPlugin {
             .add_systems(OnExit(GameState::Playing), clear_up)
             .add_systems(
                 PreUpdate,
-                (hear_the_weather.after(ReceiveSystems), drift).chain(),
+                // The sky and its light use this frame's weather.
+                (hear_the_weather.after(ReceiveSystems), drift)
+                    .chain()
+                    .before(crate::sky::HearPlanet),
             );
     }
 }
@@ -134,5 +137,18 @@ mod tests {
             .write_message(FromServer(ServerMessage::Weather(0.8)));
         app.update();
         assert_eq!(app.world().resource::<Clouds>().rain, 0.8);
+
+        // The next planet can be announced a frame before its weather.
+        app.world_mut()
+            .write_message(FromServer(ServerMessage::Planet {
+                id: "fixture:pools".into(),
+                visit: 1,
+            }));
+        app.update();
+        assert_eq!(*app.world().resource::<Clouds>(), Clouds::default());
+        app.world_mut()
+            .write_message(FromServer(ServerMessage::Weather(0.5)));
+        app.update();
+        assert_eq!(app.world().resource::<Clouds>().rain, 0.5);
     }
 }
