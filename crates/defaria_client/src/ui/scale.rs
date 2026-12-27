@@ -115,7 +115,8 @@ mod tests {
                 for size in InterfaceSize::ALL {
                     let window = UVec2::new(x, y).as_vec2();
                     let pixel = pixel_size(window, density, size, text());
-                    let shown = text() * pixel / density;
+                    // What's on a slot's badges is the smallest.
+                    let shown = UiTheme::default().badge_height * pixel / density;
                     assert!(shown >= LEAST_TEXT, "{shown} in {window} at {density}");
                 }
             }

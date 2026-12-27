@@ -25,8 +25,8 @@ use crate::{
     readouts::show_line,
     session::GameState,
     ui::bar::DOT,
-    ui::slot::{hotbar_fluid, slot_badge, slot_number},
-    ui::{Bar, ItemSlot, PointerTravel, UiTheme, item_slot, line_bar, playing, typing},
+    ui::slot::{hotbar_fluid, item_slot_hanging, slot_badge, slot_number},
+    ui::{Bar, ItemSlot, PointerTravel, UiTheme, line_bar, playing, typing},
 };
 use defaria_core::{
     content::Content,
@@ -125,6 +125,9 @@ pub const BOTTOM: f32 = 12.0;
 /// beside it.
 const SLOT_GAP: f32 = 8.0;
 const POD_GAP: f32 = 20.0;
+/// How far a slot's key and count hang past its corners, half way to the next
+/// slot, so they cover little of its icon.
+const BADGE_OUT: f32 = SLOT_GAP / 2.0;
 /// How wide a pod beside the hotbar is at least, and the line of a number
 /// in one.
 const POD_WIDTH: f32 = 240.0;
@@ -309,7 +312,8 @@ fn spawn_hotbar(mut commands: Commands, theme: Res<UiTheme>) {
                         BackgroundColor(theme.pod),
                     ))
                     .with_children(|back| {
-                        back.spawn((HotbarSlot(index), item_slot(&theme, ItemSlot::default())))
+                        let slot = item_slot_hanging(&theme, ItemSlot::default(), BADGE_OUT);
+                        back.spawn((HotbarSlot(index), slot))
                             .with_child(slot_key(&theme, index));
                     });
                 }
@@ -324,8 +328,8 @@ fn spawn_hotbar(mut commands: Commands, theme: Res<UiTheme>) {
 
 fn slot_key(theme: &UiTheme, index: usize) -> impl Bundle {
     let at = UiRect {
-        left: px(-theme.slot_border),
-        top: px(-theme.slot_border),
+        left: px(-theme.slot_border - BADGE_OUT),
+        top: px(-theme.slot_border - BADGE_OUT),
         ..UiRect::all(auto())
     };
     slot_badge(theme, at, SlotKey(index), "", theme.text_dim)

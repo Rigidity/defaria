@@ -5,10 +5,10 @@
 
 use bevy::{prelude::*, ui::UiGlobalTransform};
 use defaria_client::inventory_screen::{
-    crafting::{CraftQueue, QueueSlot, RecipeEntry, ShowButton, ShowRecipes},
+    crafting::{CraftQueue, QueueSlot, RecipeEntry, RecipeGrid, ShowButton, ShowRecipes},
     recipe_details::{MakeButton, PickedRecipe, WayButton},
 };
-use defaria_client::ui::{Faded, Prominent};
+use defaria_client::ui::{Faded, Prominent, UiTheme, scroll::max_scroll};
 use defaria_core::{
     content::{Content, ItemState},
     hotbar::Hotbar,
@@ -273,4 +273,20 @@ fn a_button_picks_another_way_to_make_it() {
     *players.single_mut(server).unwrap() = Inventory::new();
     run_more(&mut app, "wait 5");
     assert_eq!(faded(&mut app), [true, true]);
+}
+
+/// Four rows of recipes show whole, over the picked recipe's details and
+/// the queue.
+#[test]
+fn four_rows_of_recipes_show() {
+    let mut app = crafting();
+    let theme = UiTheme::default();
+    let world = app.world_mut();
+    let mut grids = world.query_filtered::<&ComputedNode, With<RecipeGrid>>();
+    let grid = grids.single(world).unwrap();
+    let shown = grid.size.y * grid.inverse_scale_factor;
+    let rows = 4.0 * (theme.slot_size + theme.slot_gap) - theme.slot_gap;
+    assert!(shown >= rows, "{shown} of {rows}");
+    // There are more, to scroll to.
+    assert!(max_scroll(grid) > 0.0);
 }
