@@ -112,7 +112,12 @@ pub(super) fn plan(
     if aimed.block != content.state(tree.log).block || !content.tool(item)?.is(&felling.tool) {
         return None;
     }
-    let available = durability(content, inventory.copy(hit.copy?)?);
+    // The axe may be gone since the hit.
+    let available = match hit.copy {
+        Some(copy) => durability(content, inventory.copy(copy)?),
+        None if inventory.count(item) == 0 => return None,
+        None => None,
+    };
     let hardness = aimed.hardness;
     let target = cost(content, hit, hit.state, left)?;
     // Each other log, with what cutting it costs.

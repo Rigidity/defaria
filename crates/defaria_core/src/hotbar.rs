@@ -221,14 +221,15 @@ impl Hotbar {
     }
 
     /// Puts a kind of item in `slot`, taking it out of any other slot it
-    /// was in, so each kind is in one slot at most. An item no mod defines
-    /// can't go in one: a slot couldn't say which it is.
+    /// was in, so each kind is in one slot at most, besides copies of it
+    /// slots name. An item no mod defines can't go in one: a slot couldn't
+    /// say which it is.
     pub fn assign(&mut self, slot: usize, item: Option<ItemState>) {
         self.put(slot, item, None);
     }
 
     /// Puts what `stack` is in `slot`: that copy of a unique item, out of
-    /// any other slot naming it or only its kind, or else the kind
+    /// any other slot naming it, or else the kind
     /// ([`Hotbar::assign`]).
     pub fn bind(&mut self, slot: usize, stack: &ItemStack) {
         self.put(slot, Some(stack.item), stack.data.copy);
@@ -239,11 +240,7 @@ impl Hotbar {
             return;
         }
         for other in 0..HOTBAR_SLOTS {
-            let named = self.copy(other);
-            if item.is_some()
-                && self.0[other] == item
-                && (copy.is_none() || named.is_none() || named == copy)
-            {
+            if item.is_some() && self.names(other) == (item, copy) {
                 self.0[other] = None;
                 self.1[other] = None;
             }

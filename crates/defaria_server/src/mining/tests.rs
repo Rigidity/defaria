@@ -1514,6 +1514,27 @@ mod trees {
         }
     }
 
+    /// An axe that never wears has no copies to tell apart, and fells a
+    /// whole tree all the same.
+    #[test]
+    fn an_axe_that_isnt_unique_fells_the_whole_tree() {
+        let content = test_content(&[(
+            "items/axe.json5",
+            r#"{ texture: "fixture:moss", tool: { kind: "axe", damage: 1 } }"#,
+        )]);
+        let axe = content.default_item("test:axe").unwrap();
+        let mut app = app_with(content, Duration::from_secs_f32(STEP));
+        app.add_plugins(DurabilityPlugin);
+        plant(&mut app, STONE - IVec3::Y, 4, "fixture:oak");
+        hold(&mut app, axe);
+        for _ in 0..10 {
+            click(&mut app, EVERY);
+        }
+        for y in 0..4 {
+            assert!(at(&mut app, STONE.with_y(y)).is_air(), "{y}");
+        }
+    }
+
     /// A shaped tree comes down with its branches, wherever they are, and
     /// nothing that's not its own.
     #[test]

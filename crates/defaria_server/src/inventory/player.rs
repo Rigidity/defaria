@@ -1179,6 +1179,12 @@ mod tests {
         };
         assert_eq!(wear_in(&saved, 2), (true, 1000));
         assert_eq!(wear_in(&saved, 5), (true, 3000));
+        // One before them naming the kind alone stays, to take up another.
+        let mut beside = hotbar.clone();
+        beside.0[0] = Some(pickaxe);
+        let beside = save(&inventory, &beside, active, GameMode::Survival, content);
+        assert_eq!(wear_in(&beside, 0), (false, 2000));
+        assert_eq!(wear_in(&beside, 2), (true, 1000));
         saved.hotbar_copies = vec![None, None, Some(99), None, None, Some(0)];
         assert_eq!(wear_in(&saved, 2), (false, 3000));
         assert_eq!(wear_in(&saved, 5), (false, 3000), "that's a stone");

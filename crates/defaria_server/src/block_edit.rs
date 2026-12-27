@@ -96,7 +96,7 @@ fn edit_blocks(
             block,
             added,
             replaced,
-        }) = placing_for(&content, &voxels, &using, hotbar, *active, mode, boxes)
+        }) = placing_for(&content, &voxels, &using, held.item, mode, boxes)
         else {
             continue;
         };

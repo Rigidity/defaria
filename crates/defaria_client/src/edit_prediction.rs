@@ -112,7 +112,7 @@ fn predict_placing(
         return;
     }
     let boxes = std::iter::once(body.aabb());
-    let Some(placing) = placing_for(&content, &voxels, &using, hotbar, *active, mode, boxes) else {
+    let Some(placing) = placing_for(&content, &voxels, &using, item, mode, boxes) else {
         return;
     };
     let Some(server) = voxels.block(placing.pos) else {

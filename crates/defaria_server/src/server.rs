@@ -466,7 +466,9 @@ fn apply_transfers(
             // A withdrawal can bind a shortcut. Apply edits in inbox order
             // so a later edit still wins if both arrive on the same frame.
             if let ClientMessage::Hand { slots, .. } = message {
-                let edited = hotbar.edited(slots);
+                let mut edited = hotbar.edited(slots);
+                // A slot is what the copy it names is, whatever they say.
+                edited.follow(&inventory);
                 hotbar.set_if_neq(edited);
             }
             let ClientMessage::Transfer(transfer_message) = message else {
@@ -541,11 +543,15 @@ fn apply_transfers(
                     if moved > 0
                         && let Some(Bind { slot, saw }) = *bind
                     {
+                        // One that's an entry of its own is the last there.
+                        let copy = (inventory.entries().last())
+                            .filter(|last| last.same_kind(stack))
+                            .and_then(|last| last.data.copy);
                         let mut slots = [None; HOTBAR_SLOTS];
                         slots[slot] = Some(SlotEdit {
                             saw,
                             item: Some(stack.item),
-                            copy: None,
+                            copy,
                         });
                         let edited = hotbar.edited(&slots);
                         hotbar.set_if_neq(edited);
@@ -1305,6 +1311,7 @@ mod tests {
     use defaria_core::{
         content::{block, fixture},
         hotbar::HotbarPlugin,
+        inventory::ItemStack,
         net::{ClientLink, Input, link},
         physics::Body,
         player::{Controls, EYE_HEIGHT, Motion, Player},
@@ -2108,6 +2115,39 @@ mod tests {
             .unwrap()
             .set_applied(5);
         assert_eq!(frame(&mut app), (Some(true), vec![2]));
+    }
+
+    /// A slot is what the copy it names is, not what the client says it is,
+    /// so nothing's placed that isn't carried.
+    #[test]
+    fn a_slot_naming_a_copy_is_what_the_copy_is() {
+        let (mut app, mut client, _) = server();
+        let player = the_player(&mut app);
+        let pickaxe = fixture().default_item("fixture:pickaxe").unwrap();
+        let glass = fixture().default_item("fixture:glass").unwrap();
+        let mut inventory = Inventory::new();
+        inventory.add(fixture(), ItemStack::one(pickaxe));
+        let copy = inventory.entries()[0].data.copy;
+        assert!(copy.is_some());
+        app.world_mut().entity_mut(player).insert((
+            inventory,
+            Hotbar::default(),
+            GameMode::Survival,
+        ));
+        let mut slots = [None; HOTBAR_SLOTS];
+        slots[2] = Some(SlotEdit {
+            saw: None,
+            item: Some(glass),
+            copy,
+        });
+        client.send(ClientMessage::Hand {
+            slots,
+            active: Some(ActiveSlot(2)),
+            change: 1,
+        });
+        app.update();
+        let hotbar = app.world().get::<Hotbar>(player).unwrap();
+        assert_eq!((hotbar.0[2], hotbar.copy(2)), (Some(pickaxe), copy));
     }
 
     /// Asking to switch the game mode switches it, and the client is sent
