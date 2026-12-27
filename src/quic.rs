@@ -99,9 +99,9 @@ pub use defaria_core::server_list::DEFAULT_PORT;
 
 /// The protocol's version: a client and server of different ones refuse
 /// each other.
-pub const PROTOCOL: u32 = 35;
+pub const PROTOCOL: u32 = 37;
 
-const ALPN: &[u8] = b"defaria/35";
+const ALPN: &[u8] = b"defaria/37";
 /// Frames bigger than this are deflated.
 const COMPRESS_OVER: usize = 512;
 /// The biggest frame a client accepts from its server, so a bad length
