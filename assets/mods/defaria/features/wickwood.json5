@@ -5,7 +5,7 @@
   felling: { tool: "axe", cost: 0.3 },
   leaf_decay: 60,
   forms: [
-    { trunk: [3, 4], crown: { layers: [[-1, 1], [0, 1]] }, top: "cross" },
-    { trunk: [4, 5], crown: { layers: [[-2, 1], [-1, 2], [0, 1]] }, top: "spire" },
+    { trunk: [3, 4], crown: { layers: [[-1, 1], [0, 1]] } },
+    { trunk: [4, 5], crown: { layers: [[-2, 1], [-1, 2], [0, 1], [1, 0]] } },
   ],
 }

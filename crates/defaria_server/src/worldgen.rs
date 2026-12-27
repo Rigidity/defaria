@@ -2334,7 +2334,7 @@ mod tests {
         let valley = index("defaria:ancient_valleys");
         let mut ground = vec![0; regions.len()];
         let mut stems = vec![0; regions.len()];
-        let mut woods = HashSet::new();
+        let mut woods = HashMap::new();
         for x in (-320..320).step_by(16) {
             for z in (-320..320).step_by(16) {
                 let column = terrain.column_at(x, z);
@@ -2350,11 +2350,14 @@ mod tests {
             let region = terrain.column_at(tree.root.x, tree.root.z).biome as usize;
             stems[region] += 1;
             if region == forest {
-                woods.insert(terrain.blocks.trees[tree.kind].id.as_str());
+                *woods
+                    .entry(terrain.blocks.trees[tree.kind].id.as_str())
+                    .or_insert(0) += 1;
             }
         }
-        for id in ["defaria:oak", "defaria:birch", "defaria:wickwood"] {
-            assert!(woods.contains(id), "{woods:?}");
+        let strays = woods["defaria:wickwood"];
+        for id in ["defaria:oak", "defaria:birch"] {
+            assert!(0 < strays && strays < woods[id], "{woods:?}");
         }
         assert!(stems[valley] > 0 && ground.iter().all(|&n| n > 0));
         for (more, less) in [(forest, meadow), (meadow, valley)] {
