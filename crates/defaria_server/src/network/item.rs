@@ -122,10 +122,42 @@ pub struct ItemRouting {
     /// each second.
     pub credit: u64,
     pub cursor: Cursor,
-    /// What a machine had to send when it last looked, if nothing took it
-    /// or had room for it. Only an `output`'s: what's in a `store` may
-    /// stay there.
-    pub unwanted: Option<ItemState>,
+    /// What a machine had to send when it last looked, if it could send
+    /// nothing.
+    pub unsent: Option<Unsent>,
+    /// The ticks it last sent on, the latest first, and what it sent then.
+    pub sent_on: [Option<u64>; 2],
+    pub last_sent: Option<ItemState>,
+}
+
+/// An item that an `output` offers and nothing took. (What's in a `store`
+/// may stay there.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unsent {
+    pub item: ItemState,
+    /// Whether something would take it, if it had room.
+    pub wanted: bool,
+}
+
+/// The longest a line may go between two items, in ticks, and still count
+/// as one that sends slowly: a minute.
+const SLOWEST_PACE: u64 = 60 * defaria_core::network::TICKS_PER_SECOND as u64;
+
+impl ItemRouting {
+    /// How many items a second it sends, now that tick `now` has run and it
+    /// sent `count` in the last second. One that sends fewer than one a
+    /// second goes by the time between them, until the next is late.
+    pub fn rate(&self, count: u32, now: u64) -> f32 {
+        let second = u64::from(defaria_core::network::TICKS_PER_SECOND);
+        let [Some(last), Some(before)] = self.sent_on else {
+            return count as f32;
+        };
+        let (since, between) = (now.saturating_sub(last), last - before);
+        if count > 1 || between > SLOWEST_PACE || since > (2 * between).max(second) {
+            return count as f32;
+        }
+        second as f32 / since.max(between).max(1) as f32
+    }
 }
 
 /// The round-robin: the giver and taker after which the next move starts
@@ -290,9 +322,9 @@ fn move_items(
             &mut state.cursor,
             budget,
         );
-        state.unwanted = None;
+        state.unsent = None;
         if moves.is_empty() {
-            state.unwanted = to_send(&groups, &endpoints);
+            state.unsent = to_send(&content, &groups, &endpoints);
             idle.insert(id, now);
             continue;
         }
@@ -319,6 +351,7 @@ fn move_items(
                 continue;
             };
             *tubes.counts.entry(first).or_default() += 1;
+            state.last_sent = Some(moved.stack.item);
             spawn_carried(
                 &mut commands,
                 Carried {
@@ -335,6 +368,9 @@ fn move_items(
         }
         state.credit -= u64::from(sent) * 1000;
         *items_sent.on(id, limits, clock.ticks) = sent;
+        if sent > 0 {
+            state.sent_on = [Some(clock.ticks), state.sent_on[0]];
+        }
         for ((entity, index), group) in keys.into_iter().zip(groups) {
             if let Ok(mut slots) = slots.get_mut(entity)
                 && slots.0[index] != group
@@ -436,15 +472,38 @@ fn gather<'a>(
     (keys, groups, endpoints)
 }
 
-/// The first item in `groups` that an `output` of `endpoints` offers.
-fn to_send(groups: &[SlotGroup], endpoints: &[Endpoint]) -> Option<ItemState> {
-    (endpoints.iter())
-        .filter(|endpoint| endpoint.role == PortRole::Output)
-        .find_map(|endpoint| {
-            (groups[endpoint.group].slots.iter().flatten())
-                .map(|stack| stack.item)
-                .find(|&item| endpoint.filter.is_none_or(|filter| filter.passes(item)))
-        })
+impl Endpoint<'_> {
+    /// Whether it lets `item` through, and its machine takes it there if it
+    /// has room.
+    fn accepts(&self, content: &Content, item: ItemState) -> bool {
+        self.filter.is_none_or(|filter| filter.passes(item))
+            && (self.machine)
+                .is_none_or(|(machine, index)| content.slot_group_takes(machine, index, item))
+    }
+}
+
+/// An item in `groups` that an `output` of `endpoints` offers: the first
+/// that none of them would ever take, or else the first.
+fn to_send(content: &Content, groups: &[SlotGroup], endpoints: &[Endpoint]) -> Option<Unsent> {
+    let outputs = (endpoints.iter()).filter(|endpoint| endpoint.role == PortRole::Output);
+    let mut first = None;
+    for giver in outputs {
+        for stack in groups[giver.group].slots.iter().flatten() {
+            let item = stack.item;
+            if giver.filter.is_some_and(|filter| !filter.passes(item)) {
+                continue;
+            }
+            let wanted = endpoints.iter().any(|taker| {
+                taker.role.takes() && taker.group != giver.group && taker.accepts(content, item)
+            });
+            let unsent = Unsent { item, wanted };
+            if !wanted {
+                return Some(unsent);
+            }
+            first = first.or(Some(unsent));
+        }
+    }
+    first
 }
 
 /// Moves up to `budget` items, one at a time, between `groups` through
@@ -540,10 +599,7 @@ pub fn route_into(
                         if (taker.role == PortRole::Store) != stores
                             || taker.group == giver.group
                             || (store && taker.role == PortRole::Store)
-                            || !passes(taker, stack)
-                            || taker.machine.is_some_and(|(machine, index)| {
-                                !content.slot_group_takes(machine, index, stack.item)
-                            })
+                            || !taker.accepts(content, stack.item)
                             || rooms[taker.group].room_for(content, stack) == 0
                         {
                             continue;

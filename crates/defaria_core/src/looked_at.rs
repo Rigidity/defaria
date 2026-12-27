@@ -195,7 +195,7 @@ pub enum FluidState {
     /// Nothing moves, and a machine on them is too far from any player to
     /// run, or in land that isn't loaded.
     TooFar,
-    /// They're full, and nothing takes it from them.
+    /// They're full, and nothing on them would ever take it.
     Full,
 }
 
@@ -208,8 +208,9 @@ pub struct ItemLine {
     pub items: Vec<(ItemState, u32)>,
     /// How many kinds more there are.
     pub more_kinds: u32,
-    /// How many items were sent on their way, and the most that are.
-    pub sent: u32,
+    /// How many items a second are sent on their way, and the most that
+    /// are.
+    pub sent: f32,
     pub limit: f32,
     /// The nearest of the tubes that carry the least, and hold them to
     /// that limit: none when they're all alike.
@@ -228,7 +229,9 @@ pub enum ItemLineState {
     TooFar,
     /// An item in them has nowhere to go: which, and in which tube.
     Stuck(ItemState, IVec3),
-    /// A machine on them has this item to send, and nothing takes it or
-    /// has room for it.
+    /// A machine on them has this item to send, and nothing on them would
+    /// ever take it.
     Unwanted(ItemState),
+    /// It has, and what takes it is full for now.
+    NoRoom(ItemState),
 }

@@ -58,12 +58,18 @@ Pipes and tubes are counted the same way, a network at a time (`FluidMoved`,
 much a tank or a crate would like: at their limit, they say which part is
 the slowest, which is true whether or not more is wanted. What stops them
 is worked out only when a player looks (`FluidState`, `ItemLineState`): pipes
-that are full with nothing taking it, hold two fluids, or are joined to a
+that are full with nothing on them that would ever take it, hold two fluids, or are joined to a
 machine with a fluid they don't take or can't stand; and tubes with an item
 that has nowhere to go. What a machine has to send that nothing takes is
-what the item solver found when it last looked (`ItemRouting::unwanted`),
-so an item only just made is never named. Either says so when nothing moves
-and a machine on it is too far away to run.
+what the item solver found when it last looked (`ItemRouting::unsent`), so
+an item only just made is never named. A line whose machines have enough for
+now isn't at fault: pipes just say they're full, and tubes that there's no
+room, dimly. Either says so when nothing moves and a machine on it that it
+may wait for is too far away to run.
+
+Tubes that carry less than an item a second, as a furnace's do, go by the
+time between the last two items (`ItemRouting::rate`), or they'd read 1, 0,
+0, 0.
 
 **What's wrong with it.** The words, which numbers show and their order are
 the engine's, as on machine screens, so a mod can't hide a machine's
@@ -72,10 +78,9 @@ secrets or name its own numbers but through its script's one line
 counted as needed, since the script never says what it wanted, so such a
 machine never says it's short. A machine on several lines tells of one,
 the one with most to do with what it goes without. Of several fluids or
-items that are stopped, only one is named. Tubes that
-carry a part of an item a second show the whole number below it on some
-seconds and the one above on others. The server answers players
-who turned the panel off too.
+items that are stopped, only one is named. Tubes that carry two and a half
+items a second, say, show 2 on some seconds and 3 on others. The server
+answers players who turned the panel off too.
 
 **What should replace it.** For mods, a field of a block that hides the
 panel's lines or adds some, once a real machine needs one.

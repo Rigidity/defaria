@@ -668,19 +668,29 @@ fn tube_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &ItemLine) -
             lines.push(Line::Status(text, theme.made_first));
         }
         ItemLineState::Unwanted(item) => {
-            let text = format!("Nowhere to put {}", name(item));
+            let text = format!("Nothing takes {}", name(item));
             lines.push(Line::Status(text, theme.made_first));
         }
+        // Not a fault: a line with more than enough to send comes to this.
+        ItemLineState::NoRoom(item) => {
+            let text = format!("No room for {}", name(item));
+            lines.push(Line::Status(text, theme.text_dim));
+        }
     }
-    let rate = (line.limit * 10.0).round() / 10.0;
+    let tenths = |rate: f32| (rate * 10.0).round() / 10.0;
     lines.push(Line::Meter {
         name: "Carries".into(),
-        value: format!("{} of {rate} items/s", line.sent),
-        fraction: (line.sent as f32 / line.limit.max(f32::EPSILON)).min(1.0),
+        value: format!("{} of {} items/s", tenths(line.sent), tenths(line.limit)),
+        fraction: (line.sent / line.limit.max(f32::EPSILON)).min(1.0),
         color: theme.progress,
     });
-    // As many as whole items make of its rate.
-    if line.sent > 0 && line.sent as f32 >= line.limit.floor() {
+    // Over a second, only whole items are counted.
+    let most = if line.limit < 1.0 {
+        line.limit
+    } else {
+        line.limit.floor()
+    };
+    if line.sent > 0.0 && line.sent >= most * 0.95 {
         lines.extend(slowest_part(content, theme, pos, line.slowest));
     }
     if !line.items.is_empty() {

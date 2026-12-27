@@ -258,7 +258,7 @@ fn a_tube_says_what_it_carries() {
     let name = fixture().item_name(planks).unwrap();
     let busy = ItemLine {
         items: vec![(planks, 5)],
-        sent: 2,
+        sent: 2.0,
         limit: 2.5,
         slowest: Some((IVec3::new(9, 0, 0), block("tube"))),
         ..default()
@@ -272,11 +272,17 @@ fn a_tube_says_what_it_carries() {
             "1 and 0",
         ]
     );
-    let slower = ItemLine {
-        sent: 1,
+    let slower = |sent, limit| ItemLine {
+        sent,
+        limit,
         ..busy.clone()
     };
-    assert_eq!(says(slower), ["Carries: 1 of 2.5 items/s", "1 and 0"]);
+    assert_eq!(
+        says(slower(1.0, 2.5)),
+        ["Carries: 1 of 2.5 items/s", "1 and 0"]
+    );
+    assert_eq!(says(slower(0.25, 0.5)).len(), 2);
+    assert_eq!(says(slower(0.5, 0.5))[1], "This is its slowest part");
     let at = |x| ItemLineState::Stuck(planks, IVec3::new(x, 0, 0));
     for (state, text) in [
         (
@@ -291,8 +297,9 @@ fn a_tube_says_what_it_carries() {
         (at(5), format!("Stuck 4 blocks west: {name}")),
         (
             ItemLineState::Unwanted(planks),
-            format!("Nowhere to put {name}"),
+            format!("Nothing takes {name}"),
         ),
+        (ItemLineState::NoRoom(planks), format!("No room for {name}")),
     ] {
         let line = ItemLine {
             state,

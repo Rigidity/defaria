@@ -38,7 +38,7 @@ use bevy::prelude::*;
 pub use graph::{Network, NetworkChanged, NetworkId, Networks, Port, Share};
 pub use item::{
     Cursor, Endpoint, ItemNetworkPlugin, ItemRouting, ItemSource, ItemSystems, ItemsSent,
-    MAX_MOVES_PER_TICK, item_rate, route, transit::Carried,
+    MAX_MOVES_PER_TICK, Unsent, item_rate, route, transit::Carried,
 };
 pub use limits::{Limits, NetworkLimits};
 pub use remembered::{RememberedConduits, SavingFluid};

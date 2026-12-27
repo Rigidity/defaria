@@ -17,7 +17,7 @@ use crate::{
     machine::{MachinePorts, Ports},
     network::{
         Carried, ItemRouting, ItemsSent, Network, NetworkClock, NetworkId, NetworkLimits,
-        NetworkMap, Networks,
+        NetworkMap, Networks, Unsent,
         energy::{EnergyMoved, EnergyReport, watts},
         item_rate,
     },
@@ -25,7 +25,7 @@ use crate::{
 };
 use defaria_core::{
     block_edit::crosshair_target,
-    content::{Content, FULL_FLUID, ItemState, Machine, Solver},
+    content::{Content, FULL_FLUID, ItemState, Machine, PortRole, Solver},
     fluid::FluidAmount,
     looked_at::{
         Doing, FluidLine, FluidState, ItemLine, ItemLineState, LineState, LookedAt, MOST_KINDS,
@@ -119,8 +119,26 @@ impl Known<'_, '_> {
     /// Whether a machine on `network` waits, as no player's near enough for
     /// it to run or its chunk isn't loaded.
     fn reaches_too_far(&self, network: &Network) -> bool {
-        network.ports().iter().any(|port| {
-            (self.entities.get(port.pos)).is_none_or(|machine| self.frozen.contains(machine))
+        (network.ports().iter()).any(|port| self.is_too_far(port.pos))
+    }
+
+    fn is_too_far(&self, pos: IVec3) -> bool {
+        (self.entities.get(pos)).is_none_or(|machine| self.frozen.contains(machine))
+    }
+
+    /// Whether pipes that nothing flows in may wait for a machine that's too
+    /// far away: one that would fill them, or if they're `full`, any.
+    fn waits_for_far_tanks(&self, id: NetworkId, network: &Network, full: bool) -> bool {
+        // Tanks fill pipes only for something else to use it.
+        let used = (self.ports.on(id).iter()).any(|port| port.role == PortRole::Input);
+        network.ports().iter().any(|&port| {
+            let fills = match self.ports.role(id, port) {
+                Some(PortRole::Store) => used,
+                Some(role) => role.gives(),
+                // In land that isn't loaded, so it can't be asked.
+                None => true,
+            };
+            (full || fills) && self.is_too_far(port.pos)
         })
     }
 
@@ -265,15 +283,29 @@ impl Known<'_, '_> {
                 }
             })
         };
+        let full = net.total() > 0 && net.total() >= capacity;
+        // Whether anything takes what they hold, though it may be full.
+        let wanted = || {
+            let mut taking = (self.ports.on(id).iter()).filter(|port| port.role.takes());
+            taking.any(|port| {
+                let tanks = port
+                    .entity
+                    .and_then(|entity| self.machines.get(entity).ok()?.1);
+                (tanks
+                    .zip(port.tank)
+                    .and_then(|(tanks, tank)| tanks.0.get(tank)))
+                .is_some_and(|tank| held.iter().any(|held| tank.takes(&held.fluid)))
+            })
+        };
         let state = if network.is_frozen() {
             FluidState::Stopped
         } else if net.is_mixed() {
             FluidState::Mixed
         } else if let Some(refused) = refused() {
             refused
-        } else if flowed == 0 && self.reaches_too_far(network) {
+        } else if flowed == 0 && self.waits_for_far_tanks(id, network, full) {
             FluidState::TooFar
-        } else if net.total() > 0 && net.total() >= capacity && flowed == 0 {
+        } else if full && flowed == 0 && !wanted() {
             FluidState::Full
         } else {
             FluidState::Fine
@@ -293,7 +325,11 @@ impl Known<'_, '_> {
         let network = self.networks.get(id)?;
         let limits = self.limits.0.get(&id)?;
         let limit = item_rate(limits);
-        let sent = self.items_sent.total(id, limits, self.clock.ticks);
+        let count = self.items_sent.total(id, limits, self.clock.ticks);
+        let routing = self.item_nets.get(id);
+        // (One it saved up for while it waited may make it one more.)
+        let sent = (routing.map_or(0.0, |routing| routing.rate(count, self.clock.ticks)))
+            .min(limit.ceil());
         let on_the_way: Vec<&Carried> = (self.carried.iter())
             .filter(|item| self.networks.at(item.tube) == Some(id))
             .collect();
@@ -302,17 +338,21 @@ impl Known<'_, '_> {
             .min_by_key(|item| (item.tube.distance_squared(pos), item.tube.to_array()));
         // What the solver last found no place for, while it has machines to
         // look at.
-        let unwanted = (self.item_nets.get(id))
+        let unsent = routing
             .filter(|_| !self.ports.on(id).is_empty())
-            .and_then(|routing| routing.unwanted);
+            .and_then(|routing| routing.unsent)
+            .filter(|_| sent == 0.0 && on_the_way.is_empty());
         let state = if network.is_frozen() {
             ItemLineState::Stopped
-        } else if sent == 0 && self.reaches_too_far(network) {
+        } else if sent == 0.0 && self.reaches_too_far(network) {
             ItemLineState::TooFar
         } else if let Some(item) = stuck {
             ItemLineState::Stuck(item.stack.item, item.tube)
-        } else if let Some(item) = unwanted.filter(|_| sent == 0 && on_the_way.is_empty()) {
-            ItemLineState::Unwanted(item)
+        } else if let Some(Unsent { item, wanted }) = unsent {
+            match wanted {
+                true => ItemLineState::NoRoom(item),
+                false => ItemLineState::Unwanted(item),
+            }
         } else {
             ItemLineState::Fine
         };
@@ -321,13 +361,16 @@ impl Known<'_, '_> {
             .map(|item| (item.stack.item, item.stack.count))
             .collect();
         items.sort_by_key(|(item, _)| item.0);
+        // What a slow line carries, between one and the next.
+        if items.is_empty() && sent > 0.0 {
+            items.extend((routing.and_then(|routing| routing.last_sent)).map(|item| (item, 0)));
+        }
         let (items, more_kinds) = kinds(items.into_iter());
         Some(ItemLine {
             state,
             items,
             more_kinds,
-            // (One it saved up for while it waited may make it one more.)
-            sent: sent.min(limit.ceil() as u32),
+            sent,
             limit,
             slowest: limits.nearest_slowest(&self.networks, pos),
         })

@@ -2003,3 +2003,25 @@ fn a_swap_with_an_item_gone_astray_waits() {
     run_ticks(&mut app, 40);
     assert_eq!(total(&mut app, &[line.from, line.to], planks()), 2);
 }
+
+/// A slow line's rate is by the time between two items, until the next is
+/// late; a quicker one's is what it sent in the last second.
+#[test]
+fn a_slow_line_has_a_steady_rate() {
+    let line = |before, last| ItemRouting {
+        sent_on: [last, before],
+        ..default()
+    };
+    let every_four_seconds = line(Some(100), Some(180));
+    assert_eq!(every_four_seconds.rate(1, 181), 0.25);
+    assert_eq!(every_four_seconds.rate(0, 260), 0.25);
+    assert_eq!(every_four_seconds.rate(0, 340), 0.125);
+    assert_eq!(every_four_seconds.rate(0, 341), 0.0);
+    let quick = line(Some(175), Some(180));
+    assert_eq!(quick.rate(4, 184), 4.0);
+    assert_eq!(quick.rate(0, 201), 0.0);
+    // Its first, and its first in a long while.
+    assert_eq!(line(None, Some(180)).rate(1, 181), 1.0);
+    assert_eq!(line(Some(1), Some(5000)).rate(1, 5001), 1.0);
+    assert_eq!(ItemRouting::default().rate(0, 10), 0.0);
+}
