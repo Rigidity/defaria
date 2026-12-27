@@ -236,8 +236,9 @@ fn two_players_edit_the_same_sides_and_see_the_tube_join_and_leave() {
 
 #[test]
 fn a_survival_player_needs_a_real_wrench_for_every_edit() {
+    use super::menus::count;
     use crate::headless::{run_more, server, settle};
-    use defaria_client::{machine_screen::sides::SideScreen, net::ToServer};
+    use defaria_client::{machine_screen::sides::SideScreen, net::ToServer, pause::PauseMenu};
     use defaria_core::{
         block_edit::Hit,
         content::fixture,
@@ -386,4 +387,8 @@ fn a_survival_player_needs_a_real_wrench_for_every_edit() {
         ));
     run_more(&mut app, "hold Escape 1\nwait 4");
     assert_eq!(open(&mut app), 0);
+    // This press only dismissed the panel. The next one must still pause.
+    assert_eq!(count::<PauseMenu>(&mut app), 0);
+    run_more(&mut app, "hold Escape 1\nwait 4");
+    assert_eq!(count::<PauseMenu>(&mut app), 1);
 }

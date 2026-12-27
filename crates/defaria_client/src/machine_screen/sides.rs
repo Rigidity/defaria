@@ -4,7 +4,7 @@ use super::{Replaced, close_on_server, machine_name};
 use crate::{
     frame::{self, FrameTitle, button_row, frame_root, panel, spawn_close_button},
     input::actions::Actions,
-    net::{FromServer, ToServer},
+    net::{FromServer, ReceiveSystems, ToServer},
     session::GameState,
     ui::{
         Prominent, UiScreen, UiTheme, button, button_node, screen::CloseScreens, scroll_panel,
@@ -27,10 +27,13 @@ impl Plugin for SideScreenPlugin {
             .register_type::<SideButton>()
             .add_observer(closed)
             .add_observer(select)
+            // Apply refreshes before Update handles Escape. A command flush
+            // between opening the pause menu and closing screens would let
+            // the same Escape immediately close that menu again.
+            .add_systems(PreUpdate, open.after(ReceiveSystems))
             .add_systems(
                 Update,
                 (
-                    open.before(CloseScreens),
                     close_on_server::<SideScreen>.in_set(CloseScreens),
                     close.run_if(not(typing)).in_set(CloseScreens),
                     show.after(CloseScreens),
