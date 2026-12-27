@@ -5025,6 +5025,9 @@ The trials there are now:
   usual speed the furnace spends stored power, since it can take only
   1 kW. The solar panel makes up to 200 W and dims in rain.
   `scenarios/base-cooling.txt` shows the machines and their messages.
+  Use a separate world. Opening it without the trial can leave a solar
+  panel showing its saved weather message until the trial is enabled
+  again or the panel is replaced.
 - `ship`: the first ship (#489): a launch pad whose controller finds the
   ship on it, checks its cabin and shows what it adds up to. Nothing launches yet.
   `/planet ship:yard` goes to a flat field with a row of sample ships, one
