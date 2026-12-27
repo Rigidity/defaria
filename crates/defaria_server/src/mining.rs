@@ -476,11 +476,9 @@ fn too_heavy(content: &Content, inventory: &Inventory, gives: &[ItemStack]) -> O
     if with_all(inventory, content, gives).is_some() {
         return None;
     }
-    let weight: f32 = gives.iter().map(|stack| stack.weight(content)).sum();
-    let room = inventory.spare_weight(content).unwrap_or(f32::INFINITY);
     Some(Blocked::TooHeavy {
-        weight: weight.ceil() as u32,
-        room: room.floor() as u32,
+        weight: gives.iter().map(|stack| stack.weight(content)).sum(),
+        room: inventory.spare_weight(content).unwrap_or(f32::INFINITY),
     })
 }
 

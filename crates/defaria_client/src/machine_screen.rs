@@ -56,7 +56,7 @@ use crate::{
         screen::rule,
     },
     net::{FromServer, ToServer},
-    ui::format::{format_energy, format_weight},
+    ui::format::{format_energy, format_weights_apart},
     ui::slot::{slot_fluid, slot_number},
     ui::{
         Bar, ItemSlot, NO_FLUID, PointerTravel, Tooltip, UiScreen, UiTheme, bar, bar::DOT,
@@ -829,11 +829,7 @@ pub fn show_slots(
 fn cant_carry(content: &Content, spare: Option<f32>, stack: &ItemStack) -> Option<String> {
     let each = stack.weight_each(content);
     let spare = spare.filter(|_| Inventory::room_in(spare, each) == 0)?;
-    let (mut weight, mut room) = (format_weight(each), format_weight(spare));
-    if weight == room {
-        // So close that they'd read the same.
-        (weight, room) = (each.ceil().to_string(), spare.floor().to_string());
-    }
+    let (weight, room) = format_weights_apart(each, spare);
     let one = if stack.count == 1 { "it" } else { "one" };
     Some(format!(
         "Too heavy to take: {one} weighs {weight}, and you have room for {room} more weight"
@@ -1135,22 +1131,26 @@ mod tests {
             assert!(note.is_none_or(|note| note.starts_with("Too heavy to take: one weighs ")));
             app.world_mut().despawn(player);
         }
-        // The two weights never read the same.
-        for (room, says) in [
+        // By how little it doesn't fit shows.
+        for (count, room, says) in [
+            (3, 1.0, "one weighs 2, and you have room for 1 more weight"),
             (
-                each * 0.5,
-                "one weighs 2, and you have room for 1 more weight",
-            ),
-            (
-                each - 0.01,
-                "one weighs 2, and you have room for 1 more weight",
-            ),
-            (
-                each * 0.2,
+                3,
+                0.4,
                 "one weighs 2, and you have room for 0.4 more weight",
             ),
+            (
+                3,
+                1.99,
+                "one weighs 2, and you have room for 1.99 more weight",
+            ),
+            (
+                1,
+                1.99,
+                "it weighs 2, and you have room for 1.99 more weight",
+            ),
         ] {
-            let why = cant_carry(content, Some(room), &stack("fixture:stone", 3)).unwrap();
+            let why = cant_carry(content, Some(room), &stack("fixture:stone", count)).unwrap();
             assert_eq!(why, format!("Too heavy to take: {says}"));
         }
         assert_eq!(cant_carry(content, None, &stack("fixture:stone", 3)), None);

@@ -72,7 +72,7 @@ pub fn damage_share(amount: f32, hardness: f32) -> u16 {
 }
 
 /// Why hitting a block does nothing to it.
-#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Blocked {
     /// It needs another kind of tool than what's in hand.
     Kind,
@@ -84,15 +84,14 @@ pub enum Blocked {
     /// The hit would break it, but the player can't carry what it gives.
     Full,
     /// It would be taken up with what it holds, and the player can't carry
-    /// that: what it all weighs, rounded up, and how much more they can
-    /// carry, rounded down.
-    TooHeavy { weight: u32, room: u32 },
+    /// that: what it all weighs, and how much more they can carry.
+    TooHeavy { weight: f32, room: f32 },
 }
 
 /// A player's hit on `state`, at `pos`, did nothing, and why: written by
 /// the server, which tells that player's client
 /// ([`ServerMessage::HitBlocked`](crate::net::ServerMessage::HitBlocked)).
-#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Message, Debug, Clone, Copy, PartialEq)]
 pub struct HitBlocked {
     pub player: Entity,
     pub pos: IVec3,

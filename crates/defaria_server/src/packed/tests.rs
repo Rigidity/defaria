@@ -426,8 +426,11 @@ fn a_crate_too_heavy_to_carry_cant_be_started_on() {
     };
     assert_eq!(damage(&mut app), 0);
     let hits = std::mem::take(&mut *app.world_mut().resource_mut::<Hits>());
-    let weight = (3.0 + stone * too_many as f32).ceil() as u32;
-    assert_eq!(hits.blocked, [Blocked::TooHeavy { weight, room: 20 }]);
+    let [Blocked::TooHeavy { weight, room }] = hits.blocked[..] else {
+        panic!("{:?}", hits.blocked);
+    };
+    let all = 3.0 + stone * too_many as f32;
+    assert!((weight - all).abs() < 0.01 && (room - 20.0).abs() < 0.01);
     assert_eq!(hits.landed, 0, "nothing wears");
 
     // Light enough: it takes damage.
