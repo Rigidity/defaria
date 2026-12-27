@@ -30,7 +30,7 @@
 
 pub(crate) mod reach;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -52,7 +52,7 @@ use defaria_core::{
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar, item_light},
     inventory::Inventory,
-    light::{LightTable, Lit, SkyLight},
+    light::{Crossing, LightTable, Lit, SkyLight},
     player::{EYE_HEIGHT, LocalPlayer, Player, SIZE},
     profile::{self, Area},
     replication::HandLight,
@@ -253,6 +253,8 @@ struct Spread {
 #[derive(Default)]
 struct Kept {
     table: Option<Arc<LightTable>>,
+    /// The chunks the lights' boxes cover, as light sees them.
+    chunks: HashMap<Entity, Arc<LitChunk>>,
     spreads: HashMap<Entity, Spread>,
     generation: u64,
     in_buffer: Vec<u64>,
@@ -282,6 +284,7 @@ impl Kept {
     ) {
         if content.is_changed() {
             self.table = None;
+            self.chunks.clear();
             self.spreads.clear();
         }
         let table = self
@@ -291,6 +294,8 @@ impl Kept {
         self.spreads
             .retain(|entity, _| drawn.iter().any(|(e, ..)| e == entity));
         self.take(|_| true);
+        let current = |chunk| chunks.get(chunk).is_ok_and(|chunk| !chunk.is_changed());
+        self.chunks.retain(|&chunk, _| current(chunk));
         let mut wanted_now = Vec::new();
         for (entity, light, position) in drawn {
             let at = in_parts(*position);
@@ -327,7 +332,12 @@ impl Kept {
                 Some(kept) if kept.basis.covered == basis.covered && !changed => {
                     kept.snapshot.clone()
                 }
-                _ => Arc::new(Snapshot::of(&basis.covered, chunks)),
+                _ => Arc::new(Snapshot::of(
+                    &basis.covered,
+                    chunks,
+                    &table,
+                    &mut self.chunks,
+                )),
             };
             let (reach, floods, generation) = kept.map_or_else(
                 || (Reach::dark(voxel), Vec::new(), 0),
@@ -340,7 +350,6 @@ impl Kept {
                 },
             );
             let spreading = Spreading {
-                table: table.clone(),
                 snapshot: snapshot.clone(),
                 levels: f32::from(levels),
                 now,
@@ -361,6 +370,8 @@ impl Kept {
                 wanted_now.push(*entity);
             }
         }
+        // One only this map has is one no light covers any more.
+        self.chunks.retain(|_, chunk| Arc::strong_count(chunk) > 1);
         self.take(|entity| wanted_now.contains(&entity));
     }
 
@@ -400,7 +411,6 @@ impl Kept {
 /// What a light is spread by, on the tasks that do it.
 #[derive(Clone)]
 struct Spreading {
-    table: Arc<LightTable>,
     snapshot: Arc<Snapshot>,
     /// Its brightest channel's level.
     levels: f32,
@@ -413,7 +423,7 @@ impl Spreading {
     /// around it, but those it has in `floods`, each a task of its own, and
     /// the blend of them. Returned with the floods it's of.
     async fn from(self, at: IVec3, floods: Vec<Arc<Flood>>) -> (Reach, Vec<Arc<Flood>>) {
-        let starts = starts(&self.table, at, |pos| self.snapshot.at(pos));
+        let starts = starts(at, |pos| self.snapshot.at(pos));
         let flood = |&(from, _): &(IVec3, f32)| {
             if let Some(flood) = floods.iter().find(|flood| flood.from == from) {
                 return Ok(flood.clone());
@@ -421,8 +431,8 @@ impl Spreading {
             let this = self.clone();
             Err(ComputeTaskPool::get().spawn(async move {
                 let _time = this.time();
-                let voxel = |pos| this.snapshot.at(pos);
-                Arc::new(Flood::new(&this.table, from, this.levels, voxel))
+                let crossing = |pos| this.snapshot.at(pos);
+                Arc::new(Flood::new(from, this.levels, crossing))
             }))
         };
         // All of them started before any is waited for.
@@ -580,35 +590,68 @@ fn index_in(low: IVec3, high: IVec3, coord: IVec3) -> usize {
     (at.x + size.x * (at.y + size.y * at.z)) as usize
 }
 
-/// The chunks a light's box covers, as they were when it was taken, for a
-/// task to read while the world goes on changing. Cheap to take: most
-/// chunks are one block throughout, or few enough kinds to keep in a few
-/// bits a voxel (see `ChunkArray`).
+/// A chunk as it was when a light was first spread through it, for tasks to
+/// read while the world goes on changing. Cheap to take: most chunks are one
+/// block throughout, or few enough kinds to keep in a few bits a voxel (see
+/// `ChunkArray`).
+#[derive(Debug)]
+struct LitChunk {
+    chunk: Chunk,
+    table: Arc<LightTable>,
+    /// What each voxel does to light, by its [`Chunk::index_of`]: worked out
+    /// once, by the first task to get to the chunk, for every light.
+    crossings: OnceLock<Vec<Crossing>>,
+}
+
+impl LitChunk {
+    fn at(&self, index: usize) -> Crossing {
+        let crossing = |index| self.table.crossing(Lit::at(&self.chunk, index));
+        let all = || (0..CHUNK_SIZE.pow(3)).map(crossing).collect();
+        self.crossings.get_or_init(all)[index]
+    }
+}
+
+/// The chunks a light's box covers, as they were when it was taken.
 #[derive(Debug)]
 struct Snapshot {
     /// The first and last chunks' coordinates.
     low: IVec3,
     high: IVec3,
     /// Each chunk, x fastest, then y, then z; `None` for one not loaded.
-    chunks: Vec<Option<Chunk>>,
+    chunks: Vec<Option<Arc<LitChunk>>>,
 }
 
 impl Snapshot {
-    fn of(covered: &Covered, chunks: &Query<Ref<Chunk>>) -> Self {
-        let chunk = |entity: &Option<Entity>| Some(chunks.get((*entity)?).ok()?.for_client());
+    /// The `covered` chunks, those already `lit` by a light among them.
+    fn of(
+        covered: &Covered,
+        chunks: &Query<Ref<Chunk>>,
+        table: &Arc<LightTable>,
+        lit: &mut HashMap<Entity, Arc<LitChunk>>,
+    ) -> Self {
+        let mut chunk = |&entity: &Option<Entity>| {
+            let entity = entity?;
+            let chunk = chunks.get(entity).ok()?;
+            let new = || LitChunk {
+                chunk: chunk.for_client(),
+                table: table.clone(),
+                crossings: OnceLock::new(),
+            };
+            Some(lit.entry(entity).or_insert_with(|| Arc::new(new())).clone())
+        };
         Self {
             low: covered.low,
             high: covered.high,
-            chunks: covered.chunks.iter().map(chunk).collect(),
+            chunks: covered.chunks.iter().map(&mut chunk).collect(),
         }
     }
 
-    /// What light sees in the voxel `pos` of a covered chunk: `None` if the
+    /// What the voxel `pos` of a covered chunk does to light: `None` if the
     /// chunk isn't loaded.
-    fn at(&self, pos: IVec3) -> Option<Lit> {
+    fn at(&self, pos: IVec3) -> Option<Crossing> {
         let (coord, local) = ChunkCoord::split(pos);
         let chunk = &self.chunks[index_in(self.low, self.high, coord.0)];
-        Some(Lit::at(chunk.as_ref()?, Chunk::index_of(local)))
+        Some(chunk.as_ref()?.at(Chunk::index_of(local)))
     }
 }
 

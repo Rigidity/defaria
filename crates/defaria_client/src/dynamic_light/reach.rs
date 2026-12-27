@@ -24,7 +24,9 @@
 //! each, as the shader reads them.
 
 use bevy::prelude::*;
-use defaria_core::light::{Crossing, DIRECTIONS, LightTable, Lit};
+use defaria_core::light::{Crossing, DIRECTIONS};
+#[cfg(test)]
+use defaria_core::light::{LightTable, Lit};
 
 /// The voxels a side of a light's box.
 pub const REACH_SIZE: usize = 32;
@@ -213,12 +215,8 @@ impl Queue {
 /// voxels whose middles are around it that it gets to straight from its
 /// own. Each with its share of the light, by how near the light is to it;
 /// together they're 1. None if the light's voxel isn't loaded (see
-/// [`Flood::new`] for `voxel`).
-pub fn starts(
-    table: &LightTable,
-    at: IVec3,
-    mut voxel: impl FnMut(IVec3) -> Option<Lit>,
-) -> Vec<(IVec3, f32)> {
+/// [`Flood::new`] for `crossing`).
+pub fn starts(at: IVec3, crossing: impl Fn(IVec3) -> Option<Crossing>) -> Vec<(IVec3, f32)> {
     let parts = IVec3::splat(PARTS);
     // The one of the eight nearest the box's corner, and how far past its
     // middle the light is. The eight are numbered by a bit an axis, set for
@@ -226,8 +224,7 @@ pub fn starts(
     let low = (at - parts / 2).div_euclid(parts);
     let past = (at - (low * PARTS + parts / 2)).as_vec3() / PARTS as f32;
     let place = |corner: usize| IVec3::from_array([0, 1, 2].map(|a| (corner >> a & 1) as i32));
-    let around: [_; 8] =
-        std::array::from_fn(|corner| Some(table.crossing(voxel(low + place(corner))?)));
+    let around: [_; 8] = std::array::from_fn(|corner| crossing(low + place(corner)));
 
     let own = (at.div_euclid(parts) - low).dot(IVec3::new(1, 2, 4)) as usize;
     let mut reached = Vec::with_capacity(8);
@@ -271,33 +268,20 @@ pub struct Flood {
 
 impl Flood {
     /// Spreads a light of `reach` levels (its brightest channel's) from the
-    /// middle of `from`, reading the voxels with `voxel`, which is `None`
-    /// for one that isn't loaded (light doesn't go there). It reads none
-    /// further than [`FLOOD_MARGIN`] outside the box of a light it's one of
-    /// the [`starts`] of.
-    pub fn new(
-        table: &LightTable,
-        from: IVec3,
-        reach: f32,
-        mut voxel: impl FnMut(IVec3) -> Option<Lit>,
-    ) -> Self {
+    /// middle of `from`. `crossing` is what a voxel does to it, `None` for
+    /// one that isn't loaded (light doesn't go there). It reads none further
+    /// than [`FLOOD_MARGIN`] outside the box of a light it's one of the
+    /// [`starts`] of.
+    pub fn new(from: IVec3, reach: f32, crossing: impl Fn(IVec3) -> Option<Crossing>) -> Self {
         // The light it's for may be a voxel nearer along each axis.
         let reach = reach + SLACK + 3f32.sqrt();
         let origin = from - FLOOD_CENTRE;
-        // What each voxel does to light, read once.
-        let mut read: Vec<Option<Option<Crossing>>> = vec![None; FLOOD_SIZE.pow(3)];
-        let mut crossing = |pos: IVec3| {
-            let i = flood_index(pos - origin)?;
-            let crossing =
-                *read[i].get_or_insert_with(|| voxel(pos).map(|lit| table.crossing(lit)));
-            Some((i, crossing?))
-        };
         let mut reached = vec![UNREACHED; FLOOD_SIZE.pow(3)];
         // What each voxel cost to reach. Costs only go up from there, so a
         // stack per cost takes the cheapest first, as Dijkstra's does.
         let mut costs = vec![UNREACHED; FLOOD_SIZE.pow(3)];
         let mut queue = Queue::default();
-        if let Some((i, _)) = crossing(from) {
+        if let (Some(i), Some(_)) = (flood_index(from - origin), crossing(from)) {
             costs[i] = 0;
             queue.push(0, from);
         }
@@ -307,7 +291,7 @@ impl Flood {
                 cost += 1;
                 continue;
             };
-            let (i, here) = crossing(pos).expect("only loaded voxels are queued");
+            let i = flood_index(pos - origin).expect("only voxels in the box are queued");
             if costs[i] != cost {
                 // Reached more cheaply since it was queued.
                 continue;
@@ -321,13 +305,18 @@ impl Flood {
             if away.as_vec3().length() + detour as f32 >= reach {
                 continue;
             }
+            let here = crossing(pos).expect("only loaded voxels are queued");
             // The faces lit from a voxel of part-full fluid are under it, so
             // dimmed as it dims what it passes on, as the mesher dims block
             // light on them; the light spreading on from it pays that anyway.
             reached[i] = cost.saturating_add(here.out).min(UNREACHED - 1);
             for (direction, step) in DIRECTIONS.into_iter().enumerate() {
                 let next = pos + step;
-                let Some((n, there)) = crossing(next) else {
+                // No step costs less than a level.
+                let Some(n) = flood_index(next - origin).filter(|&n| costs[n] > cost + 1) else {
+                    continue;
+                };
+                let Some(there) = crossing(next) else {
                     continue;
                 };
                 let Some(more) = here.step(there, direction) else {
@@ -353,11 +342,12 @@ pub fn spread(
     table: &LightTable,
     at: IVec3,
     reach: f32,
-    mut voxel: impl FnMut(IVec3) -> Option<Lit>,
+    voxel: impl Fn(IVec3) -> Option<Lit>,
 ) -> Reach {
-    let floods: Vec<_> = starts(table, at, &mut voxel)
+    let crossing = |pos| Some(table.crossing(voxel(pos)?));
+    let floods: Vec<_> = starts(at, crossing)
         .into_iter()
-        .map(|(from, share)| (Flood::new(table, from, reach, &mut voxel), share))
+        .map(|(from, share)| (Flood::new(from, reach, crossing), share))
         .collect();
     Reach::blend(
         at,
@@ -376,7 +366,7 @@ mod tests {
     fn world(
         blocks: &HashMap<IVec3, BlockState>,
         water: &[IVec3],
-    ) -> impl FnMut(IVec3) -> Option<Lit> {
+    ) -> impl Fn(IVec3) -> Option<Lit> {
         move |pos| {
             let mut lit = Lit::from(blocks.get(&pos).copied().unwrap_or(BlockState::AIR));
             if water.contains(&pos) {
@@ -393,7 +383,7 @@ mod tests {
 
     /// The reach of a light of 14 levels in the middle of the voxel at the
     /// origin.
-    fn from_the_middle(voxel: impl FnMut(IVec3) -> Option<Lit>) -> Reach {
+    fn from_the_middle(voxel: impl Fn(IVec3) -> Option<Lit>) -> Reach {
         spread(&table(), IVec3::splat(PARTS / 2), 14.0, voxel)
     }
 
