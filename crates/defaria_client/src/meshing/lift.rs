@@ -111,7 +111,7 @@ fn lift(
         let layout = control.map_or_else(Default::default, |pos| {
             find(&content, pos, |p| voxels.get(p))
         });
-        let at = control.unwrap_or_default();
+        let at = layout.blocks.first().copied().unwrap_or_default();
         let mut pieces = HashMap::<ChunkCoord, Chunk>::new();
         let (mut min, mut max) = (at, at);
         for &pos in &layout.blocks {
@@ -172,7 +172,7 @@ fn lift(
         } else {
             (max - min + 1).max_element()
         };
-        let (rise, eye_limit, offset) = frame(min, max, extent, |p| {
+        let (rise, eye_limit, offset) = frame(&layout.blocks, min, max, extent, |p| {
             voxels.get(p).is_some_and(|s| !s.is_air())
         });
         let flight = commands
@@ -215,19 +215,47 @@ fn lift(
 
 // Only shorten the camera shot. A roof never stops travel. Inspect
 // just the short stretch of the shot already loaded on this client.
-fn frame(min: IVec3, max: IVec3, extent: i32, solid: impl Fn(IVec3) -> bool) -> (f32, f32, Vec3) {
+fn frame(
+    blocks: &[IVec3],
+    min: IVec3,
+    max: IVec3,
+    extent: i32,
+    solid: impl Fn(IVec3) -> bool,
+) -> (f32, f32, Vec3) {
     let steps = 2 * extent;
-    let room = (0..steps).find(|&dy| {
-        (min.x..=max.x).any(|x| (min.z..=max.z).any(|z| solid(IVec3::new(x, max.y + 1 + dy, z))))
-    });
+    // The hull is already omitted from the local view. Probe only
+    // exposed tops, including a wing lower than the top of the cabin.
+    let occupied: bevy::platform::collections::HashSet<_> = blocks.iter().copied().collect();
+    let mut room = None;
+    for &block in blocks {
+        for dy in 0..room.unwrap_or(steps) {
+            let above = block + IVec3::Y * (dy + 1);
+            if occupied.contains(&above) {
+                break;
+            }
+            if solid(above) {
+                room = Some(dy);
+                break;
+            }
+        }
+    }
     let rise = room.map_or(steps as f32, |n| (n as f32 - 0.1).max(0.));
     let center = (min + max + 1).as_vec3() / 2.;
     // Try the other corners when a nearby wall hides the ship.
     // Probe the start, middle and end of the shot at half-block steps.
     let mut best = (rise, 0., Vec3::ZERO);
     let mut most = 0;
-    for (x, z) in [(1., 1.), (-1., 1.), (1., -1.), (-1., -1.)] {
-        let offset = EYE * Vec3::new(x, 1., z) * extent as f32;
+    for (x, z) in [
+        (1.1, 1.45),
+        (-1.1, 1.45),
+        (1.1, -1.45),
+        (-1.1, -1.45),
+        (0., 1.8),
+        (0., -1.8),
+        (1.8, 0.),
+        (-1.8, 0.),
+    ] {
+        let offset = Vec3::new(x, 0.65, z) * extent as f32;
         let eye = center + offset;
         let top = (eye.y + rise * FOLLOW + 0.3).ceil() as i32;
         let limit = (center.y.floor() as i32..=top)
@@ -254,7 +282,9 @@ fn frame(min: IVec3, max: IVec3, extent: i32, solid: impl Fn(IVec3) -> bool) -> 
             .min()
             .unwrap();
         if clear > most {
-            best = (rise, limit, offset);
+            // In an enclosed bay stay on this side of the nearest wall.
+            let distance = clear as f32 / samples as f32;
+            best = (rise, limit, offset * distance);
             most = clear;
         }
         if clear == samples as usize {
@@ -264,19 +294,24 @@ fn frame(min: IVec3, max: IVec3, extent: i32, solid: impl Fn(IVec3) -> bool) -> 
     best
 }
 
-const EYE: Vec3 = Vec3::new(1.1, 0.65, 1.45);
 const FOLLOW: f32 = 0.55;
 
 #[test]
 fn an_overhang_only_shortens_the_shot() {
     let min = IVec3::new(62, 70, 88);
     let max = IVec3::new(66, 75, 93);
-    assert_eq!(frame(min, max, 6, |_| false).0, 12.);
-    let (rise, limit, _) = frame(min, max, 6, |p| p.y == 78);
+    assert_eq!(frame(&[min, max], min, max, 6, |_| false).0, 12.);
+    let (rise, limit, _) = frame(&[min, max], min, max, 6, |p| p.y == 78);
     assert!(rise > 1. && rise < 2.);
     assert!(limit < 78.);
-    let (_, _, offset) = frame(min, max, 6, |p| p.x == 68);
+    let (_, _, offset) = frame(&[min, max], min, max, 6, |p| p.x == 68);
     assert!(offset.x < 0.);
+    let (_, _, offset) = frame(&[min, max], min, max, 6, |p| p.x == 60 || p.x == 68);
+    assert_eq!(offset.x, 0.);
+    assert!(offset.z.abs() > 10.);
+    let wing = IVec3::new(66, 72, 92);
+    let (rise, _, _) = frame(&[min, max, wing], min, max, 6, |p| p == wing + 2 * IVec3::Y);
+    assert!(rise > 0. && rise < 1.);
 }
 
 fn rise(

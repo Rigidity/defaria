@@ -694,6 +694,13 @@ impl BlockEntityPart for Slots {
         )
     }
 
+    fn preserves(&self, value: &Value, content: &Content) -> bool {
+        let (Some(saved), Value::Table(restored)) = (value.as_table(), self.save(content)) else {
+            return false;
+        };
+        saved.iter().all(|(name,slots)|matches!((slots,restored.get(name)),(Value::List(before),Some(Value::List(after))) if after.starts_with(before)))
+    }
+
     fn load(value: &Value, version: u32, state: BlockState, content: &Content) -> Option<Self> {
         if version != Self::VERSION {
             return None;

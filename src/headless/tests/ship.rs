@@ -784,6 +784,12 @@ mod flight {
         };
         assert!(!refuses(&data));
         let mut changed = data.clone();
+        changed["ships"][0]["passengers"][0]["feet"] = serde_json::json!([3.5, 2.6, 1.5]);
+        assert!(
+            refuses(&changed),
+            "the standing passenger intersects the roof"
+        );
+        let mut changed = data.clone();
         let shipment = &mut changed["ships"][0]["items"][0];
         shipment["fluid"] = serde_json::json!("fixture:water");
         shipment["amount"] = serde_json::json!(1000);
@@ -984,6 +990,21 @@ mod flight {
         std::fs::remove_file(info).unwrap();
         let mut data: serde_json::Value =
             json5::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut smaller = data.clone();
+        let blocks = smaller["ships"][0]["blocks"].as_array_mut().unwrap();
+        let crate_block = blocks
+            .iter_mut()
+            .find(|b| !b["parts"]["slots"]["value"]["items"].is_null())
+            .unwrap();
+        crate_block["parts"]["slots"]["value"]["items"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        std::fs::write(broken.join("flights.json5"), smaller.to_string()).unwrap();
+        assert!(
+            Flights::open(Some(&broken), defaria_core::content::fixture(), &registry).is_ok(),
+            "adding empty slots preserves the saved stacks"
+        );
         let mut changed = data.clone();
         changed["ships"][0]["passengers"][0]["file"]["inventory"][0]["fluid"] =
             serde_json::json!({"fluid":"fixture:water","amount":1000});

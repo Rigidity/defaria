@@ -25,12 +25,12 @@ use crate::{
 use bevy::{ecs::system::RunSystemOnce, math::DVec3, platform::collections::HashSet, prelude::*};
 use defaria_core::{
     block_entity::{BlockEntityData, BlockEntityPart, SavedPart, Value},
-    content::{BlockState, Content, Space},
+    content::{Around, BlockBox, BlockState, Content, Space},
     day::WorldTime,
     identity::PlayerId,
     machine::Tanks,
     net::{ClientMessage, ServerMessage},
-    physics::{Aabb, WorldShapes, collides},
+    physics::{Aabb, Shapes, WorldShapes, collides},
     player::SIZE,
     save::{WorldFiles, WorldFolder},
     ship::{find, trips},
@@ -268,6 +268,7 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
         fuels,
         seconds,
     } = ready;
+    let feet: Vec<_> = aboard.iter().map(|(_, feet)| *feet).collect();
     let (blocks, items) = world
         .run_system_once(
             move |mut commands: Commands,
@@ -374,8 +375,16 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
                 }
                 // A stale item in a former tube, for example, would fail
                 // at touchdown. Check it while everything is still here.
-                Flight::unpack(&payload, &items, site.size, &content, &registry)
-                    .ok_or("Check the machines and items in tubes")?;
+                Flight::unpack(
+                    &payload,
+                    &items,
+                    site.size,
+                    &content,
+                    &registry,
+                    &names,
+                    feet.iter().copied(),
+                )
+                .ok_or("Check the machines and items in tubes")?;
                 // Commit. Nothing below can refuse the launch.
                 for id in pipes {
                     *pools.get_mut(id) = FluidNet::default()
@@ -443,6 +452,25 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
         loaders: vec![],
         waiting: false,
     })
+}
+
+/// Check saved passengers using the models that will actually be
+/// placed. A mod can change a collision shape but keep its state name.
+struct Hull<'a> {
+    content: &'a Content,
+    states: bevy::platform::collections::HashMap<IVec3, BlockState>,
+    size: IVec3,
+}
+
+impl Shapes for Hull<'_> {
+    fn shape(&self, pos: IVec3) -> Option<std::borrow::Cow<'_, [BlockBox]>> {
+        if pos.min_element() < 0 || pos.cmpge(self.size).any() {
+            return None;
+        }
+        let state = |at| self.states.get(&at).copied().unwrap_or(BlockState::AIR);
+        let around = Around::read(|side| state(pos + side.normal()));
+        Some(self.content.collision(state(pos), &around))
+    }
 }
 
 impl Flight {
@@ -526,8 +554,9 @@ impl Flight {
         size: IVec3,
         content: &Content,
         registry: &BlockEntityParts,
+        names: &StateNames,
+        feet: impl Iterator<Item = DVec3>,
     ) -> Option<(Vec<VoxelBlock>, Vec<transit::Carried>)> {
-        let names = StateNames::new(content);
         let mut blocks = Vec::new();
         let mut states = bevy::platform::collections::HashMap::new();
         for block in payload {
@@ -599,6 +628,16 @@ impl Flight {
             }
             items.push(item);
         }
+        let hull = Hull {
+            content,
+            states,
+            size,
+        };
+        for position in feet {
+            if collides(Aabb::standing(position, SIZE), &hull) {
+                return None;
+            }
+        }
         Some((blocks, items))
     }
 
@@ -611,6 +650,8 @@ impl Flight {
             self.site.size,
             world.resource::<Content>(),
             world.resource::<BlockEntityParts>(),
+            &StateNames::new(world.resource::<Content>()),
+            self.passengers.iter().map(|p| p.feet),
         )
         .expect("validated flight");
         crate::script::main::ship(world, true, &self.from, at + self.blocks[0].offset);
@@ -751,6 +792,10 @@ impl Flights {
         if log.format != 1 {
             return Err(format!("Unknown {FILE} format"));
         }
+        if log.ships.is_empty() {
+            return Ok(log);
+        }
+        let names = StateNames::new(content);
         let mut ids = HashSet::new();
         let mut destinations = HashSet::new();
         for ship in &log.ships {
@@ -785,7 +830,16 @@ impl Flights {
                         || p.file.format != crate::save::player::PLAYER_FORMAT
                         || !p.keeps_inventory(content)
                 })
-                || Flight::unpack(&ship.blocks, &ship.items, site.size, content, registry).is_none()
+                || Flight::unpack(
+                    &ship.blocks,
+                    &ship.items,
+                    site.size,
+                    content,
+                    registry,
+                    &names,
+                    ship.passengers.iter().map(|p| p.feet),
+                )
+                .is_none()
             {
                 return Err(format!(
                     "Can't restore a ship in {FILE}. Check the world's mods."

@@ -52,13 +52,17 @@ fn selected<'a>(content: &'a Content, shown: &Shown, choice: &Choice) -> Option<
 }
 
 pub(crate) fn point(text: &str, default: IVec3) -> Option<IVec3> {
+    coordinates(text, default).filter(|&aim| defaria_core::content::Space::valid_aim(aim))
+}
+
+fn coordinates(text: &str, default: IVec3) -> Option<IVec3> {
     if text.trim().is_empty() {
         return Some(default);
     }
     let mut values = text.split_whitespace();
     let mut number = || values.next()?.parse().ok();
     let aim = IVec3::new(number()?, number()?, number()?);
-    (values.next().is_none() && defaria_core::content::Space::valid_aim(aim)).then_some(aim)
+    values.next().is_none().then_some(aim)
 }
 
 fn offer(
@@ -92,6 +96,8 @@ fn offer(
                 aim.y,
                 aim.z
             )
+        } else if coordinates(&field.value, space.landing).is_some() {
+            "Outside the playable world".into()
         } else {
             "Enter three whole numbers".into()
         }

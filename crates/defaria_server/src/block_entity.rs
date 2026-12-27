@@ -154,7 +154,7 @@ impl RegisterBlockEntityPart for App {
             restores: |saved, state, content| {
                 P::SAVED
                     && P::load(&saved.value, saved.version, state, content)
-                        .is_some_and(|part| part.save(content) == saved.value)
+                        .is_some_and(|part| part.preserves(&saved.value, content))
             },
         });
         if P::SAVED {

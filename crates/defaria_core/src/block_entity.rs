@@ -54,6 +54,12 @@ pub trait BlockEntityPart: Component + Sized {
     /// since indices into it aren't kept between runs.
     fn save(&self, content: &Content) -> Value;
 
+    /// Does this loaded part retain all the saved data? An expanded
+    /// storage part may have added empty slots without losing cargo.
+    fn preserves(&self, value: &Value, content: &Content) -> bool {
+        self.save(content) == *value
+    }
+
     /// Reads back what [`BlockEntityPart::save`] saved, at `version`, for a
     /// voxel of `state`. `None` if it can't, and the block entity gets a
     /// new part instead.
