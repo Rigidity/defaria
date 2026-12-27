@@ -962,17 +962,18 @@ mod tests {
     /// A chunk saved in the format before this one, by a build that wrote it:
     /// a crate at (1, 1, 1) with 5 stone and a pickaxe worn by 7, 3 glass
     /// lying in the chunk, and simulated until tick 5.
-    const FORMAT_10: &str = "";
+    const FORMAT_10: &str = "\
+        0a789ced524b0ac230104dd226a0a007916edd083d49e96248471b5a333249b1d7f0c67e6a835db917df6c86\
+        f7e6cd0746ab0c1c6f8e6e8c03e3c13244145fa1c41f3f0d7953cb9f903af4144366a47611cf41af8cd29606\
+        1fd53a7f32f96eae0f913c56c458fa475230d9ae5c68b5c9de563559f7b37c71b68311ab167cd36372117445\
+        8bd024c231f93abf22b0da1af11942be5aa6e5cc34211d73ea21047107d09a4c27";
 
     /// It still reads, as what it was, with nothing packed in anything.
     #[test]
     fn a_format_10_chunk_still_reads() {
         use defaria_core::{
-            block_entity::{BlockEntityData, BlockEntityPart, SavedPart},
-            inventory::{
-                ItemStack,
-                saved::{load_stack, save_stack},
-            },
+            block_entity::BlockEntityPart,
+            inventory::{ItemStack, saved::load_stack},
             machine::Slots,
         };
         let (content, names) = (fixture(), names());
@@ -983,27 +984,6 @@ mod tests {
         let mut slots = Slots::new(block("crate"), content).unwrap();
         slots.0[0].slots[0] = Some(stone);
         slots.0[0].slots[1] = Some(pickaxe);
-        if FORMAT_10.is_empty() {
-            let mut chunk = Chunk::default();
-            chunk.set_at(IVec3::ONE, block("crate"));
-            let part = SavedPart {
-                version: Slots::VERSION,
-                value: slots.save(content),
-            };
-            let entity = BlockEntityData {
-                kind: "fixture:crate".into(),
-                parts: [("slots".to_string(), part)].into(),
-            };
-            chunk.set_block_entity_at(IVec3::ONE, entity);
-            chunk.push_entity(SavedEntity {
-                kind: "item".into(),
-                data: save_stack(content, &glass).unwrap(),
-            });
-            let mut blob = encode(&chunk, 5, &names);
-            blob[0] = 10;
-            let hex: String = blob.iter().map(|byte| format!("{byte:02x}")).collect();
-            panic!("FORMAT_10={hex}");
-        }
         let mut blob: Vec<u8> = (0..FORMAT_10.len() / 2)
             .map(|byte| u8::from_str_radix(&FORMAT_10[byte * 2..][..2], 16).unwrap())
             .collect();
