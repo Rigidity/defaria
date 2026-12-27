@@ -127,7 +127,7 @@ const SLOT_GAP: f32 = 8.0;
 const POD_GAP: f32 = 20.0;
 /// How wide a pod beside the hotbar is at least, and the line of a number
 /// in one.
-const POD_WIDTH: f32 = 216.0;
+const POD_WIDTH: f32 = 240.0;
 const POD_LINE: f32 = 96.0;
 
 /// How much of the bottom of the window the hotbar takes up, in logical
@@ -211,7 +211,7 @@ pub fn pod_line(
     ));
     line.spawn((
         Node {
-            min_width: px(28),
+            min_width: px(34),
             justify_content: JustifyContent::FlexEnd,
             ..default()
         },

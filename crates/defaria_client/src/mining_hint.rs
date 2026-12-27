@@ -65,6 +65,10 @@ impl MiningHint {
     }
 }
 
+/// What the hint's words are on.
+#[derive(Component)]
+struct HintPod;
+
 fn spawn_hint(mut commands: Commands, theme: Res<UiTheme>) {
     commands.spawn((
         Name::new("Mining hint"),
@@ -78,24 +82,27 @@ fn spawn_hint(mut commands: Commands, theme: Res<UiTheme>) {
         Pickable::IGNORE,
         DespawnOnExit(GameState::Playing),
         children![(
-            MiningHint {
-                left: 0.0,
-                pos: IVec3::ZERO,
-                state: BlockState::AIR,
-                why: Blocked::Never,
-            },
-            Text::default(),
-            theme.text_font(),
-            TextColor(Color::WHITE),
-            TextShadow {
-                offset: Vec2::splat(1.0),
-                ..default()
-            },
+            HintPod,
             Node {
                 margin: UiRect::top(px(BELOW)),
+                padding: UiRect::axes(px(10), px(2)),
+                border_radius: BorderRadius::MAX,
                 ..default()
             },
+            BackgroundColor(Color::NONE),
             Pickable::IGNORE,
+            children![(
+                MiningHint {
+                    left: 0.0,
+                    pos: IVec3::ZERO,
+                    state: BlockState::AIR,
+                    why: Blocked::Never,
+                },
+                Text::default(),
+                theme.text_font(),
+                TextColor(Color::NONE),
+                Pickable::IGNORE,
+            )],
         )],
     ));
 }
@@ -114,13 +121,15 @@ pub fn hint_text(blocked: Blocked, kind: &str) -> String {
 /// Says why the local player's hit did nothing, and fades it.
 fn show_hint(
     time: Res<Time>,
+    theme: Res<UiTheme>,
     content: Res<Content>,
     voxels: Voxels,
     mut messages: MessageReader<FromServer>,
     players: Query<(Eyes, Option<Ref<ActiveSlot>>), With<LocalPlayer>>,
-    mut hints: Query<(&mut MiningHint, &mut Text, &mut TextColor, &mut TextShadow)>,
+    mut hints: Query<(&mut MiningHint, &mut Text, &mut TextColor)>,
+    mut pods: Query<&mut BackgroundColor, With<HintPod>>,
 ) {
-    let Some((mut hint, mut text, mut color, mut shadow)) = hints.iter_mut().next() else {
+    let Some((mut hint, mut text, mut color)) = hints.iter_mut().next() else {
         return;
     };
     if hint.left > 0.0 {
@@ -156,13 +165,10 @@ fn show_hint(
         hint.left = 0.0;
     }
     let alpha = (hint.left / HINT_FADE).clamp(0.0, 1.0);
-    color.set_if_neq(TextColor(Color::WHITE.with_alpha(alpha)));
-    let faded = TextShadow {
-        color: TextShadow::default().color.with_alpha(0.75 * alpha),
-        ..*shadow
-    };
-    if shadow.color != faded.color {
-        *shadow = faded;
+    let faded = |color: Color| color.with_alpha(color.alpha() * alpha);
+    color.set_if_neq(TextColor(faded(theme.text)));
+    for mut pod in &mut pods {
+        pod.set_if_neq(BackgroundColor(faded(theme.pod)));
     }
 }
 

@@ -81,6 +81,9 @@ struct HeatLine;
 struct HotMark;
 #[derive(Component)]
 struct HeatWord;
+/// What the word is on, there only while there is one.
+#[derive(Component)]
+struct WordPod;
 
 fn spawn_bar(mut commands: Commands, theme: Res<UiTheme>) {
     commands
@@ -135,14 +138,21 @@ fn spawn_bar(mut commands: Commands, theme: Res<UiTheme>) {
                 ));
             });
             root.spawn((
+                WordPod,
+                Node {
+                    display: Display::None,
+                    padding: UiRect::axes(px(10), px(2)),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                BackgroundColor(theme.pod),
+                Pickable::IGNORE,
+            ))
+            .with_child((
                 HeatWord,
                 Text::default(),
                 theme.text_font(),
-                TextColor(Color::WHITE),
-                TextShadow {
-                    offset: Vec2::splat(1.0),
-                    ..default()
-                },
+                TextColor(theme.text),
                 Pickable::IGNORE,
             ));
         });
@@ -190,6 +200,7 @@ fn show_heat(
     mut lines: Query<&mut Bar, With<HeatLine>>,
     mut marks: Query<&mut Node, With<HotMark>>,
     mut words: Query<&mut Text, With<HeatWord>>,
+    mut pods: Query<&mut Node, (With<WordPod>, Without<HotMark>)>,
 ) {
     let held = (players.iter().next()).and_then(|holding| in_hand(&content, holding));
     for mut bar in &mut bars {
@@ -218,6 +229,15 @@ fn show_heat(
     for mut text in &mut words {
         if text.0 != word {
             text.0 = word.into();
+        }
+    }
+    let display = match word {
+        "" => Display::None,
+        _ => Display::Flex,
+    };
+    for mut pod in &mut pods {
+        if pod.display != display {
+            pod.display = display;
         }
     }
 }

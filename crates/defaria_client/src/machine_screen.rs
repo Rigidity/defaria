@@ -476,7 +476,7 @@ pub fn words_under(
 }
 
 /// How wide the energy's numbers are: "999.9 kJ of 999.9 kJ" fits.
-const ENERGY_WIDTH: f32 = 150.0;
+const ENERGY_WIDTH: f32 = 170.0;
 
 /// How tall a tank's or the fuel's bar is: two slots.
 pub fn level_height(theme: &UiTheme) -> f32 {
@@ -542,7 +542,8 @@ pub fn spawn_machine_screen(
                 align_items: AlignItems::FlexStart,
                 align_content: AlignContent::FlexStart,
                 flex_wrap: FlexWrap::Wrap,
-                column_gap: px(20),
+                // A furnace's parts fit on one line.
+                column_gap: px(12),
                 row_gap: px(16),
                 ..default()
             },
@@ -687,7 +688,7 @@ pub fn progress_section(row: &mut ChildSpawnerCommands, theme: &UiTheme) {
         align_items: AlignItems::Center,
         row_gap: px(6),
         // Level with the middle of the slots beside it, under their names.
-        margin: UiRect::top(px(theme.font_size + 6.0 + (theme.slot_size - DOT) / 2.0)),
+        margin: UiRect::top(px(theme.lines(1) + 3.0 + (theme.slot_size - DOT) / 2.0)),
         ..default()
     })
     .with_children(|section| {

@@ -75,7 +75,20 @@ fn actions_are_rebound_on_the_controls_screen() {
         "{}",
         status(&mut app)
     );
+    // Only an action that isn't on its own binding has the button.
+    let has_default = |app: &mut App, action: &str| {
+        let name = format!("Default {action}");
+        let world = app.world_mut();
+        let mut nodes = world.query::<(&Name, &Node)>();
+        let (_, node) = (nodes.iter(world))
+            .find(|(of, _)| of.as_str() == name)
+            .unwrap();
+        node.display != Display::None
+    };
+    assert!(has_default(&mut app, "Sneak"));
+    assert!(!has_default(&mut app, "Sprint"));
     click(&mut app, "Default Sneak");
+    assert!(!has_default(&mut app, "Sneak"));
     assert_eq!(
         binding(&app, Action::Sneak),
         Binding::Key(KeyCode::ShiftLeft)
@@ -84,15 +97,18 @@ fn actions_are_rebound_on_the_controls_screen() {
 
     // A mouse button binds too: left click over the binding itself,
     // whose release then clicks nothing (it doesn't wait again).
-    click(&mut app, "Bind Use");
+    click(&mut app, "Bind Walk right");
     run_more(&mut app, "hold MouseLeft 1\nwait 3");
     assert_eq!(waiting(&app), None);
     assert_eq!(
-        binding(&app, Action::Use),
+        binding(&app, Action::Right),
         Binding::Mouse(MouseButton::Left)
     );
-    click(&mut app, "Default Use");
-    assert_eq!(binding(&app, Action::Use), Action::Use.default_binding());
+    click(&mut app, "Default Walk right");
+    assert_eq!(
+        binding(&app, Action::Right),
+        Action::Right.default_binding()
+    );
 
     // Enter isn't taken (the chat line's), and the line says why.
     click(&mut app, "Bind Sprint");

@@ -422,7 +422,7 @@ pub fn spawn_quest_screen(
             half,
             theme,
             node,
-            theme.font_size * 2.0,
+            theme.lines(1) * 2.0,
             QuestDetails,
             |_| {},
         );

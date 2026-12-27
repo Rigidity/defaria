@@ -213,7 +213,7 @@ fn spawn_book(commands: &mut Commands, theme: &UiTheme, book: RecipeBook, key: S
             ..column(8.0)
         };
         let extra = (BookDetails, Name::new("Recipe"));
-        scroll_panel(half, theme, node, theme.font_size * 2.0, extra, |_| {});
+        scroll_panel(half, theme, node, theme.lines(1) * 2.0, extra, |_| {});
     };
     (commands.spawn((
         Name::new("Recipe book"),

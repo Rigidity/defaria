@@ -260,8 +260,8 @@ pub fn key_pill(theme: &UiTheme, key: impl Into<String>) -> impl Bundle {
     (
         Node {
             // As wide as it's tall, or wider for a long name.
-            min_width: px(20),
-            height: px(20),
+            min_width: px(theme.badge),
+            height: px(theme.badge),
             padding: UiRect::horizontal(px(4)),
             border: UiRect::all(px(1)),
             border_radius: BorderRadius::MAX,

@@ -27,7 +27,7 @@ const SIZE: f32 = 8.0;
 const CLICK_SIZE: f32 = 20.0;
 /// How tall each line of the text under a marker is, and how far under its
 /// middle the first starts.
-const LINE: f32 = 22.0;
+const LINE: f32 = 26.0;
 const UNDER: f32 = 10.0;
 /// How wide the text under a marker may get.
 const TEXT_WIDTH: f32 = 240.0;
