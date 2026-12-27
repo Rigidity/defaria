@@ -377,7 +377,7 @@ impl Neighborhood {
                     flowing: upright,
                     places: moved.into_iter().map(Place::At).collect(),
                 };
-                let shading = self.shade_face(content, pos + front, &shaded, opaque);
+                let shading = self.shade_face(content, pos + front, &shaded, opaque, None);
                 for back in [false, true]
                     .into_iter()
                     .take(1 + state.double_sided as usize)
@@ -746,7 +746,7 @@ impl Neighborhood {
                 flowing: corners.iter().any(|flow| flow.length() > 1e-3),
                 flows: corners,
             };
-            let shading = self.shade_face(content, pos, &shading, opaque);
+            let shading = self.shade_face(content, pos, &shading, opaque, None);
             for back in [false, true]
                 .into_iter()
                 .take(1 + state.double_sided as usize)
@@ -778,7 +778,7 @@ impl Neighborhood {
                 let Some(id) = faces.id(half, index) else {
                     continue;
                 };
-                let shading = self.shade_face(content, pos, face, opaque);
+                let shading = self.shade_face(content, pos, face, opaque, None);
                 let pieces = self.pieces(content, pos, half, face);
                 builder.push(pos, id, face, &shading, false, None, pieces);
             }
@@ -833,6 +833,16 @@ impl Neighborhood {
             }
             let state = content.state(voxel);
             let builder = &mut builders[state.render as usize];
+            // A standing opaque fluid closes even the air above its surface
+            // to light. A thin fall already gets its light from beside it
+            // (light_falls), and a glowing fluid supplies its own.
+            let surface = self.fluid(pos).and_then(|kind| {
+                let fluid = content.state(kind);
+                (fluid.is_opaque()
+                    && !fluid.emits_light()
+                    && !self.falls.get(&pos).is_some_and(|fall| fall.falling))
+                .then(|| self.fluid_top(content, kind, pos))
+            });
             // Its own faces, then those of its parts drawn by the blocks
             // next to it, numbered after its own in the face table.
             let own = state.faces.iter().enumerate();
@@ -851,7 +861,7 @@ impl Neighborhood {
                 let Some(id) = faces.id(voxel, index) else {
                     continue;
                 };
-                let shading = self.shade_face(content, pos, face, &opaque_at);
+                let shading = self.shade_face(content, pos, face, &opaque_at, surface);
                 let pieces = self.pieces(content, pos, voxel, face);
                 for back in [false, true]
                     .into_iter()
@@ -939,6 +949,7 @@ impl Neighborhood {
         pos: IVec3,
         face: &BakedFace,
         opaque: &impl Fn(IVec3) -> bool,
+        surface: Option<FluidTop>,
     ) -> FaceShading {
         let mut corners = [CornerShading::default(); 4];
         let normal = face.normal.as_ivec3();
@@ -950,8 +961,30 @@ impl Neighborhood {
         } else {
             pos
         };
+        // An inset face sees its own fluid. A side against the same
+        // fluid sees the same surface along their shared edge. Faces on
+        // the outside, including a full-height top, keep their usual light.
+        let surface = surface
+            .filter(|_| front == pos || normal.y == 0 && self.fluid(front) == self.fluid(pos));
+        let mut height = [0.0; 4];
+        if let Some(top) = surface {
+            for (h, v) in height.iter_mut().zip(&face.vertices) {
+                *h = v.pos.y - top.at(v.pos.xz());
+            }
+        }
+        // Like the fluid's own top, including a top exactly level with
+        // it (the block wins the depth test). Light the entire exposed
+        // strip of a crossing face, without fading toward its buried foot.
+        let above = pos + IVec3::Y;
+        let exposed = surface.is_some()
+            && !opaque(above)
+            && height[..face.vertices.len()].iter().any(|&h| h >= 0.0);
         for (corner, vertex) in face.vertices.iter().enumerate() {
-            corners[corner] = if axis_aligned {
+            corners[corner] = if exposed {
+                self.shade_corner(content, above, IVec3::Y, vertex.pos, opaque)
+            } else if surface.is_some() && height[corner] < 0.0 {
+                CornerShading::from_light(self.light(pos), 1, OPEN)
+            } else if axis_aligned {
                 self.shade_corner(content, front, normal, vertex.pos, opaque)
             } else {
                 // Inside its voxel at an angle, as a plant's quads are: lit
@@ -973,7 +1006,8 @@ impl Neighborhood {
         FaceShading {
             light: corners.map(|c| u32::from_le_bytes(c.light)),
             occlusion: u32::from_le_bytes(corners.map(|c| c.occlusion)),
-            lit_from_front: axis_aligned && front != pos,
+            lit_from_front: !exposed && axis_aligned && front != pos,
+            above_fluid: exposed.then_some(height),
         }
     }
 
@@ -1228,7 +1262,11 @@ impl MeshBuilder {
                 ao_twist,
             };
             self.vertices.push(vertex.pack());
-            let flow = surface.map_or(Vec2::ZERO, |surface| surface.flows[index]);
+            let flow = if let Some(height) = shading.above_fluid {
+                Vec2::new(height[index], 1.0)
+            } else {
+                surface.map_or(Vec2::ZERO, |surface| surface.flows[index])
+            };
             self.flows.push(
                 flow.to_array()
                     .map(|f| (f.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16),
@@ -1285,6 +1323,8 @@ struct FaceShading {
     occlusion: u32,
     /// Shaded from the voxel in front of it, not its own.
     lit_from_front: bool,
+    /// For faces lit from above a fluid, signed height over it at each corner.
+    above_fluid: Option<[f32; 4]>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

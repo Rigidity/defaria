@@ -1739,3 +1739,97 @@ fn faces_say_which_voxel_lights_them() {
         assert_eq!(front, !slab_top, "{quad:?}");
     }
 }
+
+/// Three different stone heights: above an eighth of a voxel, flush
+/// with it, and below it. The air can be across three chunk boundaries.
+#[test]
+fn loose_stones_take_light_above_opaque_fluid() {
+    let air = Light::new(14, [12, 8, 3]);
+    for at in [A, IVec3::splat(CHUNK_SIZE as i32 - 1)] {
+        let mut pool = Chunk::default();
+        pool.set_at(at - IVec3::Y, block("stone"));
+        pool.set_at(at, block("loose_stone"));
+        pool.set_fluid_at(at, VoxelFluid::of(block("oil"), FULL_FLUID / 8), FULL_FLUID);
+        let empty = Chunk::default();
+        let mut light = ChunkLight::default();
+        for (x, y, z) in Chunk::positions() {
+            if y > at.y as usize {
+                light.set_at(IVec3::new(x as i32, y as i32, z as i32), air);
+            }
+        }
+        let above = ChunkLight::uniform(air);
+        let mesh = Neighborhood::gather(|offset| {
+            Some((
+                if offset == IVec3::ZERO { &pool } else { &empty },
+                if offset.y > 0 { &above } else { &light },
+            ))
+        })
+        .mesh(fixture());
+        let Some(VertexAttributeValues::Uint32x4(words)) = mesh.attribute(ATTRIBUTE_PACKED) else {
+            panic!("packed vertices");
+        };
+        let Some(VertexAttributeValues::Snorm16x2(flow)) = mesh.attribute(ATTRIBUTE_FLOW) else {
+            panic!("missing flow");
+        };
+        let normals = vec3s(&mesh, Mesh::ATTRIBUTE_NORMAL);
+        let mut tops = 0;
+        let mut crossing = 0;
+        for (i, p) in positions(&mesh).into_iter().enumerate() {
+            let vertex = packed::Vertex::unpack(words[i]);
+            if vertex.voxel != at.as_uvec3() || vertex.wrapped {
+                continue;
+            }
+            let height = p.y - at.y as f32 - 0.125;
+            if normals[i] == Vec3::Y {
+                let expected = if height >= 0.0 {
+                    [238, 204, 136, 51]
+                } else {
+                    [0; 4]
+                };
+                assert_eq!(vertex.light, expected, "{p}");
+                assert_eq!(flow[i][1] > 0, height >= 0.0, "held light at {p}");
+                tops += 1;
+            } else if normals[i].y == 0.0 && flow[i][1] > 0 {
+                // Both ends of the side carry the same air light. The
+                // shader cuts it off where the height changes sign.
+                assert_eq!(vertex.light, [238, 204, 136, 51]);
+                assert!((flow[i][0] as f32 / i16::MAX as f32 - height).abs() < 0.0001);
+                crossing += 1;
+            }
+        }
+        assert_eq!(tops, 16);
+        assert_eq!(crossing, 32);
+    }
+}
+
+/// A plant's angled quads take their own voxel's light unless the fluid
+/// blocks it and supplies none of its own.
+#[test]
+fn only_dark_opaque_fluid_moves_plants_light_above_it() {
+    for fluid in [None, Some("water"), Some("lava"), Some("oil")] {
+        let mesh = Neighborhood::with_fluid(|pos| {
+            if pos == A {
+                let film = fluid.and_then(|name| VoxelFluid::of(block(name), FULL_FLUID / 8));
+                (block("tuft"), Light::new(0, [15, 10, 4]), film)
+            } else if pos == A - IVec3::Y {
+                (block("stone"), Light::DARK, None)
+            } else {
+                (BlockState::AIR, OPEN_SKY, None)
+            }
+        })
+        .meshes(fixture())
+        .cutout;
+        let Some(VertexAttributeValues::Uint32x4(words)) = mesh.attribute(ATTRIBUTE_PACKED) else {
+            panic!("packed vertices");
+        };
+        let expected = if fluid == Some("oil") {
+            FULL
+        } else {
+            [0, 255, 170, 68]
+        };
+        assert!(!words.is_empty());
+        for &word in words {
+            assert_eq!(packed::Vertex::unpack(word).light, expected, "{fluid:?}");
+        }
+    }
+}

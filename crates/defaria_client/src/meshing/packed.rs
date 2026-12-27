@@ -16,7 +16,7 @@
 //! | 2 | 1, 1, 1, 1 | flags: [`BACK`], [`FLOWING`], [`WRAPPED`], [`LIT_FROM_FRONT`] |
 //! | 3 | 16 | the model face's index in the table |
 //! | 3 | 16 | a fluid face's height at this corner, in [`HEIGHT_STEPS`] a block, or past those, where a fall's is in its voxel; on any other face, its [`PIECES`] |
-//! | flow | 2 × 16 | a fluid face's flow here, `Snorm16x2` ([`ATTRIBUTE_FLOW`]) |
+//! | flow | 2 × 16 | a fluid face's flow or a block's height above fluid and flag, `Snorm16x2` ([`ATTRIBUTE_FLOW`]) |
 //!
 //! The voxel position needs no more than 4 bits an axis: everything in a
 //! chunk's mesh is in one of its 16³ voxels, and where in the voxel comes
@@ -67,7 +67,9 @@ pub const ATTRIBUTE_PACKED: MeshVertexAttribute =
 
 /// A fluid face's flow at each vertex (see `scroll`): which way, and how
 /// strongly, its texture moves, in its texture coordinates; zero
-/// everywhere else. The shader blends the corners across the face.
+/// on a block unless lit from above opaque fluid. Then x is the signed
+/// height above its surface and y is 1. The shader blends x across the
+/// face to keep the part below the surface dark.
 pub const ATTRIBUTE_FLOW: MeshVertexAttribute =
     MeshVertexAttribute::new("Flow", 0x0DEF_A41A_0004, VertexFormat::Snorm16x2);
 

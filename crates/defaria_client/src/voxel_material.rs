@@ -621,6 +621,11 @@ mod tests {
             "return vec2<f32>(dot(position, across(normal)), -position.y);",
             "local.y = local.y * f32(height) / HEIGHT_STEPS;",
             "let position = voxel + local;",
+            // A block's signed height over opaque fluid and the flag
+            // for sampling dynamic light from the air above it.
+            "if !wrapped && vertex.flow.y > 0.0 {",
+            "front = vec3<f32>(0.0, 1.0, 0.0);",
+            "let submerged = (in.face.y & WRAPS) == 0u && in.flow.x < 0.0;",
             // Backs and fluids a hair farther than they are, so what's in
             // the same plane wins. (Reversed depth: smaller is farther.)
             "const BACK_DEPTH_BIAS: f32 = 2e-5;",

@@ -197,7 +197,8 @@ const FLOW_CYCLE: f32 = 1.0;
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
     @location(0) packed: vec4<u32>,
-    // A fluid face's flow here, in its texture coordinates; zero elsewhere.
+    // A fluid face's flow here, in its texture coordinates.
+    // On a block lit from above opaque fluid: height over it and 1.
     @location(1) flow: vec2<f32>,
 };
 
@@ -307,7 +308,11 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     let far = select(0u, FAR, scale > 1.5);
     let flags = select(0u, WRAPS, wrapped) | select(0u, FLOWS, field(words, FLOWING) != 0u) | far | (pieces << PIECES_SHIFT);
     out.face = vec2<u32>(faces[face].texture, flags);
-    let front = select(vec3<f32>(0.0), round(normal), field(words, LIT_FROM_FRONT) != 0u);
+    var front = select(vec3<f32>(0.0), round(normal), field(words, LIT_FROM_FRONT) != 0u);
+    if !wrapped && vertex.flow.y > 0.0 {
+        // Dynamic lights read the same air as the mesher.
+        front = vec3<f32>(0.0, 1.0, 0.0);
+    }
     let lit = mesh_position_local_to_world(world_from_local, vec4<f32>(voxel + 0.5 + front, 1.0));
     out.lit_voxel = vec3<i32>(floor(lit.xyz));
     out.flow = vertex.flow;
@@ -585,7 +590,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // wins, per channel. Then the brighter of that and the sky.
     let block = max(baked.yzw, dynamic_light(in.world_position, normal, in.lit_voxel));
     let sky = lighting.sky.rgb * brightness(vec3<f32>(baked.x));
-    let light = max(max(sky, brightness(block)), vec3<f32>(AMBIENT));
+    // On a block crossing an opaque surface, only the part at or
+    // above it gets the light of the air, including held lights.
+    let submerged = (in.face.y & WRAPS) == 0u && in.flow.x < 0.0;
+    let light = select(max(max(sky, brightness(block)), vec3<f32>(AMBIENT)), vec3<f32>(AMBIENT), submerged);
     let occlusion = untwist(vec4<f32>(in.occlusion), vec4<f32>(in.occlusion_twist), in.corner).x;
     let ao = mix(OCCLUDED, 1.0, occlusion / 3.0);
     var alpha = cut_out(texel.a);
