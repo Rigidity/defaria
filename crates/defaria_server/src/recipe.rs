@@ -178,9 +178,20 @@ pub fn run_recipes(
             // Only count actual payments towards the power indicator.
             // Repeating the last result would bias unevenly spaced work.
             if let Some((mut active, lit)) = active {
-                let working = !speed.is_some_and(|speed| speed.is_stopped())
-                    && progress.recipe.is_some()
-                    && (energy.is_none_or(|buffer| buffer.max_in == 0) || lit.enough());
+                // The last payment may have finished a job without
+                // leaving enough to start the next. Keep its light
+                // until another work tick can judge the supply.
+                let powered = energy.is_some_and(|buffer| buffer.max_in > 0);
+                let working = if speed.is_some_and(|speed| speed.is_stopped()) {
+                    false
+                } else if powered
+                    && progress.recipe.is_none()
+                    && progress.status == RecipeStatus::NoEnergy
+                {
+                    active.0 && lit.enough()
+                } else {
+                    progress.recipe.is_some() && (!powered || lit.enough())
+                };
                 active.set_if_neq(MachineActive(working));
             }
             continue;

@@ -313,6 +313,13 @@ fn content() -> &'static Content {
                 ),
             ),
             (
+                "blocks/hybrid.json5",
+                &machine(
+                    r#"slots: { input: 1, output: 1, fuel: 1 }, energy: { capacity: 1, generate: 1 },
+                       burns: { stat: "fuel", slots: "fuel", power: 20 }, recipes: "pressing""#,
+                ),
+            ),
+            (
                 "blocks/mill.json5",
                 &machine(
                     r#"slots: { input: 1, output: 2 }, tanks: { input: { capacity: 4 } }, energy: { capacity: 40, generate: 20 }, recipes: "milling""#,
@@ -506,6 +513,20 @@ fn catch_up_shares_the_clock_phase_between_power_and_work() {
     run_alone(content(), 20, parts, &mut 0);
     assert_eq!(press.count("output"), 1);
     assert_eq!(press.energy.unwrap().stored, 0);
+}
+
+/// The press gets a joule on the very tick it needs one. As in the
+/// loaded world, generation should keep it from lighting any backup fuel.
+#[test]
+fn catch_up_generates_before_lighting_fuel() {
+    let mut press = Loose::new("test:hybrid");
+    press.put("input", item("test:blank"), 3);
+    press.put("fuel", item("test:wisp"), 3);
+    let mut parts = press.alone();
+    parts.speed = MachineSpeed::of(0.05).unwrap();
+    run_alone(content(), 60, parts, &mut 0);
+    assert_eq!(press.count("output"), 3);
+    assert_eq!(press.count("fuel"), 3);
 }
 
 /// Leaving out what can't matter changes nothing: machines of every kind,

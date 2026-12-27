@@ -1251,3 +1251,32 @@ fn skipped_work_does_not_count_twice_towards_the_power_indicator() {
     assert_eq!(app.world().get::<RecipeProgress>(e).unwrap().ticks, 20);
     assert!(!app.world().get::<MachineActive>(e).unwrap().0);
 }
+
+/// Each half-speed payment empties the buffer. The next ore must wait
+/// for its first payment, but there is no break in the power supply.
+#[test]
+fn a_slow_furnace_stays_lit_between_ingots() {
+    let mut app = app();
+    let at = IVec3::new(2, 4, 4);
+    set(&mut app, vec![(at, block("electric_furnace"))]);
+    let e = entity(&app, at);
+    app.world_mut()
+        .entity_mut(e)
+        .insert(MachineSpeed::of(0.5).unwrap());
+    app.world_mut()
+        .get_mut::<Slots>(e)
+        .unwrap()
+        .group_mut("input")
+        .unwrap()
+        .insert(fixture(), ItemStack::new(ore(STONE, IRON), 2));
+    for _ in 0..80 {
+        app.world_mut().get_mut::<EnergyBuffer>(e).unwrap().stored += 25;
+        ticks(&mut app, 2);
+    }
+    let progress = app.world().get::<RecipeProgress>(e).unwrap();
+    assert_eq!(progress.status, RecipeStatus::NoEnergy);
+    assert!(progress.recipe.is_none());
+    assert!(app.world().get::<MachineActive>(e).unwrap().0);
+    ticks(&mut app, 1);
+    assert!(app.world().get::<MachineActive>(e).unwrap().0);
+}

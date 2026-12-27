@@ -285,9 +285,9 @@ const ROUND: u32 = 1000;
 const _: () = assert!(ROUND.is_multiple_of(TICKS_PER_SECOND));
 
 /// Runs a machine alone for `ticks` network ticks, as it would have run
-/// loaded: each tick, a generator fills its buffer, a machine that burns
-/// fuel burns it ([`burn`]), a machine that uses energy pays for the
-/// tick, and a recipe machine runs its recipe ([`run_work`]). A recipe that
+/// loaded: each tick, a generator fills its buffer, a machine that uses
+/// energy pays for the tick, a machine that burns fuel burns it ([`burn`]),
+/// and a recipe machine runs its recipe ([`run_work`]). A recipe that
 /// can't go on is tried again only once its energy has changed, the one
 /// thing that could let it, and a machine that hasn't changed for a
 /// [`ROUND`] is done: so one that's run out of anything costs little
@@ -343,6 +343,19 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
         ran += 1;
         let tick = first_tick.wrapping_add(tick);
         let work = speed.ticks(tick);
+        // The energy solver runs before machines. A payment arriving
+        // on this tick can spare a machine from lighting its next fuel.
+        if let Some(buffer) = &mut holdings.energy {
+            if buffer.generate > 0 && buffer.room() > 0 {
+                buffer.fill(per_tick(buffer.generate, tick));
+            }
+            if buffer.uses > 0 {
+                let due = per_tick(buffer.uses, tick);
+                if due > 0 && buffer.stored >= due {
+                    buffer.drain(due);
+                }
+            }
+        }
         if let (Some(burns), Some(burning), Some(slots), Some(buffer)) = (
             burns,
             burning.as_deref_mut(),
@@ -359,17 +372,6 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
                     buffer,
                     demand(content, recipe.as_ref()),
                 ) > 0;
-            }
-        }
-        if let Some(buffer) = &mut holdings.energy {
-            if buffer.generate > 0 && buffer.room() > 0 {
-                buffer.fill(per_tick(buffer.generate, tick));
-            }
-            if buffer.uses > 0 {
-                let due = per_tick(buffer.uses, tick);
-                if due > 0 && buffer.stored >= due {
-                    buffer.drain(due);
-                }
             }
         }
         let stored = (
