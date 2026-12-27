@@ -125,24 +125,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_headless_run_leaves_an_existing_destination_alone() {
-        let copy = copy_path();
-        std::fs::create_dir(&copy).unwrap();
-        let script = copy.join("keep.txt");
-        std::fs::write(&script, "wait 1").unwrap();
-        let exit = run(&[
-            "--headless".into(),
-            script.to_str().unwrap().into(),
-            "--no-render".into(),
-            "--mods".into(),
-            TEST_MODS_DIR.into(),
-        ]);
-        assert_eq!(exit, AppExit::error());
-        assert_eq!(std::fs::read_to_string(&script).unwrap(), "wait 1");
-        std::fs::remove_dir_all(copy).unwrap();
-    }
-
-    #[test]
     fn every_editor_scenario_parses() {
         let mut parsed = 0;
         for entry in std::fs::read_dir("scenarios/editor").unwrap() {
@@ -306,7 +288,17 @@ mod tests {
             "--no-render",
         ]
         .map(String::from);
+        // The temporary path might still belong to an earlier run.
+        let destination = copy_path();
+        std::fs::create_dir(&destination).unwrap();
+        let sentinel = destination.join("keep.txt");
+        std::fs::write(&sentinel, "keep").unwrap();
+        assert_eq!(run(&args), AppExit::error());
+        assert_eq!(std::fs::read_to_string(sentinel).unwrap(), "keep");
+        std::fs::remove_dir_all(&destination).unwrap();
+
         assert_eq!(run(&args), AppExit::Success);
+        assert!(!destination.exists());
         assert!(copy.join("fixture/materials/coal.json5").is_file());
         std::fs::remove_dir_all(copy).unwrap();
         std::fs::remove_file(script).unwrap();
