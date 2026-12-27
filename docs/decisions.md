@@ -67,9 +67,9 @@ now isn't at fault: pipes just say they're full, and tubes that there's no
 room, dimly. Either says so when nothing moves and a machine on it that it
 may wait for is too far away to run.
 
-Tubes that carry less than an item a second, as a furnace's do, go by the
-time between the last two items (`ItemRouting::rate`), or they'd read 1, 0,
-0, 0.
+Tubes that carry some items now and then, as a furnace or a crusher makes
+them, go by the last batch and how long it was to the next
+(`ItemRouting::rate`), or they'd read 1, 0, 0, 0.
 
 **What's wrong with it.** The words, which numbers show and their order are
 the engine's, as on machine screens, so a mod can't hide a machine's

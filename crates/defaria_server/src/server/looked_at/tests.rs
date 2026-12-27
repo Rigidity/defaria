@@ -858,6 +858,28 @@ fn a_tank_too_far_away_isnt_blamed_for_dry_pipes() {
     assert_eq!((line.state, line.moved), (FluidState::Fine, 0));
 }
 
+/// Empty pipes between a tank and an outlet, one of them too far away to
+/// run, say so: whichever it is, but not once the outlet has all it holds.
+#[test]
+fn pipes_wait_for_a_tank_or_outlet_too_far_away() {
+    let (tank, outlet) = (v(3, 5, 4), v(6, 4, 4));
+    for far in [tank, outlet] {
+        let mut voxels = vec![(tank, block("tank")), (outlet, block("outlet"))];
+        voxels.extend((3..6).map(|x| (v(x, 4, 4), made_of("pipe", "metal", "iron"))));
+        let (mut app, mut client) = app(voxels);
+        freeze(&mut app, far);
+        run_full(&mut app, &[(tank, WATER)], 1);
+        let line = pipe(&mut app, &mut client, v(4, 4, 4));
+        assert_eq!((line.state, line.held.len()), (FluidState::TooFar, 0));
+        if far == tank {
+            // Until it has poured all it can, and is full.
+            run_full(&mut app, &[(outlet, WATER)], 300);
+            let line = pipe(&mut app, &mut client, v(4, 4, 4));
+            assert_eq!((line.state, line.held.len()), (FluidState::Fine, 0));
+        }
+    }
+}
+
 /// Tubes to a machine with more than enough, which takes one more every few
 /// seconds, say so steadily: how often, and of what, and that nothing's
 /// wrong.

@@ -125,8 +125,8 @@ pub struct ItemRouting {
     /// What a machine had to send when it last looked, if it could send
     /// nothing.
     pub unsent: Option<Unsent>,
-    /// The ticks it last sent on, the latest first, and what it sent then.
-    pub sent_on: [Option<u64>; 2],
+    /// The items it sent last, and the last of them.
+    pub batch: Option<Batch>,
     pub last_sent: Option<ItemState>,
 }
 
@@ -139,24 +139,66 @@ pub struct Unsent {
     pub wanted: bool,
 }
 
-/// The longest a line may go between two items, in ticks, and still count
-/// as one that sends slowly: a minute.
-const SLOWEST_PACE: u64 = 60 * defaria_core::network::TICKS_PER_SECOND as u64;
+/// Items sent no more than a second apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Batch {
+    /// The ticks its first and its last items so far were sent on.
+    first: u64,
+    last: u64,
+    count: u32,
+    /// The batch before it, if there was one.
+    before: Option<Before>,
+}
+
+/// What a batch keeps of the one before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Before {
+    count: u32,
+    /// How many ticks after its first item this batch's was, and after its
+    /// last.
+    period: u64,
+    pause: u64,
+}
+
+/// The longest a line may go from one batch to the next, in ticks, and
+/// still count as one that sends slowly: a minute.
+const LONGEST_PERIOD: u64 = 60 * SECOND;
+const SECOND: u64 = defaria_core::network::TICKS_PER_SECOND as u64;
 
 impl ItemRouting {
+    /// Counts `sent` items sent on `tick`.
+    fn count_sent(&mut self, sent: u32, tick: u64) {
+        self.batch = Some(match self.batch {
+            Some(batch) if tick - batch.last <= SECOND => Batch {
+                last: tick,
+                count: batch.count + sent,
+                ..batch
+            },
+            batch => Batch {
+                first: tick,
+                last: tick,
+                count: sent,
+                before: batch.map(|batch| Before {
+                    count: batch.count,
+                    period: tick - batch.first,
+                    pause: tick - batch.last,
+                }),
+            },
+        });
+    }
+
     /// How many items a second it sends, now that tick `now` has run and it
-    /// sent `count` in the last second. One that sends fewer than one a
-    /// second goes by the time between them, until the next is late.
+    /// sent `count` in the last second. One that sends some now and then, as
+    /// a machine makes them, goes by how many the last batch had and how
+    /// long it was to the next, until one is bigger or late.
     pub fn rate(&self, count: u32, now: u64) -> f32 {
-        let second = u64::from(defaria_core::network::TICKS_PER_SECOND);
-        let [Some(last), Some(before)] = self.sent_on else {
-            return count as f32;
-        };
-        let (since, between) = (now.saturating_sub(last), last - before);
-        if count > 1 || between > SLOWEST_PACE || since > (2 * between).max(second) {
-            return count as f32;
-        }
-        second as f32 / since.max(between).max(1) as f32
+        let usual = self.batch.and_then(|batch| {
+            let before = batch.before?;
+            let late = now.saturating_sub(batch.last) > 2 * before.pause;
+            (batch.count <= before.count && before.period <= LONGEST_PERIOD && !late)
+                .then(|| (u64::from(before.count) * SECOND) as f32 / before.period as f32)
+        });
+        usual.unwrap_or(count as f32)
     }
 }
 
@@ -369,7 +411,7 @@ fn move_items(
         state.credit -= u64::from(sent) * 1000;
         *items_sent.on(id, limits, clock.ticks) = sent;
         if sent > 0 {
-            state.sent_on = [Some(clock.ticks), state.sent_on[0]];
+            state.count_sent(sent, clock.ticks);
         }
         for ((entity, index), group) in keys.into_iter().zip(groups) {
             if let Ok(mut slots) = slots.get_mut(entity)

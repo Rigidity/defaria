@@ -14,7 +14,7 @@ use super::{Connection, SendSystems};
 use crate::{
     block_entity::BlockEntities,
     fluid_network::{FluidMoved, FluidNet, capacity, temperature},
-    machine::{MachinePorts, Ports},
+    machine::{MachinePortRef, MachinePorts, Ports},
     network::{
         Carried, ItemRouting, ItemsSent, Network, NetworkClock, NetworkId, NetworkLimits,
         NetworkMap, Networks, Unsent,
@@ -31,7 +31,7 @@ use defaria_core::{
         Doing, FluidLine, FluidState, ItemLine, ItemLineState, LineState, LookedAt, MOST_KINDS,
         MachineDoing, MachinePower, PowerLine, Supply, has_more, power_role,
     },
-    machine::{Burning, EnergyBuffer, MachineStatus, Slots, Tanks},
+    machine::{Burning, EnergyBuffer, MachineStatus, Slots, Tank, Tanks},
     net::ServerMessage,
     player::Eyes,
     recipe::RecipeProgress,
@@ -126,19 +126,32 @@ impl Known<'_, '_> {
         (self.entities.get(pos)).is_none_or(|machine| self.frozen.contains(machine))
     }
 
-    /// Whether pipes that nothing flows in may wait for a machine that's too
-    /// far away: one that would fill them, or if they're `full`, any.
+    /// The tank a port's joined to.
+    fn tank(&self, port: &MachinePortRef) -> Option<&Tank> {
+        let (_, tanks, ..) = self.machines.get(port.entity?).ok()?;
+        tanks?.0.get(port.tank?)
+    }
+
+    /// Whether pipes that nothing flows in, `full` or not, wait for a
+    /// machine that's too far away: one that would give what another wants,
+    /// or take what there is.
     fn waits_for_far_tanks(&self, id: NetworkId, network: &Network, full: bool) -> bool {
-        // Tanks fill pipes only for something else to use it.
-        let used = (self.ports.on(id).iter()).any(|port| port.role == PortRole::Input);
-        network.ports().iter().any(|&port| {
-            let fills = match self.ports.role(id, port) {
-                Some(PortRole::Store) => used,
-                Some(role) => role.gives(),
-                // In land that isn't loaded, so it can't be asked.
-                None => true,
-            };
-            (full || fills) && self.is_too_far(port.pos)
+        let near = |role: PortRole, is: fn(&Tank) -> bool| {
+            (self.ports.on(id).iter())
+                .filter(|port| port.role == role && !self.is_too_far(port.pos))
+                .any(|port| self.tank(port).is_some_and(is))
+        };
+        let wants = |role| near(role, |tank| tank.room() > 0);
+        let mut far = (network.ports().iter()).filter(|port| self.is_too_far(port.pos));
+        far.any(|&port| match self.ports.role(id, port) {
+            Some(PortRole::Output) => wants(PortRole::Input) || wants(PortRole::Store),
+            // It gives only to inputs.
+            Some(PortRole::Store) => full || wants(PortRole::Input),
+            // And they're what stores give to.
+            Some(PortRole::Input) => full || near(PortRole::Store, |tank| tank.amount > 0),
+            Some(PortRole::Produce | PortRole::Consume) => false,
+            // In land that isn't loaded, so it can't be asked.
+            None => true,
         })
     }
 
@@ -269,8 +282,7 @@ impl Known<'_, '_> {
         let refused = || {
             let mut giving = (self.ports.on(id).iter()).filter(|port| port.role.gives());
             giving.find_map(|port| {
-                let (_, tanks, ..) = self.machines.get(port.entity?).ok()?;
-                let tank = tanks?.0.get(port.tank?)?;
+                let tank = self.tank(port)?;
                 let fluid = tank.fluid.as_ref().filter(|_| tank.amount > 0)?;
                 if !limits.stands(temperature(&self.content, fluid)) {
                     Some(FluidState::TooHot(fluid.clone()))
@@ -286,16 +298,10 @@ impl Known<'_, '_> {
         let full = net.total() > 0 && net.total() >= capacity;
         // Whether anything takes what they hold, though it may be full.
         let wanted = || {
-            let mut taking = (self.ports.on(id).iter()).filter(|port| port.role.takes());
-            taking.any(|port| {
-                let tanks = port
-                    .entity
-                    .and_then(|entity| self.machines.get(entity).ok()?.1);
-                (tanks
-                    .zip(port.tank)
-                    .and_then(|(tanks, tank)| tanks.0.get(tank)))
-                .is_some_and(|tank| held.iter().any(|held| tank.takes(&held.fluid)))
-            })
+            (self.ports.on(id).iter())
+                .filter(|port| port.role.takes())
+                .filter_map(|port| self.tank(port))
+                .any(|tank| held.iter().any(|held| tank.takes(&held.fluid)))
         };
         let state = if network.is_frozen() {
             FluidState::Stopped
