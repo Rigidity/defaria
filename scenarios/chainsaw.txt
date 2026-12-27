@@ -1,0 +1,63 @@
+# Refill the log wall to keep cutting within reach through a full heat cycle.
+camera 41.5 102.56 38.5 0 0
+wait 5
+fill 30 100 10 52 100 46 stone
+fill 30 101 30 52 106 36 log
+give chainsaw 1
+give chainsaw[chain=gold,body=copper] 1
+give drill 1
+give axe 1
+hotbar 4 axe
+hotbar 3 chainsaw[chain=gold,body=copper]
+hotbar 2 chainsaw
+hotbar 1 drill
+wait 2
+hold MouseLeft 1
+wait 1
+hold KeyC 1
+wait 30
+hold MouseLeft 1
+wait 30
+inspect ActiveSlot
+screenshot target/scenarios/chainsaw/in-hand.png
+wait 1
+press MouseLeft
+wait 45
+fill 41 102 30 41 102 36 log
+wait 45
+fill 41 102 30 41 102 36 log
+wait 45
+fill 41 102 30 41 102 36 log
+wait 22
+inspect ToolHeats
+screenshot target/scenarios/chainsaw/fast.png
+wait 20
+fill 41 102 30 41 102 36 log
+wait 25
+fill 41 102 30 41 102 36 log
+wait 25
+fill 41 102 30 41 102 36 log
+wait 25
+fill 41 102 30 41 102 36 log
+wait 25
+fill 41 102 30 41 102 36 log
+wait 15
+release MouseLeft
+inspect ToolHeats
+screenshot target/scenarios/chainsaw/vent.png
+wait 140
+inspect ToolHeats
+hold Digit3 1
+wait 30
+screenshot target/scenarios/chainsaw/mixed.png
+wait 1
+give ingot 8
+hold KeyE 1
+wait 10
+cursor 840 141
+hold MouseLeft 1
+type chainsaw
+wait 10
+cursor 652 192
+wait 30
+screenshot target/scenarios/chainsaw/inventory.png

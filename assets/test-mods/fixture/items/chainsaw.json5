@@ -1,0 +1,28 @@
+// The chain cuts wood and the body controls heat. Both can be any metal.
+{
+  name: "{chain} Chainsaw",
+  properties: {
+    chain: { materials: "#metal", default: "iron" },
+    body: { materials: "#metal", default: "iron" },
+  },
+  texture: { texture: "ingot", materials: { metal: "{chain}" } },
+  unique: true,
+  tool: {
+    kind: "axe",
+    interval: 0.1,
+    steady: true,
+    damage: { base: 0.4, materials: { chain: 1 }, default: 1 },
+    level: { materials: { chain: 1 }, default: 0 },
+    durability: { materials: { chain: 1 }, default: 300 },
+    // Three quarters of an axe's wear per point of damage.
+    wear: 0.45,
+    heat: {
+      heating: { materials: { body: 1 }, default: 0.22 },
+      cooling: { materials: { body: 1 }, default: 0.8 },
+      hot: 0.5,
+      speed: 1.9,
+      vent: 2,
+    },
+  },
+  category: "tools",
+}

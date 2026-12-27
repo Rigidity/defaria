@@ -511,3 +511,37 @@ fn unknown_recipes_arent_made() {
         1
     );
 }
+
+#[test]
+fn a_chainsaw_is_mended_with_its_chains_metal() {
+    use defaria_core::durability;
+    let content = fixture();
+    let mut inventory = Inventory::new();
+    let mut queue = CraftingQueue::default();
+    let iron = item(content, "fixture:ingot", &[("metal", "fixture:iron")]);
+    let copper = item(content, "fixture:ingot", &[("metal", "fixture:copper")]);
+    let saw = item(
+        content,
+        "fixture:chainsaw",
+        &[("chain", "fixture:iron"), ("body", "fixture:copper")],
+    );
+    inventory.add(content, ItemStack::new(iron, 3));
+    inventory.add(content, ItemStack::new(copper, 5));
+    let recipe = "fixture:chainsaw[body=fixture:copper,chain=fixture:iron]";
+    assert_eq!(queue.request(content, &mut inventory, recipe, 1, &mut 0), 1);
+    assert_eq!(run(&mut queue, content, &mut inventory, 100), 60);
+    assert_eq!((inventory.count(iron), inventory.count(copper)), (0, 0));
+    assert_eq!(inventory.count(saw), 1);
+
+    let half = durability::most(content, saw).unwrap() / 2;
+    durability::wear(content, &mut inventory, saw, half + 1);
+    inventory.add(content, ItemStack::new(copper, 2));
+    inventory.add(content, ItemStack::new(iron, 2));
+    let wrong = "fixture:repair_chainsaw[metal=fixture:copper]";
+    assert_eq!(queue.request(content, &mut inventory, wrong, 1, &mut 0), 0);
+    let repair = "fixture:repair_chainsaw[metal=fixture:iron]";
+    assert_eq!(queue.request(content, &mut inventory, repair, 1, &mut 0), 1);
+    assert_eq!(run(&mut queue, content, &mut inventory, 100), 20);
+    assert_eq!((inventory.count(iron), inventory.count(copper)), (0, 2));
+    assert_eq!(inventory.in_hand(saw).unwrap().data.wear, 1);
+}
