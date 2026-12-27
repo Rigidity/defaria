@@ -952,41 +952,47 @@ impl Neighborhood {
         let top = self.fluid_top(content, kind, pos);
         Some(BlockSurface {
             top,
-            openings: self.openings(content, pos, top, opaque),
+            light: self.surface_light(content, pos, top, opaque),
         })
     }
 
     /// The overhead cell can be a dark pocket even when a window
     /// beside the film lets light in. Keep every opening for held lights.
-    fn openings(
+    fn surface_light(
         &self,
         content: &Content,
         pos: IVec3,
         top: FluidTop,
         opaque: &impl Fn(IVec3) -> bool,
-    ) -> u8 {
+    ) -> SurfaceLight {
         let state = content.state(self.block(pos));
-        let open = |side: Direction| {
-            let next = pos + side.normal();
-            !opaque(next)
-                && !state.blocks_light(side)
-                && !content
-                    .state(self.block(next))
-                    .blocks_light(side.opposite())
-        };
-        let mut mask = if open(Direction::Up) {
-            packed::ABOVE
-        } else {
-            0
-        };
-        if !top.is_full() {
-            for (i, side) in SIDES.iter().enumerate() {
-                if open(Direction::from_normal(*side).unwrap()) {
-                    mask |= 1 << i;
+        let mut light = SurfaceLight::default();
+        for (i, offset) in SIDES.into_iter().chain([IVec3::Y]).enumerate() {
+            if top.is_full() && offset != IVec3::Y {
+                continue;
+            }
+            let side = Direction::from_normal(offset).unwrap();
+            if state.blocks_light(side) {
+                continue;
+            }
+            let next = pos + offset;
+            let block = content.state(self.block(next));
+            if !opaque(next) && !block.blocks_light(side.opposite()) {
+                light.openings |= 1 << i;
+            } else {
+                // A closed side lets only its own emission out, as in
+                // LightTable::leaving. It stays closed to held lights.
+                for source in [Some(block), self.fluid(next).map(|id| content.state(id))]
+                    .into_iter()
+                    .flatten()
+                {
+                    for (level, emitted) in light.emission.iter_mut().zip(source.light) {
+                        *level = (*level).max(emitted.saturating_sub(1));
+                    }
                 }
             }
         }
-        mask
+        light
     }
 
     /// The light and ambient occlusion at a face's corners, packed for the
@@ -1022,7 +1028,7 @@ impl Neighborhood {
                 }
                 // The two cells share an edge height, but a slab may
                 // separate their air. Light its wall from outside.
-                s.openings = self.openings(content, front, s.top, opaque);
+                s.light = self.surface_light(content, front, s.top, opaque);
             }
             Some(s)
         });
@@ -1030,9 +1036,13 @@ impl Neighborhood {
         for (corner, vertex) in face.vertices.iter().enumerate() {
             corners[corner] = if let Some(exposure) = &exposure {
                 let local = vertex.pos - (front - pos).as_vec3();
-                let mut lit = CornerShading::default();
+                let mut lit = if exposure.light.emission == [0; 3] {
+                    CornerShading::default()
+                } else {
+                    CornerShading::from_light(Light::new(0, exposure.light.emission), 1, OPEN)
+                };
                 for (i, side) in SIDES.into_iter().chain([IVec3::Y]).enumerate() {
-                    if exposure.openings & (1 << i) != 0 {
+                    if exposure.light.openings & (1 << i) != 0 {
                         let sample = self.shade_corner(content, front + side, side, local, opaque);
                         for (level, other) in lit.light.iter_mut().zip(sample.light) {
                             *level = (*level).max(other);
@@ -1315,7 +1325,7 @@ impl MeshBuilder {
                 lit_from_front: shading.lit_from_front,
                 place: surface.map_or(Place::default(), |surface| surface.places[index]),
                 pieces,
-                openings: shading.exposure.as_ref().map_or(0, |e| e.openings),
+                openings: shading.exposure.as_ref().map_or(0, |e| e.light.openings),
                 light: light[index],
                 light_twist,
                 ao: occlusion[index],
@@ -1379,19 +1389,25 @@ const LEVEL_STEP: f32 = u8::MAX as f32 / MAX_LIGHT as f32;
 #[derive(Clone, Copy)]
 struct BlockSurface {
     top: FluidTop,
+    light: SurfaceLight,
+}
+
+#[derive(Clone, Copy, Default)]
+struct SurfaceLight {
     openings: u8,
+    emission: [u8; 3],
 }
 
 /// What the shader needs to light the part of a face at or above the
 /// surface, even where the face crosses the diagonal of the fluid's top.
 struct Exposure {
-    openings: u8,
+    light: SurfaceLight,
     heights: [Vec2; 4],
 }
 
 impl BlockSurface {
     fn exposure(self, face: &BakedFace) -> Option<Exposure> {
-        if self.openings == 0 {
+        if self.light.openings == 0 && self.light.emission == [0; 3] {
             return None;
         }
         // The fluid box's top splits along x + z = 1. Extend each
@@ -1408,7 +1424,7 @@ impl BlockSurface {
             buried &= y < a.min(b).min(c).min(d);
         }
         (!buried).then_some(Exposure {
-            openings: self.openings,
+            light: self.light,
             heights,
         })
     }

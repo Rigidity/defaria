@@ -575,6 +575,10 @@ mod tests {
                 "the shader doesn't declare {constant}"
             );
         }
+        assert!(shader.contains(&format!(
+            "side < {}u;",
+            defaria_core::world::fluid_fall::SIDES.len() + 1
+        )));
         let mut offsets = shader.split_once("const SIDES =").unwrap().1;
         for side in defaria_core::world::fluid_fall::SIDES
             .into_iter()

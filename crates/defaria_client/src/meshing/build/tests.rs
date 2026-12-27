@@ -1947,8 +1947,8 @@ fn oil_under_a_roof_takes_light_from_open_sides() {
 #[test]
 fn a_vertical_slab_meets_oil_across_a_chunk_edge() {
     let at = A.with_x(CHUNK_SIZE as i32 - 1);
-    for wet in [false, true] {
-        let mesh = Neighborhood::with_fluid(|p| {
+    for (wet, falling) in [(false, false), (true, false), (true, true)] {
+        let mut scene = Neighborhood::with_fluid(|p| {
             if p == at {
                 (
                     block("vertical_slab(stone)"),
@@ -1961,21 +1961,30 @@ fn a_vertical_slab_meets_oil_across_a_chunk_edge() {
                     Light::DARK,
                     VoxelFluid::of(block("oil"), FULL_FLUID / 8),
                 )
-            } else if p.y < at.y {
+            } else if p.y < at.y && !(falling && p.x == at.x + 1) {
                 (block("stone"), Light::DARK, None)
             } else {
                 (BlockState::AIR, OPEN_SKY, None)
             }
-        })
-        .mesh(fixture());
+        });
+        scene.find_falls(fixture());
+        assert_eq!(
+            scene.falls.get(&(at + IVec3::X)).is_some_and(Fall::is_thin),
+            falling
+        );
+        let mesh = scene.mesh(fixture());
         let mut seen = 0;
         for (p, normal, v, gaps) in block_vertices(&mesh) {
             if v.voxel != at.as_uvec3() || normal != Vec3::X {
                 continue;
             }
             assert!(v.lit_from_front);
-            assert_eq!(v.openings & packed::ABOVE != 0, wet);
-            if wet {
+            assert_eq!(v.openings & packed::ABOVE != 0, wet && !falling);
+            if falling {
+                assert_eq!(v.openings, 0);
+                assert_eq!(gaps, Vec2::ZERO);
+                assert_eq!(v.light, FULL);
+            } else if wet {
                 // Slab's 5/8 and neighbour's 1/8 average to 3/8.
                 let h = p.y - at.y as f32 - 0.375;
                 assert!((gaps.x - h).abs() < 0.0001);
@@ -2025,4 +2034,34 @@ fn the_wall_of_a_slab_uses_the_air_across_the_chunk_edge() {
         }
         assert_eq!(seen, 4);
     }
+}
+
+/// A lamp shines through its own closed underside. That doesn't open
+/// the ceiling to held lights or light the parts under the film.
+#[test]
+fn a_lamp_directly_over_a_film_lights_exposed_stones() {
+    let mesh = Neighborhood::with_fluid(|p| {
+        if p == A {
+            (
+                block("loose_stone"),
+                Light::DARK,
+                VoxelFluid::of(block("oil"), FULL_FLUID / 8),
+            )
+        } else if p == A + IVec3::Y {
+            (block("lamp"), Light::DARK, None)
+        } else {
+            (block("stone"), Light::DARK, None)
+        }
+    })
+    .mesh(fixture());
+    let mut tops = 0;
+    for (p, normal, v, _) in block_vertices(&mesh) {
+        if v.voxel == A.as_uvec3() && normal == Vec3::Y {
+            let exposed = p.y >= A.y as f32 + 0.125;
+            assert_eq!(v.light, if exposed { [0, 238, 221, 187] } else { [0; 4] });
+            assert_eq!(v.openings, 0);
+            tops += 1;
+        }
+    }
+    assert_eq!(tops, 16);
 }
