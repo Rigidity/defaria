@@ -1145,6 +1145,39 @@ mod flight {
     }
 
     #[test]
+    fn another_pilot_can_launch_while_the_passenger_is_still_loading() {
+        use defaria_client::{net::FromServer, ui::UiScreen};
+        use defaria_core::net::ServerMessage;
+        let mut app = game();
+        let flight = |visit| {
+            FromServer(ServerMessage::LiftOff {
+                control: None,
+                to: ROCKS.into(),
+                seconds: 2.,
+                visit,
+            })
+        };
+        app.world_mut().write_message(flight(1));
+        app.update();
+        for visit in [2, 3] {
+            app.world_mut().write_message(flight(visit));
+        }
+        app.world_mut()
+            .write_message(FromServer(ServerMessage::LandingBlocked {
+                visit: 3,
+                suggested: IVec3::ZERO,
+                aim: IVec3::ONE,
+            }));
+        app.update();
+        let mut screens = app.world_mut().query::<&UiScreen>();
+        assert_eq!(screens.iter(app.world()).count(), 1);
+        assert!(text_shown(
+            &mut app,
+            "Landing blocked near 1 1 1. Waiting for room or a new site."
+        ));
+    }
+
+    #[test]
     fn packing_errors_leave_the_ship_intact() {
         use defaria_server::ship::flight::{self, Request};
         let mut app = game();

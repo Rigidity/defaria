@@ -55,7 +55,7 @@ fn lift(
     mut commands: Commands,
     mut messages: MessageReader<FromServer>,
     mut received: MessageReader<ChunkReceived>,
-    flights: Query<&Lift>,
+    flights: Query<(Entity, &Lift)>,
     mut outline: ResMut<ShipOutline>,
     screens: Query<
         Entity,
@@ -77,7 +77,7 @@ fn lift(
 ) {
     // A final edit to an old chunk can arrive after the launch on
     // the other stream. Keep the hull out of that visit alone.
-    if let Ok(flight) = flights.single()
+    if let Ok((_, flight)) = flights.single()
         && visits.chunks == Some(flight.visit.wrapping_sub(1))
         && !received.is_empty()
     {
@@ -91,116 +91,123 @@ fn lift(
     } else {
         received.clear();
     }
-    for FromServer(message) in messages.read() {
-        let ServerMessage::LiftOff {
-            control,
-            to,
-            seconds,
-            visit,
-        } = message
-        else {
-            continue;
-        };
-        outline.hide();
-        // A passenger may have a pack or chat open when the pilot launches.
-        for screen in &screens {
-            commands.entity(screen).try_despawn();
-        }
-        // The bulk stream may already be on the new planet. Never
-        // lift a copy out of the wrong terrain in that case, or on rejoin.
-        let control = control.filter(|_| visits.chunks == Some(visit.wrapping_sub(1)));
-        let layout = control.map_or_else(Default::default, |pos| {
-            find(&content, pos, |p| voxels.get(p))
-        });
-        let at = layout.blocks.first().copied().unwrap_or_default();
-        let mut pieces = HashMap::<ChunkCoord, Chunk>::new();
-        let (mut min, mut max) = (at, at);
-        for &pos in &layout.blocks {
-            let (coord, local) = ChunkCoord::split(pos);
-            let piece = pieces.entry(coord).or_default();
-            min = min.min(pos);
-            max = max.max(pos);
-            match voxels.block(pos) {
-                Some(VoxelBlock::One(state)) => piece.set_at(local, state),
-                Some(VoxelBlock::Halves(halves)) => {
-                    piece.set_halves_at(local, voxels.get(pos).unwrap(), halves)
-                }
-                None => continue,
+    // A passenger can leave again before their first view settles.
+    // Take only the latest departure on the ordered control stream.
+    let Some(FromServer(ServerMessage::LiftOff {
+        control,
+        to,
+        seconds,
+        visit,
+    })) = messages
+        .read()
+        .filter(|m| matches!(m.0, ServerMessage::LiftOff { .. }))
+        .last()
+    else {
+        return;
+    };
+    for (entity, flight) in &flights {
+        commands.entity(flight.caption).despawn();
+        commands.entity(entity).despawn();
+    }
+    outline.hide();
+    // A passenger may have a pack or chat open when the pilot launches.
+    for screen in &screens {
+        commands.entity(screen).try_despawn();
+    }
+    // The bulk stream may already be on the new planet. Never
+    // lift a copy out of the wrong terrain in that case, or on rejoin.
+    let control = control.filter(|_| visits.chunks == Some(visit.wrapping_sub(1)));
+    let layout = control.map_or_else(Default::default, |pos| {
+        find(&content, pos, |p| voxels.get(p))
+    });
+    let at = layout.blocks.first().copied().unwrap_or_default();
+    let mut pieces = HashMap::<ChunkCoord, Chunk>::new();
+    let (mut min, mut max) = (at, at);
+    for &pos in &layout.blocks {
+        let (coord, local) = ChunkCoord::split(pos);
+        let piece = pieces.entry(coord).or_default();
+        min = min.min(pos);
+        max = max.max(pos);
+        match voxels.block(pos) {
+            Some(VoxelBlock::One(state)) => piece.set_at(local, state),
+            Some(VoxelBlock::Halves(halves)) => {
+                piece.set_halves_at(local, voxels.get(pos).unwrap(), halves)
             }
-            voxels.set(pos, BlockState::AIR);
+            None => continue,
         }
-        let name = content
-            .planets
-            .iter()
-            .find(|p| p.id == *to)
-            .map_or(to.as_str(), |p| &p.name);
-        let title = if control.is_some() {
-            "Lift-off"
-        } else {
-            "In transit"
+        voxels.set(pos, BlockState::AIR);
+    }
+    let name = content
+        .planets
+        .iter()
+        .find(|p| p.id == *to)
+        .map_or(to.as_str(), |p| &p.name);
+    let title = if control.is_some() {
+        "Lift-off"
+    } else {
+        "In transit"
+    };
+    let caption = commands
+        .spawn((
+            UiScreen,
+            StaysOnEscape,
+            AllowsPause,
+            DespawnOnExit(GameState::Playing),
+            Node {
+                position_type: PositionType::Absolute,
+                top: percent(9),
+                width: percent(100),
+                align_items: AlignItems::Center,
+                flex_direction: FlexDirection::Column,
+                row_gap: px(12),
+                ..default()
+            },
+            children![caption_text(&theme, format!("{title}   ·   {name}"))],
+        ))
+        .id();
+    let center = (min + max + 1).as_vec3() / 2.;
+    let extent = if pieces.is_empty() {
+        0
+    } else {
+        (max - min + 1).max_element()
+    };
+    let (rise, eye_limit, offset) = frame(&layout.blocks, min, max, extent, |p| {
+        voxels.get(p).is_some_and(|s| !s.is_air())
+    });
+    let flight = commands
+        .spawn((
+            Lift {
+                removed: layout.blocks,
+                center,
+                offset,
+                rise,
+                eye_limit,
+                elapsed: 0.,
+                seconds: seconds.max(0.01),
+                visit: *visit,
+                holding: false,
+                arriving: false,
+                caption,
+            },
+            Transform::default(),
+            Visibility::default(),
+            DespawnOnExit(GameState::Playing),
+        ))
+        .id();
+    for coord in pieces.keys() {
+        let around = |step| {
+            let coord = ChunkCoord(coord.0 + step);
+            Some((pieces.get(&coord)?, lights.get(map.get(coord)?).ok()?))
         };
-        let caption = commands
+        let built = Neighborhood::gather(around).build(&content, &faces.index);
+        let entity = commands
             .spawn((
-                UiScreen,
-                StaysOnEscape,
-                AllowsPause,
-                DespawnOnExit(GameState::Playing),
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: percent(9),
-                    width: percent(100),
-                    align_items: AlignItems::Center,
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(12),
-                    ..default()
-                },
-                children![caption_text(&theme, format!("{title}   ·   {name}"))],
-            ))
-            .id();
-        let center = (min + max + 1).as_vec3() / 2.;
-        let extent = if pieces.is_empty() {
-            0
-        } else {
-            (max - min + 1).max_element()
-        };
-        let (rise, eye_limit, offset) = frame(&layout.blocks, min, max, extent, |p| {
-            voxels.get(p).is_some_and(|s| !s.is_air())
-        });
-        let flight = commands
-            .spawn((
-                Lift {
-                    removed: layout.blocks,
-                    center,
-                    offset,
-                    rise,
-                    eye_limit,
-                    elapsed: 0.,
-                    seconds: seconds.max(0.01),
-                    visit: *visit,
-                    holding: false,
-                    arriving: false,
-                    caption,
-                },
-                Transform::default(),
+                Transform::from_translation(coord.origin().as_vec3()),
                 Visibility::default(),
-                DespawnOnExit(GameState::Playing),
+                ChildOf(flight),
             ))
             .id();
-        for coord in pieces.keys() {
-            let around = |step| {
-                let coord = ChunkCoord(coord.0 + step);
-                Some((pieces.get(&coord)?, lights.get(map.get(coord)?).ok()?))
-            };
-            let built = Neighborhood::gather(around).build(&content, &faces.index);
-            let entity = commands
-                .spawn((
-                    Transform::from_translation(coord.origin().as_vec3()),
-                    Visibility::default(),
-                    ChildOf(flight),
-                ))
-                .id();
-            show_meshes(&mut commands, entity, built, None, &mut meshes, &material);
-        }
+        show_meshes(&mut commands, entity, built, None, &mut meshes, &material);
     }
 }
 
