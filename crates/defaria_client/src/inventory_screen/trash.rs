@@ -155,8 +155,12 @@ fn spawn_prompt(
             button_row(panel, |row| {
                 row.spawn((Name::new("Keep"), Prominent, button(theme, "Keep")))
                     .observe(keep);
+                // Huge counts, as creative allows, take a second line.
                 let counts = Node {
+                    flex_wrap: FlexWrap::Wrap,
+                    justify_content: JustifyContent::FlexEnd,
                     column_gap: px(8),
+                    row_gap: px(8),
                     ..default()
                 };
                 row.spawn(counts).with_children(|row| {
