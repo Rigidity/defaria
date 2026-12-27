@@ -183,7 +183,10 @@ pub struct Terrain {
     /// The planet's forests, then its biomes', each with the biome it's
     /// in (none for the planet's) and its first tree's kind.
     forests: Vec<(Forests, Option<u8>, usize)>,
-    settlements: Option<Settlements>,
+    settlements: Vec<Settlements>,
+    /// Version 6 also protects the actual start, which can be far from the origin.
+    protect_start: bool,
+    pub(crate) start: std::sync::OnceLock<crate::spawn::Start>,
     lodes: Lodes,
     ponds: Ponds,
     outcrops: Outcrops,
@@ -201,6 +204,8 @@ const BIOMES_SINCE: u32 = 3;
 const RIVERS_SINCE: u32 = 4;
 /// The first generator version whose biomes place features.
 const BIOME_FEATURES_SINCE: u32 = 5;
+/// Regional landmarks and pool and rock clearings around the player start.
+const LANDMARKS_SINCE: u32 = 6;
 /// Mixed into the seed for each biome's cover, so each rolls its own
 /// chance.
 const COVER_SALT: u64 = 0xC0BE_7A11_5A17_0001;
@@ -230,15 +235,20 @@ impl Terrain {
         let planet_features = Features {
             covers: planet.covers.clone(),
             trees: planet.trees.clone(),
-            structures: None,
+            structures: planet.structures.clone(),
             veins: planet.veins.clone(),
-            pools: Vec::new(),
-            rocks: Vec::new(),
+            pools: planet.pools.clone(),
+            rocks: planet.rocks.clone(),
         };
         let mut features = vec![&planet_features];
         if generator >= BIOME_FEATURES_SINCE {
             features.extend(biomes.iter().flat_map(|b| &b.list).map(|b| &b.features));
         }
+        let landmarks = if generator >= LANDMARKS_SINCE {
+            &features[..]
+        } else {
+            &features[..1]
+        };
         let (density, rock_line) = match &planet.shape {
             Shape::Land(land) => {
                 let mut land = land.clone();
@@ -254,8 +264,13 @@ impl Terrain {
         Self {
             seed,
             forests: forests(seed, planet.shape.height(), &features),
-            settlements: (planet.structures.as_ref())
-                .map(|structures| Settlements::new(seed, structures.clone())),
+            settlements: landmarks
+                .iter()
+                .filter_map(|f| f.structures.clone())
+                .map(|structures| Settlements::new(seed, structures))
+                .collect(),
+            protect_start: generator >= LANDMARKS_SINCE,
+            start: std::sync::OnceLock::new(),
             lodes: Lodes::new(
                 seed,
                 features
@@ -263,8 +278,20 @@ impl Terrain {
                     .flat_map(|f| f.veins.iter().cloned())
                     .collect(),
             ),
-            ponds: Ponds::new(seed, planet.pools.clone()),
-            outcrops: Outcrops::new(seed, planet.rocks.clone()),
+            ponds: Ponds::new(
+                seed,
+                landmarks
+                    .iter()
+                    .flat_map(|f| f.pools.iter().cloned())
+                    .collect(),
+            ),
+            outcrops: Outcrops::new(
+                seed,
+                landmarks
+                    .iter()
+                    .flat_map(|f| f.rocks.iter().cloned())
+                    .collect(),
+            ),
             density,
             carver,
             rock_line,
@@ -287,11 +314,32 @@ impl Terrain {
 
     /// The structures reaching into the columns from `min` to `max`.
     fn settled(&self, min: IVec2, max: IVec2) -> Vec<Placed> {
-        self.settlements
-            .as_ref()
-            .map_or_else(Vec::new, |settlements| {
-                settlements.reaching(min, max, |x, z| self.top_height(x, z))
+        let candidates = |group: &Settlements, low, high| {
+            group.reaching(low, high, |x, z| {
+                let column = self.column_at(x, z);
+                group
+                    .biome()
+                    .is_none_or(|b| b == column.biome)
+                    .then(|| column.top_height(self.blocks.sea.level, self.rock_line))
+                    .flatten()
             })
+        };
+        let mut placed = Vec::new();
+        for (index, group) in self.settlements.iter().enumerate() {
+            for site in candidates(group, min, max) {
+                // Compare whole boxes, even outside this window. Earlier candidates
+                // reserve their footprint whether or not they themselves survive.
+                let low = site.min.xz();
+                let high = low + site.size.xz() - 1;
+                if !self.settlements[..index]
+                    .iter()
+                    .any(|earlier| !candidates(earlier, low, high).is_empty())
+                {
+                    placed.push(site);
+                }
+            }
+        }
+        placed
     }
 
     /// Every structure reaching into the columns from `min` to `max`,
@@ -370,11 +418,13 @@ impl Terrain {
         best.map(|(_, column)| column)
     }
 
-    /// The height trees and structures stand on in the column at
-    /// `(x, z)`, if they can: see [`Column::top_height`].
-    fn top_height(&self, x: i32, z: i32) -> Option<i32> {
-        let sea = self.blocks.sea.level;
-        self.column_at(x, z).top_height(sea, self.rock_line)
+    /// Older worlds only cleared around the origin.
+    fn clearing_center(&self) -> IVec2 {
+        if self.protect_start {
+            crate::spawn::Start::on(self).feet.floor().as_ivec3().xz()
+        } else {
+            IVec2::ZERO
+        }
     }
 
     /// The column at `(x, z)`, from its chunk column's ground.
@@ -824,6 +874,8 @@ impl Terrain {
             max,
             |x, z| self.top(x, z),
             self.blocks.sea.level,
+            self.clearing_center(),
+            |x, z| self.column_at(x, z).biome,
             blocked,
         )
     }
@@ -867,7 +919,15 @@ impl Terrain {
             let column = self.column_at(x, z);
             (!column.caves.is_some_and(|caves| caves.open)).then_some(column.top)
         };
-        (self.outcrops).reaching(min, max, top, sea, blocked)
+        (self.outcrops).reaching(
+            min,
+            max,
+            top,
+            sea,
+            self.clearing_center(),
+            |x, z| self.column_at(x, z).biome,
+            blocked,
+        )
     }
 
     /// Every rock formation reaching into the columns from `min` to
@@ -2335,7 +2395,151 @@ mod tests {
         );
     }
 
-    /// The base game's placeholder pools are there, each kind, but none
+    /// Count open basins per dry area, not per biome (the meadow is much
+    /// larger). Sample one column per 64-square across the survey.
+    #[test]
+    fn the_valleys_are_the_best_place_to_find_both_open_fluids() {
+        let base = content::Content::load(content::MODS_DIR);
+        let planet = base.planet().unwrap();
+        let terrain = Terrain::new(TerrainSettings::default().seed, planet);
+        let regions = &planet.biomes.as_ref().unwrap().list;
+        let valley = regions
+            .iter()
+            .position(|b| b.id == "defaria:ancient_valleys")
+            .unwrap();
+        let mut dry = vec![0; regions.len()];
+        let mut basins = vec![[0, 0]; regions.len()];
+        for x in (-736..768).step_by(64) {
+            for z in (-736..768).step_by(64) {
+                let col = terrain.column_at(x, z);
+                if col.top > terrain.blocks.sea.level {
+                    dry[col.biome as usize] += 1;
+                }
+            }
+        }
+        let min = IVec2::splat(-768);
+        for pool in terrain.pools(min, -min - 1) {
+            let at = pool.middle;
+            if !pool.open || at.xz().cmplt(min).any() || at.xz().cmpge(-min).any() {
+                continue;
+            }
+            let region = terrain.column_at(at.x, at.z).biome;
+            let kind = &terrain.ponds.pools()[pool.kind];
+            assert!(kind.biome.is_none_or(|b| b == region));
+            match kind.pool.id.as_str() {
+                "defaria:oil_seep" => basins[region as usize][0] += 1,
+                "defaria:lava_pool" => basins[region as usize][1] += 1,
+                _ => {}
+            }
+        }
+        assert!(dry.iter().all(|&n| n > 0));
+        assert!(basins[valley][0] > basins[valley][1]);
+        for i in 0..regions.len() {
+            if i != valley {
+                for fluid in 0..2 {
+                    assert!(
+                        basins[valley][fluid] * dry[i] > basins[i][fluid] * dry[valley],
+                        "oil and lava {basins:?} over {dry:?} dry samples"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A dry walk from the default landing to the cave lip, including
+    /// room to step around the first pit. Check chunks as players find them.
+    #[test]
+    fn the_first_walk_has_a_clear_route_into_the_valleys() {
+        let base = content::Content::load(content::MODS_DIR);
+        let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
+        let mut block_at = generated(&terrain);
+        let start = crate::spawn::Start::on(&terrain)
+            .feet
+            .floor()
+            .as_ivec3()
+            .xz();
+        let mut seen = HashSet::new();
+        seen.insert(start);
+        let mut todo = vec![start];
+        while let Some(at) = todo.pop() {
+            if at == IVec2::new(64, -51) {
+                return;
+            }
+            let height = terrain.top(at.x, at.y);
+            for next in [at + IVec2::X, at - IVec2::X, at + IVec2::Y, at - IVec2::Y] {
+                if !(52..=76).contains(&next.x)
+                    || !(-53..=96).contains(&next.y)
+                    || seen.contains(&next)
+                {
+                    continue;
+                }
+                let y = terrain.top(next.x, next.y);
+                let feet = IVec3::new(next.x, y, next.y);
+                if (height - y).abs() <= 1
+                    && !base.state(block_at(feet - IVec3::Y)).collision.is_empty()
+                    && [feet, feet + IVec3::Y].into_iter().all(|pos| {
+                        let state = base.state(block_at(pos));
+                        !state.is_fluid() && state.collision.is_empty()
+                    })
+                {
+                    seen.insert(next);
+                    todo.push(next);
+                }
+            }
+        }
+        panic!("the route from {start} to the cave lip is blocked");
+    }
+
+    /// A structure's biome is checked once at its rotated center. A
+    /// competing planet placement wins even in a one-column query.
+    #[test]
+    fn regional_structures_keep_whole_footprints_and_respect_older_worlds() {
+        let mut planet = fixture()
+            .planets
+            .iter()
+            .find(|p| p.id == "fixture:varied")
+            .unwrap()
+            .clone();
+        let seed = TerrainSettings::default().seed;
+        let old = Terrain::with_generator(seed, LANDMARKS_SINCE - 1, &planet);
+        assert!(old.settlements.is_empty() && old.ponds.is_empty() && old.outcrops.is_empty());
+        assert_eq!(old.clearing_center(), IVec2::ZERO);
+        let terrain = Terrain::new(seed, &planet);
+        let min = IVec2::splat(-512);
+        let huts = terrain.structures(min, -min);
+        assert!(!huts.is_empty());
+        for hut in &huts {
+            let mid = hut.min + hut.size / 2;
+            assert_eq!(terrain.column_at(mid.x, mid.z).biome, DESERT);
+        }
+        let mut shared = planet.biomes.as_ref().unwrap().list[DESERT as usize]
+            .features
+            .structures
+            .clone()
+            .unwrap();
+        shared.biome = None;
+        shared.cell = 16;
+        shared.per_thousand = 1000;
+        planet.structures = Some(shared);
+        let combined = Terrain::new(seed, &planet);
+        let mut kept = 0;
+        for hut in &huts {
+            let low = hut.min.xz();
+            let high = low + hut.size.xz() - 1;
+            let sites = combined.structures(low, high);
+            let found = sites.contains(hut);
+            if found {
+                kept += 1;
+                assert_eq!(sites.len(), 1);
+            }
+            for corner in [low, high] {
+                assert_eq!(combined.structures(corner, corner).contains(hut), found);
+            }
+        }
+        assert!(kept > 0 && kept < huts.len(), "{kept} of {}", huts.len());
+    }
+
+    /// The base game's pools are there, each kind, but none
     /// near the start, where new players are put.
     #[test]
     fn the_base_game_has_its_pools() {
@@ -2351,6 +2555,10 @@ mod tests {
             let clearing = kinds[pool.kind].clearing;
             for pos in pool.fluid.iter().chain(&pool.air) {
                 assert!(pos.xz().as_vec2().length() > clearing as f32, "{pos}");
+                assert!(
+                    (pos.xz() - terrain.clearing_center()).as_vec2().length() > clearing as f32,
+                    "{pos}"
+                );
             }
         }
         assert!(of_kind.iter().all(|&n| n > 0), "{of_kind:?}");
@@ -2448,7 +2656,7 @@ mod tests {
         (open, pockets, gaps, split)
     }
 
-    /// The base game's placeholder rock formations are there, every form,
+    /// The base game's rock formations are there, every form,
     /// but none near the start.
     #[test]
     fn the_base_game_has_its_rocks() {
@@ -2460,9 +2668,18 @@ mod tests {
         let mut of_kind = vec![0; kinds.len()];
         for rock in &rocks {
             of_kind[rock.kind] += 1;
-            let clearing = kinds[rock.kind].clearing as f32;
+            let kind = &kinds[rock.kind];
+            assert!(
+                kind.biome
+                    .is_none_or(|b| b == terrain.column_at(rock.base.x, rock.base.z).biome)
+            );
+            let clearing = kind.clearing as f32;
             for column in &rock.columns {
                 assert!(column.as_vec2().length() > clearing, "{column}");
+                assert!(
+                    (*column - terrain.clearing_center()).as_vec2().length() > clearing,
+                    "{column}"
+                );
             }
         }
         assert!(of_kind.iter().all(|&n| n > 0), "{of_kind:?}");
@@ -3272,6 +3489,7 @@ mod tests {
             turn: true,
         };
         planet.structures = Some(Structures {
+            biome: None,
             cell: 32,
             per_thousand: 1000,
             place: vec![(feature, 1)],

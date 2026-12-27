@@ -60,6 +60,8 @@ impl PlacedRock {
 enum Shape {
     /// A squashed ball, its middle at `middle`.
     Lump { middle: Vec3, radii: Vec3 },
+    /// A flat-topped column with a flared foot.
+    Column { radius: f32, height: f32 },
     /// A column narrowing to a point at `height`, leaning a little.
     Spire {
         radius: f32,
@@ -81,6 +83,11 @@ impl Shape {
     fn distance(&self, pos: Vec3) -> f32 {
         match *self {
             Shape::Lump { middle, radii } => ((pos - middle) / radii).length(),
+            Shape::Column { radius, height } => {
+                let up = (pos.y / height).clamp(0.0, 1.0);
+                let width = radius * (0.76 + 0.24 * (1.0 - up).powi(3));
+                (pos.xz().length() / width).max((pos.y - height).max(-pos.y) + 0.5)
+            }
             Shape::Spire {
                 radius,
                 height,
@@ -117,6 +124,10 @@ impl Shape {
     fn reach(&self) -> (Vec3, Vec3) {
         let (low, high) = match *self {
             Shape::Lump { middle, radii } => (middle - radii, middle + radii),
+            Shape::Column { radius, height } => (
+                Vec3::new(-radius, 0.0, -radius),
+                Vec3::new(radius, height, radius),
+            ),
             Shape::Spire {
                 radius,
                 height,
@@ -190,6 +201,8 @@ impl Outcrops {
         max: IVec2,
         top: impl Fn(i32, i32) -> Option<i32>,
         sea: i32,
+        start: IVec2,
+        biome: impl Fn(i32, i32) -> u8,
         blocked: impl Fn(IVec2, IVec2) -> bool,
     ) -> Vec<PlacedRock> {
         let mut placed = Vec::new();
@@ -201,6 +214,9 @@ impl Outcrops {
                 for cz in low.y.div_euclid(cell)..=high.y.div_euclid(cell) {
                     for (at, mut rng) in self.in_cell(kind, cx, cz) {
                         if (at - reach).cmpgt(max).any() || (at + reach).cmplt(min).any() {
+                            continue;
+                        }
+                        if rocks.biome.is_some_and(|b| biome(at.x, at.y) != b) {
                             continue;
                         }
                         let shapes = shapes(rocks, &mut rng);
@@ -217,7 +233,10 @@ impl Outcrops {
                         // None within the clearing, by its nearest column.
                         let clearing = rocks.clearing as f32;
                         if clearing > 0.0
-                            && (rock.columns.iter()).any(|c| c.as_vec2().length() <= clearing)
+                            && (rock.columns.iter()).any(|c| {
+                                c.as_vec2().length().min((*c - start).as_vec2().length())
+                                    <= clearing
+                            })
                         {
                             continue;
                         }
@@ -343,6 +362,10 @@ fn shapes(rocks: &Rocks, rng: &mut u64) -> Vec<Shape> {
     let squash = 0.75 + below(rng, 50) as f32 / 100.0;
     let angle = below(rng, 628) as f32 / 100.0;
     match rock.form {
+        RockFormDef::Column => vec![Shape::Column {
+            radius: size,
+            height,
+        }],
         RockFormDef::Boulder => vec![lump(Vec2::ZERO, size, height, squash)],
         RockFormDef::Outcrop => {
             // A ridge of lumps along a line, tallest in the middle.
@@ -428,6 +451,7 @@ mod tests {
             rock,
             cell: 64,
             count: (2, 0),
+            biome: None,
             clearing: 0,
         };
         Outcrops::new(3, vec![rocks])
@@ -444,6 +468,7 @@ mod tests {
     #[test]
     fn formations_keep_within_their_reach() {
         for form in [
+            RockFormDef::Column,
             RockFormDef::Boulder,
             RockFormDef::Outcrop,
             RockFormDef::Spire,
@@ -451,7 +476,7 @@ mod tests {
         ] {
             let outcrops = biggest(form, MAX_ROCK_HEIGHT);
             let (min, max) = (IVec2::splat(-256), IVec2::splat(255));
-            let rocks = outcrops.reaching(min, max, top, -100, |_, _| false);
+            let rocks = outcrops.reaching(min, max, top, -100, IVec2::ZERO, |_, _| 0, |_, _| false);
             assert!(rocks.len() >= 20, "{form:?}: {}", rocks.len());
             for rock in &rocks {
                 for column in &rock.columns {
@@ -474,8 +499,15 @@ mod tests {
         for height in [12, 18, MAX_ROCK_HEIGHT] {
             let flat = |_: i32, _: i32| Some(10);
             let (min, max) = (IVec2::splat(-256), IVec2::splat(255));
-            let rocks =
-                biggest(RockFormDef::Arch, height).reaching(min, max, flat, -100, |_, _| false);
+            let rocks = biggest(RockFormDef::Arch, height).reaching(
+                min,
+                max,
+                flat,
+                -100,
+                IVec2::ZERO,
+                |_, _| 0,
+                |_, _| false,
+            );
             assert!(rocks.len() >= 20);
             for rock in &rocks {
                 let tall = rock.top() - rock.base.y;
@@ -517,7 +549,15 @@ mod tests {
         let sea = 12;
         let (min, max) = (IVec2::splat(-256), IVec2::splat(255));
         let outcrops = biggest(RockFormDef::Outcrop, 12);
-        let rocks = outcrops.reaching(min, max, |x, z| Some(shore(x, z)), sea, |_, _| false);
+        let rocks = outcrops.reaching(
+            min,
+            max,
+            |x, z| Some(shore(x, z)),
+            sea,
+            IVec2::ZERO,
+            |_, _| 0,
+            |_, _| false,
+        );
         assert!(rocks.len() >= 10, "{}", rocks.len());
         for rock in &rocks {
             for column in standing(rock) {
@@ -536,13 +576,13 @@ mod tests {
     fn blocked_columns_leave_formations_out() {
         let outcrops = biggest(RockFormDef::Boulder, 8);
         let (min, max) = (IVec2::splat(-256), IVec2::splat(255));
-        let all = outcrops.reaching(min, max, top, -100, |_, _| false);
+        let all = outcrops.reaching(min, max, top, -100, IVec2::ZERO, |_, _| 0, |_, _| false);
         // A box over the first one's foot, and one far out in the middle
         // of nowhere.
         let marked = (all[0].base.xz() - 1, all[0].base.xz() + 1);
         let touches =
             |low: IVec2, high: IVec2| marked.0.cmple(high).all() && marked.1.cmpge(low).all();
-        let kept = outcrops.reaching(min, max, top, -100, touches);
+        let kept = outcrops.reaching(min, max, top, -100, IVec2::ZERO, |_, _| 0, touches);
         assert!(kept.len() < all.len() && !kept.is_empty());
         for rock in &kept {
             assert!(

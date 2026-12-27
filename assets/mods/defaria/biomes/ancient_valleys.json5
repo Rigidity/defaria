@@ -27,5 +27,11 @@
         kinds: { scale: 100, octaves: 1, altitude: 100 },
       },
     },
+    // Above-ground fuel is easier to spot here. Lava is the rarer find.
+    { feature: "oil_seep", placement: { type: "pools", cell: 80, count: 1, clearing: 96 } },
+    { feature: "lava_pool", placement: { type: "pools", cell: 144, count: 1, clearing: 96 } },
+    // A few survivors of a much taller forest among the stone spans.
+    { feature: "rock_arch", placement: { type: "rocks", cell: 224, count: 1, clearing: 48 } },
+    { feature: "fossil_stump", placement: { type: "rocks", cell: 160, count: 1, clearing: 48 } },
   ],
 }

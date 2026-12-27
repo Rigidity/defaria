@@ -3831,14 +3831,22 @@ far; inside all of them, 0), the first listed of those as near. A
 biome naming a climate its planet doesn't have is an error, as is a
 planet listing a biome that isn't there.
 
-A biome's **`features`** are written as a planet's and placed only in
-the biome, beside the planet's own, which go everywhere: one `cells`
-placement and any `surface` and `depth` placements (no `structures`,
-`pools` or `rocks` yet). Where both a biome's and the planet's `surface`
-features could stand on a column, the biome's have the first chance. A tree or vein belongs
-to the biome of the column it stands in or starts from, so a tree by a
-border can lean over it. Biomes place features from version 5 of the
-generator.
+A biome's **`features`** use the same placements as a planet's. Each
+can have one `cells` placement, one `structures` placement and any number
+of `surface`, `depth`, `pools` and `rocks` placements. Biome surface
+features get first chance at a column, then the planet's. A tree or
+vein belongs to the biome where it stands or starts. A pool or formation
+uses its center, a structure the middle of its rotated box. The whole
+feature can extend across the border. A pool outside its region never
+competes with another for space. Where structures would overlap, earlier
+candidates reserve their entire footprint, planet first, then biomes in
+list order. Keep the order stable to keep the same landscape.
+
+Generator 5 added regional surface cover, trees and veins. Generator 6
+adds regional structures, pools and rocks. A positive `clearing` on
+pools and rocks now protects both the origin and the actual player
+start, including when the initial column was underwater and the player
+starts on the nearest dry land. Earlier versions clear only the origin.
 
 ```json5
 // biomes/desert.json5
@@ -4246,7 +4254,7 @@ places them with a `pools` placement in its `features`:
     depth: [50, 150], // optional: under the top of the ground, at most 4096; left out, sunk into the top
     cell: 96,         // the world is split into columns of cells this many blocks across, 16 to 1024
     count: 1,         // pools in each cell, 0 to 16: the whole number in every one, one more in a share of them
-    clearing: 96,     // optional: none within this many blocks of x and z 0 (players start elsewhere), 0 to 4096
+    clearing: 96,     // optional: clear this radius around the origin and player start, 0 to 4096
   },
 }
 ```
@@ -4275,14 +4283,14 @@ ore too.
 ### Rock formations
 
 A `rock` feature is a formation of one block standing on the land: a
-boulder, an outcrop, a spire or an arch.
+boulder, an outcrop, a spire, a column or an arch.
 
 ```json5
 // features/rock_spire.json5
 {
   type: "rock",
   block: { block: "stone" },  // what it's made of: a block, not air or a fluid
-  form: "spire",              // "boulder", "outcrop", "spire" or "arch"
+  form: "spire",              // "boulder", "outcrop", "spire", "column" or "arch"
   size: [1, 3],               // how wide, 1 to 8
   height: [7, 16],            // how tall, 1 to 24
   rough: 0.3,                 // optional: how much noise roughens it, 0 to 1 (default 0.3)
@@ -4296,6 +4304,8 @@ boulder, an outcrop, a spire or an arch.
   picked at random, tallest in the middle.
 - **`spire`**: a column `size` wide at its foot, narrowing to its top
   `height` up, leaning a little.
+- **`column`**: a broad pillar of radius `size` at its foot, narrowing
+  slightly to a flat top at `height`.
 - **`arch`**: two legs and the half ring joining them over an opening,
   about `size` thick and `height` tall, facing any way. Its opening is
   always wide enough that roughening never shuts it, so a thick arch
@@ -4303,7 +4313,7 @@ boulder, an outcrop, a spire or an arch.
 
 Each one's sizes, turn and lean are picked from the world's seed, and
 3D noise pushes its surface in and out (at `rough` 1, by up to half its
-size), so no two look alike. A planet places them with a `rocks`
+size), so no two look alike. A planet or biome places them with a `rocks`
 placement in its `features`:
 
 ```json5
@@ -4313,7 +4323,7 @@ placement in its `features`:
     type: "rocks",
     cell: 64,      // the world is split into columns of cells this many blocks across, 16 to 1024
     count: 1.5,    // formations in each cell, 0 to 16: the whole number in every one, one more in a share of them
-    clearing: 48,  // optional: none within this many blocks of x and z 0 (players start elsewhere), 0 to 4096
+    clearing: 48,  // optional: clear this radius around the origin and player start, 0 to 4096
   },
 }
 ```
@@ -4341,7 +4351,7 @@ standing on the ground:
 }
 ```
 
-A planet places them with a `structures` placement in its `features`:
+A planet or biome places them with a `structures` placement in its `features`:
 
 ```json5
 {
