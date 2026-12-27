@@ -4550,8 +4550,10 @@ came over, which is found by following the column up. Falls that meet
 share their corners, so the sheet runs on without steps though what falls
 comes in lumps. Drawing, the fog and what burns all read it.
 Fluid pouring in from opposite sides fills the voxel, and goes on down as a
-column in its middle, as does fluid with nothing to keep to. A single
-voxel of it falling alone fills its voxel too.
+column in its middle, as does fluid with nothing to keep to. So does fluid
+that joins a fall partway down, over a ledge across from the one it came
+over, or beside one with nothing to keep to: it fills the voxel where they
+meet. A single voxel of it falling alone fills its voxel too.
 
 A fall's corners are packed in the vertex's height, in the values no
 height uses: sixteenths of a block across, and up it in 192nds, which
@@ -4565,6 +4567,10 @@ the averages that a surface's corners are at come out even in.
 - A chunk is meshed again when what's in it or beside it changes, so a
   fall whose ledge changes or loads later, two chunks up or more, keeps
   its shape further down until what falls there changes.
+- What stands is told from a fall that fills its voxels by what's around
+  it: ground under it, or more of it behind. The middle of a fall three
+  voxels thick both ways looks like deep water, and can be swum up.
+- Two trickles that meet fill a voxel, thin as each is.
 - What falls changes thickness as it goes, a step at a time, so more of
   the chunk's faces change than when it filled the voxel.
 - Aiming (a bucket's, say) still takes the whole voxel, up to the height

@@ -75,7 +75,8 @@ pub struct Fall {
 /// How a [`Fall`] fills its voxel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
-    /// All of it, where fluid pours in from opposite sides.
+    /// All of it, where fluid pours in from opposite sides, or joins a fall
+    /// that keeps to another place than its own would.
     Full,
     /// A sheet against each side it came over.
     Sheets,
@@ -144,16 +145,25 @@ impl<F: Fn(IVec3) -> FallCell> Falls<F> {
     }
 
     /// Whether the fluid at `pos` stands there and can hold something up,
-    /// rather than falling on, however much of it: under more that stands on
-    /// it, with nothing beside it, it's a fall that fills its voxels.
+    /// rather than falling on, however much of it: under more of it, with
+    /// nothing beside it, it's a fall that fills its voxels, unless there's
+    /// ground under it or it's the face of a deeper body of it, as in the
+    /// mouth of a gate.
     pub fn stands(&self, pos: IVec3) -> bool {
-        let open = |side: &IVec3| {
-            let there = (self.cell)(pos + *side);
-            there.fluid.is_none() && there.room > 0
+        let covered = |at: IVec3| self.is(at) && self.is(at + IVec3::Y);
+        let open = |at: IVec3| {
+            SIDES.iter().any(|&side| {
+                let there = (self.cell)(at + side);
+                there.fluid.is_none() && there.room > 0
+            })
         };
-        let above = pos + IVec3::Y;
-        let full = self.is(above) && !self.falling(above);
-        !self.falling(pos) && !(full && SIDES.iter().any(open))
+        let grounded = |at: IVec3| (self.cell)(at - IVec3::Y).room == 0;
+        let deep = |at: IVec3| covered(at) && !self.falling(at) && !open(at);
+        !self.falling(pos)
+            && (!covered(pos)
+                || !open(pos)
+                || grounded(pos)
+                || SIDES.iter().any(|&side| deep(pos + side)))
     }
 
     /// Whether it falls through `pos`, or into it.
@@ -824,6 +834,44 @@ mod tests {
                     .has_sheet(0)
             );
         }
+    }
+
+    /// A fall that all but fills its voxels, by a little more in some than
+    /// in others, holds nobody up on its way down, only where it lands.
+    #[test]
+    fn an_uneven_thick_fall_stands_nowhere() {
+        let mut scene = Scene::default()
+            .stone([-3, 0, -3], [3, 0, 3])
+            .stone([-1, 1, 0], [-1, 9, 0])
+            .water([-3, 10, 0], [-1, 10, 0], 14)
+            .water([-1, 1, -1], [1, 1, 1], 6);
+        for y in 2..=10 {
+            scene = scene.water([0, y, 0], [0, y, 0], [13, 14, 14, 13, 16][y as usize % 5]);
+        }
+        let falls = scene.falls();
+        for y in 2..10 {
+            assert!(!falls.stands(IVec3::new(0, y, 0)), "at {y}");
+        }
+        assert!(falls.stands(IVec3::new(0, 1, 0)));
+    }
+
+    /// Water standing in the mouth of a deep gate, with nothing beside it
+    /// out in front, holds a player up from the sill to the surface.
+    #[test]
+    fn the_mouth_of_a_gate_stands() {
+        let scene = Scene::default()
+            .stone([-8, 0, -3], [0, 5, 3])
+            .stone([-8, 6, -3], [0, 10, -1])
+            .stone([-8, 6, 1], [0, 10, 3])
+            .water([-8, 6, 0], [0, 9, 0], FLUID_STEPS)
+            .water([1, 1, 0], [1, 6, 0], 12);
+        let falls = scene.falls();
+        for x in -4..=0 {
+            for y in 6..=9 {
+                assert!(falls.stands(IVec3::new(x, y, 0)), "at {x}, {y}");
+            }
+        }
+        assert!(!falls.stands(IVec3::new(1, 4, 0)));
     }
 
     /// Standing water isn't a fall, however deep, nor what lies a little
