@@ -1,21 +1,19 @@
-//! The UI's pixel font, Pixel Operator (CC0; see `assets/fonts/SOURCES.md`).
+//! The UI's font, Exo 2 (SIL Open Font License; see
+//! `assets/fonts/SOURCES.md`).
 //!
 //! It takes the place of Bevy's default font, so every [`TextFont`] that
-//! doesn't name a font uses it, Bevy's own widgets included. Titles use its
-//! bold cut, [`UiTheme::title_font`]. Both are built into the game, so text
-//! has its font from the first frame, and in tests.
-//!
-//! The font is drawn on a 16-pixel grid. [`UiTheme::text_font`] turns off
-//! smoothing, which would blur its pixels, but only sizes that are multiples
-//! of 16 keep them all as big as each other, and the sizes text is read at
-//! ([`UiTheme::text_height`]) mostly aren't.
+//! doesn't name a font uses it, Bevy's own widgets included. It's built
+//! into the game, so text has its font from the first frame, and in tests.
+//! One file has every weight: titles are bold, [`UiTheme::title_font`].
 
-use bevy::{prelude::*, text::FontSmoothing};
+use bevy::{
+    prelude::*,
+    text::{FontFeatureTag, FontWeight},
+};
 
 use super::UiTheme;
 
-const REGULAR: &[u8] = include_bytes!("../../../../assets/fonts/PixelOperator.ttf");
-const BOLD: &[u8] = include_bytes!("../../../../assets/fonts/PixelOperator-Bold.ttf");
+const FONT: &[u8] = include_bytes!("../../../../assets/fonts/Exo2.ttf");
 
 pub struct FontPlugin;
 
@@ -25,18 +23,21 @@ impl Plugin for FontPlugin {
         let Some(mut fonts) = app.world_mut().get_resource_mut::<Assets<Font>>() else {
             return;
         };
-        if let Err(error) = fonts.insert(AssetId::default(), Font::from_bytes(REGULAR.to_vec())) {
+        if let Err(error) = fonts.insert(AssetId::default(), Font::from_bytes(FONT.to_vec())) {
             error!("can't replace the default font: {error}");
         }
-        let bold = fonts.add(Font::from_bytes(BOLD.to_vec()));
-        app.world_mut().resource_mut::<UiTheme>().bold = bold;
     }
 }
 
 /// How tall the font's capitals are, for its size. The theme's sizes are of
 /// capitals, so text is as big, and takes about as much room, in another
 /// font with its own share here.
-const CAPITALS: f32 = 9.0 / 16.0;
+const CAPITALS: f32 = 0.69;
+
+/// How thick text's strokes are: a little more than the usual 400, which is
+/// thin for light words on dark panels.
+const TEXT: FontWeight = FontWeight(500);
+const BOLD: FontWeight = FontWeight::BOLD;
 
 /// The font's size for capitals `height` tall.
 fn font_size(height: f32) -> f32 {
@@ -55,10 +56,10 @@ impl UiTheme {
         self.font(self.text_height)
     }
 
-    /// Titles within a menu: the bold cut, as tall as the text.
+    /// Titles within a menu: bold, and as tall as the text.
     pub fn title_font(&self) -> TextFont {
         TextFont {
-            font: self.bold.clone().into(),
+            weight: BOLD,
             ..self.text_font()
         }
     }
@@ -75,7 +76,9 @@ impl UiTheme {
 
     fn font(&self, height: f32) -> TextFont {
         TextFont {
-            font_smoothing: FontSmoothing::None,
+            weight: TEXT,
+            // Every digit as wide as the others, so what counts stays put.
+            font_features: [FontFeatureTag::TABULAR_FIGURES].into(),
             ..TextFont::from_font_size(font_size(height))
         }
     }

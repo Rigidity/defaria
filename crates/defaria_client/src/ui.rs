@@ -20,7 +20,7 @@
 //! - [`row`]: a list's rows, one of them picked ([`pick_row`]).
 //! - [`text_field`]: single-line text fields ([`text_field`]), on Bevy's
 //!   text input, and the [`typing`] run condition.
-//! - [`font`]: the pixel font every text uses.
+//! - [`font`]: the font every text uses.
 //! - [`tooltip`]: text beside the pointer ([`Tooltip`]).
 //!
 //! Widgets are bundle-returning functions (or, where one part needs
