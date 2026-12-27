@@ -93,7 +93,14 @@ fn burn_fuel(
         let wants = demand(&content, progress);
         let (mut new_burning, mut new_slots, mut new_energy) =
             (burning.clone(), slots.clone(), *energy);
-        let made: u64 = (0..ticks)
+        // A recipe machine interleaves any further burns with its
+        // recipe, so even a one-payment buffer can keep up.
+        let burns_now = if progress.is_some() {
+            ticks.min(1)
+        } else {
+            ticks
+        };
+        let made: u64 = (0..burns_now)
             .map(|_| {
                 burn(
                     &content,

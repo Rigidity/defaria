@@ -36,7 +36,7 @@ use crate::{
     machine::lit::Lit,
     network::{
         NetworkClock, NetworkTick,
-        energy::{EnergyNeed, EnergyReport},
+        energy::{EnergyNeed, EnergyReport, EnergySystems},
         on_network_tick,
     },
 };
@@ -53,9 +53,8 @@ impl Plugin for RecipePlugin {
         app.init_resource::<DropRng>().add_systems(
             FixedUpdate,
             ask_for_energy
-                .after(run_recipes)
-                .in_set(NetworkTick::Machines)
-                .in_set(RecipeSystems)
+                .in_set(NetworkTick::Solve)
+                .before(EnergySystems)
                 .run_if(on_network_tick),
         );
         // What a machine asks its network for: only the server's, so it's
@@ -75,7 +74,7 @@ impl Plugin for RecipePlugin {
     }
 }
 
-/// Where recipe machines run and say what energy they need next, in
+/// Where recipe machines run, in
 /// `FixedUpdate`: in [`NetworkTick::Machines`], after the solvers, on
 /// network ticks.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -165,7 +164,7 @@ pub fn run_recipes(
             Option<&mut Slots>,
             Option<&mut Tanks>,
             Option<&mut EnergyBuffer>,
-            Option<&defaria_core::machine::Burning>,
+            Option<&mut defaria_core::machine::Burning>,
             Option<(&mut MachineActive, &mut Lit)>,
             Option<&MachineSpeed>,
         ),
@@ -176,12 +175,16 @@ pub fn run_recipes(
     for (block, mut progress, slots, tanks, energy, burning, active, speed) in &mut machines {
         let ticks = clock.work(speed);
         if ticks == 0 {
-            // Keep the recipe in charge between work ticks without counting
-            // a skipped tick as a tick with (or without) enough power.
-            if let Some((mut active, lit)) = active {
+            if let Some((mut active, mut lit)) = active {
+                // A slow machine stays in its last power state between
+                // payments. A stopped one goes dark without losing progress.
+                let powered = energy.is_some_and(|buffer| buffer.max_in > 0);
                 let working = !speed.is_some_and(|speed| speed.is_stopped())
-                    && progress.recipe.is_some()
-                    && (energy.is_none_or(|buffer| buffer.max_in == 0) || lit.enough());
+                    && match progress.status {
+                        RecipeStatus::Running if powered => lit.tick(true, active.0),
+                        RecipeStatus::NoEnergy if powered => lit.tick(false, active.0),
+                        _ => progress.recipe.is_some() && (!powered || lit.enough()),
+                    };
                 active.set_if_neq(MachineActive(working));
             }
             continue;
@@ -189,7 +192,10 @@ pub fn run_recipes(
         let mut new = progress.clone();
         // An idle machine with nothing in its inputs has nothing to start:
         // every recipe takes something.
-        if new.recipe.is_none() && !holds_inputs(&new.spec, slots.as_deref(), tanks.as_deref()) {
+        if (burning.is_none() || ticks == 1)
+            && new.recipe.is_none()
+            && !holds_inputs(&new.spec, slots.as_deref(), tanks.as_deref())
+        {
             new.status = RecipeStatus::Idle;
             new.start_cost = 0;
             progress.set_if_neq(new);
@@ -202,22 +208,20 @@ pub fn run_recipes(
             slots: slots.as_deref().cloned(),
             tanks: tanks.as_deref().cloned(),
             energy: energy.as_deref().copied(),
-            heat: burning
-                .map(|fire| fire.available_heat(energy.as_deref().map_or(0, |b| b.stored))),
-            queued_heat: burning
-                .zip(slots.as_deref())
-                .and_then(|(fire, slots)| {
-                    let burns = content.machine(voxels.get(block.pos)?)?.burns.as_ref()?;
-                    Some(Holdings::available_fuel(&content, burns, slots, fire))
-                })
-                .unwrap_or_default(),
             ..default()
         };
-        for _ in 0..ticks {
-            if !step(&content, &mut new, &mut holdings, &mut rng.0) {
-                break;
-            }
-        }
+        let mut burner = burning.and_then(|fire| {
+            let burns = content.machine(voxels.get(block.pos)?)?.burns.as_ref()?;
+            Some((burns, fire))
+        });
+        let done = run_work(
+            &content,
+            &mut new,
+            &mut holdings,
+            burner.as_mut().map(|(spec, fire)| (*spec, &mut **fire)),
+            ticks,
+            &mut rng.0,
+        );
         progress.set_if_neq(new);
         if let (Some(mut slots), Some(new)) = (slots, holdings.slots) {
             slots.set_if_neq(new);
@@ -231,10 +235,9 @@ pub fn run_recipes(
         if let Some((mut active, mut lit)) = active {
             let powered = holdings.energy.is_some_and(|energy| energy.max_in > 0);
             let working = match progress.status {
-                RecipeStatus::Running if powered => lit.tick(true, active.0),
-                // With or without a recipe: one it can't pay to start is
-                // work too. It ran if it paid for the end of the last.
-                RecipeStatus::NoEnergy if powered => lit.tick(holdings.used > 0, active.0),
+                RecipeStatus::Running | RecipeStatus::NoEnergy if powered => {
+                    lit.work(done, ticks, speed.copied().unwrap_or_default(), active.0)
+                }
                 // Waiting for room, so one that was short stays dark.
                 RecipeStatus::OutputFull if powered => progress.recipe.is_some() && lit.enough(),
                 _ => progress.recipe.is_some(),
@@ -248,6 +251,60 @@ pub fn run_recipes(
             recipe,
         }));
     }
+}
+
+/// Run a machine's work in order, as loaded and during catch-up. Its
+/// first burn has already run. Between steps, refill even a small buffer
+/// and check the next recipe's heat requirement again. Return the number
+/// of steps it could pay for, for the power indicator.
+pub(crate) fn run_work(
+    content: &Content,
+    progress: &mut RecipeProgress,
+    holdings: &mut Holdings,
+    mut burner: Option<(
+        &defaria_core::content::Burns,
+        &mut defaria_core::machine::Burning,
+    )>,
+    ticks: u32,
+    rng: &mut u64,
+) -> u32 {
+    let mut done = 0;
+    for i in 0..ticks {
+        if let (Some((burns, fire)), Some(slots), Some(buffer)) =
+            (&mut burner, &mut holdings.slots, &mut holdings.energy)
+        {
+            if i > 0 {
+                holdings.generated += crate::burner::burn(
+                    content,
+                    burns,
+                    fire,
+                    slots,
+                    buffer,
+                    crate::burner::demand(content, Some(progress)),
+                );
+            }
+            holdings.heat = Some(fire.available_heat(buffer.stored));
+            holdings.queued_heat = Holdings::available_fuel(content, burns, slots, fire);
+        }
+        let used = holdings.used;
+        let ran = step(content, progress, holdings, rng);
+        if ran || holdings.used > used {
+            done += 1;
+        }
+        if !ran && burner.is_none() {
+            break;
+        }
+    }
+    // A missed extra payment doesn't mean the machine stalled. Keep
+    // showing progress and let the power panel explain the shortfall.
+    if ticks > 1
+        && done > 0
+        && progress.recipe.is_some()
+        && progress.status == RecipeStatus::NoEnergy
+    {
+        progress.status = RecipeStatus::Running;
+    }
+    done
 }
 
 /// One network tick of a recipe machine: starts a recipe if none is
@@ -373,7 +430,7 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
     false
 }
 
-/// Tells the energy solver what each recipe machine needs on the next
+/// Tells the energy solver what each recipe machine needs on this
 /// tick ([`RecipeProgress::energy_need`]).
 fn ask_for_energy(
     content: Res<Content>,
@@ -384,7 +441,7 @@ fn ask_for_energy(
     >,
 ) {
     for (progress, mut need, speed) in &mut machines {
-        let ticks = clock.next_work(speed);
+        let ticks = clock.work(speed);
         need.set_if_neq(EnergyNeed(progress.energy_need(&content, ticks)));
     }
 }

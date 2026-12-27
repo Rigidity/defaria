@@ -55,7 +55,7 @@ use crate::{
     burner::{burn, demand},
     machine::Ports,
     network::{NetworkSystems, per_tick},
-    recipe::{Holdings, step},
+    recipe::{Holdings, run_work},
     script::hooks::ScriptIndex,
     streaming::{BeforeChunkSave, SaveOnExit, SimulatedUntil},
 };
@@ -110,7 +110,7 @@ impl Default for CatchUpSettings {
 /// Chunks loaded behind the world's time, waiting to catch up: each
 /// chunk's entity and the network ticks it missed (capped).
 #[derive(Resource, Debug, Default)]
-struct Behind(Vec<(Entity, u64)>);
+struct Behind(Vec<(Entity, u64, u64)>);
 
 /// Scripted machines that missed time and whose script decides what to
 /// make of it: each machine's voxel and the seconds it missed. The
@@ -135,7 +135,7 @@ fn note_behind(
         .saturating_mul(u64::from(TICKS_PER_SECOND));
     let missed = time.ticks.saturating_sub(until).min(max);
     if missed > 0 {
-        behind.0.push((add.entity, missed));
+        behind.0.push((add.entity, missed, time.ticks - missed));
     }
 }
 
@@ -169,7 +169,7 @@ fn catch_up(
     if behind.0.is_empty() {
         return;
     }
-    for (chunk_entity, missed) in std::mem::take(&mut behind.0) {
+    for (chunk_entity, missed, first_tick) in std::mem::take(&mut behind.0) {
         let Ok((chunk, _, children)) = chunks.get(chunk_entity) else {
             continue;
         };
@@ -219,6 +219,7 @@ fn catch_up(
                     energy: energy.as_deref_mut(),
                     burner,
                     speed: speed.copied().unwrap_or_default(),
+                    first_tick,
                 },
                 &mut rng.0,
             );
@@ -266,6 +267,8 @@ pub struct Alone<'a> {
     pub burner: Option<(&'a Burns, &'a mut Burning)>,
     /// How fast it runs its recipes and burns its fuel.
     pub speed: MachineSpeed,
+    /// Clock phase at the start of the missed interval.
+    pub first_tick: u64,
 }
 
 /// How many network ticks it takes for all a machine does by the clock to
@@ -280,7 +283,7 @@ const _: () = assert!(ROUND.is_multiple_of(TICKS_PER_SECOND));
 /// Runs a machine alone for `ticks` network ticks, as it would have run
 /// loaded: each tick, a generator fills its buffer, a machine that burns
 /// fuel burns it ([`burn`]), a machine that uses energy pays for the
-/// tick, and a recipe machine runs its recipe ([`step`]). A recipe that
+/// tick, and a recipe machine runs its recipe ([`run_work`]). A recipe that
 /// can't go on is tried again only once its energy has changed, the one
 /// thing that could let it, and a machine that hasn't changed for a
 /// [`ROUND`] is done: so one that's run out of anything costs little
@@ -299,6 +302,7 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
         energy,
         burner,
         speed,
+        first_tick,
     } = parts;
     let mut holdings = Holdings {
         slots: slots.as_deref().cloned(),
@@ -333,14 +337,15 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
         }
         (last, worked) = (now, false);
         ran += 1;
-        let work = speed.ticks(tick);
+        let work = speed.ticks(first_tick.wrapping_add(tick));
         if let (Some(burns), Some(burning), Some(slots), Some(buffer)) = (
             burns,
             burning.as_deref_mut(),
             &mut holdings.slots,
             &mut holdings.energy,
         ) {
-            for _ in 0..work {
+            let burns_now = if recipe.is_some() { work.min(1) } else { work };
+            for _ in 0..burns_now {
                 worked |= burn(
                     content,
                     burns,
@@ -350,8 +355,6 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
                     demand(content, recipe.as_ref()),
                 ) > 0;
             }
-            holdings.heat = Some(burning.available_heat(buffer.stored));
-            holdings.queued_heat = Holdings::available_fuel(content, burns, slots, burning);
         }
         if let Some(buffer) = &mut holdings.energy {
             if buffer.generate > 0 && buffer.room() > 0 {
@@ -369,13 +372,20 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
             holdings.heat,
         );
         if let Some(progress) = &mut recipe
-            && (stuck != Some(stored) || !stops)
+            && (stuck != Some(stored) || !stops || (burns.is_some() && work > 1))
         {
             if work == 0 {
                 continue;
             }
             let before = progress.clone();
-            let running = (0..work).all(|_| step(content, progress, &mut holdings, rng));
+            let running = run_work(
+                content,
+                progress,
+                &mut holdings,
+                burns.zip(burning.as_deref_mut()),
+                work,
+                rng,
+            ) > 0;
             let went_on = running || !holdings.finished.is_empty() || *progress != before;
             // Only `run_recipes` reports what finished; kept, it'd grow
             // and be copied with every recipe.

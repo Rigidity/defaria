@@ -66,7 +66,10 @@ pub(super) fn plugin(app: &mut App) {
                 // After the systems that edit voxels on their own, so each
                 // run queues the same hooks on the same tick.
                 .after(crate::fluid::run_flow)
-                .after(FluidSystems),
+                .after(FluidSystems)
+                // A hook can change machine speeds. A tick's power request,
+                // burning and recipes must all see the same speed.
+                .after(crate::recipe::RecipeSystems),
         )
         .add_systems(
             FixedUpdate,

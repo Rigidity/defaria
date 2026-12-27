@@ -597,7 +597,7 @@ fn catch_up(app: &mut App, missed: u64) {
         Duration::ZERO,
     ));
     app.update();
-    let now = 10_000;
+    let now = 10_000 + app.world().resource::<NetworkClock>().ticks + missed;
     app.world_mut()
         .resource_mut::<defaria_core::day::WorldTime>()
         .ticks = now;
@@ -756,7 +756,7 @@ fn a_slow_furnace_doesnt_blink() {
     stays(&mut app, true);
     // Waiting for power long enough darkens it, including on skipped ticks.
     app.world_mut().get_mut::<EnergyBuffer>(e).unwrap().stored = 0;
-    ticks(&mut app, 60);
+    ticks(&mut app, 14);
     stays(&mut app, false);
 }
 
@@ -833,9 +833,9 @@ fn a_slowed_machine_catches_up_at_its_speed() {
         )
     };
     let mut loaded = start();
-    ticks(&mut loaded, 200);
+    ticks(&mut loaded, 201);
     let mut away = start();
-    catch_up(&mut away, 200);
+    catch_up(&mut away, 201);
     for (at, id) in smelters.into_iter().chain([(boiler, "test:boiler")]) {
         assert_eq!(result(&away, at), result(&loaded, at), "{id}");
     }

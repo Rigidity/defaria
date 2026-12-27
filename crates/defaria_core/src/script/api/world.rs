@@ -600,6 +600,21 @@ pub fn state_table(lua: &Lua, values: &[(String, String)]) -> mlua::Result<Table
     Ok(table)
 }
 
+fn stats_table(
+    lua: &Lua,
+    hardness: f32,
+    weight: f32,
+    stats: &std::collections::BTreeMap<String, f32>,
+) -> mlua::Result<Table> {
+    let table = lua.create_table()?;
+    table.raw_set("hardness", hardness)?;
+    table.raw_set("weight", weight)?;
+    for (name, value) in stats {
+        table.raw_set(name.as_str(), *value)?;
+    }
+    Ok(table)
+}
+
 /// `world.block_def(id)`: a block's id, name, properties, script and its
 /// default state's stats, or nil.
 fn block_def(lua: &Lua, content: &Content, id: &str) -> mlua::Result<Value> {
@@ -608,7 +623,8 @@ fn block_def(lua: &Lua, content: &Content, id: &str) -> mlua::Result<Value> {
     };
     let table = lua.create_table()?;
     table.raw_set("id", block.id.as_str())?;
-    table.raw_set("name", content.state(block.default_state()).name.as_str())?;
+    let state = content.state(block.default_state());
+    table.raw_set("name", state.name.as_str())?;
     let properties = lua.create_table()?;
     for property in &block.properties {
         properties.raw_set(
@@ -618,14 +634,10 @@ fn block_def(lua: &Lua, content: &Content, id: &str) -> mlua::Result<Value> {
     }
     table.raw_set("properties", properties)?;
     table.raw_set("script", block.script.as_deref())?;
-    let state = content.state(block.default_state());
-    let stats = lua.create_table()?;
-    stats.raw_set("hardness", state.hardness)?;
-    stats.raw_set("weight", state.weight)?;
-    for (name, value) in &state.stats {
-        stats.raw_set(name.as_str(), *value)?;
-    }
-    table.raw_set("stats", stats)?;
+    table.raw_set(
+        "stats",
+        stats_table(lua, state.hardness, state.weight, &state.stats)?,
+    )?;
     Ok(Value::Table(table))
 }
 
@@ -697,13 +709,10 @@ fn material_def(lua: &Lua, content: &Content, id: &str) -> mlua::Result<Value> {
         "tags",
         lua.create_sequence_from(material.tags.iter().map(String::as_str))?,
     )?;
-    let stats = lua.create_table()?;
-    stats.raw_set("hardness", material.hardness)?;
-    stats.raw_set("weight", material.weight)?;
-    for (name, value) in &material.stats {
-        stats.raw_set(name.as_str(), *value)?;
-    }
-    table.raw_set("stats", stats)?;
+    table.raw_set(
+        "stats",
+        stats_table(lua, material.hardness, material.weight, &material.stats)?,
+    )?;
     Ok(Value::Table(table))
 }
 

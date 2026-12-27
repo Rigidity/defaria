@@ -27,35 +27,47 @@ pub const STEADY_TICKS: u8 = 10;
 pub struct Lit {
     /// Whether it has enough power to be lit while it has work.
     enough: bool,
-    /// From 0 to [`STEADY_TICKS`].
-    level: u8,
+    /// Thousandths of a network tick, up to half a second.
+    level: i32,
 }
 
 impl Default for Lit {
     fn default() -> Self {
         Self {
             enough: true,
-            level: STEADY_TICKS,
+            level: Self::FULL,
         }
     }
 }
 
 impl Lit {
+    const FULL: i32 = STEADY_TICKS as i32 * 1000;
+
     /// A network tick with something to do, which the machine ran on or
     /// waited through for energy. Returns whether it's lit now, given
     /// whether it `was`: one that's dark isn't lit by a tick it waits.
     pub fn tick(&mut self, ran: bool, was: bool) -> bool {
-        self.level = if ran {
-            (self.level + 1).min(STEADY_TICKS)
-        } else {
-            self.level.saturating_sub(1)
-        };
+        self.work(u32::from(ran), 1, default(), was)
+    }
+
+    /// Count work actually done against work requested. At higher speeds
+    /// normalize by the rate so a power cut still takes half a second.
+    pub fn work(
+        &mut self,
+        done: u32,
+        ticks: u32,
+        speed: defaria_core::machine::MachineSpeed,
+        was: bool,
+    ) -> bool {
+        let balance = f64::from(done) * 2.0 - f64::from(ticks);
+        let change = (1000.0 * balance / speed.factor().max(1.0)).round() as i32;
+        self.level = (self.level + change).clamp(0, Self::FULL);
         match self.level {
             0 => self.enough = false,
-            STEADY_TICKS => self.enough = true,
+            Self::FULL => self.enough = true,
             _ => {}
         }
-        self.enough && (ran || was)
+        self.enough && (done > 0 || was)
     }
 
     /// Whether it has enough power to be lit while it has work, as when

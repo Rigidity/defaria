@@ -399,6 +399,7 @@ impl Loose {
             tanks: self.tanks.as_mut(),
             burner: burns.zip(self.burning.as_mut()),
             speed: default(),
+            first_tick: 0,
         }
     }
 

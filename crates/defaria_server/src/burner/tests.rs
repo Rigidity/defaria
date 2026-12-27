@@ -850,3 +850,28 @@ fn an_impossible_payment_does_not_light_more_fuel() {
     assert_eq!(h.fuel(), 3);
     assert_eq!(h.burning.pending, 0);
 }
+
+#[test]
+fn a_fast_hearth_can_burn_between_payments_even_with_a_one_step_buffer() {
+    let mut hearth = Held::new("hearth");
+    hearth.energy.capacity = 25;
+    hearth.put("input", ore(), 1);
+    hearth.put("fuel", kindling(), 4);
+    let mut progress = RecipeProgress::new(state("hearth"), content()).unwrap();
+    run_alone(
+        content(),
+        41,
+        Alone {
+            progress: Some(&mut progress),
+            slots: Some(&mut hearth.slots),
+            energy: Some(&mut hearth.energy),
+            burner: Some((&hearth.burns, &mut hearth.burning)),
+            speed: MachineSpeed::of(2.0).unwrap(),
+            ..default()
+        },
+        &mut 0,
+    );
+    assert_eq!(hearth.slots.group("output").unwrap().total(), 1);
+    assert_eq!(hearth.fuel(), 0);
+    assert_eq!(hearth.energy.stored, 0);
+}

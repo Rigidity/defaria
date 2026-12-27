@@ -1154,3 +1154,74 @@ fn a_recipe_leaves_a_crate_with_things_in_it() {
     input.slots[1] = Some(empty);
     assert_eq!(run(&mut holdings), (vec![Some(full), None], 1));
 }
+
+#[test]
+fn changing_speed_mid_recipe_keeps_payments_and_requests_in_step() {
+    let mut app = app();
+    let at = IVec3::new(2, 4, 4);
+    set(&mut app, vec![(at, block("electric_furnace"))]);
+    let e = entity(&app, at);
+    app.world_mut()
+        .get_mut::<Slots>(e)
+        .unwrap()
+        .group_mut("input")
+        .unwrap()
+        .insert(fixture(), ItemStack::new(ore(STONE, IRON), 1));
+    let rate = |app: &mut App, factor| {
+        app.world_mut()
+            .entity_mut(e)
+            .insert(MachineSpeed::of(factor).unwrap());
+    };
+    let paid = |app: &App| 10_000 - app.world().get::<EnergyBuffer>(e).unwrap().stored;
+    let need = |app: &App| app.world().get::<EnergyNeed>(e).unwrap().0;
+    let progress = |app: &App| app.world().get::<RecipeProgress>(e).unwrap().ticks;
+    app.world_mut().get_mut::<EnergyBuffer>(e).unwrap().stored = 10_000;
+    rate(&mut app, 0.25);
+    ticks(&mut app, 40);
+    assert_eq!((progress(&app), paid(&app)), (10, 250));
+    rate(&mut app, 0.0);
+    ticks(&mut app, 1);
+    assert_eq!(need(&app), 0);
+    ticks(&mut app, 19);
+    assert_eq!((progress(&app), paid(&app)), (10, 250));
+    rate(&mut app, 1.5);
+    ticks(&mut app, 1);
+    assert_eq!(need(&app), paid(&app) - 250);
+    ticks(&mut app, 47);
+    assert_eq!(paid(&app), 2000);
+    let slots = app.world().get::<Slots>(e).unwrap();
+    assert_eq!(slots.group("output").unwrap().total(), 1);
+}
+
+#[test]
+fn a_boosted_furnace_reports_partial_work_and_lights_by_its_power_share() {
+    let mut app = app();
+    let at = IVec3::new(2, 4, 4);
+    set(&mut app, vec![(at, block("electric_furnace"))]);
+    let e = entity(&app, at);
+    app.world_mut()
+        .entity_mut(e)
+        .insert(MachineSpeed::of(1.5).unwrap());
+    app.world_mut()
+        .get_mut::<Slots>(e)
+        .unwrap()
+        .group_mut("input")
+        .unwrap()
+        .insert(fixture(), ItemStack::new(ore(STONE, IRON), 8));
+    let active = |app: &App| app.world().get::<MachineActive>(e).unwrap().0;
+    for tick in 0..180 {
+        // Start at 500 W (one payment every tick), then 300 W of 750 W.
+        let joules = if tick < 40 { 25 } else { 15 };
+        app.world_mut().get_mut::<EnergyBuffer>(e).unwrap().stored += joules;
+        ticks(&mut app, 1);
+        if tick < 40 {
+            assert_eq!(
+                app.world().get::<RecipeProgress>(e).unwrap().status,
+                RecipeStatus::Running
+            );
+            assert!(active(&app));
+        } else if tick >= 120 {
+            assert!(!active(&app));
+        }
+    }
+}
