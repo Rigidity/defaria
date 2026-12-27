@@ -67,13 +67,14 @@ use crate::{
 use defaria_core::{
     content::{BlockState, Content, Direction, Machine},
     game_mode::item_for_block,
-    inventory::ItemStack,
+    inventory::{Inventory, ItemStack},
     looked_at::power_role,
     machine::{
         Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks, exchange::input_groups,
     },
     net::{ClientMessage, MachineContents, ServerMessage, Transfer},
     network::TICKS_PER_SECOND,
+    player::LocalPlayer,
     recipe::{RecipeProgress, RecipeStatus},
     settings::Action,
 };
@@ -789,6 +790,7 @@ pub fn show_slots(
     content: Res<Content>,
     screen: Option<Single<&MachineScreen>>,
     machines: Query<&Slots>,
+    player: Option<Single<&Inventory, With<LocalPlayer>>>,
     mut slots: Query<(&MachineSlot, &mut ItemSlot)>,
 ) {
     let Some(held) = screen.and_then(|screen| machines.get(screen.machine).ok()) else {
@@ -815,9 +817,21 @@ pub fn show_slots(
             number: stack.and_then(|stack| slot_number(&content, stack)),
             packed: stack.and_then(|stack| stack.data.packed.clone()),
             missing: stack.and_then(|stack| stack.data.missing_name()),
+            note: stack.zip(player.as_ref()).and_then(|(stack, inventory)| {
+                (inventory.room_for(&content, stack) == 0)
+                    .then(|| cant_carry(&content, inventory, stack))
+            }),
             ..default()
         });
     }
+}
+
+/// Why a click takes none of `stack` out.
+fn cant_carry(content: &Content, inventory: &Inventory, stack: &ItemStack) -> String {
+    let weight = stack.weight_each(content).ceil();
+    let room = inventory.spare_weight(content).unwrap_or(0.0).floor();
+    let one = if stack.count == 1 { "it" } else { "one" };
+    format!("Too heavy to take: {one} weighs {weight}, and you can carry {room} more")
 }
 
 pub fn show_tanks(
@@ -1067,7 +1081,7 @@ pub fn click_player_entry(
 
 #[cfg(test)]
 mod tests {
-    use defaria_core::content::BlockState;
+    use defaria_core::{block_entity::BlockEntityPart, content::BlockState};
 
     use super::*;
     use crate::ship_screen::ShipScreen;
@@ -1084,6 +1098,37 @@ mod tests {
         }
         app.update();
         app.world().get_entity(screen).is_ok()
+    }
+
+    /// A slot whose item is too heavy to take says so, until there's room.
+    #[test]
+    fn whats_too_heavy_to_take_says_why() {
+        let content = defaria_core::content::fixture();
+        let state = content.default_state("fixture:crate").unwrap();
+        let stack = |id, count| ItemStack::new(content.default_item(id).unwrap(), count);
+        let mut held = Slots::new(state, content).unwrap();
+        held.0[0].slots[0] = Some(stack("fixture:stone", 3));
+        let mut app = App::new();
+        app.insert_resource(content.clone())
+            .add_systems(Update, show_slots);
+        let machine = app.world_mut().spawn(held).id();
+        app.world_mut().spawn(MachineScreen {
+            pos: IVec3::ZERO,
+            state,
+            machine,
+        });
+        let at = MachineSlot { group: 0, index: 0 };
+        let slot = app.world_mut().spawn((at, ItemSlot::default())).id();
+        let each = stack("fixture:stone", 1).weight(content);
+        for (room, says) in [(each * 0.5, true), (each * 1.5, false)] {
+            let inventory = Inventory::new().with_max_weight(room);
+            let player = app.world_mut().spawn((inventory, LocalPlayer)).id();
+            app.update();
+            let note = app.world().get::<ItemSlot>(slot).unwrap().note.clone();
+            assert_eq!(note.is_some(), says, "{note:?}");
+            assert!(note.is_none_or(|note| note.starts_with("Too heavy to take: one weighs ")));
+            app.world_mut().despawn(player);
+        }
     }
 
     /// A screen closes when its machine (or ship) goes and when the player

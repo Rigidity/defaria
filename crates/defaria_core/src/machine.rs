@@ -12,7 +12,7 @@ pub mod sides;
 
 pub use parts::{
     Burning, EnergyBuffer, MAX_STATUS, MachineActive, MachineStatus, PausedFire, SLOT_SIZE,
-    SlotGroup, Slots, Tank, Tanks,
+    SlotGroup, Slots, Tank, Tanks, too_deep,
 };
 
 /// Whether `machine` has a screen: slots, tanks or recipes. Its energy

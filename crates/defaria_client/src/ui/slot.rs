@@ -76,6 +76,9 @@ pub struct ItemSlot {
     /// For an item no loaded mod defines, its name as it was saved
     /// ([`ItemData::missing_name`]).
     pub missing: Option<String>,
+    /// A last line for the tooltip: why it can't go where a click would put
+    /// it.
+    pub note: Option<String>,
 }
 
 /// What a fluid container in a slot holds, to show.
@@ -448,6 +451,9 @@ fn show_slot_items(
             for line in contents_lines(&content, &packed.about, KINDS_LISTED) {
                 text = format!("{text}\n{line}");
             }
+        }
+        if let Some(note) = &slot.note {
+            text = format!("{text}\n{note}");
         }
         if !own && tooltip.0 != text {
             tooltip.0 = text;

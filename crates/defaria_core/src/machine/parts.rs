@@ -538,6 +538,12 @@ pub struct SlotGroup {
     pub loaded: bool,
 }
 
+/// Whether `stack` is more containers deep than the `nesting` of a slot
+/// group ([`SlotGroup::nesting`]) lets in.
+pub fn too_deep(content: &Content, stack: &ItemStack, nesting: u32) -> bool {
+    packed::levels(content, stack) > nesting
+}
+
 impl SlotGroup {
     fn of(spec: &SlotGroupSpec) -> Self {
         Self {
@@ -552,7 +558,7 @@ impl SlotGroup {
     /// How many of `stack`'s item one of its slots holds: none of what's
     /// too many containers deep, or holds something it can't take.
     pub fn slot_size(&self, content: &Content, stack: &ItemStack) -> u32 {
-        if packed::levels(content, stack) > self.nesting || (stack.is_loaded() && !self.loaded) {
+        if too_deep(content, stack, self.nesting) || (stack.is_loaded() && !self.loaded) {
             return 0;
         }
         Self::capacity(content, stack, self.size)
