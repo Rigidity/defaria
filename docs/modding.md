@@ -1764,7 +1764,8 @@ drops: [
   one no item is is an error. When it's the block's own item that takes a
   tool, a survival player who looks at the block without that tool in hand
   is told so under its name: "Only kept with an axe", or "a better axe" with
-  one in hand that isn't of its level.
+  one in hand that isn't of its level. Listed for several kinds of tool, it
+  names the first.
 
 `drops: []` gives nothing. What a block drops goes into the miner's
 inventory, all of it or, if it's too heavy to carry, none, and the

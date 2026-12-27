@@ -681,7 +681,9 @@ features, each where its block's `support` lets it stand.
 
 The generator's version stays: it makes the same land, and a world made
 before gets the stones and sticks in what hasn't been changed or saved, so
-nobody in one is left without a first tool. Mixing covers' seeds better
+nobody in one is left without a first tool. (One from before biomes placed
+features, generator 5, gets the stones alone; dead bushes and leaves still
+give it sticks.) Mixing covers' seeds better
 (2026-12-27), so that a biome's second cover doesn't lie a fixed way from
 the planet's first, moved the stones and dead bushes of unsaved land too:
 lone blocks, which leave no seam.

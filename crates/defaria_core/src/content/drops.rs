@@ -291,11 +291,15 @@ impl Content {
         let drops = self.state(state).drops.as_ref()?;
         drops.iter().find(|drop| drop.tool.is_some())?;
         let own = crate::game_mode::item_for_block(self, state)?;
-        let mut own = drops.iter().filter(|drop| drop.output.item == own);
+        let own = drops.iter().filter(|drop| drop.output.item == own);
         if own.clone().any(|drop| drop.comes_with(self, held)) {
             return None;
         }
-        own.next()?.tool.as_ref()
+        // Of several, one of the kind that's in hand but isn't good enough.
+        let tool = held.and_then(|item| self.tool(item));
+        let in_hand = |needs: &&BlockTool| tool.is_some_and(|tool| tool.is(&needs.kind));
+        let mut needs = own.filter_map(|drop| drop.tool.as_ref());
+        needs.clone().find(in_hand).or_else(|| needs.next())
     }
 }
 

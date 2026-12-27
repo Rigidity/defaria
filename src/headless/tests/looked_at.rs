@@ -90,7 +90,7 @@ fn a_block_says_which_tool_keeps_it() {
          fill 60 68 84 68 68 94 stone\n\
          fill 64 69 89 64 69 89 soil[soil=sand]\n\
          fill 64 70 89 64 70 89 dead_bush\n\
-         hotbar 1 none\nhotbar 2 axe\n\
+         hotbar 1 none\nhotbar 2 axe\nhotbar 3 axe[head=stone]\n\
          hold MouseLeft 1\n\
          hold Digit1 1\nwait 10",
     );
@@ -113,6 +113,8 @@ fn a_block_says_which_tool_keeps_it() {
     assert_eq!(lines(&mut app), hint, "with an axe they've run out of");
     run_more(&mut app, "give axe 1\nwait 5");
     assert_eq!(lines(&mut app), [""; 0]);
+    run_more(&mut app, "give axe[head=stone] 1\nhold Digit3 1\nwait 5");
+    assert_eq!(lines(&mut app), ["Only kept with a better axe"]);
     run_more(&mut app, "hold Digit1 1\nwait 5");
     assert_eq!(lines(&mut app), hint);
 }

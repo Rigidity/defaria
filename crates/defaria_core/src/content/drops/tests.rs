@@ -295,10 +295,14 @@ fn a_block_says_which_tool_keeps_it() {
     let both = block(&format!(
         r#"{{ item: "both", {needs} }}, {{ item: "both", chance: 0.1 }}"#
     ));
+    let either = block(&format!(
+        r#"{{ item: "either", tool: {{ kind: "axe" }} }}, {{ item: "either", {needs} }}"#
+    ));
     let content = Content::from_mods(test_mods(&[
         ("blocks/moss.json5", &moss),
         ("blocks/bush.json5", &bush),
         ("blocks/both.json5", &both),
+        ("blocks/either.json5", &either),
         ("blocks/dust.json5", &block("")),
         ("items/seed.json5", "{}"),
         (
@@ -320,6 +324,11 @@ fn a_block_says_which_tool_keeps_it() {
         assert_eq!(kept_with("test:moss", held), Some("shears"), "{held:?}");
     }
     assert_eq!(kept_with("test:moss", Some("test:shears")), None);
+    // For either of two tools, the first, or the one that's in hand.
+    assert_eq!(kept_with("test:either", None), Some("axe"));
+    let dull = kept_with("test:either", Some("test:dull_shears"));
+    assert_eq!(dull, Some("shears"));
+    assert_eq!(kept_with("test:either", Some("test:shears")), None);
     for id in ["test:bush", "test:both", "test:dust", "fixture:stone"] {
         assert_eq!(kept_with(id, None), None, "{id}");
     }
