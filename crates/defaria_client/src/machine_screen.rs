@@ -787,7 +787,9 @@ pub fn progress_text(progress: &RecipeProgress, speed: Option<MachineSpeed>) -> 
     if let Some(speed) = speed
         && speed != MachineSpeed::default()
     {
-        let percent = (progress.fraction() * 100.0).floor();
+        let percent = (u64::from(progress.ticks) * 100)
+            .checked_div(u64::from(progress.total))
+            .unwrap_or_default();
         return if speed.is_stopped() {
             format!("Paused at {percent}%")
         } else {
@@ -946,14 +948,10 @@ pub fn show_energy(
 /// machine's `speed`, whether it's paused, or that
 /// nothing is.
 pub fn burning_text(burning: &Burning, speed: MachineSpeed) -> String {
-    if speed.is_stopped() {
-        "Paused".into()
-    } else if burning.is_lit() {
-        let ticks = f64::from(burning.left) / speed.factor();
-        let seconds = (ticks / f64::from(TICKS_PER_SECOND)).ceil();
-        format!("{seconds} s\nleft")
-    } else {
-        "Out".to_owned()
+    match speed.seconds_for(burning.left) {
+        None => "Paused".into(),
+        Some(_) if !burning.is_lit() => "Out".into(),
+        Some(seconds) => format!("{seconds} s\nleft"),
     }
 }
 
@@ -1137,6 +1135,26 @@ mod tests {
             let unlit = if rate == 0.0 { "Paused" } else { "Out" };
             assert_eq!(burning_text(&Burning::default(), speed), unlit);
         }
+    }
+
+    #[test]
+    fn whole_percentages_and_seconds_stay_exact_at_fractional_speeds() {
+        let speed = MachineSpeed::of(0.7).unwrap();
+        let progress = RecipeProgress {
+            ticks: 53,
+            total: 100,
+            ..default()
+        };
+        assert_eq!(progress_text(&progress, Some(speed)), "53%");
+        assert_eq!(progress_text(&RecipeProgress::default(), Some(speed)), "0%");
+        let mut fire = Burning {
+            left: 42,
+            total: 80,
+            ..default()
+        };
+        assert_eq!(burning_text(&fire, speed), "3 s\nleft");
+        fire.left += 1;
+        assert_eq!(burning_text(&fire, speed), "4 s\nleft");
     }
 
     /// Whether `screen`, open, is still open after `messages` come in one

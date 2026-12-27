@@ -160,6 +160,13 @@ impl MachineSpeed {
         self.0 == 0
     }
 
+    /// Seconds for this many ticks of work at the current speed, rounded
+    /// up, or no estimate while stopped.
+    pub fn seconds_for(self, ticks: u32) -> Option<u64> {
+        let rate = u64::from(self.0) * u64::from(crate::network::TICKS_PER_SECOND);
+        (!self.is_stopped()).then(|| (u64::from(ticks) * u64::from(Self::USUAL)).div_ceil(rate))
+    }
+
     /// How many ticks' work it does on network tick `tick`: spread evenly,
     /// so any thousand ticks in a row add up to its speed exactly.
     pub fn ticks(self, tick: u64) -> u32 {
