@@ -174,8 +174,13 @@ numbers are the scripts' and the blocks' `stats`: `cooling` on a fluid,
 
 - *A generator's speed is how fast it burns*, so its power and its fuel
   go together and a log is worth the same shut in or not. Cooling takes
-  it to its usual speed and no further, since that's already all a copper
-  wire carries.
+  it up to its usual 1 kW output.
+- *Extra cooling spends stored power.* An electric furnace smelts an
+  ingot in 6 seconds at 1 kW (#649), or 4 seconds at 1.5 kW when cooled
+  to 150%. Both use 6 kJ. Its 10 kJ buffer can cover the difference for
+  about 20 seconds. Copper carries 4 kW, but the furnace takes only 1 kW
+  across all its connections. Extra generators cannot sustain the boost.
+  The trial leaves both limits alone and calls this out in the hint.
 - *All six sides are looked at every 2 seconds* as well as when a
   neighbour changes, because flowing fluid is no neighbour's change to a
   script.
@@ -198,7 +203,7 @@ that any machine turns on in its definition, with each planet's air as
 data, told when fluid beside it changes; #483 has the plan. If it isn't,
 the script and the stats go, and nothing in the engine knows.
 
-## A script sets its machine's speed, and the line under the crosshair says why (2026-12-23)
+## A script sets its machine's speed (2026-12-23)
 
 **Context.** How well a machine works can depend on where it stands
 (#483), which is a script's to judge. A script could stop a generator of

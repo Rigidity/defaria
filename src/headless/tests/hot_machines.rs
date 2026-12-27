@@ -4,7 +4,7 @@
 //! over it (`scripts/solar_panel.luau`).
 
 use bevy::prelude::*;
-use defaria_client::looked_at::LookedAtText;
+use defaria_client::looked_at::{Line, LookedAtPanel};
 use defaria_core::{
     machine::{Burning, EnergyBuffer, MachineSpeed, MachineStatus, Slots},
     recipe::RecipeProgress,
@@ -37,12 +37,29 @@ fn speed(app: &App) -> (f64, String) {
     (speed.factor() * 100.0, status.0)
 }
 
-/// What the line under the crosshair says.
+/// Check the script's message in the same panel as the power diagnostics.
+/// Give the server its quarter second between updates of the same block.
 fn looked_at(app: &mut App) -> String {
-    let mut lines = app
-        .world_mut()
-        .query_filtered::<&Text, With<LookedAtText>>();
-    lines.single(app.world()).unwrap().0.clone()
+    run_more(app, "wait 20");
+    let expected = part::<MachineStatus>(app, AT).0;
+    let world = app.world_mut();
+    let panel = world
+        .query::<&LookedAtPanel>()
+        .single(world)
+        .unwrap()
+        .shows
+        .as_ref()
+        .unwrap();
+    if !expected.is_empty() {
+        assert!(
+            panel
+                .lines
+                .iter()
+                .any(|line| matches!(line, Line::Status(text, _) if *text == expected)),
+            "{panel:?}"
+        );
+    }
+    expected
 }
 
 fn too_hot(percent: u32) -> (f64, String) {
@@ -64,7 +81,8 @@ fn closed_sides_slow_a_furnace() {
     // Conduits on two sides, the ground and one machine: still enough.
     run_more(
         &mut app,
-        "fill 40 120 39 40 120 39 wire\n\
+        "fill 40 119 39 40 119 39 stone\n\
+         fill 40 120 39 40 120 39 wire\n\
          fill 40 121 40 40 121 40 tube\n\
          fill 40 119 40 40 119 40 stone\n\
          fill 41 120 40 41 120 40 combustion_generator\n\
@@ -130,7 +148,7 @@ fn fluid_cools_better_than_air() {
     assert_eq!(speed(&app), too_hot(75));
     // A second side of water: 150%, and a third no more.
     run_more(&mut app, "fill 40 121 40 40 121 40 water\nwait 150");
-    assert_eq!(speed(&app), (150.0, "Well cooled: 150%".into()));
+    assert_eq!(speed(&app), (150.0, "Up to 150% with stored power".into()));
     run_more(&mut app, "fill 40 120 41 40 120 41 water\nwait 150");
     assert_eq!(speed(&app).0, 150.0);
 
@@ -157,8 +175,8 @@ fn fluid_cools_better_than_air() {
 #[test]
 fn an_ingot_costs_the_same_at_any_speed() {
     let mut app = game();
-    // How far a furnace gets with a lump, 6 kJ over 240 ticks, in 6
-    // seconds: 120 ticks at its usual speed.
+    // How far a furnace gets with a lump, 6 kJ over 120 ticks, in 3
+    // seconds: 60 ticks at its usual speed.
     let mut smelt = |around: &str| {
         run_more(
             &mut app,
@@ -174,28 +192,28 @@ fn an_ingot_costs_the_same_at_any_speed() {
         buffer.stored = buffer.capacity;
         run_more(
             &mut app,
-            "put 40 120 40 input 1 ore_lump[metal=iron]\nwait 360",
+            "put 40 120 40 input 1 ore_lump[metal=iron]\nwait 180",
         );
         let progress: RecipeProgress = part(&app, AT);
         let energy: EnergyBuffer = part(&app, AT);
         assert_eq!(
             energy.capacity - energy.stored,
-            u64::from(progress.ticks) * 25
+            u64::from(progress.ticks) * 50
         );
         progress.ticks
     };
     for (around, ticks) in [
-        ("", 120),
-        ("fill 38 118 38 42 122 42 stone\n", 30),
+        ("", 60),
+        ("fill 38 118 38 42 122 42 stone\n", 15),
         (
             "fill 39 118 38 41 119 42 stone\n\
              fill 38 120 39 39 120 41 stone\n\
              fill 41 120 39 42 120 41 stone\n",
-            90,
+            45,
         ),
         (
             "fill 37 117 37 43 123 43 stone\nfill 38 118 38 42 122 42 water\n",
-            180,
+            90,
         ),
     ] {
         let ran = smelt(around);
@@ -323,4 +341,61 @@ fn a_panel_makes_less_in_rain_and_at_night_and_says_why() {
     run_more(&mut app, "time set midnight\nweather rain 1 600\nwait 10");
     let says = looked_at(&mut app);
     assert!(says.starts_with("Night: "), "{says}");
+}
+
+/// Three electric furnaces with independent wires, and a fuel furnace.
+/// Extra generation cannot bypass a furnace's input rate. A charged one
+/// can spend the energy it saved while idle, then settles at that rate.
+#[test]
+fn cooling_changes_throughput_within_the_power_available() {
+    let mut app = game();
+    run_more(&mut app, "fill 34 118 36 52 119 42 stone\nwait 2");
+    for x in [36, 40, 44] {
+        run_more(
+            &mut app,
+            &format!(
+                "fill {x} 120 37 {x} 120 37 combustion_generator\n\
+             fill {x} 120 38 {x} 120 39 wire\n\
+             fill {x} 120 40 {x} 120 40 electric_furnace\nwait 3"
+            ),
+        );
+    }
+    run_more(
+        &mut app,
+        "fill 39 120 40 39 120 40 stone\n\
+         fill 41 120 40 41 120 40 stone\n\
+         fill 40 121 40 40 121 40 stone\n\
+         fill 44 119 40 44 119 40 water\n\
+         fill 45 120 38 45 120 38 combustion_generator\n\
+         fill 48 120 40 48 120 40 furnace\nwait 5\n\
+         put 36 120 37 fuel 4 coal\n\
+         put 40 120 37 fuel 4 coal\n\
+         put 44 120 37 fuel 4 coal\n\
+         put 45 120 38 fuel 4 coal\nwait 660",
+    );
+    let at = |x| IVec3::new(x, 120, 40);
+    for (x, factor) in [(36, 1.0), (40, 0.5), (44, 1.5)] {
+        let buffer: EnergyBuffer = part(&app, at(x));
+        assert_eq!((buffer.max_in, buffer.stored), (1000, 10_000));
+        assert_eq!(part::<MachineSpeed>(&app, at(x)).factor(), factor);
+    }
+    run_more(
+        &mut app,
+        "put 36 120 40 input 8 ore_lump[metal=iron]\n\
+         put 40 120 40 input 8 ore_lump[metal=iron]\n\
+         put 44 120 40 input 8 ore_lump[metal=iron]\n\
+         put 48 120 40 fuel 4 coal\n\
+         put 48 120 40 input 8 ore_lump[metal=iron]\nwait 750",
+    );
+    let ingots = |app: &App| {
+        [36, 40, 44, 48].map(|x| part::<Slots>(app, at(x)).group("output").unwrap().total())
+    };
+    assert_eq!(ingots(&app), [2, 1, 3, 1]);
+    // At 24.5 seconds the boosted furnace has spent its buffer. Over
+    // the next twelve seconds, even two generators add only two ingots.
+    run_more(&mut app, "wait 720");
+    assert_eq!(ingots(&app), [4, 2, 5, 2]);
+    assert!(part::<EnergyBuffer>(&app, at(44)).stored < 100);
+    run_more(&mut app, "wait 720");
+    assert_eq!(ingots(&app), [6, 3, 7, 3]);
 }

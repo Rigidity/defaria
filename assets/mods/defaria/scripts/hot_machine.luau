@@ -67,7 +67,9 @@ local function look(m)
 	if percent < USUAL then
 		m:set_status(`Too hot: {percent}%. Open a side or add water`)
 	elseif percent > USUAL then
-		m:set_status(`Well cooled: {percent}%`)
+		-- The furnace can draw only its usual power from the line.
+		-- Extra work spends what it stored while idle.
+		m:set_status(`Up to {percent}% with stored power`)
 	else
 		m:set_status(nil)
 	end

@@ -33,7 +33,7 @@
   made_of: "iron",
   weight: 4,
   category: "machines",
-  // The percentage of its usual speed that fluid around it takes it to.
+  // Cooling can spend the buffer faster than the 1 kW input refills it.
   stats: { top_speed: 150 },
   script: "hot_machine",
   machine: {

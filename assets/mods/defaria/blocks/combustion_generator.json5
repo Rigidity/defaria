@@ -6,8 +6,7 @@
 // It glows while it burns, and waits (keeping what's burning) while its
 // buffer is full. It runs hot: with its sides closed in it burns slower
 // (scripts/hot_machine.luau), making less power from the same fuel for
-// longer. Cooling takes it no further than its usual speed, which makes
-// all that its wire carries.
+// longer. Cooling takes it up to its usual 1 kW output.
 {
   name: "Combustion Generator",
   properties: {

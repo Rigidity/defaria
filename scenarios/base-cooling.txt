@@ -2,8 +2,8 @@
 # floor under open sky, a combustion generator and two electric furnaces
 # side by side: looking at the one in the middle says what being shut in
 # costs it. A furnace walled in with stone is slower still, and its
-# screen says so. One with water under it and over it runs faster than
-# usual. Then a solar panel, in the rain, at night, and under a block,
+# screen says so. One with water underneath can spend stored power to
+# go faster, then hits its input limit. Then a solar panel, in the rain, at night, and under a block,
 # says why it's weak.
 # Run: cargo headless scenarios/base-cooling.txt
 camera 32.5 48 38.5 0 -15                                 # south of them, looking north
@@ -22,21 +22,20 @@ fill 33 46 34 33 46 34 electric_furnace[facing=south]
 fill 25 46 33 27 47 34 stone
 fill 26 46 33 26 46 33 wire
 fill 26 46 34 26 46 34 electric_furnace[facing=south]
-# On water, with more in a basin over it, and its own generator.
+# On water, with its own generator. Start it empty to see its input limit.
 fill 37 44 34 38 44 34 stone
 fill 37 45 34 38 45 34 water
 fill 37 46 33 38 46 33 wire
 fill 37 46 34 37 46 34 electric_furnace[facing=south]
 fill 38 46 34 38 46 34 combustion_generator[facing=south]
-fill 36 47 33 39 47 35 stone
-fill 37 47 34 38 47 34 water
 wait 2
-put 32 46 34 fuel 16 log
-put 38 46 34 fuel 16 log
-put 31 46 34 input 16 ore_lump[metal=iron]
-put 33 46 34 input 16 ore_lump[metal=iron]
-put 37 46 34 input 16 ore_lump[metal=iron]
-wait 150                                                  # they look round every 2 seconds
+put 32 46 34 fuel 4 coal
+put 38 46 34 fuel 4 coal
+put 31 46 34 input 8 ore_lump[metal=iron]
+put 33 46 34 input 8 ore_lump[metal=iron]
+put 37 46 34 input 8 ore_lump[metal=iron]
+put 26 46 34 input 2 ore_lump[metal=iron]
+wait 180                                                  # see the power limit as well as cooling
 screenshot target/scenarios/base-cooling/0-all.png
 wait 1
 camera 32.5 46.5 36.5 0 0                                 # at the generator in the middle
@@ -44,7 +43,8 @@ wait 5
 screenshot target/scenarios/base-cooling/1-shut-in.png
 wait 1
 camera 37.5 46.5 36.5 0 0                                 # at the furnace in the water
-wait 5
+wait 24
+network 37 46 33
 screenshot target/scenarios/base-cooling/2-watered.png
 wait 1
 camera 26.5 46.5 36.5 0 0                                 # at the walled in furnace
@@ -75,6 +75,6 @@ wait 1
 time set noon
 fill 32 47 26 32 47 26 stone
 camera 32.5 46.5 28.5 0 0                                 # level with the panel, under the stone
-wait 10
+wait 30
 screenshot target/scenarios/base-cooling/6-covered.png
 wait 1
