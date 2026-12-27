@@ -66,6 +66,13 @@ impl Reach {
         }
     }
 
+    /// Whether it reaches nothing but the voxel it's from, as in rock, or
+    /// not even that, where nothing's loaded.
+    pub fn is_shut_in(&self) -> bool {
+        let reached = self.detours.iter().filter(|&&d| d != UNREACHED);
+        reached.take(2).count() < 2
+    }
+
     /// The detour at world voxel `pos`, in [`PARTS`]: [`UNREACHED`]
     /// outside the box.
     #[cfg(test)]

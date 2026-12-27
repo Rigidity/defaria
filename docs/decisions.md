@@ -1148,9 +1148,9 @@ or around a corner jumped by up to two levels each time it crossed into
 the next. Now that changes evenly, but every step is another spread, so
 they run on a task (on the compute pool, from copies of the chunks'
 blocks and fluid): what one frame starts the next one shows, with the
-light itself drawn where it is. A light that's new, changed its levels or
-jumped, or that a chunk changed around, is waited for in the frame, so
-nothing it should light is dark for one.
+light itself drawn where it is. A light that's new, changed its levels,
+jumped or came out of rock, or that a chunk changed around, is waited for
+in the frame, so nothing it should light is dark for one.
 
 **What's wrong with it.** Every chunk change near a light (water
 flowing, say) spreads it again within the frame, and while any light
@@ -1158,7 +1158,11 @@ moves every light's box is uploaded each frame, so many lights near
 flowing water still cost. A light still changes all at once in rare
 places: passing within a block of the corner of a lone block or a gap
 that's open only diagonally, what's behind it gets up to a level more or
-less, a few under water. The detour is one a voxel, so the edge of a
+less, a few under water. And what's under water dims and brightens a
+little, by up to half a level, once a block as a light moves level with
+the surface: of the ways into the water it takes the dearest, since
+taking the cheapest, or the mean, jumps by a level or more where one
+opens or shuts. The detour is one a voxel, so the edge of a
 shadow is as blocky as block light's, smoothed only across a face. Faces
 turned away from a light get none of it, unlike block light, which
 lights every face of a voxel it reaches. Lights past the nearest

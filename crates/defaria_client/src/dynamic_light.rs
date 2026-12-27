@@ -265,7 +265,8 @@ impl Kept {
     /// Until then a light is drawn where it is now with the reach of where
     /// it was, which nobody sees after a step. It's waited for where they
     /// would: a light that's new, brighter or [`MOVED`] too far would show
-    /// dark edges, and one beside a block that changed would leave what
+    /// dark edges, one coming out of rock (its player flying through it)
+    /// would light nothing, and one beside a block that changed would leave what
     /// that uncovered dark for a frame. All of them are new when the content
     /// (so the light rules) changed.
     fn refresh(
@@ -310,7 +311,10 @@ impl Kept {
                 }
                 Some(kept) => {
                     let moved = (at - kept.basis.at).as_vec3().length() / PARTS as f32;
-                    let now = changed || kept.basis.levels != levels || moved > MOVED;
+                    let now = changed
+                        || kept.basis.levels != levels
+                        || moved > MOVED
+                        || kept.reach.is_shut_in();
                     (Some(kept), now)
                 }
                 None => (None, true),
@@ -967,6 +971,28 @@ mod tests {
                 assert_eq!(reach.at(pos), 0, "at {pos} from {x}");
             }
         }
+    }
+
+    /// A light that comes out of rock lights what's there at once.
+    #[test]
+    fn a_light_coming_out_of_rock_is_lit_at_once() {
+        let (mut app, light) = lit_app(&[IVec3::ZERO], 14.0, Vec3::new(4.5, 8.5, 8.5));
+        let stone = defaria_core::content::block("stone");
+        let chunk = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(IVec3::ZERO))
+            .unwrap();
+        app.world_mut()
+            .get_mut::<Chunk>(chunk)
+            .unwrap()
+            .set(4, 8, 8, stone);
+        app.update();
+        let beside = IVec3::new(6, 8, 8);
+        assert_eq!(first_reach(&app).at(beside), UNREACHED, "in the rock");
+        put(&mut app, light, Vec3::new(5.1, 8.5, 8.5));
+        app.update();
+        assert_eq!(first_reach(&app).at(beside), 0);
     }
 
     /// A light that goes from one place to another with nothing loaded
