@@ -340,13 +340,26 @@ fn a_furnace_says_why_it_waits() {
         assert_eq!(
             says(furnace(status, Some(held_back()), gets(330, 1000))),
             [
-                "Short of power",
+                "Working slowly: short of power",
                 "Held back by Iron Wire, 6 blocks west",
                 "Progress: 1 of 4 s",
                 "Gets: 330 W of 1 kW",
             ]
         );
     }
+    let none = says(furnace(
+        RecipeStatus::NoEnergy,
+        Some(held_back()),
+        gets(0, 1000),
+    ));
+    assert_eq!(none[0], "No power");
+    // A lamp has no work to slow down.
+    let lamp = machine(MachineDoing {
+        power: gets(5, 20),
+        line: Some(held_back()),
+        ..default()
+    });
+    assert_eq!(words("powered_lamp", lamp)[0], "Short of power");
     let why = |line, power| says(furnace(RecipeStatus::NoEnergy, Some(line), power))[1].clone();
     let too_little = PowerLine {
         state: LineState::Short,
@@ -453,7 +466,7 @@ fn what_a_script_says_comes_first() {
     };
     doing.status = Some(MachineStatus("Too hot".into()));
     let said = words("electric_furnace", of);
-    assert_eq!(said[..2], ["Too hot", "Short of power"]);
+    assert_eq!(said[..2], ["Too hot", "Working slowly: short of power"]);
 }
 
 /// A machine that burns fuel says how much is left; tanks say what's in

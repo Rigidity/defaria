@@ -381,7 +381,13 @@ fn machine_lines(
     }
     if let Some(line) = of.line.as_ref().filter(|_| uses) {
         if short {
-            lines.push(status("Short of power", theme.made_first));
+            // It may look dark and still be working, so say if it is.
+            let says = match (power.got, &of.progress) {
+                (0, _) => "No power",
+                (_, Some(_)) => "Working slowly: short of power",
+                (_, None) => "Short of power",
+            };
+            lines.push(status(says, theme.made_first));
         }
         match power.supply {
             Supply::TooSlow => {
