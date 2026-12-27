@@ -1,0 +1,5 @@
+// A stick on the ground: the grain of its wood's bark, in the colours the
+// stick has in hand (birch's own bark is as white as bone).
+{
+  layers: [{ image: "{wood}_log_side", material: "#wood" }],
+}

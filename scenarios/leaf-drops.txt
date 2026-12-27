@@ -1,0 +1,55 @@
+# What leaves give, in survival. Looked at with nothing in hand, they say
+# they're only kept with an axe; broken by hand, they give a stick or a
+# sapling at most; cut with an axe, themselves. Then an oak is grown and
+# felled: its logs are kept, and its crown falls without leaving leaves.
+# Run: cargo headless scenarios/leaf-drops.txt
+camera 65.5 102.6 68.5 0 0
+settle
+fill 55 100 50 76 100 70 soil[turf=grass]   # a lawn in the air
+fill 55 101 50 76 125 70 air
+fill 61 101 65 70 104 65 leaves             # a hedge
+fill 65 101 55 65 101 55 sapling            # an oak to be, behind it
+random-ticks 512                            # so the sapling starts to grow
+hotbar 1 none
+hold MouseLeft 1                            # lock the cursor
+wait 30
+random-ticks 1
+time set noon                               # over a day and a quarter on, it's grown
+time set 11:00
+time set noon
+wait 60
+hold KeyC 1                                 # survival
+wait 20
+screenshot target/scenarios/leaf-drops/0-by-hand.png
+wait 1
+hold MouseLeft 60                           # clear some by hand
+mouse 60 0
+wait 1
+hold MouseLeft 60
+mouse -120 0
+wait 1
+hold MouseLeft 60
+wait 5
+inspect Inventory
+give axe[head=stone] 1
+hotbar 2 axe[head=stone]
+hold Digit2 1
+camera 62.5 102.6 68.5 0 0
+wait 20
+screenshot target/scenarios/leaf-drops/1-axe-in-hand.png
+wait 1
+hold MouseLeft 60                           # and with the axe
+wait 5
+inspect Inventory
+camera 65.5 102.6 57.5 0 -5                 # at the oak's trunk
+wait 20
+screenshot target/scenarios/leaf-drops/2-oak.png
+wait 1
+hold MouseLeft 240                          # fell it
+wait 5
+inspect Inventory
+camera 65.5 103.6 63.5 0 -10
+wait 4200                                   # its crown falls in about a minute
+screenshot target/scenarios/leaf-drops/3-crown-gone.png
+wait 1
+inspect DroppedItem

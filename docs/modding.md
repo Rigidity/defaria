@@ -1739,11 +1739,11 @@ Mining a block in survival gives its own item, unless it lists
 in the states a `when` matches.
 
 ```json5
-// blocks/leaves.json5 (in part): themselves, and a stick of their wood
-// one time in ten.
+// blocks/leaves.json5 (in part): themselves when cut with an axe, and a
+// stick of their wood one time in twenty.
 drops: [
-  { item: "leaves", properties: { wood: "{wood}" } },
-  { item: "stick", properties: { wood: "{wood}" }, chance: 0.1 },
+  { item: "leaves", properties: { wood: "{wood}" }, tool: { kind: "axe" } },
+  { item: "stick", properties: { wood: "{wood}" }, chance: 0.05 },
 ],
 ```
 
@@ -1761,7 +1761,9 @@ drops: [
   more (default 0): a comb of honey for a knife, ice whole for a fine
   enough pickaxe. Left out, it drops however the block breaks. It says
   only what's given: what tool the block needs is its own `tool`. Naming
-  one no item is is an error.
+  one no item is is an error. When it's the block's own item that takes a
+  tool, a survival player who looks at the block without that tool in hand
+  is told so under its name: "Only kept with an axe".
 
 `drops: []` gives nothing. What a block drops goes into the miner's
 inventory, all of it or, if it's too heavy to carry, none, and the

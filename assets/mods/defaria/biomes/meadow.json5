@@ -6,6 +6,8 @@
   features: [
     // A daisy on one column of the top in about a hundred.
     { feature: "daisy", placement: { type: "surface", chance: 0.01 } },
+    // Loose sticks for first tools' handles, as common as loose stones.
+    { feature: "loose_oak_stick", placement: { type: "surface", chance: 0.01 } },
     {
       feature: [
         { feature: "oak", from: -0.25, to: 0.4 },

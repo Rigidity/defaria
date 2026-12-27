@@ -76,6 +76,16 @@ pub struct BlockDrop {
     pub tool: Option<BlockTool>,
 }
 
+impl BlockDrop {
+    /// Whether breaking the block with `held` in hand can give it.
+    fn comes_with(&self, content: &Content, held: Option<ItemState>) -> bool {
+        self.tool.as_ref().is_none_or(|needs| {
+            let tool = held.and_then(|item| content.tool(item));
+            tool.is_some_and(|tool| tool.works(needs))
+        })
+    }
+}
+
 /// Why an item output names no state of its item.
 pub(super) enum StateMiss {
     /// It names a property the item hasn't got.
@@ -249,14 +259,10 @@ impl Content {
         held: Option<ItemState>,
         rng: &mut u64,
     ) -> Vec<(ItemState, u32)> {
-        let tool = held.and_then(|item| self.tool(item));
         let mut out: Vec<(ItemState, u32)> = Vec::new();
         match &self.state(state).drops {
             Some(drops) => {
-                let got = drops.iter().filter(|drop| {
-                    (drop.tool.as_ref())
-                        .is_none_or(|needs| tool.is_some_and(|tool| tool.works(needs)))
-                });
+                let got = drops.iter().filter(|drop| drop.comes_with(self, held));
                 for drop in got.map(|drop| &drop.output) {
                     let count = drop.roll(rng);
                     if count == 0 {
@@ -275,6 +281,19 @@ impl Content {
             }
         }
         out
+    }
+
+    /// The tool that breaking `state` takes to give the block itself, if
+    /// `held` isn't one: leaves that only an axe keeps. `None` if it gives
+    /// itself anyway, or never does.
+    pub fn kept_with(&self, state: BlockState, held: Option<ItemState>) -> Option<&BlockTool> {
+        let own = crate::game_mode::item_for_block(self, state)?;
+        let drops = self.state(state).drops.as_ref()?;
+        let mut own = drops.iter().filter(|drop| drop.output.item == own);
+        if own.clone().any(|drop| drop.comes_with(self, held)) {
+            return None;
+        }
+        own.next()?.tool.as_ref()
     }
 }
 

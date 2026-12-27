@@ -78,6 +78,44 @@ fn what_the_player_looks_at_is_named() {
     assert_eq!(shown(&mut app), None);
 }
 
+/// A block only an axe keeps says so in survival, until one the player has
+/// is in hand.
+#[test]
+fn a_block_says_which_tool_keeps_it() {
+    let mut app = test_game(Script::parse("camera 64.5 70.5 92.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 60 66 84 68 74 92 air\n\
+         fill 64 69 89 64 69 89 soil[soil=sand]\n\
+         fill 64 70 89 64 70 89 dead_bush\n\
+         hotbar 1 none\nhotbar 2 axe\n\
+         hold MouseLeft 1\n\
+         hold Digit1 1\nwait 10",
+    );
+    let lines = |app: &mut App| {
+        let bush = shown(app).unwrap();
+        assert_eq!(bush.name, "Dead Bush");
+        let lines = bush.lines.into_iter();
+        lines
+            .map(|line| match line {
+                Line::Status(text, _) => text,
+                line => panic!("{line:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let hint = ["Only kept with an axe"];
+    assert_eq!(lines(&mut app), [""; 0], "in creative");
+    run_more(&mut app, "hold KeyC 1\nwait 5");
+    assert_eq!(lines(&mut app), hint);
+    run_more(&mut app, "hold Digit2 1\nwait 5");
+    assert_eq!(lines(&mut app), hint, "with an axe they've run out of");
+    run_more(&mut app, "give axe 1\nwait 5");
+    assert_eq!(lines(&mut app), [""; 0]);
+    run_more(&mut app, "hold Digit1 1\nwait 5");
+    assert_eq!(lines(&mut app), hint);
+}
+
 /// The panel is under the notices, so one coming doesn't cover it.
 #[test]
 fn the_panel_is_under_the_notices() {

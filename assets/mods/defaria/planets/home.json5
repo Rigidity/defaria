@@ -164,9 +164,10 @@
     // Tufts of grass on one column of the top in about twelve, in every
     // biome. Each biome grows its own trees and flowers (biomes/).
     { feature: "tuft", placement: { type: "surface", chance: 0.08 } },
-    // Loose stones for a player's first tools, on any ground: about five
-    // in each 16 by 16. And dead bushes, for sticks, on the shores.
-    { feature: "loose_stone", placement: { type: "surface", chance: 0.02 } },
+    // Loose stones for a player's first tools, on any ground: two or three
+    // in each 16 by 16. Each biome scatters as many loose sticks of its own
+    // wood. And dead bushes, for more sticks, on the shores.
+    { feature: "loose_stone", placement: { type: "surface", chance: 0.01 } },
     { feature: "dead_bush", placement: { type: "surface", chance: 0.06 } },
   ],
   // Two placeholder biomes, picked by how warm the land is: meadows of

@@ -1,0 +1,34 @@
+# Loose sticks lying on the ground as loose stones do: scattered over the
+# land near the start, then one of each wood on a lawn beside a loose
+# stone, and one picked up by hand, which gives an ordinary stick.
+# Run: cargo headless scenarios/loose-sticks.txt
+camera 48.5 42 60.5 45 -35       # the land near the start, sticks and stones scattered on it
+wait 5
+settle
+screenshot target/scenarios/loose-sticks/0-land.png
+wait 1
+fill 60 100 60 70 100 70 soil[turf=grass]   # a lawn in the air
+fill 63 101 64 63 101 64 loose_stick[wood=oak]
+fill 64 101 64 64 101 64 loose_stick[wood=birch]
+fill 65 101 64 65 101 64 loose_stick[wood=spruce]
+fill 66 101 64 66 101 64 loose_stone
+hotbar 1 none
+camera 65 102.6 66.6 0 -42
+wait 2
+hold MouseLeft 1                 # lock the cursor
+wait 1
+hold KeyC 1                      # survival
+wait 40
+screenshot target/scenarios/loose-sticks/1-close-up.png
+wait 1
+camera 64.5 102.6 65.8 0 -52     # at the birch one, by hand
+wait 2
+screenshot target/scenarios/loose-sticks/2-aimed-at.png
+wait 1
+hold MouseLeft 5
+wait 20
+screenshot target/scenarios/loose-sticks/3-picked-up.png
+wait 1
+hold KeyE 1
+wait 20
+screenshot target/scenarios/loose-sticks/4-inventory.png

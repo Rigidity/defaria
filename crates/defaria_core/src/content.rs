@@ -2227,7 +2227,7 @@ mod tests {
     /// and with those, a furnace and every metal's tools.
     #[test]
     fn a_new_player_can_make_their_first_tools() {
-        use crate::{game_mode::item_for_block, mining::hit_rule};
+        use crate::mining::hit_rule;
         let content = Content::load(MODS_DIR);
         let planet = content.planet().unwrap();
         let biomes = &planet.biomes.as_ref().unwrap().list;
@@ -2244,14 +2244,15 @@ mod tests {
         let mut have = std::collections::BTreeSet::new();
         loop {
             let before = have.len();
+            // Bare hands, and one of each kind of thing they have.
+            let held: Vec<_> = std::iter::once(None)
+                .chain(have.iter().copied().map(Some))
+                .collect();
             for &block in &land {
-                let mut held = std::iter::once(None).chain(have.iter().copied().map(Some));
-                if !held.any(|item| hit_rule(&content, block, item).is_ok()) {
-                    continue;
-                }
-                match &content.state(block).drops {
-                    Some(drops) => have.extend(drops.iter().map(|drop| drop.output.item)),
-                    None => have.extend(item_for_block(&content, block)),
+                for &held in &held {
+                    if hit_rule(&content, block, held).is_ok() {
+                        have.extend(could_give(&content, block, held));
+                    }
                 }
             }
             let furnace = content.default_item("defaria:furnace").unwrap();
@@ -2272,6 +2273,11 @@ mod tests {
                 break;
             }
         }
+        // And, with leaves kept only by an axe, what's made of them.
+        for id in ["torch", "bedroll"] {
+            let item = content.default_item(&format!("defaria:{id}")).unwrap();
+            assert!(have.contains(&item), "no {id}");
+        }
         for kind in ["pickaxe", "axe", "shovel"] {
             for head in ["stone", "copper", "iron", "gold"] {
                 let id = format!("defaria:{kind}");
@@ -2286,6 +2292,75 @@ mod tests {
         }
     }
 
+    /// Leaves are kept only when cut with an axe in hand, a chainsaw being
+    /// one: neither by hand or with another tool, nor when a felled tree's
+    /// crown falls (nothing in hand).
+    #[test]
+    fn leaves_are_kept_only_with_an_axe() {
+        let content = Content::load(MODS_DIR);
+        for wood in ["oak", "birch", "spruce"] {
+            let wood = format!("defaria:{wood}");
+            let leaves = content.block("defaria:leaves").unwrap();
+            let state = leaves.state(&[("wood", &wood)]).unwrap();
+            let own = content.item("defaria:leaves").unwrap();
+            let own = own.state(&[("wood", &wood)]).unwrap();
+            let gives = |held: Option<&str>| {
+                let held = held.map(|id| content.default_item(id).unwrap());
+                could_give(&content, state, held).contains(&own)
+            };
+            assert!(gives(Some("defaria:axe")) && gives(Some("defaria:chainsaw")));
+            for held in [None, Some("defaria:pickaxe"), Some("defaria:stick")] {
+                assert!(!gives(held), "{wood}: {held:?}");
+            }
+        }
+    }
+
+    /// What breaking `block` with `held` in hand gives, now and then or
+    /// always.
+    fn could_give(content: &Content, block: BlockState, held: Option<ItemState>) -> Vec<ItemState> {
+        let mut rng = 0;
+        (0..500)
+            .flat_map(|_| content.roll_drops_with(block, held, &mut rng))
+            .map(|(item, _)| item)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// What lies loose on each biome's own ground is enough for the rock
+    /// tools, with no trees or shores near.
+    #[test]
+    fn every_biomes_loose_bits_make_the_rock_tools() {
+        use crate::mining::hit_rule;
+        let content = Content::load(MODS_DIR);
+        let planet = content.planet().unwrap();
+        for (i, biome) in planet.biomes.as_ref().unwrap().list.iter().enumerate() {
+            let top = biome.ground.top;
+            let mut have = Vec::new();
+            for cover in planet.covers.iter().chain(&biome.features.covers) {
+                let lies_here = cover.per_thousand > 0 && cover.on.contains(&top);
+                if !lies_here || hit_rule(&content, cover.block, None).is_err() {
+                    continue;
+                }
+                have.extend(could_give(&content, cover.block, None));
+            }
+            for recipe in ["rock_pickaxe", "rock_axe", "rock_shovel"] {
+                let id = format!("defaria:{recipe}[");
+                let makes = (content.recipes_of(&["hand".to_owned()]))
+                    .filter(|recipe| recipe.id.starts_with(&id))
+                    .any(|recipe| {
+                        recipe.inputs.iter().all(|input| match input {
+                            RecipeInput::Item { items, .. } => {
+                                items.iter().any(|item| have.contains(item))
+                            }
+                            _ => false,
+                        })
+                    });
+                assert!(makes, "no {recipe} from the ground of biome {i}");
+            }
+        }
+    }
+
     /// Every block of the base game needs the tool its material says: wood
     /// an axe, soil a shovel, rock, ore and metal a pickaxe, and what's cut
     /// from one the same. Only what's weak, listed here, breaks by hand.
@@ -2295,7 +2370,7 @@ mod tests {
         let ids = |ids: &'static str| ids.split_whitespace().collect::<Vec<_>>();
         let axe = ids("log planks crate");
         let hand = ids(
-            "leaves tuft dead_bush loose_stone fern bluebell daisy tulip mushroom sapling glass \
+            "leaves tuft dead_bush loose_stone loose_stick fern bluebell daisy tulip mushroom sapling glass \
              stained_glass thatch torch bedroll lamp red_lamp green_lamp blue_lamp powered_lamp",
         );
         let mut seen = 0;

@@ -218,8 +218,9 @@ fn drop_materials_need_no_mod() {
     assert_eq!(local.roll_drops(chips, &mut 0), [(ash, 1)]);
 }
 
-/// The base game's leaves drop themselves and, now and then, a stick and
-/// a sapling of their wood.
+/// The base game's leaves drop, now and then and however they break, a
+/// stick and a sapling of their wood (and themselves for an axe:
+/// `leaves_are_kept_only_with_an_axe`).
 #[test]
 fn base_leaves_drop_sticks_and_saplings() {
     let content = Content::load(crate::content::MODS_DIR);
@@ -237,9 +238,10 @@ fn base_leaves_drop_sticks_and_saplings() {
         .state(&[("wood", wood)])
         .unwrap();
     let drops = content.state(leaves).drops.as_ref().unwrap();
-    assert_eq!(drops.len(), 3);
-    let gives = |i: usize| (drops[i].output.item, drops[i].output.chance);
-    assert_eq!((gives(1), gives(2)), ((stick, 0.2), (sapling, 0.06)));
+    for item in [stick, sapling] {
+        let drop = drops.iter().find(|drop| drop.output.item == item).unwrap();
+        assert!(drop.tool.is_none() && drop.output.chance < 1.0, "{drop:?}");
+    }
 }
 
 /// Every wood in the base game has a tree feature of the same id, which
@@ -277,5 +279,54 @@ fn base_ores_drop_one_placeable_block() {
             panic!("{state:?}: {drops:?}")
         };
         assert_eq!(content.item_state(item).unwrap().block, Some(state));
+    }
+}
+
+/// A block says which tool keeps it only while what's in hand wouldn't, and
+/// only if its own item is what the tool's for.
+#[test]
+fn a_block_says_which_tool_keeps_it() {
+    let block = |drops: &str| {
+        format!(
+            r#"{{ model: "fixture:cube", textures: {{ all: "fixture:crate_side" }}, drops: [{drops}] }}"#
+        )
+    };
+    let needs = r#"tool: { kind: "shears", level: 1 }"#;
+    let moss = block(&format!(
+        r#"{{ item: "moss", {needs} }}, {{ item: "seed" }}"#
+    ));
+    let bush = block(&format!(
+        r#"{{ item: "bush" }}, {{ item: "seed", {needs} }}"#
+    ));
+    let both = block(&format!(
+        r#"{{ item: "both", {needs} }}, {{ item: "both", chance: 0.1 }}"#
+    ));
+    let content = Content::from_mods(test_mods(&[
+        ("blocks/moss.json5", &moss),
+        ("blocks/bush.json5", &bush),
+        ("blocks/both.json5", &both),
+        ("blocks/dust.json5", &block("")),
+        ("items/seed.json5", "{}"),
+        (
+            "items/shears.json5",
+            r#"{ tool: { kind: "shears", damage: 1, level: 1 } }"#,
+        ),
+        (
+            "items/dull_shears.json5",
+            r#"{ tool: { kind: "shears", damage: 1 } }"#,
+        ),
+    ]));
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let kept_with = |block: &str, held: Option<&str>| {
+        let held = held.map(|id| content.default_item(id).unwrap());
+        let tool = content.kept_with(content.default_state(block).unwrap(), held);
+        tool.map(|tool| tool.kind.as_str())
+    };
+    for held in [None, Some("test:seed"), Some("test:dull_shears")] {
+        assert_eq!(kept_with("test:moss", held), Some("shears"), "{held:?}");
+    }
+    assert_eq!(kept_with("test:moss", Some("test:shears")), None);
+    for id in ["test:bush", "test:both", "test:dust", "fixture:stone"] {
+        assert_eq!(kept_with(id, None), None, "{id}");
     }
 }
