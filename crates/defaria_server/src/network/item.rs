@@ -40,8 +40,9 @@ use bevy::{
 };
 
 use super::{
-    NetworkAppExt, NetworkId, NetworkMap, NetworkState, NetworkSystems, Networks, Share, Slowest,
-    last_second::LastSecond,
+    Limits, NetworkAppExt, NetworkId, NetworkLimits, NetworkMap, NetworkState, NetworkSystems,
+    Networks, Share,
+    last_second::NetworksMoved,
     tick::{NetworkClock, NetworkTick, on_network_tick},
 };
 mod changes;
@@ -70,7 +71,6 @@ pub struct ItemNetworkPlugin;
 impl Plugin for ItemNetworkPlugin {
     fn build(&self, app: &mut App) {
         app.add_network_state::<ItemRouting>()
-            .init_resource::<ItemRates>()
             .init_resource::<ItemsSent>()
             .init_resource::<Changes>()
             .register_block_entity_part::<ItemSource>()
@@ -80,7 +80,6 @@ impl Plugin for ItemNetworkPlugin {
             .add_systems(
                 Update,
                 (
-                    measure_rates.after(NetworkSystems),
                     // While the broken tube's still on its network.
                     transit::spill_broken_tubes.before(NetworkSystems),
                     transit::record_carried.in_set(BeforeChunkSave),
@@ -123,6 +122,10 @@ pub struct ItemRouting {
     /// each second.
     pub credit: u64,
     pub cursor: Cursor,
+    /// What a machine had to send when it last looked, if nothing took it
+    /// or had room for it. Only an `output`'s: what's in a `store` may
+    /// stay there.
+    pub unwanted: Option<ItemState>,
 }
 
 /// The round-robin: the giver and taker after which the next move starts
@@ -143,28 +146,14 @@ impl NetworkState for ItemRouting {
     }
 }
 
-/// Each item network's slowest tubes, whose throughput is how many items
-/// it moves a second.
-#[derive(Resource, Debug, Default)]
-pub struct ItemRates(pub HashMap<NetworkId, Slowest>);
-
-/// Works out the item networks' rates when the networks change.
-fn measure_rates(networks: Res<Networks>, content: Res<Content>, mut rates: ResMut<ItemRates>) {
-    if !networks.is_changed() {
-        return;
-    }
-    rates.0.clear();
-    for (id, network) in networks.iter() {
-        if content.networks[network.kind()].solver == Solver::Item {
-            let slowest = Slowest::of(network, &networks, &content);
-            rates.0.insert(id, slowest);
-        }
-    }
-}
-
 /// How many items each network sent on their way over the last second.
-#[derive(Resource, Debug, Default)]
-pub struct ItemsSent(pub HashMap<NetworkId, LastSecond<u32>>);
+pub type ItemsSent = NetworksMoved<u32>;
+
+/// How many items a second a network with these `limits` sends, at most.
+pub fn item_rate(limits: &Limits) -> f32 {
+    let most = MAX_MOVES_PER_TICK * defaria_core::network::TICKS_PER_SECOND;
+    limits.throughput.min(most as f32)
+}
 
 /// A creative machine's endless supply (its block's `emits`): its slot
 /// group `slots` is kept full of `item`. Worked out from the block, so
@@ -226,10 +215,11 @@ fn move_items(
     clock: Res<NetworkClock>,
     networks: Res<Networks>,
     ports: Res<MachinePorts>,
-    rates: Res<ItemRates>,
+    limits: Res<NetworkLimits>,
     mut count: CountChanges,
     mut idle: Local<HashMap<NetworkId, (Stamp, u64)>>,
-    (mut routing, mut sent_of): (ResMut<NetworkMap<ItemRouting>>, ResMut<ItemsSent>),
+    mut routing: ResMut<NetworkMap<ItemRouting>>,
+    mut items_sent: ResMut<ItemsSent>,
     mut slots: Query<&mut Slots, Without<crate::simulation::Frozen>>,
     carried: Query<(Entity, &Carried)>,
     freed: Res<transit::Freed>,
@@ -239,7 +229,7 @@ fn move_items(
     // (So it holds only networks there are.)
     if networks.is_changed() {
         idle.clear();
-        sent_of.0.retain(|&id, _| networks.get(id).is_some());
+        items_sent.retain(&networks);
     }
     let tallies = transit::tallies(&networks, carried.iter());
     let items = || carried.iter().map(|(_, item)| item);
@@ -254,11 +244,11 @@ fn move_items(
         if content.networks[network.kind()].solver != Solver::Item || network.is_frozen() {
             continue;
         }
-        let Some(rate) = rates.0.get(&id).map(|slowest| slowest.throughput) else {
+        let Some(limits) = limits.0.get(&id) else {
             continue;
         };
         let state = routing.get_mut(id);
-        let step = clock.share((rate as f64 * 1000.0).round() as u64);
+        let step = clock.share((item_rate(limits) as f64 * 1000.0).round() as u64);
         // Saving up no more than a tick and one item, so a network that
         // waited doesn't then move a burst.
         state.credit = (state.credit + step).min(step + 1000);
@@ -300,7 +290,9 @@ fn move_items(
             &mut state.cursor,
             budget,
         );
+        state.unwanted = None;
         if moves.is_empty() {
+            state.unwanted = to_send(&groups, &endpoints);
             idle.insert(id, now);
             continue;
         }
@@ -342,7 +334,7 @@ fn move_items(
             sent += 1;
         }
         state.credit -= u64::from(sent) * 1000;
-        *sent_of.0.entry(id).or_default().on(clock.ticks) = sent;
+        *items_sent.on(id, limits, clock.ticks) = sent;
         for ((entity, index), group) in keys.into_iter().zip(groups) {
             if let Ok(mut slots) = slots.get_mut(entity)
                 && slots.0[index] != group
@@ -427,13 +419,10 @@ fn gather<'a>(
             }
         };
         let machine = content.machine(port.state);
-        let filter = port
-            .filter
-            .and_then(|filter| machine.and_then(|machine| machine.filters.get(filter)));
         endpoints.push(Endpoint {
             group,
             role: port.role,
-            filter,
+            filter: port.item_filter(content),
             machine: machine.map(|machine| (machine, index)),
             at: Some(PortAt {
                 machine: port.pos,
@@ -445,6 +434,17 @@ fn gather<'a>(
         });
     }
     (keys, groups, endpoints)
+}
+
+/// The first item in `groups` that an `output` of `endpoints` offers.
+fn to_send(groups: &[SlotGroup], endpoints: &[Endpoint]) -> Option<ItemState> {
+    (endpoints.iter())
+        .filter(|endpoint| endpoint.role == PortRole::Output)
+        .find_map(|endpoint| {
+            (groups[endpoint.group].slots.iter().flatten())
+                .map(|stack| stack.item)
+                .find(|&item| endpoint.filter.is_none_or(|filter| filter.passes(item)))
+        })
 }
 
 /// Moves up to `budget` items, one at a time, between `groups` through

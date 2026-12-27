@@ -220,16 +220,28 @@ fn a_pipe_says_what_it_carries() {
         limit: 1000,
         ..default()
     };
+    let through = FluidLine {
+        moved: 400,
+        ..empty.clone()
+    };
     assert_eq!(
         says(empty),
         ["Empty: 0 L of 3,000 L", "Flows: 0 L/s of 1,000 L/s"]
     );
+    assert_eq!(says(through), ["Flows: 400 L/s of 1,000 L/s"]);
     let lava = || "fixture:lava".to_owned();
     for (state, text) in [
         (FluidState::Stopped, "Stopped: part of it isn't loaded"),
         (FluidState::Full, "Full, and nothing takes it"),
         (FluidState::TooHot(lava()), "Lava is too hot for it"),
-        (FluidState::Refuses(lava()), "Won't take Lava with Water"),
+        (
+            FluidState::Refuses {
+                fluid: lava(),
+                holds: "fixture:water".to_owned(),
+            },
+            "Won't take Lava with Water",
+        ),
+        (FluidState::TooFar, "Part of it is too far away to run"),
         (
             FluidState::Mixed,
             "Holds two fluids, so it takes no more in",
@@ -275,6 +287,10 @@ fn a_tube_says_what_it_carries() {
         (
             ItemLineState::Stopped,
             "Stopped: part of it isn't loaded".to_owned(),
+        ),
+        (
+            ItemLineState::TooFar,
+            "Part of it is too far away to run".to_owned(),
         ),
         (at(9), format!("Stuck here: {name}")),
         (at(5), format!("Stuck 4 blocks west: {name}")),

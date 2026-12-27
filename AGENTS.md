@@ -886,7 +886,8 @@ relative path.
   machines with `emits` (`ItemSource`) keep a slot group full. Each
   solver counts what its networks moved in the last second
   (`network/last_second.rs`; `ItemsSent`, `FluidMoved`), and
-  `network/slowest.rs` is what holds a network to its rate.
+  `network/limits.rs` works out what a network's conduits allow, for all of
+  them (`NetworkLimits`).
 - `crates/defaria_core/src/game_mode.rs`: creative and survival (`GameMode` on the player,
   C switches; saved with the player, and new ones start in survival,
   but in headless runs and tests, `NewPlayerMode`): whether breaking

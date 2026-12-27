@@ -13,11 +13,13 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use super::{Connection, SendSystems};
 use crate::{
     block_entity::BlockEntities,
-    fluid_network::{FluidLimits, FluidMoved, FluidNet, temperature},
-    machine::{MachinePortRef, MachinePorts, Ports},
+    fluid_network::{FluidMoved, FluidNet, capacity, temperature},
+    machine::{MachinePorts, Ports},
     network::{
-        Carried, ItemRates, ItemsSent, NetworkClock, NetworkId, NetworkMap, Networks,
-        energy::{EnergyLimits, EnergyMoved, EnergyReport},
+        Carried, ItemRouting, ItemsSent, Network, NetworkClock, NetworkId, NetworkLimits,
+        NetworkMap, Networks,
+        energy::{EnergyMoved, EnergyReport, watts},
+        item_rate,
     },
     simulation::Frozen,
 };
@@ -87,16 +89,14 @@ struct Known<'w, 's> {
     entities: Res<'w, BlockEntities>,
     clock: Res<'w, NetworkClock>,
     networks: Res<'w, Networks>,
-    limits: Res<'w, EnergyLimits>,
-    report: Res<'w, EnergyReport>,
+    limits: Res<'w, NetworkLimits>,
+    energy_report: Res<'w, EnergyReport>,
+    fluid_moved: Res<'w, FluidMoved>,
+    fluid_nets: Res<'w, NetworkMap<FluidNet>>,
+    items_sent: Res<'w, ItemsSent>,
+    item_nets: Res<'w, NetworkMap<ItemRouting>>,
     frozen: Query<'w, 's, (), With<Frozen>>,
     ports: Res<'w, MachinePorts>,
-    pipes: (
-        Res<'w, FluidLimits>,
-        Res<'w, FluidMoved>,
-        Res<'w, NetworkMap<FluidNet>>,
-    ),
-    tubes: (Res<'w, ItemRates>, Res<'w, ItemsSent>),
     carried: Query<'w, 's, &'static Carried>,
     machines: Query<
         'w,
@@ -115,10 +115,12 @@ struct Known<'w, 's> {
 }
 
 impl Known<'_, '_> {
-    /// Whether the machine at `pos` waits, as no player's near enough for
+    /// Whether a machine on `network` waits, as no player's near enough for
     /// it to run or its chunk isn't loaded.
-    fn is_too_far(&self, pos: IVec3) -> bool {
-        (self.entities.get(pos)).is_none_or(|machine| self.frozen.contains(machine))
+    fn reaches_too_far(&self, network: &Network) -> bool {
+        network.ports().iter().any(|port| {
+            (self.entities.get(port.pos)).is_none_or(|machine| self.frozen.contains(machine))
+        })
     }
 
     /// What there is to tell of the block at `pos`, if anything.
@@ -181,12 +183,17 @@ impl Known<'_, '_> {
         if self.content.networks[network.kind()].solver != Solver::Energy {
             return None;
         }
-        let limit = self.limits.0.get(&id)?;
+        let limits = self.limits.0.get(&id)?;
         // One the solver hasn't run yet has moved nothing.
-        let did = self.report.networks.get(&id).cloned().unwrap_or_default();
+        let did = self
+            .energy_report
+            .networks
+            .get(&id)
+            .cloned()
+            .unwrap_or_default();
         Some(PowerLine {
             carried: did.carried(),
-            limit: limit.throughput.floor() as u64,
+            limit: watts(limits),
             made: did.produced(),
             needed: did.needed(),
             stored: did.stored,
@@ -196,7 +203,7 @@ impl Known<'_, '_> {
             } else if did.is_held_back() {
                 LineState::HeldBack
             } else if did.is_short() {
-                if network.ports().iter().any(|port| self.is_too_far(port.pos)) {
+                if self.reaches_too_far(network) {
                     LineState::TooFar
                 } else {
                     LineState::Short
@@ -204,7 +211,7 @@ impl Known<'_, '_> {
             } else {
                 LineState::Fine
             },
-            weakest: limit.nearest(&self.networks, pos),
+            weakest: limits.nearest_slowest(&self.networks, pos),
         })
     }
 
@@ -218,32 +225,28 @@ impl Known<'_, '_> {
         })
     }
 
-    /// The machine ports on network `id` that give what's in the machine.
-    fn giving(&self, id: NetworkId) -> impl Iterator<Item = &MachinePortRef> {
-        (self.ports.on(id).iter()).filter(|port| port.role.gives())
-    }
-
     /// How the pipes of network `id` are doing, as seen from `pos`.
     fn fluid_line(&self, id: NetworkId, pos: IVec3) -> Option<FluidLine> {
         let network = self.networks.get(id)?;
-        let (limits, moved, nets) = &self.pipes;
-        let limit = limits.0.get(&id)?;
-        // One the solver hasn't run has moved nothing.
-        let moved = (moved.0.get(&id)).map(|moved| moved.total(self.clock.ticks));
-        let moved = moved.unwrap_or_default();
+        let limits = self.limits.0.get(&id)?;
+        let moved = self.fluid_moved.total(id, limits, self.clock.ticks);
         let empty = FluidNet::default();
-        let net = nets.get(id).unwrap_or(&empty);
-        let capacity = (network.capacity() * FULL_FLUID as f64).floor() as u64;
+        let net = self.fluid_nets.get(id).unwrap_or(&empty);
+        let capacity = capacity(network);
         // The first fluid a machine on them holds that they won't take.
         let refused = || {
-            self.giving(id).find_map(|port| {
+            let mut giving = (self.ports.on(id).iter()).filter(|port| port.role.gives());
+            giving.find_map(|port| {
                 let (_, tanks, ..) = self.machines.get(port.entity?).ok()?;
                 let tank = tanks?.0.get(port.tank?)?;
                 let fluid = tank.fluid.as_ref().filter(|_| tank.amount > 0)?;
-                if !limit.stands(temperature(&self.content, fluid)) {
+                if !limits.stands(temperature(&self.content, fluid)) {
                     Some(FluidState::TooHot(fluid.clone()))
                 } else if !net.takes(fluid) {
-                    Some(FluidState::Refuses(fluid.clone()))
+                    Some(FluidState::Refuses {
+                        fluid: fluid.clone(),
+                        holds: net.held.first()?.fluid.clone(),
+                    })
                 } else {
                     None
                 }
@@ -255,59 +258,53 @@ impl Known<'_, '_> {
             FluidState::Mixed
         } else if let Some(refused) = refused() {
             refused
+        } else if moved == default() && self.reaches_too_far(network) {
+            FluidState::TooFar
         } else if net.total() > 0 && net.total() >= capacity && moved == default() {
             FluidState::Full
         } else {
             FluidState::Fine
         };
-        let most = (limit.slowest.throughput as f64 * FULL_FLUID as f64).floor() as u64;
         Some(FluidLine {
             state,
             held: net.held.clone(),
             capacity,
-            // (It may have moved more, before a slower pipe joined it.)
-            moved: moved.into.max(moved.out).min(most),
-            limit: most,
-            slowest: limit.slowest.nearest(&self.networks, pos),
+            moved: moved.into.max(moved.out),
+            limit: limits.a_second(FULL_FLUID.into()),
+            slowest: limits.nearest_slowest(&self.networks, pos),
         })
     }
 
     /// How the tubes of network `id` are doing, as seen from `pos`.
     fn item_line(&self, id: NetworkId, pos: IVec3) -> Option<ItemLine> {
         let network = self.networks.get(id)?;
-        let (rates, sent) = &self.tubes;
-        let slowest = rates.0.get(&id)?;
-        let sent = (sent.0.get(&id)).map_or(0, |sent| sent.total(self.clock.ticks));
-        let on_the_way = || (self.carried.iter()).filter(|i| self.networks.at(i.tube) == Some(id));
-        let stuck = || {
-            on_the_way()
-                .filter(|item| item.to.is_none())
-                .min_by_key(|item| (item.tube.distance_squared(pos), item.tube.to_array()))
-                .map(|item| ItemLineState::Stuck(item.stack.item, item.tube))
-        };
-        // The first item a machine on them has to send.
-        let unsent = || {
-            self.giving(id).find_map(|port| {
-                let (slots, ..) = self.machines.get(port.entity?).ok()?;
-                let group = slots?.0.get(port.slots?)?;
-                let filter = (self.content.machine(port.state))
-                    .zip(port.filter)
-                    .and_then(|(machine, filter)| machine.filters.get(filter));
-                (group.slots.iter().flatten())
-                    .find(|stack| filter.is_none_or(|filter| filter.passes(stack.item)))
-                    .map(|stack| ItemLineState::Unwanted(stack.item))
-            })
-        };
-        let idle = sent == 0 && on_the_way().next().is_none();
+        let limits = self.limits.0.get(&id)?;
+        let limit = item_rate(limits);
+        let sent = self.items_sent.total(id, limits, self.clock.ticks);
+        let on_the_way: Vec<&Carried> = (self.carried.iter())
+            .filter(|item| self.networks.at(item.tube) == Some(id))
+            .collect();
+        let stuck = (on_the_way.iter())
+            .filter(|item| item.to.is_none())
+            .min_by_key(|item| (item.tube.distance_squared(pos), item.tube.to_array()));
+        // What the solver last found no place for, while it has machines to
+        // look at.
+        let unwanted = (self.item_nets.get(id))
+            .filter(|_| !self.ports.on(id).is_empty())
+            .and_then(|routing| routing.unwanted);
         let state = if network.is_frozen() {
             ItemLineState::Stopped
+        } else if sent == 0 && self.reaches_too_far(network) {
+            ItemLineState::TooFar
+        } else if let Some(item) = stuck {
+            ItemLineState::Stuck(item.stack.item, item.tube)
+        } else if let Some(item) = unwanted.filter(|_| sent == 0 && on_the_way.is_empty()) {
+            ItemLineState::Unwanted(item)
         } else {
-            stuck()
-                .or_else(|| unsent().filter(|_| idle))
-                .unwrap_or_default()
+            ItemLineState::Fine
         };
         // In an order that stays the same as they come and go.
-        let mut items: Vec<(ItemState, u32)> = on_the_way()
+        let mut items: Vec<(ItemState, u32)> = (on_the_way.iter())
             .map(|item| (item.stack.item, item.stack.count))
             .collect();
         items.sort_by_key(|(item, _)| item.0);
@@ -316,9 +313,10 @@ impl Known<'_, '_> {
             state,
             items,
             more_kinds,
-            sent,
-            limit: slowest.throughput,
-            slowest: slowest.nearest(&self.networks, pos),
+            // (One it saved up for while it waited may make it one more.)
+            sent: sent.min(limit.ceil() as u32),
+            limit,
+            slowest: limits.nearest_slowest(&self.networks, pos),
         })
     }
 }

@@ -9,8 +9,8 @@ use crate::{
     fluid::FluidPlugin,
     machine::MachinePlugin,
     network::{
-        NetworkChanged, NetworkClock, NetworkCorePlugin, NetworkId, NetworkMap, NetworkState,
-        Networks, RememberedConduits, Share, energy::EnergyPlugin,
+        NetworkChanged, NetworkClock, NetworkCorePlugin, NetworkId, NetworkLimits, NetworkMap,
+        NetworkState, Networks, RememberedConduits, Share, energy::EnergyPlugin,
     },
     streaming::ChunkLoader,
     testing::{HOME, settle, world_app},
@@ -1378,10 +1378,10 @@ fn fluid_limits_follow_the_networks() {
     };
     let known = |app: &App| {
         app.world()
-            .resource::<FluidLimits>()
+            .resource::<NetworkLimits>()
             .0
             .get(&id)
-            .map(|limits| limits.slowest.throughput)
+            .map(|limits| limits.throughput)
     };
     assert_eq!(known(&app), Some(throughput("fixture:iron")));
     // Copper, keeping the sides they join.
@@ -1463,10 +1463,10 @@ fn fluid_limits_follow_a_change_of_max_temperature() {
     let id = app.world().resource::<Networks>().at(pipes[0]).unwrap();
     let known = |app: &App| {
         app.world()
-            .resource::<FluidLimits>()
+            .resource::<NetworkLimits>()
             .0
             .get(&id)
-            .map(|limits| (limits.slowest.throughput, limits.max_temperature))
+            .map(|limits| (limits.throughput, limits.max_temperature))
     };
     assert_eq!(known(&app), Some((1.0, Some(2000.0))));
     set(&mut app, &[(pipes[0], cool), (pipes[1], cool)]);

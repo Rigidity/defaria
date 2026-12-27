@@ -60,8 +60,10 @@ the slowest, which is true whether or not more is wanted. What stops them
 is worked out only when a player looks (`FluidState`, `ItemLineState`): pipes
 that are full with nothing taking it, hold two fluids, or are joined to a
 machine with a fluid they don't take or can't stand; and tubes with an item
-that has nowhere to go, or joined to a machine with something to send that
-nothing takes.
+that has nowhere to go. What a machine has to send that nothing takes is
+what the item solver found when it last looked (`ItemRouting::unwanted`),
+so an item only just made is never named. Either says so when nothing moves
+and a machine on it is too far away to run.
 
 **What's wrong with it.** The words, which numbers show and their order are
 the engine's, as on machine screens, so a mod can't hide a machine's
@@ -70,8 +72,9 @@ secrets or name its own numbers but through its script's one line
 counted as needed, since the script never says what it wanted, so such a
 machine never says it's short. A machine on several lines tells of one,
 the one with most to do with what it goes without. Of several fluids or
-items that are stopped, only one is named. A tube slower than one item a
-second shows 0 on some seconds and 1 on others. The server answers players
+items that are stopped, only one is named. Tubes that
+carry a part of an item a second show the whole number below it on some
+seconds and the one above on others. The server answers players
 who turned the panel off too.
 
 **What should replace it.** For mods, a field of a block that hides the
@@ -3749,19 +3752,15 @@ it's only the core: a wire's is a dot, a pipe's and a tube's a grey
 cube. Deferred: an icon state per item (a straight run, say), or icons
 drawn from the item's own model.
 
-Each solver works out its networks' weakest conduit itself, when the
-networks change: energy (`find_limits`, #112), items (`measure_rates`,
-#120) and fluid (`FluidLimits`, #113), each with its own copy of the
-lookup from a position to its chunk's voxel, as do other systems that
-read voxels by position. Deferred: one helper in `network` giving a
-network's least of a conduit attribute (throughput, `max_temperature`),
-kept per network until the networks change, for all three, and one
-shared voxel lookup. Any change to the networks also has each of those,
-and the index of machine ports (`index_ports`, #114), work out every
-network again, however few changed: a lookup per conduit or port in the
-loaded world per change. Deferred too: a set of the networks each
-change touched (from its `NetworkChanged` messages and the voxels it
-changed), so each refresh redoes only those.
+What a network's conduits allow (`NetworkLimits`: its throughput, its
+slowest conduits and its `max_temperature`) is worked out once for all
+three solvers. But any change to the networks has it, and the index of
+machine ports (`index_ports`, #114), worked out again for every network,
+however few changed: a lookup per conduit or port in the loaded world per
+change. Deferred: a set of the networks each change touched (from its
+`NetworkChanged` messages and the voxels it changed), so each refresh
+redoes only those. Systems that read voxels by position each have their
+own lookup from a position to its chunk's voxel. Deferred too: one shared.
 
 **What should replace it.** If searches get slow, keep a spanning
 forest (a dynamic connectivity structure) so most breaks are found

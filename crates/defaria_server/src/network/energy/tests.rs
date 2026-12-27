@@ -428,7 +428,11 @@ fn a_generator_lights_lamps_and_charges_a_battery() {
     assert!(!energy.is_short());
     // Its wires are all alike, so none of them is the weakest.
     let id = app.world().resource::<Networks>().at(v(6, 4, 4)).unwrap();
-    assert!(app.world().resource::<EnergyLimits>().0[&id].at.is_empty());
+    assert!(
+        app.world().resource::<NetworkLimits>().0[&id]
+            .slowest
+            .is_empty()
+    );
     assert_eq!(
         (moved(&app, GENERATOR).given, moved(&app, BATTERY).got),
         (1000, 960)
@@ -471,8 +475,8 @@ fn a_thin_wire_limits_the_whole_network() {
     assert_eq!((energy.carried(), energy.needed()), (170, 200));
     assert!(energy.is_short() && energy.is_held_back());
     let id = app.world().resource::<Networks>().at(v(3, 4, 4)).unwrap();
-    let limits = app.world().resource::<EnergyLimits>();
-    assert_eq!(limits.0[&id].at, [v(7, 4, 4)]);
+    let limits = app.world().resource::<NetworkLimits>();
+    assert_eq!(limits.0[&id].slowest, [v(7, 4, 4)]);
     assert!(!moved(&app, v(3, 5, 4)).is_short());
     let last = moved(&app, v(12, 5, 4));
     assert!(last.is_short() && last.got < 20, "{last:?}");

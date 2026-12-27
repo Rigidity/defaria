@@ -343,6 +343,7 @@ fn routing_state_merges_and_splits() {
     let mut a = ItemRouting {
         credit: 500,
         cursor: Cursor { giver: 1, taker: 2 },
+        ..default()
     };
     a.merge(ItemRouting {
         credit: 750,
@@ -555,7 +556,7 @@ fn fills_two_crates(frame: &str, rate: u64) {
         .at(source - IVec3::Y)
         .unwrap();
     assert_eq!(
-        app.world().resource::<ItemRates>().0[&id].throughput,
+        app.world().resource::<NetworkLimits>().0[&id].throughput,
         rate as f32
     );
     // Start counting after a tick with both crates on the network. Until

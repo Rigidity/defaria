@@ -188,9 +188,12 @@ pub enum FluidState {
     /// A machine on them holds this fluid, by its id, which is too hot for
     /// them.
     TooHot(String),
-    /// A machine on them holds this fluid, by its id, which they don't
-    /// take, as they hold another.
-    Refuses(String),
+    /// A machine on them holds this `fluid`, by its id, which they don't
+    /// take while they hold another.
+    Refuses { fluid: String, holds: String },
+    /// Nothing moves, and a machine on them is too far from any player to
+    /// run, or in land that isn't loaded.
+    TooFar,
     /// They're full, and nothing takes it from them.
     Full,
 }
@@ -219,6 +222,9 @@ pub enum ItemLineState {
     Fine,
     /// They reach into land that isn't loaded, so nothing moves in them.
     Stopped,
+    /// Nothing's sent, and a machine on them is too far from any player to
+    /// run, or in land that isn't loaded.
+    TooFar,
     /// An item in them has nowhere to go: which, and in which tube.
     Stuck(ItemState, IVec3),
     /// A machine on them has this item to send, and nothing takes it or

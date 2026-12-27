@@ -515,14 +515,30 @@ fn why_short(content: &Content, theme: &UiTheme, from: IVec3, line: &PowerLine) 
 
 /// Which wire holds a line back, and where it is from `from`.
 fn weak_link(content: &Content, theme: &UiTheme, from: IVec3, line: &PowerLine) -> Option<Line> {
-    let (at, state) = line.weakest?;
-    let text = if at == from {
-        "This is its weakest part".to_owned()
-    } else {
-        let name = &content.state(state).name;
-        format!("Held back by {name}, {}", way(at - from))
-    };
+    let text = part(
+        content,
+        from,
+        line.weakest?,
+        "This is its weakest part",
+        "Held back by",
+    );
     Some(Line::Status(text, theme.missing))
+}
+
+/// Names a part of a network, looking from `from`: as `this` if it's the
+/// one there, or what it is and where, after `other`.
+fn part(
+    content: &Content,
+    from: IVec3,
+    (at, state): (IVec3, BlockState),
+    this: &str,
+    other: &str,
+) -> String {
+    if at == from {
+        return this.to_owned();
+    }
+    let name = &content.state(state).name;
+    format!("{other} {name}, {}", way(at - from))
 }
 
 /// How a power line is doing, looking at the wire at `pos`.
@@ -544,8 +560,7 @@ fn wire_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &PowerLine) 
         }
         LineState::TooFar => {
             lines.push(Line::Status("Not enough power".into(), theme.made_first));
-            let text = "Part of it is too far away to run";
-            lines.push(Line::Status(text.into(), theme.made_first));
+            lines.push(too_far(theme));
         }
     }
     let carries = (line.carried, line.limit);
@@ -569,6 +584,11 @@ fn stopped(theme: &UiTheme) -> Line {
     Line::Status("Stopped: part of it isn't loaded".into(), theme.text_dim)
 }
 
+/// What one with a machine on it that's too far away to run says.
+fn too_far(theme: &UiTheme) -> Line {
+    Line::Status("Part of it is too far away to run".into(), theme.made_first)
+}
+
 /// Which part of a network that carries all it can is the slowest, looking
 /// at the one at `pos`: what to change for it to carry more.
 fn slowest_part(
@@ -577,13 +597,13 @@ fn slowest_part(
     pos: IVec3,
     slowest: Option<(IVec3, BlockState)>,
 ) -> Option<Line> {
-    let (at, state) = slowest?;
-    let text = if at == pos {
-        "This is its slowest part".to_owned()
-    } else {
-        let name = &content.state(state).name;
-        format!("Slowest part: {name}, {}", way(at - pos))
-    };
+    let text = part(
+        content,
+        pos,
+        slowest?,
+        "This is its slowest part",
+        "Slowest part:",
+    );
     Some(Line::Status(text, theme.text_dim))
 }
 
@@ -596,10 +616,15 @@ fn pipe_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &FluidLine) 
         FluidState::Stopped => Some(stopped(theme)),
         FluidState::Mixed => Some(wrong("Holds two fluids, so it takes no more in".to_owned())),
         FluidState::TooHot(hot) => Some(wrong(format!("{} is too hot for it", fluid(hot)))),
-        FluidState::Refuses(other) => Some(wrong(match line.held.first() {
-            Some(held) => format!("Won't take {} with {}", fluid(other), fluid(&held.fluid)),
-            None => format!("Won't take {}", fluid(other)),
-        })),
+        FluidState::Refuses {
+            fluid: other,
+            holds,
+        } => Some(wrong(format!(
+            "Won't take {} with {}",
+            fluid(other),
+            fluid(holds)
+        ))),
+        FluidState::TooFar => Some(too_far(theme)),
         FluidState::Full => Some(wrong("Full, and nothing takes it".to_owned())),
     };
     let mut lines = Vec::from_iter(state);
@@ -611,7 +636,8 @@ fn pipe_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &FluidLine) 
             bright_fluid_color(content, content.default_state(&held.fluid)),
         ));
     }
-    if line.held.is_empty() {
+    // (Nothing's left in pipes that something takes it all from at once.)
+    if line.held.is_empty() && line.moved == 0 {
         let holds = (0, line.capacity);
         let color = bright_fluid_color(content, None);
         lines.push(Line::out_of("Empty", holds, format_fluid, color));
@@ -632,6 +658,7 @@ fn tube_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &ItemLine) -
     match line.state {
         ItemLineState::Fine => {}
         ItemLineState::Stopped => lines.push(stopped(theme)),
+        ItemLineState::TooFar => lines.push(too_far(theme)),
         ItemLineState::Stuck(item, at) => {
             let name = name(item);
             let text = if at == pos {

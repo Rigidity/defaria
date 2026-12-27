@@ -203,6 +203,18 @@ fn a_line_says_what_holds_it_back() {
     assert_eq!((line.state, line.limit), (LineState::Fine, 1000));
 }
 
+/// Stops the machine at `pos`, as when no player's near enough for it to
+/// run, and runs the rest for a while.
+fn freeze(app: &mut App, pos: IVec3) {
+    let entity = app.world().resource::<BlockEntities>().get(pos).unwrap();
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(Frozen { since: 0 });
+    for _ in 0..200 {
+        app.update();
+    }
+}
+
 /// A line that's short, with a generator too far from any player to run,
 /// says that's why.
 #[test]
@@ -216,13 +228,7 @@ fn a_line_with_a_machine_too_far_away_says_so() {
     let (mut app, mut client) = app(voxels);
     let line = wire(&mut app, &mut client, v(5, 4, 4));
     assert_eq!(line.state, LineState::Fine);
-    let entity = (app.world().resource::<BlockEntities>().get(generator)).unwrap();
-    app.world_mut()
-        .entity_mut(entity)
-        .insert(Frozen { since: 0 });
-    for _ in 0..200 {
-        app.update();
-    }
+    freeze(&mut app, generator);
     let line = wire(&mut app, &mut client, v(6, 4, 4));
     assert_eq!((line.state, line.made), (LineState::TooFar, 0));
     let lamp = machine(&mut app, &mut client, v(8, 5, 4));
@@ -274,15 +280,15 @@ fn machines_say_what_they_give_and_get() {
     assert!(furnace.progress.unwrap().recipe.is_some());
 }
 
-/// Joins wires in the chunk to the east, which is loaded for it, to the
-/// line at z = 4, and runs it for over a second.
-fn reach_east(app: &mut App) {
+/// Joins more of `conduit` in the chunk to the east, which is loaded for
+/// it, to the line at z = 4, and runs it for over a second.
+fn reach_east(app: &mut App, conduit: BlockState) {
     insert_chunk(app, IVec3::X, Chunk::default());
     app.update();
     app.world_mut()
-        .run_system_once(|mut world: Voxels| {
+        .run_system_once(move |mut world: Voxels| {
             for x in 14..20 {
-                assert!(world.set(v(x, 4, 4), block("wire")));
+                assert!(world.set(v(x, 4, 4), conduit));
             }
         })
         .unwrap();
@@ -310,7 +316,7 @@ fn a_stopped_line_says_so() {
     ];
     voxels.extend((4..14).map(|x| (v(x, 4, 4), block("wire"))));
     let (mut app, mut client) = app(voxels);
-    reach_east(&mut app);
+    reach_east(&mut app, block("wire"));
     let line = wire(&mut app, &mut client, v(4, 4, 4));
     assert_eq!((line.state, line.carried), (LineState::Fine, 20));
     lose_east(&mut app);
@@ -334,7 +340,7 @@ fn a_machine_on_a_stopped_line_and_a_live_one_tells_of_the_live_one() {
         ];
         voxels.extend((10..14).map(|x| (v(x, 4, 4), block("wire"))));
         let (mut app, mut client) = app(voxels);
-        reach_east(&mut app);
+        reach_east(&mut app, block("wire"));
         lose_east(&mut app);
         let stub = wire(&mut app, &mut client, v(12, 4, 4));
         assert_eq!(stub.state, LineState::Stopped);
@@ -502,7 +508,7 @@ fn pipes_say_how_fast_they_flow() {
     assert_eq!((line.moved, line.limit), (1000, 1000));
     assert_eq!(line.state, FluidState::Fine);
     assert_eq!(line.slowest.unwrap().0, slow);
-    assert_eq!(line.held[0].fluid, WATER);
+    assert!(line.held.is_empty(), "the outlet takes it all");
     // And once nothing's pumped, that nothing flows.
     run_full(&mut app, &[], 400);
     assert_eq!(pipe(&mut app, &mut client, v(3, 4, 4)).moved, 0);
@@ -530,7 +536,13 @@ fn pipes_say_what_stops_them() {
     assert_eq!(line.slowest, None, "they're alike");
     run_full(&mut app, &[(east, LAVA)], 5);
     let line = pipe(&mut app, &mut client, v(3, 4, 4));
-    assert_eq!(line.state, FluidState::Refuses(LAVA.into()));
+    assert_eq!(
+        line.state,
+        FluidState::Refuses {
+            fluid: LAVA.into(),
+            holds: WATER.into(),
+        }
+    );
     let id = app.world().resource::<Networks>().at(v(3, 4, 4)).unwrap();
     (app.world_mut().resource_mut::<NetworkMap<FluidNet>>())
         .get_mut(id)
@@ -602,4 +614,181 @@ fn tubes_say_what_they_carry_and_what_is_stuck() {
     let line = tube(&mut app, &mut client, v(8, 5, 4));
     assert_eq!(line.state, ItemLineState::Unwanted(planks));
     assert!(line.items.is_empty());
+}
+
+/// Pipes and tubes that reach into land that isn't loaded say they're
+/// stopped, and that nothing moves in them.
+#[test]
+fn stopped_pipes_and_tubes_say_so() {
+    let conduit = made_of("pipe", "metal", "copper");
+    let mut voxels = vec![(v(3, 4, 4), block("pump"))];
+    voxels.extend((4..14).map(|x| (v(x, 4, 4), conduit)));
+    let (mut app, mut client) = app(voxels);
+    reach_east(&mut app, conduit);
+    lose_east(&mut app);
+    run_full(&mut app, &[(v(3, 4, 4), WATER)], 150);
+    let line = pipe(&mut app, &mut client, v(5, 4, 4));
+    assert_eq!((line.state, line.moved), (FluidState::Stopped, 0));
+
+    let conduit = made_of("tube", "frame", "gold");
+    let mut voxels = vec![
+        (v(5, 5, 4), block("item_source")),
+        (v(8, 3, 4), block("crate")),
+    ];
+    voxels.extend((4..14).map(|x| (v(x, 4, 4), conduit)));
+    let (mut app, mut client) = self::app(voxels);
+    reach_east(&mut app, conduit);
+    lose_east(&mut app);
+    let line = tube(&mut app, &mut client, v(10, 4, 4));
+    assert_eq!((line.state, line.sent), (ItemLineState::Stopped, 0));
+}
+
+/// Pipes and tubes with a machine at either end too far away to run say
+/// that, rather than that nothing takes what they'd carry.
+#[test]
+fn pipes_and_tubes_with_a_machine_too_far_away_say_so() {
+    let (pump, outlet) = (v(2, 4, 4), v(6, 4, 4));
+    let (source, crate_at) = (v(3, 6, 9), v(7, 4, 9));
+    for (still, runs) in [((pump, source), None), ((outlet, crate_at), Some(pump))] {
+        let mut voxels = vec![
+            (pump, block("pump")),
+            (outlet, block("outlet")),
+            (source, block("item_source")),
+            (crate_at, block("crate")),
+        ];
+        voxels.extend((3..6).map(|x| (v(x, 4, 4), made_of("pipe", "metal", "copper"))));
+        voxels.extend((3..8).map(|x| (v(x, 5, 9), made_of("tube", "frame", "gold"))));
+        let (mut app, mut client) = app(voxels);
+        let line = tube(&mut app, &mut client, v(5, 5, 9));
+        assert_eq!(line.state, ItemLineState::Fine);
+        freeze(&mut app, still.0);
+        freeze(&mut app, still.1);
+        let full: Vec<_> = runs.map(|at| (at, WATER)).into_iter().collect();
+        run_full(&mut app, &full, 400);
+        let line = pipe(&mut app, &mut client, v(4, 4, 4));
+        assert_eq!(
+            (line.state, line.moved),
+            (FluidState::TooFar, 0),
+            "{runs:?}"
+        );
+        let line = tube(&mut app, &mut client, v(5, 5, 9));
+        assert_eq!(
+            (line.state, line.sent),
+            (ItemLineState::TooFar, 0),
+            "{runs:?}"
+        );
+    }
+}
+
+/// Pipes that are full as something takes from them now and then don't say
+/// that nothing does.
+#[test]
+fn full_pipes_that_flow_are_fine() {
+    let (pump, below) = (v(2, 4, 4), v(5, 3, 4));
+    let mut voxels = vec![(pump, block("pump")), (below, block("tank"))];
+    voxels.extend((3..6).map(|x| (v(x, 4, 4), made_of("pipe", "metal", "copper"))));
+    let (mut app, mut client) = app(voxels);
+    let tank = app.world().resource::<BlockEntities>().get(below).unwrap();
+    let mut tanks = app.world_mut().get_mut::<Tanks>(tank).unwrap();
+    tanks.0[0].fill(WATER, u64::MAX);
+    run_full(&mut app, &[(pump, WATER)], 300);
+    for _ in 0..4 {
+        let mut tanks = app.world_mut().get_mut::<Tanks>(tank).unwrap();
+        tanks.0[0].drain(100);
+        run_full(&mut app, &[(pump, WATER)], 50);
+    }
+    let line = pipe(&mut app, &mut client, v(4, 4, 4));
+    assert_eq!(line.held[0].amount, line.capacity);
+    assert!(line.moved > 0);
+    assert_eq!(line.state, FluidState::Fine);
+}
+
+/// A world of the test mods with machines that take or give items on every
+/// side: `giver`, `taker`, `store`, and `picky`, which gives only planks.
+fn item_ends() -> Content {
+    let ends = |role: &str, filter: &str| {
+        format!(
+            r#"{{ model: "fixture:cube", textures: {{ all: "fixture:crate_side" }},
+                 machine: {{
+                   ports: [{{ faces: ["up", "down", "north", "south", "east", "west"],
+                              network: "fixture:item", role: "{role}" {filter} }}],
+                   slots: {{ items: 9 }} }} }}"#
+        )
+    };
+    test_content(&[
+        ("blocks/giver.json5", &ends("output", "")),
+        ("blocks/taker.json5", &ends("input", "")),
+        ("blocks/store.json5", &ends("store", "")),
+        (
+            "blocks/picky.json5",
+            &ends("output", r#", filter: "fixture:planks""#),
+        ),
+    ])
+}
+
+/// Puts items in the first slot of the machine at `pos`.
+fn put(app: &mut App, pos: IVec3, item: ItemState, count: u32) {
+    let entity = app.world().resource::<BlockEntities>().get(pos).unwrap();
+    let mut slots = app.world_mut().get_mut::<Slots>(entity).unwrap();
+    slots.0[0].slots[0] = Some(ItemStack::new(item, count));
+}
+
+/// Tubes say there's nowhere to put an item only once they've looked: not
+/// of one just put in the machine they take from, nor of what's in a store
+/// or what a machine's filter keeps.
+#[test]
+fn tubes_only_blame_what_has_nowhere_to_go() {
+    let content = item_ends();
+    let state = |id: &str| content.default_state(id).unwrap();
+    let (planks, stone) = ["fixture:planks", "fixture:stone"]
+        .map(|id| content.default_item(id).unwrap())
+        .into();
+    let (from, to) = (v(3, 4, 4), v(9, 4, 4));
+    let tube_of = |frame: &str| {
+        let tube = content.block_state("fixture:tube", &[("frame", frame)]);
+        tube.unwrap()
+    };
+    let line = |giver: &str, taker: &str| {
+        let mut voxels = vec![(from, state(giver)), (to, state(taker))];
+        voxels.extend((4..9).map(|x| (v(x, 4, 4), tube_of("fixture:gold"))));
+        voxels.push((v(6, 4, 4), tube_of("fixture:iron")));
+        app_in(content.clone(), voxels)
+    };
+
+    let (mut app, mut client) = line("test:giver", "test:taker");
+    // At each frame between two network ticks.
+    for later in 0..5 {
+        for _ in 0..500 + later {
+            app.update();
+        }
+        put(&mut app, from, planks, 1);
+        let at = tube(&mut app, &mut client, v(7, 4, 4));
+        assert_eq!(at.state, ItemLineState::Fine, "{later}");
+    }
+    // Nor do they ever send more than they say they can.
+    for _ in 0..500 {
+        app.update();
+    }
+    put(&mut app, from, planks, 64);
+    let sent = (0..100).map(|_| tube(&mut app, &mut client, v(7, 4, 4)).sent);
+    assert_eq!(sent.max(), Some(4));
+
+    for (giver, taker, item, state) in [
+        ("test:store", "test:store", planks, ItemLineState::Fine),
+        ("test:picky", "test:taker", stone, ItemLineState::Fine),
+        (
+            "test:giver",
+            "test:giver",
+            stone,
+            ItemLineState::Unwanted(stone),
+        ),
+    ] {
+        let (mut app, mut client) = line(giver, taker);
+        put(&mut app, from, item, 8);
+        for _ in 0..150 {
+            app.update();
+        }
+        let at = tube(&mut app, &mut client, v(7, 4, 4));
+        assert_eq!((at.state, at.sent), (state, 0), "{giver}");
+    }
 }
