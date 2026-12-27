@@ -3,7 +3,8 @@
 //! frame has them, and the rest in pods along the bottom.
 //!
 //! - M opens it where the player is, and closes it (Escape does too).
-//! - Dragging moves it, and the wheel zooms about the pointer, a step at
+//! - Dragging moves it, as do the player's movement keys and the arrows
+//!   while they're held, and the wheel zooms about the pointer, a step at
 //!   a time, as the buttons do about the middle.
 //! - The pod at the bottom left says the coordinates of the block the pointer's over, and
 //!   the height of the land there where it's been explored.
@@ -37,6 +38,11 @@ use crate::{
 const ZOOMS: [f32; 6] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0];
 /// How far a touchpad scrolls for a step of zoom, in logical pixels.
 const SCROLL_STEP: f32 = 60.0;
+/// How fast the keys move it, in logical pixels a second: at any zoom, as
+/// fast to look at, and further over the land the more of it shows.
+const KEYS_SPEED: f32 = 700.0;
+/// The longest a frame counts for, in seconds, so a slow one doesn't jump.
+const LONGEST_FRAME: f32 = 0.1;
 /// How far down the line is that the title and the button to close are on.
 const TITLE_LINE: f32 = 36.0;
 /// Between the pods and the window's edges, and how tall the pods are.
@@ -57,6 +63,9 @@ pub struct MapScreen;
 pub struct MapCanvas {
     /// How far the wheel's turned towards the next step of zoom, in steps.
     scrolled: f32,
+    /// Whether the keys that move it have all been up since it opened: one
+    /// still held from walking doesn't take it off the player.
+    keys_let_go: bool,
 }
 
 /// A pod over the map: what's under it isn't what the pointer's on.
@@ -123,7 +132,8 @@ pub fn toggle_map(
             close: actions.binding(Action::Map).label(),
             ..default()
         };
-        spawn_map_screen(&mut commands, &theme, &title, view, &arrow);
+        let keys = movement_keys(&actions);
+        spawn_map_screen(&mut commands, &theme, &title, &keys, view, &arrow);
     }
 }
 
@@ -170,6 +180,7 @@ fn spawn_map_screen(
     commands: &mut Commands,
     theme: &UiTheme,
     title: &FrameTitle,
+    keys: &str,
     view: MapView,
     arrow: &ArrowImage,
 ) {
@@ -233,7 +244,7 @@ fn spawn_map_screen(
                 .with_children(|row| {
                     row.spawn(dim_label(
                         theme,
-                        "Click to mark a place, drag to move, scroll to zoom",
+                        format!("Click to mark a place, drag or {keys} to move, scroll to zoom"),
                     ));
                     let round = Node {
                         width: px(ZOOM_BUTTON),
@@ -255,6 +266,55 @@ fn spawn_map_screen(
                         .observe(centre_on_the_player);
                 });
         });
+}
+
+/// The actions that move the map, each with the arrow that does too and
+/// which way it goes: east, then south.
+const KEYS: [(Action, KeyCode, Vec2); 4] = [
+    (Action::Forward, KeyCode::ArrowUp, Vec2::NEG_Y),
+    (Action::Left, KeyCode::ArrowLeft, Vec2::NEG_X),
+    (Action::Back, KeyCode::ArrowDown, Vec2::Y),
+    (Action::Right, KeyCode::ArrowRight, Vec2::X),
+];
+
+/// What the keys that move the map are called: "WASD", as they're bound, or
+/// the arrows, where the player's own would take too long to say.
+fn movement_keys(actions: &Actions) -> String {
+    let labels = KEYS.map(|(action, ..)| actions.binding(action).label());
+    if labels.iter().all(|label| label.chars().count() == 1) {
+        labels.concat()
+    } else {
+        "arrow keys".to_owned()
+    }
+}
+
+/// Moves the map while the player's movement keys, or the arrows, are held.
+pub fn move_with_the_keys(
+    time: Res<Time<Real>>,
+    actions: Actions,
+    keys: Res<ButtonInput<KeyCode>>,
+    editing: Query<(), With<WaypointEditor>>,
+    mut views: Query<(&mut MapView, &mut MapCanvas)>,
+) {
+    // Not under a waypoint being changed.
+    if !editing.is_empty() {
+        return;
+    }
+    for (mut view, mut canvas) in &mut views {
+        let held = |&(action, arrow, _): &(Action, KeyCode, Vec2)| {
+            actions.pressed(action) || keys.pressed(arrow)
+        };
+        if !canvas.keys_let_go {
+            canvas.keys_let_go = !KEYS.iter().any(held);
+            continue;
+        }
+        let way: Vec2 = KEYS.iter().filter(|key| held(key)).map(|key| key.2).sum();
+        if way != Vec2::ZERO {
+            let seconds = time.delta_secs().min(LONGEST_FRAME);
+            let moved = way.normalize() * KEYS_SPEED * seconds / view.zoom;
+            view.center += moved.as_dvec2();
+        }
+    }
 }
 
 fn drag_the_map(drag: On<PointerDrag>, scale: Res<UiScale>, mut views: Query<&mut MapView>) {
@@ -374,7 +434,110 @@ pub fn say_where_the_pointer_is(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::math::DVec2;
+    use crate::settings::PlayerSettings;
+    use bevy::{math::DVec2, time::TimeUpdateStrategy};
+    use defaria_core::settings::Binding;
+    use std::time::Duration;
+
+    /// An app with the map open at the start, its frames `millis` long.
+    fn open(millis: u64) -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                millis,
+            )))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<PlayerSettings>()
+            .add_systems(Update, move_with_the_keys);
+        app.world_mut().spawn((MapCanvas::default(), VIEW));
+        app.update();
+        app
+    }
+
+    const VIEW: MapView = MapView {
+        center: DVec2::ZERO,
+        zoom: 2.0,
+    };
+
+    /// Where the map's middle is after `keys` are held for `frames`.
+    fn held(app: &mut App, keys: &[KeyCode], frames: u32) -> DVec2 {
+        let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        input.release_all();
+        for &key in keys {
+            input.press(key);
+        }
+        for _ in 0..frames {
+            app.update();
+        }
+        let mut views = app.world_mut().query::<&MapView>();
+        views.single(app.world()).unwrap().center
+    }
+
+    /// The keys move the map as fast whatever the frame rate, over more of
+    /// the land zoomed out, and no faster diagonally.
+    #[test]
+    fn the_keys_move_the_map() {
+        let half = f64::from(KEYS_SPEED) / 2.0;
+        for (millis, frames) in [(5, 100), (50, 10)] {
+            let mut app = open(millis);
+            let north = held(&mut app, &[KeyCode::KeyW], frames);
+            assert!(
+                north.abs_diff_eq(DVec2::new(0.0, -half / 2.0), 0.01),
+                "{north}"
+            );
+            let back = held(&mut app, &[KeyCode::ArrowDown], frames);
+            assert!(back.abs_diff_eq(DVec2::ZERO, 0.01), "{back}");
+            let mut views = app.world_mut().query::<&mut MapView>();
+            views.single_mut(app.world_mut()).unwrap().zoom = 0.5;
+            let east = held(&mut app, &[KeyCode::KeyD, KeyCode::KeyS], frames);
+            assert!((east.length() - half * 2.0).abs() < 0.01, "{east}");
+            assert!(east.x > 0.0 && east.y > 0.0, "{east}");
+        }
+        // Both ways at once is neither.
+        let mut app = open(5);
+        let still = held(&mut app, &[KeyCode::KeyA, KeyCode::ArrowRight], 9);
+        assert_eq!(still, DVec2::ZERO);
+    }
+
+    /// They're the player's own keys, with the arrows always there.
+    #[test]
+    fn the_keys_are_the_players_own() {
+        let mut app = open(50);
+        let says = |app: &mut App| {
+            app.world_mut()
+                .run_system_cached(|actions: Actions| movement_keys(&actions))
+                .unwrap()
+        };
+        assert_eq!(says(&mut app), "WASD");
+        let mut settings = app.world_mut().resource_mut::<PlayerSettings>();
+        let bindings = &mut settings.0.bindings;
+        bindings.set(Action::Forward, Binding::Key(KeyCode::KeyZ));
+        assert_eq!(says(&mut app), "ZASD");
+        assert_eq!(held(&mut app, &[KeyCode::KeyW], 5), DVec2::ZERO);
+        assert!(held(&mut app, &[KeyCode::KeyZ], 5).y < 0.0);
+        assert!(held(&mut app, &[KeyCode::ArrowDown], 9).y > 0.0);
+        let mut settings = app.world_mut().resource_mut::<PlayerSettings>();
+        let bindings = &mut settings.0.bindings;
+        bindings.set(Action::Forward, Binding::Mouse(MouseButton::Back));
+        assert_eq!(says(&mut app), "arrow keys");
+    }
+
+    /// A key held from walking as the map opened waits to be let go, and
+    /// none moves it under a waypoint being changed.
+    #[test]
+    fn keys_that_are_not_for_the_map_leave_it() {
+        let mut app = open(50);
+        let mut canvases = app.world_mut().query::<&mut MapCanvas>();
+        canvases.single_mut(app.world_mut()).unwrap().keys_let_go = false;
+        assert_eq!(held(&mut app, &[KeyCode::KeyW], 5), DVec2::ZERO);
+        assert_eq!(held(&mut app, &[], 2), DVec2::ZERO);
+        assert!(held(&mut app, &[KeyCode::KeyW], 5).y < 0.0);
+
+        let mut app = open(50);
+        app.world_mut().spawn(WaypointEditor::default());
+        assert_eq!(held(&mut app, &[KeyCode::KeyW], 5), DVec2::ZERO);
+    }
 
     /// Zooming keeps what's under the pointer there, in and out again.
     #[test]
