@@ -1965,7 +1965,9 @@ blank for that planet's suggested site, or enter three whole numbers
 (`x y z`, with spaces). Stay near the controls and press **Launch**.
 The server loads the area and looks for room, then checks the ship and
 its passengers again. Leave two empty blocks one above the other in the
-cabin for the pilot. If the check fails, the ship and fuel stay put.
+cabin for the pilot. Stow cargo in a machine, crate or pack. Loose
+items lying on the floor stay behind. If the check fails, the ship
+and fuel stay put.
 
 During lift-off the ship is between planets. Its machines, scheduled
 ticks and shipments pause. The tanks pay for the trip once, rounded up

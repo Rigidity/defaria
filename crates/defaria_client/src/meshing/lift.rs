@@ -4,7 +4,11 @@
 use super::*;
 use crate::{
     fly_camera::{FlyCamera, place_the_camera},
+    hand::Hand,
+    hotbar_ui::HotbarRoot,
     net::{ChunksOfVisit, FromServer, ToServer},
+    pause::{AllowsPause, NotePaused, Paused},
+    readouts::HudCorner,
     session::GameState,
     ship_outline::ShipOutline,
     ui::{TextField, UiScreen, UiTheme, button, screen::StaysOnEscape, text_field},
@@ -18,16 +22,20 @@ use defaria_core::{
 };
 
 pub(crate) fn plugin(app: &mut App) {
-    app.add_systems(Update, (lift.before(RemeshChunks), rise).chain())
-        .add_systems(
-            PostUpdate,
-            watch
-                .after(place_the_camera)
-                .before(TransformSystems::Propagate),
-        );
+    app.add_systems(
+        Update,
+        (lift.before(RemeshChunks), rise.after(NotePaused), validate).chain(),
+    )
+    .add_systems(
+        PostUpdate,
+        (hide_hud, watch)
+            .after(place_the_camera)
+            .before(TransformSystems::Propagate),
+    );
 }
 
-#[derive(Component)]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
 struct Lift {
     center: Vec3,
     extent: f32,
@@ -101,6 +109,7 @@ fn lift(
             .spawn((
                 UiScreen,
                 StaysOnEscape,
+                AllowsPause,
                 DespawnOnExit(GameState::Playing),
                 Node {
                     position_type: PositionType::Absolute,
@@ -168,6 +177,10 @@ fn rise(
     mut messages: MessageReader<FromServer>,
     chunks: Res<ChunksOfVisit>,
     time: Res<Time>,
+    paused: Res<Paused>,
+    mut captions: Query<&mut Visibility, With<AllowsPause>>,
+    mut statuses: Query<&mut Text, With<Status>>,
+
     theme: Res<UiTheme>,
     mut flights: Query<(Entity, &mut Lift, &mut Transform)>,
 ) {
@@ -175,13 +188,26 @@ fn rise(
         for FromServer(message) in messages.read() {
             match message {
                 ServerMessage::Planet { visit, .. } => lift.announced = Some(*visit),
-                ServerMessage::LandingBlocked { visit, suggested }
-                    if *visit == lift.visit && !lift.holding =>
-                {
+                ServerMessage::LandingBlocked {
+                    visit,
+                    suggested,
+                    aim,
+                } if *visit == lift.visit => {
+                    let status = format!(
+                        "Landing blocked near {} {} {}. Waiting for room or a new site.",
+                        aim.x, aim.y, aim.z
+                    );
+                    if lift.holding {
+                        for mut text in &mut statuses {
+                            text.0 = status.clone();
+                        }
+                        continue;
+                    }
                     lift.holding = true;
                     commands.entity(lift.caption).with_children(|panel| {
                         panel.spawn((
-                            Text::new("Landing blocked. Waiting for room or a new site."),
+                            Status,
+                            Text::new(status),
                             theme.text_font(),
                             TextColor(theme.text),
                             BackgroundColor(theme.panel),
@@ -190,7 +216,9 @@ fn rise(
                             Alternative(*suggested),
                             text_field(&theme, 300., "X Y Z or leave blank for default", 32),
                         ));
-                        panel.spawn(button(&theme, "Try this site")).observe(retry);
+                        panel
+                            .spawn((Retry, button(&theme, "Try this site")))
+                            .observe(retry);
                     });
                 }
                 _ => {}
@@ -201,12 +229,44 @@ fn rise(
             commands.entity(entity).despawn();
             continue;
         }
+        if let Ok(mut caption) = captions.get_mut(lift.caption) {
+            caption.set_if_neq(if paused.0 {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            });
+        }
+        if paused.0 {
+            continue;
+        }
         lift.elapsed += time.delta_secs();
         let t = (lift.elapsed / lift.seconds).min(1.);
         pose.translation.y = lift.extent * 2. * t * t;
     }
 }
 
+// The view is outside the ship. The hotbar and readouts set their own
+// visibility every Update. The hand needs restoring after the shot.
+fn hide_hud(
+    flights: Query<(), With<Lift>>,
+    mut hud: Query<
+        (&mut Visibility, Has<Hand>),
+        Or<(With<Hand>, With<HotbarRoot>, With<HudCorner>)>,
+    >,
+    mut active: Local<bool>,
+) {
+    let now = !flights.is_empty();
+    if now || *active {
+        for (mut visibility, hand) in &mut hud {
+            if now {
+                visibility.set_if_neq(Visibility::Hidden);
+            } else if hand {
+                visibility.set_if_neq(Visibility::Inherited);
+            }
+        }
+    }
+    *active = now;
+}
 fn watch(
     flights: Query<(&Lift, &Transform), Without<FlyCamera>>,
     players: Query<&Transform, (With<LocalPlayer>, Without<FlyCamera>)>,
@@ -236,6 +296,29 @@ impl Lift {
 
 #[derive(Component)]
 struct Alternative(IVec3);
+
+#[derive(Component)]
+struct Retry;
+#[derive(Component)]
+struct Status;
+
+fn validate(
+    mut commands: Commands,
+    fields: Query<(&Alternative, &TextField), Changed<TextField>>,
+    buttons: Query<Entity, With<Retry>>,
+) {
+    if let (Ok((default, field)), Ok(button)) = (fields.single(), buttons.single()) {
+        if crate::ship_screen::launch::point(&field.value, default.0).is_some() {
+            commands
+                .entity(button)
+                .remove::<bevy::ui::InteractionDisabled>();
+        } else {
+            commands
+                .entity(button)
+                .insert(bevy::ui::InteractionDisabled);
+        }
+    }
+}
 
 fn retry(
     _: On<bevy::ui_widgets::Activate>,

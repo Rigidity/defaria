@@ -305,7 +305,11 @@ pub enum ServerMessage {
         visit: u32,
     },
     /// The destination no longer has room for this passenger's ship.
-    LandingBlocked { visit: u32, suggested: IVec3 },
+    LandingBlocked {
+        visit: u32,
+        aim: IVec3,
+        suggested: IVec3,
+    },
     /// The machine's or ship's screen closed (what it's of went).
     CloseScreen,
     /// What the server knows of the block the player looks at, when it
@@ -996,6 +1000,7 @@ mod tests {
             ServerMessage::MachineContents(MachineContents::default()),
             ServerMessage::LandingBlocked {
                 visit: 9,
+                aim: IVec3::Y,
                 suggested: IVec3::X,
             },
             ServerMessage::LiftOff {

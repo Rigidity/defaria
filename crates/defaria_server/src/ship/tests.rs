@@ -200,6 +200,19 @@ fn what_tanks_and_crates_hold_and_travellers_carry_is_weight() {
     let both = stats(&mut app, pilot);
     assert_eq!(both.travellers, 2);
     assert!((both.carried - 2.0 * load).abs() < 1e-3);
+    // Supplies reserved in a crafting job come too.
+    let mut queue = CraftingQueue::default();
+    queue.jobs.push(crate::crafting::CraftJob {
+        id: 0,
+        item: stone.item,
+        steps: default(),
+        made: vec![(stone.item, 10)],
+        ticks: 0,
+        blocked: false,
+        repair: false,
+    });
+    app.world_mut().entity_mut(pilot).insert(queue);
+    assert!((stats(&mut app, pilot).carried - 3. * load).abs() < 1e-3);
     // A pilot who's inside is counted once.
     let one = stats(&mut app, inside);
     assert_eq!(one.travellers, 1);

@@ -648,6 +648,8 @@ mod flight {
             ROCKS
         );
         assert!(!is_open(app));
+        let mut screens = app.world_mut().query::<&defaria_client::ui::UiScreen>();
+        assert_eq!(screens.iter(app.world()).count(), 0);
     }
 
     fn landed_tank(app: &mut App) -> IVec3 {
@@ -706,11 +708,21 @@ mod flight {
             .unwrap()
             .insert(&content, ItemStack::new(ore, 10));
         world.get_mut::<EnergyBuffer>(oven).unwrap().stored = 10000;
+        let weigh = |world: &mut World| {
+            world
+                .run_system_once(move |ships: Ships, c: Res<Content>| {
+                    ships.report(&c, CONTROL, pilot).stats.unwrap().cargo
+                })
+                .unwrap()
+        };
+        let dry = weigh(world);
         let net = world.resource::<Networks>().at(PIPE).unwrap();
         world
             .resource_mut::<NetworkMap<FluidNet>>()
             .get_mut(net)
             .add("fixture:water", 333);
+        let wet = weigh(world);
+        assert!((wet - dry - 0.333 * content.fluid_weight("fixture:water")).abs() < 1e-3);
         world.spawn(Carried {
             tube: TUBE,
             behind: TUBE - IVec3::X,
@@ -719,6 +731,7 @@ mod flight {
             ahead: vec![],
             to: None,
         });
+        assert!((weigh(world) - wet - ItemStack::new(ore, 1).weight(&content)).abs() < 1e-3);
         run_more(&mut app, "wait 15");
         client.receive();
         let world = server(&mut app);
@@ -732,8 +745,41 @@ mod flight {
                 16000 - defaria_core::ship::fuel_litres(trip.fuel)
             })
             .unwrap();
-        launch(&mut app);
+        run_more(&mut app, "hold MouseRight 1\nwait 10");
+        {
+            use defaria_server::ship::flight::{Request, check};
+            let world = server(&mut app);
+            let feet = world.get::<Body>(crew).unwrap().position;
+            // A flying passenger fits crouched under the roof, but would
+            // arrive standing, with their head in a plank.
+            world
+                .get_mut::<Body>(crew)
+                .unwrap()
+                .teleport(feet + bevy::math::DVec3::Y * 0.6);
+            let request = Request {
+                pilot,
+                control: CONTROL,
+                to: ROCKS.into(),
+                aim: IVec3::new(64, 33, 92),
+            };
+            assert_eq!(
+                check(world, &request).err(),
+                Some("Every passenger needs room to stand")
+            );
+            world.get_mut::<Body>(crew).unwrap().teleport(feet);
+        }
+        let button = button_at(&mut app, "Launch");
+        click(&mut app, button);
+        wait_for(&mut app, |app| {
+            !server_world(app).resource::<Flights>().ships.is_empty()
+        });
         let world = server(&mut app);
+        let broken = temp_folder("ship-bad-tube");
+        std::fs::create_dir_all(&broken).unwrap();
+        let mut data = serde_json::to_value(world.resource::<Flights>()).unwrap();
+        data["ships"][0]["items"][0]["tube"] = serde_json::json!([999, 0, 0]);
+        std::fs::write(broken.join("flights.json5"), data.to_string()).unwrap();
+        assert!(Flights::open(Some(&broken), &content).is_err());
         assert_eq!(world.query::<&Connection>().iter(world).count(), 0);
         assert!(world.resource::<BlockEntities>().get(TANK).is_none());
         world
@@ -851,7 +897,7 @@ mod flight {
         let mut app = game_at(Some(&folder));
         run_more(
             &mut app,
-            "put 64 71 90 fluid 14 water\nput 63 73 89 items 4 stone\nwait 3",
+            "give stone 7\nput 64 71 90 fluid 14 water\nput 63 73 89 items 4 stone\nwait 3",
         );
         launch(&mut app);
         app.world_mut().write_message(AppExit::Success);
@@ -866,11 +912,44 @@ mod flight {
         let broken = temp_folder("ship-bad-log");
         std::fs::create_dir_all(&broken).unwrap();
         std::fs::copy(&path, broken.join("flights.json5")).unwrap();
+        let dest = defaria_core::save::planet_folder(&broken, ROCKS);
+        std::fs::create_dir_all(&dest).unwrap();
+        let info = dest.join("planet.json5");
+        std::fs::write(&info, "{format:999}").unwrap();
+        assert!(
+            Flights::open(Some(&broken), defaria_core::content::fixture())
+                .err()
+                .unwrap()
+                .contains("newer")
+        );
+        std::fs::remove_file(info).unwrap();
         let mut data: serde_json::Value =
             json5::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         data["ships"][0]["blocks"][1]["offset"] = data["ships"][0]["blocks"][0]["offset"].clone();
         std::fs::write(broken.join("flights.json5"), data.to_string()).unwrap();
         assert!(Flights::open(Some(&broken), defaria_core::content::fixture()).is_err());
+        // A returning passenger's old file must not start another planet
+        // after the world has already refused this flight.
+        let passenger = &data["ships"][0]["passengers"][0];
+        let id = serde_json::from_value(passenger["id"].clone()).unwrap();
+        let path = defaria_server::save::player::path(&broken, id);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, passenger["file"].to_string()).unwrap();
+        let mut planets = crate::planets::Planets::start(Box::new(move |app, planet| {
+            assert!(planet.is_none());
+            app.insert_resource(defaria_core::content::fixture().clone())
+                .insert_resource(WorldFolder(broken.clone()))
+                .init_resource::<Incoming>();
+        }));
+        assert!(planets.refused().is_some());
+        let (_client, link) = link();
+        planets.join(Joining {
+            id,
+            link,
+            name: "Returning".into(),
+            in_process: true,
+        });
+        assert!(planets.first().world().resource::<Incoming>().0.is_empty());
         for _ in 0..2 {
             let mut app = test_game(Script::parse("wait 2").unwrap());
             app.insert_resource(WorldFolder(folder.clone()))
@@ -886,6 +965,18 @@ mod flight {
                     .total(),
                 4
             );
+            let stone = world
+                .resource::<Content>()
+                .default_item("fixture:stone")
+                .unwrap();
+            assert_eq!(
+                world
+                    .query_filtered::<&Inventory, With<Connection>>()
+                    .single(world)
+                    .unwrap()
+                    .count(stone),
+                7
+            );
             let tank = world.get::<Tanks>(machine(world, pos)).unwrap();
             assert!((11000..14000).contains(&tank.0[0].amount));
             app.world_mut().write_message(AppExit::Success);
@@ -898,6 +989,50 @@ mod flight {
                     .is_empty()
             );
         }
+    }
+
+    #[test]
+    fn opening_the_hull_while_the_site_loads_cancels_launch() {
+        let mut app = game();
+        run_more(
+            &mut app,
+            "put 64 71 90 fluid 14 water\nwait 2\nhold MouseRight 1\nwait 8",
+        );
+        app.world_mut()
+            .write_message(ToServer(ClientMessage::Launch {
+                control: CONTROL,
+                to: ROCKS.into(),
+                aim: IVec3::new(64, 33, 92),
+            }));
+        wait_for(&mut app, |app| {
+            app.world()
+                .non_send::<crate::IntegratedServer>()
+                .planets()
+                .unwrap()
+                .app(ROCKS)
+                .is_some()
+        });
+        server(&mut app)
+            .run_system_once(|mut v: Voxels| {
+                assert!(v.set(
+                    IVec3::new(62, 74, 90),
+                    defaria_core::content::BlockState::AIR
+                ))
+            })
+            .unwrap();
+        wait_for(&mut app, |app| {
+            app.world()
+                .resource::<defaria_client::chat::ChatLog>()
+                .lines
+                .iter()
+                .any(|(line, _)| line.text.contains("Ship not ready"))
+        });
+        let world = server(&mut app);
+        assert!(world.resource::<Flights>().ships.is_empty());
+        assert_eq!(
+            world.get::<Tanks>(machine(world, TANK)).unwrap().0[0].amount,
+            16000
+        );
     }
 
     #[test]
@@ -1007,8 +1142,18 @@ mod flight {
         assert_eq!(server_world(&app).resource::<Flights>().ships.len(), 1);
         assert!(text_shown(
             &mut app,
-            "Landing blocked. Waiting for room or a new site."
+            "Landing blocked near 64 33 92. Waiting for room or a new site."
         ));
+        run_more(&mut app, "hold Escape 1\nwait 3");
+        assert!(app.world().resource::<defaria_client::pause::Paused>().0);
+        let time = server_world(&app).resource::<Flights>().ships[0].remaining;
+        run_more(&mut app, "wait 8");
+        assert_eq!(
+            server_world(&app).resource::<Flights>().ships[0].remaining,
+            time
+        );
+        run_more(&mut app, "hold Escape 1\nwait 3");
+        assert!(!app.world().resource::<defaria_client::pause::Paused>().0);
         // The first (impossible) landing point and the next have no
         // overlap. Load a real patch high above the terrain and enclose it.
         let aim = IVec3::new(64, 2048, 92);

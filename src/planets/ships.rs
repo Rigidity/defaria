@@ -43,7 +43,18 @@ impl Planets {
         };
         let mut moving = Vec::new();
         for mut ship in std::mem::take(&mut log.ships) {
-            let aim = ship.advance(seconds);
+            let aim = ship.receive();
+            if self
+                .first()
+                .world()
+                .resource::<defaria_server::server::PauseWithPlayers>()
+                .0
+                && ship.paused() == Some(true)
+            {
+                moving.push(ship);
+                continue;
+            }
+            ship.remaining = (ship.remaining - seconds).max(0.);
             let Ok(index) = self.planet(&ship.to) else {
                 moving.push(ship);
                 continue;

@@ -199,6 +199,16 @@ fn receive_lines(
     let now = time.elapsed_secs();
     for FromServer(message) in messages.read() {
         let line = match message {
+            // Keep refusals in history, but don't show a failed attempt
+            // over the shot of the ship leaving on its next try.
+            ServerMessage::LiftOff { .. } => {
+                for (line, at) in &mut log.lines {
+                    if matches!(line.kind, ChatKind::Refused) {
+                        *at = at.min(now - SHOW_SECONDS - FADE_SECONDS);
+                    }
+                }
+                continue;
+            }
             ServerMessage::Chat(line) => line.clone(),
             ServerMessage::CommandReply(reply) => {
                 if ids.quiet.remove(&reply.id) || reply.text.is_empty() {

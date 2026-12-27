@@ -360,6 +360,11 @@ impl Planets {
     /// on this run, or the one their file names, or the world's first
     /// (which they're told if theirs can't be opened).
     pub fn join(&mut self, joining: Joining) {
+        // An integrated server joins before its first update. Don't
+        // open a second planet (or write there) after refusing a log.
+        if self.refused().is_some() {
+            return;
+        }
         let joining =
             if let Some(mut log) = self.first_mut().world_mut().get_resource_mut::<Flights>() {
                 let Some(joining) = log.rejoin(joining) else {
@@ -630,7 +635,7 @@ impl Planets {
 
     /// Tells each planet whether the players on the others are all paused.
     fn pause(&mut self) {
-        let players: Vec<Option<bool>> = (self.planets.iter_mut())
+        let mut players: Vec<Option<bool>> = (self.planets.iter_mut())
             .map(|planet| {
                 let world = planet.app.world_mut();
                 let mut connections = world.query::<&Connection>();
@@ -643,6 +648,13 @@ impl Planets {
                 any.then_some(all)
             })
             .collect();
+        if let Some(log) = self
+            .first()
+            .world()
+            .get_resource::<defaria_server::ship::flight::Flights>()
+        {
+            players.extend(log.ships.iter().map(|ship| ship.paused()));
+        }
         for (index, planet) in self.planets.iter_mut().enumerate() {
             let others: Vec<bool> = (players.iter().enumerate())
                 .filter(|(other, _)| *other != index)

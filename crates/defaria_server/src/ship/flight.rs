@@ -30,7 +30,7 @@ use defaria_core::{
     identity::PlayerId,
     machine::Tanks,
     net::{ClientMessage, ServerMessage},
-    physics::Aabb,
+    physics::{Aabb, WorldShapes, collides},
     player::SIZE,
     save::{WorldFiles, WorldFolder},
     ship::{find, trips},
@@ -86,7 +86,7 @@ pub struct Ready {
 }
 
 pub fn check(world: &mut World, request: &Request) -> Result<Ready, &'static str> {
-    world
+    let ready = world
         .run_system_once_with(
             |In(request): In<Request>,
              ships: Ships,
@@ -144,7 +144,7 @@ pub fn check(world: &mut World, request: &Request) -> Result<Ready, &'static str
                         continue;
                     }
                     players.get(entity).map_err(|_| "A passenger isn't ready")?;
-                    taken.push(body.aabb());
+                    taken.push(Aabb::standing(body.position, SIZE));
                     aboard.push((entity, body.position - origin.as_dvec3()));
                 }
                 let pilot_feet = layout
@@ -176,6 +176,22 @@ pub fn check(world: &mut World, request: &Request) -> Result<Ready, &'static str
             },
             request.clone(),
         )
+        .unwrap()?;
+    // Arrival puts even a swimming or flying passenger upright. Check
+    // that size now, including the parts of shaped blocks.
+    world
+        .run_system_once_with(
+            |In(ready): In<Ready>, shapes: WorldShapes| {
+                for (_, feet) in &ready.aboard {
+                    let body = Aabb::standing(ready.origin.as_dvec3() + *feet, SIZE);
+                    if collides(body, &shapes) {
+                        return Err("Every passenger needs room to stand");
+                    }
+                }
+                Ok(ready)
+            },
+            ready,
+        )
         .unwrap()
 }
 
@@ -200,6 +216,7 @@ struct Passenger {
 }
 
 struct Client {
+    paused: bool,
     joining: Joining,
     arrival: Arrival,
     unload: Vec<ChunkCoord>,
@@ -389,6 +406,7 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
             feet,
             file: departure.player.file,
             client: Some(Client {
+                paused: false,
                 joining: departure.joining,
                 arrival,
                 unload,
@@ -409,11 +427,19 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
 }
 
 impl Flight {
+    /// As on a planet, an empty ship has no vote on pausing.
+    pub fn paused(&self) -> Option<bool> {
+        self.passengers
+            .iter()
+            .filter_map(|p| p.client.as_ref().map(|c| c.paused))
+            .reduce(|a, b| a && b)
+    }
+
     /// Discard input while detached. Nothing buffered on the way can
     /// operate the ship's machines or move a passenger before touchdown.
-    pub fn advance(&mut self, delta: f32) -> Option<IVec3> {
+    pub fn receive(&mut self) -> Option<IVec3> {
         let mut next = None;
-        self.remaining = (self.remaining - delta).max(0.);
+
         for p in &mut self.passengers {
             if let Some(client) = &mut p.client {
                 let link = &mut client.joining.link;
@@ -424,6 +450,7 @@ impl Flight {
                         {
                             next = Some(aim)
                         }
+                        ClientMessage::Paused(on) => client.paused = on,
                         ClientMessage::DistantLand(levels) => client.arrival.far_levels = levels,
                         ClientMessage::SwitchTools(on) => client.arrival.switch_tools.0 = on,
                         ClientMessage::Hand { change, .. } => client.arrival.hand = change,
@@ -457,6 +484,7 @@ impl Flight {
             if let Some(client) = &mut p.client {
                 client.joining.link.send(ServerMessage::LandingBlocked {
                     visit: client.arrival.visit,
+                    aim: self.site.aim,
                     suggested,
                 });
             }
@@ -495,11 +523,39 @@ impl Flight {
                 _ => return None,
             });
         }
-        let items = self
-            .items
-            .iter()
-            .map(|value| transit::load(content, value))
-            .collect::<Option<_>>()?;
+        let mut items = Vec::new();
+        if !self.items.is_empty() {
+            let tubes: HashSet<_> = self
+                .blocks
+                .iter()
+                .zip(&blocks)
+                .filter_map(|(saved, block)| {
+                    let conduit = content.conduit(*block.parts().first()?)?;
+                    (content.networks[conduit.network].solver
+                        == defaria_core::content::Solver::Item)
+                        .then_some(saved.offset)
+                })
+                .collect();
+            for value in &self.items {
+                let mut item = transit::load(content, value)?;
+                if !tubes.contains(&item.tube)
+                    || (item.tube.as_i64vec3() - item.behind.as_i64vec3())
+                        .abs()
+                        .element_sum()
+                        != 1
+                {
+                    return None;
+                }
+                // A route may already have gone stale. The solver finds
+                // a new destination rather than restoring an outside port.
+                if item.to.is_some_and(|to| {
+                    to.machine.min_element() < 0 || to.machine.cmpge(self.site.size).any()
+                }) {
+                    item.to = None;
+                }
+                items.push(item);
+            }
+        }
         Some((blocks, items))
     }
 
@@ -644,7 +700,11 @@ impl Flights {
             return Err(format!("Unknown {FILE} format"));
         }
         let mut ids = HashSet::new();
+        let mut destinations = HashSet::new();
         for ship in &log.ships {
+            if destinations.insert(ship.to.clone()) {
+                defaria_core::save::check_world(folder, content, None, Some(&ship.to))?;
+            }
             let site = &ship.site;
             let mut offsets = HashSet::new();
             if !Space::valid_aim(site.aim)
@@ -663,7 +723,6 @@ impl Flights {
                     site.radius,
                     &ship.blocks.iter().map(|b| b.offset).collect::<Vec<_>>(),
                 ) != (site.clone(), IVec3::ZERO)
-                || !content.planets.iter().any(|p| p.id == ship.to)
                 || ship.passengers.is_empty()
                 || ship.passengers.iter().any(|p| {
                     !ids.insert(p.id)
@@ -699,6 +758,7 @@ impl Flights {
                     visit: 0,
                 });
                 p.client = Some(Client {
+                    paused: false,
                     joining,
                     arrival: default(),
                     unload: vec![],

@@ -126,11 +126,20 @@ impl Site {
         let stride = max - min + 2;
         let index = |p: IVec3| ((p.z * stride.y + p.y) * stride.x + p.x) as usize;
         let mut sums = vec![0i32; stride.element_product() as usize];
-        let mut floor = vec![false; sums.len()];
+        // The widest search is 32 + 2 * 24 blocks. One row fits in a
+        // u128, so even a completely flat belly needs at most 32 probes.
+        let mut feet = vec![0u128; self.size.z as usize];
+        for foot in &self.feet {
+            feet[foot.z as usize] |= 1u128 << foot.x;
+        }
+        let row = |p: IVec3| (p.z * stride.y + p.y) as usize;
+        let mut floor = vec![0u128; (stride.y * stride.z) as usize];
         for p in positions(stride - 1) {
             let cell = read(min + p);
             let i = index(p + 1);
-            floor[i] = matches!(cell, Cell::Floor);
+            if matches!(cell, Cell::Floor) {
+                floor[row(p)] |= 1u128 << p.x;
+            }
             sums[i] = i32::from(!matches!(cell, Cell::Empty));
             for axis in [IVec3::X, IVec3::Y, IVec3::Z] {
                 sums[i] += sums[index(p + 1 - axis)];
@@ -158,10 +167,10 @@ impl Site {
             let p = self.target() + delta;
             let local = p - min;
             if count(local) != 0
-                || !self
-                    .feet
-                    .iter()
-                    .any(|f| floor[index(local + *f + 1 - IVec3::Y)])
+                || !feet.iter().enumerate().any(|(z, mask)| {
+                    let below = local - IVec3::Y + IVec3::Z * (z as i32);
+                    floor[row(below)] & (mask << local.x) != 0
+                })
             {
                 continue;
             }
@@ -236,6 +245,18 @@ mod tests {
                 &[]
             ),
             None
+        );
+    }
+
+    #[test]
+    fn a_full_width_footprint_checks_the_last_column() {
+        let bottom = positions(IVec3::new(32, 1, 32)).collect::<Vec<_>>();
+        let (site, _) = Site::new(IVec3::ZERO, 24, &bottom);
+        assert_eq!(site.search(|_| Cell::Empty, &[]), None);
+        let last = site.target() + IVec3::new(55, -1, 55);
+        assert_eq!(
+            site.search(|p| if p == last { Cell::Floor } else { Cell::Empty }, &[]),
+            Some(site.target() + IVec3::new(24, 0, 24))
         );
     }
 }
