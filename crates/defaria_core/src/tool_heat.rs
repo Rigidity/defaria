@@ -151,6 +151,22 @@ pub fn cool_tools(time: Res<Time>, content: Res<Content>, mut players: Query<&mu
     }
 }
 
+/// How long a hit that takes `seconds`, with `held` in hand `heat` hot,
+/// keeps its player from the next: what it takes, and if it overheats the
+/// tool, as long as that vents.
+pub fn busy(content: &Content, held: Option<ItemState>, heat: f32, seconds: f32) -> f32 {
+    let vent = held.and_then(|item| {
+        let stats = content.tool(item)?.heat?;
+        let mut after = ToolHeat {
+            heat,
+            ..ToolHeat::cold(item)
+        };
+        after.add(&stats, stats.heating * seconds);
+        Some(after.venting)
+    });
+    seconds + vent.unwrap_or(0.0)
+}
+
 /// How a hit made now with an item goes: how long it takes, in seconds,
 /// and how hot the item is.
 #[derive(Debug, Clone, Copy, PartialEq)]

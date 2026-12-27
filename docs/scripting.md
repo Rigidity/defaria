@@ -346,9 +346,9 @@ A hook's `block` is a handle on a block by position:
 | `block.data` | Its block entity's data, a table, or nil for a block with no `block_entity` (see [Data](#data)). |
 | `block.light` | The light in its voxel, `{ sky, red, green, blue }`, each 0 to 15, or nil where none is worked out yet. A solid block's own voxel is dark: read the light of the voxel next to it (`block:neighbour("up").light`). |
 | `block.fluid` | The fluid in its voxel, `{ id, amount }` (`{ id = "defaria:water", amount = 1000 }`, in thousandths of a block), or nil for none. Flow moving fluid around a block doesn't count as a neighbour changing. |
-| `block.damage` | How damaged it is, from 0 to nearly 1, where it would break (of two halves, the more damaged's). |
+| `block.damage` | How damaged it is, from 0 to nearly 1, where it would break (of two halves, the more damaged's). It gets less as the block [mends](modding.md#mending). |
 | `block.tool` | The tool it needs to be mined, `{ kind, level }`, or nil if it breaks by hand (and for a voxel of two halves, which may need one each: see `hit.block`). |
-| `block:set_damage(share)` | Damages it that much, from 0 (as good as new) up to nearly 1: it never breaks it, which `block:destroy()` does. Both halves of two. Returns whether it changed. |
+| `block:set_damage(share)` | Damages it that much, from 0 (as good as new) up to nearly 1: it never breaks it, which `block:destroy()` does. Both halves of two. It [mends](modding.md#mending) from there as after a hit. Returns whether it changed. |
 | `block:stat(name)` | A stat of its state (`hardness`, `weight` or one of the block's `stats`), or nil. |
 | `block:is(matcher)` | Whether its state is one a matcher matches, written as in mod files (see `world.item_is`): `block:is("#rock")`, `block:is({ block = "defaria:soil", when = { turf = "defaria:grass" } })`. |
 | `block:neighbour(face)` | The block next to it on that face, or nil if that isn't loaded. |

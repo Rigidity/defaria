@@ -167,6 +167,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, SupportPlugin))
             .insert_resource(fixture().clone())
             .init_resource::<ChunkMap>()
+            .init_resource::<defaria_core::day::WorldTime>()
             .add_message::<VoxelChanged>()
             .add_message::<PropertiesUpdated>()
             .add_message::<FluidChanged>()

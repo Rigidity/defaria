@@ -21,7 +21,7 @@ use crate::content::{Block, BlockState, Direction};
 /// - `block.light`: the light in its voxel, `{ sky, red, green, blue }`
 ///   from 0 to 15, or nil where there's none worked out.
 /// - `block.damage`: how damaged it is, from 0 to nearly 1, where it would
-///   break (of two halves, the more damaged's).
+///   break (of two halves, the more damaged's). It mends by itself.
 /// - `block.tool`: the tool it needs, `{ kind, level }`, or nil for one
 ///   that breaks by hand.
 /// - `block:stat(name)`: a stat of its state, or nil.
@@ -30,7 +30,8 @@ use crate::content::{Block, BlockState, Direction};
 /// - `block:set_state { prop = value }`: changes some of its properties.
 /// - `block:set(id, { prop = value }?)`: makes it another block.
 /// - `block:destroy({ drops = true }?)`: breaks it, as mining does.
-/// - `block:set_damage(share)`: damages or mends it, both halves of two.
+/// - `block:set_damage(share)`: sets how damaged it is, both halves
+///   of two.
 /// - `block:neighbour(face)`: the block next to it on that face, or nil
 ///   if it isn't loaded.
 /// - `block:schedule(ticks)`: runs its `on_scheduled` that many world

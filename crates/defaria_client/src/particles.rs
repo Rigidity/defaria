@@ -11,8 +11,8 @@
 //! into bursts: a mod's particle effect (`particles/`, such as a
 //! reaction's steam) as its file says, and of blocks: bits of the block, coloured by its
 //! texture ([`block_colors`]), or the effect its `particles` name, fly off
-//! when one is hit or broken, and a puff of bits when one is placed or
-//! mended. [`emitters`] has blocks that give off particles all the time do so.
+//! when one is hit or broken, and a puff of bits when one is placed.
+//! [`emitters`] has blocks that give off particles all the time do so.
 
 pub mod emitters;
 
@@ -186,8 +186,7 @@ pub fn block_colors(
 }
 
 /// Chips fly off a block hit and bits off one broken, a block placed
-/// or mended puffs, and a mod's
-/// particle effect shows as it says.
+/// puffs, and a mod's particle effect shows as it says.
 fn show_block_effects(
     mut messages: MessageReader<FromServer>,
     content: Res<Content>,
@@ -315,7 +314,7 @@ fn block_burst(
             life: 0.6,
             size: 0.14,
         },
-        BlockEffectKind::Placed | BlockEffectKind::Mended => Burst {
+        BlockEffectKind::Placed => Burst {
             kept_in: false,
             // Around its foot, outward.
             at: middle - Vec3::Y * 0.4,

@@ -388,6 +388,7 @@ mod tests {
         world.init_resource::<Assets<Mesh>>();
         world.insert_resource(defaria_core::content::fixture().clone());
         world.init_resource::<ChunkMap>();
+        world.init_resource::<defaria_core::day::WorldTime>();
         world.init_resource::<Messages<defaria_core::world::VoxelChanged>>();
         world.init_resource::<Messages<defaria_core::world::FluidChanged>>();
         world.init_resource::<Messages<defaria_core::world::PropertiesUpdated>>();

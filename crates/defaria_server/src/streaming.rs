@@ -1155,7 +1155,7 @@ fn spawn_loaded_chunks(
         .sort_by_key(|(c, _)| std::cmp::Reverse(distance_squared(centers, *c)));
     let mut spawned = HashSet::new();
     for _ in 0..settings.spawns_per_frame {
-        let Some((coord, new)) = chunks.ready.pop() else {
+        let Some((coord, mut new)) = chunks.ready.pop() else {
             break;
         };
         if chunks.loaded.contains_key(&coord) {
@@ -1168,11 +1168,14 @@ fn spawn_loaded_chunks(
             LeafAtLoad(new.leaf),
             AwaitingNeighbours,
         );
+        // Never after now: after a crash, a chunk can have been written later
+        // than `world.json5`'s time.
+        let saved = new.simulated_until.map(|ticks| {
+            new.chunk.mend_sooner(ticks.saturating_sub(time.ticks));
+            ticks.min(time.ticks)
+        });
         let entity = spawn_chunk(&mut commands, &mut map, ChunkCoord(coord), new.chunk, extra);
-        if let Some(ticks) = new.simulated_until {
-            // Never after now: after a crash, a chunk can have been
-            // written later than `world.json5`'s time.
-            let ticks = ticks.min(time.ticks);
+        if let Some(ticks) = saved {
             commands.entity(entity).insert(SimulatedUntil(ticks));
         }
         chunks.loaded.insert(
@@ -1813,7 +1816,50 @@ mod tests {
         move_loader(&mut app, Vec3::new(8.0, 40.0, 8.0));
         let entity = app.world().resource::<ChunkMap>().get(coord).unwrap();
         let chunk = app.world().get::<Chunk>(entity).unwrap();
-        assert_eq!(chunk.damage_at(local), [321, 0]);
+        assert_eq!(chunk.damage_at(local).map(|part| part.share), [321, 0]);
+    }
+
+    /// A damaged block mends while its chunk is unloaded, and in one saved
+    /// at a later time than the world's now is (it crashed, say) it doesn't
+    /// wait for that to come.
+    #[test]
+    fn damage_mends_while_unloaded() {
+        use defaria_core::mending::Mending;
+        let mut app = app(None, Vec3::new(8.0, 40.0, 8.0));
+        let pos = IVec3::new(3, 50, -5);
+        let Mending { delay, time } = fixture().mending().unwrap();
+        let damage = |app: &mut App| {
+            app.world_mut()
+                .run_system_once(move |voxels: Voxels| voxels.damage(pos)[0])
+                .unwrap()
+        };
+        let set_time = |app: &mut App, ticks| {
+            app.world_mut().resource_mut::<WorldTime>().ticks = ticks;
+        };
+        let away = |app: &mut App, back_at| {
+            move_loader(app, Vec3::new(8.0, 5000.0, 8.0));
+            set_time(app, back_at);
+            move_loader(app, Vec3::new(8.0, 40.0, 8.0));
+        };
+        set(&mut app, pos, block("stone"));
+        set_time(&mut app, 50_000);
+        let hit = |app: &mut App| {
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| voxels.set_damage(pos, [60_000, 0]))
+                .unwrap();
+            app.update();
+        };
+        hit(&mut app);
+        away(&mut app, 50_000 + delay + time / 2);
+        let left = damage(&mut app);
+        assert!((26_000..28_000).contains(&left), "{left}");
+        away(&mut app, 60_000);
+        assert_eq!(damage(&mut app), 0);
+        hit(&mut app);
+        away(&mut app, 100);
+        assert_eq!(damage(&mut app), 60_000);
+        set_time(&mut app, 100 + delay + time);
+        assert_eq!(damage(&mut app), 0);
     }
 
     /// Generated chunks are saved when they unload, edited or not, so the

@@ -288,6 +288,8 @@ mod tests {
     use super::*;
     use defaria_core::{
         content::{block, fixture},
+        day::WorldTime,
+        mending::{MendClock, PartDamage},
         testing::{ChunkMapPlugin, insert_chunk},
         world::Chunk,
     };
@@ -457,9 +459,14 @@ mod tests {
     /// Damages the parts of the block at `pos` by these shares, and runs a
     /// frame.
     fn damage(app: &mut App, pos: IVec3, shares: [f32; 2]) {
+        let clock = MendClock::new(app.world().resource(), app.world().resource());
+        let damage = shares.map(|share| PartDamage {
+            share: (share * 65535.0) as u16,
+            mends_from: clock.after_damage(),
+        });
         let mut chunks = app.world_mut().query::<&mut Chunk>();
         let mut chunk = chunks.single_mut(app.world_mut()).unwrap();
-        chunk.set_damage_at(pos, shares.map(|share| (share * 65535.0) as u16));
+        chunk.set_damage_at(pos, damage);
         app.update();
     }
 
@@ -610,6 +617,24 @@ mod tests {
         assert_eq!(overlays(&mut app).len(), 1);
         damage(&mut app, STONE, [0.0; 2]);
         assert!(overlays(&mut app).is_empty());
+    }
+
+    /// The cracks draw back as the block mends, with nothing said by the
+    /// server, and go once it's whole.
+    #[test]
+    fn cracks_fade_as_a_block_mends() {
+        let mut app = app();
+        damage(&mut app, SLAB, [0.95, 0.0]);
+        let mut stages = vec![overlay(&mut app).0];
+        for _ in 0..70 {
+            app.world_mut().resource_mut::<WorldTime>().ticks += 20;
+            app.update();
+            stages.extend(overlays(&mut app).first().map(|cracks| cracks.1));
+        }
+        assert!(overlays(&mut app).is_empty());
+        assert_eq!(stages[..10], [9; 10], "not for ten seconds");
+        stages.dedup();
+        assert_eq!(stages, [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
     }
 
     /// Each half of a voxel of two cracks by its own damage.

@@ -213,11 +213,12 @@ pub enum ServerMessage {
     /// Look this way: where the player looked when they were saved, as
     /// they join. (Otherwise the client keeps its player's look.)
     Look(crate::player::Look),
-    /// The block at `pos` is as damaged as this now (see `mining`): a hit
-    /// or mending changed that and nothing else about its chunk.
+    /// The block at `pos` is damaged as much as this, having been hit (see
+    /// `mining`), and nothing else about its chunk changed. The client
+    /// works out for itself how it mends from then on (see `mending`).
     Damage {
         pos: IVec3,
-        damage: crate::world::Damage,
+        damage: [crate::mending::PartDamage; 2],
     },
     /// The player's hit on `state`, at `pos`, did nothing, and why (see
     /// `mining`).
@@ -882,7 +883,10 @@ mod tests {
         let mut chunk = Chunk::default();
         chunk.set(1, 2, 3, block("stone"));
         // Someone who comes later sees it damaged.
-        chunk.set_damage_at(IVec3::new(1, 2, 3), [321, 0]);
+        chunk.set_damage_at(
+            IVec3::new(1, 2, 3),
+            [321, 0].map(crate::mending::PartDamage::lasting),
+        );
         chunk.set_fluid_at(
             IVec3::new(4, 4, 4),
             crate::world::VoxelFluid::of(block("water"), 500),
@@ -932,7 +936,7 @@ mod tests {
             }),
             ServerMessage::Damage {
                 pos: IVec3::new(1, 2, 3),
-                damage: [30_000, 0],
+                damage: [30_000, 0].map(crate::mending::PartDamage::lasting),
             },
             ServerMessage::HitBlocked {
                 pos: IVec3::new(1, 2, 3),

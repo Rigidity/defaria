@@ -8,9 +8,9 @@
 //!   the player's bare hand's ([`hit_rule`]). It breaks once its hardness
 //!   is gone; a block with none breaks on the first hit.
 //! - The damage stays when the player stops: it's part of the world (see
-//!   [`Chunk::damage_at`]), saved with it and the same for everyone, until
-//!   the block breaks or is mended ([`mending`]). Each half of a voxel of
-//!   two has its own.
+//!   [`Chunk::damage_at`]), saved with it and the same for everyone. A block
+//!   left alone for a while mends by itself ([`mending`]). Each half of a
+//!   voxel of two has its own.
 //! - A block may need a tool (its [`State::tool`], from the material it's
 //!   mostly made of): only one of that kind and level damages it. What
 //!   can't damage a block does nothing to it ([`Blocked`]). A block that
@@ -31,6 +31,7 @@
 //!
 //! [`damage`]: crate::content::ToolStats::damage
 //! [`Chunk::damage_at`]: crate::world::Chunk::damage_at
+//! [`mending`]: crate::mending
 //! [`State::tool`]: crate::content::State::tool
 //! [`tool_heat`]: crate::tool_heat
 
@@ -39,12 +40,11 @@ use bevy::prelude::*;
 use crate::{
     block_edit::crosshair_target,
     content::{BlockState, Content, ItemState},
-    game_mode::{GameMode, item_for_block},
+    game_mode::GameMode,
     hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, held_item},
     inventory::Inventory,
     tool_heat::{ToolHeats, pace},
-    use_action::Use,
-    world::{Damage, Voxels},
+    world::Voxels,
 };
 
 /// How often holding the button breaks the next block in creative, in
@@ -229,58 +229,6 @@ pub fn interval(content: &Content, held: Option<ItemState>, creative: bool) -> f
     }
     (held.and_then(|item| content.tool(item)))
         .map_or(content.player_rules().hand.interval, |tool| tool.interval)
-}
-
-/// How much damage one `item` takes back from `state`, as a share of
-/// [`FULL_DAMAGE`], if it mends it: all of it for the block's own item;
-/// for one of the material the block is made of, as much as the item's
-/// `mends` says, or as the hardness of the block it places.
-pub fn mending(content: &Content, state: BlockState, item: ItemState) -> Option<u16> {
-    let mends = (content.item_state(item)?.mends.as_ref())
-        .filter(|mends| content.made_of(state, &mends.material))
-        .map(|mends| damage_share(mends.amount, content.state(state).hardness));
-    if mends.is_some() {
-        return mends;
-    }
-    if item_for_block(content, state) == Some(item) {
-        return Some(FULL_DAMAGE);
-    }
-    let own = content.state(content.item_state(item)?.block?);
-    (own.hardness > 0.0 && content.made_of(state, own.material.as_ref()?))
-        .then(|| damage_share(own.hardness, content.state(state).hardness))
-}
-
-/// What a use mends: the block under the crosshair, or the half of two,
-/// which is damaged and which the item in hand mends. A player sneaking
-/// mends nothing, so they can place the item instead.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Mend {
-    pub pos: IVec3,
-    /// The block mended, or the half.
-    pub state: BlockState,
-    /// The voxel's damage afterwards.
-    pub damage: Damage,
-}
-
-/// What `using` with `item` in hand mends, if anything.
-pub fn mend(content: &Content, voxels: &Voxels, using: &Use, item: ItemState) -> Option<Mend> {
-    let hit = using.target.filter(|_| !using.sneak)?;
-    let mut damage = voxels.damage(hit.block);
-    if damage == [0; 2] {
-        return None;
-    }
-    let block = voxels.block(hit.block)?;
-    let part = block.part_index(hit.shape_box);
-    if damage[part] == 0 {
-        return None;
-    }
-    let state = block.parts()[part];
-    damage[part] = damage[part].saturating_sub(mending(content, state, item)?);
-    Some(Mend {
-        pos: hit.block,
-        state,
-        damage,
-    })
 }
 
 /// Where hits land and blocks break.
@@ -532,48 +480,5 @@ mod tests {
                 assert!((40..=41).contains(&hits), "{hits} at {fps}, click {click}");
             }
         }
-    }
-
-    /// A block's own item mends all of it; an item with `mends`, its
-    /// amount, on blocks made of the material.
-    #[test]
-    fn a_blocks_own_material_mends_it() {
-        let content = fixture();
-        let casing = block("machine_casing");
-        let own = item_for_block(content, casing).unwrap();
-        assert_eq!(mending(content, casing, own), Some(FULL_DAMAGE));
-        let ingot = |metal| {
-            let item = content.item("fixture:ingot").unwrap();
-            item.state(&[("metal", metal)]).unwrap()
-        };
-        // 1 of its hardness of 2.
-        assert_eq!(
-            mending(content, casing, ingot("fixture:iron")),
-            Some(damage_share(1.0, 2.0))
-        );
-        assert_eq!(mending(content, casing, ingot("fixture:gold")), None);
-        assert_eq!(mending(content, block("stone"), own), None);
-    }
-
-    /// A block made of any wood is mended by any, and not by rock.
-    #[test]
-    fn any_material_a_block_may_be_made_of_mends_it() {
-        let content = crate::testing::test_content(&[(
-            "blocks/chest.json5",
-            r##"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, hardness: 2,
-                 made_of: "#wood" }"##,
-        )]);
-        let chest = content.default_state("test:chest").unwrap();
-        let mends = |id: &str, values: &[(&str, &str)]| {
-            let item = content.item(id).unwrap().state(values).unwrap();
-            mending(&content, chest, item)
-        };
-        for wood in ["fixture:oak", "fixture:birch"] {
-            assert!(
-                mends("fixture:planks", &[("wood", wood)]).is_some(),
-                "{wood}"
-            );
-        }
-        assert_eq!(mends("fixture:cobblestone", &[]), None);
     }
 }

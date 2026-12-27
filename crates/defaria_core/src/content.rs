@@ -719,15 +719,6 @@ impl ToolStats<'_> {
     }
 }
 
-/// An item that mends blocks of a material when used on them.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Mends {
-    /// The material's id.
-    pub material: String,
-    /// How much hardness one gives back.
-    pub amount: f32,
-}
-
 /// The item stats a tool's `damage`, `level` and `durability` are kept as.
 pub const TOOL_DAMAGE: &str = "tool_damage";
 pub const TOOL_LEVEL: &str = "tool_level";
@@ -881,8 +872,7 @@ pub struct State {
     pub half: Option<Direction>,
     /// The material it's mostly made of, by id: its block's `made_of`
     /// (which can be a `#tag`, for any of the materials with it), or the
-    /// one that counts most in its hardness. What mends it (see
-    /// [`Content::made_of`]).
+    /// one that counts most in its hardness.
     pub material: Option<String>,
     /// The tool it needs, its block's or its materials'; `None` breaks by
     /// hand, or with anything held.
@@ -1204,8 +1194,6 @@ pub struct ItemStateInfo {
     /// The item's `stats`, worked out for this state, over those of the
     /// block state it places.
     pub stats: BTreeMap<String, f32>,
-    /// The blocks it mends, if its item says (`mends`).
-    pub mends: Option<Mends>,
 }
 
 impl ItemStateInfo {
@@ -1482,18 +1470,6 @@ impl Content {
     /// defaults. `None` for a block, property or value that isn't there.
     pub fn block_state(&self, id: &str, values: &[(&str, &str)]) -> Option<BlockState> {
         self.block(id)?.state(values)
-    }
-
-    /// Whether `state` is mostly made of the material `id`, or might be
-    /// ([`State::material`]).
-    pub fn made_of(&self, state: BlockState, id: &str) -> bool {
-        let Some(material) = self.state(state).material.as_deref() else {
-            return false;
-        };
-        match material.strip_prefix('#') {
-            Some(tag) => (self.materials.get(id)).is_some_and(|material| material.has_tag(tag)),
-            None => material == id,
-        }
     }
 
     /// What `state` looks like. Air for a state that doesn't exist.

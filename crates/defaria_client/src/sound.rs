@@ -261,7 +261,7 @@ fn sounds_of_block_effects(
         }
         let event = match effect.kind {
             BlockEffectKind::Broken => BlockSound::Break,
-            BlockEffectKind::Placed | BlockEffectKind::Mended => BlockSound::Place,
+            BlockEffectKind::Placed => BlockSound::Place,
             BlockEffectKind::Hit => BlockSound::Hit,
             BlockEffectKind::Blocked => BlockSound::Hit,
         };

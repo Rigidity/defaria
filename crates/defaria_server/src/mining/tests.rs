@@ -5,17 +5,19 @@ use bevy::ecs::system::RunSystemOnce;
 use super::*;
 use crate::dropped_item::DroppedItem;
 use defaria_core::{
-    block_edit::crosshair_target,
     content::{GameSound, block, fixture, grass},
+    day::WorldTime,
     durability::WEAR_PER_USE,
     effect::SoundAt,
     game_mode::item_for_block,
     inventory::{ItemStack, model::item_weight},
+    mending::{Damage, MendClock, PartDamage},
     mining::{Blocked as Why, CREATIVE_REPEAT},
+    network::TICKS_PER_SECOND,
     player::tests::{local, local_eyes, local_player_at, put_local_eyes},
     testing::{HAND_DAMAGE, HAND_INTERVAL, chunk_app, insert_chunk, test_content},
-    use_action::{Use, UseActionPlugin},
-    world::{Chunk, Damage},
+    use_action::UseActionPlugin,
+    world::Chunk,
 };
 
 /// Seconds per frame in these tests, unless they say.
@@ -55,7 +57,6 @@ fn app_with(content: Content, step: Duration) -> App {
         Inventory::new(),
         Hotbar::default(),
         ActiveSlot::default(),
-        UseAction::default(),
         GameMode::Survival,
     ));
     // Lets the first frame, which has no time step, go by.
@@ -117,7 +118,14 @@ fn block_at(app: &mut App, pos: IVec3) -> VoxelBlock {
 }
 
 fn damage(app: &mut App, pos: IVec3) -> Damage {
-    chunk(app).damage_at(pos)
+    let clock = MendClock::new(app.world().resource(), app.world().resource());
+    clock.damage(chunk(app).damage_at(pos))
+}
+
+/// `seconds` of the world's time go by at once.
+fn pass(app: &mut App, seconds: f32) {
+    let ticks = (seconds * TICKS_PER_SECOND as f32).round() as u64;
+    app.world_mut().resource_mut::<WorldTime>().ticks += ticks;
 }
 
 /// `hits` hits of `amount` on a whole block of `state`.
@@ -485,7 +493,7 @@ fn halves_are_damaged_apart() {
     // round when a bottom's put back under it.
     let both = content.combine(bottom, top).unwrap();
     set_halves(&mut app, SOIL, both);
-    chunk(&mut app).set_damage_at(SOIL, [FULL_DAMAGE - 1, 700]);
+    chunk(&mut app).set_damage_at(SOIL, [FULL_DAMAGE - 1, 700].map(PartDamage::lasting));
     look_at(&mut app, low);
     assert_eq!(click(&mut app, EVERY), [(0, Broken)]);
     assert_eq!(block_at(&mut app, SOIL), VoxelBlock::One(top));
@@ -514,103 +522,139 @@ fn halves_need_their_own_tools() {
     assert_eq!(block_at(&mut app, SOIL), VoxelBlock::One(bottom));
 }
 
-/// Using a block's own material on it takes damage back, using one up;
-/// what isn't damaged, or isn't mended by what's in hand, is left to the
-/// use's later steps.
+/// A block left alone mends, from ten seconds after its last hit, and a
+/// hit on it then adds to what's left.
 #[test]
-fn using_a_blocks_material_mends_it() {
-    let content = fixture();
-    let casing = block("machine_casing");
-    let ingot = |metal| {
-        let item = content.item("fixture:ingot").unwrap();
-        item.state(&[("metal", metal)]).unwrap()
-    };
+fn a_block_left_alone_mends() {
     let mut app = app();
-    let using = |app: &mut App, sneak| {
-        let player = local(app);
-        let eyes = local_eyes(app);
-        let target = app
-            .world_mut()
-            .run_system_cached_with(
-                |In(eyes): In<Transform>, content: Res<Content>, voxels: Voxels| {
-                    crosshair_target(&eyes, &content, &voxels)
-                },
-                eyes,
-            )
-            .unwrap();
-        app.world_mut()
-            .entity_mut(player)
-            .insert(UseAction(Some(Use {
-                eyes,
-                target,
-                sneak,
-                on_item: false,
-            })));
-        app.update();
-        // Whether the use was claimed.
-        app.world()
-            .get::<UseAction>(player)
-            .unwrap()
-            .pending()
-            .is_none()
-    };
-    set(&mut app, STONE, casing);
-    hold(&mut app, ingot("fixture:iron"));
-    assert!(!using(&mut app, false), "nothing to mend");
-    let hurt = damage_share(1.5, 2.0);
-    chunk(&mut app).set_damage_at(STONE, [hurt, 0]);
-    assert!(!using(&mut app, true), "sneaking places instead");
-    assert!(using(&mut app, false));
-    // 1 of its hardness of 2.
-    assert_eq!(damage(&mut app, STONE), [hurt - damage_share(1.0, 2.0), 0]);
-    assert_eq!(count(&mut app, ingot("fixture:iron")), 0);
-    let mended = effects(&app);
-    assert_eq!(mended.len(), 1);
-    assert_eq!(mended[0].kind, BlockEffectKind::Mended);
-    // Only the half aimed at, of two.
-    let half = |half| {
-        let id = "fixture:slab(fixture:stone)";
-        content.block_state(id, &[("half", half)]).unwrap()
-    };
-    let both = content.combine(half("bottom"), half("top")).unwrap();
-    set_halves(&mut app, SOIL, both);
-    chunk(&mut app).set_damage_at(SOIL, [900, 800]);
-    hold(&mut app, item_for_block(content, half("top")).unwrap());
-    look_at(&mut app, SOIL.as_vec3() + Vec3::new(0.5, 0.75, 0.0));
-    assert!(using(&mut app, false));
-    assert_eq!(damage(&mut app, SOIL), [900, 0]);
-    look_at(&mut app, STONE.as_vec3() + Vec3::splat(0.5));
-    // Another metal doesn't.
-    hold(&mut app, ingot("fixture:gold"));
-    assert!(!using(&mut app, false));
-    // A block of the same material gives back its own hardness, one of
-    // another nothing.
-    let of = |rock| {
-        let id = "fixture:slab(fixture:stone)";
-        let slab = content.block_state(id, &[("rock", rock)]).unwrap();
-        (slab, item_for_block(content, slab).unwrap())
-    };
-    let (slab, slab_item) = of("fixture:stone");
-    set(&mut app, STONE, block("stone"));
-    chunk(&mut app).set_damage_at(STONE, [FULL_DAMAGE - 1, 0]);
-    hold(&mut app, of("fixture:granite").1);
-    assert!(!using(&mut app, false));
-    hold(&mut app, slab_item);
-    assert!(using(&mut app, false));
-    let hardness = |state| content.state(state).hardness;
-    let back = damage_share(hardness(slab), hardness(block("stone")));
-    assert_eq!(
-        damage(&mut app, STONE),
-        [(FULL_DAMAGE - 1).saturating_sub(back), 0]
-    );
-    set(&mut app, STONE, casing);
-    chunk(&mut app).set_damage_at(STONE, [hurt, 0]);
-    // Its own item mends all of it.
-    let own = item_for_block(content, casing).unwrap();
-    hold(&mut app, own);
-    assert!(using(&mut app, false));
+    let stone = block("stone");
+    hold(&mut app, tool("pickaxe", "stone"));
+    click(&mut app, EVERY);
+    click(&mut app, EVERY);
+    let two = hits_of(2, 0.7, stone);
+    pass(&mut app, 10.0);
+    assert_eq!(damage(&mut app, STONE), two, "not yet");
+    // A minute's all of a block: this is a half.
+    pass(&mut app, 30.25);
+    let half = two[0] - damage(&mut app, STONE)[0];
+    assert!((half as f32 / FULL_DAMAGE as f32 - 0.5).abs() < 0.01);
+    click(&mut app, EVERY);
+    let left = two[0] - half + hits_of(1, 0.7, stone)[0];
+    assert_eq!(damage(&mut app, STONE), [left, 0], "one more, not broken");
+    pass(&mut app, 10.0);
+    assert_eq!(damage(&mut app, STONE), [left, 0], "put off again");
+    pass(&mut app, 60.0);
     assert_eq!(damage(&mut app, STONE), [0; 2]);
-    assert_eq!(count(&mut app, own), 0);
+    assert_eq!(at(&mut app, STONE), stone);
+}
+
+/// Content with a pickaxe, `test:slow`, with `tool` for the rest of its
+/// `tool`, on a planet where blocks start to mend after two seconds.
+fn slow(tool: &str) -> Content {
+    let text = format!(
+        r#"{{ texture: "fixture:moss", unique: true, tool: {{ kind: "pickaxe", damage: 0.15,
+             durability: 100, {tool} }} }}"#
+    );
+    let mut content = test_content(&[("items/slow.json5", Box::leak(text.into_boxed_str()))]);
+    content.set_planet("fixture:masses").unwrap();
+    content
+}
+
+/// However long a tool takes between hits, or vents once it's overheated,
+/// steady hits with it lose nothing in between: a block takes as many as
+/// its hardness says.
+#[test]
+fn steady_hits_lose_nothing_to_mending() {
+    // A swing longer than the delay, and a vent after every other hit.
+    for (content, wait) in [
+        (slow("interval: 5"), 5.0),
+        (
+            slow(
+                "interval: 1, heat: { heating: 0.5, cooling: 0.001, hot: 0.9, speed: 1, vent: 45 }",
+            ),
+            46.0,
+        ),
+    ] {
+        let item = content.default_item("test:slow").unwrap();
+        let mut app = app_with(content, Duration::from_secs_f32(STEP));
+        hold(&mut app, item);
+        let ticks = STEP * TICKS_PER_SECOND as f32;
+        assert_eq!(ticks, 1.0, "a frame's a tick of the world's");
+        let mut hits = Vec::new();
+        for frame in 0..(12.0 * wait / STEP) as usize {
+            pass(&mut app, STEP);
+            hits.extend(
+                run(&mut app, 1, true)
+                    .into_iter()
+                    .map(|(_, kind)| (frame, kind)),
+            );
+            if at(&mut app, STONE).is_air() {
+                break;
+            }
+        }
+        // 0.15 a hit, of 1.5.
+        assert_eq!(hits.len(), 10, "{hits:?}");
+        let longest = hits.windows(2).map(|two| two[1].0 - two[0].0).max();
+        let longest = longest.unwrap() as f32 * STEP;
+        assert!((longest - wait).abs() < 1.5, "{longest} {hits:?}");
+    }
+}
+
+/// A block that would break if the player had room for it keeps its damage
+/// while they keep hitting it.
+#[test]
+fn hits_with_no_room_put_mending_off() {
+    let mut app = app();
+    let pickaxe = tool("pickaxe", "iron");
+    let room = item_weight(fixture(), pickaxe);
+    let player = local(&mut app);
+    app.world_mut()
+        .entity_mut(player)
+        .insert(Inventory::new().with_max_weight(room));
+    hold(&mut app, pickaxe);
+    click(&mut app, EVERY);
+    let once = damage(&mut app, STONE);
+    for _ in 0..5 {
+        pass(&mut app, 8.0);
+        assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
+        assert_eq!(damage(&mut app, STONE), once);
+    }
+    // What can't damage it doesn't.
+    hold(&mut app, tool("axe", "iron"));
+    app.world_mut().get_mut::<SwitchTools>(player).unwrap().0 = false;
+    pass(&mut app, 8.0);
+    assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
+    pass(&mut app, 8.0);
+    assert!(damage(&mut app, STONE)[0] < once[0]);
+}
+
+/// So does a tool that takes longer between hits than blocks do to start
+/// mending.
+#[test]
+fn slow_hits_with_no_room_put_mending_off() {
+    let content = slow("interval: 5");
+    let item = content.default_item("test:slow").unwrap();
+    let room = item_weight(&content, item);
+    let mut app = app_with(content, Duration::from_secs_f32(STEP));
+    let player = local(&mut app);
+    app.world_mut()
+        .entity_mut(player)
+        .insert(Inventory::new().with_max_weight(room));
+    hold(&mut app, item);
+    let nearly = [FULL_DAMAGE - 100, 0];
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| voxels.set_damage(STONE, nearly))
+        .unwrap();
+    let mut hits = 0;
+    for _ in 0..(16.0 / STEP) as usize {
+        pass(&mut app, STEP);
+        for (_, kind) in run(&mut app, 1, true) {
+            assert_eq!(kind, Blocked);
+            hits += 1;
+        }
+        assert_eq!(damage(&mut app, STONE), nearly, "after {hits} hits");
+    }
+    assert_eq!(hits, 4);
 }
 
 /// What doesn't fit in the player's inventory stays put, at no cost to
@@ -1535,6 +1579,27 @@ mod trees {
         assert_eq!(wear(&mut app), [4000]);
     }
 
+    /// A tree whose log the player has no room for doesn't mend while they
+    /// keep trying.
+    #[test]
+    fn a_tree_that_doesnt_fit_doesnt_mend_between_hits() {
+        let mut app = tree(4, "iron");
+        let player = local(&mut app);
+        let axe = tool("axe", "iron");
+        let room = item_weight(fixture(), axe);
+        app.world_mut()
+            .entity_mut(player)
+            .insert(Inventory::new().with_max_weight(room));
+        hold(&mut app, axe);
+        assert_eq!(click(&mut app, EVERY), [(0, Hit)]);
+        let once = damage(&mut app, STONE);
+        for _ in 0..4 {
+            pass(&mut app, 8.0);
+            assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
+            assert_eq!(damage(&mut app, STONE), once);
+        }
+    }
+
     #[test]
     fn exactly_enough_fells_one_unit_short_chops_normally() {
         let content = test_content(&[(
@@ -1600,7 +1665,7 @@ mod trees {
     #[test]
     fn pre_damaged_logs_and_replaced_gaps_cost_only_remaining_work() {
         let mut app = tree(6, "stone");
-        chunk(&mut app).set_damage_at(STONE.with_y(5), [40000, 0]);
+        chunk(&mut app).set_damage_at(STONE.with_y(5), [40000, 0].map(PartDamage::lasting));
         set(&mut app, STONE.with_y(3), BlockState::AIR);
         set(&mut app, STONE.with_y(3), block("log"));
         run(&mut app, 4 * EVERY, true);

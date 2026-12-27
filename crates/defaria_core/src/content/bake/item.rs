@@ -7,7 +7,7 @@ use bevy::platform::collections::HashMap;
 use super::{
     Def, Defs,
     categories::category,
-    fill::{fill, fill_description, fill_name, in_state, template_props, title_case},
+    fill::{fill_description, fill_name, in_state, template_props, title_case},
     material::{check_amount, check_tool_kind, hex_color},
     mix::{Attributes, Numbers},
     property::{check_count, combinations, properties},
@@ -16,14 +16,14 @@ use super::{
     when::{When, all_whens},
 };
 use crate::content::{
-    Block, BlockState, Content, FULL_FLUID, Food, Item, ItemBar, ItemStateInfo, Mends, Property,
-    State, TOOL_COOLING, TOOL_DAMAGE, TOOL_DURABILITY, TOOL_HEATING, TOOL_LEVEL, Tool, ToolHeating,
+    Block, BlockState, Content, FULL_FLUID, Food, Item, ItemBar, ItemStateInfo, Property, State,
+    TOOL_COOLING, TOOL_DAMAGE, TOOL_DURABILITY, TOOL_HEATING, TOOL_LEVEL, Tool, ToolHeating,
     check_name,
     heat::bake_look,
     qualify,
     schema::{
         Attribute, BlockDef, FluidContainerDef, ItemAction, ItemBarDef, ItemDef, ItemToolDef,
-        MendsDef, TextureRef, ToolHeatDef,
+        TextureRef, ToolHeatDef,
     },
     sound::{ItemSounds, item_sounds},
     stat::bake_food,
@@ -149,10 +149,6 @@ fn block_item(
                 hardness: numbers.hardness,
                 weight: numbers.weight,
                 stats: numbers.stats,
-                mends: file
-                    .and_then(|file| Some((file.def.mends.as_ref()?, &file.namespace)))
-                    .map(|(mends, namespace)| bake_mends(mends, &values, namespace, content))
-                    .transpose()?,
             };
             if let Some(file) = file {
                 let (name, texture) = item_look(&file.def, &whens, &index);
@@ -305,9 +301,6 @@ fn standalone_item(
                 hardness: numbers.hardness,
                 weight: numbers.weight,
                 stats: numbers.stats,
-                mends: (item_def.mends.as_ref())
-                    .map(|mends| bake_mends(mends, &values, &def.namespace, content))
-                    .transpose()?,
             })
         })()
         .map_err(|error| in_state(&values, error))?;
@@ -554,31 +547,6 @@ fn bake_heat(def: &ToolHeatDef, namespace: &str, content: &Content) -> Result<To
         speed: def.speed,
         vent: def.vent,
         look: bake_look(&def.look, &def.words, namespace, content)?,
-    })
-}
-
-/// What an item with these values mends, checked.
-fn bake_mends(
-    def: &MendsDef,
-    values: &[(String, String)],
-    namespace: &str,
-    content: &Content,
-) -> Result<Mends, String> {
-    let material = fill(&def.material, values)
-        .and_then(|material| qualify(&material, namespace))
-        .map_err(|error| format!("`mends.material`: {error}"))?;
-    if !content.materials.contains_key(&material) {
-        return Err(format!("`mends.material`: no material `{material}`"));
-    }
-    if !(def.amount.is_finite() && def.amount > 0.0) {
-        return Err(format!(
-            "`mends.amount` must be more than 0, not {}",
-            def.amount
-        ));
-    }
-    Ok(Mends {
-        material,
-        amount: def.amount,
     })
 }
 

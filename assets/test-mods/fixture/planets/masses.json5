@@ -7,6 +7,8 @@
   // Where a survival player dies, holding what they carried.
   grave: "gravestone",
   cracks: "mining",
+  // Quicker than at home: a planet's blocks mend as it says.
+  mending: { delay: 2, time: 90 },
   // Days of 20 minutes, starting at noon: the old sky all day, and dark
   // blue nights.
   sky: {

@@ -399,7 +399,7 @@ A block or material names the particle effects it's hit and broken with
 A block that names none still throws the engine's bits in its texture's
 colours, whose numbers are in `block_burst`
 (`crates/defaria_client/src/particles.rs`), as are those of the puff a
-block makes as it's placed or mended. A mod can replace the bits for each
+block makes as it's placed. A mod can replace the bits for each
 material, but not for every block at once, nor the puff. If one wants to,
 a `particles/` file could say what in the game it's for, as a sound's
 `plays` does.
@@ -422,8 +422,8 @@ own tool.
 
 - *Damage is the world's.* A chunk keeps it per voxel
   (`Chunk::damage_at`), a share of the block's hardness for each half,
-  saved with the chunk and sent to clients that have it. It never fades;
-  the block's own material mends it.
+  saved with the chunk and sent to clients that have it. It mends by
+  itself once the block's left alone (see the next entry).
 - *Hits, not time.* `Mining` counts down to the next hit whether or not
   the button's held, and a click made meanwhile lands when it's up, so
   clicking and holding are the same hits. Shares are rounded up, so a
@@ -482,6 +482,50 @@ the hand.
 
 **When to revisit.** After the designer has played it, and when the ores'
 levels are decided (all are 0 for now).
+
+## Damaged blocks mend by themselves (2026-12-26)
+
+**Context.** Damage used to last until someone used the block's own
+material on it. The designer played that and decided against it: damage
+should go by itself over time, and mending by material should go. This
+replaces that part of the entry above. Tools still wear out and are mended
+by recipes.
+
+**Decision.**
+
+- *A planet's `mending` says how*: how long after its last hit a block
+  starts to, and how long one about to break takes. It's the planet's, as
+  its cracks are, since it's about its ground rather than what a player can
+  do. A planet that doesn't say has damage that lasts. The base game's 10
+  seconds and a minute are provisional, until the designer has played them.
+- *Nothing runs for it.* A chunk keeps each damaged block's damage as it was
+  left and the time it mends from, and what's left now is worked out when
+  something reads it (`defaria_core::mending`, through `Voxels::damage`). So
+  whole chunks cost nothing, a damaged block costs a subtraction when it's
+  looked at, and no message is sent but for hits: the client has the
+  world's time and works out the same.
+- *Time away counts*, for a chunk that's unloaded or frozen or a planet
+  nobody's on, since it's the same subtraction. The world's time stops
+  while the game's paused, and jumps with the `time` command, and mending
+  with it.
+- *Steady mining never loses anything.* The delay counts from when that
+  player could hit again, so past a slow tool's interval or a drill's vent,
+  and it's at least a second, more than a late frame. Of several players'
+  hits the latest to be up counts.
+- *The chunk format didn't change.* Raising it would have had every chunk
+  of every world made again. A chunk saves what's left of its damage by its
+  own time, and it loads as if last hit then. That can start the delay again
+  as a chunk loads, which only ever keeps damage a few seconds longer.
+
+**What's wrong with it.** Every block on a planet mends alike, glass as
+quickly as a machine. No script is told that a block has mended, as nothing
+notices it has. A block a script damages for its looks (a ruin's cracked
+wall) mends too, unless the script goes on damaging it.
+
+**What should replace it.** A material's own `mending` over the planet's,
+once some content wants one that differs, or lasts.
+
+**When to revisit.** After the designer has played the timing.
 
 ## The first tools are gathered: loose stones and sticks (2026-12-23)
 

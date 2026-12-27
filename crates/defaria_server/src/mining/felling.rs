@@ -1,6 +1,6 @@
 //! Decide again at each landed hit, after scripts and earlier players'
-//! hits. The cracks are ordinary permanent block damage, so changing
-//! axes, sneaking and mending need no private mining session.
+//! hits. The cracks are ordinary block damage, so changing axes,
+//! sneaking and logs mending need no private mining session.
 
 use super::*;
 use crate::dropped_item::drop_item;
@@ -274,6 +274,13 @@ pub(super) fn fell_trees(
             );
         }
         let cut_the_one_hit = logs.iter().any(|&(pos, _)| pos == hit.pos);
+        // Scripts can have it stand, however often it's hit: each hit still
+        // puts its mending off.
+        if aimed.is_some() && !cut_the_one_hit {
+            let share = voxels.damage(hit.pos)[hit.part];
+            let busy = busy(&content, hit.item, hit.heat, hit.seconds);
+            voxels.hit(hit.pos, hit.part, share, busy);
+        }
         for &(pos, state) in logs.iter().filter(|(pos, _)| *pos != hit.pos) {
             effects.write(BlockEffect {
                 pos,

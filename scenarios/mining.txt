@@ -3,8 +3,9 @@
 # a quarter second apart). Clicked once, the block is cracked, and stays so
 # while the slab is hit; held, it takes the two hits it has left and
 # breaks. The cracks fit the slab's shape. Then a machine casing is hit
-# twice and mended with an iron ingot. `inspect Cracks` shows each overlay's
-# block and stage. It plays in survival: creative breaks at once
+# twice and left alone: from ten seconds later its cracks draw back, and
+# it's whole again within a minute more. `inspect Cracks` shows each
+# overlay's block and stage. It plays in survival: creative breaks at once
 # (scenarios/creative-mining.txt).
 # Run: cargo headless scenarios/mining.txt
 mods test-mods                                            # the engine's test content
@@ -15,9 +16,7 @@ fill 25 46 24 25 46 24 slab(stone)  # a slab
 fill 26 46 24 26 46 24 machine_casing  # and a machine's casing
 camera 25.5 47.56 26.8 0 -30        # on the platform, looking down at them
 give pickaxe[head=stone] 1
-give ingot 4
 hotbar 1 pickaxe[head=stone]
-hotbar 2 ingot
 wait 2
 hold MouseLeft 1                    # lock the cursor; this click mines nothing
 wait 1
@@ -56,9 +55,12 @@ wait 20
 inspect Cracks
 screenshot target/scenarios/mining/4-casing.png
 wait 1
-hold Digit2 1                       # an iron ingot
-wait 2
-hold MouseRight 1                   # mends it
-wait 5
-inspect Cracks                      # the slab's, and less of the casing's
-screenshot target/scenarios/mining/5-mended.png
+wait 540                            # nine seconds: no less cracked
+inspect Cracks
+wait 1300                           # about a third of a block mended
+inspect Cracks                      # less of both, the slab's nearly gone
+screenshot target/scenarios/mining/5-mending.png
+wait 1
+wait 1400
+inspect Cracks                      # none
+screenshot target/scenarios/mining/6-whole.png

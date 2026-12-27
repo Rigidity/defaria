@@ -17,6 +17,7 @@ use crate::{
         Content, TEST_MODS_DIR, assets_dir,
         load::{ModFiles, read_mods},
     },
+    day::WorldTime,
     world::{
         Chunk, ChunkCoord, ChunkMap, DamageChanged, FluidChanged, PropertiesUpdated, VoxelChanged,
     },
@@ -30,6 +31,7 @@ pub struct ChunkMapPlugin;
 impl Plugin for ChunkMapPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ChunkMap>()
+            .init_resource::<WorldTime>()
             .add_message::<VoxelChanged>()
             .add_message::<FluidChanged>()
             .add_message::<PropertiesUpdated>()

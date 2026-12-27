@@ -6,6 +6,9 @@
   // Where a survival player dies, holding what they carried.
   grave: "gravestone",
   cracks: "mining",
+  // A block nobody has hit for 10 seconds starts to mend, and one about to
+  // break is whole a minute later.
+  mending: { delay: 10, time: 60 },
   // Days of 20 minutes, starting at noon: the old sky all day, and dark
   // blue nights.
   sky: {
