@@ -488,26 +488,47 @@ fn check_sound_files(
 /// Plays each [`PlaySound`]: one of its variants at random, its pitch
 /// varied, where it happens, if that file has loaded and decodes.
 /// Counted in the [`SoundLog`] whether or not there's anything to play it
-/// on.
+/// on. One sooner after the last than its `gap` is left out, and isn't
+/// counted, unless the last was much further off ([`drowns`]).
 fn play_sounds(
     mut requests: MessageReader<PlaySound>,
     content: Res<Content>,
     mut log: ResMut<SoundLog>,
     files: Res<SoundFiles>,
     listeners: Query<&GlobalTransform, With<SpatialListener>>,
+    // Real time: buttons click while the game's is paused.
+    time: Res<Time<Real>>,
+    // When each sound with a `gap` last played, and how far off.
+    mut last: Local<HashMap<u32, (f64, f32)>>,
     mut dice: Local<Dice>,
     mut commands: Commands,
 ) {
+    if content.is_changed() {
+        // Other content numbers its sounds its own way.
+        last.clear();
+    }
+    let now = time.elapsed_secs_f64();
     for request in requests.read() {
         let Some(sound) = content.sounds.get(request.sound as usize) else {
             continue;
         };
-        log.note(&sound.id);
-        let far = request.at.is_some_and(|at| {
-            listeners
-                .iter()
-                .all(|ear| ear.translation().distance(at) > HEARD_WITHIN)
+        // One that's nowhere, such as a click, is as near as can be.
+        let distance = request.at.map_or(0.0, |at| {
+            (listeners.iter())
+                .map(|ear| ear.translation().distance(at))
+                .fold(f32::INFINITY, f32::min)
         });
+        let far = distance > HEARD_WITHIN;
+        if sound.gap > 0.0 && !far {
+            if let Some(&(then, last)) = last.get(&request.sound)
+                && now - then < sound.gap as f64
+                && drowns(last, distance)
+            {
+                continue;
+            }
+            last.insert(request.sound, (now, distance));
+        }
+        log.note(&sound.id);
         if sound.files.is_empty() || far {
             continue;
         }
@@ -536,6 +557,17 @@ fn play_sounds(
         };
     }
 }
+
+/// Whether a sound that's just played `last` blocks off leaves no need for
+/// the same one `distance` off: unless that's less than half as far, so
+/// what another player picks up in the distance doesn't keep the player's
+/// own quiet. Within [`BESIDE`], everything's as near.
+fn drowns(last: f32, distance: f32) -> bool {
+    distance.max(BESIDE) * 2.0 > last
+}
+
+/// Sounds nearer than this, in blocks, are as good as at the ear.
+const BESIDE: f32 = 4.0;
 
 /// Everything plays at the player's volume.
 fn follow_the_volume(settings: Res<PlayerSettings>, volume: Option<ResMut<GlobalVolume>>) {

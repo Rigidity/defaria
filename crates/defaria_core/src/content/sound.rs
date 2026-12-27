@@ -28,7 +28,12 @@ pub struct Sound {
     pub volume: f32,
     /// How far its pitch varies each way, as a share.
     pub pitch: f32,
+    /// The least time between one playing and the next, in seconds.
+    pub gap: f32,
 }
+
+/// The longest `gap` a sound may have, in seconds.
+const MAX_GAP: f32 = 10.0;
 
 /// The most a sound's pitch may vary each way.
 pub const MAX_PITCH: f32 = 0.5;
@@ -53,6 +58,9 @@ pub fn bake_sound(
             def.pitch
         ));
     }
+    if !(0.0..=MAX_GAP).contains(&def.gap) {
+        return Err(format!("`gap` is {}; it's from 0 to {MAX_GAP}", def.gap));
+    }
     let mut problems = Vec::new();
     let mut present = Vec::new();
     for file in &def.files {
@@ -76,6 +84,7 @@ pub fn bake_sound(
             files: present,
             volume: def.volume,
             pitch: def.pitch,
+            gap: def.gap,
         },
         problems,
     ))

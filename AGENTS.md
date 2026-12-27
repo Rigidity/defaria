@@ -1316,5 +1316,6 @@ relative path.
 - `scripts/`: helper scripts, such as `pr-screenshots.sh` for PR
   descriptions, `roadmap.sh` for keeping the roadmap project in step with
   the issues, `split-layers.py` for turning color images into layers (see
-  Art), and the ones that write the test mods' conduit models
-  (`wire-models.py`, `pipe-models.py`).
+  Art), `soften-sound.py`, which makes the pickup sounds, and the ones
+  that write the test mods' conduit models (`wire-models.py`,
+  `pipe-models.py`).

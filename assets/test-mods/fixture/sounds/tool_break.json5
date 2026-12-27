@@ -1,5 +1,6 @@
 // What the engine plays for `tool_break` (no audio in the test mods: it only counts).
 {
   files: [],
+  gap: 0.1,
   plays: ["tool_break"],
 }
