@@ -1,0 +1,9 @@
+{
+  "source": "drafts/materials/stick-side-twig_3.png",
+  "layers": {
+    "items/stick": {
+      "key": "l",
+      "levels": [0, 7]
+    }
+  }
+}
