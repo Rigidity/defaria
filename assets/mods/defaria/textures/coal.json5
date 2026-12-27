@@ -1,10 +1,10 @@
-// A lump of coal. Its facets are lighter than coal in the rock, so it
-// shows on a dark slot.
+// A lump of coal, in lighter shades than coal in the rock, so it shows on
+// a dark slot.
 {
   layers: [
     {
       image: "items/coal",
-      palette: ["#08080b", "#17171d", "#26262f", "#3a3b48", "#5b5f74", "#8d94ad"],
+      palette: ["#16161c", "#2b2c36", "#40424f", "#5a5d6e", "#7b8098", "#a9b0c8"],
     },
   ],
 }
