@@ -17,7 +17,7 @@ use crate::{
 };
 use defaria_core::block_entity::{BlockEntityPart, Value};
 use defaria_core::{
-    content::{BlockState, Content, Direction, Machine, PortRole},
+    content::{BlockState, Content, Direction, ItemFilter, Machine, PortRole},
     world::{Chunk, ChunkCoord, ChunkMap},
 };
 
@@ -44,6 +44,13 @@ pub struct MachinePortRef {
     /// The machine's block entity, with its buffer, tanks and slots.
     /// `None` only for the frame it's placed on, before it's made.
     pub entity: Option<Entity>,
+}
+
+impl MachinePortRef {
+    /// Its filter, if it has one: what may go through it.
+    pub fn item_filter<'a>(&self, content: &'a Content) -> Option<&'a ItemFilter> {
+        content.machine(self.state)?.filters.get(self.filter?)
+    }
 }
 
 /// The machine ports on each network, with their roles.

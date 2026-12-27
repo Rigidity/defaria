@@ -39,7 +39,7 @@ use bevy::{
 };
 
 use super::{
-    NetworkId, NetworkSystems, Networks,
+    Limits, NetworkId, NetworkLimits, Networks,
     last_second::LastSecond,
     tick::{NetworkClock, NetworkTick, on_network_tick},
 };
@@ -53,11 +53,9 @@ pub struct EnergyPlugin;
 
 impl Plugin for EnergyPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<EnergyLimits>()
-            .init_resource::<EnergyReport>()
+        app.init_resource::<EnergyReport>()
             .register_type::<EnergyMoved>()
             .register_required_components::<EnergyBuffer, EnergyMoved>()
-            .add_systems(Update, find_limits.after(NetworkSystems))
             .add_systems(
                 FixedUpdate,
                 (generate, solve, use_energy)
@@ -73,56 +71,6 @@ impl Plugin for EnergyPlugin {
 /// [`NetworkTick::Solve`], before the fluid and item solvers.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EnergySystems;
-
-/// How much each energy network carries.
-#[derive(Resource, Debug, Default)]
-pub struct EnergyLimits(pub HashMap<NetworkId, EnergyLimit>);
-
-/// How much an energy network carries, and what holds it to that.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct EnergyLimit {
-    /// Its throughput, in watts: its weakest conduit's.
-    pub watts: u64,
-    /// Its weakest conduits, if others carry more: none when they're all
-    /// alike, as no one of them is to blame.
-    pub weakest: Vec<IVec3>,
-}
-
-/// Works out [`EnergyLimits`] again when the networks change.
-fn find_limits(networks: Res<Networks>, content: Res<Content>, mut limits: ResMut<EnergyLimits>) {
-    if !networks.is_changed() {
-        return;
-    }
-    limits.0.clear();
-    for (id, network) in networks.iter() {
-        if content.networks[network.kind()].solver != Solver::Energy {
-            continue;
-        }
-        let mut limit = EnergyLimit::default();
-        // Whether any carries more than the weakest.
-        let mut mixed = false;
-        for &pos in network.conduits() {
-            let Some(conduit) = networks.state(pos).and_then(|state| content.conduit(state)) else {
-                continue;
-            };
-            let watts = conduit.throughput.max(0.0).floor() as u64;
-            if limit.weakest.is_empty() || watts < limit.watts {
-                mixed |= !limit.weakest.is_empty();
-                limit.watts = watts;
-                limit.weakest.clear();
-            }
-            if watts == limit.watts {
-                limit.weakest.push(pos);
-            } else {
-                mixed = true;
-            }
-        }
-        if !mixed {
-            limit.weakest.clear();
-        }
-        limits.0.insert(id, limit);
-    }
-}
 
 /// What a machine does on a network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -430,13 +378,18 @@ fn generate(
     }
 }
 
+/// How many watts an energy network with these `limits` carries.
+pub fn watts(limits: &Limits) -> u64 {
+    limits.a_second(1)
+}
+
 /// Balances every running energy network.
 fn solve(
     clock: Res<NetworkClock>,
     networks: Res<Networks>,
     content: Res<Content>,
     ports: Res<MachinePorts>,
-    limits: Res<EnergyLimits>,
+    limits: Res<NetworkLimits>,
     mut buffers: Query<
         (&mut EnergyBuffer, &mut EnergyMoved, Option<&EnergyNeed>),
         Without<crate::simulation::Frozen>,
@@ -452,7 +405,7 @@ fn solve(
     report.networks.retain(|id, _| networks.get(*id).is_some());
     for id in ids {
         let network = networks.get(id).unwrap();
-        let limit = limits.0.get(&id).map(|limit| limit.watts);
+        let limit = limits.0.get(&id).map(watts);
         // Each machine once, with every role its ports here have.
         let mut machines: Vec<(Entity, bool, bool)> = Vec::new();
         let mut seen = HashSet::new();
@@ -469,9 +422,9 @@ fn solve(
         let entry = report.networks.entry(id).or_default();
         entry.frozen = network.is_frozen();
         // What it did under another limit says nothing of how it does now.
-        let watts = limit.unwrap_or(0);
-        if entry.limit != watts {
-            entry.limit = watts;
+        let now = limit.unwrap_or(0);
+        if entry.limit != now {
+            entry.limit = now;
             entry.moved = default();
         }
         // Nothing yet this tick.

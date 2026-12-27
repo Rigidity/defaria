@@ -883,7 +883,11 @@ relative path.
   `crates/defaria_server/src/network/item.rs` is the item solver: tubes carry items, as
   entities (`network/item/transit.rs`), between machines' slot groups, round-robin, inputs before stores,
   through port filters, at the slowest tube's rate; and creative
-  machines with `emits` (`ItemSource`) keep a slot group full.
+  machines with `emits` (`ItemSource`) keep a slot group full. Each
+  solver counts what its networks moved in the last second
+  (`network/last_second.rs`; `ItemsSent`, `FluidMoved`), and
+  `network/limits.rs` works out what a network's conduits allow, for all of
+  them (`NetworkLimits`).
 - `crates/defaria_core/src/game_mode.rs`: creative and survival (`GameMode` on the player,
   C switches; saved with the player, and new ones start in survival,
   but in headless runs and tests, `NewPlayerMode`): whether breaking
@@ -934,7 +938,7 @@ relative path.
 - What the player looks at: `crates/defaria_client/src/looked_at.rs` is the
   panel at the top of the screen (in `notice`'s `HudTop`, under the
   notices): the block's icon and name, which the client knows, and lines
-  on how a machine or wire is doing (`lines`), from what the server sends
+  on how a machine, wire, pipe or tube is doing (`lines`), from what the server sends
   of it (`defaria_core::looked_at::LookedAt`,
   `crates/defaria_server/src/server/looked_at.rs`). A new block entity
   part worth seeing at a glance goes there too.

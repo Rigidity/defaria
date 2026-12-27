@@ -9,8 +9,8 @@ use crate::{
     fluid::FluidPlugin,
     machine::MachinePlugin,
     network::{
-        NetworkChanged, NetworkClock, NetworkCorePlugin, NetworkId, NetworkMap, NetworkState,
-        Networks, RememberedConduits, Share, energy::EnergyPlugin,
+        NetworkChanged, NetworkClock, NetworkCorePlugin, NetworkId, NetworkLimits, NetworkMap,
+        NetworkState, Networks, RememberedConduits, Share, energy::EnergyPlugin,
     },
     streaming::ChunkLoader,
     testing::{HOME, settle, world_app},
@@ -119,7 +119,7 @@ fn step_in_turn(
         carries,
     };
     let mut refs: Vec<&mut Tank> = tanks.iter_mut().collect();
-    step.run(ports, &mut refs);
+    step.run(fixture(), ports, &mut refs);
 }
 
 /// Inputs that want more than the pipes give in a tick get the same, to
@@ -1374,12 +1374,13 @@ fn fluid_limits_follow_the_networks() {
     let id = app.world().resource::<Networks>().at(pipes[0]).unwrap();
     let throughput = |metal: &str| {
         let pipe = state("fixture:pipe", &[("metal", metal)]);
-        fixture().conduit(pipe).unwrap().throughput as f64
+        fixture().conduit(pipe).unwrap().throughput
     };
     let known = |app: &App| {
         app.world()
-            .resource::<solver::FluidLimits>()
-            .known(id)
+            .resource::<NetworkLimits>()
+            .0
+            .get(&id)
             .map(|limits| limits.throughput)
     };
     assert_eq!(known(&app), Some(throughput("fixture:iron")));
@@ -1462,8 +1463,9 @@ fn fluid_limits_follow_a_change_of_max_temperature() {
     let id = app.world().resource::<Networks>().at(pipes[0]).unwrap();
     let known = |app: &App| {
         app.world()
-            .resource::<solver::FluidLimits>()
-            .known(id)
+            .resource::<NetworkLimits>()
+            .0
+            .get(&id)
             .map(|limits| (limits.throughput, limits.max_temperature))
     };
     assert_eq!(known(&app), Some((1.0, Some(2000.0))));

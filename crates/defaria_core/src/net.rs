@@ -776,7 +776,10 @@ impl<Out, In> Link<Out, In> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::looked_at::{Doing, MachineDoing, MachinePower, PowerLine, Supply};
+    use crate::looked_at::{
+        Doing, FluidLine, FluidState, ItemLine, ItemLineState, MachineDoing, MachinePower,
+        PowerLine, Supply,
+    };
 
     #[test]
     fn a_link_carries_messages_both_ways_in_order() {
@@ -983,9 +986,25 @@ mod tests {
             })),
             ServerMessage::LookedAt(Some(LookedAt {
                 pos: IVec3::new(9, 8, 7),
-                doing: Doing::Line(PowerLine {
+                doing: Doing::Wire(PowerLine {
                     limit: 680,
                     weakest: Some((IVec3::new(3, 8, 7), block("stone"))),
+                    ..default()
+                }),
+            })),
+            ServerMessage::LookedAt(Some(LookedAt {
+                pos: IVec3::new(9, 8, 7),
+                doing: Doing::Pipe(FluidLine {
+                    state: FluidState::TooHot("fixture:lava".into()),
+                    limit: 1000,
+                    ..default()
+                }),
+            })),
+            ServerMessage::LookedAt(Some(LookedAt {
+                pos: IVec3::new(9, 8, 7),
+                doing: Doing::Tube(ItemLine {
+                    state: ItemLineState::Stuck(crate::content::ItemState(3), IVec3::new(3, 8, 7)),
+                    limit: 2.5,
                     ..default()
                 }),
             })),

@@ -28,6 +28,7 @@ use bevy::prelude::*;
 
 pub use contents::FluidNet;
 pub use pipes::{PipeFluid, held_in_pipes, held_in_pipes_within};
+pub use solver::{FluidFlow, FluidMoved, capacity, temperature};
 
 use crate::{
     block_entity::RegisterBlockEntityPart,
@@ -48,7 +49,7 @@ impl Plugin for FluidNetworkPlugin {
             .init_resource::<FluidNetworkStats>()
             .init_resource::<pipes::Reclaim>()
             .init_resource::<pipes::Spills>()
-            .init_resource::<solver::FluidLimits>()
+            .init_resource::<FluidMoved>()
             .register_block_entity_part::<PipeFluid>()
             .add_observer(pipes::note_loaded_pipe)
             .add_systems(

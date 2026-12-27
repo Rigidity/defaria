@@ -8,6 +8,7 @@ use bevy::ecs::system::RunSystemOnce;
 use super::*;
 use defaria_core::{
     content::{block, fixture, slab},
+    fluid::FluidAmount,
     machine::{Burning, EnergyBuffer, MachineStatus, Tank, Tanks},
     recipe::RecipeProgress,
     testing::{chunk_app, insert_chunk, test_content},
@@ -114,17 +115,11 @@ fn words(name: &str, of: LookedAt) -> Vec<String> {
 }
 
 fn wire(line: PowerLine) -> LookedAt {
-    LookedAt {
-        pos: IVec3::new(9, 0, 0),
-        doing: Doing::Line(line),
-    }
+    at_nine(Doing::Wire(line))
 }
 
 fn machine(doing: MachineDoing) -> LookedAt {
-    LookedAt {
-        pos: IVec3::new(9, 0, 0),
-        doing: Doing::Machine(Box::new(doing)),
-    }
+    at_nine(Doing::Machine(Box::new(doing)))
 }
 
 fn gets(got: u64, needed: u64) -> Option<MachinePower> {
@@ -179,6 +174,141 @@ fn a_wire_says_how_its_line_is_doing() {
     assert_eq!(words("wire", wire(idle)), ["Carries: 0 W of 1 kW"]);
 }
 
+/// What's said of the block at (9, 0, 0).
+fn at_nine(doing: Doing) -> LookedAt {
+    LookedAt {
+        pos: IVec3::new(9, 0, 0),
+        doing,
+    }
+}
+
+/// A pipe says what stops it, what it holds and how fast that flows, and
+/// what to change once it can't flow faster.
+#[test]
+fn a_pipe_says_what_it_carries() {
+    let iron = fixture()
+        .block_state("fixture:pipe", &[("metal", "fixture:iron")])
+        .unwrap();
+    let water = |amount| FluidAmount {
+        fluid: "fixture:water".into(),
+        amount,
+    };
+    let flowing = FluidLine {
+        held: vec![water(1200)],
+        capacity: 3000,
+        moved: 1000,
+        limit: 1000,
+        slowest: Some((IVec3::new(9, 2, 0), iron)),
+        ..default()
+    };
+    let says = |line| words("pipe", at_nine(Doing::Pipe(line)));
+    assert_eq!(
+        says(flowing.clone()),
+        [
+            "Water: 1,200 L of 3,000 L",
+            "Flows: 1,000 L/s of 1,000 L/s",
+            "Slowest part: Iron Pipe, 2 blocks up",
+        ]
+    );
+    let slower = FluidLine {
+        moved: 400,
+        ..flowing.clone()
+    };
+    assert_eq!(says(slower).len(), 2, "it could flow faster");
+    let empty = FluidLine {
+        capacity: 3000,
+        limit: 1000,
+        ..default()
+    };
+    assert_eq!(
+        says(empty),
+        ["Empty: 0 L of 3,000 L", "Flows: 0 L/s of 1,000 L/s"]
+    );
+    let lava = || "fixture:lava".to_owned();
+    for (state, text) in [
+        (FluidState::Stopped, "Stopped: part of it isn't loaded"),
+        (FluidState::Full, "Full, and nothing takes it"),
+        (FluidState::TooHot(lava()), "Lava is too hot for it"),
+        (
+            FluidState::Refuses {
+                fluid: lava(),
+                holds: "fixture:water".to_owned(),
+            },
+            "Won't take Lava with Water",
+        ),
+        (FluidState::TooFar, "Part of it is too far away to run"),
+        (
+            FluidState::Mixed,
+            "Holds two fluids, so it takes no more in",
+        ),
+    ] {
+        let line = FluidLine {
+            state,
+            ..flowing.clone()
+        };
+        assert_eq!(says(line)[0], text);
+    }
+}
+
+/// A tube says what stops it, how many items it carries and which, and
+/// what to change once it can't carry more.
+#[test]
+fn a_tube_says_what_it_carries() {
+    let planks = fixture().default_item("fixture:planks").unwrap();
+    let name = fixture().item_name(planks).unwrap();
+    let busy = ItemLine {
+        items: vec![(planks, 5)],
+        sent: 2.0,
+        limit: 2.5,
+        slowest: Some((IVec3::new(9, 0, 0), block("tube"))),
+        ..default()
+    };
+    let says = |line| words("tube", at_nine(Doing::Tube(line)));
+    assert_eq!(
+        says(busy.clone()),
+        [
+            "Carries: 2 of 2.5 items/s",
+            "This is its slowest part",
+            "1 and 0",
+        ]
+    );
+    let slower = |sent, limit| ItemLine {
+        sent,
+        limit,
+        ..busy.clone()
+    };
+    assert_eq!(
+        says(slower(1.0, 2.5)),
+        ["Carries: 1 of 2.5 items/s", "1 and 0"]
+    );
+    assert_eq!(says(slower(0.25, 0.5)).len(), 2);
+    assert_eq!(says(slower(0.5, 0.5))[1], "This is its slowest part");
+    let at = |x| ItemLineState::Stuck(planks, IVec3::new(x, 0, 0));
+    for (state, text) in [
+        (
+            ItemLineState::Stopped,
+            "Stopped: part of it isn't loaded".to_owned(),
+        ),
+        (
+            ItemLineState::TooFar,
+            "Part of it is too far away to run".to_owned(),
+        ),
+        (at(9), format!("Stuck here: {name}")),
+        (at(5), format!("Stuck 4 blocks west: {name}")),
+        (
+            ItemLineState::Unwanted(planks),
+            format!("Nothing takes {name}"),
+        ),
+        (ItemLineState::NoRoom(planks), format!("No room for {name}")),
+    ] {
+        let line = ItemLine {
+            state,
+            ..busy.clone()
+        };
+        assert_eq!(says(line)[0], text);
+    }
+}
+
 /// A furnace part way through a recipe.
 fn furnace(status: RecipeStatus, line: Option<PowerLine>, power: Option<MachinePower>) -> LookedAt {
     machine(MachineDoing {
@@ -210,13 +340,26 @@ fn a_furnace_says_why_it_waits() {
         assert_eq!(
             says(furnace(status, Some(held_back()), gets(330, 1000))),
             [
-                "Short of power",
+                "Working slowly: short of power",
                 "Held back by Iron Wire, 6 blocks west",
                 "Progress: 1 of 4 s",
                 "Gets: 330 W of 1 kW",
             ]
         );
     }
+    let none = says(furnace(
+        RecipeStatus::NoEnergy,
+        Some(held_back()),
+        gets(0, 1000),
+    ));
+    assert_eq!(none[0], "No power");
+    // A lamp has no work to slow down.
+    let lamp = machine(MachineDoing {
+        power: gets(5, 20),
+        line: Some(held_back()),
+        ..default()
+    });
+    assert_eq!(words("powered_lamp", lamp)[0], "Short of power");
     let why = |line, power| says(furnace(RecipeStatus::NoEnergy, Some(line), power))[1].clone();
     let too_little = PowerLine {
         state: LineState::Short,
@@ -313,6 +456,15 @@ fn one_that_burns_fuel_needs_no_line() {
     assert!(!matches!(&lines[..], [Line::Status(..), ..]), "{lines:?}");
 }
 
+/// A machine that has just run out of things to make was short of power a
+/// moment ago, but isn't working slowly.
+#[test]
+fn an_idle_machine_isnt_working_slowly() {
+    let idle = furnace(RecipeStatus::Idle, Some(held_back()), gets(330, 1000));
+    let said = words("electric_furnace", idle);
+    assert_eq!(said[0], "Short of power");
+}
+
 /// What a machine's script says of it comes first, over what the engine
 /// does.
 #[test]
@@ -323,7 +475,7 @@ fn what_a_script_says_comes_first() {
     };
     doing.status = Some(MachineStatus("Too hot".into()));
     let said = words("electric_furnace", of);
-    assert_eq!(said[..2], ["Too hot", "Short of power"]);
+    assert_eq!(said[..2], ["Too hot", "Working slowly: short of power"]);
 }
 
 /// A machine that burns fuel says how much is left; tanks say what's in
@@ -444,7 +596,8 @@ fn what_does_not_fit_above_the_crosshair_is_left_out() {
     // As much as a furnace short of power has.
     let furnace = [&status, &status, &meter, &meter, &status];
     assert_eq!(fits(&furnace, 0.0), 5);
-    assert_eq!(fits(&furnace, 138.0), 3);
+    // Under two notices.
+    assert_eq!(fits(&furnace, 122.0), 4);
     // One with fuel and three tanks too.
     let most = [&[&status; 3][..], &[&meter; 6]].concat();
     assert_eq!(fits(&most, 0.0), 7);

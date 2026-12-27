@@ -300,9 +300,7 @@ fn takes(content: &Content, port: &MachinePortRef, item: ItemState) -> bool {
         return false;
     };
     port.role.takes()
-        && (port.filter)
-            .and_then(|filter| machine.filters.get(filter))
-            .is_none_or(|filter| filter.passes(item))
+        && (port.item_filter(content)).is_none_or(|filter| filter.passes(item))
         && content.slot_group_takes(machine, group, item)
 }
 
