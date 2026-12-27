@@ -282,17 +282,17 @@ impl Details {
     }
 }
 
-/// What `item`, which `recipe` is shown as, weighs, or everything it's sure
-/// to give together if there's something else besides: that's the room it
-/// takes to make.
+/// What `item`, which `recipe` is shown as, weighs, or the most it could
+/// give together if there's something else besides: that's the room it
+/// needs.
 fn weight_text(content: &Content, recipe: &Recipe, item: Option<ItemState>) -> Option<String> {
     let of = |item| content.item_state(item).map(|info| info.weight);
     if recipe
         .item_outputs()
         .any(|output| Some(output.item) != item)
     {
-        let all: f32 = (recipe.sure_outputs())
-            .filter_map(|(item, count)| Some(of(item)? * count as f32))
+        let all: f32 = (recipe.item_outputs())
+            .filter_map(|output| Some(of(output.item)? * output.max as f32))
             .sum();
         return Some(format!("weighs {} in all", format_weight(all)));
     }
@@ -798,7 +798,7 @@ mod tests {
             (
                 "recipes/both.json5",
                 r#"{ tags: "hand", inputs: [{ item: "fixture:moss" }],
-                     outputs: [{ item: "fixture:glass" }, { item: "fixture:stone", count: 2 }], time: 1 }"#,
+                     outputs: [{ item: "fixture:glass" }, { item: "fixture:stone", count: [1, 2] }], time: 1 }"#,
             ),
             (
                 "recipes/one.json5",

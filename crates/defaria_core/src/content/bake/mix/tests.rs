@@ -209,7 +209,7 @@ fn hardness_and_weight_mistakes_are_reported() {
         (
             "blocks/x.json5",
             r##"{ model: "quad", textures: { all: "a" }, weight: "heavy" }"##,
-            "a number, or `{ base, stat, materials, default }`",
+            "a number, or `{ base, stat, materials, default, sum }`",
         ),
         (
             "materials/x.json5",

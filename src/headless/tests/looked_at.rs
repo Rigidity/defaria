@@ -108,7 +108,7 @@ fn the_panel_keeps_clear_of_the_crosshair() {
          fill 62 70 88 66 70 88 wire\n\
          fill 63 70 88 63 70 88 wire[metal=fixture:iron]\n\
          wait 2\n\
-         put 66 70 89 input 40 stone[ore=fixture:iron]\n\
+         put 66 70 89 input 30 stone[ore=fixture:iron]\n\
          camera 63.5 72.5 90.5 0 -51\n\
          wait 90",
     );

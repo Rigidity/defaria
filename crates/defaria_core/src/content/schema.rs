@@ -4528,7 +4528,7 @@ impl Forms for OneOrMany {
 }
 
 impl Forms for Attribute {
-    const EXPECTING: &'static str = "a number, or `{ base, stat, materials, default }`";
+    const EXPECTING: &'static str = "a number, or `{ base, stat, materials, default, sum }`";
 
     fn from_f64<E: de::Error>(value: f64) -> Result<Self, E> {
         Ok(Attribute::Fixed(value as f32))

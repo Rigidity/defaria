@@ -22,8 +22,8 @@ fill 35 41 30 35 41 30 crate
 fill 37 41 30 37 41 30 tank
 fill 39 41 30 39 41 30 electric_furnace[facing=south]     # on no line
 wait 2
-put 30 41 30 input 40 stone[ore=fixture:iron]
-put 32 41 30 input 40 stone[ore=fixture:iron]
+put 30 41 30 input 30 stone[ore=fixture:iron]
+put 32 41 30 input 30 stone[ore=fixture:iron]
 put 39 41 30 input 8 stone[ore=fixture:iron]
 put 35 41 30 items 64 log
 put 35 41 30 items 40 planks

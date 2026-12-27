@@ -46,7 +46,7 @@ put 14 101 20 fuel 8 coal
 put 14 101 20 input 20 ore_lump[metal=iron]
 put 8 101 20 input 20 ore_lump[metal=iron]
 put 10 101 20 input 80 ore_lump[metal=iron]
-put 12 101 20 input 40 stone[ore=copper]
+put 12 101 20 input 30 stone[ore=copper]
 put 17 101 20 input 80 ore_lump[metal=iron]
 put 18 101 20 input 80 ore_lump[metal=iron]
 put 19 101 20 input 80 ore_lump[metal=iron]
