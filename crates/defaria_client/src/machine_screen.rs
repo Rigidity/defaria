@@ -56,7 +56,7 @@ use crate::{
         screen::rule,
     },
     net::{FromServer, ToServer},
-    ui::format::format_energy,
+    ui::format::{format_energy, format_weight},
     ui::slot::{slot_fluid, slot_number},
     ui::{
         Bar, ItemSlot, NO_FLUID, PointerTravel, Tooltip, UiScreen, UiTheme, bar, bar::DOT,
@@ -796,6 +796,7 @@ pub fn show_slots(
     let Some(held) = screen.and_then(|screen| machines.get(screen.machine).ok()) else {
         return;
     };
+    let spare = player.and_then(|inventory| inventory.spare_weight(&content));
     for (at, mut slot) in &mut slots {
         let stack = held
             .0
@@ -817,21 +818,26 @@ pub fn show_slots(
             number: stack.and_then(|stack| slot_number(&content, stack)),
             packed: stack.and_then(|stack| stack.data.packed.clone()),
             missing: stack.and_then(|stack| stack.data.missing_name()),
-            note: stack.zip(player.as_ref()).and_then(|(stack, inventory)| {
-                (inventory.room_for(&content, stack) == 0)
-                    .then(|| cant_carry(&content, inventory, stack))
-            }),
+            note: stack.and_then(|stack| cant_carry(&content, spare, stack)),
             ..default()
         });
     }
 }
 
-/// Why a click takes none of `stack` out.
-fn cant_carry(content: &Content, inventory: &Inventory, stack: &ItemStack) -> String {
-    let weight = stack.weight_each(content).ceil();
-    let room = inventory.spare_weight(content).unwrap_or(0.0).floor();
+/// Why a click takes none of `stack` out, if it's that not even one goes in
+/// `spare`, what the player can still carry.
+fn cant_carry(content: &Content, spare: Option<f32>, stack: &ItemStack) -> Option<String> {
+    let each = stack.weight_each(content);
+    let spare = spare.filter(|_| Inventory::room_in(spare, each) == 0)?;
+    let (mut weight, mut room) = (format_weight(each), format_weight(spare));
+    if weight == room {
+        // So close that they'd read the same.
+        (weight, room) = (each.ceil().to_string(), spare.floor().to_string());
+    }
     let one = if stack.count == 1 { "it" } else { "one" };
-    format!("Too heavy to take: {one} weighs {weight}, and you can carry {room} more")
+    Some(format!(
+        "Too heavy to take: {one} weighs {weight}, and you have room for {room} more weight"
+    ))
 }
 
 pub fn show_tanks(
@@ -1129,6 +1135,25 @@ mod tests {
             assert!(note.is_none_or(|note| note.starts_with("Too heavy to take: one weighs ")));
             app.world_mut().despawn(player);
         }
+        // The two weights never read the same.
+        for (room, says) in [
+            (
+                each * 0.5,
+                "one weighs 2, and you have room for 1 more weight",
+            ),
+            (
+                each - 0.01,
+                "one weighs 2, and you have room for 1 more weight",
+            ),
+            (
+                each * 0.2,
+                "one weighs 2, and you have room for 0.4 more weight",
+            ),
+        ] {
+            let why = cant_carry(content, Some(room), &stack("fixture:stone", 3)).unwrap();
+            assert_eq!(why, format!("Too heavy to take: {says}"));
+        }
+        assert_eq!(cant_carry(content, None, &stack("fixture:stone", 3)), None);
     }
 
     /// A screen closes when its machine (or ship) goes and when the player

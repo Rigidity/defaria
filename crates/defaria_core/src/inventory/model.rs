@@ -356,8 +356,14 @@ impl Inventory {
     /// How many more of `kind`'s item with its data its weight limit lets
     /// in: unlimited (`u32::MAX`) without a limit or for weightless items.
     pub fn room_for(&self, content: &Content, kind: &ItemStack) -> u32 {
-        let each = kind.weight_each(content);
-        match self.spare_weight(content) {
+        Self::room_in(self.spare_weight(content), kind.weight_each(content))
+    }
+
+    /// How many weighing `each` go in `spare`, an inventory's
+    /// [`Inventory::spare_weight`]: [`Inventory::room_for`] for many kinds
+    /// at once, without weighing the inventory again for each.
+    pub fn room_in(spare: Option<f32>, each: f32) -> u32 {
+        match spare {
             Some(spare) if each > 0.0 => (spare / each).floor().min(u32::MAX as f32) as u32,
             _ => u32::MAX,
         }

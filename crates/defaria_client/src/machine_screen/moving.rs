@@ -17,9 +17,10 @@ use crate::{
 };
 use defaria_core::{
     content::{Content, Machine},
-    inventory::ItemStack,
+    inventory::{Inventory, ItemStack},
     machine::{SlotGroup, Slots, exchange::input_groups, too_deep},
     net::{ClientMessage, Transfer},
+    player::LocalPlayer,
 };
 
 pub struct MovingPlugin;
@@ -64,17 +65,22 @@ fn in_group(group: &SlotGroup) -> u32 {
     group.slots.iter().flatten().map(|stack| stack.count).sum()
 }
 
-/// Says how many there are to take, and turns off the button with none.
+/// Says how many there are to take, and turns off the button with none, or
+/// none the player can carry.
 fn show_take(
     mut commands: Commands,
     screen: Option<Single<&MachineScreen>>,
     machines: Query<&Slots>,
+    content: Res<Content>,
+    player: Option<Single<&Inventory, With<LocalPlayer>>>,
     buttons: Query<(Entity, &TakeButton, &Children, Has<InteractionDisabled>)>,
     mut labels: Query<&mut Text>,
 ) {
     let Some(slots) = screen.and_then(|screen| machines.get(screen.machine).ok()) else {
         return;
     };
+    let spare = player.and_then(|inventory| inventory.spare_weight(&content));
+    let fits = |stack: &ItemStack| Inventory::room_in(spare, stack.weight_each(&content)) > 0;
     for (entity, button, children, disabled) in &buttons {
         let Some(group) = slots.0.get(button.0) else {
             continue;
@@ -90,7 +96,8 @@ fn show_take(
                 label.set_if_neq(Text(text.clone()));
             }
         }
-        disable(&mut commands, entity, count == 0, disabled);
+        let none = !group.slots.iter().flatten().any(fits);
+        disable(&mut commands, entity, none, disabled);
     }
 }
 
@@ -269,6 +276,44 @@ mod tests {
         for stack in [&two, &three, &pickaxe] {
             let fits = slots.0[0].room_for(content, stack) > 0;
             assert_eq!(fits, refused(content, chest, stack).is_none());
+        }
+    }
+
+    /// Take is off with nothing to take, or nothing the player can carry.
+    #[test]
+    fn take_is_off_when_none_can_be_taken() {
+        let content = fixture();
+        let state = content.default_state("fixture:crate").unwrap();
+        let stone = ItemStack::new(content.default_item("fixture:stone").unwrap(), 3);
+        let each = stone.weight_each(content);
+        let mut full = Slots::new(state, content).unwrap();
+        full.0[0].slots[1] = Some(stone);
+        let mut app = App::new();
+        app.insert_resource(content.clone())
+            .add_systems(Update, show_take);
+        let button = app.world_mut().spawn(TakeButton(0)).id();
+        app.world_mut().spawn((Text::default(), ChildOf(button)));
+        for (held, room, off) in [
+            (full.clone(), each * 0.5, true),
+            (full, each * 1.5, false),
+            (Slots::new(state, content).unwrap(), each * 1.5, true),
+        ] {
+            let machine = app.world_mut().spawn(held).id();
+            let pos = IVec3::ZERO;
+            let screen = MachineScreen {
+                pos,
+                state,
+                machine,
+            };
+            let screen = app.world_mut().spawn(screen).id();
+            let inventory = Inventory::new().with_max_weight(room);
+            let player = app.world_mut().spawn((inventory, LocalPlayer)).id();
+            app.update();
+            let is_off = app.world().get::<InteractionDisabled>(button).is_some();
+            assert_eq!(is_off, off, "{room}");
+            for entity in [machine, screen, player] {
+                app.world_mut().despawn(entity);
+            }
         }
     }
 }
