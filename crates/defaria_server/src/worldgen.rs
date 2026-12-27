@@ -2320,6 +2320,51 @@ mod tests {
         assert!(ore >= 500, "only {ore} ore");
     }
 
+    /// Compare tree density per patch of suitable ground. The forest
+    /// also admits the occasional Wickwood among its two native timbers.
+    #[test]
+    fn the_base_game_has_a_dense_forest_and_sparse_valley_scrub() {
+        let base = content::Content::load(content::MODS_DIR);
+        let planet = base.planet().unwrap();
+        let terrain = Terrain::new(TerrainSettings::default().seed, planet);
+        let regions = &planet.biomes.as_ref().unwrap().list;
+        let index = |id| regions.iter().position(|b| b.id == id).unwrap();
+        let forest = index("defaria:cool_upland");
+        let meadow = index("defaria:meadow");
+        let valley = index("defaria:ancient_valleys");
+        let mut ground = vec![0; regions.len()];
+        let mut stems = vec![0; regions.len()];
+        let mut woods = HashSet::new();
+        for x in (-320..320).step_by(16) {
+            for z in (-320..320).step_by(16) {
+                let column = terrain.column_at(x, z);
+                if column
+                    .top_height(planet.sea.level, terrain.rock_line)
+                    .is_some()
+                {
+                    ground[column.biome as usize] += 1;
+                }
+            }
+        }
+        for tree in terrain.trees(IVec2::splat(-320), IVec2::splat(319)) {
+            let region = terrain.column_at(tree.root.x, tree.root.z).biome as usize;
+            stems[region] += 1;
+            if region == forest {
+                woods.insert(terrain.blocks.trees[tree.kind].id.as_str());
+            }
+        }
+        for id in ["defaria:oak", "defaria:birch", "defaria:wickwood"] {
+            assert!(woods.contains(id), "{woods:?}");
+        }
+        assert!(stems[valley] > 0 && ground.iter().all(|&n| n > 0));
+        for (more, less) in [(forest, meadow), (meadow, valley)] {
+            assert!(
+                stems[more] * ground[less] > stems[less] * ground[more],
+                "{stems:?} trees over {ground:?} samples"
+            );
+        }
+    }
+
     /// The empty-handed start and the harvest in scenarios/wick-lantern.txt
     /// should stay playable when the base planet's terrain changes.
     #[test]
@@ -2338,12 +2383,21 @@ mod tests {
             (62, 23, 18, "defaria:wick_tip"),
             (63, 22, 19, "defaria:tuft"),
             (64, 22, 18, "defaria:tuft"),
+            // The flowers on and just above the meadow shore.
+            (90, 12, 25, "defaria:daisy"),
+            (80, 13, 33, "defaria:bluebell"),
+            (86, 12, 28, "defaria:wick_tip"),
         ] {
             assert_eq!(
                 at(IVec3::new(x, y, z)),
                 base.default_state(id).unwrap(),
                 "{id}"
             );
+        }
+        let sand = at(IVec3::new(86, 11, 28));
+        assert_eq!(sand, base.planet().unwrap().ground.shore);
+        for id in ["defaria:daisy", "defaria:bluebell", "defaria:wick_tip"] {
+            assert!(base.supports(base.default_state(id).unwrap(), sand), "{id}");
         }
         // Loose handles use the local timber in each region.
         for (x, y, z, wood) in [

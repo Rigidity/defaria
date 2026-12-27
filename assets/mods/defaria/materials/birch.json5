@@ -4,8 +4,8 @@
   tags: ["wood"],
   palette: ["#806657", "#b09981", "#d8c5a5", "#f7ecd0"],
   palettes: {
-    leaves: ["#103437", "#12635b", "#21907a", "#62b998"],
-    bark: ["#464350", "#918b92", "#cac1b9", "#f6e4cc"],
+    leaves: ["#102f40", "#165565", "#318887", "#7dccad"],
+    bark: ["#44384a", "#998593", "#d7cab7", "#fff0c9"],
     heartwood: ["#94786a", "#c1a88b", "#e0cda6", "#f7edca"],
   },
   hardness: 0.9,

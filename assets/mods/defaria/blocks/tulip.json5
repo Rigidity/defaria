@@ -9,7 +9,7 @@
     },
   },
   variants: [
-    { when: { petals: "petals/yellow" }, name: "Honeybell" },
+    { when: { petals: "petals/yellow" }, name: "Honeybell", textures: { all: "honeybell" } },
   ],
   model: "cross",
   render: "cutout",

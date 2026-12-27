@@ -6,9 +6,9 @@
   },
   land: { hills: 0.14, rugged: 0, plateaus: 0, rivers: 0.42 },
   features: [
-    { feature: "wick_tip", placement: { type: "surface", chance: 0.008 } },
-    { feature: "bluebell", placement: { type: "surface", chance: 0.006 } },
-    { feature: "daisy", placement: { type: "surface", chance: 0.005 } },
+    { feature: "wick_tip", placement: { type: "surface", chance: 0.011 } },
+    { feature: "bluebell", placement: { type: "surface", chance: 0.008 } },
+    { feature: "daisy", placement: { type: "surface", chance: 0.006 } },
     { feature: "mushroom", placement: { type: "surface", chance: 0.003 } },
     { feature: "loose_wickwood_stick", placement: { type: "surface", chance: 0.01 } },
     {
@@ -19,7 +19,7 @@
         forests: {
           scale: 80,
           octaves: 2,
-          chance: [[-0.6, 0.06, 0], [0, 0.24, 0], [0.6, 0.55, 0]],
+          chance: [[-0.6, 0.06, 0], [0, 0.27, 0], [0.6, 0.47, 0]],
         },
         clearing: { radius: 5, edge: 6 },
         kinds: { scale: 100, octaves: 1, altitude: 100 },

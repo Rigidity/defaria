@@ -280,7 +280,6 @@ fn meadow_plants_make_a_light_by_hand() {
     let make = recipe(&content, "defaria:wick_lantern");
     let tile = recipe(&content, "defaria:light_tile");
     let placed_light = |id| content.state(content.default_state(id).unwrap()).light;
-    assert_ne!(placed_light("defaria:light_tile"), [0; 3]);
     let grass = one("defaria:tuft");
     let craft = |carried: &BTreeMap<ItemState, u32>, recipe: &Recipe| {
         let known = crate::recipe_knowledge::known_recipes(
@@ -310,16 +309,22 @@ fn meadow_plants_make_a_light_by_hand() {
         assert_eq!(job.steps[1].outputs, [(one("defaria:light_tile"), 1)]);
     }
 
-    let mut bar = Hotbar::default();
-    bar.0[0] = Some(lantern);
-    let slot = ActiveSlot(0);
-    let placed = content.state(bar.block(slot, &content).unwrap()).light;
-    assert_ne!(placed, [0; 3]);
-    let mut pack = Inventory::new();
-    let light = |pack: &Inventory| item_light(&content, &bar, slot, Some(pack), GameMode::Survival);
-    assert_eq!(light(&pack), [0; 3]);
-    assert!(pack.add(&content, ItemStack::one(lantern)).is_none());
-    assert_eq!(light(&pack), placed);
+    let tile_light = placed_light("defaria:light_tile");
+    let lamp_light = placed_light("defaria:wick_lantern");
+    assert!(tile_light.iter().max() < lamp_light.iter().max());
+    for item in [lantern, one("defaria:light_tile")] {
+        let mut bar = Hotbar::default();
+        bar.0[0] = Some(item);
+        let slot = ActiveSlot(0);
+        let placed = content.state(bar.block(slot, &content).unwrap()).light;
+        assert_ne!(placed, [0; 3]);
+        let mut pack = Inventory::new();
+        let light =
+            |pack: &Inventory| item_light(&content, &bar, slot, Some(pack), GameMode::Survival);
+        assert_eq!(light(&pack), [0; 3]);
+        assert!(pack.add(&content, ItemStack::one(item)).is_none());
+        assert_eq!(light(&pack), placed);
+    }
 }
 
 /// The base game's stained glass and lamps are made by hand from glass,

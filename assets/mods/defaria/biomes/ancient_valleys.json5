@@ -1,4 +1,4 @@
-// Ancient Valleys. Scattered fossil cross-sections between dry ridges.
+// Ancient Valleys. Dry brush and red flowers between fossil trunks.
 {
   climate: { humidity: [-1, -0.32] },
   ground: {
@@ -8,10 +8,10 @@
   },
   land: { height: 2, hills: 0.85, rugged: 1.1, plateaus: 1.4, rivers: 0.45 },
   features: [
-    { feature: "dead_bush", placement: { type: "surface", chance: 0.045 } },
-    { feature: "cinderbloom", placement: { type: "surface", chance: 0.012 } },
+    { feature: "dead_bush", placement: { type: "surface", chance: 0.053 } },
+    { feature: "cinderbloom", placement: { type: "surface", chance: 0.009 } },
     { feature: "pink_bloom", placement: { type: "surface", chance: 0.003 } },
-    { feature: "petrified_wood", placement: { type: "surface", chance: 0.004 } },
+    { feature: "petrified_wood", placement: { type: "surface", chance: 0.002 } },
     { feature: "loose_spruce_stick", placement: { type: "surface", chance: 0.01 } },
     {
       feature: [{ feature: "spruce" }],
@@ -21,7 +21,7 @@
         forests: {
           scale: 130,
           octaves: 2,
-          chance: [[-0.6, 0.04, 0], [0, 0.2, 0], [0.6, 0.46, 0]],
+          chance: [[-0.6, 0.04, 0], [0, 0.2, 0], [0.6, 0.39, 0]],
         },
         clearing: { radius: 5, edge: 6 },
         kinds: { scale: 100, octaves: 1, altitude: 100 },
