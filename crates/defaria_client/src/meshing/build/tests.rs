@@ -1799,9 +1799,13 @@ fn loose_stones_take_light_above_opaque_fluid() {
                     [0; 4]
                 };
                 assert_eq!(vertex.light, expected, "{p}");
-                assert_eq!(vertex.air_light == 1, height >= 0.0, "held light at {p}");
+                assert_eq!(
+                    vertex.air_sides == Some(0),
+                    height >= 0.0,
+                    "held light at {p}"
+                );
                 tops += 1;
-            } else if normal.y == 0.0 && vertex.air_light == 1 {
+            } else if normal.y == 0.0 && vertex.air_sides == Some(0) {
                 // Both ends of the side carry the same air light. The
                 // shader cuts it off where the height changes sign.
                 assert_eq!(vertex.light, [238, 204, 136, 51]);
@@ -1867,46 +1871,58 @@ fn the_oil_line_follows_both_triangles_across_a_plant() {
         })
         .meshes(fixture())
         .cutout;
-        // At the center of the quad, halfway up the voxel, linear
-        // interpolation between its opposite vertices as on the GPU.
+        // Interpolate across the plant's first quad, on either side of
+        // the fluid diagonal as well as right on it.
         let vertices = block_vertices(&mesh);
         let vertex = vertices[0].2;
         assert_eq!(vertex.both_planes, valley);
-        let gaps = (vertices[0].3 + vertices[2].3) * 0.5;
-        let height = 0.5
-            - if vertex.both_planes {
+        for t in [0.25, 0.5, 0.75] {
+            let gaps = vertices[0].3.lerp(vertices[2].3, t);
+            let height = t - if vertex.both_planes {
                 gaps.min_element()
             } else {
                 gaps.max_element()
             };
-        let expected = if valley { 0.125 } else { 1.0 };
-        assert!((height - expected).abs() < 0.0001, "{height}");
+            let expected = match (valley, t == 0.5) {
+                (true, true) => 0.125,
+                (false, true) => 1.0,
+                (true, false) => 0.234375,
+                (false, false) => 0.890625,
+            };
+            assert!((height - expected).abs() < 0.0001, "{height} at {t}");
+        }
     }
 }
 
-/// Where the roof blocks the sky, the air beside the plant still lights
-/// it. With that opening closed too, no light should reach it.
+/// A bottom slab is lit but seals its underside. The air beside the
+/// plant lights it even with a dark pocket open on the opposite side.
 #[test]
-fn oil_under_a_roof_takes_light_from_an_open_side() {
-    for open in [true, false] {
-        let mesh = Neighborhood::with_fluid(|p| {
-            if p == A {
-                (
-                    block("tuft"),
-                    Light::DARK,
-                    VoxelFluid::of(block("oil"), FULL_FLUID / 8),
-                )
-            } else if open && p == A + IVec3::X {
-                (BlockState::AIR, OPEN_SKY, None)
-            } else {
-                (block("stone"), Light::DARK, None)
-            }
-        })
-        .meshes(fixture())
-        .cutout;
-        let v = block_vertices(&mesh)[0].2;
-        assert_eq!(v.light, if open { FULL } else { [0; 4] });
-        assert_eq!(v.air_light, if open { 3 } else { 0 });
+fn oil_under_a_roof_takes_light_from_open_sides() {
+    for (i, side) in SIDES.into_iter().enumerate() {
+        for open in [true, false] {
+            let mesh = Neighborhood::with_fluid(|p| {
+                if p == A {
+                    (
+                        block("tuft"),
+                        Light::DARK,
+                        VoxelFluid::of(block("oil"), FULL_FLUID / 8),
+                    )
+                } else if p == A + IVec3::Y {
+                    (block("slab(stone)"), OPEN_SKY, None)
+                } else if open && p == A + side {
+                    (BlockState::AIR, OPEN_SKY, None)
+                } else if open && p == A - side {
+                    (BlockState::AIR, Light::DARK, None)
+                } else {
+                    (block("stone"), Light::DARK, None)
+                }
+            })
+            .meshes(fixture())
+            .cutout;
+            let v = block_vertices(&mesh)[0].2;
+            assert_eq!(v.light, if open { FULL } else { [0; 4] });
+            assert_eq!(v.air_sides, open.then_some(3 << (i & 2)));
+        }
     }
 }
 
@@ -1942,7 +1958,7 @@ fn a_vertical_slab_meets_oil_across_a_chunk_edge() {
                 continue;
             }
             assert_eq!(v.lit_from_front, !wet);
-            assert_eq!(v.air_light, u8::from(wet));
+            assert_eq!(v.air_sides, wet.then_some(0));
             if wet {
                 // Slab's 5/8 and neighbour's 1/8 average to 3/8.
                 let h = p.y - at.y as f32 - 0.375;

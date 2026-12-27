@@ -560,7 +560,8 @@ mod tests {
         let constants = packed::FIELDS
             .iter()
             .chain(&[
-                ("AIR_LIGHT", packed::AIR_LIGHT),
+                ("AIR_SIDES", packed::AIR_SIDES),
+                ("EXPOSED", packed::EXPOSED),
                 ("BOTH_PLANES", packed::BOTH_PLANES),
             ])
             .map(|(name, field)| {
@@ -574,6 +575,11 @@ mod tests {
                 shader.contains(&constant),
                 "the shader doesn't declare {constant}"
             );
+        }
+        let mut offsets = shader.split_once("const SIDES =").unwrap().1;
+        for side in defaria_core::world::fluid_fall::SIDES {
+            let at = format!("vec3<i32>({}, {}, {})", side.x, side.y, side.z);
+            offsets = offsets.split_once(&at).expect("same side order").1;
         }
         // The fluid's height, in steps of a block.
         assert!(shader.contains(&format!(
@@ -629,8 +635,10 @@ mod tests {
             "let position = voxel + local;",
             // A block's signed heights over opaque fluid and the air
             // where the shader samples dynamic lights.
-            "let air = select(field(words, AIR_LIGHT), 0u, wrapped);",
-            "front = offsets[air - 1u];",
+            "let exposed = !wrapped && field(words, EXPOSED) != 0u;",
+            "let sides = select(0u, field(words, AIR_SIDES), exposed);",
+            "front = select(vec3<f32>(0.0), vec3<f32>(0.0, 1.0, 0.0), sides == 0u);",
+            "around = min(around, detour_at(i, light.origin.xyz, voxel + SIDES[side]));",
             "out.flow = vertex.flow;",
             "let below = in.flow < vec2<f32>(0.0);",
             "let submerged = (in.face.y & WRAPS) == 0u && select(all(below), any(below), (in.face.y & VALLEY) != 0u);",

@@ -833,39 +833,7 @@ impl Neighborhood {
             }
             let state = content.state(voxel);
             let builder = &mut builders[state.render as usize];
-            // A standing opaque fluid closes even the air above its surface
-            // to light. A thin fall already gets its light from beside it
-            // (light_falls), and a glowing fluid supplies its own.
-            let surface = self.fluid(pos).and_then(|kind| {
-                let fluid = content.state(kind);
-                if !fluid.is_opaque()
-                    || fluid.emits_light()
-                    || self.falls.get(&pos).is_some_and(|fall| fall.falling)
-                {
-                    return None;
-                }
-                let top = self.fluid_top(content, kind, pos);
-                // Under a low roof the air may be open only to one side.
-                let air = if !opaque_at(pos + IVec3::Y) {
-                    1
-                } else if top.is_full() {
-                    0
-                } else {
-                    SIDES
-                        .iter()
-                        .position(|&side| {
-                            let next = pos + side;
-                            let direction = Direction::from_normal(side).unwrap();
-                            !opaque_at(next)
-                                && !state.blocks_light(direction)
-                                && !content
-                                    .state(self.block(next))
-                                    .blocks_light(direction.opposite())
-                        })
-                        .map_or(0, |i| i as u8 + 2)
-                };
-                Some(BlockSurface { top, air })
-            });
+            let surface = self.block_surface(content, pos, &opaque_at);
             // Its own faces, then those of its parts drawn by the blocks
             // next to it, numbered after its own in the face table.
             let own = state.faces.iter().enumerate();
@@ -964,6 +932,51 @@ impl Neighborhood {
         })
     }
 
+    /// A standing opaque fluid closes even the air above its surface
+    /// to light. Thin falls have their own lighting (light_falls), and
+    /// glowing fluids supply their own.
+    fn block_surface(
+        &self,
+        content: &Content,
+        pos: IVec3,
+        opaque: &impl Fn(IVec3) -> bool,
+    ) -> Option<BlockSurface> {
+        let kind = self.fluid(pos)?;
+        let fluid = content.state(kind);
+        if !fluid.is_opaque()
+            || fluid.emits_light()
+            || self.falls.get(&pos).is_some_and(|fall| fall.falling)
+        {
+            return None;
+        }
+        let top = self.fluid_top(content, kind, pos);
+        let state = content.state(self.block(pos));
+        let open = |side: Direction| {
+            let next = pos + side.normal();
+            !opaque(next)
+                && !state.blocks_light(side)
+                && !content
+                    .state(self.block(next))
+                    .blocks_light(side.opposite())
+        };
+        // Use the surface's light from above. Under a roof, any open
+        // side may admit light, including a torch that moves later.
+        let air = if open(Direction::Up) {
+            Some(0)
+        } else {
+            let mut sides = 0;
+            if !top.is_full() {
+                for (i, side) in SIDES.iter().enumerate() {
+                    if open(Direction::from_normal(*side).unwrap()) {
+                        sides |= 1 << i;
+                    }
+                }
+            }
+            (sides != 0).then_some(sides)
+        };
+        Some(BlockSurface { top, air })
+    }
+
     /// The light and ambient occlusion at a face's corners, packed for the
     /// vertex attributes.
     fn shade_face(
@@ -992,8 +1005,22 @@ impl Neighborhood {
         let exposure = surface.and_then(|s| s.exposure(face));
         for (corner, vertex) in face.vertices.iter().enumerate() {
             corners[corner] = if let Some(exposure) = &exposure {
-                let toward = exposure.toward();
-                self.shade_corner(content, pos + toward, toward, vertex.pos, opaque)
+                if exposure.sides == 0 {
+                    self.shade_corner(content, pos + IVec3::Y, IVec3::Y, vertex.pos, opaque)
+                } else {
+                    let mut lit = CornerShading::default();
+                    for (i, &side) in SIDES.iter().enumerate() {
+                        if exposure.sides & (1 << i) != 0 {
+                            let sample =
+                                self.shade_corner(content, pos + side, side, vertex.pos, opaque);
+                            for (level, other) in lit.light.iter_mut().zip(sample.light) {
+                                *level = (*level).max(other);
+                            }
+                            lit.occlusion = lit.occlusion.max(sample.occlusion);
+                        }
+                    }
+                    lit
+                }
             } else if surface.is_some() {
                 CornerShading::from_light(self.light(pos), 1, OPEN)
             } else if axis_aligned {
@@ -1268,7 +1295,7 @@ impl MeshBuilder {
                 lit_from_front: shading.lit_from_front,
                 place: surface.map_or(Place::default(), |surface| surface.places[index]),
                 pieces,
-                air_light: shading.exposure.as_ref().map_or(0, |e| e.air),
+                air_sides: shading.exposure.as_ref().map(|e| e.sides),
                 both_planes: shading.exposure.as_ref().is_some_and(|e| e.both),
                 light: light[index],
                 light_twist,
@@ -1333,22 +1360,20 @@ const LEVEL_STEP: f32 = u8::MAX as f32 / MAX_LIGHT as f32;
 #[derive(Clone, Copy)]
 struct BlockSurface {
     top: FluidTop,
-    air: u8,
+    air: Option<u8>,
 }
 
 /// What the shader needs to light the part of a face at or above the
 /// surface, even where the face crosses the diagonal of the fluid's top.
 struct Exposure {
-    air: u8,
+    sides: u8,
     heights: [Vec2; 4],
     both: bool,
 }
 
 impl BlockSurface {
     fn exposure(self, face: &BakedFace) -> Option<Exposure> {
-        if self.air == 0 {
-            return None;
-        }
+        let sides = self.air?;
         // The fluid box's top splits along x + z = 1. Extend each
         // triangle's plane over the whole face: signed height over a
         // plane interpolates exactly, even across a different diagonal.
@@ -1364,20 +1389,10 @@ impl BlockSurface {
         }
         // A valley is the higher of the two planes, a ridge the lower.
         (!buried).then_some(Exposure {
-            air: self.air,
+            sides,
             heights,
             both: a + d > b + c,
         })
-    }
-}
-
-impl Exposure {
-    fn toward(&self) -> IVec3 {
-        if self.air == 1 {
-            IVec3::Y
-        } else {
-            SIDES[self.air as usize - 2]
-        }
     }
 }
 
