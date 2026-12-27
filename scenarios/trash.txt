@@ -30,7 +30,7 @@ cursor 562 596
 wait 1
 hold MouseLeft 1
 wait 2
-cursor 756 440                   # Trash 16, half of them
+cursor 690 414                   # Trash 16, half of them
 wait 3
 screenshot target/scenarios/trash/3-half.png
 wait 1
