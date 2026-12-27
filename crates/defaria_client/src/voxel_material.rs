@@ -682,10 +682,12 @@ mod tests {
         )));
         // The dynamic lights' boxes of detours, as `dynamic_light::reach`
         // lays them out, and where each light's box is.
-        use crate::dynamic_light::reach::{REACH_SIZE, UNREACHED};
+        use crate::dynamic_light::reach::{PARTS, REACH_SIZE, UNREACHED};
         for line in [
             format!("const REACH_SIZE: i32 = {REACH_SIZE};"),
             format!("const UNREACHED: f32 = {UNREACHED}.0;"),
+            format!("const REACH_PARTS: f32 = {PARTS}.0;"),
+            "let reach = light.levels.xyz - away - around / REACH_PARTS;".into(),
             "origin: vec4<i32>,".into(),
         ] {
             assert!(shader.contains(&line), "the shader doesn't say {line}");

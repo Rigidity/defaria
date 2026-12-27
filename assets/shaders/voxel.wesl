@@ -107,12 +107,13 @@ struct ModelFace {
 
 // Each dynamic light's detours, a box after another in the lights' order:
 // REACH_SIZE voxels a side, x fastest, then y, then z, a byte each, packed
-// four to a word, lowest first. As in
+// four to a word, lowest first, in parts of a level (REACH_PARTS). As in
 // crates/defaria_client/src/dynamic_light/reach.rs.
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<storage, read> reach: array<u32>;
 const REACH_SIZE: i32 = 32;
 const REACH_WORDS: u32 = u32(REACH_SIZE * REACH_SIZE * REACH_SIZE) / 4u;
-// The detour of a voxel a light doesn't reach.
+const REACH_PARTS: f32 = 16.0;
+// The detour of a voxel a light doesn't reach, as it's kept.
 const UNREACHED: f32 = 255.0;
 
 // The packed vertex's fields: word, lowest bit and width. Must match
@@ -340,8 +341,8 @@ fn brightness(level: vec3<f32>) -> vec3<f32> {
     return (scaled - darkest) / (1.0 - darkest);
 }
 
-// Dynamic light `light`'s detour at world voxel `voxel`: UNREACHED
-// outside its box.
+// Dynamic light `light`'s detour at world voxel `voxel`, in parts of a
+// level: UNREACHED outside its box.
 fn detour_at(light: u32, origin: vec3<i32>, voxel: vec3<i32>) -> f32 {
     let at = voxel - origin;
     if any(at < vec3<i32>(0)) || any(at >= vec3<i32>(REACH_SIZE)) {
@@ -358,8 +359,8 @@ fn detour_at(light: u32, origin: vec3<i32>, voxel: vec3<i32>) -> f32 {
 // mesher blends block light between a face's corners, so a shadow's edge
 // is soft. As the mesher does, neighbours the light doesn't reach (solid
 // blocks) are left out, and so is the diagonal one when neither between
-// is reached, so light doesn't round a wall's corner. UNREACHED if it
-// doesn't reach the voxel itself.
+// is reached, so light doesn't round a wall's corner. In parts of a level;
+// UNREACHED if it doesn't reach the voxel itself.
 fn detour(light: u32, origin: vec3<i32>, voxel: vec3<i32>, front: vec3<f32>, normal: vec3<f32>) -> f32 {
     let own = detour_at(light, origin, voxel);
     let axis = abs(normal);
@@ -413,7 +414,7 @@ fn dynamic_light(position: vec3<f32>, normal: vec3<f32>, voxel: vec3<i32>) -> ve
         }
         let to_light = light.position.xyz - position;
         let facing = saturate(1.0 + 2.0 * dot(normal, to_light) / max(length(to_light), 1e-4));
-        let reach = light.levels.xyz - away - around;
+        let reach = light.levels.xyz - away - around / REACH_PARTS;
         levels = max(levels, max(reach, vec3<f32>(0.0)) * facing);
     }
     return levels;
