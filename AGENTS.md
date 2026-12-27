@@ -630,8 +630,8 @@ game's way); the messages between them are `defaria_core::net`. So:
   and saves and goes on leaving it. Escape opens the pause menu
   (`crates/defaria_client/src/pause.rs`), which pauses a server in the
   game's own process (`server::PauseWithPlayers`). A screen opened from
-  it (settings, controls) is `pause::FromPauseMenu`: still paused, and
-  closing it goes back there.
+  it or the main menu (settings, controls) is a `pause::SubMenu`: still
+  paused, and closing it goes back there.
 
 Each crate's `dev` feature turns on the same Bevy features, so building
 or testing any crate on its own (`cargo test -p defaria_core`) shares

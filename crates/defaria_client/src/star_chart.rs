@@ -24,7 +24,7 @@ use bevy::{
 };
 
 use crate::{
-    frame::dim_label, pause::FromPauseMenu, sky::SkyClock, ui::UiTheme, voxel_material::BlockTiles,
+    frame::dim_label, pause::SubMenu, sky::SkyClock, ui::UiTheme, voxel_material::BlockTiles,
 };
 use defaria_core::{
     content::{BlockState, Content, MAX_MOONS, MAX_ORBITS, Planet, Sky, StarSystem},
@@ -491,8 +491,8 @@ fn draw_the_stars(
     }
 }
 
-/// The screens opened from the pause menu keep its stars.
-fn put_the_stars_behind(add: On<Add<FromPauseMenu>>, mut commands: Commands, theme: Res<UiTheme>) {
+/// The screens opened from a menu keep its stars.
+fn put_the_stars_behind(add: On<Add<SubMenu>>, mut commands: Commands, theme: Res<UiTheme>) {
     let stars = commands.spawn(star_sky(&theme)).id();
     commands.entity(add.entity).insert_children(0, &[stars]);
 }

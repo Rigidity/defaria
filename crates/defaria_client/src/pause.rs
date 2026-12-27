@@ -6,8 +6,9 @@
 //! world behind the star chart (`star_chart`).
 //!
 //! **Settings** (`settings_screen`) and **Controls** (`controls_screen`)
-//! open in its place. They're [`FromPauseMenu`]: closing one, by its
-//! button, Escape or the pause key, goes back to it ([`GoBack`]).
+//! open in its place, as they do in the main menu's. They're [`SubMenu`]s:
+//! closing one, by its button, Escape or the pause key, goes back to the
+//! menu ([`GoBack`]).
 //!
 //! While any of them is open the player is [`Paused`], which the server is
 //! told: a server in the game's own process pauses the game while every
@@ -23,13 +24,13 @@ use defaria_core::{net::ClientMessage, save::WorldFolder, settings::Action};
 
 use crate::{
     connecting::ConnectStatus,
-    controls_screen::{Rebinding, spawn_controls_screen},
+    controls_screen::Rebinding,
     frame::{CloseButton, dim_label, key_pill},
     input::actions::Actions,
+    menu::{MenuPage, main_menu},
     net::ToServer,
     session::GameState,
-    settings::PlayerSettings,
-    settings_screen::spawn_settings_screen,
+    settings_screen::OpenSettings,
     star_chart::{StarChart, list_and_chart, list_title},
     ui::{
         UiScreen, UiTheme, plain_button, playing,
@@ -44,7 +45,8 @@ impl Plugin for PausePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Paused>()
             .register_type::<PauseMenu>()
-            .register_type::<FromPauseMenu>()
+            .register_type::<SubMenu>()
+            .register_type::<FromSettings>()
             .add_observer(go_back)
             .add_observer(go_back_on_the_close_button)
             .add_systems(
@@ -67,7 +69,10 @@ impl Plugin for PausePlugin {
                         .run_if(not(typing))
                         .before_ignore_deferred(open_pause_menu)
                         .before_ignore_deferred(CloseOnEscapeSystems),
-                    note_paused.after(CloseOnEscapeSystems).in_set(NotePaused),
+                    note_paused
+                        .run_if(in_state(GameState::Playing))
+                        .after(CloseOnEscapeSystems)
+                        .in_set(NotePaused),
                 ),
             )
             .add_systems(OnExit(GameState::Playing), stop_pausing);
@@ -80,14 +85,20 @@ impl Plugin for PausePlugin {
 #[require(UiScreen)]
 pub struct PauseMenu;
 
-/// A screen opened from the pause menu, in its place: the game stays
-/// paused, and leaving it goes back there.
+/// A screen opened from the pause menu or the main menu, in its place:
+/// playing, the game stays paused, and leaving it goes back to the menu.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 #[require(UiScreen, StaysOnEscape)]
-pub struct FromPauseMenu;
+pub struct SubMenu;
 
-/// Goes back to the pause menu from the screen opened from it.
+/// A [`SubMenu`] opened from the Settings screen, which leaving it goes
+/// back to instead.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct FromSettings;
+
+/// Goes back from a [`SubMenu`] to what opened it.
 #[derive(Event, Debug, Clone, Copy)]
 pub struct GoBack;
 
@@ -126,13 +137,13 @@ fn close_with_the_pause_key(
     }
 }
 
-/// Escape and the pause key go back to the pause menu. (While the Controls
+/// Escape and the pause key go back from a [`SubMenu`]. (While the Controls
 /// screen waits for a key, the key is used up before this.)
 fn go_back_on_a_key(
     actions: Actions,
     keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
-    open: Query<(), With<FromPauseMenu>>,
+    open: Query<(), With<SubMenu>>,
 ) {
     let pressed = keys.just_pressed(KeyCode::Escape) || actions.just_pressed(Action::Pause);
     if pressed && !open.is_empty() {
@@ -145,7 +156,7 @@ fn go_back_on_the_close_button(
     mut commands: Commands,
     buttons: Query<(), With<CloseButton>>,
     parents: Query<&ChildOf>,
-    screens: Query<(), With<FromPauseMenu>>,
+    screens: Query<(), With<SubMenu>>,
 ) {
     if buttons.contains(pressed.entity)
         && (parents.iter_ancestors(pressed.entity)).any(|entity| screens.contains(entity))
@@ -160,15 +171,26 @@ fn go_back(
     theme: Res<UiTheme>,
     playing: Playing,
     rebinding: Option<Res<Rebinding>>,
-    screens: Query<Entity, With<FromPauseMenu>>,
+    state: Res<State<GameState>>,
+    screens: Query<Entity, With<SubMenu>>,
+    from_settings: Query<(), With<FromSettings>>,
+    pages: Query<Entity, With<MenuPage>>,
+    mut open: OpenSettings,
 ) {
     // Not on the click that bound an action to a mouse button.
     if screens.is_empty() || rebinding.is_some_and(|rebinding| rebinding.is_swallowing()) {
         return;
     }
-    // The pause menu first, so no frame is without a screen (which would
-    // lock the cursor) or unpaused.
-    spawn_pause_menu(&mut commands, &theme, &playing);
+    if !from_settings.is_empty() {
+        open.settings(screens);
+        return;
+    }
+    // The menu first, so no frame is without a screen (which would lock
+    // the cursor) or unpaused.
+    match state.get() {
+        GameState::Playing => spawn_pause_menu(&mut commands, &theme, &playing),
+        GameState::Menu => main_menu(&mut commands, &theme, &pages),
+    }
     for screen in &screens {
         commands.entity(screen).try_despawn();
     }
@@ -262,36 +284,22 @@ fn resume(click: On<PointerClick>, mut commands: Commands, menus: Query<Entity, 
 /// Opens the Settings screen in the pause menu's place.
 fn open_settings(
     click: On<PointerClick>,
-    mut commands: Commands,
-    theme: Res<UiTheme>,
-    settings: Res<PlayerSettings>,
+    mut open: OpenSettings,
     menus: Query<Entity, With<PauseMenu>>,
 ) {
-    if click.button != PointerButton::Primary {
-        return;
-    }
-    // The new screen first, as for the Controls screen.
-    spawn_settings_screen(&mut commands, &theme, &settings.0);
-    for menu in &menus {
-        commands.entity(menu).try_despawn();
+    if click.button == PointerButton::Primary {
+        open.settings(menus);
     }
 }
 
 /// Opens the Controls screen in the pause menu's place.
 fn open_controls(
     click: On<PointerClick>,
-    mut commands: Commands,
-    theme: Res<UiTheme>,
+    mut open: OpenSettings,
     menus: Query<Entity, With<PauseMenu>>,
 ) {
-    if click.button != PointerButton::Primary {
-        return;
-    }
-    // The new screen first, so no frame is without one (which would lock
-    // the cursor) or unpaused.
-    spawn_controls_screen(&mut commands, &theme);
-    for menu in &menus {
-        commands.entity(menu).try_despawn();
+    if click.button == PointerButton::Primary {
+        open.controls(menus, ());
     }
 }
 
@@ -304,7 +312,7 @@ fn leave(click: On<PointerClick>, mut next: ResMut<NextState<GameState>>) {
 /// The player's paused while the pause menu's open, or a screen from it;
 /// the server is told when that changes.
 fn note_paused(
-    menus: Query<(), Or<(With<PauseMenu>, With<FromPauseMenu>)>>,
+    menus: Query<(), Or<(With<PauseMenu>, With<SubMenu>)>>,
     mut paused: ResMut<Paused>,
     mut to_server: MessageWriter<ToServer>,
 ) {

@@ -14,9 +14,13 @@ cursor 100 259                          # Settings
 wait 2
 hold MouseLeft 1
 wait 3
+cursor 330 308                          # Debugging
+wait 2
+hold MouseLeft 1
+wait 3
 screenshot target/scenarios/profiler/0-settings.png
 wait 1
-cursor 1028 510                         # the switch
+cursor 1018 182                         # the switch
 wait 2
 hold MouseLeft 1
 wait 3
@@ -34,13 +38,17 @@ cursor 100 259
 wait 2
 hold MouseLeft 1
 wait 3
-cursor 900 510                          # Save the last minute
+cursor 950 224                          # Save the last minute
 wait 2
 hold MouseLeft 1
 wait 30
 screenshot target/scenarios/profiler/2-saved.png
 wait 1
-cursor 258 456                          # Small
+cursor 330 266                          # Interface
+wait 2
+hold MouseLeft 1
+wait 3
+cursor 834 144                          # Small
 wait 2
 hold MouseLeft 1
 wait 2

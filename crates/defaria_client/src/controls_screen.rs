@@ -1,4 +1,5 @@
-//! The Controls screen, from the pause menu's **Controls** button: every
+//! The Controls screen, from the pause menu's **Controls** button and the
+//! Settings screen's **Controls** group: every
 //! gameplay action (`defaria_core::settings::Action`) with the key or
 //! button it's bound to. Clicking one's binding waits for the next key
 //! or mouse button pressed and binds the action to it (Escape gives up
@@ -9,9 +10,9 @@
 //! **Reset all** every one. The bindings are the player's settings, saved
 //! as they change (`settings`).
 //!
-//! It's in the frame every menu opens in, and one of the pause menu's
-//! screens (`pause::FromPauseMenu`): the game stays paused, and leaving it
-//! goes back there.
+//! It's in the frame every menu opens in, and one of the screens
+//! menus open (`pause::SubMenu`): playing, the game stays paused, and
+//! leaving it goes back to what opened it.
 
 use bevy::{
     input::InputSystems,
@@ -23,7 +24,7 @@ use defaria_core::settings::{Action, Binding, Bindings};
 use crate::{
     frame::{FrameTitle, frame, frame_root},
     input::actions::note_typed_keys,
-    pause::FromPauseMenu,
+    pause::SubMenu,
     session::GameState,
     settings::PlayerSettings,
     ui::{UiButton, UiTheme, button, button_node, scroll_panel},
@@ -110,7 +111,7 @@ impl Plugin for ControlsScreenPlugin {
 /// The Controls screen's root.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
-#[require(FromPauseMenu)]
+#[require(SubMenu)]
 pub struct ControlsScreen;
 
 /// The text on an action's binding button.
@@ -149,8 +150,13 @@ impl Rebinding {
     }
 }
 
-/// Opens the Controls screen.
-pub fn spawn_controls_screen(commands: &mut Commands, theme: &UiTheme) {
+/// Opens the Controls screen, with `extra` on it, while in `state`.
+pub fn spawn_controls_screen(
+    commands: &mut Commands,
+    theme: &UiTheme,
+    state: GameState,
+    extra: impl Bundle,
+) {
     let title = FrameTitle {
         name: "Controls".into(),
         back: true,
@@ -197,7 +203,8 @@ pub fn spawn_controls_screen(commands: &mut Commands, theme: &UiTheme) {
         .spawn((
             Name::new("Controls screen"),
             ControlsScreen,
-            DespawnOnExit(GameState::Playing),
+            DespawnOnExit(state),
+            extra,
             frame_root(theme),
         ))
         .with_children(|root| frame(root, theme, title, (), left, right));

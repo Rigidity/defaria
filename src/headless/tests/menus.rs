@@ -3,9 +3,11 @@
 
 use bevy::{ecs::system::RunSystemOnce, prelude::*, ui::UiGlobalTransform, window::CursorOptions};
 use defaria_client::{
+    controls_screen::ControlsScreen,
     menu::{MenuPage, NameField, SeedField},
-    pause::PauseMenu,
+    pause::{PauseMenu, Paused},
     session::{GameState, WorldsFolder},
+    settings_screen::SettingsScreen,
     star_chart::{StarChart, StarSky},
 };
 use defaria_core::{
@@ -158,6 +160,30 @@ fn the_main_menu_charts_the_system_with_nobody_in_it() {
     assert_eq!(page(&mut app), Some(MenuPage::Worlds));
     assert_eq!(count::<StarChart>(&mut app), 0);
     assert_eq!(count::<StarSky>(&mut app), 1);
+}
+
+/// The main menu has the settings too, and going back from them, or from
+/// the key bindings by way of them, ends up there, with nothing paused.
+#[test]
+fn the_main_menu_has_the_settings() {
+    let (mut app, _) = game("menus-main-settings");
+    run_more(&mut app, "hold Escape 1\nwait 3");
+    click(&mut app, "Save and leave");
+    click(&mut app, "Settings");
+    assert_eq!(count::<SettingsScreen>(&mut app), 1);
+    assert_eq!(page(&mut app), None);
+    assert_eq!(count::<StarSky>(&mut app), 1);
+
+    click(&mut app, "Controls");
+    click(&mut app, "Key bindings");
+    assert_eq!(count::<ControlsScreen>(&mut app), 1);
+    run_more(&mut app, "hold Escape 1\nwait 3");
+    assert_eq!(count::<SettingsScreen>(&mut app), 1);
+    run_more(&mut app, "hold Escape 1\nwait 3");
+    assert_eq!(count::<SettingsScreen>(&mut app), 0);
+    assert_eq!(page(&mut app), Some(MenuPage::Main));
+    assert_eq!(count::<PauseMenu>(&mut app), 0);
+    assert!(!app.world().resource::<Paused>().0);
 }
 
 /// **Save and leave** leaves the world for the main menu: the client keeps

@@ -1,26 +1,37 @@
-//! The Settings screen, from the pause menu's **Settings** button, in the
-//! frame every menu opens in: sliders for how loud things are and how far
-//! the land is drawn, a choice of how big the interface is, and toggles.
-//! They change the player's settings (`settings`) at once, and follow them.
+//! The Settings screen, from the pause menu's and the main menu's
+//! **Settings** buttons, in the frame every menu opens in: groups of
+//! settings to pick from on the left ([`Group`]), and the picked one's on
+//! the right, as sliders ([`Amount`]), toggles ([`Switch`]) and choices
+//! ([`Choice`]). They change the player's settings (`settings`) at once,
+//! and follow them. What the pointer's on is explained under the groups,
+//! over a button that puts the group's settings back as they were at first.
 //!
-//! It's one of the pause menu's screens (`pause::FromPauseMenu`): the game
-//! stays paused, and leaving it goes back there.
+//! A new setting goes in one of those three, with what it does
+//! (`about`), and in its group's [`Group::rows`].
+//!
+//! It's one of the screens menus open (`pause::SubMenu`): playing, the game
+//! stays paused, and leaving it goes back to the menu it's from. The key
+//! bindings are a screen of their own (`controls_screen`).
 
 use bevy::{
+    ecs::system::SystemParam,
+    picking::{events::PointerClick, hover::Hovered, pointer::PointerButton},
     prelude::*,
-    ui::Checked,
+    ui::{Checked, InteractionDisabled},
     ui_widgets::{Activate, SliderRange, SliderStep, SliderValue, ValueChange},
 };
 
 use crate::{
     controls_screen::spawn_controls_screen,
-    frame::{FrameTitle, frame, frame_root},
-    inventory_screen::screen::rule,
-    pause::{FromPauseMenu, GoBack},
+    frame::{FrameTitle, dim_label, frame, frame_root},
+    pause::{FromSettings, SubMenu},
     profiler::{SavedText, save_button},
     session::GameState,
     settings::PlayerSettings,
-    ui::{Prominent, UiTheme, UiWidgetSystems, button, set_prominent, set_toggle, slider, toggle},
+    ui::{
+        PickRow, Prominent, UiTheme, UiWidgetSystems, button, pick_row, scroll_panel,
+        set_prominent, set_toggle, slider, toggle,
+    },
 };
 use defaria_core::{
     far::MAX_LEVELS,
@@ -32,26 +43,145 @@ pub struct SettingsScreenPlugin;
 impl Plugin for SettingsScreenPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<SettingsScreen>()
+            .register_type::<Group>()
             .register_type::<Amount>()
             .register_type::<Switch>()
-            .register_type::<SizeChoice>()
+            .register_type::<Choice>()
+            .init_resource::<PickedGroup>()
             .add_observer(slide)
             .add_observer(switch)
-            .add_observer(choose_size)
+            .add_observer(choose)
             // Before the widgets are styled, so they show it this frame.
-            .add_systems(PostUpdate, show_settings.before(UiWidgetSystems));
+            .add_systems(
+                PostUpdate,
+                (show_group, (show_settings, enable_reset, explain))
+                    .chain()
+                    .before(UiWidgetSystems),
+            );
     }
 }
 
-/// How wide a row's name is, and what its slider's at.
-const NAME_WIDTH: f32 = 116.0;
+/// How wide a slider's name is, and what it's at.
+const NAME_WIDTH: f32 = 136.0;
 const AMOUNT_WIDTH: f32 = 84.0;
+/// How tall a row is, and what's between it and the next.
+const ROW_HEIGHT: f32 = 36.0;
+const ROW_GAP: f32 = 4.0;
+/// How many lines explain a setting at most.
+const ABOUT_LINES: u32 = 5;
 
 /// The Settings screen's root.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
-#[require(FromPauseMenu)]
+#[require(SubMenu)]
 pub struct SettingsScreen;
+
+/// The settings that are on the screen together.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[reflect(Component)]
+pub enum Group {
+    #[default]
+    Video,
+    Sound,
+    Controls,
+    Interface,
+    Debugging,
+}
+
+/// The group that's on the screen: the one the player last picked, while
+/// the game runs.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PickedGroup(pub Group);
+
+/// A line of a group's settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Row {
+    Amount(Amount),
+    Switch(Switch),
+    /// A name, and a button for each of its choices.
+    Choices(&'static str, &'static [Choice]),
+    /// The button that opens the Controls screen.
+    Bindings,
+}
+
+impl Group {
+    pub const ALL: [Group; 5] = [
+        Self::Video,
+        Self::Sound,
+        Self::Controls,
+        Self::Interface,
+        Self::Debugging,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Video => "Video",
+            Self::Sound => "Sound",
+            Self::Controls => "Controls",
+            Self::Interface => "Interface",
+            Self::Debugging => "Debugging",
+        }
+    }
+
+    fn rows(self) -> &'static [Row] {
+        match self {
+            Self::Video => &[
+                Row::Amount(Amount::ViewDistance),
+                Row::Amount(Amount::DistantLand),
+            ],
+            Self::Sound => &[Row::Amount(Amount::Volume), Row::Amount(Amount::Music)],
+            Self::Controls => &[Row::Bindings, Row::Switch(Switch::SwitchTools)],
+            Self::Interface => &[
+                Row::Choices(
+                    "Interface size",
+                    &[
+                        Choice::Size(InterfaceSize::Small),
+                        Choice::Size(InterfaceSize::Medium),
+                        Choice::Size(InterfaceSize::Large),
+                    ],
+                ),
+                Row::Switch(Switch::Minimap),
+                Row::Switch(Switch::Waypoints),
+                Row::Switch(Switch::Coordinates),
+                Row::Switch(Switch::Direction),
+            ],
+            Self::Debugging => &[
+                Row::Switch(Switch::FrameRate),
+                Row::Switch(Switch::Profiler),
+            ],
+        }
+    }
+
+    /// Puts its settings back as they are for a new player.
+    fn reset(self, settings: &mut Settings) {
+        let mut first = Settings::default();
+        for row in self.rows() {
+            match *row {
+                Row::Amount(amount) => amount.set(settings, amount.get(&first)),
+                Row::Switch(switch) => *switch.of(settings) = *switch.of(&mut first),
+                Row::Choices(_, choices) => {
+                    if let Some(choice) = choices.iter().find(|choice| choice.is_on(&first)) {
+                        choice.set(settings);
+                    }
+                }
+                // Theirs is on their own screen.
+                Row::Bindings => {}
+            }
+        }
+    }
+}
+
+impl Row {
+    /// What it's for, in a sentence or two.
+    fn about(self) -> &'static str {
+        match self {
+            Self::Amount(amount) => amount.about(),
+            Self::Switch(switch) => switch.about(),
+            Self::Choices(_, choices) => choices[0].about(),
+            Self::Bindings => "Which key or button does what.",
+        }
+    }
+}
 
 /// A setting that's an amount: on its slider, and on the words saying how
 /// much it is.
@@ -71,6 +201,21 @@ impl Amount {
             Self::Music => "Music",
             Self::ViewDistance => "View distance",
             Self::DistantLand => "Distant land",
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            Self::Volume => "How loud everything is.",
+            Self::Music => "How loud the music is, beside the rest.",
+            Self::ViewDistance => {
+                "How far out the land is drawn in full, in worlds of your own. \
+                 Changes when you next open one."
+            }
+            Self::DistantLand => {
+                "How far the land goes on past that, less and less finely. \
+                 Each level is twice as far again."
+            }
         }
     }
 
@@ -145,16 +290,6 @@ pub enum Switch {
 }
 
 impl Switch {
-    /// What's on the screen while playing, from its top down.
-    const ON_SCREEN: [Switch; 6] = [
-        Self::Minimap,
-        Self::Waypoints,
-        Self::Coordinates,
-        Self::Direction,
-        Self::FrameRate,
-        Self::Profiler,
-    ];
-
     fn name(self) -> &'static str {
         match self {
             Self::SwitchTools => "Switch to the right tool",
@@ -164,6 +299,24 @@ impl Switch {
             Self::Direction => "Which way you face",
             Self::Minimap => "Minimap",
             Self::Waypoints => "Waypoints",
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            Self::SwitchTools => "Mining takes out the first tool on your hotbar that works.",
+            Self::FrameRate => "Shows how many frames are drawn a second, at the top right.",
+            Self::Profiler => {
+                "Shows how long frames take, and what they spend it on. \
+                 The last minute can be saved, to look into later."
+            }
+            Self::Coordinates => "Shows where you are, at the top right.",
+            Self::Direction => "Shows which way you face, at the top right.",
+            Self::Minimap => "Shows the land around you, at the top right.",
+            Self::Waypoints => {
+                "Shows the places you've marked, in the world and on the minimap. \
+                 The map always has them."
+            }
         }
     }
 
@@ -180,21 +333,98 @@ impl Switch {
     }
 }
 
-/// The button that makes the interface this size.
+/// One of the few things a setting may be, on its button.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
-pub struct SizeChoice(pub InterfaceSize);
+pub enum Choice {
+    Size(InterfaceSize),
+}
 
-fn size_name(size: InterfaceSize) -> &'static str {
-    match size {
-        InterfaceSize::Small => "Small",
-        InterfaceSize::Medium => "Medium",
-        InterfaceSize::Large => "Large",
+impl Choice {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Size(InterfaceSize::Small) => "Small",
+            Self::Size(InterfaceSize::Medium) => "Medium",
+            Self::Size(InterfaceSize::Large) => "Large",
+        }
+    }
+
+    /// What it's a choice of.
+    fn about(self) -> &'static str {
+        match self {
+            Self::Size(_) => {
+                "How big menus and words are. They grow with the window. Words \
+                 are never too small to read, so on some screens Small is \
+                 the same as Medium."
+            }
+        }
+    }
+
+    fn is_on(self, settings: &Settings) -> bool {
+        match self {
+            Self::Size(size) => settings.interface_size == size,
+        }
+    }
+
+    fn set(self, settings: &mut Settings) {
+        match self {
+            Self::Size(size) => settings.interface_size = size,
+        }
     }
 }
 
-/// Opens the Settings screen, showing `settings`.
-pub fn spawn_settings_screen(commands: &mut Commands, theme: &UiTheme, settings: &Settings) {
+/// The right half's list, of the picked group's settings.
+#[derive(Component, Debug, Clone, Copy)]
+struct GroupRows;
+
+/// A row of it, which the pointer's on when it's to be explained.
+#[derive(Component, Debug, Clone, Copy)]
+#[require(Hovered)]
+struct Explained(&'static str);
+
+/// Where it's explained.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct AboutText;
+
+/// The button that resets the group.
+#[derive(Component, Debug, Clone, Copy)]
+struct ResetButton;
+
+/// What it takes to open the Settings screen and the Controls screen, from
+/// whichever menu.
+#[derive(SystemParam)]
+pub struct OpenSettings<'w, 's> {
+    commands: Commands<'w, 's>,
+    theme: Res<'w, UiTheme>,
+    state: Res<'w, State<GameState>>,
+}
+
+impl OpenSettings<'_, '_> {
+    /// Opens the Settings screen in the place of `instead`.
+    pub fn settings(&mut self, instead: impl IntoIterator<Item = Entity>) {
+        // The new screen first, so no frame is without one (which would
+        // lock the cursor) or unpaused.
+        spawn_settings_screen(&mut self.commands, &self.theme, *self.state.get());
+        self.close(instead);
+    }
+
+    /// Opens the Controls screen in the place of `instead`, with `extra` on
+    /// it.
+    pub fn controls(&mut self, instead: impl IntoIterator<Item = Entity>, extra: impl Bundle) {
+        let state = *self.state.get();
+        spawn_controls_screen(&mut self.commands, &self.theme, state, extra);
+        self.close(instead);
+    }
+
+    fn close(&mut self, screens: impl IntoIterator<Item = Entity>) {
+        for screen in screens {
+            self.commands.entity(screen).try_despawn();
+        }
+    }
+}
+
+/// Opens the Settings screen, while in `state`.
+fn spawn_settings_screen(commands: &mut Commands, theme: &UiTheme, state: GameState) {
     let title = FrameTitle {
         name: "Settings".into(),
         back: true,
@@ -202,161 +432,188 @@ pub fn spawn_settings_screen(commands: &mut Commands, theme: &UiTheme, settings:
         ..default()
     };
     let left = |half: &mut ChildSpawnerCommands| {
-        heading(half, theme, "Sound");
-        amount_row(half, theme, Amount::Volume, settings);
-        amount_row(half, theme, Amount::Music, settings);
-        half.spawn(rule(theme));
-        heading(half, theme, "Picture");
-        amount_row(half, theme, Amount::ViewDistance, settings);
-        note(half, theme, "Changes when you next open a world.");
-        amount_row(half, theme, Amount::DistantLand, settings);
-        half.spawn(rule(theme));
-        heading(half, theme, "Interface size");
-        half.spawn(Node {
-            column_gap: px(8),
-            ..default()
-        })
-        .with_children(|row| {
-            for size in InterfaceSize::ALL {
-                row.spawn((
-                    Name::new(format!("{} interface", size_name(size))),
-                    SizeChoice(size),
-                    button(theme, size_name(size)),
-                ));
-            }
+        for group in Group::ALL {
+            half.spawn((group, pick_row(theme)))
+                .insert(Name::new(group.name()))
+                .with_child(dim_label(theme, group.name()))
+                .observe(pick_group);
+        }
+        half.spawn((
+            Node {
+                height: px(theme.lines(ABOUT_LINES)),
+                margin: UiRect::top(auto()),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::FlexEnd,
+                flex_shrink: 0.0,
+                ..default()
+            },
+            children![(AboutText, dim_label(theme, ""))],
+        ));
+        half.spawn(Node::default()).with_children(|row| {
+            row.spawn((
+                Name::new("Reset these"),
+                ResetButton,
+                button(theme, "Reset these"),
+            ))
+            .observe(reset_group);
         });
     };
     let right = |half: &mut ChildSpawnerCommands| {
-        heading(half, theme, "Playing");
-        switch_row(half, theme, Switch::SwitchTools);
-        note(
-            half,
-            theme,
-            "Mining takes out the first tool on your hotbar that works.",
-        );
-        half.spawn(rule(theme));
-        heading(half, theme, "On the screen");
-        for switch in Switch::ON_SCREEN {
-            switch_row(half, theme, switch);
-        }
-        // Where the profiler's recording went, once it's saved.
-        half.spawn((
-            SavedText,
-            Text::default(),
-            TextLayout::linebreak(LineBreak::WordOrCharacter),
-            theme.text_font(),
-            TextColor(theme.text_dim),
-        ));
-        half.spawn(Node {
-            justify_content: JustifyContent::SpaceBetween,
-            margin: UiRect::top(auto()),
+        let list = Node {
+            flex_direction: FlexDirection::Column,
+            flex_grow: 1.0,
+            height: percent(100),
+            row_gap: px(ROW_GAP),
             ..default()
-        })
-        .with_children(|row| {
-            row.spawn((Name::new("Controls"), button(theme, "Controls")))
-                .observe(open_controls);
-            row.spawn((Name::new("Done"), Prominent, button(theme, "Done")))
-                .observe(|_: On<Activate>, mut commands: Commands| commands.trigger(GoBack));
-        });
+        };
+        let extra = (Name::new("Picked settings"), GroupRows);
+        scroll_panel(half, theme, list, ROW_HEIGHT + ROW_GAP, extra, |_| {});
     };
     commands
         .spawn((
             Name::new("Settings screen"),
             SettingsScreen,
-            DespawnOnExit(GameState::Playing),
+            DespawnOnExit(state),
             frame_root(theme),
         ))
         .with_children(|root| frame(root, theme, title, (), left, right));
 }
 
-fn heading(half: &mut ChildSpawnerCommands, theme: &UiTheme, name: &str) {
-    half.spawn((Text::new(name), theme.title_font(), TextColor(theme.text)));
+fn pick_group(click: On<PointerClick>, rows: Query<&Group>, mut picked: ResMut<PickedGroup>) {
+    if click.button == PointerButton::Primary
+        && let Ok(&group) = rows.get(click.entity)
+    {
+        picked.set_if_neq(PickedGroup(group));
+    }
 }
 
-/// A line on what the setting over it does.
-fn note(half: &mut ChildSpawnerCommands, theme: &UiTheme, text: &str) {
-    half.spawn((
-        Text::new(text),
+/// Fills the right half with the picked group's settings, and marks its
+/// row.
+fn show_group(
+    mut commands: Commands,
+    theme: Res<UiTheme>,
+    settings: Res<PlayerSettings>,
+    picked: Res<PickedGroup>,
+    lists: Query<(Entity, Ref<GroupRows>)>,
+    mut groups: Query<(&Group, &mut PickRow)>,
+) {
+    for (list, added) in &lists {
+        if !(picked.is_changed() || added.is_added()) {
+            continue;
+        }
+        for (group, mut row) in &mut groups {
+            row.set_if_neq(PickRow {
+                picked: *group == picked.0,
+            });
+        }
+        commands
+            .entity(list)
+            .despawn_related::<Children>()
+            .insert(ScrollPosition::default())
+            .with_children(|list| {
+                for &row in picked.0.rows() {
+                    spawn_row(list, &theme, row, &settings.0);
+                }
+                if picked.0 == Group::Debugging {
+                    save_recording_row(list, &theme);
+                }
+            });
+    }
+}
+
+/// The button that saves what the profiler's recorded, and where it went.
+fn save_recording_row(list: &mut ChildSpawnerCommands, theme: &UiTheme) {
+    let about = Explained(Switch::Profiler.about());
+    list.spawn((about, row_node())).with_children(|row| {
+        row.spawn(dim_label(theme, "What the profiler has"));
+        row.spawn(save_button(theme));
+    });
+    list.spawn((
+        SavedText,
+        Text::default(),
+        TextLayout::linebreak(LineBreak::WordOrCharacter),
         theme.text_font(),
         TextColor(theme.text_dim),
     ));
 }
 
-fn row() -> Node {
+fn row_node() -> Node {
     Node {
         align_items: AlignItems::Center,
         justify_content: JustifyContent::SpaceBetween,
         column_gap: px(12),
-        min_height: px(28),
+        min_height: px(ROW_HEIGHT),
+        flex_shrink: 0.0,
         ..default()
     }
 }
 
-fn amount_row(
-    half: &mut ChildSpawnerCommands,
-    theme: &UiTheme,
-    amount: Amount,
-    settings: &Settings,
-) {
-    half.spawn(row()).with_children(|row| {
-        row.spawn((
-            Text::new(amount.name()),
+fn spawn_row(list: &mut ChildSpawnerCommands, theme: &UiTheme, row: Row, settings: &Settings) {
+    let name = |name: &str, width: Val| {
+        (
+            Text::new(name),
             theme.text_font(),
             TextColor(theme.text),
             Node {
-                width: px(NAME_WIDTH),
+                width,
                 flex_shrink: 0.0,
                 ..default()
             },
-        ));
-        let (range, step) = amount.range();
-        // Takes what the words leave.
-        row.spawn(Node {
-            flex_grow: 1.0,
-            ..default()
-        })
-        .with_children(|space| {
-            space.spawn((
+            Pickable::IGNORE,
+        )
+    };
+    let mut line = list.spawn((Explained(row.about()), row_node()));
+    line.with_children(|line| match row {
+        Row::Amount(amount) => {
+            line.spawn(name(amount.name(), px(NAME_WIDTH)));
+            let (range, step) = amount.range();
+            // Takes what the words leave.
+            let space = Node {
+                flex_grow: 1.0,
+                ..default()
+            };
+            line.spawn(space).with_child((
                 Name::new(amount.name()),
                 amount,
                 SliderStep(step),
                 slider(theme, amount.get(settings), range, percent(100)),
             ));
-        });
-        row.spawn((
-            amount,
-            AmountText,
-            Text::new(amount.text(settings)),
-            TextLayout::justify(Justify::Right),
-            theme.text_font(),
-            TextColor(theme.text_dim),
-            Node {
-                width: px(AMOUNT_WIDTH),
-                flex_shrink: 0.0,
+            line.spawn((
+                amount,
+                AmountText,
+                Text::new(amount.text(settings)),
+                TextLayout::justify(Justify::Right),
+                theme.text_font(),
+                TextColor(theme.text_dim),
+                Node {
+                    width: px(AMOUNT_WIDTH),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ));
+        }
+        Row::Switch(switch) => {
+            line.spawn(name(switch.name(), auto()));
+            line.spawn((Name::new(switch.name()), switch, toggle(theme)));
+        }
+        Row::Choices(what, choices) => {
+            line.spawn(name(what, auto()));
+            let buttons = Node {
+                column_gap: px(8),
                 ..default()
-            },
-        ));
-    });
-}
-
-fn switch_row(half: &mut ChildSpawnerCommands, theme: &UiTheme, switch: Switch) {
-    half.spawn(row()).with_children(|row| {
-        row.spawn((
-            Text::new(switch.name()),
-            theme.text_font(),
-            TextColor(theme.text),
-        ));
-        row.spawn(Node {
-            align_items: AlignItems::Center,
-            column_gap: px(12),
-            ..default()
-        })
-        .with_children(|end| {
-            if switch == Switch::Profiler {
-                end.spawn(save_button(theme));
-            }
-            end.spawn((Name::new(switch.name()), switch, toggle(theme)));
-        });
+            };
+            line.spawn(buttons).with_children(|buttons| {
+                for &choice in choices {
+                    let named = Name::new(format!("{what}: {}", choice.name()));
+                    buttons.spawn((named, choice, button(theme, choice.name())));
+                }
+            });
+        }
+        Row::Bindings => {
+            line.spawn(name("Keys and buttons", auto()));
+            line.spawn((Name::new("Key bindings"), button(theme, "Change")))
+                .observe(open_controls);
+        }
     });
 }
 
@@ -384,43 +641,76 @@ fn switch(
     }
 }
 
-fn choose_size(
-    pressed: On<Activate>,
-    choices: Query<&SizeChoice>,
-    mut settings: ResMut<PlayerSettings>,
-) {
-    if let Ok(&SizeChoice(size)) = choices.get(pressed.entity)
-        && settings.0.interface_size != size
+fn choose(pressed: On<Activate>, choices: Query<&Choice>, mut settings: ResMut<PlayerSettings>) {
+    if let Ok(choice) = choices.get(pressed.entity)
+        && !choice.is_on(&settings.0)
     {
-        settings.0.interface_size = size;
+        choice.set(&mut settings.0);
+    }
+}
+
+fn reset_group(_: On<Activate>, picked: Res<PickedGroup>, mut settings: ResMut<PlayerSettings>) {
+    let mut reset = settings.0.clone();
+    picked.0.reset(&mut reset);
+    settings.set_if_neq(PlayerSettings(reset));
+}
+
+/// Resetting is for a group that isn't as it was at first.
+fn enable_reset(
+    mut commands: Commands,
+    settings: Res<PlayerSettings>,
+    picked: Res<PickedGroup>,
+    buttons: Query<(Entity, Ref<ResetButton>, Has<InteractionDisabled>)>,
+) {
+    for (button, added, disabled) in &buttons {
+        if !(settings.is_changed() || picked.is_changed() || added.is_added()) {
+            continue;
+        }
+        let mut reset = settings.0.clone();
+        picked.0.reset(&mut reset);
+        match (reset == settings.0, disabled) {
+            (true, false) => {
+                commands.entity(button).insert(InteractionDisabled);
+            }
+            (false, true) => {
+                commands.entity(button).remove::<InteractionDisabled>();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Explains what the pointer's on.
+fn explain(rows: Query<(&Explained, &Hovered)>, mut texts: Query<&mut Text, With<AboutText>>) {
+    let about = (rows.iter()).find(|(_, hovered)| hovered.get());
+    let about = about.map_or("", |(row, _)| row.0);
+    for mut text in &mut texts {
+        if text.0 != about {
+            text.0 = about.to_owned();
+        }
     }
 }
 
 fn open_controls(
     _: On<Activate>,
-    mut commands: Commands,
-    theme: Res<UiTheme>,
+    mut open: OpenSettings,
     screens: Query<Entity, With<SettingsScreen>>,
 ) {
-    // The new screen first, so no frame is without one (which would lock
-    // the cursor) or unpaused.
-    spawn_controls_screen(&mut commands, &theme);
-    for screen in &screens {
-        commands.entity(screen).try_despawn();
-    }
+    open.controls(screens, FromSettings);
 }
 
 /// Keeps the screen's widgets in step with the settings.
 fn show_settings(
     mut commands: Commands,
     mut settings: ResMut<PlayerSettings>,
-    opened: Query<(), Added<SettingsScreen>>,
+    // What's new, of the group that's just been picked.
+    new: Query<(), Or<(Added<Amount>, Added<Switch>, Added<Choice>)>>,
     sliders: Query<(Entity, &Amount, &SliderValue)>,
     mut texts: Query<(&Amount, &mut Text), With<AmountText>>,
     switches: Query<(Entity, &Switch, Has<Checked>)>,
-    choices: Query<(Entity, &SizeChoice, Has<Prominent>)>,
+    choices: Query<(Entity, &Choice, Has<Prominent>)>,
 ) {
-    if !settings.is_changed() && opened.is_empty() {
+    if !settings.is_changed() && new.is_empty() {
         return;
     }
     let settings = &mut settings.bypass_change_detection().0;
@@ -436,9 +726,8 @@ fn show_settings(
     for (toggle, switch, on) in &switches {
         set_toggle(&mut commands, toggle, *switch.of(settings), on);
     }
-    for (button, choice, chosen) in &choices {
-        let on = choice.0 == settings.interface_size;
-        set_prominent(&mut commands, button, on, chosen);
+    for (button, choice, prominent) in &choices {
+        set_prominent(&mut commands, button, choice.is_on(settings), prominent);
     }
 }
 
@@ -452,11 +741,16 @@ mod tests {
             .init_resource::<UiTheme>()
             .init_resource::<PlayerSettings>()
             .add_plugins(SettingsScreenPlugin);
-        let settings = Settings::default();
         let theme = UiTheme::default();
-        spawn_settings_screen(&mut app.world_mut().commands(), &theme, &settings);
+        let mut commands = app.world_mut().commands();
+        spawn_settings_screen(&mut commands, &theme, GameState::Playing);
         app.update();
         app
+    }
+
+    fn pick(app: &mut App, group: Group) {
+        app.insert_resource(PickedGroup(group));
+        app.update();
     }
 
     fn settings(app: &App) -> &Settings {
@@ -472,6 +766,10 @@ mod tests {
     }
 
     fn slide_to(app: &mut App, amount: Amount, value: f32) -> String {
+        let group = (Group::ALL.into_iter())
+            .find(|group| group.rows().contains(&Row::Amount(amount)))
+            .unwrap();
+        pick(app, group);
         let source = named(app, amount.name());
         app.world_mut().trigger(ValueChange {
             source,
@@ -520,7 +818,14 @@ mod tests {
     #[test]
     fn toggles_set_what_theyre_for() {
         let mut app = app();
-        for switch in [Switch::SwitchTools].into_iter().chain(Switch::ON_SCREEN) {
+        let switches = Group::ALL.into_iter().flat_map(|group| {
+            (group.rows().iter()).filter_map(move |row| match row {
+                Row::Switch(switch) => Some((group, *switch)),
+                _ => None,
+            })
+        });
+        for (group, switch) in switches {
+            pick(&mut app, group);
             let toggle = named(&mut app, switch.name());
             let mut expected = settings(&app).clone();
             let was = *switch.of(&mut expected);
@@ -542,13 +847,59 @@ mod tests {
     #[test]
     fn sizes_set_the_interfaces() {
         let mut app = app();
+        pick(&mut app, Group::Interface);
         let [small, large] =
-            ["Small interface", "Large interface"].map(|name| named(&mut app, name));
+            ["Interface size: Small", "Interface size: Large"].map(|name| named(&mut app, name));
         let chosen = |app: &App, button: Entity| app.world().entity(button).contains::<Prominent>();
         assert!(chosen(&app, large) && !chosen(&app, small));
         app.world_mut().trigger(Activate { entity: small });
         app.update();
         assert_eq!(settings(&app).interface_size, InterfaceSize::Small);
         assert!(chosen(&app, small) && !chosen(&app, large));
+    }
+
+    /// Resetting puts back the group that's on the screen, and no other, and
+    /// there's nothing to press while it's as it was.
+    #[test]
+    fn a_group_resets_on_its_own() {
+        let mut app = app();
+        let changed = Settings {
+            volume: 0.1,
+            music: 0.9,
+            show_minimap: false,
+            interface_size: InterfaceSize::Small,
+            ..default()
+        };
+        app.insert_resource(PlayerSettings(changed.clone()));
+        let reset = named(&mut app, "Reset these");
+        let disabled = |app: &App| app.world().entity(reset).contains::<InteractionDisabled>();
+        pick(&mut app, Group::Video);
+        assert!(disabled(&app));
+        pick(&mut app, Group::Interface);
+        assert!(!disabled(&app));
+        app.world_mut().trigger(Activate { entity: reset });
+        app.update();
+        let expected = Settings {
+            show_minimap: true,
+            interface_size: InterfaceSize::Large,
+            ..changed
+        };
+        assert_eq!(*settings(&app), expected);
+        assert!(disabled(&app));
+    }
+
+    /// Every setting on the screen is in one group, and says what it does in
+    /// the room there is for it.
+    #[test]
+    fn every_setting_is_explained() {
+        let rows: Vec<Row> = (Group::ALL.iter())
+            .flat_map(|group| group.rows())
+            .copied()
+            .collect();
+        for (n, row) in rows.iter().enumerate() {
+            assert!(!rows[..n].contains(row), "{row:?} is there twice");
+            assert!(row.about().ends_with('.'), "{row:?}");
+            assert!(row.about().len() < 160, "{row:?}");
+        }
     }
 }

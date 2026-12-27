@@ -146,8 +146,8 @@ fn actions_are_rebound_on_the_controls_screen() {
 
 /// **Settings** on the pause menu opens the Settings screen, the game
 /// still paused: its slider is dragged and its toggle clicked, Escape goes
-/// back to the pause menu rather than the game, and so does **Done**.
-/// **Controls** leads on to the Controls screen.
+/// back to the pause menu rather than the game, and so does the button on
+/// its frame. Its **Controls** lead on to the Controls screen.
 #[test]
 fn settings_are_changed_on_their_screen() {
     let (mut app, _) = game("settings-screen");
@@ -159,6 +159,7 @@ fn settings_are_changed_on_their_screen() {
 
     let settings = |app: &App| app.world().resource::<PlayerSettings>().0.clone();
     assert_eq!(settings(&app).volume, 0.8);
+    click(&mut app, "Sound");
     let middle = at(&mut app, "Volume");
     run_more(
         &mut app,
@@ -173,6 +174,9 @@ fn settings_are_changed_on_their_screen() {
     assert_eq!(settings(&app).volume, 0.0, "dragged past the end");
     click(&mut app, "Volume");
     assert_eq!(settings(&app).volume, 0.5, "clicked in the middle");
+    click(&mut app, "Reset these");
+    assert_eq!(settings(&app).volume, 0.8, "put back");
+    click(&mut app, "Controls");
     click(&mut app, "Switch to the right tool");
     assert!(!settings(&app).switch_tools);
 
@@ -180,12 +184,16 @@ fn settings_are_changed_on_their_screen() {
     assert_eq!(count::<SettingsScreen>(&mut app), 0);
     assert_eq!(count::<PauseMenu>(&mut app), 1);
     click(&mut app, "Settings");
-    click(&mut app, "Done");
+    click(&mut app, "Close");
     assert_eq!(count::<PauseMenu>(&mut app), 1);
     click(&mut app, "Settings");
     click(&mut app, "Controls");
+    click(&mut app, "Key bindings");
     assert_eq!(count::<ControlsScreen>(&mut app), 1);
     assert_eq!(count::<SettingsScreen>(&mut app), 0);
+    // Back the way it came.
+    run_more(&mut app, "hold Escape 1\nwait 3");
+    assert_eq!(count::<SettingsScreen>(&mut app), 1);
     run_more(&mut app, "hold Escape 1\nwait 3\nhold Escape 1\nwait 3");
     assert_eq!(count::<PauseMenu>(&mut app), 0);
     assert!(!app.world().resource::<Time<Virtual>>().is_paused());
