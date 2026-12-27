@@ -406,6 +406,29 @@ fn using_a_pads_controls_opens_its_report() {
     assert!(connection.ship.is_none());
 }
 
+/// A client that closes its screen and opens it again every frame has the
+/// ship looked at no more often than one that leaves it open.
+#[test]
+fn reopening_the_screen_looks_at_the_ship_no_more_often() {
+    let mut app = app();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(STEP));
+    let (pilot, mut client) = spawn_player(&mut app, [-0.5, 1.0, -0.5]);
+    let mut reports = 0;
+    let frames = 20;
+    for _ in 0..frames {
+        use_block(&mut app, pilot, CONTROLS, false);
+        let sent = screens(&mut client);
+        assert!(matches!(sent[0], ServerMessage::OpenScreen { .. }));
+        let of_ship = |message: &&ServerMessage| matches!(message, ServerMessage::Ship(_));
+        reports += sent.iter().filter(of_ship).count();
+        let mut connection = app.world_mut().get_mut::<Connection>(pilot).unwrap();
+        connection.ship = None;
+    }
+    let seconds = f64::from(frames) * STEP.as_secs_f64();
+    let most = (seconds / EVERY).ceil() as usize;
+    assert!((1..=most).contains(&reports), "{reports} in {seconds} s");
+}
+
 /// Pads, their controls and seats keep nothing of their own: only what
 /// holds something does.
 #[test]

@@ -247,7 +247,8 @@ impl Space {
                 if self.contains(pos) {
                     ship[index] = true;
                     layout.blocks.push(pos);
-                } else if !layout.in_the_way.contains(&pos) {
+                } else {
+                    // Just outside, so beside only this one: found once.
                     layout.in_the_way.push(pos);
                 }
             }

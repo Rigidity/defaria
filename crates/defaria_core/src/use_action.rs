@@ -74,7 +74,7 @@ pub enum UseStep {
     /// (`clue`).
     Read,
     /// A machine's screen opens (`machine::screen`), or a ship's, from its
-    /// seat or its pad (`ship`), or a gravestone gives back what it holds
+    /// pad's controls (`ship`), or a gravestone gives back what it holds
     /// (`grave`).
     Screen,
     /// An item whose script has `on_use` (`script::using`), or one that

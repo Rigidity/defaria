@@ -189,6 +189,10 @@ pub struct Connection {
     machine: Option<(IVec3, MachineContents)>,
     /// The ship whose screen the client has open (see `ship`).
     pub(crate) ship: Option<OpenShip>,
+    /// When a ship may next be looked at for the client, in the server's
+    /// seconds: kept as screens close and open, or a client that did so
+    /// every frame would have one looked at every frame.
+    pub(crate) ship_due: f64,
     /// What the client was last told of whether everything around it is
     /// loaded (see [`ServerMessage::Settled`]).
     settled: Option<Option<IVec3>>,
@@ -234,6 +238,7 @@ impl Connection {
             told_unsaved: false,
             machine: None,
             ship: None,
+            ship_due: 0.0,
             settled: None,
             loaded: None,
             land_unknown: HashSet::new(),

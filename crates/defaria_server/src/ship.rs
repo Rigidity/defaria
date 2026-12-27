@@ -27,7 +27,7 @@ use defaria_core::{
 };
 
 /// Seconds between one look at a ship whose screen is open and the next.
-const EVERY: f32 = 0.25;
+const EVERY: f64 = 0.25;
 
 pub struct ShipPlugin;
 
@@ -44,8 +44,6 @@ pub(crate) struct OpenShip {
     /// The controls it was opened on.
     pub(crate) pos: IVec3,
     last: Option<ShipReport>,
-    /// Seconds until it's looked at again.
-    due: f32,
 }
 
 fn open_ship_screens(
@@ -75,7 +73,6 @@ fn open_ship_screens(
         connection.ship = Some(OpenShip {
             pos: hit.block,
             last: None,
-            due: 0.0,
         });
         connection.send(ServerMessage::OpenScreen {
             pos: hit.block,
@@ -91,14 +88,12 @@ fn send_ship_reports(
     mut connections: Query<(Entity, &mut Connection)>,
 ) {
     for (player, mut connection) in &mut connections {
-        let Some(open) = &mut connection.bypass_change_detection().ship else {
+        let now = time.elapsed_secs_f64();
+        let Connection { ship, ship_due, .. } = connection.bypass_change_detection();
+        let Some(open) = ship.as_mut().filter(|_| now >= *ship_due) else {
             continue;
         };
-        open.due -= time.delta_secs();
-        if open.due > 0.0 {
-            continue;
-        }
-        open.due = EVERY;
+        *ship_due = now + EVERY;
         let pos = open.pos;
         if !(ships.voxels.get(pos)).is_some_and(|state| content.is_launch_control(state)) {
             connection.ship = None;

@@ -657,7 +657,8 @@ pub fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        // A link to a folder too, as the trial mods have to the base game.
+        if entry.path().is_dir() {
             copy_folder(&entry.path(), &target)?;
         } else {
             fs::copy(entry.path(), target)?;
@@ -669,6 +670,27 @@ pub fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A mods folder may link to another's mod, which is copied as if it
+    /// were there.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_mod_is_copied() {
+        let folder =
+            std::env::temp_dir().join(format!("defaria-copies-links-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let (mods, other) = (folder.join("mods"), folder.join("other"));
+        fs::create_dir_all(other.join("blocks")).unwrap();
+        fs::create_dir_all(&mods).unwrap();
+        fs::write(other.join("blocks/stone.json5"), "{}").unwrap();
+        std::os::unix::fs::symlink("../other", mods.join("linked")).unwrap();
+        let copy = folder.join("copy");
+        copy_folder(&mods, &copy).unwrap();
+        let copied = copy.join("linked");
+        assert!(!copied.is_symlink(), "or editing the copy edits the mod");
+        assert!(copied.join("blocks/stone.json5").is_file());
+        fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn scripts_parse() {

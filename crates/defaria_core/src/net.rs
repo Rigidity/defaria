@@ -82,8 +82,8 @@ pub enum ClientMessage {
     /// Move items between the player and the creative catalog, or between
     /// the player and the machine whose screen is open.
     Transfer(Transfer),
-    /// The player closed the screen it had open, of the machine or ship's
-    /// seat or pad at this voxel.
+    /// The player closed the screen it had open, of the machine or launch
+    /// pad's controls at this voxel.
     CloseScreen(IVec3),
     /// The player paused (its pause menu is open), or stopped.
     Paused(bool),
