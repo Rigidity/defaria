@@ -110,7 +110,8 @@ impl Reach {
             .map(|(flood, share)| (flood.from.as_vec3() - at + 0.5) * share)
             .sum();
         let back = middle.abs().element_sum();
-        for (row, detours) in blend.detours.chunks_exact_mut(REACH_SIZE).enumerate() {
+        let (rows, _) = blend.detours.as_chunks_mut::<REACH_SIZE>();
+        for (row, detours) in rows.iter_mut().enumerate() {
             let corner = IVec3::new(0, (row % REACH_SIZE) as i32, (row / REACH_SIZE) as i32);
             // What it costs on average from the floods that get to each
             // voxel, and the share of those that don't.
