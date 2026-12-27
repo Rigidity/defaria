@@ -28,10 +28,11 @@ use defaria_core::{
     content::{BlockState, Content, Space},
     day::WorldTime,
     identity::PlayerId,
-    machine::Tanks,
+    machine::{Burning, EnergyBuffer, Slots, Tanks},
     net::{ClientMessage, ServerMessage},
     physics::{Aabb, WorldShapes, collides},
     player::SIZE,
+    recipe::RecipeProgress,
     save::{WorldFiles, WorldFolder},
     ship::{find, trips},
     world::{ChunkCoord, ChunkMap, VoxelBlock},
@@ -206,6 +207,21 @@ struct Block {
     scheduled: Option<u64>,
 }
 
+impl Block {
+    /// Some part readers accept missing groups or smaller inventories
+    /// by dropping their old contents. Require a lossless round trip.
+    fn check_part<P: BlockEntityPart>(&self, state: BlockState, content: &Content) -> Option<()> {
+        if let Some(saved) = self.parts.get(P::KEY) {
+            P::new(state, content)?;
+            let part = P::load(&saved.value, saved.version, state, content)?;
+            if part.save(content) != saved.value {
+                return None;
+            }
+        }
+        Some(())
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Passenger {
     id: PlayerId,
@@ -279,6 +295,11 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
                 let mut payload = Vec::with_capacity(blocks.len());
                 for &pos in &blocks {
                     let state = voxels.get(pos).ok_or("Part of the ship unloaded")?;
+                    if let Some(side) = content.support_side(state)
+                        && !aboard.contains(&(pos + side.normal()))
+                    {
+                        return Err("Support every block from the ship itself, not the launch pad");
+                    }
                     if voxels.kept(pos).is_some() {
                         return Err("Part of the ship needs a missing mod");
                     }
@@ -357,6 +378,10 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
                     );
                     carried_entities.push(entity);
                 }
+                // A stale item in a former tube, for example, would fail
+                // at touchdown. Check it while everything is still here.
+                Flight::unpack(&payload, &items, site.size, &content)
+                    .ok_or("Check the machines and items in tubes")?;
                 // Commit. Nothing below can refuse the launch.
                 for id in pipes {
                     *pools.get_mut(id) = FluidNet::default()
@@ -501,10 +526,15 @@ impl Flight {
         }
     }
 
-    fn unpack(&self, content: &Content) -> Option<(Vec<VoxelBlock>, Vec<transit::Carried>)> {
+    fn unpack(
+        payload: &[Block],
+        cargo: &[Value],
+        size: IVec3,
+        content: &Content,
+    ) -> Option<(Vec<VoxelBlock>, Vec<transit::Carried>)> {
         let names = StateNames::new(content);
         let mut blocks = Vec::new();
-        for block in &self.blocks {
+        for block in payload {
             let state = |name: &String| {
                 let s = names.state(name);
                 (!s.is_air()
@@ -514,7 +544,23 @@ impl Flight {
                 .then_some(s)
             };
             blocks.push(match &block.states[..] {
-                [one] => VoxelBlock::One(state(one)?),
+                [one] => {
+                    let state = state(one)?;
+                    if !block.parts.is_empty() {
+                        if !content.block_of(state).has_block_entity() {
+                            return None;
+                        }
+                        // Chunk loading may replace an unreadable part with
+                        // an empty one. A flight must keep the original log.
+                        block.check_part::<Slots>(state, content)?;
+                        block.check_part::<Tanks>(state, content)?;
+                        block.check_part::<PipeFluid>(state, content)?;
+                        block.check_part::<EnergyBuffer>(state, content)?;
+                        block.check_part::<Burning>(state, content)?;
+                        block.check_part::<RecipeProgress>(state, content)?;
+                    }
+                    VoxelBlock::One(state)
+                }
                 [low, high] => {
                     let halves = [state(low)?, state(high)?];
                     content.combined_state(halves)?;
@@ -524,9 +570,8 @@ impl Flight {
             });
         }
         let mut items = Vec::new();
-        if !self.items.is_empty() {
-            let tubes: HashSet<_> = self
-                .blocks
+        if !cargo.is_empty() {
+            let tubes: HashSet<_> = payload
                 .iter()
                 .zip(&blocks)
                 .filter_map(|(saved, block)| {
@@ -536,7 +581,7 @@ impl Flight {
                         .then_some(saved.offset)
                 })
                 .collect();
-            for value in &self.items {
+            for value in cargo {
                 let mut item = transit::load(content, value)?;
                 if !tubes.contains(&item.tube)
                     || (item.tube.as_i64vec3() - item.behind.as_i64vec3())
@@ -548,9 +593,10 @@ impl Flight {
                 }
                 // A route may already have gone stale. The solver finds
                 // a new destination rather than restoring an outside port.
-                if item.to.is_some_and(|to| {
-                    to.machine.min_element() < 0 || to.machine.cmpge(self.site.size).any()
-                }) {
+                if item
+                    .to
+                    .is_some_and(|to| to.machine.min_element() < 0 || to.machine.cmpge(size).any())
+                {
                     item.to = None;
                 }
                 items.push(item);
@@ -562,9 +608,13 @@ impl Flight {
     /// The caller just checked the entire destination and holds it
     /// exclusively. Install the parts before the next simulation tick.
     pub fn land(mut self, world: &mut World, at: IVec3) -> Vec<PlayerId> {
-        let (blocks, items) = self
-            .unpack(world.resource::<Content>())
-            .expect("validated flight");
+        let (blocks, items) = Self::unpack(
+            &self.blocks,
+            &self.items,
+            self.site.size,
+            world.resource::<Content>(),
+        )
+        .expect("validated flight");
         crate::script::main::ship(world, true, &self.from, at + self.blocks[0].offset);
         world
             .run_system_once_with(
@@ -732,7 +782,7 @@ impl Flights {
                         || p.file.planet.as_deref() != Some(ship.to.as_str())
                         || p.file.format != crate::save::player::PLAYER_FORMAT
                 })
-                || ship.unpack(content).is_none()
+                || Flight::unpack(&ship.blocks, &ship.items, site.size, content).is_none()
             {
                 return Err(format!(
                     "Can't restore a ship in {FILE}. Check the world's mods."

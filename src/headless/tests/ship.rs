@@ -899,6 +899,34 @@ mod flight {
             &mut app,
             "give stone 7\nput 64 71 90 fluid 14 water\nput 63 73 89 items 4 stone\nwait 3",
         );
+        use defaria_core::{
+            day::WorldTime,
+            world::{ChunkCoord, ChunkMap},
+        };
+        use defaria_server::script::schedule::{ScheduleQueue, Scheduled, ScheduledTicks};
+        let roof = IVec3::new(64, 75, 90);
+        server(&mut app)
+            .run_system_once(
+                move |mut v: Voxels,
+                      c: Res<Content>,
+                      map: Res<ChunkMap>,
+                      mut ticks: Query<&mut ScheduledTicks>,
+                      mut queue: ResMut<ScheduleQueue>,
+                      time: Res<WorldTime>| {
+                    v.set_damage(roof, [12345, 0]);
+                    let (coord, local) = ChunkCoord::split(roof);
+                    ticks.get_mut(map.get(coord).unwrap()).unwrap().put(
+                        &mut queue,
+                        roof,
+                        local,
+                        Scheduled {
+                            due: time.ticks + 100000,
+                            block: c.state(v.get(roof).unwrap()).block,
+                        },
+                    );
+                },
+            )
+            .unwrap();
         launch(&mut app);
         app.world_mut().write_message(AppExit::Success);
         app.update();
@@ -925,6 +953,16 @@ mod flight {
         std::fs::remove_file(info).unwrap();
         let mut data: serde_json::Value =
             json5::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut changed = data.clone();
+        let slots = changed["ships"][0]["blocks"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|b| !b["parts"]["slots"].is_null())
+            .unwrap();
+        slots["parts"]["slots"]["version"] = serde_json::json!(999);
+        std::fs::write(broken.join("flights.json5"), changed.to_string()).unwrap();
+        assert!(Flights::open(Some(&broken), defaria_core::content::fixture()).is_err());
         data["ships"][0]["blocks"][1]["offset"] = data["ships"][0]["blocks"][0]["offset"].clone();
         std::fs::write(broken.join("flights.json5"), data.to_string()).unwrap();
         assert!(Flights::open(Some(&broken), defaria_core::content::fixture()).is_err());
@@ -965,6 +1003,25 @@ mod flight {
                     .total(),
                 4
             );
+            let landed = roof + pos - TANK;
+            world
+                .run_system_once(
+                    move |v: Voxels,
+                          map: Res<ChunkMap>,
+                          ticks: Query<&ScheduledTicks>,
+                          time: Res<WorldTime>| {
+                        assert_eq!(v.damage(landed), [12345, 0]);
+                        let (coord, local) = ChunkCoord::split(landed);
+                        let due = ticks
+                            .get(map.get(coord).unwrap())
+                            .unwrap()
+                            .get(local)
+                            .unwrap()
+                            .due;
+                        assert!((90000..=100000).contains(&(due - time.ticks)));
+                    },
+                )
+                .unwrap();
             let stone = world
                 .resource::<Content>()
                 .default_item("fixture:stone")
@@ -989,6 +1046,92 @@ mod flight {
                     .is_empty()
             );
         }
+    }
+
+    #[test]
+    fn a_passengers_pack_closes_and_a_late_chunk_cant_redraw_the_ship() {
+        use defaria_client::{
+            inventory_screen::screen::InventoryScreen,
+            net::{ChunkReceived, FromServer},
+        };
+        use defaria_core::{net::ServerMessage, world::ChunkCoord};
+        let mut app = game();
+        run_more(&mut app, "hold KeyE 1\nwait 4");
+        let mut packs = app.world_mut().query::<&InventoryScreen>();
+        assert!(packs.single(app.world()).is_ok());
+        let tank = app
+            .world_mut()
+            .run_system_once(|v: Voxels| v.get(TANK).unwrap())
+            .unwrap();
+        assert!(!tank.is_air());
+        app.world_mut()
+            .write_message(FromServer(ServerMessage::LiftOff {
+                control: Some(CONTROL),
+                to: ROCKS.into(),
+                seconds: 2.,
+                visit: 1,
+            }));
+        app.update();
+        assert!(packs.iter(app.world()).next().is_none());
+        app.world_mut()
+            .run_system_once(move |mut v: Voxels| {
+                assert!(v.get(TANK).unwrap().is_air());
+                v.set(TANK, tank);
+            })
+            .unwrap();
+        app.world_mut()
+            .write_message(ChunkReceived(ChunkCoord::split(TANK).0.0));
+        app.update();
+        app.world_mut()
+            .run_system_once(|v: Voxels| assert!(v.get(TANK).unwrap().is_air()))
+            .unwrap();
+    }
+
+    #[test]
+    fn packing_errors_leave_the_ship_intact() {
+        use defaria_server::ship::flight::{self, Request};
+        let mut app = game();
+        let pilot = empty_pack(&mut app);
+        run_more(
+            &mut app,
+            "put 64 71 90 fluid 14 water\nwait 3\nhold MouseRight 1\nwait 6",
+        );
+        let world = server(&mut app);
+        let request = Request {
+            pilot,
+            control: CONTROL,
+            to: ROCKS.into(),
+            aim: IVec3::new(64, 33, 92),
+        };
+        let try_launch = |world: &mut World| {
+            let ready = flight::check(world, &request).unwrap();
+            let reason = flight::launch(world, &request, ready).err().unwrap();
+            assert_eq!(
+                world.get::<Tanks>(machine(world, TANK)).unwrap().0[0].amount,
+                16000
+            );
+            assert!(world.get::<Connection>(pilot).is_some());
+            reason
+        };
+        // A stale tube item at a block that's no longer a tube.
+        let item = world
+            .resource::<Content>()
+            .default_item("fixture:stone")
+            .unwrap();
+        let stale = world
+            .spawn(Carried {
+                tube: CRATE,
+                behind: CRATE + IVec3::X,
+                stack: ItemStack::new(item, 1),
+                along: 1.,
+                ahead: vec![],
+                to: None,
+            })
+            .id();
+        assert!(try_launch(world).contains("tubes"));
+        assert!(world.despawn(stale));
+        run_more(&mut app, "fill 64 71 91 64 71 91 wire[on=down]\nwait 6");
+        assert!(try_launch(server(&mut app)).contains("launch pad"));
     }
 
     #[test]

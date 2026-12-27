@@ -349,6 +349,8 @@ export type on_tick = (m: Machine, dt: number) -> ()
 export type on_recipe_finished = (m: Machine, recipe: Recipe) -> ()
 export type on_catch_up = (m: Machine, seconds: number) -> ()
 -- A mod's main script's (server):
+export type on_ship_launched = (here: string, to: string, x: number, y: number, z: number) -> ()
+export type on_ship_landed = (here: string, from: string, x: number, y: number, z: number) -> ()
 export type on_player_joined = (player: Player) -> ()
 export type on_player_left = (player: Player) -> ()
 export type on_player_died = (player: Player) -> ()

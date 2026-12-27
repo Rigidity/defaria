@@ -6,7 +6,7 @@ use crate::{
     fly_camera::{FlyCamera, place_the_camera},
     hand::Hand,
     hotbar_ui::HotbarRoot,
-    net::{ChunksOfVisit, FromServer, ToServer},
+    net::{ChunkReceived, ChunksOfVisit, FromServer, ToServer},
     pause::{AllowsPause, NotePaused, Paused},
     readouts::HudCorner,
     session::GameState,
@@ -37,8 +37,11 @@ pub(crate) fn plugin(app: &mut App) {
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 struct Lift {
+    removed: Vec<IVec3>,
     center: Vec3,
     extent: f32,
+    rise: f32,
+    eye_limit: f32,
     elapsed: f32,
     seconds: f32,
     visit: u32,
@@ -50,7 +53,17 @@ struct Lift {
 fn lift(
     mut commands: Commands,
     mut messages: MessageReader<FromServer>,
+    mut received: MessageReader<ChunkReceived>,
+    flights: Query<&Lift>,
     mut outline: ResMut<ShipOutline>,
+    screens: Query<
+        Entity,
+        (
+            With<UiScreen>,
+            Without<StaysOnEscape>,
+            Without<crate::pause::PauseMenu>,
+        ),
+    >,
     mut voxels: Voxels,
     content: Res<Content>,
     map: Res<ChunkMap>,
@@ -61,6 +74,22 @@ fn lift(
     theme: Res<UiTheme>,
     chunks: Res<ChunksOfVisit>,
 ) {
+    // A final edit to an old chunk can arrive after the launch on
+    // the other stream. Keep the hull out of that visit alone.
+    if let Ok(flight) = flights.single()
+        && chunks.0 == Some(flight.visit.wrapping_sub(1))
+        && !received.is_empty()
+    {
+        let changed: bevy::platform::collections::HashSet<_> =
+            received.read().map(|c| c.0).collect();
+        for &pos in &flight.removed {
+            if changed.contains(&ChunkCoord::split(pos).0.0) {
+                voxels.set(pos, BlockState::AIR);
+            }
+        }
+    } else {
+        received.clear();
+    }
     for FromServer(message) in messages.read() {
         let ServerMessage::LiftOff {
             control,
@@ -72,6 +101,10 @@ fn lift(
             continue;
         };
         outline.hide();
+        // A passenger may have a pack or chat open when the pilot launches.
+        for screen in &screens {
+            commands.entity(screen).try_despawn();
+        }
         // The bulk stream may already be on the new planet. Never
         // lift a copy out of the wrong terrain in that case, or on rejoin.
         let control = control.filter(|_| chunks.0 == Some(visit.wrapping_sub(1)));
@@ -81,7 +114,7 @@ fn lift(
         let at = control.unwrap_or_default();
         let mut pieces = HashMap::<ChunkCoord, Chunk>::new();
         let (mut min, mut max) = (at, at);
-        for pos in layout.blocks {
+        for &pos in &layout.blocks {
             let (coord, local) = ChunkCoord::split(pos);
             let piece = pieces.entry(coord).or_default();
             min = min.min(pos);
@@ -133,15 +166,23 @@ fn lift(
                 )],
             ))
             .id();
+        let center = (min + max + 1).as_vec3() / 2.;
+        let extent = if pieces.is_empty() {
+            0
+        } else {
+            (max - min + 1).max_element()
+        };
+        let (rise, eye_limit) = frame(min, max, extent, |p| {
+            voxels.get(p).is_some_and(|s| !s.is_air())
+        });
         let flight = commands
             .spawn((
                 Lift {
-                    center: (min + max + 1).as_vec3() / 2.,
-                    extent: if pieces.is_empty() {
-                        0.
-                    } else {
-                        (max - min + 1).max_element() as f32
-                    },
+                    removed: layout.blocks,
+                    center,
+                    extent: extent as f32,
+                    rise,
+                    eye_limit,
                     elapsed: 0.,
                     seconds: seconds.max(0.01),
                     visit: *visit,
@@ -170,6 +211,36 @@ fn lift(
             show_meshes(&mut commands, entity, built, None, &mut meshes, &material);
         }
     }
+}
+
+// Only shorten the camera shot. A roof never stops travel. Inspect
+// just the short stretch of the shot already loaded on this client.
+fn frame(min: IVec3, max: IVec3, extent: i32, solid: impl Fn(IVec3) -> bool) -> (f32, f32) {
+    let steps = 2 * extent;
+    let room = (0..steps).find(|&dy| {
+        (min.x..=max.x).any(|x| (min.z..=max.z).any(|z| solid(IVec3::new(x, max.y + 1 + dy, z))))
+    });
+    let rise = room.map_or(steps as f32, |n| (n as f32 - 0.1).max(0.));
+    let center = (min + max + 1).as_vec3() / 2.;
+    let eye = center + EYE * extent as f32;
+    let top = (eye.y + rise * FOLLOW + 0.3).ceil() as i32;
+    let limit = (center.y.floor() as i32..=top)
+        .find(|&y| solid(IVec3::new(eye.x.floor() as i32, y, eye.z.floor() as i32)))
+        .map_or(f32::MAX, |y| y as f32 - 0.3);
+    (rise, limit)
+}
+
+const EYE: Vec3 = Vec3::new(1.1, 0.65, 1.45);
+const FOLLOW: f32 = 0.55;
+
+#[test]
+fn an_overhang_only_shortens_the_shot() {
+    let min = IVec3::new(62, 70, 88);
+    let max = IVec3::new(66, 75, 93);
+    assert_eq!(frame(min, max, 6, |_| false).0, 12.);
+    let (rise, limit) = frame(min, max, 6, |p| p.y == 78);
+    assert!(rise > 1. && rise < 2.);
+    assert!(limit < 78.);
 }
 
 fn rise(
@@ -241,7 +312,7 @@ fn rise(
         }
         lift.elapsed += time.delta_secs();
         let t = (lift.elapsed / lift.seconds).min(1.);
-        pose.translation.y = lift.extent * 2. * t * t;
+        pose.translation.y = lift.rise * t * t;
     }
 }
 
@@ -279,7 +350,8 @@ fn watch(
         return;
     }
     let center = lift.center + pose.translation;
-    let eye = lift.center + Vec3::new(1.1, 0.65, 1.45) * lift.extent + pose.translation * 0.55;
+    let mut eye = lift.center + EYE * lift.extent + pose.translation * FOLLOW;
+    eye.y = eye.y.min(lift.eye_limit);
     let view = Transform::from_translation(eye).looking_at(center, Vec3::Y);
     for mut camera in &mut cameras {
         *camera = GlobalTransform::from(view).reparented_to(&GlobalTransform::from(*player));
@@ -338,10 +410,13 @@ fn the_next_visit_needs_both_streams_even_on_rejoin() {
         let mut lift = Lift {
             visit,
             announced: None,
+            removed: vec![],
             caption: Entity::PLACEHOLDER,
             elapsed: 0.,
             seconds: 1.,
             extent: 0.,
+            rise: 0.,
+            eye_limit: 0.,
             center: Vec3::ZERO,
             holding: false,
         };

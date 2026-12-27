@@ -725,8 +725,8 @@ pub(crate) fn load(content: &Content, data: &Value) -> Option<Carried> {
         warn!("dropped a saved item in a tube that doesn't say where it is");
         return None;
     };
-    let along = match table.get("along") {
-        Some(Value::Float(x)) if x.is_finite() => (*x as f32).clamp(0.0, 1.0),
+    let along = match table.get("along").and_then(Value::as_number) {
+        Some(x) if x.is_finite() => (x as f32).clamp(0.0, 1.0),
         _ => 0.0,
     };
     let face = match table.get("face") {

@@ -1965,7 +1965,8 @@ blank for that planet's suggested site, or enter three whole numbers
 (`x y z`, with spaces). Stay near the controls and press **Launch**.
 The server loads the area and looks for room, then checks the ship and
 its passengers again. Leave two empty blocks one above the other in the
-cabin for the pilot. Stow cargo in a machine, crate or pack. Loose
+cabin for the pilot. Mount wires and other supported blocks on the ship
+itself so their supports travel with them. Stow cargo in a machine, crate or pack. Loose
 items lying on the floor stay behind. If the check fails, the ship
 and fuel stay put.
 
