@@ -375,6 +375,13 @@ fn machine_lines(
     // One that makes its own doesn't need a line.
     let makes_its_own = machine.burns.is_some()
         || (of.energy.as_ref()).is_some_and(|energy| energy.generate + energy.max_generate > 0);
+    // One that's short stops and starts, many times a second, and waits
+    // before it starts the next.
+    let working = (of.progress.as_ref()).is_some_and(|progress| match progress.status {
+        RecipeStatus::Running => true,
+        RecipeStatus::NoEnergy => short,
+        RecipeStatus::Idle | RecipeStatus::NeedsHeat(_) | RecipeStatus::OutputFull => false,
+    });
     let unjoined = uses && of.line.is_none() && !makes_its_own;
     if unjoined {
         lines.push(status("Not joined to any power", theme.made_first));
@@ -382,10 +389,10 @@ fn machine_lines(
     if let Some(line) = of.line.as_ref().filter(|_| uses) {
         if short {
             // It may look dark and still be working, so say if it is.
-            let says = match (power.got, &of.progress) {
+            let says = match (power.got, working) {
                 (0, _) => "No power",
-                (_, Some(_)) => "Working slowly: short of power",
-                (_, None) => "Short of power",
+                (_, true) => "Working slowly: short of power",
+                (_, false) => "Short of power",
             };
             lines.push(status(says, theme.made_first));
         }
@@ -402,13 +409,6 @@ fn machine_lines(
     }
 
     if let Some(progress) = &of.progress {
-        // One that's short stops and starts, many times a second, and waits
-        // before it starts the next.
-        let working = match progress.status {
-            RecipeStatus::Running => true,
-            RecipeStatus::NoEnergy => short,
-            RecipeStatus::Idle | RecipeStatus::NeedsHeat(_) | RecipeStatus::OutputFull => false,
-        };
         let waits = progress.status == RecipeStatus::NoEnergy && unjoined;
         if working {
             lines.push(Line::Meter {

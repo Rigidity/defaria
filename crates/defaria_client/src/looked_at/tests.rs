@@ -456,6 +456,15 @@ fn one_that_burns_fuel_needs_no_line() {
     assert!(!matches!(&lines[..], [Line::Status(..), ..]), "{lines:?}");
 }
 
+/// A machine that has just run out of things to make was short of power a
+/// moment ago, but isn't working slowly.
+#[test]
+fn an_idle_machine_isnt_working_slowly() {
+    let idle = furnace(RecipeStatus::Idle, Some(held_back()), gets(330, 1000));
+    let said = words("electric_furnace", idle);
+    assert_eq!(said[0], "Short of power");
+}
+
 /// What a machine's script says of it comes first, over what the engine
 /// does.
 #[test]
