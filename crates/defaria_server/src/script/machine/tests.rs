@@ -622,10 +622,10 @@ fn iron_ore() -> ItemState {
     stone.state(&[("ore", "fixture:iron")]).unwrap()
 }
 
-/// Places a machine at `at` with 60 ores and a full buffer.
+/// Places a machine at `at` with eight ores and a full buffer.
 fn smelter(app: &mut App, at: IVec3, id: &str) {
     set(app, &[(at, block(id))]);
-    put(app, at, "input", iron_ore(), 60);
+    put(app, at, "input", iron_ore(), 8);
     let e = entity(app, at);
     app.world_mut().get_mut::<EnergyBuffer>(e).unwrap().stored = 100_000;
 }
