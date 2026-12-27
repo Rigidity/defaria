@@ -509,10 +509,11 @@ player), until it's fixed.
 
 `settings.json5`: the player's settings, read as the game starts and
 written whenever they change (on the Settings and Controls screens, and
-the order of what's carried). Left out, a setting is its default; a file
-that doesn't parse is reported, and the
-defaults are used (and written over it at the next change). It has no
-format version: settings are added with defaults.
+the order of what's carried). Left out, a setting is its default. An entry
+this version doesn't know (another version's) or can't read is reported and
+left out, and the rest count; a file that doesn't parse at all is reported,
+and the defaults are used. Either way what's left is written over it at the
+next change. It has no format version: settings are added with defaults.
 
 ```json5
 {
@@ -549,8 +550,8 @@ The actions are `forward`, `back`, `left`, `right`, `jump` (twice
 quickly: fly), `sneak`, `sprint`, `noclip`, `mine`, `use`, `drop`,
 `inventory`, `recipe_book`, `quests`, `journal`, `map`, `waypoint`, `chat`,
 `command`, `game_mode`, `pause` and `hotbar_1` to `hotbar_9`
-(`defaria_core::settings::bindings`). An unknown action or key is an
-error, as above; a function key, Enter, left click for `pause` or an
+(`defaria_core::settings::bindings`). An unknown action or key is
+left out, as above; a function key, Enter, left click for `pause` or an
 action's default isn't kept. A single letter or digit is that key
 (`"V"` is `KeyV`); any other character is whichever key types it.
 

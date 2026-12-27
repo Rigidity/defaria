@@ -4,7 +4,8 @@
 //! page that asks to be sure);
 //! **New world** asks for a name and a seed (a number, or any text, or
 //! nothing for a random one) and creates it; **Multiplayer** lists the
-//! saved servers, to add, edit and join ([`multiplayer`]); **Quit** quits.
+//! saved servers, to add, edit and join ([`multiplayer`]); **Settings** are
+//! the player's (`settings_screen`); **Quit** quits.
 //!
 //! Playing a world puts its folder in [`WorldFolder`] and starts playing;
 //! whoever runs the server (`defaria::integrated`) opens it from there. If
@@ -36,6 +37,7 @@ use crate::{
     connecting::ConnectStatus,
     frame::{PANEL, button_row, dim_label, panel},
     session::{GameState, WorldsFolder},
+    settings_screen::OpenSettings,
     star_chart::{StarChart, list_and_chart, list_title, star_sky},
     ui::{
         Prominent, TextField, UiScreen, UiTheme, button, button_node, plain_button,
@@ -151,7 +153,8 @@ fn open_first_page(
     }
 }
 
-fn main_menu(commands: &mut Commands, theme: &UiTheme, pages: &Query<Entity, With<MenuPage>>) {
+/// The main menu: what to do down the left, over the star chart.
+pub fn main_menu(commands: &mut Commands, theme: &UiTheme, pages: &Query<Entity, With<MenuPage>>) {
     open_page(
         commands,
         theme,
@@ -168,6 +171,9 @@ fn main_menu(commands: &mut Commands, theme: &UiTheme, pages: &Query<Entity, Wit
             panel
                 .spawn((Name::new("Multiplayer"), plain_button(theme, "Multiplayer")))
                 .observe(multiplayer::show_servers);
+            panel
+                .spawn((Name::new("Settings"), plain_button(theme, "Settings")))
+                .observe(open_settings);
             panel
                 .spawn((Name::new("Quit"), plain_button(theme, "Quit")))
                 .observe(quit);
@@ -197,6 +203,18 @@ impl MenuClick<'_> {
         let open_for =
             self.time.elapsed_secs() - self.opened.as_ref().map_or(0.0, |opened| opened.0);
         click.button == PointerButton::Primary && open_for >= CLICKS_AFTER
+    }
+}
+
+/// Opens the Settings screen, which comes back here.
+fn open_settings(
+    click: On<PointerClick>,
+    menu: MenuClick,
+    mut open: OpenSettings,
+    pages: Query<Entity, With<MenuPage>>,
+) {
+    if menu.counts(&click) {
+        open.settings(pages);
     }
 }
 

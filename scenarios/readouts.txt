@@ -17,13 +17,21 @@ cursor 100 259                          # Settings
 wait 2
 hold MouseLeft 1
 wait 3
-cursor 1028 466                         # Frames a second: on
+cursor 330 308                          # Debugging
+wait 2
+hold MouseLeft 1
+wait 3
+cursor 1018 142                         # Frames a second: on
 wait 2
 hold MouseLeft 1
 wait 2
 screenshot target/scenarios/readouts/1-settings.png
 wait 1
-cursor 1028 390                         # Coordinates: off
+cursor 330 266                          # Interface
+wait 2
+hold MouseLeft 1
+wait 3
+cursor 1018 265                         # Coordinates: off
 wait 2
 hold MouseLeft 1
 wait 2

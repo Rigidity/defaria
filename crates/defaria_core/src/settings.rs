@@ -8,7 +8,8 @@ pub mod bindings;
 use std::{io, path::Path};
 
 use bevy::reflect::Reflect;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value};
 
 use crate::save::write_replacing;
 
@@ -61,6 +62,23 @@ pub struct Settings {
     /// The keys and buttons the player has rebound (see [`bindings`]):
     /// only those, the rest are the defaults.
     pub bindings: Bindings,
+}
+
+/// Leaves out of `entries` those that aren't a `T` on their own, and notes
+/// each in `left_out`, `under` what it's in.
+fn keep_readable<T: DeserializeOwned>(
+    entries: &mut Map<String, Value>,
+    under: &str,
+    left_out: &mut Vec<String>,
+) {
+    entries.retain(|name, value| {
+        let alone = Map::from_iter([(name.clone(), value.clone())]);
+        let readable = serde_json::from_value::<T>(Value::Object(alone)).is_ok();
+        if !readable {
+            left_out.push(format!("{under}{name}"));
+        }
+        readable
+    });
 }
 
 /// How big the interface is: it grows with the window, to a share of what
@@ -126,7 +144,8 @@ impl Default for Settings {
 
 impl Settings {
     /// The settings in `folder`: the defaults when there's no file, and
-    /// when it can't be read (said in the error, which the caller logs).
+    /// when it can't be read. What of it was left out is said, as an error
+    /// is, for the caller to log.
     pub fn load(folder: &Path) -> (Self, Option<String>) {
         let path = folder.join(SETTINGS_FILE);
         let text = match std::fs::read_to_string(&path) {
@@ -141,50 +160,32 @@ impl Settings {
                 );
             }
         };
-        match json5::from_str::<Settings>(&text) {
-            Ok(settings) => (settings.checked(), None),
-            Err(error) => match Self::without_bad_bindings(&text) {
-                // Only bindings were wrong: those are left out, and the
-                // rest kept.
-                Some((settings, dropped)) => (
-                    settings.checked(),
-                    Some(format!(
-                        "{}: left out the bindings {} ({error})",
-                        path.display(),
-                        dropped.join(", ")
-                    )),
-                ),
-                None => (
-                    Self::default(),
-                    Some(format!(
-                        "{}: {error}; using the default settings",
-                        path.display()
-                    )),
-                ),
-            },
+        let name = path.display();
+        match Self::read(&text) {
+            Ok((settings, left_out)) if left_out.is_empty() => (settings, None),
+            Ok((settings, left_out)) => (
+                settings,
+                Some(format!("{name}: left out {}", left_out.join(", "))),
+            ),
+            Err(error) => (
+                Self::default(),
+                Some(format!("{name}: {error}; using the default settings")),
+            ),
         }
     }
 
-    /// The settings in `text` with the `bindings` entries that don't
-    /// parse (an unknown action or key) left out, and those entries'
-    /// actions, if that's all that was wrong.
-    fn without_bad_bindings(text: &str) -> Option<(Self, Vec<String>)> {
-        let mut value: serde_json::Value = json5::from_str(text).ok()?;
-        let bindings = value.get_mut("bindings")?.as_object_mut()?;
-        let mut dropped = Vec::new();
-        bindings.retain(|action, binding| {
-            let entry = serde_json::json!({ action.clone(): binding.clone() });
-            let ok = serde_json::from_value::<Bindings>(entry).is_ok();
-            if !ok {
-                dropped.push(action.clone());
-            }
-            ok
-        });
-        if dropped.is_empty() {
-            return None;
+    /// The settings in `text`, and which of its entries were left out: those
+    /// this version doesn't know (another's, say) or can't read, each a
+    /// setting or a binding. The rest count all the same.
+    fn read(text: &str) -> Result<(Self, Vec<String>), json5::Error> {
+        let mut entries: Map<String, Value> = json5::from_str(text)?;
+        let mut left_out = Vec::new();
+        if let Some(Value::Object(bindings)) = entries.get_mut("bindings") {
+            keep_readable::<Bindings>(bindings, "bindings.", &mut left_out);
         }
-        let settings = serde_json::from_value(value).ok()?;
-        Some((settings, dropped))
+        keep_readable::<Self>(&mut entries, "", &mut left_out);
+        let settings: Self = json5::from_str(&Value::Object(entries).to_string())?;
+        Ok((settings.checked(), left_out))
     }
 
     /// Writes them to `folder`, replacing what was there.
@@ -289,10 +290,32 @@ mod tests {
         .unwrap();
         let near = Settings::load(&folder).0;
         assert_eq!((near.render_distance, near.simulation_distance), (8, 8));
-        std::fs::write(folder.join(SETTINGS_FILE), "{ loudness: 1 }").unwrap();
+        // Nothing but its own entry is lost to one that's unknown, or that
+        // can't be read.
+        std::fs::write(
+            folder.join(SETTINGS_FILE),
+            "{ loudness: 1, music: 0.2, volume: 'loud', interface_size: 'vast', bindings: { jump: 'KeyV' } }",
+        )
+        .unwrap();
+        let (settings, error) = Settings::load(&folder);
+        let mut expected = Settings {
+            music: 0.2,
+            ..Settings::default()
+        };
+        expected
+            .bindings
+            .set(Action::Jump, Binding::parse("KeyV").unwrap());
+        assert_eq!(settings, expected);
+        let error = error.unwrap();
+        for name in ["settings.json5", "loudness", "volume", "interface_size"] {
+            assert!(error.contains(name), "{error}");
+        }
+        assert!(!error.contains("music"), "{error}");
+        // A file that isn't one at all gives the defaults.
+        std::fs::write(folder.join(SETTINGS_FILE), "{ volume: ").unwrap();
         let (settings, error) = Settings::load(&folder);
         assert_eq!(settings, Settings::default());
-        assert!(error.unwrap().contains("settings.json5"));
+        assert!(error.unwrap().contains("using the default settings"));
         // A function key, or a default, isn't kept as a binding; an
         // unknown key is an error.
         std::fs::write(
@@ -321,7 +344,10 @@ mod tests {
             Binding::Key(bevy::input::keyboard::KeyCode::KeyV)
         );
         let error = error.unwrap();
-        assert!(error.contains("left out the bindings fly, jump"), "{error}");
+        assert!(
+            error.contains("left out bindings.fly, bindings.jump"),
+            "{error}"
+        );
         // Enter, or a key with no name, isn't kept.
         std::fs::write(
             folder.join(SETTINGS_FILE),
