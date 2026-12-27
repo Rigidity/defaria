@@ -1302,8 +1302,18 @@ mod flight {
                 at.z
             ),
         );
+        // Keep the selection visible even while the pilot is typing a point.
+        let field = bounds_of::<defaria_client::ui::TextField>(&mut app)[0];
+        click(&mut app, field);
+        run_more(&mut app, "type 6\nwait 3");
         let next = button_at(&mut app, "Next planet");
         click(&mut app, next);
+        assert!(text_shown(
+            &mut app,
+            "Near World (placeholder)\nEnter three whole numbers"
+        ));
+        click(&mut app, field);
+        run_more(&mut app, "hold End 1\nhold Backspace 1\nwait 3");
         let launch = button_at(&mut app, "Launch");
         click(&mut app, launch);
         wait_for(&mut app, |app| {

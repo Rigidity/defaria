@@ -3344,7 +3344,8 @@ landing and travel rules along with its position.
 - **`radius`** (1–24) sets how many blocks either way on each axis
   to search around the requested point. The closest fit wins. The
   whole bounding box must be dry, empty and clear of bodies, with
-  solid support under at least one of the lowest blocks. This works
+  solid support under at least one of the lowest occupied voxels.
+  A partial block such as an upper slab can leave a visible gap. This works
   between decks or underground, without a view of the sky. Nothing
   is excavated. If the site fills up during flight, the ship waits
   for room and checks again. Anyone aboard can suggest a different

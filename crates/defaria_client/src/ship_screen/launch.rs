@@ -97,9 +97,9 @@ fn offer(
                 aim.z
             )
         } else if coordinates(&field.value, space.landing).is_some() {
-            "Outside the playable world".into()
+            format!("{}\nOutside the playable world", trip.to.name)
         } else {
-            "Enter three whole numbers".into()
+            format!("{}\nEnter three whole numbers", trip.to.name)
         }
     } else {
         "No destination".into()
