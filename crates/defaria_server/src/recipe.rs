@@ -175,16 +175,12 @@ pub fn run_recipes(
     for (block, mut progress, slots, tanks, energy, burning, active, speed) in &mut machines {
         let ticks = clock.work(speed);
         if ticks == 0 {
-            if let Some((mut active, mut lit)) = active {
-                // A slow machine stays in its last power state between
-                // payments. A stopped one goes dark without losing progress.
-                let powered = energy.is_some_and(|buffer| buffer.max_in > 0);
+            // Only count actual payments towards the power indicator.
+            // Repeating the last result would bias unevenly spaced work.
+            if let Some((mut active, lit)) = active {
                 let working = !speed.is_some_and(|speed| speed.is_stopped())
-                    && match progress.status {
-                        RecipeStatus::Running if powered => lit.tick(true, active.0),
-                        RecipeStatus::NoEnergy if powered => lit.tick(false, active.0),
-                        _ => progress.recipe.is_some() && (!powered || lit.enough()),
-                    };
+                    && progress.recipe.is_some()
+                    && (energy.is_none_or(|buffer| buffer.max_in == 0) || lit.enough());
                 active.set_if_neq(MachineActive(working));
             }
             continue;
@@ -210,18 +206,21 @@ pub fn run_recipes(
             energy: energy.as_deref().copied(),
             ..default()
         };
-        let mut burner = burning.and_then(|fire| {
+        let mut burner = burning.as_deref().and_then(|fire| {
             let burns = content.machine(voxels.get(block.pos)?)?.burns.as_ref()?;
-            Some((burns, fire))
+            Some((burns, fire.clone()))
         });
         let done = run_work(
             &content,
             &mut new,
             &mut holdings,
-            burner.as_mut().map(|(spec, fire)| (*spec, &mut **fire)),
+            burner.as_mut().map(|(spec, fire)| (*spec, fire)),
             ticks,
             &mut rng.0,
         );
+        if let (Some(mut fire), Some((_, new))) = (burning, burner) {
+            fire.set_if_neq(new);
+        }
         progress.set_if_neq(new);
         if let (Some(mut slots), Some(new)) = (slots, holdings.slots) {
             slots.set_if_neq(new);

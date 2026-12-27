@@ -50,8 +50,8 @@ impl Lit {
         self.work(u32::from(ran), 1, default(), was)
     }
 
-    /// Count work actually done against work requested. At higher speeds
-    /// normalize by the rate so a power cut still takes half a second.
+    /// Count work actually done against work requested. Normalize by the
+    /// rate so a power cut takes about half a second, to a work step.
     pub fn work(
         &mut self,
         done: u32,
@@ -60,7 +60,7 @@ impl Lit {
         was: bool,
     ) -> bool {
         let balance = f64::from(done) * 2.0 - f64::from(ticks);
-        let change = (1000.0 * balance / speed.factor().max(1.0)).round() as i32;
+        let change = (1000.0 * balance / speed.factor()).round() as i32;
         self.level = (self.level + change).clamp(0, Self::FULL);
         match self.level {
             0 => self.enough = false,

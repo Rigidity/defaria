@@ -1225,3 +1225,29 @@ fn a_boosted_furnace_reports_partial_work_and_lights_by_its_power_share() {
         }
     }
 }
+
+#[test]
+fn skipped_work_does_not_count_twice_towards_the_power_indicator() {
+    let mut app = app();
+    let at = IVec3::new(2, 4, 4);
+    set(&mut app, vec![(at, block("electric_furnace"))]);
+    let e = entity(&app, at);
+    app.world_mut()
+        .entity_mut(e)
+        .insert(MachineSpeed::of(0.75).unwrap());
+    app.world_mut()
+        .get_mut::<Slots>(e)
+        .unwrap()
+        .group_mut("input")
+        .unwrap()
+        .insert(fixture(), ItemStack::new(ore(STONE, IRON), 1));
+    for _ in 0..80 {
+        // Every third payment succeeds, just before a skipped tick.
+        if app.world().resource::<NetworkClock>().ticks % 4 == 3 {
+            app.world_mut().get_mut::<EnergyBuffer>(e).unwrap().stored += 25;
+        }
+        ticks(&mut app, 1);
+    }
+    assert_eq!(app.world().get::<RecipeProgress>(e).unwrap().ticks, 20);
+    assert!(!app.world().get::<MachineActive>(e).unwrap().0);
+}

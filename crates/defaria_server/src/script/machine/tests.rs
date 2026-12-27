@@ -597,7 +597,9 @@ fn catch_up(app: &mut App, missed: u64) {
         Duration::ZERO,
     ));
     app.update();
-    let now = 10_000 + app.world().resource::<NetworkClock>().ticks + missed;
+    // A non-aligned world clock, as after a restart or /time set.
+    app.world_mut().resource_mut::<NetworkClock>().ticks += missed;
+    let now = 10_001 + app.world().resource::<NetworkClock>().ticks;
     app.world_mut()
         .resource_mut::<defaria_core::day::WorldTime>()
         .ticks = now;

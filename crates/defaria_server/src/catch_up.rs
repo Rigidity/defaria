@@ -124,6 +124,7 @@ fn note_behind(
     add: On<Add<SimulatedUntil>>,
     chunks: Query<&SimulatedUntil>,
     time: Option<Res<WorldTime>>,
+    clock: Res<crate::network::NetworkClock>,
     settings: Res<CatchUpSettings>,
     mut behind: ResMut<Behind>,
 ) {
@@ -135,7 +136,12 @@ fn note_behind(
         .saturating_mul(u64::from(TICKS_PER_SECOND));
     let missed = time.ticks.saturating_sub(until).min(max);
     if missed > 0 {
-        behind.0.push((add.entity, missed, time.ticks - missed));
+        // The world clock says how long it was away, but the network
+        // clock sets the phase of a machine's work. It starts at zero
+        // after loading a save and doesn't jump when the time is set.
+        let cycle = u64::from(ROUND);
+        let first = (clock.ticks % cycle + cycle - missed % cycle) % cycle;
+        behind.0.push((add.entity, missed, first));
     }
 }
 
