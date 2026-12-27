@@ -99,18 +99,19 @@ impl Plugin for FogPlugin {
         .register_type::<LoadedLand>()
         .add_systems(
             PreUpdate,
-            (
-                forget_what_may_go.run_if(resource_exists_and_changed::<StreamingSettings>),
-                hear_what_is_loaded,
-            )
-                .chain()
-                .after(crate::net::ReceiveSystems),
+            hear_what_is_loaded.after(crate::net::ReceiveSystems),
         )
         .add_systems(
             PostUpdate,
             // After transforms propagate, so the fog is measured from
             // where the camera is this frame.
-            (follow_the_drawn_world, apply_fog)
+            // The view distance changes in `Update`: what may go is
+            // forgotten before the fog's next worked out.
+            (
+                forget_what_may_go.run_if(resource_exists_and_changed::<StreamingSettings>),
+                follow_the_drawn_world,
+                apply_fog,
+            )
                 .chain()
                 .in_set(FogSystems)
                 .after(TransformSystems::Propagate),
@@ -309,6 +310,10 @@ pub struct LoadedLand {
     /// jumped (moved further than the next chunk): once it has, the fog
     /// opens out to it, and new tiles at its far edge come inside the fog.
     pub far: bool,
+    /// The view distance the player's just changed to, until the server
+    /// says something of it: what it says of another till then was said
+    /// before it heard, and its distant land may be going.
+    awaited: Option<i32>,
 }
 
 /// Every chunk column nearer than `radius` chunks to chunk `around`'s has
@@ -378,6 +383,15 @@ impl LoadedLand {
             word.land = word.land.min(most);
         }
         self.far = false;
+        self.awaited = Some(surface);
+    }
+
+    /// Whether a word said with the land loaded out to `surface` chunks
+    /// may be taken for the distant land: not one from before the server
+    /// heard of the view distance the player's changed to.
+    fn trusts_far(&mut self, surface: i32) -> bool {
+        self.awaited.take_if(|awaited| *awaited == surface);
+        self.awaited.is_none()
     }
 
     /// Takes in the server's word.
@@ -505,14 +519,15 @@ fn most_loaded(surface: i32, box_radius: i32) -> f32 {
 }
 
 /// The player had the land loaded further out or less far while playing
-/// ([`LoadedLand::limit`]).
+/// ([`LoadedLand::limit`]). With nothing heard yet, there's nothing to
+/// forget: a world just joined, whose server may have a distance of its own.
 fn forget_what_may_go(
     settings: Res<StreamingSettings>,
     mut last: Local<Option<i32>>,
     mut loaded: ResMut<LoadedLand>,
 ) {
     let was = last.replace(settings.surface);
-    if was.is_some_and(|was| was != settings.surface) {
+    if was.is_some_and(|was| was != settings.surface) && loaded.now.is_some() {
         loaded.limit(settings.surface);
     }
 }
@@ -531,12 +546,14 @@ fn hear_what_is_loaded(
             radius,
             land,
             box_radius,
+            surface,
             far,
         } = *message
         {
             let most = settings.as_ref().map_or(f32::INFINITY, |settings| {
                 most_loaded(settings.surface, box_radius)
             });
+            let far = loaded.trusts_far(surface) && far;
             loaded.hear(around, radius.min(most), land.min(most), box_radius, far);
         }
     }
@@ -1593,13 +1610,16 @@ mod tests {
                 )
                     .chain(),
             );
-        let say = |app: &mut App, land: f32| {
+        // With the land loaded out to `surface`, all of it there.
+        let say = |app: &mut App, surface: i32| {
+            let land = surface as f32 + 1.0;
             app.world_mut()
                 .write_message(FromServer(ServerMessage::Loaded {
                     around: IVec3::ZERO,
                     radius: land,
                     land,
                     box_radius: 4,
+                    surface,
                     far: true,
                 }));
             app.update();
@@ -1612,16 +1632,26 @@ mod tests {
             app.world_mut().resource_mut::<StreamingSettings>().surface = surface;
             app.update();
         };
-        say(&mut app, 25.0);
+        say(&mut app, 24);
         assert_eq!(land(&app), (25.0, true));
         show(&mut app, 6);
         assert_eq!(land(&app), (7.0, false));
         // Said before the server heard.
-        say(&mut app, 25.0);
-        assert_eq!(land(&app).0, 7.0);
+        say(&mut app, 24);
+        assert_eq!(land(&app), (7.0, false));
+        say(&mut app, 6);
+        assert_eq!(land(&app), (7.0, true));
         show(&mut app, 24);
         assert_eq!(land(&app), (7.0, false), "it's still to load again");
-        say(&mut app, 25.0);
+        say(&mut app, 6);
+        assert_eq!(land(&app), (7.0, false), "nor has the distant land come");
+        say(&mut app, 24);
+        assert_eq!(land(&app), (25.0, true));
+        // In a new world, nothing's been said yet, so the first word goes,
+        // though its server loads less.
+        *app.world_mut().resource_mut::<LoadedLand>() = default();
+        show(&mut app, 32);
+        say(&mut app, 24);
         assert_eq!(land(&app), (25.0, true));
         // Another setting changes nothing.
         app.world_mut()

@@ -251,13 +251,18 @@ pub enum ServerMessage {
     /// whether the distant land is all sent too (`far`, always with none).
     /// `land` is as far as it has the land, leaving out the box around the
     /// player under it, which can't be seen from above. `box_radius` is
-    /// how wide that box is (sideways, in chunks): wider underground. Sent
-    /// as that changes, after the chunks; the fog follows it.
+    /// how wide that box is (sideways, in chunks): wider underground.
+    /// `surface` is how far out the server was loading the land then
+    /// (`StreamingSettings::surface`), which tells a word said before the
+    /// player changed that from one said since. Sent as any of it changes,
+    /// and whenever the server's given another distance, after the chunks;
+    /// the fog follows it.
     Loaded {
         around: IVec3,
         radius: f32,
         land: f32,
         box_radius: i32,
+        surface: i32,
         far: bool,
     },
     /// The server has acted on the use that carried this edit and the
