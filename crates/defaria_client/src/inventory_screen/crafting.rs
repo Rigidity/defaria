@@ -201,8 +201,11 @@ const SHOW_WIDTHS: [(ShowRecipes, f32); 2] =
 /// Between the search box and those buttons.
 const SHOW_GAP: f32 = 8.0;
 
-/// Height of a queued job's progress bar.
+/// Height of a queued job's progress bar, and from its slot to it.
 const PROGRESS_HEIGHT: f32 = 6.0;
+const PROGRESS_GAP: f32 = 1.0;
+/// Between the queue, the line over it and the picked recipe's details.
+const QUEUE_GAP: f32 = 2.0;
 
 fn take_queue(mut from_server: MessageReader<FromServer>, mut queue: ResMut<CraftQueue>) {
     for FromServer(message) in from_server.read() {
@@ -268,42 +271,52 @@ pub fn crafting_section(panel: &mut ChildSpawnerCommands, theme: &UiTheme, colum
         (Name::new("Recipes"), RecipeGrid::default()),
         |_| {},
     );
-    recipe_details(panel, theme);
-    panel.spawn(super::screen::rule(theme));
+    // Close together, for the recipes to have the room.
     panel
         .spawn(Node {
-            height: px(slot + PROGRESS_HEIGHT + 2.0),
+            flex_direction: FlexDirection::Column,
             flex_shrink: 0.0,
-            column_gap: px(12),
-            justify_content: JustifyContent::SpaceBetween,
-            align_items: AlignItems::Center,
+            row_gap: px(QUEUE_GAP),
             ..default()
         })
-        .with_children(|row| {
-            row.spawn((
-                Name::new("Crafting queue"),
-                QueueRow,
-                Node {
-                    column_gap: px(gap),
-                    align_items: AlignItems::FlexStart,
+        .with_children(|panel| {
+            recipe_details(panel, theme);
+            panel.spawn(super::screen::rule(theme));
+            panel
+                .spawn(Node {
+                    height: px(slot + PROGRESS_GAP + PROGRESS_HEIGHT),
+                    flex_shrink: 0.0,
+                    column_gap: px(12),
+                    justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
                     ..default()
-                },
-            ))
-            .with_children(|queue| {
-                queue.spawn((
-                    QueueHint,
-                    Text::new("Nothing being made."),
-                    theme.text_font(),
-                    TextColor(theme.text_dim),
-                ));
-            });
-            row.spawn((
-                TimeLeft,
-                Text::default(),
-                TextLayout::justify(Justify::Right),
-                theme.text_font(),
-                TextColor(theme.text_dim),
-            ));
+                })
+                .with_children(|row| {
+                    row.spawn((
+                        Name::new("Crafting queue"),
+                        QueueRow,
+                        Node {
+                            column_gap: px(gap),
+                            align_items: AlignItems::FlexStart,
+                            ..default()
+                        },
+                    ))
+                    .with_children(|queue| {
+                        queue.spawn((
+                            QueueHint,
+                            Text::new("Nothing being made."),
+                            theme.text_font(),
+                            TextColor(theme.text_dim),
+                        ));
+                    });
+                    row.spawn((
+                        TimeLeft,
+                        Text::default(),
+                        TextLayout::justify(Justify::Right),
+                        theme.text_font(),
+                        TextColor(theme.text_dim),
+                    ));
+                });
         });
 }
 
@@ -949,7 +962,7 @@ fn queue_slot(theme: &UiTheme, id: u32, pickable: Pickable) -> impl Bundle {
         QueueHolder(id),
         Node {
             flex_direction: FlexDirection::Column,
-            row_gap: px(2),
+            row_gap: px(PROGRESS_GAP),
             ..default()
         },
         children![

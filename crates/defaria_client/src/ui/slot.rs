@@ -200,6 +200,12 @@ pub fn count_text(count: u32) -> String {
 
 /// An item slot, ready to spawn.
 pub fn item_slot(theme: &UiTheme, slot: ItemSlot) -> impl Bundle {
+    item_slot_hanging(theme, slot, 0.0)
+}
+
+/// An [`item_slot`] whose count hangs `out` past its corner, clear of more of
+/// the icon: for where there's room around it (a list would cut it off).
+pub fn item_slot_hanging(theme: &UiTheme, slot: ItemSlot, out: f32) -> impl Bundle {
     let (item, count) = (slot.item, slot.count);
     (
         slot,
@@ -229,8 +235,8 @@ pub fn item_slot(theme: &UiTheme, slot: ItemSlot) -> impl Bundle {
             slot_badge(
                 theme,
                 UiRect {
-                    right: px(-theme.slot_border),
-                    bottom: px(-theme.slot_border),
+                    right: px(-theme.slot_border - out),
+                    bottom: px(-theme.slot_border - out),
                     ..UiRect::all(auto())
                 },
                 SlotCount,
@@ -267,9 +273,9 @@ pub fn slot_badge(
             top: at.top,
             bottom: at.bottom,
             // Round for one digit, and longer for more.
-            min_width: px(theme.badge),
-            height: px(theme.badge),
-            padding: UiRect::horizontal(px(theme.badge / 4.0)),
+            min_width: px(theme.slot_badge),
+            height: px(theme.slot_badge),
+            padding: UiRect::horizontal(px(theme.slot_badge / 4.0)),
             border_radius: BorderRadius::MAX,
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
@@ -283,7 +289,7 @@ pub fn slot_badge(
             marker,
             Text::new(text),
             TextLayout::no_wrap(),
-            theme.text_font(),
+            theme.badge_font(),
             TextColor(color),
             Pickable::IGNORE,
         )],
@@ -490,8 +496,15 @@ fn show_slot_rings(
     }
 }
 
+/// How much of a dimmed or faded slot's icon shows: enough to tell iron from
+/// stone by, with the slot around it hollow to say it's out of reach.
+const FADED_ICON: f32 = 0.5;
+/// How much of its frame does.
+const FADED_EDGE: f32 = 0.3;
+
 /// The frame and what's in it (amber with a moon when selected, light
-/// while hovered), and the icon: faded while dimmed, and invisible with no item.
+/// while hovered, hollow with a faint edge while dimmed or faded), and the
+/// icon: see-through while dimmed or faded, and invisible with no item.
 fn style_slots(
     theme: Res<UiTheme>,
     mut slots: Query<(
@@ -507,9 +520,10 @@ fn style_slots(
     for (slot, hovered, mut border, mut background, children) in &mut slots {
         // No item: nothing at all. An image node without an image draws a
         // white box, so it has to be see-through.
-        let tint = match (slot.item, slot.dimmed || slot.faded) {
+        let faded = slot.item.is_some() && (slot.dimmed || slot.faded);
+        let tint = match (slot.item, faded) {
             (None, _) => Color::NONE,
-            (Some(_), true) => Color::WHITE.with_alpha(0.3),
+            (Some(_), true) => Color::WHITE.with_alpha(FADED_ICON),
             (Some(_), false) => Color::WHITE,
         };
         for &child in children {
@@ -533,9 +547,12 @@ fn style_slots(
             (theme.slot_selected, theme.slot_selected_fill)
         } else if hovered.get() {
             (theme.slot_hovered, theme.button_hovered)
+        } else if faded {
+            (theme.slot_edge.with_alpha(FADED_EDGE), theme.slot)
         } else {
             (theme.slot_edge, theme.slot)
         };
+        let fill = if faded { Color::NONE } else { fill };
         border.set_if_neq(BorderColor::all(edge));
         background.set_if_neq(BackgroundColor(fill));
     }
@@ -633,8 +650,16 @@ mod tests {
         assert_eq!(tint(&app), Color::WHITE);
         app.world_mut().get_mut::<ItemSlot>(slot).unwrap().dimmed = true;
         app.update();
-        assert_eq!(tint(&app), Color::WHITE.with_alpha(0.3));
+        assert_eq!(tint(&app), Color::WHITE.with_alpha(FADED_ICON));
+        let fill = |app: &App| app.world().get::<BackgroundColor>(slot).unwrap().0;
+        assert_eq!(fill(&app), Color::NONE, "hollow");
+        app.world_mut().get_mut::<ItemSlot>(slot).unwrap().selected = true;
+        app.update();
+        assert_eq!(fill(&app), Color::NONE, "picked too");
+        app.world_mut().get_mut::<ItemSlot>(slot).unwrap().selected = false;
         app.world_mut().get_mut::<ItemSlot>(slot).unwrap().dimmed = false;
+        app.update();
+        assert_eq!(fill(&app), theme.slot);
         // Emptied again: hidden again.
         app.world_mut().get_mut::<ItemSlot>(slot).unwrap().item = None;
         app.update();

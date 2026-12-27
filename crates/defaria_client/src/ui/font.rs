@@ -56,6 +56,11 @@ impl UiTheme {
         self.font(self.text_height)
     }
 
+    /// What a slot's badge says, [`UiTheme::badge_height`] tall.
+    pub fn badge_font(&self) -> TextFont {
+        self.font(self.badge_height)
+    }
+
     /// Titles within a menu: bold, and as tall as the text.
     pub fn title_font(&self) -> TextFont {
         TextFont {

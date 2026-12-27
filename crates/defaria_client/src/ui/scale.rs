@@ -69,13 +69,13 @@ fn scale_with_the_window(
     };
     let size = settings.map_or_else(InterfaceSize::default, |s| s.0.interface_size);
     let (physical, density) = (window.physical_size().as_vec2(), window.scale_factor());
-    let pixel = pixel_size(physical, density, size, theme.text_height);
+    let pixel = pixel_size(physical, density, size, theme.badge_height);
     // Bevy scales the UI by the window's own factor too.
     let wanted = pixel / density;
     if scale.0 != wanted {
         scale.0 = wanted;
     }
-    let least = ROOM * least_pixel_size(density, theme.text_height) / density;
+    let least = ROOM * least_pixel_size(density, theme.badge_height) / density;
     let limits = window.resize_constraints;
     if Vec2::new(limits.min_width, limits.min_height) != least {
         window.resize_constraints.min_width = least.x;
@@ -87,9 +87,9 @@ fn scale_with_the_window(
 mod tests {
     use super::*;
 
-    /// The game's own.
+    /// The game's own smallest, on a slot's badges.
     fn text() -> f32 {
-        UiTheme::default().text_height
+        UiTheme::default().badge_height
     }
 
     #[test]
@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn text_is_always_big_enough_to_read() {
         for (x, y) in [(640, 360), (1280, 720), (2560, 1600), (3024, 1964)] {
-            for density in [1.0, 1.25, 1.5, 2.0, 3.0] {
+            for density in [1.0, 1.25, 1.4, 1.5, 2.0, 2.75, 3.0, 3.5] {
                 for size in InterfaceSize::ALL {
                     let window = UVec2::new(x, y).as_vec2();
                     let pixel = pixel_size(window, density, size, text());
