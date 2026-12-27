@@ -616,7 +616,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // above it gets the light of the air, including held lights.
     // The top splits at x + z = 1. On ordinary blocks both heights are zero.
     let gap = select(in.flow.x, in.flow.y, in.flow.z > 0.0);
-    let submerged = (in.face.y & WRAPS) == 0u && gap < 0.0;
+    // From below, the fluid's depth bias and multisampling can show
+    // a pixel of lit wall through the surface. Keep that crossing pixel
+    // dark. Level tops flush with the surface still catch the light.
+    let below = bevy_pbr::render::mesh_view_bindings::view.world_position.y < in.world_position.y;
+    let cutoff = select(0.0, fwidth(gap), below && normal.y == 0.0);
+    let submerged = (in.face.y & WRAPS) == 0u && gap < cutoff;
     let light = select(max(max(sky, brightness(block)), vec3<f32>(AMBIENT)), vec3<f32>(AMBIENT), submerged);
     let occlusion = untwist(vec4<f32>(in.occlusion), vec4<f32>(in.occlusion_twist), in.corner).x;
     let ao = mix(OCCLUDED, 1.0, occlusion / 3.0);

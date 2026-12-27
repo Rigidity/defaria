@@ -29,3 +29,10 @@ fill 34 115 32 34 115 32 lamp
 wait 48
 screenshot target/scenarios/oil-wall/lamp.png
 wait 1
+# Just under the surface, even a light in the same voxel should
+# leave the wall dark right up to the underside of the oil.
+camera 35 111.025 32.48 0 0
+player-light 15 13 9
+wait 12
+screenshot target/scenarios/oil-wall/under.png
+wait 1
