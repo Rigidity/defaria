@@ -184,8 +184,8 @@ pub struct Terrain {
     /// in (none for the planet's) and its first tree's kind.
     forests: Vec<(Forests, Option<u8>, usize)>,
     settlements: Vec<Settlements>,
-    /// Version 6 also protects the actual start, which can be far from the origin.
-    protect_start: bool,
+    /// Apply regional placement, spawn protection and formation priority together.
+    regional_landmarks: bool,
     pub(crate) start: std::sync::OnceLock<crate::spawn::Start>,
     lodes: Lodes,
     ponds: Ponds,
@@ -269,7 +269,7 @@ impl Terrain {
                 .filter_map(|f| f.structures.clone())
                 .map(|structures| Settlements::new(seed, structures))
                 .collect(),
-            protect_start: generator >= LANDMARKS_SINCE,
+            regional_landmarks: generator >= LANDMARKS_SINCE,
             start: std::sync::OnceLock::new(),
             lodes: Lodes::new(
                 seed,
@@ -420,7 +420,7 @@ impl Terrain {
 
     /// Older worlds only cleared around the origin.
     fn clearing_center(&self) -> IVec2 {
-        if self.protect_start {
+        if self.regional_landmarks {
             crate::spawn::Start::on(self).feet.floor().as_ivec3().xz()
         } else {
             IVec2::ZERO
@@ -1018,7 +1018,7 @@ impl Terrain {
                     && chunk.fluid_at(local).is_none()
                     // A mod can also scatter this formation's block as
                     // replaceable cover. Its position decides which it is.
-                    && !plan.rocks.iter().any(|rock| rock.blocks.contains(&pos))
+                    && (!self.regional_landmarks || !plan.rocks.iter().any(|rock| rock.blocks.contains(&pos)))
                 {
                     let there = chunk.at(local);
                     if let Some(state) = self.blocks.planted(tree.kind, part, there) {
@@ -2415,7 +2415,13 @@ mod tests {
         }
         let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
         let mut at = generated(&terrain);
-        let mut overlaps = 0;
+        let old = Terrain::with_generator(
+            TerrainSettings::default().seed,
+            LANDMARKS_SINCE - 1,
+            &planet,
+        );
+        let mut old_at = generated(&old);
+        let mut replaced_before = false;
         for x in -8..8 {
             for z in -8..8 {
                 let column = IVec2::new(x, z);
@@ -2426,13 +2432,13 @@ mod tests {
                             && plan.rocks.iter().any(|rock| rock.blocks.contains(&pos))
                         {
                             assert_eq!(at(pos), stone, "{pos}");
-                            overlaps += 1;
+                            replaced_before |= is_tree(&old.blocks, old_at(pos));
                         }
                     }
                 }
             }
         }
-        assert!(overlaps > 0);
+        assert!(replaced_before, "no overlapping tree won under generator 5");
     }
 
     #[test]
@@ -2453,6 +2459,26 @@ mod tests {
         assert_eq!(terrain.clearing_center(), dry);
         let old = Terrain::with_generator(seed, LANDMARKS_SINCE - 1, planet);
         assert_eq!(old.clearing_center(), IVec2::ZERO);
+    }
+
+    #[test]
+    fn a_desert_column_is_present_in_the_generated_chunks() {
+        let terrain = varied();
+        let size = IVec2::splat(CHUNK_SIZE as i32);
+        let rock = terrain
+            .rocks(IVec2::splat(-384), IVec2::splat(383))
+            .into_iter()
+            .find(|rock| {
+                rock.columns
+                    .iter()
+                    .any(|p| p.div_euclid(size) != rock.base.xz().div_euclid(size))
+            })
+            .expect("a regional column across chunks");
+        assert_eq!(terrain.column_at(rock.base.x, rock.base.z).biome, DESERT);
+        let mut at = generated(&terrain);
+        for pos in rock.blocks {
+            assert_eq!(at(pos), block("stone"), "{pos}");
+        }
     }
 
     /// Count open basins per dry area, not per biome (the meadow is much
@@ -2745,6 +2771,15 @@ mod tests {
             .xz();
         let rocks = terrain.rocks(IVec2::splat(-512), IVec2::splat(511));
         let kinds = terrain.outcrops.rocks();
+        let regions = &base.planet().unwrap().biomes.as_ref().unwrap().list;
+        for id in ["defaria:rock_arch", "defaria:fossil_stump"] {
+            assert!(
+                kinds.iter().any(|k| k.rock.id == id
+                    && k.biome
+                        .is_some_and(|b| regions[b as usize].id == "defaria:ancient_valleys")),
+                "{id}"
+            );
+        }
         let mut of_kind = vec![0; kinds.len()];
         for rock in &rocks {
             of_kind[rock.kind] += 1;
