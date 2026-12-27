@@ -574,7 +574,8 @@ fn what_does_not_fit_above_the_crosshair_is_left_out() {
     // As much as a furnace short of power has.
     let furnace = [&status, &status, &meter, &meter, &status];
     assert_eq!(fits(&furnace, 0.0), 5);
-    assert_eq!(fits(&furnace, 138.0), 3);
+    // Under two notices.
+    assert_eq!(fits(&furnace, 122.0), 4);
     // One with fuel and three tanks too.
     let most = [&[&status; 3][..], &[&meter; 6]].concat();
     assert_eq!(fits(&most, 0.0), 7);
