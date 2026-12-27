@@ -2954,10 +2954,12 @@ item output they are and that the player has what it takes for, its own missing
 ingredients made first too, up to 12 recipes deep; a recipe isn't made
 to make its own ingredients. What a recipe gives after its first item is
 a by-product: it's used if it's there, but nothing is made just to get
-it, so a recipe that cracks ore into a chunk and plain rock never spends
-ore on a request that needs rock. A request takes everything it needs from
-the player at once and joins the end of their crafting queue, which
-makes one recipe after another, each taking its `time`. What a recipe
+it (so list an input whose recipe gives a by-product before an input
+that by-product is for). That way a recipe that cracks ore into a chunk
+and plain rock never spends ore on a request that needs rock. A request
+takes everything it needs from the player at once and joins the end of
+their crafting queue, which makes one recipe after another, each taking
+its `time`. What a recipe
 asked for makes goes to the player as it's made, waiting while it
 doesn't fit (their weight limit); what was made along the way and not
 used goes to them at the end. Cancelling from the queue gives back what

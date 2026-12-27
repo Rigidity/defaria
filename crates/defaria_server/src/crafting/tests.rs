@@ -550,94 +550,93 @@ fn a_chainsaw_is_mended_with_its_chains_metal() {
     assert_eq!(inventory.in_hand(saw).unwrap().data.wear, 1);
 }
 
-const REFINE: &str = "defaria:refine_ore[metal=defaria:iron,rock=defaria:stone]";
+const CRACK: &str = "test:crack";
 
-/// The base game, its iron ore, and what cracking it by hand gives: the
-/// chunk and the rock it was in.
-fn ore() -> (Content, ItemState, ItemState, ItemState) {
-    let content = Content::load(defaria_core::content::MODS_DIR);
-    assert!(content.errors.is_empty(), "{:#?}", content.errors);
-    let ore = item(&content, "defaria:stone", &[("ore", "defaria:iron")]);
-    let chunk = item(&content, "defaria:ore_lump", &[("metal", "defaria:iron")]);
-    let rock = content.default_item("defaria:stone").unwrap();
-    (content, ore, chunk, rock)
+/// Mod `test`'s `crack`: iron ore gives an ingot, and the rock it was in.
+/// Then the ore, the ingot and the rock.
+fn cracking() -> (Content, ItemState, ItemState, ItemState) {
+    let content = defaria_core::testing::test_content(&[(
+        "recipes/crack.json5",
+        r#"{ tags: "hand", time: 1,
+             inputs: [{ item: "fixture:stone", when: { ore: "fixture:iron" } }],
+             outputs: [{ item: "fixture:ingot", properties: { metal: "fixture:iron" } },
+                       { item: "fixture:stone" }] }"#,
+    )]);
+    let ore = item(&content, "fixture:stone", &[("ore", "fixture:iron")]);
+    let ingot = item(&content, "fixture:ingot", &[("metal", "fixture:iron")]);
+    let rock = content.default_item("fixture:stone").unwrap();
+    (content, ore, ingot, rock)
 }
 
-/// Each ore of a batch gives a chunk and its rock together, as it's
+/// Each ore of a batch gives its ingot and its rock together, as it's
 /// cracked, once a second.
 #[test]
-fn a_batch_of_ore_gives_a_chunk_and_its_rock_each() {
-    let (content, ore, chunk, rock) = ore();
+fn a_batch_gives_the_by_product_with_each() {
+    let (content, ore, ingot, rock) = cracking();
     let mut inventory = Inventory::new();
     inventory.add(&content, ItemStack::new(ore, 5));
     let mut queue = CraftingQueue::default();
     // Asked for more than there is: as many as there are.
-    assert_eq!(
-        queue.request(&content, &mut inventory, REFINE, 9, &mut 0),
-        5
-    );
+    assert_eq!(queue.request(&content, &mut inventory, CRACK, 9, &mut 0), 5);
     assert_eq!(inventory.count(ore), 0);
     let mut made = Vec::new();
     for cracked in 1..=5 {
         for _ in 0..19 {
             assert!(!queue.tick(&content, &mut inventory, &mut made));
         }
-        assert_eq!(inventory.count(chunk), cracked - 1);
+        assert_eq!(inventory.count(ingot), cracked - 1);
         assert_eq!(inventory.count(rock), cracked - 1);
         assert!(queue.tick(&content, &mut inventory, &mut made));
-        assert_eq!(made, [(chunk, 1), (rock, 1)]);
-        assert_eq!(inventory.count(chunk), cracked);
+        assert_eq!(made, [(ingot, 1), (rock, 1)]);
+        assert_eq!(inventory.count(ingot), cracked);
         assert_eq!(inventory.count(rock), cracked);
         made.clear();
     }
     assert!(queue.jobs.is_empty());
 }
 
-/// The chunk waits until its rock fits too: neither is given alone, or
+/// An item waits until its by-product fits too: neither is given alone, or
 /// lost.
 #[test]
-fn a_chunk_waits_for_room_for_its_rock() {
-    let (content, ore, chunk, rock) = ore();
+fn an_item_waits_for_room_for_its_by_product() {
+    let (content, ore, ingot, rock) = cracking();
     let weight = |item| ItemStack::new(item, 1).weight(&content);
     let mut inventory = Inventory::new();
     inventory.add(&content, ItemStack::new(ore, 2));
     let mut queue = CraftingQueue::default();
-    assert_eq!(
-        queue.request(&content, &mut inventory, REFINE, 2, &mut 0),
-        2
-    );
-    let both = weight(chunk) + weight(rock);
+    assert_eq!(queue.request(&content, &mut inventory, CRACK, 2, &mut 0), 2);
+    let both = weight(ingot) + weight(rock);
     inventory.max_weight = Some(both - 0.1);
     for _ in 0..60 {
         assert!(!queue.tick(&content, &mut inventory, &mut Vec::new()));
     }
     assert!(queue.views()[0].blocked);
-    assert_eq!((inventory.count(chunk), inventory.count(rock)), (0, 0));
+    assert_eq!((inventory.count(ingot), inventory.count(rock)), (0, 0));
     // Room for the first ore's exactly; the second's then waits.
     inventory.max_weight = Some(both);
     for _ in 0..60 {
         queue.tick(&content, &mut inventory, &mut Vec::new());
     }
     assert!(queue.views()[0].blocked);
-    assert_eq!((inventory.count(chunk), inventory.count(rock)), (1, 1));
+    assert_eq!((inventory.count(ingot), inventory.count(rock)), (1, 1));
     // Cancelled while it waits, it's still ore.
     let id = queue.jobs[0].id;
     assert!(queue.cancel(&content, &mut inventory, id, true));
     assert_eq!(inventory.count(ore), 1);
-    assert_eq!((inventory.count(chunk), inventory.count(rock)), (1, 1));
+    assert_eq!((inventory.count(ingot), inventory.count(rock)), (1, 1));
 }
 
 /// Cancelling gives back the ore that hasn't been cracked and nothing of
 /// what it would have given, so no rock comes of asking and cancelling.
 #[test]
-fn cancelling_a_batch_of_ore_gives_back_only_ore() {
-    let (content, ore, chunk, rock) = ore();
+fn cancelling_gives_no_by_product() {
+    let (content, ore, ingot, rock) = cracking();
     let mut inventory = Inventory::new();
     inventory.add(&content, ItemStack::new(ore, 5));
     let mut queue = CraftingQueue::default();
     let mut left = 5;
     for all in [false, true] {
-        queue.request(&content, &mut inventory, REFINE, left, &mut 0);
+        queue.request(&content, &mut inventory, CRACK, left, &mut 0);
         // One done, and the next almost.
         for _ in 0..39 {
             queue.tick(&content, &mut inventory, &mut Vec::new());
@@ -646,7 +645,7 @@ fn cancelling_a_batch_of_ore_gives_back_only_ore() {
         let id = queue.jobs[0].id;
         assert!(queue.cancel(&content, &mut inventory, id, all));
         assert_eq!(inventory.count(ore), if all { left } else { 1 });
-        assert_eq!(inventory.count(chunk), 5 - left);
+        assert_eq!(inventory.count(ingot), 5 - left);
         assert_eq!(inventory.count(rock), 5 - left);
         if !all {
             assert!(queue.cancel(&content, &mut inventory, id, true));

@@ -856,14 +856,15 @@ fn base_rocky_ore_is_split_by_hand_or_machine() {
             count: 1,
             keep: false,
         };
-        let uses = |tag: &str| -> Vec<&Recipe> {
-            (content.recipes.iter())
-                .filter(|r| r.has_tag(tag))
-                .filter(|r| {
-                    (r.inputs.iter()).any(|input| blocks.iter().any(|&block| input.takes(block)))
-                })
-                .collect()
-        };
+        // Every recipe that takes the ore: some for a machine, the rest by
+        // hand, and no others.
+        let uses: Vec<&Recipe> = (content.recipes.iter())
+            .filter(|r| {
+                (r.inputs.iter()).any(|input| blocks.iter().any(|&block| input.takes(block)))
+            })
+            .collect();
+        let (powered, by_hand): (Vec<&Recipe>, Vec<&Recipe>) =
+            uses.into_iter().partition(|r| r.has_tag("separating"));
         let metal = ore != "defaria:coal";
         let output = if metal {
             ItemOutput::exactly(item(&content, "defaria:ore_lump", &[("metal", ore)]), 1)
@@ -876,16 +877,15 @@ fn base_rocky_ore_is_split_by_hand_or_machine() {
         let output = RecipeOutput::Item(output);
 
         // A machine takes the ore in any rock.
-        let powered = uses("separating");
         assert_eq!(powered.len(), 1, "{ore}: {powered:?}");
         assert_eq!(
             powered[0].inputs,
             [input(blocks.clone()), RecipeInput::Energy(1000)]
         );
-        assert_eq!(powered[0].outputs, [output.clone()]);
+        assert_eq!(powered[0].outputs, std::slice::from_ref(&output));
         assert_eq!(powered[0].ticks, 2 * TICKS_PER_SECOND);
 
-        let by_hand = uses(HAND);
+        assert!(by_hand.iter().all(|r| r.tags == [HAND]), "{by_hand:?}");
         assert!(by_hand.iter().all(|r| r.ticks == TICKS_PER_SECOND));
         if metal {
             assert_eq!(by_hand.len(), rocks.len(), "{ore}: {by_hand:?}");

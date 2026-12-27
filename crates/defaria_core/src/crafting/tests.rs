@@ -555,6 +555,10 @@ fn by_products_are_used_but_not_made_for() {
             "recipes/window.json5",
             r#"{ tags: "hand", inputs: [{ item: "fixture:planks" }, { item: "fixture:glass" }], outputs: [{ item: "fixture:knife" }], time: 1 }"#,
         ),
+        (
+            "recipes/backwards.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:glass" }, { item: "fixture:planks" }], outputs: [{ item: "fixture:knife" }], time: 1 }"#,
+        ),
     ]);
     let moss = content.default_item("fixture:moss").unwrap();
     let glass = content.default_item("fixture:glass").unwrap();
@@ -563,6 +567,12 @@ fn by_products_are_used_but_not_made_for() {
     let window = plan_for(&content, &[(moss, 5)], "test:window", 1);
     assert_eq!(window.units, 1);
     assert_eq!(window.taken(), [(moss, 1)]);
+    // Inputs are made in the order they're listed, so the glass is wanted
+    // before there is any.
+    assert_eq!(
+        plan_for(&content, &[(moss, 5)], "test:backwards", 1).units,
+        0
+    );
 }
 
 /// The base game's ore gives its chunk and its own rock back, but nothing
