@@ -737,7 +737,7 @@ mod tests {
         let (folder, mods, copy) = copy_paths("loops");
         fs::create_dir_all(mods.join("blocks")).unwrap();
         let link = mods.join("blocks/back");
-        for target in [&mods, &copy, &folder] {
+        for target in [&mods, &copy, &copy.join("blocks"), &folder] {
             std::os::unix::fs::symlink(target, &link).unwrap();
             let error = copy_folder(&mods, &copy).unwrap_err();
             assert!(error.to_string().contains("loop back"), "{error}");

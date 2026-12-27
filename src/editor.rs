@@ -66,10 +66,8 @@ pub fn run(args: &[String]) -> AppExit {
             };
             // Always a folder of our own in the temporary folder, whatever
             // `--mods` names (an absolute path would replace it in a join).
-            let copy = std::env::temp_dir().join(format!("defaria-editor-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&copy);
-            let mods_copy = copy.join("mods");
-            if let Err(error) = copy_folder(&folder, &mods_copy) {
+            let copy = copy_path();
+            if let Err(error) = copy_folder(&folder, &copy) {
                 eprintln!("error: can't copy the mods: {error}");
                 return AppExit::error();
             }
@@ -81,7 +79,7 @@ pub fn run(args: &[String]) -> AppExit {
             app.add_plugins((
                 headless::sized_plugins(rendering, size),
                 ScheduleRunnerPlugin::run_loop(Duration::ZERO),
-                EditorPlugin { mods: mods_copy },
+                EditorPlugin { mods: copy.clone() },
                 EditorScriptPlugin { script, rendering },
             ));
             let exit = app.run();
@@ -111,6 +109,10 @@ pub fn run(args: &[String]) -> AppExit {
     }
 }
 
+fn copy_path() -> PathBuf {
+    std::env::temp_dir().join(format!("defaria-editor-{}", std::process::id()))
+}
+
 fn usage() -> AppExit {
     eprintln!("usage: editor [--mods FOLDER] [--headless SCRIPT] [--no-render] [--size WxH]");
     AppExit::error()
@@ -121,6 +123,24 @@ mod tests {
     use defaria_core::content::TEST_MODS_DIR;
 
     use super::*;
+
+    #[test]
+    fn a_headless_run_leaves_an_existing_destination_alone() {
+        let copy = copy_path();
+        std::fs::create_dir(&copy).unwrap();
+        let script = copy.join("keep.txt");
+        std::fs::write(&script, "wait 1").unwrap();
+        let exit = run(&[
+            "--headless".into(),
+            script.to_str().unwrap().into(),
+            "--no-render".into(),
+            "--mods".into(),
+            TEST_MODS_DIR.into(),
+        ]);
+        assert_eq!(exit, AppExit::error());
+        assert_eq!(std::fs::read_to_string(&script).unwrap(), "wait 1");
+        std::fs::remove_dir_all(copy).unwrap();
+    }
 
     #[test]
     fn every_editor_scenario_parses() {
