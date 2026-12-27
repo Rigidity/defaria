@@ -1,0 +1,58 @@
+# The art of what's dug up and made first: stone, with ore in it, beside
+# the other stones, loose stones, coal, ingots and sticks. Compare iron
+# with stone, both carried and greyed out, on the hotbar.
+# Run: cargo headless scenarios/raw-materials.txt
+camera 65 102.6 70.5 0 -12
+settle
+fill 56 100 56 76 100 74 soil[turf=grass]   # a lawn in the air
+fill 57 101 60 73 106 60 stone              # and a stone wall
+fill 59 102 60 60 103 60 stone[ore=coal]
+fill 62 102 60 63 103 60 stone[ore=iron]
+fill 65 102 60 66 103 60 stone[ore=copper]
+fill 68 102 60 69 103 60 stone[ore=gold]
+fill 71 101 61 71 101 61 furnace
+fill 58 101 61 58 101 61 cobblestone
+fill 59 101 61 59 101 61 mossy_stone
+fill 60 101 61 60 101 61 smooth_stone
+fill 61 101 61 61 101 61 stone_bricks
+fill 62 101 64 62 101 64 loose_stone
+fill 64 101 65 64 101 65 loose_stone
+fill 67 101 64 67 101 64 loose_stone
+hotbar 1 stone
+hotbar 2 ingot[metal=iron]
+hotbar 3 ingot[metal=copper]
+hotbar 4 ingot[metal=gold]
+hotbar 5 coal
+hotbar 6 charcoal
+hotbar 7 stick[wood=oak]
+hotbar 8 stick[wood=birch]
+hotbar 9 loose_stone
+wait 60
+hold MouseLeft 1                            # lock the cursor
+hold Digit2 1
+wait 40
+screenshot target/scenarios/raw-materials/0-wall.png
+wait 1
+camera 64.5 102.8 66.6 0 -48
+hold Digit7 1
+wait 40
+screenshot target/scenarios/raw-materials/1-loose-stones.png
+wait 1
+hold KeyC 1                                 # survival, carrying none of it: greyed out
+wait 20
+screenshot target/scenarios/raw-materials/2-greyed-out.png
+wait 1
+give stone 5
+give ingot[metal=iron] 3
+give ingot[metal=copper] 3
+give ingot[metal=gold] 3
+give coal 4
+give charcoal 4
+give stick[wood=oak] 4
+give stick[wood=birch] 4
+give loose_stone 6
+wait 10
+hold KeyE 1
+wait 20
+screenshot target/scenarios/raw-materials/3-carried.png
+wait 1

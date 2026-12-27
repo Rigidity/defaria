@@ -1,9 +1,9 @@
 {
-  "source": "drafts/terrain/home-banded-stone_1.png",
+  "source": "drafts/terrain/home-flecked-stone_2.png",
   "layers": {
     "stone": {
       "key": "l",
-      "levels": [1, 7]
+      "levels": [2, 6]
     }
   }
 }
