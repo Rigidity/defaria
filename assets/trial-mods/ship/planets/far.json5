@@ -7,6 +7,8 @@
   player: "defaria:human",
   grave: "defaria:gravestone",
   cracks: "defaria:mining",
+  // As at home.
+  mending: { delay: 10, time: 60 },
   sky: {
     day: 1440,
     start: 0.3,
