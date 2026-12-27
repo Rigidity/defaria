@@ -9,9 +9,9 @@
 //! - **Keep** stands out, Escape does the same, and closing the inventory
 //!   closes it too. None of them asks the server for anything.
 //! - Clicking twice does no more than once. The panel opens away from the
-//!   button that opened it, and what was under a button that closes it
-//!   can't be clicked at once ([`SecondClick`]): in creative, a click on an
-//!   item throws one away.
+//!   button that opened it, and what was under it can't be clicked at once
+//!   when it closes ([`SecondClick`]), by itself too, just as the player
+//!   clicks: in creative, a click on an item throws one away.
 //!
 //! The server does the destroying (`defaria_server::inventory::trash`).
 
@@ -52,7 +52,7 @@ impl Plugin for TrashPlugin {
 }
 
 /// How long after the first click a second one is still part of a double
-/// click, in seconds: as long as picking has it.
+/// click, in seconds.
 const DOUBLE_CLICK: f32 = 0.5;
 
 /// The panel asking whether to trash these, on its root: despawning it
@@ -72,8 +72,9 @@ pub struct TrashPrompt {
 #[reflect(Component)]
 pub struct TrashCount(pub u32);
 
-/// Over the whole inventory once a button has closed the panel, unseen,
-/// for as long as a second click may follow the first.
+/// Over the whole inventory once the panel has closed, unseen, for as long
+/// as a second click may follow the first, or one meant for the panel
+/// still be on its way.
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component)]
 pub struct SecondClick(Timer);
@@ -250,8 +251,8 @@ fn keep(
     }
 }
 
-/// Closes the panel on `screen` that a click on one of its buttons was
-/// for, and has a second click do nothing.
+/// Closes the panel on `screen`, and has a click meant for it, or a second
+/// one, do nothing.
 fn close(commands: &mut Commands, prompt: Entity, screen: &ChildOf) {
     commands.entity(prompt).try_despawn();
     let over = Node {
@@ -263,7 +264,13 @@ fn close(commands: &mut Commands, prompt: Entity, screen: &ChildOf) {
     let timer = Timer::from_seconds(DOUBLE_CLICK, TimerMode::Once);
     // Over the hotbar too, as the panel was.
     let guard = (SecondClick(timer), over, GlobalZIndex(1));
-    commands.entity(screen.parent()).with_child(guard);
+    // The screen may have closed too: a player who dies has nothing left,
+    // and gets the death screen.
+    commands
+        .entity(screen.parent())
+        .queue_silenced(|mut screen: EntityWorldMut| {
+            screen.with_child(guard);
+        });
 }
 
 fn let_clicks_through(
@@ -282,13 +289,13 @@ fn let_clicks_through(
 /// or what sets them apart changed.
 fn close_once_untrue(
     mut commands: Commands,
-    prompts: Query<(Entity, &TrashPrompt)>,
+    prompts: Query<(Entity, &TrashPrompt, &ChildOf)>,
     player: Option<Single<&Inventory, With<LocalPlayer>>>,
 ) {
-    for (entity, prompt) in &prompts {
+    for (entity, prompt, screen) in &prompts {
         let has = (player.as_ref()).map_or(0, |inventory| inventory.count_kind(&prompt.stack));
         if has < prompt.of {
-            commands.entity(entity).try_despawn();
+            close(&mut commands, entity, screen);
         }
     }
 }
@@ -333,7 +340,8 @@ mod tests {
     }
 
     /// It stays open as more arrive, and closes once there are fewer than
-    /// it says or they aren't the same.
+    /// it says or they aren't the same. A click meant for it then does
+    /// nothing.
     #[test]
     fn it_closes_once_what_it_says_isnt_so() {
         let content = fixture();
@@ -343,6 +351,12 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, TrashPlugin));
         let player = app.world_mut().spawn((LocalPlayer, inventory)).id();
+        let screen = app.world_mut().spawn_empty().id();
+        let guards = |app: &mut App| {
+            let mut guards = app.world_mut().query::<(&SecondClick, &ChildOf)>();
+            let guards = guards.iter(app.world());
+            guards.filter(|(_, on)| on.parent() == screen).count()
+        };
         let open = |app: &mut App| {
             app.update();
             let mut prompts = app.world_mut().query::<&TrashPrompt>();
@@ -352,8 +366,9 @@ mod tests {
             stack: ItemStack::new(bucket, count),
             of: count,
         };
-        app.world_mut().spawn(prompt(2));
+        app.world_mut().spawn((prompt(2), ChildOf(screen)));
         assert!(open(&mut app));
+        assert_eq!(guards(&mut app), 0);
         let carried = |app: &mut App, change: &dyn Fn(&mut Inventory)| {
             change(&mut app.world_mut().get_mut::<Inventory>(player).unwrap());
         };
@@ -365,13 +380,29 @@ mod tests {
             assert!(inventory.remove(bucket, 2));
         });
         assert!(!open(&mut app));
+        assert_eq!(guards(&mut app), 1);
 
-        app.world_mut().spawn(prompt(1));
+        app.world_mut().spawn((prompt(1), ChildOf(screen)));
         assert!(open(&mut app));
         carried(&mut app, &|inventory| {
             let water = ItemData::holding("fixture:water", 500);
             assert!(inventory.replace_data(content, &ItemStack::one(bucket), water));
         });
         assert!(!open(&mut app));
+    }
+
+    /// The inventory screen can go in the same frame as the panel closes,
+    /// as when the player dies.
+    #[test]
+    fn it_closes_with_the_screen_gone() {
+        let mut world = World::new();
+        let screen = world.spawn_empty().id();
+        let prompt = world.spawn(ChildOf(screen)).id();
+        let mut commands = world.commands();
+        commands.entity(screen).despawn();
+        close(&mut commands, prompt, &ChildOf(screen));
+        world.flush();
+        assert!(world.get_entity(prompt).is_err());
+        assert_eq!(world.query::<&SecondClick>().iter(&world).count(), 0);
     }
 }

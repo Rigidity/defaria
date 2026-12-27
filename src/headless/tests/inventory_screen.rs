@@ -910,6 +910,16 @@ fn trashing_a_filled_bucket_leaves_the_empty_one() {
     run_more(&mut app, "wait 2");
     let at = named_at(&mut app, "Trash");
     run_more(&mut app, &click("MouseLeft", at));
+    assert_eq!(trash_prompt(&mut app), Some(full.clone()));
+    let mut texts = app.world_mut().query::<&Text>();
+    let says = |text: &Text| text.0 == "The 500 L of Water in it goes too.";
+    assert!(texts.iter(app.world()).any(says));
+    let keep = named_at(&mut app, "Keep");
+    run_more(&mut app, &close_with(keep));
+    assert_eq!(trash_prompt(&mut app), None);
+    assert_eq!(buckets(&mut app), had);
+
+    run_more(&mut app, &click("MouseLeft", at));
     assert_eq!(trash_prompt(&mut app), Some(full));
     let at = trash_at(&mut app, 1);
     run_more(&mut app, &close_with(at));

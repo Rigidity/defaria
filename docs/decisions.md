@@ -5678,9 +5678,9 @@ its data, how many, and how many the player had when asked.
   kept. If there are fewer by then, or their data changed, the prompt
   closes, and the server (`defaria_server::inventory::trash`) destroys
   none: on a slow connection the client may not know yet.
-- **A second click does nothing.** Once a button closes the prompt, what
-  was under it can't be clicked for half a second, since in creative a
-  click on an item throws one away.
+- **A second click does nothing.** Once the prompt closes, by a button or
+  by itself, what was under it can't be clicked for half a second, since
+  in creative a click on an item throws one away.
 - **No undo.** A bin that holds the last thing trashed would need saving,
   or lose it on leaving, and would weigh something or nothing. The prompt
   is protection enough without state of its own.
