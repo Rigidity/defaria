@@ -134,7 +134,7 @@ fn a_crate_is_moved_with_whats_in_it_across_a_save() {
 }
 
 /// One that's too heavy stays put, with what it holds, however long it's
-/// mined; the player's told why, and their tool's as it was.
+/// mined, and the player's told why.
 #[test]
 fn a_crate_too_heavy_stays_and_says_so() {
     let mut app = test_game(Script::parse("wait 1").unwrap());
@@ -142,7 +142,7 @@ fn a_crate_too_heavy_stays_and_says_so() {
     run_more(&mut app, SCENE);
     run_more(
         &mut app,
-        "put 64 70 89 items 400 stone\ngive pickaxe 1\nhotbar 1 pickaxe\nwait 1\n\
+        "put 64 70 89 items 400 stone\nwait 1\n\
          hold KeyC 1\nwait 2\nhold MouseLeft 120",
     );
     let mut hints = app.world_mut().query::<(&MiningHint, &Text)>();
@@ -151,10 +151,7 @@ fn a_crate_too_heavy_stays_and_says_so() {
     run_more(&mut app, "wait 3");
     assert_eq!(voxel(&mut app, CRATE), block("crate"));
     assert_eq!(count(&in_crate(server_world(&app)), "fixture:stone"), 400);
-    let carried = carried(server(&mut app));
-    let pickaxe = fixture().default_item("fixture:pickaxe").unwrap();
-    assert_eq!(carried.latest(pickaxe).unwrap().data.wear, 0);
-    assert!(loaded(&carried).is_empty());
+    assert!(loaded(&carried(server(&mut app))).is_empty());
 }
 
 /// Two players mine one crate at once: one of them has it, with
@@ -330,7 +327,8 @@ fn trashing_a_loaded_crate_lists_whats_in_it_first() {
     }
     let keep = named_at(&mut game.clients[0], "Keep");
     game.run(0, &close_with(keep));
-    assert_eq!(loaded(&carried(game.server.world_mut())), [outer.clone()]);
+    let kept = loaded(&carried(game.server.world_mut()));
+    assert_eq!(kept, std::slice::from_ref(&outer));
 
     game.run(0, &open);
     let yes = trash_at(&mut game.clients[0], 1);

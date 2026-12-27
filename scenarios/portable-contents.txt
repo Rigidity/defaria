@@ -54,7 +54,7 @@ screenshot target/scenarios/portable-contents/4-put-down.png
 wait 1
 hold Escape 1
 wait 3
-put 64 90 89 items 400 stone     # more than anyone can carry
+put 64 90 89 items 300 stone     # more than anyone can carry
 hold Digit1 1
 wait 1
 hold MouseLeft 60

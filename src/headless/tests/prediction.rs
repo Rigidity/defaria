@@ -250,12 +250,8 @@ fn a_crate_that_isnt_placed_keeps_whats_in_it() {
     let glass = fixture().default_item("fixture:glass").unwrap();
     let full = crate_of(fixture(), &[ItemStack::new(glass, 12)]);
     let world = game.server.world_mut();
-    let mut players = world.query_filtered::<(
-        &mut Inventory,
-        &mut Hotbar,
-        &ActiveSlot,
-        &Body,
-    ), With<PlayerInputs>>();
+    let mut players = world
+        .query_filtered::<(&mut Inventory, &mut Hotbar, &ActiveSlot, &Body), With<PlayerInputs>>();
     // The first: the one above, still flying, in creative. There's only the
     // one crate there too.
     let (mut inventory, mut hotbar, active, _) = players

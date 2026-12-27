@@ -31,9 +31,10 @@ mod's blocks keep is kept, and a new kind of part has only to answer
   something goes in; a machine's `nesting` can say less. Empty ones count, so
   that filling one where it is never makes it too deep.
 
-**What's wrong with it.** Only slots spill when a block is replaced or loses
-its support, and the rest is lost. A loaded item's slot shows one mark,
-however full it is. Scripts can't tell a loaded item in `player:items()`
+**What's wrong with it.** Only slots spill when a block is replaced, and the
+rest is lost. What a recipe under way has taken is in no slot, so it's said
+to be there but neither named nor weighed. A loaded item's slot shows one
+mark, however full it is. Scripts can't tell a loaded item in `player:items()`
 from a plain one, nor see inside it. The tick a block's script asked for
 doesn't go with it: its `on_placed` has to ask again. Only blocks can be
 taken up so, though what's kept (`BlockEntityData`) names no block entity,

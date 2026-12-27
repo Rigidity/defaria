@@ -1,13 +1,15 @@
 use std::sync::OnceLock;
 
-use bevy::ecs::system::RunSystemOnce;
+use bevy::{ecs::system::RunSystemOnce, time::TimeUpdateStrategy};
 
 use super::*;
 use crate::{
-    block_entity::{BlockEntityPlugin, SavedParts},
+    block_entity::{BlockEntityPlugin, RegisterBlockEntityPart, SavedParts},
     burner::BurnerPlugin,
-    connections::ConnectionsPlugin,
+    connections::{BlockedFaces, ConnectionsPlugin},
     dropped_item::DroppedItem,
+    durability::DurabilityPlugin,
+    fluid_network::PipeFluid,
     machine::MachinePlugin,
     mining::{HitFilter, HitLanded, IncomingHit, IncomingHits, MiningPlugin},
     network::{NetworkCorePlugin, energy::EnergyReport},
@@ -22,7 +24,7 @@ use defaria_core::{
         Inventory,
         saved::{load_stack, save_stack},
     },
-    machine::{Burning, EnergyBuffer, Slots, Tanks},
+    machine::{Burning, EnergyBuffer, MachineStatus, Slots, Tanks},
     mining::{Blocked, HitBlocked},
     recipe::RecipeProgress,
     testing::test_content,
@@ -48,6 +50,12 @@ fn content() -> &'static Content {
                      hardness: 1, machine: { slots: { items: 2 } },
                      support: { solid: true }, drops_unsupported: true }"#,
             ),
+            (
+                "blocks/cell.json5",
+                r#"{ model: "fixture:cube", textures: { all: "fixture:battery_side" }, weight: 1,
+                     hardness: 1, machine: { energy: { capacity: 2000 } },
+                     support: { solid: true } }"#,
+            ),
         ])
     })
 }
@@ -71,6 +79,7 @@ fn app() -> App {
             RecipePlugin,
             MiningPlugin,
             SupportPlugin,
+            DurabilityPlugin,
         ))
         .build();
     // The machines report what they make and use, with no solver to read it.
@@ -229,8 +238,9 @@ fn a_forge_goes_on_with_its_smelt() {
         part::<RecipeProgress>(&app, POS),
     );
     assert!(was.1.is_lit() && was.3.recipe.is_some(), "{was:?}");
-    // Nothing more runs from here on, so it can be compared.
-    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+    // Nothing more runs until it's compared.
+    let running = app.world_mut().remove_resource::<TimeUpdateStrategy>();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(
         std::time::Duration::ZERO,
     ));
 
@@ -246,6 +256,7 @@ fn a_forge_goes_on_with_its_smelt() {
     assert_eq!(&back, taken);
     let about = &taken.data.packed.as_ref().unwrap().about;
     assert!(about.items.iter().any(|inside| inside.item == ore));
+    assert!(about.working, "one more has gone in");
 
     // The one read back is the one put down.
     let mut inventory = app.world_mut().get_mut::<Inventory>(miner).unwrap();
@@ -256,11 +267,101 @@ fn a_forge_goes_on_with_its_smelt() {
     assert_eq!(part::<Burning>(&app, POS), was.1);
     assert_eq!(part::<EnergyBuffer>(&app, POS), was.2);
     let now = part::<RecipeProgress>(&app, POS);
-    assert_eq!((now.recipe, now.ticks), (was.3.recipe, was.3.ticks));
+    let how_far = |of: &RecipeProgress| (of.recipe.clone(), of.ticks, of.total);
+    assert_eq!(how_far(&now), how_far(&was.3));
     assert_eq!(carried(&app, miner), []);
     // And it's to be saved with its chunk.
     let saved = &app.world().get::<SavedParts>(entity(&app, POS)).unwrap().0;
     assert!(saved.contains_key("recipe") && saved.contains_key("slots"));
+
+    // It carries on from there: one ingot, for the ore it had taken.
+    let count = |app: &App, group: &str| {
+        let slots = part::<Slots>(app, POS);
+        slots.group(group).unwrap().total()
+    };
+    let left = count(&app, "input");
+    app.insert_resource(running.unwrap());
+    for _ in 0..100_000 {
+        app.update();
+        if count(&app, "output") > 0 {
+            break;
+        }
+        let now = part::<RecipeProgress>(&app, POS);
+        assert!(now.ticks >= was.3.ticks, "it began again");
+    }
+    let next = u64::from(part::<RecipeProgress>(&app, POS).recipe.is_some());
+    assert_eq!(
+        (count(&app, "output"), count(&app, "input") + next),
+        (1, left)
+    );
+}
+
+/// What belongs to where a block stands stays there, or there'd be two of a
+/// pipe's fluid, which its network spills; and what isn't worth keeping one
+/// apart for goes only beside something that is.
+#[test]
+fn some_parts_dont_make_it_loaded() {
+    let mut app = app();
+    app.register_block_entity_part::<PipeFluid>()
+        .register_block_entity_part::<BlockedFaces>();
+    set(&mut app, POS, "fixture:pipe");
+    let packs = |app: &mut App| {
+        let state = get(app, POS);
+        pack(app.world(), POS, state)
+    };
+    let pipe = entity(&app, POS);
+    let water = defaria_core::fluid::FluidAmount {
+        fluid: "fixture:water".into(),
+        amount: 300,
+    };
+    let mut pipe = app.world_mut().entity_mut(pipe);
+    pipe.insert((PipeFluid(vec![water]), BlockedFaces(1)));
+    assert_eq!(packs(&mut app), None);
+
+    set(&mut app, POS, "fixture:forge");
+    let ash = Burning {
+        total: 10,
+        heat: 1,
+        ..Burning::default()
+    };
+    let forge = entity(&app, POS);
+    let status = MachineStatus::of("Waiting");
+    app.world_mut().entity_mut(forge).insert((ash, status));
+    assert_eq!(packs(&mut app), None);
+    edit::<EnergyBuffer>(&mut app, |energy| energy.stored = 5);
+    let packed = packs(&mut app).expect("it's charged");
+    let parts: Vec<&str> = packed.contents.parts.keys().map(String::as_str).collect();
+    assert_eq!(parts, ["burning", "energy", "status"]);
+}
+
+/// Hits on a block too heavy to carry don't wear the tool, as those on it
+/// did while it was light enough.
+#[test]
+fn blocked_hits_dont_wear_the_tool() {
+    let mut app = app();
+    let miner = player(&mut app, 50.0, GameMode::Survival);
+    let mut inventory = app.world_mut().get_mut::<Inventory>(miner).unwrap();
+    inventory.add(content(), stack("fixture:pickaxe", 1));
+    let pickaxe = inventory.entries()[0].clone();
+    set(&mut app, POS, "fixture:crate");
+    let mine = |app: &mut App| {
+        let hit = IncomingHit {
+            item: Some(pickaxe.item),
+            copy: pickaxe.data.copy,
+            ..hit(app, miner, 0.1)
+        };
+        app.world_mut().resource_mut::<Hits>().next.push(hit);
+        app.update();
+        carried(app, miner)[0].data.wear
+    };
+    let worn = mine(&mut app);
+    assert!(worn > 0);
+    let stone = stack("fixture:stone", 1).weight(content());
+    put(
+        &mut app,
+        stack("fixture:stone", (60.0 / stone).ceil() as u32),
+    );
+    assert_eq!((mine(&mut app), mine(&mut app)), (worn, worn));
 }
 
 /// A tank's fluid and a battery's charge go with them, and weigh what they
@@ -526,6 +627,99 @@ fn one_placed_on_a_block_being_broken_is_the_only_one() {
         "{theirs:?}"
     );
     assert_eq!(lying(&mut app), [full]);
+}
+
+/// One a script breaks on the frame it's placed, with its drops, is the only
+/// one: it lies there as it was.
+#[test]
+fn one_a_script_breaks_as_its_placed_is_the_only_one() {
+    let mut app = app();
+    let miner = player(&mut app, 1000.0, GameMode::Survival);
+    set(&mut app, POS, "fixture:crate");
+    put(&mut app, stack("fixture:stone", 9));
+    strike(&mut app, miner, 100.0);
+    let loaded = carried(&app, miner).remove(0);
+    let state = block_state("fixture:crate");
+    let placed = &mut app.world_mut().resource_mut::<PlacedContents>().0;
+    placed.insert(POS, loaded.clone());
+    app.world_mut()
+        .run_system_once(move |mut commands: Commands, mut voxels: Voxels| {
+            assert!(voxels.set(POS, state));
+            crate::dropped_item::drop_block(&mut commands, content(), POS, state, &mut 1);
+            assert!(voxels.set(POS, BlockState::AIR));
+        })
+        .unwrap();
+    app.update();
+    assert_eq!(lying(&mut app), [loaded]);
+}
+
+/// A block with something in it that breaks as what it rested on goes, mined
+/// or not, lies there with that in it; one with nothing is the miner's, or
+/// gone. In creative it's never the miner's.
+#[test]
+fn what_rested_on_a_block_keeps_whats_in_it() {
+    let below = POS - IVec3::Y;
+    use GameMode::{Creative, Survival};
+    for (mined, mode, charge) in [
+        (true, Survival, 1234),
+        (true, Creative, 1234),
+        (false, Survival, 1234),
+        (true, Survival, 0),
+        (true, Creative, 0),
+        (false, Survival, 0),
+    ] {
+        let mut app = app();
+        set(&mut app, below, "fixture:stone");
+        set(&mut app, POS, "test:cell");
+        edit::<EnergyBuffer>(&mut app, |energy| energy.stored = charge);
+        let miner = player(&mut app, 1000.0, mode);
+        if mined {
+            let hit = IncomingHit {
+                pos: below,
+                state: block_state("fixture:stone"),
+                ..hit(&mut app, miner, 100.0)
+            };
+            app.world_mut().resource_mut::<Hits>().next.push(hit);
+        } else {
+            let clear = move |mut voxels: Voxels| assert!(voxels.set(below, BlockState::AIR));
+            app.world_mut().run_system_once(clear).unwrap();
+        }
+        app.update();
+        app.update();
+        assert!(get(&mut app, POS).is_air());
+        let charges: Vec<u64> = (lying(&mut app).iter())
+            .map(|stack| stack.data.packed.as_ref().unwrap().about.energy)
+            .collect();
+        let expected: &[u64] = if charge > 0 { &[charge] } else { &[] };
+        assert_eq!(charges, expected, "{mined} {mode:?}");
+        let cell = stack("test:cell", 1).item;
+        let theirs = carried(&app, miner).iter().any(|has| has.item == cell);
+        let gives = mined && charge == 0 && mode == Survival;
+        assert_eq!(theirs, gives, "{mined} {mode:?} {charge}");
+    }
+}
+
+/// An empty one that `drops_unsupported` is left lying if whoever mined what
+/// it rested on can't carry it too.
+#[test]
+fn what_rested_on_a_block_is_left_if_it_doesnt_fit() {
+    let below = POS - IVec3::Y;
+    let mut app = app();
+    set(&mut app, below, "fixture:stone");
+    set(&mut app, POS, "test:shelf");
+    let stone = stack("fixture:stone", 1);
+    let room = stone.weight(content()) + 0.1;
+    let miner = player(&mut app, room, GameMode::Survival);
+    let hit = IncomingHit {
+        pos: below,
+        state: block_state("fixture:stone"),
+        ..hit(&mut app, miner, 100.0)
+    };
+    app.world_mut().resource_mut::<Hits>().next.push(hit);
+    app.update();
+    app.update();
+    assert_eq!(carried(&app, miner), [stone]);
+    assert_eq!(lying(&mut app), [stack("test:shelf", 1)]);
 }
 
 /// Clears the block at [`POS`].

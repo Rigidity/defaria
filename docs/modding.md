@@ -1541,7 +1541,8 @@ For a matcher or a rule:
   A survival player who mined what it rested on takes that along instead,
   and only what doesn't fit is left lying. Nothing's left when a creative
   player did, nor when it's built over. For what's worth going back for,
-  such as a lamp hung on a wall.
+  such as a lamp hung on a wall. (A block with something in it is always
+  left lying, [with that in it](#taking-blocks-up-with-what-they-hold).)
 
 A block without `support` stands anywhere, in mid-air too.
 
@@ -1812,8 +1813,9 @@ survival, a script's `block:destroy({ drops = true })`.
 - The first of the block's [`drops`](#drops) whose item places the same
   block takes it. A block whose drops have none such loses it instead: what
   its slots held is left lying there, and the rest is gone. The same goes for
-  one that breaks because its [support](#support) went, and one something
-  else replaces.
+  one something else replaces.
+- One that breaks because its [support](#support) went is left lying there
+  with what it held in it.
 - In creative, where breaking a block gives nothing, one with something in
   it is still taken up.
 - An item with something in it is an entry of its own, never one of a

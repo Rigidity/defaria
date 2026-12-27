@@ -6,7 +6,8 @@
 //!   part that says it goes along ([`BlockEntityPart::taking`]) and isn't as
 //!   a new one's is, so an empty crate is a plain one. One that gives no
 //!   such item (its `drops` say so) spills what it holds, as one does that
-//!   isn't mined but replaced, or loses its support.
+//!   isn't broken but replaced. One that loses its support is left lying
+//!   with what it held.
 //! - What a player can't carry with everything in it, they can't break, nor
 //!   start to: no hit does anything ([`Blocked::TooHeavy`]). Every hit
 //!   checks, as a tube may be filling it.

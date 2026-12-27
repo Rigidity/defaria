@@ -32,7 +32,7 @@ use bevy::{
 
 use crate::{
     block_entity::BlockEntityChanged,
-    packed,
+    packed::{self, PlacedContents},
     server::Connection,
     stats::Dead,
     streaming::{BeforeChunkSave, ChunkUnloaded, ChunksSaving, SaveOnExit, SavedEntities},
@@ -43,7 +43,7 @@ use defaria_core::{
     content::{BlockState, Content, GameSound},
     dropped_item::{SIZE, targeted_item},
     effect::SoundAt,
-    game_mode::{GameMode, rolled},
+    game_mode::{GameMode, give_all, rolled},
     inventory::{
         Inventory, ItemStack,
         saved::{load_stack, save_stack},
@@ -152,15 +152,72 @@ pub fn drop_block(
         drop_at(commands, stacks);
         return;
     }
-    // Once what's changing it now has: the voxel's block entity outlasts
-    // the block until the end of the frame.
     commands.queue(move |world: &mut World| {
-        if let Some(packed) = packed::pack(world, pos, state)
-            && packed::put_in(world.resource::<Content>(), state, &packed, &mut stacks)
-        {
-            packed::empty(world, pos, state);
+        // One placed this frame with something in it drops as the item it
+        // was (`follow_block_changes`), and gives no other.
+        let placed = world.get_resource::<PlacedContents>();
+        if placed.is_some_and(|placed| placed.0.contains_key(&pos)) {
+            return;
         }
+        take_up(world, pos, state, &mut stacks);
         drop_at(&mut world.commands(), stacks);
+        world.flush();
+    });
+}
+
+/// Takes what the block entity at `pos`, of a block of `state`, holds into
+/// its own item among `stacks`, what breaking it gives, if there is one.
+/// Returns whether anything was. For a queued command, once what's changing
+/// the block has: the voxel's block entity outlasts the block until the end
+/// of the frame.
+fn take_up(world: &mut World, pos: IVec3, state: BlockState, stacks: &mut Vec<ItemStack>) -> bool {
+    let taken = packed::pack(world, pos, state)
+        .is_some_and(|packed| packed::put_in(world.resource::<Content>(), state, &packed, stacks));
+    if taken {
+        packed::empty(world, pos, state);
+    }
+    taken
+}
+
+/// What becomes of the block of `state` at `pos`, one with a block entity,
+/// broken as what it rested on went, `stacks` being what it gives. With
+/// something in it, it lies there with that in it, whatever its
+/// `drops_unsupported`. Otherwise that's `miner`'s, who broke what it
+/// rested on (nothing in creative), and what they don't take lies there if
+/// it `drops_unsupported`.
+pub fn drop_resting(
+    commands: &mut Commands,
+    content: &Content,
+    pos: IVec3,
+    state: BlockState,
+    mut stacks: Vec<ItemStack>,
+    miner: Option<(Entity, GameMode)>,
+) {
+    let drops = content.block_of(state).drops_unsupported;
+    commands.queue(move |world: &mut World| {
+        if !take_up(world, pos, state, &mut stacks) {
+            if let Some((miner, mode)) = miner {
+                if mode.is_creative() {
+                    return;
+                }
+                stacks = world.resource_scope(|world, content: Mut<Content>| {
+                    let inventory = world.get_mut::<Inventory>(miner);
+                    match inventory {
+                        Some(mut inventory) => give_all(&mut inventory, &content, stacks)
+                            .err()
+                            .unwrap_or_default(),
+                        None => stacks,
+                    }
+                });
+            }
+            if !drops {
+                return;
+            }
+        }
+        let mut commands = world.commands();
+        for stack in stacks {
+            drop_item(&mut commands, stack, pos.as_dvec3() + 0.5, DVec3::ZERO);
+        }
         world.flush();
     });
 }

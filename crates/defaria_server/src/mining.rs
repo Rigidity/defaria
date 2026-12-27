@@ -21,6 +21,7 @@ use defaria_core::mining::{
 
 use crate::{
     block_edit::{BlockEditSystems, DropRng},
+    dropped_item::drop_resting,
     packed::{self, PlacedContents},
     support::{around, leave_drops, unsupported},
     tool_heat::ToolHeatPlugin,
@@ -394,6 +395,7 @@ fn land_hits(
             break_block(
                 &content,
                 &mut voxels,
+                player,
                 carriers.get_mut(player).ok(),
                 pos,
                 whole,
@@ -489,6 +491,7 @@ fn too_heavy(content: &Content, inventory: &Inventory, gives: &[ItemStack]) -> O
 fn break_block(
     content: &Content,
     voxels: &mut Voxels,
+    player: Entity,
     mut carrier: Option<(Mut<Inventory>, &GameMode)>,
     pos: IVec3,
     whole: VoxelBlock,
@@ -510,6 +513,7 @@ fn break_block(
     harvest_resting(
         content,
         voxels,
+        player,
         carrier.map(|(inventory, mode)| (inventory.into_inner(), *mode)),
         pos,
         tool,
@@ -523,6 +527,7 @@ fn break_block(
 fn harvest_resting(
     content: &Content,
     voxels: &mut Voxels,
+    player: Entity,
     mut carrier: Option<(&mut Inventory, GameMode)>,
     pos: IVec3,
     held: Option<ItemState>,
@@ -539,6 +544,13 @@ fn harvest_resting(
             continue;
         }
         if let Some(resting) = unsupported(content, voxels, pos) {
+            if content.block_of(resting).has_block_entity() {
+                let stacks = rolled(content, resting, held, rng);
+                let miner = carrier.as_ref().map(|(_, mode)| (player, *mode));
+                drop_resting(commands, content, pos, resting, stacks, miner);
+                voxels.set(pos, BlockState::AIR);
+                continue;
+            }
             // What didn't fit, or `None` with nobody to carry it.
             let left = carrier.as_mut().map(|(inventory, mode)| {
                 harvest(*mode, inventory, content, resting, held, rng)

@@ -189,7 +189,7 @@ mod tests {
         unnamed.data.copy = None;
         ask(&mut app, who, &[before, silent, unnamed]);
         assert_eq!(carried(&app, who), there);
-        ask(&mut app, who, &[plain.clone()]);
+        ask(&mut app, who, std::slice::from_ref(&plain));
         assert_eq!(carried(&app, who), there[..2]);
         // Twice, it's still only the one.
         ask(&mut app, who, &[shown.clone(), shown]);

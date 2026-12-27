@@ -14,7 +14,8 @@ use defaria_core::{content::Content, inventory::packed::About};
 pub fn contents_lines(content: &Content, about: &About, kinds: usize) -> Vec<String> {
     let weight = format_weight(about.weight);
     let mut lines = vec![match about.count() {
-        0 if about.is_empty() => "Partway through its work".to_owned(),
+        0 if about.is_empty() => "Holds something of its own".to_owned(),
+        0 if about.is_only_working() => return vec!["Partway through its work".to_owned()],
         0 if about.items.is_empty() && about.unknown => "Holds something".to_owned(),
         0 => format!("What it holds weighs {weight}"),
         1 => format!("Holds 1 item, {weight} in weight"),
@@ -37,6 +38,9 @@ pub fn contents_lines(content: &Content, about: &About, kinds: usize) -> Vec<Str
     }
     if about.energy > 0 {
         lines.push(format!("  {} of charge", format_energy(about.energy)));
+    }
+    if about.working {
+        lines.push("  something partway through being made".to_owned());
     }
     if about.unknown {
         lines.push("  what a mod that isn't loaded kept in it".to_owned());
@@ -68,6 +72,7 @@ mod tests {
             ],
             fluids: vec![("fixture:water".into(), 1500)],
             energy: 2500,
+            working: true,
             unknown: false,
         };
         assert_eq!(
@@ -79,13 +84,21 @@ mod tests {
                 "  and 1 more kind",
                 "  1,500 L of Water",
                 "  2.5 kJ of charge",
+                "  something partway through being made",
             ]
         );
-        assert_eq!(contents_lines(content, &about, 3).len(), 6);
-        let working = About::default();
+        assert_eq!(contents_lines(content, &about, 3).len(), 7);
+        let working = About {
+            working: true,
+            ..About::default()
+        };
         assert_eq!(
             contents_lines(content, &working, 3),
             ["Partway through its work"]
+        );
+        assert_eq!(
+            contents_lines(content, &About::default(), 3),
+            ["Holds something of its own"]
         );
         let unknown = About {
             unknown: true,

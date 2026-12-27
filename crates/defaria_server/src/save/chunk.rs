@@ -959,17 +959,66 @@ mod tests {
         }
     }
 
-    /// A chunk of the format before this one still reads, as the same.
+    /// A chunk saved in the format before this one, by a build that wrote it:
+    /// a crate at (1, 1, 1) with 5 stone and a pickaxe worn by 7, 3 glass
+    /// lying in the chunk, and simulated until tick 5.
+    const FORMAT_10: &str = "";
+
+    /// It still reads, as what it was, with nothing packed in anything.
     #[test]
     fn a_format_10_chunk_still_reads() {
-        let names = names();
-        let mut chunk = Chunk::default();
-        chunk.set_at(IVec3::ONE, block("crate"));
-        let mut blob = encode(&chunk, 5, &names);
-        assert_eq!(blob[0], CHUNK_FORMAT);
-        blob[0] = 10;
+        use defaria_core::{
+            block_entity::{BlockEntityData, BlockEntityPart, SavedPart},
+            inventory::{
+                ItemStack,
+                saved::{load_stack, save_stack},
+            },
+            machine::Slots,
+        };
+        let (content, names) = (fixture(), names());
+        let stack = |id: &str, count| ItemStack::new(content.default_item(id).unwrap(), count);
+        let mut pickaxe = stack("fixture:pickaxe", 1);
+        pickaxe.data.wear = 7;
+        let (stone, glass) = (stack("fixture:stone", 5), stack("fixture:glass", 3));
+        let mut slots = Slots::new(block("crate"), content).unwrap();
+        slots.0[0].slots[0] = Some(stone);
+        slots.0[0].slots[1] = Some(pickaxe);
+        if FORMAT_10.is_empty() {
+            let mut chunk = Chunk::default();
+            chunk.set_at(IVec3::ONE, block("crate"));
+            let part = SavedPart {
+                version: Slots::VERSION,
+                value: slots.save(content),
+            };
+            let entity = BlockEntityData {
+                kind: "fixture:crate".into(),
+                parts: [("slots".to_string(), part)].into(),
+            };
+            chunk.set_block_entity_at(IVec3::ONE, entity);
+            chunk.push_entity(SavedEntity {
+                kind: "item".into(),
+                data: save_stack(content, &glass).unwrap(),
+            });
+            let mut blob = encode(&chunk, 5, &names);
+            blob[0] = 10;
+            let hex: String = blob.iter().map(|byte| format!("{byte:02x}")).collect();
+            panic!("FORMAT_10={hex}");
+        }
+        let mut blob: Vec<u8> = (0..FORMAT_10.len() / 2)
+            .map(|byte| u8::from_str_radix(&FORMAT_10[byte * 2..][..2], 16).unwrap())
+            .collect();
+        assert_eq!(blob[0], 10);
         let (back, time) = decode(&blob, &names).unwrap();
         assert_eq!((back.get(1, 1, 1), time), (block("crate"), 5));
+        let entity = back.block_entity_at(IVec3::ONE).unwrap();
+        let part = &entity.parts["slots"];
+        let read = Slots::load(&part.value, part.version, block("crate"), content).unwrap();
+        assert_eq!(read, slots);
+        let [lying] = back.entities() else {
+            panic!("one thing's lying there");
+        };
+        let lying = load_stack(content, &lying.data, "a test").unwrap();
+        assert_eq!(lying, Some(glass));
         blob[0] = 9;
         assert!(decode(&blob, &names).is_err());
     }

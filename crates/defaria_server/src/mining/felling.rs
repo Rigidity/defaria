@@ -272,6 +272,7 @@ pub(super) fn fell_trees(
             harvest_resting(
                 &content,
                 &mut voxels,
+                hit.player,
                 Some((&mut inventory, GameMode::Survival)),
                 pos,
                 hit.item,

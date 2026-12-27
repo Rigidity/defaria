@@ -34,6 +34,7 @@ use crate::{
     block_entity::{BlockEntityData, BlockEntityPart, SavedPart, Value},
     content::{BlockState, Content, FULL_FLUID, ItemState},
     machine::{EnergyBuffer, Slots, Tanks},
+    recipe::RecipeProgress,
 };
 
 /// The most levels of containers there can be, one in another: what a
@@ -69,6 +70,10 @@ pub struct About {
     pub fluids: Vec<(String, u64)>,
     /// The energy stored in it, in joules.
     pub energy: u64,
+    /// It, or something inside it, is partway through a recipe, whose
+    /// ingredients it has taken: they're in no slot, so nothing else here
+    /// has them.
+    pub working: bool,
     /// It, or something inside it, is of a block no loaded mod defines, so
     /// there may be more in it than this says.
     pub unknown: bool,
@@ -84,9 +89,17 @@ pub struct Inside {
 }
 
 impl About {
-    /// Nothing worth asking about before it's thrown away: at most a
-    /// recipe's progress, or the like.
+    /// Nothing there's a name for: at most data of a block's own.
     pub fn is_empty(&self) -> bool {
+        !self.working && self.is_bare()
+    }
+
+    /// Nothing but what a recipe under way has taken.
+    pub fn is_only_working(&self) -> bool {
+        self.working && self.is_bare()
+    }
+
+    fn is_bare(&self) -> bool {
         self.items.is_empty() && self.fluids.is_empty() && self.energy == 0 && !self.unknown
     }
 
@@ -132,6 +145,7 @@ impl About {
                 self.add_fluid(fluid, amount * count);
             }
             self.energy += packed.about.energy * count;
+            self.working |= packed.about.working;
             self.unknown |= packed.about.unknown;
         }
     }
@@ -237,6 +251,10 @@ fn about(content: &Content, state: BlockState, contents: &BlockEntityData) -> Ab
     }
     if let Some(energy) = part::<EnergyBuffer>(content, state, contents) {
         about.energy += energy.stored;
+    }
+    if let Some(progress) = part::<RecipeProgress>(content, state, contents) {
+        about.working = progress.recipe.is_some();
+        about.unknown |= progress.missing.is_some();
     }
     about.items.sort_by_key(|inside| {
         let order = (inside.item, inside.missing.clone());
@@ -426,6 +444,9 @@ mod tests {
             assert_eq!(kept.save(), saved);
             // What it's in says so too.
             let mut inside = ItemStack::one(other);
+            if other == ItemState::MISSING {
+                inside.data.missing = Some("gone:crate".into());
+            }
             inside.data.packed = Some(kept.into());
             let outer = crate_of(&[inside]);
             assert!(outer.data.packed.unwrap().about.unknown);
