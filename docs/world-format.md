@@ -519,6 +519,11 @@ next change. It has no format version: settings are added with defaults.
 {
   volume: 0.8,        // how loud everything is, 0 (silent) to 1
   music: 0.5,         // how loud music is, 0 (none) to 1, times `volume`
+  window: "windowed", // or "fullscreen"
+  vsync: true,        // a frame each time the screen shows one
+  frame_rate_limit: 0,    // frames a second at most, 30 to 240; 0: no limit
+  brightness: 1,      // of the world, times the usual, 0.5 to 2
+  smooth_edges: true, // smooths the edges of blocks
   field_of_view: 70,  // degrees seen up and down, 50 to 110
   speed_widening: 1,  // how much the view widens sprinting and flying, sways
   view_bob: 1,        // walking, and flashes as you're hurt: each 0 (not at
@@ -561,9 +566,9 @@ left out, as above; a function key, Enter, left click for `pause` or an
 action's default isn't kept. A single letter or digit is that key
 (`"V"` is `KeyV`); any other character is whichever key types it.
 
-The distances apply to single player, from the next world entered; a
-dedicated server sets its own (`--radius` and `--simulation`), and
-`--radius` or `--simulation` on the game's command line override them.
+The distances apply to single player, as they're changed; a dedicated
+server sets its own (`--radius` and `--simulation`), and `--radius` or
+`--simulation` on the game's command line override them.
 
 `profiles/frames-<n>.json`: what the frame profiler recorded in the last
 minute of playing, saved by the button beside its switch on the Settings

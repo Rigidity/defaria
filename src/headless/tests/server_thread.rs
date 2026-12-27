@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use bevy::{ecs::system::RunSystemOnce, prelude::*};
-use defaria_client::{net::ServerConnection, session::GameState};
+use defaria_client::{net::ServerConnection, session::GameState, settings::PlayerSettings};
 use defaria_core::{
     content::block,
     day::WorldTime,
@@ -15,12 +15,13 @@ use defaria_core::{
     network::TICKS_PER_SECOND,
     save::{WorldFolder, open_world},
     testing::temp_folder,
-    world::Voxels,
+    world::{ChunkMap, Voxels},
 };
 
 use crate::{
     IntegratedServer, ServerThread,
     headless::{Script, test_game},
+    integrated::DistancesFromSettings,
 };
 
 /// Where the tests build: near where they put the camera.
@@ -120,6 +121,28 @@ fn leaving_saves_and_playing_again_starts_another() {
     until(&mut app, |app| voxel(app, AT).is_some());
     assert!(!app.world().non_send::<IntegratedServer>().on_a_thread());
     assert_eq!(voxel(&mut app, AT), Some(block("glass")));
+}
+
+/// How far out the player has the land drawn takes effect as they play:
+/// the server on its thread loads more of it, and lets it go again.
+#[test]
+fn the_view_distance_changes_while_playing() {
+    let folder = temp_folder("server-thread-distance");
+    let mut app = game(&folder, true, "camera 8 80 8 0 -60\nsettle\nwait 100000");
+    let set = |app: &mut App, distance: i32| {
+        let settings = &mut app.world_mut().resource_mut::<PlayerSettings>().0;
+        settings.render_distance = distance;
+        settings.simulation_distance = 4;
+    };
+    let chunks = |app: &App| app.world().resource::<ChunkMap>().len();
+    app.insert_resource(DistancesFromSettings);
+    set(&mut app, 6);
+    until(&mut app, settled);
+    let near = chunks(&app);
+    set(&mut app, 12);
+    until(&mut app, |app| chunks(app) > near * 2);
+    set(&mut app, 6);
+    until(&mut app, |app| chunks(app) < near * 2);
 }
 
 /// Sends `message` to the server, as the client would.

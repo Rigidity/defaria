@@ -154,6 +154,7 @@ struct LoadedWord {
     around: IVec3,
     complete: crate::streaming::Complete,
     box_radius: i32,
+    surface: i32,
     far: bool,
 }
 
@@ -1091,6 +1092,7 @@ pub(crate) fn send_status(
             .is_some_and(|center| far.is_none_or(|far| far.done_around(center.xz())));
         if let Some(center) = connection.center
             && (connection.loaded_stale
+                || settings.is_changed()
                 || connection
                     .loaded
                     .is_none_or(|loaded| loaded.far != far_done))
@@ -1103,15 +1105,20 @@ pub(crate) fn send_status(
                 around: center,
                 complete,
                 box_radius: reach.radius,
+                surface: settings.surface,
                 far: far_done,
             };
-            if connection.loaded != Some(loaded) {
+            // Said again when the distances are set, though they come to
+            // the same (there and back between two frames here): the client
+            // trusts nothing it heard before it changed them.
+            if connection.loaded != Some(loaded) || settings.is_changed() {
                 connection.loaded = Some(loaded);
                 connection.send(ServerMessage::Loaded {
                     around: center,
                     radius: complete.all,
                     land: complete.land,
                     box_radius: reach.radius,
+                    surface: settings.surface,
                     far: far_done,
                 });
             }
@@ -1286,6 +1293,35 @@ mod tests {
             matches!(message, ServerMessage::Settled(Some(_)))
         });
         (app, client, sent)
+    }
+
+    /// Given its distances again, a server says what's loaded though it's
+    /// as it was: a client that changed them there and back between two of
+    /// its frames trusts nothing it heard before.
+    #[test]
+    fn whats_loaded_is_said_again_when_the_distances_are_set() {
+        let (mut app, mut client, _) = server();
+        let mut said = |app: &mut App| -> Vec<ServerMessage> {
+            app.update();
+            (client.receive().into_iter())
+                .filter(|message| matches!(message, ServerMessage::Loaded { .. }))
+                .collect()
+        };
+        // Whatever was still on its way.
+        for _ in 0..5 {
+            said(&mut app);
+        }
+        assert_eq!(said(&mut app), []);
+        let surface = app.world().resource::<StreamingSettings>().surface;
+        app.world_mut()
+            .resource_mut::<StreamingSettings>()
+            .set_changed();
+        let again = said(&mut app);
+        assert!(
+            matches!(again[..], [ServerMessage::Loaded { surface: said, .. }] if said == surface),
+            "{again:?}"
+        );
+        assert_eq!(said(&mut app), []);
     }
 
     /// Chunks loaded already for another loader (a patch's) that are in

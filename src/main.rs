@@ -8,7 +8,10 @@ use defaria::{
     headless::{self, HeadlessPlugin, Script},
     signals::StopSignalsPlugin,
 };
-use defaria_client::session::{StartAtMenu, WorldsFolder};
+use defaria_client::{
+    session::{StartAtMenu, WorldsFolder},
+    video::NoVsync,
+};
 use defaria_core::{
     content::ModsFolder,
     save::{self, DataFolder, WorldFolder},
@@ -121,17 +124,15 @@ fn main() -> AppExit {
         // only dev builds have).
         #[cfg(feature = "dev")]
         app.insert_resource(defaria::mod_reload::WatchMods);
+        if cli.no_vsync {
+            app.insert_resource(NoVsync);
+        }
         app.add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Defaria".into(),
-                // One frame per display refresh, so motion advances evenly
-                // and nothing tears (an uncapped frame rate did both, and
-                // felt unsmooth). `--no-vsync` uncaps it to measure speed.
-                present_mode: if cli.no_vsync {
-                    PresentMode::AutoNoVsync
-                } else {
-                    PresentMode::AutoVsync
-                },
+                // One frame per display refresh, until the player's
+                // settings have been read (`defaria_client::video`).
+                present_mode: PresentMode::AutoVsync,
                 ..default()
             }),
             ..default()

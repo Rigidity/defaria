@@ -54,6 +54,7 @@ use defaria_client::{
     net::ServerConnection,
     pause::Paused,
     session::GameState,
+    settings::PlayerSettings,
 };
 use defaria_core::{
     content::Content,
@@ -81,7 +82,7 @@ use crate::{
     connecting::{RemoteServer, leave_the_server},
     identity::{LocalIdentity, local_identity},
     mod_transfer::Library,
-    planets::{BuildPlanet, Planets},
+    planets::{BuildPlanet, Distances, Planets},
     quic::{ConnectError, ConnectOptions, Connected},
 };
 
@@ -93,7 +94,13 @@ impl Plugin for IntegratedServerPlugin {
             // Once the client's done writing in the world's folder, as the
             // lock on it goes with the server.
             .add_systems(OnExit(GameState::Playing), stop_server.after(CloseTheMap))
-            .add_systems(Update, pause_with_the_player)
+            .add_systems(
+                Update,
+                (
+                    pause_with_the_player,
+                    follow_the_distances.run_if(resource_exists::<DistancesFromSettings>),
+                ),
+            )
             .add_systems(Last, step_server.in_set(StepServer))
             .init_schedule(StopServerOnExit)
             .add_systems(StopServerOnExit, stop_server_on_exit);
@@ -240,31 +247,44 @@ pub struct ExitOnRefusal;
 /// a second, as a dedicated server's.
 const THREAD_FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
+/// How long the player's distances have to have been as they are before
+/// they're passed on: not at every stop of a slider that's dragged.
+const SETTLED: Duration = Duration::from_millis(400);
+
 /// A server app running on its own thread, built there (an app holds
 /// what may only be used on the thread that made it).
 struct Threaded {
-    /// Dropping it tells the server to save and stop: a channel rather
-    /// than a flag, so the server's wait between frames ends at once.
-    stop: Option<mpsc::Sender<()>>,
+    /// Tells the server the distances the player's changed to. Dropping it
+    /// tells it to save and stop: a channel rather than a flag, so the
+    /// server's wait between frames ends at once.
+    orders: Option<mpsc::Sender<Distances>>,
     /// It returns how it went.
     thread: Option<JoinHandle<Ended>>,
 }
 
 impl Threaded {
     fn spawn(build: BuildPlanet, joining: Joining) -> Self {
-        let (stop, stopping) = mpsc::channel();
+        let (orders, ordered) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("integrated server".into())
             .spawn(move || {
                 let mut planets = Planets::start(build);
                 planets.join(joining);
-                run_until_stopped(&mut planets, &stopping);
+                run_until_stopped(&mut planets, &ordered);
                 Ended::of(&planets)
             })
             .expect("a thread for the server");
         Self {
-            stop: Some(stop),
+            orders: Some(orders),
             thread: Some(thread),
+        }
+    }
+
+    /// Has the server load and simulate the land that far out.
+    fn set_distances(&self, distances: Distances) {
+        if let Some(orders) = &self.orders {
+            // It may have stopped, when there's nothing to tell.
+            let _ = orders.send(distances);
         }
     }
 
@@ -278,7 +298,7 @@ impl Threaded {
     /// its thread goes on here, as it would have with the server stepped
     /// here. Returns how it went, the first time.
     fn stop(&mut self) -> Ended {
-        self.stop = None;
+        self.orders = None;
         let Some(thread) = self.thread.take() else {
             return Ended::default();
         };
@@ -290,7 +310,7 @@ impl Drop for Threaded {
     /// Gone without being stopped (the client app dropped): the server
     /// still saves before the game goes.
     fn drop(&mut self) {
-        self.stop = None;
+        self.orders = None;
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -299,7 +319,7 @@ impl Drop for Threaded {
 
 /// The server's frames, sixty a second at most, until it stops on its own
 /// or is told to (or its client goes), when it saves the world.
-fn run_until_stopped(planets: &mut Planets, stopping: &mpsc::Receiver<()>) {
+fn run_until_stopped(planets: &mut Planets, ordered: &mpsc::Receiver<Distances>) {
     loop {
         let start = Instant::now();
         planets.update(None);
@@ -307,12 +327,15 @@ fn run_until_stopped(planets: &mut Planets, stopping: &mpsc::Receiver<()>) {
             planets.stop();
             return;
         }
-        let rest = THREAD_FRAME.saturating_sub(start.elapsed());
-        match stopping.recv_timeout(rest) {
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                planets.stop();
-                return;
+        loop {
+            let rest = THREAD_FRAME.saturating_sub(start.elapsed());
+            match ordered.recv_timeout(rest) {
+                Ok(distances) => planets.set_distances(distances),
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    planets.stop();
+                    return;
+                }
             }
         }
     }
@@ -328,26 +351,55 @@ pub struct SinglePlayerContent(pub Content);
 
 /// The windowed game, run without `--radius` or `--simulation`: the
 /// player's settings (`settings.json5`) say how far the world is loaded
-/// and drawn, and simulated, in single player, from the next world they
-/// enter.
+/// and drawn, and simulated, in single player.
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct DistancesFromSettings;
 
-/// Puts the player's render and simulation distances in the streaming
-/// settings the server is built with, if they say so.
+/// The distances `settings` have.
+fn distances_of(settings: &PlayerSettings) -> Distances {
+    Distances {
+        surface: settings.0.render_distance,
+        simulation: settings.0.simulation_distance,
+    }
+}
+
+/// Puts the player's distances in the streaming settings the server is built
+/// with, if they're to be gone by.
 fn apply_distance_settings(world: &mut World) {
     if !world.contains_resource::<DistancesFromSettings>() {
         return;
     }
-    let Some(settings) = world
-        .get_resource::<defaria_client::settings::PlayerSettings>()
-        .map(|settings| (settings.0.render_distance, settings.0.simulation_distance))
-    else {
+    if let Some(distances) = world.get_resource::<PlayerSettings>().map(distances_of) {
+        distances.set(&mut world.get_resource_or_insert_with(StreamingSettings::default));
+    }
+}
+
+/// Passes the player's distances on to their own server, and to the client,
+/// as they change them, once they've settled on them ([`SETTLED`]): each
+/// change loads land or drops it. (At the menu, the next world starts with
+/// them, and someone else's server has its own.)
+fn follow_the_distances(
+    settings: Res<PlayerSettings>,
+    mut streaming: ResMut<StreamingSettings>,
+    server: Option<NonSendMut<IntegratedServer>>,
+    mut last: Local<Option<(Distances, Instant)>>,
+) {
+    let wanted = distances_of(&settings);
+    let since = match *last {
+        Some((distances, since)) if distances == wanted => since,
+        _ => last.insert((wanted, Instant::now())).1,
+    };
+    let Some(mut server) = server else {
         return;
     };
-    let mut streaming = world.get_resource_or_insert_with(StreamingSettings::default);
-    streaming.surface = settings.0;
-    streaming.simulation = settings.1;
+    if Distances::of(&streaming) == wanted || since.elapsed() < SETTLED {
+        return;
+    }
+    match &mut server.running {
+        Running::InStep(planets) => planets.set_distances(wanted),
+        Running::Thread(thread) => thread.set_distances(wanted),
+    }
+    wanted.set(&mut streaming);
 }
 
 /// Builds the server, connects to it, and lets its first frame run;

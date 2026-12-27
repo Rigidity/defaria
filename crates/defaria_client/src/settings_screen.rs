@@ -35,7 +35,10 @@ use crate::{
 };
 use defaria_core::{
     far::MAX_LEVELS,
-    settings::{FIELDS_OF_VIEW, InterfaceSize, MOUSE_SENSITIVITIES, RENDER_DISTANCES, Settings},
+    settings::{
+        BRIGHTNESSES, FIELDS_OF_VIEW, FRAME_RATE_LIMITS, InterfaceSize, MOUSE_SENSITIVITIES,
+        RENDER_DISTANCES, SIMULATION_DISTANCES, Settings, WindowKind,
+    },
 };
 
 pub struct SettingsScreenPlugin;
@@ -69,6 +72,10 @@ const ROW_HEIGHT: f32 = 36.0;
 const ROW_GAP: f32 = 4.0;
 /// How many lines explain a setting at most.
 const ABOUT_LINES: u32 = 5;
+
+/// How much past the highest frame rate limit its slider ends, where there's
+/// none.
+const NO_LIMIT_AFTER: u32 = 10;
 
 /// The Settings screen's root.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
@@ -130,9 +137,21 @@ impl Group {
     fn rows(self) -> &'static [Row] {
         match self {
             Self::Video => &[
+                Row::Choices(
+                    "Window",
+                    &[
+                        Choice::Window(WindowKind::Windowed),
+                        Choice::Window(WindowKind::Fullscreen),
+                    ],
+                ),
+                Row::Switch(Switch::Vsync),
+                Row::Amount(Amount::FrameRateLimit),
+                Row::Amount(Amount::Brightness),
                 Row::Amount(Amount::FieldOfView),
                 Row::Amount(Amount::ViewDistance),
                 Row::Amount(Amount::DistantLand),
+                Row::Amount(Amount::SimulationDistance),
+                Row::Switch(Switch::SmoothEdges),
             ],
             Self::Sound => &[Row::Amount(Amount::Volume), Row::Amount(Amount::Music)],
             Self::Controls => &[
@@ -205,6 +224,8 @@ impl Row {
 pub enum Amount {
     Volume,
     Music,
+    FrameRateLimit,
+    Brightness,
     FieldOfView,
     SpeedWidening,
     ViewBob,
@@ -212,6 +233,7 @@ pub enum Amount {
     MouseSensitivity,
     ViewDistance,
     DistantLand,
+    SimulationDistance,
 }
 
 impl Amount {
@@ -219,6 +241,8 @@ impl Amount {
         match self {
             Self::Volume => "Volume",
             Self::Music => "Music",
+            Self::FrameRateLimit => "Frame limit",
+            Self::Brightness => "Brightness",
             Self::FieldOfView => "Field of view",
             Self::SpeedWidening => "Wider at speed",
             Self::ViewBob => "View bobbing",
@@ -226,6 +250,7 @@ impl Amount {
             Self::MouseSensitivity => "Sensitivity",
             Self::ViewDistance => "View distance",
             Self::DistantLand => "Distant land",
+            Self::SimulationDistance => "Active distance",
         }
     }
 
@@ -233,6 +258,11 @@ impl Amount {
         match self {
             Self::Volume => "How loud everything is.",
             Self::Music => "How loud the music is, beside the rest.",
+            Self::FrameRateLimit => {
+                "The most frames drawn a second. \
+                 Fewer keep the computer cooler and its battery going longer."
+            }
+            Self::Brightness => "How bright the world is. Menus stay as they are.",
             Self::FieldOfView => "How much of the world you see at once, up and down.",
             Self::SpeedWidening => {
                 "How much wider the view gets while you sprint or fly. \
@@ -252,11 +282,15 @@ impl Amount {
             }
             Self::ViewDistance => {
                 "How far out the land is drawn in full, in worlds of your own. \
-                 Changes when you next open one."
+                 Further takes more of the computer."
             }
             Self::DistantLand => {
                 "How far the land goes on past that, less and less finely. \
                  Each level is twice as far again."
+            }
+            Self::SimulationDistance => {
+                "How far out machines run and fluid flows, in worlds of your own. \
+                 No further than the view distance."
             }
         }
     }
@@ -270,6 +304,22 @@ impl Amount {
             | Self::SpeedWidening
             | Self::ViewBob
             | Self::ScreenFlashes => (SliderRange::new(0.0, 1.0), 0.05),
+            Self::FrameRateLimit => {
+                let limits = FRAME_RATE_LIMITS;
+                let none = *limits.end() + NO_LIMIT_AFTER;
+                (SliderRange::new(*limits.start() as f32, none as f32), 10.0)
+            }
+            Self::Brightness => {
+                let times = BRIGHTNESSES;
+                (SliderRange::new(*times.start(), *times.end()), 0.05)
+            }
+            Self::SimulationDistance => {
+                let chunks = SIMULATION_DISTANCES;
+                (
+                    SliderRange::new(*chunks.start() as f32, *chunks.end() as f32),
+                    1.0,
+                )
+            }
             Self::FieldOfView => {
                 let degrees = FIELDS_OF_VIEW;
                 (SliderRange::new(*degrees.start(), *degrees.end()), 1.0)
@@ -290,6 +340,12 @@ impl Amount {
         match self {
             Self::Volume => settings.volume,
             Self::Music => settings.music,
+            Self::FrameRateLimit => match settings.frame_rate_limit {
+                0 => self.range().0.end(),
+                limit => limit as f32,
+            },
+            Self::Brightness => settings.brightness,
+            Self::SimulationDistance => settings.simulation_distance as f32,
             Self::FieldOfView => settings.field_of_view,
             Self::SpeedWidening => settings.speed_widening,
             Self::ViewBob => settings.view_bob,
@@ -309,12 +365,28 @@ impl Amount {
         match self {
             Self::Volume => settings.volume = value,
             Self::Music => settings.music = value,
+            Self::FrameRateLimit => {
+                settings.frame_rate_limit = if value == range.end() {
+                    0
+                } else {
+                    value.round() as u32
+                };
+            }
+            Self::Brightness => settings.brightness = value,
+            Self::SimulationDistance => {
+                settings.simulation_distance = (value as i32).min(settings.render_distance);
+            }
             Self::FieldOfView => settings.field_of_view = value,
             Self::SpeedWidening => settings.speed_widening = value,
             Self::ViewBob => settings.view_bob = value,
             Self::ScreenFlashes => settings.screen_flashes = value,
             Self::MouseSensitivity => settings.mouse_sensitivity = value,
-            Self::ViewDistance => settings.render_distance = value as i32,
+            Self::ViewDistance => {
+                settings.render_distance = value as i32;
+                // Nothing runs further out than it's drawn.
+                settings.simulation_distance =
+                    settings.simulation_distance.min(settings.render_distance);
+            }
             Self::DistantLand => settings.distant_land = value as u8,
         }
     }
@@ -329,9 +401,12 @@ impl Amount {
             | Self::SpeedWidening
             | Self::ViewBob
             | Self::ScreenFlashes
+            | Self::Brightness
             | Self::MouseSensitivity => format!("{}%", (value * 100.0).round()),
             Self::FieldOfView => format!("{value}°"),
-            Self::ViewDistance => format!("{value} chunks"),
+            Self::ViewDistance | Self::SimulationDistance => format!("{value} chunks"),
+            Self::FrameRateLimit if settings.frame_rate_limit == 0 => "None".to_owned(),
+            Self::FrameRateLimit => format!("{value} fps"),
             Self::DistantLand if value == 1.0 => "1 level".to_owned(),
             Self::DistantLand => format!("{value} levels"),
         }
@@ -348,6 +423,8 @@ pub struct AmountText;
 pub enum Switch {
     SwitchTools,
     InvertMouse,
+    Vsync,
+    SmoothEdges,
     /// The HUD's readouts (`readouts`).
     FrameRate,
     /// The frame profiler (`profiler`).
@@ -365,6 +442,8 @@ impl Switch {
         match self {
             Self::SwitchTools => "Switch to the right tool",
             Self::InvertMouse => "Mouse up looks down",
+            Self::Vsync => "VSync",
+            Self::SmoothEdges => "Smooth edges",
             Self::FrameRate => "Frames a second",
             Self::Profiler => "Frame profiler",
             Self::Coordinates => "Coordinates",
@@ -378,6 +457,14 @@ impl Switch {
         match self {
             Self::SwitchTools => "Mining takes out the first tool on your hotbar that works.",
             Self::InvertMouse => "Turns the mouse's up and down around.",
+            Self::Vsync => {
+                "Draws a frame each time the screen shows one, so moving is even \
+                 and the picture never tears."
+            }
+            Self::SmoothEdges => {
+                "Smooths the edges of blocks. \
+                 Turning it off may give you more frames."
+            }
             Self::FrameRate => "Shows how many frames are drawn a second, at the top right.",
             Self::Profiler => {
                 "Shows how long frames take, and what they spend it on. \
@@ -397,6 +484,8 @@ impl Switch {
         match self {
             Self::SwitchTools => &mut settings.switch_tools,
             Self::InvertMouse => &mut settings.invert_mouse,
+            Self::Vsync => &mut settings.vsync,
+            Self::SmoothEdges => &mut settings.smooth_edges,
             Self::FrameRate => &mut settings.show_frame_rate,
             Self::Profiler => &mut settings.show_profiler,
             Self::Coordinates => &mut settings.show_coordinates,
@@ -411,12 +500,15 @@ impl Switch {
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
 pub enum Choice {
+    Window(WindowKind),
     Size(InterfaceSize),
 }
 
 impl Choice {
     fn name(self) -> &'static str {
         match self {
+            Self::Window(WindowKind::Windowed) => "In a window",
+            Self::Window(WindowKind::Fullscreen) => "Full screen",
             Self::Size(InterfaceSize::Small) => "Small",
             Self::Size(InterfaceSize::Medium) => "Medium",
             Self::Size(InterfaceSize::Large) => "Large",
@@ -426,6 +518,7 @@ impl Choice {
     /// What it's a choice of.
     fn about(self) -> &'static str {
         match self {
+            Self::Window(_) => "Whether the game has a window or the whole screen.",
             Self::Size(_) => {
                 "How big menus and words are. They grow with the window. Words \
                  are never too small to read, so on some screens Small is \
@@ -436,12 +529,14 @@ impl Choice {
 
     fn is_on(self, settings: &Settings) -> bool {
         match self {
+            Self::Window(window) => settings.window == window,
             Self::Size(size) => settings.interface_size == size,
         }
     }
 
     fn set(self, settings: &mut Settings) {
         match self {
+            Self::Window(window) => settings.window = window,
             Self::Size(size) => settings.interface_size = size,
         }
     }
@@ -872,6 +967,20 @@ mod tests {
         assert_eq!(settings(&app).distant_land, MAX_LEVELS);
         assert_eq!(slide_to(&mut app, Amount::ViewDistance, 0.0), "6 chunks");
         assert_eq!(settings(&app).render_distance, 6);
+        // No further run than drawn, whichever's moved.
+        assert_eq!(settings(&app).simulation_distance, 6);
+        assert_eq!(
+            slide_to(&mut app, Amount::SimulationDistance, 20.0),
+            "6 chunks"
+        );
+        assert_eq!(slide_to(&mut app, Amount::FieldOfView, 90.2), "90°");
+        assert_eq!(slide_to(&mut app, Amount::MouseSensitivity, 0.0), "10%");
+        assert_eq!(slide_to(&mut app, Amount::Brightness, 1.26), "125%");
+        // The far end of the frame limit is none.
+        assert_eq!(slide_to(&mut app, Amount::FrameRateLimit, 118.0), "120 fps");
+        assert_eq!(settings(&app).frame_rate_limit, 120);
+        assert_eq!(slide_to(&mut app, Amount::FrameRateLimit, 249.0), "None");
+        assert_eq!(settings(&app).frame_rate_limit, 0);
     }
 
     /// Moving a slider within a step changes, and so saves, nothing.

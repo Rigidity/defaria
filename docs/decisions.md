@@ -5760,10 +5760,10 @@ Shortcuts to revisit:
   entities in a frozen chunk still move and expire, and fluid already
   flowing toward a frozen chunk waits at its edge as at an unloaded one.
 - The distances are global on a server (`--radius`, `--simulation`); a
-  player's `settings.json5` sets them only in single player, and only
-  from the next world entered (the Settings screen has the render
-  distance, as "View distance", and says so). Per-player distances would need each player's reach on the
-  server, as distant land's levels are.
+  player's `settings.json5` sets them only in single player (on the
+  Settings screen, "View distance" and "Active distance"), passed on to
+  the running server as they change. Per-player distances would need each
+  player's reach on the server, as distant land's levels are.
 - Whether a chunk is simulated is worked out for every loaded chunk
   each time a player crosses into another chunk: a few thousand checks,
   cheap now, but a spatial index would do it for the changed ring only.

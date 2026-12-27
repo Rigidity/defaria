@@ -98,7 +98,7 @@ impl Area {
             Area::Uploading => "Sending to the GPU",
             Area::Shaders => "Preparing shaders",
             Area::Screen => "Waiting for screen or GPU",
-            Area::Window => "Window events",
+            Area::Window => "Window and frame limit",
             Area::Server => "Server's tick",
             Area::Borrowed => "Helping the server",
             Area::Lent => "Helping the game",
