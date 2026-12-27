@@ -943,6 +943,7 @@ The parts the base game saves:
 | `recipe` | 1 | machines with `recipes` | `{ recipe, ticks }` while one is running: the recipe's id (`defaria:smelt_ore[ore=defaria:iron]` for one of a templated recipe's materials) and how many of its network ticks have run; `{}` when none is. Its inputs were taken when it started, so they're in no slot |
 | `status` | 1 | machines with a `script` | what the script last said it's doing (`m:set_status`), a string of at most 40 characters, empty for nothing |
 | `pipe` | 1 | conduits on a network the `fluid` solver runs (pipes) | a list of `{ fluid, amount }`, the fluid's block id and the amount in thousandths of a block: the pipe's share of its network's fluid when its chunk was saved; an empty list when it held none |
+| `sides` | 1 | machines with item or fluid ports | a list of changes from the mod's layout. Each has `kind` (network id) and `face`. A closed face has just those two. Otherwise `source` names a declared face on the same network and `role` is input, output or store. Both faces are local direction names, with north the front for machines with a facing. |
 | `blocked_faces` | 1 | conduits with a face blocked with a wrench | an int, a bit for each side, `1 << side` with up 0, down 1, north 2, south 3, east 4, west 5; only while some face is blocked: a conduit with every face open has none |
 
 Every conduit (wire, pipe, tube) has a block entity, but a block entity
@@ -953,8 +954,9 @@ saved with the networks in `conduits.json5`. Just before a chunk is
 saved, each of its pipes also gets a copy of its share of its network's
 fluid (divided by capacity) in `pipe`: when the chunk loads, a pipe
 `conduits.json5` lists drops its copy, and one it doesn't gives what it
-holds to its network; either way it's emptied. A machine's ports and whether it's working aren't saved: they're worked
-out from the voxel's state. A tank or slot group the block doesn't have
+holds to its network; either way it's emptied. The server rebuilds the live ports from the voxel's
+state and any saved side changes. A machine without side changes uses
+the mod's ports. The voxel's state also says whether it's working. A tank or slot group the block doesn't have
 any more is dropped, as are slots past a group's count; items no mod defines
 are kept. A running recipe no loaded mod defines is kept beside what the
 machine runs next, as `missing: { recipe, ticks }`, since it has taken its

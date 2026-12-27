@@ -117,3 +117,103 @@ fn distinct(ids: &[Option<u64>]) -> usize {
     ids.dedup();
     ids.len()
 }
+
+#[test]
+fn two_players_edit_the_same_sides_and_see_the_tube_join_and_leave() {
+    use crate::headless::{Conditions, test_multiplayer_over};
+    use bevy::{ecs::system::RunSystemOnce, ui::UiGlobalTransform};
+    use defaria_client::{
+        machine_screen::sides::{SideButton, SideScreen},
+        ui::Prominent,
+    };
+    use defaria_core::{
+        content::{Content, PortRole, block},
+        hotbar::{ActiveSlot, Hotbar},
+        machine::sides::Side,
+        world::Voxels,
+    };
+    let mut game = test_multiplayer_over(
+        2,
+        Conditions {
+            delay: 2,
+            loss: 0.0,
+        },
+    );
+    game.settle();
+    let pos = IVec3::new(64, 70, 89);
+    let world = game.server.world_mut();
+    let wrench = world
+        .resource::<Content>()
+        .default_item("fixture:wrench")
+        .unwrap();
+    let kind = world.resource::<Content>().network("fixture:item").unwrap();
+    for (mut hotbar, active) in world.query::<(&mut Hotbar, &ActiveSlot)>().iter_mut(world) {
+        hotbar.assign(active.0, Some(wrench));
+    }
+    world
+        .run_system_once(move |mut voxels: Voxels| {
+            voxels.set(pos, block("crate"));
+            voxels.set(pos + IVec3::X, block("tube"));
+        })
+        .unwrap();
+    let open = |app: &mut App| {
+        app.world_mut()
+            .query::<&SideScreen>()
+            .iter(app.world())
+            .count()
+    };
+    for i in 0..2 {
+        game.run(i,"camera 64.5 70.5 92.5 0 0\nwait 15\nhold MouseLeft 1\nwait 3\npress ShiftLeft\nhold MouseRight 1\nrelease ShiftLeft\nwait 14");
+        assert_eq!(open(&mut game.clients[i]), 1);
+    }
+    let button = |app: &mut App, change: Option<Side>| {
+        let world = app.world_mut();
+        let mut buttons = world.query::<(&SideButton, &UiGlobalTransform, Has<Prominent>)>();
+        let (_, at, on) = buttons.iter(world).find(|(b, _, _)| b.0 == change).unwrap();
+        (at.translation, on)
+    };
+    let side = Some(Side {
+        kind,
+        face: Direction::East,
+        source: Some((Direction::Up, PortRole::Input)),
+    });
+    for (who, change, joined) in [(0, side, true), (1, None, false)] {
+        let (at, _) = button(&mut game.clients[who], change);
+        game.run(
+            who,
+            &format!(
+                "cursor {} {}\nwait 2\nhold MouseLeft 1\nwait 14",
+                at.x, at.y
+            ),
+        );
+        for client in &mut game.clients {
+            assert_eq!(button(client, side).1, joined);
+            let arm = client
+                .world_mut()
+                .run_system_once(move |voxels: Voxels, content: Res<Content>| {
+                    content.joined(voxels.get(pos + IVec3::X).unwrap(), Direction::West)
+                })
+                .unwrap();
+            assert_eq!(arm, joined);
+        }
+    }
+    game.run(0, "hold Escape 1\nwait 6");
+    assert_eq!(open(&mut game.clients[0]), 0);
+    // A delayed or forged edit from a closed panel cannot change the
+    // machine, even while the other player still has it open.
+    game.clients[0]
+        .world_mut()
+        .write_message(defaria_client::net::ToServer(
+            defaria_core::net::ClientMessage::SetSide { pos, change: side },
+        ));
+    game.run(1, "wait 10");
+    assert!(!button(&mut game.clients[1], side).1);
+    game.server
+        .world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            voxels.set(pos, block("stone"));
+        })
+        .unwrap();
+    game.run(1, "wait 8");
+    assert_eq!(open(&mut game.clients[1]), 0);
+}

@@ -53,6 +53,7 @@ pub(super) type MachineParts = (
     Option<&'static mut Tanks>,
     Option<&'static mut Slots>,
     Option<&'static Ports>,
+    Option<&'static mut defaria_core::machine::sides::Sides>,
     Option<&'static mut MachineActive>,
     Option<&'static mut MachineStatus>,
 );

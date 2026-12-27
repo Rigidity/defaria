@@ -13,6 +13,7 @@
 pub mod looked_at;
 pub(crate) mod movement;
 pub(crate) mod replication;
+pub(crate) mod sides;
 
 pub use movement::PlayerInputs;
 
@@ -81,6 +82,7 @@ impl Plugin for ServerNetPlugin {
                         note_pauses,
                         take_uses.after(movement::move_by_inputs),
                     ),
+                    sides::apply,
                     close_screens,
                     pause_with_players,
                 )
@@ -100,6 +102,7 @@ impl Plugin for ServerNetPlugin {
                     replication::light_the_hands,
                     replication::send_entities,
                     send_machine_contents,
+                    sides::send,
                     send_status,
                     (send_blocked_hits, send_tool_heat).chain(),
                     send_block_effects,
@@ -187,6 +190,7 @@ pub struct Connection {
     /// The machine whose screen the client has open, and what it was last
     /// sent of it.
     machine: Option<(IVec3, MachineContents)>,
+    pub(crate) sides: Option<sides::OpenSides>,
     /// The ship whose screen the client has open (see `ship`).
     pub(crate) ship: Option<OpenShip>,
     /// When a ship may next be looked at for the client, in the server's
@@ -237,6 +241,7 @@ impl Connection {
             graves: None,
             told_unsaved: false,
             machine: None,
+            sides: None,
             ship: None,
             ship_due: 0.0,
             settled: None,
@@ -261,12 +266,16 @@ impl Connection {
     /// opens in its place.
     pub(crate) fn close_machine(&mut self) {
         self.machine = None;
+        self.sides = None;
     }
 
     /// Closes whichever screen the client has open, if any, as its player
     /// leaves for another planet.
     pub(crate) fn close_screen(&mut self) {
-        if self.machine.take().is_some() || self.ship.take().is_some() {
+        if self.machine.take().is_some()
+            || self.ship.take().is_some()
+            || self.sides.take().is_some()
+        {
             self.send(ServerMessage::CloseScreen);
         }
     }
@@ -651,6 +660,13 @@ fn close_screens(mut connections: Query<&mut Connection>) {
         {
             connection.machine = None;
         }
+        if connection
+            .sides
+            .as_ref()
+            .is_some_and(|open| closed.contains(&open.pos))
+        {
+            connection.sides = None;
+        }
         if (connection.ship.as_ref()).is_some_and(|open| closed.contains(&open.pos)) {
             connection.ship = None;
         }
@@ -693,8 +709,10 @@ fn open_machine_screens(
             continue;
         }
         connection.ship = None;
+        connection.sides = None;
         connection.machine = Some((hit.block, MachineContents::default()));
         connection.send(ServerMessage::OpenScreen {
+            side: None,
             pos: hit.block,
             state,
         });

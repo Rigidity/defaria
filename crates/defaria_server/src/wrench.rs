@@ -20,18 +20,22 @@
 //! plugin adds), which `connections` reads, so the connection properties, the arms drawn and
 //! the networks all follow. A wrench places nothing. Its use comes first
 //! ([`UseStep::Wrench`]): with a wrench in hand, right click on any block
-//! is the wrench's, so it never opens a machine's screen.
+//! is the wrench's. Sneaking on a machine with item or fluid ports opens
+//! its side settings instead of toggling the adjacent connection.
 
 use bevy::prelude::*;
 
 use crate::{
     block_entity::{BlockEntities, RegisterBlockEntityPart},
     connections::{Blocked, BlockedFaces},
+    server::{Connection, sides::OpenSides},
 };
 use defaria_core::{
     block_edit::{Hit, ray_box, target_at},
     content::{Content, Direction, ItemAction, Target},
     hotbar::{ActiveSlot, Hotbar},
+    net::ServerMessage,
+    player::Eyes,
     use_action::{UseAction, UseStep},
     world::Voxels,
 };
@@ -46,7 +50,7 @@ impl Plugin for WrenchPlugin {
 }
 
 /// Whether `item`, in the hand, is a wrench.
-fn is_wrench(content: &Content, hotbar: &Hotbar, active: ActiveSlot) -> bool {
+pub(crate) fn is_wrench(content: &Content, hotbar: &Hotbar, active: ActiveSlot) -> bool {
     hotbar
         .item(active)
         .and_then(|item| content.item_state(item))
@@ -119,13 +123,18 @@ fn wrench_target(
 /// hand, whether it turns a face or not.
 fn use_wrench(
     mut commands: Commands,
-    mut players: Query<(&mut UseAction, &Hotbar, &ActiveSlot)>,
+    mut players: Query<(
+        &mut UseAction,
+        &Hotbar,
+        &ActiveSlot,
+        Option<(&mut Connection, Eyes)>,
+    )>,
     content: Res<Content>,
     voxels: Voxels,
     index: Res<BlockEntities>,
     blocked: Blocked,
 ) {
-    for (mut action, hotbar, active) in &mut players {
+    for (mut action, hotbar, active, player) in &mut players {
         let Some(using) = action.pending() else {
             continue;
         };
@@ -136,6 +145,38 @@ fn use_wrench(
             continue;
         };
         action.claim();
+        if using.sneak
+            && let Some(state) = voxels.get(hit.block)
+            && content
+                .machine(state)
+                .is_some_and(|m| m.side_kinds().next().is_some())
+        {
+            if let Some((mut connection, eyes)) = player
+                && let Some(entity) = index.get(hit.block)
+                && let Some(target) =
+                    defaria_core::block_edit::crosshair_target(&eyes.transform(), &content, &voxels)
+                && target.block == hit.block
+                && let Some(side) = Direction::from_normal(target.normal)
+                && !connection
+                    .sides
+                    .as_ref()
+                    .is_some_and(|open| open.entity == entity)
+            {
+                connection.close_machine();
+                connection.ship = None;
+                connection.sides = Some(OpenSides {
+                    pos: hit.block,
+                    entity,
+                    last: None,
+                });
+                connection.send(ServerMessage::OpenScreen {
+                    pos: hit.block,
+                    state,
+                    side: Some(side),
+                });
+            }
+            continue;
+        }
         let ray = Ray3d::new(using.eyes.translation, using.eyes.forward());
         let at = |pos| blocked.at(pos);
         let Some((pos, side)) = wrench_target(&content, &voxels, at, ray, hit) else {

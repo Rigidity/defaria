@@ -16,6 +16,7 @@ use crate::{
     network::{NetworkId, Networks, Port},
 };
 use defaria_core::block_entity::{BlockEntityPart, Value};
+use defaria_core::machine::sides::Sides;
 use defaria_core::{
     content::{BlockState, Content, Direction, ItemFilter, Machine, PortRole},
     world::{Chunk, ChunkCoord, ChunkMap},
@@ -82,11 +83,12 @@ impl MachinePorts {
 
     /// Builds the index from the networks, the world and the block
     /// entities.
-    pub fn build(
+    fn build<'a>(
         networks: &Networks,
         content: &Content,
         world: impl Fn(IVec3) -> Option<BlockState>,
         entity: impl Fn(IVec3) -> Option<Entity>,
+        settings: impl Fn(Entity) -> Option<&'a Sides>,
     ) -> Self {
         let mut by_network = HashMap::new();
         for (id, network) in networks.iter() {
@@ -96,7 +98,11 @@ impl MachinePorts {
                 .filter_map(|port| {
                     let state = world(port.pos)?;
                     let machine = content.machine(state)?;
-                    let found = machine.port(network.kind(), port.face)?;
+                    let entity = entity(port.pos);
+                    let found = match entity.and_then(&settings) {
+                        Some(sides) => sides.port(machine, network.kind(), port.face)?,
+                        None => *machine.port(network.kind(), port.face)?,
+                    };
                     Some(MachinePortRef {
                         pos: port.pos,
                         face: port.face,
@@ -105,7 +111,7 @@ impl MachinePorts {
                         slots: found.slots,
                         filter: found.filter,
                         state,
-                        entity: entity(port.pos),
+                        entity,
                     })
                 })
                 .collect();
@@ -130,20 +136,33 @@ pub(crate) fn index_ports(
     chunks: Query<&Chunk>,
     mut index: ResMut<MachinePorts>,
     mut machines: Query<(&BlockEntity, &mut Ports)>,
+    settings: Query<&Sides>,
+    changed: Query<(Entity, &BlockEntity, &Sides), Changed<Sides>>,
 ) {
     let turned = machines.iter_mut().any(|(_, ports)| ports.is_changed());
-    if !networks.is_changed() && !entities.is_changed() && !turned {
+    if !networks.is_changed() && !entities.is_changed() && !turned && changed.is_empty() {
         return;
     }
     let world = |pos: IVec3| -> Option<BlockState> {
         let (coord, local) = ChunkCoord::split(pos);
         Some(chunks.get(map.get(coord)?).ok()?.at(local))
     };
+    for (entity, block, sides) in &changed {
+        if let Some(machine) = world(block.pos).and_then(|state| content.machine(state))
+            && let Ok((_, mut ports)) = machines.get_mut(entity)
+        {
+            ports.follow(machine, &content, Some(sides));
+        }
+    }
     // (Most block entities that come and go, as chunks load, are on no
     // network: only a real change marks the index changed.)
-    index.set_if_neq(MachinePorts::build(&networks, &content, world, |pos| {
-        entities.get(pos)
-    }));
+    index.set_if_neq(MachinePorts::build(
+        &networks,
+        &content,
+        world,
+        |pos| entities.get(pos),
+        |entity| settings.get(entity).ok(),
+    ));
     for (entity, mut ports) in &mut machines {
         let networks_now: Vec<Option<NetworkId>> = ports
             .0
@@ -198,10 +217,12 @@ pub struct PortLink {
 }
 
 impl Ports {
-    fn of(machine: &Machine, content: &Content) -> Self {
+    fn of(machine: &Machine, content: &Content, sides: Option<&Sides>) -> Self {
+        let ports = sides.map(|s| s.ports(machine));
         Self(
-            machine
-                .ports
+            ports
+                .as_ref()
+                .unwrap_or(&machine.ports)
                 .iter()
                 .map(|port| PortLink {
                     face: port.face,
@@ -217,8 +238,8 @@ impl Ports {
 
     /// Takes the faces and roles of `machine`, keeping each port's network
     /// where its face and kind are the same.
-    pub fn follow(&mut self, machine: &Machine, content: &Content) {
-        let mut new = Self::of(machine, content);
+    pub fn follow(&mut self, machine: &Machine, content: &Content, sides: Option<&Sides>) {
+        let mut new = Self::of(machine, content, sides);
         for link in &mut new.0 {
             link.network = self
                 .0
@@ -243,7 +264,7 @@ impl BlockEntityPart for Ports {
 
     fn new(state: BlockState, content: &Content) -> Option<Self> {
         let machine = content.machine(state)?;
-        (!machine.ports.is_empty()).then(|| Self::of(machine, content))
+        (!machine.ports.is_empty()).then(|| Self::of(machine, content, None))
     }
 
     fn save(&self, _: &Content) -> Value {

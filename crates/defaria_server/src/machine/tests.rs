@@ -631,3 +631,115 @@ fn heavy_items_fit_alone_and_old_stacks_can_only_shrink() {
     assert_eq!(group.insert(&content, one), None);
     assert_eq!(group.slots[0], Some(ItemStack::new(stone, 50)));
 }
+
+#[test]
+fn wrench_settings_follow_the_machine_and_survive_a_restart() {
+    use Direction::*;
+    use defaria_core::machine::sides::Side;
+    let folder = temp_folder("machine-sides");
+    let kind = content().network("fixture:item").unwrap();
+    let pipe = content().network("fixture:fluid").unwrap();
+    let power = content().network("fixture:electric").unwrap();
+    let machine = content().machine(oven("north")).unwrap();
+    let input = Some((East, PortRole::Input));
+    {
+        let mut app = app(Some(&folder));
+        set(&mut app, POS, oven("north"));
+        edit::<Sides>(&mut app, POS, |s| {
+            let mut set = |kind, face, source| s.set(machine, Side { kind, face, source });
+            assert!(!set(power, South, None));
+            assert!(!set(kind, North, Some((East, PortRole::Output))));
+            assert!(!set(kind, North, Some((West, PortRole::Input))));
+            assert!(set(kind, East, None));
+            assert!(set(kind, North, input));
+            assert!(set(pipe, North, Some((West, PortRole::Input))));
+        });
+        set(&mut app, POS, oven("south"));
+        edit::<MachineActive>(&mut app, POS, |a| a.0 = true);
+        let ports = part::<Ports>(&app, POS).unwrap();
+        assert!(ports.get(South, "fixture:item").is_some());
+        assert!(ports.get(West, "fixture:item").is_none());
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+    }
+    let mut app = app(Some(&folder));
+    let ports = part::<Ports>(&app, POS).unwrap();
+    assert_eq!(ports.get(South, "fixture:item").unwrap().slots, Some(0));
+    assert_eq!(ports.get(South, "fixture:fluid").unwrap().tank, Some(0));
+    assert!(ports.get(North, "fixture:electric").is_some());
+    assert!(ports.get(West, "fixture:item").is_none());
+    set(&mut app, POS, state("fixture:crate", &[]));
+    assert_eq!(part::<Sides>(&app, POS), Some(Sides::default()));
+}
+
+#[test]
+fn a_new_side_joins_a_pipe_and_changes_role_without_replacing_the_pipe() {
+    use Direction::*;
+    use defaria_core::machine::sides::Side;
+    let mut app = app(None);
+    let kind = content().network("fixture:fluid").unwrap();
+    let tank = state("fixture:tank", &[]);
+    let machine = content().machine(tank).unwrap();
+    let pipe = POS + East.normal();
+    set(&mut app, POS, tank);
+    set(&mut app, pipe, state("fixture:pipe", &[]));
+    assert!(!content().joined(get(&mut app, pipe), West));
+    for role in [
+        Some(PortRole::Input),
+        Some(PortRole::Output),
+        Some(PortRole::Store),
+        None,
+    ] {
+        edit::<Sides>(&mut app, POS, |s| {
+            assert!(s.set(
+                machine,
+                Side {
+                    kind,
+                    face: East,
+                    source: role.map(|r| (Up, r))
+                }
+            ));
+        });
+        let id = app.world().resource::<Networks>().at(pipe).unwrap();
+        assert_eq!(content().joined(get(&mut app, pipe), West), role.is_some());
+        let ports = app.world().resource::<MachinePorts>().on(id);
+        assert_eq!(ports.first().map(|p| p.role), role);
+        assert_eq!(
+            part::<Ports>(&app, POS)
+                .unwrap()
+                .get(East, "fixture:fluid")
+                .map(|p| p.role),
+            role
+        );
+    }
+    assert_eq!(part::<Sides>(&app, POS), Some(Sides::default()));
+}
+
+#[test]
+fn wrench_settings_do_not_reopen_a_blocked_pipe() {
+    use crate::connections::BlockedFaces;
+    use defaria_core::machine::sides::Side;
+    let mut app = app(None);
+    let tank = state("fixture:tank", &[]);
+    let pipe = POS + IVec3::X;
+    set(&mut app, POS, tank);
+    set(&mut app, pipe, state("fixture:pipe", &[]));
+    let entity = app.world().resource::<BlockEntities>().get(pipe).unwrap();
+    let mut blocked = BlockedFaces::default();
+    blocked.toggle(Direction::West);
+    app.world_mut().entity_mut(entity).insert(blocked);
+    edit::<Sides>(&mut app, POS, |s| {
+        assert!(s.set(
+            content().machine(tank).unwrap(),
+            Side {
+                kind: content().network("fixture:fluid").unwrap(),
+                face: Direction::East,
+                source: Some((Direction::Up, PortRole::Input)),
+            }
+        ));
+    });
+    assert!(!content().joined(get(&mut app, pipe), Direction::West));
+    app.world_mut().entity_mut(entity).remove::<BlockedFaces>();
+    app.update();
+    assert!(content().joined(get(&mut app, pipe), Direction::West));
+}

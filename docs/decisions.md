@@ -3,6 +3,20 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Wrench settings reuse the ports a machine declares (2026-12-27)
+
+A side can use an existing item or fluid port, keeping its filter and
+destination. Restricting a storage port to one direction is safe. Adding
+an output to an input-only machine would let a tube take what the mod
+never offered. The panel uses the network, tank and group names from the
+mod. As on the machine screen, the shared control labels and layout are
+in the client until the UI has a translation catalogue and layout data.
+
+The saved source is a face on that kind of network. If a mod repurposes
+that face, its new definition applies to copies too. If mods need to
+rearrange ports while keeping individual settings tied to the same
+filter, give ports stable names.
+
 ## The profiler names areas by where systems are, in Rust (2026-12-26)
 
 **Context.** The frame profiler says what a slow frame went on in words a

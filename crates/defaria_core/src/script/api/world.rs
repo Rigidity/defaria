@@ -84,6 +84,8 @@ pub enum Op {
     Status,
     SetStatus,
     Ports,
+    SetPort,
+    ResetPorts,
     TankNames,
     SlotNames,
     Energy,
@@ -100,7 +102,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 50] = [
+    const ALL: [Op; 52] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
@@ -138,6 +140,8 @@ impl Op {
         Op::Status,
         Op::SetStatus,
         Op::Ports,
+        Op::SetPort,
+        Op::ResetPorts,
         Op::TankNames,
         Op::SlotNames,
         Op::Energy,

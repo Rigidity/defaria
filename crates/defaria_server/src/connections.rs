@@ -32,6 +32,7 @@ use crate::{
 use defaria_core::{
     block_entity::{BlockEntityPart, Value},
     content::{BlockState, Content, Direction},
+    machine::sides::Sides,
     mining::MiningSystems,
     world::{
         CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap, PropertiesUpdated, RemeshChunks, VoxelChanged,
@@ -52,6 +53,7 @@ impl Plugin for ConnectionsPlugin {
                 Update,
                 (
                     around_blocked,
+                    around_sides,
                     around_edits,
                     around_updates,
                     in_loaded_chunks,
@@ -187,6 +189,13 @@ fn around_updates(
     }
 }
 
+/// A changed machine can gain or lose an arm on any neighbour.
+fn around_sides(changed: Query<&BlockEntity, Changed<Sides>>, mut pending: ResMut<Unconnected>) {
+    for entity in &changed {
+        pending.around(entity.pos);
+    }
+}
+
 /// Each conduit whose blocked faces changed, or that's new with some
 /// blocked (loaded from the save), and the six around it.
 fn around_blocked(
@@ -284,6 +293,7 @@ fn connect(
     content: Res<Content>,
     mut pending: ResMut<Unconnected>,
     blocked: Blocked,
+    settings: Query<&Sides>,
     mut voxels: Voxels,
 ) {
     for pos in pending.0.drain() {
@@ -294,10 +304,24 @@ fn connect(
             continue;
         }
         let own = blocked.at(pos);
-        let joined = content.connected_unless(
+        let joined = content.connected_with_ports(
             state,
             |side| own.has(side) || blocked.at(pos + side.normal()).has(side.opposite()),
             |side| voxels.get(pos + side.normal()),
+            |side, next, kind| {
+                let Some(machine) = content.machine(next) else {
+                    return false;
+                };
+                let sides = blocked
+                    .index
+                    .as_ref()
+                    .and_then(|i| i.get(pos + side.normal()))
+                    .and_then(|e| settings.get(e).ok());
+                sides.map_or_else(
+                    || machine.port(kind, side.opposite()).is_some(),
+                    |s| s.port(machine, kind, side.opposite()).is_some(),
+                )
+            },
         );
         voxels.update(pos, joined);
     }

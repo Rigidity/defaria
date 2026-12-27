@@ -75,6 +75,7 @@ fn open_ship_screens(
             last: None,
         });
         connection.send(ServerMessage::OpenScreen {
+            side: None,
             pos: hit.block,
             state,
         });

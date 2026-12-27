@@ -87,6 +87,8 @@ pub struct LookedAtPanel {
     /// server said of it.
     #[reflect(ignore)]
     from: Option<(Seen, Option<LookedAt>)>,
+    #[reflect(ignore)]
+    wrench: bool,
     /// How tall the notices above it were then.
     #[reflect(ignore)]
     notices: f32,
@@ -217,7 +219,11 @@ fn show(
     panel: Single<(Entity, &mut LookedAtPanel)>,
     notices: Query<&ComputedNode, With<Notices>>,
 ) {
-    let on = settings.is_none_or(|settings| settings.0.show_looked_at) && playing(screens);
+    let mut wrench = false;
+    let on = settings
+        .as_ref()
+        .is_none_or(|settings| settings.0.show_looked_at)
+        && playing(screens);
     let seen = player.filter(|_| on).and_then(|player| {
         let (eyes, hotbar, active) = player.into_inner();
         let item = targeted.0.and_then(|item| replicas.get(item).ok());
@@ -225,6 +231,11 @@ fn show(
             return Some(Seen::Item(item));
         }
         let held = hotbar.zip(active).and_then(|(h, active)| h.item(*active));
+        wrench = held
+            .and_then(|id| content.item_state(id))
+            .is_some_and(|info| {
+                content.items[info.item].action == Some(defaria_core::content::ItemAction::Wrench)
+            });
         seen(&content, &voxels, &eyes.transform(), held)
     });
     let (root, mut panel) = panel.into_inner();
@@ -248,6 +259,8 @@ fn show(
         .map(|node| node.size().y * node.inverse_scale_factor())
         .sum();
     if panel.from == from
+        && panel.wrench == wrench
+        && !settings.as_ref().is_some_and(|s| s.is_changed())
         && panel.notices == notices
         && !content.is_changed()
         && !theme.is_changed()
@@ -256,6 +269,27 @@ fn show(
     }
     let shows = from.as_ref().map(|(seen, of)| {
         let mut shows = panel_for(&content, &theme, *seen, of.as_ref());
+        if wrench
+            && let Seen::Block(_, state) = seen
+            && content
+                .machine(*state)
+                .is_some_and(|m| m.side_kinds().next().is_some())
+        {
+            use defaria_core::settings::Action;
+            let key = |action: Action| {
+                settings
+                    .as_ref()
+                    .map_or_else(|| action.default_binding(), |s| s.0.bindings.get(action))
+                    .label()
+            };
+            shows.lines.insert(
+                0,
+                Line::Number(
+                    "Set sides".into(),
+                    format!("{} + {}", key(Action::Sneak), key(Action::Use)),
+                ),
+            );
+        }
         let fit = how_many_fit(&theme, &shows, tallest(notices));
         shows.lines.truncate(fit);
         shows
@@ -263,6 +297,7 @@ fn show(
     let most = tallest(notices) + theme.lines(1);
     draw(&mut commands, &theme, root, shows.as_ref(), most);
     *panel = LookedAtPanel {
+        wrench,
         shows,
         from,
         notices,

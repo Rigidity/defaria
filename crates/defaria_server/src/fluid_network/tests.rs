@@ -1786,3 +1786,57 @@ fn a_gauge_shows_the_tank_it_names() {
         content.block_state("test:vat", &[("fill", "1")]).unwrap()
     );
 }
+
+#[test]
+fn tanks_can_send_and_take_by_side_without_losing_water() {
+    use defaria_core::machine::sides::{Side, Sides};
+    let mut app = app(None);
+    let a = IVec3::new(3, 50, -5);
+    let b = a + 2 * IVec3::X;
+    let tank = block("fixture:tank");
+    let machine = fixture().machine(tank).unwrap();
+    let kind = fixture().network("fixture:fluid").unwrap();
+    set(
+        &mut app,
+        &[(a, tank), (b, tank), (a + IVec3::X, block("fixture:pipe"))],
+    );
+    edit_tank(&mut app, a, |t| {
+        assert_eq!(t.fill(WATER, 1000), 1000);
+    });
+    let change = |app: &mut App, pos, face, role| {
+        let e = app.world().resource::<BlockEntities>().get(pos).unwrap();
+        let mut sides = app.world_mut().get_mut::<Sides>(e).unwrap();
+        assert!(sides.set(
+            machine,
+            Side {
+                kind,
+                face,
+                source: Some((Direction::Up, role))
+            }
+        ));
+    };
+    change(&mut app, a, Direction::East, PortRole::Input);
+    change(&mut app, b, Direction::West, PortRole::Input);
+    run(&mut app, 1.0);
+    assert_eq!(tanks_at(&app, a).total(WATER), 1000);
+    change(&mut app, a, Direction::East, PortRole::Output);
+    run(&mut app, 5.0);
+    assert_eq!(tanks_at(&app, b).total(WATER), 1000);
+    assert_eq!(sum(totals(&mut app)), 1000);
+
+    // Loop the pipe up to a second face of b. Its inlet must not hide
+    // the outlet on that same network as we reverse the flow.
+    change(&mut app, a, Direction::East, PortRole::Input);
+    change(&mut app, b, Direction::Up, PortRole::Input);
+    set(
+        &mut app,
+        &[
+            (b + IVec3::Y, block("fixture:pipe")),
+            (b + IVec3::Y - IVec3::X, block("fixture:pipe")),
+        ],
+    );
+    change(&mut app, b, Direction::West, PortRole::Output);
+    run(&mut app, 5.0);
+    assert_eq!(tanks_at(&app, a).total(WATER), 1000);
+    assert_eq!(sum(totals(&mut app)), 1000);
+}

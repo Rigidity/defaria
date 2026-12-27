@@ -8,6 +8,7 @@
 
 pub mod exchange;
 mod parts;
+pub mod sides;
 
 pub use parts::{
     Burning, EnergyBuffer, MAX_STATUS, MachineActive, MachineStatus, PausedFire, SLOT_SIZE,

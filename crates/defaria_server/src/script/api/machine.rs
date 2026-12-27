@@ -22,7 +22,11 @@ use super::{
 };
 use crate::fluid_network::world::{pour, take};
 use defaria_core::{
-    machine::{MachineStatus, SlotGroup, Tank},
+    content::PortRole,
+    machine::{
+        MachineStatus, SlotGroup, Tank,
+        sides::{Side, Sides},
+    },
     script::api::{
         Located, Op, add_block_fields, add_block_methods, current_serial, face_named, handle_pos,
         position, world_op,
@@ -170,6 +174,11 @@ impl UserData for MachineRef {
 
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         add_block_methods(methods);
+        methods.add_method(
+            "set_port",
+            |lua, m, args: (String, String, String, Option<String>)| m.op(lua, Op::SetPort, args),
+        );
+        methods.add_method("reset_ports", |lua, m, ()| m.op(lua, Op::ResetPorts, ()));
         methods.add_method("set_active", |lua, m, on: bool| {
             m.op(lua, Op::SetActive, on)
         });
@@ -352,7 +361,8 @@ impl Call<'_, '_, '_> {
             .ok_or_else(|| mlua::Error::runtime("the machine isn't there any more"))?;
         let mut args = args.into_iter();
         let mut arg = move || args.next().unwrap_or(Value::Nil);
-        let Ok((energy, tanks, slots, ports, active, status)) = self.machines.get_mut(entity)
+        let Ok((energy, tanks, slots, ports, sides, active, status)) =
+            self.machines.get_mut(entity)
         else {
             return Err(mlua::Error::runtime("the machine isn't there any more"));
         };
@@ -381,6 +391,61 @@ impl Call<'_, '_, '_> {
                 let text: Option<String> = lua.unpack(arg())?;
                 let new = MachineStatus::of(text.as_deref().unwrap_or_default());
                 Value::Boolean(status.is_some_and(|mut status| status.set_if_neq(new)))
+            }
+            Op::ResetPorts => {
+                Value::Boolean(sides.is_some_and(|mut s| s.set_if_neq(Sides::default())))
+            }
+            Op::SetPort => {
+                let Some(mut sides) = sides else {
+                    return Ok(Value::Boolean(false));
+                };
+                let Some(machine) = self
+                    .voxels
+                    .get(pos)
+                    .and_then(|state| content.machine(state))
+                else {
+                    return Ok(Value::Boolean(false));
+                };
+                let kind: String = lua.unpack(arg())?;
+                let Some(kind) = content.network(&kind) else {
+                    return Ok(Value::Boolean(false));
+                };
+                let face = machine.local_face(face_named(&lua.unpack::<String>(arg())?)?);
+                let name: String = lua.unpack(arg())?;
+                let source = if name == "off" {
+                    None
+                } else {
+                    let Some(role) = [PortRole::Input, PortRole::Output, PortRole::Store]
+                        .into_iter()
+                        .find(|r| r.name() == name)
+                    else {
+                        return Err(mlua::Error::runtime(
+                            "a port role is input, output, store or off",
+                        ));
+                    };
+                    let route = if let Some(from) = lua.unpack::<Option<String>>(arg())? {
+                        let Some(source) = machine.source(kind, face_named(&from)?) else {
+                            return Ok(Value::Boolean(false));
+                        };
+                        (source, role)
+                    } else {
+                        let mut matches = machine.routes(kind).into_iter().filter(|r| r.1 == role);
+                        let Some(route) = matches.next() else {
+                            return Ok(Value::Boolean(false));
+                        };
+                        if matches.next().is_some() {
+                            return Err(mlua::Error::runtime(
+                                "name the original face to choose between ports",
+                            ));
+                        }
+                        route
+                    };
+                    Some(route)
+                };
+                let mut next = sides.clone();
+                Value::Boolean(
+                    next.set(machine, Side { kind, face, source }) && sides.set_if_neq(next),
+                )
             }
             Op::Ports => {
                 let list = lua.create_table()?;

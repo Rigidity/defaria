@@ -32,7 +32,7 @@ use crate::{
 };
 use defaria_core::{
     content::{BlockState, Content, FULL_FLUID, PortRole, Solver},
-    machine::Tanks,
+    machine::{Tanks, sides::Sides},
 };
 
 /// How much fluid each network moved over the last second.
@@ -281,6 +281,7 @@ pub(super) fn run_networks(
     limits: Res<NetworkLimits>,
     mut moved: ResMut<FluidMoved>,
     mut turns: Local<HashMap<NetworkId, usize>>,
+    settings: Query<&Sides>,
     mut machines: Query<&mut Tanks, Without<crate::simulation::Frozen>>,
 ) {
     if networks.is_changed() {
@@ -309,7 +310,19 @@ pub(super) fn run_networks(
             let (Some(entity), Some(tank)) = (port.entity, port.tank) else {
                 continue;
             };
-            if !seen.iter().any(|&(e, t, _)| e == entity && t == tank) {
+            if let Some((_, _, role)) = seen.iter_mut().find(|(e, t, _)| *e == entity && *t == tank)
+            {
+                // In and Out on the same line act as one store. This
+                // keeps the tank from feeding itself or one face masking
+                // the other. Keep the old first-face rule on untouched layouts.
+                if *role != port.role
+                    && settings
+                        .get(entity)
+                        .is_ok_and(|s| s.customizes(network.kind()))
+                {
+                    *role = PortRole::Store;
+                }
+            } else {
                 seen.push((entity, tank, port.role));
             }
         }
