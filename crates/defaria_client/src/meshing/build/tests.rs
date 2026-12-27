@@ -1799,6 +1799,8 @@ fn loose_stones_take_light_above_opaque_fluid() {
                     [0; 4]
                 };
                 assert_eq!(vertex.light, expected, "{p}");
+                // Even a light inside this voxel must not reach a buried top.
+                assert!((gaps - Vec2::splat(height)).abs().max_element() < 0.0001);
                 assert_eq!(
                     vertex.openings & packed::ABOVE != 0,
                     height >= 0.0,

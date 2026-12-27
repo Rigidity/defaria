@@ -586,6 +586,23 @@ fn a_pool_wall_tracks_a_window_two_voxels_away() {
     for state in [block("lamp"), block("stone")] {
         let before = mesh_of(&app, coord).unwrap();
         set_voxel(&mut app, lamp, state);
-        assert_ne!(mesh_of(&app, coord), Some(before));
+        let after = mesh_of(&app, coord).unwrap();
+        assert_ne!(after, before);
+        let mesh = app.world().resource::<Assets<Mesh>>().get(after).unwrap();
+        let Some(bevy::mesh::VertexAttributeValues::Uint32x4(words)) =
+            mesh.attribute(ATTRIBUTE_PACKED)
+        else {
+            panic!("missing packed vertices");
+        };
+        let local = ChunkCoord::split(wall).1.as_uvec3();
+        let mut seen = 0;
+        for v in words.iter().copied().map(packed::Vertex::unpack) {
+            // The only outer face exposed to the window.
+            if v.voxel == local && v.lit_from_front {
+                assert_eq!(v.light[1] > 0, state == block("lamp"));
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 4);
     }
 }

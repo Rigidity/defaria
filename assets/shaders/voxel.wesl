@@ -442,7 +442,9 @@ fn dynamic_light(position: vec3<f32>, normal: vec3<f32>, voxel: vec3<i32>, sides
         if sides == 0u {
             around = detour(i, light.origin.xyz, voxel, front, normal);
         } else {
-            // A held light may reach any of the openings around the film.
+            // A light above the film can be inside the voxel itself
+            // (which blocks its spread), or reach it through an opening.
+            around = detour_at(i, light.origin.xyz, voxel);
             for (var side = 0u; side < 5u; side = side + 1u) {
                 if (sides & (1u << side)) != 0u {
                     around = min(around, detour_at(i, light.origin.xyz, voxel + SIDES[side]));

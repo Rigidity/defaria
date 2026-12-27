@@ -645,6 +645,7 @@ mod tests {
             "let sides = select(openings, 0u, wrapped);",
             "flags | (pieces << PIECES_SHIFT) | (sides << SIDES_SHIFT)",
             "dynamic_light(in.world_position, normal, in.lit_voxel, in.face.y >> SIDES_SHIFT)",
+            "around = detour_at(i, light.origin.xyz, voxel);",
             "if (sides & (1u << side)) != 0u {",
             "around = min(around, detour_at(i, light.origin.xyz, voxel + SIDES[side]));",
             "out.flow = vec3<f32>(vertex.flow, local.x + local.z - 1.0);",

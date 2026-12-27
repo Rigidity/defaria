@@ -75,6 +75,13 @@ wait 8
 screenshot target/scenarios/oil-light/held-moving.png
 wait 1
 player-light off
+# Below the chunk boundary but still above the film. Light cannot
+# spread out of this voxel, but should reach its own exposed stones.
+light 31.5 111.75 31.5 15 13 9
+wait 12
+screenshot target/scenarios/oil-light/inside.png
+wait 1
+light off
 time set noon
 # Oil falls from a ledge onto one end of the pool.
 fill 27 112 27 37 115 30 stone

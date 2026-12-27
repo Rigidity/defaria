@@ -1032,11 +1032,11 @@ impl Neighborhood {
             }
             Some(s)
         });
-        let exposure = surface.and_then(|s| s.exposure(face));
+        let exposure = surface.map(|s| s.exposure(face));
         for (corner, vertex) in face.vertices.iter().enumerate() {
             corners[corner] = if let Some(exposure) = &exposure {
                 let local = vertex.pos - (front - pos).as_vec3();
-                let mut lit = if exposure.light.emission == [0; 3] {
+                let mut lit = if exposure.light.openings != 0 && exposure.light.emission == [0; 3] {
                     CornerShading::default()
                 } else {
                     CornerShading::from_light(Light::new(0, exposure.light.emission), 1, OPEN)
@@ -1051,8 +1051,6 @@ impl Neighborhood {
                     }
                 }
                 lit
-            } else if surface.is_some() {
-                CornerShading::from_light(self.light(pos), 1, OPEN)
             } else if axis_aligned {
                 self.shade_corner(content, front, normal, vertex.pos, opaque)
             } else {
@@ -1406,10 +1404,7 @@ struct Exposure {
 }
 
 impl BlockSurface {
-    fn exposure(self, face: &BakedFace) -> Option<Exposure> {
-        if self.light.openings == 0 && self.light.emission == [0; 3] {
-            return None;
-        }
+    fn exposure(self, face: &BakedFace) -> Exposure {
         // The fluid box's top splits along x + z = 1. Extend each
         // triangle's plane over the whole face: signed height over a
         // plane interpolates exactly, even across a different diagonal.
@@ -1423,10 +1418,16 @@ impl BlockSurface {
             *h = Vec2::new(y - near, y - far);
             buried &= y < a.min(b).min(c).min(d);
         }
-        (!buried).then_some(Exposure {
-            light: self.light,
+        // Even a buried face needs the cutoff. A moving light may
+        // enter this very voxel without reaching any of its neighbours.
+        Exposure {
+            light: if buried {
+                SurfaceLight::default()
+            } else {
+                self.light
+            },
             heights,
-        })
+        }
     }
 }
 
