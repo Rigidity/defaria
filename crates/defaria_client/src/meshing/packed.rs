@@ -167,14 +167,11 @@ pub const HEIGHT: Field = Field::new(3, 16, 16);
 /// on faces whose texture doesn't connect. In [`HEIGHT`]'s bits, which
 /// only [`WRAPPED`] faces use.
 pub const PIECES: Field = Field::new(3, 16, 12);
-/// On a block lit past opaque fluid, 0 for overhead light or a bit per
-/// opening beside it (in SIDES order). Two flags have other meanings on
-/// these faces: FLOWING marks the face, LIT_FROM_FRONT selects the plane.
+/// Openings around a block in opaque fluid, one bit per side in
+/// fluid_fall::SIDES order. The fifth (above) uses the fluid flow flag.
 pub const AIR_SIDES: Field = Field::new(3, 28, 4);
-pub const EXPOSED: Field = FLOWING;
-/// Whether a point has to be above both planes of the fluid's top to
-/// be lit, instead of either one. Only on EXPOSED faces.
-pub const BOTH_PLANES: Field = LIT_FROM_FRONT;
+pub const AIR_ABOVE: Field = FLOWING;
+pub const ABOVE: u8 = 1 << 4;
 /// A block's height in [`HEIGHT`]'s steps: 3 × 2¹¹, so thirds and
 /// powers of two divide it, with room for a fall's corners past it.
 pub const HEIGHT_STEPS: u32 = 3 << 11;
@@ -268,8 +265,7 @@ pub struct Vertex {
     pub place: Place,
     /// Any other face's connected pieces (see [`PIECES`]).
     pub pieces: u16,
-    pub air_sides: Option<u8>,
-    pub both_planes: bool,
+    pub openings: u8,
     /// Its corner's sky, red, green and blue light, 255 at level 15.
     pub light: [u8; 4],
     /// The face's light twist, per channel.
@@ -294,14 +290,12 @@ impl Vertex {
         CORNER.put(&mut words, self.corner as u32);
         BACK.put(&mut words, self.back as u32);
         WRAPPED.put(&mut words, self.wrapped as u32);
-        if let Some(sides) = self.air_sides {
-            debug_assert!(!self.wrapped && !self.lit_from_front);
-            EXPOSED.put(&mut words, 1);
-            BOTH_PLANES.put(&mut words, self.both_planes as u32);
-            AIR_SIDES.put(&mut words, sides as u32);
-        } else {
+        LIT_FROM_FRONT.put(&mut words, self.lit_from_front as u32);
+        if self.wrapped {
             FLOWING.put(&mut words, self.flowing as u32);
-            LIT_FROM_FRONT.put(&mut words, self.lit_from_front as u32);
+        } else {
+            AIR_ABOVE.put(&mut words, (self.openings >> 4) as u32);
+            AIR_SIDES.put(&mut words, (self.openings & (ABOVE - 1)) as u32);
         }
         FACE.put(&mut words, self.face as u32);
         if self.wrapped {
@@ -319,7 +313,6 @@ impl Vertex {
     /// As the shader unpacks it.
     pub fn unpack(words: [u32; 4]) -> Self {
         let wrapped = WRAPPED.get(&words) != 0;
-        let exposed = !wrapped && EXPOSED.get(&words) != 0;
         let height = if wrapped { HEIGHT.get(&words) } else { 0 };
         Self {
             voxel: UVec3::from_array(VOXEL.map(|field| field.get(&words))),
@@ -328,7 +321,7 @@ impl Vertex {
             back: BACK.get(&words) != 0,
             flowing: wrapped && FLOWING.get(&words) != 0,
             wrapped,
-            lit_from_front: !exposed && LIT_FROM_FRONT.get(&words) != 0,
+            lit_from_front: LIT_FROM_FRONT.get(&words) != 0,
             place: match height.checked_sub(HEIGHT_STEPS + 1) {
                 Some(place) => Place::At(place_of(place)),
                 None => Place::Height(height as f32 / HEIGHT_STEPS as f32),
@@ -338,8 +331,11 @@ impl Vertex {
             } else {
                 PIECES.get(&words) as u16
             },
-            air_sides: exposed.then(|| AIR_SIDES.get(&words) as u8),
-            both_planes: exposed && BOTH_PLANES.get(&words) != 0,
+            openings: if wrapped {
+                0
+            } else {
+                (AIR_SIDES.get(&words) | (AIR_ABOVE.get(&words) << 4)) as u8
+            },
             light: LIGHT.get(&words).to_le_bytes(),
             light_twist: LIGHT_TWIST.map(|field| field.get_signed(&words) as i16),
             ao: AO.get(&words) as u8,
@@ -410,8 +406,7 @@ mod tests {
                 lit_from_front: true,
                 place: Place::Height(1.0),
                 pieces: 0,
-                air_sides: None,
-                both_planes: false,
+                openings: 0,
                 light: [255, 0, 17, 254],
                 light_twist: [-510, 510, 0, -1],
                 ao: 3,
@@ -422,8 +417,7 @@ mod tests {
                 corner: 1,
                 face: 1234,
                 pieces: 0o4321,
-                air_sides: Some(15),
-                both_planes: true,
+                openings: 31,
                 light_twist: [511, -512, 7, 255],
                 ao: 1,
                 ao_twist: 6,

@@ -950,6 +950,21 @@ impl Neighborhood {
             return None;
         }
         let top = self.fluid_top(content, kind, pos);
+        Some(BlockSurface {
+            top,
+            openings: self.openings(content, pos, top, opaque),
+        })
+    }
+
+    /// The overhead cell can be a dark pocket even when a window
+    /// beside the film lets light in. Keep every opening for held lights.
+    fn openings(
+        &self,
+        content: &Content,
+        pos: IVec3,
+        top: FluidTop,
+        opaque: &impl Fn(IVec3) -> bool,
+    ) -> u8 {
         let state = content.state(self.block(pos));
         let open = |side: Direction| {
             let next = pos + side.normal();
@@ -959,22 +974,19 @@ impl Neighborhood {
                     .state(self.block(next))
                     .blocks_light(side.opposite())
         };
-        // Use the surface's light from above. Under a roof, any open
-        // side may admit light, including a torch that moves later.
-        let air = if open(Direction::Up) {
-            Some(0)
+        let mut mask = if open(Direction::Up) {
+            packed::ABOVE
         } else {
-            let mut sides = 0;
-            if !top.is_full() {
-                for (i, side) in SIDES.iter().enumerate() {
-                    if open(Direction::from_normal(*side).unwrap()) {
-                        sides |= 1 << i;
-                    }
+            0
+        };
+        if !top.is_full() {
+            for (i, side) in SIDES.iter().enumerate() {
+                if open(Direction::from_normal(*side).unwrap()) {
+                    mask |= 1 << i;
                 }
             }
-            (sides != 0).then_some(sides)
-        };
-        Some(BlockSurface { top, air })
+        }
+        mask
     }
 
     /// The light and ambient occlusion at a face's corners, packed for the
@@ -1000,27 +1012,35 @@ impl Neighborhood {
         // An inset face sees its own fluid. A side against the same
         // fluid sees the same surface along their shared edge. Faces on
         // the outside, including a full-height top, keep their usual light.
-        let surface = surface
-            .filter(|_| front == pos || normal.y == 0 && self.fluid(front) == self.fluid(pos));
+        let surface = surface.and_then(|mut s| {
+            if front != pos {
+                if normal.y != 0
+                    || self.fluid(front) != self.fluid(pos)
+                    || self.falls.get(&front).is_some_and(|fall| fall.falling)
+                {
+                    return None;
+                }
+                // The two cells share an edge height, but a slab may
+                // separate their air. Light its wall from outside.
+                s.openings = self.openings(content, front, s.top, opaque);
+            }
+            Some(s)
+        });
         let exposure = surface.and_then(|s| s.exposure(face));
         for (corner, vertex) in face.vertices.iter().enumerate() {
             corners[corner] = if let Some(exposure) = &exposure {
-                if exposure.sides == 0 {
-                    self.shade_corner(content, pos + IVec3::Y, IVec3::Y, vertex.pos, opaque)
-                } else {
-                    let mut lit = CornerShading::default();
-                    for (i, &side) in SIDES.iter().enumerate() {
-                        if exposure.sides & (1 << i) != 0 {
-                            let sample =
-                                self.shade_corner(content, pos + side, side, vertex.pos, opaque);
-                            for (level, other) in lit.light.iter_mut().zip(sample.light) {
-                                *level = (*level).max(other);
-                            }
-                            lit.occlusion = lit.occlusion.max(sample.occlusion);
+                let local = vertex.pos - (front - pos).as_vec3();
+                let mut lit = CornerShading::default();
+                for (i, side) in SIDES.into_iter().chain([IVec3::Y]).enumerate() {
+                    if exposure.openings & (1 << i) != 0 {
+                        let sample = self.shade_corner(content, front + side, side, local, opaque);
+                        for (level, other) in lit.light.iter_mut().zip(sample.light) {
+                            *level = (*level).max(other);
                         }
+                        lit.occlusion = lit.occlusion.max(sample.occlusion);
                     }
-                    lit
                 }
+                lit
             } else if surface.is_some() {
                 CornerShading::from_light(self.light(pos), 1, OPEN)
             } else if axis_aligned {
@@ -1045,7 +1065,7 @@ impl Neighborhood {
         FaceShading {
             light: corners.map(|c| u32::from_le_bytes(c.light)),
             occlusion: u32::from_le_bytes(corners.map(|c| c.occlusion)),
-            lit_from_front: surface.is_none() && axis_aligned && front != pos,
+            lit_from_front: axis_aligned && front != pos,
             exposure,
         }
     }
@@ -1295,8 +1315,7 @@ impl MeshBuilder {
                 lit_from_front: shading.lit_from_front,
                 place: surface.map_or(Place::default(), |surface| surface.places[index]),
                 pieces,
-                air_sides: shading.exposure.as_ref().map(|e| e.sides),
-                both_planes: shading.exposure.as_ref().is_some_and(|e| e.both),
+                openings: shading.exposure.as_ref().map_or(0, |e| e.openings),
                 light: light[index],
                 light_twist,
                 ao: occlusion[index],
@@ -1360,20 +1379,21 @@ const LEVEL_STEP: f32 = u8::MAX as f32 / MAX_LIGHT as f32;
 #[derive(Clone, Copy)]
 struct BlockSurface {
     top: FluidTop,
-    air: Option<u8>,
+    openings: u8,
 }
 
 /// What the shader needs to light the part of a face at or above the
 /// surface, even where the face crosses the diagonal of the fluid's top.
 struct Exposure {
-    sides: u8,
+    openings: u8,
     heights: [Vec2; 4],
-    both: bool,
 }
 
 impl BlockSurface {
     fn exposure(self, face: &BakedFace) -> Option<Exposure> {
-        let sides = self.air?;
+        if self.openings == 0 {
+            return None;
+        }
         // The fluid box's top splits along x + z = 1. Extend each
         // triangle's plane over the whole face: signed height over a
         // plane interpolates exactly, even across a different diagonal.
@@ -1387,11 +1407,9 @@ impl BlockSurface {
             *h = Vec2::new(y - near, y - far);
             buried &= y < a.min(b).min(c).min(d);
         }
-        // A valley is the higher of the two planes, a ridge the lower.
         (!buried).then_some(Exposure {
-            sides,
+            openings: self.openings,
             heights,
-            both: a + d > b + c,
         })
     }
 }
