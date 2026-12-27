@@ -24,7 +24,10 @@ impl Plugin for WeatherPlugin {
             .add_systems(OnExit(GameState::Playing), clear_up)
             .add_systems(
                 PreUpdate,
-                (hear_the_weather.after(ReceiveSystems), drift).chain(),
+                // The sky and its light use this frame's weather.
+                (hear_the_weather.after(ReceiveSystems), drift)
+                    .chain()
+                    .before(crate::sky::HearPlanet),
             );
     }
 }
@@ -38,19 +41,23 @@ pub struct Clouds {
     /// What's shown, easing toward `heard`: how much the sky is greyed,
     /// what's in it hidden and how much rain is drawn.
     pub rain: f32,
-    /// Whether the server has said, in this world: its first word is
-    /// shown at once, as the world was when the player came in.
+    /// Whether the server has said on this visit. Show the first weather
+    /// at once, then ease through changes on the same planet.
     pub told: bool,
 }
 
 fn hear_the_weather(mut messages: MessageReader<FromServer>, mut clouds: ResMut<Clouds>) {
     for message in messages.read() {
-        if let ServerMessage::Weather(rain) = message.0 {
-            clouds.heard = rain.clamp(0.0, 1.0);
-            if !clouds.told {
-                clouds.rain = clouds.heard;
-                clouds.told = true;
+        match message.0 {
+            ServerMessage::Planet { .. } => *clouds = default(),
+            ServerMessage::Weather(rain) => {
+                clouds.heard = rain.clamp(0.0, 1.0);
+                if !clouds.told {
+                    clouds.rain = clouds.heard;
+                    clouds.told = true;
+                }
             }
+            _ => {}
         }
     }
 }
@@ -130,5 +137,18 @@ mod tests {
             .write_message(FromServer(ServerMessage::Weather(0.8)));
         app.update();
         assert_eq!(app.world().resource::<Clouds>().rain, 0.8);
+
+        // The next planet can be announced a frame before its weather.
+        app.world_mut()
+            .write_message(FromServer(ServerMessage::Planet {
+                id: "fixture:pools".into(),
+                visit: 1,
+            }));
+        app.update();
+        assert_eq!(*app.world().resource::<Clouds>(), Clouds::default());
+        app.world_mut()
+            .write_message(FromServer(ServerMessage::Weather(0.5)));
+        app.update();
+        assert_eq!(app.world().resource::<Clouds>().rain, 0.5);
     }
 }

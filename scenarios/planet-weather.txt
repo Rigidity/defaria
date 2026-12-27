@@ -1,0 +1,28 @@
+# Take a storm at home to the dry shipyard and come back while it's
+# still raining. Each sky should show its own weather on arrival.
+# Run: cargo headless scenarios/planet-weather.txt --radius 6
+mods trial-mods
+wait 5
+time set noon
+weather rain 1 600
+wait 500
+inspect Clouds
+inspect LoadedLand
+planet ship:yard
+wait 5
+inspect Clouds
+inspect LoadedLand
+camera 84 32 92 0 -18
+wait 90
+screenshot target/scenarios/planet-weather/dry.png
+wait 1
+settle
+wait 500
+planet defaria:home
+wait 5
+inspect Clouds
+inspect LoadedLand
+camera 64 42 92 0 -12
+wait 90
+screenshot target/scenarios/planet-weather/rain.png
+wait 1

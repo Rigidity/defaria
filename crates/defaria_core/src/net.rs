@@ -335,13 +335,12 @@ pub enum ServerMessage {
     /// `visit` counts the planets the connection has been on, from 0, to
     /// tell this one's snapshots from the last one's.
     Planet { id: String, visit: u32 },
-    /// The chunks sent after this, until another says otherwise, are of
-    /// the planet of `visit`: sent before the first of them. `Planet`
-    /// can't say so, as it comes on another stream over the network, and
-    /// so before or after them.
+    /// Starts the chunks and loading reports of this visit, even if the
+    /// first chunks have to wait. `Planet` comes on another stream over
+    /// the network, so it can arrive before or after them.
     ChunksOf { visit: u32 },
     /// How hard it's raining (`weather::Weather::rain`, 0 for not at
-    /// all): sent as the client joins and whenever it changes.
+    /// all): sent after `Planet` on each visit and whenever it changes.
     Weather(f32),
     /// The player's crafting queue, first job first, when it changes
     /// (every network tick, while it's making something).

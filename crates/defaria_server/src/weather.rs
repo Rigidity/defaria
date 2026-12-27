@@ -9,7 +9,10 @@
 
 use bevy::prelude::*;
 
-use crate::{server::Connection, worldgen::TerrainSettings};
+use crate::{
+    server::{Connection, SendSystems},
+    worldgen::TerrainSettings,
+};
 use defaria_core::{
     content::{Climate, Content},
     day::WorldTime,
@@ -26,7 +29,8 @@ impl Plugin for WeatherPlugin {
         app.init_resource::<Weather>()
             .register_type::<Weather>()
             .add_systems(FixedUpdate, change_the_weather)
-            .add_systems(Last, send_weather);
+            // After day::send_planet, so the first weather belongs to it.
+            .add_systems(Last, send_weather.in_set(SendSystems));
     }
 }
 
