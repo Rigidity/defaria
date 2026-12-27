@@ -421,7 +421,7 @@ fn list_heading(theme: &UiTheme, name: &str) -> impl Bundle {
 }
 
 /// What an entry's slot shows.
-fn entry_slot(content: &Content, source: ListSource, stack: &ItemStack) -> ItemSlot {
+pub(super) fn entry_slot(content: &Content, source: ListSource, stack: &ItemStack) -> ItemSlot {
     ItemSlot {
         count: shown_count(source, stack),
         fluid: slot_fluid(content, stack),
