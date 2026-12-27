@@ -3,7 +3,7 @@
 //! player's pose and intents, which gameplay acts on as for any player;
 //! the server sends each client the chunks in its player's range and how
 //! they change, the player's own state, and the screen of the machine it
-//! uses.
+//! uses (a ship's is `ship`'s).
 //!
 //! The server owns everything: the client's chunks are copies, and the
 //! client only asks (to use, to break, to move items). Even its player's
@@ -21,6 +21,7 @@ use bevy::{platform::collections::HashSet, prelude::*};
 use crate::{
     block_entity::BlockEntities,
     mining::SwitchTools,
+    ship::OpenShip,
     streaming::{ChunkLoader, ChunkUnloaded, Chunks, loader_chunk},
     tool_heat::ToolHeated,
 };
@@ -186,6 +187,12 @@ pub struct Connection {
     /// The machine whose screen the client has open, and what it was last
     /// sent of it.
     machine: Option<(IVec3, MachineContents)>,
+    /// The ship whose screen the client has open (see `ship`).
+    pub(crate) ship: Option<OpenShip>,
+    /// When a ship may next be looked at for the client, in the server's
+    /// seconds: kept as screens close and open, or a client that did so
+    /// every frame would have one looked at every frame.
+    pub(crate) ship_due: f64,
     /// What the client was last told of whether everything around it is
     /// loaded (see [`ServerMessage::Settled`]).
     settled: Option<Option<IVec3>>,
@@ -230,6 +237,8 @@ impl Connection {
             graves: None,
             told_unsaved: false,
             machine: None,
+            ship: None,
+            ship_due: 0.0,
             settled: None,
             loaded: None,
             land_unknown: HashSet::new(),
@@ -246,6 +255,20 @@ impl Connection {
     /// Sends the client a message.
     pub fn send(&mut self, message: ServerMessage) {
         self.link.send(message);
+    }
+
+    /// Stops sending the machine whose screen was open: another screen
+    /// opens in its place.
+    pub(crate) fn close_machine(&mut self) {
+        self.machine = None;
+    }
+
+    /// Closes whichever screen the client has open, if any, as its player
+    /// leaves for another planet.
+    pub(crate) fn close_screen(&mut self) {
+        if self.machine.take().is_some() || self.ship.take().is_some() {
+            self.send(ServerMessage::CloseScreen);
+        }
     }
 
     /// What the client sent this frame, oldest first.
@@ -611,7 +634,7 @@ fn pause_with_players(
     }
 }
 
-/// A client that closed its machine screen isn't sent the machine any
+/// A client that closed its machine's (or ship's) screen isn't sent it any
 /// more (unless it's since opened another, or the same one again).
 fn close_screens(mut connections: Query<&mut Connection>) {
     for mut connection in &mut connections {
@@ -627,6 +650,9 @@ fn close_screens(mut connections: Query<&mut Connection>) {
             .is_some_and(|(open, _)| closed.contains(open))
         {
             connection.machine = None;
+        }
+        if (connection.ship.as_ref()).is_some_and(|open| closed.contains(&open.pos)) {
+            connection.ship = None;
         }
     }
 }
@@ -666,6 +692,7 @@ fn open_machine_screens(
         {
             continue;
         }
+        connection.ship = None;
         connection.machine = Some((hit.block, MachineContents::default()));
         connection.send(ServerMessage::OpenScreen {
             pos: hit.block,

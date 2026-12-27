@@ -66,10 +66,8 @@ pub fn run(args: &[String]) -> AppExit {
             };
             // Always a folder of our own in the temporary folder, whatever
             // `--mods` names (an absolute path would replace it in a join).
-            let copy = std::env::temp_dir().join(format!("defaria-editor-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&copy);
-            let mods_copy = copy.join("mods");
-            if let Err(error) = copy_folder(&folder, &mods_copy) {
+            let copy = copy_path();
+            if let Err(error) = copy_folder(&folder, &copy) {
                 eprintln!("error: can't copy the mods: {error}");
                 return AppExit::error();
             }
@@ -81,7 +79,7 @@ pub fn run(args: &[String]) -> AppExit {
             app.add_plugins((
                 headless::sized_plugins(rendering, size),
                 ScheduleRunnerPlugin::run_loop(Duration::ZERO),
-                EditorPlugin { mods: mods_copy },
+                EditorPlugin { mods: copy.clone() },
                 EditorScriptPlugin { script, rendering },
             ));
             let exit = app.run();
@@ -109,6 +107,10 @@ pub fn run(args: &[String]) -> AppExit {
             app.run()
         }
     }
+}
+
+fn copy_path() -> PathBuf {
+    std::env::temp_dir().join(format!("defaria-editor-{}", std::process::id()))
 }
 
 fn usage() -> AppExit {
@@ -286,7 +288,17 @@ mod tests {
             "--no-render",
         ]
         .map(String::from);
+        // The temporary path might still belong to an earlier run.
+        let destination = copy_path();
+        std::fs::create_dir(&destination).unwrap();
+        let sentinel = destination.join("keep.txt");
+        std::fs::write(&sentinel, "keep").unwrap();
+        assert_eq!(run(&args), AppExit::error());
+        assert_eq!(std::fs::read_to_string(sentinel).unwrap(), "keep");
+        std::fs::remove_dir_all(&destination).unwrap();
+
         assert_eq!(run(&args), AppExit::Success);
+        assert!(!destination.exists());
         assert!(copy.join("fixture/materials/coal.json5").is_file());
         std::fs::remove_dir_all(copy).unwrap();
         std::fs::remove_file(script).unwrap();

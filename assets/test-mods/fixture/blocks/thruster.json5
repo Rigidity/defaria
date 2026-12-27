@@ -1,0 +1,12 @@
+// Burns water, and lifts as its metal is hard: 150 for iron's 3, 100
+// for copper's 2.
+{
+  name: "{metal} Thruster",
+  properties: { metal: { materials: "#metal", default: "iron" } },
+  model: "cube",
+  textures: { all: "machine_side" },
+  ship: { thruster: { lift: { base: 50, stat: "hardness", materials: { metal: 1 } }, burn: 0.01, fuel: ["water"] } },
+  hardness: 2,
+  weight: 4,
+  category: "machines",
+}

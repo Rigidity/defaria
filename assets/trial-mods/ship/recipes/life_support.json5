@@ -1,0 +1,11 @@
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "defaria:machine_casing" },
+    { item: "defaria:ingot", when: { metal: "defaria:copper" }, count: 10 },
+    { item: "defaria:glass", count: 2 },
+    { item: "defaria:moss", count: 4 },
+  ],
+  outputs: [{ item: "life_support" }],
+  time: 6,
+}

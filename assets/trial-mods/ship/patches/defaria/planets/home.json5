@@ -1,0 +1,5 @@
+// Where home is for ships. Orbits are counted in steps: home is at 10, so
+// there's room for planets inside it. Leaving takes two steps of fuel.
+{
+  space: { orbit: 10, climb: 2 },
+}

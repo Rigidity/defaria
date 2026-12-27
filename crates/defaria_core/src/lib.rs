@@ -50,6 +50,7 @@ pub mod save;
 pub mod script;
 pub mod server_list;
 pub mod settings;
+pub mod ship;
 pub mod stats;
 pub mod streaming;
 #[cfg(any(test, feature = "test-support"))]

@@ -43,6 +43,7 @@ mod script;
 mod script_channel;
 mod server_list;
 mod server_thread;
+mod ship;
 mod simulation;
 mod sound;
 mod spawn;

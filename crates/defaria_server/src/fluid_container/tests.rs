@@ -637,3 +637,33 @@ fn a_usable_block_gets_the_click() {
     assert!(!click(&mut app, &mut inventory, grave, false));
     assert_eq!(holding(&inventory, WATER, FULL), 1);
 }
+
+/// Holding Shift, several buckets fill a tank one after another, as the
+/// ship's screen says to. Without it, the first one emptied takes its fluid
+/// back out.
+#[test]
+fn several_buckets_fill_a_tank_with_shift() {
+    let content = fixture();
+    for (pour_only, left) in [(true, 3 * FULL), (false, FULL)] {
+        let mut tanks = Tanks(vec![Tank {
+            name: "fluid".into(),
+            fluid: None,
+            amount: 0,
+            capacity: 16 * FULL,
+            accepts: Vec::new(),
+        }]);
+        let mut inventory = inventory(&[buckets(3, "fixture:water", FULL)]);
+        for _ in 0..3 {
+            let used = use_on_tanks(
+                content,
+                &mut inventory,
+                bucket(),
+                FULL,
+                &mut tanks,
+                pour_only,
+            );
+            assert!(used);
+        }
+        assert_eq!(tanks.0[0].amount, left, "with Shift: {pour_only}");
+    }
+}

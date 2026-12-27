@@ -1,0 +1,6 @@
+// Until it has art of its own: a pump's front in a fresh green.
+{
+  layers: [
+    { image: "defaria:pump_front", palette: ["#1c3a30", "#28503f", "#356751", "#437f63", "#559878", "#6bb08d", "#8ac8a6", "#aee0c2"] },
+  ],
+}

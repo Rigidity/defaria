@@ -646,6 +646,10 @@ fn execute(
 /// Copies the folder `from` into `to` (made fresh), for a headless run to
 /// edit a copy of the mods.
 pub fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+    copy_with_link_limit(from, to, 1024)
+}
+
+fn copy_with_link_limit(from: &Path, to: &Path, mut links_left: usize) -> std::io::Result<()> {
     if to.starts_with(from) {
         return Err(std::io::Error::other(format!(
             "{} is inside {}",
@@ -653,22 +657,148 @@ pub fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
             from.display()
         )));
     }
-    fs::create_dir_all(to)?;
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    // Own the destination before writing or cleaning anything under it.
+    fs::create_dir(to)?;
+    let result = to
+        .canonicalize()
+        .and_then(|root| copy_contents(from, to, &root, &mut Vec::new(), &mut links_left));
+    if result.is_err() {
+        let _ = fs::remove_dir_all(to);
+    }
+    result
+}
+
+fn copy_contents(
+    from: &Path,
+    to: &Path,
+    root: &Path,
+    ancestors: &mut Vec<PathBuf>,
+    links_left: &mut usize,
+) -> std::io::Result<()> {
+    let source = from.canonicalize()?;
+    // Check the current branch only: two mods can link to the same folder.
+    if root.starts_with(&source)
+        || source.starts_with(root)
+        || ancestors.iter().any(|dir| dir.starts_with(&source))
+    {
+        return Err(std::io::Error::other(format!(
+            "copying {} would loop back into the mods or their copy",
+            from.display()
+        )));
+    }
+    // Bound the stack, and the work even when links branch without cycling.
+    if ancestors.len() >= 64 {
+        return Err(std::io::Error::other(
+            "mods nested more than 64 folders deep",
+        ));
+    }
+    ancestors.push(source);
     for entry in fs::read_dir(from)? {
         let entry = entry?;
+        let path = entry.path();
         let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_folder(&entry.path(), &target)?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() || (kind.is_symlink() && fs::metadata(&path)?.is_dir()) {
+            if kind.is_symlink() {
+                *links_left = links_left
+                    .checked_sub(1)
+                    .ok_or_else(|| std::io::Error::other("too many folder links in the mods"))?;
+            }
+            fs::create_dir(&target)?;
+            copy_contents(&path, &target, root, ancestors, links_left)?;
         } else {
-            fs::copy(entry.path(), target)?;
+            fs::copy(path, target)?;
         }
     }
+    ancestors.pop();
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn copy_paths(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let folder =
+            std::env::temp_dir().join(format!("defaria-copy-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let mods = folder.join("mods");
+        fs::create_dir_all(&mods).unwrap();
+        let copy = folder.join("copy");
+        (folder, mods, copy)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_back_to_the_mods_or_into_the_copy_leave_no_partial_copy() {
+        let (folder, mods, copy) = copy_paths("loops");
+        fs::create_dir_all(mods.join("blocks")).unwrap();
+        let link = mods.join("blocks/back");
+        for target in [&mods, &copy, &copy.join("blocks"), &folder] {
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            let error = copy_folder(&mods, &copy).unwrap_err();
+            assert!(error.to_string().contains("loop back"), "{error}");
+            assert!(!copy.exists(), "partial copy for {target:?} after {error}");
+            fs::remove_file(&link).unwrap();
+        }
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn copying_never_reuses_or_cleans_an_existing_folder() {
+        let (folder, mods, copy) = copy_paths("existing");
+        fs::create_dir(&copy).unwrap();
+        fs::write(mods.join("file"), "new").unwrap();
+        fs::write(copy.join("file"), "old").unwrap();
+        assert!(copy_folder(&mods, &copy).is_err());
+        assert_eq!(fs::read_to_string(copy.join("file")).unwrap(), "old");
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn copying_stops_at_the_depth_limit() {
+        let (folder, mods, copy) = copy_paths("depth");
+        fs::create_dir_all(mods.join("d/".repeat(64))).unwrap();
+        let error = copy_folder(&mods, &copy).unwrap_err();
+        assert!(error.to_string().contains("64 folders"), "{error}");
+        assert!(!copy.exists());
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// A mods folder may link to another's mod, which is copied as if it
+    /// were there.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_mod_is_copied() {
+        let (folder, mods, copy) = copy_paths("links");
+        let other = folder.join("other");
+        fs::create_dir_all(other.join("blocks")).unwrap();
+        fs::write(other.join("blocks/stone.json5"), "{}").unwrap();
+        std::os::unix::fs::symlink("../other", mods.join("linked")).unwrap();
+        std::os::unix::fs::symlink("../other", mods.join("second")).unwrap();
+        // Even separate branches of the copy share one link budget.
+        let error = copy_with_link_limit(&mods, &copy, 1).unwrap_err();
+        assert!(
+            error.to_string().contains("too many folder links"),
+            "{error}"
+        );
+        assert!(!copy.exists());
+
+        copy_folder(&mods, &copy).unwrap();
+        let copied = copy.join("linked");
+        assert!(!copied.is_symlink(), "or editing the copy edits the mod");
+        fs::write(copied.join("blocks/stone.json5"), "edited").unwrap();
+        for original in [other, copy.join("second")] {
+            assert_eq!(
+                fs::read_to_string(original.join("blocks/stone.json5")).unwrap(),
+                "{}"
+            );
+        }
+        fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn scripts_parse() {

@@ -1,0 +1,6 @@
+// Until it has art of its own: smooth stone, dark and yellow-edged.
+{
+  layers: [
+    { image: "defaria:smooth_stone", palette: ["#2a2c33", "#33353d", "#3c3f48", "#454953", "#4f535e", "#5a5e69", "#c9a53a", "#e0bd4c"] },
+  ],
+}
