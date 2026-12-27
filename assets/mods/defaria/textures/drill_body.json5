@@ -1,0 +1,8 @@
+// PLACEHOLDER: as it's drawn on the drill, until it has a picture of its
+// own.
+{
+  layers: [
+    { image: "items/drill_body", material: "$metal" },
+    { image: "items/drill_grip", palette: ["#602810", "#985226", "#f1913a"] },
+  ],
+}

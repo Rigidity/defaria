@@ -1,0 +1,8 @@
+// PLACEHOLDER: as it's drawn on the chainsaw, until it has a picture of its
+// own.
+{
+  layers: [
+    { image: "items/chainsaw_body", material: "$metal" },
+    { image: "items/chainsaw_grip", palette: ["#622700", "#af5308", "#e58f15"] },
+  ],
+}

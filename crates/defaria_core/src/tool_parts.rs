@@ -1,0 +1,187 @@
+//! Changing the parts of the tools a player carries (which are made of what
+//! is `content::item_parts`): fitting another part for one a tool has,
+//! taking a tool apart, and putting one together from loose parts.
+//!
+//! - It's free, takes no time, and is done anywhere, on what's in the
+//!   player's inventory.
+//! - A tool wears out by one of its parts, and its wear is that part's: it
+//!   goes with the part, onto a tool and off it, so a broken head is as
+//!   broken wherever it's put, and as easily mended.
+//! - A tool stays the same copy whatever's fitted to it, so its hotbar slot
+//!   keeps to it.
+//! - One that's hot, or venting, can't be changed until it's cold
+//!   (`tool_heat`), or a new body would be a way round overheating.
+//! - Nothing is made or lost, or weighs any different, so a change always
+//!   fits: what comes off is as heavy as what the tool loses.
+//!
+//! [`change`] works a change out on a copy of the inventory: all of it, or
+//! none. The client uses it to show what can be done, and asks for it
+//! ([`ClientMessage::ChangeParts`]); the server does it
+//! (`defaria_server::tool_parts`).
+//!
+//! [`ClientMessage::ChangeParts`]: crate::net::ClientMessage::ChangeParts
+
+use crate::{
+    content::{Content, ItemState},
+    inventory::{Inventory, ItemStack, model::ItemData},
+    tool_heat::ToolHeats,
+};
+
+/// A change to the parts of a tool. Tools are named by
+/// [`ItemData::copy`], and loose parts as anything carried is
+/// ([`ItemStack::is`]).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum PartsChange {
+    /// Fit `with` to `tool` as `part` of its parts (an index into
+    /// `Content::parts`), and take off the one it has.
+    Swap {
+        tool: u64,
+        part: usize,
+        with: ItemStack,
+    },
+    /// Take `tool` apart, into every part.
+    TakeApart { tool: u64 },
+    /// Put a tool together, one of `item`'s kind, from these loose parts, in
+    /// the order of its own.
+    Assemble {
+        item: ItemState,
+        parts: Vec<ItemStack>,
+    },
+}
+
+/// Why a [`PartsChange`] can't be made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    /// The tool or a part isn't there (any more).
+    Gone,
+    /// The part isn't one that goes there.
+    DoesntFit,
+    /// The tool has just that part already.
+    Same,
+    /// The tool is hot, or venting.
+    Hot,
+    /// A script keeps data on the tool, which none of its parts could keep.
+    HasData,
+}
+
+/// `inventory` after `change`, or why it can't be made.
+pub fn change(
+    content: &Content,
+    inventory: &Inventory,
+    heats: Option<&ToolHeats>,
+    change: &PartsChange,
+) -> Result<Inventory, Refused> {
+    // Not held to the weight limit: a player over it can still swap.
+    let mut after = inventory.clone();
+    after.max_weight = None;
+    match change {
+        PartsChange::Swap { tool, part, with } => {
+            swap(content, &mut after, heats, *tool, *part, with)?;
+        }
+        PartsChange::TakeApart { tool } => take_apart(content, &mut after, heats, *tool)?,
+        PartsChange::Assemble { item, parts } => assemble(content, &mut after, *item, parts)?,
+    }
+    after.max_weight = inventory.max_weight;
+    Ok(after)
+}
+
+/// The tool `copy` names, if it's one with parts, and cold.
+fn tool(
+    content: &Content,
+    inventory: &Inventory,
+    heats: Option<&ToolHeats>,
+    copy: u64,
+) -> Result<ItemStack, Refused> {
+    let stack = inventory.copy(copy).ok_or(Refused::Gone)?;
+    if content.parts(stack.item).is_empty() {
+        return Err(Refused::DoesntFit);
+    }
+    if heats.is_some_and(|heats| !heats.of(stack.item).is_cold()) {
+        return Err(Refused::Hot);
+    }
+    Ok(stack.clone())
+}
+
+fn swap(
+    content: &Content,
+    inventory: &mut Inventory,
+    heats: Option<&ToolHeats>,
+    copy: u64,
+    part: usize,
+    with: &ItemStack,
+) -> Result<(), Refused> {
+    let before = tool(content, inventory, heats, copy)?;
+    let entry = (inventory.entries().iter()).find(|stack| stack.is(with));
+    let entry = entry.ok_or(Refused::Gone)?;
+    let item = (content.with_part(before.item, part, entry.item)).ok_or(Refused::DoesntFit)?;
+    let mut off = ItemStack::one(content.part(before.item, part).ok_or(Refused::DoesntFit)?);
+    let wears = content.parts(before.item)[part].wears;
+    if item == before.item && (!wears || entry.data.wear == before.data.wear) {
+        return Err(Refused::Same);
+    }
+    let on = inventory.take(with, 1).ok_or(Refused::Gone)?;
+    let after = inventory.copy_mut(copy).ok_or(Refused::Gone)?;
+    after.item = item;
+    if wears {
+        off.data.wear = after.data.wear;
+        after.data.wear = on.data.wear;
+    }
+    inventory.add(content, off);
+    Ok(())
+}
+
+fn take_apart(
+    content: &Content,
+    inventory: &mut Inventory,
+    heats: Option<&ToolHeats>,
+    copy: u64,
+) -> Result<(), Refused> {
+    let tool = tool(content, inventory, heats, copy)?;
+    // Only the wear has a part to go on.
+    let plain = ItemData {
+        wear: tool.data.wear,
+        ..ItemData::default()
+    };
+    if tool.data != plain {
+        return Err(Refused::HasData);
+    }
+    let mut off = Vec::new();
+    for (index, part) in content.parts(tool.item).iter().enumerate() {
+        let mut stack = ItemStack::one(content.part(tool.item, index).ok_or(Refused::DoesntFit)?);
+        if part.wears {
+            stack.data.wear = tool.data.wear;
+        }
+        off.push(stack);
+    }
+    inventory.remove_copy(copy);
+    for stack in off {
+        inventory.add(content, stack);
+    }
+    Ok(())
+}
+
+fn assemble(
+    content: &Content,
+    inventory: &mut Inventory,
+    item: ItemState,
+    parts: &[ItemStack],
+) -> Result<(), Refused> {
+    // Checked before any is taken: more than a tool has can't fit.
+    let count = content.parts(item).len();
+    if count == 0 || parts.len() != count {
+        return Err(Refused::DoesntFit);
+    }
+    let mut on = Vec::with_capacity(count);
+    for part in parts {
+        on.push(inventory.take(part, 1).ok_or(Refused::Gone)?);
+    }
+    let items: Vec<ItemState> = on.iter().map(|part| part.item).collect();
+    let mut tool = ItemStack::one(content.assembled(item, &items).ok_or(Refused::DoesntFit)?);
+    let wearing = content.wearing_part(tool.item).ok_or(Refused::DoesntFit)?;
+    tool.data.wear = on[wearing].data.wear;
+    inventory.add(content, tool);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

@@ -9,8 +9,12 @@
   description: "For wood. Sneak to cut a single log. Faster hot, until it overheats.",
   unique: true,
   hardness: { materials: { chain: 1, body: 2 } },
-  // About as much as a block of its materials.
-  weight: { base: 1, materials: { chain: 1, body: 2 } },
+  // What it comes apart into, and is put together from. It weighs what they
+  // do.
+  parts: {
+    chain: { item: "saw_chain", property: "metal", wears: true },
+    body: { item: "chainsaw_body", property: "metal" },
+  },
   // Match an axe's damage per second cold. A hot chain also beats
   // the axe on short trunks where its first swing does half the work.
   tool: {

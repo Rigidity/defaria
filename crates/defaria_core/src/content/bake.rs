@@ -155,6 +155,7 @@ use super::{
     clue::bake_clues,
     combine, drops,
     feature::bake_feature,
+    item_parts::bake_parts,
     kit::bake_kit,
     load::LoadedMod,
     machine::bake_machine_items,
@@ -184,6 +185,7 @@ use parse::{Patches, is_patch, parse_file, read_patch};
 pub use texture::MAX_TILES;
 use texture::{Textures, image_path, template};
 
+pub(super) use fill::in_state;
 pub use fill::{title_case, with_article};
 pub(super) use mix::Mix;
 pub(super) use model::rotation;
@@ -572,6 +574,14 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         }
     }
     add_items(&defs, &mut content, &textures, &mut report);
+    for def in &defs.items {
+        let ItemDef { parts, weight, .. } = &def.def;
+        if !parts.is_empty() {
+            let weight = weight.is_some();
+            let result = bake_parts(&def.id, &def.namespace, parts, weight, &mut content);
+            report(&def.file, result);
+        }
+    }
     for def in &defs.items {
         let food = def.def.food.as_ref();
         report(

@@ -1,0 +1,5 @@
+// PLACEHOLDER: the head as it's drawn on the shovel, until it has a picture of
+// its own.
+{
+  layers: [{ image: "items/shovel_head", material: "$material" }],
+}

@@ -1,0 +1,5 @@
+// PLACEHOLDER: the head as it's drawn on the pickaxe, until it has a picture of
+// its own.
+{
+  layers: [{ image: "items/pickaxe_head", material: "$material" }],
+}

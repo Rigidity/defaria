@@ -1,0 +1,10 @@
+// A pickaxe head of any metal, from three ingots of it, by hand.
+{
+  tags: ["hand"],
+  materials: { metal: "#metal" },
+  inputs: [
+    { item: "ingot", when: { metal: "{metal}" }, count: 3 },
+  ],
+  outputs: [{ item: "pickaxe_head", properties: { material: "{metal}" } }],
+  time: 1,
+}

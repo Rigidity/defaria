@@ -123,6 +123,8 @@ pub enum ClientMessage {
     /// inventory, for good, as they confirmed when they had `of` of them:
     /// with fewer now, none (see `inventory::trash` on the server).
     Trash { stack: ItemStack, of: u32 },
+    /// Change the parts of a tool the player carries (see `tool_parts`).
+    ChangeParts(crate::tool_parts::PartsChange),
 }
 
 impl ClientMessage {

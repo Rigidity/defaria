@@ -208,7 +208,10 @@ impl Plugin for ServerPlugin {
                 defaria_server::chat::ChatPlugin,
                 defaria_server::command::CommandPlugin,
                 defaria_server::day::DayPlugin,
-                defaria_server::crafting::CraftingPlugin,
+                (
+                    defaria_server::crafting::CraftingPlugin,
+                    defaria_server::tool_parts::ToolPartsPlugin,
+                ),
                 defaria_server::stats::StatsPlugin,
                 defaria_server::food::FoodPlugin,
                 defaria_server::spawn::SpawnPlugin,

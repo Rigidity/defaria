@@ -1,0 +1,10 @@
+// A drill bit of any metal, from three ingots of it, by hand.
+{
+  tags: ["hand"],
+  materials: { metal: "#metal" },
+  inputs: [
+    { item: "ingot", when: { metal: "{metal}" }, count: 3 },
+  ],
+  outputs: [{ item: "drill_bit", properties: { metal: "{metal}" } }],
+  time: 1,
+}

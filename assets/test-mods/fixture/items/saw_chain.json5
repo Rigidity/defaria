@@ -1,0 +1,11 @@
+// What a chainsaw cuts with, and wears out.
+{
+  name: "{metal} Saw Chain",
+  properties: { metal: { materials: "#metal", default: "iron" } },
+  texture: { texture: "ingot", materials: { metal: "{metal}" } },
+  // Each wears on its own.
+  unique: true,
+  hardness: { materials: { metal: 1 } },
+  weight: { base: 0.3, materials: { metal: 1 } },
+  category: "materials",
+}

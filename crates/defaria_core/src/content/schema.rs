@@ -1338,7 +1338,8 @@ pub struct RecipeDef {
 #[serde(deny_unknown_fields)]
 pub struct RecipeRepairDef {
     /// The tools it mends, a matcher, as an item input's `item`; each must
-    /// wear (have a `tool.durability`).
+    /// wear (have a `tool.durability`). The part a tool wears out by
+    /// (`parts`) is mended on its own and on every tool that has it.
     #[schemars(extend("x-ref" = "items"))]
     pub item: MatcherDef,
     /// What their properties must be, as in an item input's `when`.
@@ -4016,6 +4017,13 @@ pub struct ItemDef {
     /// that need that kind, its level and how it wears.
     #[serde(default)]
     pub tool: Option<ItemToolDef>,
+    /// The items a tool is put together from, each by the property of the
+    /// tool's that says which it has: every one of its properties is a
+    /// part's. A player takes it apart, and changes its parts for others,
+    /// in their inventory. It weighs what they do together, so it has no
+    /// `weight`.
+    #[serde(default)]
+    pub parts: BTreeMap<String, ItemPartDef>,
     /// What eating it, wearing it out and overheating it sound like,
     /// where that isn't what every item sounds like.
     #[serde(default)]
@@ -4036,6 +4044,23 @@ pub struct ItemDef {
     /// join in.
     #[serde(default)]
     pub tags: Vec<String>,
+}
+
+/// One of the parts a tool is put together from.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ItemPartDef {
+    /// The item it is on its own.
+    #[schemars(extend("x-ref" = "items"))]
+    pub item: String,
+    /// The one property that item has, which takes every value the tool's
+    /// does: its material.
+    pub property: String,
+    /// It's what wears out, and the tool with it: `tool.durability` goes by
+    /// it alone, and its wear stays with it when it's taken off. One part
+    /// is, whose item is `unique`.
+    #[serde(default)]
+    pub wears: bool,
 }
 
 /// A bar along the bottom of an item's slot, for a number in its `data`,

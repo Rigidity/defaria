@@ -542,9 +542,9 @@ fn a_chainsaw_is_mended_with_its_chains_metal() {
     durability::wear(content, &mut inventory, copy, half + 1);
     inventory.add(content, ItemStack::new(copper, 2));
     inventory.add(content, ItemStack::new(iron, 2));
-    let wrong = "fixture:repair_chainsaw[metal=fixture:copper]";
+    let wrong = "fixture:repair_saw_chain[metal=fixture:copper]";
     assert_eq!(queue.request(content, &mut inventory, wrong, 1, &mut 0), 0);
-    let repair = "fixture:repair_chainsaw[metal=fixture:iron]";
+    let repair = "fixture:repair_saw_chain[metal=fixture:iron]";
     assert_eq!(queue.request(content, &mut inventory, repair, 1, &mut 0), 1);
     assert_eq!(run(&mut queue, content, &mut inventory, 100), 20);
     assert_eq!((inventory.count(iron), inventory.count(copper)), (0, 2));

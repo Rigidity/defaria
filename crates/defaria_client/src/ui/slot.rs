@@ -170,10 +170,14 @@ pub fn wear_color(durability: Durability) -> Color {
     Color::hsl(hue, 0.8, 0.45)
 }
 
-/// The tooltip's line for a tool that wears.
-pub fn durability_text(durability: Durability) -> String {
+/// The tooltip's line for a tool that wears, or a part of one: `part` is what
+/// the tool's called that can be changed for one that isn't broken.
+pub fn durability_text(durability: Durability, part: Option<&str>) -> String {
     if durability.is_broken() {
-        return "Broken: mend it to use it again".to_owned();
+        return match part {
+            Some(part) => format!("Broken: mend it, or change its {}", part.replace('_', " ")),
+            None => "Broken: mend it to use it again".to_owned(),
+        };
     }
     let (left, most) = durability.uses();
     format!("Durability: {left} of {most}")
@@ -445,7 +449,11 @@ fn show_slot_items(
             }
         }
         if let Some(durability) = slot.durability.filter(|_| slot.item.is_some()) {
-            text = format!("{text}\n{}", durability_text(durability));
+            let part = slot.item.and_then(|item| {
+                let part = content.wearing_part(item)?;
+                Some(content.parts(item)[part].name.as_str())
+            });
+            text = format!("{text}\n{}", durability_text(durability, part));
         }
         if let Some((bar, number)) = shown_number(&content, slot) {
             text = format!("{text}\n{}", bar_text(bar, number));
