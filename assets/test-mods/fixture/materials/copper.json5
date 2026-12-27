@@ -11,5 +11,5 @@
   tool: { kind: "pickaxe" },
   weight: 3,
   // Conducts best of the metals; melts below lava.
-  stats: { conductivity: 1, throughput: 1.25, max_temperature: 1358 },
+  stats: { conductivity: 1, throughput: 1.25, max_temperature: 1358, tool_heating: 0.16, tool_cooling: 1.2 },
 }

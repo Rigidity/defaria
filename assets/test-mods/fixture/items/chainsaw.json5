@@ -11,7 +11,7 @@
     kind: "axe",
     interval: 0.1,
     steady: true,
-    damage: { base: 0.4, materials: { chain: 1 }, default: 1 },
+    damage: { base: 0.4, materials: { chain: 1 }, default: 0.35 },
     level: { materials: { chain: 1 }, default: 0 },
     durability: { materials: { chain: 1 }, default: 300 },
     // Three quarters of an axe's wear per point of damage.

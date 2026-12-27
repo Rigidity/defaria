@@ -533,6 +533,10 @@ fn a_chainsaw_is_mended_with_its_chains_metal() {
     assert_eq!((inventory.count(iron), inventory.count(copper)), (0, 0));
     assert_eq!(inventory.count(saw), 1);
 
+    let stats = content.tool(saw).unwrap();
+    assert_eq!((stats.damage, stats.level), (0.4, 2.0));
+    let heat = stats.heat.unwrap();
+    assert_eq!((heat.heating, heat.cooling), (0.16, 1.2));
     let half = durability::most(content, saw).unwrap() / 2;
     durability::wear(content, &mut inventory, saw, half + 1);
     inventory.add(content, ItemStack::new(copper, 2));

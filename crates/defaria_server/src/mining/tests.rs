@@ -1082,6 +1082,8 @@ fn a_chainsaw_cuts_until_it_vents() {
     hold(&mut app, saw);
     let cuts = drill_for(&mut app, saw, block("log"), 5.0, |_| true);
     assert!(!cuts.is_empty());
+    // Two full hits and half of another per oak log, cold or hot.
+    assert!(cuts.iter().all(|&(_, cost)| cost == 1125), "{cuts:?}");
     assert!(heat_of(&mut app, saw).1 > 0.0);
     assert!(run(&mut app, FPS, true).is_empty());
     run(&mut app, FPS, false);
