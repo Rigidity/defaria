@@ -557,20 +557,23 @@ fn streamed_chunks_are_drawn_once_their_neighbours_load() {
 /// server only changes light on the far side of the border.
 #[test]
 fn a_pool_wall_tracks_a_window_two_voxels_away() {
-    check_pool_wall(false);
-    check_pool_wall(true);
+    check_pool_wall(15, false);
+    check_pool_wall(15, true);
+    // One cell back, a thin fall on the border takes light from the window.
+    check_pool_wall(14, false);
 }
 
-fn check_pool_wall(wet_slab: bool) {
+fn check_pool_wall(wall_x: i32, wet_slab: bool) {
     let mut app = defaria_server::testing::patch_app(fixture().clone());
     with_meshing(&mut app);
     let coord = IVec3::new(1, 3, 2);
-    let wall = ChunkCoord(coord).origin() + IVec3::new(15, 8, 8);
-    let lamp = wall + IVec3::X * 3;
+    let origin = ChunkCoord(coord).origin();
+    let wall = origin + IVec3::new(wall_x, 8, 8);
+    let lamp = origin + IVec3::new(18, 8, 8);
     app.world_mut()
         .run_system_once(move |mut voxels: Voxels| {
-            for x in -1..=4 {
-                for y in -1..=1 {
+            for x in -1..=5 {
+                for y in -2..=1 {
                     for z in -1..=1 {
                         voxels.set(wall + IVec3::new(x, y, z), block("stone"));
                     }
@@ -583,7 +586,13 @@ fn check_pool_wall(wet_slab: bool) {
                 assert!(voxels.pour(wall, block("oil"), FULL_FLUID / 8) > 0);
             }
             voxels.set(wall + IVec3::X, BlockState::AIR);
-            voxels.set(wall + IVec3::X * 2, block("glass"));
+            voxels.set(lamp - IVec3::X, block("glass"));
+            if wall_x == 14 {
+                let fall = wall + IVec3::X * 2;
+                voxels.set(fall, BlockState::AIR);
+                voxels.set(fall - IVec3::Y, BlockState::AIR);
+                assert!(voxels.pour(fall, block("oil"), FULL_FLUID / 8) > 0);
+            }
             assert!(voxels.pour(wall + IVec3::X, block("oil"), FULL_FLUID / 8) > 0);
         })
         .unwrap();

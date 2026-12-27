@@ -124,7 +124,14 @@ fn lights_pool_wall(content: &Content, pool: &Chunk, wall: &Chunk, side: IVec3) 
                 continue;
             }
             let other = at - side * (size - 1);
-            if !wall.at(other).is_air() {
+            // The border can also run between the film and a thin fall
+            // that takes its light from one cell further out.
+            if !wall.at(other).is_air()
+                || wall.fluid_at(other).is_some_and(|f| {
+                    let state = content.state(f.kind);
+                    state.is_opaque() && !state.emits_light()
+                })
+            {
                 return true;
             }
         }
