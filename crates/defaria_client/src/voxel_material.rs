@@ -557,17 +557,35 @@ mod tests {
         assert!(shader.contains("@binding(5) var<storage, read> reach: array<u32>"));
         // The packed vertex's fields, where the mesher puts them.
         use crate::meshing::{model_faces, packed};
-        let constants = packed::FIELDS.iter().map(|(name, field)| {
-            format!(
-                "const {name}: vec3<u32> = vec3<u32>({}u, {}u, {}u);",
-                field.word, field.offset, field.bits
-            )
-        });
+        let constants = packed::FIELDS
+            .iter()
+            .chain(&[
+                ("AIR_SIDES", packed::AIR_SIDES),
+                ("AIR_ABOVE", packed::AIR_ABOVE),
+            ])
+            .map(|(name, field)| {
+                format!(
+                    "const {name}: vec3<u32> = vec3<u32>({}u, {}u, {}u);",
+                    field.word, field.offset, field.bits
+                )
+            });
         for constant in constants {
             assert!(
                 shader.contains(&constant),
                 "the shader doesn't declare {constant}"
             );
+        }
+        assert!(shader.contains(&format!(
+            "side < {}u;",
+            defaria_core::world::fluid_fall::SIDES.len() + 1
+        )));
+        let mut offsets = shader.split_once("const SIDES =").unwrap().1;
+        for side in defaria_core::world::fluid_fall::SIDES
+            .into_iter()
+            .chain([IVec3::Y])
+        {
+            let at = format!("vec3<i32>({}, {}, {})", side.x, side.y, side.z);
+            offsets = offsets.split_once(&at).expect("same side order").1;
         }
         // The fluid's height, in steps of a block.
         assert!(shader.contains(&format!(
@@ -621,6 +639,19 @@ mod tests {
             "return vec2<f32>(dot(position, across(normal)), -position.y);",
             "local.y = local.y * f32(height) / HEIGHT_STEPS;",
             "let position = voxel + local;",
+            // A block's signed heights over opaque fluid and the air
+            // where the shader samples dynamic lights.
+            "let openings = field(words, AIR_SIDES) | (field(words, AIR_ABOVE) << 4u);",
+            "let sides = select(openings, 0u, wrapped);",
+            "flags | (pieces << PIECES_SHIFT) | (sides << SIDES_SHIFT)",
+            "dynamic_light(in.world_position, normal, in.lit_voxel, in.face.y >> SIDES_SHIFT)",
+            "around = detour_at(i, light.origin.xyz, voxel);",
+            "if (sides & (1u << side)) != 0u {",
+            "around = min(around, detour_at(i, light.origin.xyz, voxel + SIDES[side]));",
+            "out.flow = vec3<f32>(vertex.flow, local.x + local.z - 1.0);",
+            "let gap = select(in.flow.x, in.flow.y, in.flow.z > 0.0);",
+            "let submerged = (in.face.y & WRAPS) == 0u && gap < 0.0;",
+            "let light = select(max(max(sky, brightness(block)), vec3<f32>(AMBIENT)), vec3<f32>(AMBIENT), submerged);",
             // Backs and fluids a hair farther than they are, so what's in
             // the same plane wins. (Reversed depth: smaller is farther.)
             "const BACK_DEPTH_BIAS: f32 = 2e-5;",
@@ -682,7 +713,7 @@ mod tests {
             "return select(animation.rest + frame - 1u, texture, frame == 0u);",
             "let frame = u32(floor(steps)) % animation.frames;",
             "out.fade = select(0.0, fract(steps), animation.blend != 0u);",
-            "let shift = in.flow * animation.scroll * FLOW_CYCLE;",
+            "let shift = in.flow.xy * animation.scroll * FLOW_CYCLE;",
             "let first = fract(pixel_art_uv(in.uv - shift * phase, size, texels_per_pixel));",
             "let second = fract(pixel_art_uv(in.uv - shift * fract(phase + 0.5), size, texels_per_pixel));",
             "texel = mix(a, b, abs(1.0 - 2.0 * phase));",

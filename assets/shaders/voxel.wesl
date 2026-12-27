@@ -136,6 +136,9 @@ const LIT_FROM_FRONT: vec3<u32> = vec3<u32>(2u, 31u, 1u);
 const FACE: vec3<u32> = vec3<u32>(3u, 0u, 16u);
 const HEIGHT: vec3<u32> = vec3<u32>(3u, 16u, 16u);
 const PIECES: vec3<u32> = vec3<u32>(3u, 16u, 12u);
+// A block's openings beside and above the fluid. Only fluids flow.
+const AIR_SIDES: vec3<u32> = vec3<u32>(3u, 28u, 4u);
+const AIR_ABOVE: vec3<u32> = vec3<u32>(2u, 29u, 1u);
 // A block's height in HEIGHT's steps.
 const HEIGHT_STEPS: f32 = 6144.0;
 // The places a fall's corner can be: across a voxel, and steps up one.
@@ -181,7 +184,13 @@ const FLOWS: u32 = 2u;
 // A face of distant land (a mesh whose voxels are bigger than a block).
 const FAR: u32 = 4u;
 // Where a connected face's pieces start in its flags: 3 bits a quarter.
-const PIECES_SHIFT: u32 = 3u;
+const PIECES_SHIFT: u32 = 4u;
+const SIDES_SHIFT: u32 = 16u;
+// Openings in fluid_fall::SIDES order, then above.
+const SIDES = array<vec3<i32>, 5>(
+    vec3<i32>(-1, 0, 0), vec3<i32>(1, 0, 0),
+    vec3<i32>(0, 0, -1), vec3<i32>(0, 0, 1), vec3<i32>(0, 1, 0),
+);
 // Distant land's water turns from translucent to opaque between these
 // many times the loaded land's reach (`lighting.sky.w`) from the camera:
 // its sea bed is too coarse to look like the real one through it (its
@@ -197,7 +206,8 @@ const FLOW_CYCLE: f32 = 1.0;
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
     @location(0) packed: vec4<u32>,
-    // A fluid face's flow here, in its texture coordinates; zero elsewhere.
+    // A fluid face's flow here, in its texture coordinates.
+    // On a block lit from above opaque fluid: signed heights over its two planes.
     @location(1) flow: vec2<f32>,
 };
 
@@ -218,7 +228,9 @@ struct VertexOutput {
     @location(7) @interpolate(flat) occlusion_twist: f32,
     // The texture, then WRAPS, FLOWS and a connected face's pieces.
     @location(8) @interpolate(flat) face: vec2<u32>,
-    @location(9) flow: vec2<f32>,
+    // Flow for fluids. On blocks, heights over both planes and which
+    // side of the fluid diagonal the point is on.
+    @location(9) flow: vec3<f32>,
     // The voxel the face is lit from, in the world.
     @location(10) @interpolate(flat) lit_voxel: vec3<i32>,
     // Where the mesh is in fading in or out over other land (its tag; see
@@ -305,12 +317,15 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     // HEIGHT's bits hold the pieces on every face but a fluid's.
     let pieces = select(field(words, PIECES), 0u, wrapped);
     let far = select(0u, FAR, scale > 1.5);
-    let flags = select(0u, WRAPS, wrapped) | select(0u, FLOWS, field(words, FLOWING) != 0u) | far | (pieces << PIECES_SHIFT);
-    out.face = vec2<u32>(faces[face].texture, flags);
+    let openings = field(words, AIR_SIDES) | (field(words, AIR_ABOVE) << 4u);
+    let sides = select(openings, 0u, wrapped);
+    let flowing = wrapped && field(words, FLOWING) != 0u;
+    let flags = select(0u, WRAPS, wrapped) | select(0u, FLOWS, flowing) | far;
+    out.face = vec2<u32>(faces[face].texture, flags | (pieces << PIECES_SHIFT) | (sides << SIDES_SHIFT));
     let front = select(vec3<f32>(0.0), round(normal), field(words, LIT_FROM_FRONT) != 0u);
     let lit = mesh_position_local_to_world(world_from_local, vec4<f32>(voxel + 0.5 + front, 1.0));
     out.lit_voxel = vec3<i32>(floor(lit.xyz));
-    out.flow = vertex.flow;
+    out.flow = vec3<f32>(vertex.flow, local.x + local.z - 1.0);
     out.fade = get_tag(vertex.instance_index);
     return out;
 }
@@ -413,7 +428,7 @@ fn detour(light: u32, origin: vec3<i32>, voxel: vec3<i32>, front: vec3<f32>, nor
 // light: each light's level minus its distance to the middle of the voxel in
 // front of the face, less its detour (see the top). Surfaces facing away
 // from a light don't get it.
-fn dynamic_light(position: vec3<f32>, normal: vec3<f32>, voxel: vec3<i32>) -> vec3<f32> {
+fn dynamic_light(position: vec3<f32>, normal: vec3<f32>, voxel: vec3<i32>, sides: u32) -> vec3<f32> {
     var levels = vec3<f32>(0.0);
     let front = position + normal * 0.5;
     for (var i = 0u; i < min(lighting.dynamic_count, MAX_DYNAMIC_LIGHTS); i = i + 1u) {
@@ -423,7 +438,19 @@ fn dynamic_light(position: vec3<f32>, normal: vec3<f32>, voxel: vec3<i32>) -> ve
         if away >= brightest {
             continue;
         }
-        let around = detour(i, light.origin.xyz, voxel, front, normal);
+        var around = UNREACHED;
+        if sides == 0u {
+            around = detour(i, light.origin.xyz, voxel, front, normal);
+        } else {
+            // A light above the film can be inside the voxel itself
+            // (which blocks its spread), or reach it through an opening.
+            around = detour_at(i, light.origin.xyz, voxel);
+            for (var side = 0u; side < 5u; side = side + 1u) {
+                if (sides & (1u << side)) != 0u {
+                    around = min(around, detour_at(i, light.origin.xyz, voxel + SIDES[side]));
+                }
+            }
+        }
         if around >= UNREACHED {
             continue;
         }
@@ -565,7 +592,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // apart, each pulled back to the start once a cycle. Each fades out
         // as it nears its reset, while the other is halfway.
         let phase = fract(time / FLOW_CYCLE);
-        let shift = in.flow * animation.scroll * FLOW_CYCLE;
+        let shift = in.flow.xy * animation.scroll * FLOW_CYCLE;
         let first = fract(pixel_art_uv(in.uv - shift * phase, size, texels_per_pixel));
         let second = fract(pixel_art_uv(in.uv - shift * fract(phase + 0.5), size, texels_per_pixel));
         let a = sample_frame(first, frame, ddx, ddy);
@@ -583,9 +610,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let normal = normalize(in.world_normal);
     // Block and dynamic light combine like two block lights: the brighter
     // wins, per channel. Then the brighter of that and the sky.
-    let block = max(baked.yzw, dynamic_light(in.world_position, normal, in.lit_voxel));
+    let block = max(baked.yzw, dynamic_light(in.world_position, normal, in.lit_voxel, in.face.y >> SIDES_SHIFT));
     let sky = lighting.sky.rgb * brightness(vec3<f32>(baked.x));
-    let light = max(max(sky, brightness(block)), vec3<f32>(AMBIENT));
+    // On a block crossing an opaque surface, only the part at or
+    // above it gets the light of the air, including held lights.
+    // The top splits at x + z = 1. On ordinary blocks both heights are zero.
+    let gap = select(in.flow.x, in.flow.y, in.flow.z > 0.0);
+    let submerged = (in.face.y & WRAPS) == 0u && gap < 0.0;
+    let light = select(max(max(sky, brightness(block)), vec3<f32>(AMBIENT)), vec3<f32>(AMBIENT), submerged);
     let occlusion = untwist(vec4<f32>(in.occlusion), vec4<f32>(in.occlusion_twist), in.corner).x;
     let ao = mix(OCCLUDED, 1.0, occlusion / 3.0);
     var alpha = cut_out(texel.a);

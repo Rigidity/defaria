@@ -551,3 +551,58 @@ fn streamed_chunks_are_drawn_once_their_neighbours_load() {
     }
     assert!(drawn > 0 && waiting > 0, "{drawn} drawn, {waiting} waiting");
 }
+
+/// A lamp shines through a window onto a slab across a chunk edge.
+/// The opaque film in front of the slab stops propagation, so the
+/// server only changes light on the far side of the border.
+#[test]
+fn a_pool_wall_tracks_a_window_two_voxels_away() {
+    let mut app = defaria_server::testing::patch_app(fixture().clone());
+    with_meshing(&mut app);
+    let coord = IVec3::new(1, 3, 2);
+    let wall = ChunkCoord(coord).origin() + IVec3::new(15, 8, 8);
+    let lamp = wall + IVec3::X * 3;
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            for x in -1..=4 {
+                for y in -1..=1 {
+                    for z in -1..=1 {
+                        voxels.set(wall + IVec3::new(x, y, z), block("stone"));
+                    }
+                }
+            }
+            let slab =
+                defaria_core::content::block_with("vertical_slab(stone)", &[("half", "east")]);
+            voxels.set(wall, slab);
+            voxels.set(wall + IVec3::X, BlockState::AIR);
+            voxels.set(wall + IVec3::X * 2, block("glass"));
+            for at in [wall, wall + IVec3::X] {
+                assert!(voxels.pour(at, block("oil"), FULL_FLUID / 8) > 0);
+            }
+        })
+        .unwrap();
+    app.update();
+    finish_meshing(&mut app);
+    for state in [block("lamp"), block("stone")] {
+        let before = mesh_of(&app, coord).unwrap();
+        set_voxel(&mut app, lamp, state);
+        let after = mesh_of(&app, coord).unwrap();
+        assert_ne!(after, before);
+        let mesh = app.world().resource::<Assets<Mesh>>().get(after).unwrap();
+        let Some(bevy::mesh::VertexAttributeValues::Uint32x4(words)) =
+            mesh.attribute(ATTRIBUTE_PACKED)
+        else {
+            panic!("missing packed vertices");
+        };
+        let local = ChunkCoord::split(wall).1.as_uvec3();
+        let mut seen = 0;
+        for v in words.iter().copied().map(packed::Vertex::unpack) {
+            // The only outer face exposed to the window.
+            if v.voxel == local && v.lit_from_front {
+                assert_eq!(v.light[1] > 0, state == block("lamp"));
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 4);
+    }
+}

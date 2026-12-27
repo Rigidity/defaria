@@ -1628,6 +1628,10 @@ mod tests {
     #[test]
     fn a_reaction_needs_an_unused_pair_of_fluids() {
         let root = test_mods("reaction-template");
+        // Start with just the two fluids that already react.
+        let oil = root.join("fixture/blocks/oil.json5");
+        let third = fs::read(&oil).unwrap();
+        fs::remove_file(&oil).unwrap();
         let mut editor = Editor::new(Project::scan(&root));
         let error = editor
             .create("fixture", DefKind::Reactions, "example")
@@ -1636,11 +1640,7 @@ mod tests {
         assert!(!root.join("fixture/reactions/example.json5").exists());
 
         // A dependent mod takes the first available pair. One remains.
-        // The tank shows each fluid using the material of the same name.
-        for folder in ["blocks", "materials"] {
-            let folder = root.join("fixture").join(folder);
-            fs::copy(folder.join("water.json5"), folder.join("third.json5")).unwrap();
-        }
+        fs::write(oil, third).unwrap();
         let extra = root.join("extra");
         fs::create_dir_all(extra.join("reactions")).unwrap();
         fs::write(
@@ -1650,7 +1650,7 @@ mod tests {
         .unwrap();
         fs::write(
             extra.join("reactions/first.json5"),
-            "{fluid:'fixture:third',with:'fixture:lava',makes:'fixture:stone',at_least:1,uses:1}",
+            "{fluid:'fixture:oil',with:'fixture:lava',makes:'fixture:stone',at_least:1,uses:1}",
         )
         .unwrap();
         editor.rescan();

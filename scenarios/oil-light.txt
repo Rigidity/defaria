@@ -1,0 +1,94 @@
+# The taller loose stones and the tops level with the oil take the light
+# above them. The pool spans x and z 32, with the air in the next chunk up.
+# Run: cargo headless scenarios/oil-light.txt --radius 4
+mods test-mods
+camera 32 114 35 0 -35
+settle
+time set noon
+hotbar 1 none
+fill 24 110 24 40 111 38 stone
+fill 29 111 30 34 111 32 loose_stone
+wait 1
+pour 29 111 30 oil 0.125
+pour 29 111 31 oil 0.125
+pour 29 111 32 oil 0.125
+pour 30 111 30 oil 0.125
+pour 30 111 31 oil 0.125
+pour 30 111 32 oil 0.125
+pour 31 111 30 oil 0.125
+pour 31 111 31 oil 0.125
+pour 31 111 32 oil 0.125
+pour 32 111 30 oil 0.125
+pour 32 111 31 oil 0.125
+pour 32 111 32 oil 0.125
+pour 33 111 30 oil 0.125
+pour 33 111 31 oil 0.125
+pour 33 111 32 oil 0.125
+pour 34 111 30 oil 0.125
+pour 34 111 31 oil 0.125
+pour 34 111 32 oil 0.125
+# Full oil over a bottom slab, up to a stair, a top and a vertical slab.
+fill 29 111 26 34 111 26 air
+fill 29 111 26 29 111 26 slab(stone)
+fill 31 111 26 31 111 26 stairs(stone)
+fill 32 111 26 32 111 26 slab(stone)[half=top]
+fill 34 111 26 34 111 26 vertical_slab(stone)
+wait 1
+pour 29 111 26 oil 1
+pour 30 111 26 oil 1
+pour 31 111 26 oil 1
+pour 32 111 26 oil 1
+pour 33 111 26 oil 1
+pour 34 111 26 oil 1
+wait 64
+camera 32 112.65 33.02 0 -46
+wait 8
+screenshot target/scenarios/oil-light/day.png
+wait 1
+camera 32 114.2 29.5 0 -38
+wait 8
+screenshot target/scenarios/oil-light/shapes.png
+wait 1
+camera 32.07 112.62 32.96 1 -46
+wait 5
+screenshot target/scenarios/oil-light/moved.png
+wait 1
+time set 18:20
+wait 16
+screenshot target/scenarios/oil-light/dusk.png
+wait 1
+time set midnight
+fill 31 112 29 31 112 29 lamp
+wait 36
+camera 32 112.65 33.02 0 -46
+wait 8
+screenshot target/scenarios/oil-light/lamp.png
+wait 1
+fill 31 112 29 31 112 29 air
+player-light 15 13 9
+wait 36
+screenshot target/scenarios/oil-light/held.png
+wait 1
+
+camera 32.45 112.6 32.98 5 -46
+wait 8
+screenshot target/scenarios/oil-light/held-moving.png
+wait 1
+player-light off
+# Below the chunk boundary but still above the film. Light cannot
+# spread out of this voxel, but should reach its own exposed stones.
+light 31.5 111.75 31.5 15 13 9
+wait 12
+screenshot target/scenarios/oil-light/inside.png
+wait 1
+light off
+time set noon
+# Oil falls from a ledge onto one end of the pool.
+fill 27 112 27 37 115 30 stone
+fill 29 115 28 31 115 30 air
+fill 29 115 28 31 115 29 oil
+wait 86
+camera 33.4 112.9 34.6 25 -15
+wait 5
+screenshot target/scenarios/oil-light/falling.png
+wait 1

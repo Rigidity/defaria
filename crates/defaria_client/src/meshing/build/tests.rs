@@ -1739,3 +1739,340 @@ fn faces_say_which_voxel_lights_them() {
         assert_eq!(front, !slab_top, "{quad:?}");
     }
 }
+
+/// Block vertices and their signed heights over the fluid planes.
+fn block_vertices(mesh: &Mesh) -> Vec<(Vec3, Vec3, packed::Vertex, Vec2)> {
+    let Some(VertexAttributeValues::Uint32x4(words)) = mesh.attribute(ATTRIBUTE_PACKED) else {
+        panic!("packed vertices");
+    };
+    let Some(VertexAttributeValues::Snorm16x2(heights)) = mesh.attribute(ATTRIBUTE_FLOW) else {
+        panic!("missing heights");
+    };
+    let normals = vec3s(mesh, Mesh::ATTRIBUTE_NORMAL);
+    positions(mesh)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, p)| {
+            let v = packed::Vertex::unpack(words[i]);
+            let gaps = Vec2::from(heights[i].map(|h| 2.0 * h as f32 / i16::MAX as f32));
+            (!v.wrapped).then_some((p, normals[i], v, gaps))
+        })
+        .collect()
+}
+
+/// Three different stone heights: above an eighth of a voxel, flush
+/// with it, and below it. The air can be across three chunk boundaries.
+#[test]
+fn loose_stones_take_light_above_opaque_fluid() {
+    let air = Light::new(14, [12, 8, 3]);
+    for at in [A, IVec3::splat(CHUNK_SIZE as i32 - 1)] {
+        let mut pool = Chunk::default();
+        pool.set_at(at - IVec3::Y, block("stone"));
+        pool.set_at(at, block("loose_stone"));
+        pool.set_fluid_at(at, VoxelFluid::of(block("oil"), FULL_FLUID / 8), FULL_FLUID);
+        let empty = Chunk::default();
+        let mut light = ChunkLight::default();
+        for (x, y, z) in Chunk::positions() {
+            if y > at.y as usize {
+                light.set_at(IVec3::new(x as i32, y as i32, z as i32), air);
+            }
+        }
+        let above = ChunkLight::uniform(air);
+        let mesh = Neighborhood::gather(|offset| {
+            Some((
+                if offset == IVec3::ZERO { &pool } else { &empty },
+                if offset.y > 0 { &above } else { &light },
+            ))
+        })
+        .mesh(fixture());
+        let mut tops = 0;
+        let mut crossing = 0;
+        for (p, normal, vertex, gaps) in block_vertices(&mesh) {
+            if vertex.voxel != at.as_uvec3() {
+                continue;
+            }
+            let height = p.y - at.y as f32 - 0.125;
+            if normal == Vec3::Y {
+                let expected = if height >= 0.0 {
+                    [238, 204, 136, 51]
+                } else {
+                    [0; 4]
+                };
+                assert_eq!(vertex.light, expected, "{p}");
+                // Even a light inside this voxel must not reach a buried top.
+                assert!((gaps - Vec2::splat(height)).abs().max_element() < 0.0001);
+                assert_eq!(
+                    vertex.openings & packed::ABOVE != 0,
+                    height >= 0.0,
+                    "held light at {p}"
+                );
+                tops += 1;
+            } else if normal.y == 0.0 && vertex.openings & packed::ABOVE != 0 {
+                // Both ends of the side carry the same air light. The
+                // shader cuts it off where the height changes sign.
+                assert_eq!(vertex.light, [238, 204, 136, 51]);
+                assert!((gaps.x - height).abs() < 0.0001);
+                crossing += 1;
+            }
+        }
+        assert_eq!(tops, 16);
+        assert_eq!(crossing, 32);
+    }
+}
+
+/// A plant's angled quads take their own voxel's light unless the fluid
+/// blocks it and supplies none of its own.
+#[test]
+fn only_dark_opaque_fluid_moves_plants_light_above_it() {
+    for fluid in [None, Some("water"), Some("lava"), Some("oil")] {
+        let mesh = Neighborhood::with_fluid(|pos| {
+            if pos == A {
+                let film = fluid.and_then(|name| VoxelFluid::of(block(name), FULL_FLUID / 8));
+                (block("tuft"), Light::new(0, [15, 10, 4]), film)
+            } else if pos == A - IVec3::Y {
+                (block("stone"), Light::DARK, None)
+            } else {
+                (BlockState::AIR, OPEN_SKY, None)
+            }
+        })
+        .meshes(fixture())
+        .cutout;
+        let expected = if fluid == Some("oil") {
+            FULL
+        } else {
+            [0, 255, 170, 68]
+        };
+        assert!(mesh.count_vertices() > 0);
+        for (_, _, v, _) in block_vertices(&mesh) {
+            assert_eq!(v.light, expected, "{fluid:?}");
+        }
+    }
+}
+
+/// A plant crosses the fluid's diagonal. Its ends are high but its
+/// middle is exposed down to 1/8, or the reverse for a ridge.
+#[test]
+fn the_oil_line_follows_both_triangles_across_a_plant() {
+    for valley in [true, false] {
+        let mesh = Neighborhood::with_fluid(|p| {
+            let at = p - A;
+            if at.y == 0 {
+                let high = (at.x == at.z && at.x != 0) == valley;
+                let amount = if high { FULL_FLUID } else { FULL_FLUID / 8 };
+                let plant = if p == A {
+                    block("tuft")
+                } else {
+                    BlockState::AIR
+                };
+                (plant, Light::DARK, VoxelFluid::of(block("oil"), amount))
+            } else if at.y < 0 {
+                (block("stone"), Light::DARK, None)
+            } else {
+                (BlockState::AIR, OPEN_SKY, None)
+            }
+        })
+        .meshes(fixture())
+        .cutout;
+        // Interpolate across the plant's first quad, on either side of
+        // the fluid diagonal as well as right on it.
+        let vertices = block_vertices(&mesh);
+        for t in [0.25, 0.5, 0.75] {
+            let gaps = vertices[0].3.lerp(vertices[2].3, t);
+            let local = vertices[0].0.lerp(vertices[2].0, t) - A.as_vec3();
+            let height = local.y
+                - if local.x + local.z > 1.0 {
+                    gaps.y
+                } else {
+                    gaps.x
+                };
+            let expected = match (valley, t == 0.5) {
+                (true, true) => 0.125,
+                (false, true) => 1.0,
+                (true, false) => 0.234375,
+                (false, false) => 0.890625,
+            };
+            assert!((height - expected).abs() < 0.0001, "{height} at {t}");
+        }
+    }
+}
+
+/// A bottom slab is lit but seals its underside. The air beside the
+/// plant lights it even with a dark pocket open on the opposite side.
+#[test]
+fn oil_under_a_roof_takes_light_from_open_sides() {
+    for (i, side) in SIDES.into_iter().enumerate() {
+        for (open, opposite, pocket) in [
+            (false, false, false),
+            (true, false, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            let mesh = Neighborhood::with_fluid(|p| {
+                if p == A {
+                    (
+                        block("tuft"),
+                        Light::DARK,
+                        VoxelFluid::of(block("oil"), FULL_FLUID / 8),
+                    )
+                } else if p == A + IVec3::Y {
+                    if pocket {
+                        (BlockState::AIR, Light::DARK, None)
+                    } else {
+                        (block("slab(stone)"), OPEN_SKY, None)
+                    }
+                } else if open && p == A + side {
+                    (BlockState::AIR, OPEN_SKY, None)
+                } else if opposite && p == A - side {
+                    (BlockState::AIR, Light::DARK, None)
+                } else {
+                    (block("stone"), Light::DARK, None)
+                }
+            })
+            .meshes(fixture())
+            .cutout;
+            let vertices = block_vertices(&mesh);
+            let v = vertices[0].2;
+            assert_eq!(v.light, if open { FULL } else { [0; 4] });
+            // Even when sealed, a light inside the cell must stop at
+            // the surface on both triangles of the film.
+            if !open {
+                for (p, _, _, gaps) in vertices {
+                    let expected = Vec2::splat(p.y - A.y as f32 - 0.125);
+                    assert!((gaps - expected).abs().max_element() < 0.0001);
+                }
+            }
+            let mut mask = if open { 1 << i } else { 0 };
+            if opposite {
+                mask |= 1 << (i ^ 1);
+            }
+            if pocket {
+                mask |= packed::ABOVE;
+            }
+            assert_eq!(v.openings, mask);
+        }
+    }
+}
+
+/// Only where there is oil on both sides does a slab's outer side
+/// share the surface. The neighbour across the chunk edge sets its slope.
+#[test]
+fn a_vertical_slab_meets_oil_across_a_chunk_edge() {
+    let at = A.with_x(CHUNK_SIZE as i32 - 1);
+    for (wet, falling) in [(false, false), (true, false), (true, true)] {
+        let mut scene = Neighborhood::with_fluid(|p| {
+            if p == at {
+                (
+                    block("vertical_slab(stone)"),
+                    Light::DARK,
+                    VoxelFluid::of(block("oil"), FULL_FLUID / 8),
+                )
+            } else if wet && p == at + IVec3::X {
+                (
+                    BlockState::AIR,
+                    Light::DARK,
+                    VoxelFluid::of(block("oil"), FULL_FLUID / 8),
+                )
+            } else if p.y < at.y && !(falling && p.x == at.x + 1) {
+                (block("stone"), Light::DARK, None)
+            } else {
+                (BlockState::AIR, OPEN_SKY, None)
+            }
+        });
+        scene.find_falls(fixture());
+        assert_eq!(
+            scene.falls.get(&(at + IVec3::X)).is_some_and(Fall::is_thin),
+            falling
+        );
+        let mesh = scene.mesh(fixture());
+        let mut seen = 0;
+        for (p, normal, v, gaps) in block_vertices(&mesh) {
+            if v.voxel != at.as_uvec3() || normal != Vec3::X {
+                continue;
+            }
+            assert!(v.lit_from_front);
+            assert_eq!(v.openings & packed::ABOVE != 0, wet && !falling);
+            if falling {
+                assert_eq!(v.openings, 0);
+                assert_eq!(gaps, Vec2::ZERO);
+                assert_eq!(v.light, FULL);
+            } else if wet {
+                // Slab's 5/8 and neighbour's 1/8 average to 3/8.
+                let h = p.y - at.y as f32 - 0.375;
+                assert!((gaps.x - h).abs() < 0.0001);
+                assert_eq!(v.light, FULL);
+            }
+            seen += 1;
+        }
+        assert_eq!(seen, 4);
+    }
+}
+
+/// A slab separates the air on either side of its outer wall. Only
+/// the roof over the pool in front should affect the exposed stone.
+#[test]
+fn the_wall_of_a_slab_uses_the_air_across_the_chunk_edge() {
+    let at = A.with_x(CHUNK_SIZE as i32 - 1);
+    let front = at + IVec3::X;
+    for outside in [true, false] {
+        let opening = if outside { front } else { at } + IVec3::Y;
+        let mesh = Neighborhood::with_fluid(|p| {
+            if p == at || p == front {
+                let state = if p == at {
+                    block_with("vertical_slab(stone)", &[("half", "east")])
+                } else {
+                    BlockState::AIR
+                };
+                (
+                    state,
+                    Light::DARK,
+                    VoxelFluid::of(block("oil"), FULL_FLUID / 8),
+                )
+            } else if p == opening {
+                (BlockState::AIR, OPEN_SKY, None)
+            } else {
+                (block("stone"), Light::DARK, None)
+            }
+        })
+        .mesh(fixture());
+        let mut seen = 0;
+        for (_, normal, v, _) in block_vertices(&mesh) {
+            if v.voxel == at.as_uvec3() && normal == Vec3::X {
+                assert_eq!(v.light, if outside { FULL } else { [0; 4] });
+                assert!(v.lit_from_front);
+                assert_eq!(v.openings, if outside { packed::ABOVE } else { 0 });
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 4);
+    }
+}
+
+/// A lamp shines through its own closed underside. That doesn't open
+/// the ceiling to held lights or light the parts under the film.
+#[test]
+fn a_lamp_directly_over_a_film_lights_exposed_stones() {
+    let mesh = Neighborhood::with_fluid(|p| {
+        if p == A {
+            (
+                block("loose_stone"),
+                Light::DARK,
+                VoxelFluid::of(block("oil"), FULL_FLUID / 8),
+            )
+        } else if p == A + IVec3::Y {
+            (block("lamp"), Light::DARK, None)
+        } else {
+            (block("stone"), Light::DARK, None)
+        }
+    })
+    .mesh(fixture());
+    let mut tops = 0;
+    for (p, normal, v, _) in block_vertices(&mesh) {
+        if v.voxel == A.as_uvec3() && normal == Vec3::Y {
+            let exposed = p.y >= A.y as f32 + 0.125;
+            assert_eq!(v.light, if exposed { [0, 238, 221, 187] } else { [0; 4] });
+            assert_eq!(v.openings, 0);
+            tops += 1;
+        }
+    }
+    assert_eq!(tops, 16);
+}

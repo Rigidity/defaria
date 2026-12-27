@@ -1,0 +1,7 @@
+// PLACEHOLDER for the content pass. Near-black brown with a dull sheen
+// at its lightest.
+{
+  palette: ["#090705", "#16110b", "#241b11", "#3c3226"],
+  hardness: 0,
+  weight: 1,
+}

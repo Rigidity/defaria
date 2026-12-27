@@ -377,7 +377,7 @@ impl Neighborhood {
                     flowing: upright,
                     places: moved.into_iter().map(Place::At).collect(),
                 };
-                let shading = self.shade_face(content, pos + front, &shaded, opaque);
+                let shading = self.shade_face(content, pos + front, &shaded, opaque, None);
                 for back in [false, true]
                     .into_iter()
                     .take(1 + state.double_sided as usize)
@@ -746,7 +746,7 @@ impl Neighborhood {
                 flowing: corners.iter().any(|flow| flow.length() > 1e-3),
                 flows: corners,
             };
-            let shading = self.shade_face(content, pos, &shading, opaque);
+            let shading = self.shade_face(content, pos, &shading, opaque, None);
             for back in [false, true]
                 .into_iter()
                 .take(1 + state.double_sided as usize)
@@ -778,7 +778,7 @@ impl Neighborhood {
                 let Some(id) = faces.id(half, index) else {
                     continue;
                 };
-                let shading = self.shade_face(content, pos, face, opaque);
+                let shading = self.shade_face(content, pos, face, opaque, None);
                 let pieces = self.pieces(content, pos, half, face);
                 builder.push(pos, id, face, &shading, false, None, pieces);
             }
@@ -833,6 +833,7 @@ impl Neighborhood {
             }
             let state = content.state(voxel);
             let builder = &mut builders[state.render as usize];
+            let surface = self.block_surface(content, pos, &opaque_at);
             // Its own faces, then those of its parts drawn by the blocks
             // next to it, numbered after its own in the face table.
             let own = state.faces.iter().enumerate();
@@ -851,7 +852,7 @@ impl Neighborhood {
                 let Some(id) = faces.id(voxel, index) else {
                     continue;
                 };
-                let shading = self.shade_face(content, pos, face, &opaque_at);
+                let shading = self.shade_face(content, pos, face, &opaque_at, surface);
                 let pieces = self.pieces(content, pos, voxel, face);
                 for back in [false, true]
                     .into_iter()
@@ -931,6 +932,69 @@ impl Neighborhood {
         })
     }
 
+    /// A standing opaque fluid closes even the air above its surface
+    /// to light. Thin falls have their own lighting (light_falls), and
+    /// glowing fluids supply their own.
+    fn block_surface(
+        &self,
+        content: &Content,
+        pos: IVec3,
+        opaque: &impl Fn(IVec3) -> bool,
+    ) -> Option<BlockSurface> {
+        let kind = self.fluid(pos)?;
+        let fluid = content.state(kind);
+        if !fluid.is_opaque()
+            || fluid.emits_light()
+            || self.falls.get(&pos).is_some_and(|fall| fall.falling)
+        {
+            return None;
+        }
+        let top = self.fluid_top(content, kind, pos);
+        Some(BlockSurface {
+            top,
+            light: self.surface_light(content, pos, top, opaque),
+        })
+    }
+
+    /// The overhead cell can be a dark pocket even when a window
+    /// beside the film lets light in. Keep every opening for held lights.
+    fn surface_light(
+        &self,
+        content: &Content,
+        pos: IVec3,
+        top: FluidTop,
+        opaque: &impl Fn(IVec3) -> bool,
+    ) -> SurfaceLight {
+        let state = content.state(self.block(pos));
+        let mut light = SurfaceLight::default();
+        for (i, offset) in SIDES.into_iter().chain([IVec3::Y]).enumerate() {
+            if top.is_full() && offset != IVec3::Y {
+                continue;
+            }
+            let side = Direction::from_normal(offset).unwrap();
+            if state.blocks_light(side) {
+                continue;
+            }
+            let next = pos + offset;
+            let block = content.state(self.block(next));
+            if !opaque(next) && !block.blocks_light(side.opposite()) {
+                light.openings |= 1 << i;
+            } else {
+                // A closed side lets only its own emission out, as in
+                // LightTable::leaving. It stays closed to held lights.
+                for source in [Some(block), self.fluid(next).map(|id| content.state(id))]
+                    .into_iter()
+                    .flatten()
+                {
+                    for (level, emitted) in light.emission.iter_mut().zip(source.light) {
+                        *level = (*level).max(emitted.saturating_sub(1));
+                    }
+                }
+            }
+        }
+        light
+    }
+
     /// The light and ambient occlusion at a face's corners, packed for the
     /// vertex attributes.
     fn shade_face(
@@ -939,6 +1003,7 @@ impl Neighborhood {
         pos: IVec3,
         face: &BakedFace,
         opaque: &impl Fn(IVec3) -> bool,
+        surface: Option<BlockSurface>,
     ) -> FaceShading {
         let mut corners = [CornerShading::default(); 4];
         let normal = face.normal.as_ivec3();
@@ -950,8 +1015,43 @@ impl Neighborhood {
         } else {
             pos
         };
+        // An inset face sees its own fluid. A side against the same
+        // fluid sees the same surface along their shared edge. Faces on
+        // the outside, including a full-height top, keep their usual light.
+        let surface = surface.and_then(|mut s| {
+            if front != pos {
+                if normal.y != 0
+                    || self.fluid(front) != self.fluid(pos)
+                    || self.falls.get(&front).is_some_and(|fall| fall.falling)
+                {
+                    return None;
+                }
+                // The two cells share an edge height, but a slab may
+                // separate their air. Light its wall from outside.
+                s.light = self.surface_light(content, front, s.top, opaque);
+            }
+            Some(s)
+        });
+        let exposure = surface.map(|s| s.exposure(face));
         for (corner, vertex) in face.vertices.iter().enumerate() {
-            corners[corner] = if axis_aligned {
+            corners[corner] = if let Some(exposure) = &exposure {
+                let local = vertex.pos - (front - pos).as_vec3();
+                let mut lit = if exposure.light.openings != 0 && exposure.light.emission == [0; 3] {
+                    CornerShading::default()
+                } else {
+                    CornerShading::from_light(Light::new(0, exposure.light.emission), 1, OPEN)
+                };
+                for (i, side) in SIDES.into_iter().chain([IVec3::Y]).enumerate() {
+                    if exposure.light.openings & (1 << i) != 0 {
+                        let sample = self.shade_corner(content, front + side, side, local, opaque);
+                        for (level, other) in lit.light.iter_mut().zip(sample.light) {
+                            *level = (*level).max(other);
+                        }
+                        lit.occlusion = lit.occlusion.max(sample.occlusion);
+                    }
+                }
+                lit
+            } else if axis_aligned {
                 self.shade_corner(content, front, normal, vertex.pos, opaque)
             } else {
                 // Inside its voxel at an angle, as a plant's quads are: lit
@@ -974,6 +1074,7 @@ impl Neighborhood {
             light: corners.map(|c| u32::from_le_bytes(c.light)),
             occlusion: u32::from_le_bytes(corners.map(|c| c.occlusion)),
             lit_from_front: axis_aligned && front != pos,
+            exposure,
         }
     }
 
@@ -1222,13 +1323,18 @@ impl MeshBuilder {
                 lit_from_front: shading.lit_from_front,
                 place: surface.map_or(Place::default(), |surface| surface.places[index]),
                 pieces,
+                openings: shading.exposure.as_ref().map_or(0, |e| e.light.openings),
                 light: light[index],
                 light_twist,
                 ao: occlusion[index],
                 ao_twist,
             };
             self.vertices.push(vertex.pack());
-            let flow = surface.map_or(Vec2::ZERO, |surface| surface.flows[index]);
+            let flow = if let Some(exposure) = &shading.exposure {
+                exposure.heights[index] * 0.5
+            } else {
+                surface.map_or(Vec2::ZERO, |surface| surface.flows[index])
+            };
             self.flows.push(
                 flow.to_array()
                     .map(|f| (f.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16),
@@ -1277,6 +1383,54 @@ const OPEN: u8 = 3;
 /// A light level's step in the packed bytes: [`MAX_LIGHT`] packs to 255.
 const LEVEL_STEP: f32 = u8::MAX as f32 / MAX_LIGHT as f32;
 
+/// A block's opaque fluid surface and the air it can see past it.
+#[derive(Clone, Copy)]
+struct BlockSurface {
+    top: FluidTop,
+    light: SurfaceLight,
+}
+
+#[derive(Clone, Copy, Default)]
+struct SurfaceLight {
+    openings: u8,
+    emission: [u8; 3],
+}
+
+/// What the shader needs to light the part of a face at or above the
+/// surface, even where the face crosses the diagonal of the fluid's top.
+struct Exposure {
+    light: SurfaceLight,
+    heights: [Vec2; 4],
+}
+
+impl BlockSurface {
+    fn exposure(self, face: &BakedFace) -> Exposure {
+        // The fluid box's top splits along x + z = 1. Extend each
+        // triangle's plane over the whole face: signed height over a
+        // plane interpolates exactly, even across a different diagonal.
+        let [a, b, c, d] = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(x, z)| self.top.corner(x, z));
+        let mut heights = [Vec2::ZERO; 4];
+        let mut buried = true;
+        for (h, v) in heights.iter_mut().zip(&face.vertices) {
+            let Vec3 { x, y, z } = v.pos;
+            let near = a + (b - a) * x + (c - a) * z;
+            let far = d + (c - d) * (1.0 - x) + (b - d) * (1.0 - z);
+            *h = Vec2::new(y - near, y - far);
+            buried &= y < a.min(b).min(c).min(d);
+        }
+        // Even a buried face needs the cutoff. A moving light may
+        // enter this very voxel without reaching any of its neighbours.
+        Exposure {
+            light: if buried {
+                SurfaceLight::default()
+            } else {
+                self.light
+            },
+            heights,
+        }
+    }
+}
+
 /// The light and ambient occlusion at a face's four corners, in order
 /// round it: sky, red, green and blue bytes from the lowest, and the
 /// levels a byte each from the lowest. A triangle's fourth corner is dark.
@@ -1285,6 +1439,7 @@ struct FaceShading {
     occlusion: u32,
     /// Shaded from the voxel in front of it, not its own.
     lit_from_front: bool,
+    exposure: Option<Exposure>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

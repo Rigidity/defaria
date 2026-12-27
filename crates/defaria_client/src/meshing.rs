@@ -43,7 +43,7 @@ use defaria_core::{
     player::{Eyes, LocalPlayer},
     profile::{self, Area},
     streaming::{StreamingStatus, StreamingStatusSystems},
-    world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
+    world::{CHUNK_SIZE, Chunk, ChunkArray, ChunkCoord, ChunkMap, fluid_fall::SIDES},
 };
 
 mod build;
@@ -101,6 +101,37 @@ impl MeshTask {
     }
 }
 
+/// Light changes normally reach one voxel into a neighbouring mesh.
+/// A wall standing in the same opaque pool on both sides also sees
+/// openings one step beyond the fluid in front. Check just that border.
+fn lights_pool_wall(content: &Content, pool: &Chunk, wall: &Chunk, side: IVec3) -> bool {
+    if matches!(wall.fluid_layer(), ChunkArray::Uniform((kind, _)) if kind.is_air()) {
+        return false;
+    }
+    let size = CHUNK_SIZE as i32;
+    let across = IVec3::new(side.z.abs(), 0, side.x.abs());
+    let edge = side.max(IVec3::ZERO) * (size - 1);
+    for y in 0..size {
+        for along in 0..size {
+            let at = edge + IVec3::Y * y + across * along;
+            let Some(fluid) = pool.fluid_at(at) else {
+                continue;
+            };
+            let state = content.state(fluid.kind);
+            if !state.is_opaque() || state.emits_light() {
+                continue;
+            }
+            let other = at - side * (size - 1);
+            if !wall.at(other).is_air()
+                && wall.fluid_at(other).is_some_and(|f| f.kind == fluid.kind)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Rebuilds the mesh of every chunk that was spawned or changed, or whose
 /// light changed, since the last run, and of the chunks around each one that
 /// was spawned (their faces against it are culled and shaded differently
@@ -149,6 +180,20 @@ pub fn remesh_changed_chunks(
         }
         if chunk.is_added() {
             dirty.extend(coord.neighbours().filter(|n| map.get(*n).is_some()));
+        } else if (chunk.is_changed() || light.is_changed())
+            && !matches!(chunk.fluid_layer(), ChunkArray::Uniform((kind, _)) if kind.is_air())
+        {
+            for side in SIDES {
+                let next = ChunkCoord(coord.0 + side);
+                if let Some(entity) = map.get(next)
+                    && let Ok((_, _, wall, other_light, ..)) = chunks.get(entity)
+                    && !wall.is_changed()
+                    && !other_light.is_changed()
+                    && lights_pool_wall(&content, &chunk, &wall, side)
+                {
+                    dirty.insert(next);
+                }
+            }
         }
     }
     if dirty.is_empty() {

@@ -15,8 +15,8 @@
 //! | 2 | 2 | which corner of the model face it is |
 //! | 2 | 1, 1, 1, 1 | flags: [`BACK`], [`FLOWING`], [`WRAPPED`], [`LIT_FROM_FRONT`] |
 //! | 3 | 16 | the model face's index in the table |
-//! | 3 | 16 | a fluid face's height at this corner, in [`HEIGHT_STEPS`] a block, or past those, where a fall's is in its voxel; on any other face, its [`PIECES`] |
-//! | flow | 2 × 16 | a fluid face's flow here, `Snorm16x2` ([`ATTRIBUTE_FLOW`]) |
+//! | 3 | 16 | a fluid face's height at this corner, in [`HEIGHT_STEPS`] a block, or past those, where a fall's is in its voxel; on any other face, its [`PIECES`] and [`AIR_SIDES`] |
+//! | flow | 2 × 16 | a fluid face's flow or a block's heights over the two fluid triangles, `Snorm16x2` ([`ATTRIBUTE_FLOW`]) |
 //!
 //! The voxel position needs no more than 4 bits an axis: everything in a
 //! chunk's mesh is in one of its 16³ voxels, and where in the voxel comes
@@ -67,7 +67,9 @@ pub const ATTRIBUTE_PACKED: MeshVertexAttribute =
 
 /// A fluid face's flow at each vertex (see `scroll`): which way, and how
 /// strongly, its texture moves, in its texture coordinates; zero
-/// everywhere else. The shader blends the corners across the face.
+/// on a block unless lit from above opaque fluid. Then the two
+/// components are signed heights over the two planes of the surface,
+/// halved to fit (each plane can reach -1 or 2 past its triangle).
 pub const ATTRIBUTE_FLOW: MeshVertexAttribute =
     MeshVertexAttribute::new("Flow", 0x0DEF_A41A_0004, VertexFormat::Snorm16x2);
 
@@ -165,6 +167,11 @@ pub const HEIGHT: Field = Field::new(3, 16, 16);
 /// on faces whose texture doesn't connect. In [`HEIGHT`]'s bits, which
 /// only [`WRAPPED`] faces use.
 pub const PIECES: Field = Field::new(3, 16, 12);
+/// Openings around a block in opaque fluid, one bit per side in
+/// fluid_fall::SIDES order. The fifth (above) uses the fluid flow flag.
+pub const AIR_SIDES: Field = Field::new(3, 28, 4);
+pub const AIR_ABOVE: Field = FLOWING;
+pub const ABOVE: u8 = 1 << 4;
 /// A block's height in [`HEIGHT`]'s steps: 3 × 2¹¹, so thirds and
 /// powers of two divide it, with room for a fall's corners past it.
 pub const HEIGHT_STEPS: u32 = 3 << 11;
@@ -219,7 +226,8 @@ const _: () = assert!(HEIGHT_STEPS + ACROSS * ACROSS * (UP_STEPS + 1) < 1 << HEI
 const _: () = assert!(
     PIECES.word == HEIGHT.word
         && PIECES.offset == HEIGHT.offset
-        && PIECES.bits <= HEIGHT.bits
+        && PIECES.mask() | AIR_SIDES.mask() == HEIGHT.mask()
+        && PIECES.bits + AIR_SIDES.bits == HEIGHT.bits
         && PIECES.bits == 4 * 3
 );
 const _: () = assert!(HEIGHT_STEPS.is_multiple_of(16 * 3 * 4));
@@ -257,6 +265,7 @@ pub struct Vertex {
     pub place: Place,
     /// Any other face's connected pieces (see [`PIECES`]).
     pub pieces: u16,
+    pub openings: u8,
     /// Its corner's sky, red, green and blue light, 255 at level 15.
     pub light: [u8; 4],
     /// The face's light twist, per channel.
@@ -280,9 +289,14 @@ impl Vertex {
         }
         CORNER.put(&mut words, self.corner as u32);
         BACK.put(&mut words, self.back as u32);
-        FLOWING.put(&mut words, self.flowing as u32);
         WRAPPED.put(&mut words, self.wrapped as u32);
         LIT_FROM_FRONT.put(&mut words, self.lit_from_front as u32);
+        if self.wrapped {
+            FLOWING.put(&mut words, self.flowing as u32);
+        } else {
+            AIR_ABOVE.put(&mut words, (self.openings >> 4) as u32);
+            AIR_SIDES.put(&mut words, (self.openings & (ABOVE - 1)) as u32);
+        }
         FACE.put(&mut words, self.face as u32);
         if self.wrapped {
             let height = match self.place {
@@ -305,7 +319,7 @@ impl Vertex {
             corner: CORNER.get(&words) as u8,
             face: FACE.get(&words) as u16,
             back: BACK.get(&words) != 0,
-            flowing: FLOWING.get(&words) != 0,
+            flowing: wrapped && FLOWING.get(&words) != 0,
             wrapped,
             lit_from_front: LIT_FROM_FRONT.get(&words) != 0,
             place: match height.checked_sub(HEIGHT_STEPS + 1) {
@@ -316,6 +330,11 @@ impl Vertex {
                 0
             } else {
                 PIECES.get(&words) as u16
+            },
+            openings: if wrapped {
+                0
+            } else {
+                (AIR_SIDES.get(&words) | (AIR_ABOVE.get(&words) << 4)) as u8
             },
             light: LIGHT.get(&words).to_le_bytes(),
             light_twist: LIGHT_TWIST.map(|field| field.get_signed(&words) as i16),
@@ -387,6 +406,7 @@ mod tests {
                 lit_from_front: true,
                 place: Place::Height(1.0),
                 pieces: 0,
+                openings: 0,
                 light: [255, 0, 17, 254],
                 light_twist: [-510, 510, 0, -1],
                 ao: 3,
@@ -397,6 +417,7 @@ mod tests {
                 corner: 1,
                 face: 1234,
                 pieces: 0o4321,
+                openings: 31,
                 light_twist: [511, -512, 7, 255],
                 ao: 1,
                 ao_twist: 6,
