@@ -1,7 +1,6 @@
-// PLACEHOLDER for the content pass. A lump of coal, mined out of the
-// rock: a fuel that burns longer than charcoal.
+// Cracked Volcanite. Burns longer than charcoal.
 {
-  name: "Coal",
+  name: "Volcanite",
   description: "Hot enough for metal. Burns for 60 seconds.",
   texture: "coal",
   upright_in_hand: true,

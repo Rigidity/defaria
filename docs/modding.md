@@ -3851,7 +3851,7 @@ features: [
 A biome's **`ground`** gives any of `top`, `soil`, `depth` and `shore`
 (as the planet's); those it leaves out are the planet's. The `rock`
 under every biome is the planet's. Grass of another colour is a turf
-of another material on the top (the base game's cool uplands have
+of another material on the top (the base game's Glowing Meadow has
 `bluish_grass`).
 
 A biome's **`land`** changes a `land` shape: `height` adds blocks to the

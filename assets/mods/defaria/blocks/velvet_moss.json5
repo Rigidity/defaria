@@ -1,0 +1,15 @@
+{
+  name: "Velvet Moss",
+  description: "Harvest a clump to spread on stone",
+  model: "low_cross",
+  render: "cutout",
+  textures: { all: "moss" },
+  hardness: 0.05,
+  weight: 0.1,
+  fluid_room: 1,
+  replaceable: true,
+  item: false,
+  drops: [{ item: "moss" }],
+  support: { block: "soil", when: { soil: "dirt" } },
+  sounds: { all: "leaves" },
+}

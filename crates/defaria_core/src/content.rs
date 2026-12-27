@@ -2397,7 +2397,8 @@ mod tests {
         let axe = ids("log planks crate");
         let hand = ids(
             "leaves tuft dead_bush loose_stone loose_stick fern bluebell daisy tulip mushroom sapling glass \
-             stained_glass thatch torch bedroll lamp red_lamp green_lamp blue_lamp powered_lamp",
+             stained_glass thatch torch bedroll lamp red_lamp green_lamp blue_lamp powered_lamp \
+             wick_tip velvet_moss wick_lantern light_tile",
         );
         let mut seen = 0;
         for block in &content.blocks {
@@ -2413,7 +2414,7 @@ mod tests {
             }
             let needs = match whole {
                 "gravestone" => continue,
-                "soil" => Some("shovel"),
+                "soil" | "pebbles" | "black_sand" => Some("shovel"),
                 _ if axe.contains(&whole) => Some("axe"),
                 _ if hand.contains(&whole) => None,
                 _ => Some("pickaxe"),

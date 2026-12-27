@@ -1,4 +1,4 @@
-// PLACEHOLDER for the content pass. Gold: specks of 2 to 5, rare and deepest. In plain rock only.
+// Violet metal for solar cells. Fast, soft tools.
 {
   type: "vein",
   block: { block: "stone", properties: { ore: "gold" } },

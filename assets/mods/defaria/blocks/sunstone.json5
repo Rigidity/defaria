@@ -1,0 +1,9 @@
+{
+  name: "Sunstone",
+  model: "cube",
+  textures: { all: "sunstone" },
+  hardness: 1.5,
+  made_of: "stone",
+  weight: 2,
+  category: "natural",
+}

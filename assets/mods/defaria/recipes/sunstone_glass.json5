@@ -1,0 +1,7 @@
+// Naturally glassy stone yields twice as much as pale sand.
+{
+  tags: ["smelting"],
+  inputs: [{ item: "sunstone" }, { energy: 1500 }],
+  outputs: [{ item: "glass", count: 2 }],
+  time: 3,
+}

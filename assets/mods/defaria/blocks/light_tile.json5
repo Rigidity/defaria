@@ -1,0 +1,11 @@
+{
+  name: "Light Tile",
+  description: "A softly glowing stone for paths and walls",
+  model: "cube",
+  textures: { all: "light_tile" },
+  light: [4, 9, 9],
+  hardness: 0.3,
+  weight: 2,
+  category: "lighting",
+  sounds: { all: "stone", step: "stone_step" },
+}

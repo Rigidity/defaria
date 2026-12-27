@@ -2257,9 +2257,8 @@ mod tests {
         assert!(ore >= 500, "only {ore} ore");
     }
 
-    /// The base game's placeholder ores are all there, in the rock around
-    /// the start, as dense as their placements mean them to be: coal the
-    /// densest between its depths, then iron and copper, and gold rare.
+    /// The base game's veins around the start: fuel is plentiful, glass
+    /// stone common, and the electronics metal rarer than the tool metals.
     #[test]
     fn the_base_game_has_its_ores() {
         let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
@@ -2283,11 +2282,15 @@ mod tests {
                 n as f32 / (128.0 * 128.0 * (deep - shallow) as f32)
             })
             .collect();
-        let [coal, copper, iron, gold] = density[..] else {
+        let [fuel, conductor, structural, electronics, glass] = density[..] else {
             panic!("{named:?}");
         };
         assert!(
-            coal > iron && iron > copper && copper > 2.0 * gold && gold > 0.0002,
+            fuel > structural
+                && structural > conductor
+                && conductor > 2.0 * electronics
+                && electronics > 0.0002
+                && glass > electronics,
             "{named:?}: {density:?}"
         );
     }

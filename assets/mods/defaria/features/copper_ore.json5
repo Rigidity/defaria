@@ -1,4 +1,4 @@
-// PLACEHOLDER for the content pass. Copper: clusters of 6 to 14, under the coal. In plain rock only.
+// A bright, sea-green conductor for long wire runs.
 {
   type: "vein",
   block: { block: "stone", properties: { ore: "copper" } },

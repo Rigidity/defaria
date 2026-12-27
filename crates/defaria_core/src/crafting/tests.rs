@@ -254,6 +254,50 @@ fn the_base_game_crafts_from_the_terrain() {
     }
 }
 
+/// Check the base mod's recipes alongside its other terrain crafts. The
+/// first light needs neither a tool nor a furnace, even for the paste.
+#[test]
+fn meadow_plants_make_a_light_by_hand() {
+    use crate::{
+        game_mode::GameMode,
+        hotbar::{ActiveSlot, Hotbar, item_light},
+    };
+
+    let content = Content::load(crate::content::MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let one = |id| content.default_item(id).unwrap();
+    let lantern = one("defaria:wick_lantern");
+    let make = recipe(&content, "defaria:wick_lantern");
+    let grass = one("defaria:tuft");
+    assert_eq!(plan(&content, &have(&[(grass, 2)]), make, 1).units, 0);
+    for id in [
+        "defaria:wick_tip",
+        "defaria:bluebell",
+        "defaria:daisy",
+        "defaria:mushroom",
+    ] {
+        let carried = have(&[(one(id), 1), (grass, 2)]);
+        let job = plan(&content, &carried, make, 1);
+        assert_eq!(job.units, 1, "{id}");
+        assert_eq!(job.steps[0].recipe, "defaria:glow_paste");
+        assert_eq!(job.steps[1].outputs, [(lantern, 1)]);
+        let stone = have(&[(one(id), 1), (one("defaria:stone"), 1)]);
+        let tile = recipe(&content, "defaria:light_tile");
+        assert_eq!(plan(&content, &stone, tile, 1).units, 1, "{id}");
+    }
+
+    let mut bar = Hotbar::default();
+    bar.0[0] = Some(lantern);
+    let slot = ActiveSlot(0);
+    let placed = content.state(bar.block(slot, &content).unwrap()).light;
+    assert_ne!(placed, [0; 3]);
+    let mut pack = Inventory::new();
+    let light = |pack: &Inventory| item_light(&content, &bar, slot, Some(pack), GameMode::Survival);
+    assert_eq!(light(&pack), [0; 3]);
+    assert!(pack.add(&content, ItemStack::one(lantern)).is_none());
+    assert_eq!(light(&pack), placed);
+}
+
 /// The base game's stained glass and lamps are made by hand from glass,
 /// a torch and the flowers that colour them, and moss from tufts.
 #[test]

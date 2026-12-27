@@ -1,7 +1,5 @@
-// A tuft of grass, drawn as two crossed quads. It grows on grass in the
-// terrain, and stands on grass or bare dirt.
 {
-  name: "Grass Tuft",
+  name: "Ribbon Grass",
   model: "cross",
   render: "cutout",
   textures: { all: "tuft" },

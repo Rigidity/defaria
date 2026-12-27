@@ -1,6 +1,6 @@
 {
   name: "Separator",
-  description: "Separates ore into metal chunks or coal, and its rock",
+  description: "Recovers the rock and either metal chunks or Volcanite from ore",
   properties: {
     lit: ["false", "true"],
     // Face the player on placement. South shows the front in the icon.

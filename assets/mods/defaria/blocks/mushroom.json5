@@ -1,7 +1,8 @@
-// A mushroom, drawn as two crossed quads. It stands on dirt (grassy
-// or not), stone and mossy stone.
 {
-  name: "Mushroom",
+  name: "Milkcap",
+  description: "Press into Glow Paste for a Wick Lantern",
+  tags: ["glow"],
+  light: [4, 5, 5],
   model: "low_cross",
   render: "cutout",
   textures: { all: "mushroom" },

@@ -1,0 +1,60 @@
+# Empty-handed survival on the default seed. Gather one Wick Tip and
+# two Ribbon Grass, then let the hand recipe make the paste and lantern.
+wait 5
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+wait 5
+camera 62.5 24.56 18.5 0 -89
+settle
+wait 6
+hold MouseLeft 6
+wait 16
+camera 62.5 24.56 16.5 0 -89
+wait 6
+hold MouseLeft 6
+wait 16
+camera 62.5 24.56 14.5 0 -89
+wait 6
+hold MouseLeft 6
+wait 16
+inspect Inventory
+hold KeyE 1
+wait 6
+cursor 712 143
+wait 3
+hold MouseLeft 1
+wait 3
+type lantern
+wait 5
+cursor 654 194
+wait 3
+hold MouseLeft 1
+wait 4
+screenshot target/scenarios/wick-lantern/recipe.png
+wait 1
+hold MouseLeft 1
+wait 115
+inspect Inventory
+screenshot target/scenarios/wick-lantern/crafted.png
+wait 1
+hold KeyE 1
+wait 5
+# The same view at the lip of a cave with an empty hand, the
+# crafted lantern in hand and the lantern placed. No extra light.
+time set midnight
+hotbar 9 none
+camera 64.5 18.56 -50.5 0 -36
+settle
+wait 10
+screenshot target/scenarios/wick-lantern/dark.png
+wait 1
+hotbar 9 wick_lantern
+wait 12
+screenshot target/scenarios/wick-lantern/carried.png
+wait 1
+hold MouseRight 1
+wait 20
+inspect Inventory
+screenshot target/scenarios/wick-lantern/placed.png
+wait 1

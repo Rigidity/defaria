@@ -1,0 +1,17 @@
+// Dark plum bark with a low crown of luminous mint leaves.
+{
+  name: "Wickwood",
+  tags: ["wood"],
+  palette: ["#352545", "#594266", "#896483", "#b48694"],
+  palettes: {
+    leaves: ["#103453", "#176374", "#23a6aa", "#8cfbe6"],
+    bark: ["#241e37", "#393451", "#5c4665", "#8f6385"],
+    heartwood: ["#68466c", "#946586", "#b88599", "#e8b5a6"],
+  },
+  hardness: 1,
+  // What's made of it needs an axe.
+  tool: { kind: "axe" },
+  weight: 1,
+  stats: { throughput: 0.5, max_temperature: 570 },
+  sounds: { break: "wood_break", place: "wood_place", hit: "wood_hit", step: "wood_step" },
+}

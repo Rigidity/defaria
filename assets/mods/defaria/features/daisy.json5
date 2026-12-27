@@ -1,2 +1,1 @@
-// A daisy, which the meadows place on the top of the ground.
 { type: "block", block: "daisy" }

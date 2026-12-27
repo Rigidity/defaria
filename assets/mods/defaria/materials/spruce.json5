@@ -1,12 +1,12 @@
-// Dark reddish-brown wood under near-black bark.
+// Twisting silver trunks with sparse, coppery leaves.
 {
-  name: "Spruce",
+  name: "Paperthorn",
   tags: ["wood"],
-  palette: ["#3a2416", "#5c3a22", "#744c2e", "#86603c"],
+  palette: ["#54383a", "#866459", "#b68c71", "#dcb58a"],
   palettes: {
-    leaves: ["#1a2e22", "#26422e", "#34563a", "#446a48"],
-    bark: ["#1c1410", "#2c2018", "#3c2c20", "#4c3a2a"],
-    heartwood: ["#6a4426", "#8a5e36", "#a47448", "#b88a5a"],
+    leaves: ["#60232a", "#96372b", "#c56632", "#f0a03b"],
+    bark: ["#3e2d38", "#795857", "#b28769", "#f0d599"],
+    heartwood: ["#773e34", "#99563c", "#be784c", "#eab072"],
   },
   hardness: 0.8,
   // What's made of it needs an axe.

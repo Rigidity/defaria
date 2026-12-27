@@ -1,7 +1,8 @@
-// A bluebell, drawn as two crossed quads like the grass tuft. It stands on
-// grass, or bare dirt.
 {
-  name: "Bluebell",
+  name: "Duskbell",
+  description: "Press into Glow Paste for a Wick Lantern",
+  tags: ["glow"],
+  light: [6, 3, 9],
   model: "cross",
   render: "cutout",
   textures: { all: "bluebell" },
