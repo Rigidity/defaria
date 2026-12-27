@@ -291,6 +291,14 @@ impl Inventory {
             .fold(0, |sum: u32, stack| sum.saturating_add(stack.count))
     }
 
+    /// How many it has of what `seen` names that are still as `seen` was:
+    /// for one that names a copy, none if that's changed since.
+    pub fn count_unchanged(&self, seen: &ItemStack) -> u32 {
+        (self.entries.iter())
+            .filter(|stack| stack.is(seen) && stack.same_kind(seen))
+            .fold(0, |sum: u32, stack| sum.saturating_add(stack.count))
+    }
+
     /// How much more weight its weight limit lets in, with a little
     /// slack so float error doesn't refuse something that fits exactly:
     /// a millionth of the limit, which summing weights like 0.2 and 0.05
