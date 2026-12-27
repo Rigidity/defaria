@@ -2087,8 +2087,8 @@ fn a_wall_sees_light_past_a_fall_two_cells_away() {
     }
 }
 
-/// Only where there is oil on both sides does a slab's outer side
-/// share the surface. The neighbour across the chunk edge sets its slope.
+/// The outside of a wet slab follows the standing oil in front of it,
+/// even when that oil is across a chunk edge. A thin fall stays open.
 #[test]
 fn a_vertical_slab_meets_oil_across_a_chunk_edge() {
     let at = A.with_x(CHUNK_SIZE as i32 - 1);

@@ -106,7 +106,8 @@ impl MeshTask {
 /// the fluid in front. Check just that border.
 fn lights_pool_wall(content: &Content, pool: &Chunk, wall: &Chunk, side: IVec3) -> bool {
     if matches!(pool.fluid_layer(), ChunkArray::Uniform((kind, _)) if kind.is_air())
-        || matches!(wall.voxels(), ChunkArray::Uniform(block) if block.is_air())
+        || (matches!(wall.voxels(), ChunkArray::Uniform(block) if block.is_air())
+            && matches!(wall.fluid_layer(), ChunkArray::Uniform((kind, _)) if kind.is_air()))
     {
         return false;
     }
@@ -199,6 +200,20 @@ pub fn remesh_changed_chunks(
                     && lights_pool_wall(&content, &chunk, &wall, side)
                 {
                     dirty.insert(next);
+                    // A thin fall can light a film across this border
+                    // whose wall is across the perpendicular border.
+                    // Follow just that extra step, never a chain of pools.
+                    let across = IVec3::new(side.z.abs(), 0, side.x.abs());
+                    for turn in [across, -across] {
+                        let corner = ChunkCoord(next.0 + turn);
+                        if !dirty.contains(&corner)
+                            && let Some(entity) = map.get(corner)
+                            && let Ok((_, _, diagonal, ..)) = chunks.get(entity)
+                            && lights_pool_wall(&content, &wall, &diagonal, turn)
+                        {
+                            dirty.insert(corner);
+                        }
+                    }
                 }
             }
         }

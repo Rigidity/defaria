@@ -556,25 +556,29 @@ fn streamed_chunks_are_drawn_once_their_neighbours_load() {
 /// The opaque film in front of the wall stops propagation, so the
 /// server only changes light on the far side of the border.
 #[test]
-fn a_pool_wall_tracks_a_window_two_voxels_away() {
-    check_pool_wall(15, false);
-    check_pool_wall(15, true);
-    // One cell back, a thin fall on the border takes light from the window.
-    check_pool_wall(14, false);
+fn a_pool_wall_tracks_the_lamp_beyond_a_window() {
+    check_pool_wall(IVec3::new(15, 8, 8), false, None);
+    check_pool_wall(IVec3::new(15, 8, 8), true, None);
+    // A thin fall on the border takes light from the window,
+    // straight ahead or around a chunk corner.
+    check_pool_wall(IVec3::new(14, 8, 8), false, Some(IVec3::X));
+    check_pool_wall(IVec3::new(15, 8, 15), false, Some(IVec3::Z));
 }
 
-fn check_pool_wall(wall_x: i32, wet_slab: bool) {
+fn check_pool_wall(local: IVec3, wet_slab: bool, fall_direction: Option<IVec3>) {
     let mut app = defaria_server::testing::patch_app(fixture().clone());
     with_meshing(&mut app);
     let coord = IVec3::new(1, 3, 2);
-    let origin = ChunkCoord(coord).origin();
-    let wall = origin + IVec3::new(wall_x, 8, 8);
-    let lamp = origin + IVec3::new(18, 8, 8);
+    let wall = ChunkCoord(coord).origin() + local;
+    let film = wall + IVec3::X;
+    let direction = fall_direction.unwrap_or(IVec3::X);
+    let window = film + direction * if fall_direction.is_some() { 2 } else { 1 };
+    let lamp = window + direction;
     app.world_mut()
         .run_system_once(move |mut voxels: Voxels| {
             for x in -1..=5 {
                 for y in -2..=1 {
-                    for z in -1..=1 {
+                    for z in -1..=4 {
                         voxels.set(wall + IVec3::new(x, y, z), block("stone"));
                     }
                 }
@@ -585,15 +589,15 @@ fn check_pool_wall(wall_x: i32, wet_slab: bool) {
                 voxels.set(wall, slab);
                 assert!(voxels.pour(wall, block("oil"), FULL_FLUID / 8) > 0);
             }
-            voxels.set(wall + IVec3::X, BlockState::AIR);
-            voxels.set(lamp - IVec3::X, block("glass"));
-            if wall_x == 14 {
-                let fall = wall + IVec3::X * 2;
+            voxels.set(film, BlockState::AIR);
+            voxels.set(window, block("glass"));
+            if let Some(offset) = fall_direction {
+                let fall = film + offset;
                 voxels.set(fall, BlockState::AIR);
                 voxels.set(fall - IVec3::Y, BlockState::AIR);
                 assert!(voxels.pour(fall, block("oil"), FULL_FLUID / 8) > 0);
             }
-            assert!(voxels.pour(wall + IVec3::X, block("oil"), FULL_FLUID / 8) > 0);
+            assert!(voxels.pour(film, block("oil"), FULL_FLUID / 8) > 0);
         })
         .unwrap();
     app.update();
