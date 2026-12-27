@@ -268,6 +268,43 @@ fn heat_and_data_cant_be_dodged() {
     assert_eq!(kept, Some(table.into()));
 }
 
+/// A loose part a script keeps data on isn't fitted, which would lose it:
+/// not to a tool, nor to other parts.
+#[test]
+fn a_part_with_data_is_never_used_up() {
+    let content = fixture();
+    let mut inventory = holding([
+        ItemStack::one(saw(IRON, IRON)),
+        ItemStack::one(chain(COPPER)),
+        ItemStack::one(body(COPPER)),
+    ]);
+    let loose = copy(&inventory, chain(COPPER));
+    let asks = |inventory: &Inventory| {
+        let with = inventory.copy(loose).unwrap().clone();
+        let parts = vec![ItemStack::one(body(COPPER)), with.clone()];
+        [
+            PartsChange::Swap {
+                tool: copy(inventory, saw(IRON, IRON)),
+                part: CHAIN,
+                with,
+            },
+            PartsChange::Assemble {
+                item: saw(IRON, IRON),
+                parts,
+            },
+        ]
+    };
+    for asked in asks(&inventory) {
+        assert!(change(content, &inventory, None, &asked).is_ok());
+    }
+    let table = [("charge".to_owned(), crate::block_entity::Value::Int(3))];
+    assert!(inventory.set_table(content, loose, table.into()));
+    for asked in asks(&inventory) {
+        let after = change(content, &inventory, None, &asked);
+        assert_eq!(after, Err(Refused::HasData), "{asked:?}");
+    }
+}
+
 /// Thousands of changes, asked for at random, sensible or not, never make or
 /// lose a part, a bit of wear or any weight.
 #[test]

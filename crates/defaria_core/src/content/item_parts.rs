@@ -32,6 +32,14 @@ impl Content {
         self.item_of(item).map_or(&[], |item| &item.parts)
     }
 
+    /// What `part` of `tool`'s parts is called: its property's label.
+    pub fn part_name(&self, tool: ItemState, part: usize) -> Option<String> {
+        let part = self.parts(tool).get(part)?;
+        let properties = &self.item_of(tool)?.properties;
+        let property = properties.iter().find(|p| p.name == part.name)?;
+        Some(property.display_name())
+    }
+
     /// The item that `part` of `tool`'s parts is.
     pub fn part(&self, tool: ItemState, part: usize) -> Option<ItemState> {
         let part = self.parts(tool).get(part)?;
@@ -173,19 +181,22 @@ fn bake_part(
     let id = qualify(&def.item, namespace)?;
     let &item = (content.item_index.get(&id)).ok_or_else(|| format!("no item `{id}`"))?;
     let part = &content.items[item];
-    match &part.properties[..] {
-        [property] if property.name == def.property => {}
-        _ => {
-            return Err(format!(
-                "`{id}` must have the property `{}`, and only that",
-                def.property
-            ));
-        }
-    }
+    let [property] = &part.properties[..] else {
+        return Err(format!(
+            "`{id}` must have one property, for the tool's `{name}`"
+        ));
+    };
     if !part.data.is_empty() || part.fluid_capacity.is_some() || part.tool.is_some() {
         return Err(format!(
             "`{id}` can't be a tool or have `data` or a `fluid_container`: there's no place \
              for them in what it's part of"
+        ));
+    }
+    let block = content.item_states[part.first_state as usize].block;
+    if block.is_some() {
+        return Err(format!(
+            "`{id}` can't be a block's item: what the block held would have no place in what \
+             it's part of"
         ));
     }
     match (def.wears, part.unique) {
@@ -200,7 +211,7 @@ fn bake_part(
     Ok(ItemPart {
         name: name.to_owned(),
         item,
-        property: def.property.clone(),
+        property: property.name.clone(),
         wears: def.wears,
     })
 }

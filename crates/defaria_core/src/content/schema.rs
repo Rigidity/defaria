@@ -4050,12 +4050,10 @@ pub struct ItemDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ItemPartDef {
-    /// The item it is on its own.
+    /// The item it is on its own. It has one property, which takes every
+    /// value the tool's does: its material.
     #[schemars(extend("x-ref" = "items"))]
     pub item: String,
-    /// The one property that item has, which takes every value the tool's
-    /// does: its material.
-    pub property: String,
     /// It's what wears out, and the tool with it: `tool.durability` goes by
     /// it alone, and its wear stays with it when it's taken off. One part
     /// is, whose item is `unique`.

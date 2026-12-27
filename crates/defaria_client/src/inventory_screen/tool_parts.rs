@@ -11,10 +11,14 @@
 //! opens and closes it, and shows for anything there's something to do
 //! with. What's shown is worked out with the same rules the server goes by
 //! (`defaria_core::tool_parts`), so nothing's offered that it would refuse.
+//! Clicking twice does no more than once ([`ignore_second_click`]): the part
+//! that came off is offered where the one clicked was.
 
 use bevy::{prelude::*, ui::InteractionDisabled, ui_widgets::Activate};
 
-use super::{carried::PickedItem, list::ListSystems};
+use super::{
+    carried::PickedItem, list::ListSystems, screen::InventoryScreen, trash::ignore_second_click,
+};
 use crate::{
     frame::dim_label,
     net::ToServer,
@@ -25,7 +29,7 @@ use crate::{
     },
 };
 use defaria_core::{
-    content::{Content, ItemState, title_case},
+    content::{Content, ItemState},
     durability,
     inventory::{Inventory, ItemStack},
     net::ClientMessage,
@@ -170,8 +174,6 @@ fn fitted(content: &Content, inventory: &Inventory, tool: &ItemStack) -> Vec<Sec
         let choices = (inventory.entries().iter())
             .filter_map(|with| swap(content, inventory, tool, index, with, with))
             .collect();
-        let title = title_case(&part.name);
-        let kind = &content.items[part.item];
         sections.push(Section {
             has: Some(Choice {
                 icon: now.item,
@@ -180,11 +182,8 @@ fn fitted(content: &Content, inventory: &Inventory, tool: &ItemStack) -> Vec<Sec
                 change: None,
             }),
             choices,
-            none: format!(
-                "You carry no other {}.",
-                title_case(short_id(&kind.id)).to_lowercase()
-            ),
-            title,
+            none: "You carry no other that fits.".to_owned(),
+            title: content.part_name(tool.item, index).unwrap_or_default(),
         });
     }
     // What wears first: it's what's changed most.
@@ -207,6 +206,8 @@ fn swap(
     shows: &ItemStack,
 ) -> Option<Choice> {
     let copy = tool.data.copy?;
+    // Asked first, as most of what's carried doesn't.
+    content.with_part(tool.item, index, with.item)?;
     let change = PartsChange::Swap {
         tool: copy,
         part: index,
@@ -244,9 +245,10 @@ fn loose(
         }
     }
     let mut together = Vec::new();
-    let mut kinds = Vec::new();
+    if content.part_of(part.item).next().is_none() {
+        return Vec::new();
+    }
     for (kind, place) in content.part_of(part.item) {
-        kinds.push(content.item_of(kind).map_or("", |item| short_id(&item.id)));
         // Every way to fill the other places from what's carried.
         let mut ways: Vec<Vec<ItemStack>> = vec![Vec::new()];
         for (index, of) in content.parts(kind).iter().enumerate() {
@@ -284,26 +286,29 @@ fn loose(
             let Some(tool) = content.assembled(kind, &items) else {
                 continue;
             };
-            if tool_parts::change(content, inventory, None, &change).is_ok() {
+            if let Ok(after) = tool_parts::change(content, inventory, None, &change) {
+                // Two alike differ by how worn they'd be.
+                let made = after.latest(tool);
+                let worn = made.map_or_else(String::new, |made| condition(content, made));
+                let mut note = format!("with {}", others.join(" and "));
+                if !worn.is_empty() {
+                    note = format!("{note}, {worn}");
+                }
                 together.push(Choice {
                     icon: tool,
                     name: content.item_name(tool).unwrap_or_default().to_owned(),
-                    note: format!("with {}", others.join(" and ")),
+                    note,
                     change: Some(change),
                 });
             }
         }
     }
-    if kinds.is_empty() {
-        return Vec::new();
-    }
-    let kinds = kinds.join(" or ").replace('_', " ");
     vec![
         Section {
             title: "Fit it to".to_owned(),
             has: None,
             choices: onto,
-            none: format!("You carry no {kinds} it would change."),
+            none: "You carry no tool it would change.".to_owned(),
         },
         Section {
             title: "Put together".to_owned(),
@@ -312,11 +317,6 @@ fn loose(
             none: "You carry no other parts that go with it.".to_owned(),
         },
     ]
-}
-
-/// The end of an id: `drill_bit` of `defaria:drill_bit`.
-fn short_id(id: &str) -> &str {
-    id.rsplit([':', '/']).next().unwrap_or(id)
 }
 
 fn name(content: &Content, stack: &ItemStack) -> String {
@@ -338,8 +338,13 @@ fn condition(content: &Content, part: &ItemStack) -> String {
 /// How `after`, a tool with another part, differs from it `before`.
 fn difference(content: &Content, before: &ItemStack, after: &ItemStack) -> String {
     let mut says = Vec::new();
-    if durability::durability(content, before) != durability::durability(content, after) {
+    let worn = durability::durability(content, after);
+    if durability::durability(content, before) != worn {
         says.push(condition(content, after));
+        // It does nothing, however fast it was.
+        if worn.is_some_and(|worn| worn.is_broken()) {
+            return says.concat();
+        }
     }
     if let (Some(was), Some(is)) = (content.tool(before.item), content.tool(after.item)) {
         let speed = |tool: &defaria_core::content::ToolStats| tool.damage / tool.interval;
@@ -389,7 +394,7 @@ pub fn parts_panel(half: &mut ChildSpawnerCommands, theme: &UiTheme) {
             ..default()
         },
         BackgroundColor(theme.panel.with_alpha(1.0)),
-        GlobalZIndex(1),
+        ZIndex(1),
     ));
 }
 
@@ -398,17 +403,18 @@ fn close(mut open: ResMut<PartsOpen>) {
 }
 
 /// Keeps the panel, and the button that opens it, in step with what's
-/// picked and carried. It's filled again only when it says something else,
-/// so a row held down still clicks.
+/// picked and carried: worked out again when that changes, and filled again
+/// only when it says something else, so a row held down still clicks.
 fn show_parts(
     mut commands: Commands,
     theme: Res<UiTheme>,
     content: Res<Content>,
     picked: Res<PickedItem>,
     mut open: ResMut<PartsOpen>,
-    player: Option<Single<(&Inventory, Option<&ToolHeats>), With<LocalPlayer>>>,
+    player: Option<Single<(Ref<Inventory>, Option<Ref<ToolHeats>>), With<LocalPlayer>>>,
     mut panels: Query<(Entity, &mut Shown, &mut Node), Without<PartsButton>>,
     mut buttons: Query<(Entity, &mut Node, Has<Prominent>), With<PartsButton>>,
+    spawned: Query<(), Or<(Added<PartsPanel>, Added<PartsButton>)>>,
 ) {
     if panels.is_empty() {
         // Opened again, a screen shows what it's for.
@@ -418,6 +424,15 @@ fn show_parts(
     let Some((inventory, heats)) = player.map(|player| player.into_inner()) else {
         return;
     };
+    let changed = picked.is_changed()
+        || open.is_changed()
+        || content.is_changed()
+        || inventory.is_changed()
+        || heats.as_ref().is_some_and(|heats| heats.is_changed())
+        || !spawned.is_empty();
+    if !changed {
+        return;
+    }
     let stack = (inventory.entries().iter()).find(|stack| picked.is(stack));
     let able = stack.filter(|stack| has_parts(&content, stack.item));
     if able.is_none() {
@@ -432,7 +447,7 @@ fn show_parts(
     }
     let view = able
         .filter(|_| open.0)
-        .and_then(|stack| PartsView::of(&content, inventory, heats, stack));
+        .and_then(|stack| PartsView::of(&content, &inventory, heats.as_deref(), stack));
     for (panel, mut shown, mut node) in &mut panels {
         if shown.0 == view {
             continue;
@@ -604,10 +619,15 @@ fn toggle(
 fn change(
     pressed: On<Activate>,
     buttons: Query<&ChangeButton>,
+    screen: Option<Single<Entity, With<InventoryScreen>>>,
     mut to_server: MessageWriter<ToServer>,
+    mut commands: Commands,
 ) {
     if let Ok(ChangeButton(change)) = buttons.get(pressed.entity) {
         to_server.write(ToServer(ClientMessage::ChangeParts(change.clone())));
+        if let Some(screen) = screen {
+            ignore_second_click(&mut commands, *screen);
+        }
     }
 }
 

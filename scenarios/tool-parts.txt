@@ -23,9 +23,27 @@ hold KeyE 1
 wait 3
 screenshot target/scenarios/tool-parts/0-pack.png
 wait 1
-cursor 246 192                   # the drill
+cursor 304 346                   # the drill
 wait 1
 hold MouseLeft 1
 wait 3
 screenshot target/scenarios/tool-parts/1-picked.png
+wait 1
+cursor 564 548                   # Parts
+wait 1
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/tool-parts/2-parts.png
+wait 1
+cursor 840 290                   # another bit
+wait 1
+hold MouseLeft 1
+wait 5
+screenshot target/scenarios/tool-parts/3-fitted.png
+wait 1
+cursor 356 346                   # the broken bit, loose now
+wait 1
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/tool-parts/4-loose.png
 wait 1

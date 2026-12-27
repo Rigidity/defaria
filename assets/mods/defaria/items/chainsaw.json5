@@ -12,8 +12,8 @@
   // What it comes apart into, and is put together from. It weighs what they
   // do.
   parts: {
-    chain: { item: "saw_chain", property: "metal", wears: true },
-    body: { item: "chainsaw_body", property: "metal" },
+    chain: { item: "saw_chain", wears: true },
+    body: { item: "chainsaw_body" },
   },
   // Match an axe's damage per second cold. A hot chain also beats
   // the axe on short trunks where its first swing does half the work.

@@ -3,6 +3,30 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## A tool's parts are its properties, and one number (2026-12-27)
+
+**Context.** Tools are taken apart and their parts swapped in the pack, and
+only the part that does the work wears out.
+
+**Decision.** A tool stays one item whose properties say what it's made of,
+as it was, rather than a container of other items. Its file's `parts` name
+the item each property stands for, and the wear of the one that `wears` is
+the tool's own (`defaria_core::tool_parts`). Nothing new is saved, and tools
+from before come apart as new ones do. A change is worked out on a copy of
+the inventory and put in place whole.
+
+**What's wrong with it.** A part can have nothing of its own but its
+material and, for one of them, its wear: not a script's `data`, nor a second
+part that wears. A tool's heat is kept by its kind, not its copy, so rather
+than carry it over to what the tool becomes, a hot one can't be changed.
+
+**What should replace it.** The parts' own data on the tool (a table by
+part, beside `ItemData::wear`), and heat kept by copy.
+
+**When to revisit.** When a part needs to do something of its own (an
+enchanted grip), or a tool heats up for so long that waiting to change it
+annoys.
+
 ## A worn-out tool stays, broken, until it's mended (2026-12-27)
 
 **Context.** A tool that wore through was gone, with all that went into it.
@@ -6349,27 +6373,3 @@ what's not loaded under the land dark rather than as sky.
 
 **When to revisit.** If long straight caves become common, or the extra
 chunks cost too much.
-
-## A tool's parts are its properties, and one number (2026-12-27)
-
-**Context.** Tools are taken apart and their parts swapped in the pack, and
-only the part that does the work wears out.
-
-**Decision.** A tool stays one item whose properties say what it's made of,
-as it was, rather than a container of other items. Its file's `parts` name
-the item each property stands for, and the wear of the one that `wears` is
-the tool's own (`defaria_core::tool_parts`). Nothing new is saved, and tools
-from before come apart as new ones do. A change is worked out on a copy of
-the inventory and put in place whole.
-
-**What's wrong with it.** A part can have nothing of its own but its
-material and, for one of them, its wear: not a script's `data`, nor a second
-part that wears. A tool's heat is kept by its kind, not its copy, so rather
-than carry it over to what the tool becomes, a hot one can't be changed.
-
-**What should replace it.** The parts' own data on the tool (a table by
-part, beside `ItemData::wear`), and heat kept by copy.
-
-**When to revisit.** When a part needs to do something of its own (an
-enchanted grip), or a tool heats up for so long that waiting to change it
-annoys.

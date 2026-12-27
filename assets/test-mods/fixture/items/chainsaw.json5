@@ -11,8 +11,8 @@
   // It comes apart into these, and weighs what they do. It's worn out by its
   // chain, whose wear goes with it.
   parts: {
-    chain: { item: "saw_chain", property: "metal", wears: true },
-    body: { item: "chainsaw_body", property: "metal" },
+    chain: { item: "saw_chain", wears: true },
+    body: { item: "chainsaw_body" },
   },
   tool: {
     kind: "axe",

@@ -14,8 +14,8 @@
   // What it comes apart into, and is put together from. It weighs what they
   // do.
   parts: {
-    head: { item: "pickaxe_head", property: "material", wears: true },
-    handle: { item: "stick", property: "wood" },
+    head: { item: "pickaxe_head", wears: true },
+    handle: { item: "stick" },
   },
   // Pickaxes work rock and metal (materials' `tool`). Each hit takes its
   // head's `tool_damage` off the block's hardness, at its head's

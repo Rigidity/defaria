@@ -86,11 +86,21 @@ fn a_tools_parts_are_listed_with_what_fits() {
         assert!(tool_parts::change(content, &inventory, None, change).is_ok());
     }
     assert!(shown.apart.is_some());
+    // A broken one says that and no more.
+    let copper = holding([saw(COPPER, IRON), chain(IRON, most)]);
+    let shown_broken = view(&copper, None, 0).unwrap();
+    assert_eq!(shown_broken.sections[0].choices[0].note, "broken");
     // While it's hot, nothing can be done, and it's said why.
     let mut heats = ToolHeats::default();
     heats.add(content, saw(IRON, IRON).item, 0.5);
     let hot = view(&inventory, Some(&heats), 0).unwrap();
     assert!(hot.not_now.is_some() && hot.apart.is_none());
+    // Nor is it offered to what could go on it.
+    let onto = |heats| {
+        let shown = view(&inventory, heats, 1).unwrap();
+        shown.sections[0].choices.len()
+    };
+    assert_eq!((onto(None), onto(Some(&heats))), (1, 0));
 }
 
 /// A loose part is listed with the tools it could go on and what it could
@@ -109,9 +119,11 @@ fn a_loose_part_is_listed_with_what_it_goes_with() {
     let [onto, together] = &shown.sections[..] else {
         panic!("{shown:#?}");
     };
-    assert_eq!(names(onto), ["Copper Chainsaw"]);
+    assert_eq!(names(onto), ["Copper Chainsaw (Body: Iron)"]);
     assert_eq!(names(together), ["Iron Chainsaw"]);
-    assert_eq!(together.choices[0].note, "with Copper Chainsaw Body");
+    let note = &together.choices[0].note;
+    let worn = condition(content, &chain(IRON, 40));
+    assert_eq!(*note, format!("with Copper Chainsaw Body, {worn}"));
     assert_eq!(shown.apart, None);
     let change = together.choices[0].change.as_ref().unwrap();
     let after = tool_parts::change(content, &inventory, None, change).unwrap();
@@ -119,6 +131,15 @@ fn a_loose_part_is_listed_with_what_it_goes_with() {
     assert_eq!(made.data.wear, 40);
     assert_eq!(view(&inventory, None, 3), None);
     assert!(!has_parts(content, ingot));
+
+    // A body goes with each chain, the broken one said to be.
+    let most = durability::most(content, chain(IRON, 0).item).unwrap();
+    let inventory = holding([body(COPPER), chain(IRON, most), chain(IRON, 0)]);
+    let shown = view(&inventory, None, 0).unwrap();
+    let notes: Vec<bool> = (shown.sections[1].choices.iter())
+        .map(|choice| choice.note.ends_with("broken"))
+        .collect();
+    assert_eq!(notes, [true, false]);
 }
 
 /// The panel opens from its button for what's picked, asks for what's
@@ -170,6 +191,16 @@ fn the_panel_asks_for_whats_clicked() {
     app.update();
     let (_, back) = swap(rows(&mut app)).unwrap();
     assert_ne!(back, asks);
+    // Hot, there's nothing to click, until it's cold.
+    let mut heats = ToolHeats::default();
+    let tool = app.world().get::<Inventory>(player).unwrap().entries()[0].item;
+    heats.add(fixture(), tool, 0.5);
+    app.world_mut().entity_mut(player).insert(heats);
+    app.update();
+    assert_eq!(rows(&mut app), []);
+    (app.world_mut().entity_mut(player)).insert(ToolHeats::default());
+    app.update();
+    assert!(swap(rows(&mut app)).is_some());
     assert_eq!(*app.world().resource::<PartsOpen>(), PartsOpen(true));
 
     *app.world_mut().get_mut::<Inventory>(player).unwrap() = Inventory::new();

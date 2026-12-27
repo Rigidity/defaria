@@ -3,7 +3,7 @@ use crate::{
     content::{HAND, MODS_DIR, Recipe, RecipeInput, fixture},
     durability,
     inventory::{Inventory, ItemStack},
-    testing::test_content,
+    testing::test_mods,
 };
 
 fn state(content: &Content, id: &str, values: &[(&str, &str)]) -> ItemState {
@@ -80,35 +80,37 @@ fn a_tool_is_what_its_parts_are() {
 /// What's wrong with a tool's `parts` is said, and it goes without.
 #[test]
 fn parts_that_dont_go_together_are_refused() {
-    let errors = |tool: &str, bit: &str| -> Vec<String> {
-        let content = test_content(&[
-            (
-                "items/borer.json5",
-                &format!(
-                    r##"{{ properties: {{ bit: {{ materials: "#metal" }} }}, texture: "fixture:moss",
-                     unique: true, {tool} }}"##
-                ),
-            ),
-            (
-                "items/bit.json5",
-                &format!(
-                    r##"{{ properties: {{ metal: {{ materials: "#metal" }} }}, texture: "fixture:moss",
-                     {bit} }}"##
-                ),
-            ),
-        ]);
-        if !content.errors.is_empty() {
-            let borer = content.default_item("test:borer");
-            assert!(borer.is_none_or(|borer| content.parts(borer).is_empty()));
-        }
-        content.errors.clone()
+    let content = |tool: &str, bit: &str| {
+        let file = |properties: &str, rest: &str| {
+            format!("{{ properties: {{ {properties} }}, texture: \"fixture:moss\", {rest} }}")
+        };
+        let borer = file("bit: { materials: \"#metal\", name: \"Cutter\" }", tool);
+        let bit = file("metal: { materials: \"#metal\" }", bit);
+        Content::from_mods(test_mods(&[
+            ("items/borer.json5", &borer),
+            ("items/bit.json5", &bit),
+        ]))
     };
-    const TOOL: &str = r#"tool: { kind: "pickaxe", damage: 1, durability: 10 }"#;
-    const PARTS: &str = r#"parts: { bit: { item: "bit", property: "metal", wears: true } }"#;
+    const TOOL: &str = r#"unique: true, tool: { kind: "pickaxe", damage: 1, durability: 10 }"#;
+    const PARTS: &str = r#"parts: { bit: { item: "bit", wears: true } }"#;
     let good = format!("{TOOL}, {PARTS}");
-    assert_eq!(errors(&good, "unique: true"), Vec::<String>::new());
+    let with = |from: &str, to: &str| {
+        assert!(good.contains(from));
+        good.replace(from, to)
+    };
+    let made = content(&good, "unique: true");
+    assert!(made.errors.is_empty(), "{:#?}", made.errors);
+    let borer = made.default_item("test:borer").unwrap();
+    assert_eq!(made.parts(borer).len(), 1);
+    assert_eq!(made.part_name(borer, 0).as_deref(), Some("Cutter"));
     for (tool, bit, why) in [
-        (PARTS.into(), "unique: true", "are a tool's"),
+        // Not a tool, or one that doesn't wear.
+        (
+            format!("unique: true, {PARTS}"),
+            "unique: true",
+            "are a tool's",
+        ),
+        (with(", durability: 10", ""), "unique: true", "are a tool's"),
         (
             format!("{good}, weight: 3"),
             "unique: true",
@@ -116,55 +118,141 @@ fn parts_that_dont_go_together_are_refused() {
         ),
         (good.clone(), "", "must be `unique`"),
         (
+            with("wears: true", "wears: false"),
+            "unique: true",
+            "can't be `unique`",
+        ),
+        (with("wears: true", "wears: false"), "", "only one, `wears`"),
+        (
             good.clone(),
             "unique: true, data: { a: 1 }",
             "can't be a tool or have `data`",
         ),
         (
-            good.replace("wears: true", "wears: false"),
-            "",
-            "only one, `wears`",
-        ),
-        (
-            good.replace("\"bit\"", "\"bat\""),
+            with("item: \"bit\"", "item: \"bat\""),
             "unique: true",
             "no item `test:bat`",
         ),
         (
-            good.replace("\"metal\"", "\"alloy\""),
+            with("item: \"bit\"", "item: \"fixture:wrench\""),
             "unique: true",
-            "the property `alloy`",
+            "must have one property",
         ),
         (
-            good.replace("bit: {", "bat: {"),
+            with("bit: {", "bat: {"),
             "unique: true",
             "has none for `bit`",
         ),
     ] {
-        let errors = errors(&tool, bit);
+        let content = content(&tool, bit);
+        let errors = &content.errors;
         assert!(
             errors.len() == 1 && errors[0].contains(why),
             "{tool} {bit}: {errors:#?}"
         );
+        let borer = content.default_item("test:borer");
+        assert!(borer.is_none_or(|borer| content.parts(borer).is_empty()));
     }
 }
 
+/// A saw called `id` made of the fixture's chainsaw's parts, as `fields`
+/// has them: its errors.
+fn saws(files: &[(&str, &str)]) -> Vec<String> {
+    let file = |fields: &str| {
+        format!(
+            r##"{{ texture: "fixture:moss", unique: true,
+                  properties: {{ chain: {{ materials: "#metal" }}, body: {{ materials: "#metal" }} }},
+                  {fields} }}"##
+        )
+    };
+    let files: Vec<_> = (files.iter())
+        .map(|(id, fields)| (format!("items/{id}.json5"), file(fields)))
+        .collect();
+    let files: Vec<_> = (files.iter())
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    Content::from_mods(test_mods(&files)).errors
+}
+
+const SAW_PARTS: &str = r#"parts: {
+    chain: { item: "fixture:saw_chain", wears: true },
+    body: { item: "fixture:chainsaw_body" } }"#;
+
 /// How long the tool lasts has to be its part's to say, whatever else it's
-/// fitted with, or changing the rest would wear it or mend it.
+/// fitted with and whichever tool it's fitted to, or changing the rest would
+/// wear it or mend it.
 #[test]
 fn only_the_part_that_wears_says_for_how_long() {
-    let content = test_content(&[(
-        "items/saw.json5",
-        r##"{ properties: { chain: { materials: "#metal" }, body: { materials: "#metal" } },
-             texture: "fixture:moss", unique: true,
-             tool: { kind: "axe", damage: 1, durability: { materials: { body: 1 }, default: 300 } },
-             parts: { chain: { item: "fixture:saw_chain", property: "metal", wears: true },
-                      body: { item: "fixture:chainsaw_body", property: "metal" } } }"##,
-    )]);
+    let tool = |durability: &str| {
+        format!(r#"tool: {{ kind: "axe", damage: 1, durability: {durability} }}, {SAW_PARTS}"#)
+    };
+    let chains = "{ materials: { chain: 1 }, default: 300 }";
+    assert_eq!(saws(&[("saw", &tool(chains))]), Vec::<String>::new());
+    for durability in [
+        // By its body.
+        "{ materials: { body: 1 }, default: 300 }",
+        // Not what the fixture's own chainsaw makes of the same chains.
+        "7",
+    ] {
+        let errors = saws(&[("saw", &tool(durability))]);
+        assert!(
+            errors.len() == 1 && errors[0].contains("only the part's that `wears`"),
+            "{durability}: {errors:#?}"
+        );
+    }
+}
+
+/// A tool wears by one part, each comes in every material it does, and none
+/// is a block's item, which could have something in it.
+#[test]
+fn parts_that_would_lose_something_are_refused() {
+    let tool = r#"tool: { kind: "axe", damage: 1,
+                          durability: { materials: { chain: 1 }, default: 300 } }"#;
+    let whole = format!("{tool}, {SAW_PARTS}");
+    let two = whole.replace(
+        r#"item: "fixture:chainsaw_body""#,
+        r#"item: "fixture:saw_chain", wears: true"#,
+    );
+    let errors = saws(&[("saw", &two)]);
     assert!(
-        content.errors.len() == 1 && content.errors[0].contains("only the part's that `wears`"),
-        "{:#?}",
-        content.errors
+        errors.len() == 1 && errors[0].contains("only one, `wears`"),
+        "{errors:#?}"
+    );
+    let content = |body: &str, files: &[(&str, &str)]| {
+        let saw = format!(
+            r##"{{ texture: "fixture:moss", unique: true, {},
+                  properties: {{ chain: {{ materials: "#metal" }}, body: {{ materials: "#metal" }} }} }}"##,
+            whole.replace("fixture:chainsaw_body", body)
+        );
+        let mut all = vec![("items/saw.json5", saw.as_str())];
+        all.extend(files);
+        Content::from_mods(test_mods(&all)).errors
+    };
+    let errors = content(
+        "copper_body",
+        &[(
+            "items/copper_body.json5",
+            r#"{ texture: "fixture:moss", properties: { metal: { materials: ["fixture:copper"] } } }"#,
+        )],
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("comes in no such part")),
+        "{errors:#?}"
+    );
+    let errors = content(
+        "body_block",
+        &[(
+            "blocks/body_block.json5",
+            r##"{ properties: { metal: { materials: "#metal" } }, model: "fixture:cube", textures: { all: "fixture:moss" } }"##,
+        )],
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("can't be a block's item")),
+        "{errors:#?}"
     );
 }
 

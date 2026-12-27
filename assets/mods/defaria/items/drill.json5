@@ -14,8 +14,8 @@
   // What it comes apart into, and is put together from. It weighs what they
   // do.
   parts: {
-    bit: { item: "drill_bit", property: "metal", wears: true },
-    body: { item: "drill_body", property: "metal" },
+    bit: { item: "drill_bit", wears: true },
+    body: { item: "drill_body" },
   },
   // The bit does the work: how much, at what level, and for how long. A
   // tenth of a second a hit, each 0.3 of what the metal's pickaxe does: cold,

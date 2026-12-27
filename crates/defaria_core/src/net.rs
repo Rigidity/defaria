@@ -923,6 +923,7 @@ mod tests {
         use crate::{
             content::{block, fixture},
             inventory::ItemStack,
+            tool_parts::PartsChange,
             world::{Chunk, ChunkCoord},
         };
         let mut chunk = Chunk::default();
@@ -938,6 +939,8 @@ mod tests {
             crate::content::FULL_FLUID,
         );
         let stone = fixture().default_item("fixture:stone").unwrap();
+        let mut part = ItemStack::one(stone);
+        (part.data.wear, part.data.copy) = (40, Some(9));
         let motion = Motion {
             feet: bevy::math::DVec3::new(1.5, -2.0, 1e6),
             velocity: bevy::math::DVec3::new(0.0, -3.0, 0.25),
@@ -1192,10 +1195,24 @@ mod tests {
                 count: 10,
                 to_player: true,
             }),
+            ClientMessage::ChangeParts(PartsChange::Swap {
+                tool: 5,
+                part: 1,
+                with: part.clone(),
+            }),
+            ClientMessage::ChangeParts(PartsChange::TakeApart { tool: 5 }),
+            ClientMessage::ChangeParts(PartsChange::Assemble {
+                item: stone,
+                parts: vec![part.clone(); 2],
+            }),
         ];
         for message in client {
             let back: ClientMessage = decode(&encode(&message)).unwrap();
             assert_eq!(back, message);
+            // Which copy it is counts too, which `==` leaves out.
+            if let ClientMessage::ChangeParts(PartsChange::Swap { with: back, .. }) = back {
+                assert_eq!(back.data.copy, part.data.copy);
+            }
         }
         let air = ServerMessage::Chunk {
             coord: ChunkCoord(IVec3::ZERO),

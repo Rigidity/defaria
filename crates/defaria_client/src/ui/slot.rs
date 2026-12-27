@@ -175,7 +175,7 @@ pub fn wear_color(durability: Durability) -> Color {
 pub fn durability_text(durability: Durability, part: Option<&str>) -> String {
     if durability.is_broken() {
         return match part {
-            Some(part) => format!("Broken: mend it, or change its {}", part.replace('_', " ")),
+            Some(part) => format!("Broken: mend it, or change its {part}"),
             None => "Broken: mend it to use it again".to_owned(),
         };
     }
@@ -449,11 +449,10 @@ fn show_slot_items(
             }
         }
         if let Some(durability) = slot.durability.filter(|_| slot.item.is_some()) {
-            let part = slot.item.and_then(|item| {
-                let part = content.wearing_part(item)?;
-                Some(content.parts(item)[part].name.as_str())
-            });
-            text = format!("{text}\n{}", durability_text(durability, part));
+            let part = (slot.item)
+                .and_then(|item| content.part_name(item, content.wearing_part(item)?))
+                .map(|name| name.to_lowercase());
+            text = format!("{text}\n{}", durability_text(durability, part.as_deref()));
         }
         if let Some((bar, number)) = shown_number(&content, slot) {
             text = format!("{text}\n{}", bar_text(bar, number));

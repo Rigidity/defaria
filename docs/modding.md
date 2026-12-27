@@ -2633,8 +2633,8 @@ properties: {
   body: { materials: "#metal" },
 },
 parts: {
-  bit: { item: "drill_bit", property: "metal", wears: true },
-  body: { item: "drill_body", property: "metal" },
+  bit: { item: "drill_bit", wears: true },
+  body: { item: "drill_body" },
 },
 
 // items/drill_bit.json5
@@ -2651,11 +2651,13 @@ parts: {
   one: a drill whose `bit` is iron has the iron `drill_bit`. The tool's name,
   picture and numbers come from its properties as any item's do, so another
   part changes them all.
-- **`item`** is what the part is on its own, and **`property`** the one
-  property that has, with at least the values the tool's takes. Several
-  tools can take the same part. It can't be a tool, or have `data`, a
-  `fluid_container` or anything else that differs from copy to copy, but for
-  its wear.
+- **`item`** is what the part is on its own: an item of one property,
+  which has at least the values the tool's takes. Several
+  tools can take the same part. It can't be a tool or a block's item, or
+  have `data`, a `fluid_container` or anything else that differs from copy
+  to copy, but for its wear; one a script has given `data` isn't fitted, as
+  that would be lost. Players see the part called by the tool's property's
+  `name`.
 - **`wears`** marks the part that wears out, one for each tool. Its wear is
   the tool's: it stays with it when it's taken off, and comes along when it's
   fitted. So its item is `unique`, and the tool's `tool.durability` has to be

@@ -60,7 +60,8 @@ pub enum Refused {
     Same,
     /// The tool is hot, or venting.
     Hot,
-    /// A script keeps data on the tool, which none of its parts could keep.
+    /// The tool, or a part to go on one, has something of its own besides
+    /// its wear (a script's data), which would have nowhere to go.
     HasData,
 }
 
@@ -102,6 +103,16 @@ fn tool(
     Ok(stack.clone())
 }
 
+/// Whether `data` has nothing but wear, which goes with a part wherever it
+/// does.
+fn only_worn(data: &ItemData) -> bool {
+    let worn = ItemData {
+        wear: data.wear,
+        ..ItemData::default()
+    };
+    *data == worn
+}
+
 fn swap(
     content: &Content,
     inventory: &mut Inventory,
@@ -114,6 +125,9 @@ fn swap(
     let entry = (inventory.entries().iter()).find(|stack| stack.is(with));
     let entry = entry.ok_or(Refused::Gone)?;
     let item = (content.with_part(before.item, part, entry.item)).ok_or(Refused::DoesntFit)?;
+    if !only_worn(&entry.data) {
+        return Err(Refused::HasData);
+    }
     let mut off = ItemStack::one(content.part(before.item, part).ok_or(Refused::DoesntFit)?);
     let wears = content.parts(before.item)[part].wears;
     if item == before.item && (!wears || entry.data.wear == before.data.wear) {
@@ -137,12 +151,7 @@ fn take_apart(
     copy: u64,
 ) -> Result<(), Refused> {
     let tool = tool(content, inventory, heats, copy)?;
-    // Only the wear has a part to go on.
-    let plain = ItemData {
-        wear: tool.data.wear,
-        ..ItemData::default()
-    };
-    if tool.data != plain {
+    if !only_worn(&tool.data) {
         return Err(Refused::HasData);
     }
     let mut off = Vec::new();
@@ -177,6 +186,9 @@ fn assemble(
     }
     let items: Vec<ItemState> = on.iter().map(|part| part.item).collect();
     let mut tool = ItemStack::one(content.assembled(item, &items).ok_or(Refused::DoesntFit)?);
+    if !on.iter().all(|part| only_worn(&part.data)) {
+        return Err(Refused::HasData);
+    }
     let wearing = content.wearing_part(tool.item).ok_or(Refused::DoesntFit)?;
     tool.data.wear = on[wearing].data.wear;
     inventory.add(content, tool);
