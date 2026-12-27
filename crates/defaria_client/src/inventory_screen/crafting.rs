@@ -678,13 +678,13 @@ pub fn most(
 }
 
 /// What `recipe` makes, or mends, in a line.
-pub fn made_text(content: &Content, inventory: &Inventory, recipe: &Recipe) -> String {
+pub fn made_text(content: &Content, recipe: &Recipe, shown: Option<ItemState>) -> String {
     let mut made: Vec<String> = recipe
         .item_outputs()
         .map(|output| output_text(content, output))
         .collect();
     if let Some(repair) = &recipe.repair {
-        made.push(repair_text(content, inventory, recipe, repair.share));
+        made.push(repair_text(content, shown, repair.share));
     }
     made.join(", ")
 }
@@ -700,7 +700,8 @@ pub fn describe(
     picked: bool,
 ) -> String {
     let have = craftable_items(inventory);
-    let made = made_text(content, inventory, recipe);
+    let shown = crafting::shown_item(content, inventory, recipe);
+    let made = made_text(content, recipe, shown);
     let mut lines = vec![format!("{made} ({})", seconds(recipe.ticks))];
     let most = most(content, inventory, &have, recipe, known);
     if most == 0 {
@@ -742,10 +743,9 @@ pub fn describe(
     lines.join("\n")
 }
 
-/// How a repair reads: what it mends (the most worn copy carried, or the
-/// first it could mend), and by how much.
-fn repair_text(content: &Content, inventory: &Inventory, recipe: &Recipe, share: f32) -> String {
-    let name = crafting::shown_item(content, inventory, recipe)
+/// How a repair reads: what it `mends`, and by how much.
+fn repair_text(content: &Content, mends: Option<ItemState>, share: f32) -> String {
+    let name = mends
         .and_then(|item| content.item_full_name(item))
         .unwrap_or_default();
     if share >= 1.0 {
