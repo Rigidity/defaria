@@ -498,7 +498,7 @@ fn show_slot_rings(
 
 /// How much of a dimmed or faded slot's icon shows: enough to tell iron from
 /// stone by, with the slot around it hollow to say it's out of reach.
-const FADED_ICON: f32 = 0.55;
+const FADED_ICON: f32 = 0.5;
 /// How much of its frame does.
 const FADED_EDGE: f32 = 0.45;
 
@@ -548,10 +548,11 @@ fn style_slots(
         } else if hovered.get() {
             (theme.slot_hovered, theme.button_hovered)
         } else if faded {
-            (theme.slot_edge.with_alpha(FADED_EDGE), Color::NONE)
+            (theme.slot_edge.with_alpha(FADED_EDGE), theme.slot)
         } else {
             (theme.slot_edge, theme.slot)
         };
+        let fill = if faded { Color::NONE } else { fill };
         border.set_if_neq(BorderColor::all(edge));
         background.set_if_neq(BackgroundColor(fill));
     }
@@ -652,6 +653,10 @@ mod tests {
         assert_eq!(tint(&app), Color::WHITE.with_alpha(FADED_ICON));
         let fill = |app: &App| app.world().get::<BackgroundColor>(slot).unwrap().0;
         assert_eq!(fill(&app), Color::NONE, "hollow");
+        app.world_mut().get_mut::<ItemSlot>(slot).unwrap().selected = true;
+        app.update();
+        assert_eq!(fill(&app), Color::NONE, "picked too");
+        app.world_mut().get_mut::<ItemSlot>(slot).unwrap().selected = false;
         app.world_mut().get_mut::<ItemSlot>(slot).unwrap().dimmed = false;
         app.update();
         assert_eq!(fill(&app), theme.slot);

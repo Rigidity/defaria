@@ -51,7 +51,8 @@ hold MouseRight 1                # five of it
 wait 8
 screenshot target/scenarios/crafting-list/3-picked.png
 wait 1
-cursor 912 250
+cursor 912 250                   # the tools, at the end
+wait 2
 scroll -40
 wait 10
 screenshot target/scenarios/crafting-list/4-end.png

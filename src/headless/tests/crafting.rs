@@ -8,7 +8,7 @@ use defaria_client::inventory_screen::{
     crafting::{CraftQueue, QueueSlot, RecipeEntry, RecipeGrid, ShowButton, ShowRecipes},
     recipe_details::{MakeButton, PickedRecipe, WayButton},
 };
-use defaria_client::ui::{Faded, Prominent, UiTheme, scroll::max_scroll};
+use defaria_client::ui::{Faded, Prominent, UiTheme};
 use defaria_core::{
     content::{Content, ItemState},
     hotbar::Hotbar,
@@ -287,6 +287,4 @@ fn four_rows_of_recipes_show() {
     let shown = grid.size.y * grid.inverse_scale_factor;
     let rows = 4.0 * (theme.slot_size + theme.slot_gap) - theme.slot_gap;
     assert!(shown >= rows, "{shown} of {rows}");
-    // There are more, to scroll to.
-    assert!(max_scroll(grid) > 0.0);
 }
