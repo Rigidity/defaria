@@ -7,6 +7,9 @@
   },
   texture: { texture: "ingot", materials: { metal: "{chain}" } },
   unique: true,
+  hardness: { materials: { chain: 1, body: 2 } },
+  // About as much as a block of its materials.
+  weight: { base: 1, materials: { chain: 1, body: 2 } },
   tool: {
     kind: "axe",
     interval: 0.1,
