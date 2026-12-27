@@ -638,6 +638,18 @@ mod tests {
         });
         assert!(step <= part * 2.01, "round a corner: {at}");
 
+        // Out from under the edge of a roof of slabs, whose voxels it gets to
+        // only once it's out: the most it changes at once anywhere (see
+        // `docs/decisions.md`).
+        let slab = Lit::from(block_with("slab(stone)", &[("half", "bottom")]));
+        for (around, most) in [(Lit::from(BlockState::AIR), 0.8), (full, 1.3)] {
+            let (step, at) = worst_step(along(13, 11), |pos| {
+                let roof = pos.y == 1 && pos.x < 1;
+                Some(if roof { slab } else { around })
+            });
+            assert!(step <= most, "out from under slabs: {at}");
+        }
+
         // Past the end of a wall right beside it, in air and in water, and
         // through a doorway.
         for (around, most) in [(Lit::from(BlockState::AIR), 0.2), (full, 0.4)] {

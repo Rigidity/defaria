@@ -1162,9 +1162,10 @@ in the frame, so nothing it should light is dark for one.
 flowing, say) spreads it again from all eight within the frame, and
 while any light moves every light's box is uploaded each frame, so many
 lights near flowing water still cost. What's lit still changes by up to
-a level at once in a few places, such as a light passing right under the
-edge of a lone slab. The detour is one a voxel, so the edge of a shadow
-is as blocky as block light's, smoothed only across a face. Faces turned
+a level at once (a level and a half under water) as a light passes right
+under the edge of a roof of slabs: their voxels are open to it only from
+beyond the edge. The detour is one a voxel, so the edge of a shadow is
+as blocky as block light's, smoothed only across a face. Faces turned
 away from a light get none of it, unlike block light, which lights every
 face of a voxel it reaches. Lights past the nearest `MAX_DYNAMIC_LIGHTS`
 aren't drawn at all.
