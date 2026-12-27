@@ -650,7 +650,10 @@ mod tests {
             "around = min(around, detour_at(i, light.origin.xyz, voxel + SIDES[side]));",
             "out.flow = vec3<f32>(vertex.flow, local.x + local.z - 1.0);",
             "let gap = select(in.flow.x, in.flow.y, in.flow.z > 0.0);",
-            "let submerged = (in.face.y & WRAPS) == 0u && gap < 0.0;",
+            "let width = fwidth(gap);",
+            "let bias = FLUID_DEPTH_GAP + FLUID_DEPTH_BIAS / in.position.w;",
+            "let cutoff = select(0.0, width + bias, below && normal.y == 0.0 && width > 0.0);",
+            "let submerged = (in.face.y & WRAPS) == 0u && gap < cutoff;",
             "let light = select(max(max(sky, brightness(block)), vec3<f32>(AMBIENT)), vec3<f32>(AMBIENT), submerged);",
             // Backs and fluids a hair farther than they are, so what's in
             // the same plane wins. (Reversed depth: smaller is farther.)
