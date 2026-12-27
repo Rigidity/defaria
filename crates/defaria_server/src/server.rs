@@ -193,6 +193,8 @@ pub struct Connection {
     /// seconds: kept as screens close and open, or a client that did so
     /// every frame would have one looked at every frame.
     pub(crate) ship_due: f64,
+    /// Limit how often a pilot can ask to load a new landing site.
+    pub(crate) launch_due: f64,
     /// What the client was last told of whether everything around it is
     /// loaded (see [`ServerMessage::Settled`]).
     settled: Option<Option<IVec3>>,
@@ -239,6 +241,7 @@ impl Connection {
             machine: None,
             ship: None,
             ship_due: 0.0,
+            launch_due: 0.0,
             settled: None,
             loaded: None,
             land_unknown: HashSet::new(),

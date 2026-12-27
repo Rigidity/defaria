@@ -32,6 +32,8 @@
 //! - **Pausing** (single player): a planet with no players pauses while
 //!   the players on the others are all paused.
 
+mod ships;
+use defaria_server::ship::flight::Flights;
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 use bevy::{platform::collections::HashMap, prelude::*, time::TimeUpdateStrategy};
@@ -155,6 +157,7 @@ impl Distances {
 pub struct Planets {
     /// The planet the world starts on first.
     planets: Vec<Planet>,
+    checking: Vec<ships::Checking>,
     build: BuildPlanet,
     /// How far out the land is loaded and simulated, if that's changed since
     /// they were built to.
@@ -196,7 +199,20 @@ impl Planets {
             })
             .map(|(id, _)| id)
             .collect();
+        if let Some(content) = app.world().get_resource::<Content>() {
+            match Flights::open(folder.as_deref(), content) {
+                Ok(log) => {
+                    app.insert_resource(log);
+                }
+                Err(reason) => {
+                    app.world_mut().remove_resource::<WorldFolder>();
+                    app.insert_resource(WorldRefused(reason));
+                    app.world_mut().write_message(AppExit::error());
+                }
+            }
+        }
         Self {
+            checking: vec![],
             planets: vec![Planet::new(id, app)],
             build,
             distances: None,
@@ -344,6 +360,15 @@ impl Planets {
     /// on this run, or the one their file names, or the world's first
     /// (which they're told if theirs can't be opened).
     pub fn join(&mut self, joining: Joining) {
+        let joining =
+            if let Some(mut log) = self.first_mut().world_mut().get_resource_mut::<Flights>() {
+                let Some(joining) = log.rejoin(joining) else {
+                    return;
+                };
+                joining
+            } else {
+                joining
+            };
         let planet = self.on.get(&joining.id).cloned().or_else(|| {
             let folder = self.folder.as_ref()?;
             let file = defaria_server::save::player::read(folder, joining.id).ok()??;
@@ -419,6 +444,7 @@ impl Planets {
             }
         }
         self.move_players();
+        self.ships(seconds);
         self.keep_time();
         self.keep_storage();
         self.pass_chat();

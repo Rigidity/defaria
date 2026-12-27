@@ -85,6 +85,15 @@ pub enum ClientMessage {
     /// The player closed the screen it had open, of the machine or launch
     /// pad's controls at this voxel.
     CloseScreen(IVec3),
+    /// Launch from the controller the player has open. Everything aboard and
+    /// the cost are decided on the server.
+    Launch {
+        control: IVec3,
+        to: String,
+        aim: IVec3,
+    },
+    /// If the landing area filled up in flight, try another point on the same planet.
+    LandNear(IVec3),
     /// The player paused (its pause menu is open), or stopped.
     Paused(bool),
     /// How many levels of distant land (`far`) the player wants drawn: 0
@@ -288,6 +297,15 @@ pub enum ServerMessage {
     /// What the ship on the pad whose screen is open adds up to, when it
     /// changes (see `ship`).
     Ship(crate::ship::ShipReport),
+    /// Hold the last view of the launch site until the next planet arrives.
+    LiftOff {
+        control: Option<IVec3>,
+        to: String,
+        seconds: f32,
+        visit: u32,
+    },
+    /// The destination no longer has room for this passenger's ship.
+    LandingBlocked { visit: u32, suggested: IVec3 },
     /// The machine's or ship's screen closed (what it's of went).
     CloseScreen,
     /// What the server knows of the block the player looks at, when it
@@ -976,6 +994,16 @@ mod tests {
                 state: block("stone"),
             },
             ServerMessage::MachineContents(MachineContents::default()),
+            ServerMessage::LandingBlocked {
+                visit: 9,
+                suggested: IVec3::X,
+            },
+            ServerMessage::LiftOff {
+                control: Some(IVec3::Y),
+                to: "example:port".into(),
+                seconds: 4.,
+                visit: 9,
+            },
             ServerMessage::Ship(crate::ship::ShipReport {
                 problems: vec![
                     crate::ship::Problem::ManySeats(2),
@@ -1142,6 +1170,12 @@ mod tests {
                 value: None,
                 ..script_message()
             }),
+            ClientMessage::LandNear(IVec3::NEG_Y),
+            ClientMessage::Launch {
+                control: IVec3::Y,
+                to: "example:port".into(),
+                aim: IVec3::new(-100, 5, 21),
+            },
             ClientMessage::CloseScreen(IVec3::new(1, -2, 3)),
             ClientMessage::Chat("hello there".into()),
             ClientMessage::Command {

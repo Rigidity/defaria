@@ -63,6 +63,14 @@ function on_quest_done(player, quest)
     storage.quester = player.id
 end
 
+function on_ship_launched(here, to, x, y, z)
+    storage.launch = to .. " " .. y
+end
+
+function on_ship_landed(here, from, x, y, z)
+    storage.landed = from .. " " .. z
+end
+
 function on_clue_found(player, clue)
     storage.clue = clue
     storage.finder = player.id
@@ -478,4 +486,25 @@ fn on_clue_found_hears_clues_found() {
         Some(Value::Text("fixture:plaque".into()))
     );
     assert_eq!(stored(&app, "finder"), Some(Value::Text(ADA.to_string())));
+}
+
+#[test]
+fn ships_tell_main_scripts_the_planet_and_seat() {
+    let mut app = app();
+    super::ship(
+        app.world_mut(),
+        false,
+        "fixture:rocks",
+        IVec3::new(1, -90, 3),
+    );
+    super::ship(app.world_mut(), true, "fixture:masses", IVec3::new(4, 5, 6));
+    frames(&mut app, 3);
+    assert_eq!(
+        stored(&app, "launch"),
+        Some(Value::Text("fixture:rocks -90".into()))
+    );
+    assert_eq!(
+        stored(&app, "landed"),
+        Some(Value::Text("fixture:masses 6".into()))
+    );
 }

@@ -498,18 +498,20 @@ fn collect_edits(
             // A new block in the voxel: whatever disabled the old one's
             // script there is gone.
             runtime.enable(Caller::Block(change.pos));
-            if index
-                .block_hook(&content, change.before, ON_BROKEN)
-                .is_some()
+            if !change.moved
+                && index
+                    .block_hook(&content, change.before, ON_BROKEN)
+                    .is_some()
             {
                 pending.push(Hook::Broken {
                     pos: change.pos,
                     before: change.before,
                 });
             }
-            if index
-                .block_hook(&content, change.after, ON_PLACED)
-                .is_some()
+            if !change.moved
+                && index
+                    .block_hook(&content, change.after, ON_PLACED)
+                    .is_some()
             {
                 pending.push(Hook::Placed(change.pos));
             }

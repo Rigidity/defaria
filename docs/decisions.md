@@ -234,8 +234,7 @@ designer can still change.
   only `--mods trial-mods` loads, with borrowed images and placeholder
   names and numbers.
 
-**What's wrong with it.** Items in tubes and fluid in pipes aboard aren't
-weighed, so they'd fly free. The rule for a trip's fuel is the engine's: a
+**What's wrong with it.** The rule for a trip's fuel is the engine's: a
 mod can change its numbers, not its shape. A cabin is closed by sides that
 are covered whole, so a door, once there is one, needs a way to count. A
 ship over 32 blocks long, wide or high can't be. Words the screen says
@@ -253,13 +252,28 @@ it. Where a planet is is said twice: its `space.orbit`, which trips go by,
 and its place in a star system's `orbits` (`systems/`), which the pause
 menu's chart draws, and nothing checks that they agree.
 
-**What should replace it.** Launching (#490) has to move what's in tubes
-and pipes, so weigh them then, and refuse a ship with blocks of a mod that
-isn't loaded, or carry them. A fuel rule in data once a second system
+**What should replace it.** A fuel rule in data once a second system
 wants another. One place that says where planets are, once ships fly
 between those on a chart.
 
-**When to revisit.** When the designer has tried it, and with #490.
+**Flight (#490).** The controls cycle through planets and accept an
+optional point until #491 gives the pilot a map. The destination sets
+the suggested point, search radius and flight time. Search a loaded
+box in three dimensions and require a clear volume with a foothold.
+A height map or sky check would exclude caves and worlds with no top.
+Keeping the whole box empty also protects existing structures inside
+an irregular hull. This can rule out a tight fit and allows overhangs.
+
+Between planet updates, move the ship as saved blocks, machine parts,
+pipe contents, items, timers and player files. Normal breaking and
+placing hooks would give drops or initialise the machines twice.
+Mods can see launch and landing on the planet where each happens.
+On the client a copy of the ship rises a short distance above the pad.
+Its framing, easing and labels belong to the engine for now, like the
+controller screen. Revisit these with a second transition style or
+localised UI.
+
+**When to revisit.** When the designer has tried it, and with #491.
 
 ## Saves are synced to the disk, off the frame, and failures are told (2026-12-24)
 

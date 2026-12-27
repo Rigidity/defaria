@@ -169,6 +169,7 @@ mod tests {
             .add_message::<VoxelChanged>()
             .add_systems(Update, note_built);
         let change = |pos: IVec3, after: BlockState| VoxelChanged {
+            moved: false,
             pos,
             before: BlockState::AIR,
             after,

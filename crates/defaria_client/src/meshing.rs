@@ -48,6 +48,7 @@ use defaria_core::{
 
 mod build;
 pub mod connect;
+pub(crate) mod lift;
 pub mod model_faces;
 pub mod packed;
 pub mod scroll;

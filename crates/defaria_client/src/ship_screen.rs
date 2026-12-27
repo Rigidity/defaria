@@ -16,13 +16,14 @@
 //!   corner, under the panel, is hidden meanwhile.
 //! - E or Escape closes it, and it closes by itself when the controls
 //!   go, or the player does, to another planet.
-//! - Launching isn't built yet: its button does nothing, and the screen
-//!   says so.
+//! - Pick a planet and optionally enter a different landing point.
+//!   The server checks the destination and the ship again before lift-off.
+pub(crate) mod launch;
 
-use bevy::{prelude::*, ui::InteractionDisabled, ui_widgets::Activate};
+use bevy::{prelude::*, ui_widgets::Activate};
 
 use crate::{
-    frame::{self, Framed, button_row, dim_label, panel, spawn_close_button},
+    frame::{self, Framed, panel},
     input::actions::Actions,
     machine_screen::{Replaced, close_on_server, machine_name},
     net::{FromServer, ToServer},
@@ -35,7 +36,7 @@ use crate::{
     },
 };
 use defaria_core::{
-    content::{Content, FULL_FLUID},
+    content::Content,
     net::{ClientMessage, ServerMessage},
     settings::Action,
     ship::{Back, Problem, ShipReport, ShipStats, Short, Trip, trips},
@@ -48,6 +49,8 @@ pub struct ShipScreenPlugin;
 
 impl Plugin for ShipScreenPlugin {
     fn build(&self, app: &mut App) {
+        launch::plugin(app);
+        crate::meshing::lift::plugin(app);
         app.register_type::<ShipScreen>()
             .add_observer(tell_the_server_it_closed)
             .add_systems(
@@ -223,18 +226,7 @@ fn spawn_ship_screen(
                 };
                 let extra = (Report, Name::new("Ship report"));
                 scroll_panel(panel, theme, list, theme.slot_size, extra, |_| {});
-                button_row(panel, |row| {
-                    spawn_close_button(row, theme, key, "close");
-                    let launching = Node {
-                        align_items: AlignItems::Center,
-                        column_gap: px(12),
-                        ..default()
-                    };
-                    row.spawn(launching).with_children(|launching| {
-                        launching.spawn(dim_label(theme, "Launching isn't built yet"));
-                        launching.spawn((button(theme, "Launch"), InteractionDisabled));
-                    });
-                });
+                launch::controls(panel, theme, key);
             });
         });
 }
@@ -638,7 +630,7 @@ fn down(lift: f32) -> String {
 
 /// Blocks of fuel in litres, as fluids are shown everywhere.
 fn litres(blocks: f32) -> String {
-    format_fluid((blocks * f32::from(FULL_FLUID) - 1e-2).ceil().max(0.0) as u64)
+    format_fluid(defaria_core::ship::fuel_litres(blocks))
 }
 
 #[cfg(test)]

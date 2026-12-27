@@ -64,6 +64,9 @@ pub const ON_CHAT: &str = "on_chat";
 pub const ON_QUEST_DONE: &str = "on_quest_done";
 /// A player found a clue they hadn't before (a main script's).
 pub const ON_CLUE_FOUND: &str = "on_clue_found";
+/// A ship left the launch site or landed (main scripts).
+pub const ON_SHIP_LAUNCHED: &str = "on_ship_launched";
+pub const ON_SHIP_LANDED: &str = "on_ship_landed";
 /// A client joined a world (the client's).
 pub const ON_JOIN: &str = "on_join";
 /// The same mod's scripts on the other side sent a message (both sides').
@@ -93,6 +96,8 @@ pub const ALL: &[&str] = &[
     ON_CHAT,
     ON_QUEST_DONE,
     ON_CLUE_FOUND,
+    ON_SHIP_LAUNCHED,
+    ON_SHIP_LANDED,
     ON_BLOCK_PLACED,
     ON_CRAFTED,
     ON_TOOL_BROKE,
@@ -119,6 +124,8 @@ pub const MAIN: &[&str] = &[
     ON_CHAT,
     ON_QUEST_DONE,
     ON_CLUE_FOUND,
+    ON_SHIP_LAUNCHED,
+    ON_SHIP_LANDED,
 ];
 
 /// Whether `name` is a hook the engine calls.

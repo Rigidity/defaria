@@ -4,7 +4,7 @@
 {
   name: "Rock World",
   // The nearest for ships from home.
-  space: { orbit: 11, climb: 2 },
+  space: { orbit: 11, climb: 2, landing: [64, 33, 92], radius: 16, flight_seconds: 2 },
   kit: "kit",
   player: "human",
   // Light enough to jump up onto more of them.

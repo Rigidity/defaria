@@ -36,6 +36,7 @@ pub mod tick;
 use bevy::prelude::*;
 
 pub use graph::{Network, NetworkChanged, NetworkId, Networks, Port, Share};
+pub(crate) use item::transit;
 pub use item::{
     Cursor, Endpoint, ItemNetworkPlugin, ItemRouting, ItemSource, ItemSystems, ItemsSent,
     MAX_MOVES_PER_TICK, Unsent, item_rate, route, transit::Carried,

@@ -1837,6 +1837,12 @@ pub struct ShipOutlineDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SpaceDef {
+    /// Suggested landing coordinates [x, y, z], at the middle of the ship's bottom.
+    pub landing: [i32; 3],
+    /// How far to search each way from the aim point for a clear landing, 1 to 24 blocks.
+    pub radius: u32,
+    /// Seconds in flight to this planet, including lift-off, from 2 to 60.
+    pub flight_seconds: f32,
     /// Its place in the system, in steps: a trip is as many steps long as
     /// two planets' orbits differ by.
     pub orbit: f32,

@@ -54,7 +54,7 @@ use defaria_core::{
         hook::{
             ON_BLOCK_MINED, ON_BLOCK_PLACED, ON_CHAT, ON_CLUE_FOUND, ON_CRAFTED, ON_DAMAGE,
             ON_ITEM_EATEN, ON_PLAYER_DIED, ON_PLAYER_JOINED, ON_PLAYER_LEFT, ON_PLAYER_RESPAWNED,
-            ON_QUEST_DONE, ON_TOOL_BROKE,
+            ON_QUEST_DONE, ON_SHIP_LANDED, ON_SHIP_LAUNCHED, ON_TOOL_BROKE,
         },
     },
 };
@@ -105,6 +105,11 @@ pub(super) type Body = (
 /// A mod-wide hook waiting to be called.
 #[derive(Debug, Clone, PartialEq)]
 enum MainEvent {
+    Ship {
+        hook: &'static str,
+        other: String,
+        seat: IVec3,
+    },
     /// Their table is made when the hook runs, once what they were saved
     /// with (their game mode, where they were) is theirs.
     Joined(Entity),
@@ -172,6 +177,27 @@ impl PendingMain {
             self.events.push_back(event);
         }
     }
+}
+
+/// Queue the hook while changing planets. The seat is the same
+/// reference point at either end, even on an asymmetric ship.
+pub(crate) fn ship(world: &mut World, landed: bool, other: &str, seat: IVec3) {
+    let hook = if landed {
+        ON_SHIP_LANDED
+    } else {
+        ON_SHIP_LAUNCHED
+    };
+    world.resource_scope(|world, mut pending: Mut<PendingMain>| {
+        pending.push(
+            MainEvent::Ship {
+                hook,
+                other: other.into(),
+                seat,
+            },
+            world.get_resource(),
+            hook,
+        );
+    });
 }
 
 fn player_joined(
@@ -379,6 +405,27 @@ fn run_main_hooks(
         count += 1;
         let entered;
         let (hook, player, about) = match &event {
+            MainEvent::Ship { hook, other, seat } => {
+                let mains: Vec<String> = runtime
+                    .mains_with_hook(hook)
+                    .into_iter()
+                    .map(String::from)
+                    .collect();
+                for main in mains {
+                    let _ = world.call::<_, ()>(
+                        &mut runtime,
+                        Caller::script(&main, None),
+                        &main,
+                        hook,
+                        Some(*seat),
+                        |_, content| {
+                            let here = content.planet().map_or("", |p| &p.id);
+                            Ok((here.to_owned(), other.clone(), seat.x, seat.y, seat.z))
+                        },
+                    );
+                }
+                continue;
+            }
             MainEvent::Joined(entity) | MainEvent::Respawned(entity) => {
                 // Gone already: nothing to say.
                 let Ok((id, body, mode)) = players.get(*entity) else {

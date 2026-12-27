@@ -27,7 +27,7 @@ pub struct BlockEntityData {
 }
 
 /// A part of a block entity, saved.
-#[derive(Reflect, Debug, Clone, PartialEq, Eq)]
+#[derive(Reflect, Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SavedPart {
     /// The [`BlockEntityPart::VERSION`] that saved it.
     pub version: u32,

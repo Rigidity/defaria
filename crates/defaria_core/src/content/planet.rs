@@ -127,6 +127,9 @@ pub struct Planet {
 /// Where a planet is for ships (`crate::ship`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Space {
+    pub landing: IVec3,
+    pub radius: i32,
+    pub flight_seconds: f32,
     /// In steps from the system's middle.
     pub orbit: f32,
     /// Steps of fuel leaving it takes for each unit of its gravity.
@@ -610,6 +613,13 @@ fn bake_mending(def: &MendingDef) -> Result<Mending, String> {
 /// The furthest out a planet's `orbit` may be, and the most its `climb`.
 const MAX_STEPS: f32 = 10_000.0;
 
+impl Space {
+    /// Leave room for the search, hull and neighbours even at the world boundary.
+    pub fn valid_aim(aim: IVec3) -> bool {
+        aim.as_dvec3().abs().max_element() <= crate::player::WORLD_LIMIT - 64.0
+    }
+}
+
 fn bake_space(def: SpaceDef) -> Result<Space, String> {
     for (field, value) in [("orbit", def.orbit), ("climb", def.climb)] {
         if !(0.0..=MAX_STEPS).contains(&value) {
@@ -618,7 +628,20 @@ fn bake_space(def: SpaceDef) -> Result<Space, String> {
             ));
         }
     }
+    if !(1..=24).contains(&def.radius) {
+        return Err("`space.radius` must be from 1 to 24".into());
+    }
+    if !(2.0..=60.0).contains(&def.flight_seconds) {
+        return Err("`space.flight_seconds` must be from 2 to 60".into());
+    }
+    let landing = IVec3::from_array(def.landing);
+    if !Space::valid_aim(landing) {
+        return Err("`space.landing` is outside the playable world".into());
+    }
     Ok(Space {
+        landing,
+        radius: def.radius as i32,
+        flight_seconds: def.flight_seconds,
         orbit: def.orbit,
         climb: def.climb,
     })
@@ -2305,6 +2328,9 @@ mod tests {
             planet.map(|planet| (planet.name.clone(), planet.space))
         };
         let space = Space {
+            landing: IVec3::ZERO,
+            radius: 12,
+            flight_seconds: 3.0,
             orbit: 3.5,
             climb: 0.0,
         };
@@ -2313,8 +2339,22 @@ mod tests {
         assert_eq!(mine(&content).unwrap().0, "My World");
         assert_eq!(mine(&with("gravity: 1")).unwrap().0, "Mine");
         for (space, field) in [
-            ("{ orbit: -1, climb: 2 }", "orbit"),
-            ("{ orbit: 1, climb: 10001 }", "climb"),
+            (
+                "{ landing: [0,0,0], radius: 25, flight_seconds: 3, orbit: 1, climb: 2 }",
+                "radius",
+            ),
+            (
+                "{ landing: [0,0,0], radius: 12, flight_seconds: 0, orbit: 1, climb: 2 }",
+                "flight_seconds",
+            ),
+            (
+                "{ landing: [0,0,0], radius: 12, flight_seconds: 3, orbit: -1, climb: 2 }",
+                "orbit",
+            ),
+            (
+                "{ landing: [0,0,0], radius: 12, flight_seconds: 3, orbit: 1, climb: 10001 }",
+                "climb",
+            ),
         ] {
             let error = bake_space(json5::from_str(space).unwrap()).unwrap_err();
             assert!(
@@ -2322,8 +2362,16 @@ mod tests {
                 "{error}"
             );
         }
-        let def = json5::from_str("{ orbit: 3.5, climb: 0 }").unwrap();
+        let def = json5::from_str(
+            "{ landing: [0,0,0], radius: 12, flight_seconds: 3, orbit: 3.5, climb: 0 }",
+        )
+        .unwrap();
         assert_eq!(bake_space(def), Ok(space));
+        let outside = json5::from_str(
+            "{ landing: [0,-2147483648,0], radius: 12, flight_seconds: 3, orbit: 1, climb: 2 }",
+        )
+        .unwrap();
+        assert!(bake_space(outside).unwrap_err().contains("space.landing"));
     }
 
     /// A planet's gravity is the engine's unless it says, within bounds, and

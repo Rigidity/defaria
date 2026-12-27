@@ -691,7 +691,7 @@ fn read_ivec(value: Option<&Value>) -> Option<IVec3> {
 /// An item in a tube's saved form: its stack's ([`save_stack`]) but for
 /// the count, which is always one, with where it is and where it's going
 /// (its path is worked out again).
-fn save(content: &Content, item: &Carried) -> Option<Value> {
+pub(crate) fn save(content: &Content, item: &Carried) -> Option<Value> {
     let Some(Value::Table(mut table)) = save_stack(content, &item.stack) else {
         return None;
     };
@@ -709,7 +709,7 @@ fn save(content: &Content, item: &Carried) -> Option<Value> {
 
 /// An item in a tube from its saved form; `None` (with a warning) for one
 /// that can't be read.
-fn load(content: &Content, data: &Value) -> Option<Carried> {
+pub(crate) fn load(content: &Content, data: &Value) -> Option<Carried> {
     let Value::Table(table) = data else {
         warn!("dropped a saved item in a tube that isn't a table");
         return None;

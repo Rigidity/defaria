@@ -292,7 +292,7 @@ fn unindex_block_entity(
 
 /// Spawns the block entity of the voxel at `pos`, of `state`, under the
 /// entity of its chunk, with its parts from `saved` or new.
-fn spawn_block_entity(
+pub(crate) fn spawn_block_entity(
     commands: &mut Commands,
     parts: &BlockEntityParts,
     content: &Content,
@@ -403,7 +403,7 @@ pub(crate) fn follow_block_changes(
     // What this frame's changes have done so far, ahead of the index,
     // which only catches up when the commands are applied.
     let mut now: HashMap<IVec3, Option<Entity>> = HashMap::new();
-    for change in changes.read() {
+    for change in changes.read().filter(|change| !change.moved) {
         let (before, after) = (content.state(change.before), content.state(change.after));
         if before.block == after.block {
             continue;

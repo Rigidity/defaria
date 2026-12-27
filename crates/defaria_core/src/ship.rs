@@ -367,6 +367,14 @@ pub struct Trip<'a> {
     pub back: Option<Back>,
 }
 
+/// Whole litres shown on the controls and taken from the tanks.
+/// Allow for roundoff in the weight and burn calculations.
+pub fn fuel_litres(blocks: f32) -> u64 {
+    (blocks * f32::from(crate::content::FULL_FLUID) - 1e-2)
+        .ceil()
+        .max(0.0) as u64
+}
+
 /// How a trip is short of fuel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Short {

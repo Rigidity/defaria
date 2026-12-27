@@ -3,7 +3,7 @@
 // more off it than it brought. Bare sand, with nothing on it.
 {
   name: "Near World (placeholder)",
-  space: { orbit: 11, climb: 2 },
+  space: { orbit: 11, climb: 2, landing: [64, 21, 92], radius: 16, flight_seconds: 4 },
   gravity: 0.6,
   player: "defaria:human",
   grave: "defaria:gravestone",
