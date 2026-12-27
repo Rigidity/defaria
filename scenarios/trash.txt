@@ -1,0 +1,55 @@
+# Trashing what's not wanted: pick a stack in the inventory, press Trash,
+# and say how many in the prompt. Keep and Escape lose nothing.
+# Run: cargo headless scenarios/trash.txt
+mods test-mods                                            # the engine's test content
+camera 64 56 92 0 -37.9
+fill 62 53 90 66 53 94 stone     # to stand on, once in survival
+wait 5
+give bucket 1 water 0.5
+hold MouseLeft 1                 # lock the cursor
+wait 1
+hold KeyC 1                      # survival: no catalog
+wait 2
+hold KeyE 1                      # open the inventory
+wait 3
+cursor 252 270                   # pick the first stack
+wait 1
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/trash/1-picked.png
+wait 1
+cursor 562 596                   # Trash: only asks
+wait 1
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/trash/2-asked.png
+wait 1
+hold Escape 1                    # back to the inventory, nothing lost
+wait 3
+inspect Inventory
+cursor 562 596
+wait 1
+hold MouseLeft 1
+wait 2
+cursor 690 414                   # Trash 16, half of them
+wait 3
+screenshot target/scenarios/trash/3-half.png
+wait 1
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/trash/4-gone.png
+wait 30                          # clicks right after do nothing
+
+cursor 252 400                   # the bucket, below the rest
+wait 1
+scroll -10
+wait 3
+cursor 252 480
+wait 1
+hold MouseLeft 1
+wait 1
+cursor 562 596
+wait 1
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/trash/5-a-full-bucket.png

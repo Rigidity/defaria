@@ -19,7 +19,7 @@ use super::{
     waypoints::{MAX_NAME, Waypoint, WaypointId, Waypoints},
 };
 use crate::{
-    frame::{button_row, dim_label, panel},
+    frame::{button_row, dim_label, panel, panel_root},
     input::actions::Actions,
     readouts::feet_voxel,
     session::GameState,
@@ -162,17 +162,7 @@ fn open(
             Name::new("Waypoint"),
             editor,
             DespawnOnExit(GameState::Playing),
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            // Over the map screen.
-            GlobalZIndex(1),
-            BackgroundColor(theme.backdrop),
+            panel_root(theme),
         ))
         .with_children(|root| {
             let title = if of.is_some() {

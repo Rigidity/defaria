@@ -84,6 +84,23 @@ pub fn frame_root(theme: &UiTheme) -> impl Bundle {
     )
 }
 
+/// The root of a screen opened over another, with a [`panel`] in it: the
+/// whole window, dimmed, with nothing under it to be clicked.
+pub fn panel_root(theme: &UiTheme) -> impl Bundle {
+    (
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        GlobalZIndex(1),
+        BackgroundColor(theme.backdrop),
+    )
+}
+
 /// How big a small panel is, its edge included: the menu's pages.
 pub const PANEL: Vec2 = Vec2::new(480.0, 400.0);
 

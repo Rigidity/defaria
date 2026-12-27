@@ -1953,8 +1953,142 @@ fn oil_under_a_roof_takes_light_from_open_sides() {
     }
 }
 
-/// Only where there is oil on both sides does a slab's outer side
-/// share the surface. The neighbour across the chunk edge sets its slope.
+/// The air, the sloping oil and the dry wall can all be in separate
+/// chunks. Both triangles of the wall must cut off at the near edge.
+#[test]
+fn a_dry_wall_takes_light_above_the_oil_in_front() {
+    for side in SIDES {
+        check_dry_wall(side, block("stone").into());
+        check_dry_wall(side, double_slab());
+    }
+}
+
+fn check_dry_wall(side: IVec3, voxel: VoxelBlock) {
+    let state = fixture().voxel_state(voxel).unwrap();
+    let edge = CHUNK_SIZE as i32 - 1;
+    let wall = IVec3::splat(edge) + side.min(IVec3::ZERO) * edge;
+    let front = wall + side;
+    let along = IVec3::new(side.z.abs(), 0, side.x.abs());
+    let scene = Neighborhood::with_fluid(|p| {
+        if p == wall {
+            (state, Light::DARK, None)
+        } else if p == front + side {
+            // Raise only the far edge. Sampling it would hide exposed stone.
+            (
+                BlockState::AIR,
+                Light::DARK,
+                VoxelFluid::of(block("oil"), FULL_FLUID),
+            )
+        } else if p == front || p == front + along {
+            let depth = if p == front { 1 } else { 3 };
+            (
+                BlockState::AIR,
+                Light::DARK,
+                VoxelFluid::of(block("oil"), FULL_FLUID * depth / 8),
+            )
+        } else if p == front + IVec3::Y {
+            (BlockState::AIR, Light::new(15, [12, 8, 3]), None)
+        } else {
+            (block("stone"), Light::DARK, None)
+        }
+    });
+    let mesh = match voxel {
+        VoxelBlock::One(_) => scene,
+        VoxelBlock::Halves(pair) => scene.with_halves(wall, pair),
+    }
+    .mesh(fixture());
+    let mut seen = 0;
+    for (p, normal, v, gaps) in block_vertices(&mesh) {
+        if v.voxel == wall.as_uvec3() && normal == side.as_vec3() {
+            let local = p - wall.as_vec3();
+            let height = (1.0 + local.dot(along.as_vec3())) / 8.0;
+            assert_eq!(v.light, [255, 204, 136, 51]);
+            assert_eq!(v.openings, packed::ABOVE);
+            assert!(v.lit_from_front);
+            assert!((gaps - Vec2::splat(local.y - height)).abs().max_element() < 0.0001);
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 4 * voxel.parts().len());
+}
+
+/// A held light inside the oil voxel must not light the floor below
+/// it. Only standing, opaque, non-emitting fluid needs the cutoff.
+#[test]
+fn the_floor_below_an_opaque_film_stays_dark() {
+    let floor = A.with_y(CHUNK_SIZE as i32 - 1);
+    for kind in ["oil", "water", "lava"] {
+        let mesh = Neighborhood::with_fluid(|p| {
+            if p == floor {
+                (block("stone"), Light::DARK, None)
+            } else if p == floor + IVec3::Y {
+                (
+                    BlockState::AIR,
+                    Light::DARK,
+                    VoxelFluid::of(block(kind), FULL_FLUID / 8),
+                )
+            } else {
+                (BlockState::AIR, OPEN_SKY, None)
+            }
+        })
+        .mesh(fixture());
+        let mut seen = 0;
+        for (_, normal, v, gaps) in block_vertices(&mesh) {
+            if normal == Vec3::Y && v.voxel == floor.as_uvec3() {
+                if kind == "oil" {
+                    assert_eq!(v.light, [0; 4]);
+                    assert!((gaps + Vec2::splat(0.125)).abs().max_element() < 0.0001);
+                } else {
+                    assert_eq!(gaps, Vec2::ZERO);
+                }
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 4);
+    }
+}
+
+/// A roofed film can see light past a thin fall at the end of the
+/// ledge. Moving the wall onto a chunk boundary mustn't close that gap.
+#[test]
+fn a_wall_sees_light_past_a_fall_two_cells_away() {
+    for x in [14, 15] {
+        let wall = A.with_x(x);
+        let mut chunks = [Chunk::filled(block("stone")), Chunk::filled(block("stone"))];
+        let mut lights = [ChunkLight::default(), ChunkLight::default()];
+        for dx in 1..=3 {
+            let (coord, local) = ChunkCoord::split(wall + IVec3::X * dx);
+            let chunk = &mut chunks[coord.0.x as usize];
+            chunk.set_at(local, BlockState::AIR);
+            if dx == 3 {
+                lights[coord.0.x as usize].set_at(local, OPEN_SKY);
+            } else {
+                chunk.set_fluid_at(
+                    local,
+                    VoxelFluid::of(block("oil"), FULL_FLUID / 8),
+                    FULL_FLUID,
+                );
+                if dx == 2 {
+                    chunk.set_at(local - IVec3::Y, BlockState::AIR);
+                }
+            }
+        }
+        let around = |offset: IVec3| match offset {
+            IVec3::ZERO => Some((&chunks[0], &lights[0])),
+            IVec3::X => Some((&chunks[1], &lights[1])),
+            _ => None,
+        };
+        let mut scene = Neighborhood::gather(around);
+        scene.gather_falls(fixture(), around);
+        let colors = shading(&scene.mesh(fixture()), wall, IVec3::X).light;
+        // The bottom corners also sample the dark opening beneath the fall.
+        assert!(colors.iter().all(|c| c[0] > 0), "x={x}: {colors:?}");
+        assert_eq!(colors.iter().filter(|&&c| c == FULL).count(), 2);
+    }
+}
+
+/// The outside of a wet slab follows the standing oil in front of it,
+/// even when that oil is across a chunk edge. A thin fall stays open.
 #[test]
 fn a_vertical_slab_meets_oil_across_a_chunk_edge() {
     let at = A.with_x(CHUNK_SIZE as i32 - 1);

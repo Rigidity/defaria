@@ -1,0 +1,43 @@
+# Matching stone walls facing air (left) and an oil film (right).
+# The wall ends at z=31, the film starts at z=32 and its air at y=112.
+# Run: cargo headless scenarios/oil-wall.txt --radius 4
+mods test-mods
+camera 32 116 38 0 -30
+settle
+time set noon
+hotbar 1 none
+fill 24 110 29 39 110 36 stone
+fill 26 111 31 37 113 31 stone
+fill 26 111 32 37 111 34 stone
+fill 27 111 32 30 111 33 air
+fill 33 111 32 36 111 33 air
+wait 1
+pour 33 111 32 oil 0.125
+pour 34 111 32 oil 0.125
+pour 35 111 32 oil 0.125
+pour 36 111 32 oil 0.125
+pour 33 111 33 oil 0.125
+pour 34 111 33 oil 0.125
+pour 35 111 33 oil 0.125
+pour 36 111 33 oil 0.125
+wait 48
+screenshot target/scenarios/oil-wall/day.png
+wait 1
+time set midnight
+fill 28 115 32 28 115 32 lamp
+fill 34 115 32 34 115 32 lamp
+wait 48
+screenshot target/scenarios/oil-wall/lamp.png
+wait 1
+# Just under the surface, even a light in the same voxel should
+# leave the wall dark right up to the underside of the oil.
+camera 35 111.025 32.48 0 0
+player-light 15 13 9
+wait 12
+screenshot target/scenarios/oil-wall/under.png
+wait 1
+# The depth offset is most visible close to a corner, looking up.
+camera 33.15 111.025 32.16 38 25
+wait 6
+screenshot target/scenarios/oil-wall/under-corner.png
+wait 1
