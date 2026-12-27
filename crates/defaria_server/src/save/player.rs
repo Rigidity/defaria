@@ -30,8 +30,9 @@ use defaria_core::{
 /// data; 8 their quests; 9 their respawn point; 10 a tool's wear; 11
 /// what they've carried and learned, for the recipes they know; 12 the
 /// clues they've found; 13 the planet they're on, and the one their
-/// respawn point is on; 14 counts a tool's wear in thousandths of a use.
-pub const PLAYER_FORMAT: u32 = 14;
+/// respawn point is on; 14 counts a tool's wear in thousandths of a use; 15 which copies
+/// of unique items the hotbar names.
+pub const PLAYER_FORMAT: u32 = 15;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -66,6 +67,11 @@ pub struct PlayerFile {
     pub active_slot: usize,
     /// Each hotbar slot's item, by name, or `None` for an empty one.
     pub hotbar: Vec<Option<String>>,
+    /// For each hotbar slot that names one copy of a unique item, which of
+    /// `inventory` it is, from 0. Empty in a file from before format 15,
+    /// and while no slot does: a slot then takes up any there is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hotbar_copies: Vec<Option<usize>>,
     /// What the inventory holds.
     pub inventory: Vec<SavedStack>,
     /// Their stats (`health`, and mods' by id), by id; one not saved is at
@@ -240,6 +246,7 @@ mod tests {
             game_mode: GameMode::Survival,
             active_slot: 3,
             hotbar: vec![Some("fixture:lamp".into()), None],
+            hotbar_copies: vec![None, Some(1)],
             inventory: vec![
                 SavedStack {
                     item: "fixture:stone".into(),
@@ -319,6 +326,23 @@ mod tests {
         let position = read(&folder, id).unwrap().unwrap().position.unwrap();
         assert_eq!(position.look, None);
         assert!(position.flying);
+    }
+
+    /// A format 14 file's hotbar named only kinds of items.
+    #[test]
+    fn a_format_14_file_names_no_copies() {
+        let folder = temp_folder("player-format-14");
+        let id = PlayerId([3; 32]);
+        std::fs::create_dir_all(folder.join(PLAYERS_DIR)).unwrap();
+        std::fs::write(
+            path(&folder, id),
+            r#"{ format: 14, active_slot: 0, hotbar: ["fixture:pickaxe"],
+                 inventory: [{ item: "fixture:pickaxe", count: 1, wear: 9 }] }"#,
+        )
+        .unwrap();
+        let file = read(&folder, id).unwrap().unwrap();
+        assert!(file.hotbar_copies.is_empty());
+        assert_eq!(file.inventory[0].wear, 9);
     }
 
     /// A saved look comes back within what a player may look, and one

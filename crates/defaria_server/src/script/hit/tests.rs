@@ -214,7 +214,7 @@ fn an_item_says_what_its_hits_do() {
     assert_eq!(target(&mut app).1, one + damage_share(0.2, 1.0));
     let item: ItemState = content().0.default_item("test:prybar").unwrap();
     let inventory = app.world().get::<Inventory>(player).unwrap();
-    let data = &inventory.in_hand(item).unwrap().data;
+    let data = &inventory.latest(item).unwrap().data;
     assert!(format!("{data:?}").contains("Int(2)"), "{data:?}");
 }
 

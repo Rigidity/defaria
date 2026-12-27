@@ -469,6 +469,14 @@ pub struct PlayerState {
     pub game_mode: GameMode,
 }
 
+impl PlayerState {
+    /// Whether `other` would show and do the same: equal, and with the
+    /// same copies of unique items.
+    pub fn identical(&self, other: &PlayerState) -> bool {
+        self == other && self.inventory.identical(&other.inventory)
+    }
+}
+
 /// What a machine holds, for its screen: each part it has.
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct MachineContents {
@@ -1143,10 +1151,12 @@ mod tests {
                     0 => Some(SlotEdit {
                         saw: None,
                         item: Some(stone),
+                        copy: Some(3),
                     }),
                     1 => Some(SlotEdit {
                         saw: Some(stone),
                         item: None,
+                        copy: None,
                     }),
                     _ => None,
                 }),

@@ -545,6 +545,7 @@ fn apply_transfers(
                         slots[slot] = Some(SlotEdit {
                             saw,
                             item: Some(stack.item),
+                            copy: None,
                         });
                         let edited = hotbar.edited(&slots);
                         hotbar.set_if_neq(edited);
@@ -948,7 +949,7 @@ fn send_player_state(
             hand: connection.hand,
             game_mode: *game_mode,
         };
-        if connection.state.as_ref() != Some(&state) {
+        if !(connection.state.as_ref()).is_some_and(|sent| sent.identical(&state)) {
             connection.state = Some(state.clone());
             connection.send(ServerMessage::PlayerState(state));
         }

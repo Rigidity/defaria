@@ -48,7 +48,7 @@ use crate::{
 };
 use defaria_core::{
     content::{Content, ItemState},
-    hotbar::Hotbar,
+    hotbar::{ActiveSlot, Hotbar},
     inventory::{
         Inventory, ItemStack,
         transfer::{catalog_stack, half},
@@ -277,7 +277,7 @@ fn drop_on(
     let count = |n| amount_of(n, drop.button, true);
     match (&drag.source, target) {
         (Source::Entry(entry), Target::Hotbar(slot)) => {
-            bar.assign(slot, Some(entry.stack.item));
+            bar.bind(slot, &entry.stack);
             drag.taken = true;
         }
         (Source::Entry(entry), Target::List(list)) => {
@@ -298,14 +298,14 @@ fn drop_on(
             );
         }
         (Source::Hotbar(from), Target::Hotbar(to)) if drop.button == PointerButton::Primary => {
-            bar.0.swap(*from, to);
+            bar.swap(*from, to);
             drag.taken = true;
         }
         (Source::Hotbar(from), Target::Machine(group)) => {
             // A shortcut is never consumed, even if the stack is empty
             // or the server refuses it. Keep the held copy's item data.
             drag.taken = true;
-            if let Some(stack) = bar.0[*from].and_then(|item| inventory.in_hand(item)) {
+            if let Some(stack) = bar.held(ActiveSlot(*from), inventory) {
                 send_to_machine(&mut to_server, stack, count(stack.count), group);
             }
         }
@@ -440,7 +440,7 @@ fn bind_with_keys(
                 }
             }
         }
-        hotbar.assign(slot, Some(entry.stack.item));
+        hotbar.bind(slot, &entry.stack);
     }
 }
 
@@ -499,7 +499,7 @@ fn show_drag_icon(
 #[cfg(test)]
 mod tests {
     use bevy::{input::keyboard::KeyboardInput, picking::hover::Hovered};
-    use defaria_core::{content::dirt_item, hotbar::ActiveSlot};
+    use defaria_core::content::dirt_item;
 
     use super::*;
     use crate::{

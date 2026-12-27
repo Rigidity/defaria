@@ -27,10 +27,10 @@ use defaria_core::{
     clue::ClueLog,
     content::{Content, ItemState, matcher::item_matches, schema::MatcherDef},
     durability::{Wore, most, wear, wear_units},
-    game_mode::{self, GameMode, use_up},
+    game_mode::{GameMode, use_up},
     hotbar::{ActiveSlot, Hotbar},
     identity::PlayerId,
-    inventory::{Inventory, ItemStack},
+    inventory::{Inventory, ItemStack, model::Held},
     net::ServerMessage,
     player::{Look, Player, eyes},
     quest::QuestLog,
@@ -165,40 +165,42 @@ impl ScriptPlayers<'_, '_> {
             .and_then(|(_, _, _, data, ..)| data)
     }
 
-    /// Whether `player` is playing and has `item` to use
-    /// ([`game_mode::has_one`]: always in creative).
-    pub fn has_one(&self, player: Entity, item: ItemState) -> bool {
+    /// Whether `player` is playing and still has what they `held` to use
+    /// (always in creative).
+    pub fn has(&self, player: Entity, held: Held) -> bool {
         let Ok((_, _, inventory, _, mode, ..)) = self.players.get(player) else {
             return false;
         };
-        game_mode::has_one(mode.copied().unwrap_or_default(), inventory, item)
+        mode.is_none_or(|mode| mode.is_creative())
+            || inventory.is_some_and(|inventory| match held.copy {
+                Some(copy) => inventory.copy(copy).is_some(),
+                None => inventory.count(held.item) > 0,
+            })
     }
 
-    /// Uses up one `item` that `player` used, in survival: whether they
-    /// had one (or play in creative).
-    pub fn use_up(&mut self, player: Entity, item: ItemState) -> bool {
+    /// Uses up what `player` `held` and used, in survival: whether they
+    /// had it (or play in creative).
+    pub fn use_up(&mut self, player: Entity, held: Held) -> bool {
         let Ok((_, _, inventory, _, mode, ..)) = self.players.get_mut(player) else {
             return false;
         };
         let mode = mode.copied().unwrap_or_default();
-        use_up(mode, inventory.map(Mut::into_inner), item)
+        use_up(mode, inventory.map(Mut::into_inner), held)
     }
-    /// `player`'s latest copy of unique `item` (see `ItemData::copy`),
-    /// and its table (what the item starts with, if no script has changed
-    /// it).
+
+    /// The unique copy `player` `held` (see `ItemData::copy`), if they
+    /// still have it, and its table (what the item starts with, if no
+    /// script has changed it).
     pub fn copy_data(
         &self,
         content: &Content,
         player: Entity,
-        item: ItemState,
+        held: Held,
     ) -> Option<(u64, crate::script::storage::Table)> {
-        if !defaria_core::inventory::model::is_unique(content, item) {
-            return None;
-        }
         let (_, _, inventory, ..) = self.players.get(player).ok()?;
-        let inventory = inventory?;
-        let copy = inventory.latest_copy(item)?;
-        let table = (inventory.copy(copy)?.data).table(content, item)?.clone();
+        let copy = held.copy?;
+        let stack = inventory?.copy(copy)?;
+        let table = stack.data.table(content, stack.item)?.clone();
         Some((copy, table))
     }
 
@@ -275,7 +277,7 @@ impl ScriptPlayers<'_, '_> {
         if count == 0 && !mode.is_none_or(|mode| mode.is_creative()) {
             return None;
         }
-        let copy = inventory.and_then(|inventory| inventory.in_hand(item).cloned());
+        let copy = inventory.and_then(|inventory| hotbar.held(*active, inventory).cloned());
         Some((entity, copy.unwrap_or_else(|| ItemStack::new(item, count))))
     }
 
@@ -843,12 +845,13 @@ fn apply_player_actions(
                 if survival(entity)
                     && amount > 0
                     && let Ok((mut inventory, hotbar, active)) = tools.get_mut(entity)
-                    && let Some(item) = hotbar.item(*active)
                     // (Left alone if it isn't there or doesn't wear, so it
                     // isn't sent again.)
-                    && inventory.in_hand(item).is_some()
+                    && let Some(&ItemStack { item, ref data, .. }) =
+                        hotbar.held(*active, &inventory)
+                    && let Some(copy) = data.copy
                     && most(&content, item).is_some()
-                    && wear(&content, &mut inventory, item, amount) == Some(Wore::Broke)
+                    && wear(&content, &mut inventory, copy, amount) == Some(Wore::Broke)
                 {
                     broke.write(ToolBroke {
                         player: entity,

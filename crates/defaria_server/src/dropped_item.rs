@@ -238,13 +238,15 @@ fn throw(
                 continue;
             }
             let creative = mode.copied().unwrap_or_default().is_creative();
-            let had = inventory.count_kind(stack);
-            let count = if had > 0 {
-                let count = stack.count.min(had);
-                inventory.remove_kind(stack, count);
-                count
+            // What's thrown is what they had, not what their client says it
+            // is. (Looked for first: what isn't there changes nothing.)
+            let stack = if inventory.count_kind(stack) > 0 {
+                let Some(taken) = inventory.take(stack, stack.count) else {
+                    continue;
+                };
+                taken
             } else if creative && content.item_state(stack.item).is_some() {
-                stack.count
+                ItemStack::new(stack.item, stack.count)
             } else {
                 continue;
             };
@@ -257,10 +259,6 @@ fn throw(
             let mut body = Body::new(start, DVec3::splat(SIZE), 0.0);
             body.advance(forward * 0.4, DVec3::ZERO, &shapes);
             let velocity = forward * THROW_SPEED + DVec3::Y * THROW_LIFT;
-            let stack = ItemStack {
-                count,
-                ..stack.clone()
-            };
             let item = drop_item(&mut commands, stack, body.position, velocity);
             commands.entity(item).insert(LeftBy::thrower(player, wait));
             let at = body.position.as_vec3();

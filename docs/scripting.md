@@ -124,7 +124,7 @@ returning `true` uses one up. A script that both a block and an item
 name gets both uses in its one `on_use`: its first argument is a block
 handle for the block's and an item table (`{ id, name, state }`) for the
 item's. A unique item's table has `data` too: the copy in use's own (the
-latest of them the player has), which starts as the item's `data` and is
+one their hotbar slot names), which starts as the item's `data` and is
 changed as a block's `data` is, kept if the hook succeeds:
 
 ```lua

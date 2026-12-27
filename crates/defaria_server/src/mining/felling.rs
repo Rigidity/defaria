@@ -112,7 +112,7 @@ pub(super) fn plan(
     if aimed.block != content.state(tree.log).block || !content.tool(item)?.is(&felling.tool) {
         return None;
     }
-    let available = durability(content, inventory.in_hand(item)?);
+    let available = durability(content, inventory.copy(hit.copy?)?);
     let hardness = aimed.hardness;
     let target = cost(content, hit, hit.state, left)?;
     // Each other log, with what cutting it costs.
@@ -314,6 +314,7 @@ pub(super) fn fell_trees(
             landed.write(HitLanded {
                 player: hit.player,
                 item: hit.item,
+                copy: hit.copy,
                 wear,
                 seconds: hit.seconds,
             });

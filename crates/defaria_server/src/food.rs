@@ -14,7 +14,7 @@ use defaria_core::{
     effect::SoundAt,
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
-    inventory::Inventory,
+    inventory::{Inventory, model::Held},
     physics::Body,
     stats::Stats,
     use_action::{HoldingUse, UseAction, UseStep, UseSystems},
@@ -141,7 +141,8 @@ fn eat(
             continue;
         }
         commands.entity(entity).remove::<Eating>();
-        if inventory.remove(eating.item, 1) {
+        let held = hotbar.held(*active, &inventory).map(Held::from);
+        if held.is_some_and(|held| inventory.remove_held(held)) {
             if let Some(body) = body {
                 let at = body.position.as_vec3() + Vec3::Y * MOUTH;
                 sounds.write_batch(SoundAt::item(&content, eating.item, GameSound::Eat, at));

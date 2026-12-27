@@ -61,7 +61,7 @@ fn mining_wears_the_pickaxe_until_it_breaks() {
     assert!(voxel(&mut app, at).is_air());
     assert_eq!(
         server_inventory(&mut app)
-            .in_hand(pickaxe)
+            .latest(pickaxe)
             .unwrap()
             .data
             .wear,
@@ -80,7 +80,7 @@ fn mining_wears_the_pickaxe_until_it_breaks() {
     // One hit left: it breaks with the next, the block still standing.
     {
         let mut inventory = server_inventory(&mut app);
-        let copy = inventory.latest_copy(pickaxe).unwrap();
+        let copy = inventory.latest(pickaxe).unwrap().data.copy.unwrap();
         inventory.copy_mut(copy).unwrap().data.wear = most - WEAR_PER_USE;
     }
     run_more(

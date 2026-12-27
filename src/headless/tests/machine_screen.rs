@@ -1401,6 +1401,7 @@ fn withdrawals_and_shortcut_edits_follow_inbox_order() {
         slots[0] = Some(SlotEdit {
             saw: Some(glass),
             item: None,
+            copy: None,
         });
         let mut messages = [
             ClientMessage::Transfer(Transfer::OutOfMachine {

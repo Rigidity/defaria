@@ -504,6 +504,7 @@ fn using_an_item_runs_on_use_and_uses_one_up_in_survival() {
     app.world_mut().write_message(ItemUsed {
         player: player_entity,
         item: wand,
+        copy: None,
         view,
     });
     frames(&mut app, 2);
@@ -514,6 +515,7 @@ fn using_an_item_runs_on_use_and_uses_one_up_in_survival() {
     app.world_mut().write_message(ItemUsed {
         player: player_entity,
         item: wand,
+        copy: None,
         view: player(),
     });
     frames(&mut app, 2);
@@ -601,6 +603,7 @@ fn two_uses_before_a_tick_dont_share_the_last_item() {
         app.world_mut().write_message(ItemUsed {
             player: player_entity,
             item: content().default_item("test:wand").unwrap(),
+            copy: None,
             view: PlayerView {
                 mode: GameMode::Survival,
                 target: Some((pos, Some(Direction::Up))),
@@ -1118,6 +1121,7 @@ fn moss_used_on_stone_makes_it_mossy() {
     app.world_mut().write_message(ItemUsed {
         player: player_entity,
         item: moss,
+        copy: None,
         view: PlayerView {
             mode: GameMode::Survival,
             target: Some((AT, Some(Direction::Up))),
@@ -1177,6 +1181,7 @@ fn the_base_games_moss_used_on_ore_spares_it() {
         app.world_mut().write_message(ItemUsed {
             player: user,
             item: moss,
+            copy: None,
             view: PlayerView {
                 mode: GameMode::Survival,
                 target: Some((AT, Some(Direction::Up))),

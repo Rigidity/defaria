@@ -72,17 +72,19 @@ fn wear_tools(
     for &HitLanded {
         player,
         item,
+        copy,
         wear: amount,
         ..
     } in landed.read()
     {
-        let (Some(item), Ok(mut inventory)) = (item, players.get_mut(player)) else {
+        let (Some(item), Some(copy), Ok(mut inventory)) = (item, copy, players.get_mut(player))
+        else {
             continue;
         };
         // (Left alone if it doesn't wear, so it isn't sent again.)
         if amount > 0
             && most(&content, item).is_some()
-            && wear(&content, &mut inventory, item, amount) == Some(Wore::Broke)
+            && wear(&content, &mut inventory, copy, amount) == Some(Wore::Broke)
         {
             broke.write(ToolBroke { player, item });
         }
@@ -117,6 +119,7 @@ mod tests {
             .add_plugins(DurabilityPlugin);
         let mut inventory = Inventory::new();
         inventory.add(content, ItemStack::one(item));
+        let copy = inventory.entries()[0].data.copy;
         let mut hotbar = Hotbar::default();
         hotbar.assign(0, Some(item));
         let player = app
@@ -127,6 +130,7 @@ mod tests {
             app.world_mut().write_message(HitLanded {
                 player,
                 item: Some(item),
+                copy,
                 wear,
                 seconds: 0.25,
             });
@@ -134,7 +138,7 @@ mod tests {
         };
         let wear_of = |app: &App| {
             let inventory = app.world().get::<Inventory>(player).unwrap();
-            inventory.in_hand(item).map(|stack| stack.data.wear)
+            inventory.latest(item).map(|stack| stack.data.wear)
         };
         hit(&mut app, WEAR_PER_USE);
         hit(&mut app, WEAR_PER_USE / 4);

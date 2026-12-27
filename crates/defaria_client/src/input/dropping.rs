@@ -26,7 +26,7 @@ impl Plugin for DropInputPlugin {
 }
 
 /// What dropping from the hand throws: one of the held item (all of it
-/// with `all`), of the stack of it in hand ([`Inventory::in_hand`]); in creative one
+/// with `all`), of the stack of it in hand ([`Hotbar::held`]); in creative one
 /// of it, or a stack's worth, from nowhere if they have none. Nothing in
 /// hand, or none of it in survival, throws nothing.
 pub fn held_drop(
@@ -38,7 +38,7 @@ pub fn held_drop(
 ) -> Option<ItemStack> {
     let item = hotbar.0.get(active.0).copied().flatten()?;
     // The copy in hand: of several (worn tools), the one the hotbar shows.
-    let had = inventory.and_then(|inventory| inventory.in_hand(item).cloned());
+    let had = inventory.and_then(|inventory| hotbar.held(active, inventory).cloned());
     match had {
         Some(stack) => Some(ItemStack {
             count: if all { stack.count } else { 1 },

@@ -1015,6 +1015,7 @@ mod tests {
             app.world_mut().write_message(HitLanded {
                 player,
                 item: None,
+                copy: None,
                 wear: 0,
                 seconds: 0.25,
             });

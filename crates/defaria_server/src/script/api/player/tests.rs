@@ -421,9 +421,12 @@ fn journals(app: &App, ada: Entity) -> Vec<Option<crate::script::storage::Table>
 }
 
 fn use_journal(app: &mut App, ada: Entity) {
+    let inventory = app.world().get::<Inventory>(ada).unwrap();
+    let copy = (inventory.latest(journal())).and_then(|stack| stack.data.copy);
     app.world_mut().write_message(crate::script::ItemUsed {
         player: ada,
         item: journal(),
+        copy,
         view: PlayerView {
             id: Some(ADA),
             pos: Vec3::ZERO,
@@ -647,7 +650,7 @@ fn hold(app: &mut App, ada: Entity, stack: ItemStack) {
 /// How worn Ada's copy of `item` is, if she still has one.
 fn wear_of(app: &App, ada: Entity, item: ItemState) -> Option<u32> {
     let inventory = app.world().get::<Inventory>(ada).unwrap();
-    inventory.in_hand(item).map(|stack| stack.data.wear)
+    inventory.latest(item).map(|stack| stack.data.wear)
 }
 
 /// Scripts read what's in a player's hand, whether they've done a quest
