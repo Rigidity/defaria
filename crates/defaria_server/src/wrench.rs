@@ -184,7 +184,6 @@ fn use_wrench(
                 connection.sides = Some(OpenSides {
                     pos: hit.block,
                     entity,
-                    side,
                     last: None,
                 });
                 connection.send(ServerMessage::OpenScreen {

@@ -1843,4 +1843,67 @@ fn tanks_can_send_and_take_by_side_without_losing_water() {
     run(&mut app, 5.0);
     assert_eq!(tanks_at(&app, b).total(WATER), 1000);
     assert_eq!(sum(totals(&mut app)), 1000);
+
+    // The next solve after resetting b may precede the index rebuild.
+    // It must see the previous layout as a whole (including its store role).
+    change(&mut app, a, Direction::East, PortRole::Input);
+    app.update();
+    let before = tanks_at(&app, a).total(WATER);
+    let e = app.world().resource::<BlockEntities>().get(b).unwrap();
+    *app.world_mut().get_mut::<Sides>(e).unwrap() = Sides::default();
+    app.world_mut()
+        .run_system_once(solver::run_networks)
+        .unwrap();
+    assert!(tanks_at(&app, a).total(WATER) > before);
+}
+
+#[test]
+fn wrench_settings_on_an_unconnected_face_leave_a_pipe_loop_alone() {
+    use defaria_core::machine::sides::{Side, Sides};
+    let content = test_content(&[(
+        "blocks/loop.json5",
+        r#"{
+        model: "fixture:cube", textures: { all: "fixture:machine_side" },
+        machine: {
+            ports: [
+                { faces: ["up"], network: "fixture:fluid", role: "output" },
+                { faces: ["east"], network: "fixture:fluid", role: "input" }
+            ],
+            tanks: { pool: { capacity: 4, accepts: ["fixture:water"] } }
+        }
+    }"#,
+    )]);
+    let mut app = app_with(content.clone(), None);
+    let at = IVec3::new(3, 50, -5);
+    let outlet = content.default_state("test:loop").unwrap();
+    let pipe = content.default_state("fixture:pipe").unwrap();
+    let other = at + IVec3::X + 2 * IVec3::Y;
+    set(
+        &mut app,
+        &[
+            (at, outlet),
+            (at + IVec3::X, pipe),
+            (at + IVec3::Y, pipe),
+            (at + IVec3::X + IVec3::Y, pipe),
+            (other, content.default_state("fixture:tank").unwrap()),
+        ],
+    );
+    let e = app.world().resource::<BlockEntities>().get(at).unwrap();
+    let mut sides = app.world_mut().get_mut::<Sides>(e).unwrap();
+    assert!(sides.set(
+        content.machine(outlet).unwrap(),
+        Side {
+            kind: content.network("fixture:fluid").unwrap(),
+            face: Direction::West,
+            source: Some((Direction::Up, PortRole::Output)),
+        }
+    ));
+    app.update();
+    // With only declared faces on this network, the original upper
+    // outlet still feeds the other store.
+    edit_tank(&mut app, at, |t| {
+        assert_eq!(t.fill(WATER, 1000), 1000);
+    });
+    run(&mut app, 5.0);
+    assert_eq!(tanks_at(&app, other).total(WATER), 1000);
 }

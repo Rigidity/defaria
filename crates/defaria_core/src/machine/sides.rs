@@ -99,10 +99,6 @@ impl Machine {
 }
 
 impl Sides {
-    pub fn customizes(&self, kind: usize) -> bool {
-        self.0.iter().any(|side| side.kind == kind)
-    }
-
     fn setting(&self, machine: &Machine, kind: usize, face: Direction) -> Option<&Side> {
         self.0
             .iter()

@@ -1,13 +1,12 @@
 //! A wrench panel grants edits only on the particular machine opened,
 //! while the player still has a wrench in hand and is within reach.
 use super::*;
+use defaria_core::hotbar::holds_wrench;
 use defaria_core::{content::BlockState, machine::sides::Sides, player::Eyes};
-use defaria_core::{content::Direction, hotbar::holds_wrench};
 
 pub(crate) struct OpenSides {
     pub pos: IVec3,
     pub entity: Entity,
-    pub side: Direction,
     pub last: Option<(BlockState, Sides)>,
 }
 
@@ -105,24 +104,7 @@ pub(super) fn send(
                 .as_ref()
                 .is_some_and(|(old, last)| *old == state && last == sides)
             {
-                // Rebuild labels and the highlighted world face on a turn.
-                // Gauge and progress changes leave scroll position alone.
-                let turned = open.last.as_ref().is_some_and(|(old, _)| {
-                    *old != state
-                        && content
-                            .machine(*old)
-                            .zip(content.machine(state))
-                            .is_some_and(|(a, b)| a.sides != b.sides || a.ports != b.ports)
-                });
-                let (pos, side) = (open.pos, open.side);
                 open.last = Some((state, sides.clone()));
-                if turned {
-                    connection.send(ServerMessage::OpenScreen {
-                        pos,
-                        state,
-                        side: Some(side),
-                    });
-                }
                 connection.send(ServerMessage::Sides {
                     state,
                     settings: sides.clone(),

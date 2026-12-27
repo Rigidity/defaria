@@ -315,6 +315,7 @@ fn networks_list_their_machine_ports() {
             pos: POS,
             face: Direction::South,
             role: PortRole::Consume,
+            customized: false,
             tank: None,
             slots: None,
             filter: None,
@@ -664,6 +665,8 @@ fn wrench_settings_follow_the_machine_and_survive_a_restart() {
     }
     let mut app = app(Some(&folder));
     let ports = part::<Ports>(&app, POS).unwrap();
+    assert_eq!(ports.get(South, "fixture:item").unwrap().source, West);
+    assert_eq!(ports.get(South, "fixture:fluid").unwrap().source, East);
     assert_eq!(ports.get(South, "fixture:item").unwrap().slots, Some(0));
     assert_eq!(ports.get(South, "fixture:fluid").unwrap().tank, Some(0));
     assert!(ports.get(North, "fixture:electric").is_some());

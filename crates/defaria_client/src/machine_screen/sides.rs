@@ -13,7 +13,7 @@ use crate::{
 };
 use bevy::{prelude::*, ui_widgets::Activate};
 use defaria_core::{
-    content::{Content, Direction, Machine, PortRole, title_case},
+    content::{BlockState, Content, Direction, Machine, PortRole, title_case},
     machine::sides::Side,
     net::{ClientMessage, ServerMessage},
     settings::Action,
@@ -45,6 +45,8 @@ impl Plugin for SideScreenPlugin {
 #[require(UiScreen)]
 pub struct SideScreen {
     pub pos: IVec3,
+    state: BlockState,
+    aimed: Direction,
 }
 
 #[derive(Component, Reflect, Debug)]
@@ -54,15 +56,36 @@ pub struct SideButton(pub Option<Side>);
 fn open(
     mut commands: Commands,
     mut messages: MessageReader<FromServer>,
-    screens: Query<Entity, With<SideScreen>>,
+    screens: Query<(Entity, &SideScreen)>,
     actions: Actions,
     content: Res<Content>,
     theme: Res<UiTheme>,
 ) {
-    let Some((pos, state, side)) = super::last_open(&mut messages) else {
+    // A turn refreshes an existing panel. A delayed state update must
+    // never reopen one the player has already dismissed.
+    let mut request = None;
+    for FromServer(msg) in messages.read() {
+        match *msg {
+            ServerMessage::OpenScreen { pos, state, side } => request = Some((pos, state, side)),
+            ServerMessage::Sides { state, .. } => {
+                if let Some((_, current, _)) = &mut request {
+                    *current = state;
+                } else if let Ok((_, screen)) = screens.single()
+                    && state != screen.state
+                    && let Some((old, new)) =
+                        content.machine(screen.state).zip(content.machine(state))
+                    && (old.sides != new.sides || old.ports != new.ports)
+                {
+                    request = Some((screen.pos, state, Some(screen.aimed)));
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some((pos, state, side)) = request else {
         return;
     };
-    for screen in &screens {
+    for (screen, _) in &screens {
         commands.entity(screen).try_insert(Replaced).try_despawn();
     }
     let Some(side) = side else { return };
@@ -93,7 +116,11 @@ fn open(
     commands
         .spawn((
             Name::new("Machine sides"),
-            SideScreen { pos },
+            SideScreen {
+                pos,
+                state,
+                aimed: side,
+            },
             DespawnOnExit(GameState::Playing),
             frame_root(&theme),
         ))

@@ -30,6 +30,9 @@ pub struct MachinePortRef {
     /// Its face the network's conduit is joined to.
     pub face: Direction,
     pub role: PortRole,
+    /// Whether this joined face differs from the mod's layout, recorded
+    /// with its role so both describe the same simulation tick.
+    pub customized: bool,
     /// For a fluid port, its tank, an index into the machine's
     /// [`Tanks`](super::Tanks).
     pub tank: Option<usize>,
@@ -107,6 +110,7 @@ impl MachinePorts {
                         pos: port.pos,
                         face: port.face,
                         role: found.role,
+                        customized: machine.port(network.kind(), port.face) != Some(&found),
                         tank: found.tank,
                         slots: found.slots,
                         filter: found.filter,

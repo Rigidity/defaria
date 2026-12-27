@@ -32,7 +32,7 @@ use crate::{
 };
 use defaria_core::{
     content::{BlockState, Content, FULL_FLUID, PortRole, Solver},
-    machine::{Tanks, sides::Sides},
+    machine::Tanks,
 };
 
 /// How much fluid each network moved over the last second.
@@ -281,7 +281,6 @@ pub(super) fn run_networks(
     limits: Res<NetworkLimits>,
     mut moved: ResMut<FluidMoved>,
     mut turns: Local<HashMap<NetworkId, usize>>,
-    settings: Query<&Sides>,
     mut machines: Query<&mut Tanks, Without<crate::simulation::Frozen>>,
 ) {
     if networks.is_changed() {
@@ -306,24 +305,26 @@ pub(super) fn run_networks(
         }
         // Each machine's tank once, however many of its faces are joined.
         let mut seen: Vec<(Entity, usize, PortRole)> = Vec::new();
-        for port in on {
-            let (Some(entity), Some(tank)) = (port.entity, port.tank) else {
-                continue;
-            };
-            if let Some((_, _, role)) = seen.iter_mut().find(|(e, t, _)| *e == entity && *t == tank)
-            {
-                // In and Out on the same line act as one store. This
-                // keeps the tank from feeding itself or one face masking
-                // the other. Keep the old first-face rule on untouched layouts.
-                if *role != port.role
-                    && settings
-                        .get(entity)
-                        .is_ok_and(|s| s.customizes(network.kind()))
-                {
-                    *role = PortRole::Store;
+        // The index is sorted by position. Compare only the faces of
+        // this tank actually joined to this network.
+        for machine in on.chunk_by(|a, b| a.pos == b.pos) {
+            for (i, port) in machine.iter().enumerate() {
+                let (Some(entity), Some(tank)) = (port.entity, port.tank) else {
+                    continue;
+                };
+                if machine[..i].iter().any(|p| p.tank == Some(tank)) {
+                    continue;
                 }
-            } else {
-                seen.push((entity, tank, port.role));
+                let same = || machine.iter().filter(|p| p.tank == Some(tank));
+                // Keep the first declared role on untouched loops. Once
+                // customized, an inlet and outlet together act as a store.
+                let mixed = same().any(|p| p.role != port.role);
+                let role = if mixed && same().any(|p| p.customized) {
+                    PortRole::Store
+                } else {
+                    port.role
+                };
+                seen.push((entity, tank, role));
             }
         }
         let mut taken: Vec<(Entity, usize, defaria_core::machine::Tank)> = Vec::new();

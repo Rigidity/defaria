@@ -211,11 +211,27 @@ fn two_players_edit_the_same_sides_and_see_the_tube_join_and_leave() {
     game.server
         .world_mut()
         .run_system_once(move |mut voxels: Voxels| {
-            voxels.set(pos, block("stone"));
+            voxels.set(pos, block("combustion_generator"));
         })
         .unwrap();
     game.run(1, "wait 8");
     assert_eq!(open(&mut game.clients[1]), 0);
+
+    // Dismiss the new machine's panel as a rotation is in flight.
+    // The late state update must not open another panel.
+    game.run(0, "camera 64.5 70.5 92.5 0 0\nwait 10\npress ShiftLeft\nhold MouseRight 1\nrelease ShiftLeft\nwait 12");
+    assert_eq!(open(&mut game.clients[0]), 1);
+    game.server
+        .world_mut()
+        .run_system_once(move |mut voxels: Voxels, content: Res<Content>| {
+            let east = content
+                .block_state("fixture:combustion_generator", &[("facing", "east")])
+                .unwrap();
+            assert!(voxels.set(pos, east));
+        })
+        .unwrap();
+    game.run(0, "hold Escape 1\nwait 12");
+    assert_eq!(open(&mut game.clients[0]), 0);
 }
 
 #[test]
@@ -284,17 +300,36 @@ fn a_survival_player_needs_a_real_wrench_for_every_edit() {
     click(&mut app);
     assert_eq!(open(&mut app), 0);
     pack(&mut app, true);
+    run_more(&mut app, "fill 64 70 90 64 72 90 stone\nwait 4");
+    click(&mut app);
+    assert_eq!(open(&mut app), 0);
+    run_more(&mut app, "fill 64 70 90 64 72 90 air\nwait 4");
     click(&mut app);
     assert_eq!(open(&mut app), 1);
     let has_label = |app: &mut App, label: &str| {
         let mut texts = app.world_mut().query::<&Text>();
         texts.iter(app.world()).any(|text| text.0 == label)
     };
+    let check_columns = |app: &mut App| {
+        use defaria_client::machine_screen::sides::SideButton;
+        for id in ["fixture:item", "fixture:fluid"] {
+            let kind = fixture().network(id).unwrap();
+            assert!(has_label(app, &fixture().networks[kind].name));
+            let mut buttons = app.world_mut().query::<&SideButton>();
+            assert!(buttons.iter(app.world()).any(|button| {
+                button.0.is_some_and(|s| {
+                    s.kind == kind && s.face == Direction::North && s.source.is_some()
+                })
+            }));
+        }
+    };
+    check_columns(&mut app);
     assert!(has_label(&mut app, "Front (S)"));
     run_more(
         &mut app,
         "fill 64 70 89 64 70 89 combustion_generator[facing=east]\nwait 6",
     );
+    check_columns(&mut app);
     assert!(has_label(&mut app, "Front (E)"));
     assert!(!has_label(&mut app, "Front (S)"));
     app.world_mut()
