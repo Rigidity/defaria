@@ -1044,10 +1044,10 @@ is the common case for anything powered: only machines with their own
 buffer and inputs catch up, so in practice the furnace that runs on a
 full battery, or a combustion generator with its fuel. Catching up
 happens in one frame per chunk, so a chunk with many busy machines
-loaded after an hour can cost a noticeable frame (72,000 recipe steps a
-machine at most). Rates that aren't a multiple of 20 a second are
-shared out from the start of a second, not where the clock was, so a
-part second can differ from a loaded run by a joule. A chunk that
+loaded after an hour can cost a noticeable frame (72,000 network ticks,
+up to 720,000 steps per machine at ten times the usual speed). Power
+and work both count back from the current network clock, so fractional
+rates fall on the same ticks as in a loaded run. A chunk that
 unloads, autosaves or stops before its turn catches up then. A
 scripted machine's `on_catch_up` runs later than its chunk's catch-up,
 so a chunk unloading (or the game stopping) on that frame, or before a

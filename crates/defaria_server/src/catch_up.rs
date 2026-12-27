@@ -31,10 +31,8 @@
 //! taken in its conduits, so a machine's networks are known (its
 //! [`Ports`]), before anything saves the chunk as run until then (it
 //! rewrites the machine's saved parts), and when the game stops first.
-//! Rates
-//! that aren't a multiple of [`TICKS_PER_SECOND`] are shared out over a
-//! second's ticks from its first, not from where the clock is, so a
-//! part second of them can differ from a loaded run by a joule.
+//! The missed ticks end at the current network clock. Both power and
+//! work use that clock to spread fractional rates across ticks.
 
 use bevy::prelude::*;
 
