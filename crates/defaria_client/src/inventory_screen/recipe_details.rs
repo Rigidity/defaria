@@ -69,7 +69,7 @@ impl Plugin for RecipeDetailsPlugin {
 /// that takes.
 const HEIGHT: f32 = 171.0;
 /// Between the heading, what it takes and the rows of buttons.
-const PART_GAP: f32 = 4.0;
+const PART_GAP: f32 = 3.0;
 /// Above and below the words in a button.
 const BUTTON_PADDING: f32 = 4.0;
 /// The icon of one of them.
