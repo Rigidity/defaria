@@ -78,8 +78,8 @@ fn what_the_player_looks_at_is_named() {
     assert_eq!(shown(&mut app), None);
 }
 
-/// A block only an axe keeps says so in survival, until one the player has
-/// is in hand.
+/// A block only an axe keeps says so in survival, until one the player has,
+/// and isn't broken, is in hand.
 #[test]
 fn a_block_says_which_tool_keeps_it() {
     let mut app = test_game(Script::parse("camera 64.5 70.7 92.5 0 0\nwait 2").unwrap());
@@ -113,6 +113,11 @@ fn a_block_says_which_tool_keeps_it() {
     assert_eq!(lines(&mut app), hint, "with an axe they've run out of");
     run_more(&mut app, "give axe 1\nwait 5");
     assert_eq!(lines(&mut app), [""; 0]);
+    // (The test mods' axe doesn't wear, but their chainsaw does.)
+    run_more(&mut app, "give chainsaw 1\nhotbar 4 chainsaw\nwait 5");
+    assert_eq!(lines(&mut app), [""; 0]);
+    run_more(&mut app, "wear 1000000\nwait 5");
+    assert_eq!(lines(&mut app), hint, "with a broken one");
     run_more(&mut app, "give axe[head=stone] 1\nhold Digit3 1\nwait 5");
     assert_eq!(lines(&mut app), ["Only kept with a better axe"]);
     run_more(&mut app, "hold Digit1 1\nwait 5");

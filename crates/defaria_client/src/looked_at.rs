@@ -34,14 +34,14 @@ use defaria_core::{
     block_edit::{aims_at_fluid, target_with},
     content::{BlockState, Content, ItemState},
     game_mode::{GameMode, item_for_block},
-    hotbar::{ActiveSlot, Hotbar, held_item},
+    hotbar::{self, ActiveSlot, Hotbar},
     inventory::Inventory,
     looked_at::{
         Doing, FluidLine, FluidState, ItemLine, ItemLineState, LineState, LookedAt, MachineDoing,
         MachinePower, PowerLine, PowerRole, Supply, has_more, power_role,
     },
     machine::Tank,
-    mining::aimed_at,
+    mining::{aimed_at, wielded},
     net::ServerMessage,
     player::{Eyes, LocalPlayer},
     recipe::RecipeStatus,
@@ -254,9 +254,11 @@ fn show(
         if let Some(Seen::Block(_, state)) = seen
             && let Some(mode) = mode.filter(|mode| !mode.is_creative())
         {
-            // A tool the player has run out of keeps nothing.
+            // A tool the player has run out of keeps nothing, nor does a
+            // broken one.
             let held = (hotbar.zip(active))
-                .and_then(|(hotbar, active)| held_item(hotbar, *active, inventory, *mode));
+                .and_then(|(bar, active)| hotbar::held(bar, *active, inventory, *mode));
+            let held = wielded(&content, inventory, held);
             kept_with = (content.kept_with(state, held)).map(|needs| {
                 let tool = held.and_then(|item| content.tool(item));
                 tool_words(&needs.kind, tool.is_some_and(|tool| tool.is(&needs.kind)))
