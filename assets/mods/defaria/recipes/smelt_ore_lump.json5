@@ -1,4 +1,4 @@
-// PLACEHOLDER for the content pass. A lump of any metal's ore smelts
+// A chunk of any metal smelts
 // into an ingot of it: one recipe per `#metal` material, twelve seconds of a
 // furnace's burning (500 W).
 {

@@ -1,4 +1,4 @@
-// A bright, sea-green conductor for long wire runs.
+// A bright, blue-silver conductor for long wire runs.
 {
   type: "vein",
   block: { block: "stone", properties: { ore: "copper" } },

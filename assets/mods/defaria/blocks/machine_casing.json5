@@ -1,7 +1,8 @@
-// The plain iron casing every machine is built in: a block on its own,
+// The plain Brindle casing every machine is built in: a block on its own,
 // with no ports.
 {
   name: "Machine Casing",
+  description: "Five Brindle ingots make the shell of a machine.",
   model: "cube",
   textures: { side: "machine_side", end: "machine_top" },
   hardness: 2,

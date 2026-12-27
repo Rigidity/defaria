@@ -24,5 +24,7 @@
         strays: 9,
       },
     },
+    // Shallow Brindle for tools and machine casings.
+    { feature: "iron_ore", placement: { type: "depth", depth: [6, 32], cell: 16, count: 4 } },
   ],
 }

@@ -1,4 +1,4 @@
-// As split by hand: the coal, and the rock it was in.
+// As split by hand: the Volcanite, and the rock it was in.
 {
   tags: ["separating"],
   materials: { rock: "#rock" },

@@ -1,4 +1,4 @@
-// A furnace: burns fuel (logs, planks, sticks, charcoal, coal) from its
+// A furnace: burns fuel (logs, planks, sticks, charcoal, Volcanite) from its
 // fuel slot to smelt what's in its input (`smelting` recipes): two logs into
 // charcoal, sand into glass, cobbles into smooth stone, a lump of ore
 // into an ingot. Metal takes the hotter fire of charcoal or Volcanite.

@@ -13,6 +13,7 @@
 // its faces are cut out.
 {
   name: "{metal} Pipe",
+  description: "Carries fluid. Use Brindle for lava.",
   properties: {
     metal: { materials: "#metal", default: "iron" },
     connect: { connections: true },
@@ -140,7 +141,7 @@
     capacity: 0.5,
     throughput: { materials: { metal: 1 } },
     // Its metal's melting point, in kelvin: it won't carry a fluid hotter
-    // than that (copper won't carry lava).
+    // than that (Luma won't carry lava).
     max_temperature: { materials: { metal: 1 } },
   },
 }

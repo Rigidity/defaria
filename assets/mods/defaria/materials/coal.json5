@@ -2,7 +2,7 @@
 {
   name: "Volcanite",
   tags: ["ore"],
-  palette: ["#230f1b", "#431925", "#a93622", "#ff7d32"],
+  palette: ["#180f1a", "#351222", "#811f2b", "#fe5433"],
   hardness: 1.2,
   // What's made of it needs a pickaxe.
   tool: { kind: "pickaxe" },

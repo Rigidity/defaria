@@ -1,4 +1,4 @@
-// A red lamp: the lamp's copper cage round red glass.
+// A red lamp: the lamp's warm metal cage round red glass.
 {
   layers: [
     { image: "lamp_cage", palette: ["#3e1d12", "#642f1c", "#8e4a2c", "#b66a44", "#dc9668"] },

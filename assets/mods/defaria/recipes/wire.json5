@@ -1,5 +1,5 @@
 // Six wires drawn from an ingot of a metal, by hand: one recipe per
-// metal, and wires of any metal carry power (copper best).
+// metal, and wires of any metal carry power (Luma best).
 {
   tags: ["hand"],
   materials: { metal: "#metal" },

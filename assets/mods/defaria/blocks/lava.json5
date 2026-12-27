@@ -14,7 +14,7 @@
     view: { color: "#c2460c", distance: 2 },
     // Heard where it creeps or falls.
     sound: "loops/lava",
-    // In kelvin: hotter than copper melts.
+    // In kelvin: hotter than Luma melts.
     temperature: 1400,
   },
   double_sided: true,

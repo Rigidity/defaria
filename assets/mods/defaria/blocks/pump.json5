@@ -2,7 +2,7 @@
 // second, from the voxel in front and the body of fluid
 // joined to it (see "Fluid networks" in docs/modding.md). It faces you as
 // you place it, so place it from the pond, looking at the bank. Pipes join
-// it on every other side: the iron sockets.
+// it on every other side: the Brindle sockets.
 {
   name: "Pump",
   properties: {
