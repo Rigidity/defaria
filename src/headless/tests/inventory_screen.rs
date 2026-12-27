@@ -7,6 +7,7 @@ use defaria_client::inventory_screen::{
     carried::{ItemButton, PickedItem, SortButton},
     list::{ItemList, ListSource, Owner},
     search::SearchBox,
+    trash::{TrashCount, TrashPrompt},
 };
 use defaria_client::ui::{UiScreen, UiTheme};
 use defaria_core::inventory::Inventory;
@@ -28,6 +29,7 @@ use defaria_client::{
 };
 use defaria_core::{
     content::ItemState,
+    game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     inventory::{ItemStack, transfer::CATALOG_BATCH},
     net::{ClientMessage, Transfer},
@@ -777,6 +779,139 @@ fn a_picked_item_is_dropped_and_the_sort_lasts() {
     assert_eq!(shown(&mut app, mine).0, heaviest, "and no headings");
     let picked = app.world().resource::<PickedItem>();
     assert!(picked.0.as_ref().is_some_and(|stack| stack.item == stone));
+}
+
+fn trash_prompt(app: &mut App) -> Option<ItemStack> {
+    let mut prompts = app.world_mut().query::<&TrashPrompt>();
+    prompts.iter(app.world()).next().map(|open| open.0.clone())
+}
+
+/// Where the trash prompt's button for `count` is.
+fn trash_at(app: &mut App, count: u32) -> Vec2 {
+    button_at(app, |button: &TrashCount| button.0 == count)
+}
+
+fn named_at(app: &mut App, name: &str) -> Vec2 {
+    button_at(app, |named: &Name| named.as_str() == name)
+}
+
+/// Trashing takes a second, separate click: opening the prompt, clicking
+/// twice, keeping, Escape and closing the inventory all lose nothing. The
+/// buttons then trash as many as they say, with nothing left lying.
+#[test]
+fn trashing_the_picked_item_has_to_be_confirmed() {
+    use defaria_server::dropped_item::DroppedItem;
+
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "hold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 2\nhold KeyE 1\nwait 3",
+    );
+    let stone = item(&app, "fixture:stone");
+    let before = inventory(&mut app);
+    let had = before.count(stone);
+    let at = mine_at(&mut app, stone);
+    run_more(&mut app, &click("MouseLeft", at));
+
+    let open = click("MouseLeft", named_at(&mut app, "Trash"));
+    // Clicked twice, it's still only asking.
+    run_more(&mut app, &format!("{open}\n{open}"));
+    assert_eq!(trash_prompt(&mut app), Some(ItemStack::new(stone, had)));
+    let keep = named_at(&mut app, "Keep");
+    run_more(&mut app, &click("MouseLeft", keep));
+    assert_eq!(trash_prompt(&mut app), None);
+    assert!(is_open(&mut app));
+
+    run_more(&mut app, &open);
+    let all = trash_at(&mut app, had);
+    // Neither is another button of the mouse, nor letting go elsewhere.
+    run_more(&mut app, &click("MouseRight", all));
+    run_more(&mut app, &drag("MouseLeft", all, Vec2::new(4.0, 4.0)));
+    assert!(trash_prompt(&mut app).is_some());
+    run_more(&mut app, "hold Escape 1\nwait 2");
+    assert_eq!(trash_prompt(&mut app), None);
+    assert!(is_open(&mut app), "Escape goes back to the inventory");
+
+    run_more(&mut app, &open);
+    assert!(trash_prompt(&mut app).is_some());
+    run_more(&mut app, "hold KeyE 1\nwait 3");
+    assert_eq!(trash_prompt(&mut app), None);
+    assert!(!is_open(&mut app));
+    assert_eq!(inventory(&mut app), before, "nothing's gone yet");
+
+    run_more(&mut app, "hold KeyE 1\nwait 3");
+    let mut left = had;
+    for count in [1, (had - 1).div_ceil(2)] {
+        run_more(&mut app, &open);
+        let at = trash_at(&mut app, count);
+        run_more(&mut app, &click("MouseLeft", at));
+        run_more(&mut app, "wait 2");
+        left -= count;
+        assert_eq!(trash_prompt(&mut app), None);
+        assert_eq!(inventory(&mut app).count(stone), left);
+    }
+    run_more(&mut app, &open);
+    let at = trash_at(&mut app, left);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 2");
+    let mut expected = before;
+    assert!(expected.remove(stone, had));
+    assert_eq!(inventory(&mut app), expected, "the rest is as it was");
+    let world = crate::headless::server(&mut app);
+    assert_eq!(world.query::<&DroppedItem>().iter(world).count(), 0);
+}
+
+/// On a slow connection, with another player there: what arrives while
+/// the player's asked, or while the answer's on its way, is kept, two
+/// clicks trash once, and the other player loses nothing.
+#[test]
+fn trashing_on_a_delayed_connection_takes_only_what_was_confirmed() {
+    use crate::headless::{Conditions, test_multiplayer_over};
+    use defaria_core::content::fixture;
+
+    let conditions = Conditions {
+        delay: 6,
+        ..default()
+    };
+    let mut game = test_multiplayer_over(2, conditions);
+    game.settle();
+    game.run(0, "hold KeyC 1\nwait 16\nhold KeyE 1\nwait 3");
+    let stone = item(&game.clients[0], "fixture:stone");
+    let had = inventory(&mut game.clients[0]).count(stone);
+    let theirs = inventory(&mut game.clients[1]);
+    // The survival player's the first client's.
+    let give = |game: &mut crate::headless::Multiplayer, count| {
+        let world = game.server.world_mut();
+        let mut players = world.query::<(&mut Inventory, &GameMode)>();
+        let mut players = players.iter_mut(world);
+        let (mut bag, _) = players.find(|(_, mode)| !mode.is_creative()).unwrap();
+        assert_eq!(bag.add(fixture(), ItemStack::new(stone, count)), None);
+    };
+    let at = mine_at(&mut game.clients[0], stone);
+    game.run(0, &click("MouseLeft", at));
+    let at = named_at(&mut game.clients[0], "Trash");
+    game.run(0, &click("MouseLeft", at));
+    give(&mut game, 3);
+    game.run(0, "wait 16");
+    let client = &mut game.clients[0];
+    assert_eq!(inventory(client).count(stone), had + 3);
+    assert_eq!(trash_prompt(client), Some(ItemStack::new(stone, had)));
+
+    let at = trash_at(client, had);
+    let twice = click("MouseLeft", at);
+    game.run(0, &format!("{twice}\n{twice}"));
+    give(&mut game, 2);
+    game.run(0, "wait 20");
+    let client = &mut game.clients[0];
+    assert_eq!(inventory(client).count(stone), 5);
+    let world = game.server.world_mut();
+    let mut on_server: Vec<u32> = (world.query::<&Inventory>().iter(world))
+        .map(|inventory| inventory.count(stone))
+        .collect();
+    on_server.sort();
+    assert_eq!(on_server, [5, theirs.count(stone)]);
+    assert_eq!(inventory(&mut game.clients[1]), theirs);
 }
 
 /// Where the one button `is` is true of is.

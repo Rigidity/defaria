@@ -114,6 +114,10 @@ pub enum ClientMessage {
     /// from its inventory (in creative, from nowhere if it has none), as a
     /// dropped item (see `dropped_item`).
     Drop(ItemStack),
+    /// Destroy up to this many of exactly this kind of item from the
+    /// player's inventory, for good: what they confirmed (see
+    /// `inventory::trash` on the server).
+    Trash(ItemStack),
 }
 
 impl ClientMessage {
@@ -1112,6 +1116,7 @@ mod tests {
             ClientMessage::HoldingUse(true),
             ClientMessage::ToggleGameMode,
             ClientMessage::Respawn,
+            ClientMessage::Trash(ItemStack::new(stone, 3)),
             ClientMessage::Paused(true),
             ClientMessage::DistantLand(3),
             ClientMessage::SwitchTools(false),

@@ -1,7 +1,7 @@
 //! What the player carries, as the left half of every menu shows it: its
 //! weight, buttons to sort it and a box to search it, the items, and the
-//! one picked at the bottom, with buttons to drop it or put it in the
-//! machine whose menu it is.
+//! one picked at the bottom, with buttons to drop it (or [`trash`](super::trash)
+//! it) or put it in the machine whose menu it is.
 //!
 //! - **Clicking** an item picks it, as well as whatever a click does there
 //!   (into a machine, one of it goes in).
@@ -22,6 +22,7 @@ use super::{
     list::{EntryClicks, ItemList, ListSource, ListSystems, Owner, item_list},
     screen::{WeightBar, WeightLabel, format_weight, heading, rule},
     search::SearchBox,
+    trash::{ask_to_trash, trash_button},
 };
 use crate::{
     frame::LEFT_COLUMNS,
@@ -59,6 +60,8 @@ impl Plugin for CarriedPlugin {
 const SEARCH_WIDTH: f32 = 160.0;
 /// How tall the picked item's row is, whatever it is.
 const PICKED_HEIGHT: f32 = 40.0;
+/// Between its lines, where its buttons are under it.
+const PICKED_GAP: f32 = 8.0;
 
 /// The kind of item the player picked of what they carry (its count is of
 /// when it was picked).
@@ -166,8 +169,9 @@ pub fn carried(
     let extra = (Name::new("Inventory list"), extra);
     item_list(half, theme, list, LEFT_COLUMNS, extra);
     half.spawn(rule(theme));
+    let lines = if buttons_under(does) { 2.0 } else { 1.0 };
     half.spawn(Node {
-        height: px(PICKED_HEIGHT),
+        height: px(PICKED_HEIGHT * lines + PICKED_GAP * (lines - 1.0)),
         flex_shrink: 0.0,
         align_items: AlignItems::Center,
         ..default()
@@ -178,12 +182,22 @@ pub fn carried(
     });
 }
 
+/// Whether the picked item's buttons are on a line of their own under its
+/// name, which there'd be no room left for beside them.
+fn buttons_under(does: ItemUse) -> bool {
+    does == ItemUse::Drop
+}
+
 /// The picked item: its icon, name, and how many there are and what they
 /// weigh, then its buttons.
 fn picked_row(bottom: &mut ChildSpawnerCommands, theme: &UiTheme, does: ItemUse) {
-    let verb = match does {
-        ItemUse::Drop => "Drop",
-        ItemUse::Put => "Put",
+    let under = buttons_under(does);
+    let line = |width| Node {
+        width,
+        height: px(PICKED_HEIGHT),
+        column_gap: px(8),
+        align_items: AlignItems::Center,
+        ..default()
     };
     bottom
         .spawn((
@@ -192,55 +206,96 @@ fn picked_row(bottom: &mut ChildSpawnerCommands, theme: &UiTheme, does: ItemUse)
                 display: Display::None,
                 width: percent(100),
                 column_gap: px(8),
-                align_items: AlignItems::Center,
+                row_gap: px(PICKED_GAP),
+                flex_direction: if under {
+                    FlexDirection::Column
+                } else {
+                    FlexDirection::Row
+                },
                 ..default()
             },
         ))
         .with_children(|row| {
-            row.spawn((
-                PickedIcon,
-                ItemIcon(None),
-                Node {
-                    width: px(theme.icon_size),
-                    height: px(theme.icon_size),
-                    margin: UiRect::right(px(4)),
-                    flex_shrink: 0.0,
-                    ..default()
-                },
-            ));
-            let words = Node {
-                flex_direction: FlexDirection::Column,
-                flex_grow: 1.0,
-                flex_basis: px(0),
+            let about = Node {
+                // Beside the buttons, it has what room they leave.
+                flex_shrink: 1.0,
                 min_width: px(0),
-                overflow: Overflow::clip(),
+                ..line(percent(100))
+            };
+            row.spawn(about)
+                .with_children(|about| picked_words(about, theme));
+            let buttons = Node {
+                flex_shrink: 0.0,
+                ..line(if under { percent(100) } else { auto() })
+            };
+            row.spawn(buttons)
+                .with_children(|buttons| picked_buttons(buttons, theme, does));
+        });
+}
+
+fn picked_words(about: &mut ChildSpawnerCommands, theme: &UiTheme) {
+    about.spawn((
+        PickedIcon,
+        ItemIcon(None),
+        Node {
+            width: px(theme.icon_size),
+            height: px(theme.icon_size),
+            margin: UiRect::right(px(4)),
+            flex_shrink: 0.0,
+            ..default()
+        },
+    ));
+    let words = Node {
+        flex_direction: FlexDirection::Column,
+        flex_grow: 1.0,
+        flex_basis: px(0),
+        min_width: px(0),
+        overflow: Overflow::clip(),
+        ..default()
+    };
+    about.spawn(words).with_children(|words| {
+        words.spawn((
+            PickedName,
+            Text::default(),
+            TextLayout::no_wrap(),
+            theme.title_font(),
+            TextColor(theme.text),
+        ));
+        words.spawn((
+            PickedAmount,
+            Text::default(),
+            TextLayout::no_wrap(),
+            theme.text_font(),
+            TextColor(theme.text_dim),
+        ));
+    });
+}
+
+fn picked_buttons(row: &mut ChildSpawnerCommands, theme: &UiTheme, does: ItemUse) {
+    let verb = match does {
+        ItemUse::Drop => "Drop",
+        ItemUse::Put => "Put",
+    };
+    let one = ItemButton { does, all: false };
+    row.spawn((one, button(theme, format!("{verb} 1"))));
+    let all = ItemButton { does, all: true };
+    let mut all = row.spawn((all, button(theme, format!("{verb} all"))));
+    match does {
+        // At the other end, so it isn't clicked by mistake for these.
+        ItemUse::Drop => {
+            let end = Node {
+                margin: UiRect::left(auto()),
                 ..default()
             };
-            row.spawn(words).with_children(|words| {
-                words.spawn((
-                    PickedName,
-                    Text::default(),
-                    TextLayout::no_wrap(),
-                    theme.title_font(),
-                    TextColor(theme.text),
-                ));
-                words.spawn((
-                    PickedAmount,
-                    Text::default(),
-                    TextLayout::no_wrap(),
-                    theme.text_font(),
-                    TextColor(theme.text_dim),
-                ));
+            row.spawn(end).with_children(|end| {
+                end.spawn(trash_button(theme)).observe(ask_to_trash);
             });
-            let one = ItemButton { does, all: false };
-            row.spawn((one, button(theme, format!("{verb} 1"))));
-            let all = ItemButton { does, all: true };
-            let mut all = row.spawn((all, button(theme, format!("{verb} all"))));
-            // What a machine's menu is for; throwing everything away isn't.
-            if does == ItemUse::Put {
-                all.insert(Prominent);
-            }
-        });
+        }
+        // What a machine's menu is for; throwing everything away isn't.
+        ItemUse::Put => {
+            all.insert(Prominent);
+        }
+    }
 }
 
 fn sort_name(sort: SortItems) -> &'static str {
@@ -302,7 +357,7 @@ fn style_sorts(
 }
 
 /// How many there are and what they weigh: `21, weigh 15.8`.
-fn amount_text(content: &Content, stack: &ItemStack) -> String {
+pub(super) fn amount_text(content: &Content, stack: &ItemStack) -> String {
     let weight = format_weight(stack.weight(content));
     if stack.count == 1 {
         format!("weighs {weight}")
@@ -311,8 +366,19 @@ fn amount_text(content: &Content, stack: &ItemStack) -> String {
     }
 }
 
+/// An item's name with what sets its kind apart, or for one no mod
+/// defines, the name it was saved under.
+pub(super) fn full_name(content: &Content, stack: &ItemStack) -> String {
+    (stack.data.missing_name())
+        .or_else(|| content.item_full_name(stack.item))
+        .unwrap_or_default()
+}
+
 /// The player's stack of the kind picked, if they still have any.
-fn picked_stack<'a>(picked: &PickedItem, inventory: &'a Inventory) -> Option<&'a ItemStack> {
+pub(super) fn picked_stack<'a>(
+    picked: &PickedItem,
+    inventory: &'a Inventory,
+) -> Option<&'a ItemStack> {
     inventory.entries().iter().find(|stack| picked.is(stack))
 }
 
@@ -350,9 +416,7 @@ fn show_picked(
     for mut icon in &mut icons {
         icon.set_if_neq(ItemIcon(Some(stack.item)));
     }
-    let name = (stack.data.missing_name())
-        .or_else(|| content.item_full_name(stack.item))
-        .unwrap_or_default();
+    let name = full_name(&content, stack);
     for mut text in &mut names {
         text.set_if_neq(Text(name.clone()));
     }

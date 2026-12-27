@@ -5659,6 +5659,39 @@ on each goal (or a fingerprint of it) would fix that, at the cost of a
 field modders write; worth it once the base game's quest line changes
 between releases while worlds keep playing.
 
+## Trash asks first, and there's no taking it back (2026-12-27)
+
+**Context.** The only way to be rid of an item in survival was to throw
+it on the ground, where it lies for five minutes and is collected again
+by walking past.
+
+**Decision (provisional, for the designer).** The picked item's row in
+the inventory screen has a **Trash** button, apart from the ones that
+drop. It opens a prompt over the inventory
+(`defaria_client::inventory_screen::trash`) that shows the exact copies,
+what goes with them, and buttons for one, half and all with their
+numbers. **Keep**, Escape and closing the inventory lose nothing. Only
+the prompt's buttons send `ClientMessage::Trash`, which names the item,
+its data and how many.
+
+- **The count is of when the prompt opened,** so what arrives since is
+  kept. If there are fewer by then, or their data changed, the prompt
+  closes, and the server (`defaria_server::inventory::trash`) destroys
+  only copies whose data is still what was confirmed, at most as many.
+- **No undo.** A bin that holds the last thing trashed would need saving,
+  or lose it on leaving, and would weigh something or nothing. The prompt
+  is protection enough without state of its own.
+- **Not in a machine's menu,** where the picked item's buttons put it in
+  the machine, nor by dragging or a key, which are easy to do by mistake.
+- **Scripts aren't told,** as they aren't when an item's thrown.
+
+**When items hold other items** (carried crates, bags), what's inside has
+to be part of `ItemData` and of what makes two equal, so a change to it
+keeps it from being trashed. `also_lost`, which says what goes with an
+item, names every field of `ItemData`, so it won't compile until it's
+decided what it says about them. Refusing to trash one that isn't empty
+is the safer rule.
+
 ## Dropped items: breaking a block still fills the inventory (2026-12-01)
 
 **Context.** #301 added dropped items: entities that fall, merge with

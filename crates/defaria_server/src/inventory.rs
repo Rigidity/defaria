@@ -1,8 +1,10 @@
 //! Players' inventories on the server: what they're registered as, and
-//! giving each player theirs and saving it ([`player`]). Inventories
-//! themselves are `defaria_core::inventory`.
+//! giving each player theirs and saving it ([`player`]), and destroying
+//! what they trash ([`trash`]). Inventories themselves are
+//! `defaria_core::inventory`.
 
 pub mod player;
+pub mod trash;
 
 use bevy::{platform::collections::HashSet, prelude::*};
 
@@ -17,7 +19,7 @@ impl Plugin for InventoryPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Inventory>()
             .register_type::<PreviouslyCarried>()
-            .add_plugins(player::PlayerInventoryPlugin)
+            .add_plugins((player::PlayerInventoryPlugin, trash::TrashPlugin))
             .add_observer(start_tracking)
             .add_systems(Last, fill_hotbar.before(SendSystems));
     }

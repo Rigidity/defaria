@@ -907,6 +907,8 @@ relative path.
   screen, grouped by category and filtered by the search; `search.rs`
   search queries and the search box any screen can have; `gesture.rs`
   the mouse on lists and the hotbar (clicks, drags, binding the hotbar);
+  `trash.rs` the prompt that destroys the picked item once it's
+  confirmed (the server's `inventory/trash.rs` does it);
   `screen.rs` the screen itself.
 - Quests: `crates/defaria_core/src/content/quest.rs` bakes `quests/`
   in a mod; `crates/defaria_core/src/quest.rs` is a player's

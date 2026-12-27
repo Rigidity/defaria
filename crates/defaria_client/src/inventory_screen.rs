@@ -9,6 +9,7 @@
 //! - [`gesture`]: the mouse on lists and the hotbar.
 //! - [`search`]: search queries for item lists.
 //! - [`screen`]: the inventory screen.
+//! - [`trash`]: destroying the picked item, once the player confirms it.
 
 pub mod carried;
 pub mod crafting;
@@ -17,6 +18,7 @@ pub mod list;
 pub mod recipe_details;
 pub mod screen;
 pub mod search;
+pub mod trash;
 
 use bevy::prelude::*;
 
@@ -32,6 +34,7 @@ impl Plugin for InventoryScreenPlugin {
             carried::CarriedPlugin,
             crafting::CraftingPlugin,
             recipe_details::RecipeDetailsPlugin,
+            trash::TrashPlugin,
         ));
     }
 }
