@@ -6,14 +6,18 @@
 use bevy::{prelude::*, ui::UiGlobalTransform};
 use defaria_client::inventory_screen::{
     crafting::{CraftQueue, QueueSlot, RecipeEntry, RecipeGrid, ShowButton, ShowRecipes},
-    recipe_details::{MakeButton, PickedRecipe, WayButton},
+    recipe_details::{MakeButton, PickedRecipe, RecipeDetails, WayButton},
 };
-use defaria_client::ui::{Faded, Prominent, UiTheme};
+use defaria_client::ui::{
+    Faded, Prominent, UiTheme,
+    scroll::{Scrollable, max_scroll},
+};
 use defaria_core::{
     content::{Content, ItemState},
     hotbar::Hotbar,
     inventory::Inventory,
     player::LocalPlayer,
+    testing::test_content,
 };
 
 use crate::headless::{Script, run_more, settle, test_game};
@@ -69,12 +73,17 @@ fn click(button: &str, at: Vec2) -> String {
 /// A survival game with the inventory open.
 fn crafting() -> App {
     let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
-    settle(&mut app);
+    open_crafting(&mut app);
+    app
+}
+
+/// Goes to survival in `app` once it's loaded, and opens the inventory.
+fn open_crafting(app: &mut App) {
+    settle(app);
     run_more(
-        &mut app,
+        app,
         "hold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 2\nhold KeyE 1\nwait 3",
     );
-    app
 }
 
 /// Clicking a pickaxe only picks it; its button makes the sticks it needs
@@ -287,4 +296,40 @@ fn four_rows_of_recipes_show() {
     let shown = grid.size.y * grid.inverse_scale_factor;
     let rows = 4.0 * (theme.slot_size + theme.slot_gap) - theme.slot_gap;
     assert!(shown >= rows, "{shown} of {rows}");
+}
+
+/// Three things a recipe takes all show, without scrolling, under what it
+/// makes with a description two lines long.
+#[test]
+fn what_a_recipe_takes_shows_whole() {
+    let content = test_content(&[
+        (
+            "items/thing.json5",
+            r#"{ name: "Thing", texture: "fixture:machine_side",
+                 description: "Crushes four matching metal chunks into five of dust" }"#,
+        ),
+        (
+            "recipes/thing.json5",
+            r#"{ tags: "hand",
+                 inputs: [{ item: "fixture:stone", count: 1 }, { item: "fixture:log", count: 1 },
+                          { item: "fixture:planks", count: 1 }],
+                 outputs: [{ item: "test:thing" }],
+                 time: 1 }"#,
+        ),
+    ]);
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    app.insert_resource(content);
+    open_crafting(&mut app);
+    app.insert_resource(PickedRecipe(Some("test:thing".into())));
+    run_more(&mut app, "wait 3");
+    let world = app.world_mut();
+    let mut details = world.query_filtered::<Entity, With<RecipeDetails>>();
+    let details = details.single(world).unwrap();
+    let mut children = world.query::<&Children>();
+    let children = children.query(world);
+    let list = (children.iter_descendants(details))
+        .find(|&entity| world.get::<Scrollable>(entity).is_some())
+        .expect("what it takes");
+    assert_eq!(world.get::<Children>(list).unwrap().len(), 3);
+    assert_eq!(max_scroll(world.get::<ComputedNode>(list).unwrap()), 0.0);
 }

@@ -205,7 +205,7 @@ const SHOW_GAP: f32 = 8.0;
 const PROGRESS_HEIGHT: f32 = 6.0;
 const PROGRESS_GAP: f32 = 1.0;
 /// Between the queue, the line over it and the picked recipe's details.
-const QUEUE_GAP: f32 = 3.0;
+const QUEUE_GAP: f32 = 2.0;
 
 fn take_queue(mut from_server: MessageReader<FromServer>, mut queue: ResMut<CraftQueue>) {
     for FromServer(message) in from_server.read() {

@@ -62,17 +62,16 @@ impl Plugin for RecipeDetailsPlugin {
     }
 }
 
-/// How tall the details are: a heading, three things it takes and the
-/// buttons, or two things and the ways to make it.
+/// How tall the details are: a heading (its description on two lines), three
+/// things it takes and the buttons, or, with a line less of heading, two
+/// things and the ways to make it.
 /// The list of recipes has the rest of the frame, so it's no taller than
 /// that takes.
-const HEIGHT: f32 = 169.0;
+const HEIGHT: f32 = 171.0;
 /// Between the heading, what it takes and the rows of buttons.
-const PART_GAP: f32 = 5.0;
+const PART_GAP: f32 = 4.0;
 /// Above and below the words in a button.
 const BUTTON_PADDING: f32 = 4.0;
-/// Between one of the things it takes and the next.
-const ROW_GAP: f32 = 2.0;
 /// The icon of one of them.
 const ROW_ICON: f32 = 24.0;
 
@@ -452,10 +451,9 @@ fn body(panel: &mut ChildSpawnerCommands, theme: &UiTheme, details: &Details) {
         flex_direction: FlexDirection::Column,
         flex_grow: 1.0,
         height: percent(100),
-        row_gap: px(ROW_GAP),
         ..default()
     };
-    scroll_panel(panel, theme, list, ROW_ICON + ROW_GAP, (), |list| {
+    scroll_panel(panel, theme, list, ROW_ICON, (), |list| {
         for needed in &details.needs {
             list.spawn(needed_row(theme, needed));
         }

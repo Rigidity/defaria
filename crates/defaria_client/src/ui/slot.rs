@@ -500,7 +500,7 @@ fn show_slot_rings(
 /// stone by, with the slot around it hollow to say it's out of reach.
 const FADED_ICON: f32 = 0.5;
 /// How much of its frame does.
-const FADED_EDGE: f32 = 0.45;
+const FADED_EDGE: f32 = 0.3;
 
 /// The frame and what's in it (amber with a moon when selected, light
 /// while hovered, hollow with a faint edge while dimmed or faded), and the

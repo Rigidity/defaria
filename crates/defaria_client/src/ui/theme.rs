@@ -47,11 +47,11 @@ pub struct UiTheme {
     pub scrollbar_min_thumb: f32,
     /// How tall text is: its capitals, in the UI's pixels, which are as
     /// tall in any font ([`super::font`]). There are only these four, and
-    /// titles within a menu are the bold cut of the first. It's never
-    /// smaller on screen than `scale::LEAST_TEXT`.
+    /// titles within a menu are the bold cut of the first.
     pub text_height: f32,
-    /// The numbers on a slot's badges, a little smaller than text, but no
-    /// smaller on screen than `scale::LEAST_TEXT` either.
+    /// The numbers on a slot's badges, a little smaller than text: the
+    /// smallest there is, so never smaller on screen than
+    /// `scale::LEAST_TEXT`.
     pub badge_height: f32,
     /// A menu's title.
     pub title_height: f32,
