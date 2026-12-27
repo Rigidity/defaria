@@ -2266,16 +2266,33 @@ mod tests {
         let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
         let mut at = generated(&terrain);
         for (x, y, z, id) in [
-            (58, 20, 92, "defaria:dead_bush"),
-            (63, 17, 84, "defaria:loose_stone"),
+            (61, 20, 96, "defaria:dead_bush"),
+            (68, 19, 88, "defaria:mushroom"),
+            (62, 16, 82, "defaria:loose_stone"),
+            (74, 16, 83, "defaria:loose_stone"),
+            (72, 16, 79, "defaria:loose_stone"),
+            (72, 17, 70, "defaria:loose_stone"),
             (62, 23, 18, "defaria:wick_tip"),
-            (62, 23, 16, "defaria:tuft"),
-            (62, 23, 14, "defaria:tuft"),
+            (63, 22, 19, "defaria:tuft"),
+            (64, 22, 18, "defaria:tuft"),
         ] {
             assert_eq!(
                 at(IVec3::new(x, y, z)),
                 base.default_state(id).unwrap(),
                 "{id}"
+            );
+        }
+        // Loose handles use the local timber in each region.
+        for (x, y, z, wood) in [
+            (69, 18, 94, "defaria:oak"),
+            (71, 21, 13, "defaria:wickwood"),
+            (63, 19, -63, "defaria:spruce"),
+        ] {
+            assert_eq!(
+                at(IVec3::new(x, y, z)),
+                base.block_state("defaria:loose_stick", &[("wood", wood)])
+                    .unwrap(),
+                "{wood}"
             );
         }
     }

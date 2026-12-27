@@ -3367,7 +3367,7 @@ saying where, by its `type`:
   the tufts of grass on the base game's plains. It goes on the ground's
   `top`, its `shore` just out of the sea and its bare `rock` (but not on
   cliffs), wherever its block's [`support`](#blocks) lets it stand: the
-  loose stones on any of them, the dead bushes only on sand. A block with
+  loose stones on any of them, the Wick Tips on soil. A block with
   no `support` goes only on the `top`; one that can stand on none of the
   ground is an error.
 - **`cells`**: trees, one to a cell of a grid where noise says so (see

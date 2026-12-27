@@ -38,7 +38,7 @@ settle
 wait 5
 screenshot target/scenarios/first-planet/valley.png
 wait 1
-camera 58.5 23.5 -58.5 0 -29
+camera 62.5 18.8 -40.5 0 -29
 settle
 wait 5
 screenshot target/scenarios/first-planet/fossil.png
