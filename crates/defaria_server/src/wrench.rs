@@ -33,7 +33,9 @@ use crate::{
 use defaria_core::{
     block_edit::{Hit, ray_box, target_at},
     content::{Content, Direction, ItemAction, Target},
+    game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
+    inventory::Inventory,
     net::ServerMessage,
     player::Eyes,
     use_action::{UseAction, UseStep},
@@ -50,7 +52,7 @@ impl Plugin for WrenchPlugin {
 }
 
 /// Whether `item`, in the hand, is a wrench.
-pub(crate) fn is_wrench(content: &Content, hotbar: &Hotbar, active: ActiveSlot) -> bool {
+fn is_wrench(content: &Content, hotbar: &Hotbar, active: ActiveSlot) -> bool {
     hotbar
         .item(active)
         .and_then(|item| content.item_state(item))
@@ -118,6 +120,16 @@ fn wrench_target(
     .then_some((next, side))
 }
 
+/// The view can turn between physics inputs. Use the aim at the instant
+/// of the click, but always check the ray from the server's eye position.
+fn aimed_at(origin: Vec3, aim: Quat, content: &Content, voxels: &Voxels) -> Option<Hit> {
+    if !aim.is_finite() || !aim.is_normalized() {
+        return None;
+    }
+    let eyes = Transform::from_translation(origin).with_rotation(aim.normalize());
+    defaria_core::block_edit::crosshair_target(&eyes, content, voxels)
+}
+
 /// Blocks or opens the face of the conduit that the wrench is aimed at
 /// ([`wrench_target`]), on a use. It claims every use on a block while in
 /// hand, whether it turns a face or not.
@@ -127,7 +139,7 @@ fn use_wrench(
         &mut UseAction,
         &Hotbar,
         &ActiveSlot,
-        Option<(&mut Connection, Eyes)>,
+        Option<(&mut Connection, Eyes, &Inventory, &GameMode)>,
     )>,
     content: Res<Content>,
     voxels: Voxels,
@@ -151,10 +163,15 @@ fn use_wrench(
                 .machine(state)
                 .is_some_and(|m| m.side_kinds().next().is_some())
         {
-            if let Some((mut connection, eyes)) = player
+            if let Some((mut connection, eyes, inventory, mode)) = player
+                && defaria_core::hotbar::holds_wrench(&content, hotbar, *active, inventory, *mode)
                 && let Some(entity) = index.get(hit.block)
-                && let Some(target) =
-                    defaria_core::block_edit::crosshair_target(&eyes.transform(), &content, &voxels)
+                && let Some(target) = aimed_at(
+                    eyes.transform().translation,
+                    using.eyes.rotation,
+                    &content,
+                    &voxels,
+                )
                 && target.block == hit.block
                 && let Some(side) = Direction::from_normal(target.normal)
                 && !connection
@@ -167,6 +184,7 @@ fn use_wrench(
                 connection.sides = Some(OpenSides {
                     pos: hit.block,
                     entity,
+                    side,
                     last: None,
                 });
                 connection.send(ServerMessage::OpenScreen {

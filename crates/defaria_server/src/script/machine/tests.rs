@@ -213,7 +213,10 @@ const PORTS: &str =
 fn mods() -> Vec<ModFiles> {
     let router = machine_file(
         "router",
-        r#"ports: [{ faces: ["up"], network: "fixture:item", role: "input" }], slots: { items: 1 }"#,
+        r#"ports: [
+            { faces: ["up"], network: "fixture:item", role: "input", filter: "fixture:planks" },
+            { faces: ["down"], network: "fixture:item", role: "input", filter: "fixture:stone" }
+        ], slots: { items: 1 }"#,
         "ticks: 0",
     );
     let counter = machine_file(
@@ -266,11 +269,16 @@ fn mods() -> Vec<ModFiles> {
 function on_tick(m)
     m.data.ticks += 1
     if m.data.ticks == 1 then
-        assert(m:set_port("fixture:item", "west", "input"))
+        assert(m:set_port("fixture:item", "west", "input", "up"))
+        assert(m:set_port("fixture:item", "down", "off"))
         assert(m:set_port("fixture:item", "up", "off"))
         assert(not m:set_port("fixture:item", "up", "output"))
     elseif m.data.ticks == 2 then
         m.data.face = m.ports[1].face
+        assert(m.ports[1].source == "up")
+        assert(m:set_port("fixture:item", "west", "input", "down"))
+    elseif m.data.ticks == 3 then
+        assert(m.ports[1].source == "down")
         assert(m:reset_ports())
     end
 end
@@ -1085,6 +1093,6 @@ fn a_script_reads_and_resets_its_own_machine_sides() {
         .world()
         .get::<crate::machine::Ports>(entity(&app, at))
         .unwrap();
-    assert_eq!(ports.0.len(), 1);
+    assert_eq!(ports.0.len(), 2);
     assert_eq!(ports.0[0].face, defaria_core::content::Direction::Up);
 }

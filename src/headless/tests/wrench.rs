@@ -217,3 +217,99 @@ fn two_players_edit_the_same_sides_and_see_the_tube_join_and_leave() {
     game.run(1, "wait 8");
     assert_eq!(open(&mut game.clients[1]), 0);
 }
+
+#[test]
+fn a_survival_player_needs_a_real_wrench_for_every_edit() {
+    use crate::headless::{run_more, server, settle};
+    use defaria_client::{machine_screen::sides::SideScreen, net::ToServer};
+    use defaria_core::{
+        block_edit::Hit,
+        content::fixture,
+        game_mode::GameMode,
+        inventory::{Inventory, ItemStack},
+        machine::sides::{Side, Sides},
+        net::ClientMessage,
+        use_action::Use,
+    };
+    let mut app = test_game(Script::parse("").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "camera 64.5 71.56 92.5 180 0\nsettle\nfill 61 69 88 67 69 94 stone\nfill 64 70 89 64 70 89 combustion_generator[facing=south]\nhotbar 1 wrench\nwait 8",
+    );
+    let pos = IVec3::new(64, 70, 89);
+    let wrench = fixture().default_item("fixture:wrench").unwrap();
+    let pack = |app: &mut App, give: bool| {
+        let world = server(app);
+        let mut players = world.query::<(&mut Inventory, &mut GameMode)>();
+        let (mut inventory, mut mode) = players.single_mut(world).unwrap();
+        *mode = GameMode::Survival;
+        let count = inventory.count(wrench);
+        if count > 0 {
+            assert!(inventory.remove(wrench, count));
+        }
+        if give {
+            assert!(inventory.add(fixture(), ItemStack::one(wrench)).is_none());
+        }
+    };
+    let open = |app: &mut App| {
+        app.world_mut()
+            .query::<&SideScreen>()
+            .iter(app.world())
+            .count()
+    };
+    // Click facing north between movement inputs that face south. The
+    // click's direction is authoritative, but its supplied origin isn't.
+    let click = |app: &mut App| {
+        let eyes = Transform::from_xyz(64.5, 71.56, 92.5)
+            .looking_at(pos.as_vec3() + Vec3::splat(0.5), Vec3::Y);
+        app.world_mut().write_message(ToServer(ClientMessage::Use {
+            using: Use {
+                eyes,
+                target: Some(Hit {
+                    block: pos,
+                    normal: IVec3::Z,
+                    shape_box: 0,
+                    at: Vec3::new(0.5, 0.5, 1.0),
+                }),
+                sneak: true,
+                on_item: false,
+            },
+            tick: 0,
+            edit: None,
+        }));
+        run_more(app, "wait 5");
+    };
+    pack(&mut app, false);
+    click(&mut app);
+    assert_eq!(open(&mut app), 0);
+    pack(&mut app, true);
+    click(&mut app);
+    assert_eq!(open(&mut app), 1);
+    let has_label = |app: &mut App, label: &str| {
+        let mut texts = app.world_mut().query::<&Text>();
+        texts.iter(app.world()).any(|text| text.0 == label)
+    };
+    assert!(has_label(&mut app, "Front (S)"));
+    run_more(
+        &mut app,
+        "fill 64 70 89 64 70 89 combustion_generator[facing=east]\nwait 6",
+    );
+    assert!(has_label(&mut app, "Front (E)"));
+    assert!(!has_label(&mut app, "Front (S)"));
+    app.world_mut()
+        .write_message(ToServer(ClientMessage::SetSide {
+            pos,
+            change: Some(Side {
+                kind: fixture().network("fixture:item").unwrap(),
+                face: Direction::Up,
+                source: None,
+            }),
+        }));
+    pack(&mut app, false);
+    run_more(&mut app, "wait 5");
+    assert_eq!(open(&mut app), 0);
+    let world = server(&mut app);
+    let e = world.resource::<BlockEntities>().get(pos).unwrap();
+    assert_eq!(world.get::<Sides>(e), Some(&Sides::default()));
+}

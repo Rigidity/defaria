@@ -743,3 +743,34 @@ fn wrench_settings_do_not_reopen_a_blocked_pipe() {
     app.update();
     assert!(content().joined(get(&mut app, pipe), Direction::West));
 }
+
+#[test]
+fn wrench_settings_survive_turns_that_temporarily_match_the_default() {
+    use defaria_core::machine::sides::Side;
+    let content = test_content(&[(
+        "blocks/fixed.json5",
+        r#"{
+        properties: { facing: ["north", "south"] },
+        model: "fixture:cube", textures: { all: "fixture:crate_side" },
+        machine: { facing: "facing", slots: { items: 1 },
+            ports: [{ faces: ["east"], network: "fixture:item", role: "input" }] }
+    }"#,
+    )]);
+    let north = content.default_state("test:fixed").unwrap();
+    let south = content
+        .block_state("test:fixed", &[("facing", "south")])
+        .unwrap();
+    let kind = content.network("fixture:item").unwrap();
+    let machine = content.machine(north).unwrap();
+    let mut sides = Sides::default();
+    assert!(sides.set(
+        machine,
+        Side {
+            kind,
+            face: Direction::East,
+            source: None
+        }
+    ));
+    let loaded = Sides::load(&sides.save(&content), 1, south, &content).unwrap();
+    assert!(loaded.port(machine, kind, Direction::East).is_none());
+}

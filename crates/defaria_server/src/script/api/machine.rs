@@ -452,6 +452,7 @@ impl Call<'_, '_, '_> {
                 for link in ports.map(|p| p.0.as_slice()).unwrap_or_default() {
                     let port = lua.create_table()?;
                     port.raw_set("face", link.face.name())?;
+                    port.raw_set("source", link.source.name())?;
                     port.raw_set("kind", link.kind.as_str())?;
                     port.raw_set("role", link.role.name())?;
                     port.raw_set("network", link.network.map(|id| id.0))?;

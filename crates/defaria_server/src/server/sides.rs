@@ -1,39 +1,40 @@
 //! A wrench panel grants edits only on the particular machine opened,
 //! while the player still has a wrench in hand and is within reach.
 use super::*;
-use crate::wrench::is_wrench;
 use defaria_core::{content::BlockState, machine::sides::Sides, player::Eyes};
+use defaria_core::{content::Direction, hotbar::holds_wrench};
 
 pub(crate) struct OpenSides {
     pub pos: IVec3,
     pub entity: Entity,
+    pub side: Direction,
     pub last: Option<(BlockState, Sides)>,
 }
 
 impl OpenSides {
-    fn valid(
-        &self,
-        index: &BlockEntities,
-        content: &Content,
-        eyes: Vec3,
-        hotbar: &Hotbar,
-        active: ActiveSlot,
-    ) -> bool {
+    fn valid(&self, index: &BlockEntities, content: &Content, eyes: Vec3, holding: bool) -> bool {
         let min = self.pos.as_vec3();
         index.get(self.pos) == Some(self.entity)
             && eyes.distance(eyes.clamp(min, min + Vec3::ONE)) <= content.player_rules().reach
-            && is_wrench(content, hotbar, active)
+            && holding
     }
 }
 
 pub(super) fn apply(
-    players: Query<(&Connection, Eyes, &Hotbar, &ActiveSlot)>,
+    players: Query<(
+        &Connection,
+        Eyes,
+        &Hotbar,
+        &ActiveSlot,
+        &Inventory,
+        &GameMode,
+    )>,
     content: Res<Content>,
     voxels: Voxels,
     index: Res<BlockEntities>,
     mut settings: Query<&mut Sides>,
 ) {
-    for (connection, eyes, hotbar, active) in &players {
+    for (connection, eyes, hotbar, active, inventory, mode) in &players {
         let Some(open) = &connection.sides else {
             continue;
         };
@@ -41,8 +42,7 @@ pub(super) fn apply(
             &index,
             &content,
             eyes.transform().translation,
-            hotbar,
-            *active,
+            holds_wrench(&content, hotbar, *active, inventory, *mode),
         ) {
             continue;
         }
@@ -75,13 +75,20 @@ pub(super) fn apply(
 }
 
 pub(super) fn send(
-    mut players: Query<(&mut Connection, Eyes, &Hotbar, &ActiveSlot)>,
+    mut players: Query<(
+        &mut Connection,
+        Eyes,
+        &Hotbar,
+        &ActiveSlot,
+        &Inventory,
+        &GameMode,
+    )>,
     content: Res<Content>,
     voxels: Voxels,
     index: Res<BlockEntities>,
     settings: Query<&Sides>,
 ) {
-    for (mut connection, eyes, hotbar, active) in &mut players {
+    for (mut connection, eyes, hotbar, active, inventory, mode) in &mut players {
         let Some(open) = &mut connection.sides else {
             continue;
         };
@@ -89,8 +96,7 @@ pub(super) fn send(
             &index,
             &content,
             eyes.transform().translation,
-            hotbar,
-            *active,
+            holds_wrench(&content, hotbar, *active, inventory, *mode),
         ) && let Some(state) = voxels.get(open.pos)
             && let Ok(sides) = settings.get(open.entity)
         {
@@ -99,7 +105,24 @@ pub(super) fn send(
                 .as_ref()
                 .is_some_and(|(old, last)| *old == state && last == sides)
             {
+                // Rebuild labels and the highlighted world face on a turn.
+                // Gauge and progress changes leave scroll position alone.
+                let turned = open.last.as_ref().is_some_and(|(old, _)| {
+                    *old != state
+                        && content
+                            .machine(*old)
+                            .zip(content.machine(state))
+                            .is_some_and(|(a, b)| a.sides != b.sides || a.ports != b.ports)
+                });
+                let (pos, side) = (open.pos, open.side);
                 open.last = Some((state, sides.clone()));
+                if turned {
+                    connection.send(ServerMessage::OpenScreen {
+                        pos,
+                        state,
+                        side: Some(side),
+                    });
+                }
                 connection.send(ServerMessage::Sides {
                     state,
                     settings: sides.clone(),

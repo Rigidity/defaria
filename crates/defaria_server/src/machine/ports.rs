@@ -205,6 +205,8 @@ pub struct Ports(pub Vec<PortLink>);
 pub struct PortLink {
     /// The side it's on, in the world.
     pub face: Direction,
+    /// Where this port was declared, even if copied to another face.
+    pub source: Direction,
     /// The network kind's id, such as `defaria:electric`.
     pub kind: String,
     pub role: PortRole,
@@ -226,6 +228,7 @@ impl Ports {
                 .iter()
                 .map(|port| PortLink {
                     face: port.face,
+                    source: sides.map_or(port.face, |s| s.original_face(machine, port)),
                     kind: content.networks[port.network].id.clone(),
                     role: port.role,
                     tank: port.tank,

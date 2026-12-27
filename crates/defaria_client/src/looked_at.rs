@@ -32,8 +32,9 @@ use crate::{
 use defaria_core::{
     block_edit::{aims_at_fluid, target_with},
     content::{BlockState, Content, ItemState},
-    game_mode::item_for_block,
+    game_mode::{GameMode, item_for_block},
     hotbar::{ActiveSlot, Hotbar},
+    inventory::Inventory,
     looked_at::{
         Doing, FluidLine, FluidState, ItemLine, ItemLineState, LineState, LookedAt, MachineDoing,
         MachinePower, PowerLine, PowerRole, Supply, has_more, power_role,
@@ -214,7 +215,17 @@ fn show(
     voxels: Voxels,
     mut said: ResMut<Said>,
     (targeted, replicas): (Res<TargetedItem>, Query<&Replica>),
-    player: Option<Single<(Eyes, Option<&Hotbar>, Option<&ActiveSlot>), With<LocalPlayer>>>,
+    player: Option<
+        Single<
+            (
+                Eyes,
+                Option<&Hotbar>,
+                Option<&ActiveSlot>,
+                Option<(&Inventory, &GameMode)>,
+            ),
+            With<LocalPlayer>,
+        >,
+    >,
     screens: Query<(), With<UiScreen>>,
     panel: Single<(Entity, &mut LookedAtPanel)>,
     notices: Query<&ComputedNode, With<Notices>>,
@@ -225,16 +236,17 @@ fn show(
         .is_none_or(|settings| settings.0.show_looked_at)
         && playing(screens);
     let seen = player.filter(|_| on).and_then(|player| {
-        let (eyes, hotbar, active) = player.into_inner();
+        let (eyes, hotbar, active, pack) = player.into_inner();
         let item = targeted.0.and_then(|item| replicas.get(item).ok());
         if let Some(Kind::Item(item)) = item.map(|item| item.kind) {
             return Some(Seen::Item(item));
         }
         let held = hotbar.zip(active).and_then(|(h, active)| h.item(*active));
-        wrench = held
-            .and_then(|id| content.item_state(id))
-            .is_some_and(|info| {
-                content.items[info.item].action == Some(defaria_core::content::ItemAction::Wrench)
+        wrench = hotbar
+            .zip(active)
+            .zip(pack)
+            .is_some_and(|((bar, slot), (inventory, mode))| {
+                defaria_core::hotbar::holds_wrench(&content, bar, *slot, inventory, *mode)
             });
         seen(&content, &voxels, &eyes.transform(), held)
     });

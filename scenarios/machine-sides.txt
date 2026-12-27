@@ -49,3 +49,8 @@ release ShiftLeft
 wait 8
 screenshot target/scenarios/machine-sides/mixed.png
 wait 1
+# A change of facing while open refreshes the compass and the aimed side.
+fill 64 70 89 64 70 89 combustion_generator[facing=east]
+wait 8
+screenshot target/scenarios/machine-sides/turned.png
+wait 1

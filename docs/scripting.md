@@ -559,7 +559,7 @@ handle is the machine's own **machine handle**, `m`: everything a
 | `m.energy` | Its energy buffer, or nil if it has none (below). |
 | `m.tanks` | Its tanks by name: `m.tanks.fuel` (below). |
 | `m.slots` | Its slot groups by name: `m.slots.input` (below). |
-| `m.ports` | Its ports, a list of `{ face, kind, role, network, frozen }`: the face (`"north"`), the network kind's id, the role (`"produce"`), the id of the network joined to it or nil, and whether that network is frozen. |
+| `m.ports` | Its ports, a list of `{ face, source, kind, role, network, frozen }`: the face (`"north"`), the current world face of its declared source (for `set_port`), the network kind's id, the role (`"produce"`), the id of the network joined to it or nil, and whether that network is frozen. |
 | `m.active` | Whether it looks like it's working: in its `active_state`. A machine with less than half the power it needs isn't, though it works on some ticks. |
 | `m:set_active(on)` | Sets it working or not, which puts its block in its `active_state` (or back). A recipe machine, or one with `energy.use`, sets this itself every tick, over the script's. Returns whether it changed. |
 | `m.status` | What it last said it's doing, or nil. |

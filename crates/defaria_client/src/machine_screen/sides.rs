@@ -13,7 +13,7 @@ use crate::{
 };
 use bevy::{prelude::*, ui_widgets::Activate};
 use defaria_core::{
-    content::{Content, Direction, Machine, PortRole, Solver, title_case},
+    content::{Content, Direction, Machine, PortRole, title_case},
     machine::sides::Side,
     net::{ClientMessage, ServerMessage},
     settings::Action,
@@ -137,13 +137,8 @@ fn rows(
     kind: usize,
 ) {
     let network = &content.networks[kind];
-    let noun = if network.solver == Solver::Item {
-        "tubes"
-    } else {
-        "pipes"
-    };
     list.spawn((
-        Text::new(format!("{} {noun}", network.name)),
+        Text::new(network.name.clone()),
         theme.title_font(),
         TextColor(theme.text),
     ));

@@ -1839,4 +1839,8 @@ fn tanks_can_send_and_take_by_side_without_losing_water() {
     run(&mut app, 5.0);
     assert_eq!(tanks_at(&app, a).total(WATER), 1000);
     assert_eq!(sum(totals(&mut app)), 1000);
+    change(&mut app, a, Direction::East, PortRole::Output);
+    run(&mut app, 5.0);
+    assert_eq!(tanks_at(&app, b).total(WATER), 1000);
+    assert_eq!(sum(totals(&mut app)), 1000);
 }

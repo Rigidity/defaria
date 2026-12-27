@@ -103,13 +103,23 @@ impl Sides {
         self.0.iter().any(|side| side.kind == kind)
     }
 
-    /// Effective port on a world face, including untouched defaults.
-    pub fn port(&self, machine: &Machine, kind: usize, face: Direction) -> Option<MachinePort> {
-        if let Some(change) = self
-            .0
+    fn setting(&self, machine: &Machine, kind: usize, face: Direction) -> Option<&Side> {
+        self.0
             .iter()
             .find(|s| s.kind == kind && machine.sides[s.face as usize] == face)
-        {
+    }
+
+    /// The world face a script can pass back to set_port to copy this route.
+    pub fn original_face(&self, machine: &Machine, port: &MachinePort) -> Direction {
+        self.setting(machine, port.network, port.face)
+            .and_then(|side| side.source)
+            .and_then(|(source, _)| machine.declared(port.network, source))
+            .map_or(port.face, |declared| declared.face)
+    }
+
+    /// Effective port on a world face, including untouched defaults.
+    pub fn port(&self, machine: &Machine, kind: usize, face: Direction) -> Option<MachinePort> {
+        if let Some(change) = self.setting(machine, kind, face) {
             return machine.route(kind, face, change.source?);
         }
         machine.port(kind, face).copied()
@@ -127,22 +137,24 @@ impl Sides {
         ports
     }
 
-    /// Validate the requested change against this machine. Never accept
-    /// arbitrary slot, tank or filter indices from a client or script.
+    /// Reject arbitrary network, slot, tank or filter choices from
+    /// clients, scripts and saves.
+    fn valid(machine: &Machine, change: Side) -> bool {
+        machine.side_kinds().any(|k| k == change.kind)
+            && change.source.is_none_or(|route| {
+                machine
+                    .route(change.kind, machine.sides[change.face as usize], route)
+                    .is_some()
+            })
+    }
+
     pub fn set(&mut self, machine: &Machine, change: Side) -> bool {
-        let Side { kind, face, source } = change;
-        if !machine.side_kinds().any(|k| k == kind) {
+        if !Self::valid(machine, change) {
             return false;
         }
+        let Side { kind, face, source } = change;
         let world = machine.sides[face as usize];
-        let port = if let Some(route) = source {
-            let Some(port) = machine.route(kind, world, route) else {
-                return false;
-            };
-            Some(port)
-        } else {
-            None
-        };
+        let port = source.and_then(|route| machine.route(kind, world, route));
         if self.port(machine, kind, world) == port {
             return false;
         }
@@ -212,7 +224,13 @@ impl BlockEntityPart for Sides {
             } else {
                 None
             };
-            sides.set(machine, Side { kind, face, source });
+            // Even an override equal to today's default can matter after
+            // turning: a fixed port need not turn with the machine's front.
+            let change = Side { kind, face, source };
+            if Self::valid(machine, change) {
+                sides.0.retain(|s| s.kind != kind || s.face != face);
+                sides.0.push(change);
+            }
         }
         Some(sides)
     }
