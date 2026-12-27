@@ -132,27 +132,52 @@ impl Known<'_, '_> {
         tanks?.0.get(port.tank?)
     }
 
-    /// Whether pipes that nothing flows in, `full` or not, wait for a
-    /// machine that's too far away: one that would give what another wants,
-    /// or take what there is.
-    fn waits_for_far_tanks(&self, id: NetworkId, network: &Network, full: bool) -> bool {
-        let near = |role: PortRole, is: fn(&Tank) -> bool| {
+    /// Whether pipes of network `id` that nothing flows in, and that hold
+    /// `held`, wait for a machine that's too far away to run: one that would
+    /// take what they hold, or give or take what others on them want or have.
+    fn waits_for_far_tanks(&self, id: NetworkId, network: &Network, held: &[FluidAmount]) -> bool {
+        // Of all their machines, since two that are too far away may wait
+        // for each other.
+        let any = |role: PortRole, is: &dyn Fn(&Tank) -> bool| {
             (self.ports.on(id).iter())
-                .filter(|port| port.role == role && !self.is_too_far(port.pos))
+                .filter(|port| port.role == role)
                 .any(|port| self.tank(port).is_some_and(is))
         };
-        let wants = |role| near(role, |tank| tank.room() > 0);
-        let mut far = (network.ports().iter()).filter(|port| self.is_too_far(port.pos));
-        far.any(|&port| match self.ports.role(id, port) {
-            Some(PortRole::Output) => wants(PortRole::Input) || wants(PortRole::Store),
-            // It gives only to inputs.
-            Some(PortRole::Store) => full || wants(PortRole::Input),
-            // And they're what stores give to.
-            Some(PortRole::Input) => full || near(PortRole::Store, |tank| tank.amount > 0),
-            Some(PortRole::Produce | PortRole::Consume) => false,
-            // In land that isn't loaded, so it can't be asked.
-            None => true,
-        })
+        // Whether a tank has room for what they hold, or for what's in
+        // `from`, if anything is.
+        let takes_held = |tank: &Tank| {
+            tank.room() > 0
+                && held
+                    .iter()
+                    .any(|held| held.amount > 0 && tank.takes(&held.fluid))
+        };
+        let takes_from = |tank: &Tank, from: &Tank| {
+            tank.room() > 0 && (from.fluid.as_ref()).is_none_or(|fluid| tank.takes(fluid))
+        };
+        let gives = |from: &Tank, to: &Tank| from.amount > 0 && takes_from(to, from);
+        let far = |port: &MachinePortRef| {
+            // It can't be asked.
+            let Some(tank) = self.tank(port) else {
+                return true;
+            };
+            match port.role {
+                // It may have nothing yet, as a pump that isn't running.
+                PortRole::Output => [PortRole::Input, PortRole::Store]
+                    .iter()
+                    .any(|&role| any(role, &|taker| takes_from(taker, tank))),
+                // It gives only to inputs.
+                PortRole::Store => {
+                    takes_held(tank) || any(PortRole::Input, &|input| gives(tank, input))
+                }
+                PortRole::Input => {
+                    takes_held(tank) || any(PortRole::Store, &|store| gives(store, tank))
+                }
+                PortRole::Produce | PortRole::Consume => false,
+            }
+        };
+        // Nor can one in land that isn't loaded be asked.
+        (network.ports().iter()).any(|&port| self.ports.role(id, port).is_none())
+            || (self.ports.on(id).iter()).any(|port| self.is_too_far(port.pos) && far(port))
     }
 
     /// What there is to tell of the block at `pos`, if anything.
@@ -309,7 +334,7 @@ impl Known<'_, '_> {
             FluidState::Mixed
         } else if let Some(refused) = refused() {
             refused
-        } else if flowed == 0 && self.waits_for_far_tanks(id, network, full) {
+        } else if flowed == 0 && self.waits_for_far_tanks(id, network, &net.held) {
             FluidState::TooFar
         } else if full && flowed == 0 && !wanted() {
             FluidState::Full
@@ -334,7 +359,9 @@ impl Known<'_, '_> {
         let count = self.items_sent.total(id, limits, self.clock.ticks);
         let routing = self.item_nets.get(id);
         // (One it saved up for while it waited may make it one more.)
-        let sent = (routing.map_or(0.0, |routing| routing.rate(count, self.clock.ticks)))
+        let sent = routing
+            .filter(|_| !network.is_frozen())
+            .map_or(0.0, |routing| routing.pace.rate(count, self.clock.ticks))
             .min(limit.ceil());
         let on_the_way: Vec<&Carried> = (self.carried.iter())
             .filter(|item| self.networks.at(item.tube) == Some(id))

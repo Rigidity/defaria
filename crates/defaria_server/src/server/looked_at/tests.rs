@@ -880,6 +880,49 @@ fn pipes_wait_for_a_tank_or_outlet_too_far_away() {
     }
 }
 
+/// Both ends of a line too far away to run wait for each other, as in the
+/// middle of a long one.
+#[test]
+fn pipes_wait_for_both_ends_too_far_away() {
+    let outlet = v(6, 4, 4);
+    for (from, id, holds) in [
+        (v(2, 4, 4), "pump", None),
+        (v(3, 5, 4), "tank", Some(WATER)),
+    ] {
+        let mut voxels = vec![(from, block(id)), (outlet, block("outlet"))];
+        voxels.extend((3..6).map(|x| (v(x, 4, 4), made_of("pipe", "metal", "iron"))));
+        let (mut app, mut client) = app(voxels);
+        freeze(&mut app, from);
+        freeze(&mut app, outlet);
+        let full: Vec<_> = holds.map(|fluid| (from, fluid)).into_iter().collect();
+        run_full(&mut app, &full, 60);
+        let line = pipe(&mut app, &mut client, v(4, 4, 4));
+        assert_eq!((line.state, line.moved), (FluidState::TooFar, 0), "{id}");
+    }
+}
+
+/// Pipes that hold some, though they aren't full, wait for a machine too
+/// far away that would take it, unless it has no room.
+#[test]
+fn pipes_with_some_in_wait_for_what_would_take_it() {
+    let (pump, tank) = (v(2, 4, 4), v(5, 3, 4));
+    for (has_room, state) in [(true, FluidState::TooFar), (false, FluidState::Fine)] {
+        let mut voxels = vec![(pump, block("pump")), (tank, block("tank"))];
+        voxels.extend((3..6).map(|x| (v(x, 4, 4), made_of("pipe", "metal", "iron"))));
+        let (mut app, mut client) = app(voxels);
+        if !has_room {
+            run_full(&mut app, &[(tank, WATER)], 20);
+        }
+        freeze(&mut app, tank);
+        run_full(&mut app, &[(pump, WATER)], 3);
+        run_full(&mut app, &[], 200);
+        let line = pipe(&mut app, &mut client, v(4, 4, 4));
+        let held: u64 = line.held.iter().map(|held| held.amount).sum();
+        assert!((1..line.capacity).contains(&held), "{line:?}");
+        assert_eq!((line.state, line.moved), (state, 0));
+    }
+}
+
 /// Tubes to a machine with more than enough, which takes one more every few
 /// seconds, say so steadily: how often, and of what, and that nothing's
 /// wrong.

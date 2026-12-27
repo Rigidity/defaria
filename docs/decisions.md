@@ -68,8 +68,9 @@ room, dimly. Either says so when nothing moves and a machine on it that it
 may wait for is too far away to run.
 
 Tubes that carry some items now and then, as a furnace or a crusher makes
-them, go by the last batch and how long it was to the next
-(`ItemRouting::rate`), or they'd read 1, 0, 0, 0.
+them, go by the last few batches and the time between them (`item::Pace`),
+or they'd read 1, 0, 0, 0. A line that pauses a good deal longer than it
+has before has stopped, and reads 0.
 
 **What's wrong with it.** The words, which numbers show and their order are
 the engine's, as on machine screens, so a mod can't hide a machine's
