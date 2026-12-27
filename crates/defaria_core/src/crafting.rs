@@ -2,7 +2,7 @@
 //! carry, from the inventory screen. There's no grid: a recipe takes its
 //! ingredients from anywhere in the inventory.
 //!
-//! What's missing that another hand recipe makes is made first, as in
+//! What's missing that another hand recipe is for is made first, as in
 //! Factorio: asking for a pickaxe with only logs in hand makes the sticks
 //! from the logs, then the pickaxe. [`plan`] works that out, from a
 //! snapshot of the inventory, into [`CraftStep`]s: one per recipe made,
@@ -429,13 +429,19 @@ impl<'a> Planner<'a> {
     }
 
     /// Plans making at least `short` of any of `items`, with the first hand
-    /// recipe that can.
+    /// recipe for one of them ([`Recipe::makes`]) that can. What a recipe
+    /// only gives beside what it's for isn't a reason to make it: wanting
+    /// rock never cracks the ore out of a vein's.
     fn make(&mut self, items: &[ItemState], short: u32) -> bool {
         let content = self.content;
+        let wanted = |item: &ItemState| items.binary_search(item).is_ok();
         for recipe in content.hand_recipes() {
+            if !recipe.makes().as_ref().is_some_and(wanted) {
+                continue;
+            }
             let per: u32 = recipe
                 .sure_outputs()
-                .filter(|(item, _)| items.binary_search(item).is_ok())
+                .filter(|(item, _)| wanted(item))
                 .map(|(_, count)| count)
                 .sum();
             if per == 0 {

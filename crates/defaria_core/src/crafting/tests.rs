@@ -535,3 +535,56 @@ fn plans_use_only_known_recipes() {
         1
     );
 }
+
+/// Something a recipe gives beside its first item isn't a reason to make
+/// it, but is used once it's there: glass that's only a by-product of
+/// planks is never made for its own sake, and saves making more when the
+/// planks are wanted too.
+#[test]
+fn by_products_are_used_but_not_made_for() {
+    let content = test_content(&[
+        (
+            "recipes/crack.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:moss" }], outputs: [{ item: "fixture:planks" }, { item: "fixture:glass" }], time: 1 }"#,
+        ),
+        (
+            "recipes/pane.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:glass" }], outputs: [{ item: "fixture:knife" }], time: 1 }"#,
+        ),
+        (
+            "recipes/window.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:planks" }, { item: "fixture:glass" }], outputs: [{ item: "fixture:knife" }], time: 1 }"#,
+        ),
+    ]);
+    let moss = content.default_item("fixture:moss").unwrap();
+    let glass = content.default_item("fixture:glass").unwrap();
+    assert_eq!(plan_for(&content, &[(moss, 5)], "test:pane", 1).units, 0);
+    assert_eq!(plan_for(&content, &[(glass, 1)], "test:pane", 1).units, 1);
+    let window = plan_for(&content, &[(moss, 5)], "test:window", 1);
+    assert_eq!(window.units, 1);
+    assert_eq!(window.taken(), [(moss, 1)]);
+}
+
+/// The base game's ore gives its chunk and its own rock back, but nothing
+/// made of rock cracks ore to get it.
+#[test]
+fn base_ore_is_never_cracked_for_its_rock() {
+    let content = Content::load(crate::content::MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let ore = item(&content, "defaria:stone", &[("ore", "defaria:iron")]);
+    let log = item(&content, "defaria:log", &[("wood", "defaria:oak")]);
+    let carried = [(ore, 20), (log, 5)];
+    let have = have(&carried);
+    let mut made = 0;
+    for recipe in content.hand_recipes() {
+        let plan = plan(&content, &have, recipe, 1);
+        let cracks = recipe.template() == "defaria:refine_ore";
+        let spent = plan.taken().iter().any(|&(item, _)| item == ore);
+        assert_eq!(spent, cracks && plan.units == 1, "{}", recipe.id);
+        made += plan.units;
+    }
+    assert!(made > 1, "the ore, and what logs make");
+    // Every ore asked for is cracked, one at a time.
+    let refine = "defaria:refine_ore[metal=defaria:iron,rock=defaria:stone]";
+    assert_eq!(plan_for(&content, &carried, refine, 50).units, 20);
+}

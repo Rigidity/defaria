@@ -1,6 +1,9 @@
 use super::*;
 use crate::{
-    content::{NONE, fixture},
+    content::{
+        MODS_DIR, NONE, assets_dir, fixture,
+        load::{ModFiles, read_mods},
+    },
     testing::test_mods,
 };
 
@@ -813,67 +816,97 @@ fn items_teach_hidden_recipes() {
     );
 }
 
-/// Only refining takes intact ore. In particular, crafting missing
-/// ingredients must never silently cut an ore block into plain stone.
+/// The base game with another mod's rock beside its own.
+fn base_with_basalt() -> Content {
+    let (mut mods, errors) = read_mods(&assets_dir().join(MODS_DIR), MODS_DIR);
+    assert!(errors.is_empty(), "{errors:?}");
+    mods.push(ModFiles::new(
+        "mods/test",
+        r#"{ id: "test", name: "Test", dependencies: ["defaria"] }"#,
+        &[(
+            "materials/basalt.json5",
+            r##"{ name: "Basalt", tags: ["rock"], palette: ["#101010", "#202020"], hardness: 2, weight: 5,
+                  tool: { kind: "pickaxe" },
+                  stats: { tool_damage: 1, tool_level: 1, tool_durability: 100 } }"##,
+        )],
+    ));
+    let content = Content::from_mods(mods);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    content
+}
+
+/// Only refining and separating take intact ore. By hand, a metal's ore
+/// gives its chunk first and then its own rock with no ore in it, whichever
+/// rock that is, so nothing is lost or gained but the ore's place in it.
 #[test]
 fn base_rocky_ore_is_split_by_hand_or_machine() {
-    let content = Content::load(crate::content::MODS_DIR);
-    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let content = base_with_basalt();
+    let rocks = ["defaria:stone", "test:basalt"];
+    let stone = |rock, ore| item(&content, "defaria:stone", &[("rock", rock), ("ore", ore)]);
     for ore in [
         "defaria:iron",
         "defaria:copper",
         "defaria:gold",
         "defaria:coal",
     ] {
-        let mut blocks: Vec<_> = content
-            .materials
-            .values()
-            .filter(|rock| rock.tags.iter().any(|t| t == "rock"))
-            .map(|rock| {
-                item(
-                    &content,
-                    "defaria:stone",
-                    &[("rock", &rock.id), ("ore", ore)],
-                )
-            })
-            .collect();
+        let mut blocks: Vec<_> = rocks.iter().map(|rock| stone(rock, ore)).collect();
         blocks.sort();
-        let uses: Vec<_> = content
-            .recipes
-            .iter()
-            .filter(|r| {
-                r.inputs
-                    .iter()
-                    .any(|input| blocks.iter().any(|&block| input.takes(block)))
-            })
-            .collect();
-        assert_eq!(uses.len(), 2, "{ore}: {uses:?}");
-        let recipe = uses.iter().find(|r| r.has_tag(HAND)).unwrap();
-        let powered = uses.iter().find(|r| r.has_tag("separating")).unwrap();
-        assert_eq!(
-            powered.inputs,
-            [recipe.inputs[0].clone(), RecipeInput::Energy(1000)]
-        );
-        assert_eq!(powered.ticks, 2 * TICKS_PER_SECOND);
-        assert_eq!(powered.outputs, recipe.outputs);
-        assert_eq!(recipe.ticks, TICKS_PER_SECOND);
-        assert_eq!(
-            recipe.inputs,
-            [RecipeInput::Item {
-                items: blocks,
-                count: 1,
-                keep: false
-            }]
-        );
-        let output = if ore == "defaria:coal" {
+        let input = |items: Vec<ItemState>| RecipeInput::Item {
+            items,
+            count: 1,
+            keep: false,
+        };
+        let uses = |tag: &str| -> Vec<&Recipe> {
+            (content.recipes.iter())
+                .filter(|r| r.has_tag(tag))
+                .filter(|r| {
+                    (r.inputs.iter()).any(|input| blocks.iter().any(|&block| input.takes(block)))
+                })
+                .collect()
+        };
+        let metal = ore != "defaria:coal";
+        let output = if metal {
+            ItemOutput::exactly(item(&content, "defaria:ore_lump", &[("metal", ore)]), 1)
+        } else {
             ItemOutput {
                 max: 2,
                 ..ItemOutput::exactly(content.default_item("defaria:coal").unwrap(), 1)
             }
-        } else {
-            ItemOutput::exactly(item(&content, "defaria:ore_lump", &[("metal", ore)]), 1)
         };
-        assert_eq!(recipe.outputs, [RecipeOutput::Item(output)]);
+        let output = RecipeOutput::Item(output);
+
+        // A machine takes the ore in any rock.
+        let powered = uses("separating");
+        assert_eq!(powered.len(), 1, "{ore}: {powered:?}");
+        assert_eq!(
+            powered[0].inputs,
+            [input(blocks.clone()), RecipeInput::Energy(1000)]
+        );
+        assert_eq!(powered[0].outputs, [output.clone()]);
+        assert_eq!(powered[0].ticks, 2 * TICKS_PER_SECOND);
+
+        let by_hand = uses(HAND);
+        assert!(by_hand.iter().all(|r| r.ticks == TICKS_PER_SECOND));
+        if metal {
+            assert_eq!(by_hand.len(), rocks.len(), "{ore}: {by_hand:?}");
+            for rock in rocks {
+                let id = format!("defaria:refine_ore[metal={ore},rock={rock}]");
+                let recipe = content.recipe(&id).unwrap();
+                assert_eq!(recipe.inputs, [input(vec![stone(rock, ore)])]);
+                let left = RecipeOutput::Item(ItemOutput::exactly(stone(rock, NONE), 1));
+                assert_eq!(recipe.outputs, [output.clone(), left]);
+            }
+        } else {
+            assert_eq!(by_hand.len(), 1, "{ore}: {by_hand:?}");
+            assert_eq!(by_hand[0].inputs, [input(blocks.clone())]);
+            assert_eq!(by_hand[0].outputs, [output]);
+        }
+        // Nothing puts ore back in rock, so the rock is no way to more.
+        assert!(
+            (content.recipes.iter())
+                .flat_map(Recipe::item_outputs)
+                .all(|output| !blocks.contains(&output.item))
+        );
     }
 }
 

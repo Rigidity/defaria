@@ -2949,10 +2949,13 @@ every recipe, it teaches nothing to keep. Machines run every
 recipe with their tags, known or not.
 
 Ingredients that are missing but that another hand recipe makes are made
-first, as in Factorio: the first hand recipe (in load order) that makes
-them and that the player has what it takes for, its own missing
+first, as in Factorio: the first hand recipe (in load order) whose first
+item output they are and that the player has what it takes for, its own missing
 ingredients made first too, up to 12 recipes deep; a recipe isn't made
-to make its own ingredients. A request takes everything it needs from
+to make its own ingredients. What a recipe gives after its first item is
+a by-product: it's used if it's there, but nothing is made just to get
+it, so a recipe that cracks ore into a chunk and plain rock never spends
+ore on a request that needs rock. A request takes everything it needs from
 the player at once and joins the end of their crafting queue, which
 makes one recipe after another, each taking its `time`. What a recipe
 asked for makes goes to the player as it's made, waiting while it
