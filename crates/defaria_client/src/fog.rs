@@ -539,9 +539,15 @@ fn hear_what_is_loaded(
     mut messages: MessageReader<FromServer>,
     settings: Option<Res<StreamingSettings>>,
     mut loaded: ResMut<LoadedLand>,
+    mut fog: ResMut<ChunkFog>,
 ) {
     for FromServer(message) in messages.read() {
-        if let ServerMessage::Loaded {
+        // The same coordinates on another planet say nothing about
+        // what's drawn here. Keep reports after the marker in this batch.
+        if matches!(message, ServerMessage::ChunksOf { .. }) {
+            *loaded = default();
+            *fog = default();
+        } else if let ServerMessage::Loaded {
             around,
             radius,
             land,
@@ -1380,6 +1386,50 @@ mod tests {
     }
 
     #[test]
+    fn fog_waits_for_the_new_planets_land() {
+        use crate::net::{ClientNetPlugin, ServerConnection};
+        let (mut app, _) = fog_app(settings());
+        let (client, mut server) = defaria_core::net::link();
+        app.add_plugins(ClientNetPlugin)
+            .insert_resource(ServerConnection(client));
+        draw(&mut app, [IVec3::ZERO]);
+        let loaded = |radius, far| ServerMessage::Loaded {
+            around: IVec3::ZERO,
+            radius,
+            land: radius,
+            box_radius: 6,
+            surface: 0,
+            far,
+        };
+        server.send(ServerMessage::ChunksOf { visit: 0 });
+        server.send(loaded(7.0, true));
+        app.update();
+        assert_eq!(app.world().resource::<ChunkFog>().target, 1.0);
+
+        // Same coordinates, only the camera's chunk here. The last report
+        // from home and the first from here arrive in the same frame.
+        server.send(loaded(7.0, true));
+        server.send(ServerMessage::ChunksOf { visit: 1 });
+        server.send(loaded(1.0, false));
+        app.update();
+        assert_eq!(app.world().resource::<ChunkFog>().target, MIN_SCALE);
+        let land = app.world().resource::<LoadedLand>();
+        assert_eq!(land.now.unwrap().radius, 1.0);
+        assert!(!land.far);
+        server.send(loaded(7.0, true));
+        app.update();
+        assert_eq!(app.world().resource::<ChunkFog>().target, 1.0);
+        // Even when everything arrives together, open from closed.
+        app.world_mut().resource_mut::<ChunkFog>().scale = 1.0;
+        server.send(ServerMessage::ChunksOf { visit: 2 });
+        server.send(loaded(7.0, true));
+        app.update();
+        let fog = app.world().resource::<ChunkFog>();
+        assert_eq!(fog.target, 1.0);
+        assert!((MIN_SCALE..1.0).contains(&fog.scale));
+    }
+
+    #[test]
     fn the_fog_opens_as_chunks_are_drawn_and_closes_on_a_gap() {
         let settings = settings();
         let shape = FogShape::new(&settings);
@@ -1598,6 +1648,7 @@ mod tests {
         let mut app = App::new();
         app.add_message::<FromServer>()
             .init_resource::<LoadedLand>()
+            .init_resource::<ChunkFog>()
             .insert_resource(StreamingSettings {
                 surface: 24,
                 ..settings()

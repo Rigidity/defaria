@@ -92,8 +92,7 @@ pub struct ChunkReceived(pub IVec3);
 #[derive(Message, Debug, Clone)]
 pub struct FromServer(pub ServerMessage);
 
-/// Which of the player's visits to a planet the chunks the client has are
-/// of ([`ServerMessage::ChunksOf`]), once it has any.
+/// Which visit the chunk stream is on ([`ServerMessage::ChunksOf`]).
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct ChunksOfVisit(pub Option<u32>);
 
@@ -200,7 +199,11 @@ fn receive(
     };
     for message in connection.0.receive() {
         match message {
-            ServerMessage::ChunksOf { visit: of } => visit.0 = Some(of),
+            ServerMessage::ChunksOf { visit: of } => {
+                visit.0 = Some(of);
+                settled.0 = None;
+                forward.write(FromServer(message));
+            }
             ServerMessage::Chunk {
                 coord,
                 chunk,
@@ -528,6 +531,62 @@ mod tests {
         assert_eq!(app.world().resource::<StreamingStatus>().loaded_chunks, 26);
     }
 
+    /// An unanswered placement and the chunk at the same coordinates on
+    /// the next planet. All the unloads and that chunk arrive together,
+    /// ahead of the planet's name on the other stream.
+    #[test]
+    fn a_predicted_block_stays_on_its_planet() {
+        use crate::edit_prediction::{EditPredictionPlugin, PredictedEdits};
+        use defaria_core::{
+            block_edit::Hit,
+            content::{BlockState, block},
+        };
+
+        let (mut app, mut server) = client();
+        app.add_plugins(EditPredictionPlugin);
+        let coord = IVec3::ZERO;
+        let mut hotbar = Hotbar::default();
+        hotbar.assign(0, fixture().default_item("fixture:stone"));
+        server.send(state(hotbar, 0, 0, GameMode::Creative));
+        server.send(ServerMessage::ChunksOf { visit: 0 });
+        let mut home = chunk(coord);
+        if let ServerMessage::Chunk { chunk, .. } = &mut home {
+            chunk.set(3, 0, 0, block("stone"));
+        }
+        server.send(home);
+        let player = defaria_core::player::tests::local(&mut app);
+        app.world_mut()
+            .entity_mut(player)
+            .insert(UseAction(Some(Use {
+                eyes: Transform::from_xyz(0.5, 1.5, 0.5),
+                target: Some(Hit {
+                    block: IVec3::new(3, 0, 0),
+                    normal: IVec3::Y,
+                    shape_box: 0,
+                    at: Vec3::new(0.5, 1.0, 0.5),
+                }),
+                sneak: false,
+                on_item: false,
+            })));
+        app.update();
+        let placed = |app: &App| {
+            let entity = app
+                .world()
+                .resource::<ChunkMap>()
+                .get(ChunkCoord(coord))
+                .unwrap();
+            app.world().get::<Chunk>(entity).unwrap().get(3, 1, 0)
+        };
+        assert_eq!(placed(&app), block("stone"));
+        assert_eq!(app.world().resource::<PredictedEdits>().pending(), 1);
+        server.send(ServerMessage::Unload(ChunkCoord(coord)));
+        server.send(ServerMessage::ChunksOf { visit: 1 });
+        server.send(chunk(coord));
+        app.update();
+        assert_eq!(placed(&app), BlockState::AIR);
+        assert_eq!(app.world().resource::<PredictedEdits>().pending(), 0);
+    }
+
     /// Chunks the server says are under the land are marked so, as they
     /// come or later.
     #[test]
@@ -658,6 +717,10 @@ mod tests {
         server.send(ServerMessage::Settled(None));
         app.update();
         assert!(!settled(&app));
+        server.send(ServerMessage::Settled(Some(IVec3::ZERO)));
+        server.send(ServerMessage::ChunksOf { visit: 1 });
+        app.update();
+        assert!(!settled(&app), "same chunk on the next planet");
     }
 
     /// What the server sends while the client is still at the menu (it

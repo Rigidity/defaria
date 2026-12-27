@@ -154,6 +154,20 @@ fn settle_edits(
     mut edits: ResMut<PredictedEdits>,
 ) {
     let edits = &mut *edits;
+    // The old chunk can go and its replacement at the same coordinates
+    // arrive in one frame. Drop predictions before touching that chunk.
+    // Edit numbers keep counting for the lifetime of the connection.
+    let mut done = None;
+    for FromServer(message) in messages.read() {
+        match message {
+            ServerMessage::ChunksOf { .. } => {
+                edits.pending.clear();
+                done = None;
+            }
+            ServerMessage::EditDone(number) => done = done.max(Some(*number)),
+            _ => {}
+        }
+    }
     // The server's chunks are in place: each voxel holds the server's
     // block until it's placed into again, so it's read once.
     let received: HashSet<IVec3> = received.read().map(|ChunkReceived(coord)| *coord).collect();
@@ -171,14 +185,7 @@ fn settle_edits(
     }
     // Gone with their chunks.
     edits.pending.retain(|edit| voxels.get(edit.pos).is_some());
-    let Some(done) = messages
-        .read()
-        .filter_map(|FromServer(message)| match message {
-            ServerMessage::EditDone(number) => Some(*number),
-            _ => None,
-        })
-        .max()
-    else {
+    let Some(done) = done else {
         return;
     };
     for edit in edits.pending.extract_if(.., |edit| edit.number <= done) {
