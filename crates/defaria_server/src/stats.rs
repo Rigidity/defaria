@@ -6,21 +6,23 @@
 //!   fall ([`fall`]) or a command, and later creatures, lava, the cold. It
 //!   takes health from a survival player who's alive; creative players
 //!   aren't hurt.
-//! - **Health comes back** on its own, [`REGEN_AMOUNT`] every
-//!   [`REGEN_INTERVAL`] seconds once a survival player hasn't been hurt
-//!   for [`REGEN_DELAY`], while they're fed: while each stat with
+//! - **Health comes back** on its own, as the planet's player says (its
+//!   `health.regen`): its `rate` a second, taken once each
+//!   [`REGEN_INTERVAL`], once a survival player hasn't been hurt
+//!   for its `delay`, while they're fed: while each stat with
 //!   `heals` (hunger) is above its `above`, which each health uses
 //!   `cost` of. With no such stat, it comes back for free.
 //! - **Mods' stats** (`stats/`, `content::StatKind`) change by their
 //!   `rate` once a second ([`STAT_TICK`]) for a survival player who's
 //!   alive, plus what hazards where they've been added ([`HazardChanges`]), and by their `activity` for what it did meanwhile (sprinting,
-//!   jumping, mining: [`exertion`]), and while one is at none it takes the health its `at_none`
-//!   says, a [`Damage`] like any other.
+//!   jumping, mining: [`exertion`]), and while one is at none, or at its
+//!   most, it takes the health its `at_none` or `at_most` says, a
+//!   [`Damage`] like any other.
 //! - **At no health a player dies** ([`Dead`]): everyone is told how, and
 //!   their client shows it until they ask to respawn
 //!   (`ClientMessage::Respawn`). They come back on the ground at their
 //!   respawn point (`respawn_point`), or where players start (`spawn`),
-//!   with every stat full. A survival player leaves what they carried in
+//!   with their stats as a new player's. A survival player leaves what they carried in
 //!   a gravestone where they died (`grave`).
 //!   A player saved dead (who left from the death screen) is dead again
 //!   as they join (`inventory::player`).
@@ -31,6 +33,7 @@ pub mod fall;
 use bevy::prelude::*;
 
 use crate::{
+    mining::HitLanded,
     respawn_point::{CheckingRespawnPoint, RespawnPoint, put_at_start},
     server::{Connection, ReceiveSystems},
     spawn::{PlaceOnGround, SpawnSystems, put_player},
@@ -46,13 +49,9 @@ use defaria_core::{
 use exertion::Exertion;
 use fall::Fall;
 
-/// Seconds after being hurt before health starts coming back.
-pub const REGEN_DELAY: f32 = 8.0;
-/// Seconds between each [`REGEN_AMOUNT`] of health coming back.
+/// Seconds between each time health comes back, that many seconds' worth
+/// at once, so a client is sent it at most this often.
 pub const REGEN_INTERVAL: f32 = 1.0;
-/// Health that comes back each [`REGEN_INTERVAL`]: from nothing to full
-/// in under two minutes.
-pub const REGEN_AMOUNT: f32 = 1.0;
 /// Seconds between each change of the mods' stats: each changes by its
 /// `rate` (a second's worth) at once, so a client is sent them at most
 /// this often.
@@ -70,6 +69,7 @@ impl Plugin for StatsPlugin {
             .register_type::<HazardChanges>()
             .add_message::<Damage>()
             .add_message::<PlayerDied>()
+            .add_message::<HitLanded>()
             .init_resource::<IncomingDamage>()
             .add_observer(give_stats)
             .configure_sets(
@@ -155,12 +155,13 @@ impl HazardChanges {
 /// What took a player's health, which says how they died.
 #[derive(Reflect, Debug, Clone, PartialEq, Eq)]
 pub enum DamageCause {
-    /// Landing too hard.
-    Fall,
+    /// Landing too hard: the planet's player's `fall.death`, with
+    /// `{player}` for the player's name.
+    Fall(String),
     /// A server command (`health`).
     Command,
-    /// A mod's stat at none: its `at_none.death`, with `{player}` for the
-    /// player's name.
+    /// A mod's stat at none or at its most: its `at_none.death` or
+    /// `at_most.death`, with `{player}` for the player's name.
     Stat(String),
     /// A script (`player:damage`), which says how they died, after their
     /// name: `"fell into the spikes"`.
@@ -172,11 +173,11 @@ pub enum DamageCause {
 
 impl DamageCause {
     /// What a script's `on_damage` is told it is: `"fall"`, `"command"`,
-    /// `"stat"` (a mod's stat at none, starving), `"contact"` (lava), or a
+    /// `"stat"` (a mod's stat at none or at its most, starving), `"contact"` (lava), or a
     /// script's own words.
     pub fn name(&self) -> &str {
         match self {
-            DamageCause::Fall => "fall",
+            DamageCause::Fall(_) => "fall",
             DamageCause::Command => "command",
             DamageCause::Stat(_) => "stat",
             DamageCause::Contact(_) => "contact",
@@ -187,9 +188,8 @@ impl DamageCause {
     /// How someone called `name` died of it, to tell everyone.
     pub fn death_message(&self, name: &str) -> String {
         match self {
-            DamageCause::Fall => format!("{name} hit the ground too hard"),
             DamageCause::Command => format!("{name} died"),
-            DamageCause::Stat(death) | DamageCause::Contact(death) => {
+            DamageCause::Fall(death) | DamageCause::Stat(death) | DamageCause::Contact(death) => {
                 death.replace("{player}", name)
             }
             DamageCause::Script(how) => format!("{name} {how}"),
@@ -218,7 +218,7 @@ pub struct Hurt {
     pub since: f32,
     /// What hurt them last: what they die of, if they die.
     pub cause: Option<DamageCause>,
-    /// Seconds toward the next [`REGEN_AMOUNT`] of health.
+    /// Seconds toward the next time health comes back.
     regen: f32,
 }
 
@@ -233,7 +233,7 @@ impl Hurt {
     }
 }
 
-/// Every player has stats (full, unless `inventory::player` gives them
+/// Every player has stats (a new player's, unless `inventory::player` gives them
 /// what they were saved with), and a fall and a hurt to keep track of.
 fn give_stats(add: On<Add<Player>>, mut commands: Commands, content: Res<Content>) {
     commands.entity(add.entity).insert_if_new((
@@ -245,7 +245,7 @@ fn give_stats(add: On<Add<Player>>, mut commands: Commands, content: Res<Content
 }
 
 /// Once each [`STAT_TICK`], each survival player's mod stats change by
-/// their rate, and those at none hurt them as they say.
+/// their rate, and those at none or at their most hurt them as they say.
 fn tick_stats(
     time: Res<Time>,
     content: Res<Content>,
@@ -282,38 +282,43 @@ fn tick_stats(
             let Some(stat) = stats.bypass_change_detection().get_mut(&kind.id) else {
                 continue;
             };
-            let mut empty_ticks = 0;
+            let (mut empty_ticks, mut full_ticks) = (0, 0);
             let before = *stat;
             let activity = &kind.activity;
-            stat.change(
-                activity.sprinting * exertion.sprinting
-                    + activity.jumping * exertion.jumps as f32
-                    + activity.mining * exertion.mining,
-            );
-            // What hazards changed it by since the last tick, with the
-            // first.
-            let mut owed = hazards
-                .as_mut()
-                .map_or(0.0, |hazards| hazards.take(&kind.id));
+            let exerted = activity.sprinting * exertion.sprinting
+                + activity.jumping * exertion.jumps as f32
+                + activity.mining * exertion.mining;
+            // What the player did and hazards changed it by since the last
+            // tick, together with the first: so one they fill or drain
+            // reaches its most or none whatever its own rate.
+            let mut owed = exerted
+                + hazards
+                    .as_mut()
+                    .map_or(0.0, |hazards| hazards.take(&kind.id));
             for _ in 0..ticks {
                 stat.change(kind.rate * STAT_TICK + std::mem::take(&mut owed));
                 if stat.value <= 0.0 {
                     empty_ticks += 1;
+                }
+                if stat.value >= stat.max {
+                    full_ticks += 1;
                 }
             }
             let changed = *stat != before;
             if changed {
                 stats.set_changed();
             }
-            if let Some(at_none) = &kind.at_none
-                && empty_ticks > 0
-                && at_none.damage > 0.0
-            {
-                damage.write(Damage {
-                    target: entity,
-                    amount: at_none.damage * STAT_TICK * empty_ticks as f32,
-                    cause: DamageCause::Stat(at_none.death.clone()),
-                });
+            for (at_limit, ticks) in [(&kind.at_none, empty_ticks), (&kind.at_most, full_ticks)] {
+                if let Some(at_limit) = at_limit
+                    && ticks > 0
+                    && at_limit.damage > 0.0
+                {
+                    damage.write(Damage {
+                        target: entity,
+                        amount: at_limit.damage * STAT_TICK * ticks as f32,
+                        cause: DamageCause::Stat(at_limit.death.clone()),
+                    });
+                }
             }
         }
     }
@@ -367,11 +372,15 @@ fn regenerate(
     mut players: Query<(&mut Stats, &mut Hurt, Option<&GameMode>), Without<Dead>>,
 ) {
     let dt = time.delta_secs();
+    let regen = content.player_rules().health.regen;
     for (mut stats, mut hurt, mode) in &mut players {
         hurt.since += dt;
+        let Some(regen) = regen else {
+            continue;
+        };
         let health = stats.health_stat();
         let healing = mode.is_some_and(|mode| !mode.is_creative())
-            && hurt.since >= REGEN_DELAY
+            && hurt.since >= regen.delay
             && health.value < health.max
             && fed(&content, &stats);
         if !healing {
@@ -385,7 +394,7 @@ fn regenerate(
         {
             hurt.regen -= REGEN_INTERVAL;
             // What came back, which may be less than a whole point.
-            let gained = stats.health_mut().change(REGEN_AMOUNT);
+            let gained = stats.health_mut().change(regen.rate * REGEN_INTERVAL);
             for (id, heals) in healers(&content) {
                 if let Some(stat) = stats.get_mut(id) {
                     stat.change(-heals.cost * gained);
@@ -440,11 +449,12 @@ fn show_death(mut players: Query<(&mut Connection, &Dead), Added<Dead>>) {
     }
 }
 
-/// A dead player who asks to respawn comes back, with every stat full,
+/// A dead player who asks to respawn comes back, with a new player's stats,
 /// on the ground at their respawn point if they have one (checked once
 /// it's loaded: `respawn_point`), or where players start.
 pub fn respawn(
     mut commands: Commands,
+    content: Res<Content>,
     mut players: Query<
         (
             Entity,
@@ -461,7 +471,7 @@ pub fn respawn(
         if !connection.inbox().contains(&ClientMessage::Respawn) {
             continue;
         }
-        stats.restore();
+        *stats = Stats::new(&content);
         *hurt = Hurt::default();
         if let Some(mut exertion) = exertion {
             exertion.take();
@@ -604,8 +614,13 @@ mod tests {
         net::{ClientLink, link},
         physics::Body,
         player::{Look, player, start_pose},
-        stats::MAX_HEALTH,
+        testing::MAX_HEALTH,
     };
+
+    /// The fixture's player's wait before health comes back, and how much
+    /// does a second.
+    const REGEN_DELAY: f32 = 8.0;
+    const REGEN_RATE: f32 = 1.0;
 
     /// An app with stats and a survival player connected to a client.
     fn app() -> (App, Entity, ClientLink) {
@@ -639,7 +654,7 @@ mod tests {
         app.world_mut().write_message(Damage {
             target: player,
             amount,
-            cause: DamageCause::Fall,
+            cause: DamageCause::Fall("{player} hit the ground too hard".into()),
         });
         app.update();
     }
@@ -679,7 +694,7 @@ mod tests {
             app.update();
         }
         let healed = health(&app, player);
-        assert_eq!(healed, MAX_HEALTH - 10.0 + 3.0 * REGEN_AMOUNT);
+        assert_eq!(healed, MAX_HEALTH - 10.0 + 3.0 * REGEN_RATE);
         hurt(&mut app, player, 1.0);
         for _ in 0..frames(REGEN_DELAY - 0.5) {
             app.update();
@@ -709,7 +724,7 @@ mod tests {
             app.update();
         }
         let healed = health(&app, player) - 50.0;
-        assert_eq!(healed, 4.0 * REGEN_AMOUNT, "fed");
+        assert_eq!(healed, 4.0 * REGEN_RATE, "fed");
         // Half a hunger each, and the rate's 0.05 a second for 12 seconds.
         let used = 60.0 - hunger(&app, player);
         assert!((used - (2.0 + 0.6)).abs() < 0.11, "{used}");
@@ -733,6 +748,25 @@ mod tests {
             health(&app, player) > 50.0,
             "no stat feeds health: for free"
         );
+    }
+
+    /// How health comes back is the planet's player's: its wait and rate,
+    /// and with no `regen`, it doesn't.
+    #[test]
+    fn health_comes_back_as_the_player_says() {
+        for (regen, healed) in [("{ delay: 2, rate: 4 }", 12.0), ("null", 0.0)] {
+            let (mut app, player, _client) = app();
+            app.insert_resource(defaria_core::testing::test_content(&[(
+                "patches/fixture/players/human.json5",
+                &format!("{{ health: {{ regen: {regen} }} }}"),
+            )]));
+            hurt(&mut app, player, 50.0);
+            // The wait, three seconds of healing, and half of another.
+            for _ in 0..55 {
+                app.update();
+            }
+            assert_eq!(health(&app, player), 50.0 + healed, "{regen}");
+        }
     }
 
     /// At no health the player dies: they and everyone are told how. Dead,
@@ -853,6 +887,47 @@ mod tests {
         assert!(client.receive().contains(&died));
     }
 
+    /// A stat that builds up (`start`, `at_most`) starts where it says,
+    /// hurts only at its most, can kill, saying how, and starts there
+    /// again after.
+    #[test]
+    fn a_stat_that_builds_up_hurts_at_its_most() {
+        let (mut app, player, mut client) = app();
+        let content = defaria_core::testing::test_content(&[(
+            "stats/dose.json5",
+            r##"{ name: "Dose", max: 10, start: 0, rate: 5, color: "#00ff00",
+                  at_most: { damage: 2, death: "{player} glowed" } }"##,
+        )]);
+        let stats = Stats::new(&content);
+        app.insert_resource(content);
+        app.world_mut().entity_mut(player).insert(stats);
+        let dose = |app: &App| {
+            let stats = app.world().get::<Stats>(player).unwrap();
+            stats.get("test:dose").unwrap().value
+        };
+        let second = |app: &mut App| {
+            for _ in 0..10 {
+                app.update();
+            }
+            (dose(app), health(app, player))
+        };
+        assert_eq!(second(&mut app), (5.0, MAX_HEALTH));
+        assert_eq!(second(&mut app), (10.0, MAX_HEALTH - 2.0));
+        assert_eq!(second(&mut app), (10.0, MAX_HEALTH - 4.0));
+        let mut stats = app.world_mut().get_mut::<Stats>(player).unwrap();
+        stats.health_mut().value = 1.0;
+        second(&mut app);
+        assert!(app.world().get::<Dead>(player).is_some());
+        let died = ServerMessage::Died("Ada glowed".into());
+        assert!(client.receive().contains(&died));
+        // (This app hasn't got what takes a client's messages.)
+        let mut connection = app.world_mut().get_mut::<Connection>(player).unwrap();
+        connection.set_inbox(vec![ClientMessage::Respawn]);
+        app.update();
+        assert!(app.world().get::<Dead>(player).is_none());
+        assert_eq!((dose(&app), health(&app, player)), (0.0, MAX_HEALTH));
+    }
+
     /// What the player did since the last tick costs it, as each stat's
     /// `activity` says (a test mod's thirst here), and is counted afresh
     /// after; in creative it's forgotten.
@@ -898,23 +973,55 @@ mod tests {
         assert!((thirst(&app) - 89.0).abs() < 1e-4, "creative's forgotten");
     }
 
-    /// Mining a block counts while the button's held on one.
+    /// A stat the player's activity fills reaches its most, and hurts, even
+    /// one whose own rate sheds it; and one it drains reaches none.
+    #[test]
+    fn activity_outweighs_a_stats_own_rate() {
+        for (start, activity, rate, at, end) in
+            [(0, 3, -0.5, "at_most", 10.0), (10, -3, 0.5, "at_none", 0.0)]
+        {
+            let (mut app, player, _client) = app();
+            let content = defaria_core::testing::test_content(&[(
+                "stats/heat.json5",
+                &format!(
+                    r##"{{ name: "Heat", max: 10, start: {start}, color: "#ff4020",
+                          rate: {rate}, activity: {{ sprinting: {activity} }},
+                          {at}: {{ damage: 2 }} }}"##
+                ),
+            )]);
+            let stats = Stats::new(&content);
+            app.insert_resource(content);
+            app.world_mut().entity_mut(player).insert(stats);
+            let full = health(&app, player);
+            for _ in 0..60 {
+                // Sprinting all along: a tenth of a second each frame.
+                app.world_mut()
+                    .get_mut::<Exertion>(player)
+                    .unwrap()
+                    .sprinting += 0.1;
+                app.update();
+            }
+            let stats = app.world().get::<Stats>(player).unwrap();
+            assert_eq!(stats.get("test:heat").unwrap().value, end, "{at}");
+            assert!(health(&app, player) < full, "{at} hurts");
+        }
+    }
+
+    /// Each hit counts for as long as it keeps the player from the next.
     #[test]
     fn mining_counts() {
         let (mut app, player, _client) = app();
-        let mut mining = defaria_core::mining::Mining {
-            holding: true,
-            ..default()
-        };
-        app.world_mut().entity_mut(player).insert(mining);
-        app.update();
-        let exertion = |app: &App| *app.world().get::<Exertion>(player).unwrap();
-        assert_eq!(exertion(&app).mining, 0.0, "nothing targeted");
-        mining.target = Some((IVec3::ZERO, defaria_core::content::BlockState(1)));
-        app.world_mut().entity_mut(player).insert(mining);
-        app.update();
-        app.update();
-        assert!((exertion(&app).mining - 0.2).abs() < 1e-5);
+        for _ in 0..2 {
+            app.world_mut().write_message(HitLanded {
+                player,
+                item: None,
+                wear: 0,
+                seconds: 0.25,
+            });
+            app.update();
+        }
+        let exertion = app.world().get::<Exertion>(player).unwrap();
+        assert!((exertion.mining - 0.5).abs() < 1e-5);
     }
 
     #[test]

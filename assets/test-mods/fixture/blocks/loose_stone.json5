@@ -1,0 +1,12 @@
+// Small stones lying on the ground, as high as a film of fluid can be, in
+// a cell they leave all of to a fluid.
+{
+  name: "Loose Stone",
+  model: "loose_stones",
+  textures: { all: { texture: "stone", materials: { rock: "stone" } } },
+  hardness: 0.1,
+  weight: 0.4,
+  fluid_room: 1,
+  category: "natural",
+  support: { solid: true },
+}

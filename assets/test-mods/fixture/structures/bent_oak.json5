@@ -1,0 +1,85 @@
+// An oak whose trunk steps aside as it climbs, with a branch low to the
+// west and one higher to the east.
+{
+  key: {
+    "|": "log[axis=y,wood=oak]",
+    "-": "log[axis=x,wood=oak]",
+    "/": "log[axis=z,wood=oak]",
+    "o": "leaves[wood=oak]",
+  },
+  // Bottom up; each row runs east, rows run south.
+  layers: [
+    [
+      "           ",
+      "           ",
+      "     |     ",
+      "           ",
+      "           ",
+      "           ",
+    ],
+    [
+      "           ",
+      "           ",
+      "     |     ",
+      "           ",
+      "           ",
+      "           ",
+    ],
+    [
+      "           ",
+      "           ",
+      "  ---|-    ",
+      "           ",
+      "           ",
+      "           ",
+    ],
+    [
+      "           ",
+      "           ",
+      "  |   |    ",
+      "           ",
+      "           ",
+      "           ",
+    ],
+    [
+      "           ",
+      " ooo       ",
+      " o|o  |--- ",
+      " ooo  /    ",
+      "           ",
+      "           ",
+    ],
+    [
+      "  o        ",
+      " ooo     o ",
+      "ooooo   o|o",
+      " ooo  |  o ",
+      "  o        ",
+      "           ",
+    ],
+    [
+      "           ",
+      " ooo  o ooo",
+      " ooo oooooo",
+      " ooooo|oooo",
+      "     ooo   ",
+      "      o    ",
+    ],
+    [
+      "           ",
+      "     ooo o ",
+      "    ooooooo",
+      "    oooooo ",
+      "    ooooo  ",
+      "     ooo   ",
+    ],
+    [
+      "           ",
+      "      o    ",
+      "     ooo   ",
+      "    ooooo  ",
+      "     ooo   ",
+      "      o    ",
+    ],
+  ],
+}

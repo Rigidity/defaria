@@ -82,11 +82,12 @@ struct TerrainBlocks {
     /// The most blocks of soil any of them has under its top.
     deepest: i32,
     sea: Sea,
-    /// The planet's cover, then its biomes', in order.
-    covers: Vec<Cover>,
-    /// The log and leaves of each tree the planet's and its biomes'
+    /// The planet's covers, then its biomes', in order, each with what's
+    /// mixed into the seed for its own roll.
+    covers: Vec<(Cover, u64)>,
+    /// The tree features the planet's and its biomes'
     /// trees grow, in order: the planet's `grow`, then each biome's.
-    trees: Vec<(BlockState, BlockState)>,
+    trees: Vec<content::Tree>,
 }
 
 impl TerrainBlocks {
@@ -103,8 +104,14 @@ impl TerrainBlocks {
             deepest: grounds.iter().map(|g| g.depth).max().unwrap_or(0),
             grounds,
             sea: planet.sea,
-            covers: features.iter().filter_map(|f| f.cover).collect(),
-            trees: grow.map(|grow| (grow.tree.log, grow.tree.leaves)).collect(),
+            covers: (features.iter())
+                .flat_map(|features| features.covers.iter().enumerate())
+                .map(|(nth, cover)| {
+                    let nth = (nth as u64).wrapping_mul(NTH_COVER_SALT);
+                    (cover.clone(), salt(cover.biome, COVER_SALT) ^ nth)
+                })
+                .collect(),
+            trees: grow.map(|grow| grow.tree.clone()).collect(),
         }
     }
 
@@ -115,21 +122,22 @@ impl TerrainBlocks {
 
     /// The block of a tree's part.
     fn tree_part(&self, kind: usize, part: Part) -> BlockState {
-        let (log, leaves) = self.trees[kind];
-        match part {
-            Part::Log => log,
-            Part::Leaves => leaves,
-        }
+        part.state(&self.trees[kind])
+    }
+
+    /// Whether `state` is any of the covers.
+    fn is_cover(&self, state: BlockState) -> bool {
+        self.covers.iter().any(|(cover, _)| cover.block == state)
     }
 
     /// Whether `state` is any tree's log.
     fn is_log(&self, state: BlockState) -> bool {
-        self.trees.iter().any(|&(log, _)| log == state)
+        self.trees.iter().any(|tree| tree.logs.contains(&state))
     }
 
     /// Whether `state` is any tree's leaves.
     fn is_leaves(&self, state: BlockState) -> bool {
-        self.trees.iter().any(|&(_, leaves)| leaves == state)
+        (self.trees.iter()).any(|tree| tree.leaf_states.contains(&state))
     }
 
     /// Which block wins where trees and the ground meet: a tree's part goes
@@ -138,7 +146,7 @@ impl TerrainBlocks {
     /// ground or the sea. Between two trees' parts of the same rank, the
     /// first tree's stays.
     fn rank(&self, state: BlockState) -> u8 {
-        if state.is_air() || self.covers.iter().any(|cover| cover.block == state) {
+        if state.is_air() || self.is_cover(state) {
             0
         } else if self.is_leaves(state) {
             1
@@ -198,6 +206,8 @@ const BIOME_FEATURES_SINCE: u32 = 5;
 /// Mixed into the seed for each biome's cover, so each rolls its own
 /// chance.
 const COVER_SALT: u64 = 0xC0BE_7A11_5A17_0001;
+/// And for each after the first of a planet's or a biome's covers.
+const NTH_COVER_SALT: u64 = 0xC0BE_7A11_5A17_0003;
 /// How many blocks under the sea a column and those next to it are for
 /// its caves under the sea's level to be carved, flooded.
 const FLOODED_UNDER: i32 = 3;
@@ -220,7 +230,7 @@ impl Terrain {
         let climate = || biomes.map(|biomes| Climate::new(seed, biomes));
         // The planet's features everywhere, then each biome's in it.
         let planet_features = Features {
-            cover: planet.cover,
+            covers: planet.covers.clone(),
             trees: planet.trees.clone(),
             structures: None,
             veins: planet.veins.clone(),
@@ -344,6 +354,19 @@ impl Terrain {
                 tree
             }));
         }
+        if trees.iter().any(|tree| tree.limbs.is_some()) {
+            // Rock formations stand clear of trunks, not of branches,
+            // which may be as far again as their trees are.
+            let reach = IVec2::splat(2 * defaria_core::content::MAX_TREE_REACH);
+            let rocks = self.rocks_reaching(min - reach, max + reach);
+            let sea = self.blocks.sea.level;
+            for tree in &mut trees {
+                tree.shed(|log| {
+                    log.y >= self.top(log.x, log.z).max(sea)
+                        && !rocks.iter().any(|rock| rock.blocks.contains(&log))
+                });
+            }
+        }
         trees
     }
 
@@ -447,8 +470,8 @@ impl Terrain {
         )
     }
 
-    /// The voxel at a world position, worked out on its own, trees,
-    /// veins and all.
+    /// The voxel at a world position, worked out on its own, trees, rock
+    /// formations, veins and all, but for structures and pools.
     #[cfg(any(test, feature = "test-support"))]
     pub fn voxel(&self, pos: IVec3) -> BlockState {
         let mut voxel = self.ground_voxel(pos);
@@ -458,11 +481,24 @@ impl Terrain {
                 voxel = veins.vein.block;
             }
         }
+        let reach = IVec2::splat(defaria_core::content::MAX_TREE_REACH);
+        let rocks = self.rocks_reaching(pos.xz() - reach, pos.xz() + reach);
+        if voxel != self.blocks.sea.fluid
+            && let Some(rock) = rocks.iter().rfind(|rock| rock.blocks.contains(&pos))
+        {
+            return self.outcrops.rocks()[rock.kind].rock.block;
+        }
         // Trees never go into the ground or the sea.
         if self.blocks.rank(voxel) == 3 {
             return voxel;
         }
         for tree in self.trees(pos.xz(), pos.xz()) {
+            if rocks
+                .iter()
+                .any(|rock| rock.covers(tree.root.x, tree.root.z))
+            {
+                continue;
+            }
             for &(at, part) in &tree.parts {
                 if at == pos
                     && let Some(state) = self.blocks.planted(tree.kind, part, voxel)
@@ -484,17 +520,30 @@ impl Terrain {
     fn make_ground(&self, column: IVec2) -> Ground {
         let size = CHUNK_SIZE as i32;
         let origin = column * size;
-        // A biome's own cover first, then the planet's: the first whose
-        // chance comes up, each by its own roll (the planet's as it
-        // always was).
+        // A biome's own covers first, then the planet's: on each kind of
+        // ground, the first standing on it whose chance comes up, each by
+        // its own roll.
         let cover = |x: i32, z: i32, biome: u8| {
             let covers = &self.blocks.covers;
-            let own = covers.iter().filter(|c| c.biome == Some(biome));
-            let planets = covers.iter().filter(|c| c.biome.is_none());
-            own.chain(planets).find_map(|c| {
-                let roll = hash(self.seed ^ salt(c.biome, COVER_SALT), x, z);
-                (roll % 1000 < c.per_thousand).then_some(c.block)
-            })
+            let own = covers.iter().filter(|(c, _)| c.biome == Some(biome));
+            let planets = covers.iter().filter(|(c, _)| c.biome.is_none());
+            let ground = self.blocks.ground_of(biome);
+            let mut found = Covers::default();
+            for (c, salt) in own.chain(planets) {
+                if hash(self.seed ^ salt, x, z) % 1000 >= c.per_thousand {
+                    continue;
+                }
+                for (on, found, allowed) in [
+                    (ground.top, &mut found.top, true),
+                    (ground.shore, &mut found.shore, !c.top_only),
+                    (ground.rock, &mut found.rock, !c.top_only),
+                ] {
+                    if allowed && found.is_none() && c.on.contains(&on) {
+                        *found = Some(c.block);
+                    }
+                }
+            }
+            found
         };
         let mut columns: Vec<Column> = match &self.density {
             Density::Land { shape, .. } => {
@@ -730,11 +779,16 @@ impl Terrain {
                     }
                 } else if y < sea {
                     blocks.sea.fluid
-                } else if y > sea
+                } else if !column.steep
                     && is_solid(y - 1)
                     && !carved(y - 1)
-                    && !column.bare(y, self.rock_line)
-                    && let Some(cover) = column.cover
+                    && let Some(cover) = if y >= self.rock_line {
+                        column.cover.rock
+                    } else if y > sea {
+                        column.cover.top
+                    } else {
+                        column.cover.shore
+                    }
                 {
                     cover
                 } else {
@@ -931,15 +985,26 @@ impl Terrain {
         // clear of them.
         self.put_rocks(&mut chunk, &plan, origin);
         for tree in &plan.trees {
+            let stem = tree.stem(&self.blocks.trees[tree.kind].id);
             for &(pos, part) in &tree.parts {
                 let local = pos - origin;
                 // Not into the sea, which is a voxel's fluid, in air.
                 if inside(pos.x, pos.z)
                     && (0..size).contains(&local.y)
                     && chunk.fluid_at(local).is_none()
-                    && let Some(state) = self.blocks.planted(tree.kind, part, chunk.at(local))
                 {
-                    chunk.set_at(local, state);
+                    let there = chunk.at(local);
+                    if let Some(state) = self.blocks.planted(tree.kind, part, there) {
+                        chunk.set_at(local, state);
+                        if part.is_log() {
+                            chunk.mark_log(local, &stem);
+                        } else {
+                            chunk.mark_tree(local, &stem);
+                        }
+                    } else if !part.is_log() && chunk.tree_parts_at(pos).any(|(_, log)| !log) {
+                        // Both crowns support the leaf that won this space.
+                        chunk.mark_tree(local, &stem);
+                    }
                 }
             }
         }
@@ -1223,14 +1288,23 @@ struct Column {
     band: Band,
     /// A cliff: bare rock, without soil.
     steep: bool,
-    /// The cover that grows on it, where it's the top, if any does.
-    cover: Option<BlockState>,
+    /// The covers on it, where nothing's over it.
+    cover: Covers,
     /// Its highest solid voxel is at `top - 1`, before caves.
     top: i32,
     /// Where caves may be carved in it, if the planet has them.
     caves: Option<ColumnCaves>,
     /// Which of the planet's biomes it is (0 without biomes).
     biome: u8,
+}
+
+/// What stands on a column, if anything, by which of its ground's blocks
+/// is its top.
+#[derive(Debug, Clone, Copy, Default)]
+struct Covers {
+    top: Option<BlockState>,
+    shore: Option<BlockState>,
+    rock: Option<BlockState>,
 }
 
 /// Where caves may be carved in a column.
@@ -1728,7 +1802,7 @@ mod tests {
     /// above it, not under its column's top: on ledges below the top and
     /// under overhangs too. The top (or the shore at the sea's edge), then
     /// `depth` of soil, then rock, and rock where it's bare; the cover only
-    /// on a grassy top. Each column by its biome's ground, where it has
+    /// on what it stands on. Each column by its biome's ground, where it has
     /// one.
     #[test]
     fn layers_go_by_depth_under_the_air_above() {
@@ -1771,12 +1845,11 @@ mod tests {
                     biomes.insert(column.biome);
                     let state = generated(&terrain)(pos);
                     if !solid(pos) {
-                        if blocks.covers.iter().any(|cover| cover.block == state) {
-                            assert_eq!(
-                                generated(&terrain)(pos - IVec3::Y),
-                                ground.top,
-                                "{id}: {pos}"
-                            );
+                        if blocks.is_cover(state) {
+                            let on = generated(&terrain)(pos - IVec3::Y);
+                            let stands = (blocks.covers.iter())
+                                .any(|(cover, _)| cover.block == state && cover.on.contains(&on));
+                            assert!(stands, "{id}: {pos} on {on:?}");
                         }
                         continue;
                     }
@@ -2612,6 +2685,61 @@ mod tests {
     /// A forest, with trees on hills and by ponds, east of the start.
     const FOREST: (IVec2, IVec2) = (IVec2::new(160, 48), IVec2::new(287, 143));
 
+    #[test]
+    fn a_tree_with_grass_leaves_does_not_claim_the_ground() {
+        let mut terrain = terrain();
+        let (kind, pos) = terrain
+            .trees(FOREST.0, FOREST.1)
+            .into_iter()
+            .find_map(|tree| {
+                tree.parts
+                    .into_iter()
+                    .find(|&(pos, part)| {
+                        part == Part::Leaves && terrain.ground_voxel(pos) == grass()
+                    })
+                    .map(|(pos, _)| (tree.kind, pos))
+            })
+            .unwrap();
+        terrain.blocks.trees[kind].leaves = grass();
+        terrain.blocks.trees[kind].leaf_states = vec![grass()];
+        let (coord, local) = ChunkCoord::split(pos);
+        let chunk = terrain.chunk(coord);
+        assert_eq!(chunk.at(local), grass());
+        assert_eq!(chunk.trees_at(local).count(), 0);
+    }
+
+    #[test]
+    fn a_generated_tree_keeps_its_origin_across_chunks() {
+        let terrain = terrain();
+        let mut chunks = HashMap::new();
+        let (mut split, mut single, mut shared) = (false, false, false);
+        for tree in terrain.trees(FOREST.0, FOREST.1) {
+            let owner = tree.stem(&terrain.blocks.trees[tree.kind].id);
+            for (pos, part) in tree.parts {
+                let (coord, local) = ChunkCoord::split(pos);
+                let chunk = chunks.entry(coord).or_insert_with(|| terrain.chunk(coord));
+                if part == Part::Leaves && !terrain.blocks.is_leaves(chunk.at(local)) {
+                    continue; // A trunk or the ground won this space.
+                }
+                assert!(
+                    chunk.trees_at(local).any(|stem| *stem == owner),
+                    "{pos} of {owner:?}"
+                );
+                if part == Part::Log {
+                    split |= coord != ChunkCoord::split(owner.root).0;
+                } else if chunk.trees_at(local).count() == 1 {
+                    single = true;
+                } else {
+                    shared = true;
+                }
+            }
+        }
+        assert!(
+            split && single && shared,
+            "split {split}, single {single}, shared {shared}"
+        );
+    }
+
     /// Trees split across chunk borders are whole, and each chunk works out
     /// its share alone: every voxel of every tree, generated chunk by chunk,
     /// is exactly what that voxel is worked out on its own (from the trees
@@ -2625,7 +2753,7 @@ mod tests {
         let (mut split, mut own_leaves, mut leaves_by_ground, mut on_tufts) = (0, 0, 0, 0);
         for tree in &trees {
             let root = terrain.column_at(tree.root.x, tree.root.z);
-            on_tufts += root.cover.is_some() as u32;
+            on_tufts += root.cover.top.is_some() as u32;
             let chunks: HashSet<_> = tree
                 .parts
                 .iter()
@@ -2660,6 +2788,99 @@ mod tests {
             leaves_by_ground > 0 && on_tufts > 0,
             "{leaves_by_ground} leaves meet the ground, {on_tufts} trunks stand on tufts"
         );
+    }
+
+    /// Shaped trees (bent, branching, turned each way) are the same tree
+    /// in every chunk they reach, whichever is generated first, and each
+    /// chunk knows which of its blocks are whose logs.
+    #[test]
+    fn shaped_trees_are_whole_whatever_order_chunks_come_in() {
+        let terrain = showcase("fixture:trees");
+        let (min, max) = (IVec2::splat(-96), IVec2::splat(95));
+        let trees = terrain.trees(min, max);
+        let coords: HashSet<ChunkCoord> = (trees.iter())
+            .flat_map(|tree| tree.parts.iter().map(|(pos, _)| ChunkCoord::split(*pos).0))
+            .collect();
+        let mut coords: Vec<ChunkCoord> = coords.into_iter().collect();
+        coords.sort_by_key(|coord| coord.0.to_array());
+        let make = |terrain: &Terrain, coords: &[ChunkCoord]| -> HashMap<ChunkCoord, Chunk> {
+            (coords.iter().map(|&coord| (coord, terrain.chunk(coord)))).collect()
+        };
+        let chunks = make(&terrain, &coords);
+        // Backwards, on several threads, with nothing worked out before,
+        // by the terrain or the trees' scripts.
+        coords.reverse();
+        let content = content::Content::load(content::TEST_MODS_DIR);
+        let planet = content.planets.iter().find(|p| p.id == "fixture:trees");
+        let other = Terrain::new(TerrainSettings::default().seed, planet.unwrap());
+        let (make, other) = (&make, &other);
+        let again: HashMap<ChunkCoord, Chunk> = std::thread::scope(|scope| {
+            let parts: Vec<_> = (coords.chunks(coords.len().div_ceil(4)))
+                .map(|part| scope.spawn(move || make(other, part)))
+                .collect();
+            (parts.into_iter())
+                .flat_map(|part| part.join().unwrap())
+                .collect()
+        });
+        assert!(chunks == again);
+
+        let (mut split, mut lying, mut branches, mut short) = (0, 0, 0, 0);
+        let mut ways = HashSet::new();
+        for tree in &trees {
+            let owner = tree.stem(&terrain.blocks.trees[tree.kind].id);
+            assert!(owner.is_shaped());
+            // Its blocks that are there, and are its own.
+            let part_of = |pos: IVec3| {
+                let chunk = &chunks[&ChunkCoord::split(pos).0];
+                let mut parts = chunk.tree_parts_at(pos);
+                parts.find(|(stem, _)| **stem == owner).map(|(_, log)| log)
+            };
+            if part_of(tree.root).is_none() {
+                continue; // A rock formation is there.
+            }
+            let (logs, held): (Vec<IVec3>, Vec<IVec3>) = (tree.parts.iter())
+                .map(|&(pos, _)| pos)
+                .filter(|&pos| part_of(pos).is_some())
+                .partition(|&pos| part_of(pos) == Some(true));
+            let drawn = tree.parts.iter().filter(|(_, part)| part.is_log()).count();
+            short += u32::from(logs.len() < drawn);
+            for leaf in held {
+                let near = |log: &IVec3| content::apart(*log, leaf) <= owner.hold.into();
+                assert!(logs.iter().any(near), "{leaf} of {owner:?} would fall");
+            }
+            let mut across = HashSet::new();
+            for &(pos, part) in &tree.parts {
+                let (coord, local) = ChunkCoord::split(pos);
+                across.insert(coord);
+                let chunk = &chunks[&coord];
+                assert_eq!(chunk.at(local), terrain.voxel(pos), "{pos} of {owner:?}");
+                let mine = (chunk.tree_parts_at(pos)).find(|(stem, _)| **stem == owner);
+                if let Some((_, log)) = mine {
+                    assert_eq!(log, part.is_log(), "{pos} of {owner:?}");
+                    if log {
+                        assert_eq!(chunk.at(local), terrain.blocks.tree_part(tree.kind, part));
+                        let offset = pos - tree.root;
+                        branches += u32::from(offset.xz() != IVec2::ZERO);
+                        lying += u32::from(chunk.at(local) != terrain.blocks.trees[0].log);
+                        if tree.kind == 0 && offset.y == 3 {
+                            ways.insert(offset.xz());
+                        }
+                    }
+                }
+            }
+            split += u32::from(across.len() > 2);
+        }
+        assert!(
+            split >= 10,
+            "{split} of {} trees cross borders",
+            trees.len()
+        );
+        assert!(branches > 200 && lying > 100, "{branches} {lying}");
+        assert!(short > 0, "no tree has a branch in a slope");
+        // Both kinds: a structure's shape, and a script's.
+        assert!((0..2).all(|kind| trees.iter().filter(|tree| tree.kind == kind).count() > 5));
+        // Two of the structure's logs are 3 up, each on every side of the trunk.
+        assert_eq!(ways.len(), 8);
     }
 
     /// Trees grow only on grass: never on sand (at or under the water's
@@ -2898,12 +3119,53 @@ mod tests {
         );
     }
 
+    /// A planet's covers each roll their own chance, on the ground each
+    /// stands on: a second leaves the first where it was, and one that
+    /// stands on anything is on the shore and bare rock too.
+    #[test]
+    fn covers_grow_on_what_they_stand_on() {
+        let mut planet = planet().clone();
+        let ground = planet.ground;
+        planet.covers.push(Cover {
+            block: block("mushroom"),
+            on: vec![ground.top, ground.shore, ground.rock],
+            top_only: false,
+            per_thousand: 100,
+            biome: None,
+        });
+        let seed = TerrainSettings::default().seed;
+        let (one, two) = (terrain(), Terrain::new(seed, &planet));
+        // One for the top alone leaves the rest be, though it could stand
+        // there (as on a planet where another biome's top is this shore).
+        planet.covers.last_mut().unwrap().top_only = true;
+        let tops = Terrain::new(seed, &planet);
+        let mut mushrooms = [0; 3];
+        for (x, z) in (0..200).flat_map(|x| (0..200).map(move |z| (x * 13, z * 13))) {
+            let column = two.column_at(x, z);
+            let pos = IVec3::new(x, column.top, z);
+            let (was, is) = (one.ground_voxel(pos), two.ground_voxel(pos));
+            if is == was {
+                continue;
+            }
+            assert_eq!((was, is), (BlockState::AIR, block("mushroom")), "{pos}");
+            assert!(!column.steep, "{pos}");
+            let under = two.ground_voxel(pos - IVec3::Y);
+            let on = [ground.top, ground.shore, ground.rock];
+            mushrooms[on.iter().position(|&on| on == under).unwrap()] += 1;
+            let on_top = tops.ground_voxel(pos) == block("mushroom");
+            assert_eq!(on_top, under == ground.top, "{pos}");
+        }
+        // About a tenth of the columns that are neither sea, cliff nor tuft.
+        assert!((2000..3000).contains(&mushrooms[0]), "{mushrooms:?}");
+        assert!(mushrooms[1] > 5 && mushrooms[2] > 5, "{mushrooms:?}");
+    }
+
     /// A planet without trees, cover or a calm middle generates, with
     /// none of them; and one whose trees no pick reaches grows none.
     #[test]
     fn a_planet_can_leave_out_trees_cover_and_calm() {
         let mut planet = planet().clone();
-        planet.cover = None;
+        planet.covers.clear();
         planet.shape.land_mut().unwrap().calm = None;
         let mut picky = planet.clone();
         planet.trees = None;

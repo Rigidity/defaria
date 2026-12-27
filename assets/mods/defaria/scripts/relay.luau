@@ -5,6 +5,6 @@ function on_use(relay, player)
         player:complete("defaria:uplink", "read")
         player:tell("Relay Nine online. Open the journal (L) for the return signal.")
     else
-        player:tell("Relay Nine offline. Wire any side to the back of a fuelled generator. Shift-click to attach wire.")
+        player:tell("Relay Nine offline. Wire any side to a fuelled generator. Shift-click to attach wire.")
     end
 end

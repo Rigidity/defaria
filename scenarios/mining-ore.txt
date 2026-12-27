@@ -1,0 +1,38 @@
+# Mine iron in survival and place the same block back on the floor.
+# Run: cargo headless scenarios/mining-ore.txt
+camera 48.5 82.56 47.5 0 -20
+settle
+fill 42 80 40 54 80 52 stone
+fill 42 81 40 54 87 52 air
+fill 48 81 44 48 81 44 stone[ore=iron]
+give pickaxe[head=stone] 1
+hotbar 1 pickaxe[head=stone]
+hotbar 2 stone[ore=iron]
+wait 5
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+hold Digit1 1
+wait 30
+hold MouseLeft 50
+wait 8
+hold Digit2 1
+wait 8
+inspect Inventory
+screenshot target/scenarios/mining-ore/mined.png
+wait 1
+camera 48.5 82.56 47.5 0 -27.5
+wait 3
+hold MouseRight 1
+wait 10
+screenshot target/scenarios/mining-ore/placed.png
+wait 1
+# Mine the block again and inspect the newly learned hand recipe.
+hold Digit1 1
+wait 3
+hold MouseLeft 50
+wait 8
+hold KeyE 1
+wait 8
+inspect RecipeEntry
+screenshot target/scenarios/mining-ore/recipes.png

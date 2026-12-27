@@ -1,0 +1,9 @@
+{
+  "source": "drafts/terrain/home-root-soil_1.png",
+  "layers": {
+    "dirt": {
+      "key": "l",
+      "levels": [1, 7]
+    }
+  }
+}

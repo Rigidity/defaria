@@ -1,0 +1,71 @@
+# The Settings screen, from the pause menu: its groups, the volume turned
+# down and back again with the button that resets a group, and the interface
+# made smaller. Escape goes back to the pause menu.
+# Run: cargo headless scenarios/settings.txt
+wait 5
+hold MouseLeft 1                   # lock the cursor, playing
+wait 1
+hold Escape 1                      # the pause menu
+wait 3
+cursor 100 259                     # Settings
+wait 2
+hold MouseLeft 1
+wait 3
+cursor 660 146                     # a setting, which is explained
+wait 2
+screenshot target/scenarios/settings/0-video.png
+wait 1
+cursor 330 182                     # Sound
+wait 2
+hold MouseLeft 1
+wait 3
+cursor 910 142                     # the volume's knob
+wait 2
+press MouseLeft                    # dragged left
+wait 1
+cursor 860 142
+wait 1
+cursor 820 142
+wait 2
+release MouseLeft
+wait 2
+screenshot target/scenarios/settings/1-sound.png
+wait 1
+cursor 290 596                     # Reset these
+wait 2
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/settings/2-reset.png
+wait 1
+cursor 330 224                     # Controls
+wait 2
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/settings/3-controls.png
+wait 1
+cursor 330 266                     # Interface
+wait 2
+hold MouseLeft 1
+wait 3
+cursor 926 144                     # Medium
+wait 2
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/settings/4-interface.png
+wait 1
+cursor 330 308                     # Accessibility
+wait 2
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/settings/5-accessibility.png
+wait 1
+cursor 330 350                     # Debugging
+wait 2
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/settings/6-debugging.png
+inspect PlayerSettings
+wait 1
+hold Escape 1
+wait 3
+screenshot target/scenarios/settings/7-back.png

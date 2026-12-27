@@ -1,0 +1,9 @@
+// A worn drill mended by hand with two ingots of its bit's metal: half its
+// durability back.
+{
+  tags: ["hand"],
+  materials: { metal: "#metal" },
+  inputs: [{ item: "ingot", when: { metal: "{metal}" }, count: 2 }],
+  repair: { item: "drill", when: { bit: "{metal}" }, share: 0.5 },
+  time: 1,
+}

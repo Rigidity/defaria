@@ -87,6 +87,13 @@ pub(super) fn bake_fluid(
             def.evaporation
         ));
     }
+    if let Some(temperature) = def.temperature
+        && !(temperature.is_finite() && temperature >= 0.0)
+    {
+        return Err(format!(
+            "fluid `temperature` is {temperature}; it must be at least 0 (kelvin)"
+        ));
+    }
     let ripple = units("ripple", def.ripple)?;
     if ripple < MIN_RIPPLE {
         return Err(format!(
@@ -107,6 +114,7 @@ pub(super) fn bake_fluid(
         view_color: color.into(),
         view_distance: def.view.distance,
         evaporation: def.evaporation,
+        temperature: def.temperature,
         sound: (def.sound.as_ref())
             .map(|sound| sound_ref("fluid.sound", sound, namespace, content))
             .transpose()?,

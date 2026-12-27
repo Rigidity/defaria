@@ -4,7 +4,7 @@
 //! ([`Action::default_binding`]), so a change to a default reaches every
 //! player who hasn't chosen otherwise.
 //!
-//! Function keys are never bound: they're for developer tools; nor are
+//! Function keys are never bound, as the game never uses them; nor are
 //! Enter (the chat line and text fields take it) or a key with no name,
 //! which couldn't be saved ([`Binding::refusal`]). Escape and the UI's
 //! own keys (Shift-click, the wheel) aren't actions; they're the UI's.
@@ -46,6 +46,9 @@ pub enum Action {
     RecipeBook,
     Quests,
     Journal,
+    Map,
+    /// Mark where the player is on the map.
+    Waypoint,
     Chat,
     /// Open the chat line with a `/` typed, for a command.
     Command,
@@ -73,7 +76,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, in the order the Controls screen lists them.
-    pub const ALL: [Action; 28] = [
+    pub const ALL: [Action; 30] = [
         Action::Forward,
         Action::Back,
         Action::Left,
@@ -89,6 +92,8 @@ impl Action {
         Action::RecipeBook,
         Action::Quests,
         Action::Journal,
+        Action::Map,
+        Action::Waypoint,
         Action::Chat,
         Action::Command,
         Action::GameMode,
@@ -135,6 +140,8 @@ impl Action {
             Action::RecipeBook => "Recipe book",
             Action::Quests => "Quests",
             Action::Journal => "Journal",
+            Action::Map => "Map",
+            Action::Waypoint => "Mark a waypoint",
             Action::Chat => "Chat",
             Action::Command => "Command",
             Action::GameMode => "Creative/survival",
@@ -170,6 +177,8 @@ impl Action {
             Action::RecipeBook => Key(KeyCode::KeyR),
             Action::Quests => Key(KeyCode::KeyJ),
             Action::Journal => Key(KeyCode::KeyL),
+            Action::Map => Key(KeyCode::KeyM),
+            Action::Waypoint => Key(KeyCode::KeyP),
             Action::Chat => Key(KeyCode::KeyT),
             // Whichever key types a slash on the player's layout.
             Action::Command => Typed('/'),
@@ -248,8 +257,8 @@ impl Binding {
         self.refusal()
     }
 
-    /// Why it can't be bound, if it can't: a function key (F1 and up)
-    /// is for developer tools; Enter is the chat line's and text
+    /// Why it can't be bound, if it can't: the game never uses function
+    /// keys (F1 and up); Enter is the chat line's and text
     /// fields'; a key with no name couldn't be saved.
     pub fn refusal(self) -> Option<&'static str> {
         match self {
@@ -257,13 +266,13 @@ impl Binding {
                 Some("Enter is for the chat line and text fields.")
             }
             Binding::Key(KeyCode::Unidentified(_)) => Some("That key has no name to save."),
-            _ if self.is_function_key() => Some("Function keys are for developer tools."),
+            _ if self.is_function_key() => Some("The game doesn't use function keys."),
             _ => None,
         }
     }
 
-    /// Whether it's a function key (F1 and up), which gameplay never
-    /// binds: they're for developer tools.
+    /// Whether it's a function key (F1 and up), which the game never
+    /// uses.
     pub fn is_function_key(self) -> bool {
         let Binding::Key(key) = self else {
             return false;

@@ -71,9 +71,9 @@ pub(super) fn fill(text: &str, values: &[(String, String)]) -> Result<String, St
     })
 }
 
-/// Fills `{property}` in a name: a material's name, nothing for `none`, or
-/// the plain value. Spaces left doubled or at the ends by an empty value
-/// are taken out.
+/// Fills `{property}` in a name: a material's or fluid's name, nothing for
+/// `none`, or the plain value. Spaces left doubled or at the ends by an
+/// empty value are taken out.
 pub(super) fn fill_name(
     text: &str,
     properties: &[Property],
@@ -83,7 +83,9 @@ pub(super) fn fill_name(
     let name = fill_with(text, |name| {
         let p = properties.iter().position(|prop| prop.name == name)?;
         let value = &properties[p].values[index[p]];
-        Some(if !properties[p].materials {
+        Some(if properties[p].fluids {
+            content.fluids[value].name.clone()
+        } else if !properties[p].materials {
             value.clone()
         } else if value == NONE {
             String::new()
@@ -103,6 +105,12 @@ pub fn title_case(id: &str) -> String {
         .next()
         .map(|first| first.to_uppercase().chain(chars).collect())
         .unwrap_or_default()
+}
+
+/// `noun`, in lower case, after `a` or `an`: "an axe".
+pub fn with_article(noun: &str) -> String {
+    let vowel = noun.starts_with(['a', 'e', 'i', 'o', 'u']);
+    format!("{} {noun}", if vowel { "an" } else { "a" })
 }
 
 /// Names the state an error is about, if the block has properties.
@@ -137,6 +145,12 @@ mod tests {
         )]);
         let block = content.block("test:x").unwrap();
         assert_eq!(content.state(block.default_state()).name, "Rock");
+    }
+
+    #[test]
+    fn nouns_take_their_article() {
+        assert_eq!(with_article("gravestone"), "a gravestone");
+        assert_eq!(with_article("axe"), "an axe");
     }
 
     #[test]

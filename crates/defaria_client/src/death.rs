@@ -10,9 +10,13 @@ use bevy::{
 };
 
 use crate::{
+    frame::panel,
     net::{FromServer, ToServer},
     session::GameState,
-    ui::{UiScreen, UiTheme, button, screen::StaysOnEscape},
+    ui::{
+        Prominent, UiScreen, UiTheme, button,
+        screen::{CloseScreens, StaysOnEscape},
+    },
 };
 use defaria_core::net::{ClientMessage, ServerMessage};
 
@@ -21,7 +25,7 @@ pub struct DeathPlugin;
 impl Plugin for DeathPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<DeathScreen>()
-            .add_systems(Update, open_death_screen);
+            .add_systems(Update, open_death_screen.in_set(CloseScreens));
     }
 }
 
@@ -80,40 +84,23 @@ pub fn spawn_death_screen(commands: &mut Commands, theme: &UiTheme, how: &str) {
             GlobalZIndex(1),
         ))
         .with_children(|root| {
-            root.spawn((
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Stretch,
-                    padding: UiRect::all(px(theme.panel_padding)),
-                    border: UiRect::all(px(1)),
-                    row_gap: px(10),
-                    min_width: px(260),
-                    ..default()
-                },
-                BackgroundColor(theme.panel),
-                BorderColor::all(theme.panel_border),
-            ))
-            .with_children(|panel| {
-                let centred = || Node {
-                    align_self: AlignSelf::Center,
-                    ..default()
-                };
-                panel.spawn((
-                    Text::new("You died"),
-                    theme.title_font(),
-                    TextColor(theme.text),
-                    centred(),
-                ));
+            panel(root, theme, "You died", auto(), |panel| {
                 panel.spawn((
                     Text::new(how),
                     theme.text_font(),
                     TextColor(theme.text_dim),
-                    centred(),
+                    TextLayout::justify(Justify::Center),
+                    Node {
+                        align_self: AlignSelf::Center,
+                        margin: UiRect::vertical(px(8)),
+                        ..default()
+                    },
                 ));
                 panel
                     .spawn((
                         Name::new("Respawn"),
                         RespawnButton,
+                        Prominent,
                         button(theme, "Respawn"),
                     ))
                     .observe(respawn);

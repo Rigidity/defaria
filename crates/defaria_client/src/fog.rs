@@ -105,7 +105,13 @@ impl Plugin for FogPlugin {
             PostUpdate,
             // After transforms propagate, so the fog is measured from
             // where the camera is this frame.
-            (follow_the_drawn_world, apply_fog)
+            // The view distance changes in `Update`: what may go is
+            // forgotten before the fog's next worked out.
+            (
+                forget_what_may_go.run_if(resource_exists_and_changed::<StreamingSettings>),
+                follow_the_drawn_world,
+                apply_fog,
+            )
                 .chain()
                 .in_set(FogSystems)
                 .after(TransformSystems::Propagate),
@@ -229,6 +235,9 @@ impl FogShape {
 pub struct ChunkFog {
     /// Its full size.
     pub shape: FogShape,
+    /// The full size it's easing to, going underground or out again and
+    /// as the box there widens: [`Self::shape`], once it's there.
+    pub shape_target: FogShape,
     /// How big it is now, as a fraction of [`Self::shape`].
     pub scale: f32,
     /// How big it's heading for: as far as the world is drawn.
@@ -249,8 +258,10 @@ pub struct ChunkFog {
 impl Default for ChunkFog {
     /// As close as it gets: nothing's drawn yet.
     fn default() -> Self {
+        let shape = FogShape::new(&StreamingSettings::default());
         Self {
-            shape: FogShape::new(&StreamingSettings::default()),
+            shape,
+            shape_target: shape,
             scale: MIN_SCALE,
             target: MIN_SCALE,
             under: 0.0,
@@ -261,10 +272,11 @@ impl Default for ChunkFog {
 }
 
 impl ChunkFog {
-    /// Whether the fog has reached the edge of the drawn world, and that
-    /// edge isn't right at the camera (nothing drawn, or not known yet).
+    /// Whether the fog has reached the edge of the drawn world, its shape
+    /// done easing too, and that edge isn't right at the camera (nothing
+    /// drawn, or not known yet).
     pub fn settled(&self) -> bool {
-        self.scale == self.target && self.target > MIN_SCALE
+        self.scale == self.target && self.shape == self.shape_target && self.target > MIN_SCALE
     }
 
     /// Moves the fog toward `target` over `seconds`: in at once, so what
@@ -298,6 +310,10 @@ pub struct LoadedLand {
     /// jumped (moved further than the next chunk): once it has, the fog
     /// opens out to it, and new tiles at its far edge come inside the fog.
     pub far: bool,
+    /// The view distance the player's just changed to, until the server
+    /// says something of it: what it says of another till then was said
+    /// before it heard, and its distant land may be going.
+    awaited: Option<i32>,
 }
 
 /// Every chunk column nearer than `radius` chunks to chunk `around`'s has
@@ -357,6 +373,27 @@ impl LoadedAround {
 }
 
 impl LoadedLand {
+    /// Trusts what's been heard no further out than the land's now loaded,
+    /// `surface` chunks: what was beyond may go, though the player stays
+    /// where it is, and a wider range's distant land is still to come.
+    pub fn limit(&mut self, surface: i32) {
+        for word in [&mut self.now, &mut self.before].into_iter().flatten() {
+            let most = most_loaded(surface, word.box_radius);
+            word.radius = word.radius.min(most);
+            word.land = word.land.min(most);
+        }
+        self.far = false;
+        self.awaited = Some(surface);
+    }
+
+    /// Whether a word said with the land loaded out to `surface` chunks
+    /// may be taken for the distant land: not one from before the server
+    /// heard of the view distance the player's changed to.
+    fn trusts_far(&mut self, surface: i32) -> bool {
+        self.awaited.take_if(|awaited| *awaited == surface);
+        self.awaited.is_none()
+    }
+
     /// Takes in the server's word.
     pub fn hear(&mut self, around: IVec3, radius: f32, land: f32, box_radius: i32, far: bool) {
         let mut heard = LoadedAround {
@@ -475,18 +512,49 @@ pub fn undrawn_reach(
         .fold(1.0, f32::min)
 }
 
-/// Takes in what the server says is loaded around the player.
-fn hear_what_is_loaded(mut messages: MessageReader<FromServer>, mut loaded: ResMut<LoadedLand>) {
+/// The most the server says of what's loaded with the land out to `surface`
+/// chunks and a box of `box_radius`: every column nearer than one more.
+fn most_loaded(surface: i32, box_radius: i32) -> f32 {
+    surface.max(box_radius) as f32 + 1.0
+}
+
+/// The player had the land loaded further out or less far while playing
+/// ([`LoadedLand::limit`]). With nothing heard yet, there's nothing to
+/// forget: a world just joined, whose server may have a distance of its own.
+fn forget_what_may_go(
+    settings: Res<StreamingSettings>,
+    mut last: Local<Option<i32>>,
+    mut loaded: ResMut<LoadedLand>,
+) {
+    let was = last.replace(settings.surface);
+    if was.is_some_and(|was| was != settings.surface) && loaded.now.is_some() {
+        loaded.limit(settings.surface);
+    }
+}
+
+/// Takes in what the server says is loaded around the player. What it said
+/// of a wider range than the player's just chosen, on its way since, goes
+/// for no more than the new one's.
+fn hear_what_is_loaded(
+    mut messages: MessageReader<FromServer>,
+    settings: Option<Res<StreamingSettings>>,
+    mut loaded: ResMut<LoadedLand>,
+) {
     for FromServer(message) in messages.read() {
         if let ServerMessage::Loaded {
             around,
             radius,
             land,
             box_radius,
+            surface,
             far,
         } = *message
         {
-            loaded.hear(around, radius, land, box_radius, far);
+            let most = settings.as_ref().map_or(f32::INFINITY, |settings| {
+                most_loaded(settings.surface, box_radius)
+            });
+            let far = loaded.trusts_far(surface) && far;
+            loaded.hear(around, radius.min(most), land.min(most), box_radius, far);
         }
     }
 }
@@ -522,10 +590,6 @@ fn follow_the_drawn_world(
         true => 1.0,
         false => 0.0,
     };
-    fog.under += (under - fog.under) * (1.0 - (-time.delta_secs() / UNDER_SECONDS).exp());
-    if (fog.under - under).abs() < SNAP {
-        fog.under = under;
-    }
     let camera = camera.translation();
     // As far as the distant land the server sends, if any.
     let settings = &StreamingSettings {
@@ -542,6 +606,18 @@ fn follow_the_drawn_world(
         && settings.far > 0
         && settings.surface > 0
         && (fog.far || far_unmeshed.is_empty());
+    // Closing from distant land, the last fraction of the horizon
+    // can still be more than a chunk. Keep the snap as small in blocks
+    // as it is without distant land. Opening ends out at the horizon.
+    let snap = if far && under == 1.0 {
+        SNAP * settings.surface as f32 / settings.far_radius() as f32
+    } else {
+        SNAP
+    };
+    fog.under += (under - fog.under) * (1.0 - (-time.delta_secs() / UNDER_SECONDS).exp());
+    if (fog.under - under).abs() < snap {
+        fog.under = under;
+    }
     let open = match far {
         true => FogShape::new(settings),
         false => FogShape::new(&StreamingSettings {
@@ -561,18 +637,19 @@ fn follow_the_drawn_world(
             fog.boxed = boxed;
         }
     }
-    let closed = match settings.surface {
+    let closed = |boxed: f32| match settings.surface {
         // No land: the box is all there is, open or not.
         0 => FogShape::new(settings),
-        _ => FogShape::underground(settings, fog.boxed),
+        _ => FogShape::underground(settings, boxed),
     };
-    let shape = FogShape::between(open, closed, fog.under);
+    let shape = FogShape::between(open, closed(fog.boxed), fog.under);
     if fog.far != far {
         // Where it ends stays put as the shape switches.
         fog.scale = (fog.scale * fog.shape.sideways / shape.sideways).min(1.0);
         fog.far = far;
     }
     fog.shape = shape;
+    fog.shape_target = FogShape::between(open, closed(boxed), under);
     let eyes = ChunkCoord::split(camera.floor().as_ivec3()).0;
     let reach = if far {
         1.0
@@ -1060,18 +1137,78 @@ mod tests {
         assert_eq!(fog.shape, closed);
         let (color, ..) = view_fog(&app, view);
         assert_eq!(color.to_linear().red, 0.0);
+        // The box widens: the fog, already open to all of it, opens out to
+        // the wider one smoothly, and only then has it settled.
+        assert!(fog.settled());
+        let narrow = *app.world().resource::<LoadedLand>();
+        let mut wide = narrow;
+        wide.hear(IVec3::ZERO, 11.0, 11.0, 8, true);
+        app.insert_resource(wide);
+        app.update();
+        let fog = *app.world().resource::<ChunkFog>();
+        assert_eq!((fog.scale, fog.target), (1.0, 1.0));
+        assert!(fog.shape.sideways > closed.sideways && !fog.settled());
+        for _ in 0..300 {
+            app.update();
+        }
+        let fog = *app.world().resource::<ChunkFog>();
+        assert_eq!(fog.shape, FogShape::underground(&settings, 8.0));
+        assert!(fog.settled());
+        app.insert_resource(narrow);
+        app.update();
         // Halfway out, between the two; then open.
         light(15, &mut app);
         app.update();
         let fog = *app.world().resource::<ChunkFog>();
         assert!(fog.under > 0.0 && fog.under < 1.0, "{}", fog.under);
         assert!(fog.shape.sideways > closed.sideways && fog.shape.sideways < open.sideways);
+        assert!(!fog.settled());
         for _ in 0..300 {
             app.update();
         }
         let fog = *app.world().resource::<ChunkFog>();
         assert_eq!((fog.under, fog.shape), (0.0, open));
         assert_eq!(view_fog(&app, view).0, Color::srgb(0.1, 0.2, 0.3));
+    }
+
+    /// The tail of the dive through a mountain in noclip-flight.txt.
+    /// At level five the final 0.2% used to hide more than a chunk
+    /// in one frame, while the preceding steps were about one block.
+    #[test]
+    fn closing_from_distant_land_doesnt_snap_a_chunk_out_of_view() {
+        let settings = StreamingSettings {
+            far: defaria_core::far::MAX_LEVELS,
+            ..default()
+        };
+        let (mut app, _) = fog_app(settings.clone());
+        app.insert_resource(FarLevels(settings.far));
+        let mut loaded = LoadedLand::default();
+        loaded.hear(IVec3::ZERO, 25.0, 25.0, settings.underground, true);
+        app.insert_resource(loaded);
+        let dark = ChunkLight::uniform(Light::DARK);
+        insert_chunk(&mut app, IVec3::ZERO, (Meshed, dark));
+        app.update();
+        let boxed = settings.underground as f32;
+        let closed = FogShape::underground(&settings, boxed);
+        let mut fog = app.world_mut().resource_mut::<ChunkFog>();
+        fog.boxed = boxed;
+        fog.far = true;
+        fog.scale = 1.0;
+        fog.under = 1.0 - 1.1 * SNAP;
+        let mut previous = FogShape::between(FogShape::new(&settings), closed, fog.under).sideways;
+        for _ in 0..150 {
+            app.update();
+            let fog = app.world().resource::<ChunkFog>();
+            let radius = fog.shape.sideways * fog.scale;
+            assert!(
+                (0.0..2.0).contains(&(previous - radius)),
+                "{previous} to {radius}"
+            );
+            previous = radius;
+        }
+        let fog = app.world().resource::<ChunkFog>();
+        assert_eq!((fog.under, fog.shape), (1.0, closed));
+        assert!(fog.settled());
     }
 
     /// Deep in the sea, which dims the sky light, the eyes are still under
@@ -1145,6 +1282,7 @@ mod tests {
         let shape = FogShape::new(&settings());
         let at = |scale: f32| ChunkFog {
             shape,
+            shape_target: shape,
             scale,
             target: scale,
             under: 0.0,
@@ -1450,6 +1588,77 @@ mod tests {
         let fog = *app.world().resource::<ChunkFog>();
         assert_eq!(fog.scale, 1.0);
         assert_eq!(fog.shape, FogShape::new(&settings));
+    }
+
+    /// Having less land loaded while standing still, what's beyond isn't
+    /// trusted to be there when there's to be more again, till the server
+    /// says it's come back; nor is the distant land.
+    #[test]
+    fn another_view_distance_trusts_only_what_stays() {
+        let mut app = App::new();
+        app.add_message::<FromServer>()
+            .init_resource::<LoadedLand>()
+            .insert_resource(StreamingSettings {
+                surface: 24,
+                ..settings()
+            })
+            .add_systems(
+                Update,
+                (
+                    forget_what_may_go.run_if(resource_exists_and_changed::<StreamingSettings>),
+                    hear_what_is_loaded,
+                )
+                    .chain(),
+            );
+        // With the land loaded out to `surface`, all of it there.
+        let say = |app: &mut App, surface: i32| {
+            let land = surface as f32 + 1.0;
+            app.world_mut()
+                .write_message(FromServer(ServerMessage::Loaded {
+                    around: IVec3::ZERO,
+                    radius: land,
+                    land,
+                    box_radius: 4,
+                    surface,
+                    far: true,
+                }));
+            app.update();
+        };
+        let land = |app: &App| {
+            let loaded = app.world().resource::<LoadedLand>();
+            (loaded.now.unwrap().land, loaded.far)
+        };
+        let show = |app: &mut App, surface: i32| {
+            app.world_mut().resource_mut::<StreamingSettings>().surface = surface;
+            app.update();
+        };
+        say(&mut app, 24);
+        assert_eq!(land(&app), (25.0, true));
+        show(&mut app, 6);
+        assert_eq!(land(&app), (7.0, false));
+        // Said before the server heard.
+        say(&mut app, 24);
+        assert_eq!(land(&app), (7.0, false));
+        say(&mut app, 6);
+        assert_eq!(land(&app), (7.0, true));
+        show(&mut app, 24);
+        assert_eq!(land(&app), (7.0, false), "it's still to load again");
+        say(&mut app, 6);
+        assert_eq!(land(&app), (7.0, false), "nor has the distant land come");
+        say(&mut app, 24);
+        assert_eq!(land(&app), (25.0, true));
+        // In a new world, nothing's been said yet, so the first word goes,
+        // though its server loads less.
+        *app.world_mut().resource_mut::<LoadedLand>() = default();
+        show(&mut app, 32);
+        say(&mut app, 24);
+        assert_eq!(land(&app), (25.0, true));
+        // Another setting changes nothing.
+        app.world_mut()
+            .resource_mut::<StreamingSettings>()
+            .simulation = 3;
+        app.update();
+        assert_eq!(land(&app), (25.0, true));
     }
 
     /// The fog reaches as far as the distant land the server sends, and

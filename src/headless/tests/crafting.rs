@@ -1,11 +1,17 @@
 //! Crafting from the inventory screen in survival, through the whole game:
-//! clicking a recipe queues it on the server, which makes its missing
-//! ingredients first and the item after, and clicking the queue cancels.
+//! clicking a recipe picks it, and its button queues it on the server,
+//! which makes its missing ingredients first and the item after; clicking
+//! the queue cancels.
 
 use bevy::{prelude::*, ui::UiGlobalTransform};
-use defaria_client::inventory_screen::crafting::{CraftQueue, QueueSlot, RecipeEntry};
+use defaria_client::inventory_screen::{
+    crafting::{CraftQueue, QueueSlot, RecipeEntry, ShowButton, ShowRecipes},
+    recipe_details::{MakeButton, PickedRecipe, WayButton},
+};
+use defaria_client::ui::{Faded, Prominent};
 use defaria_core::{
     content::{Content, ItemState},
+    hotbar::Hotbar,
     inventory::Inventory,
     player::LocalPlayer,
 };
@@ -38,6 +44,13 @@ fn recipe_at(app: &mut App, id: &str) -> Vec2 {
         .translation
 }
 
+/// Where the one button that's `wanted` is.
+fn button_at<B: Component + PartialEq>(app: &mut App, wanted: B) -> Vec2 {
+    let mut buttons = app.world_mut().query::<(&B, &UiGlobalTransform)>();
+    let mut found = buttons.iter(app.world()).filter(|(b, _)| **b == wanted);
+    found.next().expect("the button").1.translation
+}
+
 fn queue_slot_at(app: &mut App) -> Vec2 {
     let mut slots = app.world_mut().query::<(&QueueSlot, &UiGlobalTransform)>();
     let mut found: Vec<(u32, Vec2)> = slots
@@ -64,11 +77,13 @@ fn crafting() -> App {
     app
 }
 
-/// Clicking a pickaxe makes the sticks it needs from planks, then the
-/// pickaxe, over their recipes' time; the queue shows it meanwhile.
+/// Clicking a pickaxe only picks it; its button makes the sticks it needs
+/// from planks, then the pickaxe, over their recipes' time; the queue shows
+/// it meanwhile.
 #[test]
-fn clicking_a_recipe_crafts_it() {
+fn picking_a_recipe_and_its_button_craft_it() {
     let mut app = crafting();
+    run_more(&mut app, "hotbar 1 none\nhotbar 2 none\nwait 2");
     let planks = item(&app, "fixture:planks", &[("wood", "fixture:oak")]);
     let sticks = item(&app, "fixture:stick", &[("wood", "fixture:oak")]);
     let pickaxe = item(
@@ -78,6 +93,12 @@ fn clicking_a_recipe_crafts_it() {
     );
     let before = inventory(&mut app);
     let at = recipe_at(&mut app, PICKAXE);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    let picked = app.world().resource::<PickedRecipe>().0.clone();
+    assert_eq!(picked.as_deref(), Some(PICKAXE));
+    assert_eq!(inventory(&mut app), before, "only picked");
+    let at = button_at(&mut app, MakeButton::One);
     run_more(&mut app, &click("MouseLeft", at));
     run_more(&mut app, "wait 3");
     // Taken at once: two planks for the sticks.
@@ -91,7 +112,36 @@ fn clicking_a_recipe_crafts_it() {
     let after = inventory(&mut app);
     assert_eq!(after.count(pickaxe), 1);
     assert_eq!(after.count(sticks), 2, "the sticks left over");
+    let world = app.world_mut();
+    let bar = world
+        .query_filtered::<&Hotbar, With<LocalPlayer>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(bar.0[..2], [Some(pickaxe), Some(sticks)]);
     assert!(app.world().resource::<CraftQueue>().0.is_empty());
+}
+
+/// Clicking the picked recipe again makes one, and a button over the grid
+/// chooses to see only what can be made.
+#[test]
+fn clicking_again_crafts_and_the_buttons_choose_what_shows() {
+    let mut app = crafting();
+    let at = recipe_at(&mut app, PICKAXE);
+    let queued = |app: &App| -> Vec<u32> {
+        let queue = app.world().resource::<CraftQueue>();
+        queue.0.iter().map(|view| view.count).collect()
+    };
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    assert!(queued(&app).is_empty(), "only picked");
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    assert_eq!(queued(&app), [1]);
+    let at = button_at(&mut app, ShowButton(ShowRecipes::CanMake));
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    let shows = *app.world().resource::<ShowRecipes>();
+    assert_eq!(shows, ShowRecipes::CanMake);
 }
 
 /// Right click queues five; clicking the queue cancels the last, and
@@ -148,4 +198,79 @@ fn the_client_learns_what_the_player_knows() {
     assert!(!known(&app).contains(iron_bars));
     run_more(&mut app, "give stone[ore=iron] 1\nwait 3");
     assert!(known(&app).contains(iron_bars), "{:?}", known(&app));
+}
+
+/// Planks sawn or split are one tile, and a button beside it picks the
+/// other way, which is then what's made.
+#[test]
+fn a_button_picks_another_way_to_make_it() {
+    const SAW: &str = "fixture:planks[wood=fixture:oak]";
+    const SPLIT: &str = "fixture:split_planks[wood=fixture:oak]";
+    let mut app = test_game(
+        Script::parse(
+            "camera 40.5 122.56 41.5 0 -65.2\nsettle\nfill 40 120 41 40 120 41 stone\nwait 2",
+        )
+        .unwrap(),
+    );
+    settle(&mut app);
+    // Survival, with the notes that teach splitting read.
+    run_more(
+        &mut app,
+        "hold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 3\n\
+         give carpenters_notes 1\ngive log[wood=fixture:oak] 3\n\
+         hotbar 1 carpenters_notes\nwait 3\n\
+         hold MouseRight 1\nwait 4\nhold KeyE 1\nwait 3",
+    );
+    let tiles = |app: &mut App| -> Vec<(String, usize)> {
+        let mut entries = app.world_mut().query::<&RecipeEntry>();
+        (entries.iter(app.world()))
+            .filter(|entry| [SAW, SPLIT].contains(&entry.recipe.as_str()))
+            .map(|entry| (entry.recipe.clone(), entry.ways))
+            .collect()
+    };
+    let buttons = |app: &mut App| -> Vec<(String, bool)> {
+        let mut ways = (app.world_mut()).query::<(&WayButton, Has<Prominent>)>();
+        let mut ways: Vec<_> = (ways.iter(app.world()))
+            .map(|(way, on)| (way.0.clone(), on))
+            .collect();
+        ways.sort();
+        ways
+    };
+    assert_eq!(tiles(&mut app), [(SAW.to_owned(), 2)]);
+    assert!(buttons(&mut app).is_empty(), "nothing's picked");
+    let at = recipe_at(&mut app, SAW);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    assert_eq!(
+        buttons(&mut app),
+        [(SAW.to_owned(), true), (SPLIT.to_owned(), false)]
+    );
+    let at = button_at(&mut app, WayButton(SPLIT.to_owned()));
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    let picked = app.world().resource::<PickedRecipe>().0.clone();
+    assert_eq!(picked.as_deref(), Some(SPLIT));
+    assert_eq!(
+        buttons(&mut app),
+        [(SAW.to_owned(), false), (SPLIT.to_owned(), true)]
+    );
+    assert_eq!(tiles(&mut app), [(SPLIT.to_owned(), 2)]);
+    let planks = item(&app, "fixture:planks", &[("wood", "fixture:oak")]);
+    let before = inventory(&mut app).count(planks);
+    let at = button_at(&mut app, MakeButton::One);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 90");
+    let made = inventory(&mut app).count(planks) - before;
+    assert_eq!(made, 6, "split, not sawn");
+    // A way there's nothing left for is dim, and may still be picked.
+    let faded = |app: &mut App| -> Vec<bool> {
+        let mut ways = app.world_mut().query::<(&WayButton, Has<Faded>)>();
+        ways.iter(app.world()).map(|(_, faded)| faded).collect()
+    };
+    assert_eq!(faded(&mut app), [false, false]);
+    let server = crate::headless::server(&mut app);
+    let mut players = server.query_filtered::<&mut Inventory, With<defaria_core::player::Player>>();
+    *players.single_mut(server).unwrap() = Inventory::new();
+    run_more(&mut app, "wait 5");
+    assert_eq!(faded(&mut app), [true, true]);
 }

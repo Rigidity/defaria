@@ -2,6 +2,10 @@
 // tufts on the grass, forests of three trees, and days and nights. See
 // "Planets" in docs/modding.md.
 {
+  // Health, reach and the like: players/human.json5.
+  player: "human",
+  // Where a survival player dies, holding what they carried.
+  grave: "gravestone",
   // Mining shows the cracks in cracks/mining.json5.
   cracks: "mining",
   kit: "wake",
@@ -14,6 +18,9 @@
       { offset: [5, -9, 11], choices: ["cut", "fault"] },
     ],
   },
+  // PROVISIONAL, until it's played: a block nobody has hit for 10 seconds
+  // starts to mend, and one about to break is whole a minute later.
+  mending: { delay: 10, time: 60 },
   // A day and its night take 24 minutes: an hour of the clock a minute.
   // A new world starts in the morning. Long nights, lit dimly blue, and
   // short warm sunrises and sunsets between them and the day.
@@ -61,8 +68,15 @@
     wet: [180, 600],
     strength: [0.4, 1],
     gloom: 0.55,
+    // Puddles over up to an eighth of the level ground, after five minutes
+    // of the heaviest rain; gone about ten minutes into a dry day.
+    puddles: { cover: 0.12, after: 0.15, spacing: 7 },
+    // Dips swell, but only halfway.
+    hollows: { depth: 0.5, floor: 64 },
     // Heard while it rains, quieter under cover.
     sound: "loops/rain",
+    // Thin pale streaks, falling fast.
+    look: { color: "#b8c7e6", opacity: 0.55, speed: 22, size: [0.03, 0.7], count: 700 },
   },
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
@@ -130,7 +144,7 @@
     plateaus: { scale: 450, octaves: 2, threshold: 0.5, edge: 0.1, height: 34 },
   },
   // What's placed on the land: ore in the rock, pools of lava and oil,
-  // rock formations, tufts of grass on its top, and trees.
+  // rock formations, tufts of grass and loose stones on its top, and trees.
   features: [
     // Stable ore IDs in 16-block cells of
     // columns: coal near the top and densest (about 1 in 130 voxels of
@@ -161,6 +175,10 @@
     // Tufts of grass on one column of the top in about twelve, in every
     // biome. Each biome grows its own trees and flowers (biomes/).
     { feature: "tuft", placement: { type: "surface", chance: 0.08 } },
+    // Loose stones for a player's first tools, on any ground: about five
+    // in each 16 by 16. And dead bushes, for sticks, on the shores.
+    { feature: "loose_stone", placement: { type: "surface", chance: 0.02 } },
+    { feature: "dead_bush", placement: { type: "surface", chance: 0.06 } },
   ],
   // Two placeholder biomes, picked by how warm the land is: meadows of
   // the planet's own ground, oaks and birches and daisies, and cooler

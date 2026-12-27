@@ -37,11 +37,32 @@ pub struct Atmosphere {
 /// Where and when an [`Atmosphere`] effect holds.
 pub type AtmosphereWhen = AtmosphereWhenDef;
 
+/// What's around a player, for a `when` to go by.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Surroundings {
+    /// The height of their feet.
+    pub feet: f64,
+    /// The sky light where their eyes are: `None` if that isn't loaded,
+    /// which no `sky_light` range takes.
+    pub sky_light: Option<u8>,
+    /// The time of day, 0 to 1.
+    pub time: f64,
+    /// How hard it's raining, 0 to 1.
+    pub rain: f32,
+    /// Whether their eyes are in a fluid.
+    pub submerged: bool,
+}
+
 impl AtmosphereWhen {
-    /// Whether it holds for a player with their feet at height `feet`,
-    /// `sky_light` where their eyes are (`None` if that isn't loaded,
-    /// which no `sky_light` range takes), at time of day `time` (0 to 1).
-    pub fn holds(&self, feet: f64, sky_light: Option<u8>, time: f64) -> bool {
+    /// Whether it holds for a player with this around them.
+    pub fn holds(&self, around: &Surroundings) -> bool {
+        let &Surroundings {
+            feet,
+            sky_light,
+            time,
+            rain,
+            submerged,
+        } = around;
         self.above.is_none_or(|above| feet >= above)
             && self.below.is_none_or(|below| feet < below)
             && self.sky_light.is_none_or(|[min, max]| {
@@ -54,6 +75,10 @@ impl AtmosphereWhen {
                     time >= from || time < to
                 }
             })
+            && self
+                .rain
+                .is_none_or(|[min, max]| (min..=max).contains(&rain))
+            && self.submerged.is_none_or(|wanted| wanted == submerged)
     }
 }
 
@@ -103,9 +128,9 @@ pub fn bake_contact(
     })
 }
 
-/// Checks a `when` (an atmosphere's, or a music track's) at `field`:
-/// its sky light a range of levels, its times of day, its heights
-/// numbers.
+/// Checks a `when` (an atmosphere's, a music track's or an ambience's) at
+/// `field`: its sky light a range of levels, its times of day, its rain a
+/// range of how hard, its heights numbers.
 pub fn check_when(field: &str, when: &AtmosphereWhen) -> Result<(), String> {
     if let Some([min, max]) = when.sky_light
         && (min > max || max > MAX_LIGHT)
@@ -119,6 +144,13 @@ pub fn check_when(field: &str, when: &AtmosphereWhen) -> Result<(), String> {
     {
         return Err(format!(
             "`{field}.time` must be times of day from 0 to 1, not {time:?}"
+        ));
+    }
+    if let Some([min, max]) = when.rain
+        && !(0.0 <= min && min <= max && max <= 1.0)
+    {
+        return Err(format!(
+            "`{field}.rain` must be from 0 to 1, the first no more than the second, not [{min}, {max}]"
         ));
     }
     if [when.above, when.below]
@@ -188,20 +220,30 @@ mod tests {
             panic!()
         };
         assert_eq!(deep.stat, "fixture:hunger");
-        assert!(deep.when.holds(-5.0, Some(2), 0.5));
-        assert!(!deep.when.holds(0.0, Some(2), 0.5), "not below");
-        assert!(!deep.when.holds(-5.0, Some(4), 0.5), "too much sky");
-        assert!(!deep.when.holds(-5.0, None, 0.5), "unloaded");
+        let holds = |effect: &Atmosphere, feet, sky_light, time| {
+            effect.when.holds(&Surroundings {
+                feet,
+                sky_light,
+                time,
+                ..Default::default()
+            })
+        };
+        assert!(holds(deep, -5.0, Some(2), 0.5));
+        assert!(!holds(deep, 0.0, Some(2), 0.5), "not below");
+        assert!(!holds(deep, -5.0, Some(4), 0.5), "too much sky");
+        assert!(!holds(deep, -5.0, None, 0.5), "unloaded");
         // The night runs through midnight.
-        assert!(night.when.holds(100.0, None, 0.9));
-        assert!(night.when.holds(100.0, None, 0.1));
-        assert!(!night.when.holds(100.0, None, 0.5));
-        assert!(!night.when.holds(99.0, None, 0.9));
-        assert!(AtmosphereWhen::default().holds(0.0, None, 0.0));
+        assert!(holds(night, 100.0, None, 0.9));
+        assert!(holds(night, 100.0, None, 0.1));
+        assert!(!holds(night, 100.0, None, 0.5));
+        assert!(!holds(night, 99.0, None, 0.9));
+        assert!(AtmosphereWhen::default().holds(&Surroundings::default()));
         for bad in [
             r#"[{ stat: "health", rate: -1 }]"#,
             r#"[{ stat: "hunger", rate: -1, when: { sky_light: [3, 16] } }]"#,
             r#"[{ stat: "hunger", rate: -1, when: { time: [0, 2] } }]"#,
+            r#"[{ stat: "hunger", rate: -1, when: { rain: [0, 2] } }]"#,
+            r#"[{ stat: "hunger", rate: -1, when: { rain: [0.5, 0.1] } }]"#,
         ] {
             let defs: Vec<AtmosphereDef> = json5::from_str(bad).unwrap();
             assert!(
@@ -209,5 +251,24 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    /// By how hard it rains, both ends included, and by whether the eyes
+    /// are in a fluid.
+    #[test]
+    fn a_when_goes_by_rain_and_being_under() {
+        let when = |text| json5::from_str::<AtmosphereWhen>(text).unwrap();
+        let at = |rain, submerged| Surroundings {
+            rain,
+            submerged,
+            ..Default::default()
+        };
+        let (dry, wet) = (when("{ rain: [0, 0] }"), when("{ rain: [0.5, 1] }"));
+        assert!(dry.holds(&at(0.0, true)) && !dry.holds(&at(0.01, true)));
+        assert!(!wet.holds(&at(0.49, false)));
+        assert!(wet.holds(&at(0.5, false)) && wet.holds(&at(1.0, false)));
+        let (under, out) = (when("{ submerged: true }"), when("{ submerged: false }"));
+        assert!(under.holds(&at(0.0, true)) && !under.holds(&at(0.0, false)));
+        assert!(out.holds(&at(0.0, false)) && !out.holds(&at(0.0, true)));
     }
 }

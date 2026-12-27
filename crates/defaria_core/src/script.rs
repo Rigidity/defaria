@@ -28,6 +28,7 @@ pub mod hook;
 mod reload;
 mod runtime;
 mod sandbox;
+pub mod shape;
 pub mod source;
 
 use std::time::Duration;
@@ -38,6 +39,7 @@ use crate::content::Content;
 pub use error::{CallError, ErrorKind, ScriptError};
 pub use runtime::{Caller, ScriptCommand, ScriptRuntime};
 pub use sandbox::{LogLevel, LogLine, charge_steps};
+pub use shape::ShapeScript;
 pub use source::ScriptSources;
 
 /// Which app a runtime is in, which decides the hooks it calls and what
@@ -69,7 +71,7 @@ pub struct ScriptSettings {
     /// the default is roughly a millisecond of work.
     pub step_budget: u64,
     /// The wall-clock time one hook call (or load) may take, a safety net
-    /// beside the steps: library functions such as `table.sort` or
+    /// beside the steps: library functions such as `table.clone` or
     /// `string.rep` do a lot of work in one step, so steps alone don't
     /// bound time. Checked every few steps, so a call can overrun it by
     /// a few library calls. Unlike the steps it isn't deterministic.

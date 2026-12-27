@@ -19,8 +19,8 @@ use super::{
     drops::{ItemOutput, StateMiss, chance, count_range, item_state},
     matcher, qualify,
     schema::{
-        Condition, MatchFields, MatcherDef, NotCondition, OneOrMany, RecipeDef, RecipeInputDef,
-        RecipeOutputDef, RecipeRepairDef,
+        BlockShapeDef, Condition, CountDef, MatchFields, MatcherDef, NotCondition, OneOrMany,
+        RecipeDef, RecipeInputDef, RecipeOutputDef, RecipeRepairDef, ShapeRecipeDef,
     },
 };
 use crate::{machine::SLOT_SIZE, network::TICKS_PER_SECOND};
@@ -28,9 +28,11 @@ use crate::{machine::SLOT_SIZE, network::TICKS_PER_SECOND};
 /// A recipe, baked: for a templated one, one combination of its materials.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recipe {
+    /// Minimum heat in a fuel burner, ignored in other machines.
+    pub min_heat: u32,
     /// Its file's id, and for a templated one its materials:
-    /// `defaria:smelt_ore[ore=defaria:iron]`. What a machine's progress is
-    /// saved under.
+    /// `defaria:smelt_ore[ore=defaria:iron]`. One a shape makes has the id
+    /// of the block it gives. What a machine's progress is saved under.
     pub id: String,
     /// Who makes it: machines whose `recipes` name one of these, and the
     /// player for [`HAND`].
@@ -39,7 +41,7 @@ pub struct Recipe {
     pub outputs: Vec<RecipeOutput>,
     /// The worn tool a `hand` recipe mends, if it's a repair.
     pub repair: Option<Repair>,
-    /// Only learned by analysing an item that teaches it
+    /// Only learned by analysing an item that teaches it, or from a script
     /// (`recipe_knowledge`), never from its ingredients.
     pub hidden: bool,
     /// How long it takes, in network ticks (at least 1).
@@ -114,6 +116,19 @@ impl Recipe {
         self.id.split_once('[').map_or(&self.id, |(file, _)| file)
     }
 
+    /// The item it's a way to make: the first it gives. Lists of recipes
+    /// show those of one item together, as ways to make it. None for one
+    /// that gives no item, or mends one.
+    pub fn makes(&self) -> Option<ItemState> {
+        let first = self.item_outputs().next()?;
+        self.repair.is_none().then_some(first.item)
+    }
+
+    /// Whether they're two ways to make one item ([`Self::makes`]).
+    pub fn makes_same(&self, other: &Recipe) -> bool {
+        self.makes().is_some_and(|item| other.makes() == Some(item))
+    }
+
     /// Whether it has `tag`.
     pub fn has_tag(&self, tag: &str) -> bool {
         self.tags.iter().any(|t| t == tag)
@@ -177,6 +192,14 @@ pub fn share(total: u64, tick: u32, ticks: u32) -> u64 {
 }
 
 impl Content {
+    /// Can this machine run the recipe in principle, irrespective of
+    /// what it currently holds? Used to list compatible machines.
+    pub fn can_run(&self, machine: &Machine, recipe: &Recipe) -> bool {
+        machine.recipes.as_ref().is_some_and(|spec| {
+            recipe.runs_on(&spec.tags) && cannot_run(self, recipe, machine, spec).is_none()
+        })
+    }
+
     /// The recipe saved as `id` (see [`Recipe::id`]).
     pub fn recipe(&self, id: &str) -> Option<&Recipe> {
         self.recipe_index.get(id).map(|&i| &self.recipes[i])
@@ -212,10 +235,11 @@ impl Content {
             .map(|&i| &self.recipes[i])
     }
 
-    /// How many seconds `item` burns for, if it's fuel: its `fuel` stat
-    /// (or its block's), when that's more than 0.
-    pub fn fuel(&self, item: ItemState) -> Option<f32> {
-        let seconds = self.item_state(item)?.stat(super::FUEL_STAT)?;
+    /// How many seconds `item` burns for in a machine whose `burns` names
+    /// `stat`, if it does: that stat of it (or its block), when it's more
+    /// than 0.
+    pub fn burn_seconds(&self, stat: &str, item: ItemState) -> Option<f32> {
+        let seconds = self.item_state(item)?.stat(stat)?;
         (seconds.is_finite() && seconds > 0.0).then_some(seconds)
     }
 
@@ -234,8 +258,8 @@ impl Content {
     /// group a machine burns fuel from only fuel; every other group takes
     /// anything.
     pub fn slot_group_takes(&self, machine: &Machine, group: usize, item: ItemState) -> bool {
-        if machine.burns.is_some_and(|burns| burns.slots == group) {
-            return self.fuel(item).is_some();
+        if let Some(burns) = machine.burns.as_ref().filter(|burns| burns.slots == group) {
+            return self.burn_seconds(&burns.stat, item).is_some();
         }
         match &machine.recipes {
             Some(spec) if spec.input_slots.contains(&group) => self.recipes_take(&spec.tags, item),
@@ -278,6 +302,7 @@ pub(super) fn check_recipe_machines(content: &Content) -> (Vec<String>, Vec<Stri
     for block in &content.blocks {
         let mut problems = BTreeSet::new();
         let mut runs_one = false;
+        let mut mixed_heat = false;
         let mut tags = None;
         for offset in 0..block.state_count {
             let state = BlockState(block.first_state + offset);
@@ -287,6 +312,21 @@ pub(super) fn check_recipe_machines(content: &Content) -> (Vec<String>, Vec<Stri
             let Some(spec) = &machine.recipes else {
                 continue;
             };
+            // A heat level describes all the energy in the burner.
+            // Untagged power cannot be mixed into a graded fire.
+            if machine
+                .burns
+                .as_ref()
+                .is_some_and(|b| b.heat_stat.is_some())
+                && (machine
+                    .energy
+                    .is_some_and(|e| e.max_in > 0 || e.generate > 0 || e.max_generate > 0)
+                    || content
+                        .recipes_of(&spec.tags)
+                        .any(|recipe| recipe.generates() > 0))
+            {
+                mixed_heat = true;
+            }
             tags = Some(spec.tags.as_slice());
             for recipe in content.recipes_of(&spec.tags) {
                 match cannot_run(content, recipe, machine, spec) {
@@ -300,6 +340,12 @@ pub(super) fn check_recipe_machines(content: &Content) -> (Vec<String>, Vec<Stri
         let Some(tags) = tags else {
             continue;
         };
+        if mixed_heat {
+            errors.push(format!(
+                "block `{}` uses `heat_stat`, so only fuel can supply its energy",
+                block.id
+            ));
+        }
         run.extend(tags.iter().map(String::as_str));
         let kind = tags
             .iter()
@@ -337,8 +383,8 @@ pub(super) fn check_recipe_machines(content: &Content) -> (Vec<String>, Vec<Stri
             "no machine runs recipes tagged `{tags}`, and they aren't `{HAND}` recipes"
         ));
     }
-    // A hidden recipe only an item teaches: one nothing teaches can't be
-    // learned at all.
+    // A hidden recipe no item teaches is likely a mistake, though a script
+    // may teach it.
     let taught: BTreeSet<&str> = (content.items.iter())
         .flat_map(|item| item.teaches.iter().map(String::as_str))
         .collect();
@@ -349,7 +395,7 @@ pub(super) fn check_recipe_machines(content: &Content) -> (Vec<String>, Vec<Stri
     untaught.dedup();
     for file in untaught {
         warnings.push(format!(
-            "recipe `{file}` is hidden, but no item `teaches` it, so it can't be learned"
+            "recipe `{file}` is hidden, but no item `teaches` it, so only a script can teach it"
         ));
     }
     (errors, warnings)
@@ -457,10 +503,23 @@ fn cannot_run(
     if let Some(why) = too_many_kinds(content, recipe, machine, spec) {
         return Some(why);
     }
+    if recipe.min_heat > 0
+        && let Some(burns) = &machine.burns
+        && !(0..content.item_states.len()).any(|i| {
+            let item = ItemState(i as u32);
+            burns.heat(content, item) >= recipe.min_heat
+                && content.burn_seconds(&burns.stat, item).is_some()
+        })
+    {
+        return Some(format!(
+            "needs heat {}, but no fuel is hot enough",
+            recipe.min_heat
+        ));
+    }
     // Energy it uses has to get into its buffer: through a port that
     // takes it from a network, or made by the machine itself (burning
     // fuel, say).
-    if recipe.uses() > 0
+    if spec.uses(recipe) > 0
         && let Some(energy) = machine.energy
     {
         let fed = energy.max_in > 0
@@ -476,8 +535,8 @@ fn cannot_run(
         }
     }
     let capacity = machine.energy.map(|energy| energy.capacity);
-    for (energy, what) in [(recipe.uses(), "uses"), (recipe.generates(), "makes")] {
-        let per_tick = energy.div_ceil(recipe.ticks.max(1) as u64);
+    for (energy, what) in [(spec.uses(recipe), "uses"), (recipe.generates(), "makes")] {
+        let per_tick = energy.div_ceil(spec.ticks(recipe).into());
         match capacity {
             _ if energy == 0 => {}
             None => {
@@ -505,13 +564,35 @@ fn too_many_kinds(
     machine: &Machine,
     spec: &MachineRecipes,
 ) -> Option<String> {
-    let unique = |item: ItemState| content.item_of(item).is_some_and(|item| item.unique);
-    let slots_for = |count: u32, unique: bool| {
-        if unique {
-            count
-        } else {
-            count.div_ceil(SLOT_SIZE)
+    let fits = |items: &[ItemState], size: u32| {
+        items
+            .iter()
+            .map(|&item| {
+                crate::machine::SlotGroup::capacity(
+                    content,
+                    &crate::inventory::ItemStack::one(item),
+                    size,
+                )
+            })
+            .max()
+            .unwrap_or(1)
+    };
+    // Try the lightest alternative in each group, using larger slots
+    // first. Stop as soon as this kind has enough room.
+    let slots_for = |groups: &[usize], mut count: u32, items: &[ItemState]| {
+        let mut sizes: Vec<_> = groups.iter().map(|&group| &machine.slots[group]).collect();
+        sizes.sort_unstable_by_key(|group| std::cmp::Reverse(group.size));
+        let mut needed = 0;
+        for group in sizes {
+            let capacity = fits(items, group.size);
+            let used = group.count.min(count.div_ceil(capacity));
+            count = count.saturating_sub(used * capacity);
+            needed += used;
+            if count == 0 {
+                return needed;
+            }
         }
+        needed + 1
     };
     let slots =
         |groups: &[usize]| -> u32 { groups.iter().map(|&group| machine.slots[group].count).sum() };
@@ -528,29 +609,97 @@ fn too_many_kinds(
 
     // Item inputs that can't share a slot (none of their items in common)
     // need slots of their own.
-    let items: Vec<(&Vec<ItemState>, u32)> = recipe
-        .inputs
-        .iter()
-        .filter_map(|input| match input {
-            RecipeInput::Item { items, count, .. } => Some((items, *count)),
-            RecipeInput::Fluid { .. } | RecipeInput::Energy(_) => None,
-        })
-        .collect();
-    let apart = items.iter().enumerate().all(|(i, (a, _))| {
-        items[i + 1..]
+    let mut counts: BTreeMap<&[ItemState], u32> = BTreeMap::new();
+    for input in &recipe.inputs {
+        if let RecipeInput::Item { items, count, .. } = input {
+            *counts.entry(items).or_default() += count;
+        }
+    }
+    let items: Vec<_> = counts.into_iter().collect();
+    // Combine matchers that could share a stack. A separate kind
+    // (for example, glass alongside two kinds of stone) always needs
+    // its own slots, even when other inputs overlap.
+    let mut remaining = items.clone();
+    let mut apart = true;
+    let mut needed = 0;
+    while let Some((first, count)) = remaining.pop() {
+        let mut group = vec![(first, count)];
+        let mut i = 0;
+        while i < group.len() {
+            let (set, _) = group[i];
+            remaining.retain(|&(other, count)| {
+                let overlaps = set.iter().any(|item| other.binary_search(item).is_ok());
+                if overlaps {
+                    group.push((other, count));
+                }
+                !overlaps
+            });
+            i += 1;
+        }
+        if group.len() == 1 {
+            needed += slots_for(&spec.input_slots, count, first);
+            continue;
+        }
+        apart = false;
+        // Even if every input could use the lightest alternative,
+        // the whole group must fit, as must each individual input.
+        let total = group.iter().map(|(_, count)| count).sum();
+        let alternatives: Vec<_> = group
             .iter()
-            .all(|(b, _)| !a.iter().any(|item| b.binary_search(item).is_ok()))
-    });
-    if apart && items.len() > 1 {
-        let needed: u32 = items
-            .iter()
-            .map(|(items, count)| slots_for(*count, items.iter().all(|&item| unique(item))))
-            .sum();
-        if needed > slots(&spec.input_slots) {
-            return Some(format!(
-                "takes items needing {needed} slots, more than the machine's input slots ({})",
-                slots(&spec.input_slots)
-            ));
+            .flat_map(|(set, _)| set.iter().copied())
+            .collect();
+        let mut minimum = slots_for(&spec.input_slots, total, &alternatives);
+        for &(set, count) in &group {
+            minimum = minimum.max(slots_for(&spec.input_slots, count, set));
+        }
+        // One stack requires a single item matching every input.
+        if minimum == 1
+            && !first.iter().any(|item| {
+                group.iter().all(|(set, _)| set.binary_search(item).is_ok())
+                    && slots_for(&spec.input_slots, total, std::slice::from_ref(item)) == 1
+            })
+        {
+            minimum = 2;
+        }
+        needed += minimum;
+    }
+    if needed > slots(&spec.input_slots) {
+        return Some(format!(
+            "takes items needing {needed} slots, more than the machine's input slots ({})",
+            slots(&spec.input_slots)
+        ));
+    }
+    // Distinct inputs can't all claim the largest slot. For each
+    // cutoff, even giving every kind all smaller slots to itself must
+    // leave no more demand for large slots than actually exist.
+    if apart && items.len() > 1 && spec.input_slots.len() > 1 {
+        for &index in &spec.input_slots {
+            let size = machine.slots[index].size;
+            let larger: Vec<_> = spec
+                .input_slots
+                .iter()
+                .copied()
+                .filter(|&i| machine.slots[i].size > size)
+                .collect();
+            if larger.is_empty() {
+                continue;
+            }
+            let need: u32 = items
+                .iter()
+                .map(|(items, count)| {
+                    let room: u32 = spec
+                        .input_slots
+                        .iter()
+                        .map(|&i| &machine.slots[i])
+                        .filter(|g| g.size <= size)
+                        .map(|g| g.count * fits(items, g.size))
+                        .sum();
+                    slots_for(&larger, count.saturating_sub(room), items)
+                })
+                .sum();
+            if need > slots(&larger) {
+                return Some("takes more items than fit in the machine's large input slots".into());
+            }
         }
     }
     let mut outputs: BTreeMap<ItemState, u32> = BTreeMap::new();
@@ -559,16 +708,30 @@ fn too_many_kinds(
             *outputs.entry(output.item).or_default() += output.max;
         }
     }
-    if outputs.len() > 1 {
+    if !outputs.is_empty() {
         let needed: u32 = outputs
             .iter()
-            .map(|(&item, &count)| slots_for(count, unique(item)))
+            .map(|(&item, &count)| slots_for(&spec.output_slots, count, &[item]))
             .sum();
         if needed > slots(&spec.output_slots) {
             return Some(format!(
                 "gives items needing {needed} slots, more than the machine's output slots ({})",
                 slots(&spec.output_slots)
             ));
+        }
+    }
+
+    if outputs.len() > 1 && spec.output_slots.len() > 1 {
+        // Follow the same allocation order as a finishing recipe.
+        let mut empty = crate::machine::Slots::of(&machine.slots);
+        for output in recipe.item_outputs() {
+            let stack = crate::inventory::ItemStack::new(output.item, output.max);
+            if empty
+                .insert_into(content, &spec.output_slots, stack)
+                .is_some()
+            {
+                return Some("gives more items than fit in the machine's output slots".into());
+            }
         }
     }
 
@@ -633,17 +796,9 @@ pub(super) fn bake_recipe(
     def: &RecipeDef,
     content: &Content,
 ) -> Result<Vec<Recipe>, String> {
-    if def.tags.values().is_empty() {
-        return Err("a recipe needs at least one tag".into());
-    }
-    for tag in def.tags.values() {
-        check_namespace(tag).map_err(|error| format!("recipe tag {error}"))?;
-    }
+    check_tags_and_time(&def.tags, def.time)?;
     if def.inputs.is_empty() {
         return Err("a recipe needs at least one input".into());
-    }
-    if !(def.time.is_finite() && def.time > 0.0) {
-        return Err(format!("`time` is {}; it must be over 0 seconds", def.time));
     }
     let mut names = Vec::new();
     for (name, materials) in &def.materials {
@@ -678,6 +833,118 @@ pub(super) fn bake_recipe(
             "no combination of its materials makes a recipe: {}",
             skipped.unwrap_or_default()
         ));
+    }
+    Ok(recipes)
+}
+
+/// Checks a recipe's `tags` and `time`, whether a file's or a shape's.
+fn check_tags_and_time(tags: &OneOrMany, time: f32) -> Result<(), String> {
+    if tags.values().is_empty() {
+        return Err("a recipe needs at least one tag".into());
+    }
+    for tag in tags.values() {
+        check_namespace(tag).map_err(|error| format!("recipe tag {error}"))?;
+    }
+    if !(time.is_finite() && time > 0.0) {
+        return Err(format!("`time` is {time}; it must be over 0 seconds"));
+    }
+    Ok(())
+}
+
+/// Checks a shape's `recipe`, whatever blocks it's for.
+pub(super) fn check_shape_recipe(def: &ShapeRecipeDef) -> Result<(), String> {
+    check_tags_and_time(&def.tags, def.time)?;
+    for (name, count) in [("takes", def.takes), ("makes", def.makes)] {
+        let count = count.unwrap_or(1);
+        if count == 0 || count > SLOT_SIZE {
+            return Err(format!("`{name}` is {count}; give 1 to {SLOT_SIZE}"));
+        }
+    }
+    Ok(())
+}
+
+/// The recipes that cut block `block` into the block `shaped` that `shape`
+/// makes of it, as its `recipe`, `def`, says: one for each state of its
+/// item, from the block in the same materials, whatever its properties the
+/// shape leaves out. None if either has no item.
+///
+/// What recipe files replace is left out, so this is after the files'
+/// recipes are added: one that also surely makes the item from the block takes
+/// the place of this one for the tags it has. A hidden one doesn't, as
+/// it's an extra way to make something.
+pub(super) fn bake_shape_recipes(
+    def: &ShapeRecipeDef,
+    shape: &BlockShapeDef,
+    block: &str,
+    shaped: &str,
+    content: &Content,
+) -> Result<Vec<Recipe>, String> {
+    let (Some(from), Some(item)) = (content.item(block), content.item(shaped)) else {
+        return Ok(Vec::new());
+    };
+    let is_block = |item: &ItemState| {
+        (from.first_state..from.first_state + from.state_count).contains(&item.0)
+    };
+    // The recipe a file would have for each, both ids given their mods.
+    let recipe = |tags: Vec<String>, values: &[(String, String)]| RecipeDef {
+        tags: OneOrMany::Many(tags),
+        materials: BTreeMap::new(),
+        inputs: vec![RecipeInputDef {
+            keep: None,
+            item: Some(MatcherDef::Id(block.to_owned())),
+            // The block's own properties. The shape may have one with the
+            // name of one it leaves out of the block's, which isn't it.
+            when: (values.iter())
+                .filter(|(name, _)| !shape.properties.contains_key(name))
+                .filter(|(name, _)| from.properties.iter().any(|p| p.name == *name))
+                .map(|(name, value)| {
+                    let is = Condition::Is(OneOrMany::One(value.clone()));
+                    (name.clone(), is)
+                })
+                .collect(),
+            materials: None,
+            count: def.takes,
+            fluid: None,
+            amount: None,
+            energy: None,
+        }],
+        outputs: vec![RecipeOutputDef {
+            item: Some(shaped.to_owned()),
+            properties: values.iter().cloned().collect(),
+            count: def.makes.map(CountDef::Fixed),
+            chance: None,
+            fluid: None,
+            amount: None,
+            energy: None,
+        }],
+        repair: None,
+        hidden: false,
+        time: def.time,
+        min_heat: 0,
+    };
+    let namespace = shaped.split(':').next().unwrap_or_default();
+    let mut recipes = Vec::new();
+    for state in item.first_state..item.first_state + item.state_count {
+        let state = ItemState(state);
+        let cuts = |recipe: &Recipe| {
+            !recipe.hidden
+                && (recipe.sure_outputs()).any(|(item, _)| item == state)
+                && recipe.inputs.iter().any(|input| {
+                    matches!(input, RecipeInput::Item { items, .. } if items.iter().any(is_block))
+                })
+        };
+        let mut tags = def.tags.values().to_vec();
+        tags.retain(|tag| !content.recipes_of(std::slice::from_ref(tag)).any(cuts));
+        let Some(info) = content.item_state(state).filter(|_| !tags.is_empty()) else {
+            continue;
+        };
+        let id = StateName::new(shaped, info.values.iter().cloned()).to_string();
+        recipes.extend(bake_recipe(
+            &id,
+            namespace,
+            &recipe(tags, &info.values),
+            content,
+        )?);
     }
     Ok(recipes)
 }
@@ -783,8 +1050,14 @@ fn bake_one(
         outputs,
         repair,
         hidden: def.hidden,
+        min_heat: def.min_heat,
         ticks,
     };
+    if recipe.min_heat > 0 && (recipe.uses() == 0 || recipe.has_tag(HAND)) {
+        return Err(Miss::Fail(
+            "min_heat needs a machine recipe with an energy input".into(),
+        ));
+    }
     if recipe.repair.is_some() && recipe.tags != [HAND] {
         return Err(Miss::Fail(format!(
             "only the player repairs, by hand: tag it `{HAND}`, and only that"

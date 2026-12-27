@@ -50,7 +50,7 @@ fn drops_are_baked_per_state() {
     let drops = content.state(birch).drops.as_ref().unwrap();
     assert_eq!(drops.len(), 3);
     assert_eq!(
-        drops[1],
+        drops[1].output,
         ItemOutput {
             item: stick,
             min: 1,
@@ -58,7 +58,7 @@ fn drops_are_baked_per_state() {
             chance: 0.25
         }
     );
-    assert_eq!((drops[2].min, drops[2].max), (2, 3));
+    assert_eq!((drops[2].output.min, drops[2].output.max), (2, 3));
     let unripe = bush(&content, "fixture:birch", "false");
     assert_eq!(content.state(unripe).drops.as_ref().unwrap().len(), 2);
     // `[]` drops nothing; left out, a block drops its own item.
@@ -98,6 +98,46 @@ fn rolls_follow_chance_and_range() {
     assert_eq!(counts, [2, 3, 4].into());
 }
 
+/// A drop with a `tool` comes only when mined with one of that kind and
+/// level; one without, however the block breaks.
+#[test]
+fn some_drops_take_a_tool() {
+    let content = Content::from_mods(test_mods(&[
+        (
+            "blocks/hive.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                 drops: [
+                   { item: "wax" },
+                   { item: "honey", tool: { kind: "smoker", level: 2 } },
+                 ] }"#,
+        ),
+        ("items/wax.json5", "{}"),
+        ("items/honey.json5", "{}"),
+        (
+            "items/smoker.json5",
+            r#"{ tool: { kind: ["smoker", "fan"], damage: 1, level: 2 } }"#,
+        ),
+        (
+            "items/weak_smoker.json5",
+            r#"{ tool: { kind: "smoker", damage: 1, level: 1 } }"#,
+        ),
+        (
+            "items/net.json5",
+            r#"{ tool: { kind: "net", damage: 1, level: 5 } }"#,
+        ),
+    ]));
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let hive = content.default_state("test:hive").unwrap();
+    let item = |id: &str| content.default_item(id).unwrap();
+    let (wax, honey) = ((item("test:wax"), 1), (item("test:honey"), 1));
+    let with = |held: &str| content.roll_drops_with(hive, Some(item(held)), &mut 0);
+    assert_eq!(with("test:smoker"), [wax, honey]);
+    for held in ["test:weak_smoker", "test:net", "test:wax"] {
+        assert_eq!(with(held), [wax], "{held}");
+    }
+    assert_eq!(content.roll_drops(hive, &mut 0), [wax]);
+}
+
 /// Mistakes are errors naming the drop.
 #[test]
 fn bad_drops_are_errors() {
@@ -112,8 +152,19 @@ fn bad_drops_are_errors() {
             r#"[{ item: "fixture:glass", count: [3, 2] }]"#,
             "the least is more than the most",
         ),
-        (r#"[{ item: "fixture:glass", count: 0 }]"#, "give 1 to 64"),
-        (r#"[{ item: "fixture:glass", count: 65 }]"#, "give 1 to 64"),
+        (
+            r#"[{ item: "fixture:glass", tool: { kind: "axe", level: 99 } }]"#,
+            "drop 1: nothing gets it: no item is a `axe` of level 99 or more",
+        ),
+        (
+            r#"[{ item: "fixture:glass", tool: { kind: "hand" } }]"#,
+            "drop 1: `tool.kind` can't be `hand`",
+        ),
+        (r#"[{ item: "fixture:glass", count: 0 }]"#, "give 1 to 100"),
+        (
+            r#"[{ item: "fixture:glass", count: 101 }]"#,
+            "give 1 to 100",
+        ),
         (
             r#"[{ item: "fixture:glass", when: { wet: "true" } }]"#,
             "no property `wet`",
@@ -187,8 +238,8 @@ fn base_leaves_drop_sticks_and_saplings() {
         .unwrap();
     let drops = content.state(leaves).drops.as_ref().unwrap();
     assert_eq!(drops.len(), 3);
-    assert_eq!((drops[1].item, drops[1].chance), (stick, 0.1));
-    assert_eq!((drops[2].item, drops[2].chance), (sapling, 0.06));
+    let gives = |i: usize| (drops[i].output.item, drops[i].output.chance);
+    assert_eq!((gives(1), gives(2)), ((stick, 0.2), (sapling, 0.06)));
 }
 
 /// Every wood in the base game has a tree feature of the same id, which
@@ -214,38 +265,17 @@ fn every_base_wood_has_a_tree_for_its_saplings() {
     }
 }
 
-/// The base game's rock drops itself; ore in it drops what's in it, not
-/// the rock: a lump of metal ore, or one or two lumps of coal.
+/// Mining keeps both the host rock and the vein, even for coal.
 #[test]
-fn base_ores_drop_what_is_in_them() {
+fn base_ores_drop_one_placeable_block() {
     let content = Content::load(crate::content::MODS_DIR);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
     let stone = content.block("defaria:stone").unwrap();
-    let rock = |ore: &str| {
-        stone
-            .state(&[("rock", "defaria:stone"), ("ore", ore)])
-            .unwrap()
-    };
-    let item = |id: &str, values: &[(&str, &str)]| content.item(id).unwrap().state(values).unwrap();
-    let plain = item("defaria:stone", &[("rock", "defaria:stone")]);
-    assert_eq!(
-        content.roll_drops(rock(crate::content::NONE), &mut 0),
-        [(plain, 1)]
-    );
-    for metal in ["defaria:iron", "defaria:copper", "defaria:gold"] {
-        let lump = item("defaria:ore_lump", &[("metal", metal)]);
-        assert_eq!(
-            content.roll_drops(rock(metal), &mut 0),
-            [(lump, 1)],
-            "{metal}"
-        );
-    }
-    let coal = content.default_item("defaria:coal").unwrap();
-    for seed in 0..20 {
-        let drops = content.roll_drops(rock("defaria:coal"), &mut { seed });
-        assert!(
-            matches!(drops[..], [(item, 1 | 2)] if item == coal),
-            "{drops:?}"
-        );
+    for state in stone.states() {
+        let drops = content.roll_drops(state, &mut 0);
+        let &[(item, 1)] = drops.as_slice() else {
+            panic!("{state:?}: {drops:?}")
+        };
+        assert_eq!(content.item_state(item).unwrap().block, Some(state));
     }
 }

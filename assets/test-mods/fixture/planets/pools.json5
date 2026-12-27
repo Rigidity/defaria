@@ -3,6 +3,9 @@
 // lava under it. See "Pools" in docs/modding.md.
 {
   kit: "kit",
+  player: "human",
+  // Where a survival player dies, holding what they carried.
+  grave: "gravestone",
   cracks: "mining",
   // Days of 20 minutes, starting at noon: the old sky all day, and dark
   // blue nights.
@@ -45,6 +48,9 @@
     wet: [600, 1200],
     strength: [1, 1],
     gloom: 0.5,
+    // Big slow drops, as if the pools were spat into the air, to show that
+    // how rain looks is the planet's.
+    look: { color: "#ff9040", opacity: 0.8, speed: 6, size: [0.12, 0.25], count: 300 },
   },
   // Plains, rolling hills everywhere, and away from the start, lowlands,
   // plateaus and mountains. Each curve's knots are [x, y, slope].

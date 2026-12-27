@@ -1,6 +1,6 @@
 {
   tags: ["hand"],
-  inputs: [{ item: "planks", count: 4 }, { item: "stick", count: 2 }, { item: "stone", count: 1 }],
+  inputs: [{ item: "planks", count: 4 }, { item: "stick", count: 2 }, { item: "stone", when: { ore: "none" }, count: 1 }],
   outputs: [{ item: "mill", count: 1 }],
   time: 2,
 }

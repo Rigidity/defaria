@@ -14,18 +14,22 @@ use crate::content::BlockState;
 
 mod chunk;
 mod chunk_array;
+pub mod fluid_fall;
 mod fluid_top;
+mod kept;
 mod reader;
 mod voxels;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use chunk::split_fluid;
 pub use chunk::{
-    CHUNK_SIZE, CHUNK_VOLUME, Chunk, FLUID_STEPS, SavedEntity, VoxelBlock, VoxelFluid, axis_of,
-    filled, fluid_step, fluid_surface, offsets_within, sticky_step, touching_offsets,
+    CHUNK_SIZE, CHUNK_VOLUME, Chunk, FLUID_STEPS, RainHad, SavedEntity, Stem, TreePiece,
+    VoxelBlock, VoxelFluid, axis_of, filled, fluid_step, fluid_surface, offsets_within,
+    sticky_step, touching_offsets,
 };
 pub use chunk_array::ChunkArray;
 pub use fluid_top::FluidTop;
+pub use kept::KeptVoxel;
 pub use reader::ChunkReader;
 pub use voxels::{MARGIN, Voxels};
 
@@ -54,6 +58,7 @@ impl Plugin for WorldPlugin {
             .add_message::<VoxelChanged>()
             .add_message::<FluidChanged>()
             .add_message::<PropertiesUpdated>()
+            .add_message::<DamageChanged>()
             .add_systems(
                 Last,
                 chunk_array::compact_quiet_chunks.in_set(ChunkCompaction),
@@ -113,13 +118,26 @@ impl ChunkCoord {
         offsets_within(local, reach).map(move |offset| ChunkCoord(coord.0 + offset))
     }
 
-    /// The 26 chunks around this one.
-    pub fn neighbours(self) -> impl Iterator<Item = ChunkCoord> {
-        (-1..=1)
-            .flat_map(|x| (-1..=1).flat_map(move |y| (-1..=1).map(move |z| IVec3::new(x, y, z))))
-            .filter(|&offset| offset != IVec3::ZERO)
+    /// The chunks up to `reach` chunks from this one along each axis, itself
+    /// among them.
+    pub fn around(self, reach: i32) -> impl Iterator<Item = ChunkCoord> {
+        let each = move || -reach..=reach;
+        each()
+            .flat_map(move |x| each().flat_map(move |y| each().map(move |z| IVec3::new(x, y, z))))
             .map(move |offset| ChunkCoord(self.0 + offset))
     }
+
+    /// The 26 chunks around this one.
+    pub fn neighbours(self) -> impl Iterator<Item = ChunkCoord> {
+        self.around(1).filter(move |&coord| coord != self)
+    }
+}
+
+/// Changes to leaf support, including growth without a block edit.
+#[derive(Message, Debug, Clone)]
+pub enum TreeChange {
+    StemCut(Stem),
+    LeafSupported(IVec3),
 }
 
 /// A voxel was set to a different block through [`Voxels`].
@@ -166,11 +184,24 @@ pub struct FlowRedraws(pub bevy::platform::collections::HashSet<ChunkCoord>);
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FluidChanged {
     pub pos: IVec3,
-    /// Whether flow moved it, rather than something else setting it. Flow
-    /// wakes the fluid around what it moves itself.
-    pub by_flow: bool,
+    pub cause: FluidCause,
     pub before: Option<VoxelFluid>,
     pub after: Option<VoxelFluid>,
+}
+
+/// What changed the fluid in a voxel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FluidCause {
+    /// Something set it: a bucket, a pump, a command.
+    Set,
+    /// Flow moved it, and wakes the fluid around what it moves itself.
+    Flowed,
+    /// It thinned where it lies, drying up, and nothing around it moves.
+    Dried,
+    /// Rain left it, or what rain left dried up. A chunk that hasn't been
+    /// saved since has it left there again as it loads
+    /// ([`RainHad`]), so it's no edit.
+    Rained,
 }
 
 /// The engine set some of a voxel's properties from the world around it,
@@ -187,6 +218,15 @@ pub struct PropertiesUpdated {
     /// The fluid the new state left no room for, taken out of the voxel:
     /// flow pushes it aside, as it does what a placed block displaces.
     pub displaced: Option<VoxelFluid>,
+}
+
+/// The block in a voxel was left more or less damaged than it was, or is to
+/// mend later, through [`Voxels::hit`] or [`Voxels::set_damage`] (see
+/// `mining`). Not sent as it mends (see `mending`), nor when its damage
+/// goes with the block, which [`VoxelChanged`] says.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DamageChanged {
+    pub pos: IVec3,
 }
 
 /// Every loaded chunk's entity, by its coordinate.

@@ -3,5 +3,7 @@
   tags: ["ore"],
   palette: ["#161420", "#362636", "#85404a", "#ff783e"],
   hardness: 1.2,
+  // What's made of it needs a pickaxe.
+  tool: { kind: "pickaxe" },
   weight: 1.5,
 }

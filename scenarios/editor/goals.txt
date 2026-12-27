@@ -1,0 +1,58 @@
+# The forms for an item's own sounds, what a food leaves, and a quest's
+# goals: added, set, removed and saved, checked by the loader, and named
+# as references, which renaming follows.
+# Run: cargo editor --headless scenarios/editor/goals.txt
+wait 3
+errors 0
+new defaria items soup
+set .texture "mushroom"
+set .food { feeds: { hunger: 5 }, leaves: "stick" }
+set .sounds { eat: "glass" }
+errors 0
+wait 2
+screenshot target/scenarios/editor/goals/food.png
+wait 1
+set .food.leaves "no_such_item"
+errors some
+screenshot target/scenarios/editor/goals/leaves-nothing.png
+wait 1
+undo
+# A sound for something it doesn't do is a problem.
+set .sounds.break "glass"
+errors some
+remove .sounds.break
+errors 0
+save
+new defaria clues relay_log
+set .title "Relay Log"
+save
+new defaria quests prospecting
+set .title "Prospecting"
+set .goals [{ mine: "log", count: 3, text: "Mine 3 logs" }, { clue: "relay_log" }]
+errors 0
+set .goals[2] { script: "surveyed", count: 5 }
+errors some
+set .goals[2].text "Survey the land"
+errors 0
+wait 2
+screenshot target/scenarios/editor/goals/quest.png
+wait 1
+set .goals[1].clue "no_such_clue"
+errors some
+undo
+errors 0
+save
+# Renaming what they name.
+open defaria/clues/relay_log.json5
+rename relay_nine
+open defaria/sounds/glass.json5
+rename shatter
+open defaria/items/stick.json5
+rename twig
+errors 0
+open defaria/quests/prospecting.json5
+expect .goals[1].clue "relay_nine"
+open defaria/items/soup.json5
+expect .sounds.eat "shatter"
+expect .food.leaves "twig"
+unsaved 0

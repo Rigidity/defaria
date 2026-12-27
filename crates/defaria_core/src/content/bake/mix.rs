@@ -52,6 +52,26 @@ impl Attributes {
         })
     }
 
+    /// The materials that count in the hardness of the state with these
+    /// value indices, the one that counts most first (of equals, the first
+    /// by property name): none for a fixed hardness.
+    pub(super) fn hardness_materials<'a>(
+        &self,
+        properties: &'a [Property],
+        index: &[usize],
+    ) -> Vec<&'a str> {
+        let mut counted: Vec<(f32, usize, &str)> = (self.hardness.iter())
+            .flat_map(|mix| &mix.shares)
+            .map(|&(p, share)| (share, p, properties[p].values[index[p]].as_str()))
+            .filter(|&(_, _, material)| material != NONE)
+            .collect();
+        // Equals in the order of the block's properties.
+        counted.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        (counted.into_iter())
+            .map(|(_, _, material)| material)
+            .collect()
+    }
+
     /// The numbers of the state with these value indices: `fallback`'s
     /// hardness and weight where the file leaves one out, and its stats
     /// under the file's own.

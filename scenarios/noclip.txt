@@ -2,7 +2,7 @@
 # pass through walls. A closed stone room hangs in the air, with a log
 # inside. The player flies at its wall: first without noclip, and the
 # wall stops it; then with N, through the wall (seeing the room from
-# inside the rock) and into the room. A line at the top left says it's
+# inside the rock) and into the room. A line at the top right says it's
 # on. `inspect Player` shows `noclip`.
 # Run: cargo headless scenarios/noclip.txt
 mods test-mods                                  # the engine's test content

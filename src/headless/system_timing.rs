@@ -24,7 +24,9 @@
 //! frame: its systems run on other threads, which it waits for. A server started again (`reload-mods`)
 //! is wrapped again, into the same clocks.
 //!
-//! What this leaves out: work a system hands to other threads (a
+//! The two distant land tasks have their own clocks, charged to the
+//! frame in which each finishes. Their times sum over worker threads.
+//! What this leaves out: other work a system hands to other threads (a
 //! `par_iter`'s, the async pools') counts only in wall-clock time, and
 //! commands (spawning, despawning, inserting) are applied between systems,
 //! so they count in neither. A system that runs other systems (the render
@@ -39,29 +41,37 @@
 //! wall clock.
 
 use std::{
-    any::TypeId,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use bevy::{
     ecs::{
-        schedule::{ApplyDeferred, SystemWithAccess},
+        schedule::SystemWithAccess,
         system::{Adapt, AdapterSystem, RunSystemError, SystemIn},
     },
     prelude::*,
     render::RenderApp,
 };
+use defaria_core::profile::rewrap;
 
 /// A system's wall-clock and CPU nanoseconds since the clocks were last
 /// read.
 #[derive(Default)]
-struct Clock {
-    wall: AtomicU64,
-    cpu: AtomicU64,
+struct Clock(Mutex<Spent>);
+
+impl Clock {
+    // A worker or render thread can finish while the main thread is
+    // reading the clocks. Charge both measures to the same frame.
+    fn add(&self, cpu: u64, wall: u64) {
+        let mut spent = self.0.lock().unwrap();
+        spent.cpu += cpu;
+        spent.wall += wall;
+    }
+
+    fn take(&self) -> Spent {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
 }
 
 /// One clock per system name, shared by every copy of it (a system added
@@ -81,16 +91,18 @@ impl SystemClocks {
         clock
     }
 
+    fn far_tasks(&mut self, name: &str) -> defaria_core::far::FarTaskTimer {
+        let clock = self.clock(name.into());
+        defaria_core::far::FarTaskTimer {
+            cpu_now: thread_cpu,
+            record: Arc::new(move |cpu, wall| clock.add(cpu, wall)),
+        }
+    }
+
     /// What each system took since the last read, by index, starting each
     /// over.
     fn take(&self) -> Vec<Spent> {
-        self.clocks
-            .iter()
-            .map(|(_, clock)| Spent {
-                wall: clock.wall.swap(0, Ordering::Relaxed),
-                cpu: clock.cpu.swap(0, Ordering::Relaxed),
-            })
-            .collect()
+        self.clocks.iter().map(|(_, clock)| clock.take()).collect()
     }
 }
 
@@ -155,64 +167,23 @@ impl Adapt<SystemWithAccess> for Timed {
             }
             inner
         });
-        let clock = &self.0;
-        clock
-            .wall
-            .fetch_add(took.wall.saturating_sub(inner.wall), Ordering::Relaxed);
-        clock
-            .cpu
-            .fetch_add(took.cpu.saturating_sub(inner.cpu), Ordering::Relaxed);
+        self.0.add(
+            took.cpu.saturating_sub(inner.cpu),
+            took.wall.saturating_sub(inner.wall),
+        );
         result
     }
 }
 
 /// Wraps every system in `world`'s schedules that haven't run yet in a
-/// [`Timed`] adapter, named with `prefix`.
+/// [`Timed`] adapter, named with `prefix`, but those that only run other
+/// schedules: the report shows what they ran instead.
 fn wrap_schedules(world: &mut World, clocks: &mut SystemClocks, prefix: &str) {
-    let Some(mut schedules) = world.get_resource_mut::<Schedules>() else {
-        return;
-    };
-    for (_, schedule) in schedules.iter_mut() {
-        // A schedule that has run has moved its systems out of its graph,
-        // already initialized; only wrap ones that haven't.
-        if schedule.systems().is_ok() {
-            continue;
-        }
-        let systems = &mut schedule.graph_mut().systems;
-        let keys: Vec<_> = systems.iter().map(|(key, ..)| key).collect();
-        for key in keys {
-            let Some(slot) = systems.get_mut(key) else {
-                continue;
-            };
-            // An `ApplyDeferred` is found by its type, to sync commands at
-            // it, so it can't be wrapped.
-            if runs_schedules(&slot.name().to_string())
-                || slot.system_type() == TypeId::of::<ApplyDeferred>()
-            {
-                continue;
-            }
-            let placeholder: Box<dyn System<In = (), Out = ()>> =
-                Box::new(IntoSystem::into_system(|| {}));
-            let inner = std::mem::replace(slot, SystemWithAccess::new(placeholder));
-            let name = inner.name();
-            let clock = clocks.clock(format!("{prefix}{}", short_name(&name.to_string())));
-            *slot = SystemWithAccess::new(Box::new(AdapterSystem::new(Timed(clock), inner, name)));
-        }
-    }
-}
-
-/// Whether a system is one that runs other schedules (the main schedule's,
-/// the fixed loop's and the render world's), whose time is all of theirs: left untimed, so
-/// the report shows what they ran instead.
-fn runs_schedules(name: &str) -> bool {
-    [
-        "::run_main",
-        "::run_fixed_main",
-        "::run_fixed_main_schedule",
-        "::run_render_schedule",
-    ]
-    .iter()
-    .any(|suffix| name.ends_with(suffix))
+    rewrap(world, |name, _, inner| {
+        let clock = clocks.clock(format!("{prefix}{}", short_name(name)));
+        let name = inner.name();
+        Box::new(AdapterSystem::new(Timed(clock), inner, name))
+    });
 }
 
 /// A system's name without the game's crate path: `terrain::remesh…`
@@ -231,6 +202,7 @@ pub(crate) fn time_systems(app: &mut App) {
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         wrap_schedules(render.world_mut(), &mut clocks, "render: ");
     }
+    app.insert_resource(clocks.far_tasks("far::mesh_tile (workers)"));
     app.insert_resource(clocks).init_resource::<SystemTimes>();
 }
 
@@ -249,6 +221,7 @@ pub(crate) fn time_server_systems(client: &mut World, server: &mut App) {
         return;
     };
     wrap_schedules(server.world_mut(), &mut clocks, "server: ");
+    server.insert_resource(clocks.far_tasks("server: far::make_column (workers)"));
     server.insert_resource(ServerTimed);
 }
 
@@ -381,6 +354,28 @@ mod tests {
 
     #[derive(Resource, Default)]
     struct Ran(u32);
+
+    #[test]
+    fn far_tasks_charge_their_own_clock_once() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        let mut clocks = SystemClocks::default();
+        let mut timer = clocks.far_tasks("worker");
+        timer.cpu_now = || {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NOW: AtomicU64 = AtomicU64::new(0);
+            NOW.fetch_add(37, Ordering::Relaxed)
+        };
+        let task = defaria_core::far::FarTaskTimer::spawn(Some(&timer), || {
+            std::thread::sleep(Duration::from_millis(1));
+            42
+        });
+        assert_eq!(bevy::tasks::block_on(task), 42);
+        let spent = clocks.take()[0];
+        assert!(spent.wall > 0);
+        assert_eq!(spent.cpu, 37);
+        assert_eq!(clocks.take()[0], Spent::default());
+    }
 
     /// Wrapped systems still run, and their clocks see their time: a
     /// system that sleeps takes wall-clock time but hardly any CPU, one

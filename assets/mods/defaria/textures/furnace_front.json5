@@ -1,8 +1,9 @@
-// The furnace's front, cold, until it has art of its own: darker stone
-// framed by the log end's bark ring in soot.
+// The furnace's front, cold: dark stone, and a clay arch round a black
+// firebox with ash in it. The furnace_front image is the electric one's.
 {
   layers: [
-    { image: "stone", palette: ["#24252b", "#3b3c42", "#55555b", "#706f6c"] },
-    { image: "log_top_bark", palette: ["#0e0e10", "#18181b", "#222226", "#2e2e33"] },
+    { image: "stone_furnace_front", palette: ["#24252b", "#3b3c42", "#55555b", "#706f6c"] },
+    { image: "stone_furnace_arch", palette: ["#2c2523", "#5a4a42", "#8a7262", "#b39a83"] },
+    { image: "stone_furnace_fire", palette: ["#08080a", "#121114", "#1f1d20", "#343134", "#4d484a"] },
   ],
 }

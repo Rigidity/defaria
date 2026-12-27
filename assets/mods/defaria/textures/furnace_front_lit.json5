@@ -1,9 +1,9 @@
-// The furnace's front while it burns, until it has art of its own: the
-// cold front with the torch's flame in it, and the ring glowing.
+// The furnace's front while it burns: a fire in the firebox, and the arch
+// warm from it.
 {
   layers: [
-    { image: "stone", palette: ["#24252b", "#3b3c42", "#55555b", "#706f6c"] },
-    { image: "log_top_bark", palette: ["#5a1c06", "#9a3a0c", "#d0661c", "#f8a03a"] },
-    { image: "torch_flame", palette: ["#9a2e08", "#d8661c", "#f8aa3a", "#fff0a0"] },
+    { image: "stone_furnace_front", palette: ["#24252b", "#3b3c42", "#55555b", "#706f6c"] },
+    { image: "stone_furnace_arch", palette: ["#3a1f16", "#7a4a34", "#b57a52", "#e0ac7a"] },
+    { image: "stone_furnace_fire", palette: ["#2a0d05", "#6e2206", "#b8480c", "#ea7c16", "#fbb62c", "#ffe98a"] },
   ],
 }

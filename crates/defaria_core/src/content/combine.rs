@@ -56,13 +56,14 @@ fn axis(side: Direction) -> usize {
 /// The side of its voxel `state` fills half of, if it's a half that can
 /// share its voxel with another: its only box is that half, it covers that
 /// side completely, the crosshair picks it by that box, it's drawn
-/// opaque, gives off no light, and it's a plain block (no fluid, block
+/// opaque, gives off no light or particles, and it's a plain block (no fluid, block
 /// entity, script, connections, support or parts drawn by their
 /// neighbours, and not replaceable), whose voxel holds nothing but its
 /// state.
 fn half_side(state: &State, block: &Block) -> Option<Direction> {
     let plain = state.render == Render::Opaque
         && !state.emits_light()
+        && state.gives_off.is_none()
         && state.fluid.is_none()
         && state.conduit.is_none()
         && state.machine.is_none()
@@ -145,6 +146,7 @@ pub(super) fn add_combined(content: &mut Content, errors: &mut Vec<String>) {
             name: "axis".into(),
             values: AXES.map(String::from).to_vec(),
             materials: false,
+            fluids: false,
             item: false,
             place: None,
             label: None,
@@ -156,13 +158,15 @@ pub(super) fn add_combined(content: &mut Content, errors: &mut Vec<String>) {
         block_entity: None,
         loads_chunks: None,
         grave: false,
+        mineable: true,
+        fall_damage: 1.0,
+        drops_unsupported: false,
         respawn: false,
         contact: None,
         script: None,
         support: None,
         next: Vec::new(),
         tags: Vec::new(),
-        tool: None,
     });
     content.block_index.insert(COMBINED.into(), block);
     for axis in 0..AXES.len() {

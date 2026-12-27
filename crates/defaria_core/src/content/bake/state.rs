@@ -13,10 +13,21 @@ use super::{
     texture::Textures,
 };
 use crate::content::{
-    BakedFace, BlockBox, Content, Direction, FUEL_STAT, FULL_FLUID, MAX_LIGHT, Model, NextPart,
-    SideTexture, State, StatePart, Vertex,
+    BakedFace, BlockBox, Content, Direction, FULL_FLUID, MAX_LIGHT, Model, NextPart, SideTexture,
+    State, StatePart, Vertex,
+    particles::bake_gives_off,
     schema::{BlockDef, TextureRef},
 };
+
+/// A `light`, if no level of it is too bright.
+pub(super) fn check_light(light: [u8; 3]) -> Result<[u8; 3], String> {
+    match light.iter().find(|&&level| level > MAX_LIGHT) {
+        Some(level) => Err(format!(
+            "light level {level} is too bright; the most is {MAX_LIGHT}"
+        )),
+        None => Ok(light),
+    }
+}
 
 /// Bakes one state of `def`, block number `block`, called `name`, with these
 /// numbers: each part's faces rotated and textured, one after the other.
@@ -35,10 +46,12 @@ pub(super) fn bake_state(
     content: &mut Content,
     textures: &Textures,
 ) -> Result<State, String> {
-    let light = look.light.unwrap_or_default();
-    if let Some(level) = light.iter().find(|&&level| level > MAX_LIGHT) {
+    let light = check_light(look.light.unwrap_or_default())?;
+    if let Some((slot, level)) =
+        (look.glows.into_iter().flatten()).find(|&(_, &level)| level > MAX_LIGHT)
+    {
         return Err(format!(
-            "light level {level} is too bright; the most is {MAX_LIGHT}"
+            "`glows` draws `{slot}` at level {level}; the most is {MAX_LIGHT}"
         ));
     }
     let light_filter = def.light_filter;
@@ -51,6 +64,9 @@ pub(super) fn bake_state(
         .map(|fluid| bake_fluid(fluid, namespace, content))
         .transpose()?;
     let fluid_room = fluid_room(def)?;
+    let gives_off = (look.gives_off)
+        .map(|def| bake_gives_off(def, look.rotate.unwrap_or_default(), namespace, content))
+        .transpose()?;
     let mut state = State {
         block,
         name,
@@ -64,6 +80,7 @@ pub(super) fn bake_state(
         stats: numbers.stats,
         fluid_room,
         replaceable: def.replaceable,
+        gives_off,
         ..default()
     };
     for part in parts {
@@ -83,9 +100,9 @@ pub(super) fn bake_state(
     }
     state.fluid = fluid;
     // A shape made of a block weighs its share of a whole one, burns for
-    // its share of the block's fuel, and leaves the rest of its voxel to
-    // fluid: the share its models' boxes fill, or for models of faces, its
-    // collision boxes.
+    // its share of the block's time in any machine that burns it, and
+    // leaves the rest of its voxel to fluid: the share its models' boxes
+    // fill, or for models of faces, its collision boxes.
     if def.cut {
         let boxes: Option<Vec<BlockBox>> = parts
             .iter()
@@ -94,8 +111,10 @@ pub(super) fn bake_state(
             .map(|boxes| boxes.concat());
         let filled = filled_share(boxes.as_deref().unwrap_or(&state.collision));
         state.weight *= filled;
-        if let Some(fuel) = state.stats.get_mut(FUEL_STAT) {
-            *fuel *= filled;
+        for (stat, value) in &mut state.stats {
+            if content.burnt_stats.contains(stat) {
+                *value *= filled;
+            }
         }
         state.fluid_room = ((1.0 - filled) * FULL_FLUID as f32).round() as u16;
     }
@@ -204,6 +223,11 @@ fn bake_part(
                 .collect(),
             layer,
             cull: face.cull.map(rotate_direction),
+            glow: match look.glows {
+                Some(glows) => slot_glow(&face.slot, model, glows),
+                None if state.light != [0; 3] => MAX_LIGHT,
+                None => 0,
+            },
         });
     }
     let turn_box = |b: &BlockBox| {
@@ -269,6 +293,15 @@ fn slot_texture(slot: &str, model: &Model, textures: &HashMap<&str, u32>) -> Res
             None => return Err(format!("no texture for slot `{slot}`")),
         }
     }
+}
+
+/// How brightly `slot` glows, by a block's `glows`: as it says for it, or
+/// for the nearest of its fallbacks there; 0 if for none.
+fn slot_glow(slot: &str, model: &Model, glows: &BTreeMap<String, u8>) -> u8 {
+    let next = |at: &&str| model.slots.get(*at).and_then(Option::as_deref);
+    std::iter::successors(Some(slot), next)
+        .find_map(|at| glows.get(at).copied())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

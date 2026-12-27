@@ -113,6 +113,12 @@ impl Aabb {
         )
     }
 
+    /// How far apart the boxes are at their nearest: 0 if they touch.
+    pub fn distance(&self, other: &Aabb) -> f64 {
+        let gap = (other.min - self.max).max(self.min - other.max);
+        gap.max(DVec3::ZERO).length()
+    }
+
     /// Whether the boxes overlap by more than [`EPSILON`] on `axis`.
     fn overlaps_on(&self, other: &Aabb, axis: usize) -> bool {
         self.max[axis] > other.min[axis] + EPSILON && self.min[axis] < other.max[axis] - EPSILON
@@ -291,6 +297,17 @@ fn any_box_in(region: Aabb, shapes: &impl Shapes, mut f: impl FnMut(Aabb) -> boo
 /// Whether any world box overlaps `aabb`.
 pub fn collides(aabb: Aabb, shapes: &impl Shapes) -> bool {
     any_box_in(aabb, shapes, |b| b.intersects(&aabb))
+}
+
+/// Whether every block `aabb` overlaps is loaded. Where one isn't, it
+/// [`collides`], the unloaded world being solid, with who knows what.
+pub fn is_loaded(aabb: Aabb, shapes: &impl Shapes) -> bool {
+    let min = (aabb.min + EPSILON).floor().as_ivec3();
+    let max = (aabb.max - EPSILON).floor().as_ivec3();
+    (min.x..=max.x).all(|x| {
+        (min.y..=max.y)
+            .all(|y| (min.z..=max.z).all(|z| shapes.shape(IVec3::new(x, y, z)).is_some()))
+    })
 }
 
 /// What happened when a box moved.
@@ -826,6 +843,18 @@ mod tests {
             &world,
         );
         assert_eq!(moved.offset.y, -0.5);
+    }
+
+    /// A box is loaded if all it overlaps is; what it only touches doesn't
+    /// count.
+    #[test]
+    fn a_box_reaching_into_an_unloaded_block_isnt_loaded() {
+        let mut world = TestShapes::default();
+        world.0.insert(IVec3::new(1, 0, 0), None);
+        let at = |x| Aabb::standing(DVec3::new(x, 0.0, 0.5), DVec3::splat(0.5));
+        for (x, loaded) in [(0.5, true), (0.75, true), (0.8, false), (2.25, true)] {
+            assert_eq!(is_loaded(at(x), &world), loaded, "at {x}");
+        }
     }
 
     /// A body put a hair into the floor (here by rounding through `f32`,

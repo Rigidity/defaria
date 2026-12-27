@@ -22,11 +22,16 @@
 //!    throughput: its weakest conduit's. A frozen network is skipped, so
 //!    its machines keep what they hold.
 //! 3. Machines that `use` energy pay for the tick from their buffer, and
-//!    are active ([`MachineActive`]) while they can.
+//!    are active ([`MachineActive`]) while they can; with power for only
+//!    some ticks, as [`Lit`] has it.
 //!
 //! So energy enters the world only at generators and leaves only at
 //! machines that use it. [`EnergyReport`] keeps what each network stored,
-//! produced and consumed, for the headless `network` command.
+//! produced, consumed and needed, for the `network` command and what
+//! players see of the wire they look at (`server::looked_at`), and
+//! [`EnergyMoved`] what each machine gave, got and needed.
+
+use std::ops::AddAssign;
 
 use bevy::{
     platform::collections::{HashMap, HashSet},
@@ -34,23 +39,23 @@ use bevy::{
 };
 
 use super::{
-    NetworkId, NetworkSystems, Networks,
+    Limits, NetworkId, NetworkLimits, Networks,
+    last_second::LastSecond,
     tick::{NetworkClock, NetworkTick, on_network_tick},
 };
-use crate::machine::MachinePorts;
+use crate::machine::{MachinePorts, lit::Lit};
 use defaria_core::{
     content::{Content, Solver},
     machine::{EnergyBuffer, MachineActive},
-    network::TICKS_PER_SECOND,
 };
 
 pub struct EnergyPlugin;
 
 impl Plugin for EnergyPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<EnergyLimits>()
-            .init_resource::<EnergyReport>()
-            .add_systems(Update, find_limits.after(NetworkSystems))
+        app.init_resource::<EnergyReport>()
+            .register_type::<EnergyMoved>()
+            .register_required_components::<EnergyBuffer, EnergyMoved>()
             .add_systems(
                 FixedUpdate,
                 (generate, solve, use_energy)
@@ -66,35 +71,6 @@ impl Plugin for EnergyPlugin {
 /// [`NetworkTick::Solve`], before the fluid and item solvers.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EnergySystems;
-
-/// Each energy network's throughput, in watts: its weakest conduit's.
-#[derive(Resource, Debug, Default)]
-pub struct EnergyLimits(pub HashMap<NetworkId, u64>);
-
-/// Works out [`EnergyLimits`] again when the networks change.
-fn find_limits(networks: Res<Networks>, content: Res<Content>, mut limits: ResMut<EnergyLimits>) {
-    if !networks.is_changed() {
-        return;
-    }
-    limits.0.clear();
-    for (id, network) in networks.iter() {
-        if content.networks[network.kind()].solver != Solver::Energy {
-            continue;
-        }
-        let weakest = network
-            .conduits()
-            .iter()
-            .filter_map(|&pos| content.conduit(networks.state(pos)?))
-            .map(|conduit| conduit.throughput)
-            .fold(f32::INFINITY, f32::min);
-        let limit = if weakest.is_finite() {
-            weakest.max(0.0).floor() as u64
-        } else {
-            0
-        };
-        limits.0.insert(id, limit);
-    }
-}
 
 /// What a machine does on a network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,20 +244,113 @@ pub struct NetworkEnergy {
     /// Its throughput, in watts.
     pub limit: u64,
     pub frozen: bool,
-    /// Produced and consumed on each of the last second's ticks, by tick
-    /// within the second.
-    window: [(u64, u64); TICKS_PER_SECOND as usize],
+    moved: LastSecond<LineEnergy>,
+}
+
+/// What a network moved, in joules.
+#[derive(Debug, Clone, Copy, Default)]
+struct LineEnergy {
+    produced: u64,
+    consumed: u64,
+    carried: u64,
+    needed: u64,
+    /// How much of what its consumers needed, and could have taken, it
+    /// didn't bring them.
+    unmet: u64,
+    /// How much of that was while it carried all it can.
+    held_back: u64,
+}
+
+impl AddAssign for LineEnergy {
+    fn add_assign(&mut self, more: Self) {
+        self.produced += more.produced;
+        self.consumed += more.consumed;
+        self.carried += more.carried;
+        self.needed += more.needed;
+        self.unmet += more.unmet;
+        self.held_back += more.held_back;
+    }
 }
 
 impl NetworkEnergy {
     /// What producers gave in the last second.
     pub fn produced(&self) -> u64 {
-        self.window.iter().map(|w| w.0).sum()
+        self.moved.total_then().produced
     }
 
     /// What consumers took in the last second.
     pub fn consumed(&self) -> u64 {
-        self.window.iter().map(|w| w.1).sum()
+        self.moved.total_then().consumed
+    }
+
+    /// All that moved along it in the last second, to and from storage
+    /// too: what its throughput limits.
+    pub fn carried(&self) -> u64 {
+        self.moved.total_then().carried
+    }
+
+    /// What its consumers needed to keep running in the last second.
+    pub fn needed(&self) -> u64 {
+        self.moved.total_then().needed
+    }
+
+    /// Whether some of its consumers went without in the last second: they
+    /// got less than they needed, and what they held didn't make it up. One
+    /// that can't take what it needs any faster isn't its doing.
+    pub fn is_short(&self) -> bool {
+        let moved = self.moved.total_then();
+        moved.unmet > 0 && moved.consumed < moved.needed
+    }
+
+    /// Whether it's short because it carried all it can, rather than for
+    /// want of energy.
+    pub fn is_held_back(&self) -> bool {
+        let moved = self.moved.total_then();
+        self.is_short() && moved.held_back * 2 > moved.unmet
+    }
+}
+
+/// What a machine gave its energy networks, got from them and needed, over
+/// the last second: every machine with an [`EnergyBuffer`] has one.
+#[derive(Component, Reflect, Debug, Clone, Default)]
+#[reflect(Component)]
+pub struct EnergyMoved(pub LastSecond<MachineEnergy>);
+
+/// What a machine gave, got and needed, in joules.
+#[derive(Reflect, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MachineEnergy {
+    pub given: u64,
+    pub got: u64,
+    /// What it needed to keep running (0 but for a consumer).
+    pub needed: u64,
+    /// How much of that it neither held nor got.
+    pub unmet: u64,
+    /// How much of that it couldn't have taken, by its own `max_in`,
+    /// however much there was.
+    pub too_fast: u64,
+}
+
+impl AddAssign for MachineEnergy {
+    fn add_assign(&mut self, more: Self) {
+        self.given += more.given;
+        self.got += more.got;
+        self.needed += more.needed;
+        self.unmet += more.unmet;
+        self.too_fast += more.too_fast;
+    }
+}
+
+impl MachineEnergy {
+    /// Whether it went without: it got less than it needed, and what it
+    /// held didn't make it up.
+    pub fn is_short(&self) -> bool {
+        self.unmet > 0 && self.got < self.needed
+    }
+
+    /// Whether it's short because it takes energy too slowly, rather than
+    /// for want of it.
+    pub fn is_too_slow(&self) -> bool {
+        self.is_short() && self.too_fast * 2 > self.unmet
     }
 }
 
@@ -309,18 +378,24 @@ fn generate(
     }
 }
 
+/// How many watts an energy network with these `limits` carries.
+pub fn watts(limits: &Limits) -> u64 {
+    limits.a_second(1)
+}
+
 /// Balances every running energy network.
 fn solve(
     clock: Res<NetworkClock>,
     networks: Res<Networks>,
     content: Res<Content>,
     ports: Res<MachinePorts>,
-    limits: Res<EnergyLimits>,
-    mut buffers: Query<&mut EnergyBuffer, Without<crate::simulation::Frozen>>,
-    needs: Query<&EnergyNeed, Without<crate::simulation::Frozen>>,
+    limits: Res<NetworkLimits>,
+    mut buffers: Query<
+        (&mut EnergyBuffer, &mut EnergyMoved, Option<&EnergyNeed>),
+        Without<crate::simulation::Frozen>,
+    >,
     mut report: ResMut<EnergyReport>,
 ) {
-    let slot = (clock.ticks.saturating_sub(1) % TICKS_PER_SECOND as u64) as usize;
     let mut ids: Vec<NetworkId> = networks
         .iter()
         .filter(|(_, n)| content.networks[n.kind()].solver == Solver::Energy)
@@ -328,12 +403,9 @@ fn solve(
         .collect();
     ids.sort();
     report.networks.retain(|id, _| networks.get(*id).is_some());
-    // What each machine has given and taken this tick, over every network
-    // it's on, so its rates hold across them all.
-    let mut used: HashMap<Entity, (u64, u64)> = HashMap::new();
     for id in ids {
         let network = networks.get(id).unwrap();
-        let limit = limits.0.get(&id).copied();
+        let limit = limits.0.get(&id).map(watts);
         // Each machine once, with every role its ports here have.
         let mut machines: Vec<(Entity, bool, bool)> = Vec::new();
         let mut seen = HashSet::new();
@@ -349,31 +421,38 @@ fn solve(
         machines.retain(|m| buffers.contains(m.0));
         let entry = report.networks.entry(id).or_default();
         entry.frozen = network.is_frozen();
-        entry.limit = limit.unwrap_or(0);
-        let (frozen, Some(limit)) = (network.is_frozen(), limit) else {
-            entry.window[slot] = (0, 0);
-            continue;
-        };
-        if frozen {
-            entry.window[slot] = (0, 0);
-        } else {
-            let members: Vec<Member> = machines
+        // What it did under another limit says nothing of how it does now.
+        let now = limit.unwrap_or(0);
+        if entry.limit != now {
+            entry.limit = now;
+            entry.moved = default();
+        }
+        // Nothing yet this tick.
+        entry.moved.on(clock.ticks);
+        let Some(limit) = limit else { continue };
+        if !network.is_frozen() {
+            // Each, and what it needs to run this tick, whatever it holds.
+            let (members, running): (Vec<Member>, Vec<u64>) = machines
                 .iter()
                 .map(|&(entity, gives, takes)| {
-                    let buffer = buffers.get(entity).unwrap();
-                    let (given, taken) = used.get(&entity).copied().unwrap_or_default();
+                    let (buffer, mut moved, need) = buffers.get_mut(entity).unwrap();
+                    // What it's given and taken this tick on the networks
+                    // before this one: its rates hold across them all.
+                    let MachineEnergy { given, got, .. } = *moved.0.on(clock.ticks);
                     let role = match (gives, takes) {
                         (true, true) => Role::Storage,
                         (true, false) => Role::Producer,
                         _ => Role::Consumer,
                     };
+                    let running = match role {
+                        Role::Consumer => clock.share(buffer.uses) + need.map_or(0, |need| need.0),
+                        Role::Producer | Role::Storage => 0,
+                    };
                     // What it can't pay for this tick from what it
                     // holds, so a machine that can't run on its own is
                     // served before one that can.
-                    let need = (clock.share(buffer.uses)
-                        + needs.get(entity).map_or(0, |need| need.0))
-                    .saturating_sub(buffer.stored);
-                    Member {
+                    let need = running.saturating_sub(buffer.stored);
+                    let member = Member {
                         role,
                         need,
                         offer: if gives {
@@ -387,35 +466,58 @@ fn solve(
                         demand: if takes {
                             clock
                                 .share(buffer.max_in)
-                                .saturating_sub(taken)
+                                .saturating_sub(got)
                                 .min(buffer.room())
                         } else {
                             0
                         },
-                    }
+                    };
+                    (member, running)
                 })
-                .collect();
+                .unzip();
             let flow = balance(&members, clock.share(limit));
+            let carried = flow.consumed + flow.charged;
+            let mut unmet = 0;
             for (i, &(entity, _, _)) in machines.iter().enumerate() {
                 let (give, take) = (flow.given[i], flow.taken[i]);
+                let Member { need, demand, .. } = members[i];
+                unmet += need.min(demand).saturating_sub(take);
+                let (mut buffer, mut moved, _) = buffers.get_mut(entity).unwrap();
+                let tick = moved.0.on(clock.ticks);
+                tick.given += give;
+                tick.got += take;
+                if running[i] > 0 {
+                    // On several networks it needs it once, and the last to
+                    // serve it says what it went without.
+                    tick.needed = running[i];
+                    tick.unmet = need.saturating_sub(take);
+                    tick.too_fast = need.saturating_sub(demand.max(take));
+                }
                 if give == 0 && take == 0 {
                     continue;
                 }
-                let mut buffer = buffers.get_mut(entity).unwrap();
                 let drained = buffer.drain(give);
                 let filled = buffer.fill(take);
                 debug_assert_eq!((drained, filled), (give, take));
-                let entry = used.entry(entity).or_default();
-                entry.0 += give;
-                entry.1 += take;
             }
-            entry.window[slot] = (flow.produced, flow.consumed);
+            *entry.moved.on(clock.ticks) = LineEnergy {
+                produced: flow.produced,
+                consumed: flow.consumed,
+                carried,
+                needed: running.iter().sum(),
+                unmet,
+                held_back: if carried >= clock.share(limit) {
+                    unmet
+                } else {
+                    0
+                },
+            };
         }
         entry.stored = 0;
         entry.capacity = 0;
         for &(entity, gives, takes) in &machines {
             if gives && takes {
-                let buffer = buffers.get(entity).unwrap();
+                let (buffer, ..) = buffers.get(entity).unwrap();
                 entry.stored += buffer.stored;
                 entry.capacity += buffer.capacity;
             }
@@ -427,7 +529,7 @@ fn solve(
 fn use_energy(
     clock: Res<NetworkClock>,
     mut machines: Query<
-        (&mut EnergyBuffer, Option<&mut MachineActive>),
+        (&mut EnergyBuffer, Option<(&mut MachineActive, &mut Lit)>),
         Without<crate::simulation::Frozen>,
     >,
     mut report: ResMut<EnergyReport>,
@@ -446,8 +548,15 @@ fn use_energy(
             buffer.drain(due);
             report.used += due;
         }
-        if let Some(mut active) = active {
-            active.set_if_neq(MachineActive(paid));
+        if let Some((mut active, mut lit)) = active {
+            // One that burns fuel for it, with no power coming in, is lit
+            // exactly while it pays.
+            let working = if buffer.max_in > 0 {
+                lit.tick(paid, active.0)
+            } else {
+                paid
+            };
+            active.set_if_neq(MachineActive(working));
         }
     }
 }

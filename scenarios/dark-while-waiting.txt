@@ -1,0 +1,90 @@
+# Machines are lit while they work and dark while they wait for power.
+# From the left, in a dark room: an electric furnace, crusher, separator
+# and powered lamp on enough power, and a fuel furnace, which needs none;
+# six crushers on a generator that runs two of them; and two crushers on
+# solar panels that give a third of their power and three quarters.
+# Then the first ones' wire is cut, and joined again.
+# Run: cargo headless scenarios/dark-while-waiting.txt
+camera 20 101.1 28 0 -3
+time set noon
+weather clear
+settle
+fill 2 99 10 38 112 40 air
+fill 2 99 10 38 100 40 stone_bricks
+fill 2 101 19 38 105 40 stone_bricks
+fill 6 101 20 32 104 38 air
+# Enough power. Smelting takes all a generator makes, so the furnace has
+# its own.
+fill 8 101 18 8 101 18 combustion_generator[facing=north]
+fill 8 101 19 8 101 19 wire
+fill 10 101 18 12 101 18 combustion_generator[facing=north]
+fill 10 101 19 12 101 19 wire
+fill 8 101 20 8 101 20 electric_furnace[facing=south]
+fill 10 101 20 10 101 20 crusher[facing=south]
+fill 12 101 20 12 101 20 separator[facing=south]
+fill 11 101 20 11 101 20 powered_lamp
+fill 14 101 20 14 101 20 furnace[facing=south]
+# One generator, 1000 W, for six crushers at 500 W each.
+fill 17 101 18 17 101 18 combustion_generator[facing=north]
+fill 17 101 19 22 101 19 wire
+fill 17 101 20 22 101 20 crusher[facing=south]
+# Three panels at 60 W, and six, outside behind the wall.
+fill 25 101 17 25 101 19 wire
+fill 24 101 18 24 101 18 solar_panel
+fill 26 101 18 26 101 18 solar_panel
+fill 25 101 16 25 101 16 solar_panel
+fill 25 101 20 25 101 20 crusher[facing=south]
+fill 30 101 16 30 101 19 wire
+fill 29 101 16 29 101 18 solar_panel
+fill 31 101 16 31 101 18 solar_panel
+fill 30 101 20 30 101 20 crusher[facing=south]
+wait 2
+put 8 101 18 fuel 8 coal
+put 10 101 18 fuel 8 coal
+put 17 101 18 fuel 8 coal
+put 14 101 20 fuel 8 coal
+put 14 101 20 input 20 ore_lump[metal=iron]
+put 8 101 20 input 20 ore_lump[metal=iron]
+put 10 101 20 input 80 ore_lump[metal=iron]
+put 12 101 20 input 40 stone[ore=copper]
+put 17 101 20 input 80 ore_lump[metal=iron]
+put 18 101 20 input 80 ore_lump[metal=iron]
+put 19 101 20 input 80 ore_lump[metal=iron]
+put 20 101 20 input 80 ore_lump[metal=iron]
+put 21 101 20 input 80 ore_lump[metal=iron]
+put 22 101 20 input 80 ore_lump[metal=iron]
+put 25 101 20 input 80 ore_lump[metal=iron]
+put 30 101 20 input 80 ore_lump[metal=iron]
+wait 300
+network 8 101 19
+network 10 101 19
+network 17 101 19
+network 25 101 19
+network 30 101 19
+inspect MachineActive
+inspect RecipeProgress
+camera 11 101.1 26 0 -3
+wait 5
+screenshot target/scenarios/dark-while-waiting/enough-power.png
+wait 1
+camera 20 101.1 27 0 -3
+wait 5
+screenshot target/scenarios/dark-while-waiting/one-generator-for-six.png
+wait 1
+camera 27.5 101.1 26 0 -3
+wait 5
+screenshot target/scenarios/dark-while-waiting/a-third-and-three-quarters.png
+wait 1
+# Each empties its buffer, then waits.
+fill 8 101 19 8 101 19 air
+fill 10 101 19 12 101 19 air
+wait 1600
+camera 11 101.1 26 0 -3
+wait 5
+screenshot target/scenarios/dark-while-waiting/power-cut.png
+wait 1
+fill 8 101 19 8 101 19 wire
+fill 10 101 19 12 101 19 wire
+wait 60
+screenshot target/scenarios/dark-while-waiting/power-back.png
+wait 1

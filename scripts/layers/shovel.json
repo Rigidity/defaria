@@ -1,0 +1,15 @@
+{
+  "source": "drafts/tools/metal-d-handle-spade_1.png",
+  "layers": {
+    "items/shovel_handle": {
+      "key": "w",
+      "colors": ["#89672f", "#5a4522", "#3d2f19", "#261d0f"],
+      "levels": [1, 6]
+    },
+    "items/shovel_head": {
+      "key": "h",
+      "colors": ["#fb8240", "#97482d", "#522e1d", "#2c150d"],
+      "levels": [2, 7]
+    }
+  }
+}

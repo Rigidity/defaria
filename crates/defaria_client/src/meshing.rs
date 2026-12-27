@@ -41,6 +41,7 @@ use defaria_core::{
     light::{ChunkLight, LightSystems},
     perlin::splitmix64,
     player::{Eyes, LocalPlayer},
+    profile::{self, Area},
     streaming::{StreamingStatus, StreamingStatusSystems},
     world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
 };
@@ -165,11 +166,13 @@ pub fn remesh_changed_chunks(
         if awaiting {
             continue;
         }
-        let neighborhood = Neighborhood::gather(|offset| {
+        let around = |offset| {
             let (_, _, chunk, light, ..) =
                 chunks.get(map.get(ChunkCoord(coord.0 + offset))?).ok()?;
             Some((chunk.into_inner(), light.into_inner()))
-        });
+        };
+        let mut neighborhood = Neighborhood::gather(around);
+        neighborhood.gather_falls(&content, around);
         if meshed && !background.contains(&coord) {
             now.push((entity, neighborhood));
         } else {
@@ -183,15 +186,21 @@ pub fn remesh_changed_chunks(
         for (entity, neighborhood) in later {
             let content = shared.clone();
             let faces = faces.index.clone();
-            let task = pool.spawn(async move { neighborhood.build(&content, &faces) });
+            let task = pool.spawn(async move {
+                let _time = profile::task("meshing a chunk", Area::Meshing);
+                neighborhood.build(&content, &faces)
+            });
             commands.entity(entity).insert(MeshTask(task));
         }
     }
 
     let built = ComputeTaskPool::get().scope(|scope| {
-        for (entity, neighborhood) in &now {
+        for (entity, neighborhood) in now {
             let (content, faces) = (&content, &faces.index);
-            scope.spawn(async move { (*entity, neighborhood.build(content, faces)) });
+            scope.spawn(async move {
+                let _time = profile::part("meshing a changed chunk", Area::Meshing);
+                (entity, neighborhood.build(content, faces))
+            });
         }
     });
     for (entity, built) in built {

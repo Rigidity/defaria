@@ -1,0 +1,11 @@
+// Spores that hang in the air: a mushroom, picked.
+{
+  count: 24,
+  colors: ["#c8e08a", "#e6f0b8"],
+  spread: 0.3,
+  speed: 0.6,
+  lift: 0.4,
+  gravity: 0.1,
+  life: 1.5,
+  size: 0.05,
+}

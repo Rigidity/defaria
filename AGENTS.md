@@ -3,6 +3,57 @@
 A Bevy 0.20 game, developed mostly by agents. Rust is pinned in
 `rust-toolchain.toml`.
 
+Codex reads only the first 32 KiB of this file, so "Code layout", which is
+long and for looking things up, stays last. Put rules above it.
+
+## Schema, then script, then engine
+
+Defaria is an engine that plays mods, and the base game is one of them. Put
+each new thing in the first of these that can hold it:
+
+1. **Schema:** a field, or a kind of file, in a mod. Numbers, names, words,
+   colours, sounds and which things a rule applies to are always data.
+2. **Script:** behaviour particular to some content, run when something
+   happens.
+3. **Engine (Rust):** what runs every tick across many things, drawing,
+   networking, storage, and the hooks that schemas and scripts use. It's
+   configured by data and never knows which content it's running.
+
+Before writing Rust for a feature, and when reviewing it, check:
+
+- Could another mod make a second one of these, different in every way a
+  player notices, without changing Rust? If not, what's fixed belongs in
+  data.
+- Does Rust name a block, item, tag, tool kind or stat that a mod defines?
+  A default counts: leave the feature off unless the data asks for it.
+  `src/engine_names.rs` tests for ids, and for bare tags, tool kinds and
+  stats, and lists the engine's own words.
+- Is a gameplay number, or any text or look a player sees, a constant? Put
+  it in the definition it belongs to.
+- Does the engine react to something scripts can't see, or do something they
+  can't ask for? Add the hook or the call with the feature.
+- Is a new format more general than two real cases need? Make it smaller.
+- Does the content editor handle the change? A change to a mod format or the
+  script API isn't done until it does:
+  - Its forms, file list and buttons to add a file come from core's
+    `content/schema.rs` and `content/kind.rs` (`DefKind::ALL`), so new
+    fields and kinds show up by themselves, with a field's doc comment as
+    its help. A type read in several forms doesn't: list its forms and
+    their help in `schema_forms!`. Check that a new field can be added,
+    set, removed and saved, above all in a shape the forms haven't met.
+  - Mark a field that names other files `x-ref` (a map whose keys do,
+    `x-ref-keys`), or the editor can't offer, open or rename what it names.
+  - List a new hook of blocks or items in new scripts' template
+    (`script_template` in `crates/defaria_editor/src/editor.rs`).
+  - Its previews use the client's own `block_texture`, `MeshingPlugin` and
+    voxel material: after changing those, look at one
+    (`scenarios/editor/preview.txt`).
+  - Its tests open, write and check every file of both mods folders, so give
+    a new field or kind a use in the test mods.
+
+If something must stay in Rust for now, say so in `docs/decisions.md`, with
+what should replace it.
+
 ## Commands
 
 | Task | Command |
@@ -19,9 +70,9 @@ A Bevy 0.20 game, developed mostly by agents. Rust is pinned in
 | Content editor, headless (a copy of the mods) | `cargo editor --headless <script> [--mods FOLDER]` |
 | Shipping build | `cargo dist` |
 
-`cargo run`, `cargo play` and `cargo shot` open the game window, and
-`cargo editor` without `--headless` the content editor's. They're for
-the user; see "Don't open the game window" below.
+`cargo run`, `cargo play`, `cargo play-optimized` and `cargo shot` open the
+game window, and `cargo editor` without `--headless` the content editor's.
+They're for the user; see "Don't open the game window" below.
 
 Before you finish, run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`
 and `cargo quick-test`, this one before pushing to `main` too. CI runs the
@@ -47,6 +98,10 @@ Run them all with `cargo nextest run --workspace`, which is quicker than
   reload, BRP) is on by default so every command shares one compiled Bevy.
   Don't add `--release` or `--no-default-features` while iterating; that builds
   a second copy of Bevy.
+- A build you prepare for the user to playtest is a dev build (`cargo build`,
+  which `cargo play` then runs), unless they're judging performance or
+  smoothness. Only then is it the optimized one that `cargo play-optimized`
+  runs (`cargo build --release --no-default-features`).
 - `[profile.ci]` (Bevy at opt-level 1, no debug info) is for CI only. Don't
   use `--profile ci` locally; it builds another copy of Bevy.
 - If cargo prints `Blocking waiting for file lock`, another build is using this
@@ -55,10 +110,13 @@ Run them all with `cargo nextest run --workspace`, which is quicker than
   worktrees (`CARGO_TARGET_DIR`, or `target-dir` in a `.cargo/config.toml`):
   cargo names the game's artifacts the same in every checkout and decides
   they're fresh by mtimes alone, so tests and headless runs in one worktree
-  would run another worktree's code. A new worktree gets Bevy already
-  compiled from `scripts/seed-worktree-target.sh` (T3 Code runs it when it
-  creates one), and its first build compiles only the game crate, in about
-  30 seconds.
+  would run another worktree's code. Before the first build in a new
+  worktree, run `scripts/seed-worktree-target.sh` to reuse compiled
+  dependencies, on macOS or Linux. T3 Code runs it when it creates a
+  worktree, and so does Nimis on a computer where the project's setup script
+  is set (the README has the command). If there's no `target/debug`, neither
+  did, so run it yourself. After changing the script, run
+  `scripts/test_seed_worktree_target.py`, which CI doesn't.
 - After adding, removing or updating a dependency (anything that changes
   `Cargo.lock`, or Bevy's features), run
   `scripts/seed-worktree-target.sh --save` yourself once `cargo quick-test` and
@@ -70,9 +128,9 @@ Run them all with `cargo nextest run --workspace`, which is quicker than
 ## Don't open the game window
 
 Don't launch the game window yourself: no `cargo run`, `cargo play`,
-`cargo shot` or `--screenshot` runs. The user plays the game and judges how it
-feels. Only open the window when the user explicitly asks. Use headless mode
-(below) to see the game instead.
+`cargo play-optimized`, `cargo shot` or `--screenshot` runs. The user plays
+the game and judges how it feels. Only open the window when the user
+explicitly asks. Use headless mode (below) to see the game instead.
 
 Likewise, leave the user's saved worlds alone: don't read, write or delete
 anything in `~/Library/Application Support/Defaria` (see
@@ -159,13 +217,18 @@ changes.
    inventory, a fluid container filled if a fluid is named), `drop` (put items in the
    world as a dropped item), `camera` (put the
    camera, the player's eyes, at a position and angle; the player stops
-   there, flying), `timing` (mean and worst wall-clock
+   there, flying), `timing` (mean, 95th percentile and worst wall-clock
    frame time since the last `timing`, for performance comparisons, and
    how many voxels the `fill`s since then changed and how long they took),
    `systems` (the busiest frame since the last `systems`, broken down by
-   the CPU time of each system in it, render world's and the integrated
+   the CPU time of each system in it, distant land generation and meshing
+   tasks on their workers, the render world's and the integrated
    server's too, then the slowest frame by wall-clock time, broken down
    by each system's wall-clock time) and
+   `profile` (the spread of the frame times and the server's tick times,
+   and where the slowest few went, by area and system, as the game's own
+   profiler has them, in a run with `--server-thread` too; `profile save
+   <path>` writes its recording) and
    `settle` (wait for the world around the camera to load and clear of fog,
    after a `camera` jump somewhere new, and print how many frames and
    seconds that took) and `reload-mods` (load the mods folder again and
@@ -177,15 +240,15 @@ changes.
    dense, how many are drawn or hidden behind terrain, and the
    distant land's tiles, meshes and vertices) and `sounds`
    (the sounds that would have played since the last `sounds`: headless
-   runs play none) and `lookups` (time reading every voxel in a box of at
+   runs play none) and `gallery` (open the widget gallery) and `lookups` (time reading every voxel in a box of at
    most 256³ by world position, through a `ChunkReader` and a chunk at a time) and `random-ticks` (pick more
    voxels a chunk for random ticks, so scripted blocks grow or spread
    quickly enough to watch) and `joined` (wait until joining a server is
    done, and print how it went) and `connect-timeout` (how long a server
    being joined has to answer) and `loader` (keep a patch of chunks loaded and running, undrawn,
    as a chunk loader does) and `player-light` (a light in the
-   player's hand, apart from the item it holds, whose block's light
-   the hand gives off too) and `light` (a dynamic light anywhere, to
+   player's hand, apart from the item it holds, whose light
+   (its own, or its block's) the hand gives off too) and `light` (a dynamic light anywhere, to
    see its shadows from elsewhere) and `command <line>` (any server
    command, a mod's own too). `fill`, `pour`, `put`, `hotbar`, `give`, `drop`,
    `random-ticks`, `evaporation`, `fluids`, `network`, `time`, `weather`, `planet`, `health`, `stat`, `quests`, `quest`, `clues` and `clue` (and `tp`,
@@ -334,6 +397,25 @@ checks for. Record where each of the base game's images came from in
 `assets/mods/defaria/images/SOURCES.md`. Don't make art yourself; the
 user supplies it.
 
+Color images, such as the drafts in the art repo (`~/Documents/defaria-art`),
+become layers with `scripts/split-layers.py`: it splits an image by color
+into a layer per material and gives each the gray levels. An image's
+settings, with any pixels corrected by hand, are in
+`scripts/layers/<name>.json`, so change those and run it again rather than
+editing the layers it writes. For a new image:
+
+1. `scripts/split-layers.py --colors <image.png>` prints its colors, to
+   pick a few of each material's from.
+2. Write `scripts/layers/<name>.json` (the format is at the top of the
+   script), and correct it until `scripts/split-layers.py --show <name>`
+   prints the split you want.
+3. `scripts/split-layers.py <name>` writes the layers. Look at them in the
+   game, in several materials, with a scenario such as
+   `scenarios/tool-art.txt`.
+
+`--check` says whether the layers still match their settings. After
+changing the script, run `scripts/test_split_layers.py`, which CI doesn't.
+
 ## Content and mods
 
 Blocks, items, models, textures and materials are data, not code: JSON5
@@ -367,6 +449,34 @@ built from exactly those, and their own again after
 (`defaria_client::content_swap`). So code reading `Content` on the
 client must cope with it being replaced between worlds: read it as it
 goes, or rebuild what's cached from it when it changes.
+
+## Conventions
+
+- The game never uses function keys (F1 and up) for anything, developer
+  tools included. Bind gameplay actions to letters, digits and the like
+  (C switches creative and survival, E opens the inventory). Open a
+  developer tool from the settings, as the frame profiler is, or with a
+  command-line flag or a scenario's command, as the widget gallery is
+  (`gallery`).
+  Gameplay reads its keys and buttons through `input::actions::Actions`
+  (`actions.just_pressed(Action::Inventory)`), never `ButtonInput`
+  directly, so the player can rebind them on the Controls screen
+  (`controls_screen`, from the pause menu; saved in `settings.json5`). A
+  new gameplay key is a new `Action` with its default in
+  `defaria_core::settings::bindings`. Escape and the UI's own keys
+  (Enter, Shift-click, the wheel) aren't actions.
+
+- Breaking changes are fine at this stage: to the mod file formats, the
+  save formats, saved worlds, Rust APIs, anything. Don't add backwards
+  compatibility, migrations, defaults or fallbacks just to keep old files,
+  worlds or code working; change them, and bump a format's version if it
+  has one.
+
+- Derive `Reflect` and add `#[reflect(Component)]` on gameplay components.
+- Keep systems small and give each one a single job. Prefer events, messages
+  and observers over systems that reach into many unrelated queries.
+- Clippy's `type_complexity` and `too_many_arguments` are allowed project-wide,
+  because Bevy queries trip them. Fix every other warning.
 
 ## Code layout
 
@@ -410,9 +520,10 @@ The code is a Cargo workspace of five crates:
   block, drawn by the client's own `MeshingPlugin` and voxel material
   into an image (`preview3d.rs`), the script editor (`code.rs`; the
   check loads the scripts on both sides, so their load errors show at
-  their lines), saving (`write.rs`,
-  which drops comments) and its headless script runner (`headless.rs`,
-  documented at its top; scenarios in `scenarios/editor/`). It depends
+  their lines), saving (`write.rs` and
+  `write/patch.rs`, which keeps comments) and its headless script runner (`headless.rs`,
+  documented at its top; `outside <json5>` changes the open form on disk
+  in the temporary copy; scenarios in `scenarios/editor/`). It depends
   on core and the client, for drawing as the game draws.
 - **`defaria`** (the root: `src/`): the one binary. `GamePlugin`, headless
   mode, dev tools, and the end-to-end tests that need the whole game.
@@ -518,7 +629,9 @@ game's way); the messages between them are `defaria_core::net`. So:
   entering `Playing` (with the world in `WorldFolder`, or one in memory)
   and saves and goes on leaving it. Escape opens the pause menu
   (`crates/defaria_client/src/pause.rs`), which pauses a server in the
-  game's own process (`server::PauseWithPlayers`).
+  game's own process (`server::PauseWithPlayers`). A screen opened from
+  it or the main menu (settings, controls) is a `pause::SubMenu`: still
+  paused, and closing it goes back there.
 
 Each crate's `dev` feature turns on the same Bevy features, so building
 or testing any crate on its own (`cargo test -p defaria_core`) shares
@@ -544,6 +657,8 @@ relative path.
   and takes them in (`Arrivals`). So a server app is one planet: what's
   the world's (players' files, `ops.json5`, `storage.json5`, the time)
   is read and written by each, kept in step by `Planets`.
+- `src/signals.rs`: `SIGTERM` and `SIGHUP` exiting the windowed game and a
+  dedicated server as their own ways out do, so the world is saved.
 - `src/integrated.rs`: the server in the game's own process, unless the
   client plays on a remote one (`connecting::RemoteServer`, joined in the
   background by `src/connecting.rs`, its key checked against the saved
@@ -651,12 +766,27 @@ relative path.
   arches) standing on it.
   Only `streaming`, which runs it, uses it outside tests.
 - `crates/defaria_client/src/ui.rs` (and `crates/defaria_client/src/ui/`): the UI toolkit that the HUD and screens are
-  built from: the theme, screens (`UiScreen`, and the `playing` run
+  built from: the theme (`ui/theme.rs`, whose colours are the first
+  `themes/` file's, `content::Theme`; never write a colour in a screen),
+  screens (`UiScreen`, and the `playing` run
   condition gameplay input runs under), the pointer (Bevy's picking),
-  scrolling, the pixel font, buttons, text fields (and the `typing` run
+  scrolling, the font, buttons, text fields (and the `typing` run
   condition), item icons, item slots, bars and tooltips. Build new UI from these,
-  in the feature's own module. F10 opens a gallery of the widgets in dev
-  builds (`crates/defaria_client/src/ui/gallery.rs`), for working on how they look.
+  in the feature's own module. A scenario's `gallery` opens a gallery of the
+  widgets in dev builds (`crates/defaria_client/src/ui/gallery.rs`), for working on how they look.
+  `ui/scale.rs` sizes it all to the window (`UiScale`), so lay screens out
+  in at least 1280×720 of the UI's pixels, and turn window positions into
+  the UI's before comparing them (`UiPointer::position` does).
+- `crates/defaria_client/src/frame.rs`: the frame the inventory,
+  machines, quests, the journal and the recipe book open in, one size and place for all, with its title
+  and a button to close it, and two halves to fill (`frame`). What the
+  player carries, always in the left one, is
+  `inventory_screen::carried::carried`: sorted (the player's
+  `sort_items` setting) and searched, with the picked item and its
+  buttons at the bottom. New menus use it too. A list to pick from is made
+  of `ui::pick_row`s, on the left, with what's picked on the right. What needs less, such as
+  the main menu's pages and the death screen, goes in a `panel`, the
+  smaller one, with its buttons in a `button_row`.
 - `crates/defaria_client/src/input.rs` (and `input/`): the local player's
   keys and mouse as its intents: `movement` (WASD, jump, sneak, sprint,
   double-tap to fly, N to fly through blocks, into `Controls`), `using` (right click into a
@@ -677,21 +807,49 @@ relative path.
   (raycasts against block shapes) and where a placed block goes;
   `crates/defaria_server/src/block_edit.rs` places it.
   `crates/defaria_client/src/crosshair.rs`: the crosshair and the outline
-  of its target. `crates/defaria_server/src/mining.rs`: breaking blocks
-  while a player holds the button, for a time set by their hardness
-  and the tool in hand (`mining::mining_rule`: a block's `tool`, an
-  item's `tool`)
-  (`Mining`, in `crates/defaria_core/src/mining.rs`, on the player, has
-  whether it's held, the target and progress).
-  `crates/defaria_client/src/cracks.rs`: the crack overlay on the block being mined.
+  of its target. `crates/defaria_core/src/mining.rs`: how mining
+  works, for both sides: hits a set time apart (`Mining`, on the
+  player: whether the button's held, and the wait for the next hit), what
+  one does to a block (`hit_rule`, from the tool the block's materials
+  need, `State::tool`, and the one in hand, `Content::tool`).
+  `crates/defaria_core/src/mending.rs`: damaged blocks mending by
+  themselves, as their planet's `mending` says. Nothing runs for it: a chunk
+  keeps each one's damage as it was left and when it mends from
+  (`PartDamage`), and a `MendClock` works out what's left now, so read
+  damage through `Voxels::damage`. `crates/defaria_server/src/mining.rs` lands them: `strike` aims
+  each, scripts change it (`HitFilter`, `script/hit.rs`), and `land_hits`
+  damages the block (`Voxels::hit`, kept in the world, saved, and sent
+  as `ServerMessage::Damage`) or breaks it. The hit that finishes a tree
+  that's felled whole (`mining/felling.rs`, by its feature's `felling`)
+  queues a `Fell` instead, which scripts change (`FellFilter`,
+  `script/fell.rs`) before `fell_trees` brings it down. A damaging hit is a `HitLanded`,
+  which wears the tool and tires the player.
+  A block the item in hand can't damage switches to the first hotbar slot
+  that can (`tool_slot`, by the same `hit_rule`; one that's venting only
+  if no other can), as `strike` does before judging the hit, unless the player's `switch_tools` setting is off
+  (`SwitchTools`, sent as `ClientMessage::SwitchTools`); the server's pick
+  reaches the client as `PlayerState::hand`.
+  `crates/defaria_client/src/cracks.rs`: the crack overlays on damaged
+  blocks nearby. `crates/defaria_client/src/mining_hint.rs`: what a block
+  that a hit did nothing to needs, under the crosshair.
   `crates/defaria_server/src/support.rs`: blocks that need support (plants, a block's
   `support`) break when what's under them goes; `block_edit` places
   them only where they stand (`Content::supports`), and `mining` gives
-  a survival player what breaks with the block mined.
+  a survival player what breaks with the block mined. One with
+  `drops_unsupported` leaves its drops in the world otherwise.
   `crates/defaria_core/src/durability.rs`: tools wearing out (a tool's
   `durability`, a copy's `ItemData::wear`) and being mended (a hand
   recipe's `repair`); `crates/defaria_server/src/durability.rs` wears
-  the tool in hand on each `BlockMined`, and breaks it.
+  the tool in hand on each hit that does damage (`HitLanded`), and
+  breaks it.
+  `crates/defaria_core/src/tool_heat.rs`: tools that heat up as they work,
+  hit more often hot, and vent once they overheat, such as the drill (a
+  tool's `heat`): how hot each of a player's is (`ToolHeats`), which both
+  sides cool, and how long the next hit takes (`pace`);
+  `crates/defaria_server/src/tool_heat.rs` heats them (`HitLanded`) and
+  sends it (`ServerMessage::ToolHeat`);
+  `crates/defaria_client/src/tool_heat.rs` is the heat bar and what comes
+  off it, as the tool's `look` and `words` have them (`content::HeatLook`).
 - `crates/defaria_server/src/connections.rs`: keeps blocks' connection properties (a pipe's
   joined sides) in step with their neighbours, after edits and on chunk
   load, through `Voxels::update`. Whether a neighbour takes a connection
@@ -720,11 +878,16 @@ relative path.
   `NetworkTick::Solve`: moves energy between machines' `EnergyBuffer`s
   by their ports' roles, capped by the network's weakest wire, makes it
   in generators and uses it up in machines with `use`, and reports each
-  network's (`EnergyReport`).
-  `crates/defaria_server/src/network/item.rs` is the item solver: tubes move items instantly
-  between machines' slot groups, round-robin, inputs before stores,
+  network's (`EnergyReport`) and each machine's last second
+  (`EnergyMoved`).
+  `crates/defaria_server/src/network/item.rs` is the item solver: tubes carry items, as
+  entities (`network/item/transit.rs`), between machines' slot groups, round-robin, inputs before stores,
   through port filters, at the slowest tube's rate; and creative
-  machines with `emits` (`ItemSource`) keep a slot group full.
+  machines with `emits` (`ItemSource`) keep a slot group full. Each
+  solver counts what its networks moved in the last second
+  (`network/last_second.rs`; `ItemsSent`, `FluidMoved`), and
+  `network/limits.rs` works out what a network's conduits allow, for all of
+  them (`NetworkLimits`).
 - `crates/defaria_core/src/game_mode.rs`: creative and survival (`GameMode` on the player,
   C switches; saved with the player, and new ones start in survival,
   but in headless runs and tests, `NewPlayerMode`): whether breaking
@@ -750,7 +913,50 @@ relative path.
   gives rewards and sends the log (`ServerMessage::Quests`);
   `crates/defaria_client/src/quest_screen.rs` is the quest screen (J)
   and the tracked quest on the HUD; `crates/defaria_client/src/notice.rs`
-  the notices at the top of the screen (a quest done, a clue found).
+  the notices at the top of the screen (a quest done, a clue found, a
+  script's `player:notify`).
+- HUD readouts: `crates/defaria_client/src/readouts.rs` is the column at
+  the top right (`HudCorner`): the frame rate, the coordinates and the way
+  the player faces, each with a setting of its own
+  (a `settings_screen::Switch`). A new line there is a
+  `corner_line` added to the column, as `noclip_hud`'s is. The minimap
+  and the tracked quest are in it too, so they never overlap.
+- The frame profiler: `crates/defaria_core/src/profile.rs` (and
+  `profile/`) times every system of both sides and the render world, while
+  it's on, by wrapping each as its app is built (`wrap.rs`,
+  `time_systems`), into spans kept by thread (`record.rs`). A thread of its
+  own splits each frame's time among areas (`split.rs`), so that they add
+  up to it, and keeps the last minute (`history.rs`). `area.rs` says which
+  area each module's systems are, by its path: give a new module that
+  isn't what its crate's others are a line there. Work handed to a thread
+  pool isn't a system: time it with `profile::task`, or `profile::part` if a
+  client's system waits for it.
+  It's held while the player's in a menu (`profile::hold`), so saving it
+  from the Settings screen saves what was played.
+  `crates/defaria_client/src/profiler.rs` is what's shown (`view.rs`,
+  `graph.rs`), saving it, and the GPU's time (`gpu.rs`).
+- What the player looks at: `crates/defaria_client/src/looked_at.rs` is the
+  panel at the top of the screen (in `notice`'s `HudTop`, under the
+  notices): the block's icon and name, which the client knows, and lines
+  on how a machine, wire, pipe or tube is doing (`lines`), from what the server sends
+  of it (`defaria_core::looked_at::LookedAt`,
+  `crates/defaria_server/src/server/looked_at.rs`). A new block entity
+  part worth seeing at a glance goes there too.
+- The map: `crates/defaria_client/src/map.rs` (and `map/`), the client's
+  own, made from the chunks it's sent: `explore.rs` works out the columns
+  near the player as their chunks come and change, `surface.rs` what's
+  seen of one from above (by its blocks' textures, so mods say nothing
+  for it), `tile.rs` a square of it and its file, `store.rs` the tiles by
+  world and planet (`WorldMap`), read and written in the background, and
+  `draw.rs` anything with a `MapView`, which only moves the tiles'
+  images, and is a circle with `RoundMap`: the minimap (`minimap.rs`) and the map screen (M,
+  `screen.rs`). Past what's explored it shows distant land
+  (`distant.rs`). `waypoints.rs` is the places the player has marked
+  (`Waypoints`, a file beside the tiles), made and changed in
+  `waypoint_editor.rs` (P, or a click on the map screen) and shown on the
+  maps and in the world by `markers.rs`, as the player's gravestones are
+  (`graves.rs`, from `ServerMessage::Graves`). It points nothing else out:
+  what's to be found is for players to find.
 - Clues: `crates/defaria_core/src/content/clue.rs` bakes `clues/` in a
   mod (with the blocks reading finds each in, the items analysing does,
   and their links); `crates/defaria_core/src/clue.rs` is a player's
@@ -762,7 +968,9 @@ relative path.
   `crates/defaria_core/src/hotbar.rs`: the hotbar (`Hotbar`, nine slots
   naming kinds of item) and `ActiveSlot`;
   `crates/defaria_client/src/hotbar_ui.rs` shows it, with how many the
-  player has, and picks the slot with the number keys and wheel.
+  player has and each slot's key, picks the slot with the number keys and
+  wheel, and has a pod on either side: the player's stats, and what's in
+  hand with how much they carry (`HandPod`).
 - `crates/defaria_core/src/physics.rs`: boxes colliding with block shapes (swept, sliding,
   stepping up), in `FixedUpdate`. `crates/defaria_core/src/player.rs`: the player's
   walking, jumping, sneaking, sprinting and flying: a
@@ -772,7 +980,8 @@ relative path.
   body, pitch the head). Gameplay aims from the player's `Eyes`, never
   from the camera. `crates/defaria_core/src/feel.rs` is every number of
   how the player moves and how the view moves with it (`FEEL`), to
-  retune in one place. `crates/defaria_client/src/fly_camera.rs`: the camera, a child of the local
+  retune in one place, but for the jump and the gravity it sets, which
+  are the player's rules (`jump` in `players/`). `crates/defaria_client/src/fly_camera.rs`: the camera, a child of the local
   player at its eyes, and the mouse turning its `Look`.
 - `crates/defaria_server/src/fluid.rs` (and `crates/defaria_server/src/fluid/`): fluid flow. A voxel holds a fluid
   and its amount beside its block (`Chunk::fluid_at`, as much as the
@@ -785,6 +994,9 @@ relative path.
   counts. `crates/defaria_server/src/fluid/evaporation.rs` dries up films under open sky, also
   counted. `crates/defaria_core/src/fluid.rs` is what both sides see of
   it: `FluidView`, what the player swims in, and `FluidAmount`.
+  `crates/defaria_core/src/world/fluid_fall.rs` is the shape of falling
+  fluid, a sheet as thick as what falls, which is drawn and
+  burned by alike.
   `crates/defaria_server/src/fluid/quiet.rs` redraws (and resends) a chunk
   once the flow in it has gone quiet, and
   `crates/defaria_client/src/meshing/scroll.rs` works out which way a
@@ -807,19 +1019,28 @@ relative path.
   `defaria_core::effect::BlockEffect` where mining and placing happen
   and sends it to the clients that have the chunk
   (`ServerMessage::BlockEffect`), and bits coloured by the block's
-  texture fly off; the local player's mining throws chips too.
+  texture fly off, and chips on each hit, or the effects its `particles`
+  name (`content::BlockParticles`). `particles/emitters.rs` finds the
+  blocks near the player with `gives_off`, and has the nearest give their
+  particles off.
   `crates/defaria_client/src/lighting.rs` colours what isn't a chunk by
   the light where it is, as the chunk shader does.
+- What's around the local player, for `when`s (the sky light, the time,
+  the rain, whether it's under a fluid):
+  `crates/defaria_client/src/surroundings.rs` (`AroundPlayer`), which music
+  and ambience go by; `hazard` is the server's.
 - Sounds: `crates/defaria_client/src/sound.rs` plays a `PlaySound`
   (one of `Content::sounds`, mod data in `sounds/`, named by
   materials' and blocks' `sounds`) where it happens: for each
-  `BlockEffect` (broken, placed, and each blow of mining, `Hit`),
-  every player's footsteps, the engine's events a sound `plays`
-  (`content::GameSound`: the server writes a `defaria_core::effect::SoundAt`
-  where an item's picked up or thrown, food's eaten or a tool breaks,
-  sent as `ServerMessage::Sound`; a button's click is the client's own).
-  Something new that should sound writes a `SoundAt` with a new
-  `GameSound`. It counts each in the `SoundLog`, which is
+  `BlockEffect` (broken, placed, each hit of mining, `Hit`, and
+  those that do nothing, `Blocked`),
+  every player's footsteps, and each `defaria_core::effect::SoundAt` the
+  server writes (sent as `ServerMessage::Sound`): a script's
+  `world.play_sound`, and the engine's events a sound `plays`
+  (`content::GameSound`, through `SoundAt::game`: an item picked up or
+  thrown, food eaten, a tool breaking; a button's click is the client's
+  own; `SoundAt::item` where the item may have its own `sounds`). Something new that should sound writes a `SoundAt`, of a sound
+  mod data names or a new `GameSound`'s. It counts each in the `SoundLog`, which is
   all headless runs and tests get (no `AudioPlugin`; the `sounds`
   command prints it). `crates/defaria_client/src/music.rs` plays a
   planet's `music` (`content::Music`): a track whose `when` holds for
@@ -832,13 +1053,23 @@ relative path.
   out and counted in the `SoundLog` as it starts.
   `crates/defaria_client/src/settings.rs` is the
   player's settings (`defaria_core::settings`, `settings.json5` in the
-  data folder), with the volume and the music's on the pause menu.
+  data folder), which `crates/defaria_client/src/settings_screen.rs`
+  changes: a new one goes there, in its group, as an `Amount` (a slider),
+  a `Switch` (a toggle) or a `Choice` (a few buttons), with what it does
+  in a sentence. Debug options go in its **Debugging** group.
+  `crates/defaria_client/src/video.rs` puts those of the window, the
+  frame rate and brightness into effect; `src/integrated.rs` passes the
+  view distances on to the player's own server.
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.
-- `crates/defaria_client/src/hand.rs` (and `hand/mesh.rs`): the local
+- `crates/defaria_client/src/hand.rs` (and `hand/`): the local
   player's hand in first person and what it holds (a block's model, an
-  item's tile extruded), small and close under the `EyeView`, inside the
-  body so it never reaches into a wall; it swings on mining and using,
-  and is lit by the light at the eyes. `HandPose`'s `POSE` is its look.
+  item's tile extruded), small and close to the `EyeView`, inside the
+  body so it never reaches into a wall, and drawn from the eyes rather
+  than from where it is in the world (`hand/material.rs`), so it never
+  jitters far out; it swings with each hit and on using,
+  and is lit by the light at the eyes. Its boxes are the planet's
+  player's `look` (`content::HandLook`), and `HandPose`'s `POSE` how it's
+  held and swings.
 - Distant land: `crates/defaria_core/src/far.rs` is its tiles (coarse
   chunks, each level of detail reaching twice as far) and which are
   wanted around a player; `crates/defaria_server/src/worldgen/far.rs`
@@ -857,8 +1088,9 @@ relative path.
   stats it names.
 - Dropped items: `crates/defaria_server/src/dropped_item.rs`, items
   lying in the world as replicated entities with a `Body`: they fall,
-  merge with their kind nearby, are picked up by right clicking them
-  (the first step of a use, `UseStep::PickUp`; which item the crosshair
+  merge with their kind nearby, are collected by players walking near
+  (`dropped_item/collect.rs`, by their rules' `pickup`) or right clicking
+  them (the first step of a use, `UseStep::PickUp`; which item the crosshair
   is on is `defaria_core::dropped_item::targeted_item`, and
   `crates/defaria_client/src/item_target.rs` outlines it), go after
   `LIFETIME`, and are saved with their chunk (the chunk's
@@ -868,6 +1100,10 @@ relative path.
   item in hand (`crates/defaria_client/src/input/dropping.rs`), Ctrl+Q
   the stack, and dragging an entry out of the inventory screen's panel
   throws it (`ClientMessage::Drop`).
+- The rules players play by: `crates/defaria_core/src/content/player.rs`
+  is `players/` in a mod (health, healing, carry weight, reach, the
+  jump, bare hands, falls), which each planet names. Read them only through
+  `Content::player_rules`.
 - Stats: `crates/defaria_core/src/stats.rs` is a player's `Stats` (a
   value and a most of health, the engine's own, and of each stat mods
   define in `stats/`, `content::StatKind`: hunger, temperature and the
@@ -879,13 +1115,17 @@ relative path.
   after every physics step and hurts them on landing. Their client is
   sent them as they change (`ServerMessage::Stats`), and they're saved
   in the player's file. `crates/defaria_client/src/stats_hud.rs` draws a
-  bar of each above the hotbar (`hotbar_ui::AboveHotbar`), and
+  line for each in the pod left of the hotbar (`hotbar_ui::StatsPod`),
+  which pulses while the stat `warns` (`content::StatWarns`), and flashes
+  the screen
+  (`ScreenFlash`) as one starts to or the player's hurt, and
   `crates/defaria_client/src/death.rs` is the death screen. Something
   new that hurts a player writes a `Damage`.
   `crates/defaria_server/src/grave.rs`: a survival player who dies
-  leaves what they carried in a gravestone (a block with `grave`,
-  `GraveItems` in its block entity), which anyone takes back by using
-  it and which goes once emptied.
+  leaves what they carried in the planet's gravestone (its `grave`, a
+  block with `grave`; `GraveItems` in its block entity), which anyone takes back by using
+  it and which goes once emptied; `grave/owners.rs` keeps whose each is
+  and tells their client.
   `crates/defaria_server/src/hazard.rs`: blocks' and fluids'
   `contact` and the planet's `atmosphere` (`content::hazard`) hurting
   and changing the stats of survival players.
@@ -907,17 +1147,27 @@ relative path.
   the server last said and colours the sky and sky light by it;
   `crates/defaria_client/src/sky_bodies.rs` draws the star, moons and
   stars where the time puts them.
+- Star systems: `crates/defaria_core/src/content/system.rs` bakes
+  `systems/` in a mod (a star, and which planets are on the orbits round
+  it); `crates/defaria_client/src/star_chart.rs` draws the one the
+  player's in beside the pause menu's list, and the last one played in
+  (at first, the first planet's) beside the main menu's
+  (`list_and_chart`), over the far stars that the pages opened from both
+  have too, with two UI shaders
+  (`assets/shaders/star_chart.wesl` and `stars.wesl`).
 - Weather: `crates/defaria_core/src/weather.rs` is the world's
   `Weather` (how hard it's raining, and when that changes); a planet's
   `weather` (`crates/defaria_core/src/content/climate.rs`, a `Climate`)
   says how it rains there. `crates/defaria_server/src/weather.rs` takes
   turns of dry spells and rain, saves it in `world.json5`, sends it to
   clients (`ServerMessage::Weather`) and is the `weather` command;
-  `crates/defaria_server/src/fluid/rain.rs` drops the rain as counted
-  fluid around each player. `crates/defaria_client/src/weather.rs` eases
+  `crates/defaria_server/src/fluid/soak.rs` leaves its puddles and fills
+  hollows (counted fluid) by how much of it the planet's land has had
+  (`weather::Soaked`), the same near players and far;
+  `crates/defaria_server/src/fluid/rain.rs` drops it on lava near them. `crates/defaria_client/src/weather.rs` eases
   the clouds in and out (`Clouds`), which grey the sky (`sky`) and hide
   what's in it (`sky_bodies`); `crates/defaria_client/src/rain.rs` draws
-  the raindrops.
+  the raindrops, as the planet's `look` has them (`content::RainLook`).
 - `crates/defaria_server/src/light.rs` (and `crates/defaria_server/src/light/`): block and sky light
   spreading; the levels (`Light`, `ChunkLight`) are
   `crates/defaria_core/src/light.rs`. `crates/defaria_server/src/light/sky.rs`
@@ -939,7 +1189,10 @@ relative path.
   the solvers. The parts but `Ports` are
   `crates/defaria_core/src/machine.rs` (and `machine/`), since the
   client is sent them. `crates/defaria_client/src/machine_screen.rs`: the screen
-  using a machine opens, laid out from its definition;
+  using a machine opens, laid out from its definition, with what a recipe
+  machine makes in a list whose rows put in what they take
+  (`machine_screen/makes.rs`) and buttons that empty slot groups
+  (`machine_screen/moving.rs`);
   `crates/defaria_core/src/machine/exchange.rs`: moving items between the player and a
   machine. Using a block (right click) is
   its step of a use (`use_action::UseStep::Screen`), before placing.
@@ -972,10 +1225,11 @@ relative path.
   keeps it as their inventory changes and sends the client the ids
   (`ServerMessage::KnownRecipes`, kept in the client's `KnownByServer`),
   and analyses items: using one whose item `teaches` recipes learns them
-  (`hidden` recipes are only learned so).
+  (`hidden` recipes are only learned so, or from a script).
   `crates/defaria_client/src/recipe_book.rs` is the recipe book (R): the
   known recipes by who makes them, searchable, with those learned since
-  it was last opened marked new.
+  it was last opened marked new, and the picked one's page beside them:
+  each way to make it, by hand or in a machine.
 - Crafting by hand: `crates/defaria_core/src/crafting.rs` plans a
   request for a `hand` recipe from what the player carries, making
   missing ingredients with other hand recipes first (`plan`), and is
@@ -984,7 +1238,8 @@ relative path.
   `CraftingQueue`, run on network ticks, with what it took given back
   on cancelling or saving; `crates/defaria_client/src/inventory_screen/crafting.rs`
   is the recipes and the queue on the inventory screen in survival, and
-  the queue's copy beside the hotbar.
+  the queue's copy beside the hotbar, and `recipe_details.rs` beside it
+  what the picked recipe takes, with the buttons that make it.
 - `crates/defaria_server/src/fluid_network.rs` (and `crates/defaria_server/src/fluid_network/`): the fluid solver. A
   network is one shared tank (`FluidNet`, in a `NetworkMap`) moving fluid
   between machines' tanks by role, on network ticks (20 Hz); pumps and
@@ -1000,11 +1255,26 @@ relative path.
   machine's tanks, through `fluid_network::world`'s `take` and `pour`.
   How much one holds is `crates/defaria_core/src/fluid_container.rs`.
 - `crates/defaria_core/src/save.rs`: the worlds' folders on disk, the
-  world list and `world.json5`; `crates/defaria_server/src/save.rs` (and
+  world list and `world.json5`, and `save/files.rs` `WorldFiles`, through
+  which a running server writes a world's files but its regions, off the
+  frame (never write one in a system yourself: the disk takes
+  milliseconds; `docs/world-format.md` lists the exceptions), and
+  `save/lock.rs` `WorldLock`, which keeps a world to one game or server
+  at a time (`IntegratedServer` holds it, or a dedicated server's
+  `Planets`);
+  `crates/defaria_server/src/save.rs` (and
   `crates/defaria_server/src/save/`): the store of saved chunks and the
   region, chunk and player formats, documented in
   `docs/world-format.md`. Keep the two in step, and bump a format's
-  version when it changes.
+  version when it changes. A world or planet that can't be opened is
+  refused before anything in it is written (`save::check_world`); the menu
+  says why (`crates/defaria_client/src/menu/warning.rs`, which also warns
+  of mods' load errors). What no loaded mod defines is kept and saved
+  again: items as `ItemState::MISSING` (`inventory::saved::restore`, which
+  everything that reads items uses), blocks and fluids beside their voxels
+  (`crates/defaria_core/src/world/kept.rs`).
+  `crates/defaria_server/src/warnings.rs` tells players in chat what went
+  wrong with the save.
 - `crates/defaria_core/src/script.rs` (and `crates/defaria_core/src/script/`):
   mod scripts (Luau, through `mlua`), the runtime both sides load every
   mod's `scripts/` into (`ScriptRuntime`, for a `Side`): the sandbox,
@@ -1013,6 +1283,10 @@ relative path.
   client's call, where writing is an error); `channel.rs` is the mod
   message channel (`net.send`, `on_message`), its limits and the
   `Outbox` each side empties onto the connection.
+  `shape.rs` runs the scripts that shape trees (`on_shape`) apart from
+  the runtime, in Luau states of their own on the threads that make the
+  land (`ShapeScript`, kept in the tree's baked form): the same tree
+  every time, by steps and memory, never time.
   `crates/defaria_server/src/script/`: the server's hooks and writes.
   `api/` adds what the server's hooks are handed (changing blocks,
   players, items, blocks' `data`, machines' handles) and
@@ -1041,31 +1315,6 @@ relative path.
   replace them. Add to it when you make one.
 - `scripts/`: helper scripts, such as `pr-screenshots.sh` for PR
   descriptions, `roadmap.sh` for keeping the roadmap project in step with
-  the issues, and the ones that write the test mods' conduit models
+  the issues, `split-layers.py` for turning color images into layers (see
+  Art), and the ones that write the test mods' conduit models
   (`wire-models.py`, `pipe-models.py`).
-
-## Conventions
-
-- The game must be playable without function keys (many laptop keyboards
-  need Fn for them): bind gameplay actions to letters, digits and the like
-  (C switches creative and survival, E opens the inventory). F-keys are
-  only for developer tools, such as the widget gallery (F10, dev builds).
-  Gameplay reads its keys and buttons through `input::actions::Actions`
-  (`actions.just_pressed(Action::Inventory)`), never `ButtonInput`
-  directly, so the player can rebind them on the Controls screen
-  (`controls_screen`, from the pause menu; saved in `settings.json5`). A
-  new gameplay key is a new `Action` with its default in
-  `defaria_core::settings::bindings`. Escape and the UI's own keys
-  (Enter, Shift-click, the wheel) aren't actions.
-
-- Breaking changes are fine at this stage: to the mod file formats, the
-  save formats, saved worlds, Rust APIs, anything. Don't add backwards
-  compatibility, migrations, defaults or fallbacks just to keep old files,
-  worlds or code working; change them, and bump a format's version if it
-  has one.
-
-- Derive `Reflect` and add `#[reflect(Component)]` on gameplay components.
-- Keep systems small and give each one a single job. Prefer events, messages
-  and observers over systems that reach into many unrelated queries.
-- Clippy's `type_complexity` and `too_many_arguments` are allowed project-wide,
-  because Bevy queries trip them. Fix every other warning.

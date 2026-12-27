@@ -6,7 +6,7 @@ something *does*. They're written in [Luau](https://luau.org), a fast,
 sandboxed dialect of Lua 5.1 with optional types (why Luau: see
 `docs/decisions.md`).
 
-Blocks and items name a script with `script` (see
+Blocks, items and trees name a script with `script` (see
 [modding.md](modding.md#scripts)), and its hooks run as things happen to
 them. A machine is a block, so it names its script the same way, and has
 hooks and an API of its own besides ([Machines](#machines)).
@@ -114,17 +114,18 @@ A block's script (`script` in its file) can define:
 | `on_neighbour_changed(block, face)` | The block on that face of it (`"up"`, `"north"`, ...) changed, or its properties did. |
 | `on_random_tick(block)` | Now and then, at random: about once a minute on average. For things that grow or spread at their own pace. |
 | `on_scheduled(block)` | The tick it asked for with `block:schedule(ticks)` came ([Scheduled ticks](#scheduled-ticks)). |
+| `on_hit(block, player, hit)` | A player's hit is about to land on it, and this says what it does ([Hits](#hits)). |
 
 An item's script can define `on_use(item, player)` too: a player used
 the item in hand (right click) and the click didn't use the block it's
 on (a block whose script defines `on_use`, a machine's screen, a wrench
-on a conduit). Returning `true` uses one of it up, in survival. A
-script that both a block and an item name gets both uses in its one
-`on_use`: its first argument is a block handle for the block's and an
-item table (`{ id, name, state }`) for the item's. A unique item's table
-has `data` too: the copy in use's own (the latest of them the player
-has), which starts as the item's `data` and is changed as a block's
-`data` is, kept if the hook succeeds:
+on a conduit). In survival they need one of it for the hook to run, and
+returning `true` uses one up. A script that both a block and an item
+name gets both uses in its one `on_use`: its first argument is a block
+handle for the block's and an item table (`{ id, name, state }`) for the
+item's. A unique item's table has `data` too: the copy in use's own (the
+latest of them the player has), which starts as the item's `data` and is
+changed as a block's `data` is, kept if the hook succeeds:
 
 ```lua
 -- scripts/journal.luau: a unique item counting the pages written in it.
@@ -148,9 +149,189 @@ drawn and saved like a player's, and run the hooks they cause in turn, a
 tick later. A block whose script doesn't define a hook costs nothing for
 it. An `on_neighbour_changed` for a face, or an `on_random_tick`, that's
 still waiting to run isn't queued again: when it runs, it sees the block
-as it is by then. When a block's hook fails, that voxel's script is disabled until the
-scripts reload or another block is placed there; when an item's does,
-that item's script is.
+as it is by then. When a block's hook fails, that voxel's script is
+disabled until the scripts reload or another block is placed there (but
+an `on_broken` that fails disables nothing, as its block is gone); when an
+item's does, that item's script is.
+
+### Hits
+
+A player in survival mines a block by hitting it (see "Mining and tools"
+in [modding.md](modding.md#tools)). What each hit does is worked out from
+the block and the tool, and then scripts can change it, just before it
+lands:
+
+| Hook | Whose |
+|---|---|
+| `on_hit(block, player, hit)` | The block's script. |
+| `on_hit(item, player, hit, block)` | The script of the item in hand (the block comes last), `item` as in `on_use` (a unique one's `data` too). |
+| `on_block_hit(block, player, hit)` | Each mod's main script, for every block. |
+
+`hit` is `{ damage, item, heat, block }`: how much hardness it's about to
+take off, the item in hand (nil for none), how hot that is (0 to 1; 0 for one
+that doesn't [heat up](modding.md#tools-that-heat-up)) and the block hit, `{ id, name, state,
+tool }` (the half, in a voxel of two, where `block.id` is `"combined"`; its
+`tool` is as `block.tool`). Return a
+number to take that much off instead, `false` or 0 for none, or nothing to
+leave it. They're asked in that order, each given the damage the one before
+left. A hit with something that can't damage the block is asked about too,
+with a `damage` of 0, so a script can let a block be mined by something no
+tool kind says:
+
+```lua
+-- scripts/brittle_ice.luau: anything breaks it, faster at noon.
+function on_hit(block, player, hit)
+	return if world.time().daylight > 0.9 then 1 else 0.25
+end
+```
+
+```lua
+-- scripts/prybar.luau, an item's: twice as hard on what's cracked already.
+function on_hit(item, player, hit, block)
+	if block.damage > 0 then
+		return hit.damage * 2
+	end
+end
+```
+
+A hit that ends up doing damage wears the tool as usual, if the block needs
+one of its kind. The hooks run as the hit lands, each within its own step
+budget, so one that says nothing costs little. They aren't called for
+creative players, whose hits break anything, nor for a block that's
+`mineable: false`, such as a gravestone, which nobody mines. A script that both a block and an item name defines one
+`on_hit`: only the item's call has a fourth argument, the block.
+
+### Felling trees
+
+A tree whose feature has [`felling`](modding.md#chopping-trees) comes down
+whole. The hit that finishes it asks scripts what happens, before anything
+of the tree changes:
+
+| Hook | Whose |
+|---|---|
+| `on_fell(tree, player)` | The tree's script (`script` in its feature's file). |
+| `on_tree_fell(tree, player)` | Each mod's main script, for every tree. |
+
+`tree` is what's about to happen:
+
+| | |
+|---|---|
+| `tree.id` | The feature it grew from: `"defaria:oak"`. |
+| `tree.root` | Where it grew, a `vector`: the voxel above the ground. |
+| `tree.block` | The log hit, a block handle. |
+| `tree.logs` | The logs coming down, a list of block handles, the one hit first. |
+| `tree.item` | The item in hand, `{ id, name, state }`. |
+| `tree.wear` | How many uses of its [durability](modding.md#items) it costs the tool. |
+| `tree.drops` | Where the logs go: `"player"`, to them, and by the log what doesn't fit. |
+
+Return nothing to let it fall so, `false` to keep it up, or a table to
+change any of three things:
+
+- `logs`: which of `tree.logs` come down, a list of them (or of their
+  positions). The rest stand.
+- `wear`: how many uses it costs the tool instead.
+- `drops`: `"player"`, `"world"` (each log's drops lie where it was) or
+  `"none"`. What rested on the logs (a torch) is the player's either way.
+
+```lua
+-- scripts/great_oak.luau: it leaves a stump, and its logs where they fell.
+function on_fell(tree, player)
+	local falls = {}
+	for _, log in tree.logs do
+		if log.pos.y > tree.root.y then
+			table.insert(falls, log)
+		end
+	end
+	return { logs = falls, drops = "world" }
+end
+```
+
+They're asked in that order, each given what the one before left; once one
+returns `false`, the rest aren't asked. That hit then does nothing: the
+tool isn't worn, and the log keeps the cracks it had, so the next hit asks
+again. A hook can change any of the tree's logs, besides the blocks a hook
+always can, so one can take the tree down its own way and return `false`
+(it may call `block:destroy` once more for each of `tree.logs`). A log it
+made another block isn't cut.
+
+The hooks run as the hit lands, each within its own step budget. One that
+fails is disabled until the scripts reload, and the tree falls as if it
+had said nothing. They aren't called for a single log cut from a tree (a
+sneaking player's, say), nor where the log hit wouldn't fit in the
+player's inventory, which cuts nothing. A creative player's hits only
+break the block they're on.
+
+### Shaping trees
+
+A tree's form can take each tree's shape from a script
+(`forms: [{ script: "crooked_oak" }]`, see
+[modding.md](modding.md#trees-in-shapes-of-their-own)). As the land is
+made, its `on_shape(tree)` says where every log and leaf goes:
+
+```lua
+-- scripts/leaning_oak.luau: a trunk that leans one way or another.
+function on_shape(tree)
+	local lean = if math.random() < 0.5 then vector.create(1, 0, 0) else vector.create(0, 0, 1)
+	local at = vector.zero
+	for y = 1, math.random(5, 8) do
+		tree:log(at)
+		if y % 3 == 0 then
+			at += lean
+			tree:log(at)
+		end
+		at += vector.create(0, 1, 0)
+	end
+	for x = -2, 2 do
+		for z = -2, 2 do
+			tree:leaves(at + vector.create(x, 0, z))
+		end
+	end
+end
+```
+
+| | |
+|---|---|
+| `tree:log(at, state?)` | Puts a log at `at`, a `vector` from the tree's root (`vector.zero`, which needs a log), rounded down. It's the `log` of the tree's feature, with the property values in `state` changed: `{ axis = "x" }` for one on its side. |
+| `tree:leaves(at, state?)` | Puts leaves there, unless a log is, whichever came first. |
+| `tree.id` | The feature: `"defaria:oak"`. |
+| `tree.pos` | Where in the world its root is: the voxel above the ground. |
+
+Blocks may be 8 sideways from the root and 0 to 63 up. The rest is as for
+any tree: what's in the way of one, felling and leaves decaying.
+
+The land is made a chunk at a time, on several threads, in any order, and
+a tree that crosses from one chunk to the next is shaped for each. **The
+same tree must come out every time**, so these scripts run apart from the
+rest:
+
+- `math.random` starts from the world's seed and the tree's place, for each
+  tree. Use it for anything that varies.
+- The script runs from its top for each tree, and so does what it
+  `require`s: nothing it keeps lasts to the next. A `local` table of
+  sizes or a helper from another script is fine; a count of trees isn't.
+- It gets `math`, `vector`, `bit32`, `log`, `require` and most of `table`
+  (`insert`, `remove`, `sort`, `concat`, `clone`, `find` without a start,
+  `move`, `create` and `unpack`). There's no `world` or anything else of
+  the game's, no `pcall`, `string` or `coroutine`. Text in backticks works
+  (`` log.info(`{height} high`) ``), and a table's says only `table`. Keep these scripts in files of their own: every script also
+  loads with the others, on both sides, where `on_shape` is never called.
+- Don't go through a table whose keys are tables or functions with `for`
+  or `pairs`: their order is different every run. Lists, and names or numbers as keys,
+  are fine.
+
+A tree may take 50,000 steps (some hundreds of blocks take a few
+thousand) and 2 MiB of memory. That counts every table and text the script
+makes, those it's done with too; vectors and the tree's own blocks are
+free. Time isn't limited, as a slow computer would then grow other trees;
+the `table` functions cost a step for every 16 entries they go through. One that fails isn't grown at all, anywhere
+it would reach, and the first of each form's is logged. `content-check` and
+the editor shape a few of each, twice, and report errors, and trees that
+came out different.
+
+Changing such a script reloads the mods and restarts the world, as
+changing a definition does. Land already saved keeps the trees it has;
+new land gets the new ones, so a tree across the border between them may
+not match.
 
 ### Blocks
 
@@ -165,16 +346,22 @@ A hook's `block` is a handle on a block by position:
 | `block.data` | Its block entity's data, a table, or nil for a block with no `block_entity` (see [Data](#data)). |
 | `block.light` | The light in its voxel, `{ sky, red, green, blue }`, each 0 to 15, or nil where none is worked out yet. A solid block's own voxel is dark: read the light of the voxel next to it (`block:neighbour("up").light`). |
 | `block.fluid` | The fluid in its voxel, `{ id, amount }` (`{ id = "defaria:water", amount = 1000 }`, in thousandths of a block), or nil for none. Flow moving fluid around a block doesn't count as a neighbour changing. |
+| `block.damage` | How damaged it is, from 0 to nearly 1, where it would break (of two halves, the more damaged's). It gets less as the block [mends](modding.md#mending). |
+| `block.tool` | The tool it needs to be mined, `{ kind, level }`, or nil if it breaks by hand (and for a voxel of two halves, which may need one each: see `hit.block`). |
+| `block:set_damage(share)` | Damages it that much, from 0 (as good as new) up to nearly 1: it never breaks it, which `block:destroy()` does. Both halves of two. It [mends](modding.md#mending) from there as after a hit. Returns whether it changed. |
 | `block:stat(name)` | A stat of its state (`hardness`, `weight` or one of the block's `stats`), or nil. |
 | `block:is(matcher)` | Whether its state is one a matcher matches, written as in mod files (see `world.item_is`): `block:is("#rock")`, `block:is({ block = "defaria:soil", when = { turf = "defaria:grass" } })`. |
 | `block:neighbour(face)` | The block next to it on that face, or nil if that isn't loaded. |
 | `block:schedule(ticks)` | Runs its `on_scheduled` `ticks` world ticks from now (20 a second; a whole number from 1 to 2^31). Returns whether it's scheduled: false if the block isn't loaded. See [Scheduled ticks](#scheduled-ticks). |
+| `block:scheduled()` | How many ticks until its `on_scheduled` runs (0 for one that's due), or nil if it hasn't asked for one. On a client, an error. |
 | `block:set_state(values)` | Sets some of its properties: `block:set_state({ lit = true })`. Returns whether it changed. A property or value the block doesn't have is an error, as is a state with less room for fluid than the voxel holds (fluid is only ever moved). |
-| `block:set(id, values?)` | Makes it another block, in its default state or with some properties set: `block:set("defaria:stone", { ore = "defaria:iron" })`. Returns whether it changed. `block:set("air")` breaks it, dropping nothing (and breaks what stood on it and needed it, a plant with a `support`; a plant set where it can't stand breaks too). It's an error to put fluid in a voxel or replace fluid (a machine's tanks pour and draw it): to make a block where there's more fluid than it leaves room for (`fluid_room`; a voxel's fluid isn't its block, so a voxel of water is air with water in it), or to replace a block that has a block entity (a machine, a pipe, a block with `data`), which would lose what it holds, or to make one from another block, which only placing it does. Plain blocks it may make from air or turn into others (moss spreading over stone), so a script can make or remove what mining a block gives. |
+| `block:set(id, values?)` | Makes it another block, in its default state or with some properties set: `block:set("defaria:stone", { ore = "defaria:iron" })`. Returns whether it changed; it doesn't where the voxel holds a block or fluid no loaded mod defines, or a block of a material none does, which would be lost. `block:set("air")` clears it, showing and dropping nothing (`block:destroy` breaks it), and breaks what stood on it and needed it, a plant with a `support` (a plant set where it can't stand breaks too). It's an error to put fluid in a voxel or replace fluid (a machine's tanks pour and draw it): to make a block where there's more fluid than it leaves room for (`fluid_room`; a voxel's fluid isn't its block, so a voxel of water is air with water in it), or to replace a block that has a block entity (a machine, a pipe, a block with `data`), which would lose what it holds, or to make one from another block, which only placing it does. Plain blocks it may make from air or turn into others (moss spreading over stone), so a script can make or remove what mining a block gives. |
+| `block:destroy(options?)` | Breaks it, both halves of two, as mining does: bits of it fly off with its sound, what a machine's slots hold spills, and what stood on it breaks too (for nothing, unless it `drops_unsupported`). `block:destroy({ drops = true })` leaves what mining it with nothing in hand gives (its `drops` that need no tool, or its item) lying there, and what's given by what stood on it. Any block, one that's [`mineable: false`](modding.md#tools) too, but a gravestone, which is an error; a block with a block entity loses the rest of what it holds (its `data`, what's in its tanks), as a mined one does. One of a material no loaded mod defines is lost as if mined, and doesn't come back with the mod. Returns whether there was a block to break. A hook may call this and `world.drop` 16 times between them; a 17th is an error. |
 
 A hook can change only its own block and the six next to it
 (`block:neighbour(face):set(...)`); changing anything further is an
-error (`world.place_feature`, which the engine runs, aside). An item's `on_use` can change the block the player looks at and
+error (`world.place_feature`, which the engine runs, and the logs of a
+tree [being felled](#felling-trees) aside). An item's `on_use` can change the block the player looks at and
 the six next to it. Any loaded block can be read; the `data` of one out
 of reach is a read-only copy. A position further
 than 2^30 from the origin on any axis is an error.
@@ -194,9 +381,13 @@ variable and using it in a later call is an error.
 | `world.item_is(item, matcher)` | Whether an item (a table as hooks are given, `{ id, state }`, or an id for its default state) is one a matcher matches, written as in mod files ("Matching blocks and items" in `docs/modding.md`), as a Lua string or table: `world.item_is(item, "#fuel")`, `world.item_is(item, { item = "defaria:planks", when = { wood = "defaria:oak" } })`. Ids name their mod. `not` is a Lua keyword, so it's written `{ ["not"] = ... }`. A tag or id no mod has doesn't match (it's no error), so a script can ask about other mods' content; a malformed matcher is an error. |
 | `world.material_def(id)` | What a material is: `{ id, name, tags, stats }`, `tags` a list and `stats` its stats by name (`hardness`, `weight` and its own), or nil if there's no such material. |
 | `world.find(pos, radius, matcher)` | Handles on the loaded blocks within `radius` (a whole number, at most 16) of `pos` on each axis that a matcher (as `block:is` takes one: `"defaria:water"`, `"#rock"`, a table, a list) matches, nearest first, at most 64. Searched in the engine, a step for every 64 voxels looked at (a radius of 16 is 561). |
-| `world.place_feature(id, pos)` | On the server, grows feature `id` (a tree, from `features/`) from `pos`, the voxel above the ground, as the terrain generator grows them: into air and replaceable blocks (a plant, a sapling) without fluid or a block entity only, as ordinary edits. A tree needs room for its whole trunk (no water, no ceiling in the way), or nothing of it is placed. Returns how many blocks it placed (0 where `pos` isn't loaded or there's no room). A hook may place 4, a step for each block, within 16 blocks of its own block on each axis (a hook with no block of its own, a main script's, a command, `on_message`, isn't bound so: what it places is its mod's say); a fifth is an error, as is a feature that would make a block with a block entity. On a client, an error, as changing the world is. |
+| `world.place_feature(id, pos)` | On the server, grows feature `id` (a tree, from `features/`) from `pos`, the voxel above the ground, as the terrain generator grows them: into air and replaceable blocks (a plant, a sapling) without fluid or a block entity only, and not where there's a block or fluid no loaded mod defines, or a block of a material none does, as ordinary edits. A tree placed so is felled and decays as one the terrain grew, if its feature [asks for it](modding.md#chopping-trees). A tree needs room for its whole trunk (no water, no ceiling in the way), or for every log of one in a shape of its own, or nothing of it is placed. Returns how many blocks it placed (0 where there's no room, or where any of it would reach land that isn't loaded, so ask again later, or if the script that shapes it fails). A hook may place 4, a step for each block, within 16 blocks of its own block on each axis (a hook with no block of its own, a main script's, a command, `on_message`, isn't bound so: what it places is its mod's say); a fifth is an error, as is a feature that would make a block with a block entity. On a client, an error, as changing the world is. |
+| `world.drop(id, place, count?, properties?, data?)` | On the server, puts `count` (1 if left out, at most 65,536) of item `id` in the world as a dropped item, which falls and lies there until it's picked up. `place` is a vector, the very place, or a block handle, for the middle of the block (`block.pos` is its corner). An item put inside a solid block comes out on top of it, or of what's stacked on it: drop it in the open block beside it (`block:neighbour("up")`). `properties` and `data` are as [`player:give`](#players-and-items) takes them. Returns whether it did: false where the world isn't loaded, or for a `count` of 0. A hook may call this and `block:destroy` 16 times between them; a 17th is an error. On a client, an error. |
+| `world.play_sound(id, place)` | On the server, plays sound `id` (from a mod's `sounds/`) at `place`, as `world.drop` takes one, to every player within hearing of it: it fades with distance, and isn't heard past 48 blocks. A hook may call this and `world.show_particles` 16 times between them; a 17th is an error, as is a sound that doesn't exist. Players hear one of a sound in a block at once however many are played there, and at most 16 sounds a frame, the nearest. On a client, an error. |
+| `world.show_particles(id, place)` | On the server, shows a burst of the particle effect `id` (from a mod's `particles/`) at `place`, to every player near enough to have the world there: one of an effect in a block at once, and at most 16 bursts a frame, the nearest. Counts towards the same 16 a hook as `world.play_sound`. An effect that doesn't exist is an error. On a client, an error. |
 | `world.players()` | Every player playing, as [player](#players-and-items) tables, in order of their ids. On a client, nil. |
 | `world.time()` | The world's time: `{ ticks, day, time, daylight }`. `ticks` count 20 a second of play (they stop while the game is paused, and only go forward), `day` is which day it is from 1, `time` the time of day from 0 up to 1 (0 midnight, 0.5 noon), and `daylight` how bright the sky's light is then, 0 to 1 (the luminance of the planet's sky light colour; see "Days and the sky" in `docs/modding.md`). Something that runs on sunlight goes by `daylight` as well as its sky light level, which is the same by night as by day: `light.sky / 15 * world.time().daylight`. |
+| `world.weather()` | The planet's weather now: `{ raining, rain }`, whether it's raining and how hard, from 0 to 1 (see "Weather" in `docs/modding.md`). It rains only on what's open to the sky: check the block's `light.sky` too. On a client, nil. |
 | `world.faces` | The six faces' names: `up`, `down`, `north`, `south`, `east`, `west`. |
 
 ### Players and items
@@ -216,22 +407,32 @@ On the server, a hook can act on any player it's handed, or finds with
 | | |
 |---|---|
 | `player.stats` | Their stats by id, each `{ value, max }`: `player.stats.health.value`, and a mod's (`stats/`) by its id, `player.stats["defaria:hunger"]`. Read-only. |
+| `player.item` | What's in their hand (the item their hotbar slot names), as `player:items()` lists it: `{ id, name, state, count, data }`. Nil with nothing there, or none left in survival; in creative, `count` may be 0. Read as it's asked for, so it's nil once a hook takes the last one. |
 | `player:give(id, count, properties?, data?)` | Puts `count` of item `id` (in its default state, or with some properties set: `{ metal = "defaria:copper" }`; each copy of a unique item with `data`, if given, rather than the item's own) in their inventory, as many as its weight limit lets in (survival has one, creative none), at most 65,536 at once. Returns how many went in. |
 | `player:take(what, count, when?)` | Takes `count` of what a matcher matches (written as for [`block:is`](#blocks): an item id, a `#tag`, a table or a list), or of item `what` with the property values `when`: all of them, or none if they don't have that many, the latest first. Returns whether it did. |
-| `player:items(what?, when?)` | What they carry (of what a matcher, or an item and `when`, matches; all of it without one), a list of `{ id, name, state, count, data }`: `data` is a unique copy's own table, changed as a block's `data` is (kept if the hook succeeds). |
+| `player:items(what?, when?)` | What they carry (of what a matcher, or an item and `when`, matches; all of it without one), a list of `{ id, name, state, count, data }`: `data` is a unique copy's own table, changed as a block's `data` is (kept if the hook succeeds). An item no loaded mod defines is listed with the `id` it had, the name `"Missing item"` and an empty `state`; no matcher matches it. |
 | `player:count(what, when?)` | How many they have of what the matcher (or the item and `when`) matches. |
 | `player:damage(amount, cause?)` | Hurts them (in survival), as a fall would; `cause` finishes the death message after their name (`"was zapped"`; `"died"` if left out). |
 | `player:teleport(pos)` | Puts their feet at `pos`, a vector. |
 | `player:tell(text)` | Shows them a line in chat (at most 256 characters). |
 | `player:complete(quest, goal)` | Completes the `script` goal named `goal` of quest `quest` (an id: `"defaria:first_light"`), for what a quest's data can't say (see "Quests" in `modding.md`). Naming a quest or a goal that isn't there is an error; completing a goal of a quest that isn't open for them yet does nothing. |
+| `player:progress(quest, goal, count)` | Moves a `script` goal on by `count`, up to its own `count`, which completes it: `player:progress("defaria:first_light", "beacons", 1)`. `count` is a whole number, 0 or more. The same errors as `complete`, and does nothing for a quest that isn't open. |
 | `player:find_clue(clue)` | They find clue `clue` (an id: `"fixture:plaque"`; see "Clues" in `modding.md`), for what a clue's `read` and `analyse` can't say: powering a structure, going somewhere, a quest's end. It goes in their journal, with a notice, if it's new. Naming a clue that isn't there is an error. |
 | `player:knows_clue(clue)` | Whether they've found clue `clue`. Naming a clue that isn't there is an error. |
+| `player:change_stat(stat, amount)` | Changes a stat by `amount`, within its most: `player:change_stat("health", 20)` heals them, `player:change_stat("mymod:warmth", 5)` warms them, and a negative amount takes away. In survival, if they're alive. Taking health hurts them as `player:damage` does, so `on_damage` hears it. A stat hurts at its `at_none` or `at_most` only if it's still there once its own `rate` has moved it, checked once a second: one a script fills that drains by itself never hurts, so use `player:damage` for that. A stat that isn't there is an error. |
+| `player:learn(recipe)` | They learn a recipe, as [analysing](modding.md#items) an item that `teaches` it would: a recipe file's id for every combination it makes (`"defaria:smelt_ore"`), or one recipe's. In survival (creative knows them all). A recipe that isn't there is an error. |
+| `player:wear_tool(uses)` | Wears the tool in their hand by that many uses of its [durability](modding.md#items), breaking it at the end of it. In survival; does nothing to what doesn't wear. |
+| `player:quest_done(quest)` | Whether they've finished quest `quest` (an id). A quest that isn't there is an error. |
+| `player:notify(heading, title)` | Shows them a notice at the top of the screen, as a quest done has: `player:notify("Signal found", "Relay Nine")`. Each is at most 64 characters. A player is shown two at a time for a few seconds each, so keep it for what matters (`player:tell` for the rest): more than 4 in a frame, or once 8 are waiting, aren't shown. |
+| `player:heat_tool(amount)` | Heats what's in their hand by `amount` (1 is from cold to overheating), or cools it by one below 0: a block that's hard on drills, a coolant. Does nothing to an item that doesn't [heat up](modding.md#tools-that-heat-up), or to one that's venting. |
 
-The inventory changes at once. Damage, moving, telling, completing
-goals and finding clues happen as the frame ends, in the order they were asked for, if the player is still
-there. Unlike `data`, what a hook does to players stands even if the
+The inventory changes at once. The rest (damage, moving, telling,
+completing goals, changing stats, wearing tools) happens as the frame
+ends, in the order it was asked for, if the player is still there: but
+for damage (and health lost to `change_stat`), which is taken the frame
+after, so healing asked for in the same hook comes before it. Unlike `data`, what a hook does to players stands even if the
 hook fails afterwards, as a message it sent does. A player who's left can't be acted on: their methods are an error,
-and `stats`, `count` and `knows_clue` are nil.
+and `stats`, `item`, `count`, `knows_clue` and `quest_done` are nil.
 
 
 ### Data
@@ -311,7 +512,11 @@ end
   wants to keep ticking asks again in its `on_scheduled`.
 - It's the block's that was there when it was asked for: when the voxel
   becomes another block (another state of the same block doesn't count),
-  it's dropped.
+  or a script breaks it, it's dropped.
+- A block that must not miss its tick, such as a plant that grows, can
+  make sure of it now and then: an `on_random_tick` that schedules one if
+  `block:scheduled()` is nil starts one whose `on_placed` never ran (the
+  game stopped first, or the script had an error then).
 - A hook can schedule its own block and the six next to it, as it can
   change them.
 - They're saved with the world. One that comes due while its chunk isn't
@@ -320,6 +525,10 @@ end
 - They run with the other block hooks, within their budget, on the tick
   they're due or as soon after as the budget allows; those due on the
   same tick run in order of position.
+- One whose `on_scheduled` can't run, because an error disabled the block's
+  script or it didn't load, waits until the scripts reload or the world is
+  opened again, and so does one whose `on_scheduled` fails: it runs again
+  then, so a block that keeps asking carries on once its script is fixed.
 
 ## Machines
 
@@ -351,8 +560,10 @@ handle is the machine's own **machine handle**, `m`: everything a
 | `m.tanks` | Its tanks by name: `m.tanks.fuel` (below). |
 | `m.slots` | Its slot groups by name: `m.slots.input` (below). |
 | `m.ports` | Its ports, a list of `{ face, kind, role, network, frozen }`: the face (`"north"`), the network kind's id, the role (`"produce"`), the id of the network joined to it or nil, and whether that network is frozen. |
-| `m.active` | Whether it's working. |
+| `m.active` | Whether it looks like it's working: in its `active_state`. A machine with less than half the power it needs isn't, though it works on some ticks. |
 | `m:set_active(on)` | Sets it working or not, which puts its block in its `active_state` (or back). A recipe machine, or one with `energy.use`, sets this itself every tick, over the script's. Returns whether it changed. |
+| `m.status` | What it last said it's doing, or nil. |
+| `m:set_status(text)` | Says what it's doing, such as `"Too dark"`, beside its name on its screen, if it has one (it has slots, tanks or `recipes`), and at the top of the screen while a player looks at it: one line, cut to 40 characters. It's kept, and saved, until it's set again; nil takes it back. Shown as well as what the engine says of a recipe machine. Returns whether it changed. |
 
 **Energy** is in joules, rates in watts:
 
@@ -372,12 +583,14 @@ handle is the machine's own **machine handle**, `m`: everything a
 | `tank:pour(target, n?)` | Pours up to `n` into the voxel `target`: a face (`"up"`) or a block handle, next to the machine. Into air, or onto the same fluid, as much as the voxel holds (a block). |
 | `tank:draw(target, n?)` | Takes up to `n` of the fluid in the voxel `target`, if the tank takes it. A voxel it empties becomes air. |
 
-**Slots** hold items, up to 64 of one item each (one of a unique item):
+**Slots** hold items, up to 100 items or 100 weight per slot, whichever
+comes first. The group can override both limits with `size`. Unique or
+overweight items take one slot each.
 
 | | |
 |---|---|
-| `slots.name`, `#slots` | Its name, and how many slots it has. |
-| `slots:get(i)` | What slot `i` (counting from 1) holds, `{ id, name, state, count }`, or nil. |
+| `slots.name`, `slots.size`, `#slots` | Its name, the count and weight limit per slot, and how many slots it has. |
+| `slots:get(i)` | What slot `i` (counting from 1) holds, `{ id, name, state, count }`, or nil. (A missing item is as `player:items()` lists it.) |
 | `slots:count(id?)` | How many items it holds, of item `id` or in all. |
 | `slots:move(i, to, n?)` | Moves up to `n` (all it can, if left out) out of slot `i` into another of the machine's slot groups (a group or its name), onto slots of the same kind first. |
 
@@ -389,7 +602,7 @@ between the machine's own tanks and slots, or between a tank and the
 world next to it; energy only out of the machine, spent. A script makes
 energy only with `generate`, within the `max_generate` its definition
 gives it; fluid it can't make at all, and items only as any script can,
-by `set`ting a plain block that's then mined (that's what recipes and a
+by `world.drop` and `player:give`, or `set`ting a plain block that's then mined (that's what recipes and a
 definition's `emits` are for). Moving items into a recipe machine's
 input slots takes only what its recipes use, as a tube or the player's
 hand does. Fields are read-only: `m.energy.stored =
@@ -448,21 +661,34 @@ block or item names its scripts:
 | `on_player_joined(player)` | A player joined. |
 | `on_player_left(player)` | A player left. Their table can be read, but they can't be acted on. |
 | `on_player_died(player)` | A player's health ran out (not for one who left dead and joins again). |
+| `on_player_respawned(player)` | A player who died came back, with a new player's stats. (The ground may still be loading where they are.) |
 | `on_block_mined(block, player, old)` | A player mined a block: `block` is the voxel now, `old` what was there (`{ id, name, state }`). It can change the block and the six next to it, as a block's hook can. Not called for what broke with it. |
-| `on_damage(player, amount, cause)` | A player is about to be hurt: `cause` is `"fall"`, `"command"`, `"stat"` (a mod's stat at none, such as hunger), `"contact"` (a block or fluid's `contact`, such as lava) or what a script's `player:damage` said. Return how much it should be (nothing leaves it as it is, 0 or less cancels it). |
+| `on_block_placed(block, player, placed)` | A player placed a block: `block` is the voxel now, `placed` the block they put there (`{ id, name, state }`), which is the half they added where the voxel holds two. It can change the block and the six next to it. Not called for what scripts and features place. |
+| `on_crafted(player, item, count)` | A player made `count` of `item` (`{ id, name, state }`) by hand, once it's in their inventory: what they asked for, not what was made on the way to it. Called each time a recipe finishes (ten times for ten asked for at once), for each kind of item it gives. |
+| `on_tool_broke(player, item)` | The tool in a player's hand wore through and is gone. |
+| `on_item_eaten(player, item)` | A player ate one of a food, after it fed them. |
+| `on_block_hit(block, player, hit)` | A player's hit is about to land on a block, any block: return how much hardness it takes off ([Hits](#hits)). |
+| `on_tree_fell(tree, player)` | A player is about to fell a tree, any tree: return what comes down, or `false` to keep it up ([Felling trees](#felling-trees)). |
+| `on_damage(player, amount, cause)` | A player is about to be hurt: `cause` is `"fall"`, `"command"`, `"stat"` (a mod's stat at none or at its most, such as hunger), `"contact"` (a block or fluid's `contact`, such as lava) or what a script's `player:damage` said. Return how much it should be (nothing leaves it as it is, 0 or less cancels it). |
 | `on_chat(player, text)` | A player said something. Return `false` to drop it; anything else lets it through. |
 | `on_quest_done(player, quest)` | A player finished a quest (its id, `"defaria:first_light"`; see "Quests" in [modding.md](modding.md)), after its rewards went in their inventory. |
 | `on_clue_found(player, clue)` | A player found a clue they hadn't before (its id, `"fixture:plaque"`; see "Clues" in [modding.md](modding.md)), as the frame ends. |
 
+If a player leaves before a waiting hook about them has run, the hook is
+skipped (except `on_player_left`), as acting on them would be an error.
+The same goes for a block's `on_use`.
+
 They act on players with the [player API](#players-and-items) and keep
-what they need in [`storage`](#data). All but `on_damage` and `on_chat` run with the
+what they need in [`storage`](#data). All but `on_damage`, `on_block_hit`, `on_tree_fell` and `on_chat` run with the
 block hooks, within as many steps and as much time a tick again (they
-wait for the next tick past that, oldest first); `on_damage` and
-`on_chat` run as the damage is taken (only damage that will be: not to
-a player in creative, or dead) or the line sent, since they decide
+wait for the next tick past that, oldest first); `on_damage`,
+`on_block_hit`, `on_tree_fell` and `on_chat` run as the damage is taken (only damage that
+will be: not to a player in creative, or dead), the hit lands, the tree is felled or the line
+is sent, since they decide
 what happens, each call within its own step budget. When several mods'
 main scripts define a hook, each runs, in the mods' load order; for
-`on_damage` each gets what the one before returned, and for `on_chat` the
+`on_damage` and `on_block_hit` each gets what the one before returned, for `on_tree_fell` too but
+that the first `false` keeps the tree up, and for `on_chat` the
 first `false` drops the line. A main script that fails is disabled until
 the scripts reload.
 
@@ -665,6 +891,23 @@ rendering or the UI.
   A step is about one loop iteration or one function call, so the budget
   is roughly a millisecond of work. A call that runs out is stopped;
   catching the error with `pcall` doesn't get past it.
+- **Steps for library calls.** A library function is one call, whatever
+  it's given, but for the few that could do far more work than what
+  they're given would suggest. Those cost more, and one that would cost
+  more than the call has left isn't run, as if it had run out:
+  - searches (`string.find`, `match`, `gmatch`, `gsub`, `split`) for text
+    longer than 64 bytes, or with a set (`[...]`) that long in the
+    pattern: a step for every 512 bytes it might have to compare, or 16
+    of a set, whether or not it finds something sooner. Shorter ones cost
+    nothing more, however long the text searched;
+  - `table.sort`: a step each time two entries are compared, or one for
+    about 16 of those in a list of over 64 numbers or short texts with no
+    function to compare by;
+  - `table.move` of more than 64 entries to where the table has none, past
+    the end of its list: a step for each place moved, empty or not;
+  - functions given more than 64 arguments that they read numbers from
+    (`math.max`, `string.format`): a step for every 16 bytes of text in
+    those.
 - **Steps a tick.** Block hooks may use 250,000 steps between them in one
   tick (`HookSettings::steps_per_tick`), about 3 ms of work. Once they're
   spent, the hooks still waiting run on the next tick, oldest first, so
@@ -681,9 +924,10 @@ rendering or the UI.
   allocation past that (`string.rep("x", 2^30)`) fails with an error,
   and the call that made it is a script error.
 - **Time.** Steps don't measure the time library functions take inside
-  one step: a `table.sort` of a big table, or `string.rep` with a huge
+  one step: a `table.clone` of a big table, or `string.rep` with a huge
   count, is one step. So each call may also run for only 20 ms of wall
-  clock (`ScriptSettings::time_limit`), checked every 16 steps, and is
+  clock (`ScriptSettings::time_limit`), checked every 16 steps (or
+  straight after a call that costs more, such as `world.find`), and is
   stopped the same way when it runs past. The steps are the limit to
   write scripts against, the same on every machine; the time limit is a
   safety net that a slow computer may hit sooner than a fast one.
@@ -727,8 +971,9 @@ can't say where an allocation failed.
 In dev builds, editing a script while the game runs reloads every
 script, as editing a texture reloads it: top-level state starts afresh,
 and everything a script error disabled is enabled again. Adding or
-removing a script file reloads the mods whole (see "Hot reloading" in
-`docs/modding.md`). Shipping builds load scripts once.
+removing a script file, or editing one that
+[shapes trees](#shaping-trees), reloads the mods whole (see "Hot reloading"
+in `docs/modding.md`). Shipping builds load scripts once.
 
 ## For engine code
 

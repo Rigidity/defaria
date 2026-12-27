@@ -216,8 +216,8 @@ mod tests {
         let oak = previews.frames(&editor, logs[0]);
         let birch = previews.frames(&editor, logs[1]);
         assert_ne!(oak, birch);
-        let path = Previews::asset_path(&editor, &FileRef::new("defaria", "images/log_side.png"));
-        assert_eq!(path, "mods/defaria/images/log_side.png");
+        let path = Previews::asset_path(&editor, &FileRef::new("defaria", "images/stone.png"));
+        assert_eq!(path, "mods/defaria/images/stone.png");
         assert!(textures_using(&content, &path).len() >= 3);
     }
 

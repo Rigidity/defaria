@@ -1,0 +1,12 @@
+// What a drill blows off as it overheats: a burst of steam, small, as it
+// comes off a tool held close to the eyes.
+{
+  count: 12,
+  colors: ["#e6e6e6", "#bfbfc7"],
+  spread: 0.06,
+  speed: 0.3,
+  lift: 0.8,
+  gravity: -0.5,
+  life: 0.5,
+  size: 0.06,
+}

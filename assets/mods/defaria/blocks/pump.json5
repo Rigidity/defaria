@@ -8,9 +8,10 @@
   properties: {
     // Whether it's moving fluid now: it hums while it is.
     running: ["false", "true"],
-    // Facing you: the opposite of the way you look.
+    // Facing you: the opposite of the way you look. The first is what its
+    // icon shows, and south is a side that icons show.
     facing: {
-      values: ["north", "south", "east", "west"],
+      values: ["south", "north", "east", "west"],
       place: { from: "look", values: { north: "south", south: "north", east: "west", west: "east" } },
     },
   },
@@ -22,9 +23,9 @@
     { when: { facing: "east" }, rotate: [0, 270, 0] },
   ],
   hardness: 2,
+  made_of: "iron",
   weight: 3,
   category: "machines",
-  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
   // Blocks of fluid a second.
   machine: {
     facing: "facing",

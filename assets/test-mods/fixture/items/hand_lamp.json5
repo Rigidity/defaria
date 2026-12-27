@@ -1,0 +1,15 @@
+// A lamp to carry, whose slot shows how charged it is: using it (right
+// click) spends some, and out of it, fills it again
+// (scripts/hand_lamp.luau).
+{
+  name: "Hand Lamp",
+  texture: "lamp",
+  unique: true,
+  data: { charge: 40 },
+  bar: { data: "charge", max: 100, color: "#4fc3ff" },
+  script: "hand_lamp",
+  light: [15, 14, 12],
+  hardness: 0.3,
+  weight: 1,
+  category: "tools",
+}

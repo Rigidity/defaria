@@ -1,12 +1,13 @@
 # Machine screens: a combustion generator burning logs powers an electric
 # furnace smelting iron ore, in a closed stone room. Right click on the
 # furnace opens its screen mid-recipe: its input and output slots, its
-# progress and status, its energy, and the player's inventory under it.
+# progress and status, its energy, and what the player carries beside it.
 # Shift-clicking its input takes the ore left there to the player, and a
 # click on the player's sand puts one in. E closes it; then the
 # generator's screen shows its fuel slot, its lava tank and its energy,
-# with their numbers under the bars, and its inventory list scrolls. Last,
-# a crate's nine slots are three by three, and the panel's top stays put.
+# with their numbers beside the bars. Last, a crate's nine slots are three
+# by three, in the same frame; a forge calls its fuel slot what its mod
+# does ("Logs").
 # Run: cargo headless scenarios/machine-screen.txt
 mods test-mods                                            # the engine's test content
 camera 30.5 41.5 33.5 0 0                                 # in front of the furnace, looking north
@@ -18,10 +19,12 @@ fill 30 41 30 30 41 30 electric_furnace[facing=south]
 fill 33 41 30 33 41 30 combustion_generator[facing=south]
 fill 30 41 29 33 41 29 wire                               # along their backs
 fill 27 41 30 27 41 30 crate
+fill 35 41 30 35 41 30 forge
 wait 2
 put 33 41 30 fuel 8 log
 put 33 41 30 fuel 2.5 lava
 put 30 41 30 input 8 stone[ore=fixture:iron]              # 4 s each
+put 35 41 30 fuel 100 log
 put 27 41 30 items 64 log
 put 27 41 30 items 64 planks
 put 27 41 30 items 20 stone
@@ -33,7 +36,7 @@ wait 3
 inspect MachineScreen
 screenshot target/scenarios/machine-screen/0-furnace.png
 wait 1
-cursor 490 214                                            # the input slot
+cursor 725 172                                            # the input slot
 wait 1
 press ShiftLeft
 wait 1
@@ -41,11 +44,11 @@ hold MouseLeft 1                                          # all of its ore to th
 wait 2
 release ShiftLeft
 wait 1
-cursor 575 466                                            # the player's sand
+cursor 408 268                                            # the player's sand
 wait 1
 hold MouseLeft 1                                          # one into the furnace
 wait 2
-cursor 490 214                                            # its name in a tooltip
+cursor 725 172                                            # its name in a tooltip
 wait 2
 inspect Slots
 screenshot target/scenarios/machine-screen/1-ore-taken.png
@@ -56,15 +59,9 @@ camera 33.5 41.5 33.5 0 0                                 # in front of the gene
 wait 2
 hold MouseRight 1
 wait 3
-cursor 714 245                                            # its tank's name in a tooltip
+cursor 940 220                                            # its tank's name in a tooltip
 wait 2
 screenshot target/scenarios/machine-screen/2-generator.png
-wait 1
-cursor 640 500                                            # over the player's inventory
-wait 1
-scroll -3                                                 # down the list
-wait 3
-screenshot target/scenarios/machine-screen/3-scrolled.png
 wait 1
 hold Escape 1
 wait 2
@@ -72,7 +69,15 @@ camera 27.5 41.5 33.5 0 0                                 # in front of the crat
 wait 2
 hold MouseRight 1
 wait 3
-screenshot target/scenarios/machine-screen/4-crate.png
+screenshot target/scenarios/machine-screen/3-crate.png
+wait 1
+hold Escape 1
+wait 2
+camera 35.5 41.5 33.5 0 0                                 # in front of the forge
+wait 2
+hold MouseRight 1
+wait 3
+screenshot target/scenarios/machine-screen/4-forge.png
 wait 1
 hold Escape 1
 wait 2

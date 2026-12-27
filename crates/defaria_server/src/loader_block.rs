@@ -9,13 +9,20 @@
 //!   loaded once the player leaves.
 //! - **Remembered:** the world keeps where its loaders are in
 //!   `loaders.json5` (see `docs/world-format.md`), written when one is
-//!   placed or broken and read as the world opens, so their patches load
-//!   with the player's area. A remembered loader whose block is gone when
-//!   its chunk loads (the file and the chunk disagree) is forgotten.
+//!   placed or broken, starts or stops, and read as the world opens, so
+//!   their patches load with the player's area. A remembered loader whose
+//!   block is gone when its chunk loads (the file and the chunk disagree)
+//!   is forgotten, but one no loaded mod defines only stops loading, and
+//!   is remembered for when one does.
 //! - **The cap:** a world has at most [`LoaderBlockSettings::max`]
 //!   loaders, as each patch is simulated in full every tick. One placed
 //!   past it is placed, but doesn't load (the log says so), until one
 //!   that does is broken and its chunk loads again.
+//! - **While active:** one with `while_active` loads its patch only while
+//!   its machine works ([`MachineActive`]), and after it's been idle for
+//!   [`IDLE_SECONDS`] more than it worked, only its own chunk, so whatever
+//!   feeds it there can start it again, once it's worked as long. An idle
+//!   one is still remembered, and still counts towards the cap.
 //! - **Breaking:** the block's loader goes with it, and its patch unloads
 //!   once nothing else reaches it.
 
@@ -30,15 +37,17 @@ use serde::{Deserialize, Serialize};
 
 use defaria_core::{
     block_entity::{BlockEntityPart, Value},
-    content::{BlockState, Content},
-    save::write_atomically,
+    content::{self, BlockState, Content},
+    machine::MachineActive,
+    recipe::{RecipeProgress, RecipeStatus},
+    save::WorldFiles,
     streaming::{MAX_LOADER_RADIUS, Reach},
-    world::{Chunk, ChunkCoord, ChunkMap},
+    world::{Chunk, ChunkCoord, ChunkMap, KeptVoxel},
 };
 
 use crate::{
-    block_entity::{BlockEntity, RegisterBlockEntityPart},
-    streaming::{ChunkLoader, WorldSource},
+    block_entity::{BlockEntities, BlockEntity, BlockEntitySystems, RegisterBlockEntityPart},
+    streaming::{ChunkLoader, PlanChunks, WorldSource},
 };
 
 /// The loader file's name, in the world's folder.
@@ -46,12 +55,20 @@ pub const LOADERS_FILE: &str = "loaders.json5";
 /// The loader file format this build writes.
 pub const LOADERS_FORMAT: u32 = 1;
 
+/// How many seconds a loader that loads `while_active` is idle before it
+/// lets go of its patch, whose chunks freeze and unload as others do, and
+/// how many it works before it loads it again. So one that stops for a
+/// moment (its power flickers, one recipe ends and the next starts)
+/// doesn't unload and load it all again.
+pub const IDLE_SECONDS: f32 = 10.0;
+
 pub struct LoaderBlockPlugin;
 
 impl Plugin for LoaderBlockPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LoaderBlockSettings>()
             .init_resource::<LoaderBlocks>()
+            .init_resource::<WorldFiles>()
             .register_type::<LoaderBlock>()
             .register_block_entity_part::<LoadsChunks>()
             .add_observer(start_loading)
@@ -59,7 +76,15 @@ impl Plugin for LoaderBlockPlugin {
             .add_observer(check_remembered)
             // After the world has opened (its folder is known), before
             // the first plan of what to load.
-            .add_systems(PostStartup, open_loaders);
+            .add_systems(PostStartup, open_loaders)
+            // After the frame's block entities have come and gone, so none
+            // it finds is on its way out.
+            .add_systems(
+                Update,
+                load_while_active
+                    .after(BlockEntitySystems)
+                    .before(PlanChunks),
+            );
     }
 }
 
@@ -76,14 +101,57 @@ impl Default for LoaderBlockSettings {
     }
 }
 
-/// The world's loader blocks that load, by voxel: what they reach and
-/// their [`LoaderBlock`] entity.
+/// A loader block that loads.
+#[derive(Debug, Clone, Copy)]
+struct Loading {
+    /// What it loads now: its own chunk alone while it's idle.
+    reach: Reach,
+    /// Its [`LoaderBlock`] entity.
+    entity: Entity,
+    /// How many seconds it's been idle, if it loads `while_active`: up to
+    /// [`IDLE_SECONDS`], and time it works takes time off, so a trickle of
+    /// power that works it now and then doesn't keep it loading.
+    idle: f32,
+}
+
+impl Loading {
+    fn new(reach: Reach, entity: Entity) -> Self {
+        Self {
+            reach,
+            entity,
+            idle: 0.0,
+        }
+    }
+
+    /// Counts `seconds` more of a loader that loads `full` while it works,
+    /// `working` or not. Returns whether what it loads changed.
+    fn count(&mut self, working: bool, seconds: f32, full: Reach) -> bool {
+        let more = if working { -seconds } else { seconds };
+        self.idle = (self.idle + more).clamp(0.0, IDLE_SECONDS);
+        let reach = if working && self.idle <= 0.0 {
+            full
+        } else if self.idle >= IDLE_SECONDS {
+            Reach::round(0)
+        } else {
+            return false;
+        };
+        let changed = self.reach != reach;
+        self.reach = reach;
+        changed
+    }
+}
+
+/// The world's loader blocks that load, by voxel.
 #[derive(Resource, Debug, Default)]
 pub struct LoaderBlocks {
-    loaders: HashMap<IVec3, (Reach, Entity)>,
+    loaders: HashMap<IVec3, Loading>,
+    /// Those whose block no loaded mod defines, by voxel, and what they
+    /// loaded: they don't load, but are written back. They count towards
+    /// the cap, or the world could remember more than it may have.
+    missing: HashMap<IVec3, Reach>,
     /// Where the world's `loaders.json5` goes; none for a world in
     /// memory.
-    folder: Option<PathBuf>,
+    folder: Option<(PathBuf, WorldFiles)>,
 }
 
 impl LoaderBlocks {
@@ -106,19 +174,17 @@ impl LoaderBlocks {
         self.loaders.keys().copied()
     }
 
-    /// Writes them to the world's folder, if it has one, saying so in the
-    /// log if it can't.
+    /// Writes them to the world's folder, if it has one.
     fn write(&self) {
-        let Some(folder) = &self.folder else {
+        let Some((folder, files)) = &self.folder else {
             return;
         };
         let mut loaders = (self.loaders.iter())
-            .map(|(pos, (reach, _))| (*pos, *reach))
+            .map(|(pos, loading)| (*pos, loading.reach))
+            .chain(self.missing.iter().map(|(pos, reach)| (*pos, *reach)))
             .collect::<Vec<_>>();
         loaders.sort_by_key(|(pos, _)| pos.to_array());
-        if let Err(error) = write(folder, &loaders) {
-            error!("{error}");
-        }
+        write(files, folder, &loaders);
     }
 }
 
@@ -133,7 +199,7 @@ pub struct LoaderBlock {
 /// The part of a loader block's block entity that says it loads: worked
 /// out from the block, never saved.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LoadsChunks(pub Reach);
+pub struct LoadsChunks(pub content::LoadsChunks);
 
 impl BlockEntityPart for LoadsChunks {
     const KEY: &'static str = "loads_chunks";
@@ -177,28 +243,72 @@ fn start_loading(
     mut loaders: ResMut<LoaderBlocks>,
     mut commands: Commands,
 ) {
-    let Ok((&LoadsChunks(reach), &BlockEntity { pos })) = parts.get(add.entity) else {
+    let Ok((&LoadsChunks(loads), &BlockEntity { pos })) = parts.get(add.entity) else {
         return;
     };
-    if let Some((known, entity)) = loaders.loaders.get_mut(&pos) {
+    if let Some(known) = loaders.loaders.get_mut(&pos) {
         // Remembered: its block may reach otherwise now (its mod changed).
-        if *known != reach {
-            *known = reach;
-            commands.entity(*entity).insert(ChunkLoader::patch(reach));
+        // One that was idle, or no wider than it may be, stays as it was
+        // until its machine says.
+        let settled = loads.while_active && known.reach.radius <= loads.reach.radius;
+        if !settled && known.reach != loads.reach {
+            known.reach = loads.reach;
+            (commands.entity(known.entity)).try_insert(ChunkLoader::patch(loads.reach));
             loaders.write();
         }
         return;
     }
-    if loaders.len() >= settings.max {
+    // Whatever was there, it's this one now.
+    loaders.missing.remove(&pos);
+    if loaders.len() + loaders.missing.len() >= settings.max {
         warn!(
             "the chunk loader at {pos} doesn't load: the world has {} already, as many as it may",
             settings.max
         );
         return;
     }
+    let reach = if loads.while_active {
+        Reach::round(0)
+    } else {
+        loads.reach
+    };
     let entity = spawn_loader(&mut commands, pos, reach);
-    loaders.loaders.insert(pos, (reach, entity));
+    loaders.loaders.insert(pos, Loading::new(reach, entity));
     loaders.write();
+}
+
+/// Loads the patch of each loader that loads `while_active` once its
+/// machine works, and only its own chunk once that's been idle for
+/// [`IDLE_SECONDS`]. A recipe machine that's stuck partway, with no fuel
+/// or no room for what it makes, isn't working, though it's still in its
+/// `active_state`.
+fn load_while_active(
+    time: Res<Time>,
+    index: Res<BlockEntities>,
+    parts: Query<(&LoadsChunks, &MachineActive, Option<&RecipeProgress>)>,
+    mut loaders: ResMut<LoaderBlocks>,
+    mut commands: Commands,
+) {
+    let mut changed = false;
+    for (&pos, loading) in &mut loaders.bypass_change_detection().loaders {
+        // Its chunk may not have loaded yet.
+        let part = index.get(pos).and_then(|entity| parts.get(entity).ok());
+        let Some((&LoadsChunks(loads), active, progress)) = part else {
+            continue;
+        };
+        if !loads.while_active {
+            continue;
+        }
+        let working =
+            active.0 && progress.is_none_or(|recipe| recipe.status == RecipeStatus::Running);
+        if loading.count(working, time.delta_secs(), loads.reach) {
+            (commands.entity(loading.entity)).try_insert(ChunkLoader::patch(loading.reach));
+            changed = true;
+        }
+    }
+    if changed {
+        loaders.write();
+    }
 }
 
 /// A loader block's block entity went: if its block was broken (its
@@ -225,7 +335,8 @@ fn stop_loading(
 }
 
 /// A chunk loaded: a remembered loader in it whose block isn't there any
-/// more is forgotten.
+/// more is forgotten, unless it's one no loaded mod defines, which only
+/// stops.
 fn check_remembered(
     add: On<Add<Chunk>>,
     chunks: Query<(&Chunk, &ChunkCoord)>,
@@ -246,6 +357,15 @@ fn check_remembered(
         })
         .collect::<Vec<_>>();
     for pos in gone {
+        let kept = chunk.kept_at(ChunkCoord::split(pos).1);
+        if kept.is_some_and(KeptVoxel::has_block) {
+            warn!("the chunk loader at {pos} doesn't load: no mod that loaded defines it");
+            if let Some(loading) = loaders.loaders.remove(&pos) {
+                commands.entity(loading.entity).try_despawn();
+                loaders.missing.insert(pos, loading.reach);
+            }
+            continue;
+        }
         warn!("forgot the chunk loader at {pos}: its block isn't there");
         forget(&mut loaders, &mut commands, pos);
     }
@@ -253,8 +373,8 @@ fn check_remembered(
 
 /// Stops the loader at `pos`, and forgets it.
 fn forget(loaders: &mut LoaderBlocks, commands: &mut Commands, pos: IVec3) {
-    if let Some((_, entity)) = loaders.loaders.remove(&pos) {
-        commands.entity(entity).try_despawn();
+    if let Some(loading) = loaders.loaders.remove(&pos) {
+        commands.entity(loading.entity).try_despawn();
         loaders.write();
     }
 }
@@ -264,11 +384,12 @@ fn forget(loaders: &mut LoaderBlocks, commands: &mut Commands, pos: IVec3) {
 fn open_loaders(
     source: Option<Res<WorldSource>>,
     settings: Res<LoaderBlockSettings>,
+    files: Res<WorldFiles>,
     mut loaders: ResMut<LoaderBlocks>,
     mut commands: Commands,
 ) {
     let folder = source.and_then(|source| source.folder.clone());
-    loaders.folder = folder.clone();
+    loaders.folder = folder.clone().map(|folder| (folder, files.clone()));
     let Some(folder) = folder else {
         return;
     };
@@ -289,7 +410,7 @@ fn open_loaders(
     }
     for (pos, reach) in remembered.into_iter().take(settings.max) {
         let entity = spawn_loader(&mut commands, pos, reach);
-        loaders.loaders.insert(pos, (reach, entity));
+        loaders.loaders.insert(pos, Loading::new(reach, entity));
     }
 }
 
@@ -306,7 +427,7 @@ struct LoadersFile {
 struct LoaderEntry {
     /// Its voxel.
     at: [i32; 3],
-    /// What its block reached when it was placed: `radius` chunks
+    /// What it loaded when the file was written: `radius` chunks
     /// sideways, up and down.
     radius: i32,
 }
@@ -345,9 +466,9 @@ pub fn read(folder: &Path) -> Result<Vec<(IVec3, Reach)>, String> {
         .collect()
 }
 
-/// Writes `loaders` as the loaders the world in `folder` remembers.
-pub fn write(folder: &Path, loaders: &[(IVec3, Reach)]) -> Result<(), String> {
-    let path = folder.join(LOADERS_FILE);
+/// Writes `loaders`, with `files`, as the loaders the world in `folder`
+/// remembers.
+pub fn write(files: &WorldFiles, folder: &Path, loaders: &[(IVec3, Reach)]) {
     let file = LoadersFile {
         format: LOADERS_FORMAT,
         loaders: (loaders.iter())
@@ -357,13 +478,11 @@ pub fn write(folder: &Path, loaders: &[(IVec3, Reach)]) -> Result<(), String> {
             })
             .collect(),
     };
-    let text = json5::to_string(&file).map_err(|error| format!("{}: {error}", path.display()))?;
-    let text = format!(
-        "// Where the world's chunk loader blocks are; see docs/world-format.md.\n{text}\n"
+    files.put_json5(
+        folder.join(LOADERS_FILE),
+        "Where the world's chunk loader blocks are; see docs/world-format.md.",
+        &file,
     );
-    std::fs::create_dir_all(folder)
-        .and_then(|()| write_atomically(&path, text.as_bytes()))
-        .map_err(|error| format!("can't write {}: {error}", path.display()))
 }
 
 #[cfg(test)]

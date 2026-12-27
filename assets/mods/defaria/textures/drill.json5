@@ -1,0 +1,9 @@
+// The body and bit in their metals, and a grip that's always the same
+// orange (the colors of its draft, `scripts/layers/drill.json`).
+{
+  layers: [
+    { image: "items/drill_body", material: "$body" },
+    { image: "items/drill_bit", material: "$bit" },
+    { image: "items/drill_grip", palette: ["#602810", "#985226", "#f1913a"] },
+  ],
+}

@@ -1,0 +1,47 @@
+# Collecting items by walking near them, by the `pickup` of the player's
+# rules (players/gatherer.json5): lamps, stone and a pickaxe lying about, a
+# lamp behind a wall, and a player who walks past them all. Those within a
+# block and a half go into the inventory, and the one behind the wall
+# stays. Then one is thrown down at the player's feet, and stays there
+# until they walk away and back.
+# Run: cargo headless scenarios/collecting-items.txt
+mods test-mods
+planet fixture:trees
+camera 8.5 91.56 14.5 0 -20
+settle
+fill 0 89 0 16 89 16 stone
+fill 0 90 0 16 96 16 air
+fill 9 90 5 9 92 7 stone            # a wall, with a lamp behind it
+drop 10.2 90 6.5 lamp
+drop 7.5 90 10.5 lamp 3
+drop 9.5 90 9.5 stone 2
+drop 7.3 90 6.5 pickaxe
+drop 3.5 90 8.5 stone               # too far to the side
+hold MouseLeft 1                    # lock the cursor
+wait 2
+hold Space 2                        # double-tap: stop flying
+wait 2
+hold Space 2
+wait 60
+screenshot target/scenarios/collecting-items/0-lying.png
+wait 1
+hold KeyW 100                       # north, past them
+wait 30
+inspect DroppedItem                 # the lamp behind the wall, the far stone
+camera 8.5 91.56 14.5 0 -20
+wait 5
+screenshot target/scenarios/collecting-items/1-collected.png
+wait 1
+camera 5.5 91.56 12.5 0 -80
+hotbar 1 lamp
+wait 2
+hold KeyQ 1                         # thrown at their feet
+wait 120
+inspect DroppedItem                 # and that one
+screenshot target/scenarios/collecting-items/2-at-their-feet.png
+wait 1
+camera 14.5 91.56 14.5 0 -80
+wait 5
+camera 5.5 91.56 12.5 0 -80
+wait 10
+inspect DroppedItem                 # gone again

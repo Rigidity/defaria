@@ -150,8 +150,11 @@ impl Terrain {
         let high = columns.iter().map(|c| c.band.ceiling()).max().unwrap_or(0);
         let sea = self.blocks.sea.level;
         // Over the highest ground: the trees and structures on it, and a
-        // cell either way to be sure of the cells on the band's edges.
-        (low.min(sea) - cell, high.max(sea) + FEATURES_HIGH + cell)
+        // cell either way to be sure of the cells on the band's edges. A
+        // tree may stand higher.
+        let trees = ground.trees.iter().map(|tree| tree.top() + 1).max();
+        let features = (high.max(sea) + FEATURES_HIGH).max(trees.unwrap_or(i32::MIN));
+        (low.min(sea) - cell, features + cell)
     }
 
     /// The cells of `tile` and what's beside it: see the module docs.
@@ -510,7 +513,12 @@ mod tests {
     fn trees_show_past_level_one() {
         let (terrain, _) = base();
         // The planet's and its biomes' trees.
-        let leaves: Vec<BlockState> = terrain.blocks.trees.iter().map(|&(_, l)| l).collect();
+        let leaves: Vec<BlockState> = terrain
+            .blocks
+            .trees
+            .iter()
+            .map(|tree| tree.leaves)
+            .collect();
         assert!(!leaves.is_empty());
         for level in 2..=FEATURE_LEVELS {
             let cells = cells_around(&terrain, level);

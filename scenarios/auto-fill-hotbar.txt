@@ -1,0 +1,28 @@
+# A pickaxe picked up into the empty active slot, then cobblestone
+# mined with it into the next gap. The highlight stays on slot 2.
+mods test-mods
+camera 8.5 47.56 10 0 -46
+settle
+fill 0 45 0 16 45 16 stone
+fill 0 46 0 16 52 16 air
+fill 6 46 6 10 48 6 cobblestone
+drop 8.5 46 8.5 pickaxe
+hotbar 4 none
+hotbar 2 none
+wait 20
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+wait 10
+hold MouseRight 1
+wait 18
+inspect Hotbar
+screenshot target/scenarios/auto-fill-hotbar/pickup.png
+wait 1
+camera 8.5 47.56 10 0 0
+wait 10
+hold MouseLeft 45
+wait 20
+inspect Hotbar
+inspect ActiveSlot
+screenshot target/scenarios/auto-fill-hotbar/mined.png

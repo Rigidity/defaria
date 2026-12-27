@@ -5,6 +5,7 @@
 {
   name: "Bucket",
   texture: "bucket",
+  upright_in_hand: true,
   fluid_container: { capacity: 1 },
   hardness: 3,
   // As much as a block of wood; the fluid in it adds its own weight.

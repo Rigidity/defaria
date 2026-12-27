@@ -8,34 +8,41 @@
 //! player new to the world starts in survival, with what
 //! `defaria_core::inventory::player` says, on the ground where new players
 //! start (`spawn`).
-//! Every player is saved when they leave, every
-//! [`StreamingSettings::autosave_seconds`] and when the server stops. A
-//! player without an id (a test's) starts new and isn't saved.
+//! Every player is saved with the chunks and at no other time: every
+//! [`autosave_seconds`](defaria_core::streaming::StreamingSettings::autosave_seconds),
+//! when the server stops, and soon after anyone leaves ([`SaveNow`]), who
+//! waits for it ([`PlayersWaiting`]). Were the server killed with only one
+//! side of what a player did saved, what they'd put in a crate would be
+//! lost, and what they'd taken doubled. A player without an id (a test's)
+//! starts new and isn't saved.
+
+use std::path::PathBuf;
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
 use defaria_core::inventory::{
     Inventory, ItemStack,
-    model::{ItemData, is_unique},
+    model::is_unique,
     player::new_player,
+    saved::{restore, saved_name},
 };
 
 use crate::{
     crafting::{CraftingQueue, give_back},
     respawn_point::{CheckingRespawnPoint, RespawnElsewhere, RespawnPoint},
     save::player::{
-        self as file, ItemNames, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedLook, SavedPosition,
-        SavedStack,
+        self as file, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedLook, SavedPosition, SavedStack,
     },
     script::storage::PlayerScriptData,
     spawn::{PlaceOnGround, put_player},
     stats::Dead,
-    streaming::{SaveOnExit, WorldSource},
+    streaming::{BeforeChunkSave, ChunksSaving, SaveNow, SaveOnExit, WorldSource},
+    warnings::Warnings,
 };
 use defaria_core::{
     clue::ClueLog,
     content::Content,
-    fluid_container::saved_data,
+    fluid::FluidAmount,
     game_mode::GameMode,
     hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar},
     identity::PlayerId,
@@ -43,9 +50,8 @@ use defaria_core::{
     player::{Look, Player},
     quest::QuestLog,
     recipe_knowledge::RecipeKnowledge,
-    save::WorldFolder,
+    save::{WorldFiles, WorldFolder},
     stats::Stats,
-    streaming::StreamingSettings,
 };
 
 pub struct PlayerInventoryPlugin;
@@ -53,10 +59,16 @@ pub struct PlayerInventoryPlugin;
 impl Plugin for PlayerInventoryPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LeftPlayers>()
+            .init_resource::<PlayersWaiting>()
+            // `streaming`'s and `planet`'s, for apps without them.
+            .init_resource::<ChunksSaving>()
+            .init_resource::<SaveNow>()
             .init_resource::<NewPlayerMode>()
+            .init_resource::<WorldFiles>()
             .add_observer(equip_new_player)
             .add_observer(save_leaving_player)
-            .add_systems(SaveOnExit, save_players);
+            .add_systems(Update, save_players.after(BeforeChunkSave))
+            .add_systems(SaveOnExit, save_players.after(BeforeChunkSave));
     }
 }
 
@@ -76,13 +88,51 @@ impl Default for NewPlayerMode {
 /// who they are when they come back, before their files (which a world in
 /// memory hasn't got).
 #[derive(Resource, Debug, Default)]
-pub struct LeftPlayers(pub HashMap<PlayerId, PlayerFile>);
+pub struct LeftPlayers(pub HashMap<PlayerId, LeftPlayer>);
 
-/// A player whose file couldn't be read: they play as a new player, and
-/// their file isn't saved over (it may be from a newer build, or only
-/// unreadable for now, and still hold their things).
+/// A player who left, or is on their way from another planet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeftPlayer {
+    pub file: PlayerFile,
+    /// Whether they're a [`KeepSavedPlayer`], and still are here.
+    pub keep_saved: bool,
+}
+
+/// The files of the players who left this planet since its last save, held
+/// ([`WorldFiles::hold`]) until its next, which has what they did here in
+/// it.
+#[derive(Resource, Debug, Default)]
+pub struct PlayersWaiting(Vec<PathBuf>);
+
+impl PlayersWaiting {
+    /// Has player `id` saved with the chunks, as `saved`, in the world in
+    /// `folder` (if it has one).
+    pub fn save(
+        &mut self,
+        files: &WorldFiles,
+        folder: Option<&WorldFolder>,
+        id: PlayerId,
+        saved: &PlayerFile,
+    ) {
+        if let Some(folder) = folder {
+            let path = file::path(&folder.0, id);
+            files.hold(path.clone());
+            file::write(files, &folder.0, id, saved);
+            self.0.push(path);
+        }
+    }
+}
+
+/// A player whose file couldn't be read: they play as a new player, on
+/// every planet they go to until they leave, and their file isn't saved
+/// over (it may be from a newer build, or only unreadable for now, and
+/// still hold their things).
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct KeepSavedPlayer;
+
+/// What a player whose file can't be read is told as they join.
+const UNREADABLE: &str = "What this world saved of you can't be read, so you start as a new player. \
+     It's left as it is, and what you carry from here on isn't saved.";
 
 /// Gives each player what they had as they appear: what they had when
 /// they were last saved, or a new player's.
@@ -90,23 +140,33 @@ fn equip_new_player(
     add: On<Add<Player>>,
     ids: Query<(&PlayerId, Option<&Name>)>,
     content: Res<Content>,
-    folder: Option<Res<WorldFolder>>,
+    (folder, files): (Option<Res<WorldFolder>>, Res<WorldFiles>),
     source: Option<Res<WorldSource>>,
     left: Res<LeftPlayers>,
     mode: Res<NewPlayerMode>,
+    mut warnings: Option<ResMut<Warnings>>,
     mut commands: Commands,
 ) {
     let entity = add.entity;
     let planets = WhichPlanet::new(&content, source.as_deref());
     let saved = match ids.get(entity) {
         Ok((id, name)) => match left.0.get(id) {
-            Some(saved) => Some(saved.clone()),
-            None => folder.and_then(|folder| match file::read(&folder.0, *id) {
+            Some(left) => {
+                if left.keep_saved {
+                    commands.entity(entity).insert(KeepSavedPlayer);
+                }
+                Some(left.file.clone())
+            }
+            // It may be waiting to be written, by a planet that's stopped.
+            None => folder.and_then(|folder| match file::read_latest(&files, &folder.0, *id) {
                 Ok(saved) => saved,
                 Err(error) => {
                     let name = name.map_or("a player", Name::as_str);
                     error!("{error}; {name} starts as a new player, and isn't saved over it");
                     commands.entity(entity).insert(KeepSavedPlayer);
+                    if let Some(warnings) = &mut warnings {
+                        warnings.tell(*id, UNREADABLE.into());
+                    }
                     None
                 }
             }),
@@ -161,7 +221,7 @@ fn equip_new_player(
         let name = ids.get(entity).ok().and_then(|(_, name)| name);
         player.insert(Dead::saved(name));
     }
-    // Over the full stats every player is given (`stats`).
+    // Over the starting stats every player is given (`stats`).
     player.insert(stats);
     // Where they were counts only on the planet they were on: arriving on
     // another, they start where new players do.
@@ -232,51 +292,43 @@ fn put_at(entity: &mut EntityWorldMut, position: SavedPosition) {
     put_player(entity, feet, position.flying, look);
 }
 
-/// What `saved` holds. Items that no longer exist are left out with a
-/// warning.
+/// The most copies of a unique item one saved entry may stand for: more is
+/// a mistake in a file edited by hand.
+const MAX_COPIES: u32 = 10_000;
+
+/// What `saved` holds. Items no loaded mod defines are kept as they were
+/// saved ([`restore`]), but the hotbar forgets them.
 pub fn load(saved: &PlayerFile, content: &Content) -> (Inventory, Hotbar, ActiveSlot) {
-    let names = ItemNames::new(content);
     let mut inventory = Inventory::new();
     for stack in &saved.inventory {
-        match names.item(&stack.item) {
-            // Saved, so it fitted: the limit only applies from here on.
-            Some(item) => {
-                // Each copy of a unique item is saved on its own.
-                let count = if is_unique(content, item) && stack.count > 1 {
-                    warn!(
-                        "the saved inventory has {} of unique `{}` in one entry; keeping one",
-                        stack.count, stack.item
-                    );
-                    1
-                } else {
-                    stack.count
-                };
-                let mut data = match &stack.fluid {
-                    Some(saved) => saved_data(content, item, &saved.fluid, saved.amount)
-                        .unwrap_or_else(|error| {
-                            warn!(
-                                "the saved inventory's `{}` held fluid, but {error}; it's lost",
-                                stack.item
-                            );
-                            ItemData::default()
-                        }),
-                    None => ItemData::default(),
-                };
-                if is_unique(content, item) {
-                    data.table = stack.data.clone();
-                }
-                data.wear = defaria_core::durability::loaded_wear(content, item, stack.wear);
-                inventory.add(content, ItemStack { item, data, count });
-            }
-            None => warn!(
-                "the saved inventory has `{}`, which no mod defines",
+        let fluid = stack.fluid.as_ref().map(|held| FluidAmount {
+            fluid: held.fluid.clone(),
+            amount: held.amount,
+        });
+        let (item, data) = restore(
+            content,
+            &stack.item,
+            fluid,
+            stack.data.clone(),
+            stack.wear,
+            "the saved inventory",
+        );
+        // Each copy of a unique item is saved on its own, but copies alike
+        // are counted together while its mod is gone.
+        let mut count = stack.count;
+        if is_unique(content, item) && count > MAX_COPIES {
+            warn!(
+                "the saved inventory has {count} of unique `{}`; keeping {MAX_COPIES}",
                 stack.item
-            ),
+            );
+            count = MAX_COPIES;
         }
+        // Saved, so it fitted: the limit only applies from here on.
+        inventory.add(content, ItemStack { item, data, count });
     }
     let mut hotbar = Hotbar::default();
     for (slot, name) in saved.hotbar.iter().take(HOTBAR_SLOTS).enumerate() {
-        hotbar.0[slot] = name.as_deref().and_then(|name| names.item(name));
+        hotbar.0[slot] = (name.as_deref()).and_then(|name| content.saved_item(name));
     }
     let active = ActiveSlot(saved.active_slot.min(HOTBAR_SLOTS - 1));
     (inventory, hotbar, active)
@@ -291,10 +343,9 @@ pub fn save(
     mode: GameMode,
     content: &Content,
 ) -> PlayerFile {
-    let names = ItemNames::new(content);
     let stacks = inventory.entries().iter().filter_map(|stack| {
         Some(SavedStack {
-            item: names.name(stack.item)?.to_owned(),
+            item: saved_name(content, stack)?,
             count: stack.count,
             fluid: stack.data.fluid.as_ref().map(|held| SavedFluid {
                 fluid: held.fluid.clone(),
@@ -307,7 +358,7 @@ pub fn save(
     let hotbar = hotbar
         .0
         .iter()
-        .map(|item| item.and_then(|item| names.name(item)).map(str::to_owned));
+        .map(|item| item.and_then(|item| content.saved_item_name(item)));
     PlayerFile {
         format: PLAYER_FORMAT,
         name: String::new(),
@@ -405,53 +456,53 @@ pub(crate) fn saved_player(
     }
 }
 
-/// Keeps player `id`'s file: in memory, for when they come back this run,
-/// and in the world's folder, if it has one.
-fn keep(left: &mut LeftPlayers, folder: Option<&WorldFolder>, id: PlayerId, saved: PlayerFile) {
-    if let Some(folder) = folder
-        && let Err(error) = file::write(&folder.0, id, &saved)
-    {
-        error!("{error}");
-    }
-    left.0.insert(id, saved);
-}
-
-/// A player who leaves is saved as they go.
+/// A player who leaves is kept as they went, for when they come back this
+/// run, and saved so with the world, soon. But for a [`KeepSavedPlayer`],
+/// whose file is tried again when they're back.
 fn save_leaving_player(
     remove: On<Remove<PlayerId>>,
-    players: Query<Saved, Without<KeepSavedPlayer>>,
+    players: Query<(Saved, Has<KeepSavedPlayer>)>,
     content: Res<Content>,
     folder: Option<Res<WorldFolder>>,
+    files: Res<WorldFiles>,
     mut left: ResMut<LeftPlayers>,
+    mut waiting: ResMut<PlayersWaiting>,
+    mut save_now: ResMut<SaveNow>,
 ) {
-    let Ok(player) = players.get(remove.entity) else {
+    let Ok((player, keep_saved)) = players.get(remove.entity) else {
         return;
     };
     let id = *player.0;
-    let saved = saved_player(player, &content);
-    keep(&mut left, folder.as_deref(), id, saved);
-}
-
-/// Saves every player every autosave, and when the server stops. Runs
-/// after `Last`, so it sees an exit sent anywhere in the frame.
-fn save_players(
-    time: Res<Time>,
-    mut exits: MessageReader<AppExit>,
-    settings: Option<Res<StreamingSettings>>,
-    folder: Option<Res<WorldFolder>>,
-    content: Res<Content>,
-    players: Query<Saved, Without<KeepSavedPlayer>>,
-    mut since_save: Local<f32>,
-    save_now: Option<ResMut<crate::streaming::SaveNow>>,
-) {
-    let exiting = exits.read().count() > 0;
-    *since_save += time.delta_secs();
-    let due = settings.is_some_and(|settings| *since_save >= settings.autosave_seconds);
-    let asked = save_now.is_some_and(|mut save_now| std::mem::take(&mut save_now.players));
-    if !exiting && !due && !asked {
+    if keep_saved {
+        // What they came from another planet with, if they did.
+        left.0.remove(&id);
         return;
     }
-    *since_save = 0.0;
+    let file = saved_player(player, &content);
+    waiting.save(&files, folder.as_deref(), id, &file);
+    let left_player = LeftPlayer {
+        file,
+        keep_saved: false,
+    };
+    left.0.insert(id, left_player);
+    save_now.ask(SaveNow::Soon);
+}
+
+/// Saves every player, and those who've left, with the loaded chunks.
+fn save_players(
+    saving: Res<ChunksSaving>,
+    mut waiting: ResMut<PlayersWaiting>,
+    folder: Option<Res<WorldFolder>>,
+    files: Res<WorldFiles>,
+    content: Res<Content>,
+    players: Query<Saved, Without<KeepSavedPlayer>>,
+) {
+    if !saving.loaded {
+        return;
+    }
+    for path in waiting.0.drain(..) {
+        files.release(&path);
+    }
     // Only to disk: those playing aren't looked up in memory, and are kept
     // there as they leave.
     let Some(folder) = folder else {
@@ -460,20 +511,27 @@ fn save_players(
     for player in &players {
         let id = *player.0;
         let saved = saved_player(player, &content);
-        if let Err(error) = file::write(&folder.0, id, &saved) {
-            error!("{error}");
-        }
+        file::write(&files, &folder.0, id, &saved);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::math::DVec3;
+    use crate::{
+        save::WorldStore,
+        streaming::plan_exit_save,
+        testing::{finish_saving, planet_folder},
+    };
+    use std::time::Duration;
+
+    use bevy::{ecs::system::RunSystemOnce, math::DVec3, time::TimeUpdateStrategy};
     use defaria_core::{
-        content::fixture,
+        content::{block, fixture},
         player::{Look, player},
+        streaming::StreamingSettings,
         testing::temp_folder,
+        world::{ChunkCoord, Voxels},
     };
 
     /// An app with players' saves and nothing else, in the world in
@@ -482,9 +540,10 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(fixture().clone())
-            .add_plugins(PlayerInventoryPlugin);
+            .add_plugins(crate::inventory::InventoryPlugin);
         if let Some(folder) = folder {
-            app.insert_resource(WorldFolder(folder));
+            app.insert_resource(WorldFolder(folder))
+                .insert_resource(WorldFiles::at_once());
         }
         app
     }
@@ -499,6 +558,125 @@ mod tests {
         };
         app.world_mut().flush();
         entity
+    }
+
+    /// A frame that saves the world, as `streaming` has it.
+    fn save_world(app: &mut App) {
+        app.world_mut().resource_mut::<ChunksSaving>().loaded = true;
+        app.update();
+        app.world_mut().resource_mut::<ChunksSaving>().loaded = false;
+    }
+
+    #[test]
+    fn only_new_kinds_fill_gaps_in_arrival_order() {
+        let mut app = app(None);
+        let player = join(&mut app, None);
+        let content = fixture();
+        let pickaxe = content.default_item("fixture:pickaxe").unwrap();
+        let stone_pick = content
+            .item("fixture:pickaxe")
+            .unwrap()
+            .state(&[("head", "fixture:stone")])
+            .unwrap();
+        let axe = content.default_item("fixture:axe").unwrap();
+        let mut expected = new_player(content).1;
+        let mut bar = app.world_mut().get_mut::<Hotbar>(player).unwrap();
+        bar.assign(0, Some(axe)); // Reserved even at zero.
+        for i in [1, 3, 5] {
+            bar.assign(i, None);
+        }
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        inventory.add(content, ItemStack::new(pickaxe, 2));
+        inventory.add(content, ItemStack::one(stone_pick));
+        app.update();
+        expected.assign(0, Some(axe));
+        expected.assign(1, Some(pickaxe));
+        expected.assign(3, Some(stone_pick));
+        expected.assign(5, None);
+        assert_eq!(app.world().get::<Hotbar>(player), Some(&expected));
+        assert_eq!(app.world().get::<ActiveSlot>(player), Some(&ActiveSlot(0)));
+        // Getting the reserved item leaves it in its slot, without a duplicate.
+        app.world_mut()
+            .get_mut::<Inventory>(player)
+            .unwrap()
+            .add(content, ItemStack::one(axe));
+        app.update();
+        assert_eq!(app.world().get::<Hotbar>(player), Some(&expected));
+    }
+
+    /// The hotbar can't name items no mod defines, so they don't fill it.
+    #[test]
+    fn missing_items_dont_go_on_the_hotbar() {
+        let mut app = app(None);
+        let player = join(&mut app, None);
+        app.world_mut()
+            .get_mut::<Hotbar>(player)
+            .unwrap()
+            .assign(3, None);
+        let before = app.world().get::<Hotbar>(player).unwrap().clone();
+        let (item, data) = restore(fixture(), "gone:gem", None, None, 0, "a test");
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        inventory.add(
+            fixture(),
+            ItemStack {
+                item,
+                data,
+                count: 2,
+            },
+        );
+        app.update();
+        assert_eq!(app.world().get::<Hotbar>(player), Some(&before));
+    }
+
+    #[test]
+    fn a_cleared_slot_stays_clear_until_out_and_reacquired_even_across_a_save() {
+        let mut app = app(None);
+        let id = PlayerId([4; 32]);
+        let first = join(&mut app, Some(id));
+        let item = fixture().default_item("fixture:pickaxe").unwrap();
+        let give = |app: &mut App, player| {
+            app.world_mut()
+                .get_mut::<Inventory>(player)
+                .unwrap()
+                .add(fixture(), ItemStack::one(item));
+            app.update();
+        };
+        let kit = new_player(fixture()).1;
+        give(&mut app, first);
+        assert_eq!(app.world().get::<Hotbar>(first), Some(&kit), "full");
+        app.world_mut()
+            .get_mut::<Hotbar>(first)
+            .unwrap()
+            .assign(0, None);
+        give(&mut app, first);
+        assert_eq!(app.world().get::<Hotbar>(first).unwrap().0[0], None);
+        app.world_mut()
+            .get_mut::<Inventory>(first)
+            .unwrap()
+            .remove(item, 2);
+        app.update();
+        give(&mut app, first);
+        assert_eq!(app.world().get::<Hotbar>(first).unwrap().0[0], Some(item));
+        app.world_mut()
+            .get_mut::<Hotbar>(first)
+            .unwrap()
+            .assign(0, None);
+        // Returning a worn copy in the same frame is still the same kind.
+        let mut inventory = app.world_mut().get_mut::<Inventory>(first).unwrap();
+        assert!(inventory.remove(item, 1));
+        let mut worn = ItemStack::one(item);
+        worn.data.wear = 1000;
+        inventory.add(fixture(), worn);
+        app.update();
+        assert_eq!(app.world().get::<Hotbar>(first).unwrap().0[0], None);
+
+        app.world_mut().despawn(first);
+        let again = join(&mut app, Some(id));
+        app.update();
+        assert_eq!(app.world().get::<Hotbar>(again).unwrap().0[0], None);
+        give(&mut app, again);
+        assert_eq!(app.world().get::<Inventory>(again).unwrap().count(item), 2);
+        assert_eq!(app.world().get::<Hotbar>(again).unwrap().0[0], None);
     }
 
     /// A player keeps their respawn point when they leave, and one who
@@ -568,10 +746,13 @@ mod tests {
                 fixture(),
             )
         };
-        app.world_mut()
-            .resource_mut::<LeftPlayers>()
-            .0
-            .insert(id, file);
+        app.world_mut().resource_mut::<LeftPlayers>().0.insert(
+            id,
+            LeftPlayer {
+                file,
+                keep_saved: false,
+            },
+        );
         let player = join(&mut app, Some(id));
         app.update();
         let world = app.world();
@@ -587,15 +768,86 @@ mod tests {
         let world = app.world_mut();
         world.entity_mut(player).remove::<PlaceOnGround>();
         world.despawn(player);
-        let saved = app.world().resource::<LeftPlayers>().0[&id].clone();
+        let saved = app.world().resource::<LeftPlayers>().0[&id].file.clone();
         assert_eq!(saved.planet, Some(here));
         assert_eq!(saved.respawn, Some([1, 2, 3]));
         assert_eq!(saved.respawn_planet.as_deref(), Some("fixture:elsewhere"));
     }
 
+    /// One whose file is still waiting to be written, as it was by a planet
+    /// that's stopped since, comes back as it has them, not as the disk does.
+    #[test]
+    fn a_player_comes_back_as_the_file_waiting_to_be_written_has_them() {
+        let folder = temp_folder("players-waiting");
+        let mut app = app(Some(folder.clone()));
+        let id = PlayerId([6; 32]);
+        let saved = |slot| {
+            save(
+                &Inventory::new(),
+                &Hotbar::default(),
+                ActiveSlot(slot),
+                GameMode::Creative,
+                fixture(),
+            )
+        };
+        file::write(&WorldFiles::at_once(), &folder, id, &saved(4));
+        let files = WorldFiles::default();
+        file::write(&files, &folder, id, &saved(7));
+        app.insert_resource(files);
+        let player = join(&mut app, Some(id));
+        assert_eq!(app.world().get::<ActiveSlot>(player), Some(&ActiveSlot(7)));
+    }
+
+    /// One whose file can't be read, come from another planet, plays with
+    /// what they came with, and still isn't saved over it. Once they've
+    /// left, their file is tried again.
+    #[test]
+    fn a_player_come_from_another_planet_keeps_an_unreadable_file() {
+        let folder = temp_folder("players-unreadable-arrives");
+        let mut app = app(Some(folder.clone()));
+        let id = PlayerId([6; 32]);
+        let path = file::path(&folder, id);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{ format: 99 }").unwrap();
+        let mode = GameMode::Creative;
+        let file = save(
+            &Inventory::new(),
+            &Hotbar::default(),
+            ActiveSlot(4),
+            mode,
+            fixture(),
+        );
+        let arriving = LeftPlayer {
+            file: file.clone(),
+            keep_saved: true,
+        };
+        (app.world_mut().resource_mut::<LeftPlayers>().0).insert(id, arriving);
+        let player = join(&mut app, Some(id));
+        let world = app.world_mut();
+        assert!(world.get::<KeepSavedPlayer>(player).is_some());
+        assert_eq!(world.get::<ActiveSlot>(player), Some(&ActiveSlot(4)));
+        world.despawn(player);
+        world.flush();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ format: 99 }");
+        assert!(world.resource::<LeftPlayers>().0.is_empty());
+
+        file::write(
+            &WorldFiles::at_once(),
+            &folder,
+            id,
+            &PlayerFile {
+                active_slot: 7,
+                ..file
+            },
+        );
+        let player = join(&mut app, Some(id));
+        assert!(app.world().get::<KeepSavedPlayer>(player).is_none());
+        assert_eq!(app.world().get::<ActiveSlot>(player), Some(&ActiveSlot(7)));
+    }
+
     /// A player who leaves is kept, and comes back as they were: what they
     /// carried, their game mode and where they were; written to the
-    /// world's folder too, as they left. Another player starts new.
+    /// world's folder too, with the world. Another player starts new.
     #[test]
     fn a_player_who_leaves_comes_back_as_they_were() {
         let folder = temp_folder("players-leave");
@@ -632,6 +884,10 @@ mod tests {
                 "kept as they left"
             );
             if let Some(folder) = &folder {
+                app.update();
+                let saved = file::read(folder, id).unwrap();
+                assert_eq!(saved, None, "not before the world is");
+                save_world(&mut app);
                 let saved = file::read(folder, id).unwrap().unwrap();
                 assert_eq!(saved.game_mode, GameMode::Survival);
                 assert_eq!(saved.clues, clues);
@@ -731,11 +987,118 @@ mod tests {
         for id in ids {
             join(&mut app, Some(id));
         }
+        // As `streaming` has it.
+        app.add_systems(SaveOnExit, plan_exit_save.before(BeforeChunkSave));
         app.world_mut().write_message(AppExit::Success);
         app.world_mut().run_schedule(SaveOnExit);
         for id in ids {
             assert!(file::read(&folder, id).unwrap().is_some(), "{id}");
         }
+    }
+
+    /// The world around [`crate::testing::HOME`] with players' saves, in
+    /// `folder`, which saves by itself only much later.
+    fn playing(folder: &std::path::Path) -> App {
+        let mut app = crate::testing::world_app(fixture().clone())
+            .plugins(crate::inventory::InventoryPlugin)
+            .folder(Some(folder))
+            .build();
+        app.world_mut()
+            .resource_mut::<StreamingSettings>()
+            .autosave_seconds = 1000.0;
+        // So this is just after a save, however long the disk takes.
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+        *app.world_mut().resource_mut::<SaveNow>() = SaveNow::Now;
+        app.update();
+        finish_saving(&mut app);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            100,
+        )));
+        app
+    }
+
+    /// A player who leaves has the world saved with them, and those still
+    /// playing: no sooner and no later, or what they moved between them and
+    /// the world would be in both or neither. But not right after the last
+    /// save, so players coming and going don't keep the server saving. Pausing
+    /// the game doesn't put it off.
+    #[test]
+    fn a_player_who_leaves_is_saved_with_the_world() {
+        let folder = temp_folder("players-leave-world");
+        let mut app = playing(&folder);
+        let ids = [PlayerId([1; 32]), PlayerId([2; 32])];
+        let leaving = join(&mut app, Some(ids[0]));
+        let staying = join(&mut app, Some(ids[1]));
+        app.update();
+        // What both did since the last autosave.
+        let at = IVec3::new(8, 40, 8);
+        let glass = block("glass");
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| voxels.set(at, glass))
+            .unwrap();
+        for player in [leaving, staying] {
+            *app.world_mut().get_mut::<ActiveSlot>(player).unwrap() = ActiveSlot(5);
+        }
+        app.update();
+        assert!(
+            ids.iter()
+                .all(|&id| file::read(&folder, id).unwrap().is_none())
+        );
+        app.world_mut().despawn(leaving);
+        // A second, of the five.
+        for _ in 0..10 {
+            app.update();
+        }
+        assert_eq!(*app.world().resource::<SaveNow>(), SaveNow::Soon);
+        assert!(
+            ids.iter()
+                .all(|&id| file::read(&folder, id).unwrap().is_none())
+        );
+        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        // The other four, and a frame to spare.
+        for _ in 0..41 {
+            app.update();
+        }
+        assert_eq!(*app.world().resource::<SaveNow>(), SaveNow::No);
+        finish_saving(&mut app);
+        for id in ids {
+            assert_eq!(file::read(&folder, id).unwrap().unwrap().active_slot, 5);
+        }
+        let store = WorldStore::new(Some(&planet_folder(&folder)), fixture());
+        let (chunk, local) = ChunkCoord::split(at);
+        let (saved, _) = store.load(chunk.0).expect("the chunk was saved");
+        assert_eq!(saved.at(local), glass);
+    }
+
+    /// One who left and is back when the world is saved is saved as they are
+    /// now, not as they left. One who left waits for the save after one
+    /// that's under way.
+    #[test]
+    fn a_player_back_before_the_save_is_saved_as_they_are() {
+        let folder = temp_folder("players-back");
+        let mut app = playing(&folder);
+        let id = PlayerId([1; 32]);
+        let player = join(&mut app, Some(id));
+        *app.world_mut().get_mut::<ActiveSlot>(player).unwrap() = ActiveSlot(5);
+        app.world_mut().despawn(player);
+        let player = join(&mut app, Some(id));
+        assert_eq!(app.world().get::<ActiveSlot>(player), Some(&ActiveSlot(5)));
+        *app.world_mut().get_mut::<ActiveSlot>(player).unwrap() = ActiveSlot(6);
+        finish_saving(&mut app);
+        let slot = || file::read(&folder, id).unwrap().unwrap().active_slot;
+        assert_eq!(slot(), 6);
+        // Sees that it's written, so the next can start.
+        app.update();
+        *app.world_mut().resource_mut::<SaveNow>() = SaveNow::Now;
+        app.update();
+        assert_eq!(*app.world().resource::<SaveNow>(), SaveNow::No, "it did");
+        *app.world_mut().get_mut::<ActiveSlot>(player).unwrap() = ActiveSlot(7);
+        app.world_mut().despawn(player);
+        app.update();
+        assert_eq!(slot(), 6);
+        assert_eq!(*app.world().resource::<SaveNow>(), SaveNow::Soon);
+        finish_saving(&mut app);
+        assert_eq!(slot(), 7);
     }
 
     #[test]
@@ -758,7 +1121,7 @@ mod tests {
     }
 
     #[test]
-    fn loading_leaves_out_what_no_longer_exists() {
+    fn loading_keeps_items_no_mod_defines() {
         let content = fixture();
         let saved = PlayerFile {
             format: PLAYER_FORMAT,
@@ -796,21 +1159,23 @@ mod tests {
         assert_eq!(active, ActiveSlot(HOTBAR_SLOTS - 1));
         let lamp = content.default_item("fixture:lamp").unwrap();
         assert_eq!(inventory.count(lamp), 99_999);
-        assert_eq!(inventory.entries().len(), 1);
+        assert_eq!(inventory.entries().len(), 2);
         assert_eq!(hotbar.0[..2], [None, Some(lamp)]);
+        // Saved again as it was, count and all.
+        let again = save(&inventory, &hotbar, active, GameMode::Creative, content);
+        assert_eq!(again.inventory, saved.inventory);
     }
 
-    /// A unique item saved as many in one entry (a hand-edited file) loads
-    /// as one, rather than as an entry per count.
+    /// A unique item saved as many in one entry (copies alike, counted
+    /// together while its mod was gone) loads as an entry each.
     #[test]
     fn a_unique_item_loads_one_per_entry() {
         let content = fixture();
         let saved = PlayerFile {
             inventory: vec![SavedStack {
-                item: ItemNames::new(content)
-                    .name(content.default_item("fixture:pickaxe").unwrap())
-                    .unwrap()
-                    .to_owned(),
+                item: (content.default_item("fixture:pickaxe"))
+                    .and_then(|pickaxe| content.saved_item_name(pickaxe))
+                    .unwrap(),
                 count: 5,
                 fluid: None,
                 data: None,
@@ -825,6 +1190,7 @@ mod tests {
             )
         };
         let (inventory, ..) = load(&saved, content);
-        assert_eq!(inventory.entries().len(), 1);
+        assert_eq!(inventory.entries().len(), 5);
+        assert!(inventory.entries().iter().all(|stack| stack.count == 1));
     }
 }

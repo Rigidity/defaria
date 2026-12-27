@@ -1,7 +1,7 @@
 //! Parses the definition files and resolves the references between them,
 //! in dependency order: categories, network kinds, materials, textures,
-//! models, blocks (the shapes' with them), items, recipes, reactions, features, biomes, planets,
-//! kits, stats, quests and clues.
+//! models, blocks (the shapes' with them), items, recipes, reactions,
+//! features, biomes, players, planets, kits, stats, themes, clues and quests.
 //!
 //! Each definition that fails is reported once, naming its file, and left
 //! out; definitions referring to it then fail with "no such …".
@@ -30,7 +30,8 @@ mod texture;
 mod when;
 
 /// Item `id`'s `teaches`: the recipes of each recipe file it names (in
-/// mod `namespace`), each of which must be one. Using an item that
+/// mod `namespace`), or shape's block (`slab(stone)`), each of which must
+/// be one. Using an item that
 /// teaches analyses it, so it can't also place a block, be eaten, or have
 /// a script or an action of its own on use.
 fn teaches(
@@ -63,6 +64,30 @@ fn teaches(
             ));
         }
         content.items[index].teaches = taught;
+    }
+    Ok(())
+}
+
+/// Item `id`'s `food.leaves`, from mod `namespace`, now every item is
+/// loaded. Does nothing for one with no such food, or that didn't load.
+fn food_leaves(
+    id: &str,
+    namespace: &str,
+    food: Option<&FoodDef>,
+    content: &mut Content,
+) -> Result<(), String> {
+    let (Some(leaves), Some(&index)) = (
+        food.and_then(|food| food.leaves.as_ref()),
+        content.item_index.get(id),
+    ) else {
+        return Ok(());
+    };
+    let leaves =
+        super::qualify(leaves, namespace).map_err(|error| format!("`food.leaves`: {error}"))?;
+    let item = (content.default_item(&leaves))
+        .ok_or_else(|| format!("`food.leaves`: no item `{leaves}`"))?;
+    if let Some(food) = &mut content.items[index].food {
+        food.leaves = Some(item);
     }
     Ok(())
 }
@@ -126,35 +151,44 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::{platform::collections::HashMap, prelude::*};
 
 use super::{
-    AIR, Block, Content, FULL_FLUID, ModInfo, State,
+    AIR, Block, Content, FULL_FLUID, FluidKind, ModInfo, State,
     clue::bake_clues,
     combine, drops,
     feature::bake_feature,
     kit::bake_kit,
     load::LoadedMod,
-    machine::{bake_machine_items, check_tank_fluids},
+    machine::bake_machine_items,
     next,
     planet::{bake_biome, bake_planet},
+    player::check_player,
     quest::bake_quests,
     reaction::bake_reaction,
     recipe::bake_recipe,
     schema::*,
     stat::bake_stat,
     support,
+    system::bake_system,
+    theme::bake_theme,
 };
 use block::add_block;
+pub(super) use block::check_some_tool;
 use categories::add_categories;
 use conduit::add_networks;
 use item::add_items;
+pub(super) use item::check_interval;
 use material::material;
+pub(super) use material::needed_tool;
+pub(super) use material::{check_amount, check_tool_kind, hex_color};
 use model::model;
 use parse::{Patches, is_patch, parse_file, read_patch};
 pub use texture::MAX_TILES;
 use texture::{Textures, image_path, template};
 
-pub use fill::title_case;
+pub use fill::{title_case, with_article};
 pub(super) use mix::Mix;
 pub(super) use model::rotation;
+pub(super) use property::fluids_named;
+use property::report_undrawn_fluids;
 pub use shape::{shaped_id, shaped_parts};
 pub(super) use when::{When, pattern_matches};
 
@@ -186,7 +220,10 @@ struct Defs {
     features: Vec<Def<FeatureDef>>,
     biomes: Vec<Def<BiomeDef>>,
     planets: Vec<Def<PlanetDef>>,
+    systems: Vec<Def<SystemDef>>,
+    themes: Vec<Def<ThemeDef>>,
     kits: Vec<Def<KitDef>>,
+    players: Vec<Def<PlayerDef>>,
     cracks: Vec<Def<CracksDef>>,
     stats: Vec<Def<StatDef>>,
     quests: Vec<Def<QuestDef>>,
@@ -333,13 +370,15 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             block_entity: None,
             loads_chunks: None,
             grave: false,
+            mineable: true,
+            fall_damage: 1.0,
+            drops_unsupported: false,
             respawn: false,
             contact: None,
             script: None,
             support: None,
             next: Vec::new(),
             tags: Vec::new(),
-            tool: None,
         }],
         states: vec![State {
             name: "Air".into(),
@@ -363,9 +402,12 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         structures: BTreeMap::new(),
         planets: Vec::new(),
         world_planet: 0,
+        systems: Vec::new(),
+        theme: None,
         crack_sets,
         cracks: Vec::new(),
         kits: BTreeMap::new(),
+        players: BTreeMap::new(),
         stats: Vec::new(),
         quests: Vec::new(),
         clues: Vec::new(),
@@ -384,6 +426,17 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         quest_index: HashMap::new(),
         clue_index: HashMap::new(),
         combined: None,
+        burnt_stats: (defs.blocks.iter())
+            .filter_map(|def| Some(def.def.machine.as_ref()?.burns.as_ref()?.stat.clone()))
+            .collect(),
+        fluids: (defs.blocks.iter())
+            .filter(|def| def.def.fluid.is_some())
+            .map(|def| {
+                let name = def.def.name.clone().unwrap_or_else(|| title_case(&def.id));
+                let tags = def.def.tags.clone();
+                (def.id.clone(), FluidKind { name, tags })
+            })
+            .collect(),
     };
     content.block_index.insert(AIR.into(), 0);
 
@@ -396,11 +449,25 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     add_networks(&defs.networks, &mut content);
     // Before materials and blocks, which name them.
     add_sounds(&defs.sounds, &dirs, &sound_files, &mut content, &mut report);
+    // Before what they come off.
+    for def in &defs.particles {
+        match super::particles::bake_particles(&def.id, &def.def) {
+            Ok(effect) => {
+                content
+                    .particle_index
+                    .insert(def.id.clone(), content.particles.len());
+                content.particles.push(effect);
+            }
+            Err(error) => report(&def.file, Err(error)),
+        }
+    }
     for def in &defs.materials {
         let result = material(def).and_then(|mut material| {
             if let Some(sounds) = &def.def.sounds {
                 material.sounds = super::sound::block_sounds(sounds, &def.namespace, &content)?;
             }
+            material.particles =
+                super::particles::block_particles(&def.def.particles, &def.namespace, &content)?;
             content.materials.insert(def.id.clone(), material);
             Ok(())
         });
@@ -447,18 +514,9 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         });
         report(&def.file, result);
     }
+    report_undrawn_fluids(&defs.blocks, &content, &mut report);
     for def in &defs.blocks {
         report(&def.file, add_block(def, &mut content, &textures));
-    }
-    for def in &defs.blocks {
-        if let Some(machine) = &def.def.machine
-            && content.block(&def.id).is_some()
-        {
-            report(
-                &def.file,
-                check_tank_fluids(machine, &def.namespace, &content),
-            );
-        }
     }
     for def in &defs.blocks {
         if let Some(rules) = &def.def.support
@@ -512,13 +570,24 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         }
     }
     add_items(&defs, &mut content, &textures, &mut report);
+    for def in &defs.items {
+        let food = def.def.food.as_ref();
+        report(
+            &def.file,
+            food_leaves(&def.id, &def.namespace, food, &mut content),
+        );
+    }
+    let best = block::best_tools(&content);
+    for def in &defs.blocks {
+        report(&def.file, block::check_minable(&def.id, &content, &best));
+    }
     for def in &defs.blocks {
         if let Some(drops) = &def.def.drops
             && let Some(&index) = content.block_index.get(&def.id)
         {
             report(
                 &def.file,
-                drops::bake(index, drops, &def.namespace, &mut content),
+                drops::bake(index, drops, &def.namespace, &best, &mut content),
             );
         }
     }
@@ -528,6 +597,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             Err(error) => report(&def.file, Err(error)),
         }
     }
+    shape::add_shape_recipes(&defs, &mut content, &mut report);
     for def in &defs.items {
         report(
             &def.file,
@@ -542,17 +612,6 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
                 &def.file,
                 bake_machine_items(machine, index, &def.namespace, &mut content),
             );
-        }
-    }
-    for def in &defs.particles {
-        match super::particles::bake_particles(&def.id, &def.def) {
-            Ok(effect) => {
-                content
-                    .particle_index
-                    .insert(def.id.clone(), content.particles.len());
-                content.particles.push(effect);
-            }
-            Err(error) => report(&def.file, Err(error)),
         }
     }
     for def in &defs.reactions {
@@ -602,7 +661,16 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             Err(error) => report(&def.file, Err(error)),
         }
     }
-    // A planet's kit and cracks load after it, so they're checked now.
+    for def in &defs.players {
+        match check_player(&def.def) {
+            Ok(()) => {
+                content.players.insert(def.id.clone(), def.def.clone());
+            }
+            Err(error) => report(&def.file, Err(error)),
+        }
+    }
+    // A planet's kit, player and cracks load after it, so they're checked
+    // now.
     let mut kept = Vec::new();
     for (planet, def) in std::mem::take(&mut content.planets).into_iter().zip(
         defs.planets
@@ -616,6 +684,10 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
                     .kit
                     .as_ref()
                     .filter(|id| !content.kits.contains_key(*id)),
+            ),
+            (
+                "player",
+                Some(&planet.player).filter(|id| !content.players.contains_key(*id)),
             ),
             (
                 "cracks",
@@ -653,8 +725,23 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     }
     content.planets = shown;
     content.cracks = content.planets_cracks();
-    bake_quests(
-        (defs.quests.iter()).map(|def| {
+    // After every planet that's left, which their orbits name.
+    for def in &defs.systems {
+        match bake_system(&def.id, &def.def, &def.namespace, &content) {
+            Ok(system) => content.systems.push(system),
+            Err(error) => report(&def.file, Err(error)),
+        }
+    }
+    for def in &defs.themes {
+        match bake_theme(&def.def) {
+            // The first is the one used.
+            Ok(theme) => _ = content.theme.get_or_insert(theme),
+            Err(error) => report(&def.file, Err(error)),
+        }
+    }
+    // Before quests, whose goals name them.
+    bake_clues(
+        (defs.clues.iter()).map(|def| {
             (
                 def.id.as_str(),
                 def.namespace.as_str(),
@@ -665,8 +752,8 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         &mut content,
         &mut report,
     );
-    bake_clues(
-        (defs.clues.iter()).map(|def| {
+    bake_quests(
+        (defs.quests.iter()).map(|def| {
             (
                 def.id.as_str(),
                 def.namespace.as_str(),

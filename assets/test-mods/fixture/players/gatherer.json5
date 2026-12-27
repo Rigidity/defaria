@@ -1,0 +1,11 @@
+// The human, but collecting the items it walks near, on the planet of
+// shaped trees. The rest of the test mods' planets leave `pickup` out.
+{
+  health: { max: 100, regen: { delay: 8, rate: 1 } },
+  max_weight: 500,
+  reach: 8,
+  jump: { height: 1.3, rise: 0.30326 },
+  pickup: { reach: 1.5, delay: 1 },
+  hand: { damage: 0.2, interval: 0.25 },
+  fall: { safe: 5, damage: 3, fluid: 0.25 },
+}

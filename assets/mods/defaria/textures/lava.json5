@@ -1,4 +1,4 @@
-// Lava: its image is a strip of 16 frames of slowly shifting crust, half a
+// Lava: its image is a strip of 16 frames of slowly churning melt, half a
 // second each, fading into each other. Where it flows, it creeps along at
 // a quarter of a block a second.
 {

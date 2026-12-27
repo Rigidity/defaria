@@ -28,12 +28,13 @@
 //! with it.
 
 mod bake;
-pub use bake::{shaped_id, shaped_parts, title_case};
+pub use bake::{shaped_id, shaped_parts, title_case, with_article};
 mod combine;
 mod connect;
 mod drops;
 mod feature;
 pub mod hazard;
+mod heat;
 mod kind;
 pub use kind::{DefKind, manifest_schema};
 mod climate;
@@ -47,6 +48,7 @@ pub mod palette;
 mod particles;
 mod place;
 mod planet;
+mod player;
 pub mod quest;
 mod reaction;
 mod recipe;
@@ -57,38 +59,50 @@ pub(crate) mod stat;
 mod state_name;
 pub mod structure;
 mod support;
+mod system;
+mod theme;
 pub mod watch;
 
-use std::{collections::BTreeMap, ops::Range, path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    path::PathBuf,
+    sync::Arc,
+};
 
 use bevy::{asset::io::file::FileAssetReader, platform::collections::HashMap, prelude::*};
 
 pub use bake::MAX_TILES;
-pub use climate::{Climate, overcast};
+pub use climate::{Climate, Hollows, MAX_STREAKS, Puddles, RainLook, overcast};
 pub use clue::Clue;
 pub use combine::{COMBINED, PART_SEPARATOR, split_axis};
 pub use connect::{CORNERS, Connections, Corners, Joins, Rule, SIDE_VALUES};
-pub use drops::ItemOutput;
+pub use drops::{BlockDrop, ItemOutput};
 pub use feature::{
-    Crown, Feature, MAX_POOL_SIZE, MAX_ROCK_HEIGHT, MAX_ROCK_SIZE, MAX_TREE_REACH, POOL_REACH,
-    Pool, ROCK_REACH, Rock, StructureFeature, Top, Tree, TreeForm, VEIN_REACH, Vein,
+    Crown, Feature, Limbs, MAX_POOL_SIZE, MAX_ROCK_HEIGHT, MAX_ROCK_SIZE, MAX_TREE_REACH,
+    MAX_TRUNK, POOL_REACH, Pool, ROCK_REACH, Rock, ShapedPart, ShapedTree, StructureFeature, Top,
+    Tree, TreeForm, TreeShape, Trunk, VEIN_REACH, Vein, apart,
 };
+pub use heat::{HeatLook, MAX_SHAKE};
 pub use kit::Kit;
 pub use machine::{
-    Burns, Emits, EnergySpec, FUEL_STAT, FluidMover, Gauge, ItemFilter, MAX_SLOTS, Machine,
-    MachinePort, MachineRecipes, SlotGroupSpec, TankSpec, resolve_face,
+    Burns, Emits, EnergySpec, FluidMover, Gauge, ItemFilter, MAX_PUMP_REACH, MAX_SLOT_SIZE,
+    MAX_SLOTS, Machine, MachinePort, MachineRecipes, Pump, SlotGroupSpec, TankSpec, resolve_face,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use next::vines;
 pub use next::{Around, NextPart, NextRule, Target};
 use palette::Palette;
-pub use particles::ParticleEffect;
+pub use particles::{BlockParticles, GivesOff, ParticleEffect, Puffs};
 pub use place::Placement;
 pub use planet::{
     Biome, BiomeLand, Biomes, Caverns, Caves, Cliffs, Cover, Features, Ground, Grow, Knot,
     LAND_CLIMATE, Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Music, Noise, Noise3, Overhangs, Planet,
     PlanetBiome, Plateaus, Pools, Ring, Rivers, Rocks, Sea, Shape, StartSite, Structures, Track,
     Trees, Veins,
+};
+pub use player::{
+    FallRules, HAND_ROOM, HandBox, HandLook, JumpRules, Launch, PickupRules, PlayerRules,
 };
 pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::Reaction;
@@ -99,11 +113,13 @@ pub use sky::{
     MAX_DAY, MAX_MOONS, MAX_SKY_PLANETS, MAX_STARS, Moon, Sky, SkyBodies, SkyBody, SkyColors,
     SkyPlanet, Stars,
 };
-pub use sound::{BlockSound, BlockSounds, MAX_PITCH, Sound};
-pub use stat::{Activity, AtNone, Food, Heals, StatKind};
+pub use sound::{BlockSound, BlockSounds, ItemSounds, MAX_PITCH, Sound};
+pub use stat::{Activity, AtLimit, Food, Heals, StatKind, StatWarns};
 pub use state_name::StateName;
 pub use structure::Structure;
 pub use support::{Support, SupportBy, SupportSide};
+pub use system::{MAX_ORBITS, Orbit, StarSystem};
+pub use theme::{MAX_WAYPOINT_COLORS, Theme};
 
 /// The mods folder, relative to `assets/`.
 pub const MODS_DIR: &str = "mods";
@@ -443,6 +459,10 @@ pub struct Material {
     pub stats: BTreeMap<String, f32>,
     /// What blocks of it sound like.
     pub sounds: BlockSounds,
+    /// The particles that come off blocks of it.
+    pub particles: BlockParticles,
+    /// The tool blocks made of it need, if any.
+    pub tool: Option<BlockTool>,
 }
 
 /// The stats every material has, read from fields rather than `stats`.
@@ -483,11 +503,13 @@ pub const NONE: &str = "none";
 #[derive(Debug, Clone, PartialEq)]
 pub struct Property {
     pub name: String,
-    /// Plain values, or material ids (and maybe [`NONE`]) for a material
-    /// property.
+    /// Plain values, material ids (and maybe [`NONE`]) for a material
+    /// property, or the ids of fluids' blocks.
     pub values: Vec<String>,
     /// Whether the values are materials.
     pub materials: bool,
+    /// Whether the values are fluids. Only for block properties.
+    pub fluids: bool,
     /// Whether the block's item carries it, so each value is a different
     /// item. Only for block properties.
     pub item: bool,
@@ -497,7 +519,25 @@ pub struct Property {
     pub label: Option<String>,
 }
 
+/// What a chunk loader block keeps loaded around its chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoadsChunks {
+    pub reach: crate::streaming::Reach,
+    /// Only while its machine is working; otherwise its own chunk alone.
+    pub while_active: bool,
+}
+
 impl Property {
+    /// `value` as this property has it, written in `namespace`'s files: a
+    /// material's or a fluid's id there can leave out its mod.
+    pub fn qualified(&self, value: &str, namespace: &str) -> Result<String, String> {
+        if (self.materials || self.fluids) && value != NONE {
+            qualify(value, namespace)
+        } else {
+            Ok(value.into())
+        }
+    }
+
     /// What it's called in tooltips: its `name`, or its name in title
     /// case (`head` is "Head").
     pub fn display_name(&self) -> String {
@@ -573,9 +613,15 @@ pub struct Block {
     /// Its voxels' block entity, if they have one.
     pub block_entity: Option<schema::BlockEntityDef>,
     /// What it keeps loaded around its chunk, if it's a chunk loader.
-    pub loads_chunks: Option<crate::streaming::Reach>,
+    pub loads_chunks: Option<LoadsChunks>,
     /// Whether it's a gravestone (see [`Content::grave`]).
     pub grave: bool,
+    /// Whether players can mine it.
+    pub mineable: bool,
+    /// How much of a fall's damage landing on it does.
+    pub fall_damage: f32,
+    /// Whether it leaves its drops lying when it loses its support.
+    pub drops_unsupported: bool,
     /// Whether using it sets the player's respawn point.
     pub respawn: bool,
     /// What it does to a survival player in it or touching it.
@@ -590,34 +636,97 @@ pub struct Block {
     pub next: Vec<NextRule>,
     /// Groups it's in, which [matchers](matcher) pick blocks by.
     pub tags: Vec<String>,
-    /// The kind of tool that suits it, and the level it needs, if any.
-    pub tool: Option<BlockTool>,
 }
 
-/// The tool a block wants: its kind, which mines it faster, and the least
-/// level that mines it at all, if it needs one.
+/// The tool a block needs: only one of its kind and at least its level
+/// does it any damage.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BlockTool {
     pub kind: String,
-    pub level: Option<f32>,
+    pub level: f32,
 }
 
-/// An item as a tool: its kind and, for its state, speed and level.
+/// What an item is as a tool, whatever its state; the rest are its states'
+/// stats [`TOOL_DAMAGE`], [`TOOL_LEVEL`] and [`TOOL_DURABILITY`]. See
+/// [`Content::tool`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tool {
+    pub kinds: Vec<String>,
+    /// Seconds between its hits.
+    /// `None` for a bare hand's.
+    pub interval: Option<f32>,
+    /// What each hit that does damage wears it by.
+    pub wear: f32,
+    /// Whether it's held to a block rather than swung.
+    pub steady: bool,
+    /// If it heats up, how it works hot; how fast it does is its states'
+    /// stats [`TOOL_HEATING`] and [`TOOL_COOLING`].
+    pub heat: Option<ToolHeating>,
+}
+
+/// How a tool that heats up works hot, and how it looks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolHeating {
+    pub hot: f32,
+    pub speed: f32,
+    pub vent: f32,
+    pub look: HeatLook,
+}
+
+/// An item's state as a tool that heats up (see `tool_heat`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeatStats {
+    /// How much it heats each second it works, and cools each it doesn't.
+    pub heating: f32,
+    pub cooling: f32,
+    /// The heat it hits `speed` times as often from.
+    pub hot: f32,
+    pub speed: f32,
+    /// Seconds it vents for once it overheats.
+    pub vent: f32,
+}
+
+/// An item's state as a tool.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ToolStats<'a> {
-    pub kind: &'a str,
-    /// How many times faster it mines the blocks its kind suits.
-    pub speed: f32,
+    pub kinds: &'a [String],
+    /// How much hardness a hit takes off what needs it.
+    pub damage: f32,
+    /// Seconds between its hits: a bare hand's, if it doesn't say.
+    pub interval: f32,
     pub level: f32,
-    /// How many blocks it mines before it breaks; `None` if it never
-    /// wears (see `durability`).
+    /// How much wear it takes before it breaks, in
+    /// [`WEAR_PER_USE`](crate::durability::WEAR_PER_USE)ths of a use;
+    /// `None` if it never wears (see `durability`).
     pub durability: Option<u32>,
+    /// What each hit that does damage wears it by, in the same.
+    pub wear: u32,
+    /// Whether it's held to a block rather than swung: the hand shakes, and
+    /// a hit that does less than `damage` wears it that much less.
+    pub steady: bool,
+    /// Set if it heats up as it works.
+    pub heat: Option<HeatStats>,
 }
 
-/// The item stats a tool's `speed`, `level` and `durability` are kept as.
-pub const TOOL_SPEED: &str = "tool_speed";
+impl ToolStats<'_> {
+    /// Whether it's one of the kind and level `needs` asks for.
+    pub fn works(&self, needs: &BlockTool) -> bool {
+        self.is(&needs.kind) && self.level >= needs.level
+    }
+
+    /// Whether it's a tool of this kind.
+    pub fn is(&self, kind: &str) -> bool {
+        self.kinds.iter().any(|own| own == kind)
+    }
+}
+
+/// The item stats a tool's `damage`, `level` and `durability` are kept as.
+pub const TOOL_DAMAGE: &str = "tool_damage";
 pub const TOOL_LEVEL: &str = "tool_level";
 pub const TOOL_DURABILITY: &str = "tool_durability";
+/// And its `heat`'s `heating` and `cooling`.
+pub const TOOL_HEATING: &str = "tool_heating";
+pub const TOOL_COOLING: &str = "tool_cooling";
 
 impl Block {
     /// Whether each voxel of the block has a block entity: if it asks
@@ -644,6 +753,11 @@ impl Block {
     pub fn state(&self, values: &[(&str, &str)]) -> Option<BlockState> {
         let offset = state_offset(&self.properties, values)?;
         Some(BlockState(self.first_state + offset as u16))
+    }
+
+    /// Every state it has.
+    pub fn states(&self) -> impl Iterator<Item = BlockState> + use<> {
+        (self.first_state..self.first_state + self.state_count).map(BlockState)
     }
 }
 
@@ -728,12 +842,16 @@ pub struct State {
     /// What it sounds like: its block's `sounds`, and its materials' for
     /// what that leaves out.
     pub sounds: BlockSounds,
+    /// The particles that come off it hit and broken, likewise.
+    pub particles: BlockParticles,
+    /// The particles it gives off all the time, if any.
+    pub gives_off: Option<GivesOff>,
     /// The side it rests on, if its block has a `support` (see
     /// [`Content::support_side`]).
     pub rests_on: Option<Direction>,
     /// What breaking it gives, if its block lists `drops`; left out, its
     /// own item (see [`Content::roll_drops`]).
-    pub drops: Option<Vec<ItemOutput>>,
+    pub drops: Option<Vec<BlockDrop>>,
     /// Whether its faces show from behind too: from inside a glass block
     /// or under water.
     pub double_sided: bool,
@@ -753,6 +871,13 @@ pub struct State {
     /// half filling the other side can share its voxel (see
     /// [`Content::combine`]).
     pub half: Option<Direction>,
+    /// The material it's mostly made of, by id: its block's `made_of`
+    /// (which can be a `#tag`, for any of the materials with it), or the
+    /// one that counts most in its hardness.
+    pub material: Option<String>,
+    /// The tool it needs, its block's or its materials'; `None` breaks by
+    /// hand, or with anything held.
+    pub tool: Option<BlockTool>,
 }
 
 /// A block state that's part of a network: a wire, pipe or tube.
@@ -766,6 +891,9 @@ pub struct Conduit {
     pub capacity: f32,
     /// What it passes on a second, in its solver's units.
     pub throughput: f32,
+    /// The hottest fluid it carries ([`Fluid::temperature`]); `None` for
+    /// any.
+    pub max_temperature: Option<f32>,
 }
 
 impl Conduit {
@@ -830,6 +958,9 @@ pub struct Fluid {
     /// Blocks a second a film of it loses under open sky (see
     /// `fluid::evaporation`); 0 if it doesn't evaporate.
     pub evaporation: f32,
+    /// How hot it is, against what pipes carry
+    /// ([`Conduit::max_temperature`]), if it says.
+    pub temperature: Option<f32>,
     /// The sound it makes where it flows, looped, by its index in
     /// [`Content::sounds`].
     pub sound: Option<u32>,
@@ -910,6 +1041,9 @@ pub struct BakedFace {
     /// The texture's layer in the block texture array.
     pub layer: u32,
     pub cull: Option<Direction>,
+    /// The light level it's drawn at, at least, however dark it is: 0 for
+    /// one that doesn't glow, and [`MAX_LIGHT`] for one drawn fully lit.
+    pub glow: u8,
 }
 
 impl BakedFace {
@@ -949,6 +1083,14 @@ impl BakedFace {
 )]
 pub struct ItemState(pub u32);
 
+impl ItemState {
+    /// An item no loaded mod defines, kept until one does: which it was is
+    /// in its data (`ItemData::missing`). It's no state of any content, so
+    /// it has no name or weight, does nothing and is in no filter, recipe
+    /// or catalog.
+    pub const MISSING: Self = Self(u32::MAX);
+}
+
 /// An item and the range of [`ItemState`]s it owns.
 #[derive(Debug, Clone)]
 pub struct Item {
@@ -963,6 +1105,8 @@ pub struct Item {
     /// What a copy's data starts as (a unique item's `data`), empty for
     /// none.
     pub data: std::collections::BTreeMap<String, crate::block_entity::Value>,
+    /// The bar its slot shows, for a number in its data.
+    pub bar: Option<ItemBar>,
     /// Index into [`Content::categories`]; `None` for an item in none.
     pub category: Option<usize>,
     /// What using it does, besides placing its block.
@@ -972,18 +1116,37 @@ pub struct Item {
     /// How much fluid one of it holds, in [`FULL_FLUID`] units, if it's a
     /// fluid container (a bucket; see `fluid_container`).
     pub fluid_capacity: Option<u64>,
+    /// The light it gives off in hand, if not its block's.
+    pub light: Option<[u8; 3]>,
+    /// Its icon is turned over along its rising diagonal in hand
+    /// (`flip_in_hand`).
+    pub flip_in_hand: bool,
+    /// Its icon stands upright in hand (`upright_in_hand`).
+    pub upright_in_hand: bool,
     /// What eating it does, if it's food.
     pub food: Option<Food>,
-    /// Its kind of tool, if it's one; each state's speed, level and
-    /// durability are its stats [`TOOL_SPEED`], [`TOOL_LEVEL`] and
-    /// [`TOOL_DURABILITY`].
-    pub tool: Option<String>,
+    /// What it is as a tool, if it's one.
+    pub tool: Option<Tool>,
+    /// What it sounds like, where every item doesn't sound the same.
+    pub sounds: ItemSounds,
     /// Groups it's in: its file's `tags`, and for a block's item its
     /// block's.
     pub tags: Vec<String>,
     /// The recipes analysing it teaches, by id: every combination of the
     /// recipe files its `teaches` names.
     pub teaches: Vec<String>,
+}
+
+/// A bar an item's slot shows, for a number in its data.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemBar {
+    /// The number's name in the item's data.
+    pub data: String,
+    /// What it's called, to show.
+    pub name: String,
+    /// What the number is when the bar's full.
+    pub max: f32,
+    pub color: Color,
 }
 
 impl Item {
@@ -1105,6 +1268,11 @@ pub struct Content {
     /// Which of [`Self::planets`] the world is on: the first, until a
     /// world says.
     world_planet: usize,
+    /// The star systems (`systems/`), in load order.
+    pub systems: Vec<StarSystem>,
+    /// The interface's colours: the first theme (`themes/`) loaded, if a
+    /// mod has one.
+    pub theme: Option<Theme>,
     /// Sets of crack images drawn on a block being mined, as asset paths,
     /// by id; a planet picks one.
     pub crack_sets: BTreeMap<String, Vec<String>>,
@@ -1114,6 +1282,9 @@ pub struct Content {
     /// What a new player starts with, by id; a planet picks one
     /// ([`Self::kit`]).
     pub kits: BTreeMap<String, Kit>,
+    /// The rules players play by, by id; a planet picks one
+    /// ([`Self::player_rules`]).
+    pub players: BTreeMap<String, PlayerRules>,
     /// The stats players have beside health (`stats/`), in the order the
     /// HUD shows them.
     pub stats: Vec<StatKind>,
@@ -1147,6 +1318,25 @@ pub struct Content {
     /// The [`COMBINED`] block's states, by axis (X, Y, Z): a voxel
     /// holding two halves. `None` if no mod has any halves.
     combined: Option<[BlockState; 3]>,
+    /// The stats that some machine's `burns` names: what a shape made from
+    /// a block has its share of, so cutting a block doesn't make fuel.
+    burnt_stats: BTreeSet<String>,
+    /// Every fluid (a block with `fluid`) by id, known before blocks bake:
+    /// what a property's `fluids` and a tank's `accepts` pick from.
+    fluids: BTreeMap<String, FluidKind>,
+}
+
+/// What's known of a fluid before blocks bake.
+#[derive(Debug, Clone)]
+struct FluidKind {
+    name: String,
+    tags: Vec<String>,
+}
+
+impl FluidKind {
+    fn has_tag(&self, tag: &str) -> bool {
+        self.tags.iter().any(|t| t == tag)
+    }
 }
 
 /// The game's `assets` folder, where Bevy looks for it: beside the
@@ -1337,17 +1527,20 @@ impl Content {
 
     /// What `state`'s block keeps loaded around its chunk, if it's a
     /// chunk loader.
-    pub fn loads_chunks(&self, state: BlockState) -> Option<crate::streaming::Reach> {
+    pub fn loads_chunks(&self, state: BlockState) -> Option<LoadsChunks> {
         self.block_of(state).loads_chunks
     }
 
-    /// The block put where a survival player dies, holding what they
-    /// carried: the first with `grave`, in its default state. `None` if
-    /// no mod has one, and dying keeps everything.
+    /// The block put where a survival player dies on the world's planet,
+    /// holding what they carried. `None` if it names none, and dying keeps
+    /// everything.
     pub fn grave(&self) -> Option<BlockState> {
-        (self.blocks.iter())
-            .find(|block| block.grave)
-            .map(Block::default_state)
+        self.planet()?.grave
+    }
+
+    /// Whether players can mine `state`'s block, with the right tool.
+    pub fn is_mineable(&self, state: BlockState) -> bool {
+        self.block_of(state).mineable
     }
 
     /// What `state`'s block does to a survival player in it or touching
@@ -1389,6 +1582,19 @@ impl Content {
         self.block_index.remove(id).is_some()
     }
 
+    /// When health's bar warns the player, on the planet they're on.
+    pub fn health_warns(&self) -> Option<StatWarns> {
+        let health = &self.player_rules().health;
+        // Checked as it loaded.
+        stat::bake_warns("health.warns", health.warns.as_ref()?, health.max).ok()
+    }
+
+    /// What the screen flashes as the player's hurt, if they say.
+    pub fn hurt_flash(&self) -> Option<Color> {
+        let flash = self.player_rules().health.flash.as_ref()?;
+        bake::hex_color("health.flash", flash).ok()
+    }
+
     /// The stat (`stats/`) with this id.
     pub fn stat(&self, id: &str) -> Option<&StatKind> {
         self.stats.iter().find(|stat| stat.id == id)
@@ -1426,16 +1632,33 @@ impl Content {
 
     /// What `item` is as a tool, if it's one.
     pub fn tool(&self, item: ItemState) -> Option<ToolStats<'_>> {
-        let kind = self.item_of(item)?.tool.as_deref()?;
+        use crate::durability::wear_units;
+        let tool = self.item_of(item)?.tool.as_ref()?;
         let stats = &self.item_state(item)?.stats;
         Some(ToolStats {
-            kind,
-            speed: stats.get(TOOL_SPEED).copied().unwrap_or(1.0),
+            kinds: &tool.kinds,
+            damage: stats.get(TOOL_DAMAGE).copied().unwrap_or(0.0),
+            interval: (tool.interval).unwrap_or(self.player_rules().hand.interval),
             level: stats.get(TOOL_LEVEL).copied().unwrap_or(0.0),
             durability: stats
                 .get(TOOL_DURABILITY)
-                .map(|&uses| uses.round().max(1.0) as u32),
+                .map(|&uses| wear_units(uses).max(1)),
+            wear: wear_units(tool.wear),
+            steady: tool.steady,
+            heat: tool.heat.as_ref().map(|heat| HeatStats {
+                heating: stats.get(TOOL_HEATING).copied().unwrap_or(0.0),
+                cooling: stats.get(TOOL_COOLING).copied().unwrap_or(0.0),
+                hot: heat.hot,
+                speed: heat.speed,
+                vent: heat.vent,
+            }),
         })
+    }
+
+    /// How `item` looks as it heats up, if it's a tool that does.
+    pub fn heat_look(&self, item: ItemState) -> Option<&HeatLook> {
+        let heat = self.item_of(item)?.tool.as_ref()?.heat.as_ref()?;
+        Some(&heat.look)
     }
 
     pub fn item(&self, id: &str) -> Option<&Item> {
@@ -1526,12 +1749,17 @@ impl Content {
 
     /// The item state saved as `name` (see [`Content::saved_item_name`]).
     /// An item whose properties changed, or whose name doesn't parse, comes
-    /// back as its default state; one that's gone doesn't come back.
+    /// back as its default state; one that's gone doesn't come back, nor
+    /// does one of a material or fluid its item doesn't come in (the mod
+    /// with that one is gone, say): it may be itself again.
     pub fn saved_item(&self, name: &str) -> Option<ItemState> {
         let Ok(parsed) = StateName::parse(name) else {
             return self.default_item(StateName::id_of(name));
         };
         let item = self.item(&parsed.id)?;
+        if value_gone(&item.properties, &parsed) {
+            return None;
+        }
         Some(
             item.state(&parsed.pairs())
                 .unwrap_or_else(|| item.default_state()),
@@ -1550,6 +1778,12 @@ impl Content {
         self.sound_bytes.get(path)
     }
 
+    /// The particle effect with id `id`, as an index into
+    /// [`Content::particles`].
+    pub fn particle_effect(&self, id: &str) -> Option<u32> {
+        self.particle_index.get(id).map(|&index| index as u32)
+    }
+
     /// The sound with id `id`, as an index into [`Content::sounds`].
     pub fn sound(&self, id: &str) -> Option<u32> {
         self.sound_index.get(id).copied()
@@ -1558,6 +1792,14 @@ impl Content {
     /// The sound `event` plays, if a sound `plays` it.
     pub fn game_sound(&self, event: GameSound) -> Option<u32> {
         self.game_sounds.get(&event).copied()
+    }
+
+    /// The sound `event` plays when it's `item` it happens to: the item's
+    /// own, or the one every item has ([`game_sound`](Self::game_sound)).
+    pub fn item_sound(&self, item: ItemState, event: GameSound) -> Option<u32> {
+        (self.item_of(item))
+            .and_then(|item| item.sounds.get(event))
+            .or_else(|| self.game_sound(event))
     }
 
     /// The mods' files whose scripts load on `side`, in load order.
@@ -1579,6 +1821,20 @@ impl Content {
         paths.dedup();
         paths
     }
+}
+
+/// Whether `name` gives one of `properties` a material or fluid it doesn't
+/// have.
+pub fn value_gone(properties: &[Property], name: &StateName) -> bool {
+    name.pairs().iter().any(|(key, value)| {
+        (properties.iter()).any(|property| property.name == *key && lacks_value(property, value))
+    })
+}
+
+/// Whether `property` is of materials or fluids, and `value` is one it
+/// doesn't have.
+pub fn lacks_value(property: &Property, value: &str) -> bool {
+    (property.materials || property.fluids) && !property.values.iter().any(|v| v == value)
 }
 
 /// Checks a mod id: lowercase ASCII letters, digits and `_`.
@@ -1618,8 +1874,8 @@ pub fn check_name(name: &str) -> Result<(), String> {
 }
 
 /// `values` (property, value), each checked against `properties`, a
-/// material's id with no mod given `namespace`. An error says what's wrong
-/// after the block's or item's name (`has no property ...`).
+/// material's or fluid's id with no mod given `namespace`. An error says
+/// what's wrong after the block's or item's name (`has no property ...`).
 pub fn property_values<'a>(
     properties: &[Property],
     values: impl IntoIterator<Item = (&'a String, &'a String)>,
@@ -1632,11 +1888,7 @@ pub fn property_values<'a>(
                 .iter()
                 .find(|p| &p.name == name)
                 .ok_or_else(|| format!("has no property `{name}`"))?;
-            let value = if property.materials && value != NONE {
-                qualify(value, namespace)?
-            } else {
-                value.clone()
-            };
+            let value = property.qualified(value, namespace)?;
             if !property.values.contains(&value) {
                 return Err(format!("has no `{name}` of `{value}`"));
             }
@@ -1852,14 +2104,12 @@ mod tests {
             assert_eq!(content.saved_item(&name), Some(item), "{name}");
         }
         let pickaxe = content.default_item("fixture:pickaxe").unwrap();
-        for bad in [
-            "fixture:pickaxe[head=nope]",
-            "fixture:pickaxe[head=fixture:iron",
-            "fixture:pickaxe[head]",
-        ] {
+        for bad in ["fixture:pickaxe[head=fixture:iron", "fixture:pickaxe[head]"] {
             assert_eq!(content.saved_item(bad), Some(pickaxe), "{bad}");
         }
-        assert_eq!(content.saved_item("gone:thing[a=b]"), None);
+        for gone in ["gone:thing[a=b]", "fixture:pickaxe[head=nope]"] {
+            assert_eq!(content.saved_item(gone), None, "{gone}");
+        }
     }
 
     #[test]
@@ -1913,6 +2163,150 @@ mod tests {
         assert_eq!(content.cracks[0], "mods/defaria/images/cracks/stage_0.png");
         let log = content.item("defaria:record").unwrap().default_state();
         assert_eq!(content.kit().unwrap().hotbar, [(log, 1)]);
+    }
+
+    /// A plant's planes are two faces back to back, and each shows the same
+    /// bit of its texture at the same place, so a flower stays as it is as
+    /// you walk round it rather than turning over as you pass its edge.
+    #[test]
+    fn plants_look_the_same_from_both_sides() {
+        let corners = |face: &BakedFace| {
+            let mut at: Vec<[u32; 3]> = (face.vertices.iter())
+                .map(|v| v.pos.to_array().map(f32::to_bits))
+                .collect();
+            at.sort();
+            at
+        };
+        for folder in [MODS_DIR, TEST_MODS_DIR] {
+            let content = Content::load(folder);
+            let mut pairs = 0;
+            for state in content.states.iter().filter(|s| s.render == Render::Cutout) {
+                for (i, front) in state.faces.iter().enumerate() {
+                    let backs = state.faces[i + 1..].iter().filter(|back| {
+                        back.normal.dot(front.normal) < -0.99 && corners(back) == corners(front)
+                    });
+                    for back in backs {
+                        pairs += 1;
+                        for v in &front.vertices {
+                            let behind = back.vertices.iter().find(|b| b.pos == v.pos).unwrap();
+                            assert_eq!(
+                                (behind.uv, back.layer),
+                                (v.uv, front.layer),
+                                "{} turns over at {}",
+                                state.name,
+                                v.pos
+                            );
+                        }
+                    }
+                }
+            }
+            assert!(pairs > 0, "no plants in {folder}");
+        }
+    }
+
+    /// With nothing but bare hands, a new player of the base game can get a
+    /// rock pickaxe, axe and shovel from what the land has, by hand alone;
+    /// and with those, a furnace and every metal's tools.
+    #[test]
+    fn a_new_player_can_make_their_first_tools() {
+        use crate::{game_mode::item_for_block, mining::hit_rule};
+        let content = Content::load(MODS_DIR);
+        let planet = content.planet().unwrap();
+        let biomes = &planet.biomes.as_ref().unwrap().list;
+        // What the land's made of, and what's on and in it.
+        let mut land = vec![planet.ground.top, planet.ground.soil, planet.ground.rock];
+        let covers = planet.covers.iter().filter(|cover| cover.per_thousand > 0);
+        land.extend(covers.map(|cover| cover.block));
+        land.extend(planet.veins.iter().map(|veins| veins.vein.block));
+        let trees = biomes.iter().flat_map(|biome| &biome.features.trees);
+        for grow in trees.flat_map(|trees| &trees.grow) {
+            land.extend([grow.tree.log, grow.tree.leaves]);
+        }
+        let recipes = |tag: &str| content.recipes_of(&[tag.to_owned()]).collect::<Vec<_>>();
+        let mut have = std::collections::BTreeSet::new();
+        loop {
+            let before = have.len();
+            for &block in &land {
+                let mut held = std::iter::once(None).chain(have.iter().copied().map(Some));
+                if !held.any(|item| hit_rule(&content, block, item).is_ok()) {
+                    continue;
+                }
+                match &content.state(block).drops {
+                    Some(drops) => have.extend(drops.iter().map(|drop| drop.output.item)),
+                    None => have.extend(item_for_block(&content, block)),
+                }
+            }
+            let furnace = content.default_item("defaria:furnace").unwrap();
+            let smelts = have.contains(&furnace);
+            for recipe in (recipes("hand").into_iter())
+                .chain(recipes("smelting").into_iter().filter(|_| smelts))
+                .filter(|recipe| recipe.repair.is_none())
+            {
+                let has = |input: &RecipeInput| match input {
+                    RecipeInput::Item { items, .. } => items.iter().any(|i| have.contains(i)),
+                    _ => true,
+                };
+                if recipe.inputs.iter().all(has) {
+                    have.extend(recipe.item_outputs().map(|output| output.item));
+                }
+            }
+            if have.len() == before {
+                break;
+            }
+        }
+        for kind in ["pickaxe", "axe", "shovel"] {
+            for head in ["stone", "copper", "iron", "gold"] {
+                let id = format!("defaria:{kind}");
+                let head = format!("defaria:{head}");
+                let tool = content
+                    .item(&id)
+                    .unwrap()
+                    .state(&[("head", &head)])
+                    .unwrap();
+                assert!(have.contains(&tool), "no {head} {kind}");
+            }
+        }
+    }
+
+    /// Every block of the base game needs the tool its material says: wood
+    /// an axe, soil a shovel, rock, ore and metal a pickaxe, and what's cut
+    /// from one the same. Only what's weak, listed here, breaks by hand.
+    #[test]
+    fn the_base_games_blocks_need_their_tools() {
+        let content = Content::load(MODS_DIR);
+        let ids = |ids: &'static str| ids.split_whitespace().collect::<Vec<_>>();
+        let axe = ids("log planks crate mill");
+        let hand = ids(
+            "leaves tuft dead_bush loose_stone fern bluebell daisy tulip mushroom sapling glass \
+             stained_glass thatch torch bedroll lamp red_lamp green_lamp blue_lamp powered_lamp scrap",
+        );
+        let mut seen = 0;
+        for block in &content.blocks {
+            let Some(id) = block.id.strip_prefix("defaria:") else {
+                continue;
+            };
+            // What it's cut from: `slab(defaria:oak_planks)`.
+            let whole = (id.split_once('(')).map_or(id, |(_, of)| of.trim_end_matches(')'));
+            let whole = whole.strip_prefix("defaria:").unwrap_or(whole);
+            // Fluids aren't mined.
+            if content.state(BlockState(block.first_state)).fluid.is_some() {
+                continue;
+            }
+            let needs = match whole {
+                "gravestone" => continue,
+                "soil" => Some("shovel"),
+                _ if axe.contains(&whole) => Some("axe"),
+                _ if hand.contains(&whole) => None,
+                _ => Some("pickaxe"),
+            };
+            for state in block.first_state..block.first_state + block.state_count {
+                let state = content.state(BlockState(state));
+                let kind = state.tool.as_ref().map(|tool| tool.kind.as_str());
+                assert_eq!(kind, needs, "{id} {:?}", state.values);
+                seen += 1;
+            }
+        }
+        assert!(seen > 100, "{seen}");
     }
 
     /// The base game's sky agrees with its star: day while it's well up,
@@ -2004,6 +2398,50 @@ mod tests {
             pickaxe.texture,
             content.texture("fixture:pickaxe(handle=fixture:oak,head=fixture:iron)")
         );
+    }
+
+    /// The base game's drill does a pickaxe's and a shovel's work: slower
+    /// than its bit's pickaxe cold, faster hot, and lasting longer. Every
+    /// pair of metals can be made.
+    #[test]
+    fn the_base_games_drill() {
+        let content = Content::load(MODS_DIR);
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        let item = |id: &str, values: &[(&str, &str)]| {
+            let item = content.item(id).unwrap().state(values).unwrap();
+            (item, content.tool(item).unwrap())
+        };
+        let metals: Vec<&str> = (content.materials.iter())
+            .filter(|(_, material)| material.has_tag("metal"))
+            .map(|(id, _)| id.as_str())
+            .collect();
+        assert!(metals.len() >= 3);
+        let stone = content.state(content.default_state("defaria:stone").unwrap());
+        for &bit in &metals {
+            let (_, pickaxe) = item("defaria:pickaxe", &[("head", bit)]);
+            for &body in &metals {
+                let (state, drill) = item("defaria:drill", &[("bit", bit), ("body", body)]);
+                assert!(drill.is("pickaxe") && drill.is("shovel") && !drill.is("axe"));
+                assert_eq!(drill.level, pickaxe.level);
+                // Slower than its bit's pickaxe cold, faster hot.
+                let heat = drill.heat.unwrap();
+                let speed = drill.damage / drill.interval / (pickaxe.damage / pickaxe.interval);
+                assert!((0.6..1.0).contains(&speed), "{bit}: {speed}");
+                assert!((1.2..1.8).contains(&(speed * heat.speed)), "{bit}: {speed}");
+                // Seconds from cold to overheated.
+                let hot = 1.0 / heat.heating;
+                assert!((3.0..10.0).contains(&hot), "{body}: {hot}");
+                // It outlasts the pickaxe, on stone.
+                let hits = |tool: &ToolStats| (stone.hardness / tool.damage).ceil();
+                let of_drill = drill.wear as f32 * stone.hardness / drill.damage;
+                let of_pickaxe = pickaxe.wear as f32 * hits(&pickaxe);
+                assert!(of_drill < of_pickaxe, "{bit}: {of_drill} {of_pickaxe}");
+                // It's made by hand, and mended with its bit's metal.
+                let made = (content.recipes.iter())
+                    .any(|recipe| recipe.item_outputs().any(|out| out.item == state));
+                assert!(made, "{bit} {body}");
+            }
+        }
     }
 
     /// Pickaxes, axes, shovels and knives take a rock head as well as a

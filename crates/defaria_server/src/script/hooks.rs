@@ -22,10 +22,14 @@
 //! ordinary edits, so they relight, remesh and save like any other, and
 //! the hooks they cause run on the next tick. A block's hooks are called
 //! with [`Caller::Block`], so an error disables that voxel's script, until
-//! the scripts reload or another block is placed there; an item's with
+//! the scripts reload or another block is placed there (but `on_broken`'s
+//! with [`Caller::Gone`], disabling nothing); an item's with
 //! [`Caller::Item`], disabling that item's.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 use bevy::{platform::collections::HashSet, prelude::*};
 use mlua::Lua;
@@ -36,12 +40,12 @@ use super::{
 };
 use crate::fluid_network::FluidSystems;
 use defaria_core::{
-    content::{BlockState, Content, Direction, ItemState},
+    content::{BlockState, Content, Direction, Feature, ItemState},
     script::{
         Caller, ScriptRuntime, ScriptsReloaded,
         hook::{
-            ON_BROKEN, ON_CATCH_UP, ON_NEIGHBOUR_CHANGED, ON_PLACED, ON_RANDOM_TICK,
-            ON_RECIPE_FINISHED, ON_SCHEDULED, ON_TICK, ON_USE,
+            ON_BROKEN, ON_CATCH_UP, ON_FELL, ON_HIT, ON_NEIGHBOUR_CHANGED, ON_PLACED,
+            ON_RANDOM_TICK, ON_RECIPE_FINISHED, ON_SCHEDULED, ON_TICK, ON_USE,
         },
     },
     world::{Chunk, ChunkCoord, ChunkMap, PropertiesUpdated, VoxelChanged},
@@ -156,6 +160,7 @@ impl HookSettings {
 pub struct BlockHooks {
     pub script: String,
     pub used: bool,
+    pub hit: bool,
     pub placed: bool,
     pub broken: bool,
     pub neighbour_changed: bool,
@@ -167,10 +172,19 @@ pub struct BlockHooks {
     pub catch_up: bool,
 }
 
+/// An item's script and which hooks it defines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ItemHooks {
+    script: String,
+    used: bool,
+    hit: bool,
+}
+
 impl BlockHooks {
     fn has(&self, hook: &str) -> bool {
         match hook {
             ON_USE => self.used,
+            ON_HIT => self.hit,
             ON_PLACED => self.placed,
             ON_BROKEN => self.broken,
             ON_NEIGHBOUR_CHANGED => self.neighbour_changed,
@@ -184,18 +198,21 @@ impl BlockHooks {
     }
 }
 
-/// Which blocks and items have scripts, and which hooks those define, so
+/// Which blocks, items and trees have scripts, and which hooks those define, so
 /// asking costs a lookup and a block without a hook costs nothing for it.
 /// Rebuilt when the scripts reload.
 #[derive(Resource, Debug)]
 pub struct ScriptIndex {
     /// By index into [`Content::blocks`].
     blocks: Vec<Option<BlockHooks>>,
-    /// By index into [`Content::items`]: the script, if it defines `on_use`.
-    items: Vec<Option<String>>,
+    /// By index into [`Content::items`].
+    items: Vec<Option<ItemHooks>>,
     /// Whether any block's script defines `on_random_tick`, so worlds
     /// with none skip looking for them.
     any_random_tick: bool,
+    /// The scripts of the trees whose scripts define `on_fell`, by the
+    /// trees' ids.
+    fells: BTreeMap<String, String>,
     /// Whether any block's script defines `on_tick`, likewise.
     any_tick: bool,
 }
@@ -211,6 +228,7 @@ impl FromWorld for ScriptIndex {
                 blocks: Vec::new(),
                 items: Vec::new(),
                 any_random_tick: false,
+                fells: BTreeMap::new(),
                 any_tick: false,
             },
         }
@@ -218,7 +236,7 @@ impl FromWorld for ScriptIndex {
 }
 
 impl ScriptIndex {
-    /// Indexes `content`'s scripted blocks and items, logging those whose
+    /// Indexes `content`'s scripted blocks, items and trees, logging those whose
     /// script isn't there or didn't load.
     pub fn new(content: &Content, runtime: &ScriptRuntime) -> Self {
         let check = |kind: &str, id: &str, script: &str| {
@@ -236,6 +254,7 @@ impl ScriptIndex {
                 check("block", &block.id, script).then(|| BlockHooks {
                     script: script.clone(),
                     used: runtime.has_hook(script, ON_USE),
+                    hit: runtime.has_hook(script, ON_HIT),
                     placed: runtime.has_hook(script, ON_PLACED),
                     broken: runtime.has_hook(script, ON_BROKEN),
                     neighbour_changed: runtime.has_hook(script, ON_NEIGHBOUR_CHANGED),
@@ -247,14 +266,25 @@ impl ScriptIndex {
                 })
             })
             .collect();
-        let items = content
+        let items: Vec<_> = content
             .items
             .iter()
             .map(|item| {
                 let script = item.script.as_ref()?;
-                (check("item", &item.id, script) && runtime.has_hook(script, ON_USE))
-                    .then(|| script.clone())
+                check("item", &item.id, script).then(|| ItemHooks {
+                    script: script.clone(),
+                    used: runtime.has_hook(script, ON_USE),
+                    hit: runtime.has_hook(script, ON_HIT),
+                })
             })
+            .collect();
+        let fells = (content.features.iter())
+            .filter_map(|(id, feature)| match feature {
+                Feature::Tree(tree) => Some((id, tree.script.as_ref()?)),
+                _ => None,
+            })
+            .filter(|(id, script)| check("tree", id, script) && runtime.has_hook(script, ON_FELL))
+            .map(|(id, script)| (id.clone(), script.clone()))
             .collect();
         let any_random_tick = blocks.iter().flatten().any(|hooks| hooks.random_tick);
         let any_tick = blocks.iter().flatten().any(|hooks| hooks.tick);
@@ -262,6 +292,7 @@ impl ScriptIndex {
             blocks,
             items,
             any_random_tick,
+            fells,
             any_tick,
         }
     }
@@ -288,6 +319,12 @@ impl ScriptIndex {
             .map(|hooks| hooks.script.as_str())
     }
 
+    /// Whether `state`'s block has a script that isn't there or didn't
+    /// load, so what hooks it defines isn't known.
+    fn script_failed(&self, content: &Content, state: BlockState) -> bool {
+        content.block_of(state).script.is_some() && self.block(content, state).is_none()
+    }
+
     /// Whether using `state` calls its script's `on_use`.
     pub fn is_usable(&self, content: &Content, state: BlockState) -> bool {
         self.block_hook(content, state, ON_USE).is_some()
@@ -300,12 +337,27 @@ impl ScriptIndex {
 
     /// `item`'s script, if it defines `on_use`.
     pub fn item_use(&self, content: &Content, item: ItemState) -> Option<&str> {
-        let index = content.item_state(item)?.item;
-        self.items.get(index)?.as_deref()
+        let hooks = self.item(content, item)?;
+        hooks.used.then_some(hooks.script.as_str())
+    }
+
+    /// `item`'s script, if it defines `on_hit`.
+    pub fn item_hit(&self, content: &Content, item: ItemState) -> Option<&str> {
+        let hooks = self.item(content, item)?;
+        hooks.hit.then_some(hooks.script.as_str())
+    }
+
+    /// The script of the tree `id`, if it defines `on_fell`.
+    pub fn tree_fell(&self, id: &str) -> Option<&str> {
+        self.fells.get(id).map(String::as_str)
+    }
+
+    fn item(&self, content: &Content, item: ItemState) -> Option<&ItemHooks> {
+        self.items.get(content.item_state(item)?.item)?.as_ref()
     }
 }
 
-fn rebuild_index(
+pub(super) fn rebuild_index(
     // Left out in apps with scripts but no content, such as reloading's
     // tests: there's nothing to index.
     content: Option<Res<Content>>,
@@ -540,8 +592,9 @@ fn run_block_hooks(
 }
 
 /// Calls one block hook, if the block there (or, for `on_broken`, the one
-/// that was) still defines it. `false` if it has to wait: the block's
-/// block entity, with its `data`, isn't there yet.
+/// that was) still defines it, and the player who used it, if one did, is
+/// still playing. `false` if it has to wait: the block's block entity, with
+/// its `data`, isn't there yet.
 pub(super) fn run_block_hook(
     world: &mut ScriptWorld,
     runtime: &mut ScriptRuntime,
@@ -567,12 +620,29 @@ pub(super) fn run_block_hook(
     {
         return false;
     }
-    // A scheduled tick runs once, and only while it's still the voxel's:
-    // not if the voxel became another block or asked for another since.
-    if let Hook::Scheduled { due, .. } = hook
-        && !world.take_scheduled(pos, due)
+    // A script couldn't act on a player who's left since: that's an error,
+    // which would disable the block for everyone.
+    if let Hook::Used {
+        player: Some(player),
+        ..
+    } = hook
+        && world.players.has_left(&player)
     {
         return true;
+    }
+    let caller = Caller::Block(pos);
+    // A scheduled tick runs once, and only while it's still the voxel's:
+    // not if the voxel became another block or asked for another since. One
+    // that can't run now is left for when the scripts reload.
+    let mut tick = None;
+    if let Hook::Scheduled { due, .. } = hook {
+        if runtime.is_disabled(caller) || index.script_failed(&world.content, state) {
+            return true;
+        }
+        tick = world.take_scheduled(pos, due);
+        if tick.is_none() {
+            return true;
+        }
     }
     let Some(script) = script else {
         return true;
@@ -581,9 +651,8 @@ pub(super) fn run_block_hook(
     // block that's there now.
     let machine = name != ON_BROKEN && world.content.machine(state).is_some();
     let block = |lua: &Lua| handle(lua, pos, machine);
-    let caller = Caller::Block(pos);
     // Errors are logged, and disable the caller, in the runtime.
-    let _ = match hook {
+    let result = match hook {
         Hook::Used { player, .. } => {
             world.call::<_, ()>(runtime, caller, script, name, Some(pos), |lua, _| {
                 let player = player.map(|p| player_table(lua, &p)).transpose()?;
@@ -591,9 +660,14 @@ pub(super) fn run_block_hook(
             })
         }
         Hook::Broken { before, .. } => {
-            world.call::<_, ()>(runtime, caller, script, name, Some(pos), |lua, content| {
-                Ok((block(lua)?, state_info(lua, content, before)?))
-            })
+            let caller = Caller::Gone(pos);
+            let result =
+                world.call::<_, ()>(runtime, caller, script, name, Some(pos), |lua, content| {
+                    Ok((block(lua)?, state_info(lua, content, before)?))
+                });
+            // The next block broken there is another.
+            runtime.enable(caller);
+            result
         }
         Hook::NeighbourChanged { face, .. } => {
             world.call::<_, ()>(runtime, caller, script, name, Some(pos), |lua, _| {
@@ -606,6 +680,11 @@ pub(super) fn run_block_hook(
             })
         }
     };
+    if let Some(tick) = tick
+        && result.is_err()
+    {
+        world.put_back_scheduled(pos, tick);
+    }
     true
 }
 
@@ -623,11 +702,13 @@ pub(super) fn state_info(
         "state",
         defaria_core::script::api::state_table(lua, &info.values)?,
     )?;
+    table.raw_set("tool", defaria_core::script::api::tool_table(lua, info)?)?;
     Ok(table)
 }
 
 /// Calls the `on_use` of the items used, and uses one up (in survival)
-/// for each that returns `true`.
+/// for each that returns `true`. A use whose player has none by then does
+/// nothing: they left, or an earlier use took the last.
 pub(super) fn run_item_hooks(
     mut uses: MessageReader<ItemUsed>,
     mut runtime: ResMut<ScriptRuntime>,
@@ -641,6 +722,9 @@ pub(super) fn run_item_hooks(
         let Some(kind) = world.content.item_state(used.item).map(|info| info.item) else {
             continue;
         };
+        if !world.players.has_one(used.player, used.item) {
+            continue;
+        }
         let origin = used.view.target.map(|(pos, _)| pos);
         // A unique item's copy (the latest) has its `data` in its table,
         // kept when the hook returns, as a block's is.

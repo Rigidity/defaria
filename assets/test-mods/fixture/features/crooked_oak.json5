@@ -1,0 +1,10 @@
+// An oak whose every block a script says, each different. Felled and
+// decaying as other oaks are.
+{
+  type: "tree",
+  log: { block: "log", properties: { wood: "oak", axis: "y" } },
+  leaves: { block: "leaves", properties: { wood: "oak" } },
+  felling: { tool: "axe", cost: 0.1 },
+  leaf_decay: 60,
+  forms: [{ script: "crooked_oak" }],
+}

@@ -4,6 +4,8 @@
   tags: ["rock"],
   palette: ["#4e3632", "#74524a", "#946c60", "#b08a7a"],
   hardness: 1.8,
+  // What's made of it needs a pickaxe.
+  tool: { kind: "pickaxe" },
   weight: 2,
   sounds: { all: "stone" },
 }

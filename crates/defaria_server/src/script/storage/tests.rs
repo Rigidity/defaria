@@ -35,7 +35,7 @@ fn storage_round_trips_through_its_file() {
             ("nested".to_string(), Value::Table(Table::new())),
         ]),
     )]);
-    write(&folder, &mods).unwrap();
+    write(&WorldFiles::at_once(), &folder, &mods);
     assert_eq!(read(&folder), Ok(mods));
     std::fs::write(
         folder.join(STORAGE_FILE),
@@ -198,10 +198,12 @@ fn storage_is_read_with_the_world_and_saved_when_it_changes() {
         "test".to_string(),
         Table::from([("stage".to_string(), Value::Int(3))]),
     )]);
-    write(&folder, &mods).unwrap();
+    let files = WorldFiles::at_once();
+    write(&files, &folder, &mods);
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
         .insert_resource(defaria_core::save::WorldFolder(folder.clone()))
+        .insert_resource(files)
         .init_resource::<ChunksSaving>();
     plugin(&mut app);
     app.update();

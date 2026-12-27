@@ -196,21 +196,13 @@ impl LightTable {
         }
     }
 
-    /// The levels light that isn't a block's own (a light in a player's
-    /// hand) loses stepping from `from` into its neighbour `to`, toward
-    /// `DIRECTIONS[direction]`: a level a block, and what part-full fluid
-    /// in `from` and the filters of `to` take off, as for block light
-    /// ([`LightTable::offered`] and [`LightTable::passing`]); `None`
-    /// through a side either covers, which only a block's own light gets
-    /// out of.
-    pub fn step_cost(&self, from: Lit, to: Lit, direction: usize) -> Option<u8> {
-        if self.closed(from, direction) || self.closed(to, opposite(direction)) {
-            return None;
+    /// What `voxel` does to light crossing it that isn't a block's own.
+    pub fn crossing(&self, voxel: Lit) -> Crossing {
+        Crossing {
+            closed: self.closed_bits(voxel.block) | self.closed_bits(voxel.fluid),
+            into: u8::MAX - self.entering(voxel, u8::MAX),
+            out: self.part_full_dim(voxel),
         }
-        // From the brightest a u8 holds, so nothing clamps: what's left is
-        // what the steps took off.
-        let reached = self.entering(to, self.spreading(from, u8::MAX).saturating_sub(1));
-        Some(u8::MAX - reached)
     }
 
     /// The `channel` light `voxel` gives off: its block's or its fluid's,
@@ -222,6 +214,34 @@ impl LightTable {
                 .map_or(0, |light| light.get(channel))
         };
         emits(voxel.block).max(emits(voxel.fluid))
+    }
+}
+
+/// What a voxel does to light that isn't a block's own (a light in a
+/// player's hand) as it crosses it, worked out once for a spread that
+/// looks at the voxel from every side ([`LightTable::crossing`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Crossing {
+    /// The sides light can't pass, as [`LightTable::closed`] bits.
+    closed: u8,
+    /// The levels its filters take off light coming in.
+    into: u8,
+    /// The levels part-full fluid in it takes off the light it passes on
+    /// ([`LightTable::part_full_dim`]).
+    pub out: u8,
+}
+
+impl Crossing {
+    /// The levels light loses stepping from this voxel into its neighbour
+    /// `to`, toward `DIRECTIONS[direction]`, as for block light
+    /// ([`LightTable::offered`] and [`LightTable::passing`]): a level a
+    /// block, and what part-full fluid in this one and the filters of `to`
+    /// take off. `None` through a side either covers, which only a block's
+    /// own light gets out of.
+    pub fn step(self, to: Crossing, direction: usize) -> Option<u8> {
+        let covered =
+            self.closed & 1 << direction != 0 || to.closed & 1 << opposite(direction) != 0;
+        (!covered).then(|| 1u8.saturating_add(self.out).saturating_add(to.into))
     }
 }
 
@@ -327,7 +347,7 @@ mod tests {
                 for direction in 0..DIRECTIONS.len() {
                     let next = table.offered(from, MAX_LIGHT, red, direction);
                     let block_light = table.passing(from, to, direction, red, next);
-                    match table.step_cost(from, to, direction) {
+                    match table.crossing(from).step(table.crossing(to), direction) {
                         Some(cost) => assert_eq!(
                             MAX_LIGHT.saturating_sub(cost),
                             block_light,
@@ -342,8 +362,9 @@ mod tests {
         // through it, but light comes into it from the side.
         let slab = voxel(block_with("slab(stone)", &[("half", "bottom")]));
         let air = voxel(BlockState::AIR);
-        assert_eq!(table.step_cost(slab, air, DOWN), None);
-        assert_eq!(table.step_cost(air, slab, DOWN), Some(1));
-        assert_eq!(table.step_cost(air, slab, 0), Some(1));
+        let [slab, air] = [slab, air].map(|voxel| table.crossing(voxel));
+        assert_eq!(slab.step(air, DOWN), None);
+        assert_eq!(air.step(slab, DOWN), Some(1));
+        assert_eq!(air.step(slab, 0), Some(1));
     }
 }

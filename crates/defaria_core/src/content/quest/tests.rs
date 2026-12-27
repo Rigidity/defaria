@@ -22,6 +22,7 @@ fn the_fixture_quests_load() {
             "fixture:descend",
             "fixture:gather",
             "fixture:machines",
+            "fixture:prospect",
             "fixture:tools",
             "fixture:waystone"
         ]
@@ -44,6 +45,22 @@ fn the_fixture_quests_load() {
     assert_eq!(
         content.quest("fixture:machines").unwrap().goals[1].text,
         "Go to 0 64 0"
+    );
+    let prospect = content.quest("fixture:prospect").unwrap();
+    let goals: Vec<(&str, u32)> = (prospect.goals.iter())
+        .map(|goal| (goal.text.as_str(), goal.count))
+        .collect();
+    assert_eq!(
+        goals,
+        [
+            ("Mine 3 ores", 3),
+            ("Find The Plaque", 1),
+            ("Survey the land", 5)
+        ]
+    );
+    assert_eq!(
+        prospect.goals[1].kind,
+        GoalKind::Clue("fixture:plaque".into())
     );
 }
 
@@ -104,7 +121,7 @@ fn bad_quests_are_reported_and_left_out() {
         ),
         (
             r#"{ title: "X", goals: [{}] }"#,
-            "`goals` 1: give exactly one of `have`, `make`, `place`, `reach` and `script`",
+            "`goals` 1: give exactly one of `have`, `make`, `place`, `mine`, `reach`, `clue` and `script`",
         ),
         (
             r#"{ title: "X", goals: [{ have: "fixture:glass", place: "fixture:glass" }] }"#,
@@ -135,8 +152,20 @@ fn bad_quests_are_reported_and_left_out() {
             "`goals` 2: there's already a script goal `a`",
         ),
         (
-            r#"{ title: "X", goals: [{ script: "a", text: "A", count: 2 }] }"#,
-            "`goals` 1: `count` is only for `have`, `make` and `place`",
+            r#"{ title: "X", goals: [{ clue: "fixture:plaque", count: 2 }] }"#,
+            "`goals` 1: `count` is only for `have`, `make`, `place`, `mine` and `script`",
+        ),
+        (
+            r#"{ title: "X", goals: [{ reach: { below: 0 }, count: 2 }] }"#,
+            "`goals` 1: `count` is only for",
+        ),
+        (
+            r#"{ title: "X", goals: [{ clue: "plaque" }] }"#,
+            "`goals` 1: `clue`: no clue `test:plaque`",
+        ),
+        (
+            r#"{ title: "X", goals: [{ mine: "nothing" }] }"#,
+            "`goals` 1: the matcher: ",
         ),
         (
             r#"{ title: "X", goals: [{ reach: {} }] }"#,

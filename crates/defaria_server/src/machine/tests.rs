@@ -188,8 +188,8 @@ fn machines_keep_what_they_hold_through_a_restart() {
     assert_eq!(
         slots.group("input").unwrap().slots,
         [
-            Some(ItemStack::new(stone, 64)),
-            Some(ItemStack::new(stone, 6))
+            Some(ItemStack::new(stone, 50)),
+            Some(ItemStack::new(stone, 20))
         ]
     );
     assert_eq!(
@@ -343,26 +343,27 @@ fn networks_list_their_machine_ports() {
     assert_eq!(part::<Ports>(&app, POS).unwrap().0[0].network, None);
 }
 
-/// How many frames rebuilt the machine ports index.
+/// How many frames changed the machine ports index.
 #[derive(Resource, Default)]
-struct Rebuilds(u32);
+struct IndexChanges(u32);
 
-/// The machine ports index is rebuilt when the networks or the machines
-/// change, not for every voxel that does.
+/// The machine ports index is marked changed when a network's ports are,
+/// not for every voxel, or conduit, that changes: item networks look for
+/// something to do again whenever it is.
 #[test]
-fn the_port_index_is_rebuilt_only_when_what_it_reads_changes() {
+fn the_port_index_changes_only_when_the_ports_do() {
     let mut app = app(None);
-    app.init_resource::<Rebuilds>().add_systems(
+    app.init_resource::<IndexChanges>().add_systems(
         Update,
-        (|index: Res<MachinePorts>, mut rebuilds: ResMut<Rebuilds>| {
-            rebuilds.0 += index.is_changed() as u32;
+        (|index: Res<MachinePorts>, mut changes: ResMut<IndexChanges>| {
+            changes.0 += index.is_changed() as u32;
         })
         .after(super::ports::index_ports),
     );
-    let rebuilds = |app: &App| app.world().resource::<Rebuilds>().0;
+    let changes = |app: &App| app.world().resource::<IndexChanges>().0;
     set(&mut app, POS, oven("north"));
     set(&mut app, POS + IVec3::Z, state("fixture:wire", &[]));
-    let before = rebuilds(&app);
+    let before = changes(&app);
     set(
         &mut app,
         POS + IVec3::new(4, 0, 0),
@@ -373,10 +374,12 @@ fn the_port_index_is_rebuilt_only_when_what_it_reads_changes() {
         POS + IVec3::new(0, 1, 0),
         state("fixture:stone", &[]),
     );
-    assert_eq!(rebuilds(&app), before);
-    // A second wire joins the network: rebuilt.
+    // A second wire, which joins the network to nothing more.
     set(&mut app, POS + IVec3::Z * 2, state("fixture:wire", &[]));
-    assert!(rebuilds(&app) > before);
+    assert_eq!(changes(&app), before);
+    // The wire at the machine goes, and its port with it.
+    set(&mut app, POS + IVec3::Z, BlockState::AIR);
+    assert!(changes(&app) > before);
 }
 
 #[test]
@@ -432,6 +435,50 @@ fn tanks_hold_one_fluid_they_accept() {
     assert_eq!(tank.fill("fixture:lava", 10), 10, "empty, it takes lava");
 }
 
+/// A group's slots hold as many as its `size`, a unique item still one to
+/// a slot; and a machine saved with more in a slot than it now takes keeps
+/// it all, taking no more until there's room.
+#[test]
+fn a_groups_size_is_what_its_slots_hold() {
+    let bin = |size: u32| {
+        test_content(&[(
+            "blocks/bin.json5",
+            &format!(
+                r#"{{ model: "fixture:cube", textures: {{ all: "fixture:machine_side" }},
+                     machine: {{ slots: {{ items: {{ count: 2, size: {size} }} }} }} }}"#
+            ),
+        )])
+    };
+    let content = bin(1000);
+    let state = content.default_state("test:bin").unwrap();
+    let item = |id: &str| content.default_item(id).unwrap();
+    let (stone, pickaxe) = (item("fixture:stone"), item("fixture:pickaxe"));
+    let mut slots = Slots::new(state, &content).unwrap();
+    let group = &mut slots.0[0];
+    assert_eq!(group.room_for(&content, &ItemStack::one(stone)), 1000);
+    assert_eq!(group.room_for(&content, &ItemStack::one(pickaxe)), 2);
+    assert_eq!(group.insert(&content, ItemStack::new(stone, 700)), None);
+    let counts = |slots: &Slots| -> Vec<u32> {
+        (slots.0[0].slots.iter().flatten())
+            .map(|stack| stack.count)
+            .collect()
+    };
+    assert_eq!(counts(&slots), [500, 200]);
+
+    let saved = slots.save(&content);
+    let small = bin(20);
+    let state = small.default_state("test:bin").unwrap();
+    let mut slots = Slots::load(&saved, Slots::VERSION, state, &small).unwrap();
+    assert_eq!(counts(&slots), [500, 200]);
+    let one = ItemStack::one(stone);
+    assert_eq!(slots.0[0].room_for(&small, &one), 0);
+    assert_eq!(slots.0[0].insert(&small, one.clone()), Some(one.clone()));
+    slots.0[0].take(1, 191);
+    assert_eq!(slots.0[0].room_for(&small, &one), 1);
+    assert_eq!(slots.0[0].insert(&small, one), None);
+    assert_eq!(counts(&slots), [500, 10]);
+}
+
 #[test]
 fn slots_hold_items_without_losing_any() {
     let content = content();
@@ -441,12 +488,10 @@ fn slots_hold_items_without_losing_any() {
     let mut group = SlotGroup {
         name: "g".into(),
         slots: vec![None; 3],
+        size: SLOT_SIZE,
     };
-    assert_eq!(
-        group.room_for(content, &ItemStack::one(stone)),
-        3 * SLOT_SIZE
-    );
-    assert_eq!(group.insert(content, ItemStack::new(stone, 100)), None);
+    assert_eq!(group.room_for(content, &ItemStack::one(stone)), 3 * 50);
+    assert_eq!(group.insert(content, ItemStack::new(stone, 72)), None);
     assert_eq!(
         group.insert(content, ItemStack::new(dirt, 50)),
         None,
@@ -457,7 +502,7 @@ fn slots_hold_items_without_losing_any() {
         group.insert(content, ItemStack::new(stone, 40)),
         Some(ItemStack::new(stone, 12))
     );
-    assert_eq!(group.total(), 128 + 50);
+    assert_eq!(group.total(), 100 + 50);
     assert_eq!(
         group.insert(content, ItemStack::one(pickaxe)),
         Some(ItemStack::one(pickaxe))
@@ -495,7 +540,7 @@ fn parts_round_trip_through_their_saved_form() {
     tanks.0[0].fill("fixture:water", 12);
     let saved = tanks.save(content);
     assert_eq!(Tanks::load(&saved, 1, state, content), Some(tanks));
-    // A slot with an item that's gone comes back empty.
+    // A slot with an item that's gone keeps it.
     let saved = Value::Table(
         [(
             "input".to_string(),
@@ -510,7 +555,12 @@ fn parts_round_trip_through_their_saved_form() {
         .into(),
     );
     let loaded = Slots::load(&saved, Slots::VERSION, state, content).unwrap();
-    assert_eq!(loaded.total(), 0);
+    let input = loaded.group("input").unwrap().slots[0].as_ref().unwrap();
+    assert_eq!(
+        (input.item, input.count),
+        (defaria_core::content::ItemState::MISSING, 4)
+    );
+    assert_eq!(input.data.missing.as_deref(), Some("fixture:nothing"));
     // Ports and the active flag aren't saved, but worked out again.
     const { assert!(!<Ports as BlockEntityPart>::SAVED) };
     const { assert!(!<MachineActive as BlockEntityPart>::SAVED) };
@@ -547,8 +597,37 @@ fn a_broken_machine_spills_its_items() {
     assert_eq!(
         dropped,
         [
-            (ItemStack::new(stone, 6), POS),
-            (ItemStack::new(stone, 64), POS)
+            (ItemStack::new(stone, 20), POS),
+            (ItemStack::new(stone, 50), POS)
         ]
     );
+}
+
+#[test]
+fn heavy_items_fit_alone_and_old_stacks_can_only_shrink() {
+    let content = test_content(&[(
+        "items/boulder.json5",
+        r#"{name:"Boulder",texture:"fixture:glass",weight:101}"#,
+    )]);
+    let state = content.default_state("fixture:crate").unwrap();
+    let mut slots = Slots::new(state, &content).unwrap();
+    let group = &mut slots.0[0];
+    let stone = content.default_item("fixture:stone").unwrap();
+    let light = content.default_item("fixture:planks").unwrap();
+    let boulder = content.default_item("test:boulder").unwrap();
+    assert_eq!(group.slot_size(&content, &ItemStack::one(light)), 100);
+    assert_eq!(group.slot_size(&content, &ItemStack::one(boulder)), 1);
+    assert_eq!(group.insert(&content, ItemStack::new(boulder, 2)), None);
+    assert_eq!(group.slots[1], Some(ItemStack::one(boulder)));
+    group.slots.fill(Some(ItemStack::new(stone, 64)));
+    let saved = slots.save(&content);
+    let mut loaded = Slots::load(&saved, Slots::VERSION, state, &content).unwrap();
+    assert_eq!(loaded, slots);
+    let group = &mut loaded.0[0];
+    let one = ItemStack::one(stone);
+    assert_eq!(group.insert(&content, one.clone()), Some(one.clone()));
+    assert_eq!(group.take(0, 15), Some(ItemStack::new(stone, 15)));
+    assert_eq!(group.room_for(&content, &one), 1);
+    assert_eq!(group.insert(&content, one), None);
+    assert_eq!(group.slots[0], Some(ItemStack::new(stone, 50)));
 }

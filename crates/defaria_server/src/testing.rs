@@ -15,14 +15,14 @@ use std::{
 use bevy::{app::Plugins, prelude::*};
 use defaria_core::{
     content::Content,
-    save::WorldFolder,
+    save::{WorldFiles, WorldFolder},
     streaming::{SETTLE_TIMEOUT_FRAMES, StreamingSettings, StreamingStatus},
     world::WorldPlugin,
 };
 
 use crate::{
     light::LightPlugin,
-    streaming::{ChunkLoader, StreamingPlugin},
+    streaming::{ChunkLoader, StreamingPlugin, is_saving},
     worldgen::testing::spawn_patch,
 };
 
@@ -38,6 +38,8 @@ pub fn world_app(content: Content) -> WorldApp {
     app.add_plugins((MinimalPlugins, TransformPlugin, AssetPlugin::default()))
         .insert_resource(content)
         .add_plugins((WorldPlugin, LightPlugin, StreamingPlugin))
+        // Read back by the tests as soon as they're saved.
+        .insert_resource(WorldFiles::at_once())
         .insert_resource(StreamingSettings {
             radius: 2,
             above: 1,
@@ -136,6 +138,16 @@ pub fn settle(app: &mut App) {
         std::thread::sleep(Duration::from_millis(1));
     }
     panic!("never settled");
+}
+
+/// Steps the app until what it was asked to save is written.
+pub fn finish_saving(app: &mut App) {
+    let start = std::time::Instant::now();
+    while is_saving(app.world()) {
+        assert!(start.elapsed().as_secs() < 60, "never saved");
+        std::thread::sleep(Duration::from_millis(1));
+        app.update();
+    }
 }
 
 /// Moves the app's only drawn [`ChunkLoader`] (the one [`world_app`]

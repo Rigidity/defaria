@@ -273,66 +273,74 @@ fn item_variants_work_on_block_items_and_report_mistakes() {
     assert!(content.item("test:tool").is_none());
 }
 
-/// A tool's speed and level are its stats, worked out per state; a block
-/// names the tool it wants. Mistakes are reported.
+/// A tool's damage, level and durability are its stats, worked out per
+/// state; it may be of several kinds. Mistakes are reported.
 #[test]
-fn tools_and_the_blocks_they_suit() {
+fn tools() {
     let content = content(&[
         (
             "items/pick.json5",
-            r#"{ texture: "a", tool: { kind: "pickaxe", speed: 3, level: 2 } }"#,
+            r#"{ texture: "a", unique: true, tool: { kind: "pickaxe", damage: 3, level: 2, interval: 0.4,
+                 durability: 100, wear: 0.5 } }"#,
         ),
         (
-            "items/stub.json5",
-            r#"{ texture: "a", tool: { kind: "pickaxe", speed: 1.5 } }"#,
-        ),
-        (
-            "blocks/rock.json5",
-            r#"{ model: "quad", textures: { all: "a" }, tool: { kind: "pickaxe", level: 1 } }"#,
+            "items/multi.json5",
+            r#"{ texture: "a", tool: { kind: ["pickaxe", "shovel"], damage: 1.5 } }"#,
         ),
     ]);
     assert!(content.errors.is_empty(), "{}", errors(&content));
-    let pick = content
-        .tool(content.default_item("test:pick").unwrap())
-        .unwrap();
-    assert_eq!((pick.kind, pick.speed, pick.level), ("pickaxe", 3.0, 2.0));
-    let stub = content
-        .tool(content.default_item("test:stub").unwrap())
-        .unwrap();
-    assert_eq!(stub.level, 0.0, "the default");
-    let rock = content.block("test:rock").unwrap().tool.clone().unwrap();
-    assert_eq!((rock.kind.as_str(), rock.level), ("pickaxe", Some(1.0)));
+    let tool = |id| content.tool(content.default_item(id).unwrap()).unwrap();
+    let pick = tool("test:pick");
+    assert!(pick.is("pickaxe") && !pick.is("shovel"));
+    assert_eq!((pick.damage, pick.level, pick.interval), (3.0, 2.0, 0.4));
+    let each = crate::durability::WEAR_PER_USE;
+    assert_eq!((pick.durability, pick.wear), (Some(100 * each), each / 2));
+    let multi = tool("test:multi");
+    assert!(multi.is("pickaxe") && multi.is("shovel") && !multi.is("axe"));
+    // The defaults: it hits as often as a bare hand.
+    let hand = content.player_rules().hand.interval;
+    assert_eq!((multi.level, multi.interval), (0.0, hand));
+    assert_eq!((multi.durability, multi.wear), (None, each));
 
-    for (file, text, error) in [
+    for (tool, error) in [
         (
-            "items/bad.json5",
-            r#"{ texture: "a", tool: { kind: "pickaxe", speed: 0 } }"#,
-            "`tool.speed` must be more than 0, not 0",
+            r#"kind: "pickaxe", damage: 0"#,
+            "`tool.damage` must be more than 0, not 0",
         ),
         (
-            "items/bad.json5",
-            r#"{ texture: "a", stats: { tool_speed: 2 }, tool: { kind: "pickaxe", speed: 1 } }"#,
-            "`stats.tool_speed` is the tool's: set it in `tool`",
+            r#"kind: "hand", damage: 1"#,
+            "`tool.kind` can't be `hand` here: leave out `tool`",
+        ),
+        (r#"kind: [], damage: 1"#, "`tool.kind` lists no kinds"),
+        (
+            r#"kind: "pickaxe", damage: 1, interval: 0"#,
+            "`tool.interval` must be 0.05 to 5 seconds, not 0",
         ),
         (
-            "items/bad.json5",
-            r#"{ texture: "a", properties: { head: { materials: ["grey"] } },
-                 tool: { kind: "pickaxe", speed: { materials: { head: 1 } } } }"#,
-            "`tool.speed` averages stat `tool_speed`, which no material has",
+            r#"kind: "pickaxe", damage: 1, wear: -1"#,
+            "`tool.wear` must be a number of at least 0, not -1",
         ),
         (
-            "blocks/bad.json5",
-            r#"{ model: "quad", textures: { all: "a" }, tool: { kind: "pickaxe", level: -1 } }"#,
-            "`tool.level` must be 0 or more, not -1",
+            r#"kind: "pickaxe", damage: { materials: { head: 1 } }"#,
+            "`tool.damage` averages stat `tool_damage`, which no material has",
         ),
     ] {
-        let bad = crate::content::test_mod(&[(file, text)]);
+        let text = format!(
+            r#"{{ texture: "a", properties: {{ head: {{ materials: ["grey"] }} }}, tool: {{ {tool} }} }}"#
+        );
+        let bad = crate::content::test_mod(&[("items/bad.json5", &text)]);
         assert!(
             bad.errors.iter().any(|e| e.ends_with(error)),
             "{text}: {}",
             errors(&bad)
         );
     }
+    let bad = crate::content::test_mod(&[(
+        "items/bad.json5",
+        r#"{ texture: "a", stats: { tool_damage: 2 }, tool: { kind: "pickaxe", damage: 1 } }"#,
+    )]);
+    let error = "`stats.tool_damage` is the tool's: set it in `tool`";
+    assert!(errors(&bad).contains(error), "{}", errors(&bad));
 }
 
 /// Properties have display names (their `name`, or their own in title
@@ -461,4 +469,107 @@ fn only_unique_items_have_data() {
         "{:?}",
         journal.data
     );
+}
+
+/// An item's `bar` shows a number its `data` starts with, called what the
+/// number is unless it says.
+#[test]
+fn an_items_bar_is_for_a_number_in_its_data() {
+    let with = |item: &str| {
+        content(&[(
+            "items/lamp.json5",
+            &format!(
+                r#"{{ texture: "a", unique: true, data: {{ charge_left: 2.5, on: true }}, {item} }}"#
+            ),
+        )])
+    };
+    let lamp = with(r##"bar: { data: "charge_left", max: 5, color: "#ffffff" }"##);
+    assert!(lamp.errors.is_empty(), "{}", errors(&lamp));
+    let bar = lamp.item("test:lamp").unwrap().bar.as_ref().unwrap();
+    assert_eq!(
+        (&*bar.data, &*bar.name, bar.max),
+        ("charge_left", "Charge left", 5.0)
+    );
+    let lamp = with(r##"bar: { data: "charge_left", name: "Power", max: 5, color: "#ffffff" }"##);
+    let bar = lamp.item("test:lamp").unwrap().bar.as_ref().unwrap();
+    assert_eq!(bar.name, "Power");
+
+    for (bar, error) in [
+        (
+            r##"{ data: "power", max: 5, color: "#ffffff" }"##,
+            "`bar.data`: there's no `power` in the item's `data`",
+        ),
+        (
+            r##"{ data: "on", max: 5, color: "#ffffff" }"##,
+            "`bar.data`: `on` in `data` isn't a number",
+        ),
+        (
+            r##"{ data: "charge_left", max: 0, color: "#ffffff" }"##,
+            "`bar.max` must be more than 0, not 0",
+        ),
+        (
+            r#"{ data: "charge_left", max: 5, color: "red" }"#,
+            "`bar.color`: `red` isn't a hex color",
+        ),
+    ] {
+        let bad = with(&format!("bar: {bar}"));
+        let all = errors(&bad);
+        assert!(all.contains(error), "{bar}: {all}");
+        assert!(bad.item("test:lamp").is_none());
+    }
+}
+
+/// An item says whether its icon is turned over in hand, a block's own
+/// item too; left out, it isn't.
+#[test]
+fn items_say_whether_theyre_turned_over_in_hand() {
+    let content = content(&[
+        ("items/axe.json5", r#"{ texture: "a", flip_in_hand: true }"#),
+        ("items/pick.json5", r#"{ texture: "a" }"#),
+        (
+            "blocks/sign.json5",
+            r#"{ model: "quad", textures: { all: "a" } }"#,
+        ),
+        (
+            "items/sign.json5",
+            r#"{ texture: "b", flip_in_hand: true }"#,
+        ),
+    ]);
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    let flipped =
+        ["axe", "pick", "sign"].map(|id| content.item(&format!("test:{id}")).unwrap().flip_in_hand);
+    assert_eq!(flipped, [true, false, true]);
+}
+
+/// What places a block stands upright in hand, and other items don't,
+/// unless their files say otherwise.
+#[test]
+fn items_say_whether_they_stand_upright_in_hand() {
+    let content = content(&[
+        ("items/pick.json5", r#"{ texture: "a" }"#),
+        (
+            "items/bucket.json5",
+            r#"{ texture: "a", upright_in_hand: true }"#,
+        ),
+        (
+            "blocks/torch.json5",
+            r#"{ model: "quad", textures: { all: "a" } }"#,
+        ),
+        ("items/torch.json5", r#"{ texture: "b" }"#),
+        (
+            "blocks/lever.json5",
+            r#"{ model: "quad", textures: { all: "a" } }"#,
+        ),
+        (
+            "items/lever.json5",
+            r#"{ texture: "b", upright_in_hand: false }"#,
+        ),
+        ("items/seeds.json5", r#"{ texture: "b", block: "torch" }"#),
+    ]);
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    let upright = ["pick", "bucket", "torch", "lever", "seeds"].map(|id| {
+        let item = content.item(&format!("test:{id}")).unwrap();
+        item.upright_in_hand
+    });
+    assert_eq!(upright, [false, true, true, false, true]);
 }

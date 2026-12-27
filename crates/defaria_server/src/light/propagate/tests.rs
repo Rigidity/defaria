@@ -1733,7 +1733,7 @@ fn random_edits_above_whats_loaded_under_the_surface_tracker_keep_the_light_righ
     let size = IVec3::new(2, 3, 2);
     let all = coords(size);
     let table = TestWorld::table();
-    for seed in 1..10u64 {
+    for seed in 1..20u64 {
         let mut rng = Rng((seed * 0x9E37_79B9) | 1);
         let fill = random_block(seed);
         let store = Arc::new(WorldStore::new(None, fixture()));
@@ -1790,10 +1790,17 @@ fn random_edits_above_whats_loaded_under_the_surface_tracker_keep_the_light_righ
                     moved(&world, &mut queue, change.into_iter().collect());
                 }
             }
-            if rng.below(2) == 0 {
-                continue;
-            }
-            world.run(&mut queue);
+            // Often the light has done only some of its work, or none, by the
+            // next change.
+            match rng.below(4) {
+                0 => continue,
+                1 => {
+                    let budget = [1, 50, 500, 5000][rng.below(4) as usize];
+                    world.run_some(&mut queue, budget, &[]);
+                    continue;
+                }
+                _ => world.run(&mut queue),
+            };
             let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 world.assert_matches_reference()
             }));
@@ -1846,4 +1853,151 @@ fn the_outside_sky_changing_comes_and_goes_from_above() {
         );
         world.assert_matches_reference();
     }
+}
+
+/// Chunks as bright as each other where they meet, as under open sky or in
+/// rock, have nothing to spread across their borders, so joining one to the
+/// others queues no work. A lamp by the border queues its own chunk's, and
+/// nothing in the dimmer one beside it.
+#[test]
+fn only_a_brighter_side_spreads_across_a_border() {
+    let (mut world, mut queue) = (TestWorld::open(), LightQueue::default());
+    for coord in coords(IVec3::new(3, 2, 3)) {
+        world.load_lit(&mut queue, coord, |_| BlockState::AIR);
+        assert!(queue.is_empty(), "{coord}");
+    }
+    let (mut rock, mut unlit) = (TestWorld::with_sky(SkyFrom(2)), LightQueue::default());
+    for coord in coords(IVec3::new(2, 2, 2)) {
+        rock.load_lit(&mut unlit, coord, |_| block("stone"));
+        assert!(unlit.is_empty(), "{coord}");
+    }
+    world.load_lit(&mut queue, IVec3::new(3, 1, 0), |pos| {
+        if pos == IVec3::new(49, 20, 4) {
+            block("lamp")
+        } else {
+            BlockState::AIR
+        }
+    });
+    let busy: Vec<IVec3> = queue.busy().into_iter().collect();
+    assert_eq!(busy, [IVec3::new(3, 1, 0)]);
+    world.run(&mut queue);
+    world.assert_matches_reference();
+}
+
+/// How long joining chunks lit alone to the world takes on the main
+/// thread, and taking them away again, a chunk: queueing their light, and
+/// spreading it. And how many voxels loading queues, which doesn't depend
+/// on how busy the machine is. Run it by name, with `--ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn measure_loading_and_unloading() {
+    use std::time::{Duration, Instant};
+    let table = TestWorld::table();
+    let size = IVec3::new(8, 4, 8);
+    let caves = random_block(7);
+    // With the lowest chunk the sky shines into the top of, as the surface
+    // tracker has it.
+    let fills: [(&str, i32, &dyn Fn(IVec3) -> BlockState); 4] = [
+        ("open sky", 0, &|_| BlockState::AIR),
+        ("rock", 4, &|_| block("stone")),
+        ("ground in the middle", 2, &|pos| flat(pos - IVec3::Y * 32)),
+        ("caves and lamps", 3, &caves),
+    ];
+    for (name, lowest, fill) in fills {
+        let sky: Arc<dyn OutsideSky> = Arc::new(SkyFrom(lowest));
+        let chunks: Vec<(IVec3, Chunk, ChunkLight)> = coords(size)
+            .into_iter()
+            .map(|coord| {
+                let mut chunk = Chunk::default();
+                for index in 0..CHUNK_VOLUME {
+                    let local = Chunk::position_of(index);
+                    chunk.put(local, fill(coord * CHUNK_SIZE as i32 + local));
+                }
+                let light = light_alone(&[(coord, &chunk)], &table, &*sky).remove(0);
+                (coord, chunk, light)
+            })
+            .collect();
+        let mut best = [Duration::MAX; 4];
+        let mut queued = 0;
+        for _ in 0..5 {
+            queued = 0;
+            let mut world = TestWorld::with_sky(SkyFrom(lowest));
+            let mut queue = LightQueue::default();
+            let mut took = [Duration::ZERO; 4];
+            // As many a frame as streaming spawns at most.
+            for frame in chunks.chunks(24) {
+                for (coord, chunk, light) in frame {
+                    world.chunks.insert(*coord, (chunk.clone(), light.clone()));
+                }
+                let started = Instant::now();
+                for (coord, chunk, light) in frame {
+                    queue.lit_chunk_loaded(*coord, chunk, light, &table, &*sky, |c| {
+                        world.chunks.get(&c).map(|(chunk, light)| (chunk, light))
+                    });
+                }
+                took[0] += started.elapsed();
+                let nodes = queue.additions.iter().flat_map(|chunks| chunks.values());
+                queued += nodes.map(Vec::len).sum::<usize>();
+                let started = Instant::now();
+                queue.run(&mut world, &table, &*sky);
+                took[1] += started.elapsed();
+            }
+            for frame in chunks.chunks(24) {
+                let started = Instant::now();
+                for (coord, ..) in frame {
+                    let (_, light) = world.chunks.remove(coord).unwrap();
+                    let loaded = |c| world.chunks.contains_key(&c);
+                    queue.chunk_unloaded(*coord, &light, &*sky, loaded);
+                }
+                took[2] += started.elapsed();
+                let started = Instant::now();
+                queue.run(&mut world, &table, &*sky);
+                took[3] += started.elapsed();
+            }
+            for (best, took) in best.iter_mut().zip(took) {
+                *best = (*best).min(took);
+            }
+        }
+        let [load, spread, unload, take_back] =
+            best.map(|time| time.as_secs_f64() * 1e6 / chunks.len() as f64);
+        println!(
+            "{name}: loading {} voxels, {load:.1} us to queue and {spread:.1} to \
+             spread, unloading {unload:.1} and {take_back:.1}, a chunk",
+            queued / chunks.len()
+        );
+    }
+}
+
+/// The sky let into a covered column and shut out again before its light
+/// is worked out, as when a roof far above is broken and mended while the
+/// light is busy with a big edit, leaves it dark.
+#[test]
+fn a_column_opened_and_covered_again_before_the_light_runs_stays_dark() {
+    use crate::light::{
+        queue_moved_top,
+        surface::{Leaf, SurfaceTracker},
+    };
+    use crate::save::WorldStore;
+    let store = Arc::new(WorldStore::new(None, fixture()));
+    let tracker = SurfaceTracker::new(store, None, Arc::new(TestWorld::table()));
+    let tracker = Arc::new(tracker);
+    let mut world = TestWorld {
+        chunks: default(),
+        sky: tracker.clone(),
+    };
+    let mut queue = LightQueue::default();
+    let loaded: std::collections::BTreeSet<i32> = [0].into_iter().collect();
+    let roof = |height: u8| tracker.set_leaf(IVec3::new(0, 5, 0), Leaf::Uniform(height));
+    roof(16);
+    world.load(&mut queue, IVec3::ZERO, |_| BlockState::AIR);
+    world.run(&mut queue);
+    for height in [0, 16] {
+        for moved in roof(height) {
+            queue_moved_top(moved, Some(&loaded), &*tracker, &mut queue);
+        }
+        assert!(!queue.is_empty(), "{height}");
+    }
+    world.run(&mut queue);
+    assert_eq!(world.light(IVec3::new(8, 8, 8)).sky(), 0);
+    world.assert_matches_reference();
 }

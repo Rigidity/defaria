@@ -6,7 +6,10 @@
 
 use bevy::prelude::*;
 
-use super::schema::{MoonDef, SkyDef, SkyPlanetDef, StarsDef};
+use super::{
+    bake::hex_color,
+    schema::{MoonDef, SkyDef, SkyPlanetDef, StarsDef},
+};
 use crate::network::TICKS_PER_SECOND;
 
 /// The longest a day may be, in seconds: about four months.
@@ -259,11 +262,7 @@ pub fn bake_sky(def: &SkyDef) -> Result<Sky, String> {
         if colors.last().is_some_and(|last| last.time >= key.time) {
             return Err(at("the times go in order, each once".into()));
         }
-        let hex = |field: &str, text: &str| {
-            Srgba::hex(text)
-                .map(Color::from)
-                .map_err(|_| at(format!("`{field}`: `{text}` isn't a hex color")))
-        };
+        let hex = |field: &str, text: &str| hex_color(field, text).map_err(at);
         colors.push(SkyColors {
             time: key.time,
             color: hex("color", &key.color)?,
@@ -344,12 +343,6 @@ fn bake_sky_planet(def: &SkyPlanetDef) -> Result<SkyPlanet, String> {
     })
 }
 
-fn hex_color(text: &str) -> Result<Color, String> {
-    Srgba::hex(text)
-        .map(Color::from)
-        .map_err(|_| format!("`color`: `{text}` isn't a hex color"))
-}
-
 fn body(color: &str, size: f64) -> Result<SkyBody, String> {
     if !(size > 0.0 && size <= 60.0) {
         return Err(format!(
@@ -357,7 +350,7 @@ fn body(color: &str, size: f64) -> Result<SkyBody, String> {
         ));
     }
     Ok(SkyBody {
-        color: hex_color(color)?,
+        color: hex_color("color", color)?,
         size: (size as f32).to_radians(),
     })
 }
@@ -391,7 +384,7 @@ fn bake_stars(def: &StarsDef) -> Result<Stars, String> {
     }
     Ok(Stars {
         count: def.count,
-        color: hex_color(&def.color)?,
+        color: hex_color("color", &def.color)?,
         size: (def.size as f32).to_radians(),
     })
 }

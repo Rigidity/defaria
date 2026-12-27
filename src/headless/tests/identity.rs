@@ -16,7 +16,7 @@ use defaria_core::{
     streaming::StreamingStatus,
     testing::temp_folder,
 };
-use defaria_server::{save::player as file, server::Connection};
+use defaria_server::{save::player as file, server::Connection, streaming::is_saving};
 
 use crate::{
     dedicated::{server_identity, take_clients_from},
@@ -123,12 +123,13 @@ fn an_install_is_the_same_player_across_reconnects_and_restarts() {
     let (mode, _) = on_server(&mut game, id).unwrap();
     assert_eq!(mode, GameMode::Survival);
 
-    // It leaves, and is saved as it goes.
+    // It leaves, and is saved as it went, soon.
     let left_at = on_server(&mut game, id).unwrap().1;
     game.clients.pop();
     until(&mut game, |game| {
         let world = game.server.world_mut();
-        world.query::<&Connection>().iter(world).next().is_none()
+        let gone = world.query::<&Connection>().iter(world).next().is_none();
+        gone && !is_saving(world)
     });
     let saved = file::read(&world, id).unwrap().expect("saved on leaving");
     assert_eq!(saved.game_mode, GameMode::Survival);

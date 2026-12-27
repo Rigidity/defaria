@@ -147,6 +147,15 @@ impl RefIndex {
     /// Indexes the project's files, reading those open in `docs` as they
     /// are there and the rest from disk.
     pub fn build(project: &Project, docs: &BTreeMap<FileRef, Document>) -> RefIndex {
+        Self::build_with_sources(project, docs, |_, _| {})
+    }
+
+    /// During rename, stage edits against exactly the text we indexed.
+    pub fn build_with_sources(
+        project: &Project,
+        docs: &BTreeMap<FileRef, Document>,
+        mut remember: impl FnMut(&FileRef, String),
+    ) -> RefIndex {
         let mut index = RefIndex::default();
         for module in &project.mods {
             let namespace = module.id.clone().unwrap_or_else(|| module.folder.clone());
@@ -161,7 +170,13 @@ impl RefIndex {
             index.namespaces.insert(module.folder.clone(), namespace);
         }
         let mut schemas: HashMap<String, Option<schemars::Schema>> = HashMap::new();
-        for file in project.files() {
+        // An externally deleted file may still have unsaved edits.
+        // Include its references so a rename can't strand those edits.
+        let deleted = docs
+            .iter()
+            .filter(|(file, doc)| doc.dirty() && !project.contains(file))
+            .map(|(file, _)| file.clone());
+        for file in project.files().chain(deleted) {
             // A definition, read with its kind's schema; or another mod's
             // patch of one, read with the patched kind's, its bare ids the
             // patched mod's.
@@ -195,7 +210,11 @@ impl RefIndex {
                 Some(doc) => doc.value.clone().ok(),
                 None => std::fs::read_to_string(project.path_of(&file))
                     .ok()
-                    .and_then(|text| Json::parse(&text).ok()),
+                    .and_then(|text| {
+                        let value = Json::parse(&text).ok();
+                        remember(&file, text);
+                        value
+                    }),
             };
             let Some(value) = value else { continue };
             let Some(schema) = schemas
@@ -314,7 +333,11 @@ pub fn uses_in(file: &FileRef, schema: Node, value: &Json) -> Vec<Use> {
             key,
             patch: false,
         };
-        let shaped = matches!(kind, RefKind::Def(DefKind::Blocks | DefKind::Items));
+        // A recipe a shape makes has the id of the block it gives.
+        let shaped = matches!(
+            kind,
+            RefKind::Def(DefKind::Blocks | DefKind::Items | DefKind::Recipes)
+        );
         match shaped_parts(text).filter(|_| shaped) {
             Some((shape, block)) => {
                 let span = |part: &str| {
@@ -591,6 +614,12 @@ mod tests {
             }"#,
         )
         .unwrap();
+        // The recipe a shape makes is a use of the shape and the block.
+        std::fs::write(
+            root.join("fixture/items/probe3.json5"),
+            r#"{ texture: "stick", teaches: ["slab(stone)"] }"#,
+        )
+        .unwrap();
         let index = RefIndex::build(&Project::scan(&root), &BTreeMap::new());
         let paths = |file: &str, target: &str| -> Vec<String> {
             index
@@ -612,6 +641,56 @@ mod tests {
         assert_eq!(paths(probe, "blocks/wire.json5"), [".parts[0].next.up.not"]);
         assert_eq!(paths(probe2, "blocks/stone.json5"), [".support[0]"]);
         assert_eq!(paths(probe2, "blocks/soil.json5"), [".support[1].block"]);
+        // An item's sounds and what a food leaves, and a quest's goals.
+        assert_eq!(
+            paths("items/skewer.json5", "sounds/wood.json5"),
+            [".sounds.eat"]
+        );
+        assert_eq!(
+            paths("items/skewer.json5", "items/stick.json5"),
+            [".food.leaves"]
+        );
+        let prospect = "quests/prospect.json5";
+        assert_eq!(
+            paths(prospect, "blocks/stone.json5"),
+            [".goals[0].mine.block"]
+        );
+        assert_eq!(paths(prospect, "clues/plaque.json5"), [".goals[1].clue"]);
+        // What shapes a tree.
+        assert_eq!(
+            paths("features/bent_oak.json5", "structures/bent_oak.json5"),
+            [".forms[0].structure"]
+        );
+        assert_eq!(
+            paths("features/crooked_oak.json5", "scripts/crooked_oak.luau"),
+            [".forms[0].script"]
+        );
+        let probe3 = "items/probe3.json5";
+        assert_eq!(paths(probe3, "shapes/slab.json5"), [".teaches[0]"]);
+        assert_eq!(paths(probe3, "blocks/stone.json5"), [".teaches[0]"]);
+        // What comes off a tool that heats up.
+        let drill = "items/drill.json5";
+        assert_eq!(
+            paths(drill, "particles/steam.json5"),
+            [".tool.heat.look.overheats"]
+        );
+        assert_eq!(
+            paths(drill, "particles/frost.json5"),
+            [".tool.heat.look.vents.particles"]
+        );
+        // What comes off blocks, their states and their materials.
+        assert_eq!(
+            paths("blocks/mushroom.json5", "particles/spores.json5"),
+            [".particles.break"]
+        );
+        assert_eq!(
+            paths("blocks/combustion_generator.json5", "particles/smoke.json5"),
+            [".variants[0].gives_off.particles"]
+        );
+        assert_eq!(
+            paths("materials/white_glass.json5", "particles/shards.json5"),
+            [".particles.break", ".particles.hit"]
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 

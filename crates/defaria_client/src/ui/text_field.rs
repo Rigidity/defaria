@@ -93,6 +93,7 @@ pub fn text_field_holding(
         Node {
             width: px(width),
             border: UiRect::all(px(theme.slot_border)),
+            border_radius: BorderRadius::MAX,
             align_items: AlignItems::Center,
             ..default()
         },
@@ -118,7 +119,7 @@ pub fn text_field_holding(
                 },
                 Node {
                     flex_grow: 1.0,
-                    padding: UiRect::all(px(theme.field_padding)),
+                    padding: UiRect::axes(px(theme.field_padding * 2.0), px(theme.field_padding)),
                     ..default()
                 },
             ),
@@ -129,7 +130,7 @@ pub fn text_field_holding(
                 TextColor(theme.text_dim),
                 Node {
                     position_type: PositionType::Absolute,
-                    left: px(theme.field_padding),
+                    left: px(theme.field_padding * 2.0),
                     ..default()
                 },
                 Pickable::IGNORE,

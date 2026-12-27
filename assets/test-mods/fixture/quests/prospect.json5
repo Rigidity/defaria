@@ -1,0 +1,13 @@
+// A `mine` goal, a `clue` goal, and a script's that counts
+// (`player:progress`).
+{
+  title: "Prospecting",
+  text: "See what the rock holds, and what it's hiding.",
+  line: "Machines",
+  after: ["tools"],
+  goals: [
+    { mine: { block: "stone", when: { ore: { not: "none" } } }, count: 3, text: "Mine 3 ores" },
+    { clue: "plaque" },
+    { script: "surveyed", text: "Survey the land", count: 5 },
+  ],
+}

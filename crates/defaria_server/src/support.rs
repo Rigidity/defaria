@@ -12,37 +12,47 @@
 //!   is broken, and so is anything resting on it in turn. That's the same
 //!   frame for edits made in `Update`, and across chunk borders, as long
 //!   as both chunks are loaded. A block whose support is in a chunk that
-//!   isn't loaded is left alone.
+//!   isn't loaded is left alone, as is one resting on a block no loaded
+//!   mod defines, which is there again once its mod is.
 //! - Broken this way, it gives nothing, except that a player mining the
 //!   block it rests on in survival gets its item too (in `mining`,
-//!   through [`unsupported`]).
+//!   through [`unsupported`]), and one whose block says
+//!   `drops_unsupported` leaves what it drops lying where it was.
 //!
 //! The terrain only grows plants where they're supported, so loading
 //! chunks checks nothing.
 
 use bevy::{platform::collections::HashSet, prelude::*};
 
-use crate::{block_edit::BlockEditSystems, connections::ConnectionSystems};
+use crate::{
+    block_edit::{BlockEditSystems, DropRng},
+    connections::ConnectionSystems,
+    dropped_item::drop_item,
+};
 use defaria_core::{
     content::{BlockState, Content, Direction},
+    game_mode::rolled,
+    inventory::ItemStack,
     mining::MiningSystems,
-    world::{PropertiesUpdated, RemeshChunks, VoxelChanged, Voxels},
+    world::{KeptVoxel, PropertiesUpdated, RemeshChunks, VoxelChanged, Voxels},
 };
 
 pub struct SupportPlugin;
 
 impl Plugin for SupportPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Unchecked>().add_systems(
-            Update,
-            (note_edits, break_unsupported)
-                .chain()
-                .in_set(SupportSystems)
-                .after(BlockEditSystems)
-                .after(MiningSystems)
-                .before(ConnectionSystems)
-                .before(RemeshChunks),
-        );
+        app.init_resource::<Unchecked>()
+            .init_resource::<DropRng>()
+            .add_systems(
+                Update,
+                (note_edits, break_unsupported)
+                    .chain()
+                    .in_set(SupportSystems)
+                    .after(BlockEditSystems)
+                    .after(MiningSystems)
+                    .before(ConnectionSystems)
+                    .before(RemeshChunks),
+            );
     }
 }
 
@@ -84,16 +94,45 @@ fn note_edits(
 }
 
 /// The block at `pos`, if it needs support and the block on the side it
-/// rests on doesn't give it. `None` while either isn't loaded.
+/// rests on doesn't give it. `None` while either isn't loaded, or what it
+/// rests on is a block no loaded mod defines
+/// ([`KeptVoxel`]).
 pub fn unsupported(content: &Content, voxels: &Voxels, pos: IVec3) -> Option<BlockState> {
     let block = voxels.get(pos)?;
     let side = content.support_side(block)?;
-    let on = voxels.get(pos + side.normal())?;
+    let under = pos + side.normal();
+    let on = voxels.get(under)?;
+    if voxels.kept(under).is_some_and(KeptVoxel::has_block) {
+        return None;
+    }
     (!content.supports(block, on)).then_some(block)
 }
 
+/// Leaves `drops`, what the block `state` at `pos` gives, lying there, if it
+/// `drops_unsupported`; otherwise they're lost, and not even rolled.
+pub fn leave_drops(
+    content: &Content,
+    state: BlockState,
+    drops: impl FnOnce() -> Vec<ItemStack>,
+    pos: IVec3,
+    commands: &mut Commands,
+) {
+    if !content.block_of(state).drops_unsupported {
+        return;
+    }
+    for stack in drops() {
+        drop_item(commands, stack, pos.as_dvec3() + 0.5, default());
+    }
+}
+
 /// Breaks every noted block that lost its support, and what stood on it.
-fn break_unsupported(mut unchecked: ResMut<Unchecked>, content: Res<Content>, mut voxels: Voxels) {
+fn break_unsupported(
+    mut unchecked: ResMut<Unchecked>,
+    content: Res<Content>,
+    mut voxels: Voxels,
+    mut rng: ResMut<DropRng>,
+    mut commands: Commands,
+) {
     if unchecked.0.is_empty() {
         return;
     }
@@ -101,8 +140,10 @@ fn break_unsupported(mut unchecked: ResMut<Unchecked>, content: Res<Content>, mu
     let mut queue: Vec<IVec3> = unchecked.0.drain().collect();
     queue.sort_unstable_by_key(|pos| std::cmp::Reverse(pos.to_array()));
     while let Some(pos) = queue.pop() {
-        if unsupported(&content, &voxels, pos).is_some() {
+        if let Some(state) = unsupported(&content, &voxels, pos) {
             voxels.set(pos, BlockState::AIR);
+            let drops = || rolled(&content, state, None, &mut rng.0);
+            leave_drops(&content, state, drops, pos, &mut commands);
             queue.extend(around(pos));
         }
     }
@@ -115,6 +156,7 @@ mod tests {
     use super::*;
     use defaria_core::{
         content::{block, fixture, grass, sand, test_mod},
+        physics::Body,
         world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated},
     };
 
@@ -125,9 +167,11 @@ mod tests {
         app.add_plugins((MinimalPlugins, SupportPlugin))
             .insert_resource(fixture().clone())
             .init_resource::<ChunkMap>()
+            .init_resource::<defaria_core::day::WorldTime>()
             .add_message::<VoxelChanged>()
             .add_message::<PropertiesUpdated>()
-            .add_message::<FluidChanged>();
+            .add_message::<FluidChanged>()
+            .add_message::<defaria_core::world::DamageChanged>();
         for coord in [IVec3::ZERO, IVec3::Y] {
             let entity = app
                 .world_mut()
@@ -178,6 +222,48 @@ mod tests {
         assert_eq!(at(&mut app, tuft), BlockState::AIR);
     }
 
+    /// What rests on a block no loaded mod defines, which shows as air,
+    /// stays through edits beside it; building something there that doesn't
+    /// hold it breaks it. One on a fluid none defines breaks.
+    #[test]
+    fn what_rests_on_a_missing_block_stays() {
+        let slime = Some(("gone:slime".to_owned(), 500));
+        let block_only = vec!["gone:ground".to_owned()];
+        for (block, fluid, stays) in [(block_only, None, true), (vec![], slime, false)] {
+            rests_on_missing(
+                KeptVoxel {
+                    block,
+                    fluid,
+                    ..default()
+                },
+                stays,
+            );
+        }
+    }
+
+    fn rests_on_missing(missing: KeptVoxel, stays: bool) {
+        let mut app = app();
+        let ground = IVec3::new(3, 4, 3);
+        let tuft = ground + IVec3::Y;
+        edit(&mut app, &[(ground, grass()), (tuft, block("tuft"))]);
+        app.world_mut()
+            .run_system_once(move |mut chunks: Query<(&ChunkCoord, &mut Chunk)>| {
+                let (_, mut chunk) = (chunks.iter_mut())
+                    .find(|(coord, _)| coord.0 == IVec3::ZERO)
+                    .unwrap();
+                chunk.set_at(ground, BlockState::AIR);
+                chunk.keep_at(ground, missing.clone());
+            })
+            .unwrap();
+        for side in [IVec3::X, IVec3::Y] {
+            edit(&mut app, &[(tuft + side, block("stone"))]);
+            edit(&mut app, &[(tuft + side, BlockState::AIR)]);
+            assert_eq!(at(&mut app, tuft) == block("tuft"), stays);
+        }
+        edit(&mut app, &[(ground, sand())]);
+        assert_eq!(at(&mut app, tuft), BlockState::AIR);
+    }
+
     /// A block resting on a side breaks when what holds it there goes,
     /// whatever goes on its other sides.
     #[test]
@@ -209,6 +295,53 @@ mod tests {
         // Put where nothing holds it: it breaks at once.
         edit(&mut app, &[(pos, sign)]);
         assert_eq!(at(&mut app, pos), BlockState::AIR);
+    }
+
+    /// One that says so leaves what it drops lying where it was, once; one
+    /// that doesn't leaves nothing.
+    #[test]
+    fn some_drop_what_they_give_when_their_support_goes() {
+        use crate::dropped_item::DroppedItem;
+        let look = r#"model: "fixture:cube", textures: { all: "fixture:crate_side" }"#;
+        let support = r#"support: { blocks: [{ block: "fixture:stone" }] }"#;
+        let content = defaria_core::testing::test_content(&[
+            (
+                "blocks/lamp.json5",
+                &format!("{{ {look}, {support}, drops_unsupported: true }}"),
+            ),
+            ("blocks/weed.json5", &format!("{{ {look}, {support} }}")),
+        ]);
+        let lamp = content.default_state("test:lamp").unwrap();
+        let weed = content.default_state("test:weed").unwrap();
+        let item = content.default_item("test:lamp").unwrap();
+        let mut app = app();
+        app.insert_resource(content);
+        let (pos, other) = (IVec3::new(3, 4, 3), IVec3::new(7, 4, 3));
+        let stone = block("stone");
+        edit(
+            &mut app,
+            &[
+                (pos - IVec3::Y, stone),
+                (pos, lamp),
+                (other - IVec3::Y, stone),
+                (other, weed),
+            ],
+        );
+        edit(
+            &mut app,
+            &[
+                (pos - IVec3::Y, BlockState::AIR),
+                (other - IVec3::Y, BlockState::AIR),
+            ],
+        );
+        app.update();
+        assert_eq!(at(&mut app, pos), BlockState::AIR);
+        assert_eq!(at(&mut app, other), BlockState::AIR);
+        let mut items = app.world_mut().query::<(&DroppedItem, &Body)>();
+        let lying: Vec<_> = (items.iter(app.world()))
+            .map(|(dropped, body)| (dropped.stack.item, dropped.stack.count, body.position))
+            .collect();
+        assert_eq!(lying, [(item, 1, pos.as_dvec3() + 0.5)]);
     }
 
     /// What rests sideways on a block that breaks breaks with it, on the

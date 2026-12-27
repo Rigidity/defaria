@@ -1,0 +1,15 @@
+{
+  "source": "drafts/tools/metal-rock-pick-seagreen_2.png",
+  "layers": {
+    "items/pickaxe_handle": {
+      "key": "w",
+      "colors": ["#e6d2ac", "#8f7051", "#3d2715"],
+      "levels": [1, 6]
+    },
+    "items/pickaxe_head": {
+      "key": "h",
+      "colors": ["#a4f4cd", "#208c76", "#00312e"],
+      "levels": [2, 7]
+    }
+  }
+}

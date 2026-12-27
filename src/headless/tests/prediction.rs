@@ -3,18 +3,19 @@
 //! when the server moves the player itself the client follows, gliding;
 //! and a block the server won't place goes again.
 
-use bevy::{ecs::system::RunSystemOnce, prelude::*};
+use bevy::{ecs::system::RunSystemOnce, math::DVec3, prelude::*};
 use defaria_client::{
     edit_prediction::PredictedEdits,
     prediction::{Correction, Prediction},
 };
 use defaria_core::{
-    content::{BlockState, block},
+    content::{BlockState, Content, block, fixture},
+    inventory::ItemStack,
     physics::Body,
     player::LocalPlayer,
     world::Voxels,
 };
-use defaria_server::server::PlayerInputs;
+use defaria_server::{dropped_item::drop_item, server::PlayerInputs};
 
 use crate::headless::{Conditions, Multiplayer, test_multiplayer, test_multiplayer_over};
 
@@ -69,6 +70,43 @@ fn the_player_moves_at_once_and_agrees_with_the_server() {
         server.position
     );
     assert_eq!(corrections(&game), before, "the client was put right");
+}
+
+/// On a planet that pulls less, over the same connection, a jump and the
+/// long way down agree just as well.
+#[test]
+fn the_player_agrees_with_the_server_under_weaker_gravity() {
+    let mut game = test_multiplayer_over(
+        1,
+        Conditions {
+            delay: 6,
+            loss: 0.25,
+        },
+    );
+    let apps = game.clients.iter_mut().chain([&mut game.server]);
+    for app in apps {
+        for planet in &mut app.world_mut().resource_mut::<Content>().planets {
+            planet.gravity = 0.4;
+        }
+    }
+    game.settle();
+    game.run(
+        0,
+        "camera 64.5 66 88.5 0 0\nwait 2\nsettle\nhold ShiftLeft 300\nwait 60",
+    );
+    let ground = client_body(&mut game, 0);
+    assert!(ground.on_ground, "it landed");
+    let before = corrections(&game);
+    let mut peak = 0.0_f64;
+    game.run_watching(0, "hold Space 2\nwait 150", |game| {
+        let up = client_body(game, 0).position.y - ground.position.y;
+        peak = peak.max(up);
+    });
+    assert!(peak > 2.0, "it jumped {peak}");
+    assert_eq!(corrections(&game), before, "the client was put right");
+    let (client, server) = (client_body(&mut game, 0), server_body(&mut game));
+    assert!(client.on_ground, "it landed again");
+    assert!(client.position.distance(server.position) < 1e-3);
 }
 
 /// The server moves the player itself (as a push would): the client takes
@@ -154,6 +192,32 @@ fn a_placed_block_shows_at_once() {
     assert_eq!(voxel(&mut game.server, placed), Some(block("stone")));
     assert_eq!(voxel(&mut game.clients[0], placed), Some(block("stone")));
     assert_eq!(edits(&game, 0), (0, 0));
+}
+
+/// A block goes where a dropped item lies, at once and on the server,
+/// and the item comes out on top of it.
+#[test]
+fn a_block_is_placed_over_an_item() {
+    let (mut game, placed) = over_a_stone();
+    // Beside where the player's looking, so it isn't the item that's used.
+    let at = placed.as_dvec3() + DVec3::new(0.2, 0.0, 0.5);
+    let lamp = ItemStack::one(fixture().default_item("fixture:lamp").unwrap());
+    let world = game.server.world_mut();
+    let item = drop_item(&mut world.commands(), lamp, at, DVec3::ZERO);
+    world.flush();
+    game.run(0, "wait 30");
+    let lies = |game: &Multiplayer| game.server.world().get::<Body>(item).unwrap().position;
+    assert!(lies(&game).distance(at) < 1e-3, "{}", lies(&game));
+    game.run(0, "hold MouseRight 1\nwait 1");
+    assert_eq!(voxel(&mut game.clients[0], placed), Some(block("stone")));
+    assert_eq!(voxel(&mut game.server, placed), Some(BlockState::AIR));
+    assert_eq!(edits(&game, 0).0, 1, "waiting for the server");
+    game.run(0, "wait 30");
+    assert_eq!(voxel(&mut game.server, placed), Some(block("stone")));
+    assert_eq!(voxel(&mut game.clients[0], placed), Some(block("stone")));
+    assert_eq!(edits(&game, 0), (0, 0), "not rolled back");
+    let on_top = at + DVec3::Y;
+    assert!(lies(&game).distance(on_top) < 1e-3, "{}", lies(&game));
 }
 
 /// A block placed where the server won't have it (another player stands

@@ -3,7 +3,7 @@
 // change them.)
 {
   tags: ["hand"],
-  inputs: [{ item: "stone", count: 6 }, { item: "log" }],
+  inputs: [{ item: "stone", when: { ore: "none" }, count: 6 }, { item: "log" }],
   outputs: [{ item: "furnace" }],
   time: 3,
 }

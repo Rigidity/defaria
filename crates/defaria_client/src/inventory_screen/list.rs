@@ -2,25 +2,41 @@
 //! sorted, or of the creative catalog's every item. `gesture` makes their
 //! entries respond to the mouse.
 //!
-//! There's no arranging: a list is always sorted, under a heading per
-//! category in the categories' order (items in none last, under Other),
-//! and in item order within one, with an entry per kind of item showing
-//! how many. Only what matches its filter ([`ListFilter`], set by its
+//! There's no arranging: a list is always sorted, with an entry per kind
+//! of item showing how many. The catalog is under a heading per category
+//! in the categories' order (items in none last, under Other), in item
+//! order within one; what the player carries is too, or by weight or how
+//! new it is, as they choose ([`SortItems`]). While the pointer is over a
+//! list sorted by those, its entries keep their places. Only what matches its filter ([`ListFilter`], set by its
 //! screen's search box) shows. When it changes, its entries and headings
 //! are updated in place, spawning or despawning only the difference, so
 //! the list never draws half-built.
+//!
+//! So items arriving can put another kind in the entry under the pointer.
+//! What a press is on is noted as it's made ([`PressedEntries`]), and clicks
+//! and drags go by that.
 
-use bevy::prelude::*;
+use bevy::{
+    ecs::system::SystemParam,
+    picking::{
+        events::{PointerClick, PointerPress},
+        hover::Hovered,
+        pointer::PointerButton,
+    },
+    prelude::*,
+};
 
-use super::search::ItemQuery;
+use super::{carried::PickedItem, search::ItemQuery};
 use crate::{
-    ui::slot::slot_fluid,
-    ui::{ItemSlot, UiTheme, item_slot, scroll_panel},
+    settings::PlayerSettings,
+    ui::slot::{slot_fluid, slot_number},
+    ui::{ItemSlot, PointerTravel, UiTheme, item_slot, screen::CloseScreens, scroll_panel},
 };
 use defaria_core::inventory::{Inventory, ItemStack, model::ItemData};
 use defaria_core::{
     content::{Content, ItemState},
     player::LocalPlayer,
+    settings::SortItems,
 };
 
 pub struct ListPlugin;
@@ -31,6 +47,10 @@ impl Plugin for ListPlugin {
             .register_type::<ListEntry>()
             .register_type::<ListHeading>()
             .register_type::<ListFilter>()
+            .init_resource::<PressedEntries>()
+            .add_observer(note_press)
+            // Not filling a list on a screen that's closed this frame.
+            .configure_sets(Update, ListSystems.after(CloseScreens))
             // In Update, not just before the UI's own systems: an entry
             // spawned in PostUpdate draws faded for its first frame.
             .add_systems(Update, refresh_lists.in_set(ListSystems));
@@ -38,7 +58,8 @@ impl Plugin for ListPlugin {
 }
 
 /// Keeps item lists in step with what they show. Screens that spawn lists
-/// in Update run before it, so a new list is filled on its first frame.
+/// in Update run before it, so a new list is filled on its first frame, and
+/// it runs after screens close ([`CloseScreens`]).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ListSystems;
 
@@ -71,6 +92,7 @@ pub enum ListSource {
 /// A scrolling grid of items; its children are its [`ListEntry`]s.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
+#[require(Hovered, HeldOrder)]
 pub struct ItemList {
     pub source: ListSource,
     /// Where its items go when clicked (the screen's other list), if
@@ -78,6 +100,11 @@ pub struct ItemList {
     /// on.
     pub sends_to: Option<ListSource>,
 }
+
+/// Whether a list's entries aren't in the order they'd be sorted in now:
+/// held in their places while the pointer is over it.
+#[derive(Component, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HeldOrder(bool);
 
 /// One entry of an [`ItemList`]: a kind of item, and how many (for the
 /// catalog, one, standing for as many as you like).
@@ -88,27 +115,67 @@ pub struct ListEntry {
     pub stack: ItemStack,
 }
 
-/// Slots in a row of a list.
-pub const COLUMNS: usize = 9;
+/// What the entry each mouse button was last pressed on showed then.
+#[derive(Resource, Debug, Default)]
+pub struct PressedEntries([Option<ListEntry>; 3]);
 
-/// `list`, `rows` rows of slots tall (more scroll), spawned under
-/// `parent`. `extra` goes on the list's node. Returns the list.
+impl PressedEntries {
+    /// What `button` was pressed on, for a drag or click that began on an
+    /// entry.
+    pub fn get(&self, button: PointerButton) -> Option<&ListEntry> {
+        self.0[button as usize].as_ref()
+    }
+}
+
+fn note_press(
+    press: On<PointerPress>,
+    entries: Query<&ListEntry>,
+    mut pressed: ResMut<PressedEntries>,
+) {
+    if let Ok(entry) = entries.get(press.entity) {
+        pressed.0[press.button as usize] = Some(entry.clone());
+    }
+}
+
+/// Clicks on lists' entries.
+#[derive(SystemParam)]
+pub struct EntryClicks<'w, 's> {
+    entries: Query<'w, 's, &'static ListEntry>,
+    pressed: Res<'w, PressedEntries>,
+    travel: Res<'w, PointerTravel>,
+}
+
+impl EntryClicks<'_, '_> {
+    /// The entry `click` is on, if it's on one with the left or right
+    /// button. Not at the end of a drag that came back where it started,
+    /// nor if the entry shows another kind than when it was pressed: the
+    /// player didn't mean that one.
+    pub fn clicked(&self, click: &PointerClick) -> Option<&ListEntry> {
+        let entry = self.entries.get(click.entity).ok()?;
+        let pressed = self.pressed.get(click.button)?;
+        let same = pressed.source == entry.source && pressed.stack.same_kind(&entry.stack);
+        let counts = click.button != PointerButton::Middle && self.travel.is_click(click.button);
+        (same && counts).then_some(entry)
+    }
+}
+
+/// `list`, with `columns` slots in a row, taking what room is left in the
+/// column it's in (more scroll), spawned under `parent`. `extra` goes on
+/// the list's node. Returns the list.
 pub fn item_list(
     parent: &mut ChildSpawnerCommands,
     theme: &UiTheme,
     list: ItemList,
-    rows: usize,
+    columns: usize,
     extra: impl Bundle,
 ) -> Entity {
     let (slot, gap) = (theme.slot_size, theme.slot_gap);
-    let width = COLUMNS as f32 * slot + (COLUMNS - 1) as f32 * gap;
-    let height = rows as f32 * slot + (rows.max(1) - 1) as f32 * gap;
     scroll_panel(
         parent,
         theme,
         Node {
-            width: px(width),
-            height: px(height),
+            width: px(columns as f32 * (slot + gap) - gap),
+            height: percent(100),
             flex_wrap: FlexWrap::Wrap,
             align_content: AlignContent::FlexStart,
             column_gap: px(gap),
@@ -121,12 +188,27 @@ pub fn item_list(
     )
 }
 
-/// What an inventory's list shows: an entry per kind, sorted by item
-/// (unique items, one per copy, next to each other).
-pub fn sorted_entries(inventory: &Inventory) -> Vec<ItemStack> {
+/// What an inventory's list shows: an entry per kind, sorted. By kind,
+/// that's by item (unique items, one per copy, next to each other).
+pub fn sorted_entries(content: &Content, inventory: &Inventory, sort: SortItems) -> Vec<ItemStack> {
     let mut entries = inventory.entries().to_vec();
-    entries.sort_by_key(|stack| stack.item);
+    match sort {
+        SortItems::Kind => entries.sort_by_key(|stack| stack.item),
+        SortItems::Heaviest => entries.sort_by(|a, b| {
+            (b.weight(content).total_cmp(&a.weight(content))).then(a.item.cmp(&b.item))
+        }),
+        // An inventory keeps its kinds in the order they came.
+        SortItems::Newest => entries.reverse(),
+    }
     entries
+}
+
+/// `wanted` in the order `there` has them, those it doesn't have last.
+fn keep_places(wanted: &mut [ItemStack], there: &[ItemStack]) {
+    wanted.sort_by_key(|stack| {
+        let place = there.iter().position(|old| old.same_kind(stack));
+        place.unwrap_or(there.len())
+    });
 }
 
 /// One heading's worth of a list: its category (`None` for items in none)
@@ -188,15 +270,28 @@ fn refresh_lists(
     mut commands: Commands,
     theme: Res<UiTheme>,
     content: Res<Content>,
+    settings: Option<Res<PlayerSettings>>,
+    picked: Res<PickedItem>,
     player: Option<Single<Entity, With<LocalPlayer>>>,
     inventories: Query<Ref<Inventory>>,
-    lists: Query<(Entity, Ref<ItemList>, Ref<ListFilter>, Option<&Children>)>,
+    mut lists: Query<(
+        Entity,
+        Ref<ItemList>,
+        Ref<ListFilter>,
+        &Hovered,
+        &mut HeldOrder,
+        Option<&Children>,
+    )>,
     mut entries: Query<(&mut ListEntry, &mut ItemSlot)>,
     mut headings: Query<&mut Text, With<ListHeading>>,
 ) {
     let player = player.map(|player| *player);
-    for (list, item_list, filter, children) in &lists {
+    let sort = (settings.as_ref()).map_or_else(SortItems::default, |s| s.0.sort_items);
+    let sort_changed = settings.is_some_and(|settings| settings.is_changed());
+    for (list, item_list, filter, hovered, mut held, children) in &mut lists {
         let fresh = item_list.is_added() || filter.is_changed();
+        let children: Vec<Entity> = children.map(|c| c.iter().collect()).unwrap_or_default();
+        let mut headings_wanted = true;
         let mut wanted = match item_list.source {
             ListSource::Catalog if fresh => catalog_entries(&content),
             ListSource::Catalog => continue,
@@ -207,18 +302,42 @@ fn refresh_lists(
                 else {
                     continue;
                 };
-                if !inventory.is_changed() && !fresh {
+                let settle = held.0 && !hovered.get();
+                let changed = inventory.is_changed() || picked.is_changed();
+                if !(changed || fresh || sort_changed || settle) {
                     continue;
                 }
-                sorted_entries(&inventory)
+                headings_wanted = sort == SortItems::Kind;
+                let mut sorted = sorted_entries(&content, &inventory, sort);
+                let hold = hovered.get() && !headings_wanted && !fresh && !sort_changed;
+                if hold {
+                    let there: Vec<ItemStack> = children
+                        .iter()
+                        .filter_map(|&child| entries.get(child).ok())
+                        .map(|(entry, _)| entry.stack.clone())
+                        .collect();
+                    let unheld = sorted.clone();
+                    keep_places(&mut sorted, &there);
+                    held.set_if_neq(HeldOrder(sorted != unheld));
+                } else {
+                    held.set_if_neq(HeldOrder(false));
+                }
+                sorted
             }
         };
-        wanted.retain(|stack| filter.0.matches(&content, stack.item));
-        let grouped = sections(&content, wanted);
-        let headed = headed(&grouped);
+        wanted.retain(|stack| filter.0.matches_stack(&content, stack));
+        let grouped = if headings_wanted {
+            sections(&content, wanted)
+        } else {
+            let all = Section {
+                category: None,
+                entries: wanted,
+            };
+            Vec::from_iter((!all.entries.is_empty()).then_some(all))
+        };
+        let headed = headings_wanted && headed(&grouped);
         // A filter that leaves nothing says so, in a heading.
         let nothing = grouped.is_empty() && !filter.0.is_empty();
-        let children: Vec<Entity> = children.map(|c| c.iter().collect()).unwrap_or_default();
         // What's there now, to reuse in order.
         let spare: Vec<Entity> = children
             .iter()
@@ -257,20 +376,22 @@ fn refresh_lists(
                 order.push(heading(name, &mut commands));
             }
             for stack in section.entries {
+                let mine = source != ListSource::Catalog;
+                let new_slot = ItemSlot {
+                    selected: mine && picked.is(&stack),
+                    ..entry_slot(&content, source, &stack)
+                };
                 let entry = match spare_entries.next() {
                     Some(entity) => {
                         if let Ok((mut entry, mut slot)) = entries.get_mut(entity) {
-                            slot.set_if_neq(entry_slot(&content, source, &stack));
+                            slot.set_if_neq(new_slot);
                             entry.set_if_neq(ListEntry { source, stack });
                         }
                         entity
                     }
-                    None => {
-                        let slot = entry_slot(&content, source, &stack);
-                        commands
-                            .spawn((ListEntry { source, stack }, item_slot(&theme, slot)))
-                            .id()
-                    }
+                    None => commands
+                        .spawn((ListEntry { source, stack }, item_slot(&theme, new_slot)))
+                        .id(),
                 };
                 order.push(entry);
             }
@@ -305,6 +426,8 @@ fn entry_slot(content: &Content, source: ListSource, stack: &ItemStack) -> ItemS
         count: shown_count(source, stack),
         fluid: slot_fluid(content, stack),
         durability: defaria_core::durability::durability(content, stack),
+        number: slot_number(content, stack),
+        missing: stack.data.missing_name(),
         ..ItemSlot::item(stack.item)
     }
 }
@@ -334,7 +457,7 @@ mod tests {
         ] {
             inventory.add(content, ItemStack::new(item(id), count));
         }
-        let sorted: Vec<(ItemState, u32)> = sorted_entries(&inventory)
+        let sorted: Vec<(ItemState, u32)> = sorted_entries(content, &inventory, SortItems::Kind)
             .iter()
             .map(|stack| (stack.item, stack.count))
             .collect();
@@ -347,6 +470,43 @@ mod tests {
         expected.sort();
         assert_eq!(sorted, expected);
         assert_eq!(catalog_entries(content).len(), content.item_states.len());
+    }
+
+    /// By weight, what weighs the most in all comes first; by newest, the
+    /// kind that came last. Held, they keep the places they had, with what's
+    /// new at the end.
+    #[test]
+    fn an_inventory_sorts_by_weight_and_by_how_new() {
+        let content = fixture();
+        let item = |id| content.default_item(id).unwrap();
+        let (stone, glass, lamp) = (
+            item("fixture:stone"),
+            item("fixture:glass"),
+            item("fixture:lamp"),
+        );
+        let mut inventory = Inventory::new();
+        for (item, count) in [(glass, 1), (stone, 90), (lamp, 2)] {
+            inventory.add(content, ItemStack::new(item, count));
+        }
+        let order = |inventory: &Inventory, sort| -> Vec<ItemState> {
+            let sorted = sorted_entries(content, inventory, sort);
+            sorted.iter().map(|stack| stack.item).collect()
+        };
+        assert_eq!(order(&inventory, SortItems::Heaviest)[0], stone);
+        assert_eq!(order(&inventory, SortItems::Newest), [lamp, stone, glass]);
+        // More of what's there already doesn't make it new.
+        inventory.add(content, ItemStack::new(glass, 5));
+        assert_eq!(order(&inventory, SortItems::Newest), [lamp, stone, glass]);
+
+        let there = sorted_entries(content, &inventory, SortItems::Newest);
+        inventory.remove(stone, 90);
+        let planks = item("fixture:planks");
+        inventory.add(content, ItemStack::new(planks, 1));
+        let mut held = sorted_entries(content, &inventory, SortItems::Newest);
+        assert_eq!(held[0].item, planks);
+        keep_places(&mut held, &there);
+        let held: Vec<ItemState> = held.iter().map(|stack| stack.item).collect();
+        assert_eq!(held, [lamp, glass, planks]);
     }
 
     #[test]

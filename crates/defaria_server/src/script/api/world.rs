@@ -9,11 +9,17 @@ use std::cell::RefCell;
 use bevy::{ecs::system::SystemParam, prelude::*};
 use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua, MultiValue, Scope, Table, Value};
 
-use super::{player::ScriptPlayers, value::table_from_lua};
+use super::{
+    player::{ScriptPlayers, new_stack},
+    value::table_from_lua,
+};
 use crate::{
+    block_edit::DropRng,
     block_entity::{BlockData, BlockEntities},
+    dropped_item::{drop_block, drop_item},
     machine::Ports,
     network::{Networks, energy::EnergyReport},
+    support::{around, unsupported},
 };
 use crate::{
     script::{
@@ -26,14 +32,19 @@ use defaria_core::identity::PlayerId;
 use defaria_core::{
     content::{BlockState, Content},
     day::WorldTime,
+    effect::{BlockEffect, BlockEffectKind, ParticlesAt, SoundAt},
+    inventory::ItemStack,
     light::{ChunkLight, Light},
-    machine::{EnergyBuffer, MachineActive, Slots, Tanks},
+    machine::{EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks},
+    mending::Damage,
+    mining::FULL_DAMAGE,
     script::{
         CallError, Caller, ScriptRuntime,
-        api::{Op, ScriptMod, WorldView, read, table_to_lua, with_world},
+        api::{Op, ScriptMod, WorldView, changed_state, read, table_to_lua, with_world},
         charge_steps,
     },
-    world::{ChunkCoord, ChunkMap, VoxelFluid, Voxels},
+    weather::Weather,
+    world::{ChunkCoord, ChunkMap, VoxelBlock, VoxelFluid, Voxels},
 };
 
 /// The parts of a machine's block entity a machine handle reaches.
@@ -43,6 +54,7 @@ pub(super) type MachineParts = (
     Option<&'static mut Slots>,
     Option<&'static Ports>,
     Option<&'static mut MachineActive>,
+    Option<&'static mut MachineStatus>,
 );
 
 /// The world as hooks see it: blocks to read and change through
@@ -56,6 +68,8 @@ pub(super) type MachineParts = (
 pub struct ScriptWorld<'w, 's> {
     pub content: Res<'w, Content>,
     time: Res<'w, WorldTime>,
+    /// Left out in apps with no weather, such as some tests.
+    weather: Option<Res<'w, Weather>>,
     pub voxels: Voxels<'w, 's>,
     block_entities: Res<'w, BlockEntities>,
     data: Query<'w, 's, &'static mut BlockData>,
@@ -74,6 +88,12 @@ pub struct ScriptWorld<'w, 's> {
     /// Each mod's `storage`; left out in apps with none, such as some
     /// tests, where `storage` is nil.
     storage: Option<ResMut<'w, ScriptStorage>>,
+    /// What breaks blocks rolls their drops from, as mining does.
+    drop_rng: ResMut<'w, DropRng>,
+    effects: MessageWriter<'w, BlockEffect>,
+    sounds: MessageWriter<'w, SoundAt>,
+    particles: MessageWriter<'w, ParticlesAt>,
+    commands: Commands<'w, 's>,
     /// The players playing: their `data`, inventories and the rest.
     pub players: ScriptPlayers<'w, 's>,
 }
@@ -126,6 +146,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
         let ScriptWorld {
             content,
             time,
+            weather,
             voxels,
             block_entities,
             data,
@@ -138,11 +159,17 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             schedule_queue,
             edited,
             storage,
+            drop_rng,
+            effects,
+            sounds,
+            particles,
+            commands,
             players,
         } = self;
         WorldCall(RefCell::new(Call {
             content,
             time: time.ticks,
+            weather: weather.as_deref().copied(),
             voxels,
             block_entities,
             data,
@@ -155,11 +182,19 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             schedule_queue: schedule_queue.as_deref_mut(),
             edited: edited.as_deref_mut(),
             storage: storage.as_deref_mut(),
+            drop_rng: &mut drop_rng.0,
+            effects,
+            sounds,
+            particles,
+            commands,
             players,
             origin,
+            also: Vec::new(),
             tables: Vec::new(),
             generate: 0,
             features: 0,
+            drops: 0,
+            shown: 0,
         }))
     }
 
@@ -169,20 +204,32 @@ impl<'w, 's> ScriptWorld<'w, 's> {
     }
 
     /// Takes the scheduled tick of the voxel at `pos` that's due at
-    /// `due`, for its hook to run: false if it's gone (the voxel became
+    /// `due`, for its hook to run: `None` if it's gone (the voxel became
     /// another block) or been replaced, so the hook shouldn't.
-    pub fn take_scheduled(&mut self, pos: IVec3, due: u64) -> bool {
+    pub fn take_scheduled(&mut self, pos: IVec3, due: u64) -> Option<Scheduled> {
         let (coord, local) = ChunkCoord::split(pos);
-        let Some(mut ticks) =
-            (self.map.get(coord)).and_then(|chunk| self.schedules.get_mut(chunk).ok())
-        else {
-            return false;
-        };
-        let taken = ticks.take(local, due);
-        if taken && let Some(edited) = self.edited.as_deref_mut() {
+        let mut ticks = self.schedules.get_mut(self.map.get(coord)?).ok()?;
+        let taken = ticks.take(local, due)?;
+        if let Some(edited) = self.edited.as_deref_mut() {
             edited.write(ChunkEdited { pos });
         }
-        taken
+        Some(taken)
+    }
+
+    /// Puts back `tick`, taken from the voxel at `pos` for a hook that
+    /// failed, if the block it's for is still there: see
+    /// [`ScheduledTicks::put_back`].
+    pub fn put_back_scheduled(&mut self, pos: IVec3, tick: Scheduled) {
+        let there = self.voxels.get(pos);
+        if there.is_none_or(|state| self.content.state(state).block != tick.block) {
+            return;
+        }
+        let (coord, local) = ChunkCoord::split(pos);
+        if let Some(chunk) = self.map.get(coord)
+            && let Ok(mut ticks) = self.schedules.get_mut(chunk)
+        {
+            ticks.put_back(local, tick);
+        }
     }
 
     /// Whether the voxel at `pos` has its block entity yet. One placed
@@ -196,6 +243,13 @@ impl<'w, 's> ScriptWorld<'w, 's> {
 pub struct WorldCall<'a, 'w, 's>(RefCell<Call<'a, 'w, 's>>);
 
 impl WorldCall<'_, '_, '_> {
+    /// Lets the call change the blocks at `also` too, however far from
+    /// its origin: the logs of a tree being felled.
+    pub fn reaching(self, also: Vec<IVec3>) -> Self {
+        self.0.borrow_mut().also = also;
+        self
+    }
+
     /// Lets the machine at the call's origin make up to `energy` with
     /// `m.energy:generate(n)` during the call: its definition's
     /// `max_generate` share of a network tick, for `on_tick`. Without it,
@@ -280,6 +334,7 @@ pub(super) struct Call<'a, 'w, 's> {
     pub(super) content: &'a Content,
     /// The world's time as the call began.
     time: u64,
+    weather: Option<Weather>,
     pub(super) voxels: &'a mut Voxels<'w, 's>,
     pub(super) block_entities: &'a BlockEntities,
     data: &'a mut Query<'w, 's, &'static mut BlockData>,
@@ -292,8 +347,15 @@ pub(super) struct Call<'a, 'w, 's> {
     schedule_queue: Option<&'a mut ScheduleQueue>,
     edited: Option<&'a mut Messages<ChunkEdited>>,
     storage: Option<&'a mut ScriptStorage>,
+    drop_rng: &'a mut u64,
+    effects: &'a mut MessageWriter<'w, BlockEffect>,
+    sounds: &'a mut MessageWriter<'w, SoundAt>,
+    particles: &'a mut MessageWriter<'w, ParticlesAt>,
+    commands: &'a mut Commands<'w, 's>,
     players: &'a mut ScriptPlayers<'w, 's>,
     pub(super) origin: Option<IVec3>,
+    /// More blocks it may change, wherever they are.
+    also: Vec<IVec3>,
     /// The tables handed out to keep (blocks' `data`, `storage`,
     /// `player.data`), to save when the hook returns.
     tables: Vec<(Kept, Table)>,
@@ -301,6 +363,11 @@ pub(super) struct Call<'a, 'w, 's> {
     pub(super) generate: u64,
     /// How many features the call has placed (`world.place_feature`).
     features: u32,
+    /// How many times it has dropped items (`world.drop`) or broken a
+    /// block (`block:destroy`).
+    drops: u32,
+    /// How many sounds it has played and particle effects it has shown.
+    shown: u32,
 }
 
 impl Call<'_, '_, '_> {
@@ -317,16 +384,32 @@ impl Call<'_, '_, '_> {
                 let id: String = lua.unpack(args.into_iter().next().unwrap_or(Value::Nil))?;
                 return Ok(Value::Integer(self.place_feature(lua, &id, pos)? as i64));
             }
+            Op::Drop => return Ok(Value::Boolean(self.drop(lua, pos, args)?)),
+            Op::PlaySound | Op::ShowParticles => {
+                self.show(lua, op, args)?;
+                return Ok(Value::Nil);
+            }
             Op::Player => {
                 let what = args
                     .get(1)
                     .and_then(|what| what.as_string()?.to_str().ok().map(|s| s.to_string()));
-                if what.as_deref() == Some("items") {
-                    return self.items(lua, args);
+                match what.as_deref() {
+                    Some("items") => return self.items(lua, args),
+                    Some("item") => return self.item_in_hand(lua, args),
+                    _ => {}
                 }
                 return self.players.op(lua, self.content, args);
             }
             Op::Players => return self.players.list(lua),
+            Op::Weather => {
+                let Some(weather) = self.weather else {
+                    return Ok(Value::Nil);
+                };
+                let table = lua.create_table()?;
+                table.raw_set("raining", weather.raining())?;
+                table.raw_set("rain", weather.rain)?;
+                return Ok(Value::Table(table));
+            }
             Op::PlayerData => {
                 let id: String = lua.unpack(args.into_iter().next().unwrap_or(Value::Nil))?;
                 return self.player_table(lua, &id);
@@ -338,7 +421,9 @@ impl Call<'_, '_, '_> {
         let content = self.content;
         let Some(state) = self.voxels.get(pos) else {
             return Ok(match op {
-                Op::SetState | Op::Set | Op::Schedule => Value::Boolean(false),
+                Op::SetState | Op::Set | Op::Destroy | Op::SetDamage | Op::Schedule => {
+                    Value::Boolean(false)
+                }
                 _ => Value::Nil,
             });
         };
@@ -402,10 +487,41 @@ impl Call<'_, '_, '_> {
                          with what it holds",
                         content.block_of(state).id
                     )));
+                } else if self.voxels.kept(pos).is_some() {
+                    // What no mod defines there would be lost for good.
+                    Value::Boolean(false)
                 } else {
                     self.tables.retain(|(at, _)| *at != Kept::Block(pos));
-                    Value::Boolean(self.voxels.set(pos, after) && after != state)
+                    let set = self.voxels.set(pos, after) && after != state;
+                    if set {
+                        self.drop_scheduled(pos);
+                    }
+                    Value::Boolean(set)
                 }
+            }
+            Op::Destroy => {
+                self.check_writable(pos)?;
+                let options: Option<Table> = lua.unpack(arg())?;
+                Value::Boolean(self.destroy(pos, options)?)
+            }
+            Op::SetDamage => {
+                self.check_writable(pos)?;
+                let share: f64 = lua.unpack(arg())?;
+                if !share.is_finite() {
+                    return Err(mlua::Error::runtime(
+                        "`set_damage` takes a share of the block, from 0 to 1",
+                    ));
+                }
+                // Never quite broken: `block:destroy` is for that.
+                let most = f64::from(FULL_DAMAGE);
+                let share = (share.clamp(0.0, 1.0) * most).round().min(most - 1.0) as u16;
+                let damage = match self.voxels.block(pos) {
+                    // Nothing there to damage.
+                    Some(block) if block.is_air() => [0; 2],
+                    Some(VoxelBlock::Halves(_)) => [share; 2],
+                    _ => [share, 0],
+                };
+                Value::Boolean(self.voxels.set_damage(pos, damage))
             }
             Op::Data => self.data_table(lua, pos)?.map_or(Value::Nil, Value::Table),
 
@@ -439,6 +555,17 @@ impl Call<'_, '_, '_> {
                 }
                 Value::Boolean(true)
             }
+            Op::Scheduled => {
+                let (coord, local) = ChunkCoord::split(pos);
+                (self.map.get(coord))
+                    .and_then(|chunk| self.schedules.get(chunk).ok())
+                    .and_then(|ticks| ticks.get(local))
+                    // One of a block that's since gone is about to be dropped.
+                    .filter(|tick| tick.block == info.block)
+                    .map_or(Value::Nil, |tick| {
+                        Value::Integer(tick.due.saturating_sub(self.time) as i64)
+                    })
+            }
             _ => unreachable!("{op:?} is a read or a machine's"),
         })
     }
@@ -446,10 +573,12 @@ impl Call<'_, '_, '_> {
     /// `world.place_feature(id, pos)`: grows feature `id` from `pos` (the
     /// voxel above the ground) as the terrain would, as ordinary edits,
     /// into air and replaceable blocks without fluid or a block entity
-    /// only, and says how many blocks it placed. A tree whose trunk hasn't
-    /// room all the way up places nothing. At most [`MAX_FEATURES`] a
-    /// call, within [`MAX_FEATURE_REACH`] of the call's origin, and a step
-    /// a block.
+    /// only, and says how many blocks it placed. A tree without room for its
+    /// whole trunk, or for every log of a shape of its own, places nothing,
+    /// and nor does one that reaches into land that isn't loaded, which
+    /// would grow with part of its crown missing. At most
+    /// [`MAX_FEATURES`] a call, within [`MAX_FEATURE_REACH`] of the call's
+    /// origin, and a step a block.
     fn place_feature(&mut self, lua: &Lua, id: &str, pos: IVec3) -> mlua::Result<usize> {
         if self.features >= MAX_FEATURES {
             return Err(mlua::Error::runtime(format!(
@@ -474,12 +603,19 @@ impl Call<'_, '_, '_> {
             ^ (pos.y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
             ^ (pos.z as u64).wrapping_mul(0x1656_67B1_9E37_79F9)
             ^ self.time;
-        let (blocks, trunk) = match feature {
+        let (blocks, stem) = match feature {
             defaria_core::content::Feature::Tree(tree) => {
-                let blocks = crate::worldgen::trees::grow_feature(pos, tree, &mut rng);
-                (blocks, Some(tree.log))
+                // One whose form's script fails doesn't grow, as on the
+                // land. It's not the calling script's mistake.
+                let Some((mut stem, blocks)) =
+                    crate::worldgen::trees::grow_feature(pos, tree, &mut rng)
+                else {
+                    return Ok(0);
+                };
+                stem.grown_at = Some(self.time);
+                (blocks, Some(stem))
             }
-            defaria_core::content::Feature::Block(state) => (vec![(pos, *state)], None),
+            defaria_core::content::Feature::Block(state) => (vec![(pos, *state, true)], None),
             defaria_core::content::Feature::Structure(_) => {
                 return Err(mlua::Error::runtime(format!(
                     "`{id}` is a structure, which scripts can't place yet"
@@ -502,43 +638,199 @@ impl Call<'_, '_, '_> {
             }
         };
         charge_steps(lua, blocks.len() as u64)?;
-        if let Some((_, state)) =
-            (blocks.iter()).find(|(_, state)| content.block_of(*state).has_block_entity())
+        if let Some((_, state, _)) =
+            (blocks.iter()).find(|(_, state, _)| content.block_of(*state).has_block_entity())
         {
             return Err(mlua::Error::runtime(format!(
                 "`{id}` places `{}`, which has a block entity: only placing it makes one",
                 content.block_of(*state).id
             )));
         }
-        let room = |voxels: &Voxels, at: IVec3| {
+        let room = |voxels: &Voxels, at: IVec3, state: BlockState| {
             voxels.get_with_fluid(at).is_some_and(|(there, fluid)| {
+                // A successful no-op set must never turn an existing
+                // player block into part of the new tree.
+                // Nor may it take the place of one no mod defines.
                 fluid.is_none()
+                    && voxels.kept(at).is_none()
+                    && (stem.is_none() || there != state)
                     && content.state(there).replaceable
                     && !content.block_of(there).has_block_entity()
             })
         };
-        // A tree grows only with room for its whole trunk (and a block
+        // A tree grows only with room for all its logs (and a block
         // feature only into room): never in water, nor through a ceiling.
-        let rooted = blocks
-            .iter()
-            .filter(|(_, state)| trunk.is_none_or(|log| *state == log))
-            .all(|&(at, _)| room(self.voxels, at));
-        if !rooted {
+        let rooted = (blocks.iter())
+            .filter(|(.., log)| *log)
+            .all(|&(at, state, _)| room(self.voxels, at, state));
+        let loaded = (blocks.iter()).all(|&(at, ..)| self.voxels.get(at).is_some());
+        if !rooted || !loaded {
             return Ok(0);
         }
         let mut placed = 0;
-        for (at, state) in blocks {
-            if room(self.voxels, at) && self.voxels.set(at, state) {
+        for (at, state, log) in blocks {
+            // Keep the first crown's leaf and both supports, even if
+            // that leaf is replaceable by ordinary placement.
+            if let Some(stem) = &stem
+                && !log
+                && self.voxels.tree_parts_at(at).any(|(_, log)| !log)
+            {
+                self.voxels.mark_tree(at, stem);
+                if let Some(edited) = self.edited.as_deref_mut() {
+                    edited.write(ChunkEdited { pos: at });
+                }
+            } else if room(self.voxels, at, state) && self.voxels.set(at, state) {
                 self.tables.retain(|(kept, _)| *kept != Kept::Block(at));
+                // A fluid fills the voxel, possibly leaving an existing
+                // block in place. Only claim a block we actually put here.
+                if let Some(stem) = &stem
+                    && self.voxels.get(at) == Some(state)
+                {
+                    if log {
+                        self.voxels.mark_log(at, stem);
+                    } else {
+                        self.voxels.mark_tree(at, stem);
+                    }
+                }
                 placed += 1;
             }
         }
         Ok(placed)
     }
 
+    /// Counts another `world.drop` or `block:destroy`, or fails if the
+    /// call has made [`MAX_DROPS`], and one for each block it may change
+    /// besides those near it (a tree's logs).
+    fn count_drop(&mut self) -> mlua::Result<()> {
+        let most = MAX_DROPS + self.also.len() as u32;
+        if self.drops >= most {
+            return Err(mlua::Error::runtime(format!(
+                "`world.drop` and `block:destroy` run at most {most} times a call"
+            )));
+        }
+        self.drops += 1;
+        Ok(())
+    }
+
+    /// `world.drop(id, at, count?, properties?, data?)`: drops that many of
+    /// an item at `at`, in the voxel `voxel`. Returns whether it did: not
+    /// where the world isn't loaded, nor none of it.
+    fn drop(&mut self, lua: &Lua, voxel: IVec3, args: MultiValue) -> mlua::Result<bool> {
+        let mut args = args.into_iter();
+        let at = place(args.next());
+        let id = args.next().unwrap_or(Value::Nil);
+        let count = match args.next().unwrap_or(Value::Nil) {
+            Value::Nil => Value::Integer(1),
+            count => count,
+        };
+        let mut args = [id, count].into_iter().chain(args);
+        let stack = new_stack(lua, self.content, "world.drop", || {
+            args.next().unwrap_or(Value::Nil)
+        })?;
+        self.count_drop()?;
+        if stack.count == 0 || self.map.get(ChunkCoord::split(voxel).0).is_none() {
+            return Ok(false);
+        }
+        drop_item(self.commands, stack, at.as_dvec3(), default());
+        Ok(true)
+    }
+
+    /// `world.play_sound(id, at)` and `world.show_particles(id, at)`: heard
+    /// or seen at `at` by the players who have the world there.
+    fn show(&mut self, lua: &Lua, op: Op, args: MultiValue) -> mlua::Result<()> {
+        let mut args = args.into_iter();
+        let at = place(args.next());
+        let id: String = lua.unpack(args.next().unwrap_or(Value::Nil))?;
+        let content = self.content;
+        let missing = |what| mlua::Error::runtime(format!("there's no {what} `{id}`"));
+        if self.shown >= MAX_SHOWN {
+            return Err(mlua::Error::runtime(format!(
+                "`world.play_sound` and `world.show_particles` run at most {MAX_SHOWN} times \
+                 a call"
+            )));
+        }
+        self.shown += 1;
+        if op == Op::PlaySound {
+            let sound = content.sound(&id).ok_or_else(|| missing("sound"))?;
+            self.sounds.write(SoundAt { at, sound });
+        } else {
+            let effect =
+                (content.particle_effect(&id)).ok_or_else(|| missing("particle effect"))?;
+            self.particles.write(ParticlesAt { at, effect });
+        }
+        Ok(())
+    }
+
+    /// `block:destroy({ drops = true }?)`: breaks the block at `pos` (both
+    /// halves of two) as mining it does, with the bits and the sound of it, and what a
+    /// machine's slots hold spilled. With `drops`, what mining it with
+    /// nothing in hand gives lies where it was, and so for what stood on it and breaks with it.
+    /// Returns whether there was a block to break.
+    fn destroy(&mut self, pos: IVec3, options: Option<Table>) -> mlua::Result<bool> {
+        let mut drops = false;
+        for pair in options.iter().flat_map(|options| options.pairs()) {
+            let (name, value): (String, bool) = pair?;
+            if name != "drops" {
+                return Err(mlua::Error::runtime(format!(
+                    "`block:destroy` has no option `{name}`: it's `drops`"
+                )));
+            }
+            drops = value;
+        }
+        let Some(block) = self.voxels.block(pos).filter(|block| !block.is_air()) else {
+            return Ok(false);
+        };
+        if (block.parts().iter()).any(|&part| self.content.is_grave(part)) {
+            return Err(mlua::Error::runtime(
+                "`block:destroy` can't break a gravestone: what it holds would be lost",
+            ));
+        }
+        self.count_drop()?;
+        self.tables.retain(|(at, _)| *at != Kept::Block(pos));
+        for &state in block.parts() {
+            self.effects.write(BlockEffect {
+                pos,
+                state,
+                kind: BlockEffectKind::Broken,
+            });
+            if drops {
+                drop_block(self.commands, self.content, pos, state, self.drop_rng);
+            }
+        }
+        self.voxels.set(pos, BlockState::AIR);
+        self.drop_scheduled(pos);
+        // As mining does: what rested on it breaks with it, giving what
+        // it drops (`support` would break it for nothing, unless it
+        // `drops_unsupported`).
+        for pos in around(pos).filter(|_| drops) {
+            if let Some(resting) = unsupported(self.content, self.voxels, pos) {
+                self.tables.retain(|(at, _)| *at != Kept::Block(pos));
+                drop_block(self.commands, self.content, pos, resting, self.drop_rng);
+                self.voxels.set(pos, BlockState::AIR);
+                self.drop_scheduled(pos);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Drops the scheduled tick of the voxel at `pos`, whose block the
+    /// script has replaced: at once, as the script may put another of its
+    /// kind there and ask for a tick for that.
+    fn drop_scheduled(&mut self, pos: IVec3) {
+        let (coord, local) = ChunkCoord::split(pos);
+        if let Some(chunk) = self.map.get(coord)
+            && let Ok(mut ticks) = self.schedules.get_mut(chunk)
+        {
+            ticks.drop_at(local);
+        }
+    }
+
     /// Whether the call may change the block at `pos`: within one step of
-    /// its origin.
+    /// its origin, or one it was let change.
     fn check_writable(&self, pos: IVec3) -> mlua::Result<()> {
+        if self.also.contains(&pos) {
+            return Ok(());
+        }
         check_writable(self.origin, pos)
     }
 
@@ -588,26 +880,41 @@ impl Call<'_, '_, '_> {
         };
         let list = lua.create_table()?;
         for stack in entries {
-            let item = super::item_table(lua, self.content, stack.item)?;
-            item.raw_set("count", stack.count)?;
-            if let Some(data) = stack.data.table(self.content, stack.item)
-                && let Some(copy) = stack.data.copy
-                && defaria_core::inventory::model::is_unique(self.content, stack.item)
-            {
-                let kept = Kept::Item(player, copy);
-                let table = match self.kept(&kept) {
-                    Some(table) => table,
-                    None => {
-                        let table = table_to_lua(lua, data)?;
-                        self.tables.push((kept, table.clone()));
-                        table
-                    }
-                };
-                item.raw_set("data", table)?;
-            }
-            list.raw_push(item)?;
+            list.raw_push(self.carried(lua, player, &stack)?)?;
         }
         Ok(Value::Table(list))
+    }
+
+    /// `player.item`: what's in their hand, as `player:items()` lists it,
+    /// or nil.
+    fn item_in_hand(&mut self, lua: &Lua, args: MultiValue) -> mlua::Result<Value> {
+        let id: String = lua.unpack(args.into_iter().next().unwrap_or(Value::Nil))?;
+        let Some((player, stack)) = self.players.in_hand(&id) else {
+            return Ok(Value::Nil);
+        };
+        Ok(Value::Table(self.carried(lua, player, &stack)?))
+    }
+
+    /// `stack`, which `player` carries, as an item table with `count` and
+    /// a unique copy's `data`.
+    fn carried(&mut self, lua: &Lua, player: Entity, stack: &ItemStack) -> mlua::Result<Table> {
+        let item = super::stack_table(lua, self.content, stack)?;
+        if let Some(data) = stack.data.table(self.content, stack.item)
+            && let Some(copy) = stack.data.copy
+            && defaria_core::inventory::model::is_unique(self.content, stack.item)
+        {
+            let kept = Kept::Item(player, copy);
+            let table = match self.kept(&kept) {
+                Some(table) => table,
+                None => {
+                    let table = table_to_lua(lua, data)?;
+                    self.tables.push((kept, table.clone()));
+                    table
+                }
+            };
+            item.raw_set("data", table)?;
+        }
+        Ok(item)
     }
 
     /// The running mod's `storage`, the same table each time in a call,
@@ -710,6 +1017,14 @@ impl Call<'_, '_, '_> {
     }
 }
 
+/// The place `world.drop` and the like send first of their arguments.
+fn place(arg: Option<Value>) -> Vec3 {
+    match arg {
+        Some(Value::Vector(at)) => Vec3::new(at.x(), at.y(), at.z()),
+        _ => unreachable!("the `world` global sends a place"),
+    }
+}
+
 /// Keeps `entries` as `mod_id`'s, where it changed; an empty table is no
 /// entry.
 fn keep(
@@ -728,6 +1043,14 @@ fn keep(
 /// a few hundred edits.
 pub const MAX_FEATURES: u32 = 4;
 
+/// The most times one call may drop items (`world.drop`) or break a block
+/// (`block:destroy`), between them: what's dropped is an entity each.
+pub const MAX_DROPS: u32 = 16;
+
+/// The most sounds and particle effects one call may play and show,
+/// between them: each is a message to every client near it.
+pub const MAX_SHOWN: u32 = 16;
+
 /// How far from a hook's block it may place a feature, on each axis.
 pub const MAX_FEATURE_REACH: i32 = 16;
 
@@ -745,54 +1068,13 @@ pub(super) fn check_writable(origin: Option<IVec3>, pos: IVec3) -> mlua::Result<
     }
 }
 
-/// A property value a script gave, as it's written in content.
-fn value_text(name: &str, value: Value) -> mlua::Result<String> {
-    Ok(match value {
-        Value::Boolean(b) => b.to_string(),
-        Value::Integer(n) => n.to_string(),
-        Value::Number(n) if n.fract() == 0.0 => (n as i64).to_string(),
-        Value::String(text) => text.to_str()?.to_string(),
-        other => {
-            return Err(mlua::Error::runtime(format!(
-                "property `{name}` can't be a {}",
-                other.type_name()
-            )));
-        }
-    })
-}
-
 /// `state` with the property values in `changes` set.
 fn with_values(content: &Content, state: BlockState, changes: &Table) -> mlua::Result<BlockState> {
-    let block = content.block_of(state);
-    let mut values = content.state(state).values.clone();
-    for pair in changes.pairs::<String, Value>() {
-        let (name, value) = pair?;
-        let text = value_text(&name, value)?;
-        let property = block
-            .properties
-            .iter()
-            .find(|p| p.name == name)
-            .ok_or_else(|| {
-                mlua::Error::runtime(format!("block `{}` has no property `{name}`", block.id))
-            })?;
-        if !property.values.contains(&text) {
-            return Err(mlua::Error::runtime(format!(
-                "block `{}`'s `{name}` can't be `{text}`: it's one of {}",
-                block.id,
-                property.values.join(", ")
-            )));
-        }
-        if let Some(slot) = values.iter_mut().find(|(n, _)| *n == name) {
-            slot.1 = text;
-        }
-    }
-    let pairs: Vec<(&str, &str)> = values
-        .iter()
-        .map(|(n, v)| (n.as_str(), v.as_str()))
-        .collect();
-    block
-        .state(&pairs)
-        .ok_or_else(|| mlua::Error::runtime("no such state"))
+    changed_state(
+        content.block_of(state),
+        &content.state(state).values,
+        changes,
+    )
 }
 
 impl WorldView for Call<'_, '_, '_> {
@@ -802,6 +1084,10 @@ impl WorldView for Call<'_, '_, '_> {
 
     fn block(&self, pos: IVec3) -> Option<BlockState> {
         self.voxels.get(pos)
+    }
+
+    fn damage(&self, pos: IVec3) -> Damage {
+        self.voxels.damage(pos)
     }
 
     fn fluid(&self, pos: IVec3) -> Option<VoxelFluid> {

@@ -72,6 +72,7 @@ pub fn load_with(
     let mut content = Content::from_mods(mods);
     errors.append(&mut content.errors);
     errors.extend(scripts);
+    errors.extend(defaria_core::script::shape::shape_errors(&content));
     content.errors = errors;
     content
 }
@@ -79,7 +80,7 @@ pub fn load_with(
 /// [`load_with`], with a loader that panics (a bug in the game, which the
 /// files being edited can find) reported as an error rather than taking
 /// the editor down.
-fn load_caught(
+pub(crate) fn load_caught(
     project: &Project,
     unsaved: &[(FileRef, String)],
     images: &[(FileRef, Vec<u8>)],

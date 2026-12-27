@@ -11,8 +11,12 @@ bevy = { workspace = true }
 defaria_core = { workspace = true }
 # Mods' client scripts, in the runtime core has.
 mlua = { workspace = true }
+json5 = { workspace = true }
+miniz_oxide = { workspace = true }
 serde = { workspace = true }
 tracing = { workspace = true }
+# Reading the GPU's clock (`profiler`).
+wgpu = { workspace = true }
 # Checking a sound file decodes before Bevy's audio plays it (Bevy's
 # decoder panics on one that doesn't): the version and features Bevy
 # already builds, so nothing builds again.

@@ -3,6 +3,628 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## The profiler names areas by where systems are, in Rust (2026-12-26)
+
+**Context.** The frame profiler says what a slow frame went on in words a
+player knows ("Fluids", "Terrain meshing"), for hundreds of systems, most of
+them Bevy's.
+
+**Decision.** A table in Rust (`defaria_core::profile::area`) gives each
+system an area by its module's path. Its words are in Rust too. It's a
+developer's tool, about the engine and not any mod's content.
+
+**What's wrong with it.** A new module counts as its crate's rest until
+it's given a line. All mods' scripts are one area, so it can't say which
+mod's are slow. Work on a thread pool shows only where it's timed by hand.
+Every system pays for a check of whether it's on, even when it's off.
+
+**What should replace it.** An area said where a plugin adds its systems,
+if the table goes out of date, and a script's time told apart by mod.
+
+**When to revisit.** If a frame's time is often under the wrong name, or
+mods' scripts turn out to be what's slow.
+
+## What you look at is named by the client, and the server adds how it's doing (2026-12-26)
+
+**Context.** Nothing in the game said how a power line, a battery or a
+lamp was doing, and a starved furnace looks like a working one. The user
+asked for a panel naming whatever you look at, with what its block entity
+has to say, kept short.
+
+**Decision.** The client names what's under its own crosshair at once, from
+the content, and draws the panel (`defaria_client::looked_at`). For a
+machine or a wire the server says the rest (`LookedAt`,
+`defaria_server::server::looked_at`): at once when a player looks at
+another block, then at most four times a second and only as it changes, so
+nobody's client knows more of the world than the block it looks at. Power
+is counted over the last second for each line (`NetworkEnergy`) and each
+machine (`EnergyMoved`). A line or machine is *short* when it got less
+than it needed and what it held didn't make that up, which leaves out
+machines only filling their buffers. A line that carried all it can on most
+of the ticks it went short is held back by its wires, rather than wanting
+for power; if they differ, it says which is the weakest and where. A
+machine whose own `max_in` is too low for what it needs says that, and its
+line isn't blamed. A short line with a machine that no player's near
+enough for it to run says so, whatever that machine does, since one that
+isn't loaded can't be asked.
+
+The panel never reaches the crosshair, in the smallest window either:
+the last lines, which matter least, are left out when they don't fit
+under the notices there are (`how_many_fit`), and what very long names push
+past that is cut off.
+
+Pipes and tubes are counted the same way, a network at a time (`FluidMoved`,
+`ItemsSent`). They're never said to be held back, since nobody knows how
+much a tank or a crate would like: at their limit, they say which part is
+the slowest, which is true whether or not more is wanted. What stops them
+is worked out only when a player looks (`FluidState`, `ItemLineState`): pipes
+that are full with nothing on them that would ever take it, hold two fluids, or are joined to a
+machine with a fluid they don't take or can't stand; and tubes with an item
+that has nowhere to go. What a machine has to send that nothing takes is
+what the item solver found when it last looked (`ItemRouting::unsent`), so
+an item only just made is never named. A line whose machines have enough for
+now isn't at fault: pipes just say they're full, and tubes that there's no
+room, dimly. Either says so when nothing moves and a machine on it that it
+may wait for is too far away to run.
+
+Tubes that carry some items now and then, as a furnace or a crusher makes
+them, go by the last few batches and the time between them (`item::Pace`),
+or they'd read 1, 0, 0, 0. A line that pauses a good deal longer than it has
+before has stopped, and reads 0, until it pauses about as long again, which
+makes it a rhythm.
+
+**What's wrong with it.** The words, which numbers show and their order are
+the engine's, as on machine screens, so a mod can't hide a machine's
+secrets or name its own numbers but through its script's one line
+(`m:set_status`). What a machine's script spends (`m.energy:take`) isn't
+counted as needed, since the script never says what it wanted, so such a
+machine never says it's short. A machine on several lines tells of one, the
+one with most to do with what it goes without. Of several fluids or items
+that are stopped, only one is named. Tubes' rate is worked out from the last
+eight seconds they carried anything in, so one that speeds up a lot takes
+about seven to catch up, one that starts, or is split or joined to another,
+while its machines send in bursts jumps between its speed and 0 for their
+first two rounds, one that carries for more than eight seconds at a time and
+then pauses may show its speed and then 0, and a crate loaded by hand two or
+three times, about as long apart, looks like a slow machine for up to a
+minute and a half. The server answers players who turned the panel off too.
+
+**What should replace it.** For mods, a field of a block that hides the
+panel's lines or adds some, once a real machine needs one.
+
+**When to revisit.** When a mod wants to say more, or less, than this
+does.
+
+## The star chart doesn't know where players have been (2026-12-25)
+
+**Context.** The pause menu shows the star system as a chart (#631), from
+`systems/` in a mod. The base game has one planet of the five planned.
+
+**Decision.** An orbit with no planet is drawn as a dashed ring and says
+"Not visited", which is always true. One whose planet is there, but isn't
+where the player is, is drawn with nothing beside it.
+
+**What's wrong with it.** Once there's a second planet, it's drawn in full
+before anyone's been, and never says whether they have.
+
+**What should replace it.** The planets a player's been to, kept in their
+file and sent to their client, with the rest dashed until then.
+
+**When to revisit.** With the second planet (#485).
+
+## A world is locked while it's played (2026-12-25)
+
+**Context.** Nothing stopped two games, or a game and a server, from playing
+one world: each saved over what the other had, chunk by chunk and player by
+player.
+
+**Decision.** Whoever plays a world has the system lock its `world.lock`
+(`save::WorldLock`), from before anything in it is written until its planets
+are gone, and its client has left it, which keeps its map there. The lock is
+the system's rather than the file's being there, so a crash can't leave a
+world locked, and nobody has to delete a file to play.
+
+**What's wrong with it.** A volume that can't lock files, as some network
+ones can't, is played without, with only a warning in the log. An older build
+of the game doesn't look.
+
+**When to revisit.** When worlds are kept on shared folders, or synced between
+computers: two of those don't see each other's locks.
+
+## The interface's shapes and size are the engine's (2026-12-25)
+
+**Context.** The interface was redrawn in one look, Orbit: dark ink, thin
+lines, round slots with rings for what they hold (#631). It also stayed the
+same number of pixels on every screen, so it was tiny on a big one.
+
+**Decision.** The colours are a theme in a mod's files (`themes/`), which
+`UiTheme` (`crates/defaria_client/src/ui/theme.rs`) makes every widget's
+from. Corners, line widths and the sizes of slots and text are numbers in
+`UiTheme`, and how round a slot or button is, is in the widgets. The
+interface grows with the window in half steps (`ui/scale.rs`), so that
+screens always have at least 1280×720 of its pixels to lay out in, and the
+player may have it smaller.
+
+**What's wrong with it.** A mod can give the interface other colours, but
+not square slots or thicker lines, though players see those too. The
+colours of a tank with nothing in it and of a tool's wear are still in Rust.
+
+**What should replace it.** Shapes in the theme: how round panels, slots
+and buttons are and how thick their lines. Sizes should stay the engine's,
+as menus are laid out by them.
+
+**When to revisit.** When a mod wants a look with other shapes, which would
+show which numbers it takes.
+
+## The map is the client's own, of the land near the player (2026-12-25)
+
+**Context.** Players asked for a map, a minimap and waypoints. The world
+has no edges and may be a server's, and some of what stands on it is meant
+to be found by leads in the world, not by looking at a map.
+
+**Decision.**
+
+- *The client makes it from the chunks it's sent anyway*, and keeps it in
+  tiles of 128 by 128 columns (`docs/world-format.md`, "The map"), so it
+  costs the server and the network nothing but `ServerMessage::ChunksOf`,
+  which says which planet the chunks that follow are of.
+- *Only land within `EXPLORE_RADIUS` (23) chunks goes on it*, about as
+  far as the land is drawn in full: it holds what the player could see up
+  close. Distant land starts just inside that, so there's no gap where
+  both are shown.
+- *Nothing on it is pointed out*: no icons for structures, clues or ores.
+- *It's the highest block that covers a quarter of its square*, by the
+  average colour of its texture, with fluids tinting what's under them.
+  Nothing in a mod says how it looks on the map.
+- *Distant land shows past it*, where the player has it on, fainter and in
+  squares of 8 blocks: too coarse to show what stands on it, which can be
+  seen from further off in the world anyway. It isn't saved.
+- *Waypoints are the player's own*, in a file beside the tiles: the server
+  isn't told of them. Two players of one install share a server's.
+- *Their gravestones are marked by themselves*, until they're emptied: the
+  one thing the game marks, as it's where the player has been and says
+  nothing of the world. The server keeps whose each is
+  (`graves.json5`), since only it knows when one goes.
+- *Up to 4 chunk columns are worked out and 2 tiles painted a frame*, and
+  views only move the tiles' images.
+
+**What's wrong with it.** Underground it still shows the land above, and
+what's under a wide roof or overhang never shows. What others change while
+the player's away stays as it was until they're back. How far it reaches
+and how it looks (the relief, the minimap's size) are constants.
+
+**What should replace it.** A layer of its own for caves, by depth. A
+planet saying how far its map reaches, once one wants a thick haze or a
+survey tool to say so. The look goes with the redesigned UI (#631).
+
+**When to revisit.** With #631, and when a planet is mostly underground.
+
+## Saves are synced to the disk, off the frame, and failures are told (2026-12-24)
+
+**Context.** Files were written beside the old one and renamed over it, but
+never synced, so a power cut could leave the new name on an empty file. A
+save that failed was only logged, and a planet with nobody on it was dropped
+even if its last save had failed, with what it held.
+
+**Decision.**
+
+- *Every file is synced before it's renamed*, which takes this Mac's disk
+  about 6 ms a file. Regions were written in the background already; the
+  others go through `WorldFiles`, which the frame only puts text in.
+- *A world's planets share one `WorldFiles`*, as each writes the same
+  players' files: with a queue each, an older copy could land last.
+- *What can't be written waits in memory* for the next save. Players hear of
+  it once and once it's over, whichever planet they're on.
+- *A planet stops in two steps*: its last frame saves it, and its app is kept,
+  not running, until that's written. Writing it in that frame would hold up
+  those playing on other planets by its every region.
+- *A volume that can't sync is written to all the same*, as before: some
+  network ones can't, and their worlds have to stay playable.
+- *The folder isn't synced after the rename.* A power cut may then bring back
+  the old file, whole, which is the save before.
+
+**What's wrong with it.** Files are written one by one, about 6 ms each, so
+a server killed (or a power cut) between two leaves some from this save and
+some from the last: what a player moved to or from a crate can then be in
+both or in neither. It can too where a region couldn't be written and the
+player's file could (holding the players back would lose all they do for one
+bad region), where a chunk unloaded while a save was being written, which it
+then goes out with, where a machine's `on_catch_up` ran in the frame of the
+save, which nothing puts before it, and where a planet was still writing its
+last save as another's came, and so is saved after it. Leaving a world that
+can't be saved still leaves it: the menu says what's lost, but the player
+can't stay and make room on the disk.
+
+**When to revisit.** When a world has so many regions that writing them takes
+a good part of the time between autosaves: they could be synced several at a
+time. When something's seen doubled or lost after a crash: write every
+temporary file of a save first, then rename them together.
+
+## What no mod defines is kept, and a world that can't open isn't played (2026-12-23)
+
+**Context.** A mod with an error loads without the broken files, and the
+world opened anyway: every item and block of theirs was dropped as its
+file was read, and gone from the save at the next autosave. A world the
+game couldn't open was played "without saving", but its players' files
+and mods' storage were still written.
+
+**Decision.**
+
+- *Refuse, don't play unsaved.* `save::check_world` runs before a server
+  starts and writes nothing. The menu, a dedicated server and a player
+  going to another planet are each told why.
+- *A missing item is one state, `ItemState::MISSING`,* outside
+  `Content::items`, with its saved name in `ItemData::missing`. So the
+  content, its fingerprint and the catalog are the same whatever a world
+  has in it.
+- *A missing block is air, with its name kept beside it* in the chunk
+  (`world::KeptVoxel`), on the server only; one of a missing material
+  shows as its block's default one. Building there takes its place, but
+  scripts' `set`, growing trees and reactions of fluids leave it, and what
+  rests on it (a wire, a plant) stays. Missing conduits stay in
+  `conduits.json5` and chunk loaders in `loaders.json5` too, so a pipe
+  network holds what it held once they're back, and a machine partway
+  through a missing recipe goes on with it then. A placeholder block would
+  need a state for each name, in content both sides must agree on.
+- *Mods' load errors warn, not stop.* The menu lists them before a world is
+  opened, and the player may go on, since what's missing is kept.
+
+**What's wrong with it.** A missing block can't be seen, so a player can
+build over it (and lose it) without knowing, and water can run through where
+a wall was. Breaking what does show in its voxel loses it too: the other
+half of a double slab, or a block standing in a missing fluid. A player who
+left standing on a missing floor falls as they join, and may die of it
+(their things are in a gravestone below). Items in a missing tube hang in
+the air where it was. A player whose planet can't be opened as they join is
+put on the world's first, and loses where they were (not what they carry).
+Hotbar slots that name missing items are emptied. Whatever breaks what shows
+in a missing block's voxel (a player, a script's `destroy`, a leaf of a
+missing wood decaying) takes it for good. A missing block's damage and
+scheduled ticks are lost, and what's in a slot group its block no longer
+has. A world opened with a mod taken out, rather than one that failed to
+load, says so only in the log. A region file that can't be read is still
+played as fresh land, which nothing saves; the player is only told. A
+damaged chunk is copied to a `.broken` file and generated again, but nothing
+in the game reads the copy back or clears it away.
+`--world` in the windowed game opens the world without the warning about
+mods' errors, which are in the log.
+
+**When to revisit.** When players swap mods often enough that missing
+blocks should show. A placeholder drawn by the client, sent as a flag for
+each such voxel, would be enough.
+
+## Machines say their own numbers and what they burn (2026-12-23)
+
+**Context.** How fast a machine runs recipes, how much its slots hold and
+how far a pump reaches were the engine's, the same for every machine, and
+so were the names of the stats it burns by (`fuel`) and pipes check
+(`temperature`, `max_temperature`).
+
+**Decision.**
+
+- *Two factors, not a tier or a recipe per machine.* `recipes` takes
+  `speed` and `energy`, which scale a recipe's `time` and what it takes.
+  What a recipe makes isn't scaled, so a faster generator gives more watts
+  from the same fuel, not more joules. Both are plain numbers rather than
+  attributes, so a machine's materials can't change them.
+- *A slot group's `size`* is how many of one item a slot holds. A recipe's
+  `count` is still at most 64, whatever the machine.
+- *A pump's `reach`* is in blocks, and it looks through 8 voxels for each,
+  as many as it did (64 for its 8 blocks). That bounds what a pump costs
+  each tick, so one with a long reach still doesn't search a wide pond to
+  its edges.
+- *`burns` names its stat*, with no default, and every stat something
+  burns is shared out when a shape cuts a block, so cutting never makes
+  more to burn.
+- *A fluid's `temperature` and a conduit's `max_temperature`* are fields of
+  theirs, so they're no use as a block's stats, to the engine.
+
+**What's wrong with it.** The recipe book shows a recipe's own time and
+energy, not what they come to in a machine with a `speed` or `energy`; a
+player learns those from its description or by watching it. An upgrade in
+a machine can't change its speed, since the numbers belong to the block. A slot shrunk by a mod's change
+keeps what it has, over its size.
+
+**When to revisit.** When the base game has two machines that run the
+same recipes at different speeds, when machines can be upgraded, or made of materials
+that should matter to how fast they work.
+
+## Collecting items fills empty hotbar slots (2026-12-23)
+
+In survival, a kind of item the player starts carrying takes the first
+empty slot, unless a slot already names it. A slot at zero stays reserved.
+Clearing a slot while carrying the item keeps it off the bar until the
+player runs out and collects it again.
+
+The server compares item states at the end of each frame in which the
+inventory changes. That covers mining, pickups, crafting and grants in
+one place. A change of wear or fluid and a take followed by a return in
+the same frame leave the kind unchanged. The kit or saved inventory is
+the starting point, so joining never fills a cleared slot.
+
+The client sends only the slots it edits and a selection when it changes
+(`ClientMessage::Hand`, protocol 8). A delayed edit to the same slot wins
+over an automatic assignment. Other slots keep their changes, even when
+the player switches tools before seeing a pickup.
+
+## What a player can do is data, by planet (2026-12-23)
+
+**Context.** A player's health, healing, falls, carry weight, reach and
+bare hands were Rust constants, so no mod or planet could change them.
+
+**Decision.** They're a kind of file, `players/<name>.json5`, which every
+planet names in its `player`, as it names its kit. A planet must name one:
+the engine has no numbers of its own to fall back on. Both sides hold the
+same content and know the planet, so nothing new is sent, and everything
+reads them through one function, `Content::player_rules`. A tool that
+doesn't say how often it hits goes by the hand's `interval`.
+
+**What's wrong with it.** The rules are the planet's, the same for
+everyone on it: `player_rules` isn't asked about anyone in particular, so
+gear and bags have nowhere to come in. How a player moves but
+for the jump (`FEEL`) and creative's pace are still the engine's, and so is the "{player} died" of a
+death with no words of its own.
+
+**What should replace it.** `player_rules` taking the player's gear and
+giving their own rules, once gear is designed (#439).
+
+**When to revisit.** With the first thing worn or carried that changes
+one of the numbers.
+
+## Blocks say who mines them, what falls on them and what they leave (2026-12-23)
+
+**Context.** Gravestones were the only block nobody could mine, by name in
+the engine, and the one used was the first any mod had. Drops took no
+account of the tool, falls none of what's landed on, and light in hand
+only came from a block.
+
+**Decision.** Each is a field any mod can use: a block's `mineable`,
+`fall_damage` and `drops_unsupported`, a drop's `tool`, an item's `light`
+and a planet's `grave`. A gravestone has to say `mineable: false` itself.
+
+`drops_unsupported` is off unless a block says otherwise, and none of the
+base game's does. With dropped items it could be the rule, but digging
+with a full inventory, or a script changing the ground, would leave tufts
+and flowers lying about, where they've always gone. What a player mines the
+ground from under is still theirs, if it fits, either way.
+
+**What's wrong with it.** A drop can ask for a tool, but not for there
+being none ("this with shears, else that"): both come with the shears.
+Nothing in the base game uses any of these yet but its gravestone. What a
+player is told of their gravestone names it as its block does, but the
+rest of the sentence is in Rust, as are the engine's other notices but
+for how a player died, which a mod can word.
+
+**When to revisit.** With the first block that should give one thing or
+another by the tool, or lamps and signs worth picking up again.
+
+## The drill is a tool that heats up (2026-12-23)
+
+**Context.** The other half of #478: the designer liked the prototype's
+drill, and decided on a drill item with a bit and a body of metal, no fuel,
+and heat as its only limit: faster hot, then it overheats and vents.
+
+**Decision.**
+
+- *Nothing in the engine knows of a drill.* It's an item whose `tool`
+  serves two kinds, hits every tenth of a second, is `steady` (held to the
+  block) and has `heat`. Any mod's tool can have any of those.
+- *Drilling is quick hits*, by the same rules as every other: the same
+  check of kind and level, damage, scripts and switching of tools. So
+  holding and clicking still come to the same, and a script's `on_hit` is
+  asked ten to twenty times a second.
+- *Heat changes only how often it hits*, so a block costs the same wear
+  drilled hot or cold. A steady tool's last hit on a block costs only for
+  the damage left to do, so that's exact.
+- *The player keeps the heat* (`ToolHeats`), by kind of item, not each
+  copy's `ItemData`: that would send the inventory again with every hit, and
+  every frame it cools. Both sides cool it by the same rule, and the server
+  says only what each hit made of it.
+- *Numbers* (the base game's iron one): cold, three quarters of an iron
+  pickaxe's damage a second; hot, 1.4 times it. On stone, where part of the
+  pickaxe's second hit goes to waste, that's as fast as the pickaxe cold and
+  1.9 times hot. It overheats after 4.5 seconds from cold. Held on, vents
+  and all, it digs stone about as fast as the pickaxe, and minding the heat
+  is worth around half as much again. It lasts 360 blocks of stone, to the
+  pickaxe's 270, for 8 ingots to its 3 and a stick.
+
+**What stayed in Rust.** How heat goes up and down, that hot is one step
+(not a curve), that an overheated tool does nothing, and where it's shown: a
+bar and a word under the crosshair, and the hand shaking and glowing. What
+those look like and say is the tool's (`heat.look` and `heat.words`).
+
+**What's wrong with it.** Two drills of the same metals share a heat. It's
+cold after leaving and joining again. Wear is sent with the whole inventory
+at each hit, as every tool's is, which a drill does most often. Its sounds
+are the blocks' own hits, thinned out, and the overheating is a tool
+breaking, quieter: there's no drill's whirr. Only the player holding a tool
+sees it glow and vent.
+
+**What should replace it.** A looped sound a tool names, playing while it
+works. Wear sent on its own, if inventories get big enough for it to show.
+
+**When to revisit.** After the designer has played it.
+
+## A stat's warning is a colour and a level; how it pulses is the engine's (2026-12-23)
+
+A stat, and health, say when they warn the player (`warns`) and in what
+colour, and a player what the screen flashes as they're hurt
+(`health.flash`). How fast a warning's bar pulses, how far it dims with no
+colour, and how long and how solidly the screen flashes are constants in
+`crates/defaria_client/src/stats_hud.rs`, the same for every stat, so
+warnings read alike. Health's own bar colour and name are the UI's too
+(`UiTheme::health`), as health is the engine's own stat.
+
+A warning is only seen. If one should be heard, a stat's `warns` could name
+a sound, played as the flash starts.
+
+An item's `bar` shows one number of its `data`, along the bottom of its
+slot. An item with two worth showing would need a list, which no item
+wants yet.
+
+## Blocks' own particles are data; the bits every block throws aren't (2026-12-23)
+
+A block or material names the particle effects it's hit and broken with
+(`particles`), and a state one it gives off all the time (`gives_off`).
+A block that names none still throws the engine's bits in its texture's
+colours, whose numbers are in `block_burst`
+(`crates/defaria_client/src/particles.rs`), as are those of the puff a
+block makes as it's placed. A mod can replace the bits for each
+material, but not for every block at once, nor the puff. If one wants to,
+a `particles/` file could say what in the game it's for, as a sound's
+`plays` does.
+
+What a block gives off is worked out by each client, for the blocks near
+its own player (`particles/emitters.rs`), so the server sends nothing and
+players don't see the same puffs. A fluid can't have `gives_off`: it's
+kept apart from a voxel's block, and a sea would be thousands of them.
+
+## Mining is hits that leave damage, by the tool a block's material names (2026-12-23)
+
+**Context.** #478 asked how mining should feel, and the designer decided
+after playing a prototype: mining stays one steady action, but each hit
+damages the block for good, the wrong tool does nothing, and as much of it
+as can be is data. Before, holding the button filled a timer that letting
+go emptied, any tool broke anything given time, and each block named its
+own tool.
+
+**Decision.**
+
+- *Damage is the world's.* A chunk keeps it per voxel
+  (`Chunk::damage_at`), a share of the block's hardness for each half,
+  saved with the chunk and sent to clients that have it. It mends by
+  itself once the block's left alone (see the next entry).
+- *Hits, not time.* `Mining` counts down to the next hit whether or not
+  the button's held, and a click made meanwhile lands when it's up, so
+  clicking and holding are the same hits. Shares are rounded up, so a
+  block takes as many hits as its numbers say, never one more.
+- *Materials name their tool*, a kind and a level, and a block takes its
+  main material's (the most of its `hardness`), at the highest level any of
+  its materials asks for. `made_of` says it for blocks whose hardness is a
+  number, and a block's own `tool` is over both. A block no item can mine
+  doesn't load.
+- *Wear is per hit that does damage*, by the tool's `wear`, so changing
+  tools for the last hit saves nothing. The durabilities were rescaled so a
+  tool lasts about as many blocks as before:
+
+  | Head | Hits on stone | Durability | Blocks of stone |
+  |---|---|---|---|
+  | wood | 5 | 60 to 300 | 60 as before |
+  | stone | 3 | 130 to 390 | 130 as before |
+  | copper | 2 | 180 to 420 | 180 to 210 |
+  | gold | 2 | 80 to 170 | 80 to 85 |
+  | iron | 2 | 250 to 540 | 250 to 270 |
+
+  Axes cost 1.5 and shovels 2.5 a hit, as wood and dirt take fewer hits
+  than stone. A repair's still half a tool, so mends as many blocks.
+- *A tool that works is switched to.* When what a survival player holds
+  can't damage the block they hit, the server puts the first hotbar slot
+  whose item can in their hand (`tool_slot`, by the same `hit_rule` hits
+  are judged by; a drill that's venting only if nothing else can) and
+  lands the hit with that, held or clicked. It never
+  switches from one that works, nor back. The player's `switch_tools`
+  setting turns it off (`ClientMessage::SwitchTools`). The server
+  switches, not the client, so a hit is never judged by or wears the old
+  item. Both sides now change the slot, so the client counts its changes
+  (`ClientMessage::Hand`) and takes the server's only once the server has
+  had them all (`PlayerState::hand`).
+- *Scripts have the last word* on each hit (`on_hit`, `on_block_hit`),
+  between it being aimed (`strike`) and landing (`land_hits`).
+
+**What stayed in Rust.** Creative's pace, that damage is kept, saved and
+shown, and that a hit whose drops don't fit doesn't land. (The hand has
+since moved to the planet's player: see "What a player can do is data, by
+planet".)
+
+**What's wrong with it.** Hits are whole, so small differences between
+heads vanish on soft blocks: every metal takes 2 for stone. Switching
+tools goes by what blocks and tools say, not by `on_hit`, so a script that
+lets a hit through (or stops it) isn't considered. The hand shows the new
+tool a round trip late. The hint under
+the crosshair names a tool's kind by its id. A block that changes into
+another by a script or a recipe loses its damage, though it may be the same
+thing to a player. Damaged blocks more than 3 chunks off, or past 512 near
+the player, show no cracks.
+
+**What should replace it.** Names for tool kinds in data, once a mod's
+kind doesn't read well. Gloves, or whatever else a player wears, changing
+the hand.
+
+**When to revisit.** After the designer has played it, and when the ores'
+levels are decided (all are 0 for now).
+
+## Damaged blocks mend by themselves (2026-12-26)
+
+**Context.** Damage used to last until someone used the block's own
+material on it. The designer played that and decided against it: damage
+should go by itself over time, and mending by material should go. This
+replaces that part of the entry above. Tools still wear out and are mended
+by recipes.
+
+**Decision.**
+
+- *A planet's `mending` says how*: how long after its last hit a block
+  starts to, and how long one about to break takes. It's the planet's, as
+  its cracks are, since it's about its ground rather than what a player can
+  do. A planet that doesn't say has damage that lasts. The base game's 10
+  seconds and a minute are provisional, until the designer has played them.
+- *Nothing runs for it.* A chunk keeps each damaged block's damage as it was
+  left and the time it mends from, and what's left now is worked out when
+  something reads it (`defaria_core::mending`, through `Voxels::damage`). So
+  whole chunks cost nothing, a damaged block costs a subtraction when it's
+  looked at, and no message is sent but for hits: the client has the
+  world's time and works out the same.
+- *Time away counts*, for a chunk that's unloaded or frozen or a planet
+  nobody's on, since it's the same subtraction. The world's time stops
+  while the game's paused, and jumps with the `time` command, and mending
+  with it.
+- *Steady mining never loses anything.* The delay counts from when that
+  player could hit again, so past a slow tool's interval or a drill's vent,
+  and it's at least a second, more than a late frame. Of several players'
+  hits the latest to be up counts.
+- *The chunk format didn't change.* Raising it would have had every chunk
+  of every world made again. A chunk saves what's left of its damage by its
+  own time, and it loads as if last hit then. That can start the delay again
+  as a chunk loads, which only ever keeps damage a few seconds longer.
+
+**What's wrong with it.** Every block on a planet mends alike, glass as
+quickly as a machine. No script is told that a block has mended, as nothing
+notices it has. A block a script damages for its looks (a ruin's cracked
+wall) mends too, unless the script goes on damaging it.
+
+**What should replace it.** A material's own `mending` over the planet's,
+once some content wants one that differs, or lasts.
+
+**When to revisit.** After the designer has played the timing.
+
+## The first tools are gathered: loose stones and sticks (2026-12-23)
+
+**Context.** With the wrong tool doing nothing (above), a new player with
+bare hands could mine neither wood nor stone. The designer decided on
+gathered loose bits, not punching trees.
+
+**Decision.** Loose stones (`loose_stone`) lie on any ground, about five in
+each 16 by 16 columns, and break by hand; leaves drop a stick one time in
+five (it was ten), and dead bushes, now on the shores, one or two. Rock
+tools are made from those: four stones for a pickaxe or an axe, two for a
+shovel, and a stick. A stone breaks into four, so a rock head costs half
+the stone it did, and mending one takes half of that.
+`a_new_player_can_make_their_first_tools` follows what bare hands can
+break and craft, so no change can cut a new player off. The generator places any number of `surface` features, each
+where its block's `support` lets it stand.
+
+The generator's version stays: it makes the same land, and a world made
+before gets the stones in what hasn't been changed or saved, so nobody in
+one is left without a first tool.
+
+**What's wrong with it.** Loose stones are the same everywhere, placed by
+chance alone, and don't come back. They look like one model, always turned
+the same way. A tool-less player in a hole of dirt can't dig out of it, only
+jump or build.
+
+**When to revisit.** When the biomes are designed, or stones run out near
+where people settle.
+
 ## A world's planets are server apps of their own, one a planet played (2026-12-02)
 
 **Context.** #487: a world holds several planets, each with its own
@@ -31,8 +653,14 @@ distant land, weather) assumed one world.
   their client sent drops for everything of the old planet on the
   streams it came by (so no stale chunk arrives after), and their
   connection handed over with what the client asked there (distant
-  land's levels). The client only sees the new planet's `Planet`
-  message, as it does on joining.
+  land's levels, the buttons it holds). The client only sees the new
+  planet's `Planet` message, as it does on joining, and on it starts
+  afresh what went by the last planet: the clock replicas are drawn by
+  (each planet's app has its own) and an open machine screen. Snapshots
+  aren't reliable, so one of the old planet may come after `Planet`; the
+  message and snapshots carry which of the connection's visits to a
+  planet they're of (`visit`), which can't be told from the id (going
+  back to one) or from the clocks.
 - *Which planets a world has* is every planet the loaded mods define;
   the first loaded (or the one a new world is asked for) is where it
   starts. A respawn point counts only on its planet.
@@ -81,9 +709,23 @@ machines take part; these are provisional, for the user to confirm.
   (`recipe::step`), a generator (`generate`) fills its buffer, and a
   machine that uses energy pays from it. So it comes back exactly as if
   it had run loaded (tested against a loaded run). A recipe that can't
-  go on is only tried again once its energy changes, and a machine with
-  nothing left to do stops early, so a machine that ran out of ore costs
-  little whatever it missed.
+  go on is only tried again once its energy changes, and a machine stops
+  once its energy, its fuel and its recipe have all stood still for 1,000
+  ticks, since they would from then on: all it does by the clock comes
+  round again in that many
+  (`catch_up::ROUND`). Rates come round every second; it's 1,000 for a
+  machine whose script sets its speed in thousandths (#578). It must grow
+  if anything takes longer to come round. So a machine that ran out of
+  ore, energy, fuel or room costs little whatever it missed.
+  Two cases aren't exact. A finished recipe whose outputs by chance don't
+  fit is rolled again every tick while loaded, until a roll fits, but
+  here only when its energy changes. It takes something else put in its
+  output since the recipe started, as a recipe starts only with room for
+  the most it could make.
+  And a machine that burns fuel and also has `generate` or `use` (none
+  does yet) burns before the tick's energy comes and goes here, but after
+  it while loaded, so one with `generate` can come back with less fuel
+  than it would have, the more so the longer it was away.
 - *Networked machines don't catch up at all*: a machine joined to a
   network on any face resumes where it was. What it would have been
   given or taken depends on other chunks, which may not have run (or
@@ -235,9 +877,11 @@ editor` as an app and window of its own. Forms are built at run time
 from the JSON Schema that `schemars` derives from `schema.rs`, so a new
 field shows up in the editor with nothing more to write. The game's own
 loader (`Content::from_mods`) checks the files as they're edited, unsaved
-changes included, in the background. A file is read into a value and
-written back in one style (`write.rs`), so saving a file drops its
-comments and its own layout. `defaria_core` depends on `bevy_egui` in
+changes included, in the background. The editor keeps each version's original
+JSON5 text alongside its parsed value. Form edits splice into that
+text (`write/patch.rs`) and check the result against the JSON5 reader
+before accepting it. This supersedes the earlier decision to defer
+preserving comments (#280). `defaria_core` depends on `bevy_egui` in
 its `dev` feature only so every crate built alone compiles Bevy with the
 same features as the workspace.
 
@@ -248,9 +892,7 @@ the `Content` of the latest check, whose images are all held in memory
 there, unsaved edits included); a camera renders it into an image egui
 shows.
 
-**What's wrong with it.** Saving loses the base game's explanatory
-comments (#280 is a lossless JSON5 tree, closed as not a goal for now).
-The editor can't sit beside the game in one window: the game would need
+**What's wrong with it.** The editor can't sit beside the game in one window: the game would need
 an egui context on a window or camera of its own, and closing the editor
 window exits the app. Nor can it share the game's app as it is: the 3D
 preview owns app-wide things the game has its own of (it inserts the
@@ -269,15 +911,13 @@ shows a block's states as they're baked, so connections, corners and
 neighbour-drawn parts, which the server sets from the blocks around,
 show as their defaults.
 
-**What should replace it.** A lossless JSON5 tree, if comments in mod
-files matter again. For the editor in the game, an `EditorPlugin` option
+**What should replace it.** For the editor in the game, an `EditorPlugin` option
 to draw on a second window's egui context and not exit on close, the
 app-wide settings moved to the standalone app (`src/editor.rs`), and the
 preview's meshing given a world of its own (a sub-app, or its own
 `Content` and chunks on a render layer of their own).
 
-**When to revisit.** When the user wants comments kept, or the editor
-in the game.
+**When to revisit.** When the user wants the editor in the game.
 
 ## Chunk loader blocks: 16 a world, past that placed but idle, and free (2026-12-01)
 
@@ -304,8 +944,18 @@ loader costs in survival.
   At most 4, so a mod can't make one load a player's area.
 - *Free, and creative only.* The base game's loader has no recipe and
   costs nothing to run. No fuel or energy cost until survival's
-  economy says what one should be; giving it a cost later is the
-  machine part of the block, not a change to loading.
+  economy says what one should be; giving it a cost is the machine part
+  of the block and `while_active`, not a change to loading.
+- *One that costs something keeps its own chunk* (`while_active`,
+  2026-12-23). Idle, a loader could keep nothing loaded, but then it
+  could never start again by itself: its block entity, the battery beside
+  it and the wire to it would all be gone. So its own chunk stays, which
+  costs the player nothing (but keeps its planet running, if nobody's on
+  it), and idle loaders count towards the cap. It waits ten seconds
+  (`IDLE_SECONDS`) before letting go of the rest, or power that flickers
+  would load and unload the patch over and over. The ten seconds are the
+  engine's for now: a field of `loads_chunks` should replace them if a mod
+  wants others.
 - *Placeholder look.* The base game's loader is drawn from the stone and
   log-bark images in palettes of its own, until it has art.
 
@@ -315,10 +965,10 @@ loaders load. Breaking a loading one doesn't wake an idle one until that
 one's chunk loads again. A free loader with no recipe means survival has
 no way to keep a base running.
 
-**What should replace it.** A loader that shows whether it loads (an
-`active` state, as machines' `active_state`), told to its placer; a
-recipe and a running cost once survival has machines; and a cap per
-player on a server (#49) rather than per world.
+**What should replace it.** A loader that shows whether it loads, told
+to its placer; a recipe and a running cost (`while_active`) once survival
+has machines; and a cap per player on a server (#49) rather than per
+world.
 
 **When to revisit.** When the base game gets machines or survival
 progression, and with multiplayer permissions (#49).
@@ -356,10 +1006,10 @@ hazard a planet brings and gear protects against.
 a most for each `StatKind`, of which there is one, health (100). The
 server changes them (`defaria_server::stats`), sends them to the player's
 client when they change, and saves them in the player's file; the HUD
-draws a bar for each kind above the hotbar, two to a row, in survival.
+draws a line for each kind left of the hotbar, in survival.
 Damage is a `Damage` message anything can send; only falls and the
-`health` command do now. A fall past 5 blocks takes 3 a block, so about
-39 blocks kills, counted from the highest point since the player last
+`health` command do now. A fall past 6 blocks takes 3 a block, so about
+40 blocks kills, counted from the highest point since the player last
 stood, could fly (creative) or was in a fluid at least a quarter of its
 height deep. Health comes back by itself, 1 a second after 8 seconds
 unhurt. At no health a player dies: everyone is told how, their screen
@@ -376,9 +1026,9 @@ only with none that near on the water's top.
 
 **What's wrong with it.**
 - The numbers (most health, the safe fall, damage a block, regeneration)
-  are Rust constants, not data: a mod can't change them, a planet's
-  gravity doesn't change falls, and gear can't raise the most or soften
-  a landing.
+  are data now, a `players/` file each planet names (see "What a player
+  can do is data, by planet"), but gear can't raise the most or soften a
+  landing yet.
 - Health comes back for free. With hunger it should cost food.
 - Dying costs nothing: what the player carried stays with them, since
   there are no dropped items to leave behind. And they respawn where new
@@ -394,15 +1044,16 @@ only with none that near on the water's top.
 - A player saved dead is told only that they died, not how: the cause
   isn't saved.
 - Only falls hurt. Lava, drowning, creatures and the planets' hazards
-  will each send `Damage`, and scripts can't yet (no `player:damage`).
-- A stat is a value from nothing to a most. Temperature is a range with
-  harm at both ends; it'll need a least, or a stat that isn't a bar.
+  will each send `Damage`.
+- A stat is a value from nothing to a most. It can harm at both ends
+  (`at_none`, `at_most`), which a temperature could be made of, but its
+  bar would still read as something to fill.
 
 **What should replace it.** Stats configured as data (their most and how
 they change, per planet where the planet decides, like its gravity),
 gear that changes them, health coming back from food once there's
-hunger, items dropped on death to go back for, respawn points, and a
-script hook to hurt or heal.
+hunger, items dropped on death to go back for, and respawn points.
+(Scripts hurt and heal with `player:damage` and `player:change_stat`.)
 
 **When to revisit.** When the second stat (hunger) arrives, or the first
 hazard other than falling (lava, a planet's heat).
@@ -542,7 +1193,7 @@ load") and shapes should move to the same storage.
 **When to revisit.** When quarter blocks or small pieces come, when a
 see-through, glowing or scripted half should share a voxel, or when
 scripts need to read a voxel's halves.
-## Dynamic lights spread on the client, a box each, every time they move a block (2026-11-29)
+## Dynamic lights spread on the client, a box each, every time they move (2026-11-29, changed 2026-12-26)
 
 **Context.** Moving lights (a torch in hand) aren't baked into the
 chunks' light: the shader lights each pixel from the nearest
@@ -550,34 +1201,48 @@ chunks' light: the shader lights each pixel from the nearest
 Until now they shone through walls.
 
 **Decision.** The client spreads each drawn light through the voxels
-around it by block light's own step (`LightTable::step_cost`, shared
-with the server's flood fill), within a box 32 voxels a side, and keeps
-each voxel's *detour*: how much more the light lost getting there than
-the straight line along the axes, or that it doesn't get there. The
+around it by block light's own rules (`LightTable::crossing`, tested
+against the server's flood fill's), within a box 32 voxels a side, and
+keeps each voxel's *detour*: how much more the light lost getting there
+than the straight line along the axes, or that it doesn't get there. The
 boxes go to the shader in a storage buffer (half a megabyte with every
 light drawn), which takes the detour off the light's level less its
 straight distance, blended across a face with its neighbours as the
-mesher blends block light, leaving out voxels it doesn't reach. A light
-is spread again when it moves into another voxel,
-its levels change, or a chunk its box covers changes or loads, and
-uploaded again only if that changed its reach; about a millisecond and
-a half each in a dev build, on the main thread.
+mesher blends block light, leaving out voxels it doesn't reach.
 
-**What's wrong with it.** Light crossing a voxel border recomputes the
-whole box and uploads every light's again, and every chunk change near
-a light (water flowing, say) spreads it again, so many moving lights
-near flowing water cost several milliseconds a frame. The detour is a
-whole number of levels a voxel, so the edge of a shadow is as blocky
-as block light's, smoothed only across a face. Faces turned away from
-a light get none of it, unlike block light, which lights every face of
-a voxel it reaches. Lights past the nearest
-`MAX_DYNAMIC_LIGHTS` aren't drawn at all.
+What a light reaches follows where it is, to a sixteenth of a block, and
+detours are kept in sixteenths of a level. At first it was spread from
+the middle of its voxel in whole levels, so everything it lit under water
+or around a corner jumped by up to two levels each time it crossed into
+the next. Now it's spread from the middles of all the voxels around it
+that it gets to (up to eight), and its detours are a blend of theirs, by
+how near it is to each. That changes evenly, and each of those spreads
+does for as long as the light is near its voxel, so most steps only blend
+again. (Starting one spread from the light itself jumped where the way
+out of its voxel changed, or pulsed once a block along water's surface.)
 
-**What should replace it.** Spreading on a task, or only the part of
-the box a change touches; uploading only the boxes that changed (a
-buffer with a slot per light, written in place); and, if shadows need
-to be sharper, the detour at the corners of each voxel rather than its
-middle.
+It all runs on tasks (on the compute pool, from copies of the chunks'
+blocks and fluid): what one frame starts the next one shows, with the
+light itself drawn where it is. A light that's new, changed its levels,
+jumped or came out of rock, or that a chunk changed around, is waited for
+in the frame, so nothing it should light is dark for one.
+
+**What's wrong with it.** Every chunk change near a light (water
+flowing, say) spreads it again from all eight within the frame, and
+while any light moves every light's box is uploaded each frame, so many
+lights near flowing water still cost. What's lit still changes by up to
+a level at once (a level and a half under water) as a light passes right
+under the edge of a roof of slabs: their voxels are open to it only from
+beyond the edge. The detour is one a voxel, so the edge of a shadow is
+as blocky as block light's, smoothed only across a face. Faces turned
+away from a light get none of it, unlike block light, which lights every
+face of a voxel it reaches. Lights past the nearest `MAX_DYNAMIC_LIGHTS`
+aren't drawn at all.
+
+**What should replace it.** Spreading only the part of the box a chunk
+change touches; uploading only the boxes that changed (a buffer with a
+slot per light, written in place); and, if shadows need to be sharper,
+the detour at the corners of each voxel rather than its middle.
 
 ## Day and night: colours through the day, no sun, no relighting (2026-11-29)
 
@@ -593,8 +1258,9 @@ and sky light's colour, which the shader multiplies the voxels' sky
 light levels by. The sky light levels themselves (0 to 15, spread by
 the server) don't change with the time, so nothing is relit or resent
 as the day goes by. The colours are rounded to 8-bit steps before
-they're put in the chunk materials, so the materials change a few times
-a second at dusk and dawn rather than every frame. There's no sun, moon
+they're put in the buffer the chunks are lit from, so it's uploaded a
+few times a second at dusk and dawn rather than every frame (the chunk
+materials never change: Bevy would prepare every mesh again). There's no sun, moon
 or stars, and the sky is one colour from the horizon up. The time only
 goes forward: `time set` moves it on to the next such time of day.
 What depends on the sun goes by daylight, the luminance of the sky
@@ -620,56 +1286,25 @@ unloaded chunks can count on it rather than a clock of its own.
 time of day, when there's art for the sun and moon, or with the second
 planet.
 
-## One planet, the last loaded, built by a fixed recipe (2026-11-29)
+## A planet's land is built in the generator's fixed steps (2026-11-29)
 
-**Context.** Planets are content (`planets/`): each says what its
-ground and seas are made of, the noises and curves that shape its land,
-where its trees grow and which (trees are `features/`), and its sky.
-The game is meant to have several, reached by ship.
+**Decision.** A planet (`planets/`) says what its land is made of and the
+numbers and curves that shape it, and the generator in Rust decides which
+steps there are and their order. The noises' seeds (the world's, mixed
+with fixed constants) stay in Rust, and so does where new players start
+(`player::START_POSITION`).
 
-**Decision.** There's one world, on the last planet loaded, so a mod's
-replaces the base game's; nothing travels between planets yet. The
-planet fills fixed roles that the generator in Rust puts together: a
-heightmap from continentalness, erosion, peaks and hills through their
-curves, layered top, soil and rock, a shore and a sea below a level, one
-cover block on the top, and trees on the top in cells. The planet's
-numbers are the generator's old constants, so the terrain is unchanged.
-The noises' seeds (the world's, mixed with fixed constants) and how
-they're stretched stay in Rust, and the clearing is around the engine's
-start position.
+**What's wrong with it.** A planet can't leave out its sea, vary the rock
+under its land from place to place or say where players start. A
+placement's `clearing` and the land's `calm` are around `x` and `z` 0,
+which isn't where players start; only the trees' is.
 
-**What's wrong with it.** Which planet a world is on comes from load
-order, not from the world. A planet can only vary the recipe's numbers
-and blocks, not its steps: no caves, no 3D terrain (the far planet in
-the design is 3D), no planet without a sea, no second cover block, no
-features but trees, and trees only on the top. Within a biome, which
-tree grows where is still a noise and the height. A planet's sky is
-flat colours through its day (see the day and night entry); the space
-above isn't per planet.
+**What should replace it.** Steps the planet lists, generalised from the
+second planet's needs rather than ahead of them, and a start the planet
+names, which every clearing is around.
 
-**What should replace it.** A world (and later a ship's destination)
-names its planet. Biomes within a planet, each with its own blocks,
-cover and features. A generator that composes steps the planet lists
-(heightmap or density, carvers, feature placement), generalised from
-the second planet's needs rather than ahead of them.
-
-**When to revisit.** With the second planet, with biomes, or when a
-planet needs a step the recipe doesn't have.
-
-## Crack images are the first mod's that has any (2026-11-29)
-
-**Decision.** A mod names its crack images in `mod.json5` (`cracks`);
-the first mod loaded that names any is the one whose show, and the
-mining time is split evenly between its images.
-
-**What's wrong with it.** A player can't pick between mods' cracks,
-and a mod loaded later can't replace the base game's.
-
-**What should replace it.** Every mod's cracks offered as options, and
-the player's choice in their settings.
-
-**When to revisit.** When a second mod has cracks, or with a settings
-screen for looks.
+**When to revisit.** With the second planet, or when a planet needs a
+step the generator doesn't have.
 
 ## Hot reloading mods restarts the world (2026-11-29)
 
@@ -696,11 +1331,12 @@ way. Content with new errors isn't used, so a typo can't drop blocks
 from a world (errors the content in use already had don't count).
 Content that no longer defines a block or item the old content did (a
 mod moved away for a moment, a branch switched) is used, with a warning
-in the chat naming what went: the world comes back without them, for
-good. Watching is only in dev builds, for modders, who'd rather the
-game do what their files say than ask (the user's call). A property
-value that goes (a material deleted) brings its blocks and items back
-in their default state, as after a restart. A world kept in memory
+in the chat naming what went: the world comes back with them missing,
+and kept until they're defined again (see "What no mod defines is
+kept"). Watching is only in dev builds, for modders, who'd rather the
+game do what their files say than ask (the user's call). A material that
+goes leaves its blocks in their default one until it's back,
+as after a restart. A world kept in memory
 isn't reloaded (it has no save to come back from).
 
 **What's wrong with it.** A reload empties the view and loads the world
@@ -1122,16 +1758,22 @@ bandwidth for light or chunks shows up in the `net` report.
   the old connection goes, saving the player, and the new one loads what
   was saved. Refusing the second would lock a crashed player out for
   that long.
-- Players are saved in `players/<id>.json5` (world format 2, player
-  format 3): as each leaves, every autosave and when the server stops,
-  for every player, not the single one. Players who left are also kept
-  in memory for the rest of the run, so a world in memory (a dedicated
-  server without a folder, the test harness) keeps them too. Position is
-  saved (the feet, and flying), since movement is the server's: a
+- Players are saved in `players/<id>.json5` (world format 2, player format 3)
+  with the chunks, in the same frame (`ChunksSaving`): every autosave and when
+  the server stops, for every player, not the single one, and soon after one
+  leaves or goes to another planet (`SaveNow`). One planet's save is every
+  planet's (`Planets`), as players go between them. Until then the file of the
+  one who left is held (`WorldFiles::hold`), so it never says what the chunks
+  don't yet. Such saves come at least five seconds apart, or players who come
+  and go could have the server do nothing but save; so a server killed just
+  after someone leaves can lose their last five seconds. Players who left are
+  also kept in memory for the rest of the run, so a world in memory (a
+  dedicated server without a folder, the test harness) keeps them too.
+  Position is saved (the feet, and flying), since movement is the server's: a
   returning player is put there, and the client learns it from the first
-  `Moved` like any correction. Where they look isn't: the client owns its
-  look and isn't sent one, so a returning player faces where new ones do.
-  Sending it is for when someone minds.
+  `Moved` like any correction. Where they look isn't: the client owns its look
+  and isn't sent one, so a returning player faces where new ones do. Sending
+  it is for when someone minds.
 - A server's key is `server.pem` in the world's folder, made the first
   time, so it's the same server after a restart (or a move to another
   machine with its world); a world in memory has a new key each start.
@@ -2175,8 +2817,9 @@ whole edit was relit in its own frame.
   the rest for the next frame. Work left over can be out of date by
   then, as edits come in between: light stepping into a chunk from the
   next is worked out again from the voxel it comes from
-  (`retake_from_neighbours`, for additions marked `CARRIED`), and a
-  source's light from the block there now.
+  (`retake_from_neighbours`, for additions marked `CARRIED`), a source's
+  light from the block there now, and sky light from above the loaded
+  chunks (`OUTSIDE`) is spread only where the sky still shines.
 - A chunk's changed light is sent (marked changed) only once no work is
   queued near it, and only with every unsettled chunk around it, so a
   mesh is never drawn against a neighbour's half-done light. That's
@@ -2443,8 +3086,8 @@ materials (`world.material_def`) for machines that depend on their
 surroundings; the base game's example is a solar panel.
 
 **What's wrong with it.** A script can't hand anything to another
-machine, or to a network, except through its ports and the solvers, nor
-drop items into the world; a sorter that sends items to a neighbour
+machine, or to a network, except through its ports and the solvers, or
+by dropping items it makes (`world.drop`, not its slots'); a sorter that sends items to a neighbour
 needs tubes. Energy a script makes waits a tick in the buffer before the
 network sees it. Every scripted machine is a Lua call every tick even
 when it has nothing to do, and each call costs: the base game's solar
@@ -2470,8 +3113,8 @@ which machines miss out on a busy tick depends on the computer's speed.
 
 **What should replace it.** Let scripts offer to and ask of the
 networks on their ports (through the solvers, as a scripted port role),
-and give items to a neighbouring machine's slots or drop them as item
-entities once those exist. Let `on_tick` return how long to sleep. Hand
+and move items from its slots to a neighbouring machine's or out into
+the world. Let `on_tick` return how long to sleep. Hand
 `on_broken` the block entity's parts before it's despawned. Run machine
 hooks before the solvers when the simulation has an ordering of events.
 If machine scripts' cost matters, make the handles scoped userdata that
@@ -2479,7 +3122,7 @@ borrow the call's world directly (one Rust call per field, not two and
 a Lua call between), and skip converting `data` back when a script
 didn't write it.
 
-**When to revisit.** When item entities exist, when a mod needs a
+**When to revisit.** When a mod needs a
 scripted sorter or pump, or if scripted machines show up in frame
 times.
 
@@ -2551,8 +3194,8 @@ voxels in `FixedUpdate`), so headless runs repeat.
 **What's wrong with it.** A tick's delay per step means a chain of
 scripted blocks reacting to each other moves a block a tick. The one-step
 write limit rules out scripts that build anything bigger than their
-neighbourhood (a tree growing from a sapling). A script can't break a
-block with a block entity, its own included, make one (a machine
+neighbourhood (a tree growing from a sapling). `set` can't break a
+block with a block entity (`block:destroy` does, as mining would), make one (a machine
 growing another), or make a fluid source, even where a mod means it to (a sponge, a spring). `on_broken` comes after
 the block entity is gone, so a broken block's script can't read its
 data (to drop what it held). Chunks that lose their last random-ticking
@@ -2654,30 +3297,47 @@ ports' filters; into a recipe machine's inputs only what one of its
 recipes takes. But instead of going straight into the taker's slots,
 each item leaves into the tube at its giver's port as an entity of its
 own (`network::item::transit::Carried`), replicated to clients as
-`Kind::Carried` and drawn as a small copy of its icon. It goes along
-the shortest path of tubes (breadth first, round tubes backed up with
-an item waiting at their end if there's such a path; not round every
-full one, as on a busy line most are for a moment) at each tube's `throughput` in blocks a second.
-A tube holds at most its `capacity` (rounded, at least 1) of items; an
-item whose next tube is full waits at the end of its own, and a port
-sends only into the room its tube has. What's on its way to a slot group
-counts against its room when the solver sends more. At the end it goes
-into its taker's group; if it doesn't fit, or its path no longer holds
-(checked each tick, against the networks and the machines' ports), it's
-routed again from where it is, to its taker or the first other one that
-takes it and has room, or waits. An item that leaves a tube carries how
-far it got into the tick over to the next, and to the item that next
-leaves into the tube it freed, so a line keeps its tubes' rate exactly.
-Designer's decisions: an item in a broken tube falls out as a dropped
-item there; a frozen network holds its items in place. Since conduits
-in unloaded chunks stay on their networks (#421), items don't go into
-a tube whose chunk isn't loaded: they wait at the edge, so every item is
-in a loaded chunk, saved with it as a chunk entity (kind `carried`:
-item, tube, where it came from, how far along and where it's going; its
-path is worked out again) and despawned when it unloads. The network
-state holds no items: rerouting covers merges and splits, and the items
-are entities wherever their network goes. A machine broken drops what
-its slots held (#307's change), so nothing is lost there either.
+`Kind::Carried` and drawn as a small copy of its icon. It goes along the
+shortest path of tubes (breadth first, round tubes backed up with an
+item waiting at their end if there's such a path; not round every full
+one, as on a busy line most are for a moment) at each tube's
+`throughput` in blocks a second. A tube holds at most its `capacity`
+(rounded, at least 1) of items; an item whose next tube is full waits at
+the end of its own, and a port sends only into the room its tube has.
+What's on its way to a slot group counts against its room when the
+solver sends more. At the end it goes into its taker's group; if it
+doesn't fit, or its path or its taker no longer holds (checked when
+either changes, against the networks and the machines' ports: the face
+still joined, and the port there still taking the item), it's routed
+again from where it is, to its taker if that still takes it or the first
+other one that does and has room, or waits. A taker whose chunk isn't
+loaded, or is out of the simulation's reach, still holds while its face
+is joined, until an item gets there and can't go in. An item that leaves
+a tube carries how far it got into the tick over to the next, and to the
+item that next leaves into the tube it freed, so a line keeps its tubes'
+rate exactly. Designer's decisions: an item in a broken tube falls out
+as a dropped item there; a frozen network holds its items in place.
+Since conduits in unloaded chunks stay on their networks (#421), items
+don't go into a tube whose chunk isn't loaded: they wait at the edge, so
+every item is in a loaded chunk, saved with it as a chunk entity (kind
+`carried`: item, tube, where it came from, how far along and where it's
+going; its path is worked out again) and despawned when it unloads. The
+network state holds no items: rerouting covers merges and splits, and
+the items are entities wherever their network goes. A machine broken
+drops what its slots held (#307's change), so nothing is lost there
+either.
+
+An item with nowhere to go, and a network with nothing it can send, look
+again only when something that may help has changed: the networks or the
+ports on them, which chunks are loaded or frozen, a slot on that network
+(`network::item::changes`), an item another network had on its way to a
+machine they share, or, for a network, the items in its tubes. Whatever
+else comes to decide where items go must be counted there too, or they'd
+wait for good. Measured with `measure_item_networks` (a dev
+build, M-series Mac, load about 15), a network tick on one network of
+200 chests of nine kinds of item that 200 furnaces don't take went from
+4.1 ms to 0.02 ms, or 0.15 ms while one of the furnaces works; one of
+500 full tubes backed up from a full chest went from 1.5 ms to 0.11 ms.
 
 **What's wrong with it.** An entity per item, replicated as snapshots,
 is fine at the numbers we expect (a tube holds one), but a big factory
@@ -2686,10 +3346,13 @@ sent as positions along tube segments, not poses. Items never pass
 through an unloaded stretch between two loaded areas: they wait at the
 edge. Paths are by tube count, not time (a fast tube counts as a slow
 one), and an item rerouted picks the first taker that takes it, not the
-nearest. A taker's room is counted by item, as if each item on its way
-were already there, so a slot group with room for a stack of what's
-coming and none of anything else is right but a mixed one may turn away
-an item a slot could still take. The speed of a tube is its
+nearest. An item with nowhere to go stops where it is, and nothing gets
+past it (only items both on their way swap), so one whose machine was
+removed can hold up a line it shares until it's given somewhere to go or
+its tube is broken. A taker's room is counted by item, as if each item
+on its way were already there, so a slot group with room for a stack of
+what's coming and none of anything else is right but a mixed one may
+turn away an item a slot could still take. The speed of a tube is its
 `throughput`, so a tube's rate and speed can't be set apart. Two items
 waiting for each other's tubes pass, but three or more waiting round a
 loop of tubes, each for the next's, jam: a saturated ring can lock up
@@ -2712,25 +3375,35 @@ for a fluid do, and how a tank shows how full it is.
 pipes' capacities together, with no pressure or flow along the pipes, as
 Factorio 2.0 does. Each network tick (20 Hz, as energy's), outputs give
 to it, inputs take from it, and stores make up the difference (give when
-inputs go short, take what's left otherwise); what goes in and what comes out are each limited
-by the slowest pipe's throughput. **One fluid per network**: it takes in
-only the fluid it holds. Networks can't be kept from joining (the
-connection properties know nothing of what's inside), so two holding
-different fluids that join hold both, take nothing in and only give out,
-first fluid first, until one is used up. That matches the world today,
-where two fluids that meet just stop (#85 is still open); if #85 makes
-them react, a mixed network could react the same way. **Temperature**: a
-fluid block's `temperature` stat and a pipe's `max_temperature` stat (from
-its metal, #106), in kelvin; a network takes in no fluid hotter than its
-coolest pipe, but keeps what it holds if a cooler pipe joins it later.
-**Pumps and outlets** are machines with a `pump` or `outlet`, each
-naming its rate and tank, working on the voxel their `facing` property
-names. A
-pump reaches through the fluid and air in front of it (64 voxels, 8
-blocks, not upward), so it drains the film a pond leaves on its bed,
-which flow never brings to it. **Tanks** show how full they are through
-a machine's `gauge`, which names the tank and the `level` (and `fluid`)
-properties the engine sets from it, so the block draws it with ordinary variants and textures.
+inputs go short, take what's left otherwise); what goes in and what
+comes out are each limited by the slowest pipe's throughput. Inputs that
+want more than that between them get equal shares (units that don't
+divide go round in turn, by a count that isn't saved), so where an
+outlet stands doesn't decide what it gets (but in pipes holding two
+fluids, see below, where they're served in order). **One fluid per network**: it
+takes in only the fluid it holds. Networks can't be kept from joining
+(the connection properties know nothing of what's inside), so two
+holding different fluids that join hold both, take nothing in and only
+give out, first fluid first, until one is used up. That matches the
+world today, where two fluids that meet just stop (#85 is still open);
+if #85 makes them react, a mixed network could react the same way.
+**Temperature**: a fluid's `temperature` and a pipe's `max_temperature`
+(from its metal, #106), in kelvin; a network takes in no fluid hotter
+than its coolest pipe, but keeps what it holds if a cooler pipe joins it
+later. **Pumps and outlets** are machines with a `pump` or `outlet`,
+each naming its rate and tank, working on the voxel their `facing`
+property names. A pump reaches through the fluid and air in front of it
+(its `reach`, 8 blocks unless it says, not upward), so it drains the
+film a pond leaves on its bed, which flow never brings to it. **Tanks**
+show how full they are through a machine's `gauge`, which names the tank
+and the `level` (and `fluid`) properties the engine sets from it, so the
+block draws it with ordinary variants and textures. The `fluid` property
+lists its fluids, by tag, rather than taking any that comes: each is a
+state of the block, chosen as the game loads, so a mod's fluid joins
+with its tag, and a tank of 5 levels has room for some 800 fluids under
+the most states a block may have. A fluid with a tag but no material to
+color it by is left out, and reported on its own file, so one mod can't
+break another's tank.
 
 **What's wrong with it.** Throughput ignores distance: a long thin pipe
 carries as much as a short one, and fluid crosses a network in a tick.
@@ -2792,7 +3465,8 @@ blocks' `on_use`, #122).
 row of slot groups (a recipe machine's inputs, its progress bar and
 status, then its outputs and the rest), a vertical bar per tank in its
 fluid's fog color and one for energy, each under its capitalised name,
-and the player's inventory list under it, as in the inventory screen.
+and the player's inventory list beside it, as in the inventory screen, in
+the frame both share (2026-12-25, #631).
 The player's items go into a recipe machine's **input groups, but only
 items one of its type's recipes takes** (`Content::slot_group_takes`, the
 rule tubes follow too, #120), or any group of another machine; any slot
@@ -2819,18 +3493,18 @@ taking right click from it would make placing against it need Shift, so
 it has none (provisional, for the user to confirm; a battery's charge
 shows in the headless `network` command for now, a tooltip later).
 The screen closes when the machine's block entity goes (broken,
-replaced, or its chunk unloaded). A slot group of more than three rows
-(a slot group can have up to 256 slots) scrolls, three rows tall, so the
-screen fits in the window and stays the height it is for a furnace
-(provisional, for the user to confirm: the other way is a taller screen
-for big groups, scrolling only past what fits).
+replaced, or its chunk unloaded). A slot group of more than eight rows
+(a slot group can have up to 256 slots) scrolls, eight rows tall, so it
+fits in the frame, which is the same size for every machine (2026-12-25).
 
 **What's wrong with it.** An input takes an item if any recipe of the
 machine's type takes it, even one this machine can't run, or one whose
 other inputs aren't there, so a furnace can still hold something it
 never starts on. Machines without recipes take anything in every group.
-A machine's slots can't be
-dragged, nor bound to the hotbar with the number keys. Fluid and energy
+Dragging between a machine and the pack or hotbar moves the carried
+stack, half with the right button. A hotbar shortcut stays bound when
+putting items in, even on a refused transfer. Dragging out onto the bar
+also binds the item. Number keys don't bind machine slots. Fluid and energy
 can't be moved by hand (no buckets or batteries in slots). One generated
 row is fine for a few groups but doesn't suit a machine with many (it
 wraps onto more lines, and scrolls once those don't fit), and a mod
@@ -2840,8 +3514,7 @@ beyond system order.
 
 **What should replace it.** Slot filters in the definition, for
 machines without recipes and for inputs narrower than their recipes;
-dragging
-and number keys on machine slots; item containers of fluid and energy;
+number keys on machine slots; item containers of fluid and energy;
 optional UI layouts in mod files (or from scripts, #118) that map onto
 the same widgets; and a single "use" event with a priority order once
 the wrench and block scripts need it.
@@ -2875,10 +3548,17 @@ needs saving. Energy is drawn (or, for a generator, made) a tick's exact
 share at a time from the machine's own buffer, so a recipe uses exactly
 its energy; without it, or without room, the machine **waits** where it
 is rather than running slower. It stays active (lit) while it holds a
-recipe, waiting or not, so short power doesn't make it blink; this is
-provisional, for the user to confirm (going dark after a second or so of
-waiting would show a stalled machine, but a full generator feeding a
-small load runs one tick in fifty and would still blink). Outputs go in
+recipe and waits for room or fuel, but goes dark while it waits for power,
+the designer's call: a dark machine is one to go and power. Only a
+machine whose buffer has a `max_in` does, so fuel furnaces and generators
+stay as they were (a full generator feeding a small load runs one tick in
+fifty, and would blink). So that some power doesn't make it blink either,
+it counts up on ticks it runs and down on those it waits, and changes at
+10 either way, half a second (`STEADY_TICKS` in
+`crates/defaria_server/src/machine/lit.rs`, an engine constant until a
+mod needs another): lit on at least half its power, dark on less, though
+it still works then, slowly. Machines with `use` (powered lamps) go by
+the same count. Outputs go in
 when every tick has run, or it waits until they fit. Generators are
 recipe machines with an `{ energy }` output, so energy enters the world
 at them; the base game's combustion generator burns logs, planks, coal
@@ -2888,9 +3568,8 @@ and anything else to a slot group when a machine has both by one name.
 
 **What's wrong with it.** Taken inputs are lost if the machine is
 broken mid-recipe (as everything in a machine is, for now) or the recipe
-disappears from the mods. A machine waiting for power or room looks the
-same as one working, and a furnace whose output is full stays lit until
-it's emptied. Outputs are checked against
+disappears from the mods. A machine waiting for room looks the same as
+one working: a furnace whose output is full stays lit until it's emptied. Outputs are checked against
 the slots at the start and again at the end, so something filling the
 output meanwhile leaves the finished recipe waiting. The first recipe
 that fits wins, so two recipes with overlapping inputs depend on load
@@ -2948,10 +3627,10 @@ conservative pick; the other ways are keeping it all proportional (with
 fractions carried over ticks so small loads aren't rounded away),
 capping a recipe machine's demand at its recipe's rate plus a little
 headroom, or a priority set per machine. Everything moved on a network in a tick is
-capped by its *throughput*, its weakest conduit's: one iron wire (170 W)
-limits a copper network (1000 W) everywhere. An overloaded wire caps
-throughput; nothing burns out. No voltage tiers and no loss over
-distance.
+capped by its *throughput*, its weakest conduit's: one iron wire (680 W
+in the base game) limits a copper network (4000 W) everywhere. An
+overloaded wire caps throughput; nothing burns out. No voltage tiers and
+no loss over distance.
 
 Units are **joules and watts**, with game-scaled numbers rather than
 realistic ones (as Factorio does): #114's integer energy units are
@@ -2974,13 +3653,13 @@ keeps to its rates over both.
 
 **What's wrong with it.** A thin wire is a bottleneck for the whole
 network, not where it is, so a network that's one long copper trunk and
-one iron spur is limited to 170 W everywhere. Wires have nothing to do
+one iron spur is limited to 680 W everywhere. Wires have nothing to do
 with distance or layout, so where generators go doesn't matter. Batteries
 on one network don't even out between themselves, and a battery between
 two networks passes energy through in one tick. In a shortage the
 smallest machines always win, whatever matters more to the player, and
 which of equal ones run goes by position; the one the power runs out on
-gets part of its demand and may turn on and off (relighting each time).
+gets part of its demand (it doesn't blink: see `machine/lit.rs`).
 `use` is all or
 nothing: a machine can't run slower on less power. Every buffer that
 changes is saved again on that frame (the block entities' way), and the
@@ -2994,37 +3673,22 @@ for a block's item to name the state its icon shows).
 limits (a max-flow solve when the network changes, cached), then loss
 over distance from `conductivity`. Voltage tiers only if the game grows
 into big tiered machines, with burning out as a choice per network kind.
-A rolling average or a little hysteresis on machines' active states so
-short power doesn't flicker, and recipes (#115) that slow down rather
-than stop.
+Recipes (#115) that slow down rather than stop.
 
 **When to revisit.** When players build networks big enough that one
-thin wire is a surprise, when machine screens (#119) show power, or when
-power shows in frame times.
+thin wire is a surprise even though looking at the line says which it is,
+or when power shows in frame times.
 
-## Machines hold items in slots, not by weight (2026-11-26)
+## Machine slots limit both count and weight (2026-12-25)
 
-**Context.** The player's inventory has no slots or stack sizes, only a
-weight limit (#87). Machines (#114) need somewhere to keep items too, and
-#87 asked whether they should work the same way.
+The player carries items by weight. Machines keep named input, fuel and
+output groups, so recipes, tubes and scripts can address them separately.
+The furnace playtest settled how much fits in each slot (#656).
 
-**Decision.** Machines have named groups of slots (`slots: { input: 1,
-output: 1 }`), each slot holding up to `SLOT_SIZE` (64) of one kind of
-item (an `ItemStack`, the inventory's own type), or one of a `unique`
-item. A recipe machine's input and output are then fixed places that
-recipes (#115), item networks (#120) and machine screens (#119) can name,
-and a full output stops a machine in an obvious way. Weight plays no
-part in a machine.
-
-**What's wrong with it.** Two ways of holding items: a crate holds 9×64
-of anything, so 576 gold blocks (about 2,300 on the weight scale, four times what a
-player carries) as easily as 576 pebbles,
-while the player is limited by weight. One slot size for every machine
-and item.
-
-**What should replace it.** Once #87 settles the weight scale: a slot
-size per machine (or per group) in the `machine` definition, and
-possibly a weight limit on storage blocks (crates) as well as slots.
+Each slot holds up to 100 of a kind and up to 100 weight. A crate with
+nine slots can hold 900 light items or 450 stone. The group's `size`
+overrides both limits. Unique and oversized items take one slot each.
+Changing a limit leaves existing stacks intact, even above the limit.
 
 ## Machine ports are worked out from the state, and indexed whole (2026-11-26)
 
@@ -3114,19 +3778,15 @@ it's only the core: a wire's is a dot, a pipe's and a tube's a grey
 cube. Deferred: an icon state per item (a straight run, say), or icons
 drawn from the item's own model.
 
-Each solver works out its networks' weakest conduit itself, when the
-networks change: energy (`find_limits`, #112), items (`measure_rates`,
-#120) and fluid (`FluidLimits`, #113), each with its own copy of the
-lookup from a position to its chunk's voxel, as do other systems that
-read voxels by position. Deferred: one helper in `network` giving a
-network's least of a conduit attribute (throughput, `max_temperature`),
-kept per network until the networks change, for all three, and one
-shared voxel lookup. Any change to the networks also has each of those,
-and the index of machine ports (`index_ports`, #114), work out every
-network again, however few changed: a lookup per conduit or port in the
-loaded world per change. Deferred too: a set of the networks each
-change touched (from its `NetworkChanged` messages and the voxels it
-changed), so each refresh redoes only those.
+What a network's conduits allow (`NetworkLimits`: its throughput, its
+slowest conduits and its `max_temperature`) is worked out once for all
+three solvers. But any change to the networks has it, and the index of
+machine ports (`index_ports`, #114), worked out again for every network,
+however few changed: a lookup per conduit or port in the loaded world per
+change. Deferred: a set of the networks each change touched (from its
+`NetworkChanged` messages and the voxels it changed), so each refresh
+redoes only those. Systems that read voxels by position each have their
+own lookup from a position to its chunk's voxel. Deferred too: one shared.
 
 **What should replace it.** If searches get slow, keep a spanning
 forest (a dynamic connectivity structure) so most breaks are found
@@ -3344,11 +4004,26 @@ rebuilding the module.
 edges and calls), not instructions, so a step is a rough unit: a long
 straight run of code with no loops or calls costs one step, and a
 library call such as `string.rep` with a huge count can take far longer
-than its one step (a loop of 200 `table.sort`s of a 200,000-entry table
-took 1.3 s in 402 steps). So each call also has a wall-clock limit
-(`ScriptSettings::time_limit`, 20 ms), read every 16 steps; it's a
-safety net, not deterministic, and one library call between two reads
-can still overrun it (bounded by what the memory cap lets it build).
+than its one step. The rule is that what one does between two steps goes
+with the size of what it's given or makes, which the memory cap holds.
+The library functions that broke it cost steps for their work
+(`script/library.luau`: searches, sorting, sparse `table.move`s, numbers
+read from thousands of long texts), at rates measured with
+`measure_searches`. A library function added to the sandbox, or a new
+version of Luau, has to be checked against it. One case is known to get
+past it: Luau finds a text it has already through a hash that anyone can
+work out, so a script made to can build pieces of text whose hashes are
+all the same, and a `string.split` into them (or a `string.unpack`) looks
+through all of those so far for each. 97,000 took 11 s in a review's test
+of Luau alone. It takes a mod that means harm. Luau's flag for a secret
+in that table (`LuauSaltedInterningTable`) wouldn't stop it, as it mixes
+the secret into the same hash, and charging a step a piece would make
+splitting long text cost far more than it takes.
+
+Each call also has a wall-clock limit (`ScriptSettings::time_limit`,
+20 ms), read every 16 steps; it's a safety net, not deterministic, and
+one library call between two reads can still overrun it (bounded by what
+the memory cap lets it build).
 Memory is capped per mod, not per script, so one
 script can use up its mod's share. Determinism across platforms is
 likely but unproven: Luau numbers are doubles and `math.sin` and friends
@@ -3358,9 +4033,9 @@ Luau's libraries (about 400 KiB), so a hundred scripted mods cost 40 MB.
 
 **What should replace it.** If the server needs bit-identical results,
 replace the transcendental math functions with Rust implementations. If
-step counts turn out too coarse, charge library functions steps for
-the work they do (by wrapping `table.sort`, `string.rep` and the like),
-so the deterministic limit covers them too. WASM stays an option
+step counts turn out too coarse, charge the rest of the library steps
+for the work they do too (`string.rep`, `table.clone` and the like), as
+`library.luau` does for those that needed it. WASM stays an option
 for heavy, performance-critical mods later, beside Luau rather than
 instead of it.
 
@@ -3387,8 +4062,8 @@ designer's call on #87): a block of wood or water 1, earth 1.5, stone 2,
 metal and machines 3 or 4, a tool about 1 to 2, a stick 0.1. The range is
 squeezed (gold isn't eight times stone) and small things weigh more than
 their size would say, so carrying is about how many kinds and how much,
-not about density. The player carries `PLAYER_MAX_WEIGHT`, 500
-(`crates/defaria_core/src/inventory/player.rs`), in survival: about 250
+not about density. The player carries 500 (`max_weight` in
+`players/human.json5`) in survival: about 250
 stone, or a few kinds of block and their tools. Creative has no limit.
 The limit is hard: what doesn't fit is refused (a mined block that won't
 fit stays put; crafting's outputs and quest rewards go in whatever the
@@ -3397,8 +4072,8 @@ limit, as made things always have). The scale's table is in "Weight" in
 
 **What's wrong with it.** The numbers (500, and each material's weight)
 are a first pass, picked so a few kinds of building block and the tools
-fit, not tuned against play. The limit is one engine constant, so mods
-can't change it and nothing raises it yet. An entity has at most one
+fit, not tuned against play. The limit is the planet's player's, and
+nothing raises it yet. An entity has at most one
 inventory, so an item holding items (a bag) has nowhere to keep them. A
 hotbar slot names an item state, so it can't pick out one particular
 unique item (one tool of several).
@@ -3852,7 +4527,7 @@ tight in fluid-heavy worlds, store the layer sparsely or as runs.
 
 **Context.** A voxel's fluid is drawn at one of 16 heights by its amount.
 Its top slopes: each corner is at the average height of the voxels of the
-same fluid around it, or a full block beside a column (`FluidTop`, in
+same fluid around it, or a full block beside a standing column (`FluidTop`, in
 `crates/defaria_core/src/world/fluid_top.rs`). Swimming and the fog inside fluid use the same
 corners.
 
@@ -3876,6 +4551,59 @@ one.
 voxel, weighted so a lone full block stays nearly full and flat pools
 against walls stay flat; follow the drawn triangles exactly in
 `FluidTop::at`; give a sloped top its real normal.
+
+## Falling fluid is a sheet, shaped from the voxels around it (2026-12-26)
+
+**Context.** A voxel fluid falls through was drawn as standing fluid is:
+as wide as the voxel, so a trickle over a ledge was a block thick, wider
+than what fed it, and you could swim up it. What lands in a pool raised
+the pool's corners around it to a full block too.
+
+**Decision.** The user chose how it looks, from pictures of a thin sheet, a
+narrow stream and what it was: as wide as the ledge and as thick as what's
+falling. A waterfall can't be climbed: only standing fluid holds a player
+up or slows them, so one falls past the water to what it lands in, and
+that's what breaks the fall.
+The world keeps no more than it did. `world::fluid_fall` works the shape
+out from the voxels around: fluid falls where the voxel below has room for
+it, its thickness is the step it's drawn at, and it keeps to the side it
+came over, which is found by following the column up. Falls that meet
+share their corners, so the sheet runs on without steps though what falls
+comes in lumps. Drawing, the fog and what burns all read it.
+Fluid pouring in from opposite sides fills the voxel, and goes on down as a
+column in its middle, as does fluid with nothing to keep to. So does fluid
+that joins a fall partway down, over a ledge across from the one it came
+over, or beside one with nothing to keep to: it fills the voxel where they
+meet. A single voxel of it falling alone fills its voxel too.
+
+A fall's corners are packed in the vertex's height, in the values no
+height uses: sixteenths of a block across, and up it in 192nds, which
+the averages that a surface's corners are at come out even in.
+
+**What's wrong with it.**
+
+- A fall is followed up 64 blocks (`REACH`) past its chunk's top. Further
+  below its ledge it keeps to the wall behind it instead, which is the
+  same thing but down an overhang, where it turns into a column there.
+- A chunk is meshed again when what's in it or beside it changes, so a
+  fall whose ledge changes or loads later, two chunks up or more, keeps
+  its shape further down until what falls there changes.
+- What stands is told from a fall that fills its voxels by what's around
+  it: ground under it, or more of it behind. The inside of a fall two
+  voxels thick or more behind its faces looks like deep water, and can be
+  swum up.
+- What comes over a deep ledge comes in surges, which pile up a few blocks
+  deep where they land before they spread, and hold a player up that high
+  for a moment.
+- Two trickles that meet fill a voxel, thin as each is.
+- What falls changes thickness as it goes, a step at a time, so more of
+  the chunk's faces change than when it filled the voxel.
+- Aiming (a bucket's, say) still takes the whole voxel, up to the height
+  it's drawn at, and so does light: a fall of lava or oil darkens the
+  voxel it's in as standing fluid does.
+
+**What should replace it.** The side a fall came over, kept with the fluid
+as it falls, if any of this shows in play.
 
 ## Images are named after their materials (2026-11-25)
 
@@ -4034,9 +4762,17 @@ Double-sided faces' backs are flagged, and the shader draws them a hair
 farther away than they are (a depth bias of 2e-5 of their distance), so
 a neighbour's face in the same plane that only covers part of it (a
 slab's side against water or lava) wins the depth test instead of
-flickering. Moving the backs themselves left hairline gaps or overlaps
+flickering. Fluids' faces are all drawn a little farther still (1e-4 of
+their distance and 0.002 blocks, more than positions are rounded by up to
+some tens of thousands of blocks out): a fluid's surface stands at a sixteenth of a block, as
+flat models' tops do (a stone lying in a film of oil), and its sides are
+in the plane of its block's own. Moving the backs themselves left hairline gaps or overlaps
 at block edges. A back sorts as if a little inside its block, so water
 blends over the glass it touches.
+
+See-through items (glass lying in the world, or in a tube) are meshes of
+their own, so they're sorted against a whole chunk's faces by its centre:
+behind a tube's glass or a pond's surface, one can be drawn over it.
 
 **What should replace it.** Order-independent transparency (Bevy has an
 OIT pass), or sorting only the index buffer on the GPU. For water, add an
@@ -4141,31 +4877,40 @@ to see far across, or if flying high should keep the ground in view
 another game's numbers, written per 50 ms tick and converted. #477 gave
 the player its own: a body 0.7 wide and 1.75 tall with eyes at 1.56,
 walking at 4.6 blocks a second with a little more momentum (a response
-of 0.12 s), sprinting ×1.4, sneaking ×0.35, gravity of 27 blocks a
-second a second up to 60, a jump that peaks about 1.3 blocks up, a
+of 0.12 s), sprinting ×1.4, sneaking ×0.35, falling at up to 60 blocks a
+second, a
 view bob that dips smoothly each step, and a subtler widening of the
 view when sprinting (×1.08) and flying (×1.06).
 
 **Decision.** Every number is in `FEEL`
 (`crates/defaria_core/src/feel.rs`), with its constraints checked as the
 code builds and by tests: a one-block gap fits, and a two-high room
-standing on a bedroll; a slab steps up and a block doesn't; a jump
-clears a block and not a block and a half; the hand has room above the
-eyes. Movement is smooth, a top speed and a
+standing on a bedroll; a slab steps up and a block doesn't; the hand has
+room above the eyes. The jump is the player's rules instead
+(`players/`'s `jump`): its height and how long it takes, which the engine
+works out the speed and gravity from. The base game's went from 1.3
+blocks to 2.25 after a playtest (#627), and takes 0.34 s to the top, so
+it's barely longer in the air than before; gravity went from 27 to 36
+blocks a second a second for that, in falls too. The designer played that
+jump and kept it. Movement is smooth, a top speed and a
 response time per situation (`Rule`), so it works the same at any
 physics step rate. Values are provisional until the designer playtests
 them.
 
 **What's wrong with it.** Sneaking only lowers the eyes (to 1.3); the
 box stays 1.75 tall, so the player can't sneak under a gap a block and
-a half high. The numbers are the same on every planet.
+a half high. But for the jump, which is the rules' of the
+player a planet names, and gravity, a multiplier each planet can set (and
+falls hurt by), the numbers are the same on every planet.
 
 **What should replace it.** Shrink the player's box while sneaking, when
-there's room to stand back up. If a planet's gravity should change how
-the player moves, move `MoveTuning` into planet data.
+there's room to stand back up. If more of how the player moves should
+differ by planet or mod than its gravity and the jump, move `MoveTuning`
+into the player's rules too.
 
 **When to revisit.** After the designer's playtest, when sneaking under
-low gaps matters, or when a planet should feel heavier or lighter.
+low gaps matters, or when a planet should move the player in some way
+gravity alone doesn't.
 
 ## Physics is precise far away, but drawing isn't (2026-11-24)
 
@@ -4176,13 +4921,17 @@ millions of blocks out. The camera's `Transform`, the chunk meshes'
 positions and the shaders are `f32`, as Bevy's are.
 
 **Decision.** Keep drawing in `f32` world coordinates for now; only the
-physics is exact far out.
+physics is exact far out. The one exception is the hand in first person,
+a tenth of a block from the eyes, where it already jittered by pixels a few
+hundred blocks out (2026-12-26): it's drawn from the eyes, with no world
+position (`crates/defaria_client/src/hand/material.rs`).
 
-**What's wrong with it.** `f32` has about 7 significant digits. A few
-hundred thousand blocks out, the camera and the meshes start to visibly
-wobble and the outline drifts off its block; around 16 million blocks out,
-a block is smaller than the gap between two `f32` values. The crosshair's
-raycast is `f32` too.
+**What's wrong with it.** `f32` has about 7 significant digits. By our
+sums, a block two blocks away jumps by up to a pixel or two (of 1440 down
+the screen) as the view turns ten thousand blocks out, and by twenty a
+hundred thousand out, where the outline drifts off its block too; around
+16 million blocks out, a block is smaller than the gap between two `f32`
+values. The crosshair's raycast is `f32` too.
 
 **What should replace it.** Camera-relative drawing: keep positions in
 `f64` (or chunk plus offset), and each frame move the world, not the
@@ -4190,8 +4939,9 @@ camera, so the camera stays at the origin and nearby meshes are drawn with
 small coordinates. Bevy's big-space crate does this. The raycast should take
 the `f64` eye position and step in chunk-local coordinates.
 
-**When to revisit.** When anyone plays far out, or before adding anything
-that sends the player a long way (teleports, long travel).
+**When to revisit.** When anyone plays thousands of blocks out, or before
+adding anything that sends the player a long way (teleports, long travel),
+or anything else that's drawn as close to the eyes as the hand.
 
 ## Sky light comes in where nothing above stops it, loaded or not (2026-11-24, 2026-12-01)
 
@@ -4269,9 +5019,24 @@ a cone of tiers; the planet (`planets/`) says the cells, the forest
 noise and its chance curve, the clearing around the start, and which
 tree grows for which pick of a noise and the height. (Until 2026-11-29
 the shapes and placement were Rust; moving them changed no tree.)
+Since 2026-12-23 a form can also be a structure's blocks, with branches
+and bends. Its chunks remember which of its blocks are logs
+(`TreePiece::logs`), as no rule about a column tells; a tree with a trunk
+is recorded and saved as before.
+Where two such trees' branches cross, the first keeps the block, and a
+leaf only the other's log would have held falls soon after it loads.
+Or a script shapes each tree (`defaria_core::script::shape`). As every
+chunk a tree reaches works it out again, on any thread, those scripts run
+in Luau states of their own, with nothing kept between trees and nothing
+to tell one run from another, limited by steps and memory but never time
+(a time limit would make the land depend on the computer). What one may
+use is part of what the land is: raising the budgets grows trees that
+failed before, and lowering them removes some. A script made to be slow
+can still hold a thread for some seconds a tree, by comparing long texts
+or setting thousands of gaps in a table in a loop, or passing on thousands
+of arguments, which cost only the loop's steps.
 
-**What's wrong with it.** A crown is one of two kinds the engine knows,
-not any shape: no branches, leaning trunks or roots. Which tree grows
+**What's wrong with it.** Which tree grows
 where is a stand-in for biomes. A chunk recomputes the trees it shares with its neighbours,
 and the trees reaching a column are worked out again for every chunk in
 it (cheap next to the terrain noise, but repeated). A tree can't be
@@ -4288,8 +5053,7 @@ loaded, so that's unconfirmed.
 densities and kinds, through a general feature step that any structure
 (boulders, ruins, small templates) can use with its reach.
 
-**When to revisit.** With biomes, when a tree needs a shape the crowns
-can't make, when bigger structures than trees need placing across chunks, or when
+**When to revisit.** With biomes, when bigger structures than trees need placing across chunks, or when
 forests' leaf faces show up in meshing or drawing times or in memory.
 Culling a leaf face against a leaf of the same wood, as translucent
 faces now cull by texture, would remove most of them.
@@ -4408,8 +5172,8 @@ meets newly generated land.
 **Decision.** `world.json5` records the version of the generator that
 made the world (`generator`, `defaria_core::save::GENERATOR`, format 6;
 a world saved before has 1, the heightmap, which version 1 still
-generates). A world made by a newer generator than the build knows is
-played without saving, as a newer format is. The server keeps the
+generates). A world made by a newer generator than the build knows isn't
+opened, as one of a newer format isn't. The server keeps the
 world's version (`TerrainSettings::generator`).
 
 **What's wrong with it.** A change to generation must bump `GENERATOR`
@@ -4454,7 +5218,7 @@ where neighbouring land is at another level. Cells are lit by full sky
 light but in the sea, dimmed by depth. The fog moves out to the furthest
 level, and `settle` waits for the distant land. It's off unless the
 player turns it on (#448): the setting (`settings.json5`'s
-`distant_land`, on the pause menu) says how many levels the client asks
+`distant_land`, on the Settings screen) says how many levels the client asks
 the server for, which makes at most `StreamingSettings::far` (3 on a
 dedicated server, every level in single player) and says how many it
 sends (`ServerMessage::FarLevels`), and off it makes, sends and draws
@@ -4650,26 +5414,24 @@ reads the cursor.
 
 **When to revisit.** With the first pause or settings menu.
 
-## Crack images are fixed files in the base mod (2026-11-25)
+## Cracks are drawn apart from the block's own texture (2026-11-25)
 
-**Decision.** `cracks` loads its ten stages from
-`mods/defaria/images/cracks/stage_<n>.png` by path, and draws them with
-Bevy's `StandardMaterial` (unlit, multiply blending) on a mesh of the
-mined block's faces, not through the block texture array or the voxel
-shader.
+**Decision.** A planet names its crack images (`cracks/`), and `cracks`
+draws them with Bevy's `StandardMaterial` (unlit, multiply blending) on a
+mesh of the mined block's faces, not through the block texture array or
+the voxel shader.
 
-**What's wrong with it.** Mods can't replace or add crack images, or give
-a block its own cracks, and the overlay doesn't share the block texture's
-filtering: its 16×16 images are sampled nearest with no mips, so far away
-or at a grazing angle the cracks shimmer where the block under them
-doesn't.
+**What's wrong with it.** A block can't have its own cracks, and the
+overlay doesn't share the block texture's filtering: its 16×16 images are
+sampled nearest with no mips, so far away or at a grazing angle the cracks
+shimmer where the block under them doesn't.
 
-**What should replace it.** Crack stages as a texture kind in the mod
-format, built into the block texture array (or an array of their own with
-mips), drawn by the voxel material's shader over the block's own layers.
+**What should replace it.** Cracks built into the block texture array (or
+an array of their own with mips), drawn by the voxel material's shader
+over the block's own layers.
 
-**When to revisit.** When mods add mining effects, or if the shimmer shows
-in play.
+**When to revisit.** When a block needs cracks of its own, or if the
+shimmer shows in play.
 
 ## Plants say what they stand on in data; losing support drops nothing, and loading checks nothing (2026-11-26)
 
@@ -4694,7 +5456,8 @@ load, next to the connection check; and `support` naming a side, for
 hanging and climbing plants.
 
 **When to revisit.** With dropped items, or with the first plant that
-hangs or climbs.
+hangs or climbs. (Since then, a block can leave its drops with
+`drops_unsupported`: see "Blocks say who mines them".)
 
 ## Fluid flow on faces is a flow map from the amounts (2026-11-26)
 
@@ -4729,7 +5492,7 @@ doesn't fit an hour a whole number of times jumps once an hour.
 **What should replace it.** The flow solver's own per-voxel flux (what
 moved last step, and which way), kept with the fluid and fed to the
 mesher, with the speed scaled by it; and a clock of our own in the
-lighting uniform that wraps at a multiple of every animation's loop.
+lighting buffer that wraps at a multiple of every animation's loop.
 
 **When to revisit.** If flowing water looks wrong in play, or meshing's
 wider neighbourhood shows up in remesh times.
@@ -4774,23 +5537,6 @@ by the neighbours' states.
 light or culling, a rule needs more than the six blocks touching it, or
 meshing, physics or crosshair times show the rules.
 
-## One kit, the last loaded (2026-11-28)
-
-**Decision.** What a new player starts with (`kits/`) is mod data, so
-the engine names no item. New players get the last kit loaded, so a
-mod's replaces the base game's. (What the world is made of was a
-`terrains/` file chosen the same way; planets replaced it, above.)
-
-**What's wrong with it.** A world can only have one kit, chosen by load
-order rather than by the world; two mods with a kit can't both be
-played, and nothing says which won.
-
-**What should replace it.** A kit per planet or per world, picked when
-the world is made.
-
-**When to revisit.** When a mod wants its own start beside the base
-game's.
-
 ## A `#tag` recipe input is named after its items, not its tag
 
 The crafting screen names an item input by what its items' names share
@@ -4829,11 +5575,12 @@ editor (#278) doesn't show patches yet; it edits each mod's own files.
 
 ## Quests: scripts complete goals and hear quests done, but can't read progress (2026-12-01)
 
-Scripts reach quests two ways: `player:complete(quest, goal)` meets a
-`script` goal, and a main script's `on_quest_done(player, quest)` hears
-one finish. A script can't read a player's quests (what's open, how far
-a goal is), nor hear one open; add `player.quests` and `on_quest_opened`
-when a mod needs them.
+Scripts reach quests three ways: `player:complete(quest, goal)` meets a
+`script` goal, `player:progress(quest, goal, count)` moves one on, and a
+main script's `on_quest_done(player, quest)` hears one finish
+(`player:quest_done` asks). A script can't read a player's quests (what's
+open, how far a goal is), nor hear one open; add `player.quests` and
+`on_quest_opened` when a mod needs them.
 
 Rewards go straight into the inventory when a quest finishes, whatever
 the weight limit, as crafting's outputs do. A reward screen the player
@@ -4858,10 +5605,11 @@ chunk. It left open whether breaking a block should drop it into the
 world or still put it straight into the inventory.
 
 **Decision (provisional, for the designer).** Breaking still puts the
-block in the inventory. Dropped items come only from throwing (Q, Ctrl+Q,
-or dragging out of the inventory screen) and the `drop` command. That
-keeps survival mining as it was, and nothing that breaks blocks without
-a player (machines) exists yet.
+block in the inventory. Dropped items come from throwing (Q, Ctrl+Q,
+or dragging out of the inventory screen), the `drop` command, broken
+machines' slots and tubes, decaying leaves, felled logs that don't fit,
+and scripts (`world.drop`, and `block:destroy`, which leaves its block's
+drops lying there). That keeps survival mining as it was.
 
 **Revisit when** machines that break blocks arrive: they'll want to drop
 what they break, and mining could then do the same through
@@ -4870,11 +5618,22 @@ what they break, and mining could then do the same through
 
 **Also provisional.** A dropped item lies flat on the ground, a block as
 a small copy of its model and an item as its tile extruded (#460),
-turned its own way. It lasts five minutes of loaded time (`LIFETIME`),
-and is picked up only by right clicking it (#460, settled with the
-designer), so walking over items leaves them. It's lit by the block and sky light where it lies, as blocks are, but
+turned its own way. It lasts five minutes of loaded time (`LIFETIME`).
+It's picked up by right clicking it, and, where the player's rules have
+`pickup` (the base game's do), by walking near it. #460 had settled on
+right clicking alone; a playtest found that a chore after felling a tree
+(#625). A player doesn't collect what they threw, or what's left of what
+they couldn't carry, until they've been out of its reach
+(`dropped_item::LeftBy`, which isn't saved: someone who rejoins beside
+what they threw away collects it). It's lit by the block and sky light where it lies, as blocks are, but
 not by dynamic lights (a lamp in a player's hand), and it ignores the
 fog (whose falloff tinted it red).
+It isn't in the way of placing a block, as players are: the block goes
+where it lies, and it comes out on top of that, or of what's stacked on
+it, so filling a tunnel sends what lay in it up through the rock. Putting
+it out at the nearest open side instead would keep it at hand. (A block
+beside it that only its edge is in does push it aside.) One
+reaching into a chunk that isn't loaded holds still until it is.
 
 **Shortcut.** Every replicated entity goes in every snapshot, twenty a
 second, moving or not, so a floor of resting items costs bandwidth, and
@@ -4890,13 +5649,13 @@ wear with use and are repaired with their material, as a sink that makes
 tool production worth automating without making it a chore.
 
 **Decision.** A tool's `tool.durability` is an attribute of its
-materials' `tool_durability` (stone 130, iron 250; wood, which has none,
-60 by the pickaxe's `default`), so it's data like speed and level. What
+materials' `tool_durability`, so it's data like damage and level. What
 a copy has spent is its `ItemData::wear` (only `unique` tools can wear,
 so each copy is its own entry), saved in the player's file and sent
-with the inventory. Each block a survival player mines that takes any
-time to break wears the copy in hand by one (`defaria_server::durability`,
-on `BlockMined`); at its durability it breaks and is gone, rather than
+with the inventory. Each hit of a survival player's that damages a
+block needing the tool wears the copy in hand by the tool's `wear`
+(`defaria_server::durability`, on `HitLanded`; until #478 it was each block
+mined, see "Mining is hits that leave damage"); at its durability it breaks and is gone, rather than
 staying as an unusable tool. The copy in hand is the latest the player
 got (`Inventory::in_hand`), since the hotbar names kinds, not copies. A
 hand recipe with `repair` mends the most worn copy of the tools it
@@ -4981,46 +5740,64 @@ and time (and energy), with `teaches` unchanged.
 **When to revisit.** With the first ruins content, or a research
 machine.
 
-## Rain is drops near players, not a water cycle (2026-12-01)
+## What rain leaves is worked out, not dropped, and no water cycle (2026-12-01, 2026-12-25)
 
-**Decision.** Rain (#99) falls only within 48 blocks of each player
-(`RainSettings`), as drops of a twentieth of a block on columns picked at
-random, at most 64 drops a tick for every player together
-(`fluid::rain::MAX_DROPS_PER_TICK`). A drop lands on whatever's highest
-in its column under open sky (full sky light above the first thing in
-it): the ground, a roof, a puddle, falling through leaves and anything
-nothing collides with (torches, flowers). It's written as flow writes,
-so what it redraws waits for flow's redraw budget, and it wakes flow
-only when it makes the voxel deeper than its fluid's `film`, or lands
-on more of itself; a thinner film can't move anyway. Rain on the sea's
-surface is let go, neither made nor counted. What rain makes is counted
-(`FluidStats::rained`), as evaporation counts what it takes; the two
-aren't linked (evaporation doesn't make clouds), but evaporation slows
-as hard as it rains, stopping in the heaviest, so light rain still
-gathers. The weather is one state for the whole world (dry, or raining
-at a strength), its spells picked from the world's seed and the time
-each was due (a jump in the time, `time set`, changes it once, from
-where it lands). The client eases the sky's grey in and out over 8
-seconds and draws up to 700 streaks around the camera. Gameplay
-daylight (`day::daylight`, solar panels) doesn't dim in the rain; only
-how the sky looks does.
+**Decision.** What rain (#99) leaves lying isn't drops that ran together.
+It's worked out from how much rain the planet's whole land has had
+(`weather::Soaked`, saved in `planet.json5`), so it's the same wherever
+anyone stood as it rained, near or far, simulated or not
+(`fluid::soak`, #617):
 
-**What's wrong with it.** Rain falls only near players, so a pond far
-from everyone doesn't fill. Films don't move, so rain on a slope stays
-where it lands until there's enough to spread (a creep toward drops,
-#97, would carry it downhill sooner), and every film is drawn as a
-voxel of water, so the ground looks patchy with them in heavy rain.
-Water collects on roofs as films, and glass counts as a roof. Heavy
-rain over flat ground makes a sheet that wakes a lot of flow, and
-remeshes chunks as it spreads and dries, for a while after the rain
-too: a few milliseconds a frame more with the base game's heaviest
-rain, held there by the flow budget (`FluidSettings`) and the redraw
-budget. One weather for the whole world: no fronts, no biomes, no snow.
+- **Puddles** lie on level ground, nothing lower within two steps, where
+  a noise over the land is highest: a film just too thin to spread, more
+  of them the wetter the land is, up to the share the planet's
+  `weather.puddles` says. They're the same ones every time it rains.
+- **Hollows** (floors of at most `weather.hollows.floor` voxels, walled
+  in by whole blocks: rain would run over a slab) rise by what has fallen, up
+  to a `depth`.
+- Everything else (a slope, by an edge, a pond, the sea) keeps nothing:
+  the rain soaks into the ground, neither made nor counted.
+
+Each chunk remembers how much of the rain it's had (`Chunk::rain`, saved
+with it) and is given the rest when it's gone over: as it loads, and in a
+pass over every loaded chunk, spread over 20 seconds, each time the land
+is a step (a film's depth, or an eighth of the puddles) wetter or drier.
+So what somebody bails out of a hollow comes back only with more rain.
+A chunk with a hollow that may reach into land not loaded yet waits for it.
+The land dries as a film of the rain's fluid would, slower at night and
+in the rain, and its puddles shrink with it rather than thinning one by
+one. What's left and what dries is counted (`FluidStats::rained`,
+`evaporated`). It isn't an edit: a chunk nothing else touched isn't saved
+again for it, and is given it again when it loads, so those two counts can
+hold it twice.
+
+Before #616 rain was drops of a twentieth of a block that landed on every
+column within 48 blocks of a player and flowed. They ran down every slope
+a ledge at a time in ever thinner films, about 730 voxel steps each,
+which kept flow at its budget and redrew chunks for as long as it rained;
+they covered the land near players in films and filled its hollows to
+the brim, and left the land further off dry. Drops still fall there, but
+only those that touch a fluid the rain reacts with (lava) land
+(`fluid::rain`).
+
+The weather is one state for the whole world (dry, or raining at a
+strength), its spells picked from the world's seed and the time each was
+due (a jump in the time, `time set`, changes it once, from where it
+lands). The client eases the sky's grey in and out over 8 seconds and
+draws streaks around the camera, as the planet's `look` has them.
+Gameplay daylight (`day::daylight`, solar panels) doesn't dim in the
+rain; only how the sky looks does.
+
+**What's wrong with it.** Rain never runs off: a gutter, or a pond bigger
+than a hollow, gets nothing from the slopes over it, and hollows keep what
+they've gathered for good. The distant land drawn past the loaded chunks
+shows no puddles. Lava far from every player doesn't react with the rain.
+A planet nobody is on doesn't get wetter or drier. Glass counts as a roof.
+One weather for the whole world: no fronts, no biomes, no snow.
 
 **What should replace it.** Weather by region (fronts that move, a
-biome's own climate) when biomes arrive; a water cycle (evaporation
-feeding clouds) if it's ever worth it; rain over chunks loaded by chunk
-loaders too, if ponds there should fill.
+biome's own climate) when biomes have it, with a `Soaked` for each region;
+a water cycle (evaporation feeding clouds) if it's ever worth it.
 
 ## Flying through blocks isn't saved, and draws every chunk (2026-12-01)
 
@@ -5115,10 +5892,10 @@ Shortcuts to revisit:
   entities in a frozen chunk still move and expire, and fluid already
   flowing toward a frozen chunk waits at its edge as at an unloaded one.
 - The distances are global on a server (`--radius`, `--simulation`); a
-  player's `settings.json5` sets them only in single player, and only
-  from the next world entered (there are no pause menu rows for them
-  yet). Per-player distances would need each player's reach on the
-  server, as distant land's levels are.
+  player's `settings.json5` sets them only in single player (on the
+  Settings screen, "View distance" and "Active distance"), passed on to
+  the running server as they change. Per-player distances would need each
+  player's reach on the server, as distant land's levels are.
 - Whether a chunk is simulated is worked out for every loaded chunk
   each time a player crosses into another chunk: a few thousand checks,
   cheap now, but a spatial index would do it for the changed ring only.
@@ -5127,25 +5904,31 @@ Shortcuts to revisit:
 ## The hand is drawn close, inside the body, not in a pass of its own (2026-12-01)
 
 **What we did.** The first-person hand and what it holds (`hand`) are
-children of the view, drawn by the same camera as the world, but small
-and close: everything within `hand::MAX_REACH` (0.17 blocks) of the
+drawn by the same camera as the world, but small and close, and from the
+eyes rather than from where they are in the world (`hand/material.rs`; see
+"Physics is precise far away, but drawing isn't"): everything within `hand::MAX_REACH` (0.17 blocks) of the
 eyes, which is inside the player's own body: the body reaches 0.18 above
 the eyes standing (0.2 swimming flat) and 0.3 to each side, and keeps
 walls and ceilings that far away, so the hand never reaches into one. A
 test holds the pose to it. It's lit by the light
 of the voxel the eyes are in (and the light the item in hand gives off),
-not per face by the world's light. The arm is a plain box in a fixed
-colour: placeholder art.
+not per face by the world's light. What the hand and arm look like is the
+planet's player's `look` (boxes of one colour each), kept to a room the
+test holds inside the body whatever a mod draws. How it's posed and swings
+(`POSE`) is the engine's, the same for every player.
 
 **What's wrong with it.** The view's field of view (sprinting widens
 it) changes how big the hand looks. A pose that reached further out
 would clip; `POSE` has to stay inside the body. Flying through blocks,
-the hand is inside them like the eyes.
+the hand is inside them like the eyes. Another mod's player can't swing or
+hold things differently, and boxes have no texture.
 
 **What should replace it.** A second camera drawing only the hand over
-the world with its own depth and fixed field of view, if the hand needs
-to reach further or look the same at every field of view; the
-designer's arm art in place of the box.
+the world with its own depth, if the hand needs to reach further. A
+projection of its own in the hand's shader, if it should look the same at
+every field of view. The
+pose as part of the `look`, once a second player needs its own; a textured
+model for the hand, once there's art for one.
 
 ## Rock formations are shapes roughened by noise, and only their chunks know they're there (2026-12-02)
 

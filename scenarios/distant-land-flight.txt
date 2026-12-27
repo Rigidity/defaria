@@ -1,0 +1,22 @@
+# Compare `cargo headless scenarios/distant-land-flight.txt --far N`
+# for N from 0 to 5 at the same summit. Allow the fades to finish,
+# and keep reporting and capture costs outside the timed stretches.
+# Add --server-thread for the windowed game's scheduling.
+camera 1576 330 -352 315 -8
+settle
+time set noon
+weather clear 600
+hold MouseLeft 1
+wait 140
+timing
+wait 300
+timing
+memory
+screenshot target/scenarios/distant-land-flight/horizon.png
+wait 10
+timing
+press KeyF
+hold KeyW 600
+timing
+memory
+screenshot target/scenarios/distant-land-flight/flight.png

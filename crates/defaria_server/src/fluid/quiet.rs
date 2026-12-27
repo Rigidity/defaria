@@ -9,7 +9,7 @@
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
-use defaria_core::world::{Chunk, ChunkCoord, ChunkMap, FluidChanged};
+use defaria_core::world::{Chunk, ChunkCoord, ChunkMap, FluidCause, FluidChanged};
 
 /// Remeshes chunks whose fluid has stopped flowing, so their faces stop
 /// scrolling.
@@ -34,7 +34,9 @@ pub struct Unsettled(HashMap<ChunkCoord, f32>);
 
 /// Notes the chunks flow changes fluid in (and those within
 /// [`defaria_core::world::MARGIN`] of it, whose faces' flow it decides too), and
-/// remeshes each once it has been quiet for [`QUIET`].
+/// remeshes each once it has been quiet for [`QUIET`]. (Not where films dry
+/// up: that moves nothing, and each is visited every couple of seconds, so
+/// a chunk with puddles was sent again as often until they had gone.)
 fn remesh_settled(
     mut changes: MessageReader<FluidChanged>,
     time: Res<Time>,
@@ -43,7 +45,8 @@ fn remesh_settled(
     mut unsettled: ResMut<Unsettled>,
     mut redraws: Option<ResMut<defaria_core::world::FlowRedraws>>,
 ) {
-    for change in changes.read().filter(|change| change.by_flow) {
+    let flowed = |change: &&FluidChanged| change.cause == FluidCause::Flowed;
+    for change in changes.read().filter(flowed) {
         for coord in ChunkCoord::within(change.pos, defaria_core::world::MARGIN) {
             unsettled.0.insert(coord, 0.0);
         }
@@ -115,17 +118,17 @@ mod tests {
         // Two in from the +X edge of chunk 0: it decides the flow at the
         // corners of chunk 1's faces along that edge.
         let edge = IVec3::new(CHUNK_SIZE as i32 - 2, 5, 5);
-        let flow = |app: &mut App, by_flow| {
+        let flow = |app: &mut App, cause| {
             app.world_mut().write_message(FluidChanged {
                 pos: edge,
-                by_flow,
+                cause,
                 before: None,
                 after: None,
             });
         };
         // Flowing every tenth of a second for two seconds: never quiet.
         for _ in 0..20 {
-            flow(&mut app, true);
+            flow(&mut app, FluidCause::Flowed);
             app.update();
         }
         assert_eq!(remeshed(&app, 0), 0);
@@ -144,14 +147,17 @@ mod tests {
             [1, 1, 0]
         );
         // Something else setting fluid (a player, a pump) isn't counted:
-        // it starts flow if the fluid can move, and flow's changes are.
-        flow(&mut app, false);
-        for _ in 0..30 {
-            app.update();
+        // it starts flow if the fluid can move, and flow's changes are. Nor
+        // is a film drying up, which moves nothing.
+        for cause in [FluidCause::Set, FluidCause::Dried] {
+            flow(&mut app, cause);
+            for _ in 0..30 {
+                app.update();
+            }
+            assert_eq!(remeshed(&app, 0), 1, "{cause:?}");
         }
-        assert_eq!(remeshed(&app, 0), 1);
         // A chunk that unloads while it waits is let go.
-        flow(&mut app, true);
+        flow(&mut app, FluidCause::Flowed);
         app.update();
         let gone = app
             .world_mut()

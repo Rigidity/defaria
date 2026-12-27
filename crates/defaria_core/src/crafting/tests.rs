@@ -224,17 +224,17 @@ fn the_base_game_crafts_from_the_terrain() {
         "defaria:rock_pickaxe[rock=defaria:stone,wood=defaria:oak]",
         "defaria:wooden_pickaxe[head=defaria:oak,wood=defaria:oak]",
         "defaria:torch",
-        "defaria:slab[rock=defaria:stone]",
-        "defaria:stairs[rock=defaria:stone]",
-        "defaria:vertical_slab[rock=defaria:stone]",
+        "defaria:stone_slab[rock=defaria:stone]",
+        "defaria:stone_stairs[rock=defaria:stone]",
+        "defaria:stone_vertical_slab[rock=defaria:stone]",
         "defaria:planks[wood=defaria:oak]",
         "defaria:cobblestone[rock=defaria:stone]",
         "defaria:stone_bricks[rock=defaria:stone]",
         "defaria:thatch",
-        "defaria:planks_stairs[wood=defaria:oak]",
-        "defaria:cobblestone_slab[rock=defaria:stone]",
-        "defaria:stone_bricks_vertical_slab[rock=defaria:stone]",
-        "defaria:thatch_stairs",
+        "defaria:stairs(defaria:planks)[wood=defaria:oak]",
+        "defaria:slab(defaria:cobblestone)[rock=defaria:stone]",
+        "defaria:vertical_slab(defaria:stone_bricks)[rock=defaria:stone]",
+        "defaria:stairs(defaria:thatch)",
     ] {
         let recipe = recipe(&content, id);
         assert_ne!(craftable(&content, &have, recipe), Craftable::No, "{id}");
@@ -337,7 +337,7 @@ fn the_base_games_machines_are_made_from_ingots() {
             item(&content, "defaria:stick", &[("wood", "defaria:oak")]),
             2,
         ),
-        (one("defaria:stone"), 2),
+        (one("defaria:loose_stone"), 4),
         (one("defaria:lamp"), 1),
     ]);
     for id in [
@@ -364,14 +364,23 @@ fn the_base_games_machines_are_made_from_ingots() {
         "defaria:battery",
         "defaria:combustion_generator",
         "defaria:electric_furnace",
+        "defaria:separator",
+        "defaria:crusher",
         "defaria:solar_panel",
         "defaria:pump",
         "defaria:outlet",
         "defaria:tank",
         "defaria:powered_lamp",
     ] {
+        let machine = recipe(&content, id);
+        assert!(machine.has_tag("hand"), "{id}");
         assert_eq!(
-            craftable(&content, &carried, recipe(&content, id)),
+            machine.sure_outputs().collect::<Vec<_>>(),
+            [(one(id), 1)],
+            "{id}"
+        );
+        assert_eq!(
+            craftable(&content, &carried, machine),
             Craftable::WithIntermediates,
             "{id}"
         );

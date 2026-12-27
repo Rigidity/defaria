@@ -41,6 +41,7 @@ pub struct Refs<'a> {
 pub struct Output {
     /// Whether the value changed.
     pub changed: bool,
+    pub row: Option<write::RowEdit>,
     /// A file a reference's button asked to open.
     pub open: Option<FileRef>,
 }
@@ -62,6 +63,7 @@ fn show_with(
     let mut form = Form {
         id,
         changed: false,
+        row: None,
         open,
         refs,
         reference: None,
@@ -79,6 +81,7 @@ fn show_with(
     }
     Output {
         changed: form.changed,
+        row: form.row,
         open: form.goto,
     }
 }
@@ -86,6 +89,7 @@ fn show_with(
 struct Form<'a> {
     id: Id,
     changed: bool,
+    row: Option<write::RowEdit>,
     /// Whether folds start open, however deep.
     open: bool,
     refs: Option<Refs<'a>>,
@@ -343,7 +347,7 @@ impl Form<'_> {
             .response
             .on_hover_text(schema.description().unwrap_or("Which form it's written in"));
         if choice != picked {
-            *value = forms[choice].new_value();
+            *value = forms[choice].switch_to(value);
             self.changed = true;
         }
         choice
@@ -681,15 +685,22 @@ impl Form<'_> {
             }
         });
         let (i, action) = action;
-        match action {
-            RowAction::None => return,
-            RowAction::Remove => {
-                list.remove(i);
-            }
-            RowAction::MoveUp if i > 0 => list.swap(i, i - 1),
-            RowAction::MoveDown if i + 1 < list.len() => list.swap(i, i + 1),
+        let to = match action {
+            RowAction::Remove => None,
+            RowAction::MoveUp if i > 0 => Some(i - 1),
+            RowAction::MoveDown if i + 1 < list.len() => Some(i + 1),
             _ => return,
+        };
+        if let Some(to) = to {
+            list.swap(i, to);
+        } else {
+            list.remove(i);
         }
+        self.row = Some(write::RowEdit {
+            list: path.clone(),
+            from: i,
+            to,
+        });
         self.changed = true;
     }
 
@@ -920,7 +931,16 @@ mod tests {
     /// [`click`], then each of `then` on a frame of its own (typing into
     /// what was clicked).
     fn click_then(kind: DefKind, value: &mut Json, button: &str, then: &[egui::Event]) -> bool {
-        let ctx = egui::Context::default();
+        click_in(&egui::Context::default(), kind, value, button, then)
+    }
+
+    fn click_in(
+        ctx: &egui::Context,
+        kind: DefKind,
+        value: &mut Json,
+        button: &str,
+        then: &[egui::Event],
+    ) -> bool {
         let schema = kind.schema();
         let mut changed = false;
         let mut target = None;
@@ -953,6 +973,17 @@ mod tests {
                 target = find_text(&output.shapes, button);
                 assert!(target.is_some(), "no `{button}` button");
             }
+        }
+        changed
+    }
+
+    /// [`click`] on each of `buttons` in turn, in one form, so that one
+    /// can open a menu the next is in.
+    fn click_each(kind: DefKind, value: &mut Json, buttons: &[&str]) -> bool {
+        let ctx = egui::Context::default();
+        let mut changed = false;
+        for button in buttons {
+            changed |= click_in(&ctx, kind, value, button, &[]);
         }
         changed
     }
@@ -1069,6 +1100,19 @@ mod tests {
             r##"{ name: "Coal", palette: ["#000000", "#ffffff"], hardness: 1, weight: 1 }"##,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn support_form_choices_keep_text_and_distinguish_rules() {
+        let mut value = Json::parse("{support:'stone'}").unwrap();
+        assert!(click_each(DefKind::Blocks, &mut value, &["text", "list"]));
+        assert_eq!(value, Json::parse("{support:['stone']}").unwrap());
+        assert!(click_each(
+            DefKind::Blocks,
+            &mut value,
+            &["which blocks", "a support rule"]
+        ));
+        assert_eq!(value, Json::parse("{support:{solid:true}}").unwrap());
     }
 
     #[test]
@@ -1192,6 +1236,88 @@ mod tests {
         }
     }
 
+    /// A tree's felling, a group of fields that's off when left out, is
+    /// turned on from the menu, with both the fields it needs, and off with
+    /// its remove button.
+    #[test]
+    fn an_optional_group_of_fields_turns_on_and_off() {
+        // The blocks have all their fields, so the one menu is the tree's.
+        let blocks = r#"log: { block: "log", properties: {} },
+            leaves: { block: "leaves", properties: {} }, forms: []"#;
+        let tree = |fields: &str| Json::parse(&format!(r#"{{ type: "tree", {fields} }}"#)).unwrap();
+        let mut value = tree(blocks);
+        let menu = ["+ Add field", "felling"];
+        assert!(click_each(DefKind::Features, &mut value, &menu));
+        let felled = format!(r#"{blocks}, felling: {{ tool: "", cost: 0.0 }}"#);
+        assert_eq!(value, tree(&felled));
+
+        // The first remove button is the first optional field's.
+        let mut value = tree(&format!(
+            r#"felling: {{ tool: "axe", cost: 0.3 }}, {blocks}"#
+        ));
+        assert!(click(DefKind::Features, &mut value, "🗙"));
+        assert_eq!(value, tree(blocks));
+    }
+
+    /// Each of a tree's felling rules is added from the menu as the
+    /// default it had when left out, so adding one changes nothing by
+    /// itself.
+    #[test]
+    fn felling_rules_are_added_as_their_defaults() {
+        let tree = |rule: &str| {
+            Json::parse(&format!(
+                r#"{{ type: "tree", log: {{ block: "log", properties: {{}} }},
+                leaves: {{ block: "leaves", properties: {{}} }}, leaf_decay: 60, forms: [],
+                felling: {{ tool: "axe", cost: 0.3{rule} }} }}"#
+            ))
+            .unwrap()
+        };
+        for (field, default) in [
+            ("sneaking", r#""log""#),
+            ("too_worn", r#""log""#),
+            ("logs", r#""all""#),
+            ("min_hits", "2"),
+            ("wear", "1.0"),
+        ] {
+            let mut value = tree("");
+            assert!(
+                click_each(DefKind::Features, &mut value, &["+ Add field", field]),
+                "{field}"
+            );
+            assert_eq!(value, tree(&format!(", {field}: {default}")), "{field}");
+        }
+    }
+
+    /// A tree's form is switched from one kind to another with its picker,
+    /// and starts with the fields that kind needs.
+    #[test]
+    fn a_trees_form_switches_between_kinds() {
+        let tree = |form: &str| {
+            Json::parse(&format!(
+                r#"{{ type: "tree", log: {{ block: "log" }}, leaves: {{ block: "leaves" }},
+                forms: [{form}] }}"#
+            ))
+            .unwrap()
+        };
+        let kinds = [
+            (
+                "trunk and crown",
+                "{ trunk: [0, 0], crown: { layers: [] } }",
+            ),
+            ("from structure", r#"{ structure: "" }"#),
+            ("from script", r#"{ script: "" }"#),
+        ];
+        let mut value = tree(kinds[0].1);
+        for i in 0..kinds.len() {
+            let ((from, _), (to, form)) = (kinds[i], kinds[(i + 1) % kinds.len()]);
+            assert!(
+                click_each(DefKind::Features, &mut value, &[from, to]),
+                "{to}"
+            );
+            assert_eq!(value, tree(form));
+        }
+    }
+
     /// Drawing the form of every definition under `assets/`, with
     /// every fold open and its references resolved, leaves it as it was: showing a file never
     /// changes it.
@@ -1202,47 +1328,34 @@ mod tests {
         for mods in ["mods", "test-mods"] {
             let project = crate::project::Project::scan(&assets_dir().join(mods));
             let index = RefIndex::build(&project, &Default::default());
-            for entry in fs::read_dir(assets_dir().join(mods))
-                .unwrap()
-                .filter_map(Result::ok)
-            {
-                for kind in DefKind::ALL {
-                    let Ok(files) = fs::read_dir(entry.path().join(kind.folder())) else {
-                        continue;
-                    };
-                    let schema = kind.schema();
-                    for file in files.filter_map(Result::ok) {
-                        if file.path().extension().is_none_or(|e| e != "json5") {
-                            continue;
-                        }
-                        let text = fs::read_to_string(file.path()).unwrap();
-                        let original = Json::parse(&text).unwrap();
-                        let mut value = original.clone();
-                        for _ in 0..2 {
-                            let mut output = ctx.run_ui(Default::default(), |ui| {
-                                let id = Id::new(file.path());
-                                // Every fold open, so every field is drawn.
-                                let schema = Node::root(schema.as_value());
-                                let module = entry.file_name();
-                                let refs = Refs {
-                                    index: &index,
-                                    module: module.to_str().unwrap(),
-                                };
-                                let changed =
-                                    show_with(ui, id, schema, &mut value, Some(refs), true).changed;
-                                assert!(!changed, "{}", file.path().display());
-                            });
-                            output.textures_delta.clear();
-                            assert!(
-                                !clashes(&output.shapes),
-                                "two widgets share an id in {}",
-                                file.path().display()
-                            );
-                        }
-                        assert_eq!(value, original, "{}", file.path().display());
-                        shown += 1;
-                    }
+            for file in project.files() {
+                let Some(schema) = crate::editor::Editor::schema_of(&file) else {
+                    continue;
+                };
+                let text = fs::read_to_string(project.path_of(&file)).unwrap();
+                let original = Json::parse(&text).unwrap();
+                let mut value = original.clone();
+                for _ in 0..2 {
+                    let mut output = ctx.run_ui(Default::default(), |ui| {
+                        // Every fold open, so every field is drawn.
+                        let schema = Node::root(schema.as_value());
+                        let refs = Refs {
+                            index: &index,
+                            module: &file.module,
+                        };
+                        let id = Id::new((mods, &file));
+                        let changed =
+                            show_with(ui, id, schema, &mut value, Some(refs), true).changed;
+                        assert!(!changed, "{file}");
+                    });
+                    output.textures_delta.clear();
+                    assert!(
+                        !clashes(&output.shapes),
+                        "two widgets share an id in {file}"
+                    );
                 }
+                assert_eq!(value, original, "{file}");
+                shown += 1;
             }
         }
         assert!(shown > 100, "only {shown}");

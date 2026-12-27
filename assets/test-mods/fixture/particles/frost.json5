@@ -1,0 +1,10 @@
+// Flakes that sink off a tool that ices up (`items/drill.json5`).
+{
+  count: 3,
+  colors: ["#bfe8ff", "#8fd0ff"],
+  spread: 0.08,
+  speed: 0.2,
+  gravity: 0.6,
+  life: 0.6,
+  size: 0.05,
+}

@@ -1,16 +1,23 @@
-//! Crafting on the inventory screen, in survival: every hand recipe as a
-//! slot showing what it makes, and the queue of what's being made (see
+//! Crafting on the inventory screen, in survival: everything made by hand as
+//! a slot, whichever recipe makes it, and the queue of what's being made (see
 //! `defaria_core::crafting`; the server runs the queue).
 //!
 //! - The recipes stay in one order (by their item's category, then item),
 //!   so they don't move about as what the player carries changes, and
 //!   hold still while the pointer is over them, so clicking again crafts
-//!   the same recipe. One the
-//!   player can't make is faded; hovering one says what it takes, how
-//!   much of each they have, and what will be made first.
-//! - **Left click** crafts one, **right click** five, **Shift** as many as
-//!   the inventory allows (of a unique item, such as a pickaxe, ten). Missing ingredients that other hand recipes
-//!   make are made first.
+//!   the same recipe. One the player can't make is faded; hovering one
+//!   says what it makes and what's missing for it.
+//! - **Clicking** a recipe picks it: `recipe_details`, under the grid,
+//!   shows what it takes, with buttons to make it. Clicking the picked one
+//!   again crafts one, and from anywhere **right click** crafts five and
+//!   **Shift** as many as the inventory allows (of a unique item, such as
+//!   a pickaxe, ten). Missing ingredients that other hand recipes make are
+//!   made first.
+//! - Two buttons over the grid ([`ShowButton`]) show every recipe, or only
+//!   those the player can make now.
+//! - An item that several recipes make (a torch, of leaves or of charcoal)
+//!   is one slot, for the one picked of them, or else the first they can
+//!   make. `recipe_details` has buttons that pick another ([`hand_ways`]).
 //! - The search box narrows the recipes as it does the item lists, by
 //!   what they make.
 //! - The queue, under the recipes, shows each job's item, how many are to
@@ -20,17 +27,19 @@
 //! - With the screen closed, a small copy of the queue's first job (and
 //!   how many more) shows beside the hotbar while anything is queued.
 //! - While the first job waits for room in the inventory, its bar turns
-//!   gold and the heading says so.
+//!   gold and the line beside the queue says so.
 
 use std::collections::BTreeMap;
 
 use bevy::{
     picking::{events::PointerClick, hover::Hovered, pointer::PointerButton},
     prelude::*,
+    ui_widgets::Activate,
 };
 
 use super::{
-    list::{COLUMNS, ListFilter, ListSystems},
+    list::{ListFilter, ListSystems},
+    recipe_details::{PickedRecipe, needs, recipe_details, way_names},
     screen::InventoryScreen,
 };
 use crate::{
@@ -39,12 +48,13 @@ use crate::{
     net::{FromServer, ToServer},
     session::GameState,
     ui::{
-        Bar, ItemSlot, OwnTooltip, PointerTravel, Tooltip, UiTheme, bar, item_slot, scroll_panel,
+        Bar, ItemSlot, OwnTooltip, PointerTravel, Prominent, Tooltip, UiTheme, bar, button,
+        button_node, item_slot, scroll_panel, set_prominent,
     },
 };
 use defaria_core::{
-    content::{Content, ItemOutput, ItemState, Recipe, RecipeInput},
-    crafting::{self, CraftView, Craftable, MAX_REQUEST, craftable_items, input_name},
+    content::{Content, ItemOutput, ItemState, Recipe},
+    crafting::{self, CraftView, Craftable, MAX_REQUEST, craftable_items},
     inventory::{Inventory, model::is_unique},
     net::{ClientMessage, ServerMessage},
     network::TICKS_PER_SECOND,
@@ -52,8 +62,6 @@ use defaria_core::{
     recipe_knowledge::Known,
 };
 
-/// The recipes' rows that show at once; more scroll.
-pub const RECIPE_ROWS: usize = 2;
 /// How many a right click crafts.
 pub const CRAFT_BATCH: u32 = 5;
 /// The most Shift crafts of a unique item (a pickaxe), each its own entry
@@ -66,12 +74,16 @@ impl Plugin for CraftingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CraftQueue>()
             .init_resource::<KnownByServer>()
+            .init_resource::<ShowRecipes>()
             .register_type::<RecipeGrid>()
+            .register_type::<RecipeCounts>()
+            .register_type::<ShowButton>()
             .register_type::<RecipeEntry>()
             .register_type::<QueueRow>()
             .register_type::<QueueSlot>()
             .add_observer(click_recipe)
             .add_observer(click_queue)
+            .add_observer(choose_shown)
             .add_systems(Startup, spawn_hud)
             .add_systems(OnEnter(GameState::Playing), (clear_queue, clear_known))
             .add_systems(
@@ -80,7 +92,7 @@ impl Plugin for CraftingPlugin {
                     take_queue,
                     take_known.before(ListSystems),
                     refresh_recipes.in_set(ListSystems),
-                    describe_recipes.after(ListSystems),
+                    (describe_recipes, label_show_buttons).after(ListSystems),
                     // After the screen spawns (`ListSystems` comes after
                     // it), so it opens showing the queue.
                     (show_queue, fill_queue)
@@ -114,12 +126,34 @@ pub struct CraftQueue(pub Vec<CraftView>);
 /// The grid of hand recipes; its children are [`RecipeEntry`]s.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
-#[require(ListFilter, Hovered)]
+#[require(ListFilter, Hovered, RecipeCounts)]
 pub struct RecipeGrid {
     /// Whether the tiles it shows aren't those it would lay out now: held
     /// while the pointer is over it, laid out afresh once it leaves.
     pub stale: bool,
 }
+
+/// How many of the recipes that match the search the player can make, and
+/// how many there are.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[reflect(Component)]
+pub struct RecipeCounts {
+    pub can_make: usize,
+    pub all: usize,
+}
+
+/// Which recipes the grid shows, as the player last chose.
+#[derive(Resource, Reflect, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ShowRecipes {
+    CanMake,
+    #[default]
+    All,
+}
+
+/// A button over the grid that chooses which recipes it shows.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+#[reflect(Component)]
+pub struct ShowButton(pub ShowRecipes);
 
 /// One hand recipe in the grid, by its id. Its [`ItemSlot`] shows what it
 /// makes, faded if the player can't.
@@ -127,6 +161,8 @@ pub struct RecipeGrid {
 #[reflect(Component)]
 pub struct RecipeEntry {
     pub recipe: String,
+    /// How many recipes make it by hand, this one included.
+    pub ways: usize,
 }
 
 /// The row showing the queue.
@@ -147,7 +183,7 @@ struct QueueProgress;
 #[derive(Component, Debug, Clone, Copy)]
 struct QueueHint;
 
-/// The "Crafting" heading's right side: how long the queue has left.
+/// The words beside the queue: how long it has left.
 #[derive(Component, Reflect, Debug, Clone, Copy)]
 #[reflect(Component)]
 pub struct TimeLeft;
@@ -157,7 +193,13 @@ pub struct TimeLeft;
 struct CraftingHud;
 
 /// The job slots the queue's row shows; more are counted after them.
-pub const QUEUE_SHOWN: usize = COLUMNS - 1;
+pub const QUEUE_SHOWN: usize = 5;
+/// How wide each [`ShowButton`] is, so they don't move as what they say
+/// changes.
+const SHOW_WIDTHS: [(ShowRecipes, f32); 2] =
+    [(ShowRecipes::CanMake, 112.0), (ShowRecipes::All, 72.0)];
+/// Between the search box and those buttons.
+const SHOW_GAP: f32 = 8.0;
 
 /// Height of a queued job's progress bar.
 const PROGRESS_HEIGHT: f32 = 6.0;
@@ -188,29 +230,34 @@ fn clear_queue(mut queue: ResMut<CraftQueue>) {
     queue.set_if_neq(CraftQueue::default());
 }
 
-/// The crafting section, for the inventory screen in survival: a heading,
-/// the recipes and the queue.
-pub fn crafting_section(panel: &mut ChildSpawnerCommands, theme: &UiTheme) {
-    panel.spawn(super::screen::heading(
-        theme,
-        "Crafting",
-        (
-            TimeLeft,
-            Text::default(),
-            theme.text_font(),
-            TextColor(theme.text_dim),
-        ),
-        0.0,
-    ));
+/// What the search box over the recipes leaves for the buttons beside it.
+pub fn show_buttons_width() -> f32 {
+    SHOW_WIDTHS.iter().map(|(_, width)| width + SHOW_GAP).sum()
+}
+
+/// The buttons that choose which recipes show, in the search box's row.
+pub fn show_buttons(row: &mut ChildSpawnerCommands, theme: &UiTheme) {
+    for (shows, width) in SHOW_WIDTHS {
+        row.spawn((ShowButton(shows), button(theme, "")))
+            .insert(Node {
+                width: px(width),
+                margin: UiRect::left(px(SHOW_GAP)),
+                padding: UiRect::ZERO,
+                ..button_node(theme)
+            });
+    }
+}
+
+/// Crafting, the inventory screen's right half in survival: the recipes,
+/// what the picked one takes, and the queue at the bottom.
+pub fn crafting_section(panel: &mut ChildSpawnerCommands, theme: &UiTheme, columns: usize) {
     let (slot, gap) = (theme.slot_size, theme.slot_gap);
-    let width = COLUMNS as f32 * slot + (COLUMNS - 1) as f32 * gap;
-    let height = RECIPE_ROWS as f32 * slot + (RECIPE_ROWS - 1) as f32 * gap;
     scroll_panel(
         panel,
         theme,
         Node {
-            width: px(width),
-            height: px(height),
+            width: px(columns as f32 * (slot + gap) - gap),
+            height: percent(100),
             flex_wrap: FlexWrap::Wrap,
             align_content: AlignContent::FlexStart,
             column_gap: px(gap),
@@ -221,47 +268,71 @@ pub fn crafting_section(panel: &mut ChildSpawnerCommands, theme: &UiTheme) {
         (Name::new("Recipes"), RecipeGrid::default()),
         |_| {},
     );
+    recipe_details(panel, theme);
+    panel.spawn(super::screen::rule(theme));
     panel
-        .spawn((
-            Name::new("Crafting queue"),
-            QueueRow,
-            Node {
-                height: px(slot + PROGRESS_HEIGHT + 2.0),
-                column_gap: px(gap),
-                align_items: AlignItems::FlexStart,
-                ..default()
-            },
-        ))
+        .spawn(Node {
+            height: px(slot + PROGRESS_HEIGHT + 2.0),
+            flex_shrink: 0.0,
+            column_gap: px(12),
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            ..default()
+        })
         .with_children(|row| {
             row.spawn((
-                QueueHint,
-                Text::new("Nothing queued: click a recipe to craft it."),
-                theme.text_font(),
-                TextColor(theme.text_dim),
+                Name::new("Crafting queue"),
+                QueueRow,
                 Node {
-                    align_self: AlignSelf::Center,
+                    column_gap: px(gap),
+                    align_items: AlignItems::FlexStart,
                     ..default()
                 },
+            ))
+            .with_children(|queue| {
+                queue.spawn((
+                    QueueHint,
+                    Text::new("Nothing being made."),
+                    theme.text_font(),
+                    TextColor(theme.text_dim),
+                ));
+            });
+            row.spawn((
+                TimeLeft,
+                Text::default(),
+                TextLayout::justify(Justify::Right),
+                theme.text_font(),
+                TextColor(theme.text_dim),
             ));
         });
 }
 
-/// What the grid shows, in order: a slot for each hand recipe that makes
-/// (or, while a tool it mends is worn, repairs)
-/// an item the filter matches, by the item's category, then the item, then
-/// load order. Of a templated recipe's combinations (a pickaxe of each
-/// rock and wood), only those the player can make show, or, if they can
-/// make none, the first, faded.
-fn shown_recipes(
-    content: &Content,
-    filter: &ListFilter,
+/// A hand recipe the player may pick.
+#[derive(Clone, Copy)]
+struct Offered<'a> {
+    recipe: &'a Recipe,
+    /// What it makes, or the tool it mends.
+    item: ItemState,
+    craftable: bool,
+}
+
+impl Offered<'_> {
+    fn is(&self, picked: Option<&str>) -> bool {
+        picked == Some(self.recipe.id.as_str())
+    }
+}
+
+/// The hand recipes for the items `wanted`, in load order: those that make
+/// one (or, while a tool they mend is worn, repair it).
+fn hand_recipes<'a>(
+    content: &'a Content,
     inventory: &Inventory,
     have: &BTreeMap<ItemState, u32>,
     known: Known,
-) -> Vec<(RecipeEntry, ItemSlot)> {
-    // Each template's matching recipes, in load order.
-    let mut groups: Vec<(&str, Vec<(usize, &Recipe, ItemState, u32, Craftable)>)> = Vec::new();
-    for (order, recipe) in content.hand_recipes().enumerate() {
+    wanted: impl Fn(ItemState) -> bool,
+) -> Vec<Offered<'a>> {
+    let mut recipes = Vec::new();
+    for recipe in content.hand_recipes() {
         // Only those the player knows.
         if !known.allows(&recipe.id) {
             continue;
@@ -274,62 +345,140 @@ fn shown_recipes(
         let Some(item) = crafting::shown_item(content, inventory, recipe) else {
             continue;
         };
-        let count = recipe
-            .item_outputs()
-            .next()
-            .map_or(1, |output| output.min.max(1));
-        if !filter.0.matches(content, item) {
+        if !wanted(item) {
             continue;
         }
-        let craftable = status(content, inventory, have, recipe, known);
-        let shown = (order, recipe, item, count, craftable);
-        match groups
-            .iter_mut()
-            .find(|(template, _)| *template == recipe.template())
-        {
-            Some((_, recipes)) => recipes.push(shown),
-            None => groups.push((recipe.template(), vec![shown])),
+        let craftable = status(content, inventory, have, recipe, known) != Craftable::No;
+        recipes.push(Offered {
+            recipe,
+            item,
+            craftable,
+        });
+    }
+    recipes
+}
+
+/// Of each templated recipe's combinations (a pickaxe of each rock and
+/// wood) among `recipes`, only those the player can make and the one
+/// that's `picked`, or, if there are none, the first.
+fn offered<'a>(
+    recipes: impl Iterator<Item = Offered<'a>>,
+    picked: Option<&str>,
+) -> Vec<Offered<'a>> {
+    // Each template's, in load order.
+    let mut groups: Vec<(&str, Vec<Offered>)> = Vec::new();
+    for offered in recipes {
+        let template = offered.recipe.template();
+        match groups.iter_mut().find(|(of, _)| *of == template) {
+            Some((_, group)) => group.push(offered),
+            None => groups.push((template, vec![offered])),
         }
     }
-    let mut shown: Vec<_> = groups
-        .into_iter()
-        .flat_map(|(_, recipes)| {
-            let can: Vec<_> = recipes
-                .iter()
-                .copied()
-                .filter(|&(.., craftable)| craftable != Craftable::No)
-                .collect();
-            if can.is_empty() {
-                recipes.into_iter().take(1).collect()
+    (groups.into_iter())
+        .flat_map(|(_, mut group)| {
+            let stays = |offered: &Offered| offered.craftable || offered.is(picked);
+            if group.iter().any(stays) {
+                group.retain(stays);
             } else {
-                can
+                group.truncate(1);
             }
+            group
         })
-        .collect();
+        .collect()
+}
+
+/// Of `recipes`, the ways to make what `recipe` does.
+fn ways_among<'a>(
+    recipes: &[Offered<'a>],
+    recipe: &Recipe,
+    picked: Option<&str>,
+) -> Vec<Offered<'a>> {
+    let same = recipes.iter().filter(|way| way.recipe.makes_same(recipe));
+    offered(same.copied(), picked)
+}
+
+/// The hand recipes for what `recipe` makes, which is the one that's
+/// picked: the ways to make it, as its tile counts them. Only itself for a
+/// repair.
+pub fn hand_ways<'a>(
+    content: &'a Content,
+    inventory: &Inventory,
+    recipe: &'a Recipe,
+    known: Known,
+) -> Vec<&'a Recipe> {
+    let Some(item) = recipe.makes() else {
+        return vec![recipe];
+    };
+    let have = craftable_items(inventory);
+    let recipes = hand_recipes(content, inventory, &have, known, |made| made == item);
+    (ways_among(&recipes, recipe, Some(&recipe.id)).into_iter())
+        .map(|offered| offered.recipe)
+        .collect()
+}
+
+/// What the grid shows, in order: a slot for each item the filter matches
+/// that a hand recipe makes, and for each repair, by the item's category,
+/// then the item, then load order. Of an item's recipes, it's the one
+/// that's `picked`, or the first the player can make, or the first, faded.
+/// Each with whether the player can make it, by any of them.
+fn shown_recipes(
+    content: &Content,
+    filter: &ListFilter,
+    inventory: &Inventory,
+    have: &BTreeMap<ItemState, u32>,
+    known: Known,
+    picked: Option<&str>,
+) -> Vec<(RecipeEntry, ItemSlot, bool)> {
+    let matches = |item| filter.0.matches(content, item);
+    let recipes = hand_recipes(content, inventory, have, known, matches);
+    // Each with its ways, and whether any can be made.
+    let mut shown: Vec<(Offered, usize, bool)> = Vec::new();
+    for first in offered(recipes.iter().copied(), picked) {
+        if first.recipe.makes().is_none() {
+            shown.push((first, 1, first.craftable));
+            continue;
+        }
+        if (shown.iter()).any(|(there, ..)| there.recipe.makes_same(first.recipe)) {
+            continue;
+        }
+        let ways = ways_among(&recipes, first.recipe, picked);
+        let is_picked = ways.iter().find(|way| way.is(picked));
+        let can_make = ways.iter().find(|way| way.craftable);
+        let there = *is_picked.or(can_make).unwrap_or(&first);
+        shown.push((there, ways.len(), can_make.is_some()));
+    }
     let category = |item: ItemState| {
         content
             .item_of(item)
             .and_then(|item| item.category)
             .unwrap_or(usize::MAX)
     };
-    shown.sort_by_key(|&(order, _, item, ..)| (category(item), item, order));
+    // Those alike stay in load order.
+    shown.sort_by_key(|(offered, ..)| (category(offered.item), offered.item));
     shown
         .into_iter()
-        .map(|(_, recipe, item, count, craftable)| {
+        .map(|(offered, ways, can_make)| {
+            let Offered {
+                recipe,
+                item,
+                craftable,
+            } = offered;
             let entry = RecipeEntry {
                 recipe: recipe.id.clone(),
+                ways,
             };
+            let given = recipe.item_outputs().next();
             let slot = ItemSlot {
                 item: Some(item),
-                count,
-                faded: craftable == Craftable::No,
+                count: given.map_or(1, |output| output.min.max(1)),
+                faded: !craftable,
                 // A repair shows how worn what it mends is, which tells it
                 // from the recipe making a new one.
                 durability: crafting::most_worn(content, inventory, recipe)
                     .and_then(|stack| defaria_core::durability::durability(content, stack)),
                 ..default()
             };
-            (entry, slot)
+            (entry, slot, can_make)
         })
         .collect()
 }
@@ -360,39 +509,54 @@ fn refresh_recipes(
     content: Res<Content>,
     player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
     known: Res<KnownByServer>,
+    shows: Res<ShowRecipes>,
+    picked: Res<PickedRecipe>,
     mut grids: Query<(
         Entity,
         &mut RecipeGrid,
+        &mut RecipeCounts,
         Ref<ListFilter>,
         &Hovered,
         Option<&Children>,
     )>,
-    mut entries: Query<(&RecipeEntry, &mut ItemSlot)>,
+    mut entries: Query<(&mut RecipeEntry, &mut ItemSlot)>,
 ) {
     let Some(inventory) = player else {
         return;
     };
-    for (grid, mut state, filter, hovered, children) in &mut grids {
+    for (grid, mut state, mut counts, filter, hovered, children) in &mut grids {
         let children: Vec<Entity> = children.map(|c| c.to_vec()).unwrap_or_default();
         // Anywhere over it, its tiles or the gaps between them.
         let hovered = hovered.get();
-        let fresh = filter.is_changed() || content.is_changed() || known.is_changed();
+        let fresh =
+            filter.is_changed() || content.is_changed() || known.is_changed() || shows.is_changed();
         let settle = state.stale && !hovered;
-        if !fresh && !settle && !inventory.is_changed() {
+        if !fresh && !settle && !inventory.is_changed() && !picked.is_changed() {
             continue;
         }
         let have = craftable_items(&inventory);
-        let wanted = shown_recipes(&content, &filter, &inventory, &have, known.known());
+        let pick = picked.0.as_deref();
+        let known = known.known();
+        let mut wanted = shown_recipes(&content, &filter, &inventory, &have, known, pick);
+        let can_make = wanted.iter().filter(|(.., can_make)| *can_make).count();
+        counts.set_if_neq(RecipeCounts {
+            can_make,
+            all: wanted.len(),
+        });
+        let is_picked = |entry: &RecipeEntry| picked.0.as_ref() == Some(&entry.recipe);
+        wanted.retain(|(.., can_make)| *shows == ShowRecipes::All || *can_make);
+        for (entry, slot, _) in &mut wanted {
+            slot.selected = is_picked(entry);
+        }
         let same = children.len() == wanted.len()
-            && children.iter().zip(&wanted).all(|(&child, (entry, _))| {
-                entries
-                    .get(child)
-                    .is_ok_and(|(there, _)| there.recipe == entry.recipe)
+            && children.iter().zip(&wanted).all(|(&child, (entry, ..))| {
+                (entries.get(child)).is_ok_and(|(there, _)| there.recipe == entry.recipe)
             });
         if same {
-            for (&child, (_, slot)) in children.iter().zip(wanted) {
-                if let Ok((_, mut there)) = entries.get_mut(child) {
-                    there.set_if_neq(slot);
+            for (&child, (entry, slot, _)) in children.iter().zip(wanted) {
+                if let Ok((mut there, mut shown)) = entries.get_mut(child) {
+                    there.set_if_neq(entry);
+                    shown.set_if_neq(slot);
                 }
             }
             if state.stale {
@@ -407,10 +571,11 @@ fn refresh_recipes(
                     continue;
                 };
                 let faded = content.recipe(&entry.recipe).is_none_or(|recipe| {
-                    status(&content, &inventory, &have, recipe, known.known()) == Craftable::No
+                    status(&content, &inventory, &have, recipe, known) == Craftable::No
                 });
-                if slot.faded != faded {
-                    slot.faded = faded;
+                let selected = is_picked(&entry);
+                if (slot.faded, slot.selected) != (faded, selected) {
+                    (slot.faded, slot.selected) = (faded, selected);
                 }
             }
             if !state.stale {
@@ -427,12 +592,16 @@ fn refresh_recipes(
         commands.entity(grid).with_children(|grid| {
             if wanted.is_empty() {
                 grid.spawn((
-                    Text::new("No recipes match."),
+                    Text::new(if counts.all > 0 {
+                        "Nothing you can make from what you carry."
+                    } else {
+                        "No recipes match."
+                    }),
                     theme.text_font(),
                     TextColor(theme.text_dim),
                 ));
             }
-            for (entry, slot) in wanted {
+            for (entry, slot, _) in wanted {
                 grid.spawn((
                     Name::new("Recipe"),
                     entry,
@@ -445,7 +614,7 @@ fn refresh_recipes(
 }
 
 /// Seconds, for people: tenths under ten.
-fn seconds(ticks: u32) -> String {
+pub fn seconds(ticks: u32) -> String {
     let seconds = ticks as f32 / TICKS_PER_SECOND as f32;
     if seconds < 10.0 {
         let text = format!("{seconds:.1}");
@@ -455,9 +624,33 @@ fn seconds(ticks: u32) -> String {
     }
 }
 
+/// Whether the player can make `recipe`, with what's made first.
+pub fn can_make(content: &Content, inventory: &Inventory, recipe: &Recipe, known: Known) -> bool {
+    let have = craftable_items(inventory);
+    status(content, inventory, &have, recipe, known) != Craftable::No
+}
+
+/// What the ways to make what `recipe` does that the player can, now that
+/// they can't make it, are called.
+fn other_ways(
+    content: &Content,
+    inventory: &Inventory,
+    recipe: &Recipe,
+    known: Known,
+) -> Vec<String> {
+    let Some(recipe) = content.recipe(&recipe.id) else {
+        return Vec::new();
+    };
+    let ways = hand_ways(content, inventory, recipe, known);
+    (ways.iter().zip(way_names(content, &ways)))
+        .filter(|(way, _)| can_make(content, inventory, way, known))
+        .map(|(_, name)| name)
+        .collect()
+}
+
 /// How many of `recipe` the player can make, with what's made first, up to
 /// [`MAX_REQUEST`]; a repair, at most once for each worn tool it mends.
-fn most(
+pub fn most(
     content: &Content,
     inventory: &Inventory,
     have: &BTreeMap<ItemState, u32>,
@@ -471,11 +664,8 @@ fn most(
     crafting::plan_known(content, have, recipe, MAX_REQUEST.min(repairs), known).units
 }
 
-/// What hovering a recipe says: what it makes and in how long, each
-/// ingredient with how many the player has, and the clicks.
-pub fn describe(content: &Content, inventory: &Inventory, recipe: &Recipe, known: Known) -> String {
-    let have = craftable_items(inventory);
-    let mut lines = Vec::new();
+/// What `recipe` makes, or mends, in a line.
+pub fn made_text(content: &Content, inventory: &Inventory, recipe: &Recipe) -> String {
     let mut made: Vec<String> = recipe
         .item_outputs()
         .map(|output| output_text(content, output))
@@ -483,45 +673,59 @@ pub fn describe(content: &Content, inventory: &Inventory, recipe: &Recipe, known
     if let Some(repair) = &recipe.repair {
         made.push(repair_text(content, inventory, recipe, repair.share));
     }
-    lines.push(format!("{} ({})", made.join(", "), seconds(recipe.ticks)));
+    made.join(", ")
+}
+
+/// What hovering a recipe says: what it makes and in how long, how many
+/// the player can make or what's missing, and what a click does. The rest
+/// is `recipe_details`' to say, once it's picked.
+pub fn describe(
+    content: &Content,
+    inventory: &Inventory,
+    recipe: &Recipe,
+    known: Known,
+    picked: bool,
+) -> String {
+    let have = craftable_items(inventory);
+    let made = made_text(content, inventory, recipe);
+    let mut lines = vec![format!("{made} ({})", seconds(recipe.ticks))];
     let most = most(content, inventory, &have, recipe, known);
-    for input in &recipe.inputs {
-        let RecipeInput::Item { items, count, keep } = input else {
-            continue;
-        };
-        let held = crafting::held(&have, input);
-        let name = input_name(content, items);
-        let note = if held >= *count {
-            String::new()
-        } else if most > 0 && held == 0 {
-            ", made first".to_owned()
-        } else if most > 0 {
-            ", the rest made first".to_owned()
+    if most == 0 {
+        lines.push(if crafting::repairs_left(content, inventory, recipe) == 0 {
+            "Nothing of yours to repair".to_owned()
         } else {
-            format!(", {} missing", count - held)
-        };
-        let kept = if *keep { ", kept" } else { "" };
-        lines.push(format!("  {count} {name} (have {held}{note}{kept})"));
+            let missing: Vec<String> = needs(content, &have, recipe, false)
+                .iter()
+                .filter(|needed| !needed.enough())
+                .map(|needed| format!("{} {}", needed.count - needed.held, needed.name))
+                .collect();
+            format!("Missing {}", missing.join(", "))
+        });
+        let others = other_ways(content, inventory, recipe, known);
+        if !others.is_empty() {
+            lines.push(format!("Can be made another way: {}", others.join(", ")));
+        }
+        if !picked {
+            lines.push("Click to see what it takes".to_owned());
+        }
+        return lines.join("\n");
     }
-    if most == 0 && crafting::repairs_left(content, inventory, recipe) == 0 {
-        lines.push("Nothing of yours to repair".to_owned());
-    } else if most == 0 {
-        lines.push("Can't be made from what you carry".to_owned());
+    lines.push(if most >= MAX_REQUEST {
+        format!("Can make {MAX_REQUEST}+")
     } else {
-        let more = if most >= MAX_REQUEST {
-            format!("{MAX_REQUEST}+")
-        } else {
-            most.to_string()
-        };
-        let all = if unique_output(content, recipe) {
-            format!("Shift {UNIQUE_BATCH}")
-        } else {
-            "Shift all".to_owned()
-        };
-        lines.push(format!(
-            "Can make {more}: click 1, right click {CRAFT_BATCH}, {all}"
-        ));
-    }
+        format!("Can make {most}")
+    });
+    let click = if picked {
+        "Click: make 1"
+    } else {
+        "Click: pick"
+    };
+    let all = if unique_output(content, recipe) {
+        UNIQUE_BATCH.to_string()
+    } else {
+        "all".to_owned()
+    };
+    lines.push(format!("{click}, right click: {CRAFT_BATCH}, Shift: {all}"));
     lines.join("\n")
 }
 
@@ -563,6 +767,7 @@ fn describe_recipes(
     content: Res<Content>,
     player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
     known: Res<KnownByServer>,
+    picked: Res<PickedRecipe>,
     mut entries: Query<(Ref<RecipeEntry>, Ref<Hovered>, Ref<ItemSlot>, &mut Tooltip)>,
 ) {
     let Some(inventory) = player else {
@@ -577,6 +782,7 @@ fn describe_recipes(
             || slot.is_changed()
             || inventory.is_changed()
             || known.is_changed()
+            || picked.is_changed()
             || content.is_changed();
         if !stale {
             continue;
@@ -584,7 +790,11 @@ fn describe_recipes(
         let Some(recipe) = content.recipe(&entry.recipe) else {
             continue;
         };
-        let text = describe(&content, &inventory, recipe, known.known());
+        let is_picked = picked.0.as_ref() == Some(&entry.recipe);
+        let mut text = describe(&content, &inventory, recipe, known.known(), is_picked);
+        if entry.ways > 1 {
+            text.push_str(&format!("\n{} ways to make it", entry.ways));
+        }
         if tooltip.0 != text {
             tooltip.0 = text;
         }
@@ -594,7 +804,7 @@ fn describe_recipes(
 /// Whether what `recipe` makes is unique: each one its own entry in the
 /// inventory, so Shift makes at most [`UNIQUE_BATCH`] rather than flooding
 /// it.
-fn unique_output(content: &Content, recipe: &Recipe) -> bool {
+pub fn unique_output(content: &Content, recipe: &Recipe) -> bool {
     recipe.repair.is_some()
         || recipe
             .item_outputs()
@@ -602,14 +812,15 @@ fn unique_output(content: &Content, recipe: &Recipe) -> bool {
             .is_some_and(|output| is_unique(content, output.item))
 }
 
-/// How many a click on a recipe crafts.
-fn craft_count(button: PointerButton, shift: bool, unique: bool) -> Option<u32> {
+/// How many a click on a recipe crafts; a plain one, only if it's the one
+/// `picked` already.
+fn craft_count(button: PointerButton, shift: bool, unique: bool, picked: bool) -> Option<u32> {
     match (button, shift) {
         (PointerButton::Middle, _) => None,
         (_, true) if unique => Some(UNIQUE_BATCH),
         (_, true) => Some(MAX_REQUEST),
         (PointerButton::Secondary, _) => Some(CRAFT_BATCH),
-        (PointerButton::Primary, _) => Some(1),
+        (PointerButton::Primary, _) => picked.then_some(1),
     }
 }
 
@@ -619,24 +830,68 @@ fn click_recipe(
     content: Res<Content>,
     entries: Query<&RecipeEntry>,
     travel: Res<PointerTravel>,
+    mut picked: ResMut<PickedRecipe>,
     mut to_server: MessageWriter<ToServer>,
 ) {
     let Ok(entry) = entries.get(click.entity) else {
         return;
     };
-    if !travel.is_click() {
+    if !travel.is_click(click.button) || click.button == PointerButton::Middle {
         return;
     }
+    let pick = PickedRecipe(Some(entry.recipe.clone()));
+    let again = *picked == pick;
+    picked.set_if_neq(pick);
     let unique = content
         .recipe(&entry.recipe)
         .is_some_and(|recipe| unique_output(&content, recipe));
-    let Some(count) = craft_count(click.button, shift(&keys), unique) else {
+    let Some(count) = craft_count(click.button, shift(&keys), unique, again) else {
         return;
     };
     to_server.write(ToServer(ClientMessage::Craft {
         recipe: entry.recipe.clone(),
         count,
     }));
+}
+
+/// Pressing a [`ShowButton`] shows its recipes.
+fn choose_shown(
+    pressed: On<Activate>,
+    buttons: Query<&ShowButton>,
+    mut shows: ResMut<ShowRecipes>,
+) {
+    if let Ok(&ShowButton(chosen)) = buttons.get(pressed.entity) {
+        shows.set_if_neq(chosen);
+    }
+}
+
+/// Says on each [`ShowButton`] how many recipes it shows, and fills the
+/// one that's on.
+fn label_show_buttons(
+    mut commands: Commands,
+    shows: Res<ShowRecipes>,
+    grids: Query<Ref<RecipeCounts>>,
+    buttons: Query<(Entity, Ref<ShowButton>, &Children, Has<Prominent>)>,
+    mut labels: Query<&mut Text>,
+) {
+    let Some(counts) = grids.iter().next() else {
+        return;
+    };
+    for (entity, button, children, on) in &buttons {
+        if !(counts.is_changed() || shows.is_changed() || button.is_added()) {
+            continue;
+        }
+        let text = match button.0 {
+            ShowRecipes::CanMake => format!("Can make {}", counts.can_make),
+            ShowRecipes::All => format!("All {}", counts.all),
+        };
+        for &child in children {
+            if let Ok(mut label) = labels.get_mut(child) {
+                label.0.clone_from(&text);
+            }
+        }
+        set_prominent(&mut commands, entity, button.0 == *shows, on);
+    }
 }
 
 fn click_queue(
@@ -649,7 +904,7 @@ fn click_queue(
     let Ok(&QueueSlot(job)) = slots.get(click.entity) else {
         return;
     };
-    if !travel.is_click() || click.button == PointerButton::Middle {
+    if !travel.is_click(click.button) || click.button == PointerButton::Middle {
         return;
     }
     let all = shift(&keys) || click.button == PointerButton::Secondary;
@@ -853,7 +1108,7 @@ fn fill_queue(
     }
 }
 
-/// The heading's line: how long everything queued has left.
+/// How long everything queued has left.
 fn show_time_left(queue: Res<CraftQueue>, mut labels: Query<(Ref<TimeLeft>, &mut Text)>) {
     let ticks: u32 = queue.0.iter().map(|view| view.ticks_left).sum();
     let text = match queue.0.first() {
@@ -879,10 +1134,11 @@ fn spawn_hud(mut commands: Commands, theme: Res<UiTheme>) {
                 left: px(BOTTOM),
                 // Level with the hotbar's slots' bottom edge, growing up.
                 bottom: px(BOTTOM),
-                padding: UiRect::all(px(theme.slot_gap)),
+                padding: UiRect::axes(px(theme.slot_gap * 2.0), px(theme.slot_gap)),
+                border_radius: BorderRadius::all(px(theme.panel_radius)),
                 ..default()
             },
-            BackgroundColor(theme.backdrop),
+            BackgroundColor(theme.pod),
             Visibility::Hidden,
             Pickable::IGNORE,
         ))
@@ -923,10 +1179,10 @@ mod tests {
     use super::*;
     use defaria_core::{content::fixture, inventory::ItemStack};
 
-    /// The tooltip says what a recipe makes, what it takes and how many
-    /// of each the player has, and how many they can make.
+    /// The tooltip says what a recipe makes, how many the player can make
+    /// or what they're missing, and what a click does.
     #[test]
-    fn a_recipe_says_what_it_takes() {
+    fn a_recipe_says_whether_it_can_be_made() {
         let content = fixture();
         let log = content
             .item("fixture:log")
@@ -940,26 +1196,27 @@ mod tests {
         let pickaxe = content
             .recipe("fixture:rock_pickaxe[rock=fixture:stone,wood=fixture:oak]")
             .unwrap();
-        let text = describe(content, &inventory, pickaxe, Known::All);
+        let text = describe(content, &inventory, pickaxe, Known::All, false);
         assert_eq!(
             text,
-            "Stone Pickaxe (Handle: Oak) (1 s)\n  \
-             3 Stone (have 7)\n  \
-             2 Oak Stick (have 0, made first)\n\
-             Can make 2: click 1, right click 5, Shift 10"
+            "Stone Pickaxe (Handle: Oak) (1 s)\n\
+             Can make 2\n\
+             Click: pick, right click: 5, Shift: 10"
         );
-        let text = describe(content, &Inventory::new(), pickaxe, Known::All);
-        assert!(text.contains("3 Stone (have 0, 3 missing)"), "{text}");
-        assert!(
-            text.ends_with("Can't be made from what you carry"),
-            "{text}"
+        let text = describe(content, &inventory, pickaxe, Known::All, true);
+        assert!(text.contains("Click: make 1,"), "{text}");
+        let text = describe(content, &Inventory::new(), pickaxe, Known::All, false);
+        assert_eq!(
+            text,
+            "Stone Pickaxe (Handle: Oak) (1 s)\n\
+             Missing 3 Stone, 2 Oak Stick\n\
+             Click to see what it takes"
         );
     }
 
-    /// The tooltip says which inputs a recipe keeps, and each output's
-    /// count range and chance.
+    /// The tooltip says each output's count range and chance.
     #[test]
-    fn a_recipe_says_what_it_keeps_and_its_chances() {
+    fn a_recipe_says_its_chances() {
         let content = defaria_core::testing::test_content(&[(
             "recipes/carve.json5",
             r#"{ tags: "hand",
@@ -969,10 +1226,9 @@ mod tests {
                  time: 1 }"#,
         )]);
         let carve = content.recipe("test:carve").unwrap();
-        let text = describe(&content, &Inventory::new(), carve, Known::All);
+        let text = describe(&content, &Inventory::new(), carve, Known::All, false);
         let first = text.lines().next().unwrap();
         assert_eq!(first, "1-3 Oak Stick, Glass (25%) (1 s)");
-        assert!(text.contains("Knife (have 0, 1 missing, kept)"), "{text}");
     }
 
     /// Of a templated recipe's combinations, only those the player can
@@ -996,10 +1252,11 @@ mod tests {
                 &Inventory::new(),
                 &have,
                 Known::All,
+                None,
             )
             .into_iter()
-            .filter(|(entry, _)| entry.recipe.starts_with("fixture:rock_pickaxe"))
-            .map(|(entry, slot)| (entry.recipe, slot.faded))
+            .filter(|(entry, ..)| entry.recipe.starts_with("fixture:rock_pickaxe"))
+            .map(|(entry, slot, _)| (entry.recipe, slot.faded))
             .collect()
         };
         let first = content
@@ -1031,13 +1288,121 @@ mod tests {
             &Inventory::new(),
             &Default::default(),
             Known::All,
+            None,
         );
         assert!(!shown.is_empty());
         assert!(
             shown
                 .iter()
-                .all(|(entry, _)| entry.recipe.starts_with("fixture:sticks"))
+                .all(|(entry, ..)| entry.recipe.starts_with("fixture:sticks"))
         );
+    }
+
+    /// An item two recipes make is one tile: for the one picked, or else one
+    /// that can be made. A search and what's known narrow both.
+    #[test]
+    fn an_item_with_two_recipes_is_one_tile() {
+        let content = defaria_core::testing::test_content(&[
+            (
+                "recipes/a.json5",
+                r#"{ tags: "hand", inputs: [{ item: "fixture:stone" }, { item: "fixture:glass" }],
+                     outputs: [{ item: "fixture:bucket" }], time: 1 }"#,
+            ),
+            (
+                "recipes/b.json5",
+                r#"{ tags: "hand", inputs: [{ item: "fixture:stone" }, { item: "fixture:lamp" }],
+                     outputs: [{ item: "fixture:bucket", count: 5 }], time: 1 }"#,
+            ),
+        ]);
+        let both: std::collections::BTreeSet<String> =
+            ["test:a", "test:b"].map(str::to_owned).into();
+        let item = |id| content.default_item(id).unwrap();
+        let mut lamps = Inventory::new();
+        lamps.add(&content, ItemStack::new(item("fixture:stone"), 1));
+        lamps.add(&content, ItemStack::new(item("fixture:lamp"), 1));
+        let tiles = |inventory: &Inventory, picked| -> Vec<(String, usize, u32, bool)> {
+            let have = craftable_items(inventory);
+            let filter = ListFilter::default();
+            let known = Known::Only(&both);
+            (shown_recipes(&content, &filter, inventory, &have, known, picked).into_iter())
+                .map(|(entry, slot, _)| (entry.recipe, entry.ways, slot.count, slot.faded))
+                .collect()
+        };
+        let nothing = Inventory::new();
+        assert_eq!(tiles(&nothing, None), [("test:a".to_owned(), 2, 1, true)]);
+        let made = [("test:b".to_owned(), 2, 5, false)];
+        assert_eq!(tiles(&lamps, None), made);
+        assert_eq!(
+            tiles(&nothing, Some("test:b")),
+            [("test:b".to_owned(), 2, 5, true)]
+        );
+        assert_eq!(
+            tiles(&lamps, Some("test:a")),
+            [("test:a".to_owned(), 2, 1, true)]
+        );
+
+        let recipe = content.recipe("test:a").unwrap();
+        let ways = hand_ways(&content, &nothing, recipe, Known::Only(&both));
+        let names = super::super::recipe_details::way_names(&content, &ways);
+        assert_eq!(names, ["Glass", "Lamp"], "what they don't share");
+        let one = ["test:a".to_owned()].into();
+        assert_eq!(
+            hand_ways(&content, &nothing, recipe, Known::Only(&one)).len(),
+            1
+        );
+    }
+
+    /// An item stays among what can be made while any way to make it can
+    /// be, whichever's picked.
+    #[test]
+    fn an_item_can_be_made_if_any_way_can() {
+        let content = defaria_core::testing::test_content(&[
+            (
+                "recipes/a.json5",
+                r#"{ tags: "hand", inputs: [{ item: "fixture:glass" }],
+                     outputs: [{ item: "fixture:bucket" }], time: 1 }"#,
+            ),
+            (
+                "recipes/b.json5",
+                r#"{ tags: "hand", inputs: [{ item: "fixture:lamp" }],
+                     outputs: [{ item: "fixture:bucket" }], time: 1 }"#,
+            ),
+        ]);
+        let mut inventory = Inventory::new();
+        let lamp = content.default_item("fixture:lamp").unwrap();
+        inventory.add(&content, ItemStack::new(lamp, 1));
+        let both: std::collections::BTreeSet<String> =
+            ["test:a", "test:b"].map(str::to_owned).into();
+        // The one that can't be made says the other can.
+        let says = |recipe: &str, inventory: &Inventory| {
+            let recipe = content.recipe(recipe).unwrap();
+            describe(&content, inventory, recipe, Known::Only(&both), true)
+        };
+        let other = "Can be made another way: Lamp";
+        assert!(says("test:a", &inventory).contains(other));
+        assert!(!says("test:b", &inventory).contains("another way"));
+        assert!(!says("test:a", &Inventory::new()).contains("another way"));
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(content)
+            .init_resource::<UiTheme>()
+            .insert_resource(KnownByServer(Some(both)))
+            .insert_resource(ShowRecipes::CanMake)
+            .insert_resource(PickedRecipe(Some("test:b".to_owned())))
+            .add_systems(Update, refresh_recipes);
+        let player = app.world_mut().spawn((LocalPlayer, inventory)).id();
+        let grid = app.world_mut().spawn(RecipeGrid::default()).id();
+        app.update();
+        assert_eq!(tiles(&mut app), [("test:b".to_owned(), false)]);
+        app.insert_resource(PickedRecipe(Some("test:a".to_owned())));
+        app.update();
+        assert_eq!(tiles(&mut app), [("test:a".to_owned(), true)]);
+        let counts = |app: &App| *app.world().get::<RecipeCounts>(grid).unwrap();
+        assert_eq!((counts(&app).can_make, counts(&app).all), (1, 1));
+        app.world_mut().entity_mut(player).insert(Inventory::new());
+        app.update();
+        assert!(tiles(&mut app).is_empty(), "nothing to make it from");
+        assert_eq!((counts(&app).can_make, counts(&app).all), (0, 1));
     }
 
     /// A repair shows only while there's a worn tool for it, as the tool
@@ -1059,10 +1424,11 @@ mod tests {
                 inventory,
                 &have,
                 Known::All,
+                None,
             )
             .into_iter()
-            .filter(|(entry, _)| entry.recipe.starts_with("fixture:repair_pickaxe"))
-            .map(|(_, slot)| (slot.item, slot.faded))
+            .filter(|(entry, ..)| entry.recipe.starts_with("fixture:repair_pickaxe"))
+            .map(|(_, slot, _)| (slot.item, slot.faded))
             .collect()
         };
         let mut inventory = Inventory::new();
@@ -1077,28 +1443,154 @@ mod tests {
         assert_eq!(repairs(&inventory), [(Some(pickaxe), false)]);
         // With the worn one's durability, to tell it from making one.
         let have = craftable_items(&inventory);
-        let (_, slot) = shown_recipes(
+        let (_, slot, _) = shown_recipes(
             content,
             &ListFilter::default(),
             &inventory,
             &have,
             Known::All,
+            None,
         )
         .into_iter()
-        .find(|(entry, _)| entry.recipe.starts_with("fixture:repair_pickaxe"))
+        .find(|(entry, ..)| entry.recipe.starts_with("fixture:repair_pickaxe"))
         .unwrap();
         let most = defaria_core::durability::most(content, pickaxe).unwrap();
         assert_eq!(slot.durability.map(|d| d.left), Some(most - 40));
         let recipe = content
             .recipe("fixture:repair_pickaxe[rock=fixture:stone]")
             .unwrap();
-        let text = describe(content, &inventory, recipe, Known::All);
+        let text = describe(content, &inventory, recipe, Known::All, false);
         assert!(
             text.starts_with("Repairs Stone Pickaxe (Handle: Birch) by 50% (1 s)\n"),
             "{text}"
         );
         // Once for the one worn pickaxe.
-        assert!(text.contains("Can make 1:"), "{text}");
+        assert!(text.contains("Can make 1\n"), "{text}");
+    }
+
+    /// Repairs are each a tile of their own, and never a way to make the
+    /// tool.
+    #[test]
+    fn repairs_are_not_ways_to_make_a_tool() {
+        let content = fixture();
+        let mut inventory = Inventory::new();
+        for rock in ["fixture:stone", "fixture:granite"] {
+            let pickaxe = content.item("fixture:pickaxe").unwrap();
+            let pickaxe = pickaxe.state(&[("head", rock), ("handle", "fixture:birch")]);
+            let mut worn = ItemStack::one(pickaxe.unwrap());
+            worn.data.wear = 40;
+            inventory.add(content, worn);
+            let stone = content.item("fixture:stone").unwrap();
+            let stone = stone.state(&[("rock", rock)]).unwrap();
+            inventory.add(content, ItemStack::new(stone, 1));
+        }
+        let have = craftable_items(&inventory);
+        let filter = ListFilter::default();
+        let shown = shown_recipes(content, &filter, &inventory, &have, Known::All, None);
+        let repairs: Vec<usize> = (shown.iter())
+            .filter(|(entry, ..)| entry.recipe.starts_with("fixture:repair_pickaxe"))
+            .map(|(entry, ..)| entry.ways)
+            .collect();
+        assert_eq!(repairs, [1, 1], "one for each worn pickaxe");
+
+        let ids = |id: &str| -> Vec<String> {
+            let recipe = content.recipe(id).unwrap();
+            (hand_ways(content, &inventory, recipe, Known::All).iter())
+                .map(|way| way.id.clone())
+                .collect()
+        };
+        let make = "fixture:rock_pickaxe[rock=fixture:stone,wood=fixture:birch]";
+        assert_eq!(ids(make), [make]);
+        let mend = "fixture:repair_pickaxe[rock=fixture:stone]";
+        assert_eq!(ids(mend), [mend]);
+    }
+
+    /// The way that's picked is the one its tile is for, whatever else its
+    /// template can make.
+    #[test]
+    fn a_picked_way_keeps_its_tile() {
+        let recipe = |takes: &str| {
+            format!(
+                r##"{{ tags: "hand", materials: {{ wood: "#wood" }},
+                      inputs: [{{ item: "fixture:{takes}", when: {{ wood: "{{wood}}" }} }}],
+                      outputs: [{{ item: "fixture:stick", properties: {{ wood: "{{wood}}" }} }}],
+                      time: 1 }}"##
+            )
+        };
+        let content = defaria_core::testing::test_content(&[
+            ("recipes/a.json5", &recipe("log")),
+            ("recipes/b.json5", &recipe("planks")),
+        ]);
+        let known: std::collections::BTreeSet<String> = (content.recipes.iter())
+            .map(|recipe| recipe.id.clone())
+            .filter(|id| id.starts_with("test:"))
+            .collect();
+        let known = Known::Only(&known);
+        let mut inventory = Inventory::new();
+        for (item, wood) in [("log", "oak"), ("planks", "birch")] {
+            let item = content.item(&format!("fixture:{item}")).unwrap();
+            let item = item.state(&[("wood", &format!("fixture:{wood}"))]);
+            inventory.add(&content, ItemStack::new(item.unwrap(), 1));
+        }
+        let have = craftable_items(&inventory);
+        for picked in ["test:a[wood=fixture:oak]", "test:b[wood=fixture:oak]"] {
+            let ways = hand_ways(&content, &inventory, content.recipe(picked).unwrap(), known);
+            assert_eq!(ways.len(), 2, "two buttons");
+            let filter = ListFilter::default();
+            let shown = shown_recipes(&content, &filter, &inventory, &have, known, Some(picked));
+            let tile = shown.iter().find(|(entry, ..)| entry.recipe == picked);
+            assert_eq!(tile.map(|(entry, ..)| entry.ways), Some(2));
+        }
+        // Nor does it lose it when it can't be made at all, and what else
+        // its templates make can.
+        let mut birch = Inventory::new();
+        for item in ["log", "planks"] {
+            let item = content.item(&format!("fixture:{item}")).unwrap();
+            let item = item.state(&[("wood", "fixture:birch")]).unwrap();
+            birch.add(&content, ItemStack::new(item, 1));
+        }
+        let have = craftable_items(&birch);
+        let picked = "test:b[wood=fixture:oak]";
+        let filter = ListFilter::default();
+        let shown = shown_recipes(&content, &filter, &birch, &have, known, Some(picked));
+        let tiles: Vec<(&str, usize, bool)> = (shown.iter())
+            .map(|(entry, _, can_make)| (entry.recipe.as_str(), entry.ways, *can_make))
+            .collect();
+        assert!(tiles.contains(&(picked, 2, false)), "{tiles:?}");
+        assert!(tiles.contains(&("test:a[wood=fixture:birch]", 2, true)));
+        let recipe = content.recipe(picked).unwrap();
+        assert_eq!(hand_ways(&content, &birch, recipe, known).len(), 2);
+    }
+
+    /// A tile stays as what it's of becomes something the player can make.
+    #[test]
+    fn tiles_stay_as_what_can_be_made_changes() {
+        let content = defaria_core::testing::test_content(&[(
+            "recipes/a.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:glass" }],
+                 outputs: [{ item: "fixture:bucket" }], time: 1 }"#,
+        )]);
+        let glass = content.default_item("fixture:glass").unwrap();
+        let mut some = Inventory::new();
+        some.add(&content, ItemStack::new(glass, 1));
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(content)
+            .init_resource::<UiTheme>()
+            .insert_resource(KnownByServer(Some(["test:a".to_owned()].into())))
+            .insert_resource(ShowRecipes::All)
+            .init_resource::<PickedRecipe>()
+            .add_systems(Update, refresh_recipes);
+        let player = app.world_mut().spawn((LocalPlayer, Inventory::new())).id();
+        let grid = app.world_mut().spawn(RecipeGrid::default()).id();
+        app.update();
+        let tile = |app: &App| app.world().get::<Children>(grid).unwrap()[0];
+        let before = tile(&app);
+        assert_eq!(tiles(&mut app), [("test:a".to_owned(), true)]);
+        app.world_mut().entity_mut(player).insert(some);
+        app.update();
+        assert_eq!(tiles(&mut app), [("test:a".to_owned(), false)]);
+        assert_eq!(tile(&app), before, "the same tile");
     }
 
     /// Only known recipes show.
@@ -1112,9 +1604,10 @@ mod tests {
                 &Inventory::new(),
                 &Default::default(),
                 known,
+                None,
             )
             .into_iter()
-            .map(|(entry, _)| entry.recipe)
+            .map(|(entry, ..)| entry.recipe)
             .collect()
         };
         assert!(ids(Known::All).len() > 1);
@@ -1166,6 +1659,8 @@ mod tests {
             .insert_resource(content.clone())
             .init_resource::<UiTheme>()
             .init_resource::<KnownByServer>()
+            .init_resource::<ShowRecipes>()
+            .init_resource::<PickedRecipe>()
             .add_systems(Update, refresh_recipes);
         let player = app.world_mut().spawn((LocalPlayer, inventory)).id();
         let grid = app.world_mut().spawn(RecipeGrid::default()).id();
@@ -1269,11 +1764,58 @@ mod tests {
     #[test]
     fn clicks_craft_one_five_or_all() {
         use PointerButton::*;
-        assert_eq!(craft_count(Primary, false, false), Some(1));
-        assert_eq!(craft_count(Secondary, false, false), Some(CRAFT_BATCH));
-        assert_eq!(craft_count(Primary, true, false), Some(MAX_REQUEST));
+        // A plain click picks, and crafts one of what's picked already.
+        assert_eq!(craft_count(Primary, false, false, false), None);
+        assert_eq!(craft_count(Primary, false, false, true), Some(1));
+        assert_eq!(
+            craft_count(Secondary, false, false, false),
+            Some(CRAFT_BATCH)
+        );
+        assert_eq!(craft_count(Primary, true, false, false), Some(MAX_REQUEST));
         // Unique items, each its own entry: a handful.
-        assert_eq!(craft_count(Primary, true, true), Some(UNIQUE_BATCH));
-        assert_eq!(craft_count(Middle, false, false), None);
+        assert_eq!(craft_count(Primary, true, true, false), Some(UNIQUE_BATCH));
+        assert_eq!(craft_count(Middle, false, false, true), None);
+    }
+
+    /// Showing only what can be made leaves out the faded recipes, and the
+    /// counts stay those of both; the picked one is marked.
+    #[test]
+    fn the_grid_can_show_only_what_can_be_made() {
+        let content = fixture();
+        let stone = content.default_item("fixture:stone").unwrap();
+        let mut inventory = Inventory::new();
+        inventory.add(content, ItemStack::new(stone, 9));
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(content.clone())
+            .init_resource::<UiTheme>()
+            .init_resource::<KnownByServer>()
+            .init_resource::<ShowRecipes>()
+            .init_resource::<PickedRecipe>()
+            .add_systems(Update, refresh_recipes);
+        app.world_mut().spawn((LocalPlayer, inventory));
+        let grid = app.world_mut().spawn(RecipeGrid::default()).id();
+        app.update();
+        let all = tiles(&mut app);
+        let can: Vec<_> = all.iter().filter(|(_, faded)| !faded).cloned().collect();
+        assert!(!can.is_empty() && can.len() < all.len(), "{all:?}");
+        let counts = RecipeCounts {
+            can_make: can.len(),
+            all: all.len(),
+        };
+        assert_eq!(app.world().get::<RecipeCounts>(grid), Some(&counts));
+
+        app.insert_resource(ShowRecipes::CanMake);
+        app.update();
+        assert_eq!(tiles(&mut app), can);
+        assert_eq!(app.world().get::<RecipeCounts>(grid), Some(&counts));
+
+        app.insert_resource(PickedRecipe(Some(can[0].0.clone())));
+        app.update();
+        let world = app.world_mut();
+        let mut entries = world.query::<(&RecipeEntry, &ItemSlot)>();
+        for (entry, slot) in entries.iter(world) {
+            assert_eq!(slot.selected, entry.recipe == can[0].0, "{entry:?}");
+        }
     }
 }

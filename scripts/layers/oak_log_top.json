@@ -1,0 +1,34 @@
+{
+  "source": "drafts/plants/log-teal-scale-bark_1_top.png",
+  "note": "The bark's ring is set by hand: the wood's rings go in one layer, the bark round them in the other.",
+  "layers": {
+    "oak_log_top": {
+      "key": "h",
+      "colors": ["#ffffff"],
+      "levels": [1, 7]
+    },
+    "oak_log_top_bark": {
+      "key": "b",
+      "colors": ["#000000"],
+      "levels": [1, 5]
+    }
+  },
+  "split": [
+    "bbbbbbbbbbbbbbbb",
+    "bbhhhhhhhhhhhhbb",
+    "bhhhhhhhhhhhhhhb",
+    "bhhhhhhhhhhhhhhb",
+    "bhhhhhhhhhhhhhhb",
+    "bhhhhhhhhhhhhhhb",
+    "bhhhhhhhhhhhhhhb",
+    "bhhhhhhhhhhhhhhb",
+    "bhhhhhhhhhhhhhhb",
+    "bhhhhhhhhhhhhhhb",
+    "bhhhhhhhhhhhhhhb",
+    "bhhhhhhhhhhhhhhb",
+    "bhhhhhhhhhhhhhhb",
+    "bhhhhhhhhhhhhhhb",
+    "bbhhhhhhhhhhhhbb",
+    "bbbbbbbbbbbbbbbb"
+  ]
+}

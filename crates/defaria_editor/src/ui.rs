@@ -45,9 +45,6 @@ pub struct EditorUi {
     pub search: String,
     /// The loader's check of the mods as edited.
     pub checker: Checker,
-    /// The JSON5 tab's text, for the file it's of, and the value it was
-    /// written from (to notice the value changing elsewhere).
-    raw: Option<(FileRef, Json, String)>,
     /// The file being added, whose name is being typed.
     pub adding: Option<Adding>,
     /// A file waiting for its deletion to be confirmed.
@@ -214,7 +211,8 @@ fn menu_bar(ui: &mut Ui, editor: &mut Editor) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.label(RichText::new(editor.project.root.display().to_string()).weak());
             if let Some(status) = &editor.status {
-                ui.label(status);
+                ui.add(egui::Label::new(status.as_str()).truncate())
+                    .on_hover_text(status);
             }
         });
     });
@@ -244,6 +242,15 @@ fn problems(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi) {
         }
     });
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        let mut open = None;
+        for file in editor.conflicts.keys() {
+            if ui.link(format!("{file} changed on disk")).clicked() {
+                open = Some(file.clone());
+            }
+        }
+        if let Some(file) = open {
+            editor.open = Some(file);
+        }
         for error in &errors {
             let file = editor.project.file_of_error(error);
             let text = RichText::new(error).color(ERROR).monospace();
@@ -502,6 +509,53 @@ fn open_file(
         });
         return;
     };
+    if let Some(disk) = editor.conflicts.get(&file) {
+        let deleted = disk.is_none();
+        let mut reload = false;
+        let mut keep = false;
+        // A release after a rescan must not click a different action.
+        ui.push_id((&file, deleted), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    ERROR,
+                    if deleted {
+                        "Deleted on disk"
+                    } else {
+                        "Changed on disk"
+                    },
+                );
+                reload = ui
+                    .button(if deleted {
+                        "Discard edits"
+                    } else {
+                        "Reload from disk"
+                    })
+                    .on_hover_text("Discard your edits and use what's on disk")
+                    .clicked();
+                keep = ui
+                    .button(if deleted {
+                        "Keep and recreate"
+                    } else {
+                        "Keep and save"
+                    })
+                    .on_hover_text("Replace the file on disk with your edits")
+                    .clicked();
+            });
+        });
+        if reload {
+            report(editor, |editor| {
+                if deleted {
+                    editor.discard_deleted(&file)
+                } else {
+                    editor.reload(&file)
+                }
+            });
+            return;
+        }
+        if keep {
+            report(editor, |editor| editor.keep(&file));
+        }
+    }
     if file.kind() == FileKind::Image {
         return image_file(ui, editor, ui_state, &file, now);
     }
@@ -570,13 +624,6 @@ fn open_file(
             ui_state.deleting = Some(file.clone());
         }
     });
-    if doc.has_comments() {
-        ui.label(
-            RichText::new("Saving rewrites this file in one style, without its comments.")
-                .weak()
-                .small(),
-        );
-    }
     if let Some(errors) = errors.get(&file) {
         for error in errors {
             ui.label(RichText::new(error).color(ERROR));
@@ -607,14 +654,16 @@ fn open_file(
     };
     ui.separator();
     let mut changed = false;
+    let has_draft = doc.has_draft();
     match ui_state.tab {
         Tab::Form => match &mut doc.value {
-            Ok(_) if doc.draft.is_some() => {
+            Ok(_) if has_draft => {
                 ui.label(RichText::new("The JSON5 typed in this file doesn't read.").color(ERROR));
                 ui.label("Fix it in the JSON5 tab, or Revert.");
             }
             Ok(value) => {
                 let before = value.clone();
+                let mut row = None;
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     let id = Id::new(("form", &file));
                     let refs = refs_index.as_ref().map(|(_, index)| form::Refs {
@@ -622,11 +671,12 @@ fn open_file(
                         module: &file.module,
                     });
                     let output = form::show(ui, id, Node::root(schema.as_value()), value, refs);
+                    row = output.row;
                     changed |= output.changed;
                     goto = goto.take().or(output.open);
                 });
-                if changed {
-                    doc.changed_from(before, now);
+                if changed && let Err(error) = doc.changed_from(before, Some(now), row.as_ref()) {
+                    editor.status = Some(error);
                 }
             }
             Err(error) => {
@@ -635,49 +685,19 @@ fn open_file(
             }
         },
         Tab::Json5 => {
-            let written = doc.value.as_ref().ok().cloned();
-            let stale = match (&ui_state.raw, &written) {
-                // Text that doesn't read is only shown while it's the
-                // draft: a revert or undo that drops it shows the file.
-                // A draft not shown (redo brought it back) is shown.
-                (Some((raw_file, _, text)), _)
-                    if raw_file == &file
-                        && doc.draft.as_ref().is_some_and(|draft| draft != text) =>
-                {
-                    true
-                }
-                // With no draft, the text shown is the file's: a revert or
-                // undo that drops a draft shows the file again.
-                (Some((raw_file, _, text)), _)
-                    if raw_file == &file
-                        && doc.draft.is_none()
-                        && match &doc.value {
-                            // Any text that reads to the value is the file.
-                            Ok(value) => Json::parse(text).ok().as_ref() != Some(value),
-                            Err(_) => *text != doc.disk_text,
-                        } =>
-                {
-                    true
-                }
-                (Some((raw_file, was, _)), Some(value)) => raw_file != &file || was != value,
-                (Some((raw_file, _, _)), None) => raw_file != &file,
-                (None, _) => true,
-            };
-            if stale {
-                ui_state.raw = Some((
-                    file.clone(),
-                    written.clone().unwrap_or(Json::Null),
-                    doc.text(),
-                ));
-            }
-            let (_, was, text) = ui_state.raw.as_mut().unwrap();
-            let parsed = Json::parse(text);
+            let mut text = doc.text();
+            let parsed = Json::parse(&text);
             if let Err(error) = &parsed {
                 ui.label(RichText::new(error).color(ERROR));
+            } else if has_draft {
+                ui.colored_label(
+                    ERROR,
+                    "Can't apply a pending rename. Check for duplicate keys or Revert.",
+                );
             }
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let response = ui.add(
-                    TextEdit::multiline(text)
+                    TextEdit::multiline(&mut text)
                         .id(Id::new(("json5", &file)))
                         .code_editor()
                         .desired_width(f32::INFINITY)
@@ -686,28 +706,8 @@ fn open_file(
                 if !response.changed() {
                     return;
                 }
-                match Json::parse(text) {
-                    Ok(value) => {
-                        if doc.draft.take().is_some() {
-                            changed = true;
-                        }
-                        if doc.value.as_ref().ok() != Some(&value) {
-                            let before = doc.value.as_ref().ok().cloned();
-                            doc.value = Ok(value.clone());
-                            *was = value;
-                            if let Some(before) = before {
-                                doc.changed_from(before, now);
-                            }
-                            changed = true;
-                        }
-                    }
-                    // Kept as a draft, so it isn't lost and the check
-                    // shows where it goes wrong.
-                    Err(_) => {
-                        doc.set_draft(text.clone());
-                        changed = true;
-                    }
-                }
+                doc.type_json(text, now);
+                changed = true;
             });
         }
     }
@@ -719,10 +719,7 @@ fn open_file(
         report(editor, |editor| editor.open(&target));
     }
     if action == Some("revert") {
-        if let Some(doc) = editor.docs.get_mut(&file) {
-            doc.revert();
-        }
-        editor.generation += 1;
+        report(editor, |editor| editor.reload(&file));
     }
 }
 
@@ -954,14 +951,7 @@ fn script_file(
         editor.generation += 1;
     }
     match action {
-        Some("revert") => {
-            if let Some(script) = editor.scripts.get_mut(file) {
-                let before = script.text.clone();
-                script.text = script.saved.clone();
-                script.changed_from(before, now);
-            }
-            editor.generation += 1;
-        }
+        Some("revert") => report(editor, |editor| editor.reload(file)),
         Some("external") => open_externally(&editor.project.path_of(file)),
         _ => {}
     }
@@ -1032,11 +1022,7 @@ fn image_file(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi, file: &
     );
     ui_state.refs = refs;
     match action {
-        Some("revert") => {
-            editor.images.remove(file);
-            report(editor, |editor| editor.open(file));
-            editor.image_changed();
-        }
+        Some("revert") => report(editor, |editor| editor.reload(file)),
         Some("external") => open_externally(&editor.project.path_of(file)),
         _ => {}
     }
@@ -1210,7 +1196,10 @@ fn quit_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
             if ui.button("Save all and close").clicked() {
                 match editor.save_all() {
                     Ok(()) => ui_state.quit = true,
-                    Err(error) => editor.status = Some(error),
+                    Err(error) => {
+                        ui_state.quitting = false;
+                        editor.status = Some(error);
+                    }
                 }
             }
             if ui
@@ -1289,15 +1278,21 @@ mod tests {
                 draw(ui.ctx(), editor, ui_state, 0.0);
             });
             output.textures_delta.clear();
+            let expected = editor.docs[&rock].text();
+            assert!(
+                output.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Text(text) if text.galley.text() == expected
+                )),
+                "JSON5 tab did not display {expected}"
+            );
         };
         frame(&mut editor, &mut ui_state);
         // What typing does: the text shown, kept as the draft.
-        ui_state.raw.as_mut().unwrap().2 = "XYZZY".into();
-        editor.docs.get_mut(&rock).unwrap().draft = Some("XYZZY".into());
+        editor.current().unwrap().type_json("XYZZY".into(), 0.0);
         frame(&mut editor, &mut ui_state);
         assert!(editor.undo());
         frame(&mut editor, &mut ui_state);
-        assert_eq!(ui_state.raw.as_ref().unwrap().2, "{ broken");
+        assert_eq!(editor.docs[&rock].text(), "{ broken");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1331,30 +1326,136 @@ mod tests {
                 draw(ui.ctx(), editor, ui_state, 0.0);
             });
             output.textures_delta.clear();
+            let expected = editor.docs[&rock].text();
+            assert!(
+                output.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Text(text) if text.galley.text() == expected
+                )),
+                "JSON5 tab did not display {expected}"
+            );
         };
         for drop_it in [
             (|editor: &mut Editor| assert!(editor.undo())) as fn(&mut Editor),
             |editor: &mut Editor| editor.current().unwrap().revert(),
         ] {
             frame(&mut editor, &mut ui_state);
-            ui_state.raw.as_mut().unwrap().2 = "XYZZY".into();
-            editor.current().unwrap().set_draft("XYZZY".into());
+            editor.current().unwrap().type_json("XYZZY".into(), 0.0);
             frame(&mut editor, &mut ui_state);
             drop_it(&mut editor);
             frame(&mut editor, &mut ui_state);
-            let shown = Json::parse(&ui_state.raw.as_ref().unwrap().2).unwrap();
+            let shown = Json::parse(&editor.docs[&rock].text()).unwrap();
             assert_eq!(Some(&shown), editor.docs[&rock].value.as_ref().ok());
         }
         // Redo brings the undone draft back into view.
-        ui_state.raw.as_mut().unwrap().2 = "XYZZY".into();
-        editor.current().unwrap().set_draft("XYZZY".into());
+        editor.current().unwrap().type_json("XYZZY".into(), 0.0);
         frame(&mut editor, &mut ui_state);
         assert!(editor.undo());
         frame(&mut editor, &mut ui_state);
         assert!(editor.redo());
         frame(&mut editor, &mut ui_state);
-        assert_eq!(ui_state.raw.as_ref().unwrap().2, "XYZZY");
+        assert_eq!(editor.docs[&rock].text(), "XYZZY");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn releasing_a_conflict_button_after_the_file_returns_cannot_overwrite_it() {
+        let root = std::env::temp_dir().join(format!("defaria-reappeared-{}", std::process::id()));
+        let folder = root.join("demo");
+        std::fs::create_dir_all(folder.join("materials")).unwrap();
+        std::fs::write(folder.join("mod.json5"), "{id:'demo',name:'Demo'}").unwrap();
+        let file = FileRef::new("demo", "materials/rock.json5");
+        let path = folder.join(&file.path);
+        std::fs::write(&path, "{name:'Old'}").unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        editor.open(&file).unwrap();
+        editor
+            .current()
+            .unwrap()
+            .type_json("{name:'Mine'}".into(), 0.0);
+        std::fs::remove_file(&path).unwrap();
+        editor.rescan();
+        let ctx = Context::default();
+        let mut state = EditorUi::default();
+        let mut frame = |editor: &mut Editor, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| draw(ui.ctx(), editor, &mut state, 1.0));
+            output.textures_delta.clear();
+            output.shapes
+        };
+        frame(&mut editor, vec![]);
+        let pos = frame(&mut editor, vec![])
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Keep and recreate" => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(&mut editor, vec![egui::Event::PointerMoved(pos)]);
+        frame(&mut editor, vec![button(true)]);
+        std::fs::write(&path, "{name:'Back'}").unwrap();
+        editor.rescan();
+        frame(&mut editor, vec![button(false)]);
+        assert!(editor.is_dirty(&file));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "{name:'Back'}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn moving_identical_rows_in_the_form_moves_their_distinct_comments() {
+        let ctx = Context::default();
+        let mut editor = Editor::new(Project::scan(&mods_dir()));
+        let mut ui_state = EditorUi::default();
+        let file = FileRef::new("defaria", "materials/oak.json5");
+        editor.open(&file).unwrap();
+        let before = "{palette:['#333333' /* one */, '#333333' /* two */]}";
+        editor.current().unwrap().type_json(before.into(), 0.0);
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output =
+                ctx.run_ui(input, |ui| draw(ui.ctx(), &mut editor, &mut ui_state, 1.0));
+            output.textures_delta.clear();
+            output.shapes
+        };
+        frame(vec![]);
+        let arrow = frame(vec![])
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "⏷" => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        frame(vec![egui::Event::PointerMoved(arrow)]);
+        for pressed in [true, false] {
+            frame(vec![egui::Event::PointerButton {
+                pos: arrow,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            }]);
+        }
+        let doc = editor.current().unwrap();
+        assert_eq!(
+            doc.text(),
+            "{palette:['#333333' /* two */, '#333333' /* one */]}"
+        );
+        assert!(doc.dirty() && doc.undo());
+        assert_eq!(doc.text(), before);
     }
 
     /// Escape closes the delete window, and deletes nothing.

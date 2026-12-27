@@ -21,16 +21,20 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 
+use crate::settings::PlayerSettings;
 use defaria_core::player::{LocalPlayer, Look, Player};
 
-/// The vertical field of view, in degrees.
+/// The vertical field of view a player starts with, in degrees
+/// (`settings::Settings::field_of_view`), and the one the hand is always
+/// drawn in (`hand.wesl`).
 pub const FOV: f32 = 70.0;
 
 pub struct FlyCameraPlugin;
 
 impl Plugin for FlyCameraPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(give_the_player_a_camera)
+        app.init_resource::<PlayerSettings>()
+            .add_observer(give_the_player_a_camera)
             .add_systems(Update, (grab_cursor, look).chain().in_set(FlyCameraSystems))
             // A screen (the inventory) has the mouse while it's open, and
             // Escape closing it leaves the cursor locked.
@@ -58,7 +62,8 @@ pub struct FlyCameraSystems;
 #[reflect(Component)]
 #[require(Transform, Visibility)]
 pub struct FlyCamera {
-    /// Radians turned per pixel of mouse motion.
+    /// Radians turned per pixel of mouse motion, times the player's
+    /// `mouse_sensitivity`.
     pub sensitivity: f32,
 }
 
@@ -125,7 +130,7 @@ fn camera_transform(player: &Player, look: &Look) -> Transform {
 }
 
 /// Puts each camera at its player's eyes, as the frame is drawn.
-fn place_the_camera(
+pub(crate) fn place_the_camera(
     players: Query<(&Player, &Look)>,
     mut cameras: Query<(&ChildOf, &mut Transform), With<FlyCamera>>,
 ) {
@@ -157,15 +162,19 @@ fn grab_cursor(
 fn look(
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     motion: Res<AccumulatedMouseMotion>,
+    settings: Res<PlayerSettings>,
     cameras: Query<(&FlyCamera, &ChildOf)>,
     mut looks: Query<&mut Look>,
 ) {
     if cursor.grab_mode == CursorGrabMode::None || motion.delta == Vec2::ZERO {
         return;
     }
+    let settings = &settings.0;
+    let up = if settings.invert_mouse { -1.0 } else { 1.0 };
+    let turned = motion.delta * settings.mouse_sensitivity * Vec2::new(1.0, up);
     for (camera, parent) in &cameras {
         if let Ok(mut look) = looks.get_mut(parent.parent()) {
-            let delta = motion.delta * camera.sensitivity;
+            let delta = turned * camera.sensitivity;
             look.turn(-delta.x, -delta.y);
         }
     }
@@ -175,7 +184,7 @@ fn look(
 mod tests {
     use super::*;
     use bevy::time::TimeUpdateStrategy;
-    use defaria_core::player::MAX_PITCH;
+    use defaria_core::{player::MAX_PITCH, settings::Settings};
     use std::time::Duration;
 
     /// Headless app with a fake primary window, manual time and raw input
@@ -189,6 +198,7 @@ mod tests {
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<PlayerSettings>()
             .add_systems(Update, (grab_cursor, look).chain())
             .add_systems(PostUpdate, place_the_camera);
         app.world_mut()
@@ -217,6 +227,34 @@ mod tests {
             .single(app.world())
             .unwrap()
             .clone()
+    }
+
+    /// The player's settings scale how far the mouse turns the view, and
+    /// turn its up and down around.
+    #[test]
+    fn the_mouse_turns_as_the_settings_say() {
+        let turned = |mouse_sensitivity: f32, invert_mouse: bool| {
+            let mut app = app();
+            let settings = Settings {
+                mouse_sensitivity,
+                invert_mouse,
+                ..default()
+            };
+            app.insert_resource(PlayerSettings(settings));
+            let player = spawn_camera(&mut app);
+            let mut windows = app.world_mut().query::<&mut CursorOptions>();
+            windows.single_mut(app.world_mut()).unwrap().grab_mode = CursorGrabMode::Locked;
+            app.insert_resource(AccumulatedMouseMotion {
+                delta: Vec2::new(10.0, 20.0),
+            });
+            app.update();
+            let look = app.world().get::<Look>(player).unwrap();
+            Vec2::new(look.yaw, look.pitch)
+        };
+        let usual = turned(1.0, false);
+        assert!(usual.x != 0.0 && usual.y != 0.0);
+        assert!(turned(2.0, false).abs_diff_eq(usual * 2.0, 1e-5));
+        assert!(turned(0.5, true).abs_diff_eq(usual * Vec2::new(0.5, -0.5), 1e-5));
     }
 
     #[test]

@@ -13,7 +13,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bevy::{ecs::system::SystemParam, prelude::*};
+use bevy::{ecs::system::SystemParam, platform::collections::HashMap, prelude::*};
 use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua, MultiValue, Scope, Table, Value};
 
 use super::block::BlockRef;
@@ -24,6 +24,8 @@ use crate::{
     },
     day::WorldTime,
     light::{ChunkLight, Light},
+    mending::{Damage, MendClock},
+    mining::FULL_DAMAGE,
     script::{CallError, Caller, ScriptRuntime},
     world::{Chunk, ChunkCoord, ChunkMap, VoxelFluid},
 };
@@ -48,7 +50,10 @@ pub enum Op {
     Name,
     State,
     Stat,
+    Damage,
+    NeedsTool,
     SetState,
+    SetDamage,
     Set,
     Data,
     BlockDef,
@@ -58,6 +63,7 @@ pub enum Op {
     Fluid,
     Time,
     Schedule,
+    Scheduled,
     Storage,
     PlayerData,
     Is,
@@ -66,10 +72,17 @@ pub enum Op {
     Players,
     PlaceFeature,
     Find,
+    Drop,
+    Destroy,
+    PlaySound,
+    ShowParticles,
+    Weather,
     // A machine's own handle's, in its own hooks, which only the server
     // makes (`defaria_server::script::api::machine`).
     Active,
     SetActive,
+    Status,
+    SetStatus,
     Ports,
     TankNames,
     SlotNames,
@@ -87,13 +100,16 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 39] = [
+    const ALL: [Op; 50] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
         Op::State,
         Op::Stat,
+        Op::Damage,
+        Op::NeedsTool,
         Op::SetState,
+        Op::SetDamage,
         Op::Set,
         Op::Data,
         Op::BlockDef,
@@ -103,6 +119,7 @@ impl Op {
         Op::Fluid,
         Op::Time,
         Op::Schedule,
+        Op::Scheduled,
         Op::Storage,
         Op::PlayerData,
         Op::Is,
@@ -111,8 +128,15 @@ impl Op {
         Op::Players,
         Op::PlaceFeature,
         Op::Find,
+        Op::Drop,
+        Op::Destroy,
+        Op::PlaySound,
+        Op::ShowParticles,
+        Op::Weather,
         Op::Active,
         Op::SetActive,
+        Op::Status,
+        Op::SetStatus,
         Op::Ports,
         Op::TankNames,
         Op::SlotNames,
@@ -141,13 +165,20 @@ impl Op {
                 self,
                 Op::SetState
                     | Op::Set
+                    | Op::SetDamage
                     | Op::Data
                     | Op::Schedule
+                    | Op::Scheduled
                     | Op::Storage
                     | Op::PlayerData
                     | Op::Player
                     | Op::Players
                     | Op::PlaceFeature
+                    | Op::Drop
+                    | Op::Destroy
+                    | Op::PlaySound
+                    | Op::ShowParticles
+                    | Op::Weather
             )
     }
 
@@ -156,13 +187,20 @@ impl Op {
         match self {
             Op::SetState => "block:set_state",
             Op::Set => "block:set",
+            Op::SetDamage => "block:set_damage",
             Op::Data => "block.data",
             Op::Schedule => "block:schedule",
+            Op::Scheduled => "block:scheduled",
             Op::Storage => "storage",
             Op::PlayerData => "player.data",
             Op::Player => "a player's methods",
             Op::Players => "world.players",
             Op::PlaceFeature => "world.place_feature",
+            Op::Drop => "world.drop",
+            Op::Destroy => "block:destroy",
+            Op::PlaySound => "world.play_sound",
+            Op::ShowParticles => "world.show_particles",
+            Op::Weather => "world.weather",
             _ => "a machine's handle",
         }
     }
@@ -276,6 +314,8 @@ pub trait WorldView {
     fn block(&self, pos: IVec3) -> Option<BlockState>;
     /// The fluid in the voxel at `pos`, if it's loaded and has some.
     fn fluid(&self, pos: IVec3) -> Option<VoxelFluid>;
+    /// How damaged the block at `pos` is now.
+    fn damage(&self, pos: IVec3) -> Damage;
     /// The light at `pos`, if it's loaded.
     fn light(&self, pos: IVec3) -> Option<Light>;
     /// The world's time, in ticks ([`WorldTime`]).
@@ -308,6 +348,13 @@ impl WorldView for ChunkReader<'_, '_> {
 
     fn block(&self, pos: IVec3) -> Option<BlockState> {
         self.at(pos).map(|(chunk, _, local)| chunk.at(local))
+    }
+
+    fn damage(&self, pos: IVec3) -> Damage {
+        let clock = MendClock::new(&self.content, &self.time);
+        (self.at(pos)).map_or([0; 2], |(chunk, _, local)| {
+            clock.damage(chunk.damage_at(local))
+        })
     }
 
     fn fluid(&self, pos: IVec3) -> Option<VoxelFluid> {
@@ -373,6 +420,12 @@ pub fn read(
             let name: String = lua.unpack(arg())?;
             lua.pack(info.stat(&name))?
         }
+        // The more damaged half's, of two.
+        Op::Damage => {
+            let damage = view.damage(pos).into_iter().max().unwrap_or(0);
+            Value::Number(f64::from(damage) / f64::from(FULL_DAMAGE))
+        }
+        Op::NeedsTool => tool_table(lua, info)?,
         Op::Light => match view.light(pos) {
             Some(light) => {
                 let table = lua.create_table_with_capacity(0, 4)?;
@@ -427,7 +480,10 @@ where
         let dispatch = |lua: &Lua, op: Op, pos: IVec3, args: MultiValue| {
             if op.is_read() {
                 read(lua, view, op, pos, args)
-            } else if matches!(op, Op::Data | Op::Storage | Op::PlayerData | Op::Players) {
+            } else if matches!(
+                op,
+                Op::Data | Op::Storage | Op::PlayerData | Op::Players | Op::Weather
+            ) {
                 // Kept on the server.
                 Ok(Value::Nil)
             } else {
@@ -472,6 +528,9 @@ fn find(
     let matcher = super::matcher::from_lua(matcher)?;
     let content = view.content();
     let mut found = Vec::new();
+    // Worked out once for each state there, of which there are few, rather
+    // than for each of up to 35,937 voxels.
+    let mut known: HashMap<BlockState, bool> = HashMap::default();
     for x in -radius..=radius {
         for y in -radius..=radius {
             for z in -radius..=radius {
@@ -479,9 +538,16 @@ fn find(
                 let Some(state) = view.block(center + offset) else {
                     continue;
                 };
-                if crate::content::matcher::block_matches(&matcher, "", content, state)
-                    .map_err(mlua::Error::runtime)?
-                {
+                let matches = match known.get(&state) {
+                    Some(&matches) => matches,
+                    None => {
+                        let matches = block_matches(&matcher, "", content, state)
+                            .map_err(mlua::Error::runtime)?;
+                        known.insert(state, matches);
+                        matches
+                    }
+                };
+                if matches {
                     found.push(offset);
                 }
             }
@@ -493,6 +559,17 @@ fn find(
         list.raw_push(BlockRef::create(lua, center + offset)?)?;
     }
     Ok(Value::Table(list))
+}
+
+/// The tool a block needs, `{ kind, level }`, or nil if it breaks by hand.
+pub fn tool_table(lua: &Lua, state: &crate::content::State) -> mlua::Result<Value> {
+    let Some(tool) = &state.tool else {
+        return Ok(Value::Nil);
+    };
+    let table = lua.create_table_with_capacity(0, 2)?;
+    table.raw_set("kind", tool.kind.as_str())?;
+    table.raw_set("level", tool.level)?;
+    Ok(Value::Table(table))
 }
 
 /// A state's property values as a table: `"true"` and `"false"` as
@@ -675,6 +752,32 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
         })?,
     )?;
     table.raw_set(
+        "drop",
+        lua.create_function(
+            |lua, (id, at, count, properties, data): (Value, Value, Value, Value, Value)| {
+                let at = super::block::place(at)?;
+                let voxel = at.floor().as_ivec3();
+                let at = mlua::Vector::new(at.x, at.y, at.z);
+                let args = (at, id, count, properties, data);
+                world_op(lua, current_serial(lua), Op::Drop, voxel, args)
+            },
+        )?,
+    )?;
+    for (name, op) in [
+        ("play_sound", Op::PlaySound),
+        ("show_particles", Op::ShowParticles),
+    ] {
+        table.raw_set(
+            name,
+            lua.create_function(move |lua, (id, at): (Value, Value)| {
+                let at = super::block::place(at)?;
+                let voxel = at.floor().as_ivec3();
+                let args = (mlua::Vector::new(at.x, at.y, at.z), id);
+                world_op(lua, current_serial(lua), op, voxel, args)
+            })?,
+        )?;
+    }
+    table.raw_set(
         "find",
         lua.create_function(
             |lua, (pos, radius, matcher): (mlua::Vector, Value, Value)| {
@@ -683,6 +786,12 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
                 world_op(lua, current_serial(lua), Op::Find, pos, (radius, matcher))
             },
         )?,
+    )?;
+    table.raw_set(
+        "weather",
+        lua.create_function(|lua, ()| {
+            world_op(lua, current_serial(lua), Op::Weather, IVec3::ZERO, ())
+        })?,
     )?;
     table.raw_set(
         "players",
@@ -701,4 +810,37 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
     table.raw_set("faces", faces)?;
     table.set_readonly(true);
     Ok(table)
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+    use crate::{
+        content::{block, fixture},
+        testing::{ChunkMapPlugin, insert_chunk},
+        world::Voxels,
+    };
+
+    /// A client's scripts read how damaged a block is now, as the server's
+    /// do.
+    #[test]
+    fn a_client_reads_damage_as_it_mends() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, ChunkMapPlugin))
+            .insert_resource(fixture().clone());
+        insert_chunk(&mut app, IVec3::ZERO, Chunk::filled(block("stone")));
+        let pos = IVec3::ONE;
+        let world = app.world_mut();
+        (world.run_system_once(move |mut voxels: Voxels| voxels.set_damage(pos, [60_000, 0])))
+            .unwrap();
+        let mut read = |ticks| {
+            world.resource_mut::<WorldTime>().ticks = ticks;
+            (world.run_system_once(move |chunks: ChunkReader| chunks.damage(pos)[0])).unwrap()
+        };
+        assert_eq!(read(200), 60_000);
+        assert!((1..60_000).contains(&read(500)));
+        assert_eq!(read(2000), 0);
+    }
 }

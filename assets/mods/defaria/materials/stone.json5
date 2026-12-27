@@ -4,9 +4,11 @@
   tags: ["rock"],
   palette: ["#33353d", "#52535a", "#6f6f74", "#95938f"],
   hardness: 1.5,
+  // What's made of it needs a pickaxe.
+  tool: { kind: "pickaxe" },
   weight: 2,
-  // As a tool's head: four times as fast as a hand, level 1, and 130
-  // blocks before it breaks.
-  stats: { tool_speed: 4, tool_level: 1, tool_durability: 130 },
+  // As a tool's head: how much hardness each hit takes off, its level,
+  // and how much use it has in it.
+  stats: { tool_damage: 0.7, tool_level: 1, tool_durability: 390 },
   sounds: { all: "stone", step: "stone_step" },
 }

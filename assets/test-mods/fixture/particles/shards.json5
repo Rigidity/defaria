@@ -1,0 +1,11 @@
+// Shards that burst out and fall quickly, in the colours of what breaks:
+// it has no `colors` of its own. White glass (`materials/white_glass.json5`).
+{
+  count: 40,
+  spread: 0.45,
+  speed: 5,
+  lift: 1.5,
+  gravity: 24,
+  life: 0.5,
+  size: 0.07,
+}

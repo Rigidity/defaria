@@ -53,6 +53,13 @@ schemars = "1.2.3"
 serde_json = "1.0.154"
 # The content editor's UI.
 bevy_egui = { version = "0.43.1", default-features = false, features = ["render", "default_fonts", "manage_clipboard", "open_url"] }
+# Only for its `debug` feature, which has systems keep their names in
+# shipping builds too, for the frame profiler (`defaria_core::profile`).
+# Dev builds have it through `bevy/dev`. The version Bevy builds.
+bevy_utils = { version = "0.20.1", default-features = false, features = ["debug"] }
+# Reading the GPU's clock (the frame profiler): what Bevy doesn't export of
+# the version it builds.
+wgpu = { version = "30.0.2", default-features = false }
 # The messages between server and client, encoded for the network.
 postcard = { version = "1.1", default-features = false, features = ["use-std"] }
 # Compile out verbose log calls (including Bevy's own) at build time.
@@ -96,6 +103,15 @@ serde_json = { workspace = true }
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 rustix = { version = "1.1.6", default-features = false, features = ["time"] }
 
+# Saving the world when the system asks the game to stop (`signals`): the
+# versions `smol` already builds.
+[target.'cfg(unix)'.dependencies]
+async-signal = "0.2"
+libc = "0.2"
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1.6", default-features = false, features = ["process"] }
+
 [dev-dependencies]
 defaria_core = { workspace = true, features = ["test-support"] }
 defaria_client = { workspace = true, features = ["test-support"] }
@@ -106,7 +122,7 @@ defaria_server = { workspace = true, features = ["test-support"] }
 # share ONE compiled copy of Bevy. Different feature sets mean a second full
 # Bevy build, so every crate's `dev` turns on the same Bevy features (and
 # `cargo test -p <crate>` on its own builds the same Bevy as the rest). Only
-# `cargo dist` (see .cargo/config.toml) turns it off.
+# `cargo play-optimized` and `cargo dist` (see .cargo/config.toml) turn it off.
 # Never ship with it: dynamic linking needs libbevy_dylib next to the binary.
 default = ["dev"]
 dev = [

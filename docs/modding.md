@@ -10,7 +10,12 @@ mods](#tests-and-the-test-mods)) has an example of every file kind below.
 Mods load once, at startup. A broken file is logged as an error naming the
 file (and the line, for syntax errors) and left out, along with anything
 that refers to it; everything else still loads. Unknown fields are errors,
-so a misspelt key never fails silently.
+so a misspelt key never fails silently. If there were errors, the game says
+so before it opens a world, and the player can go back or play anyway.
+
+What a world has of a mod that's gone, or didn't load, is kept: its blocks are
+air and its items are "Missing item"s until the mod is back, when they're
+themselves again (see `docs/world-format.md`).
 
 `cargo content-check` loads the mods as the game does and prints every
 error, without starting the game (`--mods test-mods`, or any folder of
@@ -24,8 +29,10 @@ mod files with them.
 `cargo editor` opens the content editor: every mod's files listed by
 kind, each shown as a form made from its schema (what a field means is
 its label's hover text), checked by the game's loader as it's edited.
-Every kind of file is listed under each mod, with a + to add one; ⌘S
-saves every file with unsaved changes.
+Use the + beside a kind to name a new file. The editor checks a new
+definition with the mods on disk before writing it. A block starts with
+a model and textures from the mod or its declared dependencies. If a
+necessary file is missing, add it first. New files are saved immediately. ⌘S saves all unsaved edits.
 A field that names another definition lists what it can name, opens
 it, and shows red if it names nothing; each file lists what uses it,
 and renaming one rewrites every reference to it. Images open in a pixel
@@ -39,7 +46,16 @@ editor with Luau colored, and a script that doesn't load shows its
 error at its line; "Open externally" opens it in your own editor (with
 `luau-lsp`, for completion), and what's saved there shows in the
 editor.
-Saving writes the file in one style, without its comments.
+The forms keep comments and the layout of untouched values. Moving a
+list entry moves its notes with it. Removing an entry leaves its
+comments for you to keep or delete in the JSON5 tab. That tab saves
+your exact text, including changes to just comments or spacing.
+
+When another editor changes a file, an unedited copy reloads automatically.
+For unsaved edits, follow the link in Problems. **Reload from disk** takes
+the outside version. **Keep and save** replaces it with yours. A deleted
+file can be recreated or its edits discarded. Save all skips conflicts
+and saves the other files. Undo after Revert restores even incomplete JSON5.
 
 ## A mod folder
 
@@ -62,8 +78,11 @@ assets/mods/<folder>/
   features/          things the terrain generator puts in the world: blocks, trees, structures, veins, pools and rocks
   biomes/            kinds of land a planet's climate picks: their ground and shape
   planets/           worlds: their ground, seas, land, sky, weather, and the features they place
+  themes/            the interface's colours
+  systems/           star systems: which planets go round a star, for the pause menu's chart
   structures/        saved boxes of blocks that structure features place
   kits/              what a new player starts with
+  players/           the rules players play by: health, reach, falls
   cracks/            the cracks drawn on a block being mined
   stats/             survival stats beside health
   patches/           changes to other mods' definitions, see Patches
@@ -186,8 +205,14 @@ log, and a mod adding a wood gets its logs, planks and tool handles too.
   },
   hardness: 1,                     // required: how hard it is to break
   weight: 1,                       // required: what a block of it weighs
+  // The tool that works it (see below).
+  tool: { kind: "axe" },
   // Other named numbers, for blocks and items to read.
   stats: { throughput: 0.5, max_temperature: 570 },
+  // Optional: what blocks of it sound like and break into, where they
+  // don't say (see "Sounds" and "Particles it breaks into" under Blocks).
+  sounds: { all: "wood" },
+  particles: { break: "splinters" },
 }
 ```
 
@@ -197,6 +222,14 @@ Hardness has no unit: dirt is about 0.5, stone 1.5 and iron 3. Weight is
 what a whole block of the material weighs, on the game's
 [weight scale](#weight): wood 1, earth 1.5, stone 2, metal 3 or 4. Every
 material needs both.
+
+`tool` is the kind of tool that works it (`pickaxe`, `axe`, `shovel`, or
+any name a mod's items use), and with a `level`, the least level of tool
+that does (default 0: any). What's made mostly of the material needs that
+tool to be mined, so a new rock or metal needs nothing more for its
+blocks to want a pickaxe; see [Mining and tools](#tools). A material
+without one breaks by hand. The level is apart from the hardness: an ore
+can be soft and still need a better pickaxe.
 
 `stats` are any other numbers a material has, by name, read the same way
 (blocks and items average them over their materials). A name is lowercase
@@ -210,12 +243,28 @@ same stats another mod's do, so its metals work in that mod's wires. A mod addin
 | `conductivity` | How well it carries power, copper being 1 | copper 1, gold 0.7, iron 0.17 |
 | `throughput` | How much a pipe or tube of it carries, iron being 1 | gold 1.5, copper 1.25, iron 1, woods 0.5 |
 | `max_temperature` | The hottest it holds, in kelvin | iron 1811, copper 1358, gold 1337, woods 570 |
-| `tool_speed` | As a tool's head, how many times faster than a hand it mines (see [tools](#tools)) | iron 6, stone 4 |
+| `tool_damage` | As a tool's head, how much hardness each hit takes off a block (see [mining and tools](#tools)) | iron 1, stone 0.7 |
 | `tool_level` | As a tool's head, its level | iron 2, stone 1 |
-| `tool_durability` | As a tool's head, how many blocks it mines before it breaks | iron 250, stone 130 |
+| `tool_durability` | As a tool's head, how much use it has in it before it breaks | iron 540, stone 390 |
+| `tool_heating`, `tool_cooling` | As the body of a tool that [heats up](#tools-that-heat-up), how much it heats each second it works and cools each it doesn't | (the base game's metals) |
 
-The base game's stone has `tool_speed` 4, `tool_level` 1 and
-`tool_durability` 130 too.
+The base game's heads:
+
+| Head | `tool_damage` | `tool_level` | `tool_durability` |
+|---|---|---|---|
+| wood (the tools' `default`s) | 0.35 | 0 | 300 |
+| stone | 0.7 | 1 | 390 |
+| copper | 0.85 | 1 | 420 |
+| gold | 1.3 | 1 | 170 |
+| iron | 1 | 2 | 540 |
+
+And its drill and chainsaw bodies:
+
+| Body | `tool_heating` | `tool_cooling` | Works from cold to overheating |
+|---|---|---|---|
+| iron | 0.22 | 0.8 | 4.5 seconds |
+| gold | 0.18 | 1 | 5.6 seconds |
+| copper | 0.16 | 1.2 | 6.3 seconds |
 
 Each palette is 2 to 8 hex colors, darkest first: `#rrggbb`, or
 `#rrggbbaa` with an alpha, for see-through materials like water. They're
@@ -528,8 +577,9 @@ none of the block's models has is an error.
 `light` makes the block give off light: a level from 0 to 15 for each of
 red, green and blue. Each colour spreads on its own and drops one level per
 block, so a level-15 colour reaches 14 blocks and colours shift as they
-fade. A block that gives off light is drawn fully lit. Variants can set
-`light` too; a later one replaces an earlier one's.
+fade. A block that gives off light is drawn fully lit, unless its `glows`
+says otherwise. Variants can set `light` too; a later one replaces an
+earlier one's.
 
 Its item gives off the same light in the player's hand, while they have
 one (or play in creative): a torch lights the way as it's carried, for
@@ -539,6 +589,26 @@ goes where block light from there would: it stops at walls and at the
 sides blocks cover, is dimmed by water and goes around corners, though
 in the open it reaches a round distance as far as the levels say, not
 block light's diamond (see `crates/defaria_client/src/dynamic_light.rs`).
+
+**`glows`** says which faces glow instead, by their texture slot, and how
+brightly each is drawn at least, however dark it is: a level from 0 to
+15. The other faces are lit as any block's are. So a machine that's
+working can show its fire without its whole casing shining:
+
+```json5
+// What the electric furnace's lit variant sets.
+{
+  when: { lit: "true" },
+  textures: { north: "electric_furnace_front_lit" },
+  light: [6, 4, 2],
+  glows: { north: 10 },
+}
+```
+
+A slot takes in the sides that fall back to it, and turns with `rotate`,
+as in `textures`. `glows` lights nothing around the block, which is
+`light`'s job; either works without the other. A variant's `glows`
+replaces the block's whole, and `glows: {}` is no faces.
 
 Light doesn't pass through a side a block covers (its model's
 `occludes`), going in or out, but it passes through every other side, and
@@ -657,7 +727,10 @@ through it into a basin only as fast as the gap lets it. The world's sea (its pl
 from it fills to the sea's level, and fluid poured into it goes into the
 sea, which keeps what it gives and takes in, and stands lower or higher
 by that spread over its area. What spills
-over a ledge falls from it as a stream. Fluid only flows into the room
+over a ledge falls from it as a sheet against the side it came over, as
+wide as the ledge and as thick as what's falling, and that's as much of
+the voxel as there is to be burned by. Only standing fluid slows a player
+and is swum in, so a fall can't be climbed. Fluid only flows into the room
 blocks leave (all of air's voxel, half a slab's) and into the same fluid:
 two different fluids that touch stop there, unless they react (see
 [Reactions](#reactions)).
@@ -699,13 +772,12 @@ blocks (1 is a full block):
   of the way a step). Water's 20 fills a 40-long channel from a pond in
   about four seconds. A gap a block wide passes about 6 blocks a second
   of water whatever its speed, since a step moves at most a quarter of the
-  difference across an opening; lava's 1.2 makes it ooze.
+  difference across an opening; lava's 0.4 makes it ooze.
 - **`fall`**: how much falls into the voxel below in a step, from a
-  sliver to 1. Under 1, a stream poured off a ledge falls as a thin
-  column.
+  sliver to 1. Under 1, what goes over a ledge falls as a thinner sheet.
 - **`film`**: fluid thinner than this stays where it is on dry ground
   (it still runs off an edge). Water's sixteenth lets a block of it spread
-  thin over a wide puddle; lava's quarter keeps it in a thick blob.
+  thin over a wide puddle; lava's 0.45 keeps it in a thick blob.
 - **`ripple`**: two columns of it closer than this don't flow into each
   other through an opening (a body of it still levels, to the
   thousandth). At least 0.002.
@@ -713,6 +785,8 @@ blocks (1 is a full block):
   1 of walking speed. It also scales swimming up and sinking.
 - **`view`**: the fog's `color` (`#rrggbb`) and how far you can see
   (`distance`, in blocks) with your eyes under its surface.
+- **`temperature`**: how hot it is, in kelvin, against what
+  [pipes](#fluid-networks) carry. Left out, any pipe carries it.
 - **`evaporation`**: how fast a film of it (thinner than `film`, so it no
   longer spreads) dries up under open sky, in blocks a second, from 0 to
   1. Left out, it's 0 and it never does: lava. Water's 0.001 dries a
@@ -790,7 +864,7 @@ stats: { capacity: { base: 500, stat: "conductivity", materials: { metal: 1 }, d
   write a number.
 - **`stat`** is the materials' stat it averages: `hardness`, `weight` or
   one of their [`stats`](#materials). Left out, it's the stat named like
-  the field, so `hardness` averages hardness and a block stat
+  the field, so `hardness` averages hardness and a conduit's
   `max_temperature` averages `max_temperature`. A stat no material has is
   an error (it's likely misspelt).
 - **`default`** is the value for a material without the stat. Left out,
@@ -808,9 +882,10 @@ stats: { capacity: { base: 500, stat: "conductivity", materials: { metal: 1 }, d
 Weights are on a gameplay scale, not real masses: they're there to
 decide how much a player carries, so the range is squeezed (gold isn't
 eight times stone) and small things weigh more than their size would
-say. A player carries at most **500** (in survival; creative has no
-limit), a hard limit: what doesn't fit is refused. Gear and bags will
-raise it. Against that:
+say. The base game's player carries at most **500** (its
+[`max_weight`](#players); in survival, as creative has no limit), a hard
+limit: what doesn't fit is refused. Gear and bags will raise it. Against
+that:
 
 | What | Weight |
 |---|---|
@@ -834,7 +909,7 @@ attribute:
 // blocks/pipe.json5
 stats: {
   throughput: { base: 2, materials: { material: 1 } },   // the stat `throughput`
-  max_temperature: { materials: { material: 1 } },
+  conductivity: { materials: { material: 1 } },
   size: 0.25,                                            // the same for every state
 },
 ```
@@ -871,10 +946,10 @@ and scenarios), so property names and values can't be empty or contain
 ```
 
 For each state the game starts from the block's own `model`, `textures`,
-`rotate` and `light`, then applies every variant whose `when` matches, in
-order. A later variant's `model`, `rotate` and `light` replace earlier
-ones, and its `textures` are merged in slot by slot. A `when` value may be one value or
-a list of any that match: `{ when: { axis: ["x", "z"] } }`. A variant with
+`rotate`, `light` and `glows`, then applies every variant whose `when`
+matches, in order. A later variant's `model`, `rotate`, `light` and
+`glows` replace earlier ones, and its `textures` are merged in slot by
+slot. A `when` value may be one value or a list of any that match: `{ when: { axis: ["x", "z"] } }`. A variant with
 no `when` always applies.
 
 - **`rotate`** turns the model about its center: `[x, y, z]` degrees, in
@@ -1066,6 +1141,32 @@ there; left out, it's the property's own name in title case (`head` is
 "Head"): `head_part: { materials: "#metal", name: "Head" }`. It only
 shows for properties the item has (a block's `item` ones).
 
+### Fluid properties
+
+A block's property can be the [fluid](#fluids) it shows: **`fluids`** is a
+fluid (a block with `fluid`), `#tag` for every fluid with that tag, in
+order of id, or a list of them. It's for a machine's [`gauge`](#machines)
+to set, so it's never part of the block's item:
+
+```json5
+// blocks/tank.json5
+properties: { fluid: { fluids: "#tankable", default: "water" } },
+```
+
+The values are the fluids' ids (`defaria:water`), which is what `{fluid}`
+gives in a texture's name and `materials`; in the block's name it gives
+the fluid's name. `when` takes a fluid or a `#tag`. Give a tagged property
+a `default`, or it's the fluid whose id sorts first, which another mod can
+change. The block has a state for each fluid, times its other properties'
+values, and at most 4096 in all.
+
+To have your fluid go in every tank that takes a tag, tag it: the base
+game's tank, and the test mods', take `#tankable`. It also needs a
+material with the same id (`materials/acid.json5` for
+`blocks/acid.json5`), which tanks color their texture by
+(`materials: { fluid: "{fluid}" }`). A tagged fluid without one is an
+error on its own file: tanks still take it, but look empty.
+
 ### Placement
 
 A plain property can be set as the block is placed, from where you click
@@ -1159,7 +1260,8 @@ sees that from the state itself; there's nothing to declare. A state is a
   or the same split along X or Z;
 - its model `occludes` the side of the voxel that half is against;
 - the crosshair picks it by that same box (no smaller `target`);
-- it's drawn `opaque`, and gives off no `light`;
+- it's drawn `opaque`, and gives off no `light` or
+  [particles](#particles-it-gives-off);
 - and it's a plain block: not a fluid, a conduit or a machine, not
   `replaceable`, and with no `block_entity`, `script`, connections,
   `support` or [parts drawn by their neighbours](#parts-drawn-by-their-neighbours).
@@ -1179,8 +1281,8 @@ block, and has no room for fluid. Each half's faces are drawn, but not
 the two between them, so their models should show the part of the
 texture a full block's face would there (a [model made of
 boxes](#models-made-of-boxes) does), to leave no seam where the halves
-meet. The crosshair picks the half it's on, and mining breaks that half
-alone, giving its item and leaving the other.
+meet. The crosshair picks the half it's on, and hits damage and break
+that half alone, giving its item and leaving the other as it was.
 
 The voxel keeps its two halves beside its block, whose state is the
 engine's block `combined`, one for each axis (`combined[axis=y]`):
@@ -1285,8 +1387,8 @@ network, and the conduits joined to each other form a network.
   conduit: {
     network: "electric",                     // networks/electric.json5
     capacity: 0,                             // holds nothing
-    // 1000 for each unit of its metal's conductivity.
-    throughput: { base: 1000, stat: "conductivity", materials: { metal: 1 } },
+    // 4000 for each unit of its metal's conductivity.
+    throughput: { base: 4000, stat: "conductivity", materials: { metal: 1 } },
   },
   // ...model, parts and textures as for any block
 }
@@ -1304,6 +1406,9 @@ network, and the conduits joined to each other form a network.
   game's pipes: blocks of fluid; wires: energy; tubes: items). Each is an
   [attribute](#hardness-weight-and-stats), so it can come from the block's
   materials' stats. A network's capacity is the sum of its conduits'.
+- **`max_temperature`**, for a conduit of a fluid network, is the hottest
+  fluid it carries, in kelvin, an attribute too. Left out, any (see
+  [Fluid networks](#fluid-networks)).
 
 A network follows the connection properties: two conduits are on the same
 network when their sides facing each other are both joined. A conduit's
@@ -1329,6 +1434,7 @@ A `when` gives each property it cares about one of:
 - a value, or a list of values any of which match: `"x"`, `["x", "z"]`;
 - for a material property, a material (`"granite"`), `"#tag"` for any
   material with that tag, or `"none"`;
+- for a [property of `fluids`](#fluid-properties), a fluid or `"#tag"`;
 - `{ not: … }` with any of those, for every other value.
 
 Each value must match something the property can be.
@@ -1413,7 +1519,9 @@ For a matcher or a rule:
   or replaced, by anyone: a player, a script, flowing fluid), it breaks,
   on the same frame, and so does anything resting on it in turn. A
   player who mines that block in survival gets its item too, if it
-  fits; broken any other way, it gives nothing. A block a script or a
+  fits, and a script's `block:destroy({ drops = true })` leaves it lying
+  there; broken any other way, it gives nothing, unless it says
+  `drops_unsupported`, below. A block a script or a
   scenario's `fill` puts where it can't rest breaks the same way, once
   the commands of that frame have run (so a later `fill` on the same
   frame can still give it something to rest on); `fill` says how many
@@ -1421,34 +1529,132 @@ For a matcher or a rule:
   what it replaced). A wire filled into the air breaks so, and leaves
   no network.
 - It isn't checked while the block it rests on is in a chunk that isn't
-  loaded, nor when chunks load: terrain only grows plants where they
-  stand.
+  loaded, or is one no loaded mod defines, nor when chunks load: terrain
+  only grows plants where they stand.
+- With **`drops_unsupported: true`** beside its `support`, what it
+  [`drops`](#drops) is left lying where it was when it loses its support.
+  A survival player who mined what it rested on takes that along instead,
+  and only what doesn't fit is left lying. Nothing's left when a creative
+  player did, nor when it's built over. For what's worth going back for,
+  such as a lamp hung on a wall.
 
 A block without `support` stands anywhere, in mid-air too.
 
 ### Tools
 
-A block can name the kind of tool that suits it, and the level it needs:
+Players mine by hitting blocks. Each hit takes some of the block's
+[hardness](#hardness-weight-and-stats) off it, and the block breaks once
+it's all gone. The damage stays when they stop: it's saved with the world
+and every player sees it, as [cracks](#cracks), until the block
+[mends](#mending). Holding the button hits
+as often as the tool in hand can, and clicking is the same hits made one at
+a time, so a block takes as many either way. Each half of a voxel of two
+(a [double slab](#halves)) is damaged on its own.
+
+A block that needs a tool takes damage only from one of that kind, of its
+level or more: a hand, another tool or too low a level does nothing at
+all. One that needs none breaks by hand or with anything held, each hit
+taking what the player's [`hand`](#players) does (0.2) off its hardness.
+(A creative player breaks any block at once.)
+
+A block with **`mineable: false`** can't be mined at all, whatever's in
+hand, nor in creative: only a script, a server command (`fill`) or the
+block itself takes it away. (One with `support` still breaks when that's
+mined, and a `replaceable` one can be built over.) A script's `on_hit`
+isn't asked about it.
+
+Which tool a block needs comes from what it's made of:
+
+- The **kind** is its main material's [`tool`](#materials): the one that
+  counts most in its `hardness` mix (the first property's, if two count the
+  same). If that has no `tool`, it breaks by hand.
+- The **level** is the highest that any material in its `hardness` mix asks
+  for of the same kind: stone holding an ore that needs a level 2 pickaxe
+  needs one, though the rock needs only level 0.
+- A block whose hardness is a number has no main material. **`made_of`**
+  names one: it gives the block its tool, and its [sounds](#sounds) where
+  it names none. It can also name another than the mix's main one,
+  `{property}` for that property's material, or `#tag` for any material
+  with the tag, where a block doesn't keep which it was made with: a crate
+  made of any wood is `made_of: "#wood"`. Those must all need the same kind
+  of tool.
+- **`tool`** on the block is over all that: its `kind`, its `level` or
+  both. `kind: "hand"` makes a block break by hand whatever it's made of.
 
 ```json5
-// blocks/stone.json5: a pickaxe, of any level.
-tool: { kind: "pickaxe", level: 0 },
-// blocks/log.json5: an axe is faster, but a hand does.
-tool: { kind: "axe" },
+// blocks/stone.json5: a pickaxe, as its rock says (as much counts of the
+// ore); the level is the rock's or the ore's, whichever is higher.
+hardness: { materials: { rock: 1, ore: 1 } },
+made_of: "{rock}",
+
+// blocks/pump.json5: a machine, mined as iron is.
+hardness: 2,
+made_of: "iron",
+
+// A vault that needs a better pickaxe than its iron does.
+hardness: 6,
+made_of: "iron",
+tool: { level: 2 },
 ```
 
-Mining it with a tool of that `kind` in hand (an item's
-[`tool`](#items)) takes the tool's `speed` times less time. With a
-`level`, it needs a tool of that kind and at least that level: without
-one, by hand or with another tool, it takes 3 times as long and gives
-nothing (a creative player breaks any block at once, whatever it holds). With no `level`, a hand or any other tool mines it at its
-usual pace. A block without `tool` takes the same time whatever's in
-hand. Slabs and stairs cut from a block want the same tool.
+Slabs and stairs cut from a block need the same tool. A block that no
+item can mine (no tool of the kind has the level) is an error, so nothing
+in the game is unbreakable by mistake.
+
+Hitting a block with what can't damage it makes the sound that
+[`plays: ["blocked"]`](#sounds-1), and says what the block needs under the
+crosshair. Scripts can change what any hit does: see `on_hit` in
+[scripting.md](scripting.md#hits).
+
+A survival player hitting a block that what they're holding can't damage is
+switched to the first tool in their hotbar, from the left, that can, and
+that hit is made with it. (One that's [venting](#tools-that-heat-up) is
+picked only if no other can.) It's the same check of kind and level, so a mod's
+tools work with nothing more to say; it doesn't know what scripts do to
+hits. They aren't switched back after, nor while what they hold does
+damage, however slowly. A player can turn it off in the settings.
+
+What damage a block has goes with it: it's gone once the block breaks or
+another takes its place, and stays as the same block's properties change
+(a pipe joining another).
+
+#### Mending
+
+A damaged block that's left alone mends by itself, its cracks drawing back
+until it's whole, on a [planet](#planets) that says how:
+
+```json5
+// planets/home.json5
+mending: { delay: 10, time: 60 },
+```
+
+- **`delay`**: how many seconds after its last hit a block starts to, from
+  1 to 86400 (a day).
+- **`time`**: how many seconds one that was about to break then takes to be
+  whole, over 0 and up to 86400. A block half as damaged takes half as long.
+
+On a planet without `mending`, damage lasts until the block breaks.
+
+Mining steadily never loses anything to it. The delay counts from when the
+player who hit the block could hit again: later for a tool with a long
+`interval`, or one that the hit [overheats](#tools-that-heat-up), which has
+to vent (heat a script adds as it's hit isn't counted). A hit that would
+break the block, but for the player having no room for what it gives or a
+script keeping its tree up, puts mending off as well. A hit with something
+that can't damage the block doesn't. When several players hit a block, the
+latest of their times counts.
+
+Blocks mend by the world's time, so they go on while their chunk isn't
+loaded, or while everyone's on another planet, and stop while the game is
+paused. Moving the time on with the `time` command mends them as much as
+waiting would have. A chunk that loads starts the delay again from when it
+was saved. Scripts read how damaged a block is now with `block.damage`, and
+`block:set_damage` starts the delay as a hit does.
 
 ### Sounds
 
-`sounds` says what a block sounds like when it's broken, placed, struck
-while it's mined (every quarter second) and walked on, each a
+`sounds` says what a block sounds like when it's broken, placed, hit
+(by each hit that damages it) and walked on, each a
 [sound](#sounds-1). `all` is any it doesn't name:
 
 ```json5
@@ -1457,12 +1663,55 @@ sounds: { all: "stone", break: "glass" },
 ```
 
 A material can have `sounds` too, in the same shape: a block takes
-what it leaves out from its materials, in the order of its material
-properties (the first that has one), so every log, plank and stair of a
+what it leaves out from its materials, its `made_of` first and then in
+the order of its material properties (the first that has one), so every log, plank and stair of a
 wood sounds like the wood. A block with neither is silent. Everyone in
 range hears what happens to a block, whoever did it, from where it
 happened; each player's footsteps sound like what they walk on, every
 1.8 blocks, and not while they fly.
+
+### Particles it breaks into
+
+`particles` names the [particle effects](#particles) that come off a
+block when it's broken, and off the face that's hit with each hit that
+damages it:
+
+```json5
+// blocks/mushroom.json5: a cloud of spores, and bits of it when hit.
+particles: { break: "spores" },
+```
+
+A material can have `particles` too, which a block takes what it leaves
+out from as it does `sounds`. A block with neither throws bits coloured by
+its texture; so does an effect without `colors`, in its own way. An
+effect with a `spread` of 0 comes from the middle of the block or face,
+and one of about 0.5 from all of it.
+
+### Particles it gives off
+
+`gives_off` is a [particle effect](#particles) that comes off a block
+over and over, for as long as it's there, such as smoke. A variant's
+replaces the block's, so only some states need give any off:
+
+```json5
+// blocks/combustion_generator.json5: smoke from its top while it burns.
+variants: [
+  { when: { lit: "true" }, gives_off: { particles: "smoke", every: 0.3, at: [0.5, 1.05, 0.5] } },
+],
+```
+
+- **`every`**: seconds between one burst and the next, 0.05 to 60. Blocks
+  beside each other take turns.
+- **`at`**: where the middle of each burst is, in blocks from the
+  block's low corner as in its model, each -1 to 2. It turns with the
+  block's `rotate`. The default is the block's middle, `[0.5, 0.5, 0.5]`:
+  inside a full block, where they're hidden until they fly out.
+
+It's only for show, so each player sees their own: only the 64 nearest
+blocks within 32 blocks of a player give any off, and fewer if theirs
+would come to more than 1000 particles at once, or while there are that
+many of any kind about. One gives none off while
+an opaque block covers where they start. A fluid can't have `gives_off`.
 
 ### The block's item
 
@@ -1497,11 +1746,17 @@ drops: [
   (the rest at their defaults). `"{property}"` is the broken block's
   value of that property, so leaves of any wood drop that wood's stick.
 - **`count`**: how many, a number (default 1) or `[min, max]` for any
-  number between them, as likely; at most 64. A range's least can be 0.
+  number between them, as likely; at most 100. A range's least can be 0.
 - **`chance`**: how likely, over 0 and at most 1 (the default, always).
   Each drop is rolled on its own.
 - **`when`**: the block's states it drops from (see
   [Conditions](#conditions)); left out, all of them.
+- **`tool`**: `{ kind: "shears", level: 1 }` drops it only when the block
+  is mined with a [tool](#tools) of that kind in hand, of that level or
+  more (default 0): a comb of honey for a knife, ice whole for a fine
+  enough pickaxe. Left out, it drops however the block breaks. It says
+  only what's given: what tool the block needs is its own `tool`. Naming
+  one no item is is an error.
 
 `drops: []` gives nothing. What a block drops goes into the miner's
 inventory, all of it or, if it's too heavy to carry, none, and the
@@ -1554,21 +1809,49 @@ player is near enough to see it.
 }
 ```
 
+A [machine](#machines) can load chunks only while it works, with
+**`while_active: true`**. It needs an `active_state`, which shows players
+that it loads, and something that makes it work: `energy.use`, for power;
+`energy.use` and `burns` together, for fuel (`burns` alone stops once its
+buffer is full); a script that sets it active; or `recipes`, though one
+stuck without energy, or room for what it makes, isn't working.
+
+```json5
+loads_chunks: { radius: 2, while_active: true },
+machine: {
+  ports: [{ faces: ["down"], network: "electric", role: "consume" }],
+  energy: { capacity: 200, max_in: 200, use: 200 },  // 200 W
+  active_state: { lit: "true" },
+},
+```
+
+Ten seconds after it stops, it lets go of every chunk but its own: they
+stop running, and unload as chunks do that a player leaves. Its own stays
+loaded and running, so it starts again when it's fed, and loads the rest
+once it's worked for ten seconds. Working and stopping count against each
+other, so power that flickers keeps the chunks loaded, and too little
+power, working it now and then, doesn't. What feeds it with nobody near
+has to be in its own chunk, or loaded some other way: a generator in the
+next chunk along stops with the rest.
+
 It gets a block entity, and the world remembers where it is (see
 `loaders.json5` in `docs/world-format.md`), so its chunks load when the
 world starts. A world has at most 16 that load; one placed past that is
-placed, but doesn't load. A shape can't be made of it.
+placed, but doesn't load. An idle one counts too. A shape can't be made of
+it.
 
 ### Gravestones
 
-A block with `grave: true` is a gravestone. Where a survival player
-dies, the engine puts the first gravestone block (in load order) on the
+A block with `grave: true` is a gravestone: a planet that names it in its
+[`grave`](#planets) puts one where a survival player dies, on the
 ground nearest the spot, holding everything they carried: their
 inventory, with what their crafting queue had taken, fluid containers'
-fluid and unique items' data. Anyone can use it (right click, without
-Shift) to take back as much as they can carry; once it's empty, it's
-gone. It can't be mined. With no gravestone in any mod, dying keeps
-everything.
+fluid and unique items' data. They're told where it is, by its name in
+lower case, and it's marked with its name on their map and in the world
+until it's empty. Anyone can use it (right click, without Shift) to take back
+as much as they can carry; once it's empty, it's gone. It has to be
+[`mineable: false`](#tools), and can't have `support` or be
+`replaceable`: it would lose what it holds.
 
 ```json5
 {
@@ -1576,6 +1859,7 @@ everything.
   model: "gravestone",
   textures: { all: "gravestone" },
   grave: true,
+  mineable: false,
   // Only dying makes one.
   item: false,
 }
@@ -1700,8 +1984,9 @@ Every field is optional; `machine: {}` is a machine with nothing.
   and watts. Two more rates, also 0 if left out, make and use energy:
   **`generate`**, what it makes on its own each second while its buffer
   has room (a creative generator), and **`use`**, what it uses up each
-  second while it works: it works, and is in its `active_state`, exactly
-  while its buffer pays for that (a powered lamp). Machines that do work
+  second while it works: it works, and is in its `active_state`, while
+  its buffer pays for that (a powered lamp; short of power, it's lit or
+  dark [as a recipe machine is](#recipes)). Machines that do work
   for recipes or scripts leave `use` out and are made active by those.
   **`max_generate`**, also 0 if left out, is the most the machine's
   [script](scripting.md#machines) may make each second, for a generator
@@ -1709,10 +1994,16 @@ Every field is optional; `machine: {}` is a machine with nothing.
   makes up to 60 W as the sky above it allows). Without it a script
   can't make energy.
 - **`tanks`**: each by name, with a **`capacity`** in blocks of fluid and
-  the fluids it **`accepts`** (blocks with `fluid`); left out, any. A tank
+  the fluids it **`accepts`**: a fluid (a block with `fluid`), `#tag` for
+  every fluid with that tag, or a list of them; left out, any. A tank
   holds one fluid at a time.
 - **`slots`**: each group by name, with how many slots (1 to 256). A slot
-  holds up to 64 of one item, or one of a `unique` item.
+  holds one kind up to 100 items or 100 weight, whichever comes first.
+  Stone weighing 2 fits 50. A `unique` or overweight item fits alone.
+  Existing stacks above the limit stay intact and accept no more until
+  below it. In `{ count, size }`, `size` sets both limits from 1 to 10000.
+  `slots: { items: { count: 4, size: 1000 } }`. A group or a tank can also
+  have a **`label`**, what the machine's screen calls it.
 - **`active_state`**: property values, other than their defaults, the
   machine has while working, set by the engine and undone when it stops. Its
   other properties (`facing`) stay as they are. A pump or outlet works
@@ -1728,7 +2019,12 @@ Every field is optional; `machine: {}` is a machine with nothing.
   `recipes: { tags: "combustion", inputs: ["fuel"], outputs: [] }` (a
   name that's both a slot group and a tank means both; `tags` is a tag
   or a list). A recipe machine uses energy for its recipes itself, so it
-  has no `energy.use`.
+  has no `energy.use`. The long form can also change how it runs them,
+  against what each recipe says: **`speed`** times as fast (over 0,
+  default 1), for the same energy, sooner; and using **`energy`** times
+  what it takes (at least 0, default 1). `recipes: { tags: "smelting",
+  speed: 2, energy: 1.5 }` halves every recipe's time and uses half as
+  much again. What a recipe makes stays the same, energy too.
 - **`filter`**, on an item port: the items it passes, a
   [matcher](#matching-blocks-and-items). An `input` with a filter takes
   only those from the network, and an `output` offers only those. Left
@@ -1739,7 +2035,7 @@ Every field is optional; `machine: {}` is a machine with nothing.
   the slot group `slots` (left out, the only one) full of `item`, in its
   default state, out of nothing, so tubes can take it away. The base
   game's Creative Item Source emits planks.
-- **`burns`**: `{ slots, power }` burns fuel for energy, without a
+- **`burns`**: `{ stat, slots, power, heat_stat }` burns items for energy, without a
   network: see [Burning fuel](#burning-fuel).
 
 A machine broken (or replaced by another block) drops what its slots
@@ -1750,11 +2046,18 @@ A machine with slots, tanks or `recipes` has a **screen**,
 which opens when the player uses it (right click) and is laid out from
 these fields: its slot groups (a recipe machine's inputs, its progress,
 then its outputs and other groups; a group of more than four slots is
-a square-ish grid, and one more than three rows tall scrolls; parts too
-wide for the window wrap onto more lines), a bar per
-tank and one for its energy with their numbers under them, each under
-its name with the first letter capitalised (name them to read well:
-`input`, `fuel`). The player's items go into a recipe machine's input
+a square-ish grid, and one more than eight rows tall scrolls; parts too
+wide for the machine's half wrap onto more lines) and a bar per tank with
+its numbers under it, each under its `label`
+(`slots: { scrap: { count: 2, label: "Off cuts" } }`,
+`tanks: { waste: { capacity: 4, label: "Dirty water" } }`), or left out,
+its name with the first letter capitalised and spaces for `_`. Under them
+are a line of its energy and, for a recipe machine, what it makes: a row
+for each thing, of the recipes the player [knows](#recipes), which puts in
+what it takes when it's clicked. A button takes everything out of an
+output, or out of any slot group of a machine without recipes. At the
+bottom is what the machine's script says it's doing
+([`m:set_status`](scripting.md#machines)). The player's items go into a recipe machine's input
 slot groups (only what one of the recipes it runs takes; see
 [Recipes](#recipes)), or any group of another machine, and come out of
 any slot. Dropped on a slot, they go into that slot's group first (any
@@ -1763,15 +2066,18 @@ a script reads, can be filled by hand.
 
 #### Burning fuel
 
-A machine with **`burns`** makes its own energy by burning fuel: items
-whose `fuel` [stat](#hardness-weight-and-stats) (or their block's) is
-more than 0, the seconds one burns.
+A machine with **`burns`** makes its own energy by burning items, its
+fuel: those with the [stat](#hardness-weight-and-stats) its **`stat`**
+names (or whose block has it) more than 0, the seconds one burns. The
+base game's machines all burn `fuel`; another could burn a stat of its
+own, such as `charge`, which those don't.
 
 ```json5
 machine: {
   slots: { input: 1, fuel: 1, output: 1 },
   energy: { capacity: 500 },  // holds at least a network tick's share of `power`
-  burns: { power: 500 },      // watts while fuel burns; `slots` (left out, `fuel`) names its group
+  // Watts while fuel burns, from the slot group `slots` (left out, the only one).
+  burns: { stat: "fuel", slots: "fuel", power: 500 },
   recipes: "smelting",
 }
 // and on what burns, `blocks/log.json5` or `items/charcoal.json5`:
@@ -1780,7 +2086,7 @@ stats: { fuel: 15 },
 
 It takes fuel from the slot group one item at a time, and each, as it
 burns, puts `power` watts into the machine's energy buffer for its
-`fuel` seconds: a log of 15 seconds in a 500 W furnace makes 7.5 kJ.
+stat's seconds: a log of 15 seconds in a 500 W furnace makes 7.5 kJ.
 From the buffer, its recipes use it, or its energy ports give it to a
 network, as any machine's. It lights the next item only when it has a
 use for the energy: a machine without `recipes` (a generator) while its
@@ -1792,18 +2098,37 @@ takes only fuel, and a player's items go into it after a recipe
 machine's inputs, though fuel one of its recipes takes (a log in a
 furnace) only when it's put on the fuel slot. The fuel group can't be
 one its recipes take from or put in. The screen shows a bar of what's
-left of the fuel burning. A machine without `recipes` (or `energy.use`)
+left of the fuel burning. With no energy port it hides the internal
+buffer. The recipe book lists fuel and electric versions separately,
+using each machine's own speed and cost. A machine without `recipes` (or `energy.use`)
 is in its `active_state` on the ticks it burns, not while its fuel
 waits; a recipe machine while it runs a recipe. What's burning is saved
 with the machine, and a machine off any network burns its fuel as it
 catches up on time its chunk was unloaded.
 
-`burns` needs the machine's `energy`, a `power` of at least 20 (a watt a
-network tick) and the slot
-group to be there; any of them missing is an error.
+A recipe can require a hotter fuel with `min_heat`, a whole number
+(default 0) on a machine recipe that uses energy. Machines without
+`burns` ignore it. A burner can set `heat_stat: "fuel_heat"` to read the
+fuel's `stats.fuel_heat` as a whole number, rounding down. With this option
+the recipe machine's only energy source must be its fuel. Incoming
+power, automatic or scripted generation and energy outputs from recipes
+would mix ungraded energy into the fire. Missing or
+negative values give ordinary heat (0). For example, charcoal has
+`stats: { fuel: 5, fuel_heat: 1 }` and metal smelting has `min_heat: 1`.
+Two logs burn for 30 seconds directly, or make three charcoal worth
+15 seconds in total. Smelting one ingot takes 12 seconds.
 
-Every number (capacities and rates, but `burns.power`, a plain number)
-is an [attribute](#hardness-weight-and-stats), so a machine of better metal
+Starting and continuing a recipe both require enough heat. A cooler
+fire and its stored energy wait while a hotter job runs, then resume
+when needed for a cooler recipe. Changing the fuel in the slot affects
+the next fire. A running recipe keeps its progress while it waits.
+
+`burns` needs the machine's `energy`, a `power` of at least 20 (a watt a
+network tick), the slot group to be there and some item to have the stat;
+any of them missing is an error. The stat is one of an item's own `stats`,
+not its `hardness` or `weight`.
+
+Every number of `energy` and `tanks` is an [attribute](#hardness-weight-and-stats), so a machine of better metal
 can hold more. Names of tanks and slot groups are lowercase letters,
 digits and `_`. A port naming a network kind, tank or slot group that
 doesn't exist, a role the network's solver doesn't take, two ports on
@@ -1830,6 +2155,8 @@ every other mod's blocks, without either listing the other's:
     },
   },
   model: "slab_{half}",
+  // How a block is cut into it: one into two, by hand, in half a second.
+  recipe: { tags: "hand", takes: 1, makes: 2, time: 0.5 },
 }
 
 // blocks/planks.json5 (in part)
@@ -1839,11 +2166,12 @@ tags: ["cuttable"],
 - **`blocks`** is an id or `#tag`, or a list of them. An id with no block
   is an error; a tag no block has picks none.
 - The shaped block is its block's: its properties, textures, `light`,
-  `render`, hardness, stats, category and item, its name in the shape's
+  `glows`, `render`, hardness, stats, category and item, its name in the shape's
   `name`, and its block's variants that read only properties it keeps,
-  for their textures, name, `light` and `render`. It weighs what its block
-  does times the share of its voxel its boxes fill, burns for that share
-  of its block's `fuel` (so cutting planks makes no fuel), and leaves the rest
+  for their textures, name, `light`, `glows` and `render`. It weighs what its block
+  does times the share of its voxel its boxes fill, has that share of its
+  block's `fuel` and any other stat a machine
+  [burns](#burning-fuel) (so cutting planks makes no fuel), and leaves the rest
   of the voxel as room for fluid (see [Room for fluid](#room-for-fluid)):
   a slab is half a block, a stair three quarters (for a model of faces
   rather than boxes, the share its collision boxes fill).
@@ -1869,6 +2197,22 @@ tags: ["cuttable"],
   its variants'). The shape's
   models and rules are the shape's mod's; the textures and materials
   are the block's.
+- **`recipe`** cuts each block into the shape, as a [recipe](#recipes)
+  would: by whoever makes its `tags`, `takes` of the block (default 1)
+  into `makes` of the shape's (default 1), in `time` seconds. Each
+  material makes its own (oak planks make oak slabs), whatever the
+  block's `shaped: false` properties. So a block another mod tags
+  `cuttable` can be cut without a recipe of its own. It takes nothing but
+  the block: for anything else (energy, say), or for one block to be cut
+  another way, write a recipe file that gives the shaped block
+  (`slab(planks)`). A file that makes it from the same block replaces the
+  shape's recipe for the items it gives and the tags it shares; one with
+  other tags, one that makes it from something else (a slab turned on its
+  side) or only by `chance`, and a `hidden` one are more ways to make it. Left out, a shape's
+  blocks have only the recipes files give them. The recipe's id is its block's
+  (`defaria:slab(defaria:planks)[wood=defaria:oak]`), which is how an
+  item `teaches` it: `teaches: ["slab(planks)"]`. If files replace it for
+  every material, there's none with that id to teach: name the files.
 - Only a plain block can be shaped: not a fluid, a conduit or a machine,
   not `replaceable`, and with no `block_entity`, `script`, `support`,
   `parts` or property the engine sets. Each block a shape can't be made
@@ -1905,13 +2249,16 @@ The base game and the test mods have the same three: `slab` and
   hardness: { materials: { head: 3, handle: 1 } },
   // About a block of its materials, head to handle 1 to 3.
   weight: { base: 1, materials: { head: 1, handle: 3 } },
-  stats: { reach: 4.5 },  // other numbers, by name
+  stats: { fuel: 15 },   // other numbers, by name
   action: "wrench",      // optional: what using it (right click) does
+  flip_in_hand: false,   // optional: its icon turned over in hand (see below)
+  upright_in_hand: false, // optional: its icon as it's drawn in hand (see below)
   script: "pickaxe",      // optional: its `on_use` runs when it's used
   fluid_container: { capacity: 1 },  // optional: it holds fluid (a bucket)
   // optional: it's a tool (see below)
-  tool: { kind: "pickaxe", speed: { materials: { head: 1 } }, level: 1 },
+  tool: { kind: "pickaxe", damage: { materials: { head: 1 } }, level: 1 },
   food: { feeds: { hunger: 30 }, time: 1.5 },  // optional: it's eaten
+  sounds: { break: "shatter" },  // optional: sounds of its own (see below)
   tags: ["tool"],        // optional: groups it's in (see below)
 }
 ```
@@ -1949,46 +2296,187 @@ and weight are those of the block state the item places, or 0 for an
 item that places none. An item has the stats of the block state it
 places as well as its own, its own winning where both have one.
 
+**`light`** is the light it gives off in a player's hand: red, green and
+blue, 0 to 15 each, as a block's [`light`](#blocks). Left out, that of the
+block it places: a lantern that places nothing needs its own, and a lamp
+that should be dimmer carried than placed can have one.
+
+**`flip_in_hand`** turns the icon over when the item is drawn in a
+player's hand. The hand holds an icon by its bottom left corner, with its
+right side to the front, so a tool drawn with its handle in that corner
+and its working edge on the left, as the base game's axe is, would be held
+back to front. `true` turns it over along the line from its bottom left
+corner to its top right, so the edge leads. It changes nothing else: not
+the icon in the inventory, nor the item lying in the world, nor one drawn
+as its block.
+
+**`upright_in_hand`** says the icon stands in the hand as it's drawn, held
+by the bottom of it, as a torch is, or lying on it if it's too wide to
+close a hand round, as a bucket is. Without it the hand holds the icon by
+its bottom left corner, tipped so the line to its top right stands up. An
+item that places a block, such as a plant, is held upright unless this is
+`false`; any other only if it's `true`. With `flip_in_hand` too, an upright
+icon is turned over left to right.
+
 `food` makes it something to eat. Right click with it in hand, held for
 `time` seconds (default 1.5), eats one: it's taken from the inventory,
 and each [stat](#stats) in `feeds` comes back by its amount, kept within
 its most. `feeds` names stats as references (`hunger` is this mod's,
 `other:thirst` another's), or `health`. An amount may be negative, for
-food that costs a stat (not health: what hurts is a stat's `at_none`),
+food that costs a stat (not health: what hurts is a stat's `at_none` or
+`at_most`),
 but it must feed at least one. Only a survival player eats, and only while
 some stat the food feeds isn't full; otherwise, or with Shift held, the
 click goes on (to place the item's block, if it has one). Letting go of
 the button, or putting the food out of hand, stops eating, and nothing
-is eaten; each one takes a click.
+is eaten; each one takes a click. `leaves` names an item eating one
+leaves the player with, in its default state (`leaves: "bowl"`, for
+soup), whatever the weight limit.
 
-`tool` makes it a tool: `kind` is what blocks' [`tool`](#tools) name
-(`pickaxe`, `axe`, `shovel`: any name), `speed` how many times faster
-it mines the blocks that want its kind, and `level` (default 0) what it
-counts as against a block's `level`. Both are attributes, worked out per
-state like `stats` (and kept as the item's stats `tool_speed` and
-`tool_level`, which it can't set itself), so a tool takes them from its
-head: `speed: { materials: { head: 1 }, default: 2 }` averages the head
-material's `tool_speed`, 2 for one without it. Only an item of its own
-can be a tool, not a block's.
+`sounds` gives the item sounds of its own, each a [sound](#sounds-1), in
+place of the one that plays for every item: `eat` for `food`
+(`sounds: { eat: "slurp" }`), `break` for a `tool` with `durability`, and
+`overheat` for a `tool` with `heat`. Naming one for something the item
+doesn't do is an error.
 
-A tool with `durability` (an attribute too, kept as the stat
-`tool_durability`) wears out: each block a survival player mines with
-it in hand that takes any time to break (not a flower, whose hardness
-is 0) uses one, and once it's used them all it breaks and is gone. Only
-a `unique` item can have one, since each copy wears on its own; what it
-has spent is saved with it. With several copies, the one in hand is the
+`tool` makes it a tool, for mining the blocks that [need](#tools) its
+kind:
+
+- **`kind`**: what materials' and blocks' `tool` name (`pickaxe`, `axe`,
+  `shovel`: any name), or a list of them, for a tool that does several
+  jobs.
+- **`damage`**: how much hardness each hit takes off. An attribute, worked
+  out per state like `stats`, whose stat is `tool_damage`:
+  `{ materials: { head: 1 }, default: 0.35 }` is the head material's, or
+  0.35 for one without it.
+- **`interval`**: seconds between hits, 0.05 to 5 (default: a bare
+  [hand's](#players), 0.25).
+- **`level`**: what it counts as against the level a block needs
+  (default 0). An attribute, whose stat is `tool_level`.
+- **`durability`**: how much use it has in it (see below). An attribute,
+  whose stat is `tool_durability`.
+- **`wear`**: how much of its durability each hit costs (default 1; it can
+  be a fraction).
+- **`steady`**: `true` for a tool held to a block rather than swung, as a
+  drill is, with a short `interval`: the hand shakes instead of swinging,
+  and a hit costs `wear` for its full `damage` and less for doing less (the
+  last of a block), so what a block costs goes by its hardness alone.
+- **`heat`**: it heats up as it works, and overheats (see
+  [below](#tools-that-heat-up)).
+
+A block that needs no tool breaks at a hand's pace whatever's in hand, so a
+short `interval` breaks it no faster.
+
+The stats are the item's too, but it can't set them itself in `stats`.
+Only an item of its own can be a tool, not a block's.
+
+A tool with `durability` wears out: each hit that damages a block, by a
+survival player, costs its `wear`, and once it's used up it breaks and is
+gone. A hit that does no damage (the block needs another tool) costs
+nothing, and neither do blocks that break by hand, nor those with no
+hardness. So how many blocks a tool lasts is its durability over its
+`wear`, over the hits a block takes (its hardness over the tool's `damage`,
+rounded up): a stone pickaxe's 390 is 130 blocks of stone, of 3 hits each.
+Only a `unique` item can have one, since each copy wears on its own; what
+it has spent is saved with it. With several copies, the one in hand is the
 latest the player got. Its tooltip says how much is left (`Durability:
-42 of 130`), and once it's worn its slot shows a bar along its bottom,
+42 of 390`), and once it's worn its slot shows a bar along its bottom,
 green to red. A tool without `durability` never wears.
 
 ```json5
-// items/pickaxe.json5: its head's `tool_durability`, 60 for wood.
+// items/shovel.json5: its head's stats. Dirt takes one hit, so each
+// costs more than a pickaxe's.
 tool: {
-  kind: "pickaxe",
-  speed: { materials: { head: 1 }, default: 2 },
-  durability: { materials: { head: 1 }, default: 60 },
+  kind: "shovel",
+  damage: { materials: { head: 1 }, default: 0.35 },
+  level: { materials: { head: 1 }, default: 0 },
+  durability: { materials: { head: 1 } },
+  wear: 2.5,
 },
 ```
+
+#### Tools that heat up
+
+`tool.heat` makes a tool that's faster once it's hot, and does nothing for
+a while if it's worked until it overheats:
+
+```json5
+// items/drill.json5: works rock and dirt, its bit's `tool_damage`, a tenth
+// of a second at a time. Its body says how it heats.
+tool: {
+  kind: ["pickaxe", "shovel"],
+  interval: 0.1,
+  steady: true,
+  damage: { base: 0.3, materials: { bit: 1 } },
+  durability: { materials: { bit: 1 } },
+  wear: 0.3,
+  heat: {
+    heating: { materials: { body: 1 }, default: 0.22 },
+    cooling: { materials: { body: 1 }, default: 0.8 },
+    hot: 0.5,
+    speed: 1.9,
+    vent: 2,
+  },
+},
+```
+
+- **`heating`**: how much it heats each second it's doing damage, from 0
+  (cold) to 1. An attribute, whose stat is `tool_heating`.
+- **`cooling`**: how much it cools each second it isn't, starting a tenth
+  of a second after a hit's time is up, so quick clicks heat it as holding
+  does. An attribute, whose stat is `tool_cooling`.
+- **`hot`**: the heat it's faster from (default 0.5).
+- **`speed`**: how many times as often it hits from there (default 1, up
+  to 10). That's all heat changes, so a hot tool finishes a block sooner
+  for the same wear.
+- **`vent`**: at 1 it overheats, with the sound that
+  [`plays: ["overheat"]`](#sounds-1) or its own (`sounds`), and does nothing for this many
+  seconds, which leave it cold.
+
+A bar under the crosshair shows how hot it is, with a mark at `hot`. How
+that looks and what's said of it are the tool's, in its `heat`'s `look` and
+`words`. Everything in them is optional, and a tool with neither shows a
+plain white bar and nothing else:
+
+```json5
+// items/drill.json5: the metal glows red, and it lets off steam.
+heat: {
+  // ...as above
+  look: {
+    colors: { warming: "#73a6cc", hot: "#ffa626", over: "#ff4026" },
+    warn: 0.82,
+    glow: { color: "#ff400d", strength: 0.75 },
+    shake: [1, 2.5],
+    overheats: "steam_burst",
+    vents: { particles: "steam_wisp", every: 0.12 },
+  },
+  words: { hot: "Fast", warn: "Ease off", over: "Overheated" },
+},
+```
+
+- **`colors`**: the bar's, `#rrggbb`: `warming` from cold (default white),
+  `hot` from `hot` up (default `warming`'s) and `over` from `warn` up and
+  while it vents (default `hot`'s).
+- **`warn`**: the heat, 0 to 1, to warn from that it's about to overheat;
+  if that's below `hot`, from there. Left out, it doesn't.
+- **`glow`**: what the tool glows in hand, and how much of that `color` it
+  has at its hottest, `strength` (0 to 1). Left out, it doesn't glow.
+- **`shake`**: how hard a `steady` tool shakes held to a block, cold and at
+  its hottest, next to a steady tool that doesn't heat up: 0 to 5 each,
+  default `[1, 1]`.
+- **`overheats`**: a [particle effect](#particles) that comes off it as it
+  overheats, once.
+- **`vents`**: one that comes off it after that until it's vented, `every`
+  so many seconds (0.05 to 60).
+- **`words`**: what's said under the bar from `hot` up (`hot`), from `warn`
+  up (`warn`) and while it vents (`over`). Each left out says nothing.
+
+Only the player holding it sees all this. Each player keeps the heat
+of each kind of tool they've used (same item, same properties), so one put
+away cools, or vents, as it would in hand; mining switches to one that's
+venting only when no other tool in the hotbar works. Heat isn't saved, and does
+nothing in creative. Scripts read it as `hit.heat` and change it with
+`player:heat_tool` ([scripting.md](scripting.md#hits)).
 
 A worn tool is mended by a hand recipe with `repair` (see
 [Repairing](#repairing)).
@@ -2028,7 +2516,7 @@ its left edge, in the fluid's color, and says what it holds in its
 tooltip. A container acts on the containers in the inventory, in
 creative too; the hotbar names the kind, and the click picks which one.
 
-`teaches` lists recipe files that analysing the item teaches, for
+`teaches` lists recipes that analysing the item teaches, for
 [hidden recipes](#crafting).
 
 `script` names a [Luau script](scripting.md) whose `on_use` hook runs
@@ -2049,6 +2537,30 @@ inventory or machine slot holding the copy. Any other item can't have
 `data`, since its copies count together. A copy whose data a script has made
 different from its item's isn't used up by crafting by hand, as a
 filled bucket isn't.
+
+`bar` shows one number of an item's `data` in a bar along the bottom of
+its slot (above a worn tool's), and in its tooltip, as the test mods'
+Hand Lamp does its charge:
+
+```json5
+// items/hand_lamp.json5
+{
+  name: "Hand Lamp",
+  unique: true,
+  data: { charge: 40 },
+  bar: { data: "charge", max: 100, color: "#4fc3ff" },
+  script: "hand_lamp",
+}
+```
+
+- `data`: the name of the number in the item's `data`, which has to have
+  it. It follows each copy's own as scripts change it; a copy whose script
+  made it something else shows no bar.
+- `max`: what the number is when the bar's full, more than 0. Scripts may
+  go past it: the bar stays full, and the tooltip says the number.
+- `color`: the bar's colour, `#rrggbb`.
+- `name`: what the tooltip calls it. Default `data`'s name, `Charge` for
+  `charge`.
 
 Items have properties as blocks do, plain or material, and every
 combination is a separate item state: an item carries its property values
@@ -2124,7 +2636,8 @@ tick (20 a second, as energy networks):
 
 1. `output` ports give their tank's fluid to the network, as much as
    there's room for;
-2. `input` ports take it into theirs, as much as they hold;
+2. `input` ports take it into theirs, as much as they hold, in equal
+   shares when there isn't enough for all;
 3. if those still want more, `store` ports give theirs to the network
    for them; otherwise the stores take what's left in the pipes.
 
@@ -2134,14 +2647,15 @@ fluid a second. A network holds one fluid: it takes in only the one it
 holds (any while it's empty). Two networks holding different fluids that
 are joined hold both, and take nothing in, only give out, until one is
 used up. A network doesn't take a fluid hotter than its coolest pipe can
-carry: a fluid block's `temperature` stat against a pipe's
-`max_temperature` stat, both in kelvin (either left out: no limit).
+carry: a fluid's **`temperature`** against a pipe's
+**`max_temperature`**, an [attribute](#hardness-weight-and-stats), both in
+kelvin (either left out: no limit).
 
 ```json5
 // blocks/lava.json5
-stats: { temperature: 1400 },
+fluid: { temperature: 1400, ... },
 // blocks/pipe.json5: copper (1358) won't carry lava, iron (1811) will.
-stats: { max_temperature: { materials: { metal: 1 } } },
+conduit: { max_temperature: { materials: { metal: 1 } }, ... },
 ```
 
 A broken pipe pours its share of its network (by volume) into its voxel,
@@ -2155,8 +2669,11 @@ or drains (left out, the machine's only tank). Both need the machine's
 
 - **`pump`**: each second it draws `rate` blocks of fluid into its tank,
   from the voxel in front of it and the fluid reached from there through
-  fluid and air, no higher than that voxel, up to 64 voxels and 8 blocks
-  away: so it drains a pond's bed, not just the voxel in front.
+  fluid and air, no higher than that voxel, up to **`reach`** blocks away
+  (sideways and down, added up; 0 to 32, default 8): so it drains a pond's
+  bed, not just the voxel in front. It looks through at most 8 voxels for
+  each block of reach, the nearest first, so it gets the whole way only
+  along something narrow.
 - **`outlet`**: each second it pours `rate` blocks of fluid from its
   tank into the voxel in front of it, if that's air or the same fluid,
   as much as fits, and flow spreads it.
@@ -2169,9 +2686,10 @@ machine: { facing: "facing", pump: { rate: 1 }, tanks: { fluid: { capacity: 1 } 
 A **`gauge`** shows a tank on the block: `{ tank, level, fluid }`
 names the tank (left out, the only one) and the properties it sets.
 `level`, whose values are numbers from `0`, is set to how full the tank
-is (rounded up, so any fluid shows); `fluid` to the fluid it holds,
-where the fluid's name (without its mod) is one of its values. Give
-either or both. A property called `level` or `fluid` on a machine
+is (rounded up, so any fluid shows); `fluid`, a [property of
+`fluids`](#fluid-properties), to the fluid it holds, where that's one of
+them (a tank of any other looks empty). Give either or both. A property
+called `level` or `fluid` on a machine
 without a gauge is only a property. The test mods' tank draws its sight
 glass from them:
 
@@ -2179,7 +2697,7 @@ glass from them:
 // blocks/tank.json5
 properties: {
   level: { values: ["0", "1", "2", "3", "4"], item: false },
-  fluid: { values: ["water", "lava"], item: false },
+  fluid: { fluids: "#tankable", default: "water" },
 },
 variants: [
   {
@@ -2187,7 +2705,11 @@ variants: [
     textures: { side: { texture: "tank_level_{level}", materials: { fluid: "{fluid}" } } },
   },
 ],
-machine: { gauge: { level: "level", fluid: "fluid" }, ... },
+machine: {
+  gauge: { level: "level", fluid: "fluid" },
+  tanks: { fluid: { capacity: 16, accepts: "#tankable" } },
+  ...
+},
 ```
 
 ## Networks
@@ -2219,12 +2741,12 @@ left by their room; in a shortage, those needs are served whole, the
 smallest first, until the power runs out, so some machines run and the
 rest wait.
 All that's moved on a network is capped by its **throughput**: its
-weakest conduit's (a copper wire passes 1000 W, an iron one 170 W), so
-one iron wire anywhere limits the whole network. A frozen network moves
-nothing, so its batteries keep their charge. A mod can add a kind on any of
-them, a steam network on the `fluid` solver say, and conduits on it join
-only each other. The test mods' kinds are `electric`, `fluid` and
-`item`, with wires, pipes and tubes.
+weakest conduit's (in the base game a copper wire passes 4000 W, an
+iron one 680 W), so one iron wire anywhere limits the whole network. A
+frozen network moves nothing, so its batteries keep their charge. A mod
+can add a kind on any of them, a steam network on the `fluid` solver
+say, and conduits on it join only each other. The test mods' kinds are
+`electric`, `fluid` and `item`, with wires, pipes and tubes.
 
 On an `item` network, items travel through the tubes from one
 machine's slots to another's, one at a time, and you see them go: a
@@ -2237,20 +2759,20 @@ items go round-robin between the ports that take them, so two crates on
 one tube fill evenly. A full slot group takes no more (counting what's
 already on its way to it), and the items wait where they are.
 
-On its way, an item takes the shortest path of tubes to its taker
-(round tubes that are backed up, with an item waiting at the end, if
-there's such a path), and goes through each
-tube at its `throughput` in blocks a second. A tube holds at most its
-`capacity` of items at once: one whose next tube is full waits at the
-end of its own, so a busy line backs up, and an item leaves a machine
-only into a tube with room. An item that gets to its taker and doesn't
-fit, or whose way is cut (a tube broken, or the network changed), goes
-on to its taker or another that takes it from where it is, or waits
-there until one does. An item in a tube that's broken falls out as a
-dropped item. A frozen network holds its items where they are, and
-items don't go into tubes in chunks that aren't loaded: they wait at
-the edge of the loaded world. Items in tubes are saved with the chunk
-their tube is in.
+On its way, an item takes the shortest path of tubes to its taker (round
+tubes that are backed up, with an item waiting at the end, if there's
+such a path), and goes through each tube at its `throughput` in blocks a
+second. A tube holds at most its `capacity` of items at once: one whose
+next tube is full waits at the end of its own, so a busy line backs up,
+and an item leaves a machine only into a tube with room. An item that
+gets to its taker and doesn't fit, whose taker is gone, closed off or no
+longer takes it, or whose way is cut (a tube broken, or the network
+changed), goes on to its taker or another that takes it from where it
+is, or waits there until one does. Other items can't pass one that's
+waiting so. An item in a tube that's broken falls out as a dropped item.
+A frozen network holds its items where they are, and items don't go into
+tubes in chunks that aren't loaded: they wait at the edge of the loaded
+world. Items in tubes are saved with the chunk their tube is in.
 
 ## Recipes
 
@@ -2283,7 +2805,7 @@ in a furnace that it can't smelt.
   work in another mod's furnace. One recipe can have several, so a crate
   tagged `["hand", "assembling"]` is made by hand or in an assembler.
 - **`inputs`** (at least one) are each an item, a fluid or energy:
-  - `{ item, when, materials, count }`: `count` (default 1, at most 64)
+  - `{ item, when, materials, count }`: `count` (default 1, at most 100)
     of the items a [matcher](#matching-blocks-and-items) matches, its
     object form with `count` beside it: `{ item: "log" }` takes a log of
     any wood, `{ item: "#fuel" }` anything tagged `fuel`, and
@@ -2309,6 +2831,12 @@ in a furnace that it can't smelt.
 - **`time`**: how long it takes, in seconds, counted in network ticks (20
   a second). Crafting by hand takes it too.
 
+**Several ways to make one item.** Recipes whose first item output is the
+same item, in the same state, are ways to make that item, so the player
+sees it once: one tile in the crafting list, one row in the recipe book
+and in a machine's list, with each way to make it on its page. A torch
+from leaves and a torch from charcoal are two files and one torch.
+
 **Materials.** `materials` names materials the inputs and outputs use:
 the recipe is made once for each combination, with `{name}` in them
 filled with the material's id. A combination that names something that
@@ -2330,13 +2858,17 @@ Each combination is its own recipe, with an id of the file's and its
 materials: `defaria:smelt_ore[ore=defaria:iron]`. A recipe none of whose
 combinations work is an error.
 
+Slabs, stairs and the like need no recipes of their own: their
+[shape](#shapes)'s `recipe` makes one for each block and material. Those
+come after every mod's files, in load order.
+
 Once everything has loaded, a recipe machine that can't run any recipe
 with its tags is an error naming the block and why for each recipe:
 none with them at all, items or fluids with no input or output slot group or
 tank of the machine's to take or hold them, more of a fluid than its
 tanks for it hold together, inputs or outputs needing more tanks (one
-fluid each) than the machine has for them, or more slots (64 of one kind
-of item, or one unique item, each) than its
+fluid each) than the machine has for them, or more slots (each a `size`'s worth by count and weight, 100 unless it says, of one kind
+of item, or one unique item) than its
 slot groups have slots, energy with no buffer or nothing to fill it (no
 `consume` or `store` energy port with a `max_in`, and no `generate` or
 `max_generate`), or
@@ -2353,8 +2885,11 @@ energy; while its buffer can't pay, or a generator's has no room, it
 waits where it is, and goes on when it can. When every tick has run, the
 outputs go in, or it waits until they fit, and the next recipe starts
 straight away. The machine is in its `active_state` while it holds a
-recipe, running or waiting for energy or room, so it doesn't blink while
-power is short. Whatever put the inputs in its slots
+recipe, running or waiting for room or fuel. One that takes power
+(`energy.max_in`) leaves it while it waits for that, so a player sees
+which machines have no power: it goes dark half a second after its power
+stops, is lit again half a second after it's back, and with some of the power it needs it stays lit if that's half or
+more of it and dark if it's less, rather than blinking. Whatever put the inputs in its slots
 and tanks (a player, a tube, a pipe, a script), it runs on them the same.
 
 ## Crafting
@@ -2382,10 +2917,12 @@ heading: `smelting` reads "Smelting"), and how many of all the recipe
 files that is.
 
 A recipe with **`hidden: true`** is never known from its ingredients:
-only analysing an item that teaches it does. That's for extra or
+only analysing an item that teaches it does, or a script
+([`player:learn`](scripting.md#players-and-items)). That's for extra or
 shortcut recipes ruins and wrecks hold, never ones the game needs. An
 item teaches recipes with **`teaches`**, a list of recipe files (every
-combination of their materials):
+combination of their materials) and of blocks a shape's `recipe` makes
+(`slab(planks)`):
 
 ```json5
 // recipes/split_planks.json5: six planks from a log rather than four.
@@ -2401,7 +2938,7 @@ combination of their materials):
 Naming something in `teaches` that isn't a recipe is an error, as is
 `teaches` on an item that does something else when used (places a
 block, is food, or has a `script` or `action`); a hidden recipe no item
-teaches is a warning, since it can't be learned.
+teaches is a warning, since then only a script can teach it.
 
 **Analysing** an item that teaches recipes is using it: right click with
 it in hand, in survival, learns them all, and chat says what was
@@ -2507,7 +3044,11 @@ shows, a puff each time, where the two met. It's only for show: what
 ## Particles
 
 `particles/<name>.json5`: a burst of particles, which other files name
-to show something happening (a reaction's `particles`). Each particle is
+to show something happening (a reaction's `particles`, a tool
+[overheating](#tools-that-heat-up), a block
+[breaking](#particles-it-breaks-into) or [burning](#particles-it-gives-off))
+and scripts show
+with [`world.show_particles`](scripting.md#the-world). Each particle is
 a small square of one of the colours that faces the camera, flies out
 from where the burst is, falls (or rises) and shrinks away at the end of
 its life. Players see a burst when it happens in their range.
@@ -2516,7 +3057,7 @@ its life. Players see a burst when it happens in their range.
 // particles/steam.json5
 {
   count: 10,                          // particles a burst, 1 to 64
-  colors: ["#f2f2f4", "#d9dce0"],     // each takes one, at random
+  colors: ["#f2f2f4", "#d9dce0"],     // each takes one, at random (see below)
   spread: 0.35,   // how far from the middle they start, each way, in blocks
   speed: 0.4,     // how fast they fly outward, at most, in blocks a second
   lift: 1.2,      // how fast they rise to start with
@@ -2526,12 +3067,16 @@ its life. Players see a burst when it happens in their range.
 }
 ```
 
-`spread`, `speed`, `lift` and `gravity` are 0 if left out.
+`spread`, `speed`, `lift` and `gravity` are 0 if left out. Without
+`colors`, they're picked from the texture of the block they come off (its
+`particles` or `gives_off`), so one effect does for many blocks; anywhere
+else they're white.
 
 ## Sounds
 
 `sounds/<name>.json5`: a sound effect, which blocks and materials name
-(see [Sounds](#sounds) under blocks). Its files are Ogg Vorbis
+(see [Sounds](#sounds) under blocks) and scripts play with
+[`world.play_sound`](scripting.md#the-world). Its files are Ogg Vorbis
 (`.ogg`) files in the mod's `sounds/` folder beside it; each time it
 plays, one of them is picked at random, and its pitch is varied a
 little, so a run of footsteps doesn't sound mechanical.
@@ -2554,8 +3099,10 @@ listed in `plays`:
 | `click` | a button on a screen or menu is clicked (heard as it is, not from a place) |
 | `pickup` | a player picks a dropped item up, from where it lay |
 | `drop` | a player throws an item, from where it leaves their hand |
-| `eat` | a player eats one of a food |
-| `tool_break` | a tool wears out and breaks in a player's hand |
+| `eat` | a player eats one of a food (unless the food has [its own](#items)) |
+| `blocked` | a hit does nothing to a block, from the block (with none, the block's own `hit` plays) |
+| `tool_break` | a tool wears out and breaks in a player's hand (unless it has [its own](#items)) |
+| `overheat` | a tool [overheats](#tools-that-heat-up) in a player's hand (unless it has [its own](#items)) |
 
 ```json5
 // sounds/click.json5
@@ -2571,7 +3118,7 @@ there is reported, and the sound plays the others; a sound with no
 `files` plays nothing. A file that isn't Ogg Vorbis (Opus in an Ogg
 file, say), or is cut short, is reported in the log as it loads and
 never plays. Sounds play where they happen, quieter farther
-off, at the volume the player sets on the pause menu. Headless runs and
+off, at the volume the player sets in the settings. Headless runs and
 tests play nothing, but count what would have played (the headless
 `sounds` command).
 
@@ -2601,15 +3148,28 @@ its planet by id in its `world.json5` (see `docs/world-format.md`),
 picked when it's made: for now always the first planet loaded, the base
 game's, as the new world screen doesn't offer others yet (a headless
 scenario can pick another with `planet <id>`). A mod adding a
-planet doesn't move existing worlds onto it. With no planet, the world
-is air and isn't saved. A planet (or a feature) with a mistake in it is
+planet doesn't move existing worlds onto it. With no planet, a world
+can't be played. A planet (or a feature) with a mistake in it is
 reported, naming the field, and left out.
 
-A planet also picks, by id, what a new player starts with there
-(**`kit`**, from [`kits/`](#kits)) and the cracks drawn on a block
-being mined (**`cracks`**, from [`cracks/`](#cracks)). Left out, new
-players start with nothing, and mining shows no cracks. Naming one
-that isn't there is an error, and the planet doesn't load. A server
+A planet also picks what a new player starts with there
+(**`kit`**, from [`kits/`](#kits)), the cracks drawn on a block
+being mined (**`cracks`**, from [`cracks/`](#cracks)), how damaged blocks
+mend (**`mending`**, see [Mending](#mending)) and the
+[gravestone](#gravestones) that holds what a survival player who dies
+carried (**`grave`**, a block with `grave`). Left out, new players start
+with nothing, mining shows no cracks, damage never mends, and dying keeps
+everything. Its
+**`gravity`** (0.1 to 4, default 1) is how hard players and dropped items
+are pulled down there: at 0.5 a jump goes about twice as high as the
+player's [`jump`](#players) says, and a fall speeds up half as fast and
+hurts as one of half the height. At 2 a jump goes about half as high, as
+does a swimmer climbing out of the water, so a player who jumps 2.25
+blocks no longer gets up two over about 1.1, nor one over about 2.2. The
+fastest a fall gets is the same everywhere. The rules players play by there, their
+health, reach and the like, are its **`player`**, from
+[`players/`](#players), which it has to name. Naming one that isn't there
+is an error, and the planet doesn't load. A server
 tells the clients that join which planet its world is on. Its
 **`atmosphere`** (air, temperature, radiation changing players' stats)
 is under [Hazards](#hazards), and its **`music`** under
@@ -2619,7 +3179,11 @@ is under [Hazards](#hazards), and its **`music`** under
 // planets/home.json5
 {
   kit: "kit",                       // what new players start with (kits/)
+  player: "human",                  // the rules players play by (players/)
   cracks: "mining",                 // the cracks drawn as blocks are mined (cracks/)
+  mending: { delay: 10, time: 60 }, // optional: how damaged blocks mend, in seconds
+  grave: "gravestone",              // the block a dead player's things are left in
+  gravity: 1,                       // optional: how hard it pulls, 1 being usual
   sky: { ... },                     // its days and colours, below
   weather: { ... },                 // optional: how it rains, below
   ground: {
@@ -2669,9 +3233,14 @@ A planet's **`features`** list what the generator places on the land,
 each a `feature` (from [`features/`](#features)) and a `placement`
 saying where, by its `type`:
 
-- **`surface`**: a `block` feature, on a share of the `top`'s columns
+- **`surface`**: a `block` feature, on a share of the ground's columns
   (`chance`, 0 to 1, to a thousandth), standing in the voxel above it:
-  the tufts of grass on the base game's plains.
+  the tufts of grass on the base game's plains. It goes on the ground's
+  `top`, its `shore` just out of the sea and its bare `rock` (but not on
+  cliffs), wherever its block's [`support`](#blocks) lets it stand: the
+  loose stones on any of them, the dead bushes only on sand. A block with
+  no `support` goes only on the `top`; one that can stand on none of the
+  ground is an error.
 - **`cells`**: trees, one to a cell of a grid where noise says so (see
   [Trees](#trees)). Its `feature` is a list of trees to choose among,
   each `{ feature, from, to }`.
@@ -2685,10 +3254,10 @@ saying where, by its `type`:
 - **`rocks`**: a `rock` feature, a number to a cell of a grid, standing
   on the ground (see [Rock formations](#rock-formations)).
 
-For now the generator places one `surface` feature, one `cells`
-placement and one `structures` placement on a planet; more of any is
-an error. It places any number of `depth`, `pools` and `rocks`
-placements, in the order they're listed. A [biome](#biomes) has
+For now the generator places one `cells` placement and one `structures`
+placement on a planet; more of either is an error. It places any number of
+the others, in the order they're listed; of `surface` features, each rolls
+its own chance, and the first listed wins a column. A [biome](#biomes) has
 `features` of its own, placed only in it.
 
 ### Days and the sky
@@ -2815,25 +3384,57 @@ weather: {
   strength: [0.4, 1],               // how hard a rain falls: from, to (each more than 0, at most 1)
   gloom: 0.55,                      // optional: how much the heaviest rain greys and darkens the sky, 0 (default) to 1
   sound: "loops/rain",              // optional: the rain's sound, looped while it rains
+  // Optional: the puddles it leaves on level ground.
+  puddles: {
+    cover: 0.12,                    // the share of the level ground under them at the most, more than 0 to 1
+    after: 0.15,                    // how much rain covers that much, in blocks deep, 0.001 to 10
+    spacing: 7,                     // about how far apart they are, in blocks, 2 to 64
+  },
+  // Optional: how it gathers in hollows, dips walled in all round.
+  hollows: {
+    depth: 0.5,                     // how deep it fills one, in blocks: at least the fluid's `film`, at most 1
+    floor: 64,                      // the most blocks its floor may have (64 is 8 by 8), 1 to 256
+  },
+  // Optional, as is each of these: how the rain looks falling.
+  look: {
+    color: "#b8c7e6",               // a streak's, in full daylight; default a pale tint of the fluid's `view` colour
+    opacity: 0.55,                  // how solid it is, 0 to 1
+    speed: 22,                      // blocks a second, 0.1 to 60
+    size: [0.03, 0.7],              // how wide and long, in blocks: 0.005 to 1, and 0.005 to 4
+    count: 700,                     // how many around the camera in the heaviest rain, 0 to 2000
+  },
 }
 ```
 
+The numbers in `look` there are its defaults. It changes nothing but
+the look: how much falls is `rate`'s.
+
 What the world's weather is now, and when it next changes, is saved
 with it (`docs/world-format.md`); the same world plays the same weather
-every time. Rain falls as real fluid, around each player: drops of
-`fluid`, `rate` times the rain's strength a second on each column under
-open sky, land on whatever's highest in the column (the ground, a roof,
-a puddle), falling through leaves and what nothing collides with (a
-torch, a flower), and flow takes them from there. Drops on the same
-voxel add up; once they're deeper than the fluid's `film` they spread,
-so hollows fill and the water runs downhill, and what stays a film
-dries up as films do, though less the harder it rains (not at all in
-the heaviest). Rain on the sea (full water at its surface) is
-let go. What rain makes is counted: the `fluids` command says it, as
-`made: rained`. While it rains the sky and sky light grey and darken by
-`gloom` times its strength, the star, moons, planets and stars fade behind the
-clouds, and raindrops fall around the camera. Its `sound` loops while
-it rains, as loud as the rain is hard, and quieter under cover: as
+every time.
+
+What rain leaves lying is real fluid, and goes by how much has fallen on
+the whole planet, so it's the same wherever anyone stood. `rate` times the
+rain's strength, a second, makes the land wetter; it dries again at the
+fluid's `evaporation`, slower at night and in the rain. Under open sky
+(rain falls through leaves, and what nothing collides with, such as a
+torch or a flower):
+
+- `puddles` spread over level ground, more than two steps from anywhere
+  lower, and shrink as it dries: patches of a film just too thin to
+  spread (less than the fluid's `film`), the same ones each time.
+- `hollows` rise by as much as has fallen, up to `depth`. They don't dry
+  up, and what's taken from one comes back only as more rain falls.
+
+Slabs, stairs and other blocks that take part of their voxel hold none,
+nor wall a hollow in, nor does the ground within two steps of them. On
+slopes, ponds and the sea, rain soaks away. On a fluid it reacts with
+(lava), it lands as drops, near players. What rain makes is counted: the
+`fluids` command says it, as `made: rained`.
+
+While it rains the sky and sky light grey and darken by `gloom` times its
+strength, the star, moons, planets and stars fade behind the clouds, and
+raindrops fall around the camera. Its `sound` loops while it rains, as loud as the rain is hard, and quieter under cover: as
 loud as the sky light at the eyes is of full, but at least 0.3 under a
 roof with open sky within 12 blocks above, and silent deeper under
 cover than that.
@@ -2849,7 +3450,7 @@ the planet's.
 A planet's **`music`** is what plays there now and then, with silence
 between: its `tracks`, each a [sound](#sounds-1) and a `when` (the same
 conditions as an [atmosphere](#hazards)'s: `above`, `below`,
-`sky_light` and `time`), and `silence`, how many seconds of quiet come
+`sky_light`, `time`, `rain` and `submerged`), and `silence`, how many seconds of quiet come
 between one track and the next, from the first to the second, picked
 at random each time (default `[120, 360]`). Into a world, the first
 track comes sooner, after a sixth to a half of the shortest silence.
@@ -2858,7 +3459,7 @@ player plays, at random; with none, it looks again a little later. A
 track plays to its end wherever the player goes. Tracks play as they
 are, not from a place and at their own pitch (a sound's `pitch` isn't
 used for music), at their sound's `volume` times the player's music
-volume and overall volume (on the pause menu).
+volume and overall volume (in the settings).
 Headless runs and tests count each as it starts (the `sounds`
 command). Left out, the planet has no music.
 
@@ -3102,10 +3703,10 @@ biome naming a climate its planet doesn't have is an error, as is a
 planet listing a biome that isn't there.
 
 A biome's **`features`** are written as a planet's and placed only in
-the biome, beside the planet's own, which go everywhere: one `surface`
-feature, one `cells` placement and any `depth` placements (no
-`structures`, `pools` or `rocks` yet). Where a column could grow both a biome's cover and
-the planet's, the biome's has the first chance. A tree or vein belongs
+the biome, beside the planet's own, which go everywhere: one `cells`
+placement and any `surface` and `depth` placements (no `structures`,
+`pools` or `rocks` yet). Where both a biome's and the planet's `surface`
+features could stand on a column, the biome's have the first chance. A tree or vein belongs
 to the biome of the column it stands in or starts from, so a tree by a
 border can lean over it. Biomes place features from version 5 of the
 generator.
@@ -3182,6 +3783,110 @@ keeps a voxel they both want; leaves fill only air and the `surface`
 feature, and
 nothing goes into the ground or the sea.
 
+## Star systems
+
+`systems/<name>.json5`: a star and the orbits round it. While the player
+is on one of its planets, the pause menu shows it as a chart, with where
+they are, the day and the time.
+
+```json5
+// systems/system.json5 (the test mods')
+{
+  star: "#ffd9a0",
+  orbits: [
+    { at: 0.6 },
+    { planet: "home", at: 0.1 },
+    { planet: "masses", at: 0.85, size: 1.5 },
+    { at: 0.4, size: 0.5 },
+  ],
+}
+```
+
+- `star`: the star's colour.
+- `orbits`: 1 to 12, the nearest the star first. The chart spreads them
+  evenly, so there's no distance to give. Each has:
+  - `planet`: the [planet](#planets) on it, by id, which has to be there,
+    and on no other orbit of the system. Left out, the chart shows a
+    dashed ring there and "Not visited": somewhere there's no planet to
+    play yet.
+  - `at`: how far round the star it's drawn, 0 to 1 clockwise from the
+    right (0.25 is under the star). It stays there.
+  - `size`: how big it's drawn, 0.5 to 2. Default 1. The planet the player
+    is on is drawn larger.
+
+A planet is drawn in the colours of its `ground.top`, `ground.shore` and
+`sea.fluid`, from their textures. The one the player is on has its sky's
+[moons](#days-and-the-sky) round it, as far round as they are in the sky.
+A planet in more than one system is shown in the first loaded. One in none
+has only stars behind the pause menu. The chart is all a system is for: it
+doesn't change a planet's sky.
+
+## Themes
+
+`themes/<name>.json5`: the interface's colours. Every menu and the HUD are
+drawn in the first theme loaded, so the base game's. With none, they're
+plain grey.
+
+```json5
+// themes/orbit.json5
+{
+  panel: "#0e1022",
+  raised: "#1b1e3b",
+  sunk: "#080914",
+  picked: "#3a3350",
+  line: "#6d709a",
+  faint_line: "#4b4f7a",
+  text: "#ece7d8",
+  faint_text: "#9d9fbb",
+  accent: "#ffc45c",
+  good: "#8bd48b",
+  partly: "#e8a054",
+  bad: "#f58076",
+  energy: "#ffe08a",
+  fire: "#f28c26",
+  health: "#e04840",
+  grave: "#9999a8",
+  waypoints: ["#f2594d", "#fa9e33", "#fae04d"],
+}
+```
+
+Each is a colour as `#rrggbb`, and all are needed:
+
+- `panel`: behind everything in a menu and on the HUD, and the space
+  behind the star chart.
+- `raised`: what stands out from a panel: slots and buttons.
+- `sunk`: what's sunk into one: text fields. It also dims the world behind
+  a menu.
+- `picked`: behind what's picked, such as a row of a list.
+- `line` and `faint_line`: the lines around panels, and those around slots
+  and the star chart's orbits.
+- `text` and `faint_text`: words, and those that matter less. What the
+  pointer's on has a line in `text`.
+- `accent`: the line around what's picked, and the button a menu is mostly
+  for (its words are in `panel`, so the two need to differ well).
+- `good`, `partly` and `bad`: what's done or there's enough of, what there
+  will be once more is made, and what's missing or was refused.
+- `energy`, `fire` and `health`: the bars of stored energy, burning fuel
+  and the player's health. A [stat](#stats) has a `color` of its own.
+- `grave`: the markers of the player's gravestones.
+- `waypoints`: the colours a waypoint may have, 1 to 10. Waypoints are
+  saved with their colour's place in this list, so add new ones at the end.
+
+Words in `text`, `faint_text`, `good`, `partly` and `bad` go on `panel`,
+`raised` and `picked`, so give each a contrast of at least 4.5 to 1 with all
+three, or they're hard to read.
+
+To give the base game other colours, [patch](#patches) its theme with those
+to change:
+
+```json5
+// patches/defaria/themes/orbit.json5
+{ accent: "#7fd6ff", line: "#5c8f9a" }
+```
+
+Sizes and shapes (the round slots, how thick the lines are) are the
+engine's.
+
 ## Features
 
 `features/<name>.json5`: something the terrain generator puts in the
@@ -3228,6 +3933,113 @@ Each tree grows in one of its `forms`, picked by `weight` (1 or more,
 `top` is what's on top of the trunk: `none` (the default), `cross`
 (five leaves level with the top) or `spire` (the cross and a leaf on
 it). The trunk takes the place of leaves in its way.
+
+#### Trees in shapes of their own
+
+A form can take its shape from a [structure](#structures) instead of a
+`trunk` and `crown`: branches, a bent trunk, roots, whatever its layers
+draw.
+
+```json5
+// features/bent_oak.json5
+{
+  type: "tree",
+  log: { block: "log", properties: { wood: "oak", axis: "y" } },
+  leaves: { block: "leaves", properties: { wood: "oak" } },
+  forms: [{ structure: "bent_oak", root: [5, 2] }],
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `structure` | needed | The structure, from a mod's `structures/`. |
+| `root` | its middle | `[x, z]`, counted from 0: the log in its bottom layer that the tree grows from. |
+| `turn` | `true` | Whether each tree is turned one of four ways, picked for it. A log on its side turns with it. |
+| `weight` | `1` | How likely the form is, against the others. |
+
+The structure is made of the tree's `log` and `leaves` blocks alone, in any
+of their states, so a branch can be a log with `axis: "x"`. Air and what a
+layer leaves blank are left out: a tree never clears what's around it. It
+may reach 8 blocks sideways from its root. Its bottom layer stands on the
+ground's level at the root, and on a slope what would be in the ground
+isn't placed.
+
+It's a natural tree like any other: it's felled whole, branches and all,
+and its leaves decay (below). In the game, the
+`/structure` command ([Structures](#structures)) writes such a file from
+what you've built. The forms of one tree can be of several kinds.
+
+Or a [script](#scripts) can shape each tree, so no two are alike:
+
+```json5
+forms: [{ script: "crooked_oak" }],
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `script` | needed | The script whose `on_shape` says where the logs and leaves of each go. |
+| `weight` | `1` | How likely the form is, against the others. |
+
+It's given random numbers from the world's seed, and has limits of its own:
+see "Shaping trees" in [scripting.md](scripting.md#shaping-trees). It may
+reach as far as a structure, and be 64 blocks tall.
+
+#### Chopping trees
+
+A tree can be felled whole, and its leaves can decay once nothing holds
+them, whatever blocks it's made of. It does neither unless it says so,
+with these optional fields beside `forms`:
+
+```json5
+felling: { tool: "axe", cost: 0.3 },
+leaf_decay: 60,
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `felling` | not felled | Lets one cut take the whole stem: see below. Normal mining rules and hit scripts still apply. |
+| `leaf_decay` | `0` | World ticks (20 per second) for unsupported leaves to fall. 0 keeps them. |
+| `script` | none | The [script](#scripts) whose `on_fell` has the last word as the tree is felled: which logs come down, what that costs the tool and where they go, or that it stays up. See "Felling trees" in [scripting.md](scripting.md#felling-trees). |
+
+Both terrain and `world.place_feature` record which parts belong
+to the tree. Ordinary placement never joins a tree. Items and recipes
+see the same blocks either way.
+
+`felling` says how the tree comes down:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `tool` | needed | The kind of tool that fells it, any but `"hand"`. |
+| `cost` | needed | The extra fraction of a log's hardness for each other log coming down, from 0 to 1. At 0.3, four logs take 1.9 times the hardness of one. |
+| `sneaking` | `"log"` | What a sneaking player's cut does: `"log"` cuts one log at normal speed, `"tree"` fells the tree as standing does, and `"only"` makes sneaking the one way to fell it (standing cuts one log). |
+| `too_worn` | `"log"` | What a tool does that hasn't the [durability](#items) left to pay for every log: `"log"` cuts one log, `"part"` cuts as many as it can pay for, those nearest the cut first, and `"tree"` fells the whole tree and breaks. |
+| `logs` | `"all"` | Which logs come down: `"all"` of those left, below the cut and across gaps too, or the one cut and those higher up (`"above"`), leaving a stump. |
+| `min_hits` | `2` | The fewest hits it takes from an uncracked log, however good the tool, 1 to 100. |
+| `wear` | `1` | What each other log wears the tool, as a share of what mining it on its own would, 0 to 10. |
+
+Chop any trunk log of the tree in survival. Creative, a stem of one log
+and a stem reaching an unloaded chunk cut just the one. Logs go to the
+player as usual. Extra drops that won't fit land on the ground.
+
+Cracks stay on the aimed log. Each swing uses the current tool, sneak
+state and remaining damage. Felling spends the wear of the ordinary
+hits it saves on that log, charging the balance for all logs when the
+stem breaks. A swing that hasn't saved an ordinary hit yet costs no
+wear. Hit scripts run on the aimed log, whose damage per ordinary hit
+also prices the other logs. Extra breaks are voxel edits.
+
+Each leaf is held by the closest height of its tree's trunk or one
+level either side, or on a tree in a shape of its own, by any of its logs
+near enough: a block further than its furthest leaf is from a log. Where
+crowns overlap, either can support the leaf.
+Once unsupported, leaves drop their usual items in the world, spread
+from a fifth of `leaf_decay` to its full duration. Busy forests can take
+longer. Unloaded support waits for its chunk. Reloading checks the
+remaining leaves again and starts their delay afresh.
+
+A tree in a shape of its own may stand by a slope or a rock formation that
+takes the place of some of its logs. The land grows it without the leaves
+only those would hold.
 
 ### Veins
 
@@ -3303,7 +4115,7 @@ places them with a `pools` placement in its `features`:
     depth: [50, 150], // optional: under the top of the ground, at most 4096; left out, sunk into the top
     cell: 96,         // the world is split into columns of cells this many blocks across, 16 to 1024
     count: 1,         // pools in each cell, 0 to 16: the whole number in every one, one more in a share of them
-    clearing: 96,     // optional: none within this many blocks of the start (x and z 0), 0 to 4096
+    clearing: 96,     // optional: none within this many blocks of x and z 0 (players start elsewhere), 0 to 4096
   },
 }
 ```
@@ -3370,7 +4182,7 @@ placement in its `features`:
     type: "rocks",
     cell: 64,      // the world is split into columns of cells this many blocks across, 16 to 1024
     count: 1.5,    // formations in each cell, 0 to 16: the whole number in every one, one more in a share of them
-    clearing: 48,  // optional: none within this many blocks of the start (x and z 0), 0 to 4096
+    clearing: 48,  // optional: none within this many blocks of x and z 0 (players start elsewhere), 0 to 4096
   },
 }
 ```
@@ -3481,6 +4293,95 @@ names it in its `kit`.
 has `count` (default 1) of each. `properties` are the item's, as in a
 recipe's outputs.
 
+## Players
+
+`players/<name>.json5`: the rules a player plays by, on a planet that
+names it in its `player`. Every planet names one; several can name the
+same.
+
+```json5
+// players/human.json5
+{
+  health: { max: 100, regen: { delay: 8, rate: 1 } },
+  max_weight: 500,
+  reach: 8,
+  jump: { height: 2.25, rise: 0.34 },
+  pickup: { reach: 1.5, delay: 1 },
+  hand: { damage: 0.2, interval: 0.25 },
+  fall: { safe: 6, damage: 3, fluid: 0.25, death: "{player} hit the ground too hard" },
+}
+```
+
+- **`health`**: `max` is the most they have, and what they start and
+  respawn with. `regen` is how it comes back on its own: `delay` seconds
+  after they were last hurt, `rate` of it a second, once a second (while
+  the [stats](#stats) with `heals` let it). Left out, it doesn't. `flash`
+  is what the screen flashes as they're hurt, `#rrggbb` (default the
+  health bar's red), and `warns` when health's bar warns them, as a
+  [stat's](#stats) does.
+- **`max_weight`**: the most a survival player carries, on the scale of
+  items' [weights](#weight).
+- **`reach`**: how far from their eyes they break, place, use and pick
+  things up, in blocks, over 0 to 32.
+- **`jump`**: how high they jump, in blocks (`height`, 0.1 to 32),
+  and the seconds that takes (`rise`, 0.1 to 3), where the planet's
+  [`gravity`](#planets) is 1. Make the height a little more than what
+  they should get up: 2.25 for two blocks. Together the two set how hard
+  the player is pulled down, `2 × height / rise²` or so, so how quickly
+  they fall too: a high jump needs a short rise not to feel floaty, and
+  a low hop one not to drift down from every ledge.
+  Swimmers climb out of a fluid onto a side as high above it.
+- **`pickup`**: collecting dropped items by walking near them: those
+  within `reach` blocks of their body (over 0 to 32), with nothing solid
+  in between, as much of each as they can carry. What they threw
+  themselves, and what's left of a stack that didn't all fit, stays until
+  they've been out of its reach and come back; what they threw, for
+  `delay` seconds at least. Left out, they pick each item up only by
+  aiming at it and using it, which works either way.
+- **`hand`**: mining with nothing in hand, or a block that needs no tool
+  with anything: how much hardness each hit takes (`damage`), and the
+  seconds between hits (`interval`, 0.05 to 5), which is also a
+  [tool](#items)'s that doesn't say. `look` is what they see of it (below).
+- **`fall`**: how falls hurt a survival player: not at all up to `safe`
+  blocks (a jump's fall counts from its top, so keep it well over
+  `jump.height`), then `damage` health for each block, or part of one, past it. A
+  fall's height counts times the planet's [`gravity`](#planets). A fluid
+  breaks a fall once `fluid` of their body is under it, from 0 (any) to 1
+  (all). `death` is what everyone is told if one kills them,
+  `{player}` their name (default `"{player} died"`). Left out, falls don't
+  hurt.
+
+A hand's `look` is boxes, each one colour, shaded by which way its faces
+face and lit by the light where the player stands:
+
+```json5
+hand: {
+  damage: 0.2,
+  interval: 0.25,
+  look: {
+    hand: [{ from: [-2, -2, -2], to: [2, 2, 4], color: "#c89a7c" }],
+    arm: [{ from: [-1.5, -1.5, 4], to: [1.5, 1.5, 32], color: "#5f7f8c" }],
+    empty_only: false,
+  },
+}
+```
+
+They're in pixels of an item the hand holds, from the middle of its grip,
+where a tool's handle stands: X to the right, Y up, Z back towards the
+player. Each is within -5 to 5 across and up, and -5 to 32 back, which keeps
+the hand from reaching into a wall the player faces. The `hand` turns at the
+wrist, 4 back from the grip, as it swings, and takes what it holds with it;
+the `arm` follows behind, and should be long enough to leave the screen.
+With `empty_only` they show only while the player holds nothing. Without a
+`look`, the player sees only what they hold. An item with an icon is held by
+the end of it nearest the bottom left corner, where a tool's handle is drawn
+(see [`flip_in_hand`](#items) for one drawn facing the other way), or by
+its bottom if it's `upright_in_hand`.
+
+A player who was saved with more health than their planet's `max` comes
+back with `max`. How a player moves is the engine's, but for their `jump`
+and the planet's [`gravity`](#planets).
+
 ## Cracks
 
 `cracks/<name>.json5`: the images drawn over a block being mined, on a
@@ -3492,8 +4393,8 @@ planet that names them in its `cracks`.
 ```
 
 `images` are 16×16 images in the mod's `images/` (or another mod's, as
-`mod:name`), from a hairline crack to one about to break: the mining
-time is split evenly between them. They multiply the block under them:
+`mod:name`), from a hairline crack to one about to break: each
+shows for an even share of the damage a block takes. They multiply the block under them:
 transparent where there's no crack, and a gray level is how much of the
 block's colour is left (they're read as linear values, so level 1 keeps
 1/7 and level 5 keeps 5/7). An image that isn't there, or none, is an
@@ -3503,7 +4404,7 @@ error.
 
 `stats/<name>.json5`: a survival stat every player has beside health,
 such as hunger. Health is the engine's own (dying reads it); each stat a
-mod defines is another bar above the hotbar, in survival, and is saved
+mod defines is another line left of the hotbar, in survival, and is saved
 with the player.
 
 ```json5
@@ -3521,8 +4422,10 @@ with the player.
 ```
 
 - `name`: what its bar is called.
-- `max`: the most a player has (more than 0), and what a new or
-  respawned player starts with.
+- `max`: the most a player has (more than 0).
+- `start`: what a new or respawned player starts with, from 0 to `max`.
+  Default `max`: hunger starts full. A stat that builds up, such as
+  radiation, starts at 0.
 - `color`: its bar's colour, `#rrggbb`.
 - `order`: where its bar goes, after health's: lower first, then in load
   order. Default 0.
@@ -3532,10 +4435,11 @@ with the player.
   [hazards](#hazards) changed it by.
 - `activity`: how much more it changes for what the player does, in
   survival, beside `rate`: `sprinting` each second sprinting (and
-  moving), `jumping` each jump, `mining` each second mining a block.
+  moving), `jumping` each jump, `mining` each second of hits that damage a block (a
+  hit counts for the time to the next).
   Negative drains it. Each is 0 unless given.
-- `heals`: health comes back on its own (a point a second, once the
-  player hasn't been hurt for 8 seconds) only while this stat is above
+- `heals`: health comes back on its own (as the player's
+  [`regen`](#players) says) only while this stat is above
   `above`, each point using `cost` of it: the player has to be fed to
   heal. With several such stats, all must be above. With none, health
   comes back for free. Default: the stat has no say in health.
@@ -3543,9 +4447,33 @@ with the player.
   takes a second (which, like any hurt, stops health coming back for a
   while), and `death` what everyone is told if that kills the player,
   `{player}` their name (default `"{player} died"`). Default nothing.
+- `at_most`: the same while it's at its `max`, for a stat that hurts by
+  building up. A stat can have both: a body too cold at none and too hot
+  at its most. Its `start` has to be short of whichever it has, or a
+  player could start hurting: one with `at_most` needs one below `max`,
+  and one with `at_none` one above 0.
+- `warns`: when its bar warns the player, by pulsing: while it's under
+  `below`, over `above` (for one that builds up), or either. `flash` is
+  the colour it and its words pulse, `#rrggbb`, which the whole screen flashes once
+  too as the warning starts. Without one the bar dims and brightens, and
+  the screen doesn't flash. Default: it doesn't warn. The test mods'
+  hunger has `warns: { below: 25, flash: "#ffe08a" }`.
 
-A player's stats are saved by id; one a mod no longer defines is dropped,
-and a new one starts full.
+```json5
+// stats/radiation.json5: soaked up from the planet, and slowly shed
+{
+  name: "Radiation",
+  max: 100,
+  start: 0,
+  color: "#9bd64a",
+  rate: -0.1,
+  warns: { above: 70, flash: "#d8ff7a" },
+  at_most: { damage: 2, death: "{player} died of radiation" },
+}
+```
+
+A player's stats are saved by id; one no loaded mod defines keeps its
+value until one does, and a new one starts at its `start`.
 
 ### Hazards
 
@@ -3555,7 +4483,8 @@ changing stats by where the player is. They're looked at every half
 second: damage is taken then, and the stats' changes add up and come
 with the stats' own once a second, so a stat a hazard drains reaches
 none (and its `at_none` hurts) even while its own `rate` brings it
-back. Creative players aren't touched.
+back, as one they fill reaches its most. What a stat's `activity` changes
+it by comes with them. Creative players aren't touched.
 
 A block's (or fluid's) **`contact`** is what it does each second to a
 survival player in it or touching it: in a fluid when their body reaches
@@ -3577,13 +4506,17 @@ however many voxels of it they touch.
 ```
 
 A planet's **`atmosphere`** is a list of effects, each a stat (not
-health: a stat hurts by its own `at_none`) changing by `rate` a second
+health: a stat hurts by its own `at_none` or `at_most`) changing by `rate` a second
 while every condition in its `when` holds: `above` (feet at this height
 or higher), `below` (feet lower than this: how deep), `sky_light` (the
 sky light at their eyes, from the first to the second level, 0 under
-cover to 15 in the open, whatever the time) and `time` (from the first
+cover to 15 in the open, whatever the time), `time` (from the first
 time of day to the second, 0 midnight and 0.5 noon; the second before
-the first runs through midnight). With no `when`, always.
+the first runs through midnight), `rain` (how hard it's raining on the
+planet, from the first to the second, 0 dry to 1 the hardest: `[0, 0]`
+is dry weather, `[0.01, 1]` any rain; with `sky_light`, whether it falls
+on them) and `submerged` (`true` with their eyes in a fluid, `false` out
+of any). With no `when`, always.
 
 ```json5
 // planets/barren.json5
@@ -3598,9 +4531,20 @@ the first runs through midnight). With no `when`, always.
     { stat: "temperature", rate: 1, when: { sky_light: [0, 7] } },
     // Radiation in full sun by day.
     { stat: "radiation", rate: 0.5, when: { time: [0.25, 0.75], sky_light: [15, 15] } },
+    // Breath held under water, and caught again out of it.
+    { stat: "breath", rate: -5, when: { submerged: true } },
+    { stat: "breath", rate: 20, when: { submerged: false } },
+    // Rain in the open soaks.
+    { stat: "wet", rate: 3, when: { rain: [0.01, 1], sky_light: [15, 15] } },
   ],
 }
 ```
+
+A block's **`fall_damage`** is how much of a [fall](#players)'s damage
+landing on it does: 0 breaks any fall, 0.5 halves it, 2 doubles it (default
+1). Landing on several blocks, the softest counts. It's for blocks to stand
+on: a plant or a fluid is fallen through (a fluid breaks falls as the
+player's `fall.fluid` says).
 
 What protects from a hazard (gear, worn or carried) isn't built yet.
 
@@ -3653,7 +4597,9 @@ suggest what to do next, and may reward it.
     { place: { block: "planks", when: { wood: "oak" } }, count: 4 },
     { reach: { below: 0 } },
     { make: "wrench", text: "Make a wrench" },
-    { script: "lit_beacon", text: "Light the beacon" },
+    { mine: "#ore", count: 20, text: "Mine 20 ores" },
+    { clue: "relay_log" },
+    { script: "lit_beacon", text: "Light 3 beacons", count: 3 },
   ],
   rewards: [{ item: "stick", count: 4 }],
 }
@@ -3673,25 +4619,31 @@ suggest what to do next, and may reward it.
     item asked for, not those made on the way to it;
   - `place`: place `count` of the blocks a matcher matches (a half
     counts as one);
+  - `mine`: mine `count` of the blocks a matcher matches, whoever placed
+    them. What breaks with a block (the rest of a felled tree, a plant on
+    it) doesn't count;
   - `reach`: have their feet somewhere: within `within` blocks (default
     4) of `near`, a point `[x, y, z]`, `below` a height or `above` one,
     every part given (at least one);
-  - `script`: a goal a script completes with
-    [`player:complete`](scripting.md#players-and-items), by this name,
-    unique in its quest.
+  - `clue`: find a [clue](#clues), however it's found. One found before
+    the quest opens counts as soon as it does;
+  - `script`: a goal a script moves on by so many with
+    [`player:progress`](scripting.md#players-and-items), or completes
+    with `player:complete`, by this name, unique in its quest.
 
-  `count` (default 1) is only for `have`, `make` and `place`. `text` is
-  what it says on the quest screen; by default it's made from the goal
-  (`Place Oak Planks`, `Go below height 0`; the screen shows how many
+  `count` (default 1) is only for `have`, `make`, `place`, `mine` and
+  `script`. `text` is what it says on the quest screen; by default it's
+  made from the goal (`Place Oak Planks`, `Go below height 0`, `Find The
+  Plaque`, a clue's title; the screen shows how many
   beside it), which needs a matcher
   whose blocks or items all have one name: any other, and a `script`
   goal, must give one.
 - `rewards`: the items it gives when it's done, each as a kit names one
   (`item`, `properties`, `count`). Default none.
 
-Only an open quest's goals count: what a player carries, makes, places
-or where they go before then does nothing for it (but carrying counts
-as soon as it opens). A goal once met stays met, even if the items are
+Only an open quest's goals count: what a player carries, makes, places,
+mines or where they go before then does nothing for it (but what they
+carry, and the clues they've found, count as soon as it opens). A goal once met stays met, even if the items are
 put down again. A quest is done once every goal is met: its rewards go
 in the player's inventory, whatever their weight limit, a notice says
 so at the top of their screen, and mods' main scripts hear of it
@@ -3821,14 +4773,15 @@ runs, and editing a mod takes effect without restarting:
 
 - An image or script that changes reloads on its own: the block texture
   is built again, icons redraw, and every script reloads.
-- Anything else (a definition changed, a file or a whole mod added or
-  removed) loads every mod again. In single player the world restarts
-  with the new content, where you were: it's saved, played again with
-  the new mods and loaded again around you, which takes as long as
-  joining the world (a few seconds at the default render distance). Blocks
-  and items are saved by name, so everything comes back under the new
-  content; a block or item no mod defines any more is gone (see
-  `docs/world-format.md`). "Mods reloaded" shows in the chat.
+- Anything else (a definition changed, a script that shapes trees, a
+  file or a whole mod added or removed) loads every mod again. In single
+  player the world restarts with the new content, where you were: it's
+  saved, played again with the new mods and loaded again around you,
+  which takes as long as joining the world (a few seconds at the default
+  render distance). Blocks and items are saved by name, so everything
+  comes back under the new content; a block or item no mod defines any
+  more is missing, and kept until one does (see `docs/world-format.md`).
+  "Mods reloaded" shows in the chat.
 - Mods with new errors (a typo mid-edit) aren't used: the errors are
   logged, the first shows in the chat, and the game plays on with the
   content it had until the files are fixed. An error the mods already
@@ -3837,10 +4790,11 @@ runs, and editing a mod takes effect without restarting:
   nothing, and the world doesn't restart.
 - Mods that no longer define a block or item they did (a mod or a file
   moved away, a branch switched) reload all the same, and the chat
-  warns which ones went: the world comes back without them, for good
-  (their blocks are air, their items gone from inventories). A material
-  deleted turns the blocks and items made of it into the property's
-  default (plain stone, rather than marble).
+  warns which ones went: the world comes back with them missing (their
+  blocks are air, their items checkered "Missing item"s), and has them again
+  once they're defined again. Blocks of a deleted material look like the
+  property's default until then (plain stone, rather than marble), and
+  items of it are missing.
 
 A world kept in memory (a headless run's) has nowhere to come back
 from, so it isn't reloaded. Playing on someone else's server, its mods
@@ -3872,11 +4826,12 @@ are in use; your own reloaded content waits until you leave.
   voxel falls through its solid bottom, and stands on the slab whichever
   half the slab is.
 - Fluids that don't react don't float on each other (a lighter one
-  spreading over a heavier one), and reactions show no steam.
+  spreading over a heavier one).
 - Models are block-only so far: no bones or animation for entities.
-- Sounds are blocks', a few of the engine's (`plays`), machines'
+- Sounds are blocks', a few of the engine's (`plays`), items' eating,
+  breaking and overheating, machines'
   running sounds, fluids' flowing, rain and planets' music and ambience:
-  no sounds of one item rather than another yet, no music on the menus,
+  no music on the menus,
   and walls don't muffle them (rain is only quieter under cover, not
   muffled). A block that isn't a machine can't loop a sound.
 - A wire carrying more than it can doesn't burn out; it caps what the
@@ -3884,10 +4839,7 @@ are in use; your own reloaded content waits until you leave.
   voltages.
 - A pump or outlet reaches only the world in front of it, and a machine
   has at most one pump, one outlet and one gauge.
-- Items don't visibly travel along tubes; they jump from machine to
-  machine.
 - Item ports can't be told apart by priority beyond inputs before stores.
-- A slot's size (64) is the same for every machine.
 - A recipe machine with too little power stops and starts rather than
   running slower.
 - A kept input isn't worn: with item data (#349) it could be.
@@ -3917,9 +4869,9 @@ start_site: {
 }
 ```
 
-An item machine may set `flow_drive: "water"` to allow sending items
-only while that fluid moves against any face and for two seconds
-afterwards. A change by the flow simulation in either direction counts.
+An item machine may set `flow_drive: { fluid: "water", coast: 2 }` to allow sending items
+only while that fluid moves against any face and for the specified number of seconds
+afterwards (here, two). A change by the flow simulation in either direction counts.
 Still water and direct edits alone do nothing. The drive controls
 `active_state`, so use a dedicated feeder without other controllers
 of that state. Receiving items and items already travelling are unaffected.

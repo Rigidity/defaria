@@ -196,8 +196,8 @@ fn bad_recipes_are_errors() {
             "needs an `amount`",
         ),
         (
-            r#"{ tags: "s", inputs: [{ item: "fixture:glass", count: 65 }], time: 1 }"#,
-            "`count` is 65",
+            r#"{ tags: "s", inputs: [{ item: "fixture:glass", count: 101 }], time: 1 }"#,
+            "`count` is 101",
         ),
         (
             r#"{ tags: "s", inputs: [{ item: "fixture:log", when: { colour: "red" } }], time: 1 }"#,
@@ -319,7 +319,7 @@ fn bad_recipe_machines_are_errors() {
     );
     let errors = block(r#"{ energy: { capacity: 10, use: 5 }, recipes: "s" }"#);
     assert!(errors.contains("leave out `energy.use`"), "{errors}");
-    let errors = block(r#"{ recipes: { tags: "s", speed: 2 } }"#);
+    let errors = block(r#"{ recipes: { tags: "s", tier: 2 } }"#);
     assert!(errors.contains("unknown field"), "{errors}");
 }
 
@@ -379,6 +379,14 @@ fn recipe_machines_that_cant_run_are_errors() {
     );
     assert!(
         errors.contains("`test:r` makes 50 J a tick, more than the machine's buffer holds (10 J)"),
+        "{errors}"
+    );
+    let (errors, _) = block(
+        r#"{energy:{capacity:500,generate:20},slots:{input:1,output:1,fuel:1},burns:{stat:"fuel",heat_stat:"grade",slots:"fuel",power:100},recipes:"smelting"}"#,
+        r#"{tags:"smelting",inputs:[{item:"fixture:planks"}],outputs:[{item:"fixture:glass"}],time:1}"#,
+    );
+    assert!(
+        errors.contains("only fuel can supply its energy"),
         "{errors}"
     );
     // Fluids its tanks don't take.
@@ -444,6 +452,56 @@ fn recipe_machines_that_cant_run_are_errors() {
         errors.contains("`test:r` gives 3 unique items, more than the machine's output slots (2)"),
         "{errors}"
     );
+    for (input, output, side) in [(51, 1, "takes"), (1, 51, "gives")] {
+        let (errors, _) = block(
+            r#"{slots:{input:1,output:1},recipes:"mixing"}"#,
+            &format!(
+                r#"{{tags:"mixing",inputs:[{{item:"fixture:stone",when:{{ore:"none"}},count:{input}}}],outputs:[{{item:"fixture:glass",count:{output}}}],time:1}}"#
+            ),
+        );
+        assert!(
+            errors.contains(&format!("{side} items needing 2 slots")),
+            "{errors}"
+        );
+    }
+    let (errors, _) = block(
+        r#"{slots:{input:1,output:1},recipes:"mixing"}"#,
+        r#"{tags:"mixing",inputs:[{item:"fixture:glass",count:26},{item:"fixture:glass",count:26}],outputs:[{item:"fixture:planks"}],time:1}"#,
+    );
+    assert!(errors.contains("takes items needing 2 slots"), "{errors}");
+    let (errors, _) = block(
+        r#"{slots:{input:1,output:1,extra:{count:1,size:2}},recipes:{tags:"mixing",outputs:["output","extra"]}}"#,
+        r#"{tags:"mixing",inputs:[{item:"fixture:planks"}],outputs:[{item:"fixture:glass",count:52}],time:1}"#,
+    );
+    assert!(errors.contains("gives items needing 3 slots"), "{errors}");
+    let machine = r#"{slots:{input:1,output:1,a:{count:1,size:2},b:{count:1,size:2}},recipes:{tags:"mixing",inputs:["input","a"],outputs:["output","b"]}}"#;
+    let (errors, _) = block(
+        machine,
+        r#"{tags:"mixing",inputs:[{item:"fixture:glass",count:26},{item:"fixture:stone",count:26}],outputs:[{item:"fixture:log"}],time:1}"#,
+    );
+    assert!(errors.contains("large input slots"), "{errors}");
+    let (errors, _) = block(
+        machine,
+        r#"{tags:"mixing",inputs:[{item:"fixture:log"}],outputs:[{item:"fixture:glass",count:26},{item:"fixture:stone",count:26}],time:1}"#,
+    );
+    assert!(
+        errors.contains("fit in the machine's output slots"),
+        "{errors}"
+    );
+    for (slots, count) in [(1, 25), (1, 26), (2, 50), (2, 51)] {
+        let (errors, _) = block(
+            &format!(r#"{{slots:{{input:{slots},output:1}},recipes:"mixing"}}"#),
+            &format!(
+                r#"{{tags:"mixing",inputs:[{{item:"fixture:stone",when:{{ore:"none"}},count:{count}}},{{item:"fixture:stone",when:{{ore:"none",rock:"fixture:stone"}},count:{count}}}],outputs:[{{item:"fixture:log"}}],time:1}}"#
+            ),
+        );
+        assert_eq!(errors.is_empty(), count == 25 * slots, "{errors}");
+    }
+    let (errors, _) = block(
+        r#"{slots:{input:2,output:1},recipes:"mixing"}"#,
+        r#"{tags:"mixing",inputs:[{item:"fixture:stone",when:{ore:"none"},count:26},{item:"fixture:stone",when:{ore:"none",rock:"fixture:stone"},count:25},{item:"fixture:glass"}],outputs:[{item:"fixture:log"}],time:1}"#,
+    );
+    assert!(errors.contains("takes items needing 3 slots"), "{errors}");
     // More kinds of item, or of fluid, than slots or tanks to hold them
     // apart.
     let (errors, _) = block(
@@ -755,22 +813,99 @@ fn items_teach_hidden_recipes() {
     );
 }
 
-/// The base game's furnace smelts a lump of each metal's ore into its ingot.
+/// Only refining takes intact ore. In particular, crafting missing
+/// ingredients must never silently cut an ore block into plain stone.
+#[test]
+fn base_rocky_ore_is_split_by_hand_or_machine() {
+    let content = Content::load(crate::content::MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    for ore in [
+        "defaria:iron",
+        "defaria:copper",
+        "defaria:gold",
+        "defaria:echo",
+        "defaria:coal",
+    ] {
+        let mut blocks: Vec<_> = content
+            .materials
+            .values()
+            .filter(|rock| rock.tags.iter().any(|t| t == "rock"))
+            .map(|rock| {
+                item(
+                    &content,
+                    "defaria:stone",
+                    &[("rock", &rock.id), ("ore", ore)],
+                )
+            })
+            .collect();
+        blocks.sort();
+        let uses: Vec<_> = content
+            .recipes
+            .iter()
+            .filter(|r| {
+                r.inputs
+                    .iter()
+                    .any(|input| blocks.iter().any(|&block| input.takes(block)))
+            })
+            .collect();
+        assert_eq!(uses.len(), 2, "{ore}: {uses:?}");
+        let recipe = uses.iter().find(|r| r.has_tag(HAND)).unwrap();
+        let powered = uses.iter().find(|r| r.has_tag("separating")).unwrap();
+        assert_eq!(
+            powered.inputs,
+            [recipe.inputs[0].clone(), RecipeInput::Energy(1000)]
+        );
+        assert_eq!(powered.ticks, 2 * TICKS_PER_SECOND);
+        assert_eq!(powered.outputs, recipe.outputs);
+        assert_eq!(recipe.ticks, TICKS_PER_SECOND);
+        assert_eq!(
+            recipe.inputs,
+            [RecipeInput::Item {
+                items: blocks,
+                count: 1,
+                keep: false
+            }]
+        );
+        let output = if ore == "defaria:coal" {
+            ItemOutput {
+                max: 2,
+                ..ItemOutput::exactly(content.default_item("defaria:coal").unwrap(), 1)
+            }
+        } else {
+            ItemOutput::exactly(item(&content, "defaria:ore_lump", &[("metal", ore)]), 1)
+        };
+        assert_eq!(recipe.outputs, [RecipeOutput::Item(output)]);
+    }
+}
+
+/// Existing loose stacks and saved furnace jobs keep their ids.
 #[test]
 fn the_base_game_smelts_ore_into_ingots() {
     let content = Content::load(crate::content::MODS_DIR);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
-    for metal in ["defaria:copper", "defaria:gold", "defaria:iron"] {
+    for metal in [
+        "defaria:copper",
+        "defaria:gold",
+        "defaria:iron",
+        "defaria:echo",
+    ] {
         let recipe = content
             .recipe(&format!("defaria:smelt_ore_lump[metal={metal}]"))
             .unwrap();
-        let lump = |metal: &str| item(&content, "defaria:ore_lump", &[("metal", metal)]);
-        assert!(recipe.inputs[0].takes(lump(metal)));
-        assert!(!recipe.inputs[0].takes(lump(if metal == "defaria:iron" {
-            "defaria:gold"
-        } else {
-            "defaria:iron"
-        })));
+        let chunk = item(&content, "defaria:ore_lump", &[("metal", metal)]);
+        assert!(recipe.has_tag("smelting"));
+        assert_eq!(recipe.ticks, 12 * TICKS_PER_SECOND);
+        assert_eq!(
+            recipe.inputs,
+            [
+                RecipeInput::Item {
+                    items: vec![chunk],
+                    count: 1,
+                    keep: false
+                },
+                RecipeInput::Energy(6000),
+            ]
+        );
         assert_eq!(
             recipe.outputs,
             [RecipeOutput::Item(ItemOutput::exactly(
@@ -784,4 +919,71 @@ fn the_base_game_smelts_ore_into_ingots() {
             .recipe("defaria:smelt_ore_lump[metal=defaria:coal]")
             .is_none()
     );
+}
+
+/// Crushing is optional and only pays out on a full batch of one metal.
+/// A dust melt costs the same as melting an existing chunk.
+#[test]
+fn base_crusher_turns_four_matching_chunks_into_five_ingots_via_dust() {
+    let content = Content::load(crate::content::MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let runs = |machine: &str, recipe: &Recipe| {
+        let machine = content
+            .machine(content.default_state(machine).unwrap())
+            .unwrap();
+        recipe.runs_on(&machine.recipes.as_ref().unwrap().tags)
+    };
+    for metal in [
+        "defaria:copper",
+        "defaria:gold",
+        "defaria:iron",
+        "defaria:echo",
+    ] {
+        let recipe = |name: &str| {
+            content
+                .recipe(&format!("defaria:{name}[metal={metal}]"))
+                .unwrap()
+        };
+        let dust = item(&content, "defaria:metal_dust", &[("metal", metal)]);
+        let chunk = item(&content, "defaria:ore_lump", &[("metal", metal)]);
+        assert!(runs("defaria:separator", recipe("separate_ore")));
+        let crush = recipe("crush_chunks");
+        assert!(runs("defaria:crusher", crush));
+        assert_eq!(crush.ticks, 6 * TICKS_PER_SECOND);
+        assert_eq!(
+            crush.inputs,
+            [
+                RecipeInput::Item {
+                    items: vec![chunk],
+                    count: 4,
+                    keep: false
+                },
+                RecipeInput::Energy(3000),
+            ]
+        );
+        assert_eq!(
+            crush.outputs,
+            [RecipeOutput::Item(ItemOutput::exactly(dust, 5))]
+        );
+        let melt = recipe("smelt_dust");
+        assert_eq!(melt.min_heat, 1);
+        assert_eq!(melt.min_heat, recipe("smelt_ore_lump").min_heat);
+        for furnace in ["defaria:furnace", "defaria:electric_furnace"] {
+            assert!(runs(furnace, melt));
+            assert!(runs(furnace, recipe("smelt_ore_lump")));
+        }
+        assert_eq!(
+            melt.inputs,
+            [
+                RecipeInput::Item {
+                    items: vec![dust],
+                    count: 1,
+                    keep: false
+                },
+                RecipeInput::Energy(6000),
+            ]
+        );
+        assert_eq!(melt.ticks, 12 * TICKS_PER_SECOND);
+        assert_eq!(melt.outputs, recipe("smelt_ore_lump").outputs);
+    }
 }

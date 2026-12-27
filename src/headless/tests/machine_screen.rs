@@ -4,7 +4,12 @@
 use bevy::prelude::*;
 use defaria_client::machine_screen::*;
 use defaria_client::{
-    inventory_screen::{list::ListEntry, screen::INVENTORY_ROWS},
+    frame::LEFT_COLUMNS,
+    inventory_screen::{carried::ItemButton, crafting::KnownByServer, list::ListEntry},
+    machine_screen::{
+        makes::{MakesList, MakesRow},
+        moving::TakeButton,
+    },
     ui::{Bar, ItemSlot, Tooltip, UiTheme},
 };
 use defaria_core::{
@@ -35,7 +40,7 @@ use crate::headless::{Script, run_more, settle, test_game};
 const FURNACE: IVec3 = IVec3::new(64, 70, 89);
 
 /// A game with an unpowered electric furnace in front of the camera, the
-/// cursor locked, and 64 iron ore on the player as well as its stone.
+/// cursor locked, and 30 iron ore on the player as well as its stone.
 fn game() -> App {
     let mut app = test_game(Script::parse("camera 64.5 70.5 92.5 0 0\nwait 2").unwrap());
     settle(&mut app);
@@ -53,7 +58,7 @@ fn game() -> App {
     let server = crate::headless::server(&mut app);
     let mut players = server.query_filtered::<&mut Inventory, With<defaria_core::player::Player>>();
     let mut inventory = players.single_mut(server).unwrap();
-    assert!(inventory.add(&content, ItemStack::new(ore, 64)).is_none());
+    assert!(inventory.add(&content, ItemStack::new(ore, 30)).is_none());
     run_more(&mut app, "wait 2");
     app
 }
@@ -148,6 +153,25 @@ fn shift_click(at: Vec2) -> String {
     )
 }
 
+/// Right click on a damaged machine opens its screen, whatever's in hand:
+/// what it's made of does nothing to its damage.
+#[test]
+fn a_damaged_machines_screen_opens() {
+    let mut app = game();
+    run_more(&mut app, "hotbar 1 electric_furnace\nwait 2");
+    let server = crate::headless::server(&mut app);
+    server
+        .run_system_cached(|mut voxels: Voxels| voxels.set_damage(FURNACE, [500, 0]))
+        .unwrap();
+    run_more(&mut app, "wait 2");
+    open(&mut app);
+    let damage = app
+        .world_mut()
+        .run_system_cached(|voxels: Voxels| voxels.damage(FURNACE))
+        .unwrap();
+    assert_eq!(damage, [500, 0]);
+}
+
 /// Right click on a machine opens its screen and frees the cursor rather
 /// than placing the held block against it; E closes it (and doesn't open
 /// the inventory), and Shift with right click places as usual.
@@ -173,7 +197,7 @@ fn using_a_machine_opens_its_screen() {
     let mut tips = world.query_filtered::<&Tooltip, With<EnergyBar>>();
     assert_eq!(tips.single(world).unwrap().0, "Energy\n0 J of 10 kJ");
     let mut numbers = world.query_filtered::<&Text, With<EnergyText>>();
-    assert_eq!(numbers.single(world).unwrap().0, "0 J\nof 10 kJ");
+    assert_eq!(numbers.single(world).unwrap().0, "0 J of 10 kJ");
 
     run_more(&mut app, "hold KeyE 1\nwait 3");
     assert!(!is_open(&mut app));
@@ -214,7 +238,7 @@ fn clicks_move_items_between_the_player_and_the_machine() {
 
     let stone = ore(&app);
     let start = carried(&mut app, stone);
-    assert_eq!(start, 64);
+    assert_eq!(start, 30);
 
     let mine = entry_at(&mut app, stone);
     run_more(&mut app, &click("MouseLeft", mine));
@@ -259,17 +283,9 @@ fn dragging_onto_the_machine_moves_it_all() {
     let (from, to) = (entry_at(&mut app, stone), slot_at(&mut app, 0, 0));
     run_more(
         &mut app,
-        &format!(
-            "cursor {} {}\nwait 1\npress MouseLeft\nwait 1\ncursor {} {}\nwait 1\ncursor {} {}\nwait 1\nrelease MouseLeft\nwait 2",
-            from.x,
-            from.y,
-            (from.x + to.x) / 2.0,
-            (from.y + to.y) / 2.0,
-            to.x,
-            to.y
-        ),
+        &super::inventory_screen::drag("MouseLeft", from, to),
     );
-    assert_eq!(input(&app), Some(ItemStack::new(stone, 64)));
+    assert_eq!(input(&app), Some(ItemStack::new(stone, 30)));
     assert_eq!(carried(&mut app, stone), 0);
 }
 
@@ -309,17 +325,7 @@ fn dropping_on_a_group_puts_items_there() {
     let stone = stone(&app);
     let before = carried(&mut app, stone);
     assert!(before > 0);
-    let drag = |from: Vec2, to: Vec2| {
-        format!(
-            "cursor {} {}\nwait 1\npress MouseLeft\nwait 1\ncursor {} {}\nwait 1\ncursor {} {}\nwait 1\nrelease MouseLeft\nwait 2",
-            from.x,
-            from.y,
-            (from.x + to.x) / 2.0,
-            (from.y + to.y) / 2.0,
-            to.x,
-            to.y
-        )
-    };
+    let drag = |from, to| super::inventory_screen::drag("MouseLeft", from, to);
     let held = |app: &App| {
         let entity = crate::headless::server_world(app)
             .resource::<BlockEntities>()
@@ -389,7 +395,85 @@ fn the_screen_shows_progress_and_status() {
     let fraction = bars.single(world).unwrap().fraction;
     assert!(fraction > 0.0 && fraction < 1.0, "{fraction}");
     let mut lines = world.query_filtered::<&Text, With<StatusText>>();
-    assert!(lines.single(world).unwrap().0.ends_with('%'));
+    let line = &lines.single(world).unwrap().0;
+    assert!(line.contains(" of ") && line.ends_with(" s"), "{line}");
+}
+
+/// The list of what a machine makes: a click on what ore makes puts in the
+/// ore for one, Shift all of it, and it's marked while it's being made;
+/// the output's Take button takes it. What the furnace won't take is dim,
+/// and its Put buttons are off.
+#[test]
+fn a_row_of_what_it_makes_puts_in_what_it_takes() {
+    let mut app = game();
+    open(&mut app);
+    let (ore, stone) = (ore(&app), stone(&app));
+    let world = app.world_mut();
+    let mut rows = world.query::<(&MakesRow, &UiGlobalTransform)>();
+    let ready: Vec<_> = (rows.iter(world))
+        .filter(|(row, _)| row.recipes().any(|id| id.contains("iron")))
+        .map(|(row, at)| (row.clone(), at.translation))
+        .collect();
+    let (row, at) = ready.iter().find(|(row, _)| row.enough == 30).unwrap();
+    run_more(&mut app, &click("MouseLeft", *at));
+    assert_eq!(input(&app), Some(ItemStack::new(ore, 1)), "{row:?}");
+    run_more(&mut app, &shift_click(*at));
+    assert_eq!(input(&app), Some(ItemStack::new(ore, 30)));
+    assert_eq!(carried(&mut app, ore), 0);
+
+    let faded = |app: &mut App, item| {
+        let mut entries = app.world_mut().query::<(&ListEntry, &ItemSlot)>();
+        let mut entries = entries.iter(app.world());
+        entries
+            .find(|(entry, _)| entry.stack.item == item)
+            .map(|(_, slot)| slot.faded)
+    };
+    let planks = app
+        .world()
+        .resource::<Content>()
+        .default_item("fixture:planks")
+        .unwrap();
+    assert_eq!(faded(&mut app, planks), Some(true));
+    let content = app.world().resource::<Content>().clone();
+    let soil = content.item("fixture:soil").unwrap();
+    let sand = soil.state(&[("soil", "fixture:sand")]).unwrap();
+    assert_eq!(faded(&mut app, sand), Some(false), "it smelts to glass");
+    let put_off = |app: &mut App| {
+        let mut buttons = app
+            .world_mut()
+            .query_filtered::<Has<bevy::ui::InteractionDisabled>, With<ItemButton>>();
+        buttons.iter(app.world()).collect::<Vec<bool>>()
+    };
+    let at = entry_at(&mut app, planks);
+    run_more(&mut app, &click("MouseLeft", at));
+    assert_eq!(put_off(&mut app), [true, true]);
+    let at = entry_at(&mut app, stone);
+    run_more(&mut app, &click("MouseLeft", at));
+    assert!(input(&app).unwrap().item == ore, "nothing else went in");
+
+    // Something in the output, as if it had smelted.
+    let take = |app: &mut App| {
+        let world = app.world_mut();
+        let mut buttons = world.query_filtered::<(
+            &UiGlobalTransform,
+            Has<bevy::ui::InteractionDisabled>,
+        ), With<TakeButton>>();
+        let (at, off) = buttons.single(world).unwrap();
+        (at.translation, off)
+    };
+    assert!(take(&mut app).1, "nothing to take");
+    run_more(&mut app, "put 64 70 89 output 5 glass\nwait 3");
+    let (at, off) = take(&mut app);
+    assert!(!off);
+    let glass = app
+        .world()
+        .resource::<Content>()
+        .default_item("fixture:glass")
+        .unwrap();
+    let had = carried(&mut app, glass);
+    run_more(&mut app, &click("MouseLeft", at));
+    assert_eq!(carried(&mut app, glass), had + 5);
+    assert!(take(&mut app).1);
 }
 
 #[test]
@@ -398,21 +482,32 @@ fn numbers_for_people() {
         [0, 999, 1000, 4300, 10_000, 2_500_000].map(format_energy),
         ["0 J", "999 J", "1 kJ", "4.3 kJ", "10 kJ", "2.5 MJ"]
     );
-    assert_eq!(title_case("input"), "Input");
     let progress = |status, ticks| RecipeProgress {
         status,
         ticks,
         total: 80,
         ..default()
     };
-    assert_eq!(status_text(&progress(RecipeStatus::Running, 20)), "25%");
-    assert_eq!(status_text(&progress(RecipeStatus::Idle, 0)), "Idle");
     assert_eq!(
-        status_text(&progress(RecipeStatus::NoEnergy, 3)),
+        status_text(&progress(RecipeStatus::Running, 20), None),
+        "1 of 4 s"
+    );
+    assert_eq!(status_text(&progress(RecipeStatus::Idle, 0), None), "Idle");
+    let fire = defaria_core::machine::Burning {
+        left: 1,
+        total: 10,
+        ..default()
+    };
+    assert_eq!(
+        status_text(&progress(RecipeStatus::NoEnergy, 3), Some(&fire)),
+        "Heating up"
+    );
+    assert_eq!(
+        status_text(&progress(RecipeStatus::NoEnergy, 3), None),
         "Needs energy"
     );
     assert_eq!(
-        status_text(&progress(RecipeStatus::OutputFull, 80)),
+        status_text(&progress(RecipeStatus::OutputFull, 80), None),
         "Output full"
     );
 }
@@ -438,7 +533,7 @@ fn only_machines_with_something_to_handle_have_screens() {
 fn slot_groups_are_square_ish() {
     assert_eq!(
         [0, 1, 2, 4, 5, 6, 9, 10, 16, 17, 200].map(group_columns),
-        [1, 1, 2, 4, 3, 3, 3, 4, 4, 5, 9]
+        [1, 1, 2, 4, 3, 3, 3, 4, 4, 5, 8]
     );
 }
 
@@ -463,7 +558,8 @@ fn a_group_both_in_and_out_is_drawn_once() {
         pos: IVec3::ZERO,
         state,
     };
-    spawn_machine_screen(&mut world.commands(), &UiTheme::default(), &content, screen);
+    let theme = UiTheme::default();
+    spawn_machine_screen(&mut world.commands(), &theme, &content, screen, "E".into());
     world.flush();
     let mut slots: Vec<(usize, usize)> = world
         .query::<&MachineSlot>()
@@ -512,6 +608,20 @@ fn the_panel_stays_put_between_machines() {
     assert_eq!(tops[0], tops[2], "{tops:?}");
 }
 
+/// All that a machine burning fuel has is side by side, which leaves the most
+/// room for what it makes, whatever its Take button says.
+#[test]
+fn a_forges_parts_are_on_one_line() {
+    let mut app = game();
+    run_more(&mut app, "fill 64 70 89 64 70 89 forge\nwait 2");
+    open(&mut app);
+    let world = app.world_mut();
+    let mut slots = world.query_filtered::<(&MachineSlot, &UiGlobalTransform), With<ItemSlot>>();
+    let at: Vec<f32> = slots.iter(world).map(|(_, at)| at.translation.y).collect();
+    assert_eq!(at.len(), 3, "in, fuel and out");
+    assert!(at.iter().all(|y| *y == at[0]), "{at:?}");
+}
+
 /// A machine with three big slot groups, wider together than the window,
 /// wraps them onto more lines: the whole screen stays in the window.
 #[test]
@@ -539,7 +649,8 @@ fn wide_machines_wrap_to_fit_the_window() {
         .unwrap()
         .physical_width() as f32;
     let mut panels = world.query_filtered::<&ChildOf, With<MachinePanel>>();
-    let outer = panels.single(world).unwrap().parent();
+    let half = panels.single(world).unwrap().parent();
+    let outer = world.get::<ChildOf>(half).unwrap().parent();
     let (node, at) = world
         .query::<(&ComputedNode, &UiGlobalTransform)>()
         .get(world, outer)
@@ -557,21 +668,22 @@ fn wide_machines_wrap_to_fit_the_window() {
         .find(|(name, _)| name.as_str() == "Inventory list")
         .unwrap()
         .1
-        .size
-        .y;
-    let (theme, rows) = (UiTheme::default(), INVENTORY_ROWS as f32);
-    assert_eq!(list, rows * theme.slot_size + (rows - 1.0) * theme.slot_gap);
+        .size;
+    let (theme, columns) = (UiTheme::default(), LEFT_COLUMNS as f32);
+    let row = theme.slot_size + theme.slot_gap;
+    assert_eq!(list.x, columns * row - theme.slot_gap);
+    assert!(list.y > 6.0 * row, "{list}");
     // The machine's part scrolls, since its parts don't fit even wrapped.
-    let mut machine = world.query_filtered::<&ComputedNode, With<MachinePanel>>();
+    let mut machine = world.query_filtered::<&ComputedNode, With<MachineParts>>();
     let node = machine.single(world).unwrap();
     assert!(defaria_client::ui::scroll::max_scroll(node) > 0.0);
 }
 
-/// The fixture and a test mod with `big_crate`: 54 slots, six rows.
+/// The fixture and a test mod with `big_crate`: 120 slots, 15 rows of 8.
 fn big_crate_content() -> Content {
     test_content(&[(
         "blocks/big_crate.json5",
-        r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { items: 54 } } }"#,
+        r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { items: 120 } } }"#,
     )])
 }
 
@@ -595,7 +707,8 @@ fn a_big_slot_group_scrolls() {
     let mut panels =
         world.query_filtered::<(&ComputedNode, &UiGlobalTransform, &ChildOf), With<MachinePanel>>();
     let (node, at, parent) = panels.single(world).unwrap();
-    let (machine_top, parent) = (at.translation.y - node.size.y / 2.0, parent.parent());
+    let (machine_top, half) = (at.translation.y - node.size.y / 2.0, parent.parent());
+    let parent = world.get::<ChildOf>(half).unwrap().parent();
     let (outer, outer_at) = world
         .query::<(&ComputedNode, &UiGlobalTransform)>()
         .get(world, parent)
@@ -618,10 +731,10 @@ fn a_big_slot_group_scrolls() {
     let first = slot_at(&mut app, 0, 0);
     run_more(
         &mut app,
-        &format!("cursor {} {}\nwait 1\nscroll -10\nwait 3", first.x, first.y),
+        &format!("cursor {} {}\nwait 1\nscroll -20\nwait 3", first.x, first.y),
     );
-    let last = slot_at(&mut app, 0, 53);
-    assert!(last.y < first.y + 3.0 * 60.0, "{last} {first}");
+    let last = slot_at(&mut app, 0, 119);
+    assert!(last.y < first.y + 8.0 * 60.0, "{last} {first}");
     assert!(slot_at(&mut app, 0, 0).y < first.y);
 
     // The same height as a furnace's.
@@ -705,6 +818,74 @@ fn a_scripted_machine_is_used_rather_than_opened() {
     );
     assert!(!is_open(&mut app));
     assert_eq!(used(&mut app), Some(Value::Int(1)));
+}
+
+/// A machine's screen calls its parts what their `label`s say, and shows
+/// what its script says it's doing, as it changes.
+#[test]
+fn the_screen_shows_labels_and_what_the_script_says() {
+    use defaria_core::content::load::order;
+    use defaria_core::script::{ScriptRuntime, ScriptSettings, ScriptSources, Side};
+    use defaria_server::script::ScriptIndex;
+    let mods = || {
+        test_mods(&[
+            (
+                "blocks/box.json5",
+                r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, script: "box",
+                     machine: { slots: { items: { count: 1, label: "Offerings" } },
+                                tanks: { waste: { capacity: 1, label: "Dregs" } } } }"#,
+            ),
+            (
+                "scripts/box.luau",
+                "function on_tick(m)\n\tm:set_status(if m.slots.items:count() > 1 then nil elseif m.slots.items:count() > 0 then \"Pleased\" else \"Waiting\")\nend\n",
+            ),
+        ])
+    };
+    let content = Content::from_mods(mods());
+    assert!(content.errors.is_empty(), "{:?}", content.errors);
+    let mut app = test_game(Script::parse("camera 64.5 70.5 92.5 0 0\nwait 2").unwrap());
+    app.update();
+    let sources = ScriptSources::from_mods(&order(mods(), &mut Vec::new()));
+    let runtime = ScriptRuntime::new(Side::Server, sources, ScriptSettings::untimed());
+    let server = crate::headless::server(&mut app);
+    server.insert_resource(ScriptIndex::new(&content, &runtime));
+    server.insert_resource(runtime);
+    server.insert_resource(content.clone());
+    app.insert_resource(content);
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 60 66 84 68 74 92 air\n\
+         fill 64 70 89 64 70 89 test:box\n\
+         wait 2\n\
+         hold MouseLeft 1\n\
+         wait 1",
+    );
+    open(&mut app);
+    run_more(&mut app, "wait 10");
+    let texts = |app: &mut App| -> Vec<String> {
+        let mut texts = app.world_mut().query::<&Text>();
+        texts.iter(app.world()).map(|text| text.0.clone()).collect()
+    };
+    let shown = texts(&mut app);
+    for text in ["Offerings", "Dregs", "Waiting"] {
+        assert!(shown.iter().any(|shown| shown == text), "{text}: {shown:?}");
+    }
+    run_more(&mut app, "put 64 70 89 items 1 log\nwait 10");
+    let shown = texts(&mut app);
+    assert!(shown.iter().any(|shown| shown == "Pleased"), "{shown:?}");
+    // Its line is kept while it says nothing.
+    let line = |app: &mut App| {
+        let world = app.world_mut();
+        let mut lines =
+            world.query_filtered::<(&ComputedNode, &UiGlobalTransform), With<ScriptStatusText>>();
+        let (node, at) = lines.single(world).unwrap();
+        (node.size.y, at.translation.y)
+    };
+    let saying = line(&mut app);
+    run_more(&mut app, "put 64 70 89 items 1 log\nwait 10");
+    assert!(!texts(&mut app).iter().any(|shown| shown == "Pleased"));
+    assert_eq!(line(&mut app), saying);
 }
 
 /// The fixture and a test mod with a block whose item's script has
@@ -866,4 +1047,780 @@ fn a_double_click_opens_one_screen_that_stays_live() {
     let slots = views.single(app.world()).unwrap();
     let input = slots.group("input").unwrap().slots[0].clone();
     assert_eq!(input.map(|stack| stack.count), Some(3));
+}
+
+#[test]
+fn dragging_hotbar_to_machine_moves_carried_items() {
+    use super::inventory_screen::{drag, hotbar, hotbar_slot_at};
+    let mut app = game();
+    run_more(&mut app, "hotbar 1 stone[ore=fixture:iron]\nwait 3");
+    open(&mut app);
+    let item = ore(&app);
+    assert_eq!(hotbar(&mut app).0[0], Some(item));
+    let from = hotbar_slot_at(&mut app, 0);
+    let to = slot_at(&mut app, 0, 0);
+    run_more(&mut app, &drag("MouseLeft", from, to));
+    assert_eq!(
+        (hotbar(&mut app).0[0], carried(&mut app, item), input(&app)),
+        (Some(item), 0, Some(ItemStack::new(item, 30)))
+    );
+}
+
+/// Items a survival player collects by being near them, with a machine's
+/// screen open, go to the shortcut that's run out of them, which moves them
+/// on as it does any others. A new kind takes the free slot.
+#[test]
+fn a_shortcut_moves_items_collected_with_the_screen_open() {
+    use super::inventory_screen::{drag, hotbar, hotbar_slot_at};
+    use bevy::{ecs::system::RunSystemOnce, math::DVec3};
+    use defaria_core::content::PickupRules;
+    use defaria_server::dropped_item::drop_item;
+    let mut app = game();
+    // Standing on a floor, with the last slot free.
+    run_more(
+        &mut app,
+        "hotbar 9 none\nhotbar 1 stone[ore=fixture:iron]\n\
+         camera 64.5 70.95 92.5 0 0\nwait 2\nfill 60 68 84 68 68 94 stone\nwait 3\n\
+         hold KeyC 1\nwait 28",
+    );
+    let server = crate::headless::server(&mut app);
+    let mut content = server.resource_mut::<Content>();
+    let glass = content.default_item("fixture:glass").unwrap();
+    content.players.get_mut("fixture:human").unwrap().pickup = Some(PickupRules {
+        reach: 1.5,
+        delay: 1.0,
+    });
+    let collect = |app: &mut App, stack: ItemStack| {
+        crate::headless::server(app)
+            .run_system_once(move |mut commands: Commands| {
+                let at = DVec3::new(64.5, 69.0, 91.5);
+                drop_item(&mut commands, stack.clone(), at, DVec3::ZERO);
+            })
+            .unwrap();
+        run_more(app, "wait 5");
+    };
+    let item = ore(&app);
+    open(&mut app);
+    let mut bar = hotbar(&mut app);
+    assert_eq!((bar.0[0], bar.0[8]), (Some(item), None));
+    let quick = hotbar_slot_at(&mut app, 0);
+    let slot = slot_at(&mut app, 0, 0);
+    run_more(&mut app, &drag("MouseLeft", quick, slot));
+    assert_eq!(carried(&mut app, item), 0);
+
+    collect(&mut app, ItemStack::new(item, 5));
+    assert!(is_open(&mut app));
+    assert_eq!(carried(&mut app, item), 5);
+    assert_eq!(hotbar(&mut app), bar, "in the slot it had, and no other");
+    collect(&mut app, ItemStack::new(glass, 2));
+    let free = bar.0.iter().position(Option::is_none).unwrap();
+    bar.0[free] = Some(glass);
+    assert_eq!(hotbar(&mut app), bar);
+
+    // Half of the five, then everything back out onto the shortcut.
+    run_more(&mut app, &drag("MouseRight", quick, slot));
+    assert_eq!(input(&app), Some(ItemStack::new(item, 33)));
+    assert_eq!(carried(&mut app, item), 2);
+    run_more(&mut app, &drag("MouseLeft", slot, quick));
+    assert_eq!((input(&app), carried(&mut app, item)), (None, 35));
+    assert_eq!(hotbar(&mut app), bar);
+}
+
+/// The same transfer routes in both modes. Keep input and fuel separate
+/// so that starting a recipe can't consume any of the stacks we count.
+#[test]
+fn machine_drags_conserve_stacks_in_both_modes() {
+    use super::inventory_screen::{drag, hotbar, hotbar_slot_at};
+    use defaria_core::{game_mode::GameMode, player::Player};
+    let mut app = game();
+    let bar = hotbar(&mut app);
+    let sand = bar.0[3].unwrap();
+    let logs = bar.0[5].unwrap();
+    let plain = bar.0[0].unwrap();
+    let server = crate::headless::server(&mut app);
+    let content = server.resource::<Content>().clone();
+    let mut players = server.query_filtered::<&mut Inventory, With<Player>>();
+    let mut pack = players.single_mut(server).unwrap();
+    *pack = Inventory::new();
+    for item in [sand, logs, plain] {
+        pack.add(&content, ItemStack::new(item, 9));
+    }
+    // Put the feet above the floor before switching off flight.
+    run_more(
+        &mut app,
+        "camera 64.5 70.95 92.5 0 0\nwait 2\nfill 60 68 84 68 68 94 stone\nwait 3",
+    );
+    for mode in [GameMode::Creative, GameMode::Survival] {
+        if mode == GameMode::Survival {
+            run_more(&mut app, "hold KeyC 1\nwait 28");
+        }
+        let world = app.world_mut();
+        assert_eq!(
+            *world
+                .query_filtered::<&GameMode, With<LocalPlayer>>()
+                .single(world)
+                .unwrap(),
+            mode
+        );
+        for (block, name, shortcut, item) in [
+            ("forge", "input", 3, sand),
+            ("forge", "fuel", 5, logs),
+            ("crate", "items", 5, logs),
+        ] {
+            run_more(&mut app, &format!("fill 64 70 89 64 70 89 {block}\nwait 3"));
+            open(&mut app);
+            let content = app.world().resource::<Content>();
+            let group = content
+                .machine(content.default_state(&format!("fixture:{block}")).unwrap())
+                .unwrap()
+                .slot_group(name)
+                .unwrap();
+            let slot = slot_at(&mut app, group, 0);
+            let quick = hotbar_slot_at(&mut app, shortcut);
+            let check = |app: &mut App, held: u32| {
+                let world = crate::headless::server_world(app);
+                let entity = world.resource::<BlockEntities>().get(FURNACE).unwrap();
+                let slots = world.get::<Slots>(entity).unwrap();
+                let here = slots.0[group].slots[0].clone();
+                assert_eq!(
+                    here,
+                    (held > 0).then(|| ItemStack::new(item, held)),
+                    "{mode:?} {block} {name}"
+                );
+                assert_eq!(slots.total(), u64::from(held));
+                assert_eq!(carried(app, item), 9 - held);
+                assert_eq!(hotbar(app).0[shortcut], Some(item));
+            };
+            for from_bar in [true, false] {
+                for (button, moved) in [("MouseRight", 5), ("MouseLeft", 9)] {
+                    let from = if from_bar {
+                        quick
+                    } else {
+                        entry_at(&mut app, item)
+                    };
+                    run_more(&mut app, &drag(button, from, slot));
+                    check(&mut app, moved);
+                    // With no matching items left even creative can't create more.
+                    if moved == 9 {
+                        run_more(&mut app, &drag("MouseLeft", quick, slot));
+                        check(&mut app, 9);
+                    }
+                    let pack = entry_at(&mut app, plain);
+                    run_more(&mut app, &drag("MouseRight", slot, pack));
+                    check(&mut app, moved / 2);
+                    run_more(&mut app, &drag("MouseLeft", slot, quick));
+                    check(&mut app, 0);
+                }
+            }
+            if block == "forge" {
+                // Plain stone is neither smeltable nor fuel. Outputs are take-only.
+                let output = slot_at(&mut app, 2, 0);
+                for from in [hotbar_slot_at(&mut app, 0), entry_at(&mut app, plain)] {
+                    for target in [slot, output] {
+                        run_more(&mut app, &drag("MouseLeft", from, target));
+                        check(&mut app, 0);
+                        assert_eq!(carried(&mut app, plain), 9);
+                        assert_eq!(hotbar(&mut app).0[0], Some(plain));
+                    }
+                }
+            }
+            run_more(&mut app, "hold KeyE 1\nwait 3");
+        }
+    }
+}
+
+#[test]
+fn a_full_slot_leaves_the_rest_in_the_pack() {
+    use super::inventory_screen::{drag, hotbar, hotbar_slot_at};
+    let mut app = game();
+    let ore = ore(&app);
+    let start = carried(&mut app, ore);
+    let content = app.world().resource::<Content>();
+    let group = defaria_core::machine::SlotGroup {
+        size: defaria_core::machine::SLOT_SIZE,
+        ..default()
+    };
+    let size = group.slot_size(content, &ItemStack::one(ore));
+    run_more(
+        &mut app,
+        &format!(
+            "hotbar 1 stone[ore=fixture:iron]\nput 64 70 89 input {} stone[ore=fixture:iron]\nput 64 70 89 output 5 glass\nwait 3",
+            size - 1
+        ),
+    );
+    open(&mut app);
+    let slot = slot_at(&mut app, 0, 0);
+    let from = hotbar_slot_at(&mut app, 0);
+    let pack = entry_at(&mut app, ore);
+    for source in [from, pack, from] {
+        run_more(&mut app, &drag("MouseLeft", source, slot));
+        assert_eq!(carried(&mut app, ore), start - 1);
+        assert_eq!(input(&app), Some(ItemStack::new(ore, size)));
+        assert_eq!(hotbar(&mut app).0[0], Some(ore));
+    }
+    let output = slot_at(&mut app, 1, 0);
+    let glass = app
+        .world()
+        .resource::<Content>()
+        .default_item("fixture:glass")
+        .unwrap();
+    run_more(&mut app, &drag("MouseRight", output, pack));
+    assert_eq!(carried(&mut app, glass), 3);
+    run_more(&mut app, &drag("MouseLeft", output, from));
+    assert_eq!(hotbar(&mut app).0[0], Some(glass));
+    assert_eq!(carried(&mut app, glass), 5);
+    let server = crate::headless::server_world(&app);
+    let machine = server.resource::<BlockEntities>().get(FURNACE).unwrap();
+    let slots = server.get::<Slots>(machine).unwrap();
+    assert!(slots.group("output").unwrap().slots[0].is_none());
+}
+
+#[test]
+fn refused_and_stale_withdrawals_keep_the_shortcut() {
+    use super::inventory_screen::{drag, hotbar, hotbar_slot_at};
+    use defaria_client::net::ToServer;
+    use defaria_core::{
+        net::{Bind, ClientMessage, Transfer},
+        player::Player,
+    };
+    let mut app = game();
+    run_more(&mut app, "put 64 70 89 output 5 glass\nwait 3");
+    open(&mut app);
+    let before = hotbar(&mut app);
+    let output = slot_at(&mut app, 1, 0);
+    let shortcut = hotbar_slot_at(&mut app, 0);
+    let glass = app
+        .world()
+        .resource::<Content>()
+        .default_item("fixture:glass")
+        .unwrap();
+    // The client saw ore, but the machine now has glass there.
+    let stack = ItemStack::one(ore(&app));
+    app.world_mut()
+        .write_message(ToServer(ClientMessage::Transfer(Transfer::OutOfMachine {
+            group: 1,
+            index: 0,
+            stack,
+            bind: Some(Bind {
+                slot: 0,
+                saw: before.0[0],
+            }),
+        })));
+    run_more(&mut app, "wait 3");
+    assert_eq!(hotbar(&mut app), before);
+    assert_eq!(carried(&mut app, glass), 0);
+    let server = crate::headless::server(&mut app);
+    server
+        .query_filtered::<&mut Inventory, With<Player>>()
+        .single_mut(server)
+        .unwrap()
+        .max_weight = Some(0.0);
+    run_more(&mut app, &drag("MouseLeft", output, shortcut));
+    assert_eq!(hotbar(&mut app), before);
+    assert_eq!(carried(&mut app, glass), 0);
+    let server = crate::headless::server_world(&app);
+    let machine = server.resource::<BlockEntities>().get(FURNACE).unwrap();
+    let slots = server.get::<Slots>(machine).unwrap();
+    assert_eq!(
+        slots.group("output").unwrap().slots[0],
+        Some(ItemStack::new(glass, 5))
+    );
+}
+
+#[test]
+fn a_hotbar_transfer_uses_the_held_stack_with_its_data() {
+    use super::inventory_screen::{drag, hotbar, hotbar_slot_at};
+    let mut app = game();
+    run_more(
+        &mut app,
+        "fill 64 70 89 64 70 89 crate\ngive bucket 2\ngive bucket 3 water 0.5\nhotbar 1 bucket\nwait 3",
+    );
+    open(&mut app);
+    let bucket = hotbar(&mut app).0[0].unwrap();
+    let quick = hotbar_slot_at(&mut app, 0);
+    let to = slot_at(&mut app, 0, 0);
+    run_more(&mut app, &drag("MouseLeft", quick, to));
+    assert_eq!(carried(&mut app, bucket), 2);
+    let server = crate::headless::server_world(&app);
+    let machine = server.resource::<BlockEntities>().get(FURNACE).unwrap();
+    let slots = server.get::<Slots>(machine).unwrap();
+    let mut expected = ItemStack::new(bucket, 3);
+    expected.data = defaria_core::inventory::model::ItemData::holding("fixture:water", 500);
+    assert_eq!(slots.0[0].slots[0], Some(expected));
+}
+
+#[test]
+fn a_second_button_cannot_redirect_a_drag() {
+    use super::inventory_screen::{hotbar, hotbar_slot_at};
+    let mut app = game();
+    run_more(&mut app, "fill 64 70 89 64 70 89 crate\nwait 3");
+    open(&mut app);
+    let bar = hotbar(&mut app);
+    let sand = bar.0[3].unwrap();
+    let log = bar.0[5].unwrap();
+    let from = entry_at(&mut app, sand);
+    let over = hotbar_slot_at(&mut app, 5);
+    let to = slot_at(&mut app, 0, 0);
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 2\npress MouseLeft\nwait 1\ncursor {} {}\nwait 2\npress MouseRight\nwait 1\ncursor {} {}\nwait 2\npress MouseMiddle\nwait 1\nrelease MouseLeft\nwait 1\nrelease MouseRight\nrelease MouseMiddle\nwait 3",
+            from.x, from.y, over.x, over.y, to.x, to.y
+        ),
+    );
+    assert_eq!(carried(&mut app, log), 32);
+    assert_eq!(carried(&mut app, sand), 0);
+    let server = crate::headless::server_world(&app);
+    let machine = server.resource::<BlockEntities>().get(FURNACE).unwrap();
+    assert_eq!(
+        server.get::<Slots>(machine).unwrap().0[0].slots[0],
+        Some(ItemStack::new(sand, 32))
+    );
+}
+
+/// Network batching must not let a withdrawal undo a later shortcut edit.
+#[test]
+fn withdrawals_and_shortcut_edits_follow_inbox_order() {
+    use defaria_client::net::ToServer;
+    use defaria_core::{
+        hotbar::{HOTBAR_SLOTS, Hotbar, SlotEdit},
+        net::{Bind, ClientMessage, Transfer},
+        player::Player,
+    };
+    let mut app = game();
+    run_more(&mut app, "put 64 70 89 output 2 glass\nwait 3");
+    open(&mut app);
+    let glass = app
+        .world()
+        .resource::<Content>()
+        .default_item("fixture:glass")
+        .unwrap();
+    for (change, expected) in [(1, None), (2, Some(glass))] {
+        let mut slots = [None; HOTBAR_SLOTS];
+        // Clears what the client saw there: the glass, when that came first.
+        slots[0] = Some(SlotEdit {
+            saw: Some(glass),
+            item: None,
+        });
+        let mut messages = [
+            ClientMessage::Transfer(Transfer::OutOfMachine {
+                group: 1,
+                index: 0,
+                stack: ItemStack::one(glass),
+                bind: Some(Bind { slot: 0, saw: None }),
+            }),
+            ClientMessage::Hand {
+                slots,
+                active: None,
+                change,
+            },
+        ];
+        if change == 2 {
+            messages.reverse();
+        }
+        for message in messages {
+            app.world_mut().write_message(ToServer(message));
+        }
+        run_more(&mut app, "wait 3");
+        let server = crate::headless::server(&mut app);
+        let (bar, pack) = server
+            .query_filtered::<(&Hotbar, &Inventory), With<Player>>()
+            .single(server)
+            .unwrap();
+        assert_eq!(bar.0[0], expected);
+        assert_eq!(pack.count(glass), change);
+    }
+}
+
+#[test]
+fn a_fuel_fired_machine_shows_time_and_asks_for_fuel() {
+    let mut app = game();
+    run_more(
+        &mut app,
+        "fill 64 70 89 64 70 89 forge\nwait 3\nput 64 70 89 input 1 stone[ore=fixture:iron]\nwait 12",
+    );
+    open(&mut app);
+    let world = app.world_mut();
+    assert_eq!(world.query::<&EnergyBar>().iter(world).count(), 0);
+    assert_eq!(world.query::<&EnergyText>().iter(world).count(), 0);
+    assert_eq!(
+        world
+            .query_filtered::<&Text, With<StatusText>>()
+            .single(world)
+            .unwrap()
+            .0,
+        "Needs fuel"
+    );
+    run_more(&mut app, "put 64 70 89 fuel 1 log\nwait 20");
+    let world = app.world_mut();
+    let tip = world
+        .query_filtered::<&Tooltip, With<BurnBar>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(tip.0, "Burning\n15 s left");
+    assert_eq!(
+        world
+            .query_filtered::<&Text, With<BurnText>>()
+            .single(world)
+            .unwrap()
+            .0,
+        "15 s\nleft"
+    );
+}
+
+#[test]
+fn a_crate_explains_weight_and_count_limits_as_it_fills() {
+    let mut app = game();
+    run_more(
+        &mut app,
+        "fill 64 70 89 64 70 89 crate\nwait 4\nput 64 70 89 items 49 stone\nwait 3",
+    );
+    open(&mut app);
+    let tip = |app: &mut App, index: usize| {
+        let world = app.world_mut();
+        world
+            .query::<(&MachineSlot, &Tooltip)>()
+            .iter(world)
+            .find(|(at, _)| at.index == index)
+            .unwrap()
+            .1
+            .0
+            .clone()
+    };
+    assert!(tip(&mut app, 0).contains("Limit at 50 · weight limit 100"));
+    run_more(
+        &mut app,
+        "put 64 70 89 items 1 stone\nput 64 70 89 items 100 log\nwait 5",
+    );
+    assert!(tip(&mut app, 0).contains("Full at 50 · weight limit 100"));
+    assert!(tip(&mut app, 1).ends_with("Full at 100"));
+}
+
+/// Items arriving between pressing on one of the player's entries and
+/// letting go move the entries along: nothing goes in the machine, rather
+/// than the wrong kind.
+#[test]
+fn a_click_on_an_entry_that_changed_kind_puts_nothing_in() {
+    let mut app = game();
+    run_more(&mut app, "fill 64 70 89 64 70 89 crate\nwait 3");
+    open(&mut app);
+    let content = app.world().resource::<Content>();
+    let soil = content.item("fixture:soil").unwrap();
+    let sand = soil.state(&[("soil", "fixture:sand")]).unwrap();
+    let gravel = soil.state(&[("soil", "fixture:gravel")]).unwrap();
+    let at = entry_at(&mut app, sand);
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 1\npress MouseLeft\nwait 1\ngive soil[soil=fixture:gravel] 5\nwait 3",
+            at.x, at.y
+        ),
+    );
+    assert_eq!(entry_at(&mut app, gravel), at, "not where the sand was");
+    run_more(&mut app, "release MouseLeft\nwait 3");
+    let machine = crate::headless::server_world(&app)
+        .resource::<BlockEntities>()
+        .get(FURNACE)
+        .unwrap();
+    let slots = crate::headless::server_world(&app)
+        .get::<Slots>(machine)
+        .unwrap();
+    assert!(slots.0[0].slots.iter().all(Option::is_none), "{slots:?}");
+}
+
+/// The server gives a slot to a new kind just as the player drags a
+/// machine's output there: the output gets the slot, and the new kind the
+/// first free one. What the player saw in the slot just goes.
+#[test]
+fn a_new_kind_moves_over_for_an_output_dragged_to_its_slot() {
+    use super::inventory_screen::{hotbar, hotbar_slot_at};
+    use defaria_core::{hotbar::Hotbar, player::Player};
+    let mut app = game();
+    run_more(
+        &mut app,
+        "put 64 70 89 output 5 glass\nhotbar 3 none\nhotbar 8 none\nwait 3",
+    );
+    open(&mut app);
+    let content = app.world().resource::<Content>();
+    let glass = content.default_item("fixture:glass").unwrap();
+    let axe = content.default_item("fixture:axe").unwrap();
+    let from = slot_at(&mut app, 1, 0);
+    let mut expected = hotbar(&mut app);
+    // A slot free on both sides at first, then one that holds the axe on
+    // both.
+    for (slot, crossed) in [(2, true), (7, false)] {
+        let to = hotbar_slot_at(&mut app, slot);
+        run_more(
+            &mut app,
+            &format!(
+                "cursor {} {}\nwait 1\npress MouseRight\nwait 1\ncursor {} {}\nwait 1\ncursor {} {}\nwait 1",
+                from.x,
+                from.y,
+                (from.x + to.x) / 2.0,
+                (from.y + to.y) / 2.0,
+                to.x,
+                to.y
+            ),
+        );
+        if crossed {
+            let server = crate::headless::server(&mut app);
+            let mut bars = server.query_filtered::<&mut Hotbar, With<Player>>();
+            bars.single_mut(server).unwrap().0[slot] = Some(axe);
+        }
+        run_more(&mut app, "release MouseRight\nwait 3");
+        expected.assign(slot, Some(glass));
+        if crossed {
+            expected.assign(7, Some(axe));
+        }
+        assert_eq!(hotbar(&mut app), expected);
+    }
+}
+
+/// Where each of the machine's parts is, and the list of what it makes.
+fn layout(app: &mut App) -> Vec<Rect> {
+    let world = app.world_mut();
+    let mut parts = world.query_filtered::<&Children, With<MachineParts>>();
+    let mut shown = parts.single(world).unwrap().to_vec();
+    let mut list = world.query_filtered::<Entity, With<MakesList>>();
+    shown.push(list.single(world).unwrap());
+    shown.into_iter().map(|part| rect(world, part)).collect()
+}
+
+fn rect(world: &World, entity: Entity) -> Rect {
+    let at = world.get::<UiGlobalTransform>(entity).unwrap().translation;
+    Rect::from_center_size(at, world.get::<ComputedNode>(entity).unwrap().size)
+}
+
+/// What the machine in front of the camera has made, and is making.
+fn output(app: &App) -> (u32, Option<String>) {
+    let world = crate::headless::server_world(app);
+    let entity = world.resource::<BlockEntities>().get(FURNACE).unwrap();
+    let slots = world.get::<Slots>(entity).unwrap();
+    let made = slots.group("output").unwrap().slots[0].as_ref();
+    let progress = world.get::<RecipeProgress>(entity).unwrap();
+    (made.map_or(0, |stack| stack.count), progress.recipe.clone())
+}
+
+/// What the machine says of itself fits the room it has.
+fn assert_words_fit(app: &mut App) {
+    let world = app.world_mut();
+    let mut words = world
+        .query_filtered::<(&Text, &ComputedNode, &ChildOf), Or<(With<StatusText>, With<BurnText>)>>(
+        );
+    for (text, node, parent) in words.iter(world) {
+        let room = world.get::<ComputedNode>(parent.parent()).unwrap().size;
+        let size = node.size;
+        assert!(size.y <= room.y + 1.0, "{:?}: {size} in {room}", text.0);
+    }
+}
+
+/// Nothing the machine says of itself moves anything on its screen: from no
+/// fuel, through its fire going out halfway and being lit again, to the
+/// last of what it makes.
+#[test]
+fn the_list_keeps_its_height_through_a_smelt() {
+    let mut app = game();
+    run_more(&mut app, "fill 64 70 89 64 70 89 forge\nwait 3");
+    open(&mut app);
+    let before = layout(&mut app);
+    let mut said = std::collections::BTreeSet::new();
+    let mut last = Vec::new();
+    for (step, samples) in [
+        ("wait 1", 5),
+        ("put 64 70 89 input 3 stone[ore=fixture:iron]\nwait 1", 5),
+        ("put 64 70 89 fuel 1 log\nwait 1", 200),
+        ("put 64 70 89 fuel 2 log\nwait 1", 200),
+    ] {
+        // One log isn't enough for them all: the fire went out halfway.
+        if step.contains("fuel 2") {
+            assert_eq!(last, ["Needs fuel", "Out"]);
+            assert!(output(&app).0 < 3);
+        }
+        run_more(&mut app, step);
+        for _ in 0..samples {
+            run_more(&mut app, "wait 6");
+            let world = app.world_mut();
+            let mut status = world.query_filtered::<&Text, With<StatusText>>();
+            let mut burning = world.query_filtered::<&Text, With<BurnText>>();
+            last = vec![
+                status.single(world).unwrap().0.clone(),
+                burning.single(world).unwrap().0.clone(),
+            ];
+            assert_eq!(layout(&mut app), before, "saying {last:?}");
+            assert_words_fit(&mut app);
+            said.extend(last.clone());
+        }
+    }
+    // It went through all of it.
+    assert!(said.iter().any(|text| text.contains(" of ")), "{said:?}");
+    for words in ["Idle", "1 s\nleft"] {
+        assert!(said.contains(words), "{words} isn't in {said:?}");
+    }
+    assert_eq!(output(&app).0, 3);
+}
+
+/// The list scrolls to what the machine's making as it starts on it, and
+/// as the screen opens on one that's at work, and then leaves the player to
+/// scroll, through the next of the same.
+#[test]
+fn the_list_scrolls_to_what_is_being_made() {
+    let mut app = game();
+    // Room for one or so of its rows, from when it's spawned.
+    app.world_mut()
+        .add_observer(|list: On<Add<MakesList>>, mut nodes: Query<&mut Node>| {
+            nodes.get_mut(list.entity).unwrap().max_height = px(60);
+        });
+    run_more(&mut app, "fill 64 70 89 64 70 89 forge\nwait 3");
+    open(&mut app);
+    // The list, and its row of `recipe`, or else its last.
+    let find = |app: &mut App, recipe: Option<&String>| -> (String, Rect, Rect) {
+        let world = app.world_mut();
+        let mut lists = world.query_filtered::<(Entity, &Children), With<MakesList>>();
+        let (list, rows) = lists.single(world).unwrap();
+        let is_it = |row: &Entity| {
+            let row = world.get::<MakesRow>(*row).unwrap();
+            recipe.is_none_or(|recipe| row.recipes().any(|id| id == recipe))
+        };
+        let row = rows.iter().rev().find(is_it).unwrap();
+        let recipe = world.get::<MakesRow>(row).unwrap().ways[0][0].clone();
+        (recipe, rect(world, list), rect(world, row))
+    };
+    let shows = |(_, list, row): &(String, Rect, Rect)| {
+        row.min.y >= list.min.y - 1.0 && row.max.y <= list.max.y + 1.0
+    };
+    let last = find(&mut app, None);
+    assert!(!shows(&last), "it's below what shows at first");
+    let recipe = last.0;
+    let content = app.world().resource::<Content>().clone();
+    let (item, count) = (content.recipe(&recipe).unwrap().inputs.iter())
+        .find_map(|input| match input {
+            defaria_core::content::RecipeInput::Item { items, count, .. } => {
+                Some((items[0], *count))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let item = content.saved_item_name(item).unwrap();
+    let two = count * 2;
+    run_more(
+        &mut app,
+        &format!("put 64 70 89 fuel 9 log\nput 64 70 89 input {two} {item}\nwait 10"),
+    );
+    let now = find(&mut app, Some(&recipe));
+    assert!(shows(&now), "{now:?}");
+    let at = now.1.center();
+    run_more(
+        &mut app,
+        &format!("cursor {} {}\nscroll 30\nwait 10", at.x, at.y),
+    );
+    assert!(!shows(&find(&mut app, Some(&recipe))), "scrolled away");
+    // Nor does something arriving that there's enough for now move it, or
+    // the rows, not even when the list is filled again.
+    let order = |app: &mut App| -> Vec<Vec<Vec<String>>> {
+        let world = app.world_mut();
+        let mut lists = world.query_filtered::<&Children, With<MakesList>>();
+        let rows = lists.single(world).unwrap().iter();
+        rows.map(|row| world.get::<MakesRow>(row).unwrap().ways.clone())
+            .collect()
+    };
+    let before = order(&mut app);
+    assert!(before.len() > 1);
+    run_more(&mut app, &format!("give {item} {two}\nwait 5"));
+    let enough = |app: &mut App| {
+        let mut rows = app.world_mut().query::<&MakesRow>();
+        let row = (rows.iter(app.world())).find(|row| row.recipes().any(|id| *id == recipe));
+        row.unwrap().enough
+    };
+    assert!(enough(&mut app) > 0);
+    for refilled in [false, true] {
+        if refilled {
+            app.world_mut()
+                .resource_mut::<KnownByServer>()
+                .set_changed();
+            run_more(&mut app, "wait 5");
+        }
+        assert_eq!(order(&mut app), before, "refilled: {refilled}");
+        assert!(!shows(&find(&mut app, Some(&recipe))), "still there");
+    }
+    // The next of the same leaves it there.
+    for _ in 0..200 {
+        if output(&app).0 > 0 {
+            break;
+        }
+        run_more(&mut app, "wait 6");
+    }
+    assert!(output(&app).0 > 0, "the first was never done");
+    run_more(&mut app, "wait 10");
+    assert_eq!(output(&app).1.as_ref(), Some(&recipe), "on the next");
+    assert!(
+        !shows(&find(&mut app, Some(&recipe))),
+        "still scrolled away"
+    );
+    // Opened again, it's shown.
+    run_more(&mut app, "hold KeyE 1\nwait 3");
+    assert!(!is_open(&mut app));
+    open(&mut app);
+    let again = find(&mut app, Some(&recipe));
+    assert!(shows(&again), "{again:?}");
+}
+
+/// With two ways to make a thing, a click puts in more of what's in the
+/// machine, and the row says so.
+#[test]
+fn a_row_goes_on_with_what_is_in_the_machine() {
+    let content = test_content(&[
+        (
+            "blocks/kiln.json5",
+            r#"{ name: "Kiln", model: "fixture:cube", textures: { all: "fixture:glass" },
+                 machine: { slots: { input: 1, output: 1 }, recipes: "testing" } }"#,
+        ),
+        (
+            "recipes/a.json5",
+            r#"{ tags: "testing", inputs: [{ item: "fixture:stone" }],
+                 outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+        ),
+        (
+            "recipes/b.json5",
+            r#"{ tags: "testing", inputs: [{ item: "fixture:lamp", count: 2 }],
+                 outputs: [{ item: "fixture:glass", count: 3 }], time: 1 }"#,
+        ),
+    ]);
+    let lamp = content.default_item("fixture:lamp").unwrap();
+    let mut app = test_game(Script::parse("camera 64.5 70.5 92.5 0 0\nwait 2").unwrap());
+    app.insert_resource(content);
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 60 66 84 68 74 92 air\n\
+         fill 64 70 89 64 70 89 test:kiln\n\
+         wait 2\n\
+         hold MouseLeft 1\n\
+         wait 1",
+    );
+    open(&mut app);
+    let row = |app: &mut App| {
+        let world = app.world_mut();
+        let mut rows = world.query::<(&MakesRow, &Tooltip, &UiGlobalTransform)>();
+        let (row, tip, at) = rows.single(world).unwrap();
+        assert_eq!(row.ways.len(), 2);
+        (tip.0.clone(), at.translation)
+    };
+    let stone = stone(&app);
+    let (lamps, stones) = (carried(&mut app, lamp), carried(&mut app, stone));
+    assert!(stones > lamps / 2, "{stones} and {lamps}");
+    let gives_three = |app: &mut App| {
+        let mut texts = app.world_mut().query::<&Text>();
+        texts.iter(app.world()).any(|text| text.0 == "3 Glass")
+    };
+    let (tip, _) = row(&mut app);
+    assert!(tip.contains("Stone"), "what there's most of: {tip}");
+    assert!(!gives_three(&mut app));
+    // Enough for one, and one that's left in the slot after.
+    run_more(&mut app, "put 64 70 89 input 3 lamp\nwait 5");
+    let (tip, at) = row(&mut app);
+    assert!(tip.contains("Lamp"), "{tip}");
+    assert!(gives_three(&mut app), "how many this way gives");
+    run_more(&mut app, &click("MouseLeft", at));
+    assert_eq!(carried(&mut app, lamp), lamps - 2);
+    assert_eq!(carried(&mut app, stone), stones);
 }

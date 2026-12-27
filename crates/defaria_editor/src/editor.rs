@@ -5,7 +5,10 @@
 use std::{collections::BTreeMap, fs};
 
 use bevy::prelude::Resource;
-use defaria_core::content::{DefKind, check_name, load::MANIFEST, manifest_schema};
+use defaria_core::{
+    content::{DefKind, check_name, load::MANIFEST, manifest_schema},
+    script::hook,
+};
 use schemars::Schema;
 
 use crate::{
@@ -15,6 +18,28 @@ use crate::{
     value::{Json, Step},
     write,
 };
+
+fn create_new(path: &std::path::Path, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
+    use std::io::Write;
+    fs::File::create_new(path)?.write_all(contents.as_ref())
+}
+
+fn verify_source(project: &Project, file: &FileRef, source: &str) -> Result<(), String> {
+    let disk = fs::read(project.path_of(file)).map_err(|e| format!("{file}: {e}"))?;
+    if disk != source.as_bytes() {
+        return Err(format!(
+            "{file} changed on disk during rename. Check it and try again."
+        ));
+    }
+    Ok(())
+}
+
+/// Create the new name exclusively. A file created while references
+/// were being collected must never be replaced by a rename.
+fn move_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    fs::hard_link(from, to)?;
+    fs::remove_file(from)
+}
 
 /// Edits closer together than this, in seconds, undo as one (typing a
 /// word, dragging a number).
@@ -28,28 +53,81 @@ pub struct Document {
     pub disk_text: String,
     /// What it holds, or why it doesn't read.
     pub value: Result<Json, String>,
-    /// What it held when last read or saved.
-    pub saved: Option<Json>,
-    /// Text typed in the JSON5 tab that doesn't read (yet): kept, and
-    /// checked, in place of `value` until it reads or is thrown away.
-    pub draft: Option<String>,
-    /// A draft undo threw away, which redo brings back.
-    undone_draft: Option<String>,
-    undo: Vec<Json>,
-    redo: Vec<Json>,
-    /// When it was last edited, to group edits for undo.
+    current: Snapshot,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
     last_edit: Option<f64>,
+}
+
+/// Keep the exact source at each step. An incomplete draft sits over the
+/// last parsed version so undo can always get back to it.
+#[derive(Debug, Clone, PartialEq)]
+struct Snapshot {
+    source: String,
+    draft: Option<String>,
+    // Drafts in history can only be patched once their syntax is valid.
+    pending: Vec<PendingRename>,
+}
+
+/// An incomplete draft may add or move references. Remember which names
+/// resolved to the target, then find their paths when the draft parses.
+#[derive(Debug, Clone, PartialEq)]
+struct PendingRename {
+    names: Vec<(crate::refs::RefKind, String)>,
+    namespace: String,
+    new_name: String,
+}
+
+impl PendingRename {
+    fn apply(
+        &self,
+        file: &FileRef,
+        schema: &Schema,
+        value: &mut Json,
+        history: bool,
+    ) -> Result<(), String> {
+        let found = crate::refs::uses_in(file, Node::root(schema.as_value()), value);
+        for reference in found.iter().rev() {
+            if !self
+                .names
+                .iter()
+                .any(|(kind, name)| *kind == reference.kind && name == reference.name())
+            {
+                continue;
+            }
+            let next = reference.renamed(&self.new_name, &self.namespace);
+            if reference.key {
+                // In history the renamed key replaces a key already there.
+                // Never remove a key the user just typed into a draft.
+                if let Err(error) = value.rename(&reference.path, &next) {
+                    if !history {
+                        return Err(error);
+                    }
+                    let mut taken = reference.path.clone();
+                    if let Some(Step::Key(last)) = taken.last_mut() {
+                        *last = next.clone();
+                    }
+                    value.remove(&taken);
+                    value.rename(&reference.path, &next)?;
+                }
+            } else {
+                value.set(&reference.path, Json::String(next))?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Document {
     fn read(file: FileRef, text: String) -> Document {
-        let value = Json::parse(&text);
         Document {
             file,
-            saved: value.as_ref().ok().cloned(),
-            value,
-            draft: None,
-            undone_draft: None,
+            value: Json::parse(&text),
+            current: Snapshot {
+                source: text.clone(),
+                draft: None,
+                pending: vec![],
+            },
             disk_text: text,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -57,71 +135,136 @@ impl Document {
         }
     }
 
-    /// Whether it has changes that aren't saved.
     pub fn dirty(&self) -> bool {
-        self.draft.is_some() || self.value.as_ref().ok() != self.saved.as_ref()
+        self.current.draft.is_some() || self.current.source != self.disk_text
     }
 
-    /// Whether the file on disk has comments, which saving drops.
-    pub fn has_comments(&self) -> bool {
-        self.disk_text.contains("//") || self.disk_text.contains("/*")
+    pub fn has_draft(&self) -> bool {
+        self.current.draft.is_some()
     }
 
     pub fn can_undo(&self) -> bool {
-        self.draft.is_some() || !self.undo.is_empty()
+        !self.undo.is_empty()
     }
-
     pub fn can_redo(&self) -> bool {
-        self.draft.is_none() && (!self.redo.is_empty() || self.undone_draft.is_some())
+        !self.redo.is_empty()
     }
 
-    /// Keeps `text`, typed in the JSON5 tab, as its draft.
-    pub fn set_draft(&mut self, text: String) {
-        self.draft = Some(text);
-        self.undone_draft = None;
-    }
-
-    /// Throws away the changes and reads the file as it is on disk, as a
-    /// step undo can take back when what it threw away read.
-    pub fn revert(&mut self) {
-        self.draft = None;
-        self.undone_draft = None;
-        let read = Json::parse(&self.disk_text);
-        match (&self.value, &read) {
-            (Ok(value), Ok(disk)) if value != disk => {
-                self.undo.push(value.clone());
-                self.redo.clear();
-            }
-            (_, Err(_)) => {
-                self.undo.clear();
-                self.redo.clear();
-            }
-            _ => {}
+    fn record(&mut self, next: Snapshot, now: Option<f64>) {
+        if next == self.current {
+            return;
         }
-        self.saved = read.as_ref().ok().cloned();
-        self.value = read;
-        self.last_edit = None;
-    }
-
-    /// Records that its value changed from `before`, at `now` (seconds):
-    /// a new undo step, unless it's close enough to the last edit to be
-    /// part of it.
-    pub fn changed_from(&mut self, before: Json, now: f64) {
-        let grouped = self.last_edit.is_some_and(|last| now - last < UNDO_GROUP);
+        let grouped = self
+            .last_edit
+            .zip(now)
+            .is_some_and(|(last, now)| now - last < UNDO_GROUP);
+        let previous = std::mem::replace(&mut self.current, next);
         if !grouped {
-            self.undo.push(before);
+            self.undo.push(previous);
         }
         self.redo.clear();
-        self.undone_draft = None;
-        self.last_edit = Some(now);
+        self.last_edit = now;
     }
 
-    /// Changes its value with `edit`, as one undo step of its own.
-    pub fn edit(
+    pub fn type_json(&mut self, text: String, now: f64) {
+        match Json::parse(&text) {
+            Ok(mut value) => {
+                let mut text = text;
+                if !self.current.pending.is_empty()
+                    && let Some(schema) = Editor::schema_of(&self.file)
+                {
+                    let before = value.clone();
+                    let renamed = self.current.pending.iter().try_for_each(|rename| {
+                        rename.apply(&self.file, &schema, &mut value, false)
+                    });
+                    match renamed.and_then(|()| write::patch(&text, &before, &value, None)) {
+                        Ok(patched) => text = patched,
+                        Err(_) => {
+                            self.current.draft = Some(text);
+                            self.redo.clear();
+                            return;
+                        }
+                    }
+                }
+                self.value = Ok(value);
+                if self.has_draft() {
+                    // Completing a draft is a single edit from the last good text.
+                    self.current.draft = None;
+                    self.current.pending.clear();
+                    self.undo.pop();
+                    self.redo.clear();
+                }
+                self.record(
+                    Snapshot {
+                        source: text,
+                        draft: None,
+                        pending: vec![],
+                    },
+                    Some(now),
+                );
+            }
+            Err(_) => {
+                if self.has_draft() {
+                    self.current.draft = Some(text);
+                    self.redo.clear();
+                } else {
+                    self.record(
+                        Snapshot {
+                            source: self.current.source.clone(),
+                            draft: Some(text),
+                            pending: vec![],
+                        },
+                        None,
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn revert(&mut self) {
+        self.value = Json::parse(&self.disk_text);
+        self.record(
+            Snapshot {
+                source: self.disk_text.clone(),
+                draft: None,
+                pending: vec![],
+            },
+            None,
+        );
+    }
+
+    pub fn changed_from(
         &mut self,
+        before: Json,
+        now: Option<f64>,
+        row: Option<&write::RowEdit>,
+    ) -> Result<(), String> {
+        let value = self.value.as_ref().map_err(Clone::clone)?;
+        match write::patch(&self.current.source, &before, value, row) {
+            Ok(source) => {
+                self.record(
+                    Snapshot {
+                        source,
+                        draft: None,
+                        pending: vec![],
+                    },
+                    now,
+                );
+                Ok(())
+            }
+            Err(error) => {
+                self.value = Ok(before);
+                Err(error)
+            }
+        }
+    }
+
+    fn edit(
+        &mut self,
+        row: Option<&write::RowEdit>,
         edit: impl FnOnce(&mut Json) -> Result<(), String>,
     ) -> Result<(), String> {
-        if self.draft.is_some() {
+        if self.has_draft() {
             return Err(format!(
                 "{} doesn't read: fix it or revert it first",
                 self.file
@@ -129,66 +272,40 @@ impl Document {
         }
         let value = self.value.as_mut().map_err(|error| error.clone())?;
         let before = value.clone();
-        edit(value)?;
-        if *value != before {
-            self.undo.push(before);
-            self.redo.clear();
-            self.undone_draft = None;
-            self.last_edit = None;
+        if let Err(error) = edit(value) {
+            *value = before;
+            return Err(error);
         }
-        Ok(())
+        self.changed_from(before, None, row)
     }
 
     pub fn undo(&mut self) -> bool {
-        // A draft is the latest change: undoing throws it away, for redo
-        // to bring back.
-        if let Some(draft) = self.draft.take() {
-            self.undone_draft = Some(draft);
-            return true;
-        }
-        if self.undo.is_empty() || self.value.is_err() {
-            return false;
-        }
-        self.undone_draft = None;
-        let (Some(previous), Ok(value)) = (self.undo.pop(), self.value.as_mut()) else {
+        let Some(previous) = self.undo.pop() else {
             return false;
         };
-        self.redo.push(std::mem::replace(value, previous));
+        self.redo
+            .push(std::mem::replace(&mut self.current, previous));
+        self.value = Json::parse(&self.current.source);
         self.last_edit = None;
         true
     }
 
     pub fn redo(&mut self) -> bool {
-        if self.draft.is_some() {
-            return false;
-        }
-        if self.redo.is_empty()
-            && let Some(draft) = self.undone_draft.take()
-        {
-            self.draft = Some(draft);
-            return true;
-        }
-        if self.value.is_err() {
-            return false;
-        }
-        let (Some(next), Ok(value)) = (self.redo.pop(), self.value.as_mut()) else {
+        let Some(next) = self.redo.pop() else {
             return false;
         };
-        self.undo.push(std::mem::replace(value, next));
+        self.undo.push(std::mem::replace(&mut self.current, next));
+        self.value = Json::parse(&self.current.source);
         self.last_edit = None;
         true
     }
 
-    /// Its text as it would be saved: the draft if there is one, or the
-    /// text on disk if it doesn't read.
     pub fn text(&self) -> String {
-        if let Some(draft) = &self.draft {
-            return draft.clone();
-        }
-        match &self.value {
-            Ok(value) => write::to_json5(value),
-            Err(_) => self.disk_text.clone(),
-        }
+        self.current
+            .draft
+            .as_ref()
+            .unwrap_or(&self.current.source)
+            .clone()
     }
 }
 
@@ -268,13 +385,18 @@ impl ScriptDoc {
 
 /// What a new script starts as: an empty hook to fill in.
 pub fn script_template(name: &str) -> String {
+    // Two to a line.
+    let main: String = (hook::MAIN.chunks(2))
+        .map(|hooks| format!("--   {}\n", hooks.join(", ")))
+        .collect();
     format!(
-        "-- {name}: the hooks of the blocks and items whose `script` names it.\n\
+        "-- {name}: the hooks of the blocks, items and trees whose `script` names it.\n\
          -- Blocks have on_use, on_placed, on_broken, on_neighbour_changed,\n\
-         -- on_random_tick and on_scheduled; items on_use. A mod's main\n\
-         -- script (`main` in mod.json5) has the mod-wide hooks instead:\n\
-         -- on_player_joined, on_chat, on_block_mined and the like. See\n\
-         -- docs/scripting.md.\n\
+         -- on_random_tick and on_scheduled; items on_use; trees on_fell, and\n\
+         -- a tree's form on_shape. A mod's main script (`main` in\n\
+         -- mod.json5) has the mod-wide hooks instead:\n\
+         {main}\
+         -- See docs/scripting.md.\n\
          \n\
          -- A player used it: right click on it, or with it in hand.\n\
          function on_use(block, player)\n\
@@ -307,6 +429,8 @@ pub struct Editor {
     pub generation: u64,
     /// The last thing that happened worth telling, such as a failed save.
     pub status: Option<String>,
+    /// The outside version the editor warned about, or None for a deletion.
+    pub conflicts: BTreeMap<FileRef, Option<Vec<u8>>>,
 }
 
 impl Editor {
@@ -319,6 +443,7 @@ impl Editor {
             open: None,
             generation: 0,
             status: None,
+            conflicts: BTreeMap::new(),
         }
     }
 
@@ -333,7 +458,7 @@ impl Editor {
 
     /// Shows `file`, reading it if it isn't open yet.
     pub fn open(&mut self, file: &FileRef) -> Result<(), String> {
-        if !self.project.contains(file) {
+        if !self.project.contains(file) && !self.is_dirty(file) {
             return Err(format!("no file {file}"));
         }
         if file.kind().is_form() && !self.docs.contains_key(file) {
@@ -380,24 +505,33 @@ impl Editor {
     }
 
     /// Edits the open file as one undo step.
-    pub fn edit(
+    fn edit(
         &mut self,
+        row: Option<&write::RowEdit>,
         edit: impl FnOnce(&mut Json) -> Result<(), String>,
     ) -> Result<(), String> {
         let doc = self.current().ok_or("no file is open")?;
-        doc.edit(edit)?;
+        doc.edit(row, edit)?;
         self.generation += 1;
         Ok(())
     }
 
     /// Sets the value at `path` in the open file.
     pub fn set(&mut self, path: &[Step], value: Json) -> Result<(), String> {
-        self.edit(|json| json.set(path, value))
+        self.edit(None, |json| json.set(path, value))
     }
 
     /// Removes the value at `path` in the open file.
     pub fn remove(&mut self, path: &[Step]) -> Result<(), String> {
-        self.edit(|json| {
+        let row = match path.split_last() {
+            Some((Step::Index(from), list)) => Some(write::RowEdit {
+                list: list.to_vec(),
+                from: *from,
+                to: None,
+            }),
+            _ => None,
+        };
+        self.edit(row.as_ref(), |json| {
             json.remove(path)
                 .map(drop)
                 .ok_or_else(|| format!("nothing at {}", crate::value::path_text(path)))
@@ -436,44 +570,149 @@ impl Editor {
         redone
     }
 
+    /// Compare the actual bytes, even when a write didn't change the size
+    /// or timestamp. None on disk means a file deleted elsewhere.
+    fn check_disk(&mut self, file: &FileRef, keep: bool) -> Result<(), String> {
+        let baseline = if let Some(doc) = self.docs.get(file) {
+            doc.disk_text.as_bytes()
+        } else if let Some(script) = self.scripts.get(file) {
+            script.saved.as_bytes()
+        } else if let Some(image) = self.images.get(file) {
+            &image.disk
+        } else {
+            return Ok(());
+        };
+        let disk = match fs::read(self.project.path_of(file)) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(format!("{file}: {error}")),
+        };
+        if disk.as_deref() == Some(baseline) {
+            self.conflicts.remove(file);
+            if keep {
+                return Err(format!(
+                    "{file} was restored. Save normally to write your changes."
+                ));
+            }
+            return Ok(());
+        }
+        // A passive scan must not silently authorize replacing a
+        // subsequent version under the same warning.
+        if keep {
+            if self.conflicts.get(file) == Some(&disk) {
+                return Ok(());
+            }
+            self.conflicts.insert(file.clone(), disk);
+            return Err(format!(
+                "{file} changed again. Review it before keeping your edits."
+            ));
+        }
+        // Creation or deletion changes both the warning and the controls.
+        if self
+            .conflicts
+            .get(file)
+            .is_none_or(|old| old.is_some() != disk.is_some())
+        {
+            self.conflicts.insert(file.clone(), disk);
+        }
+        Err(format!(
+            "{file} changed on disk. Reload it or keep your edits."
+        ))
+    }
+
+    /// Keep the local version, replacing only the disk version the
+    /// conflict was raised for.
+    pub fn keep(&mut self, file: &FileRef) -> Result<(), String> {
+        self.save_checked(file, true)
+    }
+
+    /// Only the explicit discard button can close a deleted file.
+    /// Ordinary Revert needs a file to read, and preserves undo.
+    pub fn discard_deleted(&mut self, file: &FileRef) -> Result<(), String> {
+        if self.conflicts.get(file) != Some(&None)
+            || self
+                .project
+                .path_of(file)
+                .try_exists()
+                .map_err(|e| e.to_string())?
+        {
+            return Err(format!("{file} is back on disk. Reload it instead."));
+        }
+        self.close(file);
+        self.generation += 1;
+        self.status = Some(format!("Discarded edits to {file}"));
+        Ok(())
+    }
+
+    /// Discard local edits only after successfully reading the new file.
+    pub fn reload(&mut self, file: &FileRef) -> Result<(), String> {
+        let path = self.project.path_of(file);
+        if let Some(image) = self.images.get_mut(file) {
+            let bytes = fs::read(path).map_err(|e| format!("{file}: {e}"))?;
+            *image = ImageDoc::read(file.clone(), bytes)?;
+        } else {
+            let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
+            if let Some(doc) = self.docs.get_mut(file) {
+                doc.disk_text = text;
+                doc.revert();
+            } else if let Some(script) = self.scripts.get_mut(file) {
+                script.saved = text.clone();
+                script.set_text(text);
+            }
+        }
+        self.conflicts.remove(file);
+        self.generation += 1;
+        self.status = Some(format!("Reloaded {file}"));
+        Ok(())
+    }
+
     /// Saves `file`, if it's open and changed.
     pub fn save(&mut self, file: &FileRef) -> Result<(), String> {
+        self.save_checked(file, false)
+    }
+
+    fn save_checked(&mut self, file: &FileRef, keep: bool) -> Result<(), String> {
+        if !self.is_dirty(file) {
+            return Ok(());
+        }
+        let bytes = if let Some(script) = self.scripts.get(file) {
+            script.text.as_bytes().to_vec()
+        } else if let Some(image) = self.images.get(file) {
+            image.png()
+        } else {
+            let doc = &self.docs[file];
+            if doc.value.is_err() || doc.has_draft() {
+                return Err(format!("{file} doesn't read, so it can't be saved"));
+            }
+            doc.current.source.as_bytes().to_vec()
+        };
         let path = self.project.path_of(file);
+        // Compare after encoding, immediately before the write.
+        self.check_disk(file, keep)?;
+        let recreate = self.conflicts.get(file) == Some(&None);
+        if recreate {
+            if let Some(folder) = path.parent() {
+                fs::create_dir_all(folder).map_err(|error| format!("{file}: {error}"))?;
+            }
+            create_new(&path, &bytes)
+        } else {
+            fs::write(&path, &bytes)
+        }
+        .map_err(|error| format!("{file}: {error}"))?;
         if let Some(script) = self.scripts.get_mut(file) {
-            if !script.dirty() {
-                return Ok(());
-            }
-            fs::write(&path, &script.text).map_err(|error| format!("{file}: {error}"))?;
-            script.saved = script.text.clone();
-            self.project.restamp(file);
-            self.status = Some(format!("Saved {file}"));
-            return Ok(());
-        }
-        if let Some(image) = self.images.get_mut(file) {
-            if !image.dirty() {
-                return Ok(());
-            }
-            let bytes = image.png();
-            fs::write(&path, &bytes).map_err(|error| format!("{file}: {error}"))?;
+            script.saved.clone_from(&script.text);
+        } else if let Some(image) = self.images.get_mut(file) {
             image.mark_saved(bytes);
+        } else if let Some(doc) = self.docs.get_mut(file) {
+            doc.last_edit = None;
+            doc.disk_text.clone_from(&doc.current.source);
+        }
+        self.conflicts.remove(file);
+        if recreate {
+            self.rescan();
+        } else {
             self.project.restamp(file);
-            self.status = Some(format!("Saved {file}"));
-            return Ok(());
         }
-        let Some(doc) = self.docs.get_mut(file) else {
-            return Ok(());
-        };
-        let (Ok(value), None) = (&doc.value, &doc.draft) else {
-            return Err(format!("{file} doesn't read, so it can't be saved"));
-        };
-        if !doc.dirty() {
-            return Ok(());
-        }
-        let text = write::to_json5(value);
-        fs::write(&path, &text).map_err(|error| format!("{file}: {error}"))?;
-        self.project.restamp(file);
-        doc.saved = Some(value.clone());
-        doc.disk_text = text;
         self.status = Some(format!("Saved {file}"));
         Ok(())
     }
@@ -543,7 +782,7 @@ impl Editor {
         }
         let file = FileRef::new(module, &format!("scripts/{name}.luau"));
         let path = self.project.path_of(&file);
-        if path.exists() {
+        if path.exists() || self.is_dirty(&file) {
             return Err(format!("{file} is already there"));
         }
         if let Some(folder) = path.parent() {
@@ -554,7 +793,7 @@ impl Editor {
             .next()
             .unwrap_or(name)
             .replace(['-', '.'], "_");
-        fs::write(&path, script_template(&short)).map_err(|error| error.to_string())?;
+        create_new(&path, script_template(&short)).map_err(|error| error.to_string())?;
         self.rescan();
         self.open(&file)?;
         self.generation += 1;
@@ -576,7 +815,7 @@ impl Editor {
         }
         let file = FileRef::new(module, &format!("images/{name}.png"));
         let path = self.project.path_of(&file);
-        if path.exists() {
+        if path.exists() || self.is_dirty(&file) {
             return Err(format!("{file} is already there"));
         }
         let mut image = ImageDoc::blank(file.clone(), frames);
@@ -584,7 +823,7 @@ impl Editor {
             fs::create_dir_all(folder).map_err(|error| error.to_string())?;
         }
         let bytes = image.png();
-        fs::write(&path, &bytes).map_err(|error| error.to_string())?;
+        create_new(&path, &bytes).map_err(|error| error.to_string())?;
         image.mark_saved(bytes);
         self.images.insert(file.clone(), image);
         self.rescan();
@@ -595,7 +834,7 @@ impl Editor {
     }
 
     /// Makes a new definition, `name` of `kind` in mod `module`, from its
-    /// schema's simplest value, saves it and opens it.
+    /// checked starter, saves it and opens it.
     pub fn create(&mut self, module: &str, kind: DefKind, name: &str) -> Result<FileRef, String> {
         check_name(name)?;
         reserved(kind, name)?;
@@ -604,19 +843,22 @@ impl Editor {
         }
         let file = FileRef::new(module, &format!("{}/{name}.json5", kind.folder()));
         let path = self.project.path_of(&file);
-        if path.exists() {
+        if path.exists() || self.is_dirty(&file) {
             return Err(format!("{file} is already there"));
         }
-        let schema = kind.schema();
-        let value = Node::root(schema.as_value()).new_value();
+        let text = crate::template::starter(&self.project, &file, kind)?;
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(|error| error.to_string())?;
         }
-        fs::write(&path, write::to_json5(&value)).map_err(|error| error.to_string())?;
+        create_new(&path, text).map_err(|error| error.to_string())?;
         self.rescan();
         self.open(&file)?;
         self.generation += 1;
-        self.status = Some(format!("Made {file}"));
+        self.status = Some(if kind == DefKind::Recipes {
+            format!("Made {file}. Clear hidden or teach the recipe to make it available.")
+        } else {
+            format!("Made {file}")
+        });
         Ok(file)
     }
 
@@ -625,17 +867,23 @@ impl Editor {
         if file.path == MANIFEST {
             return Err("a mod's manifest can't be deleted here".into());
         }
+        self.check_disk(file, false)?;
         fs::remove_file(self.project.path_of(file)).map_err(|error| format!("{file}: {error}"))?;
+        self.close(file);
+        self.rescan();
+        self.generation += 1;
+        self.status = Some(format!("Deleted {file}"));
+        Ok(())
+    }
+
+    fn close(&mut self, file: &FileRef) {
+        self.conflicts.remove(file);
         self.docs.remove(file);
         self.images.remove(file);
         self.scripts.remove(file);
         if self.open.as_ref() == Some(file) {
             self.open = None;
         }
-        self.rescan();
-        self.generation += 1;
-        self.status = Some(format!("Deleted {file}"));
-        Ok(())
     }
 
     /// Renames `file` to `new_name` (its name in its kind's folder:
@@ -643,6 +891,22 @@ impl Editor {
     /// in every file, and saving them. Files with unsaved changes it touches
     /// are saved too. Returns the renamed file.
     pub fn rename(&mut self, file: &FileRef, new_name: &str) -> Result<FileRef, String> {
+        self.rescan();
+        let mut sources = BTreeMap::new();
+        let index =
+            crate::refs::RefIndex::build_with_sources(&self.project, &self.docs, |file, text| {
+                sources.insert(file.clone(), text);
+            });
+        self.rename_indexed(file, new_name, &index, &sources)
+    }
+
+    fn rename_indexed(
+        &mut self,
+        file: &FileRef,
+        new_name: &str,
+        index: &crate::refs::RefIndex,
+        sources: &BTreeMap<FileRef, String>,
+    ) -> Result<FileRef, String> {
         use crate::refs::{RefIndex, RefKind};
 
         check_name(new_name)?;
@@ -652,50 +916,35 @@ impl Editor {
             reserved(def, new_name)?;
         }
         let renamed = FileRef::new(&file.module, &kind.path_of(new_name));
-        if self.project.path_of(&renamed).exists() {
+        if self.project.path_of(&renamed).exists() || self.is_dirty(&renamed) {
             return Err(format!("{renamed} is already there"));
         }
-        let index = RefIndex::build(&self.project, &self.docs);
         let namespace = index
             .namespaces
             .get(&file.module)
             .cloned()
             .unwrap_or_else(|| file.module.clone());
         let uses = index.uses.get(file).cloned().unwrap_or_default();
+        // A conflict may refer to this file only in the outside version.
+        if !self.conflicts.is_empty() {
+            let disk = RefIndex::build(&self.project, &BTreeMap::new());
+            for reference in disk.uses.get(file).into_iter().flatten() {
+                if self.conflicts.contains_key(&reference.file) {
+                    self.check_disk(&reference.file, false)?;
+                }
+            }
+        }
         // Each file it rewrites must be one that can be saved: refused
         // before anything changes, not halfway.
-        for touched in uses.iter().map(|u| &u.file).chain([file]) {
+        let affected: std::collections::BTreeSet<_> =
+            uses.iter().map(|u| &u.file).chain([file]).collect();
+        for &touched in &affected {
+            self.check_disk(touched, false)?;
             if let Some(doc) = self.docs.get(touched)
-                && (doc.draft.is_some() || doc.value.is_err())
+                && (doc.has_draft() || doc.value.is_err())
             {
                 return Err(format!(
                     "{touched} doesn't read: fix it or revert it before renaming"
-                ));
-            }
-        }
-        // A key it renames (a food's stat) mustn't land on a key that's
-        // there already, which the rename would then fail on halfway.
-        for reference in uses.iter().filter(|u| u.key) {
-            let text = reference.renamed(new_name, &namespace);
-            let value = match self.docs.get(&reference.file) {
-                Some(doc) => doc.value.clone().ok(),
-                None => fs::read_to_string(self.project.path_of(&reference.file))
-                    .ok()
-                    .and_then(|text| Json::parse(&text).ok()),
-            };
-            let parent = &reference.path[..reference.path.len().saturating_sub(1)];
-            let taken = value
-                .as_ref()
-                .and_then(|value| value.at(parent))
-                .and_then(|parent| match parent {
-                    Json::Object(members) => Some(members.iter().any(|(k, _)| *k == text)),
-                    _ => None,
-                })
-                .unwrap_or(false);
-            if taken {
-                return Err(format!(
-                    "{} already has `{text}` beside `{}`: rename that first",
-                    reference.file, reference.text
                 ));
             }
         }
@@ -711,8 +960,105 @@ impl Editor {
             })
             .collect();
         for (_, to) in &patch_moves {
-            if self.project.path_of(to).exists() {
+            if self.project.path_of(to).exists() || self.is_dirty(to) {
                 return Err(format!("{to} is already there: rename that patch first"));
+            }
+        }
+        let mut touched = Vec::new();
+        let mut docs = self.docs.clone();
+        let mut originals = BTreeMap::new();
+        for reference in uses.iter().filter(|u| !u.patch) {
+            if !docs.contains_key(&reference.file) {
+                let text = sources[&reference.file].clone();
+                docs.insert(
+                    reference.file.clone(),
+                    Document::read(reference.file.clone(), text),
+                );
+            }
+            let doc = docs.get_mut(&reference.file).unwrap();
+            let text = reference.renamed(new_name, &namespace);
+            let value = doc.value.as_mut().map_err(|error| error.clone())?;
+            originals
+                .entry(reference.file.clone())
+                .or_insert_with(|| value.clone());
+            if reference.key {
+                value.rename(&reference.path, &text).map_err(|error| {
+                    format!(
+                        "{}: can't rename `{}`: {error}",
+                        reference.file, reference.text
+                    )
+                })?;
+            } else {
+                value.set(&reference.path, Json::String(text))?;
+            }
+            let target = if reference.file == *file {
+                &renamed
+            } else {
+                patch_moves
+                    .iter()
+                    .find(|(from, _)| *from == reference.file)
+                    .map_or(&reference.file, |(_, to)| to)
+            };
+            if !touched.contains(target) {
+                touched.push(target.clone());
+            }
+        }
+        for (path, before) in originals {
+            let doc = docs.get_mut(&path).unwrap();
+            let value = doc.value.as_ref().map_err(Clone::clone)?;
+            doc.current.source = write::patch(&doc.current.source, &before, value, None)?;
+        }
+        // Every open file's history is renamed too, so undo or redo never
+        // brings the old name back, though the file names it no more.
+        for (doc_file, doc) in docs.iter_mut() {
+            if doc.undo.is_empty() && doc.redo.is_empty() {
+                continue;
+            }
+            // Each file read as its own mod's (or a patch as the patched
+            // mod's): two mods' files at one path name different things.
+            let Some((schema, resolve_in)) = index.reading(doc_file) else {
+                continue;
+            };
+            // Bare and qualified ids can resolve differently. A block
+            // also provides an item unless that name is already taken.
+            let mut names = Vec::new();
+            let mut kinds = vec![kind];
+            if kind == RefKind::Def(DefKind::Blocks) {
+                kinds.push(RefKind::Def(DefKind::Items));
+            }
+            for candidate in kinds {
+                for name in [
+                    file.name().to_owned(),
+                    format!("{namespace}:{}", file.name()),
+                ] {
+                    if index.resolve(candidate, &name, &resolve_in)
+                        == crate::refs::Resolved::Found(file.clone())
+                    {
+                        names.push((candidate, name));
+                    }
+                }
+            }
+            let rename = PendingRename {
+                names,
+                namespace: namespace.clone(),
+                new_name: new_name.into(),
+            };
+            if doc.has_draft() {
+                doc.current.pending.push(rename.clone());
+            }
+            for step in doc.undo.iter_mut().chain(doc.redo.iter_mut()) {
+                if step.draft.is_some() {
+                    step.pending.push(rename.clone());
+                }
+                let Ok(mut snapshot) = Json::parse(&step.source) else {
+                    continue;
+                };
+                let before = snapshot.clone();
+                rename.apply(doc_file, &schema, &mut snapshot, true)?;
+                if snapshot != before {
+                    step.source = write::patch(&step.source, &before, &snapshot, None)
+                        .map_err(|error|format!("Can't update the undo history of {doc_file}. Save your edits and reopen the editor before renaming. {error}"))?;
+                }
             }
         }
         // The file moves first, so a move that fails changes nothing.
@@ -720,7 +1066,24 @@ impl Editor {
         if let Some(folder) = to.parent() {
             fs::create_dir_all(folder).map_err(|error| format!("{renamed}: {error}"))?;
         }
-        fs::rename(self.project.path_of(file), &to).map_err(|error| format!("{file}: {error}"))?;
+        for target in patch_moves.iter().map(|(_, to)| to).chain([&renamed]) {
+            if self
+                .project
+                .path_of(target)
+                .try_exists()
+                .map_err(|e| e.to_string())?
+            {
+                return Err(format!("{target} is already there"));
+            }
+        }
+        for touched in affected {
+            self.check_disk(touched, false)?;
+            if let Some(text) = sources.get(touched) {
+                verify_source(&self.project, touched, text)?;
+            }
+        }
+        move_file(&self.project.path_of(file), &to).map_err(|error| format!("{file}: {error}"))?;
+        self.docs = docs;
         if let Some(mut doc) = self.docs.remove(file) {
             doc.file = renamed.clone();
             self.docs.insert(renamed.clone(), doc);
@@ -742,7 +1105,7 @@ impl Editor {
             if let Some(folder) = to_path.parent() {
                 fs::create_dir_all(folder).map_err(|error| format!("{to}: {error}"))?;
             }
-            fs::rename(self.project.path_of(from), &to_path)
+            move_file(&self.project.path_of(from), &to_path)
                 .map_err(|error| format!("{from}: {error}"))?;
             if let Some(mut doc) = self.docs.remove(from) {
                 doc.file = to.clone();
@@ -752,82 +1115,6 @@ impl Editor {
                 self.open = Some(to.clone());
             }
             moved_patches += 1;
-        }
-        let mut touched = Vec::new();
-        for mut reference in uses.into_iter().filter(|u| !u.patch) {
-            if reference.file == *file {
-                reference.file = renamed.clone();
-            }
-            // A reference inside a patch that moved is in its new file.
-            if let Some((_, to)) = patch_moves.iter().find(|(from, _)| *from == reference.file) {
-                reference.file = to.clone();
-            }
-            if !self.docs.contains_key(&reference.file) {
-                let text = fs::read_to_string(self.project.path_of(&reference.file))
-                    .map_err(|error| format!("{}: {error}", reference.file))?;
-                self.docs.insert(
-                    reference.file.clone(),
-                    Document::read(reference.file.clone(), text),
-                );
-            }
-            let doc = self.docs.get_mut(&reference.file).unwrap();
-            // Its redo is kept: the rewrite below renames it too.
-            let redo = std::mem::take(&mut doc.redo);
-            let text = reference.renamed(new_name, &namespace);
-            let done = if reference.key {
-                doc.edit(|value| value.rename(&reference.path, &text))
-            } else {
-                doc.edit(|value| value.set(&reference.path, Json::String(text)))
-            };
-            doc.redo = redo;
-            done?;
-            if !touched.contains(&reference.file) {
-                touched.push(reference.file.clone());
-            }
-        }
-        // Every open file's history is renamed too, so undo or redo never
-        // brings the old name back, though the file names it no more.
-        for (doc_file, doc) in self.docs.iter_mut() {
-            if doc.undo.is_empty() && doc.redo.is_empty() {
-                continue;
-            }
-            // Each file read as its own mod's (or a patch as the patched
-            // mod's): two mods' files at one path name different things.
-            let Some((schema, resolve_in)) = index.reading(doc_file) else {
-                continue;
-            };
-            for snapshot in doc.undo.iter_mut().chain(doc.redo.iter_mut()) {
-                let found = crate::refs::uses_in(doc_file, Node::root(schema.as_value()), snapshot);
-                for reference in found.iter().rev() {
-                    // By what it resolves to, as the index files uses: an
-                    // item field naming a block is a use of the block.
-                    let names_it = index.resolve(reference.kind, reference.name(), &resolve_in)
-                        == crate::refs::Resolved::Found(file.clone());
-                    if !names_it {
-                        continue;
-                    }
-                    let text = reference.renamed(new_name, &namespace);
-                    if reference.key {
-                        // A key the snapshot has already: the renamed one
-                        // takes its place.
-                        if snapshot.rename(&reference.path, &text).is_err() {
-                            let mut taken = reference.path.clone();
-                            if let Some(Step::Key(last)) = taken.last_mut() {
-                                *last = text.clone();
-                            }
-                            snapshot.remove(&taken);
-                            let _ = snapshot.rename(&reference.path, &text);
-                        }
-                    } else {
-                        let _ = snapshot.set(&reference.path, Json::String(text));
-                    }
-                }
-            }
-            // The rename's own rewrites aren't steps to undo (one a
-            // reference): they're in the history already.
-            while doc.undo.last().is_some() && doc.undo.last() == doc.value.as_ref().ok() {
-                doc.undo.pop();
-            }
         }
         if self.is_dirty(&renamed) && !touched.contains(&renamed) {
             touched.push(renamed.clone());
@@ -873,6 +1160,11 @@ impl Editor {
         let project = Project::scan(&self.project.root);
         let mut changed = project != self.project;
         self.project = project;
+        let dirty = self.dirty_files();
+        self.conflicts.retain(|file, _| dirty.contains(file));
+        for file in dirty {
+            let _ = self.check_disk(&file, false);
+        }
         let project = &self.project;
         self.docs
             .retain(|file, doc| project.contains(file) || doc.dirty());
@@ -979,7 +1271,6 @@ mod tests {
         let mut editor = Editor::new(Project::scan(&root));
         let rock = FileRef::new("demo", "materials/rock.json5");
         editor.open(&rock).unwrap();
-        assert!(editor.current().unwrap().has_comments());
         editor
             .set(&parse_path("name"), Json::String("Stone".into()))
             .unwrap();
@@ -1004,8 +1295,100 @@ mod tests {
         let text = fs::read_to_string(root.join("demo/materials/rock.json5")).unwrap();
         assert_eq!(
             text,
-            "{\n  name: \"Stone\",\n  palette: [\"#000\"],\n  hardness: 2.5,\n  weight: 2,\n}\n"
+            "// Grey.\n{ name: \"Stone\", palette: [\"#000\"], hardness: 2.5, weight: 2 }\n"
         );
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_form_edit_changes_only_one_value_in_every_base_file() {
+        fn leaf(value: &Json, path: &mut Vec<Step>) -> bool {
+            match value {
+                Json::Object(fields) => fields.iter().any(|(name, child)| {
+                    path.push(Step::Key(name.clone()));
+                    if leaf(child, path) {
+                        return true;
+                    }
+                    path.pop();
+                    false
+                }),
+                Json::Array(items) => items.iter().enumerate().any(|(i, child)| {
+                    path.push(Step::Index(i));
+                    if leaf(child, path) {
+                        return true;
+                    }
+                    path.pop();
+                    false
+                }),
+                _ => true,
+            }
+        }
+        let root = std::env::temp_dir().join(format!("defaria-base-edits-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        crate::headless::copy_folder(&defaria_core::content::assets_dir().join("mods"), &root)
+            .unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        let files: Vec<_> = editor
+            .project
+            .files()
+            .filter(|f| f.path.ends_with(".json5"))
+            .collect();
+        assert!(files.len() > 300);
+        for file in files {
+            editor.open(&file).unwrap();
+            let original = fs::read_to_string(editor.project.path_of(&file)).unwrap();
+            let doc = &editor.docs[&file];
+            assert_eq!(doc.text(), original, "{file}");
+            let mut path = vec![];
+            let mut expected = doc.value.clone().unwrap();
+            assert!(leaf(&expected, &mut path), "{file}");
+            let old = expected.at(&path).unwrap().clone();
+            let replacement = Json::String("__edited_value__".into());
+            expected.set(&path, replacement.clone()).unwrap();
+            editor.set(&path, replacement).unwrap();
+            editor.save(&file).unwrap();
+            let saved = fs::read_to_string(editor.project.path_of(&file)).unwrap();
+            assert_eq!(Json::parse(&saved).unwrap(), expected, "{file}");
+            let (left, right) = saved.split_once(r#""__edited_value__""#).unwrap();
+            let removed = original
+                .strip_prefix(left)
+                .and_then(|rest| rest.strip_suffix(right))
+                .unwrap_or_else(|| panic!("changed surrounding text in {file}"));
+            assert_eq!(Json::parse(removed).unwrap(), old, "{file}");
+            assert_eq!(removed, removed.trim());
+            assert!(
+                !removed.starts_with('/') && !removed.ends_with('/'),
+                "{file}"
+            );
+            assert!(editor.undo());
+            assert_eq!(editor.docs[&file].text(), original);
+            assert!(editor.redo());
+            assert_eq!(editor.docs[&file].text(), saved);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn raw_comments_survive_form_edits_and_saves() {
+        let root = scratch("comments");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        let original = editor.docs[&rock].text();
+        let commented = original.replace("// Grey.", "/* Grey. */");
+        editor.current().unwrap().type_json(commented.clone(), 0.0);
+        assert!(editor.any_dirty());
+        editor.save(&rock).unwrap();
+        editor
+            .set(&parse_path("name"), Json::String("Slate".into()))
+            .unwrap();
+        editor.save(&rock).unwrap();
+        let saved = fs::read_to_string(editor.project.path_of(&rock)).unwrap();
+        assert_eq!(saved, commented.replace("Rock", "Slate"));
+        assert!(editor.undo());
+        assert_eq!(editor.docs[&rock].text(), commented);
+        assert!(editor.undo());
+        assert_eq!(editor.docs[&rock].text(), original);
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
@@ -1018,7 +1401,7 @@ mod tests {
             value
                 .set(&parse_path("a"), Json::parse(&n.to_string()).unwrap())
                 .unwrap();
-            doc.changed_from(before, time);
+            doc.changed_from(before, Some(time), None).unwrap();
         }
         assert!(doc.undo());
         assert_eq!(
@@ -1037,15 +1420,247 @@ mod tests {
     fn files_are_made_and_deleted() {
         let root = scratch("create");
         let mut editor = Editor::new(Project::scan(&root));
-        assert!(editor.create("demo", DefKind::Blocks, "Bad Name").is_err());
-        let file = editor.create("demo", DefKind::Blocks, "thing").unwrap();
-        assert_eq!(file, FileRef::new("demo", "blocks/thing.json5"));
+        assert!(editor.create("demo", DefKind::Stats, "Bad Name").is_err());
+        let file = editor.create("demo", DefKind::Stats, "thing").unwrap();
+        assert_eq!(file, FileRef::new("demo", "stats/thing.json5"));
         assert!(editor.project.contains(&file));
-        assert!(editor.create("demo", DefKind::Blocks, "thing").is_err());
+        assert!(editor.create("demo", DefKind::Stats, "thing").is_err());
         editor.delete(&file).unwrap();
         assert!(!editor.project.contains(&file));
         assert_eq!(editor.open, None);
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn every_new_file_loads_in_the_base_game() {
+        let root = std::env::temp_dir().join(format!("defaria-starters-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        crate::headless::copy_folder(&defaria_core::content::assets_dir().join("mods"), &root)
+            .unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        let module = editor.project.mods[0].folder.clone();
+        for kind in DefKind::ALL {
+            let file = editor
+                .create(&module, kind, "example")
+                .unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+            assert_eq!(editor.open.as_ref(), Some(&file));
+            if kind == DefKind::Recipes {
+                assert!(editor.status.as_deref().unwrap().contains("Clear hidden"));
+                assert_eq!(
+                    editor.docs[&file].value.as_ref().unwrap().get("hidden"),
+                    Some(&Json::Bool(true))
+                );
+            }
+            assert!(!editor.any_dirty());
+            let errors = crate::check::check(&editor.project, &[]);
+            assert!(errors.is_empty(), "{kind:?}: {errors:#?}");
+            editor.delete(&file).unwrap();
+        }
+        editor.create_image(&module, "example", 1).unwrap();
+        editor.create_script(&module, "example").unwrap();
+        assert!(crate::check::check(&editor.project, &[]).is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_the_actual_starter_even_when_another_mod_is_broken() {
+        let root = scratch("bad-starter");
+        for (name, extra) in [
+            ("server_only", "side:'server'"),
+            ("skipped", "dependencies:['missing']"),
+        ] {
+            let dir = root.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join(MANIFEST),
+                format!("{{id:'{name}',name:'Other',{extra}}}"),
+            )
+            .unwrap();
+            let mut editor = Editor::new(Project::scan(&root));
+            assert!(editor.create(name, DefKind::Stats, "example").is_err());
+            assert!(!dir.join("stats/example.json5").exists());
+        }
+        let mut editor = Editor::new(Project::scan(&root));
+        editor.create("demo", DefKind::Stats, "example").unwrap();
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_patch_that_would_break_the_starter_stops_creation() {
+        let root = scratch("patched-starter");
+        let patcher = root.join("patcher");
+        fs::create_dir_all(patcher.join("patches/demo/stats")).unwrap();
+        fs::write(
+            patcher.join(MANIFEST),
+            "{id:'patcher',name:'Patcher',dependencies:['demo']}",
+        )
+        .unwrap();
+        fs::write(patcher.join("patches/demo/stats/example.json5"), "{max:0}").unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        let error = editor
+            .create("demo", DefKind::Stats, "example")
+            .unwrap_err();
+        assert!(error.contains("max"), "{error}");
+        assert!(!root.join("demo/stats/example.json5").exists());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn starters_only_use_their_own_mod_and_declared_dependencies() {
+        let root = scratch("starter-refs");
+        let other = root.join("another");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join(MANIFEST), "{id:'another',name:'Another'}").unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        editor.create_image("another", "outside", 1).unwrap();
+        fs::copy(
+            other.join("images/outside.png"),
+            other.join("images/Export.png"),
+        )
+        .unwrap();
+        editor
+            .create("another", DefKind::Textures, "stone")
+            .unwrap();
+        editor.create("another", DefKind::Models, "cube").unwrap();
+        editor.create("another", DefKind::Blocks, "stone").unwrap();
+        assert!(editor.create("demo", DefKind::Features, "example").is_err());
+        assert!(editor.create("demo", DefKind::Textures, "example").is_err());
+        fs::write(
+            root.join("demo").join(MANIFEST),
+            "{id:'demo',name:'Demo',dependencies:['another']}",
+        )
+        .unwrap();
+        editor.rescan();
+        let file = editor
+            .create("demo", DefKind::Textures, "borrowed")
+            .unwrap();
+        assert!(editor.docs[&file].text().contains("another:outside"));
+        let feature = editor.create("demo", DefKind::Features, "example").unwrap();
+        assert!(editor.docs[&feature].text().contains("another:stone"));
+        editor.create_image("demo", "mine", 1).unwrap();
+        let file = editor.create("demo", DefKind::Textures, "own").unwrap();
+        assert!(editor.docs[&file].text().contains("mine"));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_model_patch_can_change_a_fallback_without_affecting_the_block() {
+        let root = scratch("patched-model");
+        fs::remove_file(root.join("demo/materials/rock.json5")).unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        editor.create_image("demo", "surface", 1).unwrap();
+        editor.create("demo", DefKind::Textures, "surface").unwrap();
+        let models = root.join("demo/models");
+        fs::create_dir_all(&models).unwrap();
+        fs::copy(
+            defaria_core::content::assets_dir()
+                .join(defaria_core::content::TEST_MODS_DIR)
+                .join("fixture/models/cube.json5"),
+            models.join("cube.json5"),
+        )
+        .unwrap();
+        let patcher = root.join("patcher");
+        fs::create_dir_all(patcher.join("patches/demo/models")).unwrap();
+        fs::write(
+            patcher.join(MANIFEST),
+            "{id:'patcher',name:'Patcher',dependencies:['demo']}",
+        )
+        .unwrap();
+        fs::write(
+            patcher.join("patches/demo/models/cube.json5"),
+            "{slots:{up:'all'}}",
+        )
+        .unwrap();
+        editor.rescan();
+        editor.create("demo", DefKind::Blocks, "example").unwrap();
+        editor.create("demo", DefKind::Shapes, "slab").unwrap();
+        let errors = crate::check::check(&editor.project, &[]);
+        assert!(errors.is_empty(), "{errors:#?}");
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_recipe_does_not_depend_on_another_mod_patching_in_an_item() {
+        let root = scratch("patched-item");
+        let mut editor = Editor::new(Project::scan(&root));
+        editor.create_image("demo", "surface", 1).unwrap();
+        editor.create("demo", DefKind::Textures, "surface").unwrap();
+        editor.create("demo", DefKind::Models, "cube").unwrap();
+        let block = editor.create("demo", DefKind::Blocks, "stone").unwrap();
+        editor.set(&parse_path("item"), Json::Bool(false)).unwrap();
+        editor.save(&block).unwrap();
+        let patcher = root.join("patcher");
+        fs::create_dir_all(patcher.join("patches/demo/blocks")).unwrap();
+        fs::write(
+            patcher.join(MANIFEST),
+            "{id:'patcher',name:'Patcher',dependencies:['demo']}",
+        )
+        .unwrap();
+        fs::write(
+            patcher.join("patches/demo/blocks/stone.json5"),
+            "{item:true}",
+        )
+        .unwrap();
+        editor.rescan();
+        assert!(
+            crate::check::load(&editor.project, &[])
+                .items
+                .iter()
+                .any(|i| i.id == "demo:stone")
+        );
+        assert!(editor.create("demo", DefKind::Recipes, "example").is_err());
+        editor.create("demo", DefKind::Items, "real").unwrap();
+        let file = editor.create("demo", DefKind::Recipes, "example").unwrap();
+        assert!(editor.docs[&file].text().contains("real"));
+        editor.open(&block).unwrap();
+        editor.set(&parse_path("item"), Json::Bool(true)).unwrap();
+        editor.save(&block).unwrap();
+        fs::write(
+            patcher.join("patches/demo/blocks/stone.json5"),
+            "{item:false}",
+        )
+        .unwrap();
+        let file = editor.create("demo", DefKind::Recipes, "second").unwrap();
+        assert!(editor.docs[&file].text().contains("real"));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_reaction_needs_an_unused_pair_of_fluids() {
+        let root = test_mods("reaction-template");
+        let mut editor = Editor::new(Project::scan(&root));
+        let error = editor
+            .create("fixture", DefKind::Reactions, "example")
+            .unwrap_err();
+        assert!(error.contains("two fluids"), "{error}");
+        assert!(!root.join("fixture/reactions/example.json5").exists());
+
+        // A dependent mod takes the first available pair. One remains.
+        // The tank shows each fluid using the material of the same name.
+        for folder in ["blocks", "materials"] {
+            let folder = root.join("fixture").join(folder);
+            fs::copy(folder.join("water.json5"), folder.join("third.json5")).unwrap();
+        }
+        let extra = root.join("extra");
+        fs::create_dir_all(extra.join("reactions")).unwrap();
+        fs::write(
+            extra.join(MANIFEST),
+            "{id:'extra',name:'Extra',dependencies:['fixture']}",
+        )
+        .unwrap();
+        fs::write(
+            extra.join("reactions/first.json5"),
+            "{fluid:'fixture:third',with:'fixture:lava',makes:'fixture:stone',at_least:1,uses:1}",
+        )
+        .unwrap();
+        editor.rescan();
+        let file = editor
+            .create("fixture", DefKind::Reactions, "example")
+            .unwrap();
+        assert!(editor.docs[&file].text().contains("water"));
+        let errors = crate::check::check(&editor.project, &[]);
+        assert!(errors.is_empty(), "{errors:#?}");
+        fs::remove_dir_all(root).unwrap();
     }
 
     /// A copy of the test mods, for tests that rename and save.
@@ -1066,11 +1681,16 @@ mod tests {
         let mut editor = Editor::new(Project::scan(&root));
         let cube = FileRef::new("fixture", "models/cube.json5");
         editor.open(&cube).unwrap();
+        let original = fs::read_to_string(root.join("fixture/blocks/cobblestone.json5")).unwrap();
         let renamed = editor.rename(&cube, "block").unwrap();
         assert_eq!(renamed, FileRef::new("fixture", "models/block.json5"));
         assert!(!root.join("fixture/models/cube.json5").exists());
         assert_eq!(editor.open, Some(renamed));
         let stone = fs::read_to_string(root.join("fixture/blocks/cobblestone.json5")).unwrap();
+        assert_eq!(
+            stone,
+            original.replace("model: \"cube\"", "model: \"block\"")
+        );
         assert!(stone.contains("model: \"block\""), "{stone}");
         let errors = crate::check::check(&editor.project, &[]);
         assert!(errors.is_empty(), "{errors:#?}");
@@ -1132,11 +1752,132 @@ mod tests {
         let mut editor = Editor::new(Project::scan(&root));
         let cobblestone = FileRef::new("fixture", "blocks/cobblestone.json5");
         editor.open(&cobblestone).unwrap();
-        editor.docs.get_mut(&cobblestone).unwrap().draft = Some("{".into());
+        editor
+            .docs
+            .get_mut(&cobblestone)
+            .unwrap()
+            .type_json("{".into(), 0.0);
         let cube = FileRef::new("fixture", "models/cube.json5");
         assert!(editor.rename(&cube, "block").is_err());
         assert!(root.join("fixture/models/cube.json5").is_file());
         assert!(!root.join("fixture/models/block.json5").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn completing_a_redone_draft_respects_renames_and_new_edits() {
+        let root = test_mods("rename-redo");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("fixture", "blocks/cobblestone.json5");
+        editor.open(&rock).unwrap();
+        let doc = editor.current().unwrap();
+        let original = "{model:'cube', /* keep */ name:'New'";
+        doc.type_json(original.into(), 0.0);
+        assert!(doc.undo());
+        editor
+            .rename(&FileRef::new("fixture", "models/cube.json5"), "block")
+            .unwrap();
+        let doc = editor.current().unwrap();
+        assert!(doc.redo());
+        let mut duplicate = doc.clone();
+        duplicate.type_json("{name:'A', name:'B', model:'cube'}".into(), 1.0);
+        assert!(duplicate.has_draft());
+        duplicate.type_json("{name:'B', model:'cube'}".into(), 2.0);
+        assert_eq!(duplicate.text(), r#"{name:'B', model:"block"}"#);
+        let mut alternate = doc.clone();
+        doc.type_json(doc.text() + "}", 1.0);
+        assert_eq!(doc.text(), r#"{model:"block", /* keep */ name:'New'}"#);
+        alternate.type_json(alternate.text().replace("cube", "other") + "}", 1.0);
+        assert_eq!(alternate.text(), original.replace("cube", "other") + "}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_renamed_reference_can_move_while_the_draft_is_incomplete() {
+        let root = test_mods("rename-moved-draft");
+        let mut editor = Editor::new(Project::scan(&root));
+        let texture = FileRef::new("fixture", "textures/axe.json5");
+        editor.open(&texture).unwrap();
+        let doc = editor.current().unwrap();
+        doc.type_json(
+            "{layers:[{image:'items/axe_head'},{image:'items/axe_handle'}]".into(),
+            0.0,
+        );
+        assert!(doc.undo());
+        editor
+            .rename(
+                &FileRef::new("fixture", "images/items/axe_handle.png"),
+                "items/grip",
+            )
+            .unwrap();
+        let doc = editor.current().unwrap();
+        assert!(doc.redo());
+        doc.type_json(doc.text() + "}", 1.0);
+        assert_eq!(
+            doc.text(),
+            r#"{layers:[{image:'items/axe_head'},{image:"items/grip"}]}"#
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_failed_layout_edit_rolls_back_without_moving_files() {
+        let root = test_mods("rename-duplicate");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("fixture", "blocks/cobblestone.json5");
+        let cube = FileRef::new("fixture", "models/cube.json5");
+        let original = "{name:'A', /* keep */ name:'B',model:'cube'}";
+        fs::write(editor.project.path_of(&rock), original).unwrap();
+        editor.open(&rock).unwrap();
+        let before = editor.docs[&rock].value.clone();
+        assert!(
+            editor
+                .set(&parse_path("name"), Json::String("C".into()))
+                .is_err()
+        );
+        assert!(editor.rename(&cube, "block").is_err());
+        assert!(editor.project.path_of(&cube).is_file());
+        assert_eq!(
+            fs::read_to_string(editor.project.path_of(&rock)).unwrap(),
+            original
+        );
+        let doc = &editor.docs[&rock];
+        assert!(!doc.dirty() && !doc.can_undo());
+        assert_eq!(doc.value, before);
+        assert_eq!(doc.text(), original);
+        editor
+            .current()
+            .unwrap()
+            .type_json("{name:'B',model:'cube'}".into(), 1.0);
+        editor.save(&rock).unwrap();
+        let error = editor.rename(&cube, "block").unwrap_err();
+        assert!(
+            error.contains("undo history") && error.contains("reopen"),
+            "{error}"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn fixing_a_draft_key_collision_keeps_the_rename_pending() {
+        let root = test_mods("rename-draft-key");
+        let mut editor = Editor::new(Project::scan(&root));
+        let ration = FileRef::new("fixture", "items/ration.json5");
+        editor.open(&ration).unwrap();
+        let doc = editor.current().unwrap();
+        let both = "{food:{feeds:{hunger:1, /* new */ appetite:2}}}";
+        doc.type_json(both[..both.len() - 1].into(), 0.0);
+        assert!(doc.undo());
+        editor
+            .rename(&FileRef::new("fixture", "stats/hunger.json5"), "appetite")
+            .unwrap();
+        assert!(editor.redo());
+        editor.current().unwrap().type_json(both.into(), 1.0);
+        assert_eq!(editor.docs[&ration].text(), both);
+        assert!(editor.save(&ration).is_err());
+        let doc = editor.current().unwrap();
+        doc.type_json(both.replace("appetite:2", ""), 2.0);
+        assert_eq!(doc.text(), "{food:{feeds:{appetite:1, /* new */ }}}");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1370,7 +2111,21 @@ mod tests {
         editor.rescan();
         assert_eq!(editor.images[&file].get(2, 2), Ink::Level(1).rgba());
         assert!(editor.images[&file].dirty());
-        editor.save(&file).unwrap();
+        assert!(editor.conflicts.contains_key(&file));
+        fs::write(editor.project.path_of(&file), b"invalid").unwrap();
+        assert!(editor.reload(&file).is_err());
+        assert!(editor.conflicts.contains_key(&file));
+        assert_eq!(editor.images[&file].get(2, 2), Ink::Level(1).rgba());
+        fs::write(editor.project.path_of(&file), elsewhere.png()).unwrap();
+        editor.reload(&file).unwrap();
+        assert!(!editor.is_dirty(&file));
+        assert_eq!(editor.images[&file].get(3, 3), Ink::Level(2).rgba());
+        editor.current_image().unwrap().paint(2, 2, Ink::Level(1));
+        elsewhere.paint(4, 3, Ink::Level(3));
+        fs::write(editor.project.path_of(&file), elsewhere.png()).unwrap();
+        assert!(editor.save(&file).is_err());
+        assert!(editor.conflicts.contains_key(&file));
+        editor.keep(&file).unwrap();
         assert!(!editor.rescan());
         // Deleted elsewhere with changes: they stay.
         let image = editor.current_image().unwrap();
@@ -1390,7 +2145,8 @@ mod tests {
         assert_eq!(file, FileRef::new("demo", "scripts/lamp.luau"));
         let script = editor.current_script().unwrap();
         assert!(
-            script.text.contains("function on_use(block, player)"),
+            script.text.contains("function on_use(block, player)")
+                && hook::MAIN.iter().all(|hook| script.text.contains(hook)),
             "{}",
             script.text
         );
@@ -1428,7 +2184,15 @@ mod tests {
         fs::write(editor.project.path_of(&file), "-- again\n").unwrap();
         editor.rescan();
         assert_eq!(editor.scripts[&file].text, "-- mine\n");
-        editor.save(&file).unwrap();
+        assert!(editor.conflicts.contains_key(&file));
+        editor.reload(&file).unwrap();
+        assert_eq!(editor.scripts[&file].text, "-- again\n");
+        assert!(!editor.is_dirty(&file));
+        assert!(editor.undo());
+        fs::write(editor.project.path_of(&file), "-- third\n").unwrap();
+        assert!(editor.save(&file).is_err());
+        assert!(editor.conflicts.contains_key(&file));
+        editor.keep(&file).unwrap();
         assert!(!editor.rescan());
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
@@ -1515,7 +2279,7 @@ mod tests {
             .set(&parse_path("name"), Json::String("Stone".into()))
             .unwrap();
         let doc = editor.docs.get_mut(&rock).unwrap();
-        doc.draft = Some("{ name: ".into());
+        doc.type_json("{ name: ".into(), 0.0);
         assert!(doc.dirty());
         assert_eq!(
             editor.unsaved(),
@@ -1528,7 +2292,7 @@ mod tests {
         // Undo throws away the draft alone, then undoes the edit before it.
         assert!(editor.undo());
         let doc = &editor.docs[&rock];
-        assert_eq!(doc.draft, None);
+        assert_eq!(doc.current.draft, None);
         assert_eq!(
             doc.value.as_ref().unwrap().get("name"),
             Some(&Json::String("Stone".into()))
@@ -1551,7 +2315,11 @@ mod tests {
         let rock = FileRef::new("demo", "materials/rock.json5");
         let sand = FileRef::new("demo", "materials/sand.json5");
         editor.open(&rock).unwrap();
-        editor.docs.get_mut(&rock).unwrap().draft = Some("{".into());
+        editor
+            .docs
+            .get_mut(&rock)
+            .unwrap()
+            .type_json("{".into(), 0.0);
         editor.open(&sand).unwrap();
         editor
             .set(&parse_path("hardness"), Json::parse("9").unwrap())
@@ -1577,21 +2345,232 @@ mod tests {
             .docs
             .get_mut(&rock)
             .unwrap()
-            .set_draft("{ name:".into());
+            .type_json("{ name:".into(), 0.0);
         assert!(editor.undo());
         assert!(editor.docs[&rock].can_redo());
         assert!(editor.redo());
-        assert_eq!(editor.docs[&rock].draft.as_deref(), Some("{ name:"));
+        assert_eq!(editor.docs[&rock].current.draft.as_deref(), Some("{ name:"));
         let doc = editor.docs.get_mut(&rock).unwrap();
         doc.revert();
-        assert_eq!(doc.draft, None);
+        assert_eq!(doc.current.draft, None);
         assert!(!doc.dirty());
         assert!(doc.undo());
+        assert_eq!(doc.text(), "{ name:");
         assert_eq!(
             doc.value.as_ref().unwrap().get("name"),
             Some(&Json::String("Stone".into()))
         );
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn saving_checks_before_the_next_scan_and_keep_only_resolves_one_version() {
+        let root = scratch("conflict");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        editor
+            .set(&parse_path("name"), Json::String("Mine".into()))
+            .unwrap();
+        let other = editor.create_script("demo", "timer").unwrap();
+        editor
+            .current_script()
+            .unwrap()
+            .set_text("-- changed".into());
+        let path = editor.project.path_of(&rock);
+        fs::write(&path, "// Changed outside\n{}").unwrap();
+        assert!(editor.save_all().is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "// Changed outside\n{}");
+        assert!(!editor.is_dirty(&other));
+        assert!(editor.conflicts.contains_key(&rock));
+        fs::write(&path, "// Changed again\n{}").unwrap();
+        editor.rescan();
+        assert!(editor.save(&rock).is_err());
+        assert!(editor.keep(&rock).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "// Changed again\n{}");
+        editor.keep(&rock).unwrap();
+        assert!(!editor.any_dirty());
+        assert!(editor.conflicts.is_empty());
+        assert_eq!(fs::read_to_string(path).unwrap(), editor.docs[&rock].text());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn keep_and_recreate_does_not_replace_a_restored_original() {
+        let root = scratch("restore-original");
+        let mut editor = Editor::new(Project::scan(&root));
+        let file = FileRef::new("demo", "materials/rock.json5");
+        let path = editor.project.path_of(&file);
+        editor.open(&file).unwrap();
+        let original = fs::read(&path).unwrap();
+        editor
+            .set(&parse_path("name"), Json::String("Changed".into()))
+            .unwrap();
+        fs::remove_file(&path).unwrap();
+        editor.rescan();
+        fs::write(&path, &original).unwrap();
+        assert!(editor.keep(&file).is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(editor.is_dirty(&file));
+        assert!(!editor.conflicts.contains_key(&file));
+        editor.save(&file).unwrap();
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn recreating_restores_missing_folders_and_moving_never_clobbers() {
+        let root = scratch("recreate-folder");
+        let mut editor = Editor::new(Project::scan(&root));
+        let script = editor.create_script("demo", "sub/timer").unwrap();
+        editor.current_script().unwrap().set_text("-- mine".into());
+        let path = editor.project.path_of(&script);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        editor.rescan();
+        editor.keep(&script).unwrap();
+        let other = path.with_file_name("new.luau");
+        fs::write(&other, "-- outside").unwrap();
+        assert!(move_file(&path, &other).is_err());
+        assert_eq!(fs::read_to_string(other).unwrap(), "-- outside");
+        assert_eq!(fs::read_to_string(path).unwrap(), "-- mine");
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_reference_changed_after_indexing_stops_the_move() {
+        let root = test_mods("rename-after-index");
+        let mut editor = Editor::new(Project::scan(&root));
+        let cube = FileRef::new("fixture", "models/cube.json5");
+        let rock = FileRef::new("fixture", "blocks/cobblestone.json5");
+        let mut sources = BTreeMap::new();
+        let index = crate::refs::RefIndex::build_with_sources(
+            &editor.project,
+            &editor.docs,
+            |file, text| {
+                sources.insert(file.clone(), text);
+            },
+        );
+        let path = editor.project.path_of(&rock);
+        fs::write(&path, "{model:'cross'}").unwrap();
+        assert!(
+            editor
+                .rename_indexed(&cube, "other", &index, &sources)
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), "{model:'cross'}");
+        assert!(editor.project.path_of(&cube).exists());
+        assert!(!root.join("fixture/models/other.json5").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rename_refuses_changes_since_indexing_and_protects_the_source() {
+        let root = scratch("rename-stale");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        let mut sources = BTreeMap::new();
+        crate::refs::RefIndex::build_with_sources(&editor.project, &editor.docs, |file, text| {
+            sources.insert(file.clone(), text);
+        });
+        let path = editor.project.path_of(&rock);
+        editor.open(&rock).unwrap();
+        editor
+            .set(&parse_path("name"), Json::String("Mine".into()))
+            .unwrap();
+        fs::write(&path, "{name:'New'}").unwrap();
+        assert!(verify_source(&editor.project, &rock, &sources[&rock]).is_err());
+        assert!(editor.delete(&rock).is_err());
+        assert!(editor.rename(&rock, "other").is_err());
+        assert!(editor.is_dirty(&rock));
+        assert_eq!(fs::read_to_string(path).unwrap(), "{name:'New'}");
+        assert!(!root.join("demo/materials/other.json5").exists());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn revert_does_not_discard_a_deleted_files_draft() {
+        let root = scratch("revert-deleted");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        editor.current().unwrap().type_json("{ oops".into(), 0.0);
+        fs::write(editor.project.path_of(&rock), "{}").unwrap();
+        editor.rescan();
+        assert!(editor.conflicts[&rock].is_some());
+        fs::remove_file(editor.project.path_of(&rock)).unwrap();
+        editor.rescan();
+        assert!(editor.conflicts[&rock].is_none());
+        assert!(editor.reload(&rock).is_err());
+        assert_eq!(editor.docs[&rock].text(), "{ oops");
+        let path = editor.project.path_of(&rock);
+        fs::write(&path, "{name:'Back'}").unwrap();
+        assert!(editor.discard_deleted(&rock).is_err());
+        assert!(editor.keep(&rock).is_err());
+        assert_eq!(editor.docs[&rock].text(), "{ oops");
+        editor.rescan();
+        assert!(editor.conflicts[&rock].is_some());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{name:'Back'}");
+        fs::remove_file(path).unwrap();
+        editor.rescan();
+        editor.open(&rock).unwrap();
+        editor.discard_deleted(&rock).unwrap();
+        assert!(editor.open.is_none() && !editor.any_dirty());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn reload_and_revert_restore_a_draft_on_undo_even_over_broken_json() {
+        let root = scratch("draft-revert");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        let path = editor.project.path_of(&rock);
+        editor.current().unwrap().type_json("{ oops".into(), 1.0);
+        fs::write(path, "{ broken").unwrap();
+        editor.rescan();
+        assert!(editor.conflicts.contains_key(&rock));
+        editor.reload(&rock).unwrap();
+        assert_eq!(editor.docs[&rock].text(), "{ broken");
+        assert!(!editor.any_dirty());
+        assert!(editor.undo());
+        assert_eq!(editor.docs[&rock].text(), "{ oops");
+        assert!(editor.redo());
+        assert!(!editor.any_dirty());
+        assert!(editor.undo());
+        editor.current().unwrap().revert();
+        assert!(editor.undo());
+        assert_eq!(editor.docs[&rock].text(), "{ oops");
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_conflicting_reference_stops_a_rename_before_any_file_moves() {
+        let root = test_mods("rename-conflict");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("fixture", "blocks/cobblestone.json5");
+        let cube = FileRef::new("fixture", "models/cube.json5");
+        editor.open(&rock).unwrap();
+        editor
+            .set(&parse_path("name"), Json::String("Mine".into()))
+            .unwrap();
+        let path = editor.project.path_of(&rock);
+        fs::write(&path, "{model:'cube'}").unwrap();
+        assert!(editor.rename(&cube, "block").is_err());
+        assert!(editor.project.path_of(&cube).is_file());
+        assert!(!root.join("fixture/models/block.json5").exists());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{model:'cube'}");
+        editor
+            .set(&parse_path("model"), Json::String("cross".into()))
+            .unwrap();
+        assert!(editor.rename(&cube, "block").is_err());
+        assert!(editor.project.path_of(&cube).is_file());
+        editor
+            .set(&parse_path("model"), Json::String("cube".into()))
+            .unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(editor.rename(&cube, "block").is_err());
+        assert!(editor.project.path_of(&cube).is_file());
+        assert!(editor.conflicts.contains_key(&rock));
+        fs::remove_dir_all(root).unwrap();
     }
 
     /// A file deleted on disk while it has changes stays open, with them.
@@ -1607,7 +2586,12 @@ mod tests {
         fs::remove_file(root.join("demo/materials/rock.json5")).unwrap();
         assert!(editor.rescan());
         assert!(editor.docs[&rock].dirty());
-        assert_eq!(editor.open, Some(rock));
+        assert_eq!(editor.open, Some(rock.clone()));
+        assert!(editor.save(&rock).is_err());
+        assert!(editor.conflicts.contains_key(&rock));
+        assert!(editor.create("demo", DefKind::Materials, "rock").is_err());
+        editor.keep(&rock).unwrap();
+        assert!(editor.project.contains(&rock));
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 

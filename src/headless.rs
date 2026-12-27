@@ -58,7 +58,7 @@
 //! `light` one anywhere;
 //! `inspect` looks in the client's
 //! world, then the server's. A run starts playing a world in
-//! memory; its pause menu's **Main menu** leads to a world list in a
+//! memory; its pause menu's **Save and leave** leads to a world list in a
 //! temporary folder of the run's own (never the player's saved worlds).
 //!
 //! # Script format
@@ -84,8 +84,10 @@
 //! | `put <x> <y> <z> <name> <amount> <what>` | Put something in the machine at that voxel: `amount` of an item (named as blocks are for `fill`, `stone[ore=iron]`) into its slot group `name`, or `amount` blocks of a fluid (`lava`) into its tank `name`, as a tube or a pipe would. The run fails if there's no machine there, it has no such slot group or tank, or not all of it fits. |
 //! | `fluids [<x0> <y0> <z0> <x1> <y1> <z1>]` | Print how much of each fluid there is in a fixed part of the world, in thousandths of a block: the voxels and machines' tanks in the box between the two corners (both included), or without corners in the box of chunks the camera's position loads around it (its window, without the land beyond it or the margin chunks stay loaded for after it moves on). A fluid network with a pipe in the region counts whole, remembered pipes in unloaded chunks too, since its fluid is one shared amount, not kept per pipe, and so does what a network held when the world was saved, until it's given back to it. It says how many chunks that is and how many of them aren't loaded (and so weren't counted), and, for a fluid that's in pipes or tanks too, where it is, so two counts of the same box compare. Also how many voxels of fluid are active in the whole world (see `fluid`), what the sea holds over what it started with, and what it has given and taken in since this server started, if it's moved any (`; sea: holds … (gave …, took in … this run)`: the sea is finite, and keeps that rather than voxels), and how much fluid has been lost anywhere since the start, if any (`; lost: displaced …, reacted …, evaporated …`): what blocks placed into it displaced with nowhere to push it (deleted), what reactions used up and what evaporated, for all fluids together. |
 //! | `camera <x> <y> <z> <yaw> <pitch>` | Put the camera (the player's eyes) at a position, turned `yaw` degrees left of north (−Z) and tilted `pitch` degrees up. The player stops there, flying, so the view stays put until input moves it. |
-//! | `timing` | Print the mean and worst wall-clock frame time since the last `timing` (or the start), and if any `fill` ran since, how many voxels they changed (not ones already that block, nor ones in unloaded chunks) and how long the fills took (setting them, not relighting or remeshing, which come in the frames after). |
-//! | `systems [<count>]` | Print, for the frames since the last `systems` (or the start), the busiest frame (the one whose systems used the most CPU time) and the `count` systems (12 by default) that used the most CPU in it, each with its CPU time there, its mean and worst per frame over all those frames, and its wall-clock time there; then, if it's another frame, the slowest frame by wall-clock time and the `count` systems that took the most wall-clock time in it, with the same columns. Render-world systems are marked `render:` and the integrated server's `server:` (the server is stepped by `integrated::step_server`, whose wall-clock time is the whole server frame, so a frame the server slows shows its systems). CPU time is barely changed by other work on the machine, where wall-clock time can be. Systems run in parallel, and work they hand to other threads and their commands aren't counted, so the times don't add up to the frame's. The runner's own systems count too (an `inspect` of thousands of entities can make its frame the busiest). Only a script that uses `systems` times them (see `system_timing`). |
+//! | `timing` | Print the mean, 95th percentile and worst wall-clock frame time since the last `timing` (or the start), and if any `fill` ran since, how many voxels they changed (not ones already that block, nor ones in unloaded chunks) and how long the fills took (setting them, not relighting or remeshing, which come in the frames after). |
+//! | `systems [<count>]` | Print, for the frames since the last `systems` (or the start), the busiest frame (the one whose systems used the most CPU time) and the `count` systems (12 by default) that used the most CPU in it, each with its CPU time there, its mean and worst per frame over all those frames, and its wall-clock time there; then, if it's another frame, the slowest frame by wall-clock time and the `count` systems that took the most wall-clock time in it, with the same columns. Render-world systems are marked `render:` and the integrated server's `server:` (the server is stepped by `integrated::step_server`, whose wall-clock time is the whole server frame, so a frame the server slows shows its systems). CPU time is barely changed by other work on the machine, where wall-clock time can be. Systems run in parallel, and the asynchronous distant land tasks are counted separately (summed across workers on completion), and other work handed to threads and deferred commands is omitted, so the times don't add up to the frame's. The runner's own systems count too (an `inspect` of thousands of entities can make its frame the busiest). Only a script that uses `systems` times them (see `system_timing`). |
+//! | `profile [<count>]` | Print how the frame times since the last `profile` (or the start, and at most the last minute) are spread, and the server's tick times, then the `count` slowest of each (3 by default): what each went on, by the areas the game's own profiler shows, which add up to it, and by the systems that took the most of it. Unlike `systems` it says what the frame waited for, and has the server's systems when it's on its own thread (`--server-thread`). Only a script that uses `profile` records. |
+//! | `profile save <path>` | Save what's been recorded since the last `profile` before this frame (so one just after a `profile` saves what it printed) as the game's own profiler does (`docs/world-format.md`). |
 //! | `type <text>` | Type the text (the rest of the line), a key press and release per character, into whatever has the keyboard. |
 //! | `random-ticks <n>` | Pick `n` voxels in each loaded chunk for random ticks each tick (1 by default, at most 4096, a chunk's voxels), so blocks that grow or spread on random ticks (see `script::random_tick`) do it quickly enough to watch. |
 //! | `evaporation <speed>` | Make films of fluid evaporate `speed` times as fast as their fluid's rate (1 by default, 0 stops them, at most 1000), so puddles dry up in seconds rather than minutes (see `fluid::evaporation`). |
@@ -99,7 +101,7 @@
 //! | `drop <x> <y> <z> <item> [<count>]` | Put `count` (1 by default) of an item (named as for `hotbar`) in the world as a dropped item, the middle of the bottom of its box at that place: it falls, merges with others of its kind nearby, and lies there until the player right clicks it to pick it up. |
 //! | `tp <x> <y> <z>` | Put the player's eyes at a position (at most ten million blocks from the middle on each axis), on the server, flying; the client follows. (`camera` is quicker for setting up a view: it's at once, and turns the player too.) |
 //! | `time [set <when>]` | Print the world's day and time of day (`day 1, 12:00`), or move the world's time on to the next time of day `when` names (`midnight`, `sunrise`, `noon`, `sunset`, a clock's `HH:MM`, or a number from 0 to 1, as in a planet's `sky`) and print it; the sky's colours follow the next frame. A planet with no `day` can't change it, and the run fails. |
-//! | `weather [clear [<seconds>] \| rain [<strength> [<seconds>]]]` | Print the weather (`raining, 0.80 hard, for 4m 10s`, or `dry for 25m 03s`), or make it rain (`strength` more than 0 to 1, 1 by default) or stop, for `seconds` or a time picked from the planet's `weather`, and print it. Rain lands as fluid around the player (see `defaria_server::fluid::rain`), the sky greys and raindrops fall the next frames. A planet with no `weather` can't rain, and the run fails. |
+//! | `weather [clear [<seconds>] \| rain [<strength> [<seconds>]]]` | Print the weather (`raining, 0.80 hard, for 4m 10s`, or `dry for 25m 03s`), or make it rain (`strength` more than 0 to 1, 1 by default) or stop, for `seconds` or a time picked from the planet's `weather`, and print it. It leaves puddles all over the land as it gets wet (see `defaria_server::fluid::soak`), the sky greys and raindrops fall the next frames. A planet with no `weather` can't rain, and the run fails. |
 //! | `planet [<planet> [<player>]]` | Print the planet the player is on and the world's others, or send the player (or another, by name or id) to another of the world's planets: their client drops this planet's chunks, entities and distant land, and they arrive where new players do on that one, whose server app starts if it isn't running (see `src/planets.rs`). The player leaves at the end of the frame, so put a `wait 1` after it before commands meant for the new planet. A planet no mod has, or the one they're on, fails the run. |
 //! | `health [<amount>]` | Print the player's health (`health 65 of 100`, and `(dead)` if it is), or set it, kept between none and the most; lowering it counts as being hurt, and at none the player dies, as in survival a fall too far does (see `defaria_server::stats`). |
 //! | `stat <stat> [<amount>]` | Print one of the player's stats (`fixture:hunger 40 of 100`), or set it, kept between none and its most: `health`, or a stat a mod defines (`stats/`), by id or, with no mod, the first mod's so named (see `defaria_server::stats`). |
@@ -113,6 +115,7 @@
 //! | `player-light <r> <g> <b>`, `player-light off` | Put a light in the player's hand, at its eyes, of those red, green and blue levels (0 to 15, as a block's `light`), in place of any it held; or take it away. The player holds none to start with. It's apart from the light the item in hand gives off (a torch's; see `dynamic_light`), which `hotbar` puts there. |
 //! | `light <x> <y> <z> <r> <g> <b>`, `light off` | Put a dynamic light of those red, green and blue levels at a position in the world, where it stays, beside any put there before (to look at how one is shadowed from somewhere else, as a held light can't be from the eyes holding it); or take every one away. |
 //! | `distant-land <levels>` | Draw that many levels of distant land beyond the loaded chunks (0 to 5; 0, none, as the settings have it by default), whatever the settings say, as `--far` does: the client asks the server for it, and the tiles come (follow it with `settle`) or go. |
+//! | `gallery` | Open the widget gallery (`ui::gallery`), a screen with every widget, if no other screen is open. Dev builds only. |
 //! | `reload-mods` | Load the mods folder again and play on with it, as editing a mod does in the windowed game (`mod_reload`): the world saves, restarts with the new content and loads again around the player, so follow it with `settle`. The world must be on disk (`--world`); a world in memory, or mods with new errors, fail the run. |
 //!
 //! The mouse commands (`cursor`, mouse buttons, `scroll`) also drive
@@ -131,7 +134,8 @@
 //! somewhere that isn't loaded yet, `settle` waits for it the same way. A
 //! run fails if the world doesn't settle within [`SETTLE_TIMEOUT_FRAMES`].
 //! Headless runs play a world kept in memory, so every run starts from the
-//! same world; `--world <folder>` plays (and saves) one on disk instead.
+//! same world; `--world <folder>` plays (and saves) one on disk instead. A
+//! run of one that can't be opened fails, saying why, with nothing written.
 //! Each run is a new install (a new key, in a temporary data folder), so
 //! it's a new player there; `--data <folder>` plays as the install whose
 //! data folder that is, to come back as the same player.
@@ -182,6 +186,7 @@ mod capture;
 mod input;
 mod memory;
 mod pipelines;
+mod profile_report;
 mod runner;
 mod script;
 mod system_timing;
@@ -195,8 +200,9 @@ pub use runner::HeadlessPlugin;
 pub use script::Script;
 #[cfg(test)]
 pub use test_app::{
-    Conditions, Multiplayer, run_more, server, server_world, settle, test_client, test_game,
-    test_multiplayer, test_multiplayer_over, test_player_id, test_server, test_server_with,
+    Conditions, Multiplayer, finish_saving, run_more, server, server_world, settle, test_client,
+    test_game, test_multiplayer, test_multiplayer_over, test_player_id, test_server,
+    test_server_with,
 };
 
 /// Fixed time step for every headless frame.

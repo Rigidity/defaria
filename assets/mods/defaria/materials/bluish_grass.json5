@@ -4,5 +4,7 @@
   tags: ["turf"],
   palette: ["#2c7240", "#3c8f50", "#52aa64", "#72c47c"],
   hardness: 0.6,
+  // What's made of it needs a shovel.
+  tool: { kind: "shovel" },
   weight: 1.5,
 }

@@ -14,12 +14,19 @@ use crate::{
     },
 };
 use defaria_core::{
+    block_edit::Hit,
     block_entity::Value,
-    content::load::{ModFiles, order},
+    content::{
+        MODS_DIR, assets_dir,
+        load::{ModFiles, order},
+    },
     game_mode::GameMode,
+    hotbar::{ActiveSlot, Hotbar},
+    identity::PlayerId,
     inventory::{Inventory, ItemStack},
     script::{ScriptSettings, Side, source::ScriptSources},
     testing::{chunk_app, insert_chunk, test_mods},
+    use_action::{Use, UseAction},
     world::{Chunk, ChunkCoord, Voxels},
 };
 
@@ -164,6 +171,25 @@ function on_neighbour_changed(block)
 end
 "#;
 
+const CRUMBLER: &str = r#"
+function on_broken(block, old)
+    error("boom")
+end
+"#;
+
+/// Says it's gone.
+const MOURNED: &str = r#"
+function on_broken(block, old)
+    log.info("gone")
+end
+"#;
+
+const GIVER: &str = r#"
+function on_use(block, player)
+    player:give("fixture:stick", 1)
+end
+"#;
+
 fn block_file(script: &str, extra: &str) -> String {
     format!(
         r#"{{ model: "fixture:cube", textures: {{ all: "fixture:lamp" }}, script: "{script}", {extra} }}"#
@@ -212,6 +238,12 @@ fn mods() -> Vec<ModFiles> {
         ("blocks/peeker.json5", &peeker),
         ("blocks/spoiler.json5", &spoiler),
         ("blocks/toggler.json5", &toggler),
+        ("blocks/crumbler.json5", &block_file("crumbler", "")),
+        ("blocks/mourned.json5", &block_file("mourned", "")),
+        ("blocks/giver.json5", &block_file("giver", "")),
+        ("scripts/crumbler.luau", CRUMBLER),
+        ("scripts/mourned.luau", MOURNED),
+        ("scripts/giver.luau", GIVER),
         ("items/wand.json5", r#"{ script: "wand" }"#),
         ("scripts/switch.luau", SWITCH),
         ("scripts/marker.luau", MARKER),
@@ -257,11 +289,27 @@ fn state(id: &str, values: &[(&str, &str)]) -> BlockState {
 /// The scripts and block entities over two empty chunks, (0, 0, 0) and
 /// the one above it, stepping 50 ms (three ticks) a frame.
 fn app() -> App {
-    let mut app = chunk_app(content().clone(), Duration::from_millis(50));
+    app_with(content().clone(), runtime())
+}
+
+/// The same, playing the base game.
+fn base_game() -> App {
+    let content = Content::load(MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let ids: Vec<String> = content.mods.iter().map(|m| m.id.clone()).collect();
+    let sources = ScriptSources::read(&assets_dir().join(MODS_DIR), MODS_DIR, &ids);
+    let runtime = ScriptRuntime::new(Side::Server, sources, ScriptSettings::untimed());
+    let errors = runtime.load_errors();
+    assert!(errors.is_empty(), "{errors:?}");
+    app_with(content, runtime)
+}
+
+fn app_with(content: Content, runtime: ScriptRuntime) -> App {
+    let mut app = chunk_app(content, Duration::from_millis(50));
     app.add_plugins(AssetPlugin::default())
         .insert_resource(ScriptSettings::untimed())
         .insert_resource(HookSettings::untimed())
-        .insert_resource(runtime())
+        .insert_resource(runtime)
         .add_plugins((BlockEntityPlugin, ScriptPlugin));
     for coord in [IVec3::ZERO, IVec3::Y] {
         insert_chunk(&mut app, coord, Chunk::default());
@@ -473,6 +521,98 @@ fn using_an_item_runs_on_use_and_uses_one_up_in_survival() {
     assert_eq!(inventory.count(wand), 1);
 }
 
+/// A player in `mode` carrying `count` wands, with wands in hand.
+fn wand_holder(app: &mut App, mode: GameMode, count: u32) -> Entity {
+    let wand = content().default_item("test:wand").unwrap();
+    let mut inventory = Inventory::new();
+    if count > 0 {
+        let wands = ItemStack::new(wand, count);
+        assert!(inventory.add(content(), wands).is_none());
+    }
+    let mut hotbar = Hotbar::default();
+    hotbar.0[0] = Some(wand);
+    (app.world_mut())
+        .spawn((inventory, mode, hotbar, ActiveSlot(0), UseAction::default()))
+        .id()
+}
+
+/// `player` right clicks the block at `pos`: whether the item in hand
+/// claimed the use.
+fn right_click(app: &mut App, player: Entity, pos: IVec3) -> bool {
+    app.world_mut()
+        .entity_mut(player)
+        .insert(UseAction(Some(Use {
+            eyes: Transform::default(),
+            target: Some(Hit {
+                block: pos,
+                normal: IVec3::Y,
+                shape_box: 0,
+                at: Vec3::new(0.5, 1.0, 0.5),
+            }),
+            sneak: false,
+            on_item: false,
+        })));
+    app.update();
+    let action = app.world().get::<UseAction>(player).unwrap();
+    action.pending().is_none()
+}
+
+/// A hotbar slot names its item after the last is gone, which is then
+/// nothing to use: the click is left for later steps.
+#[test]
+fn an_item_the_player_has_none_left_of_isnt_used() {
+    let planks = state("fixture:planks", &[]);
+    let glass = state("fixture:glass", &[]);
+    let mut app = app();
+    let (first, second) = (AT, AT + IVec3::X * 2);
+    place(&mut app, first, planks);
+    place(&mut app, second, planks);
+    let player = wand_holder(&mut app, GameMode::Survival, 1);
+    assert!(right_click(&mut app, player, first));
+    frames(&mut app, 2);
+    assert_eq!(get(&mut app, first), glass);
+    assert!(!right_click(&mut app, player, second), "none left to use");
+    frames(&mut app, 2);
+    assert_eq!(get(&mut app, second), planks);
+}
+
+/// Creative uses an item without having one.
+#[test]
+fn creative_uses_an_item_it_has_none_of() {
+    let mut app = app();
+    place(&mut app, AT, state("fixture:planks", &[]));
+    let player = wand_holder(&mut app, GameMode::Creative, 0);
+    assert!(right_click(&mut app, player, AT));
+    frames(&mut app, 2);
+    assert_eq!(get(&mut app, AT), state("fixture:glass", &[]));
+}
+
+/// Uses waiting for the same tick each need an item of their own: the
+/// last one isn't used twice.
+#[test]
+fn two_uses_before_a_tick_dont_share_the_last_item() {
+    let mut app = app();
+    let planks = state("fixture:planks", &[]);
+    let (first, second) = (AT, AT + IVec3::X * 2);
+    place(&mut app, first, planks);
+    place(&mut app, second, planks);
+    let player_entity = wand_holder(&mut app, GameMode::Survival, 1);
+    for pos in [first, second] {
+        app.world_mut().write_message(ItemUsed {
+            player: player_entity,
+            item: content().default_item("test:wand").unwrap(),
+            view: PlayerView {
+                mode: GameMode::Survival,
+                target: Some((pos, Some(Direction::Up))),
+                ..player()
+            },
+        });
+    }
+    frames(&mut app, 2);
+    assert_eq!(get(&mut app, first), state("fixture:glass", &[]));
+    assert_eq!(get(&mut app, second), planks);
+}
+
 #[test]
 fn an_error_disables_only_that_voxel_until_another_block_is_placed() {
     let mut app = app();
@@ -491,6 +631,74 @@ fn an_error_disables_only_that_voxel_until_another_block_is_placed() {
     );
     place(&mut app, AT, state("fixture:planks", &[]));
     assert!(!disabled(&app, AT));
+}
+
+/// A block's `on_broken` that fails is no fault of the block put there.
+#[test]
+fn an_error_breaking_a_block_doesnt_disable_the_next_one_there() {
+    let mut app = app();
+    place(&mut app, AT, state("test:crumbler", &[]));
+    place(&mut app, AT, state("test:switch", &[]));
+    assert!(!disabled(&app, AT));
+    use_block(&mut app, AT);
+    assert_eq!(get(&mut app, AT), state("test:switch", &[("lit", "true")]));
+}
+
+/// Nor does an error in the block put there keep the last one's
+/// `on_broken`, still waiting its turn, from running.
+#[test]
+fn a_disabled_block_doesnt_stop_the_on_broken_of_the_last_one_there() {
+    let mut app = app();
+    let row: Vec<IVec3> = (0..10).map(|x| AT.with_x(x)).collect();
+    let last = row[9];
+    for &pos in &row {
+        place(&mut app, pos, state("test:mourned", &[]));
+    }
+    let gone = |app: &App| {
+        let lines = app.world().resource::<ScriptRuntime>().log_lines();
+        lines.iter().filter(|line| line.message == "gone").count()
+    };
+    // Room for one hook a tick, so they wait their turns.
+    app.world_mut()
+        .resource_mut::<HookSettings>()
+        .steps_per_tick = 1;
+    for &pos in &row {
+        set(&mut app, pos, state("test:crumbler", &[]));
+    }
+    frames(&mut app, 2);
+    assert!((1..9).contains(&gone(&app)), "{} are gone", gone(&app));
+    let mut runtime = app.world_mut().resource_mut::<ScriptRuntime>();
+    let failed = runtime.call_with::<_, ()>(Caller::Block(last), "test:crumbler", "on_broken", ());
+    assert!(failed.is_err() && disabled(&app, last));
+    frames(&mut app, 10);
+    assert_eq!(gone(&app), 10);
+    assert!(disabled(&app, last));
+}
+
+/// A player who leaves between using a block and its hook doesn't fail it.
+#[test]
+fn a_block_used_by_a_player_who_left_isnt_disabled() {
+    let mut app = app();
+    place(&mut app, AT, state("test:giver", &[]));
+    let id = PlayerId([5; 32]);
+    let used = BlockUsed {
+        pos: AT,
+        player: Some(PlayerView {
+            id: Some(id),
+            ..player()
+        }),
+    };
+    app.world_mut().write_message(used);
+    frames(&mut app, 2);
+    assert!(!disabled(&app, AT));
+    // One still there gets the stick.
+    let playing = app.world_mut().spawn((id, Inventory::new())).id();
+    app.world_mut().write_message(used);
+    frames(&mut app, 2);
+    assert!(!disabled(&app, AT));
+    let stick = content().default_item("fixture:stick").unwrap();
+    let inventory = app.world().get::<Inventory>(playing).unwrap();
+    assert_eq!(inventory.count(stick), 1);
 }
 
 #[test]
@@ -920,6 +1128,65 @@ fn moss_used_on_stone_makes_it_mossy() {
     assert_eq!(get(&mut app, AT), state("fixture:mossy_stone", &[]));
     let inventory = app.world().get::<Inventory>(player_entity).unwrap();
     assert_eq!(inventory.count(moss), 0);
+}
+
+/// In the base game: bare stone, stone with iron in it, stone with coal in
+/// it, and mossy stone.
+fn base_game_stones(content: &Content) -> [BlockState; 4] {
+    let state = |id: &str, values: &[(&str, &str)]| content.block_state(id, values).unwrap();
+    [
+        state("defaria:stone", &[]),
+        state("defaria:stone", &[("ore", "defaria:iron")]),
+        state("defaria:stone", &[("ore", "defaria:coal")]),
+        state("defaria:mossy_stone", &[]),
+    ]
+}
+
+/// The base game's mossy stone creeps onto bare stone, and spares stone with
+/// ore in it, which would lose the ore.
+#[test]
+fn the_base_games_creeping_moss_spares_ore() {
+    let mut app = base_game();
+    let [stone, iron, coal, mossy] = base_game_stones(app.world().resource::<Content>());
+    app.insert_resource(RandomTicks {
+        per_chunk: 4096,
+        ..default()
+    });
+    set(&mut app, AT + IVec3::X, stone);
+    set(&mut app, AT - IVec3::X, iron);
+    set(&mut app, AT + IVec3::Z, coal);
+    place(&mut app, AT, mossy);
+    frames(&mut app, 60);
+    let around = [IVec3::X, IVec3::NEG_X, IVec3::Z].map(|side| get(&mut app, AT + side));
+    assert_eq!(around, [mossy, iron, coal]);
+}
+
+/// The base game's moss, used on stone with ore in it, leaves it alone and
+/// isn't used up. On bare stone it works.
+#[test]
+fn the_base_games_moss_used_on_ore_spares_it() {
+    let mut app = base_game();
+    let content = app.world().resource::<Content>().clone();
+    let [stone, iron, coal, mossy] = base_game_stones(&content);
+    let moss = content.default_item("defaria:moss").unwrap();
+    for (target, after, left) in [(iron, iron, 1), (coal, coal, 1), (stone, mossy, 0)] {
+        let mut inventory = Inventory::new();
+        inventory.add(&content, ItemStack::new(moss, 1));
+        let user = app.world_mut().spawn((inventory, GameMode::Survival)).id();
+        place(&mut app, AT, target);
+        app.world_mut().write_message(ItemUsed {
+            player: user,
+            item: moss,
+            view: PlayerView {
+                mode: GameMode::Survival,
+                target: Some((AT, Some(Direction::Up))),
+                ..player()
+            },
+        });
+        frames(&mut app, 2);
+        let held = app.world().get::<Inventory>(user).unwrap().count(moss);
+        assert_eq!((get(&mut app, AT), held), (after, left));
+    }
 }
 
 /// Every script the fixture's blocks and items name is there and loads.

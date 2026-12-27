@@ -17,7 +17,10 @@ use crate::{
         Content, TEST_MODS_DIR, assets_dir,
         load::{ModFiles, read_mods},
     },
-    world::{Chunk, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated, VoxelChanged},
+    day::WorldTime,
+    world::{
+        Chunk, ChunkCoord, ChunkMap, DamageChanged, FluidChanged, PropertiesUpdated, VoxelChanged,
+    },
 };
 
 /// The chunk map and the messages voxel edits send: what
@@ -28,9 +31,11 @@ pub struct ChunkMapPlugin;
 impl Plugin for ChunkMapPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ChunkMap>()
+            .init_resource::<WorldTime>()
             .add_message::<VoxelChanged>()
             .add_message::<FluidChanged>()
-            .add_message::<PropertiesUpdated>();
+            .add_message::<PropertiesUpdated>()
+            .add_message::<DamageChanged>();
     }
 }
 
@@ -98,6 +103,14 @@ pub fn temp_folder(name: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(&path).unwrap();
     path
 }
+
+/// The most health the fixture's player has, and the most weight they
+/// carry (`players/human.json5` in the test mods).
+pub const MAX_HEALTH: f32 = 100.0;
+pub const MAX_WEIGHT: f32 = 500.0;
+/// Their bare hand's damage and seconds between hits.
+pub const HAND_DAMAGE: f32 = 0.2;
+pub const HAND_INTERVAL: f32 = 0.25;
 
 /// How many of each item the fixture's kit (`kits/kit.json5` in the test
 /// mods) gives a new player.

@@ -1,0 +1,10 @@
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "machine_casing" },
+    { item: "ingot", when: { metal: "copper" }, count: 2 },
+    { item: "loose_stone", count: 4 },
+  ],
+  outputs: [{ item: "crusher" }],
+  time: 3,
+}

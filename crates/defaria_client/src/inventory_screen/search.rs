@@ -1,7 +1,8 @@
 //! Searching items: what's typed in a screen's search box ([`SearchBox`]),
 //! parsed into an [`ItemQuery`], and whether an item matches it. Typing in
-//! a search box sets the filter ([`ListFilter`]) of every item list on the
-//! same screen, so any screen with lists can have one.
+//! a search box sets the filter ([`ListFilter`]) of every item list in the
+//! same [`SearchArea`] (each half of a menu's frame is one), or on the same
+//! screen outside any, so any screen with lists can have one.
 //!
 //! A query is words separated by spaces, and an item matches when every
 //! word does:
@@ -21,13 +22,18 @@ use bevy::{prelude::*, ui_widgets::ValueChange};
 
 use super::list::ListFilter;
 use crate::ui::UiScreen;
-use defaria_core::content::{Content, ItemState};
+use defaria_core::{
+    content::{Content, ItemState},
+    inventory::ItemStack,
+};
 
 pub struct SearchPlugin;
 
 impl Plugin for SearchPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<SearchBox>().add_observer(search_lists);
+        app.register_type::<SearchBox>()
+            .register_type::<SearchArea>()
+            .add_observer(search_lists);
     }
 }
 
@@ -36,27 +42,31 @@ impl Plugin for SearchPlugin {
 #[reflect(Component)]
 pub struct SearchBox;
 
-/// Typing in a search box narrows the lists on its screen to what
-/// matches.
+/// Part of a screen whose search box searches only the lists in it.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct SearchArea;
+
+/// Typing in a search box narrows the lists in its area to what matches.
 fn search_lists(
     change: On<ValueChange<String>>,
     boxes: Query<(), With<SearchBox>>,
-    screens: Query<(), With<UiScreen>>,
+    areas: Query<(), Or<(With<SearchArea>, With<UiScreen>)>>,
     parents: Query<&ChildOf>,
     mut lists: Query<(Entity, &mut ListFilter)>,
 ) {
     if !boxes.contains(change.source) {
         return;
     }
-    let Some(screen) = parents
+    let Some(area) = parents
         .iter_ancestors(change.source)
-        .find(|&entity| screens.contains(entity))
+        .find(|&entity| areas.contains(entity))
     else {
         return;
     };
     let query = ItemQuery::parse(&change.value);
     for (list, mut filter) in &mut lists {
-        if parents.iter_ancestors(list).any(|entity| entity == screen) {
+        if parents.iter_ancestors(list).any(|entity| entity == area) {
             filter.set_if_neq(ListFilter(query.clone()));
         }
     }
@@ -94,6 +104,18 @@ impl ItemQuery {
     /// Whether it matches everything: nothing typed.
     pub fn is_empty(&self) -> bool {
         self.words.is_empty() && self.categories.is_empty() && self.materials.is_empty()
+    }
+
+    /// Whether `stack` matches: one no mod defines, by the name it was
+    /// saved under or as `missing`.
+    pub fn matches_stack(&self, content: &Content, stack: &ItemStack) -> bool {
+        let Some(name) = &stack.data.missing else {
+            return self.matches(content, stack.item);
+        };
+        let name = format!("missing item {}", name.to_lowercase());
+        self.categories.is_empty()
+            && self.materials.is_empty()
+            && self.words.iter().all(|word| name.contains(word.as_str()))
     }
 
     pub fn matches(&self, content: &Content, item: ItemState) -> bool {
@@ -183,6 +205,22 @@ mod tests {
         assert!(names("no such thing").is_empty());
         // Nothing typed: everything.
         assert_eq!(names("").len(), fixture().item_states.len());
+    }
+
+    /// Items no mod defines are listed while nothing's searched for, and
+    /// found by the name they were saved under.
+    #[test]
+    fn missing_items_match_by_their_saved_name() {
+        let content = fixture();
+        let mut stack = ItemStack::one(ItemState::MISSING);
+        stack.data.missing = Some("gone:Drill[head=gone:tin]".into());
+        let matches = |query| ItemQuery::parse(query).matches_stack(content, &stack);
+        for query in ["", "drill", "missing tin"] {
+            assert!(matches(query), "{query}");
+        }
+        for query in ["stone", "category:tools", "material:tin"] {
+            assert!(!matches(query), "{query}");
+        }
     }
 
     #[test]

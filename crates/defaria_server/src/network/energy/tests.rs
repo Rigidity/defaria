@@ -15,7 +15,7 @@ use crate::{
 };
 use defaria_core::{
     content::{BlockState, block, fixture},
-    testing::{chunk_app, insert_chunk, unload_chunk},
+    testing::{chunk_app, insert_chunk, test_content, unload_chunk},
     world::{Chunk, Voxels},
 };
 
@@ -76,6 +76,26 @@ fn sharing_out_is_exact_and_within_caps() {
             "{out:?} {caps:?}"
         );
     }
+}
+
+/// A machine that needed something on a tick, and got it all by the end of
+/// the second, wasn't short; nor is one that ran on what it held.
+#[test]
+fn going_short_is_getting_less_than_it_needed_and_lacking_it() {
+    let short = |got, unmet, too_fast| {
+        let moved = MachineEnergy {
+            got,
+            needed: 500,
+            unmet,
+            too_fast,
+            ..default()
+        };
+        (moved.is_short(), moved.is_too_slow())
+    };
+    assert_eq!(short(300, 200, 0), (true, false));
+    assert_eq!(short(300, 200, 150), (true, true));
+    assert_eq!(short(500, 25, 25), (false, false));
+    assert_eq!(short(0, 0, 0), (false, false));
 }
 
 /// More supply than demand: every consumer gets what it asked for, and
@@ -199,7 +219,11 @@ fn balancing_never_makes_or_loses_energy() {
 // Whole networks.
 
 fn app() -> App {
-    let mut app = chunk_app(fixture().clone(), Duration::from_millis(10));
+    app_with(fixture().clone())
+}
+
+fn app_with(content: Content) -> App {
+    let mut app = chunk_app(content, Duration::from_millis(10));
     app.add_plugins((
         ConnectionsPlugin,
         NetworkCorePlugin,
@@ -259,6 +283,15 @@ fn buffer(app: &App, pos: IVec3) -> EnergyBuffer {
     *app.world().get::<EnergyBuffer>(entity).unwrap()
 }
 
+/// What the machine at `pos` gave, got and needed in the last second.
+fn moved(app: &App, pos: IVec3) -> MachineEnergy {
+    let entity = app.world().resource::<BlockEntities>().get(pos).unwrap();
+    let now = app.world().resource::<NetworkClock>().ticks;
+    (app.world().get::<EnergyMoved>(entity).unwrap())
+        .0
+        .total(now)
+}
+
 fn charge(app: &mut App, pos: IVec3, stored: u64) {
     let entity = app.world().resource::<BlockEntities>().get(pos).unwrap();
     app.world_mut()
@@ -314,6 +347,64 @@ fn build(app: &mut App, end: i32, lamps: &[i32]) {
     set(app, &voxels);
 }
 
+/// A new powered lamp is lit on the first tick it's paid for, and short of
+/// power it's steady rather than blinking: lit on three quarters of what
+/// it uses, dark on a quarter. With no power it goes out.
+#[test]
+fn a_lamp_short_of_power_doesnt_blink() {
+    let at = v(5, 5, 4);
+    for (watts, settled) in [(20, true), (15, true), (5, false), (0, false)] {
+        let mut app = app();
+        set(&mut app, &[(at, lamp())]);
+        ticks(&mut app, 3);
+        assert!(!lit(&app, at));
+        charge(&mut app, at, 1);
+        ticks(&mut app, 1);
+        assert!(lit(&app, at), "at once");
+        let mut looks = vec![true];
+        for tick in 0..200 {
+            let stored = buffer(&app, at).stored;
+            charge(
+                &mut app,
+                at,
+                stored + watts * (tick + 1) / 20 - watts * tick / 20,
+            );
+            ticks(&mut app, 1);
+            looks.push(lit(&app, at));
+        }
+        let changes = looks.windows(2).filter(|two| two[0] != two[1]).count();
+        assert_eq!(changes, usize::from(!settled), "{watts} W");
+        assert_eq!(looks[100], settled, "{watts} W");
+    }
+}
+
+/// A lamp that uses less than a joule a tick is steady too: a 1 W one pays
+/// once a second, and lights with the first.
+#[test]
+fn a_slow_lamp_doesnt_blink() {
+    let content = test_content(&[(
+        "blocks/ember.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" },
+             properties: { lit: ["false", "true"] },
+             machine: { ports: [{ faces: ["up"], network: "fixture:electric", role: "consume" }],
+                        energy: { capacity: 1, max_in: 1, use: 1 },
+                        active_state: { lit: "true" } } }"#,
+    )]);
+    let at = v(5, 5, 4);
+    let ember = content.default_state("test:ember").unwrap();
+    let mut app = app_with(content);
+    set(&mut app, &[(at, ember)]);
+    charge(&mut app, at, 1);
+    ticks(&mut app, 20);
+    assert!(lit(&app, at));
+    // Paid every other second.
+    for second in 0..30 {
+        charge(&mut app, at, second % 2);
+        ticks(&mut app, 20);
+        assert!(lit(&app, at), "after {second} seconds");
+    }
+}
+
 /// A generator over a copper wire lights every lamp and charges the
 /// battery with the rest of what the wire carries.
 #[test]
@@ -333,6 +424,21 @@ fn a_generator_lights_lamps_and_charges_a_battery() {
     assert_eq!(energy.limit, 1000);
     assert_eq!(energy.produced(), 1000);
     assert_eq!(energy.consumed(), 40);
+    assert_eq!((energy.carried(), energy.needed()), (1000, 40));
+    assert!(!energy.is_short());
+    // Its wires are all alike, so none of them is the weakest.
+    let id = app.world().resource::<Networks>().at(v(6, 4, 4)).unwrap();
+    assert!(
+        app.world().resource::<NetworkLimits>().0[&id]
+            .slowest
+            .is_empty()
+    );
+    assert_eq!(
+        (moved(&app, GENERATOR).given, moved(&app, BATTERY).got),
+        (1000, 960)
+    );
+    let lamp = moved(&app, v(5, 5, 4));
+    assert_eq!((lamp.got, lamp.needed, lamp.unmet), (20, 20, 0));
     assert!(
         buffer(&app, BATTERY).stored >= 1800,
         "{:?}",
@@ -365,6 +471,16 @@ fn a_thin_wire_limits_the_whole_network() {
     let energy = report(&app, v(3, 4, 4));
     assert_eq!(energy.limit, 170);
     assert_eq!(energy.consumed(), 170);
+    // It says so: the ten needed more, and which wire's to blame.
+    assert_eq!((energy.carried(), energy.needed()), (170, 200));
+    assert!(energy.is_short() && energy.is_held_back());
+    let id = app.world().resource::<Networks>().at(v(3, 4, 4)).unwrap();
+    let limits = app.world().resource::<NetworkLimits>();
+    assert_eq!(limits.0[&id].slowest, [v(7, 4, 4)]);
+    assert!(!moved(&app, v(3, 5, 4)).is_short());
+    let last = moved(&app, v(12, 5, 4));
+    assert!(last.is_short() && last.got < 20, "{last:?}");
+    assert_eq!((last.needed, last.given), (20, 0));
     // Short of power, the lamps it can light stay lit, tick after tick
     // (8 J a tick, 160 W), and the last ones wait, dark.
     for _ in 0..10 {
@@ -373,6 +489,104 @@ fn a_thin_wire_limits_the_whole_network() {
             assert!(lit(&app, v(x, 5, 4)), "lamp {x}");
         }
         assert!(!lit(&app, v(12, 5, 4)));
+    }
+}
+
+/// A thin wire's to blame from the first ticks, before it's carried a
+/// second's worth: more generators wouldn't help.
+#[test]
+fn a_thin_wire_is_to_blame_at_once() {
+    let mut app = app();
+    let iron = fixture()
+        .block_state("fixture:wire", &[("metal", "fixture:iron")])
+        .unwrap();
+    let mut voxels = vec![(GENERATOR, block("creative_generator"))];
+    voxels.extend(line(v(3, 4, 4), v(12, 4, 4), wire()));
+    voxels.push((v(7, 4, 4), iron));
+    voxels.extend((3..13).map(|x| (v(x, 5, 4), lamp())));
+    set(&mut app, &voxels);
+    ticks(&mut app, 4);
+    let energy = report(&app, v(3, 4, 4));
+    assert!(energy.carried() < energy.limit);
+    assert!(energy.is_short() && energy.is_held_back());
+}
+
+/// A lamp on a dead line isn't short while it holds what it needs, and is
+/// once that's gone, for want of energy: the wire could carry more.
+#[test]
+fn a_lamp_running_on_what_it_holds_isnt_short() {
+    let mut app = app();
+    let at = v(5, 5, 4);
+    let mut voxels = line(v(3, 4, 4), v(10, 4, 4), wire());
+    voxels.push((at, lamp()));
+    set(&mut app, &voxels);
+    ticks(&mut app, 21);
+    for _ in 0..25 {
+        charge(&mut app, at, 20);
+        ticks(&mut app, 1);
+    }
+    let held = moved(&app, at);
+    assert_eq!((held.got, held.needed), (0, 20));
+    let energy = report(&app, v(4, 4, 4));
+    assert!(!held.is_short() && !energy.is_short());
+    ticks(&mut app, 40);
+    let energy = report(&app, v(4, 4, 4));
+    assert!(moved(&app, at).is_short() && energy.is_short());
+    assert!(!moved(&app, at).is_too_slow() && !energy.is_held_back());
+}
+
+/// A machine that needs more than it can take in is short by its own
+/// doing: its line has plenty, and isn't.
+#[test]
+fn a_machine_that_takes_too_little_is_to_blame_itself() {
+    let content = test_content(&[(
+        "blocks/slow_lamp.json5",
+        r#"{
+            name: "Slow lamp",
+            model: "fixture:cube",
+            textures: { all: "fixture:powered_lamp" },
+            machine: {
+                ports: [{ faces: ["down"], network: "fixture:electric", role: "consume" }],
+                energy: { capacity: 20, max_in: 10, use: 20 },
+            },
+        }"#,
+    )]);
+    let state = |id| content.default_state(id).unwrap();
+    let (at, along) = (v(5, 5, 4), v(6, 4, 4));
+    let mut voxels = line(v(3, 4, 4), v(10, 4, 4), state("fixture:wire"));
+    voxels.push((GENERATOR, state("fixture:creative_generator")));
+    voxels.push((at, state("test:slow_lamp")));
+    let mut app = app_with(content.clone());
+    set(&mut app, &voxels);
+    ticks(&mut app, 60);
+    let lamp = moved(&app, at);
+    assert_eq!((lamp.got, lamp.needed), (10, 20));
+    assert!(lamp.is_short() && lamp.is_too_slow());
+    let energy = report(&app, along);
+    assert!(!energy.is_short() && !energy.is_held_back());
+}
+
+/// A lamp between a live line and a dead one needs its energy once, and
+/// isn't short, whichever of them is served first.
+#[test]
+fn a_lamp_on_two_lines_needs_its_energy_once() {
+    for (live, dead) in [(4, 6), (6, 4)] {
+        let mut app = app();
+        let at = v(5, 5, 4);
+        // The first line joined is the first served.
+        for y in [4, 6] {
+            set(&mut app, &line(v(3, y, 4), v(6, y, 4), wire()));
+        }
+        set(
+            &mut app,
+            &[(v(2, live, 4), block("creative_generator")), (at, lamp())],
+        );
+        let networks = app.world().resource::<Networks>();
+        assert_ne!(networks.at(v(5, live, 4)), networks.at(v(5, dead, 4)));
+        ticks(&mut app, 60);
+        let moved = moved(&app, at);
+        assert_eq!((moved.got, moved.needed), (20, 20), "live at {live}");
+        assert!(!moved.is_short());
     }
 }
 
@@ -432,9 +646,9 @@ fn a_split_leaves_one_half_unpowered() {
     assert!(lit(&app, v(5, 5, 4)));
     assert!(!lit(&app, v(9, 5, 4)) && !lit(&app, v(11, 5, 4)));
     assert_eq!(report(&app, v(10, 4, 4)).produced(), 0);
-    // Mending it powers them again.
+    // Mending it powers them again, and they're lit half a second later.
     set(&mut app, &[(v(7, 4, 4), wire())]);
-    ticks(&mut app, 5);
+    ticks(&mut app, 12);
     assert!(lit(&app, v(9, 5, 4)) && lit(&app, v(11, 5, 4)));
 }
 
@@ -555,6 +769,52 @@ fn a_machine_on_two_networks_keeps_its_rates() {
     let start = buffer(&app, battery).stored;
     ticks(&mut app, 20);
     assert_eq!(buffer(&app, battery).stored - start, 1000);
+}
+
+/// A machine that one network touches on several sides is on it once: a
+/// lamp with wire round three of its sides takes a lamp's power.
+#[test]
+fn a_machine_touched_on_several_sides_counts_once() {
+    let mut app = app();
+    let at = v(5, 4, 5);
+    let mut voxels = vec![(GENERATOR, block("creative_generator")), (at, lamp())];
+    voxels.extend(line(v(3, 4, 4), v(6, 4, 4), wire()));
+    voxels.extend([v(6, 4, 5), v(6, 4, 6), v(5, 4, 6)].map(|pos| (pos, wire())));
+    set(&mut app, &voxels);
+    let networks = app.world().resource::<Networks>();
+    let id = networks.at(v(5, 4, 4)).unwrap();
+    assert_eq!(networks.at(v(5, 4, 6)), Some(id));
+    let ports = networks.get(id).unwrap().ports().iter();
+    assert_eq!(ports.filter(|port| port.pos == at).count(), 3);
+    ticks(&mut app, 40);
+    assert!(lit(&app, at));
+    let energy = report(&app, v(5, 4, 4));
+    assert_eq!((energy.produced(), energy.consumed()), (20, 20));
+}
+
+/// Networks that touch the same machine aren't joined through it: a lamp
+/// passes nothing on, and a battery only what it stores.
+#[test]
+fn networks_dont_join_through_a_machine() {
+    for (between, passes_on) in [("powered_lamp", false), ("battery", true)] {
+        let mut app = app();
+        let (at, end) = (v(6, 4, 5), v(6, 4, 9));
+        let mut voxels = vec![
+            (GENERATOR, block("creative_generator")),
+            (at, block(between)),
+            (end, lamp()),
+        ];
+        voxels.extend(line(v(3, 4, 4), v(6, 4, 4), wire()));
+        voxels.extend(line(v(6, 4, 6), v(6, 4, 8), wire()));
+        set(&mut app, &voxels);
+        let networks = app.world().resource::<Networks>();
+        let (near, far) = (networks.at(v(6, 4, 4)), networks.at(v(6, 4, 6)));
+        assert!(near.is_some() && far.is_some() && near != far);
+        let before = balance_sheet(&mut app);
+        ticks(&mut app, 40);
+        assert_eq!(lit(&app, end), passes_on, "{between}");
+        assert_eq!(balance_sheet(&mut app), before);
+    }
 }
 
 /// A network the solver hasn't run yet, as one just split off, still has

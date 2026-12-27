@@ -2,11 +2,12 @@
 //! hunger's): seconds sprinting, jumps and seconds mining, counted as
 //! they happen, until `tick_stats` takes them once a second. Sprinting
 //! and jumping are followed after each physics step the server takes
-//! for the player (`server::movement`), mining each frame.
+//! for the player (`server::movement`), mining each hit.
 
 use bevy::prelude::*;
 
-use defaria_core::{mining::Mining, physics::Body, player::Player};
+use crate::mining::HitLanded;
+use defaria_core::{physics::Body, player::Player};
 
 /// The slowest a sprinting player moves and still counts as sprinting,
 /// in blocks a second: sprint held against a wall costs nothing.
@@ -20,7 +21,7 @@ pub struct Exertion {
     pub sprinting: f32,
     /// Jumps.
     pub jumps: u32,
-    /// Seconds mining a block.
+    /// Seconds mining: what each hit takes.
     pub mining: f32,
 }
 
@@ -45,11 +46,15 @@ impl Exertion {
     }
 }
 
-/// Counts the time each player spends mining a block.
-pub(super) fn count_mining(time: Res<Time>, mut players: Query<(&Mining, &mut Exertion)>) {
-    for (mining, mut exertion) in &mut players {
-        if mining.holding && mining.target.is_some() {
-            exertion.mining += time.delta_secs();
+/// Counts the time each player spends mining: as long as each hit that
+/// damages a block keeps them busy, so clicking costs what holding does.
+pub(super) fn count_mining(
+    mut landed: MessageReader<HitLanded>,
+    mut players: Query<&mut Exertion>,
+) {
+    for hit in landed.read() {
+        if let Ok(mut exertion) = players.get_mut(hit.player) {
+            exertion.mining += hit.seconds;
         }
     }
 }

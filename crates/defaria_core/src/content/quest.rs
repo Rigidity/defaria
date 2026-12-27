@@ -35,7 +35,7 @@ pub struct Quest {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Goal {
     pub kind: GoalKind,
-    /// How many: 1 for `reach` and `script`.
+    /// How many: 1 for `reach` and `clue`.
     pub count: u32,
     /// What it says on the quest screen.
     pub text: String,
@@ -50,8 +50,12 @@ pub enum GoalKind {
     Make(Vec<ItemState>),
     /// Place this many.
     Place(Vec<BlockState>),
+    /// Mine this many.
+    Mine(Vec<BlockState>),
     Reach(Reach),
-    /// Completed by a script, by this name.
+    /// Find this clue, by its id.
+    Clue(String),
+    /// Moved on by a script, by this name.
     Script(String),
 }
 
@@ -228,17 +232,25 @@ fn bake_goal(def: &GoalDef, namespace: &str, content: &Content) -> Result<Goal, 
         def.have.is_some(),
         def.make.is_some(),
         def.place.is_some(),
+        def.mine.is_some(),
         def.reach.is_some(),
+        def.clue.is_some(),
         def.script.is_some(),
     ];
     if given.iter().filter(|&&given| given).count() != 1 {
-        return Err("give exactly one of `have`, `make`, `place`, `reach` and `script`".into());
+        return Err(
+            "give exactly one of `have`, `make`, `place`, `mine`, `reach`, `clue` and `script`"
+                .into(),
+        );
     }
     if def.count == 0 {
         return Err("a `count` of 0".into());
     }
     let items = |matcher| {
         item_states(matcher, namespace, content).map_err(|error| format!("the matcher: {error}"))
+    };
+    let blocks = |matcher| {
+        block_states(matcher, namespace, content).map_err(|error| format!("the matcher: {error}"))
     };
     let (kind, verb, names) = if let Some(matcher) = &def.have {
         let states = items(matcher)?;
@@ -249,13 +261,17 @@ fn bake_goal(def: &GoalDef, namespace: &str, content: &Content) -> Result<Goal, 
         let names = item_names(&states, content);
         (GoalKind::Make(states), "Make", names)
     } else if let Some(matcher) = &def.place {
-        let states = block_states(matcher, namespace, content)
-            .map_err(|error| format!("the matcher: {error}"))?;
-        let names = (states.iter())
-            .filter_map(|state| content.states.get(state.0 as usize))
-            .map(|state| state.name.as_str())
-            .collect();
+        let states = blocks(matcher)?;
+        let names = block_names(&states, content);
         (GoalKind::Place(states), "Place", names)
+    } else if let Some(matcher) = &def.mine {
+        let states = blocks(matcher)?;
+        let names = block_names(&states, content);
+        (GoalKind::Mine(states), "Mine", names)
+    } else if let Some(clue) = &def.clue {
+        let id = qualify(clue, namespace).map_err(|error| format!("`clue`: {error}"))?;
+        let clue = (content.clue(&id)).ok_or_else(|| format!("`clue`: no clue `{id}`"))?;
+        (GoalKind::Clue(id), "Find", vec![clue.title.as_str()])
     } else if let Some(reach) = &def.reach {
         (GoalKind::Reach(bake_reach(reach)?), "", Vec::new())
     } else {
@@ -265,8 +281,8 @@ fn bake_goal(def: &GoalDef, namespace: &str, content: &Content) -> Result<Goal, 
         }
         (GoalKind::Script(name), "", Vec::new())
     };
-    if matches!(kind, GoalKind::Reach(_) | GoalKind::Script(_)) && def.count != 1 {
-        return Err("`count` is only for `have`, `make` and `place`".into());
+    if matches!(kind, GoalKind::Reach(_) | GoalKind::Clue(_)) && def.count != 1 {
+        return Err("`count` is only for `have`, `make`, `place`, `mine` and `script`".into());
     }
     let text = match &def.text {
         Some(text) => text.clone(),
@@ -299,6 +315,14 @@ fn item_names<'a>(states: &[ItemState], content: &'a Content) -> Vec<&'a str> {
     (states.iter())
         .filter_map(|&state| content.item_state(state))
         .map(|info| info.name.as_str())
+        .collect()
+}
+
+/// The names of block states, in order.
+fn block_names<'a>(states: &[BlockState], content: &'a Content) -> Vec<&'a str> {
+    (states.iter())
+        .filter_map(|state| content.states.get(state.0 as usize))
+        .map(|state| state.name.as_str())
         .collect()
 }
 

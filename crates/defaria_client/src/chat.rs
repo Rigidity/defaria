@@ -153,7 +153,8 @@ fn spawn_chat(mut commands: Commands, theme: Res<UiTheme>) {
             Node {
                 position_type: PositionType::Absolute,
                 left: px(LEFT),
-                bottom: px(hotbar_height(&theme) + 8.0),
+                // Clear of what's being made, beside the hotbar.
+                bottom: px(hotbar_height(&theme) + 20.0),
                 width: px(WIDTH),
                 max_width: percent(60),
                 flex_direction: FlexDirection::Column,
@@ -301,9 +302,9 @@ fn keep_focus(
 fn line_color(theme: &UiTheme, kind: ChatKind) -> Color {
     match kind {
         ChatKind::Said => theme.text,
-        ChatKind::Notice => Color::srgb(0.95, 0.85, 0.35),
+        ChatKind::Notice => theme.energy,
         ChatKind::Output => theme.text_dim,
-        ChatKind::Refused => Color::srgb(1.0, 0.45, 0.4),
+        ChatKind::Refused => theme.missing,
     }
 }
 
@@ -336,20 +337,27 @@ fn show_lines(
     commands.entity(*column).despawn_related::<Children>();
     let count = if is_open { OPEN_LINES } else { RECENT_LINES };
     let start = log.lines.len().saturating_sub(count);
-    for (line, at) in log.lines.iter().skip(start) {
+    let last = log.lines.len().saturating_sub(1);
+    for (index, (line, at)) in log.lines.iter().enumerate().skip(start) {
         let color = line_color(&theme, line.kind);
+        // Together they're one box, round at its corners.
+        let round = |end: bool| px(if end { theme.row_radius } else { 0.0 });
+        let (top, bottom) = (round(index == start), round(index == last));
         commands.entity(*column).with_child((
             ShownLine { at: *at, color },
             Node {
-                padding: UiRect::axes(px(4), px(1)),
+                padding: UiRect::axes(px(8), px(1)),
+                border_radius: BorderRadius::new(top, top, bottom, bottom),
                 ..default()
             },
-            BackgroundColor(theme.slot),
+            BackgroundColor(theme.panel),
             Pickable::IGNORE,
             children![(
                 Text::new(line_text(line)),
                 theme.text_font(),
                 TextColor(color),
+                // A player's id is one long word.
+                TextLayout::linebreak(LineBreak::WordOrCharacter),
                 Pickable::IGNORE,
             )],
         ));
@@ -378,7 +386,7 @@ fn fade_lines(
         } else {
             line_alpha(now - line.at)
         };
-        let backdrop = theme.slot;
+        let backdrop = theme.panel;
         background.set_if_neq(BackgroundColor(
             backdrop.with_alpha(backdrop.alpha() * alpha),
         ));

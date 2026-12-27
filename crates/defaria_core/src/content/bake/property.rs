@@ -4,9 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::content::{
     CORNERS, Content, Corners, Direction, NONE, Placement, Property, Rule,
+    bake::Def,
     connect::side_properties,
     index_of, qualify,
-    schema::{ConnectionsDef, PropertyDef, PropertySpec},
+    schema::{BlockDef, ConnectionsDef, PropertyDef, PropertySpec},
     state_count,
 };
 
@@ -68,6 +69,7 @@ fn connection_properties(spec: &PropertySpec, for_block: bool) -> Result<Vec<Pro
 fn alone(spec: &PropertySpec) -> bool {
     spec.values.is_none()
         && spec.materials.is_none()
+        && spec.fluids.is_none()
         && !spec.optional
         && spec.default.is_none()
         && spec.item.is_none()
@@ -86,6 +88,7 @@ fn corner_property(name: &str, spec: &PropertySpec, for_block: bool) -> Result<P
         name: name.into(),
         values: CORNERS.map(String::from).to_vec(),
         materials: false,
+        fluids: false,
         item: false,
         place: None,
         label: None,
@@ -191,11 +194,7 @@ fn property(
         return Err("`shaped` is only for block properties".into());
     }
     if let Some(default) = &spec.default {
-        let default = if property.materials && default != NONE {
-            qualify(default, namespace)?
-        } else {
-            default.clone()
-        };
+        let default = property.qualified(default, namespace)?;
         let at = property
             .values
             .iter()
@@ -238,6 +237,42 @@ fn listed_property(
     }
     if spec.place.is_some() && !for_block {
         return Err("`place` is only for block properties".into());
+    }
+    if let Some(fluids) = &spec.fluids {
+        if spec.values.is_some() || spec.materials.is_some() {
+            return Err("give one of `values`, `materials` and `fluids`".into());
+        }
+        if !for_block {
+            return Err("`fluids` is only for block properties".into());
+        }
+        if spec.optional || spec.item == Some(true) || spec.place.is_some() {
+            return Err(
+                "`optional`, `item` and `place` don't go with `fluids`: they're for a \
+                 machine's `gauge` to set"
+                    .into(),
+            );
+        }
+        let mut values = fluids_named(fluids.values(), namespace, content)?;
+        // Those a tag finds are other files', maybe other mods': one that
+        // can't be colored doesn't break this block (see
+        // `report_undrawn_fluids`).
+        let own = (fluids.values().iter())
+            .filter(|entry| !entry.starts_with('#'))
+            .map(|entry| qualify(entry, namespace))
+            .collect::<Result<Vec<_>, _>>()?;
+        values.retain(|id| own.contains(id) || content.materials.contains_key(id));
+        if values.is_empty() {
+            return Err("it lists no fluids that have a material of the same id".into());
+        }
+        return Ok(Property {
+            name: name.into(),
+            values,
+            materials: false,
+            fluids: true,
+            item: false,
+            place: None,
+            label: None,
+        });
     }
     match (&spec.values, &spec.materials) {
         (Some(values), None) if !spec.optional => {
@@ -291,13 +326,91 @@ fn listed_property(
                 name: name.into(),
                 values,
                 materials: true,
+                fluids: false,
                 item: spec.item.unwrap_or(true),
                 place: None,
                 label: None,
             })
         }
-        _ => Err("give either `values` or `materials`".into()),
+        _ => Err("give one of `values`, `materials` and `fluids`".into()),
     }
+}
+
+/// Reports each fluid that a property picks by a tag and that has no
+/// material of its id, on the fluid's own file: the property leaves it
+/// out, since a texture couldn't be colored by it.
+pub(super) fn report_undrawn_fluids(
+    blocks: &[Def<BlockDef>],
+    content: &Content,
+    report: &mut impl FnMut(&str, Result<(), String>),
+) {
+    // A block that shows the fluids of each tag.
+    let mut shown: BTreeMap<&str, &str> = BTreeMap::new();
+    for def in blocks {
+        for property in def.def.properties.values() {
+            let PropertyDef::Full(spec) = property else {
+                continue;
+            };
+            for entry in spec.fluids.iter().flat_map(|fluids| fluids.values()) {
+                if let Some(tag) = entry.strip_prefix('#') {
+                    shown.entry(tag).or_insert(&def.id);
+                }
+            }
+        }
+    }
+    for def in blocks {
+        if def.def.fluid.is_none() || content.materials.contains_key(&def.id) {
+            continue;
+        }
+        let by = (def.def.tags.iter()).find_map(|tag| Some((tag, shown.get(tag.as_str())?)));
+        if let Some((tag, block)) = by {
+            report(
+                &def.file,
+                Err(format!(
+                    "it's tagged `{tag}`, whose fluids `{block}` shows, but there's no material \
+                     `{}` to color it by, so it isn't shown",
+                    def.id
+                )),
+            );
+        }
+    }
+}
+
+/// The fluids `entries` name, in their order, each once: a fluid's id, or
+/// `#tag` for every fluid with the tag, in order of id.
+pub(in crate::content) fn fluids_named(
+    entries: &[String],
+    namespace: &str,
+    content: &Content,
+) -> Result<Vec<String>, String> {
+    let mut fluids: Vec<String> = Vec::new();
+    for entry in entries {
+        let found: Vec<String> = match entry.strip_prefix('#') {
+            Some(tag) => {
+                let tagged = (content.fluids.iter())
+                    .filter(|(_, fluid)| fluid.has_tag(tag))
+                    .map(|(id, _)| id.clone())
+                    .collect::<Vec<_>>();
+                if tagged.is_empty() {
+                    return Err(format!("no fluid has tag `{tag}`"));
+                }
+                tagged
+            }
+            None => {
+                let id = qualify(entry, namespace)?;
+                if !content.fluids.contains_key(&id) {
+                    return Err(format!("`{id}` isn't a fluid"));
+                }
+                vec![id]
+            }
+        };
+        for id in found {
+            if !fluids.contains(&id) {
+                fluids.push(id);
+            }
+        }
+    }
+    Ok(fluids)
 }
 
 fn plain_property(name: &str, values: &[String], item: bool) -> Result<Property, String> {
@@ -314,6 +427,7 @@ fn plain_property(name: &str, values: &[String], item: bool) -> Result<Property,
         name: name.into(),
         values: values.to_vec(),
         materials: false,
+        fluids: false,
         item,
         place: None,
         label: None,

@@ -1,0 +1,38 @@
+# The HUD of the base game in survival: the round minimap over where the
+# player is and the tracked quest, their stats and load either side of the
+# hotbar, and what's in hand; low on food, which makes its line pulse;
+# making something; and in creative, where most of it goes.
+# Run: cargo headless scenarios/hud.txt
+camera 30.5 47.62 33.5 -90 -12
+settle
+wait 5
+give pickaxe 1
+give axe 1
+give drill 1
+give stone 86
+give planks 40
+hotbar 1 pickaxe
+hotbar 2 axe
+hotbar 3 drill
+hotbar 6 stone
+hotbar 8 planks
+wait 2
+hold MouseLeft 1                 # lock the cursor
+wait 1
+screenshot target/scenarios/hud/0-creative.png
+wait 1
+hold KeyC 1                      # survival
+health 84
+stat hunger 62
+wait 60
+screenshot target/scenarios/hud/1-survival.png
+wait 1
+stat hunger 9
+wait 75                          # past the flash, half way through a pulse
+screenshot target/scenarios/hud/2-hungry.png
+wait 1
+hold Digit6 1
+wait 5
+hold KeyE 1
+wait 10
+screenshot target/scenarios/hud/3-inventory.png

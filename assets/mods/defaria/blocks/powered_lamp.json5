@@ -1,5 +1,5 @@
 // A lamp that lights only while it's powered: wires join it on any side,
-// and it uses 20 W while it's lit. Dark, it's the lamp's crystal gone grey.
+// and it uses 20 W while it's lit. Dark, it's the lamp with its glass gone grey.
 {
   name: "Powered Lamp",
   properties: {

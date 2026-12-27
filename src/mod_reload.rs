@@ -2,7 +2,8 @@
 //! content again and plays on with it, without restarting.
 //!
 //! [`ModWatcher`] looks at the client's mods folder twice a second. Images
-//! and scripts that change reload on their own, through the asset server;
+//! and scripts that change reload on their own, through the asset server
+//! (but the scripts that shape trees, which the terrain keeps);
 //! anything else (a definition changed, a file added or removed, a mod
 //! added) loads the whole [`Content`] again, and [`reload_content`] puts
 //! it in place:
@@ -21,8 +22,8 @@
 //! Content that no longer defines a block or item the old content did (a
 //! mod moved away, a file renamed, a branch switched) is put in place,
 //! but the chat warns which ones went: the world comes back without them,
-//! for good. (Watching is for modders' dev builds, where that's what they
-//! asked for.)
+//! until they're defined again (`world::KeptVoxel`, `ItemState::MISSING`).
+//! (Watching is for modders' dev builds, where that's what they asked for.)
 //!
 //! What isn't put in place, and why, is said in the chat:
 //!
@@ -36,14 +37,18 @@
 //! play the same content throughout, unless a scenario says
 //! `reload-mods` ([`reload_mods`]) or a test calls [`reload_content`].
 
-use std::time::Duration;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use bevy::{prelude::*, time::common_conditions::on_real_timer};
 use defaria_client::{chat::ChatLog, content_swap::swap_content, session::GameState};
 use defaria_core::{
     chat::{ChatKind, ChatLine},
     content::{Content, ModsFolder, assets_dir, watch::ModWatcher},
-    save::WorldFolder,
+    save::{WorldFolder, WorldUnsaved},
+    script::shape::{shape_errors, shape_files},
 };
 
 use crate::integrated::{IntegratedServer, SinglePlayerContent, start_server};
@@ -69,7 +74,10 @@ impl Plugin for ModReloadPlugin {
         )
         .add_systems(
             OnEnter(GameState::Playing),
-            restart_with_new_content.before(start_server),
+            (
+                restart_with_new_content.before(start_server),
+                tell_of_unsaved.after(start_server),
+            ),
         )
         .add_systems(OnEnter(GameState::Menu), swap_at_the_menu);
     }
@@ -92,7 +100,8 @@ pub struct ReloadWith {
     pub content: Content,
     pub folder: Option<WorldFolder>,
     /// The ids of the blocks and items the world had that the content
-    /// doesn't define: it comes back without them.
+    /// doesn't define: it comes back without them (they're kept in its
+    /// save).
     pub removed: Vec<String>,
 }
 
@@ -102,7 +111,13 @@ fn start_watching(mut commands: Commands, folder: Option<Res<ModsFolder>>) {
 }
 
 fn poll_mods(world: &mut World) {
-    if world.resource_mut::<Watching>().0.poll() {
+    // The scripts that shape trees are part of the content, not reloaded
+    // on their own.
+    let shaping: Vec<PathBuf> = (shape_files(own_content(world)).iter())
+        .map(|file| assets_dir().join(file))
+        .collect();
+    let baked = |path: &Path| shaping.iter().any(|file| file == path);
+    if world.resource_mut::<Watching>().0.poll(baked) {
         let _ = reload_mods(world);
     }
 }
@@ -119,10 +134,7 @@ pub fn reload_mods(world: &mut World) -> Result<(), String> {
     info!("the mods in {} changed: loading them again", folder.0);
     let content = Content::load(&folder.0);
     content.log();
-    let own = world
-        .get_resource::<SinglePlayerContent>()
-        .map(|own| &own.0)
-        .unwrap_or_else(|| world.resource::<Content>());
+    let own = own_content(world);
     // Files written again as they were (a branch switched and back):
     // nothing to restart for.
     if same_mods(own, &content) {
@@ -140,6 +152,13 @@ pub fn reload_mods(world: &mut World) -> Result<(), String> {
         return refuse(world, text);
     }
     reload_content(world, content)
+}
+
+/// The content made from the client's own mods, whatever it's playing.
+fn own_content(world: &World) -> &Content {
+    (world.get_resource::<SinglePlayerContent>())
+        .map(|own| &own.0)
+        .unwrap_or_else(|| world.resource::<Content>())
 }
 
 /// Whether `a` and `b` were loaded from the same mods, file for file,
@@ -162,13 +181,20 @@ fn same_mods(a: &Content, b: &Content) -> bool {
     a.errors == b.errors && files(a) == files(b)
 }
 
-/// The errors `new` has that `old` hadn't: those of what changed. (One
+/// The errors `new` has that `old` hadn't: those of what changed, the
+/// scripts that shape trees included. (One
 /// the content in use already had, from a file left broken, doesn't stop
 /// every other change reloading; a block it left out is still warned of,
 /// as removed, if it was there before.)
-fn new_errors<'a>(old: &Content, new: &'a Content) -> Vec<&'a String> {
-    (new.errors.iter())
-        .filter(|error| !old.errors.contains(error))
+fn new_errors(old: &Content, new: &Content) -> Vec<String> {
+    let all = |content: &Content| {
+        let mut errors = content.errors.clone();
+        errors.extend(shape_errors(content));
+        errors
+    };
+    let had = all(old);
+    (all(new).into_iter())
+        .filter(|error| !had.contains(error))
         .collect()
 }
 
@@ -271,13 +297,29 @@ fn restart_with_new_content(world: &mut World) {
     }
 }
 
-/// The chat's warning that `removed` (some ids) went from the world.
+/// Play started again though the world wasn't all saved as it stopped: the
+/// chat says so, as there's no menu to. ([`WorldUnsaved`] stays until play
+/// stops: if the server can't open the world after all, the menu says both.)
+fn tell_of_unsaved(world: &mut World) {
+    if !world.contains_non_send::<IntegratedServer>() {
+        return;
+    }
+    if let Some(WorldUnsaved(reason)) = world.get_resource::<WorldUnsaved>() {
+        let text = format!(
+            "Not all of this world was saved as it restarted ({reason}): some of what changed \
+             since the last save is lost"
+        );
+        notice(world, ChatKind::Refused, text);
+    }
+}
+
+/// The chat's warning that `removed` (some ids) are missing from the world.
 fn removed_warning(removed: &[String]) -> String {
     let mut names = removed[..removed.len().min(NAMED)].join(", ");
     if removed.len() > NAMED {
         names += &format!(" and {} more", removed.len() - NAMED);
     }
-    format!("No mod defines {names} any more: they're gone from this world")
+    format!("No mod defines {names} any more: they're missing from this world until one does")
 }
 
 /// At the menu after all (the player left as the mods reloaded): the
@@ -337,11 +379,11 @@ mod tests {
         let ids = |n: usize| (1..=n).map(|i| format!("m:b{i}")).collect::<Vec<_>>();
         assert_eq!(
             removed_warning(&ids(1)),
-            "No mod defines m:b1 any more: they're gone from this world"
+            "No mod defines m:b1 any more: they're missing from this world until one does"
         );
         assert_eq!(
             removed_warning(&ids(5)),
-            "No mod defines m:b1, m:b2, m:b3 and 2 more any more: they're gone from this world"
+            "No mod defines m:b1, m:b2, m:b3 and 2 more any more: they're missing from this world until one does"
         );
     }
 

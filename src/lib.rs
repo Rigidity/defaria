@@ -15,6 +15,8 @@ pub mod content_tools;
 pub mod dedicated;
 mod devtools;
 pub mod editor;
+#[cfg(test)]
+mod engine_names;
 pub mod headless;
 pub mod identity;
 pub mod integrated;
@@ -23,11 +25,15 @@ pub mod mod_transfer;
 pub mod planets;
 pub mod quic;
 pub mod server;
+pub mod signals;
 
 pub use devtools::{Cli, DevToolsPlugin, ScreenshotMode};
-pub use integrated::{IntegratedServer, IntegratedServerPlugin, ServerThread, StepServer};
+pub use integrated::{
+    ExitOnRefusal, IntegratedServer, IntegratedServerPlugin, ServerThread, StepServer,
+};
 
-use bevy::prelude::*;
+use bevy::{prelude::*, render::RenderApp};
+use defaria_core::profile::{self, Lane};
 
 /// The game as it's played: the client, drawing and playing what a server
 /// sends, and a server for it in this process ([`IntegratedServerPlugin`]).
@@ -40,7 +46,26 @@ impl Plugin for GamePlugin {
             IntegratedServerPlugin,
             crate::connecting::BackgroundConnectPlugin,
             crate::mod_reload::ModReloadPlugin,
+            // Last, so that it finishes after them.
+            TimeSystemsPlugin,
         ));
+    }
+}
+
+/// Times every system for the frame profiler.
+struct TimeSystemsPlugin;
+
+impl Plugin for TimeSystemsPlugin {
+    fn build(&self, _: &mut App) {}
+
+    /// Now that the plugins before it have added theirs (some do in their own
+    /// `finish`), and while the render world's are still at hand
+    /// (pipelined rendering takes them in `cleanup`).
+    fn finish(&self, app: &mut App) {
+        profile::time_systems(app.world_mut(), Lane::Game);
+        if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            profile::time_systems(render.world_mut(), Lane::Render);
+        }
     }
 }
 
@@ -75,7 +100,12 @@ impl Plugin for ClientPlugin {
         // Bevy takes at most 15 plugins in one tuple.
         .add_plugins((
             crosshair::CrosshairPlugin,
-            cracks::CracksPlugin,
+            (
+                cracks::CracksPlugin,
+                mining_hint::MiningHintPlugin,
+                defaria_client::looked_at::LookedAtPlugin,
+                defaria_client::tool_heat::ToolHeatPlugin,
+            ),
             machine_screen::MachineScreenPlugin,
             inventory_screen::InventoryScreenPlugin,
             use_action::UseActionPlugin,
@@ -100,6 +130,10 @@ impl Plugin for ClientPlugin {
             defaria_client::quest_screen::QuestScreenPlugin,
             defaria_client::recipe_book::RecipeBookPlugin,
             defaria_client::settings::SettingsPlugin,
+            (
+                defaria_client::settings_screen::SettingsScreenPlugin,
+                defaria_client::video::VideoPlugin,
+            ),
             defaria_client::sound::SoundPlugin,
         ))
         .add_plugins((
@@ -108,12 +142,21 @@ impl Plugin for ClientPlugin {
             defaria_client::controls_screen::ControlsScreenPlugin,
             defaria_client::far::FarLandPlugin,
             defaria_client::item_target::ItemTargetPlugin,
-            defaria_client::hand::HandPlugin,
-            defaria_client::noclip_hud::NoclipHudPlugin,
+            (
+                defaria_client::hand::HandPlugin,
+                defaria_client::hand::material::HandMaterialPlugin,
+            ),
+            (
+                defaria_client::readouts::ReadoutsPlugin,
+                defaria_client::map::MapPlugin,
+                defaria_client::noclip_hud::NoclipHudPlugin,
+                defaria_client::profiler::ProfilerPlugin,
+            ),
             defaria_client::notice::NoticePlugin,
             defaria_client::journal::JournalPlugin,
             defaria_client::music::MusicPlugin,
             defaria_client::ambience::AmbiencePlugin,
+            defaria_client::star_chart::StarChartPlugin,
         ));
     }
 }
@@ -156,7 +199,10 @@ impl Plugin for ServerPlugin {
                 fluid_container::FluidContainerPlugin,
                 support::SupportPlugin,
                 use_action::UseActionPlugin,
-                defaria_server::server::ServerNetPlugin,
+                (
+                    defaria_server::server::ServerNetPlugin,
+                    defaria_server::server::looked_at::LookedAtPlugin,
+                ),
                 defaria_server::chat::ChatPlugin,
                 defaria_server::command::CommandPlugin,
                 defaria_server::day::DayPlugin,
@@ -165,6 +211,7 @@ impl Plugin for ServerPlugin {
                 defaria_server::food::FoodPlugin,
                 defaria_server::spawn::SpawnPlugin,
             ))
+            .add_plugins(defaria_server::leaf_decay::LeafDecayPlugin)
             .add_plugins(defaria_server::quest::QuestPlugin)
             .add_plugins(defaria_server::clue::CluePlugin)
             .add_plugins(defaria_server::dropped_item::DroppedItemPlugin)
@@ -179,6 +226,7 @@ impl Plugin for ServerPlugin {
             .add_plugins(defaria_server::recipe_knowledge::RecipeKnowledgePlugin)
             .add_plugins(defaria_server::weather::WeatherPlugin)
             .add_plugins(defaria_server::far::FarPlugin)
-            .add_plugins(defaria_server::planet::PlanetPlugin);
+            .add_plugins(defaria_server::planet::PlanetPlugin)
+            .add_plugins(defaria_server::warnings::WarningsPlugin);
     }
 }

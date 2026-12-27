@@ -1,8 +1,9 @@
-# The hand in first person: the placeholder arm, with a block in hand
+# The hand in first person: the test mods' plain fist, with a block in hand
 # (a small copy of its model), a slab, then an item with a texture of
 # its own (its tile extruded a pixel deep), then an empty hand. Mining
 # swings it. Face to face with a wall it stays clear of the wall. In a
-# closed, dark room it's dim, and a lamp in hand lights it blue.
+# closed, dark room it's dim, and a lamp in hand lights it blue. Far out
+# in the world it's just where it is near the middle.
 # Run: cargo headless scenarios/hand.txt
 mods test-mods                                  # the engine's test content
 camera 40.5 101.56 44.5 0 -10                   # on a platform in the air
@@ -47,3 +48,16 @@ wait 1
 hotbar 1 blue_lamp
 wait 5
 screenshot target/scenarios/hand/7-lamp.png
+wait 1
+fill 34 100 35 46 100 46 water                  # glass in hand, over water most of
+camera 40.5 102.56 38.5 0 -40                   # which is behind, in the same chunk
+hotbar 1 stained_glass
+settle
+wait 5
+screenshot target/scenarios/hand/8-glass-over-water.png
+wait 1
+camera 20008.3 150 -9992.7 37 -10               # far out
+hotbar 1 pickaxe
+settle
+wait 5
+screenshot target/scenarios/hand/9-far-out.png

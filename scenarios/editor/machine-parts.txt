@@ -1,0 +1,36 @@
+# What a machine calls its parts, and a chunk loader that only loads
+# while it works, in the content editor.
+# Run: cargo editor --headless scenarios/editor/machine-parts.txt
+wait 3
+open defaria/blocks/furnace.json5
+errors 0
+set .machine.slots.fuel { count: 1, label: "Logs" }
+errors 0
+# A loader that only loads while it's lit.
+set .loads_chunks { radius: 2 }
+errors 0
+set .loads_chunks.while_active true
+errors 0
+screenshot target/scenarios/editor/machine-parts/form.png
+wait 1
+save
+unsaved 0
+expect .machine.slots.fuel { count: 1, label: "Logs" }
+expect .loads_chunks { radius: 2, while_active: true }
+remove .machine.slots.fuel.label
+errors 0
+undo
+save
+# Only a machine works.
+open defaria/blocks/chunk_loader.json5
+set .loads_chunks.while_active true
+errors some
+undo
+errors 0
+unsaved 0
+open defaria/blocks/tank.json5
+set .machine.tanks.fluid.label "Rainwater"
+errors 0
+save
+unsaved 0
+expect .machine.tanks.fluid.label "Rainwater"

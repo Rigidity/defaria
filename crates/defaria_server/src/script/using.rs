@@ -18,8 +18,9 @@ use super::{BlockUsed, ItemUsed, ScriptIndex, api::PlayerView};
 use defaria_core::{
     content::{Content, Direction},
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar},
+    hotbar::{ActiveSlot, Hotbar, held_item},
     identity::PlayerId,
+    inventory::Inventory,
     player::Player,
     use_action::{Use, UseAction, UseStep},
     world::Voxels,
@@ -100,8 +101,9 @@ pub fn use_scripted_block(
     }
 }
 
-/// Uses the item in a player's hand if its script defines `on_use`,
-/// claiming the use, when nothing used the block under the crosshair.
+/// Uses the item in a player's hand if they have one and its script
+/// defines `on_use`, claiming the use, when nothing used the block under
+/// the crosshair.
 pub fn use_scripted_item(
     mut players: Query<(
         Entity,
@@ -109,6 +111,7 @@ pub fn use_scripted_item(
         &mut UseAction,
         &Hotbar,
         &ActiveSlot,
+        Option<&Inventory>,
         Option<&GameMode>,
         Option<&Player>,
     )>,
@@ -119,11 +122,12 @@ pub fn use_scripted_item(
     let Some(scripts) = scripts else {
         return;
     };
-    for (entity, id, mut action, hotbar, active, mode, walker) in &mut players {
+    for (entity, id, mut action, hotbar, active, inventory, mode, walker) in &mut players {
         let Some(using) = action.pending() else {
             continue;
         };
-        let Some(item) = hotbar.item(*active) else {
+        let playing = mode.copied().unwrap_or_default();
+        let Some(item) = held_item(hotbar, *active, inventory, playing) else {
             continue;
         };
         if scripts.item_use(&content, item).is_none() {

@@ -1,5 +1,6 @@
 //! A screen showing every widget, for working on how they look and
-//! behave: F10 opens and closes it. Only in dev builds.
+//! behave: a scenario's `gallery` opens it ([`OpenGallery`]). Only in dev
+//! builds.
 //!
 //! A button counts its clicks into the line under the widgets, and the
 //! text field echoes what's typed there, so a scenario can see both work.
@@ -7,18 +8,19 @@
 use bevy::{
     prelude::*,
     ui::InteractionDisabled,
-    ui_widgets::{Activate, ValueChange},
+    ui_widgets::{Activate, SliderRange, ValueChange, checkbox_self_update, slider_self_update},
 };
 
-use super::{ItemSlot, UiScreen, UiTheme, button, item_slot, text_field, typing};
+use super::{
+    ItemSlot, UiScreen, UiTheme, button, item_slot, plain_button, slider, text_field, toggle,
+};
 use defaria_core::content::Content;
 
 pub struct GalleryPlugin;
 
 impl Plugin for GalleryPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<Gallery>()
-            .add_systems(Update, toggle_gallery.run_if(not(typing)));
+        app.register_type::<Gallery>().add_observer(open_gallery);
     }
 }
 
@@ -32,20 +34,18 @@ pub struct Gallery;
 #[derive(Component, Debug, Clone, Copy)]
 struct Report;
 
-fn toggle_gallery(
+/// Opens the gallery, if no screen is open.
+#[derive(Event, Debug, Clone, Copy)]
+pub struct OpenGallery;
+
+fn open_gallery(
+    _: On<OpenGallery>,
     mut commands: Commands,
-    keys: Res<ButtonInput<KeyCode>>,
-    galleries: Query<Entity, With<Gallery>>,
     screens: Query<(), With<UiScreen>>,
     theme: Res<UiTheme>,
     content: Res<Content>,
 ) {
-    if !keys.just_pressed(KeyCode::F10) {
-        return;
-    }
-    if let Some(gallery) = galleries.iter().next() {
-        commands.entity(gallery).try_despawn();
-    } else if screens.is_empty() {
+    if screens.is_empty() {
         spawn_gallery(&mut commands, &theme, &content);
     }
 }
@@ -76,7 +76,8 @@ fn spawn_gallery(commands: &mut Commands, theme: &UiTheme, content: &Content) {
                 Node {
                     flex_direction: FlexDirection::Column,
                     padding: UiRect::all(px(theme.panel_padding)),
-                    border: UiRect::all(px(1)),
+                    border: UiRect::all(px(theme.panel_edge)),
+                    border_radius: BorderRadius::all(px(theme.panel_radius)),
                     row_gap: px(12),
                     ..default()
                 },
@@ -92,6 +93,7 @@ fn spawn_gallery(commands: &mut Commands, theme: &UiTheme, content: &Content) {
                 panel.spawn(row()).with_children(|buttons| {
                     buttons.spawn(button(theme, "Button")).observe(count_clicks);
                     buttons.spawn((button(theme, "Disabled"), InteractionDisabled));
+                    buttons.spawn(plain_button(theme, "Plain"));
                 });
                 panel
                     .spawn(text_field(theme, 320.0, "Type here", 32))
@@ -108,6 +110,12 @@ fn spawn_gallery(commands: &mut Commands, theme: &UiTheme, content: &Content) {
                             },
                         ));
                     }
+                });
+                panel.spawn(row()).with_children(|row| {
+                    let range = SliderRange::default();
+                    row.spawn(slider(theme, 0.5, range, px(200)))
+                        .observe(slider_self_update);
+                    row.spawn(toggle(theme)).observe(checkbox_self_update);
                 });
                 panel.spawn((
                     Report,

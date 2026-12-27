@@ -97,3 +97,39 @@ fn distant_land_is_off_by_default_and_follows_the_setting() {
     assert!(tiles(&app).is_empty());
     assert_eq!(far_entities(&mut app), 0);
 }
+
+/// Jump back into land the client already sees at the coarsest level.
+/// It must leave the view as soon as the real chunks fill the fog, even
+/// while the server is still sending the rest of the world.
+#[test]
+fn a_teleport_clears_the_coarse_land_over_the_destination() {
+    use crate::headless::{Script, run_more, test_game};
+    use defaria_client::fog::{ChunkFog, MIN_SCALE};
+    let mut app = test_game(Script::parse("camera 1500 70 0 0 -45\nsettle").unwrap());
+    app.insert_resource(FarOverride(5));
+    run_more(&mut app, "");
+    let over_start: Vec<_> = app
+        .world()
+        .resource::<FarTiles>()
+        .0
+        .iter()
+        .filter(|(tile, _)| tile.level == 5 && tile.coord.xz() == IVec2::ZERO)
+        .map(|(_, &entity)| entity)
+        .collect();
+    assert!(!over_start.is_empty());
+    run_more(&mut app, "tp 64 46 88\nwait 4");
+    for _ in 0..600 {
+        let fog = app.world().resource::<ChunkFog>();
+        if !fog.far && fog.target > MIN_SCALE {
+            app.update();
+            assert!(
+                over_start
+                    .iter()
+                    .all(|&entity| app.world().get_entity(entity).is_err())
+            );
+            return;
+        }
+        app.update();
+    }
+    panic!("the fog never opened over the destination");
+}

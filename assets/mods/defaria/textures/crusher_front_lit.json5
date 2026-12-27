@@ -1,0 +1,5 @@
+{
+  layers: [
+    { image: "crusher_front", palette: ["#361910", "#974522", "#ed882d", "#ffc460", "#aaa6a0", "#c6c4bb", "#dbd6ce", "#f0ece0"] },
+  ],
+}

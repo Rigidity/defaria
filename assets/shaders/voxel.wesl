@@ -69,7 +69,7 @@ struct Lighting {
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var blocks: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var blocks_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(2) var<uniform> lighting: Lighting;
+@group(constants::MATERIAL_BIND_GROUP) @binding(2) var<storage, read> lighting: Lighting;
 
 // One texture's entry in the animation table. Must match
 // `Animations::words` in crates/defaria_client/src/block_texture.rs.
@@ -107,12 +107,13 @@ struct ModelFace {
 
 // Each dynamic light's detours, a box after another in the lights' order:
 // REACH_SIZE voxels a side, x fastest, then y, then z, a byte each, packed
-// four to a word, lowest first. As in
+// four to a word, lowest first, in parts of a level (REACH_PARTS). As in
 // crates/defaria_client/src/dynamic_light/reach.rs.
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<storage, read> reach: array<u32>;
 const REACH_SIZE: i32 = 32;
 const REACH_WORDS: u32 = u32(REACH_SIZE * REACH_SIZE * REACH_SIZE) / 4u;
-// The detour of a voxel a light doesn't reach.
+const REACH_PARTS: f32 = 16.0;
+// The detour of a voxel a light doesn't reach, as it's kept.
 const UNREACHED: f32 = 255.0;
 
 // The packed vertex's fields: word, lowest bit and width. Must match
@@ -136,7 +137,10 @@ const FACE: vec3<u32> = vec3<u32>(3u, 0u, 16u);
 const HEIGHT: vec3<u32> = vec3<u32>(3u, 16u, 16u);
 const PIECES: vec3<u32> = vec3<u32>(3u, 16u, 12u);
 // A block's height in HEIGHT's steps.
-const HEIGHT_STEPS: f32 = 49152.0;
+const HEIGHT_STEPS: f32 = 6144.0;
+// The places a fall's corner can be: across a voxel, and steps up one.
+const ACROSS: u32 = 17u;
+const UP_STEPS: f32 = 192.0;
 
 fn field(words: vec4<u32>, at: vec3<u32>) -> u32 {
     return extractBits(words[at.x], at.y, at.z);
@@ -161,6 +165,15 @@ const OCCLUDED: f32 = 0.3;
 // slab's side beside water or lava) wins the depth test instead of
 // flickering with it.
 const BACK_DEPTH_BIAS: f32 = 2e-5;
+// So is every face of a fluid, front and back: its surface stands at a
+// sixteenth of a block, as the tops of flat models do (a stone lying in a
+// film of oil, a slab in a pond), and its sides are in the plane of its
+// block's own. The block's face wins, near and far. Up close that's less
+// than positions are rounded by, thousands of blocks from the world's
+// middle, so they're farther by at least a gap in blocks too, far less than
+// from one of a fluid's heights to the next.
+const FLUID_DEPTH_BIAS: f32 = 1e-4;
+const FLUID_DEPTH_GAP: f32 = 2e-3;
 // The fragment stage's flags: a fluid face's texture coordinates wrap
 // every block, and a flowing one's move.
 const WRAPS: u32 = 1u;
@@ -234,6 +247,13 @@ fn corner_position(corner: u32) -> vec2<f32> {
     return vec2<f32>(select(0.0, 1.0, corner == 1u || corner == 2u), select(0.0, 1.0, corner >= 2u));
 }
 
+// Where a fall's corner is in its voxel. As `place_of` in
+// crates/defaria_client/src/meshing/packed.rs.
+fn fall_corner(steps: u32) -> vec3<f32> {
+    let across = vec2<f32>(vec2<u32>(steps % ACROSS, (steps / ACROSS) % ACROSS)) / f32(ACROSS - 1u);
+    return vec3<f32>(across.x, f32(steps / (ACROSS * ACROSS)) / UP_STEPS, across.y);
+}
+
 @vertex
 fn vertex(vertex: Vertex) -> VertexOutput {
     var out: VertexOutput;
@@ -247,7 +267,12 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     var local = model.xyz;
     if wrapped {
         // A fluid's surface, at the height its neighbours set.
-        local.y = local.y * f32(field(words, HEIGHT)) / HEIGHT_STEPS;
+        let height = field(words, HEIGHT);
+        local.y = local.y * f32(height) / HEIGHT_STEPS;
+        if height > u32(HEIGHT_STEPS) {
+            // A fall's corner, anywhere in the voxel.
+            local = fall_corner(height - u32(HEIGHT_STEPS) - 1u);
+        }
     }
     let position = voxel + local;
     let back = field(words, BACK) != 0u;
@@ -255,10 +280,10 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     let world_from_local = get_world_from_local(vertex.instance_index);
     let world_position = mesh_position_local_to_world(world_from_local, vec4<f32>(position, 1.0));
     out.position = position_world_to_clip(world_position.xyz);
-    if back {
-        // Reversed depth: smaller is farther.
-        out.position.z = out.position.z * (1.0 - BACK_DEPTH_BIAS);
-    }
+    // Reversed depth: smaller is farther.
+    let fluid = FLUID_DEPTH_BIAS + FLUID_DEPTH_GAP / max(out.position.w, 0.1);
+    let bias = select(0.0, BACK_DEPTH_BIAS, back) + select(0.0, fluid, wrapped);
+    out.position.z = out.position.z * (1.0 - bias);
     out.world_position = world_position.xyz;
     out.world_normal = mesh_normal_local_to_world(select(normal, -normal, back), vertex.instance_index);
     // A fluid's texture wraps every block of the world, however big the
@@ -331,8 +356,8 @@ fn brightness(level: vec3<f32>) -> vec3<f32> {
     return (scaled - darkest) / (1.0 - darkest);
 }
 
-// Dynamic light `light`'s detour at world voxel `voxel`: UNREACHED
-// outside its box.
+// Dynamic light `light`'s detour at world voxel `voxel`, in parts of a
+// level: UNREACHED outside its box.
 fn detour_at(light: u32, origin: vec3<i32>, voxel: vec3<i32>) -> f32 {
     let at = voxel - origin;
     if any(at < vec3<i32>(0)) || any(at >= vec3<i32>(REACH_SIZE)) {
@@ -349,8 +374,8 @@ fn detour_at(light: u32, origin: vec3<i32>, voxel: vec3<i32>) -> f32 {
 // mesher blends block light between a face's corners, so a shadow's edge
 // is soft. As the mesher does, neighbours the light doesn't reach (solid
 // blocks) are left out, and so is the diagonal one when neither between
-// is reached, so light doesn't round a wall's corner. UNREACHED if it
-// doesn't reach the voxel itself.
+// is reached, so light doesn't round a wall's corner. In parts of a level;
+// UNREACHED if it doesn't reach the voxel itself.
 fn detour(light: u32, origin: vec3<i32>, voxel: vec3<i32>, front: vec3<f32>, normal: vec3<f32>) -> f32 {
     let own = detour_at(light, origin, voxel);
     let axis = abs(normal);
@@ -404,7 +429,7 @@ fn dynamic_light(position: vec3<f32>, normal: vec3<f32>, voxel: vec3<i32>) -> ve
         }
         let to_light = light.position.xyz - position;
         let facing = saturate(1.0 + 2.0 * dot(normal, to_light) / max(length(to_light), 1e-4));
-        let reach = light.levels.xyz - away - around;
+        let reach = light.levels.xyz - away - around / REACH_PARTS;
         levels = max(levels, max(reach, vec3<f32>(0.0)) * facing);
     }
     return levels;

@@ -6,10 +6,8 @@
   model: "cube",
   textures: { all: "mossy_stone" },
   hardness: 1.5,
+  made_of: "stone",
   weight: 2,
   category: "natural",
-  // Needs a pickaxe, of any level, as stone does.
-  tool: { kind: "pickaxe", level: 0 },
   script: "mossy_stone",
-  sounds: { all: "stone", step: "stone_step" },
 }

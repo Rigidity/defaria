@@ -8,7 +8,11 @@ use crate::{
     block_entity::BlockEntityData,
     content::{BlockState, FULL_FLUID},
     light::ChunkLight,
-    world::ChunkArray,
+    mending::{Damage, MendClock, PartDamage},
+    world::{
+        ChunkArray,
+        kept::{Kept, KeptVoxel},
+    },
 };
 
 /// Voxels along each axis of a chunk.
@@ -60,6 +64,86 @@ pub struct Chunk {
     /// [`VoxelBlock::Halves`]), by voxel index. The voxel's own state is
     /// the engine's `combined` one for their axis.
     halves: HashMap<u16, [BlockState; 2]>,
+    /// How damaged each damaged voxel's block was left, by voxel index
+    /// (see [`Chunk::damage_at`]). Some may have mended since.
+    damage: HashMap<u16, [PartDamage; 2]>,
+    /// Server-only membership, including overlaps between crowns.
+    #[serde(skip)]
+    pub trees: Vec<TreePiece>,
+    /// What of the planet's rain it has had so far. Server-only.
+    #[serde(skip)]
+    pub rain: RainHad,
+    /// What its voxels hold that no loaded mod defines, if anything (see
+    /// [`KeptVoxel`]). Not sent to clients.
+    #[serde(skip)]
+    #[reflect(ignore)]
+    kept: Option<Box<Kept>>,
+}
+
+/// What of its planet's rain a chunk has had so far (see
+/// [`Soaked`](crate::weather::Soaked)), for the server to leave the rest as
+/// it gets to it: how far hollows have risen since the world began, and how
+/// far puddles have spread now, each in steps.
+#[derive(Reflect, Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct RainHad {
+    pub risen: u32,
+    pub spread: u8,
+}
+
+/// A tree feature instance. The trunk of most is one upright column, even
+/// when the feature uses a sideways-facing log state. A shaped tree's
+/// logs are wherever its pieces say ([`TreePiece::logs`]).
+#[derive(Reflect, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Stem {
+    pub feature: String,
+    pub root: IVec3,
+    /// How tall its trunk is, or how high a shaped tree's highest log is
+    /// over its root, and one more.
+    pub height: i32,
+    /// For a shaped tree, how far its leaves may be from one of its logs
+    /// and stay up. 0 for a tree with an upright trunk, whose leaves hang
+    /// from the trunk level with them.
+    pub hold: u8,
+    /// How far sideways a shaped tree's logs are from its root, at most. 0
+    /// for an upright trunk.
+    pub reach: u8,
+    /// Scripted growth uses the same tick that seeded the crown.
+    /// Terrain trees have no growth tick, even in newly loaded chunks.
+    pub grown_at: Option<u64>,
+}
+
+impl Stem {
+    /// Whether its logs are wherever its pieces say, rather than one
+    /// upright column.
+    pub fn is_shaped(&self) -> bool {
+        self.hold > 0
+    }
+
+    /// Whether `pos` is in the column of an upright trunk.
+    pub(super) fn in_trunk(&self, pos: IVec3) -> bool {
+        self.root.xz() == pos.xz() && (0..self.height).contains(&pos.y.saturating_sub(self.root.y))
+    }
+}
+
+/// The surviving parts of one tree in this chunk, by voxel index.
+#[derive(Reflect, Debug, Clone, PartialEq, Eq)]
+pub struct TreePiece {
+    pub stem: Stem,
+    pub parts: std::collections::BTreeSet<u16>,
+    /// Which of `parts` are logs, if it's a shaped tree. Empty for one
+    /// with an upright trunk, whose logs are those in its column.
+    pub logs: std::collections::BTreeSet<u16>,
+}
+
+impl TreePiece {
+    /// Whether the part at world position `pos`, voxel `index` here, is a
+    /// log.
+    pub fn is_log(&self, index: u16, pos: IVec3) -> bool {
+        match self.stem.is_shaped() {
+            true => self.logs.contains(&index),
+            false => self.stem.in_trunk(pos),
+        }
+    }
 }
 
 /// An entity (a dropped item) as it's saved with the chunk it's in: what
@@ -88,13 +172,21 @@ impl From<BlockState> for VoxelBlock {
 }
 
 impl VoxelBlock {
-    /// The part in the crosshair's box number `index` (see
-    /// `State::target`): the half there, of two, which have a box each;
-    /// its one state for anything else.
-    pub fn part_at(self, index: usize) -> BlockState {
+    /// Which of its [`parts`](Self::parts) is in the crosshair's box
+    /// number `index` (see `State::target`): the half there, of two,
+    /// which have a box each; its one state for anything else.
+    pub fn part_index(self, index: usize) -> usize {
         match self {
-            Self::One(state) => state,
-            Self::Halves(halves) => halves[index.min(1)],
+            Self::One(_) => 0,
+            Self::Halves(_) => index.min(1),
+        }
+    }
+
+    /// Its one state, or its two halves, the low side's first.
+    pub fn parts(&self) -> &[BlockState] {
+        match self {
+            Self::One(state) => std::slice::from_ref(state),
+            Self::Halves(halves) => halves,
         }
     }
 
@@ -142,6 +234,18 @@ impl Default for Chunk {
 }
 
 impl Chunk {
+    /// The same fields serde sends over the wire, also for a client in
+    /// this process. Leave server-only records such as crowns behind.
+    pub fn for_client(&self) -> Self {
+        Self {
+            voxels: self.voxels.clone(),
+            fluid: self.fluid.clone(),
+            halves: self.halves.clone(),
+            damage: self.damage.clone(),
+            ..default()
+        }
+    }
+
     /// A chunk with these voxels, in [`Chunk::index_of`] order, and no
     /// fluid. `None` unless there are exactly [`CHUNK_VOLUME`].
     pub fn from_voxels(voxels: Vec<BlockState>) -> Option<Self> {
@@ -152,6 +256,10 @@ impl Chunk {
             scheduled: HashMap::new(),
             entities: Vec::new(),
             halves: HashMap::new(),
+            damage: HashMap::new(),
+            trees: Vec::new(),
+            rain: RainHad::default(),
+            kept: None,
         })
     }
 
@@ -164,6 +272,10 @@ impl Chunk {
             scheduled: HashMap::new(),
             entities: Vec::new(),
             halves: HashMap::new(),
+            damage: HashMap::new(),
+            trees: Vec::new(),
+            rain: RainHad::default(),
+            kept: None,
         }
     }
 
@@ -420,6 +532,9 @@ impl Chunk {
     /// Drops the voxels, or their fluid, where they're all one value
     /// (see [`ChunkArray`]).
     pub fn compact(&mut self) -> bool {
+        if let Some(kept) = &mut self.kept {
+            kept.compact();
+        }
         let blocks = self.voxels.compact();
         self.fluid.compact() | blocks
     }
@@ -429,10 +544,106 @@ impl Chunk {
         self.voxels.get(Self::index(x, y, z))
     }
 
+    pub fn trees_at(&self, local: IVec3) -> impl Iterator<Item = &Stem> {
+        let index = Self::index_of(local) as u16;
+        self.trees
+            .iter()
+            .filter(move |piece| piece.parts.contains(&index))
+            .map(|piece| &piece.stem)
+    }
+
+    /// The trees the voxel at world position `pos`, in this chunk, is part
+    /// of, each with whether it's one of its logs.
+    pub fn tree_parts_at(&self, pos: IVec3) -> impl Iterator<Item = (&Stem, bool)> {
+        let index = Self::index_of(super::ChunkCoord::split(pos).1) as u16;
+        (self.trees.iter())
+            .filter(move |piece| piece.parts.contains(&index))
+            .map(move |piece| (&piece.stem, piece.is_log(index, pos)))
+    }
+
+    /// Makes the voxel at `local` one of `stem`'s logs. A tree with an
+    /// upright trunk knows its own.
+    pub fn mark_log(&mut self, local: IVec3, stem: &Stem) {
+        self.mark_tree(local, stem);
+        if stem.is_shaped()
+            && let Some(piece) = self.trees.iter_mut().find(|p| p.stem == *stem)
+        {
+            piece.logs.insert(Self::index_of(local) as u16);
+        }
+    }
+
+    pub fn mark_tree(&mut self, local: IVec3, stem: &Stem) {
+        let index = Self::index_of(local) as u16;
+        // A new planting had room for the whole stem. On leaves in
+        // both crowns, retire the previous planting so repeated growth
+        // at one root cannot accumulate owners.
+        if stem.grown_at.is_some() {
+            self.trees.retain_mut(|piece| {
+                if piece.stem.root == stem.root
+                    && piece.stem.height == stem.height
+                    && piece.stem.feature == stem.feature
+                    && piece.stem.grown_at != stem.grown_at
+                {
+                    piece.parts.remove(&index);
+                    piece.logs.remove(&index);
+                }
+                !piece.parts.is_empty()
+            });
+        }
+        if let Some(piece) = self.trees.iter_mut().find(|p| p.stem == *stem) {
+            piece.parts.insert(index);
+        } else {
+            self.trees.push(TreePiece {
+                stem: stem.clone(),
+                parts: [index].into(),
+                logs: default(),
+            });
+        }
+    }
+
+    fn forget_tree(&mut self, index: usize) {
+        self.trees.retain_mut(|tree| {
+            tree.parts.remove(&(index as u16));
+            tree.logs.remove(&(index as u16));
+            !tree.parts.is_empty()
+        });
+    }
+
+    /// What the voxel at a chunk-local position holds that no loaded mod
+    /// defines, if anything.
+    pub fn kept_at(&self, pos: IVec3) -> Option<&KeptVoxel> {
+        self.kept.as_ref()?.get(Self::index_of(pos))
+    }
+
+    /// Keeps what the voxel at a chunk-local position holds that no loaded
+    /// mod defines, until the voxel's block is next set.
+    pub fn keep_at(&mut self, pos: IVec3, voxel: KeptVoxel) {
+        (self.kept.get_or_insert_default()).set(Self::index_of(pos), voxel);
+    }
+
+    /// Everything its voxels hold that no loaded mod defines, by voxel
+    /// index, in order.
+    pub fn kept(&self) -> impl Iterator<Item = (usize, &KeptVoxel)> + '_ {
+        self.kept.iter().flat_map(|kept| kept.iter())
+    }
+
+    fn forget_kept(&mut self, index: usize) {
+        if let Some(kept) = &mut self.kept {
+            kept.forget(index);
+        }
+    }
+
+    /// Changing only a property leaves the same tree part in place.
+    pub(super) fn update_state(&mut self, local: IVec3, state: BlockState) {
+        self.voxels.set(Self::index_of(local), state);
+    }
+
     /// Sets a voxel's block, leaving its fluid alone. Two halves it held
-    /// go.
+    /// go, as does what it held that no mod defines ([`Chunk::kept_at`]).
     pub fn set(&mut self, x: usize, y: usize, z: usize, state: BlockState) {
         let index = Self::index(x, y, z);
+        self.forget_tree(index);
+        self.forget_kept(index);
         if !self.halves.is_empty() {
             self.halves.remove(&(index as u16));
         }
@@ -443,6 +654,55 @@ impl Chunk {
     /// two.
     pub fn halves_at(&self, pos: IVec3) -> Option<[BlockState; 2]> {
         self.halves.get(&(Self::index_of(pos) as u16)).copied()
+    }
+
+    /// How damaged the block in the voxel at a chunk-local position was
+    /// left, and when it mends: how damaged it is now is a
+    /// [`MendClock`]'s to say. Nothing for one that isn't damaged.
+    pub fn damage_at(&self, pos: IVec3) -> [PartDamage; 2] {
+        if self.damage.is_empty() {
+            return default();
+        }
+        let index = Self::index_of(pos) as u16;
+        self.damage.get(&index).copied().unwrap_or_default()
+    }
+
+    /// Sets how damaged the block in the voxel at a chunk-local position
+    /// is, and when it mends.
+    pub fn set_damage_at(&mut self, pos: IVec3, damage: [PartDamage; 2]) {
+        let index = Self::index_of(pos) as u16;
+        if damage.iter().all(|part| part.share == 0) {
+            self.damage.remove(&index);
+        } else {
+            self.damage.insert(index, damage);
+        }
+    }
+
+    /// [`Self::set_damage_at`], which first forgets the damage that has
+    /// mended by `clock` if there's no room for another block's, so what's
+    /// kept doesn't grow for good.
+    pub fn leave_damage_at(&mut self, pos: IVec3, damage: [PartDamage; 2], clock: &MendClock) {
+        let full = self.damage.len() == self.damage.capacity();
+        if full && !self.damage.contains_key(&(Self::index_of(pos) as u16)) {
+            (self.damage).retain(|_, damage| clock.damage(*damage) != [0; 2]);
+        }
+        self.set_damage_at(pos, damage);
+    }
+
+    /// Every voxel whose block is damaged at `clock`, by index, and how
+    /// much.
+    pub fn damaged(&self, clock: MendClock) -> impl Iterator<Item = (usize, Damage)> + '_ {
+        (self.damage.iter())
+            .map(move |(&index, &damage)| (index as usize, clock.damage(damage)))
+            .filter(|(_, damage)| *damage != [0; 2])
+    }
+
+    /// Has all its damage mend `ticks` sooner: for a chunk saved at a later
+    /// time than the world's now.
+    pub fn mend_sooner(&mut self, ticks: u64) {
+        for part in self.damage.values_mut().flatten() {
+            part.mends_from = part.mends_from.saturating_sub(ticks);
+        }
     }
 
     /// The block in the voxel at a chunk-local position: its state, or its
@@ -460,6 +720,8 @@ impl Chunk {
     pub fn set_halves_at(&mut self, pos: IVec3, state: BlockState, halves: [BlockState; 2]) {
         let index = Self::index_of(pos);
         self.voxels.set(index, state);
+        self.forget_tree(index);
+        self.forget_kept(index);
         self.halves.insert(index as u16, halves);
     }
 

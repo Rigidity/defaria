@@ -10,6 +10,7 @@
 //! movement: the client predicts it, and the server steps it from the
 //! client's inputs ([`movement`]).
 
+pub mod looked_at;
 pub(crate) mod movement;
 pub(crate) mod replication;
 
@@ -19,29 +20,32 @@ use bevy::{platform::collections::HashSet, prelude::*};
 
 use crate::{
     block_entity::BlockEntities,
+    mining::SwitchTools,
     streaming::{ChunkLoader, ChunkUnloaded, Chunks, loader_chunk},
+    tool_heat::ToolHeated,
 };
 use defaria_core::{
-    content::{BlockState, Content},
+    content::Content,
     effect::{BlockEffect, ParticlesAt, SoundAt},
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar},
+    hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, SlotEdit},
     identity::PlayerId,
     inventory::{Inventory, transfer::transfer},
     light::ChunkLight,
     machine::{
-        Burning, EnergyBuffer, MachineActive, Slots, Tanks,
+        Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks,
         exchange::{into_machine_from, out_of_machine},
         has_screen,
     },
-    mining::Mining,
-    net::{ClientMessage, MachineContents, PlayerState, ServerLink, ServerMessage, Transfer},
+    mining::{HitBlocked, Mining},
+    net::{Bind, ClientMessage, MachineContents, PlayerState, ServerLink, ServerMessage, Transfer},
+    physics::Body,
     player::{Look, MovedByInputs, player},
     recipe::RecipeProgress,
     replication::{Kind, Replicated},
     streaming::{Reach, StreamingSettings, StreamingStatus},
     use_action::{HoldingUse, Use, UseAction, UseStep},
-    world::{Chunk, ChunkCoord, ChunkMap, Voxels},
+    world::{Chunk, ChunkCoord, ChunkMap, DamageChanged, Voxels},
 };
 
 pub struct ServerNetPlugin;
@@ -50,6 +54,8 @@ impl Plugin for ServerNetPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<PlayerId>()
             .add_message::<BlockEffect>()
+            .add_message::<HitBlocked>()
+            .add_message::<ToolHeated>()
             .add_message::<ParticlesAt>()
             .add_message::<SoundAt>()
             .init_resource::<Incoming>()
@@ -70,7 +76,7 @@ impl Plugin for ServerNetPlugin {
                             movement::move_by_inputs,
                         )
                             .chain(),
-                        apply_transfers,
+                        apply_transfers.after(apply_intents),
                         note_pauses,
                         take_uses.after(movement::move_by_inputs),
                     ),
@@ -85,20 +91,22 @@ impl Plugin for ServerNetPlugin {
                 Last,
                 (
                     send_chunks,
+                    send_damage,
                     answer_edits,
                     movement::send_moves,
                     send_player_state,
                     send_look,
-                    send_mining,
                     replication::light_the_hands,
                     replication::send_entities,
                     send_machine_contents,
                     send_status,
+                    (send_blocked_hits, send_tool_heat).chain(),
                     send_block_effects,
                     send_sounds,
                     send_particles,
                 )
-                    .chain(),
+                    .chain()
+                    .in_set(SendSystems),
             );
     }
 }
@@ -106,6 +114,10 @@ impl Plugin for ServerNetPlugin {
 /// Where what clients sent is applied, in `PreUpdate`.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ReceiveSystems;
+
+/// Where clients are sent what happened, in `Last`.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SendSystems;
 
 /// Whether the game pauses while every player is paused: a server in the
 /// game's own process, for single player, does; a dedicated one doesn't.
@@ -143,6 +155,7 @@ struct LoadedWord {
     around: IVec3,
     complete: crate::streaming::Complete,
     box_radius: i32,
+    surface: i32,
     far: bool,
 }
 
@@ -156,8 +169,20 @@ pub struct Connection {
     sent: HashSet<IVec3>,
     /// The player's state as last sent.
     state: Option<PlayerState>,
-    /// Its mining's target and progress as last sent.
-    mining: Option<(Option<(IVec3, BlockState)>, f32)>,
+    /// The last of the client's changes to its hotbar and slot taken
+    /// ([`PlayerState::hand`]).
+    pub(crate) hand: u32,
+    /// How many planets the client has been on before this one
+    /// ([`ServerMessage::Planet`]).
+    pub(crate) visit: u32,
+    /// The client's been told its chunks are of this planet
+    /// ([`ServerMessage::ChunksOf`]).
+    told_visit: bool,
+    /// The player's gravestones as last sent ([`ServerMessage::Graves`]).
+    pub(crate) graves: Option<Vec<IVec3>>,
+    /// The player's been told that the world can't be saved, and not yet
+    /// that it can again (`warnings`).
+    pub(crate) told_unsaved: bool,
     /// The machine whose screen the client has open, and what it was last
     /// sent of it.
     machine: Option<(IVec3, MachineContents)>,
@@ -199,7 +224,11 @@ impl Connection {
             inbox: Vec::new(),
             sent: HashSet::new(),
             state: None,
-            mining: None,
+            hand: 0,
+            visit: 0,
+            told_visit: false,
+            graves: None,
+            told_unsaved: false,
             machine: None,
             settled: None,
             loaded: None,
@@ -271,7 +300,7 @@ impl Connection {
 /// saying so, or a second copy), takes over: the old connection goes,
 /// saving them first. Of several connections with one id at once, the
 /// last takes over; the others are closed.
-fn accept(
+pub(crate) fn accept(
     mut commands: Commands,
     mut incoming: ResMut<Incoming>,
     playing: Query<(Entity, &PlayerId), With<Connection>>,
@@ -317,7 +346,7 @@ fn accept(
 }
 
 /// Takes what each client sent; a client that's gone leaves.
-fn receive(
+pub(crate) fn receive(
     mut commands: Commands,
     mut connections: Query<(Entity, &mut Connection, Option<&Name>)>,
 ) {
@@ -336,23 +365,25 @@ fn receive(
 /// the slot in hand, the game mode. (Its uses are [`take_uses`]'.)
 fn apply_intents(
     mut players: Query<(
-        &Connection,
+        &mut Connection,
         Option<&mut Mining>,
+        Option<&mut SwitchTools>,
         Option<&mut HoldingUse>,
-        Option<&mut Hotbar>,
         Option<&mut ActiveSlot>,
         Option<&mut GameMode>,
     )>,
 ) {
-    for (connection, mut mining, mut holding_use, mut hotbar, mut active, mut mode) in &mut players
+    for (mut connection, mut mining, mut switches, mut holding_use, mut active, mut mode) in
+        &mut players
     {
+        let mut hand = connection.hand;
         for message in &connection.inbox {
             match message {
                 ClientMessage::Mining(holding) => {
                     if let Some(mining) = &mut mining
                         && mining.holding != *holding
                     {
-                        mining.holding = *holding;
+                        mining.hold(*holding);
                     }
                 }
                 ClientMessage::HoldingUse(holding) => {
@@ -360,15 +391,20 @@ fn apply_intents(
                         holding_use.set_if_neq(HoldingUse(*holding));
                     }
                 }
-                ClientMessage::Hotbar(new) => {
-                    if let Some(hotbar) = &mut hotbar {
-                        hotbar.set_if_neq(new.clone());
+                ClientMessage::SwitchTools(on) => {
+                    if let Some(switches) = &mut switches {
+                        switches.set_if_neq(SwitchTools(*on));
                     }
                 }
-                ClientMessage::ActiveSlot(new) => {
-                    if let Some(active) = &mut active {
-                        active.set_if_neq(*new);
+                ClientMessage::Hand {
+                    active: slot,
+                    change,
+                    ..
+                } => {
+                    if let (Some(active), Some(slot)) = (&mut active, slot) {
+                        active.set_if_neq(*slot);
                     }
+                    hand = *change;
                 }
                 ClientMessage::ToggleGameMode => {
                     if let Some(mode) = &mut mode {
@@ -382,6 +418,9 @@ fn apply_intents(
                 _ => {}
             }
         }
+        if connection.hand != hand {
+            connection.hand = hand;
+        }
     }
 }
 
@@ -391,11 +430,17 @@ fn apply_transfers(
     content: Res<Content>,
     index: Res<BlockEntities>,
     voxels: Voxels,
-    mut players: Query<(&Connection, &mut Inventory, Option<&GameMode>)>,
+    mut players: Query<(&Connection, &mut Inventory, Option<&GameMode>, &mut Hotbar)>,
     mut machines: Query<&mut Slots>,
 ) {
-    for (connection, mut inventory, mode) in &mut players {
+    for (connection, mut inventory, mode, mut hotbar) in &mut players {
         for message in &connection.inbox {
+            // A withdrawal can bind a shortcut. Apply edits in inbox order
+            // so a later edit still wins if both arrive on the same frame.
+            if let ClientMessage::Hand { slots, .. } = message {
+                let edited = hotbar.edited(slots);
+                hotbar.set_if_neq(edited);
+            }
             let ClientMessage::Transfer(transfer_message) = message else {
                 continue;
             };
@@ -436,13 +481,45 @@ fn apply_transfers(
                 Transfer::OutOfMachine {
                     group,
                     index: slot,
-                    count,
+                    stack,
+                    bind,
                 } => {
                     let Some((pos, _)) = connection.machine else {
                         continue;
                     };
-                    if let Some(mut slots) = index.get(pos).and_then(|e| machines.get_mut(e).ok()) {
-                        out_of_machine(&content, &mut inventory, &mut slots, *group, *slot, *count);
+                    let Some(mut slots) = index.get(pos).and_then(|e| machines.get_mut(e).ok())
+                    else {
+                        continue;
+                    };
+                    // Another player or a tube can replace the stack while
+                    // a drag or its message is in flight.
+                    let Some(Some(there)) = slots.0.get(*group).and_then(|g| g.slots.get(*slot))
+                    else {
+                        continue;
+                    };
+                    if !there.same_kind(stack)
+                        || bind.is_some_and(|bind| bind.slot >= hotbar.0.len())
+                    {
+                        continue;
+                    }
+                    let moved = out_of_machine(
+                        &content,
+                        &mut inventory,
+                        &mut slots,
+                        *group,
+                        *slot,
+                        stack.count,
+                    );
+                    if moved > 0
+                        && let Some(Bind { slot, saw }) = *bind
+                    {
+                        let mut slots = [None; HOTBAR_SLOTS];
+                        slots[slot] = Some(SlotEdit {
+                            saw,
+                            item: Some(stack.item),
+                        });
+                        let edited = hotbar.edited(&slots);
+                        hotbar.set_if_neq(edited);
                     }
                 }
             }
@@ -708,6 +785,11 @@ fn send_chunks(
             else {
                 continue;
             };
+            if !connection.told_visit {
+                connection.told_visit = true;
+                let visit = connection.visit;
+                send(connection, ServerMessage::ChunksOf { visit });
+            }
             connection.sent.insert(coord);
             connection.loaded_stale = true;
             fresh.insert(coord);
@@ -719,7 +801,7 @@ fn send_chunks(
                 connection,
                 ServerMessage::Chunk {
                     coord: ChunkCoord(coord),
-                    chunk: chunk.clone(),
+                    chunk: chunk.for_client(),
                     light: light.clone(),
                     under_the_land: under_the_land == Some(true),
                 },
@@ -770,7 +852,34 @@ fn send_chunks(
     }
 }
 
-/// Sends each client its player's state when it changes.
+/// Tells each client with the chunk of a block that's more or less
+/// damaged how much it is now. (Damage that goes with its block goes with
+/// the chunk, above.)
+fn send_damage(
+    mut changes: MessageReader<DamageChanged>,
+    // (`Voxels` would conflict with the reader: it writes them.)
+    map: Res<ChunkMap>,
+    chunks: Query<&Chunk>,
+    mut connections: Query<&mut Connection>,
+) {
+    let changed: HashSet<IVec3> = changes.read().map(|change| change.pos).collect();
+    for pos in changed {
+        let (coord, local) = ChunkCoord::split(pos);
+        // As it is now: it may have broken since.
+        let Some(chunk) = map.get(coord).and_then(|chunk| chunks.get(chunk).ok()) else {
+            continue;
+        };
+        let damage = chunk.damage_at(local);
+        for mut connection in &mut connections {
+            if connection.sent.contains(&coord.0) {
+                connection.send(ServerMessage::Damage { pos, damage });
+            }
+        }
+    }
+}
+
+/// Sends each client its player's state when it changes, or to say it has
+/// taken the client's change.
 fn send_player_state(
     mut players: Query<(
         &mut Connection,
@@ -785,13 +894,16 @@ fn send_player_state(
             || hotbar.is_changed()
             || active.is_changed()
             || game_mode.is_changed();
-        if !changed && connection.state.is_some() {
+        let answered =
+            (connection.state.as_ref()).is_some_and(|state| state.hand == connection.hand);
+        if !changed && answered {
             continue;
         }
         let state = PlayerState {
             inventory: (*inventory).clone(),
             hotbar: (*hotbar).clone(),
             active: *active,
+            hand: connection.hand,
             game_mode: *game_mode,
         };
         if connection.state.as_ref() != Some(&state) {
@@ -815,21 +927,6 @@ fn send_look(mut commands: Commands, mut players: Query<(Entity, &mut Connection
     }
 }
 
-/// Sends each client the block its player is mining and how far along,
-/// when that changes.
-fn send_mining(mut players: Query<(&mut Connection, &Mining)>) {
-    for (mut connection, mining) in &mut players {
-        let now = (mining.target, mining.progress);
-        if connection.mining != Some(now) {
-            connection.mining = Some(now);
-            connection.send(ServerMessage::Mining {
-                target: now.0,
-                progress: now.1,
-            });
-        }
-    }
-}
-
 /// Sends a client with a machine's screen open what the machine holds
 /// when it changes, and closes the screen when the machine goes.
 fn send_machine_contents(
@@ -843,6 +940,7 @@ fn send_machine_contents(
         Option<&RecipeProgress>,
         Option<&MachineActive>,
         Option<&Burning>,
+        Option<&MachineStatus>,
     )>,
     mut connections: Query<&mut Connection>,
 ) {
@@ -854,7 +952,8 @@ fn send_machine_contents(
             .get(pos)
             .is_some_and(|state| content.machine(state).is_some());
         let parts = index.get(pos).and_then(|entity| parts.get(entity).ok());
-        let (true, Some((slots, tanks, energy, progress, active, burning))) = (machine, parts)
+        let (true, Some((slots, tanks, energy, progress, active, burning, status))) =
+            (machine, parts)
         else {
             connection.machine = None;
             connection.send(ServerMessage::CloseScreen);
@@ -866,11 +965,36 @@ fn send_machine_contents(
             energy: energy.cloned(),
             progress: progress.cloned(),
             active: active.copied(),
-            burning: burning.copied(),
+            burning: burning.cloned(),
+            status: status.cloned(),
         };
         if contents != last {
             connection.machine = Some((pos, contents.clone()));
             connection.send(ServerMessage::MachineContents(contents));
+        }
+    }
+}
+
+/// Tells each player whose hit did nothing why.
+fn send_blocked_hits(mut hits: MessageReader<HitBlocked>, mut connections: Query<&mut Connection>) {
+    for &HitBlocked {
+        player,
+        pos,
+        state,
+        why,
+    } in hits.read()
+    {
+        if let Ok(mut connection) = connections.get_mut(player) {
+            connection.send(ServerMessage::HitBlocked { pos, state, why });
+        }
+    }
+}
+
+/// Tells each player how hot the tool they worked with is.
+fn send_tool_heat(mut heated: MessageReader<ToolHeated>, mut connections: Query<&mut Connection>) {
+    for heated in heated.read() {
+        if let Ok(mut connection) = connections.get_mut(heated.player) {
+            connection.send(ServerMessage::ToolHeat(heated.heat));
         }
     }
 }
@@ -891,50 +1015,59 @@ fn send_block_effects(
     }
 }
 
+/// The most particle effects a client is sent a frame, and the most
+/// sounds: a lava flow meeting the sea reacts in many places at once, and
+/// many scripted blocks may act on one tick.
+const SHOWN_PER_FRAME: usize = 16;
+
 /// Lets each client hear the sounds in the chunks it has (see
-/// `defaria_core::effect`).
-fn send_sounds(mut sounds: MessageReader<SoundAt>, mut connections: Query<&mut Connection>) {
-    for sound in sounds.read() {
-        let chunk = ChunkCoord::split(sound.at.floor().as_ivec3()).0.0;
-        for mut connection in &mut connections {
-            if connection.sent.contains(&chunk) {
-                connection.send(ServerMessage::Sound(*sound));
-            }
-        }
-    }
+/// `defaria_core::effect`), as [`send_nearest`] picks them.
+fn send_sounds(
+    mut sounds: MessageReader<SoundAt>,
+    connections: Query<(&mut Connection, Option<&Body>)>,
+) {
+    let sounds = sounds.read().map(|sound| (sound.at, sound.sound, *sound));
+    send_nearest(sounds, connections, ServerMessage::Sound);
 }
 
-/// The most particle effects a client is sent a frame: a lava flow
-/// meeting the sea reacts in many places at once.
-const PARTICLES_PER_FRAME: usize = 16;
-
-/// Shows each client the particle effects in the chunks it has, one per
-/// voxel and effect a frame, and at most [`PARTICLES_PER_FRAME`], the
-/// nearest its player first.
+/// Shows each client the particle effects in the chunks it has, as
+/// [`send_nearest`] picks them.
 fn send_particles(
     mut effects: MessageReader<ParticlesAt>,
-    mut connections: Query<&mut Connection>,
+    connections: Query<(&mut Connection, Option<&Body>)>,
+) {
+    let effects = (effects.read()).map(|effect| (effect.at, effect.effect, *effect));
+    send_nearest(effects, connections, ServerMessage::Particles);
+}
+
+/// Sends each client a frame's things seen or heard, each given with where
+/// it is and which of its kind it is: those in the chunks it has, one of
+/// a kind per voxel, and at most [`SHOWN_PER_FRAME`], the nearest its
+/// player first (so its tool breaking comes before what's farther off).
+fn send_nearest<T: Copy>(
+    things: impl Iterator<Item = (Vec3, u32, T)>,
+    mut connections: Query<(&mut Connection, Option<&Body>)>,
+    message: impl Fn(T) -> ServerMessage,
 ) {
     let mut seen = HashSet::new();
-    let effects: Vec<ParticlesAt> = effects
-        .read()
-        .filter(|effect| seen.insert((effect.at.floor().as_ivec3(), effect.effect)))
-        .copied()
+    let things: Vec<(Vec3, T)> = things
+        .filter(|&(at, kind, _)| seen.insert((at.floor().as_ivec3(), kind)))
+        .map(|(at, _, thing)| (at, thing))
         .collect();
-    if effects.is_empty() {
+    if things.is_empty() {
         return;
     }
-    for mut connection in &mut connections {
-        let chunk_of = |effect: &ParticlesAt| ChunkCoord::split(effect.at.floor().as_ivec3()).0.0;
-        let mut shown: Vec<&ParticlesAt> = (effects.iter())
-            .filter(|effect| connection.sent.contains(&chunk_of(effect)))
+    for (mut connection, body) in &mut connections {
+        let chunk = |at: Vec3| ChunkCoord::split(at.floor().as_ivec3()).0.0;
+        let mut shown: Vec<&(Vec3, T)> = (things.iter())
+            .filter(|(at, _)| connection.sent.contains(&chunk(*at)))
             .collect();
-        // The nearest to the player's chunk, if there are too many.
-        if let Some(center) = connection.center {
-            shown.sort_by_key(|effect| (chunk_of(effect) - center).length_squared());
+        if let Some(body) = body {
+            let distance = |at: Vec3| at.as_dvec3().distance_squared(body.position);
+            shown.sort_by(|(a, _), (b, _)| distance(*a).total_cmp(&distance(*b)));
         }
-        for effect in shown.into_iter().take(PARTICLES_PER_FRAME) {
-            connection.send(ServerMessage::Particles(*effect));
+        for &&(_, thing) in shown.iter().take(SHOWN_PER_FRAME) {
+            connection.send(message(thing));
         }
     }
 }
@@ -960,6 +1093,7 @@ pub(crate) fn send_status(
             .is_some_and(|center| far.is_none_or(|far| far.done_around(center.xz())));
         if let Some(center) = connection.center
             && (connection.loaded_stale
+                || settings.is_changed()
                 || connection
                     .loaded
                     .is_none_or(|loaded| loaded.far != far_done))
@@ -972,15 +1106,20 @@ pub(crate) fn send_status(
                 around: center,
                 complete,
                 box_radius: reach.radius,
+                surface: settings.surface,
                 far: far_done,
             };
-            if connection.loaded != Some(loaded) {
+            // Said again when the distances are set, though they come to
+            // the same (there and back between two frames here): the client
+            // trusts nothing it heard before it changed them.
+            if connection.loaded != Some(loaded) || settings.is_changed() {
                 connection.loaded = Some(loaded);
                 connection.send(ServerMessage::Loaded {
                     around: center,
                     radius: complete.all,
                     land: complete.land,
                     box_radius: reach.radius,
+                    surface: settings.surface,
                     far: far_done,
                 });
             }
@@ -1005,43 +1144,47 @@ mod tests {
 
     use super::*;
 
-    /// Particle effects go to the clients that have their chunk, once per
-    /// voxel and effect, and at most [`PARTICLES_PER_FRAME`], the nearest
-    /// first.
+    /// Particle effects and sounds go to the clients that have their
+    /// chunk, once per voxel and kind, and at most [`SHOWN_PER_FRAME`] of
+    /// each, the nearest first.
     #[test]
-    fn particle_effects_go_nearest_first_up_to_the_limit() {
-        use defaria_core::effect::ParticlesAt;
+    fn particles_and_sounds_go_nearest_first_up_to_the_limit() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_message::<ParticlesAt>()
-            .add_systems(Update, send_particles);
+            .add_message::<SoundAt>()
+            .add_systems(Update, (send_particles, send_sounds));
         let (mut client, server) = link();
         let mut connection = Connection::new(server);
-        connection.center = Some(IVec3::ZERO);
-        for x in 0..30 {
-            connection.sent.insert(IVec3::new(x, 0, 0));
+        connection.sent.extend((0..4).map(|x| IVec3::new(x, 0, 0)));
+        let body = Body::new(bevy::math::DVec3::ZERO, bevy::math::DVec3::ONE, 0.0);
+        app.world_mut().spawn((connection, body));
+        // Every other voxel, far to near (many to a chunk), a repeat, one
+        // in a chunk it doesn't have, and the nearest voxel's of another
+        // kind.
+        let voxels = (0..25).rev().map(|i| (i * 2, 0));
+        for (x, kind) in voxels.chain([(6, 0), (-1, 0), (0, 1)]) {
+            let at = Vec3::new(x as f32 + 0.5, 0.5, 0.5);
+            app.world_mut()
+                .write_message(ParticlesAt { at, effect: kind });
+            app.world_mut().write_message(SoundAt { at, sound: kind });
         }
-        app.world_mut().spawn(connection);
-        let at = |chunk: i32| ParticlesAt {
-            at: Vec3::new(chunk as f32 * 16.0 + 0.5, 0.5, 0.5),
-            effect: 0,
-        };
-        // Far to near, a repeat, and one in a chunk it doesn't have.
-        for chunk in (0..25).rev() {
-            app.world_mut().write_message(at(chunk));
-        }
-        app.world_mut().write_message(at(3));
-        app.world_mut().write_message(at(-1));
         app.update();
-        let got: Vec<i32> = client
-            .receive()
+        let (mut particles, mut sounds) = (Vec::new(), Vec::new());
+        for message in client.receive() {
+            match message {
+                ServerMessage::Particles(ParticlesAt { at, effect }) => {
+                    particles.push((at.x as i32, effect));
+                }
+                ServerMessage::Sound(SoundAt { at, sound }) => sounds.push((at.x as i32, sound)),
+                _ => {}
+            }
+        }
+        let nearest: Vec<(i32, u32)> = [(0, 0), (0, 1)]
             .into_iter()
-            .filter_map(|message| match message {
-                ServerMessage::Particles(effect) => Some((effect.at.x / 16.0).floor() as i32),
-                _ => None,
-            })
+            .chain((1..SHOWN_PER_FRAME as i32 - 1).map(|i| (i * 2, 0)))
             .collect();
-        assert_eq!(got, (0..PARTICLES_PER_FRAME as i32).collect::<Vec<_>>());
+        assert_eq!((&particles, &sounds), (&nearest, &nearest));
     }
 
     /// A block effect goes to the clients that have its chunk, and only
@@ -1065,7 +1208,7 @@ mod tests {
         }
         let effect = BlockEffect {
             pos: IVec3::new(3, 20, -5),
-            state: BlockState::AIR,
+            state: defaria_core::content::BlockState::AIR,
             kind: BlockEffectKind::Placed,
         };
         app.world_mut().write_message(effect);
@@ -1079,6 +1222,37 @@ mod tests {
         };
         assert_eq!(got(&mut clients[0]), 1);
         assert_eq!(got(&mut clients[1]), 0);
+    }
+
+    /// Only the player whose hit did nothing is told why.
+    #[test]
+    fn a_blocked_hit_is_told_to_its_player() {
+        use defaria_core::mining::Blocked;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<HitBlocked>()
+            .add_systems(Update, send_blocked_hits);
+        let mut join = || {
+            let (client, server) = link();
+            let player = app.world_mut().spawn(Connection::new(server)).id();
+            (player, client)
+        };
+        let ((player, mut hitter), (_, mut other)) = (join(), join());
+        let (pos, state) = (IVec3::new(3, 20, -5), block("stone"));
+        app.world_mut().write_message(HitBlocked {
+            player,
+            pos,
+            state,
+            why: Blocked::Level,
+        });
+        app.update();
+        let told = ServerMessage::HitBlocked {
+            pos,
+            state,
+            why: Blocked::Level,
+        };
+        assert_eq!(hitter.receive(), [told]);
+        assert_eq!(other.receive(), []);
     }
     use crate::{
         block_entity::BlockEntityPlugin, game_mode::GameModePlugin, inventory::InventoryPlugin,
@@ -1120,6 +1294,35 @@ mod tests {
             matches!(message, ServerMessage::Settled(Some(_)))
         });
         (app, client, sent)
+    }
+
+    /// Given its distances again, a server says what's loaded though it's
+    /// as it was: a client that changed them there and back between two of
+    /// its frames trusts nothing it heard before.
+    #[test]
+    fn whats_loaded_is_said_again_when_the_distances_are_set() {
+        let (mut app, mut client, _) = server();
+        let mut said = |app: &mut App| -> Vec<ServerMessage> {
+            app.update();
+            (client.receive().into_iter())
+                .filter(|message| matches!(message, ServerMessage::Loaded { .. }))
+                .collect()
+        };
+        // Whatever was still on its way.
+        for _ in 0..5 {
+            said(&mut app);
+        }
+        assert_eq!(said(&mut app), []);
+        let surface = app.world().resource::<StreamingSettings>().surface;
+        app.world_mut()
+            .resource_mut::<StreamingSettings>()
+            .set_changed();
+        let again = said(&mut app);
+        assert!(
+            matches!(again[..], [ServerMessage::Loaded { surface: said, .. }] if said == surface),
+            "{again:?}"
+        );
+        assert_eq!(said(&mut app), []);
     }
 
     /// Chunks loaded already for another loader (a patch's) that are in
@@ -1759,6 +1962,52 @@ mod tests {
         assert_eq!(chunk.at(local), block("stone"));
     }
 
+    /// A block's damage reaches the clients that have its chunk without
+    /// the chunk being sent again; breaking it sends the chunk.
+    #[test]
+    fn damage_in_range_is_sent() {
+        let (mut app, mut client, _) = server();
+        let pos = START_POSITION.floor().as_ivec3();
+        let edit = |app: &mut App, state: Option<defaria_core::content::BlockState>, damage| {
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| {
+                    if let Some(state) = state {
+                        voxels.set(pos, state);
+                    }
+                    voxels.set_damage(pos, damage);
+                })
+                .unwrap();
+        };
+        let changed =
+            |message: &ServerMessage| matches!(message, ServerMessage::ChunkChanged { .. });
+        edit(&mut app, Some(block("stone")), [0; 2]);
+        until(&mut app, &mut client, changed);
+        for _ in 0..20 {
+            app.update();
+        }
+        client.receive();
+        edit(&mut app, None, [500, 0]);
+        let sent = until(&mut app, &mut client, |message| {
+            matches!(message, ServerMessage::Damage { .. })
+        });
+        assert!(
+            matches!(sent.last(), Some(ServerMessage::Damage { pos: at, damage }) if *at == pos && damage.map(|part| part.share) == [500, 0])
+        );
+        assert!(!sent.iter().any(changed), "only the damage");
+        // A hit that only puts its mending off is sent as well.
+        let first = match sent.last() {
+            Some(ServerMessage::Damage { damage, .. }) => damage[0],
+            _ => unreachable!(),
+        };
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| voxels.hit(pos, 0, 500, 5.0))
+            .unwrap();
+        until(&mut app, &mut client, |message| {
+            matches!(message, ServerMessage::Damage { damage: [part, _], .. }
+                if part.share == 500 && part.mends_from > first.mends_from)
+        });
+    }
+
     /// Uses that arrive together are acted on one a frame, each once the
     /// player has been stepped through the input it came after, and only
     /// then is its edit answered.
@@ -1772,6 +2021,7 @@ mod tests {
             eyes: Transform::default(),
             target: None,
             sneak,
+            on_item: false,
         };
         let mut connection = Connection::new(server);
         connection.inbox = vec![

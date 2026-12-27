@@ -1,15 +1,22 @@
 //! Dropped items through the whole game: Q throws one of the item in
-//! hand, walking onto it leaves it lying, and right clicking it picks it
-//! up again (rather than placing the block in hand); the `drop` command
-//! puts one in the world for the client to draw.
+//! hand, walking onto it leaves it lying (the test mods' player has no
+//! `pickup`; one with it collects it), and right clicking it picks it up
+//! again (rather than placing the block in hand); the `drop` command puts
+//! one in the world for the client to draw.
 
-use bevy::prelude::*;
+use bevy::{ecs::system::RunSystemOnce, math::DVec3, prelude::*};
 use defaria_client::replication::Replica;
 use defaria_core::player::EYE_HEIGHT;
-use defaria_core::{content::fixture, inventory::Inventory, player::Player, replication::Kind};
-use defaria_server::dropped_item::DroppedItem;
+use defaria_core::{
+    content::{Content, PickupRules, block, fixture},
+    inventory::{Inventory, ItemStack},
+    player::{LocalPlayer, Player},
+    replication::Kind,
+    world::Voxels,
+};
+use defaria_server::dropped_item::{DroppedItem, drop_item};
 
-use crate::headless::{Script, run_more, server, settle, test_game};
+use crate::headless::{Script, run_more, server, settle, test_game, test_multiplayer};
 
 /// How many times the sound `id` has played on the client.
 fn played(app: &App, id: &str) -> usize {
@@ -145,4 +152,53 @@ fn ctrl_q_throws_the_stack() {
     assert_eq!(carried(&mut app, lamp), 0);
     let counts: Vec<u32> = dropped(&mut app).iter().map(|(_, count)| *count).collect();
     assert_eq!(counts, [had]);
+}
+
+/// Where the player's rules say so, walking near an item collects it: the
+/// server gives it to the first of two clients to come near, whose
+/// inventory shows it, and both see it gone.
+#[test]
+fn walking_near_an_item_collects_it_in_multiplayer() {
+    let lamp = fixture().default_item("fixture:lamp").unwrap();
+    let mut game = test_multiplayer(2);
+    game.settle();
+    let mut content = game.server.world_mut().resource_mut::<Content>();
+    content.players.get_mut("fixture:human").unwrap().pickup = Some(PickupRules {
+        reach: 1.5,
+        delay: 1.0,
+    });
+    // Each at an end of a floor in the sky, the lamps in the middle.
+    game.server
+        .world_mut()
+        .run_system_once(move |mut voxels: Voxels, mut commands: Commands| {
+            for x in 56..73 {
+                for z in 84..93 {
+                    voxels.set(IVec3::new(x, 65, z), block("stone"));
+                }
+            }
+            let at = DVec3::new(64.5, 66.0, 88.5);
+            drop_item(&mut commands, ItemStack::new(lamp, 3), at, DVec3::ZERO);
+        })
+        .unwrap();
+    game.run(0, "camera 60.5 67.56 88.5 0 0\nwait 2\nsettle");
+    game.run(1, "camera 68.5 67.56 88.5 0 0\nwait 2\nsettle");
+    game.settle();
+    let carried = |app: &mut App| {
+        let world = app.world_mut();
+        let mut own = world.query_filtered::<&Inventory, With<LocalPlayer>>();
+        own.single(world).unwrap().count(lamp)
+    };
+    let seen = |app: &mut App| {
+        let world = app.world_mut();
+        let mut views = world.query::<&Replica>();
+        (views.iter(world))
+            .filter(|replica| replica.kind == Kind::Item(lamp))
+            .count()
+    };
+    let before = [0, 1].map(|client| carried(&mut game.clients[client]));
+    assert_eq!([0, 1].map(|client| seen(&mut game.clients[client])), [1, 1]);
+    game.run(1, "camera 65.5 67.56 88.5 0 0\nwait 20");
+    let after = [0, 1].map(|client| carried(&mut game.clients[client]));
+    assert_eq!(after, [before[0], before[1] + 3]);
+    assert_eq!([0, 1].map(|client| seen(&mut game.clients[client])), [0, 0]);
 }

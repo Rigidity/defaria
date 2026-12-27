@@ -9,8 +9,8 @@ use crate::{
     fluid::FluidPlugin,
     machine::MachinePlugin,
     network::{
-        NetworkChanged, NetworkClock, NetworkCorePlugin, NetworkId, NetworkMap, NetworkState,
-        Networks, RememberedConduits, Share, energy::EnergyPlugin,
+        NetworkChanged, NetworkClock, NetworkCorePlugin, NetworkId, NetworkLimits, NetworkMap,
+        NetworkState, Networks, RememberedConduits, Share, energy::EnergyPlugin,
     },
     streaming::ChunkLoader,
     testing::{HOME, settle, world_app},
@@ -97,15 +97,199 @@ fn step(
     tanks: &mut [Tank],
     carries: &dyn Fn(&str) -> bool,
 ) {
+    step_in_turn(net, &mut 0, capacity, budget, ports, tanks, carries);
+}
+
+/// [`step`], with the inputs' `turn` kept from one step to the next.
+fn step_in_turn(
+    net: &mut FluidNet,
+    turn: &mut usize,
+    capacity: u64,
+    budget: u64,
+    ports: &[(PortRole, usize)],
+    tanks: &mut [Tank],
+    carries: &dyn Fn(&str) -> bool,
+) {
     let mut step = Step {
         net,
+        turn,
         capacity,
         budget_in: budget,
         budget_out: budget,
         carries,
     };
     let mut refs: Vec<&mut Tank> = tanks.iter_mut().collect();
-    step.run(ports, &mut refs);
+    step.run(fixture(), ports, &mut refs);
+}
+
+/// Inputs that want more than the pipes give in a tick get the same, to
+/// within a unit at any time, however little there is: from what's in the
+/// pipes, and from a store behind them.
+#[test]
+fn inputs_share_what_there_isnt_enough_of() {
+    let any = |_: &str| true;
+    for budget in [1, 2, 3, 7, 100] {
+        for stored in [false, true] {
+            let mut net = FluidNet::default();
+            let mut tanks = [tank(100_000), tank(100_000), tank(100_000), tank(100_000)];
+            let source = if stored {
+                PortRole::Store
+            } else {
+                PortRole::Output
+            };
+            tanks[3].fill(WATER, 50_000);
+            let ports = [
+                (PortRole::Input, 0),
+                (PortRole::Input, 1),
+                (PortRole::Input, 2),
+                (source, 3),
+            ];
+            let mut turn = 0;
+            for tick in 0..50 {
+                step_in_turn(&mut net, &mut turn, 1000, budget, &ports, &mut tanks, &any);
+                let got = [0, 1, 2].map(|i| tanks[i].amount);
+                let (least, most) = (got.iter().min().unwrap(), got.iter().max().unwrap());
+                assert!(most - least <= 1, "budget {budget}, tick {tick}: {got:?}");
+                let all: u64 = tanks.iter().map(|tank| tank.amount).sum();
+                assert_eq!(all + net.total(), 50_000);
+            }
+            assert_eq!(
+                tanks[..3].iter().map(|t| t.amount).sum::<u64>(),
+                budget * 50
+            );
+        }
+    }
+}
+
+/// An input that comes and goes, as one that's full does, doesn't put the
+/// others out of turn: they still get the same.
+#[test]
+fn an_input_that_comes_and_goes_doesnt_cost_another_its_turn() {
+    let any = |_: &str| true;
+    let mut net = FluidNet::default();
+    let mut turn = 0;
+    // The first is full, but for a unit every other tick.
+    let mut tanks = [tank(1), tank(100_000), tank(100_000)];
+    tanks[0].fill(WATER, 1);
+    let ports = [0, 1, 2].map(|i| (PortRole::Input, i));
+    for tick in 0..300 {
+        if tick % 2 == 1 {
+            tanks[0].amount = 0;
+        }
+        net.add(WATER, 1);
+        step_in_turn(&mut net, &mut turn, 1000, 1, &ports, &mut tanks, &any);
+        let (one, other) = (tanks[1].amount, tanks[2].amount);
+        assert!(one.abs_diff(other) <= 1, "tick {tick}: {one} and {other}");
+    }
+}
+
+/// Three blocked outlets on a pipe fill evenly from the tank behind it,
+/// wherever they stand, though the pipe's rate doesn't divide by three.
+#[test]
+fn outlets_on_a_pipe_fill_evenly() {
+    let mut app = app(None);
+    fill(
+        &mut app,
+        IVec3::new(-3, Y - 1, -3),
+        IVec3::new(6, Y + 4, 6),
+        BlockState::AIR,
+    );
+    let outlets = [0, 1, 2].map(|z| IVec3::new(0, Y, z));
+    let store = IVec3::new(-1, Y + 1, 1);
+    let mut blocks = vec![(store, block("fixture:tank"))];
+    for outlet in outlets {
+        blocks.push((outlet, state("fixture:outlet", &[("facing", "east")])));
+        blocks.push((outlet + IVec3::X, block("fixture:stone")));
+        blocks.push((outlet - IVec3::X, block("fixture:pipe")));
+    }
+    set(&mut app, &blocks);
+    edit_tank(&mut app, store, |tank| {
+        assert_eq!(tank.fill(WATER, 3500), 3500);
+    });
+    for _ in 0..8 {
+        run(&mut app, 0.1);
+        let got = outlets.map(|pos| tanks_at(&app, pos).0[0].amount);
+        let (least, most) = (got.iter().min().unwrap(), got.iter().max().unwrap());
+        assert!(most - least <= 1, "{got:?}");
+        assert_eq!(sum(totals(&mut app)), 3500);
+    }
+    let got = outlets.map(|pos| tanks_at(&app, pos).0[0].amount);
+    assert!(got[0] > 100 && got[0] < 1000, "part way: {got:?}");
+}
+
+/// What a nearly full tank leaves of its share goes to the others, so the
+/// pipes still give all they can; and one that doesn't take the fluid
+/// gets none, and costs the others nothing.
+#[test]
+fn what_an_input_leaves_goes_to_the_others() {
+    let any = |_: &str| true;
+    let mut net = FluidNet::default();
+    net.add(WATER, 100);
+    let mut tanks = [tank(1000), tank(1000), tank(10), tank(1000)];
+    tanks[3].fill(LAVA, 1);
+    let ports = [0, 1, 2, 3].map(|i| (PortRole::Input, i));
+    step(&mut net, 500, 100, &ports, &mut tanks, &any);
+    assert_eq!([0, 1, 2, 3].map(|i| tanks[i].amount), [45, 45, 10, 1]);
+    assert_eq!(net.total(), 0);
+}
+
+/// The last of one fluid in pipes that hold two goes to one input, not a
+/// drop to each, which would leave none able to take the other.
+#[test]
+fn a_last_drop_of_another_fluid_doesnt_block_every_input() {
+    let any = |_: &str| true;
+    let mut net = FluidNet::default();
+    net.add(LAVA, 2);
+    net.add(WATER, 1000);
+    let mut tanks = [tank(1000), tank(1000), tank(1000)];
+    let ports = [0, 1, 2].map(|i| (PortRole::Input, i));
+    step(&mut net, 2000, 50, &ports, &mut tanks, &any);
+    let held = |tank: &Tank| (tank.fluid.clone().unwrap_or_default(), tank.amount);
+    assert_eq!(held(&tanks[0]), (LAVA.to_string(), 2));
+    assert_eq!(held(&tanks[1]), (WATER.to_string(), 48));
+    // With the lava gone, the others share the water.
+    step(&mut net, 2000, 50, &ports, &mut tanks, &any);
+    assert_eq!([0, 1, 2].map(|i| tanks[i].amount), [2, 73, 25]);
+}
+
+/// However inputs share, they get as much between them as they have room
+/// for, the pipes hold and the throughput allows, and none is made or
+/// lost.
+#[test]
+fn sharing_gives_all_it_can_and_keeps_the_total() {
+    use defaria_core::perlin::splitmix64;
+    let any = |_: &str| true;
+    let mut dice = 3;
+    let mut pick = |n: u64| splitmix64(&mut dice) % n;
+    for round in 0..2000 {
+        let mut net = FluidNet::default();
+        net.add(WATER, pick(200));
+        let mut tanks: Vec<Tank> = (0..1 + pick(6))
+            .map(|_| {
+                let mut tank = tank(1 + pick(60));
+                tank.fill(WATER, pick(60));
+                tank
+            })
+            .collect();
+        let ports: Vec<_> = (0..tanks.len()).map(|i| (PortRole::Input, i)).collect();
+        let budget = pick(150);
+        let before = tanks.clone();
+        let held = net.total();
+        let mut turn = pick(6) as usize;
+        step_in_turn(&mut net, &mut turn, 500, budget, &ports, &mut tanks, &any);
+        let gave = held - net.total();
+        let room: u64 = before.iter().map(Tank::room).sum();
+        assert_eq!(gave, budget.min(held).min(room), "round {round}");
+        let got: Vec<u64> = (tanks.iter().zip(&before))
+            .map(|(now, was)| now.amount - was.amount)
+            .collect();
+        assert_eq!(got.iter().sum::<u64>(), gave, "round {round}");
+        // Only a full tank gets less than another, by more than a unit.
+        let most = *got.iter().max().unwrap();
+        for (tank, got) in tanks.iter().zip(&got) {
+            assert!(tank.room() == 0 || got + 1 >= most, "round {round}");
+        }
+    }
 }
 
 /// A pump's tank fills the network, an outlet's drains it, and a store
@@ -155,7 +339,7 @@ fn a_network_refuses_a_second_fluid_and_heat() {
         let pipe = content
             .block_state("fixture:pipe", &[("metal", &format!("fixture:{metal}"))])
             .unwrap();
-        content.state(pipe).stat("max_temperature").unwrap()
+        content.conduit(pipe).unwrap().max_temperature.unwrap()
     };
     assert!(melts("copper") < lava && melts("iron") > lava);
     assert!(solver::temperature(content, WATER).unwrap() < melts("copper"));
@@ -197,7 +381,7 @@ fn tanks_show_their_level() {
     assert_eq!(
         shown,
         content
-            .block_state("fixture:tank", &[("level", "1"), ("fluid", "lava")])
+            .block_state("fixture:tank", &[("level", "1"), ("fluid", LAVA)])
             .unwrap()
     );
     held.fill(LAVA, 16000);
@@ -428,7 +612,101 @@ fn a_pump_draws_a_pond_into_a_tank() {
         .unwrap();
     assert_eq!(
         shown,
-        state("fixture:tank", &[("level", "3"), ("fluid", "water")])
+        state("fixture:tank", &[("level", "3"), ("fluid", WATER)])
+    );
+}
+
+/// A pump draws from as far as its `reach` says and no further, looking
+/// through more voxels the further it does.
+#[test]
+fn a_pump_reaches_as_far_as_it_says() {
+    // A channel 20 long, in stone.
+    let drawn = |reach: u32| {
+        let mut app = app(None);
+        let stone = block("fixture:stone");
+        let (from, to) = (IVec3::new(-10, Y - 1, -1), IVec3::new(11, Y + 1, 1));
+        fill(&mut app, from, to, stone);
+        let front = IVec3::new(-9, Y, 0);
+        fill(
+            &mut app,
+            front,
+            IVec3::new(10, Y, 0),
+            block("fixture:water"),
+        );
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                let mut tank = tank(1_000_000);
+                world::draw(&mut voxels, fixture(), front, 1_000_000, reach, &mut tank)
+            })
+            .unwrap()
+    };
+    for (reach, voxels) in [(0, 1), (3, 4), (8, 9), (32, 20)] {
+        assert_eq!(drawn(reach), voxels * FULL_FLUID as u64, "{reach}");
+    }
+}
+
+/// In a wide pond it looks through eight voxels for each block of its
+/// reach and no more: 64 for a pump that doesn't say.
+#[test]
+fn a_pump_looks_through_so_many_voxels() {
+    for (reach, voxels) in [(2, 13), (3, 24), (8, 64)] {
+        let mut app = app(None);
+        let stone = block("fixture:stone");
+        let (from, to) = (IVec3::new(-12, Y - 1, -12), IVec3::new(12, Y, 12));
+        fill(&mut app, from, to, stone);
+        let water = block("fixture:water");
+        fill(
+            &mut app,
+            from + IVec3::new(1, 1, 1),
+            to - IVec3::new(1, 0, 1),
+            water,
+        );
+        let front = IVec3::new(0, Y, 0);
+        let drawn = app
+            .world_mut()
+            .run_system_once(move |mut world: Voxels| {
+                let mut tank = tank(1_000_000);
+                world::draw(&mut world, fixture(), front, 1_000_000, reach, &mut tank)
+            })
+            .unwrap();
+        assert_eq!(drawn, voxels * FULL_FLUID as u64, "{reach}");
+    }
+}
+
+/// A pump placed in the world reaches as far as its own block says.
+#[test]
+fn a_placed_pump_uses_its_own_reach() {
+    let content = test_content(&[(
+        "blocks/sipper.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" },
+             properties: { facing: ["east", "west"] },
+             machine: { facing: "facing", pump: { rate: 1000, reach: 2 },
+                        tanks: { fluid: { capacity: 100 } } } }"#,
+    )]);
+    let sipper = content.default_state("test:sipper").unwrap();
+    let mut app = app_with(content, None);
+    let stone = block("fixture:stone");
+    let (from, to) = (IVec3::new(-10, Y - 1, -1), IVec3::new(11, Y + 1, 1));
+    fill(&mut app, from, to, stone);
+    let front = IVec3::new(-8, Y, 0);
+    fill(
+        &mut app,
+        front,
+        front + IVec3::X * 6,
+        block("fixture:water"),
+    );
+    let pump = front - IVec3::X;
+    set(&mut app, &[(pump, sipper)]);
+    // Within the first ticks it draws, before much more flows to it: with
+    // the usual reach it'd have all seven voxels.
+    let drawn = (0..20).find_map(|_| {
+        app.update();
+        Some(tanks_at(&app, pump).total(WATER)).filter(|&drawn| drawn > 0)
+    });
+    let voxel = FULL_FLUID as u64;
+    assert!(
+        drawn.is_some_and(|drawn| (3 * voxel..5 * voxel).contains(&drawn)),
+        "{drawn:?}"
     );
 }
 
@@ -1096,12 +1374,13 @@ fn fluid_limits_follow_the_networks() {
     let id = app.world().resource::<Networks>().at(pipes[0]).unwrap();
     let throughput = |metal: &str| {
         let pipe = state("fixture:pipe", &[("metal", metal)]);
-        fixture().conduit(pipe).unwrap().throughput as f64
+        fixture().conduit(pipe).unwrap().throughput
     };
     let known = |app: &App| {
         app.world()
-            .resource::<solver::FluidLimits>()
-            .known(id)
+            .resource::<NetworkLimits>()
+            .0
+            .get(&id)
             .map(|limits| limits.throughput)
     };
     assert_eq!(known(&app), Some(throughput("fixture:iron")));
@@ -1145,8 +1424,7 @@ fn with_warm_and_cool_pipes() -> Content {
             r#"{{
                 model: "fixture:cube", textures: {{ all: "fixture:machine_side" }},
                 properties: {{ connect: {{ connections: true }} }},
-                stats: {{ max_temperature: {max} }},
-                conduit: {{ network: "fixture:fluid", capacity: 0.5, throughput: 1 }},
+                conduit: {{ network: "fixture:fluid", capacity: 0.5, throughput: 1, max_temperature: {max} }},
             }}"#
         )
     };
@@ -1185,8 +1463,9 @@ fn fluid_limits_follow_a_change_of_max_temperature() {
     let id = app.world().resource::<Networks>().at(pipes[0]).unwrap();
     let known = |app: &App| {
         app.world()
-            .resource::<solver::FluidLimits>()
-            .known(id)
+            .resource::<NetworkLimits>()
+            .0
+            .get(&id)
             .map(|limits| (limits.throughput, limits.max_temperature))
     };
     assert_eq!(known(&app), Some((1.0, Some(2000.0))));
@@ -1373,6 +1652,113 @@ fn random_edits_unloads_saves_and_restarts_keep_every_drop() {
         run(&mut app, 0.1);
         check(&mut app, lost_before, step, what);
     }
+}
+
+/// Another mod's fluid joins a tank by its tag, and is told from one of
+/// the same name.
+#[test]
+fn a_mods_fluid_joins_a_tank_by_its_tag() {
+    use defaria_core::block_entity::BlockEntityPart;
+    const ACID: &str = "test:water";
+    let content = defaria_core::testing::test_content(&[
+        (
+            "blocks/water.json5",
+            r##"{ name: "Acid", textures: { all: "fixture:water" }, tags: ["tankable"],
+                 fluid: { rate: 4, speed: 4, fall: 1, film: 0.25, ripple: 0.01, move_speed: 0.5,
+                          view: { color: "#00ff00", distance: 4 } } }"##,
+        ),
+        (
+            "materials/water.json5",
+            r##"{ palette: ["#103010", "#208020", "#40c040", "#80ff80"], hardness: 0, weight: 1 }"##,
+        ),
+        (
+            "blocks/slime.json5",
+            r##"{ textures: { all: "fixture:water" },
+                 fluid: { rate: 4, speed: 4, fall: 1, film: 0.25, ripple: 0.01, move_speed: 0.5,
+                          view: { color: "#00ff00", distance: 4 } } }"##,
+        ),
+    ]);
+    let empty = content.default_state("fixture:tank").unwrap();
+    let new_tanks = || Tanks::new(empty, &content).unwrap().0;
+    assert_eq!(new_tanks()[0].accepts, [LAVA, WATER, ACID]);
+    for fluid in [LAVA, WATER, ACID] {
+        let mut tanks = new_tanks();
+        assert_eq!(tanks[0].fill(fluid, 16000), 16000);
+        let shown = gauge::showing(&content, empty, &tanks);
+        let values = [("level", "4"), ("fluid", fluid)];
+        assert_eq!(content.block_state("fixture:tank", &values), Some(shown));
+    }
+    let mut tanks = new_tanks();
+    assert_eq!(tanks[0].fill("test:slime", 1000), 0, "it has no such tag");
+}
+
+/// A fluid the gauge's property doesn't list shows as an empty tank, not
+/// as the fluid shown before.
+#[test]
+fn a_fluid_with_no_look_isnt_shown_as_another() {
+    let content = defaria_core::testing::test_content(&[(
+        "blocks/jar.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+             properties: { fill: ["0", "1"], of: { fluids: "fixture:water" } },
+             machine: { tanks: { a: { capacity: 4 } }, gauge: { level: "fill", fluid: "of" } } }"#,
+    )]);
+    let empty = content.default_state("test:jar").unwrap();
+    let full = content.block_state("test:jar", &[("fill", "1")]).unwrap();
+    let mut held = tank(4000);
+    held.fill(WATER, 4000);
+    assert_eq!(gauge::showing(&content, empty, &[held]), full);
+    let mut held = tank(4000);
+    held.fill(LAVA, 4000);
+    assert_eq!(gauge::showing(&content, full, &[held]), empty);
+}
+
+/// A saved tank whose look no longer has a name (its fluid's value was
+/// written otherwise) loads empty-looking, and shows what it holds.
+#[test]
+fn a_loaded_tank_shows_what_it_holds() {
+    let folder = temp_folder("tank-look");
+    let pos = IVec3::new(4, Y, 4);
+    let empty = block("fixture:tank");
+    let look = |app: &mut App| {
+        app.world_mut()
+            .run_system_once(move |voxels: Voxels| voxels.get(pos).unwrap())
+            .unwrap()
+    };
+    {
+        let mut app = app(Some(&folder));
+        set(&mut app, &[(pos, empty)]);
+        let entity = app.world().resource::<BlockEntities>().get(pos).unwrap();
+        let mut tanks = app.world_mut().get_mut::<Tanks>(entity).unwrap();
+        assert_eq!(tanks.0[0].fill(LAVA, 16000), 16000);
+        run(&mut app, 0.2);
+        // Saved as the default state, which an unknown one loads as.
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                voxels.update(pos, empty);
+            })
+            .unwrap();
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+        assert_eq!(look(&mut app), empty);
+    }
+    let mut app = app(Some(&folder));
+    run(&mut app, 0.2);
+    let full = state("fixture:tank", &[("level", "4"), ("fluid", LAVA)]);
+    assert_eq!(look(&mut app), full);
+}
+
+/// A pipe keeps a fluid no loaded mod defines, by its name, and saves it
+/// again.
+#[test]
+fn a_pipe_keeps_a_fluid_no_mod_defines() {
+    use defaria_core::block_entity::BlockEntityPart;
+    let held = PipeFluid(vec![FluidAmount {
+        fluid: "gone:slime".into(),
+        amount: 70,
+    }]);
+    let saved = held.save(fixture());
+    let loaded = PipeFluid::load(&saved, PipeFluid::VERSION, block("fixture:pipe"), fixture());
+    assert_eq!(loaded, Some(held));
 }
 
 /// A gauge shows the tank it names, not the machine's first.

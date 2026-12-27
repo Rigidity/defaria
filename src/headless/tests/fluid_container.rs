@@ -118,8 +118,8 @@ fn the_hotbar_shows_its_buckets_fluid() {
         .world_mut()
         .query::<&defaria_client::ui::ItemSlot>()
         .iter(app.world())
-        .copied()
         .filter(|slot| slot.item == Some(bucket()))
+        .cloned()
         .collect();
     assert_eq!(shown.len(), 1, "{shown:?}");
     assert_eq!(

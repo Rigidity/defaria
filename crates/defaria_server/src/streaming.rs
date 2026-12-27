@@ -36,9 +36,9 @@
 //! A chunk is saved when it unloads, if it was edited or has never been
 //! saved (so the world stays as it was first generated, even if the terrain
 //! generator changes); edited chunks are also saved every
-//! [`StreamingSettings::autosave_seconds`], and everything is saved when the
-//! game exits. Saved chunks are written to disk in the background by
-//! [`WorldStore::flush`].
+//! [`StreamingSettings::autosave_seconds`] and soon after a player leaves
+//! ([`SaveNow`]), and everything is saved when the game exits. Saved chunks
+//! are written to disk in the background by [`WorldStore::flush`].
 //!
 //! Before chunks are saved, [`ChunksSaving`] says which (the ones
 //! unloading, and whether the loaded ones are being saved too), and
@@ -77,10 +77,12 @@ use defaria_core::{
     day::WorldTime,
     light::{ChunkLight, LightTable},
     player::{EYE_HEIGHT, Player},
-    save::{NewWorldPlanet, PlanetToPlay, WorldFolder},
+    profile::{self, Area},
+    save::{NewWorldPlanet, PlanetToPlay, SaveFailure, WorldFiles, WorldFolder, WorldRefused},
+    weather::Soaked,
     world::{
-        AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated,
-        RemeshChunks, VoxelChanged, spawn_chunk,
+        AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, DamageChanged, FluidCause, FluidChanged,
+        PropertiesUpdated, RemeshChunks, VoxelChanged, spawn_chunk,
     },
 };
 
@@ -94,6 +96,7 @@ impl Plugin for StreamingPlugin {
             .init_resource::<StreamingStatus>()
             .init_resource::<ChunksSaving>()
             .init_resource::<SaveNow>()
+            .init_resource::<WorldFiles>()
             .add_message::<BlockEntityChanged>()
             .add_message::<ChunkEdited>()
             .add_message::<ChunkUnloaded>()
@@ -133,10 +136,12 @@ impl Plugin for StreamingPlugin {
                     plan_exit_save.before(BeforeChunkSave),
                     save_on_exit.after(BeforeChunkSave),
                 ),
-            );
-        app.world_mut()
-            .resource_mut::<MainScheduleOrder>()
-            .insert_after(Last, SaveOnExit);
+            )
+            .init_schedule(WriteFiles)
+            .add_systems(WriteFiles, write_files);
+        let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
+        order.insert_after(Last, SaveOnExit);
+        order.insert_after(SaveOnExit, WriteFiles);
     }
 }
 
@@ -145,13 +150,90 @@ impl Plugin for StreamingPlugin {
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SaveOnExit;
 
-/// Save now rather than at the next autosave (the `save` command): the
-/// loaded chunks, and the players. Each is cleared once it's done.
+/// Runs after [`SaveOnExit`], so it sees every file put this frame.
+#[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+struct WriteFiles;
+
+/// While it's here, what's saved as the app exits is written in the
+/// background instead of before it goes on, so a planet nobody's on stops
+/// without holding up those played (`defaria::planets`). The app isn't to
+/// go before that's done, which [`exit_saved`] says.
 #[derive(Resource, Debug, Clone, Copy, Default)]
-pub struct SaveNow {
-    pub chunks: bool,
-    pub players: bool,
+pub struct ExitInBackground;
+
+/// Has the files put in [`WorldFiles`] this frame written, in the
+/// background, or, as the game exits, before it goes on.
+fn write_files(
+    mut exits: MessageReader<AppExit>,
+    background: Option<Res<ExitInBackground>>,
+    files: Res<WorldFiles>,
+) {
+    if exits.read().count() > 0 && background.is_none() {
+        files.flush();
+    } else {
+        files.flush_in_background();
+    }
 }
+
+/// How saving `world`, whose app exited with [`ExitInBackground`] and hasn't
+/// run since, went: none while it's still being written, and an error if
+/// something of the planet it plays couldn't be. (What's the whole world's,
+/// such as players' files, the other planets' servers go on trying to
+/// write.)
+pub fn exit_saved(world: &World) -> Option<Result<(), SaveFailure>> {
+    let files = world.resource::<WorldFiles>();
+    if is_writing(world) {
+        return None;
+    }
+    let source = world.resource::<WorldSource>();
+    if let Some(failure) = source.store.failure() {
+        return Some(Err(failure));
+    }
+    match &source.folder {
+        Some(folder) if files.is_waiting_in(folder) => files.failure().map(Err),
+        _ => Some(Ok(())),
+    }
+}
+
+/// Whether what `world` saved is still being written, in the background.
+fn is_writing(world: &World) -> bool {
+    let regions = world.resource::<Chunks>().flush.as_ref();
+    regions.is_some_and(|task| !task.is_finished()) || world.resource::<WorldFiles>().is_writing()
+}
+
+/// What the last save of the world `world` plays couldn't write, if there
+/// was anything. It's kept, and tried again by the next.
+pub fn save_failure(world: &World) -> Option<SaveFailure> {
+    let store = world.get_resource::<WorldSource>().map(|w| &w.store);
+    let files = world.get_resource::<WorldFiles>();
+    (store.and_then(|store| store.failure())).or_else(|| files?.failure())
+}
+
+/// Whether to save before the next autosave is due. Cleared once a save
+/// starts, which waits for one under way to be written.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SaveNow {
+    #[default]
+    No,
+    /// At least [`SECONDS_BETWEEN_SAVES`] after the last: a player left, for
+    /// good or for another planet.
+    Soon,
+    /// Another of the world's planets is saved ([`ChunksSaving::leads`]).
+    WithAnother,
+    /// The `save` command.
+    Now,
+}
+
+impl SaveNow {
+    /// Asks for a save by `when`, or sooner if one's asked for already.
+    pub fn ask(&mut self, when: Self) {
+        *self = (*self).max(when);
+    }
+}
+
+/// The least time between saves that players leaving ask for, so that those
+/// who come and go can't have the server do nothing but save.
+pub const SECONDS_BETWEEN_SAVES: f32 = 5.0;
 
 /// Which chunks are saved this frame, worked out before they are, for the
 /// systems in [`BeforeChunkSave`].
@@ -160,8 +242,15 @@ pub struct ChunksSaving {
     /// The chunks that unload (and are saved) this frame, by coordinate.
     pub unloading: Vec<IVec3>,
     /// Whether the loaded chunks are saved this frame too: an autosave
-    /// (the edited ones) or the game exiting (all of them).
+    /// (the edited ones) or the game exiting (all of them). What else the
+    /// world keeps that items move to and from (its players, its scripts'
+    /// `storage`) is saved in the same frames and no others, so what moved
+    /// from one to the other is in just one.
     pub loaded: bool,
+    /// Whether the world's other planets are to be saved with this one, which
+    /// `defaria::planets` sees to: players go between them, and share the
+    /// scripts' `storage`.
+    pub leads: bool,
 }
 
 /// Something a chunk keeps beyond its voxels and block entities changed
@@ -410,6 +499,11 @@ pub struct WorldSource {
 #[derive(Resource, Default)]
 pub struct Chunks {
     loaded: HashMap<IVec3, LoadedChunk>,
+    /// Goes up when chunks are loaded or unloaded, or what the loaders reach
+    /// changes: until then, what a look through every loaded chunk for those
+    /// in reach found still holds (but for the margin, which is the
+    /// settings').
+    changes: u64,
     loading: HashMap<IVec3, Task<NewChunk>>,
     /// Loaded and waiting to be spawned.
     ready: Vec<(IVec3, NewChunk)>,
@@ -616,9 +710,13 @@ fn distance_squared(centers: &[Center], chunk: IVec3) -> i64 {
 
 /// Opens the world in [`WorldFolder`] (keeping its seed and time) and the
 /// planet of it this app plays ([`PlanetToPlay`], or the world's first),
-/// keeping that one's sea balance and weather; or one in memory without
-/// a folder, which starts at its planet's `start`, its sea where its
-/// planet puts it.
+/// keeping that one's sea balance, weather and how wet its land is; or one
+/// in memory without a folder, which starts at its planet's `start`, its
+/// sea where its planet puts it.
+///
+/// A world that can't be opened isn't played: nothing in its folder is
+/// written ([`WorldFolder`] goes, so nothing else saves there either), the
+/// app stops, and [`WorldRefused`] says why.
 fn open_world(
     mut commands: Commands,
     folder: Option<Res<WorldFolder>>,
@@ -627,9 +725,10 @@ fn open_world(
     mut settings: ResMut<TerrainSettings>,
     mut content: ResMut<Content>,
     light: Res<LightTable>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     // Chunks generated without a planet would be saved as air for good,
-    // so a world isn't saved unless one loaded. A new world is on the
+    // so a world isn't opened unless one loaded. A new world is on the
     // first planet loaded, or the one asked for.
     let asked = new_planet.and_then(|planet| {
         let found = content.planets.iter().any(|p| p.id == planet.0);
@@ -643,7 +742,7 @@ fn open_world(
     });
     let first = asked.or_else(|| content.planets.first().map(|planet| planet.id.clone()));
     if first.is_none() {
-        error!("no mod has a planet that loaded: the world is air, and won't be saved");
+        error!("no mod has a planet that loaded: the world is air");
     }
     let to_play = to_play.map(|planet| planet.0.clone());
     // The content may come from a client that played on another planet:
@@ -658,17 +757,35 @@ fn open_world(
     let mut time = None;
     let mut sea = 0;
     let mut weather = None;
+    let mut soaked = None;
     let mut world = None;
-    let folder = folder.zip(first).and_then(|(folder, first)| {
-        let opened =
-            defaria_core::save::open_world(&folder.0, settings.seed, &first).and_then(|info| {
-                // A world is on its own planets, or isn't played as it is.
-                let begins = info.planet.clone().unwrap_or(first);
-                let playing = to_play.clone().unwrap_or_else(|| begins.clone());
-                content.bypass_change_detection().set_planet(&playing)?;
-                let planet = defaria_core::save::open_planet(&folder.0, &playing)?;
-                Ok((info, begins, planet))
-            });
+    let folder = folder.and_then(|folder| {
+        // Checked before anything is written.
+        let opened = defaria_core::save::check_world(
+            &folder.0,
+            &content,
+            first.as_deref(),
+            to_play.as_deref(),
+        )
+        .and_then(|()| {
+            let first = first.unwrap_or_default();
+            // Another planet of a world that's open: its first's server
+            // writes the file, and may be about to.
+            let open = match &to_play {
+                Some(_) => defaria_core::save::read_open_world(&folder.0)?,
+                None => None,
+            };
+            let info = match open {
+                Some(info) => info,
+                None => defaria_core::save::open_world(&folder.0, settings.seed, &first)?,
+            };
+            // A world is on its own planets, or isn't played.
+            let begins = info.planet.clone().unwrap_or(first);
+            let playing = to_play.clone().unwrap_or_else(|| begins.clone());
+            content.bypass_change_detection().set_planet(&playing)?;
+            let planet = defaria_core::save::open_planet(&folder.0, &playing)?;
+            Ok((info, begins, planet))
+        });
         match opened {
             Ok((info, begins, (planet_folder, planet))) => {
                 info!(
@@ -681,12 +798,16 @@ fn open_world(
                 time = info.time;
                 sea = planet.sea.unwrap_or(0);
                 weather = planet.weather;
+                soaked = planet.soaked;
                 start = Some(begins);
                 world = Some(folder.0.clone());
                 Some(planet_folder)
             }
             Err(error) => {
-                error!("{error}; playing a world that won't be saved");
+                error!("can't open the world in {}: {error}", folder.0.display());
+                commands.remove_resource::<WorldFolder>();
+                commands.insert_resource(WorldRefused(error));
+                exit.write(AppExit::error());
                 None
             }
         }
@@ -726,15 +847,18 @@ fn open_world(
     });
     commands.insert_resource(crate::fluid::SeaBalance(sea));
     commands.insert_resource(weather.unwrap_or_default());
+    commands.insert_resource::<Soaked>(soaked.unwrap_or_default());
 }
 
 /// Marks the chunks of edited voxels for saving, including those whose
-/// fluid has moved, whose properties the engine updated or whose block
-/// entities have changed.
+/// fluid has moved (but not what rain left, which they'd be given again),
+/// whose properties the engine updated, which are more or less damaged or
+/// whose block entities have changed.
 fn mark_edited_chunks(
     mut changes: MessageReader<VoxelChanged>,
     mut fluid_changes: MessageReader<FluidChanged>,
     mut updates: MessageReader<PropertiesUpdated>,
+    mut damages: MessageReader<DamageChanged>,
     mut block_entity_changes: MessageReader<BlockEntityChanged>,
     mut edits: MessageReader<ChunkEdited>,
     mut chunks: ResMut<Chunks>,
@@ -742,8 +866,13 @@ fn mark_edited_chunks(
     let changed = changes
         .read()
         .map(|change| change.pos)
-        .chain(fluid_changes.read().map(|change| change.pos))
+        .chain(
+            (fluid_changes.read())
+                .filter(|change| change.cause != FluidCause::Rained)
+                .map(|change| change.pos),
+        )
         .chain(updates.read().map(|update| update.pos))
+        .chain(damages.read().map(|change| change.pos))
         .chain(block_entity_changes.read().map(|change| change.pos))
         .chain(edits.read().map(|edit| edit.pos));
     for pos in changed {
@@ -828,6 +957,7 @@ fn plan_chunks(
     if !moved && !banded {
         return;
     }
+    chunks.changes += 1;
     let mut queue: Vec<IVec3> = (chunks.centers.iter())
         .flat_map(|center| window(center.reach, center.chunk, &chunks.bands))
         .collect();
@@ -854,19 +984,27 @@ fn plan_chunks(
 
 /// Works out which chunks are saved this frame: those gone out of reach,
 /// which unload, and the edited ones if an autosave is due.
+///
+/// Looking for those out of reach goes through every loaded chunk (half a
+/// millisecond of them), so it's done only when one may have gone out of
+/// reach. Unloading a frame's worth counts as a change, so those left
+/// waiting are found again the next frame.
 pub(crate) fn plan_saves(
     time: Res<Time>,
+    real_time: Res<Time<Real>>,
     settings: Res<StreamingSettings>,
     mut chunks: ResMut<Chunks>,
     mut saving: ResMut<ChunksSaving>,
     mut save_now: ResMut<SaveNow>,
+    mut looked_at: Local<Option<u64>>,
 ) {
-    let mut unloading: Vec<IVec3> = chunks
-        .loaded
-        .keys()
-        .copied()
-        .filter(|&c| !wanted(&chunks.centers, &chunks.bands, c, settings.unload_margin))
-        .collect();
+    let look = *looked_at != Some(chunks.changes) || settings.is_changed();
+    *looked_at = Some(chunks.changes);
+    let mut unloading: Vec<IVec3> = Vec::new();
+    if look {
+        let kept = |&c: &IVec3| wanted(&chunks.centers, &chunks.bands, c, settings.unload_margin);
+        unloading.extend(chunks.loaded.keys().filter(|c| !kept(c)));
+    }
     // Furthest first, a frame's worth: crossing a chunk border leaves a
     // whole row out of reach at once, and taking its light away all on one
     // frame (see `light`) is most of what crossing used to cost.
@@ -880,16 +1018,26 @@ pub(crate) fn plan_saves(
     chunks.waiting_to_unload = unloading.len().saturating_sub(unloads);
     unloading.truncate(unloads);
     unloading.sort_by_key(|c| c.to_array());
-    chunks.since_save += time.delta_secs();
-    let autosave = (chunks.since_save >= settings.autosave_seconds || save_now.chunks)
-        && chunks.flush.is_none();
+    // What's asked for doesn't wait for a paused game to go on.
+    chunks.since_save += match *save_now {
+        SaveNow::No => time.delta_secs(),
+        _ => real_time.delta_secs(),
+    };
+    let due = match *save_now {
+        SaveNow::No => settings.autosave_seconds,
+        SaveNow::Soon => settings.autosave_seconds.min(SECONDS_BETWEEN_SAVES),
+        SaveNow::WithAnother | SaveNow::Now => 0.0,
+    };
+    let autosave = chunks.since_save >= due && chunks.flush.is_none();
+    let leads = autosave && *save_now != SaveNow::WithAnother;
     if autosave {
         chunks.since_save = 0.0;
-        save_now.chunks = false;
+        *save_now = SaveNow::No;
     }
     *saving = ChunksSaving {
         unloading,
         loaded: autosave,
+        leads,
     };
 }
 
@@ -917,6 +1065,7 @@ fn unload_chunks(
         commands.entity(loaded.entity).despawn();
         unloaded.write(ChunkUnloaded(ChunkCoord(coord)));
     }
+    chunks.changes += 1;
     let around: HashSet<IVec3> = gone.iter().flat_map(|&c| around(c)).collect();
     update_completeness(&mut commands, &mut chunks, around);
 }
@@ -936,7 +1085,10 @@ fn start_loads(
             continue;
         }
         let source = source.clone();
-        let task = pool.spawn(async move { load_chunk(&source, coord) });
+        let task = pool.spawn(async move {
+            let _time = profile::task("loading a chunk", Area::Chunks);
+            load_chunk(&source, coord)
+        });
         chunks.loading.insert(coord, task);
     }
 }
@@ -1003,7 +1155,7 @@ fn spawn_loaded_chunks(
         .sort_by_key(|(c, _)| std::cmp::Reverse(distance_squared(centers, *c)));
     let mut spawned = HashSet::new();
     for _ in 0..settings.spawns_per_frame {
-        let Some((coord, new)) = chunks.ready.pop() else {
+        let Some((coord, mut new)) = chunks.ready.pop() else {
             break;
         };
         if chunks.loaded.contains_key(&coord) {
@@ -1016,11 +1168,14 @@ fn spawn_loaded_chunks(
             LeafAtLoad(new.leaf),
             AwaitingNeighbours,
         );
+        // Never after now: after a crash, a chunk can have been written later
+        // than `world.json5`'s time.
+        let saved = new.simulated_until.map(|ticks| {
+            new.chunk.mend_sooner(ticks.saturating_sub(time.ticks));
+            ticks.min(time.ticks)
+        });
         let entity = spawn_chunk(&mut commands, &mut map, ChunkCoord(coord), new.chunk, extra);
-        if let Some(ticks) = new.simulated_until {
-            // Never after now: after a crash, a chunk can have been
-            // written later than `world.json5`'s time.
-            let ticks = ticks.min(time.ticks);
+        if let Some(ticks) = saved {
             commands.entity(entity).insert(SimulatedUntil(ticks));
         }
         chunks.loaded.insert(
@@ -1034,6 +1189,7 @@ fn spawn_loaded_chunks(
         );
         spawned.insert(coord);
     }
+    chunks.changes += 1;
     // Only what's drawn holds up settling.
     chunks.spawned_this_frame = (spawned.iter()).any(|&c| drawn(&chunks.centers, &chunks.bands, c));
     let candidates: HashSet<IVec3> = spawned.iter().flat_map(|&c| around(c).chain([c])).collect();
@@ -1098,23 +1254,39 @@ fn autosave(
     for (&coord, loaded) in chunks.loaded.iter_mut() {
         loaded.save(coord, &source.store, &data, true, time.ticks);
     }
+    flush_in_background(&mut chunks, &source);
+}
+
+/// Writes the store to disk on another thread, after the flush under way
+/// if there's one.
+fn flush_in_background(chunks: &mut Chunks, source: &WorldSource) {
+    let before = chunks.flush.take();
     let store = source.store.clone();
     chunks.flush = Some(IoTaskPool::get().spawn(async move {
-        store.flush();
+        if let Some(before) = before {
+            before.await;
+        }
+        let start = std::time::Instant::now();
+        let _time = profile::task("writing regions", Area::Saving);
+        let written = store.flush();
+        debug!("wrote {written} regions in {:?}", start.elapsed());
     }));
 }
 
 /// When the game exits, notes that every loaded chunk is about to be saved.
 pub(crate) fn plan_exit_save(mut exits: MessageReader<AppExit>, mut saving: ResMut<ChunksSaving>) {
-    *saving = ChunksSaving {
-        unloading: Vec::new(),
-        loaded: exits.read().count() > 0,
-    };
+    saving.unloading.clear();
+    saving.loaded = exits.read().count() > 0;
+    // Each planet is saved as it stops. In other frames, whether this one's
+    // save led is still to be read.
+    saving.leads &= !saving.loaded;
 }
 
-/// Saves everything when the game exits, and waits for it to be written.
+/// Saves everything when the game exits, and waits for it to be written
+/// (but with [`ExitInBackground`]).
 fn save_on_exit(
     saving: Res<ChunksSaving>,
+    background: Option<Res<ExitInBackground>>,
     time: Res<WorldTime>,
     mut block_entity_changes: MessageReader<BlockEntityChanged>,
     source: Option<Res<WorldSource>>,
@@ -1134,14 +1306,26 @@ fn save_on_exit(
             chunk.edited = true;
         }
     }
-    if let Some(task) = chunks.flush.take() {
-        block_on(task);
-    }
     for (&coord, loaded) in chunks.loaded.iter_mut() {
         loaded.save(coord, &source.store, &data, false, time.ticks);
     }
+    if background.is_some() {
+        flush_in_background(&mut chunks, &source);
+        return;
+    }
+    if let Some(task) = chunks.flush.take() {
+        block_on(task);
+    }
     let written = source.store.flush();
     info!("saved the world ({written} regions written)");
+}
+
+/// Whether a save asked for ([`SaveNow`]) hasn't started, or one is still
+/// being written to disk, in the background. For tests that read the
+/// files.
+#[cfg(any(test, feature = "test-support"))]
+pub fn is_saving(world: &World) -> bool {
+    is_writing(world) || *world.resource::<SaveNow>() != SaveNow::No
 }
 
 /// Blocks until every chunk load started so far has finished, so the
@@ -1178,16 +1362,21 @@ fn update_status(
     chunks: Res<Chunks>,
     light: Option<Res<LightQueue>>,
     mut status: ResMut<StreamingStatus>,
+    mut counted_at: Local<Option<u64>>,
 ) {
     let centers = &chunks.centers;
     let all_drawn = centers.iter().all(|center| center.drawn);
     let bands = &chunks.bands;
     let drawn = |chunk: IVec3| all_drawn || drawn(centers, bands, chunk);
     status.loaded_chunks = chunks.loaded.len();
-    status.undrawn_chunks = match all_drawn {
-        true => 0,
-        false => chunks.loaded.keys().filter(|&&c| !drawn(c)).count(),
-    };
+    // Through every loaded chunk, so only when the answer may have changed.
+    if *counted_at != Some(chunks.changes) {
+        *counted_at = Some(chunks.changes);
+        status.undrawn_chunks = match all_drawn {
+            true => 0,
+            false => chunks.loaded.keys().filter(|&&c| !drawn(c)).count(),
+        };
+    }
     let pending = chunks.queue.iter().copied().any(drawn)
         || chunks.loading.keys().copied().any(drawn)
         || chunks.ready.iter().any(|(c, _)| drawn(*c));
@@ -1424,6 +1613,20 @@ mod tests {
         );
     }
 
+    /// A smaller margin unloads what it no longer keeps, with nothing moving.
+    #[test]
+    fn a_smaller_margin_unloads_what_it_kept() {
+        let mut app = app(None, Vec3::new(8.0, 40.0, 8.0));
+        move_loader(&mut app, Vec3::new(24.0, 40.0, 8.0));
+        let center = IVec3::new(1, 2, 0);
+        assert!(!loaded(&app).is_subset(&cylinder(center, 0)), "some kept");
+        app.world_mut()
+            .resource_mut::<StreamingSettings>()
+            .unload_margin = 0;
+        settle(&mut app);
+        assert_eq!(loaded(&app), cylinder(center, 0));
+    }
+
     /// Chunks out of reach unload a few a frame, the furthest first, so a
     /// border crossed doesn't unload a whole row (and take its light away)
     /// on one frame.
@@ -1567,6 +1770,98 @@ mod tests {
         assert_eq!(chunk.fluid_amount_at(local), 321);
     }
 
+    /// What rain leaves doesn't mark its chunk edited: it's left again when
+    /// the chunk loads. But an edit after saves both.
+    #[test]
+    fn what_rain_leaves_isnt_an_edit() {
+        let mut app = app(None, Vec3::new(8.0, 40.0, 8.0));
+        let pos = IVec3::new(3, 50, -5);
+        let coord = ChunkCoord::split(pos).0.0;
+        let edited = |app: &App| app.world().resource::<Chunks>().loaded[&coord].edited;
+        assert!(!edited(&app));
+        let water = |amount| defaria_core::world::VoxelFluid::of(block("water"), amount);
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                assert!(voxels.rain_fluid(pos, water(61)));
+            })
+            .unwrap();
+        app.update();
+        assert!(!edited(&app));
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                assert!(voxels.set_fluid(pos, None));
+            })
+            .unwrap();
+        app.update();
+        assert!(edited(&app));
+    }
+
+    /// Damage to a block survives unloading as an edit.
+    #[test]
+    fn damage_survives_unloading() {
+        let mut app = app(None, Vec3::new(8.0, 40.0, 8.0));
+        let pos = IVec3::new(3, 50, -5);
+        let (coord, local) = ChunkCoord::split(pos);
+        set(&mut app, pos, block("stone"));
+        move_loader(&mut app, Vec3::new(8.0, 5000.0, 8.0));
+        move_loader(&mut app, Vec3::new(8.0, 40.0, 8.0));
+        assert!(app.world().resource::<Chunks>().loaded[&coord.0].saved);
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                assert!(voxels.set_damage(pos, [321, 0]));
+            })
+            .unwrap();
+        app.update();
+        move_loader(&mut app, Vec3::new(8.0, 5000.0, 8.0));
+        move_loader(&mut app, Vec3::new(8.0, 40.0, 8.0));
+        let entity = app.world().resource::<ChunkMap>().get(coord).unwrap();
+        let chunk = app.world().get::<Chunk>(entity).unwrap();
+        assert_eq!(chunk.damage_at(local).map(|part| part.share), [321, 0]);
+    }
+
+    /// A damaged block mends while its chunk is unloaded, and in one saved
+    /// at a later time than the world's now is (it crashed, say) it doesn't
+    /// wait for that to come.
+    #[test]
+    fn damage_mends_while_unloaded() {
+        use defaria_core::mending::Mending;
+        let mut app = app(None, Vec3::new(8.0, 40.0, 8.0));
+        let pos = IVec3::new(3, 50, -5);
+        let Mending { delay, time } = fixture().mending().unwrap();
+        let damage = |app: &mut App| {
+            app.world_mut()
+                .run_system_once(move |voxels: Voxels| voxels.damage(pos)[0])
+                .unwrap()
+        };
+        let set_time = |app: &mut App, ticks| {
+            app.world_mut().resource_mut::<WorldTime>().ticks = ticks;
+        };
+        let away = |app: &mut App, back_at| {
+            move_loader(app, Vec3::new(8.0, 5000.0, 8.0));
+            set_time(app, back_at);
+            move_loader(app, Vec3::new(8.0, 40.0, 8.0));
+        };
+        set(&mut app, pos, block("stone"));
+        set_time(&mut app, 50_000);
+        let hit = |app: &mut App| {
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| voxels.set_damage(pos, [60_000, 0]))
+                .unwrap();
+            app.update();
+        };
+        hit(&mut app);
+        away(&mut app, 50_000 + delay + time / 2);
+        let left = damage(&mut app);
+        assert!((26_000..28_000).contains(&left), "{left}");
+        away(&mut app, 60_000);
+        assert_eq!(damage(&mut app), 0);
+        hit(&mut app);
+        away(&mut app, 100);
+        assert_eq!(damage(&mut app), 60_000);
+        set_time(&mut app, 100 + delay + time);
+        assert_eq!(damage(&mut app), 0);
+    }
+
     /// Generated chunks are saved when they unload, edited or not, so the
     /// world stays as it was first generated.
     #[test]
@@ -1618,6 +1913,44 @@ mod tests {
         assert_eq!(get(&mut app, pos), Some(block("red_lamp")));
         let seed = app.world().resource::<TerrainSettings>().seed;
         assert_eq!(seed, TerrainSettings::default().seed);
+    }
+
+    /// An exit in the background saves everything without waiting for the
+    /// disk, and says when it has it; any other exit waits.
+    #[test]
+    fn an_exit_in_the_background_doesnt_wait_for_the_disk() {
+        let folder = temp_folder("exit-background");
+        let mut app = app(Some(&folder), Vec3::new(8.0, 40.0, 8.0));
+        let pos = IVec3::new(5, 50, 5);
+        let exit = |app: &mut App| {
+            app.world_mut().write_message(AppExit::Success);
+            app.update();
+            app.world().resource::<Chunks>().flush.is_some()
+        };
+        let on_disk = || {
+            let (coord, local) = ChunkCoord::split(pos);
+            let folder = crate::testing::planet_folder(&folder);
+            let (saved, _) = WorldStore::new(Some(&folder), fixture()).load(coord.0)?;
+            Some(saved.at(local))
+        };
+        set(&mut app, pos, block("blue_lamp"));
+        app.insert_resource(ExitInBackground);
+        assert!(exit(&mut app), "handed to another thread");
+        let start = std::time::Instant::now();
+        let saved = loop {
+            match exit_saved(app.world()) {
+                Some(saved) => break saved,
+                None => assert!(start.elapsed().as_secs() < 60, "never written"),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        assert_eq!(saved, Ok(()));
+        assert_eq!(on_disk(), Some(block("blue_lamp")));
+
+        app.world_mut().remove_resource::<ExitInBackground>();
+        set(&mut app, pos, block("red_lamp"));
+        assert!(!exit(&mut app), "written before it goes on");
+        assert_eq!(on_disk(), Some(block("red_lamp")));
     }
 
     /// Without the terrain's blocks, nothing is written to the world: what

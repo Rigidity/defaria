@@ -3,6 +3,8 @@
 {
   name: "Hunger",
   max: 100,
+  // Full, as leaving it out would be.
+  start: 100,
   color: "#c8873a",
   order: 1,
   rate: -0.05,
@@ -10,5 +12,7 @@
   // Health comes back only while above half, using half a hunger for
   // each health.
   heals: { above: 50, cost: 0.5 },
+  // Its bar pulses once it's low, and the screen flashes as it gets there.
+  warns: { below: 25, flash: "#ffe08a" },
   at_none: { damage: 1, death: "{player} starved" },
 }

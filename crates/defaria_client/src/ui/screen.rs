@@ -8,7 +8,8 @@
 //! - While any screen is open the cursor is free and shown; when the last
 //!   one closes it's locked again, back to playing.
 //! - Escape closes every open screen, but those with [`StaysOnEscape`]
-//!   (the menus, which have their own way back).
+//!   (the menus, which have their own way back). One opened over others
+//!   ([`OverOtherScreens`]) closes alone, back to them.
 //! - Gameplay input (looking, moving, breaking and placing) runs only while
 //!   [`playing`]: no screen is open.
 
@@ -22,13 +23,15 @@ pub struct ScreenPlugin;
 impl Plugin for ScreenPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<UiScreen>()
+            .register_type::<OverOtherScreens>()
             .add_observer(free_cursor)
             .add_observer(lock_cursor)
             .add_systems(
                 Update,
                 close_on_escape
                     .run_if(not(playing))
-                    .in_set(CloseOnEscapeSystems),
+                    .in_set(CloseOnEscapeSystems)
+                    .in_set(CloseScreens),
             );
     }
 }
@@ -39,10 +42,22 @@ impl Plugin for ScreenPlugin {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CloseOnEscapeSystems;
 
+/// Where open screens close, for whatever reason. What fills part of a
+/// screen again as things change runs after it: filling something that a
+/// screen closing the same frame has just taken away is an error.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CloseScreens;
+
 /// A screen Escape doesn't close.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct StaysOnEscape;
+
+/// A screen that may be opened from another, over it: Escape closes it and
+/// leaves the one under it.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct OverOtherScreens;
 
 /// Marks the root of an open screen. Despawning the root closes it.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
@@ -58,10 +73,14 @@ pub fn playing(screens: Query<(), With<UiScreen>>) -> bool {
 fn close_on_escape(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
-    screens: Query<Entity, (With<UiScreen>, Without<StaysOnEscape>)>,
+    screens: Query<(Entity, Has<OverOtherScreens>), (With<UiScreen>, Without<StaysOnEscape>)>,
 ) {
-    if keys.just_pressed(KeyCode::Escape) {
-        for screen in &screens {
+    if !keys.just_pressed(KeyCode::Escape) {
+        return;
+    }
+    let any_over = screens.iter().any(|(_, over)| over);
+    for (screen, over) in &screens {
+        if over || !any_over {
             // Another system may close it this frame too.
             commands.entity(screen).try_despawn();
         }
@@ -157,5 +176,21 @@ mod tests {
         app.update();
         assert!(is_playing(&mut app));
         assert_eq!(cursor(&mut app), CursorGrabMode::Locked);
+    }
+
+    #[test]
+    fn escape_goes_back_from_a_screen_over_others() {
+        let mut app = app();
+        let under = app.world_mut().spawn(UiScreen).id();
+        let over = app.world_mut().spawn((UiScreen, OverOtherScreens)).id();
+        for left in [Some(under), None] {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            keys.press(KeyCode::Escape);
+            app.update();
+            assert!(app.world().get_entity(over).is_err());
+            assert_eq!(app.world().get_entity(under).is_ok(), left.is_some());
+        }
+        assert!(is_playing(&mut app));
     }
 }

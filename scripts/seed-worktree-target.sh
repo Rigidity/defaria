@@ -5,10 +5,9 @@
 #   scripts/seed-worktree-target.sh --save   make this worktree's target/ the seed
 #
 # The seed is a target directory holding only the dependencies (Bevy and
-# the rest), with none of the game crate's artifacts. Seeding clones it with
-# APFS copy-on-write (`cp -c`): it takes a few seconds, and disk blocks stay
-# shared until one side rewrites them. Without it a new worktree spends about
-# 10 minutes compiling Bevy.
+# the rest), with none of the game crates' artifacts. Copies use copy-on-write
+# where available. Otherwise allow disk space for a full copy per worktree
+# and another temporary copy when updating the seed.
 #
 # Each worktree needs its own target/. Cargo names the game's artifacts with
 # a hash that doesn't include the checkout's path, and decides they are fresh
@@ -29,24 +28,51 @@
 # running this again in a seeded worktree does just that, for one seeded
 # before it did.
 #
-# T3 Code runs this when it creates a worktree. DEFARIA_TARGET_SEED overrides
-# where the seed lives.
+# DEFARIA_TARGET_SEED overrides where the seed lives.
 set -eu
 
 seed=${DEFARIA_TARGET_SEED:-$HOME/.cache/cargo-targets/defaria-seed}
+seed=${seed%/}
 here=$(git rev-parse --show-toplevel)
 target=$here/target
 
+# Both macOS cp -c and GNU cp --reflink=auto fall back to independent
+# copies. Keep Cargo's mtimes and modes even on that path. Never use links.
+clone_flag=
+case $(uname) in
+Darwin) clone_flag=-c ;;
+Linux)
+    if cp --reflink=auto --version >/dev/null 2>&1; then
+        clone_flag=--reflink=auto
+    fi
+    ;;
+esac
+
+# Saving copies over the last save's files. -f replaces read-only ones.
+copy() {
+    cp ${clone_flag:+"$clone_flag"} -Rpf "$@"
+}
+
+# Don't follow a link into another checkout when updating or pruning a
+# copy. Check the staged tree before using it as a destination, too.
+check_links() {
+    link=$(find "$1" -type l -print -quit)
+    if [ -n "$link" ]; then
+        echo "seed-worktree-target: refusing symbolic link $link" >&2
+        exit 1
+    fi
+}
+
 # Every unit of the game crate (lib, bin, tests, build outputs) is named
 # `defaria…` or `libdefaria…` in a profile directory and its subdirectories.
-game_artifacts() {
+remove_game_artifacts() {
     for profile in "$1"/*/; do
-        [ -e "$profile.cargo-lock" ] || continue
+        [ -d "$profile" ] || continue
         for dir in "$profile" "$profile"build/ "$profile"deps/ \
             "$profile"incremental/ "$profile".fingerprint/; do
             [ -d "$dir" ] || continue
             find "$dir" -maxdepth 1 -mindepth 1 \
-                \( -name 'defaria*' -o -name 'libdefaria*' \)
+                \( -name 'defaria*' -o -name 'libdefaria*' \) -exec rm -rf {} +
         done
     done
 }
@@ -54,13 +80,31 @@ game_artifacts() {
 # The target directory cargo uses here must be target/, not one shared with
 # other checkouts through a parent .cargo/config.toml or CARGO_TARGET_DIR.
 check_target_dir() {
-    actual=$(cargo metadata --format-version 1 --no-deps |
-        python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
-    if [ "$actual" != "$target" ]; then
-        echo "seed-worktree-target: cargo builds into $actual, not $target." >&2
-        echo "  Remove the target-dir setting (or CARGO_TARGET_DIR) that shares it." >&2
-        exit 1
-    fi
+    cargo metadata --format-version 1 --no-deps | python3 -c '
+import json
+from pathlib import Path
+import sys
+
+metadata = json.load(sys.stdin)
+seed, target = map(Path, sys.argv[1:])
+for key in ("target_directory", "build_directory"):
+    actual = Path(metadata.get(key, target))
+    if actual != target:
+        sys.exit(f"seed-worktree-target: cargo {key} is {actual}, expected {target}. "
+                 "Remove the override that shares it.")
+if seed.is_symlink() or target.is_symlink():
+    sys.exit("seed-worktree-target: seed and target must not be symbolic links")
+seed, target = seed.resolve(), target.resolve()
+
+def contains(root, path):
+    # resolve() alone misses case aliases on macOS.
+    return root == path or root in path.parents or (
+        root.exists() and any(p.exists() and p.samefile(root) for p in (path, *path.parents))
+    )
+
+if contains(seed, target) or contains(target, seed):
+    sys.exit("seed-worktree-target: seed and target must be separate directories")
+' "$seed" "$target"
 }
 
 # Names each dylib binaries link against (those cargo puts at the top of a
@@ -72,30 +116,108 @@ check_target_dir() {
 # Renaming breaks a dylib's ad-hoc signature, so it's signed again, and it
 # keeps its mtime, so cargo doesn't think it changed. Proc macros are left
 # alone: rustc opens them by path.
-own_dylibs() {
-    [ "$(uname)" = Darwin ] || return 0
-    for profile in "$target"/*/; do
+linked_dylibs() {
+    for profile in "$1"/*/; do
         [ -e "$profile.cargo-lock" ] || continue
+        [ ! -L "${profile%/}" ] || continue
         for linked in "$profile"*.dylib; do
             [ -e "$linked" ] || continue
-            find "$profile" -name "$(basename "$linked")" \
-                -not -path '*/incremental/*'
+            find "$profile" -type d -name incremental -prune -o \
+                -type f -name "$(basename "$linked")" -print || return 1
         done
-    done | while read -r lib; do
-        name=$(otool -D "$lib" | sed -n 2p)
+    done
+}
+
+own_dylibs() {
+    [ "$(uname)" = Darwin ] || return 0
+    libs=$(linked_dylibs "$1")
+    while IFS= read -r lib; do
+        [ -n "$lib" ] || continue
+        dest=$target/${lib#"$1"/}
+        names=$(otool -D "$lib")
+        name=$(printf '%s\n' "$names" | sed -n 2p)
         case $name in
-        "$lib" | '' | @*) continue ;;
+        '') echo "seed-worktree-target: missing install name in $lib" >&2; exit 1 ;;
+        "$dest" | @*) continue ;;
         esac
+        [ "${2-}" != --check ] || continue
         stamp=$(mktemp)
         touch -r "$lib" "$stamp"
-        if install_name_tool -id "$lib" "$lib" 2>/dev/null &&
-            codesign --force --sign - "$lib" 2>/dev/null; then
-            touch -r "$stamp" "$lib"
-        else
-            echo "seed-worktree-target: couldn't rename $lib" >&2
+        if ! install_name_tool -id "$dest" "$lib" ||
+            ! codesign --force --sign - "$lib"; then
+            rm -f "$stamp"
+            exit 1
         fi
+        touch -r "$stamp" "$lib"
         rm -f "$stamp"
+    done <<EOF
+$libs
+EOF
+}
+
+check_profile() {
+    if [ ! -f "$1/.cargo-lock" ]; then
+        echo "seed-worktree-target: invalid profile $1" >&2
+        exit 1
+    fi
+    for dir in build deps incremental .fingerprint; do
+        if [ -e "$1/$dir" ] && [ ! -d "$1/$dir" ]; then
+            echo "seed-worktree-target: expected a directory at $1/$dir" >&2
+            exit 1
+        fi
     done
+}
+
+# Only Cargo profiles and the cache tag belong at the top level. Check the
+# old seed before merging into it, and the result before publishing.
+check_seed() {
+    check_links "$new"
+    for entry in "$new"/*; do
+        [ -e "$entry" ] || continue
+        if [ "$entry" = "$new/CACHEDIR.TAG" ] && [ -f "$entry" ]; then
+            continue
+        fi
+        check_profile "$entry"
+    done
+}
+
+# Both stages live on the destination filesystem. A stable name and the
+# directory lock let the next invocation finish cleanup even after SIGKILL.
+finish_stage() {
+    # The old seed goes back only if the new one wasn't published. Later, it
+    # may be half deleted, and a missing seed is one the user deleted.
+    if [ "$stage" = "$saving" ] && [ -d "$stage/old" ] &&
+        [ -d "$stage/new" ] && [ ! -e "$seed" ]; then
+        mv "$stage/old" "$seed" || exit 1
+    fi
+    rm -rf "$stage/old" "$stage/new"
+    rm -f "$stage/.in-progress"
+    rmdir "$stage"
+}
+
+recover_stage() {
+    stage=$1
+    if [ ! -L "$stage" ] && [ -f "$stage/.in-progress" ]; then
+        finish_stage
+    fi
+}
+
+stage_copy() {
+    # A kill just before creating or just after removing the marker leaves
+    # an empty directory. Never take over a nonempty unmarked directory.
+    if [ -d "$stage" ]; then
+        rmdir "$stage"
+    fi
+    mkdir -m 700 "$stage"
+    trap finish_stage EXIT
+    touch "$stage/.in-progress"
+    new=$stage/new
+    if [ -d "$seed" ]; then
+        copy "$seed" "$new"
+        check_seed
+    else
+        mkdir "$new"
+    fi
 }
 
 save() {
@@ -103,81 +225,98 @@ save() {
         echo "seed-worktree-target: $target doesn't exist; build first" >&2
         exit 1
     fi
-    new=$seed.new.$$
-    rm -rf "$new"
-    if [ -d "$seed" ]; then
-        cp -cR "$seed" "$new"
-    else
-        mkdir -p "$new"
-    fi
-    [ -f "$target/CACHEDIR.TAG" ] && cp -c "$target/CACHEDIR.TAG" "$new/"
+    stage_copy
+    [ -f "$target/CACHEDIR.TAG" ] && copy "$target/CACHEDIR.TAG" "$new/"
     # Only profile directories: screenshots and scenario output stay behind.
     for profile in "$target"/*/; do
         [ -e "$profile.cargo-lock" ] || continue
+        [ ! -L "${profile%/}" ] || continue
+        check_links "$profile"
+        check_profile "$profile"
         name=$(basename "$profile")
         mkdir -p "$new/$name"
-        # Clone build/ one package at a time, so a large build/defaria is
-        # never cloned only to be deleted.
         for entry in "$profile".[!.]* "$profile"*; do
             [ -e "$entry" ] || continue
             base=$(basename "$entry")
             case $base in
             defaria* | libdefaria*) ;;
-            build)
-                mkdir -p "$new/$name/build"
-                for package in "$entry"/*; do
-                    case $(basename "$package") in
-                    defaria*) ;;
-                    *) cp -cR "$package" "$new/$name/build/" ;;
-                    esac
-                done
+            build|deps|incremental|.fingerprint)
+                # Avoid copying gigabytes of game outputs only to delete
+                # them. Batch the remaining entries within ARG_MAX.
+                mkdir -p "$new/$name/$base"
+                find "$entry" -mindepth 1 -maxdepth 1 \
+                    ! -name 'defaria*' ! -name 'libdefaria*' \
+                    -exec sh -c 'dest=$1; shift; cp "$@" "$dest/"' sh \
+                    "$new/$name/$base" ${clone_flag:+"$clone_flag"} -Rpf {} +
                 ;;
-            *) cp -cR "$entry" "$new/$name/" ;;
+            *) copy "$entry" "$new/$name/" ;;
             esac
         done
     done
-    game_artifacts "$new" | while read -r path; do rm -rf "$path"; done
+    check_seed
+    remove_game_artifacts "$new"
+    own_dylibs "$new" --check
     if [ -d "$seed" ]; then
-        mv "$seed" "$seed.old.$$"
-        mv "$new" "$seed"
-        rm -rf "$seed.old.$$"
-    else
-        mkdir -p "$(dirname "$seed")"
-        mv "$new" "$seed"
+        mv "$seed" "$stage/old"
     fi
+    mv "$new" "$seed"
     echo "seed-worktree-target: added $target to the seed ($seed)"
 }
 
 seed_here() {
-    if [ ! -d "$seed" ]; then
-        echo "seed-worktree-target: no seed at $seed yet, skipping"
-        echo "  (build here, then run this with --save to make one)"
-        exit 0
-    fi
-    if [ -d "$target/debug" ]; then
-        own_dylibs
-        echo "seed-worktree-target: $target/debug already exists, skipping"
-        echo "  (its dylibs are named by their own paths)"
-        exit 0
-    fi
     mkdir -p "$target"
-    cp -cR "$seed/" "$target"
-    game_artifacts "$target" | while read -r path; do rm -rf "$path"; done
-    own_dylibs
+    exec 8< "$target"
+    python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)'
+    recover_stage "$target/.defaria-seed.restore"
+    if [ -d "$target/debug" ]; then
+        own_dylibs "$target"
+        echo "seed-worktree-target: $target/debug already exists, skipping"
+        exit 0
+    fi
+    stage_copy
+    remove_game_artifacts "$new"
+    own_dylibs "$new"
+    # Cargo metadata or an earlier build may have created target/ already.
+    # Publish whole profiles only, leaving existing outputs untouched.
+    for entry in "$new"/*; do
+        [ -e "$entry" ] || continue
+        dest=$target/${entry##*/}
+        [ ! -e "$dest" ] && [ ! -L "$dest" ] || continue
+        mv "$entry" "$target/"
+    done
     echo "seed-worktree-target: seeded $target from $seed"
 }
 
 case ${1-} in
---save)
-    check_target_dir
-    save
-    ;;
-"")
-    check_target_dir
-    seed_here
-    ;;
+--save|"") ;;
 *)
     echo "usage: $0 [--save]" >&2
     exit 2
     ;;
 esac
+
+check_target_dir
+# Hold the lock on the parent, since --save replaces the seed directory.
+# Readers can copy in parallel, but saves and recovery need exclusive access.
+parent=$(dirname "$seed")
+saving=$parent/.defaria-seed.${seed##*/}
+if [ "${1-}" = --save ]; then
+    mkdir -p "$parent"
+fi
+if [ -d "$parent" ]; then
+    exec 9< "$parent"
+    python3 -c 'import fcntl, os, sys
+fcntl.flock(9, fcntl.LOCK_EX if sys.argv[1] else fcntl.LOCK_SH)
+if not sys.argv[1] and os.path.exists(sys.argv[2]):
+    fcntl.flock(9, fcntl.LOCK_EX)' "${1-}" "$saving"
+    recover_stage "$saving"
+fi
+
+trap 'exit 1' HUP INT TERM
+if [ "${1-}" = --save ]; then
+    save
+elif [ -d "$seed" ]; then
+    seed_here
+else
+    echo "seed-worktree-target: no seed at $seed yet, skipping"
+fi

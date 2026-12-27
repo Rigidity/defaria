@@ -1,0 +1,8 @@
+// Separate the metal by hand before smelting. The loose rock falls away.
+{
+  tags: ["hand"],
+  materials: { metal: "#metal" },
+  inputs: [{ item: "stone", when: { ore: "{metal}" } }],
+  outputs: [{ item: "ore_lump", properties: { metal: "{metal}" } }],
+  time: 1,
+}

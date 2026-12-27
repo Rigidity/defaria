@@ -1,8 +1,9 @@
 //! Tanks that show how full they are: a machine with a `gauge` sets its
 //! `level` property (values `0` to some number) to how full the tank it
 //! names is, rounded up so any fluid shows, and its `fluid` property to
-//! the fluid it holds, where that's one of its values (the fluid block's
-//! name without its mod). The block draws each state as it likes.
+//! the fluid it holds, where that's one of its values; one that isn't
+//! shows as an empty tank, rather than as another fluid. The block draws
+//! each state as it likes.
 
 use bevy::prelude::*;
 
@@ -32,7 +33,10 @@ pub fn showing(content: &Content, state: BlockState, tanks: &[Tank]) -> BlockSta
             .filter_map(|v| v.parse::<u64>().ok())
             .max()
             .unwrap_or(0);
-        let shown = if tank.capacity == 0 || tank.amount == 0 {
+        let undrawn = |p: usize| {
+            (tank.fluid.as_ref()).is_some_and(|fluid| !block.properties[p].values.contains(fluid))
+        };
+        let shown = if tank.capacity == 0 || tank.amount == 0 || gauge.fluid.is_some_and(undrawn) {
             0
         } else {
             (tank.amount * top).div_ceil(tank.capacity).min(top)
@@ -42,11 +46,13 @@ pub fn showing(content: &Content, state: BlockState, tanks: &[Tank]) -> BlockSta
             values[p].1 = shown;
         }
     }
-    if let (Some(p), Some(fluid)) = (gauge.fluid, tank.fluid.as_deref()) {
-        let name = fluid.rsplit(':').next().unwrap_or(fluid).to_string();
-        if block.properties[p].values.contains(&name) {
-            values[p].1 = name;
-        }
+    if let (Some(p), Some(fluid)) = (gauge.fluid, tank.fluid.as_deref())
+        && block.properties[p]
+            .values
+            .iter()
+            .any(|value| value == fluid)
+    {
+        values[p].1 = fluid.into();
     }
     if values == content.state(state).values {
         return state;

@@ -340,8 +340,34 @@ impl<'a> Node<'a> {
         forms.iter().position(|form| form.fits(value)).unwrap_or(0)
     }
 
-    /// A short name for the form, for picking between several: its tag, or
-    /// its type's name, or what kind of value it is.
+    /// Switch representations without throwing away a value that the
+    /// chosen form can already hold.
+    pub fn switch_to(self, value: &Json) -> Json {
+        if self.ref_name() == Some("SupportMap") {
+            return Json::Object(vec![("solid".into(), Json::Bool(true))]);
+        }
+        match (self.shape(), value) {
+            (
+                Shape::List {
+                    items, min: None, ..
+                },
+                Json::String(_),
+            ) if items.fits(value) => Json::Array(vec![value.clone()]),
+            (Shape::List { items, .. }, Json::String(_)) if items.ref_name() == Some("GrowDef") => {
+                Json::Array(vec![Json::Object(vec![("feature".into(), value.clone())])])
+            }
+            (Shape::String, Json::Array(items)) if matches!(items.as_slice(),[Json::Object(fields)] if fields.len()==1 && fields[0].0=="feature" && self.fits(&fields[0].1)) => {
+                items[0].get("feature").unwrap().clone()
+            }
+            (Shape::String, Json::Array(items)) if items.len() == 1 && self.fits(&items[0]) => {
+                items[0].clone()
+            }
+            _ => self.new_value(),
+        }
+    }
+
+    /// Show what the choice means. Fall back to the shape or fields for
+    /// unfamiliar forms so the editor never shows Rust type names.
     pub fn label(self) -> String {
         let node = self.resolve();
         if let Shape::Struct { properties, .. } = node.shape() {
@@ -351,12 +377,26 @@ impl<'a> Node<'a> {
                 }
             }
         }
-        if let Some(name) = self.ref_name() {
-            let name = name.trim_end_matches("Def").trim_end_matches("Spec");
-            return match node.shape() {
-                Shape::Struct { .. } | Shape::Map(_) => format!("{{ }} {name}"),
-                _ => name.to_string(),
-            };
+        let label = match self.ref_name() {
+            Some("SupportMap") => "a support rule",
+            Some("MatcherDef") => "which blocks",
+            Some("MatcherMap") => "matching rules",
+            Some("OneOrMany") => "any of",
+            Some("NotCondition") => "none of",
+            Some("MixedAttribute") => "from materials",
+            Some("BoundTexture") => "with materials",
+            Some("PropertySpec") => "property settings",
+            Some("PlaceFrom") => "direction",
+            Some("PlaceSpec") => "by direction",
+            Some("TrunkFormDef") => "trunk and crown",
+            Some("StructureFormDef") => "from structure",
+            Some("ScriptFormDef") => "from script",
+            Some("MachineRecipesSpec") => "recipe settings",
+            Some("SlotGroupSpec") => "slot settings",
+            _ => "",
+        };
+        if !label.is_empty() {
+            return label.into();
         }
         match node.shape() {
             Shape::Any => "anything".into(),
@@ -409,6 +449,55 @@ mod tests {
         assert_eq!(Node::pick(&forms, &Json::String("stone".into())), 0);
         assert_eq!(Node::pick(&forms, &bound), 1);
         assert_eq!(field("item").new_value(), Json::Bool(true));
+    }
+
+    #[test]
+    fn a_feature_id_fits_the_list_form_too() {
+        let schema = DefKind::Planets.schema();
+        let root = Node::root(schema.as_value());
+        let Shape::Variants(forms) = root
+            .with(&schema.as_value()["$defs"]["FeatureChoiceDef"])
+            .shape()
+        else {
+            panic!()
+        };
+        let id = Json::String("ruin".into());
+        let list = forms[1].switch_to(&id);
+        assert_eq!(list, Json::parse("[{feature:'ruin'}]").unwrap());
+        assert_eq!(forms[0].switch_to(&list), id);
+    }
+
+    #[test]
+    fn plain_choices_hold_on_to_their_values() {
+        let schema = DefKind::Blocks.schema();
+        let root = Node::root(schema.as_value());
+        let forms = |name: &str| {
+            let Shape::Variants(forms) = root.with(&schema.as_value()["$defs"][name]).shape()
+            else {
+                panic!("{name}")
+            };
+            forms
+        };
+        for (def, labels) in [
+            ("SupportsDef", vec!["which blocks", "a support rule"]),
+            ("MatcherDef", vec!["text", "list", "matching rules"]),
+            ("Attribute", vec!["number", "from materials"]),
+            ("Condition", vec!["any of", "none of"]),
+        ] {
+            assert_eq!(
+                forms(def).iter().map(|f| f.label()).collect::<Vec<_>>(),
+                labels
+            );
+        }
+        let support = forms("SupportsDef");
+        let rule = support[1].switch_to(&Json::String("block".into()));
+        assert_eq!(rule, Json::parse("{solid:true}").unwrap());
+        assert_eq!(Node::pick(&support, &rule), 1);
+        let choices = forms("OneOrMany");
+        let west = Json::String("west".into());
+        let list = choices[1].switch_to(&west);
+        assert_eq!(list, Json::Array(vec![west.clone()]));
+        assert_eq!(choices[0].switch_to(&list), west);
     }
 
     #[test]

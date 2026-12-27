@@ -13,7 +13,10 @@ use bevy::{
 
 use super::caves::Caves;
 use crate::light::surface::SurfaceTracker;
-use defaria_core::world::CHUNK_SIZE;
+use defaria_core::{
+    profile::{self, Area},
+    world::CHUNK_SIZE,
+};
 
 /// How many chunk columns' bands are worked out at once.
 const BAND_TASKS: usize = 32;
@@ -127,7 +130,10 @@ impl Bands {
             }
             unknown += 1;
             let surface = surface.clone();
-            let task = pool.spawn(async move { surface.band(column) });
+            let task = pool.spawn(async move {
+                let _time = profile::task("finding the land in a column", Area::Chunks);
+                surface.band(column)
+            });
             self.tasks.insert(column, task);
         }
     }
@@ -154,7 +160,10 @@ impl Bands {
                 continue;
             }
             let surface = surface.clone();
-            let task = pool.spawn(async move { surface.band(column) });
+            let task = pool.spawn(async move {
+                let _time = profile::task("finding the land in a column", Area::Chunks);
+                surface.band(column)
+            });
             self.tasks.insert(column, task);
         }
     }

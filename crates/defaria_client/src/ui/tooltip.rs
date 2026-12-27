@@ -29,7 +29,7 @@ pub struct Tooltip(pub String);
 pub struct TooltipBox;
 
 /// The widest a tooltip gets, in logical pixels.
-const MAX_WIDTH: f32 = 360.0;
+const MAX_WIDTH: f32 = 420.0;
 
 /// From the pointer to the tooltip's top left corner, in logical pixels.
 const OFFSET: Vec2 = Vec2::new(14.0, 14.0);
@@ -40,10 +40,11 @@ fn spawn_tooltip(mut commands: Commands, theme: Res<UiTheme>) {
         TooltipBox,
         Node {
             position_type: PositionType::Absolute,
-            padding: UiRect::axes(px(8), px(4)),
+            padding: UiRect::axes(px(14), px(8)),
             // Long descriptions wrap.
             max_width: px(MAX_WIDTH),
-            border: UiRect::all(px(1)),
+            border: UiRect::all(px(theme.panel_edge)),
+            border_radius: BorderRadius::all(px(theme.row_radius)),
             ..default()
         },
         BackgroundColor(theme.tooltip),
@@ -62,6 +63,7 @@ fn show_tooltip(
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     tips: Query<(&Tooltip, &Hovered)>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
+    scale: Option<Res<UiScale>>,
     mut boxes: Query<(&mut Node, &mut Text, &mut Visibility, &ComputedNode), With<TooltipBox>>,
 ) {
     let held = mouse.is_some_and(|mouse| mouse.get_pressed().next().is_some());
@@ -70,7 +72,9 @@ fn show_tooltip(
         .find(|(tip, hovered)| hovered.get() && !tip.0.is_empty())
         .map(|(tip, _)| tip)
         .filter(|_| !held);
-    let screen = window.map_or(Vec2::INFINITY, |window| window.size());
+    let screen = window.map_or(Vec2::INFINITY, |window| {
+        window.size() / scale.map_or(1.0, |scale| scale.0)
+    });
     for (mut node, mut text, mut visibility, computed) in &mut boxes {
         let (Some(tip), Some(at)) = (tip, pointer.position()) else {
             visibility.set_if_neq(Visibility::Hidden);

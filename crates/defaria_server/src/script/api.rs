@@ -14,17 +14,33 @@ use bevy::prelude::*;
 use mlua::{Lua, MultiValue, Table};
 
 pub use machine::{EnergyRef, MachineRef, SlotsRef, TankRef};
-pub(super) use player::plugin;
 pub use player::{PlayerAction, PlayerActions, ScriptPlayers};
 pub use value::{MAX_DATA_BYTES, table_from_lua};
 pub use world::{ScriptWorld, WorldCall};
 
+use crate::block_edit::DropRng;
 use defaria_core::{
-    content::{Content, Direction, ItemState},
+    content::{Content, Direction, ItemState, StateName},
+    effect::{BlockEffect, ParticlesAt, SoundAt},
     game_mode::GameMode,
     identity::PlayerId,
+    inventory::ItemStack,
     script::api::{BlockRef, Op, current_serial, world_op},
 };
+
+pub(super) fn plugin(app: &mut App) {
+    player::plugin(app);
+    script_world_needs(app);
+}
+
+/// Adds what a [`ScriptWorld`] can't do without, whatever other features
+/// the app has.
+pub(crate) fn script_world_needs(app: &mut App) {
+    app.init_resource::<DropRng>()
+        .add_message::<BlockEffect>()
+        .add_message::<SoundAt>()
+        .add_message::<ParticlesAt>();
+}
 
 /// The handle a hook on the block at `pos` gets: a [`MachineRef`] for a
 /// machine, a [`BlockRef`] for anything else.
@@ -81,10 +97,9 @@ impl PlayerView {
 /// `look` (vectors), `mode` (`"creative"` or `"survival"`), `sneaking`,
 /// and `target` (the block they look at, a handle, or nil) with `face`,
 /// the face of it they look at. Its `data` (their saved table for the
-/// running mod), `stats` and methods (`give`, `take`, `count`, `damage`,
-/// `teleport`, `tell`, `complete`, `find_clue`, `knows_clue`; see
-/// [`ScriptPlayers`]) reach them through the
-/// call's world, by id.
+/// running mod), `stats`, `item` (what's in their hand) and methods
+/// (`give`, `take`, `count`, `damage`, `teleport`, `tell`, ...; see
+/// [`ScriptPlayers`]) reach them through the call's world, by id.
 pub fn player_table(lua: &Lua, player: &PlayerView) -> mlua::Result<Table> {
     let table = lua.create_table()?;
     if let Some(id) = player.id {
@@ -100,11 +115,13 @@ pub fn player_table(lua: &Lua, player: &PlayerView) -> mlua::Result<Table> {
                 let key = key.to_str()?.to_string();
                 match key.as_str() {
                     "data" => world_op(lua, serial, Op::PlayerData, IVec3::ZERO, id.as_str()),
-                    "stats" => {
-                        world_op(lua, serial, Op::Player, IVec3::ZERO, (id.as_str(), "stats"))
+                    "stats" | "item" => {
+                        let args = (id.as_str(), key.as_str());
+                        world_op(lua, serial, Op::Player, IVec3::ZERO, args)
                     }
                     "give" | "take" | "count" | "items" | "damage" | "teleport" | "tell"
-                    | "complete" | "find_clue" | "knows_clue" => {
+                    | "complete" | "progress" | "find_clue" | "knows_clue" | "heat_tool"
+                    | "change_stat" | "learn" | "wear_tool" | "quest_done" | "notify" => {
                         let id = id.clone();
                         let method = lua.create_function(
                             move |lua, (_, args): (mlua::Value, MultiValue)| {
@@ -157,4 +174,36 @@ pub fn item_table(lua: &Lua, content: &Content, item: ItemState) -> mlua::Result
         table.raw_set("state", state)?;
     }
     Ok(table)
+}
+
+/// The item of `stack` as [`item_table`] has it, with its `count`. One no
+/// loaded mod defines has the `id` it was saved with, and no `state`.
+pub fn stack_table(lua: &Lua, content: &Content, stack: &ItemStack) -> mlua::Result<Table> {
+    let table = item_table(lua, content, stack.item)?;
+    if let Some(missing) = &stack.data.missing {
+        table.raw_set("id", StateName::id_of(missing))?;
+        table.raw_set("name", "Missing item")?;
+        table.raw_set("state", lua.create_table()?)?;
+    }
+    table.raw_set("count", stack.count)?;
+    Ok(table)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use defaria_core::content::fixture;
+
+    /// A script sees an item no loaded mod defines by the id it had.
+    #[test]
+    fn a_missing_item_has_its_id() {
+        let lua = Lua::new();
+        let mut gem = ItemStack::new(ItemState::MISSING, 3);
+        gem.data.missing = Some("gone:gem[cut=round]".into());
+        let table = stack_table(&lua, fixture(), &gem).unwrap();
+        assert_eq!(table.get::<String>("id").unwrap(), "gone:gem");
+        assert_eq!(table.get::<String>("name").unwrap(), "Missing item");
+        assert_eq!(table.get::<u32>("count").unwrap(), 3);
+        assert!(table.get::<Table>("state").unwrap().is_empty());
+    }
 }

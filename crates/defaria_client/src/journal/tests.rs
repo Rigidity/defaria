@@ -155,12 +155,11 @@ fn the_journal_lists_and_shows_clues() {
     for text in [
         "Test Site",
         "Test Thread",
-        "new",
         "The Plaque",
         "Test clue text: found by reading a plaque. It leads to the fragment.",
         "Linked to",
-        "- Not found yet",
-        "- The Waystone",
+        "Not found yet",
+        "The Waystone",
     ] {
         assert!(shown.iter().any(|t| t == text), "{text}: {shown:?}");
     }
@@ -182,14 +181,14 @@ fn the_journal_lists_and_shows_clues() {
             ("The Waystone".into(), false)
         ]
     );
-    assert!(texts(&mut app).iter().any(|t| t == "- The Fragment"));
+    assert!(texts(&mut app).iter().any(|t| t == "The Fragment"));
 
     // Picked: another clue shows.
     app.world_mut().resource_mut::<PickedClue>().0 = Some("fixture:waystone".into());
     app.update();
     let shown = texts(&mut app);
-    assert!(shown.iter().any(|t| t == "- The Plaque"), "{shown:?}");
-    assert!(shown.iter().any(|t| t == "- Not found yet"), "{shown:?}");
+    assert!(shown.iter().any(|t| t == "The Plaque"), "{shown:?}");
+    assert!(shown.iter().any(|t| t == "Not found yet"), "{shown:?}");
 
     press_l(&mut app);
     assert_eq!(journals(&mut app), 0);

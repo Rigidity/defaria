@@ -174,12 +174,15 @@ fn breaking_one_part_leaves_the_other() {
     let both = content.combine(bottom, top).unwrap();
     assert_eq!(content.without(both, bottom), top);
     assert_eq!(content.without(both, top), bottom);
-    assert_eq!(both.part_at(0), bottom);
-    assert_eq!(both.part_at(1), top);
+    assert_eq!(both.parts()[both.part_index(0)], bottom);
+    assert_eq!(both.parts()[both.part_index(1)], top);
     // Anything else is the whole block.
     let stone = VoxelBlock::One(block_with("stone", &[]));
-    assert_eq!(content.without(stone, stone.part_at(0)), BlockState::AIR);
-    assert_eq!(stone.part_at(0), block_with("stone", &[]));
+    assert_eq!(
+        content.without(stone, stone.parts()[stone.part_index(0)]),
+        BlockState::AIR
+    );
+    assert_eq!(stone.parts()[stone.part_index(0)], block_with("stone", &[]));
 }
 
 /// Placing a slab into a voxel with a half fills the other half, with the

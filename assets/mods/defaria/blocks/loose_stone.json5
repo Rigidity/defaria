@@ -1,0 +1,16 @@
+// Loose stones lying on the ground, picked up by hand: what a first tool's
+// head is knapped from. The planet scatters them (`features/`).
+{
+  name: "Loose {rock}",
+  description: "Enough of these make a tool's head",
+  properties: { rock: { materials: "#rock", default: "stone" } },
+  model: "loose_stones",
+  textures: { all: { texture: "stone", materials: { rock: "{rock}" } } },
+  // Broken by hand in one hit, whatever the rock: they're only picked up.
+  hardness: 0.1,
+  weight: 0.4,
+  // They take up no room: water fills their cell as it would air.
+  fluid_room: 1,
+  category: "natural",
+  support: { solid: true },
+}

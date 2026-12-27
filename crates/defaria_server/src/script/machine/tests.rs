@@ -26,7 +26,7 @@ use defaria_core::{
     },
     inventory::ItemStack,
     light::{ChunkLight, Light},
-    machine::{EnergyBuffer, Slots, Tanks},
+    machine::{EnergyBuffer, MachineStatus, Slots, Tanks},
     script::{ScriptSettings, Side, source::ScriptSources},
     testing::{chunk_app, insert_chunk, test_mods, unload_chunk},
     world::{Chunk, ChunkCoord, ChunkMap, Voxels},
@@ -82,6 +82,7 @@ function on_tick(m)
     local first = m.slots.output:get(1)
     m.data.first = if first then first.id else ""
     m.data.slots = #m.slots.output
+    m.data.sizes = m.slots.input.size * 1000 + m.slots.output.size
     m.data.ports = #m.ports
 end
 "#;
@@ -147,10 +148,46 @@ function on_recipe_finished(m, recipe)
 end
 "#;
 
+const TALKER: &str = r#"
+-- Says what it's doing, and stops saying it.
+function on_tick(m)
+    m.data.ticks += 1
+    if m.data.ticks == 1 then
+        m.data.none = m.status == nil
+        m.data.changed = m:set_status("  Too\ndark\u{202E}  ")
+        m.data.again = m:set_status("Too dark")
+        m.data.said = m.status
+    elseif m.data.ticks == 10 then
+        m:set_status(string.rep("é", 100))
+    elseif m.data.ticks == 20 then
+        m:set_status(nil)
+    end
+end
+"#;
+
 const CHARGER: &str = r#"
 -- Only a block hook: it doesn't act over time, so its machine catches up.
 function on_use(m)
     m.data.used += 1
+end
+"#;
+
+const WRECKER: &str = r#"
+-- Once there's a block on it, breaks the machine east of it for its
+-- drops.
+function on_tick(m)
+    if m:neighbour("up").id ~= "air" then
+        m:neighbour("east"):destroy({ drops = true })
+    end
+end
+"#;
+
+const GHOST: &str = r#"
+-- Leaves planks if it ticks once it's broken.
+function on_tick(m)
+    if m.id ~= "test:ghost" then
+        world.drop("fixture:planks", m)
+    end
 end
 "#;
 
@@ -189,7 +226,7 @@ fn mods() -> Vec<ModFiles> {
     let mover = machine_file(
         "mover",
         &format!(
-            "{PORTS}, energy: {{ capacity: 10, max_in: 10 }}, tanks: {{ a: {{ capacity: 4 }}, b: {{ capacity: 4, accepts: [\"fixture:water\"] }} }}, slots: {{ input: 1, output: 2 }}"
+            "{PORTS}, energy: {{ capacity: 10, max_in: 10 }}, tanks: {{ a: {{ capacity: 4 }}, b: {{ capacity: 4, accepts: [\"fixture:water\"] }} }}, slots: {{ input: 1, output: {{ count: 2, size: 20 }} }}"
         ),
         "drawn: 0, moved: 0, poured: 0, items: 0",
     );
@@ -208,12 +245,21 @@ fn mods() -> Vec<ModFiles> {
         "energy: { capacity: 100 }",
         "seconds: 0, calls: 0",
     );
+    let talker = machine_file("talker", "slots: { a: 1 }", "ticks: 0");
     let charger = machine_file(
         "charger",
         "energy: { capacity: 1000, generate: 100 }",
         "used: 0",
     );
+    let wrecker = machine_file("wrecker", "", "");
+    let ghost = machine_file("ghost", "slots: { store: 1 }", "");
     test_mods(&[
+        ("blocks/wrecker.json5", &wrecker),
+        ("scripts/wrecker.luau", WRECKER),
+        ("blocks/ghost.json5", &ghost),
+        ("scripts/ghost.luau", GHOST),
+        ("blocks/talker.json5", &talker),
+        ("scripts/talker.luau", TALKER),
         ("blocks/charger.json5", &charger),
         ("scripts/charger.luau", CHARGER),
         ("blocks/catcher.json5", &catcher),
@@ -397,6 +443,67 @@ fn the_index_knows_machines_hooks() {
     assert!(!none.any_tick());
 }
 
+/// A script says what its machine's doing, on one line and cut to a
+/// length that fits its screen, until it takes it back; it's saved. A
+/// machine with no script has none.
+#[test]
+fn a_script_sets_its_machines_status() {
+    let mut app = app();
+    let at = v(4, 4, 4);
+    set(&mut app, &[(at, block("test:talker"))]);
+    ticks(&mut app, 5);
+    let status = |app: &App| {
+        let entity = app.world().resource::<BlockEntities>().get(at).unwrap();
+        app.world().get::<MachineStatus>(entity).unwrap().clone()
+    };
+    let said = status(&app);
+    assert_eq!(said.0, "Too dark");
+    let data = data(&app, at);
+    assert_eq!(data["none"], Value::Bool(true));
+    assert_eq!(data["changed"], Value::Bool(true));
+    assert_eq!(data["again"], Value::Bool(false));
+    assert_eq!(data["said"], Value::Text("Too dark".into()));
+    let state = block("test:talker");
+    use defaria_core::block_entity::BlockEntityPart;
+    let load = |state| MachineStatus::load(&said.save(content()), 1, state, content());
+    assert_eq!(load(state), Some(said.clone()));
+    assert_eq!(load(block("fixture:crate")), None);
+    ticks(&mut app, 8);
+    assert_eq!(
+        status(&app).0,
+        "é".repeat(defaria_core::machine::MAX_STATUS)
+    );
+    ticks(&mut app, 12);
+    assert_eq!(status(&app), MachineStatus::default());
+}
+
+/// A script is told what a recipe took in the machine that ran it, not
+/// what the recipe says.
+#[test]
+fn a_recipe_is_told_as_its_machine_runs_it() {
+    let press = machine_file(
+        "press",
+        &format!(
+            r#"{PORTS}, energy: {{ capacity: 100000, max_in: 1000 }}, slots: {{ input: 1, output: 1 }}, recipes: {{ tags: "smelting", speed: 2, energy: 3 }}"#
+        ),
+        "",
+    )
+    .replace(r#"script: "press","#, "");
+    let content = Content::from_mods(test_mods(&[("blocks/press.json5", &press)]));
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let press = content.default_state("test:press").unwrap();
+    let oven = content.default_state("fixture:electric_furnace").unwrap();
+    let id = "fixture:smelt_ore[ore=fixture:iron]";
+    let lua = Lua::new();
+    let told = |state| {
+        let table = recipe_table(&lua, &content, state, id).unwrap();
+        let number = |key: &str| table.get::<f64>(key).unwrap();
+        (number("ticks"), number("energy"))
+    };
+    assert_eq!(told(oven), (80.0, 2000.0));
+    assert_eq!(told(press), (40.0, 6000.0));
+}
+
 /// `on_tick` runs once a network tick, with the tick's length, and an
 /// error in one machine's disables only that machine.
 #[test]
@@ -501,7 +608,7 @@ fn tanks_and_slots_move_what_they_hold_and_nothing_more() {
         .unwrap()
         .group_mut("input")
         .unwrap()
-        .insert(content(), ItemStack::new(stone(), 12));
+        .insert(content(), ItemStack::new(stone(), 23));
     let total = |app: &mut App| {
         let tanks = app.world().get::<Tanks>(entity(app, at)).unwrap().clone();
         fluid_at(app, below) + fluid_at(app, above) + tanks.total("fixture:water")
@@ -520,14 +627,18 @@ fn tanks_and_slots_move_what_they_hold_and_nothing_more() {
     assert_eq!(fluid_at(&mut app, above), 1000);
 
     let slots = app.world().get::<Slots>(entity(&app, at)).unwrap();
-    assert_eq!(slots.group("input").unwrap().total(), 0);
+    assert_eq!(slots.group("input").unwrap().total(), 3);
     assert_eq!(
-        slots.group("output").unwrap().slots[0],
-        Some(ItemStack::new(stone(), 12))
+        slots.group("output").unwrap().slots,
+        [
+            Some(ItemStack::new(stone(), 10)),
+            Some(ItemStack::new(stone(), 10))
+        ]
     );
-    assert_eq!(int(&app, at, "items"), 12);
+    assert_eq!(int(&app, at, "items"), 20);
     assert_eq!(data(&app, at)["first"], Value::Text("fixture:stone".into()));
     assert_eq!(int(&app, at, "slots"), 2);
+    assert_eq!(int(&app, at, "sizes"), 100_020);
     assert_eq!(int(&app, at, "ports"), 2);
 }
 
@@ -539,6 +650,45 @@ fn a_machine_reaches_only_the_blocks_next_to_it() {
     set(&mut app, &[(at, block("test:reacher"))]);
     ticks(&mut app, 2);
     assert!(disabled(&app, at));
+}
+
+/// A machine another's script breaks spills what its slots held, gives its
+/// own item, each once, and doesn't tick any more, though it was due on
+/// the same step.
+#[test]
+fn a_machine_broken_by_another_spills_and_stops() {
+    let mut app = app();
+    let at = (0..14)
+        .map(|x| v(x, 4, 4))
+        .find(|&at| tick_slot(at, 3) == tick_slot(at + IVec3::X, 3))
+        .unwrap();
+    let ghost = at + IVec3::X;
+    set(
+        &mut app,
+        &[(at, block("test:wrecker")), (ghost, block("test:ghost"))],
+    );
+    let e = entity(&app, ghost);
+    let mut slots = app.world_mut().get_mut::<Slots>(e).unwrap();
+    let store = slots.group_mut("store").unwrap();
+    store.insert(content(), ItemStack::new(stone(), 12));
+    set(&mut app, &[(at + IVec3::Y, block("fixture:stone"))]);
+    ticks(&mut app, 3);
+    assert!(app.world().resource::<BlockEntities>().get(ghost).is_none());
+    let world = app.world_mut();
+    let mut lying: Vec<_> = (world
+        .query::<&crate::dropped_item::DroppedItem>()
+        .iter(world))
+    .map(|item| {
+        let name = content().saved_item_name(item.stack.item).unwrap();
+        (name, item.stack.count)
+    })
+    .collect();
+    lying.sort();
+    let [(stones, 12), (own, 1)] = &lying[..] else {
+        panic!("{lying:?}");
+    };
+    assert!(stones.starts_with("fixture:stone"), "{stones}");
+    assert_eq!(own, "test:ghost");
 }
 
 /// Once a network tick's machines have used its steps, the rest skip

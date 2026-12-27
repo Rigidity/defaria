@@ -27,6 +27,9 @@ pub enum Caller {
     Entity(Entity),
     /// A block with no entity of its own.
     Block(IVec3),
+    /// A block that's gone from there, for its `on_broken`: whatever's
+    /// there now isn't to blame if that fails, nor in its way.
+    Gone(IVec3),
     /// A kind of item, by its index in [`Content::items`](crate::content::Content::items).
     Item(usize),
     /// One script's hook called for something other than a block or an
@@ -164,13 +167,14 @@ impl ScriptRuntime {
                     continue;
                 }
             };
+            let memory_limit = runtime.settings.memory_limit;
             let mod_index = runtime.mods.len();
             for id in &scripts.scripts {
                 meter.start(runtime.settings.step_budget);
                 let hooks = sandbox::load(&lua, &sources, id)
                     .and_then(hooks_of)
                     .map_err(|error| {
-                        script_error(&scripts.id, id, None, &error, meter.overran(), &runtime)
+                        script_error(&scripts.id, id, None, &error, meter.overran(), memory_limit)
                     });
                 match &hooks {
                     Ok(hooks) => {
@@ -445,7 +449,7 @@ impl ScriptRuntime {
                     Some(hook),
                     &error,
                     state.meter.overran(),
-                    self,
+                    self.settings.memory_limit,
                 );
                 error!("{error}");
                 self.disabled.insert(caller);
@@ -547,13 +551,13 @@ fn unknown_hooks(
         .collect()
 }
 
-fn script_error(
+pub(super) fn script_error(
     mod_id: &str,
     id: &str,
     hook: Option<&str>,
     error: &mlua::Error,
     overran: bool,
-    runtime: &ScriptRuntime,
+    memory_limit: usize,
 ) -> ScriptError {
     let (mut kind, text) = error::describe(error);
     let mut message = error::strip(&text);
@@ -564,7 +568,7 @@ fn script_error(
     if kind == ErrorKind::Memory {
         message = format!(
             "used more than the mod's memory cap of {} KiB ({message})",
-            runtime.settings.memory_limit / 1024
+            memory_limit / 1024
         );
     }
     let (file, line) = error::locate(&text).unzip();

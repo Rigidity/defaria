@@ -17,7 +17,7 @@ use crate::{
 };
 use defaria_core::block_entity::{BlockEntityPart, Value};
 use defaria_core::{
-    content::{BlockState, Content, Direction, Machine, PortRole},
+    content::{BlockState, Content, Direction, ItemFilter, Machine, PortRole},
     world::{Chunk, ChunkCoord, ChunkMap},
 };
 
@@ -46,8 +46,15 @@ pub struct MachinePortRef {
     pub entity: Option<Entity>,
 }
 
+impl MachinePortRef {
+    /// Its filter, if it has one: what may go through it.
+    pub fn item_filter<'a>(&self, content: &'a Content) -> Option<&'a ItemFilter> {
+        content.machine(self.state)?.filters.get(self.filter?)
+    }
+}
+
 /// The machine ports on each network, with their roles.
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, PartialEq)]
 pub struct MachinePorts {
     by_network: HashMap<NetworkId, Vec<MachinePortRef>>,
 }
@@ -112,8 +119,9 @@ impl MachinePorts {
     }
 }
 
-/// Rebuilds [`MachinePorts`] when the networks or the block entities
-/// change, and writes each machine's networks into its [`Ports`].
+/// Rebuilds [`MachinePorts`] when the networks, the block entities or a
+/// machine's ports (as it's turned in place) change, and writes each
+/// machine's networks into its [`Ports`].
 pub(crate) fn index_ports(
     networks: Res<Networks>,
     entities: Res<BlockEntities>,
@@ -123,15 +131,19 @@ pub(crate) fn index_ports(
     mut index: ResMut<MachinePorts>,
     mut machines: Query<(&BlockEntity, &mut Ports)>,
 ) {
-    let added = machines.iter_mut().any(|(_, ports)| ports.is_added());
-    if !networks.is_changed() && !entities.is_changed() && !added {
+    let turned = machines.iter_mut().any(|(_, ports)| ports.is_changed());
+    if !networks.is_changed() && !entities.is_changed() && !turned {
         return;
     }
     let world = |pos: IVec3| -> Option<BlockState> {
         let (coord, local) = ChunkCoord::split(pos);
         Some(chunks.get(map.get(coord)?).ok()?.at(local))
     };
-    *index = MachinePorts::build(&networks, &content, world, |pos| entities.get(pos));
+    // (Most block entities that come and go, as chunks load, are on no
+    // network: only a real change marks the index changed.)
+    index.set_if_neq(MachinePorts::build(&networks, &content, world, |pos| {
+        entities.get(pos)
+    }));
     for (entity, mut ports) in &mut machines {
         let networks_now: Vec<Option<NetworkId>> = ports
             .0

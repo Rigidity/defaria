@@ -5,6 +5,7 @@ use defaria_core::{
     content::{
         Direction, FULL_FLUID, Render, block, block_with, fixture, grass, sand, slab, test_mod,
     },
+    testing::test_content,
     world::{VoxelBlock, split_fluid},
 };
 
@@ -659,6 +660,64 @@ fn light_sources_glow() {
     assert_eq!(shading.light, [[0, 255, 255, 255]; 4]);
 }
 
+/// A face that glows is drawn at its level at least, brighter where the
+/// light around it is, and keeps its shadows; the block's other faces are
+/// lit as any block's are.
+#[test]
+fn faces_glow_at_their_own_level() {
+    let content = test_content(&[(
+        "blocks/oven.json5",
+        r#"{
+            model: "fixture:cube",
+            textures: { all: "fixture:machine_side" },
+            light: [4, 2, 1],
+            glows: { up: 9 },
+        }"#,
+    )]);
+    let pos = IVec3::new(5, 5, 5);
+    let blocks = [
+        (pos, content.default_state("test:oven").unwrap()),
+        (pos + IVec3::new(1, 1, 0), block("stone")),
+    ];
+    let mesh = neighborhood(&blocks, |_| Light::new(0, [12, 0, 0])).mesh(&content);
+    let up = shading(&mesh, pos, IVec3::Y);
+    assert_eq!(up.light, [[0, 12 * 17, 9 * 17, 9 * 17]; 4]);
+    assert_ne!(up.occlusion, [OPEN; 4]);
+    let west = shading(&mesh, pos, IVec3::NEG_X);
+    assert_eq!(west.light, [[0, 12 * 17, 0, 0]; 4]);
+}
+
+/// In a voxel of two halves, each half's faces glow as its own block's do.
+#[test]
+fn a_half_glows_beside_one_that_doesnt() {
+    let content = test_content(&[(
+        "blocks/ember.json5",
+        r#"{
+            model: "fixture:slab_top",
+            textures: { all: "fixture:machine_side" },
+            glows: { up: 9 },
+        }"#,
+    )]);
+    let pos = IVec3::splat(5);
+    // Its number isn't the fixture's: shapes' blocks come after every mod's.
+    let bottom = content
+        .block_state("fixture:slab(fixture:stone)", &[("half", "bottom")])
+        .unwrap();
+    let ember = content.default_state("test:ember").unwrap();
+    let halves = content.combine(bottom, ember).unwrap();
+    let VoxelBlock::Halves(pair) = halves else {
+        panic!("not two halves");
+    };
+    let state = content.voxel_state(halves).unwrap();
+    let mesh = neighborhood(&[(pos, state)], |_| Light::new(0, [2, 0, 0]))
+        .with_halves(pos, pair)
+        .mesh(&content);
+    let up = shading(&mesh, pos, IVec3::Y);
+    assert_eq!(up.light, [[0, 9 * 17, 9 * 17, 9 * 17]; 4]);
+    let down = shading(&mesh, pos, IVec3::NEG_Y);
+    assert_eq!(down.light, [[0, 2 * 17, 0, 0]; 4]);
+}
+
 /// A triangle's three vertices are its first three corners, each with its
 /// own light, and it blends flat across them: no twist (which unpacking
 /// checks).
@@ -730,9 +789,20 @@ fn fluids_keep_solid_faces_and_draw_one_face_elsewhere() {
 /// The translucent mesh of these fluids, each with its amount (`None`
 /// for full), in air.
 fn fluid_mesh(blocks: &[(IVec3, &str, Option<u16>)]) -> Mesh {
+    fluid_mesh_on(BlockState::AIR, blocks)
+}
+
+/// The same, standing on a `floor` just under them.
+fn fluid_mesh_on(floor: BlockState, blocks: &[(IVec3, &str, Option<u16>)]) -> Mesh {
+    let lowest = blocks.iter().map(|(pos, ..)| pos.y).min().unwrap();
     Neighborhood::with_fluid(|pos| {
+        let empty = if pos.y == lowest - 1 {
+            floor
+        } else {
+            BlockState::AIR
+        };
         blocks.iter().find(|(p, _, _)| *p == pos).map_or(
-            (BlockState::AIR, OPEN_SKY, None),
+            (empty, OPEN_SKY, None),
             |&(_, b, kept)| {
                 let fluid = VoxelFluid::of(block(b), kept.unwrap_or(FULL_FLUID));
                 (BlockState::AIR, OPEN_SKY, fluid)
@@ -823,7 +893,7 @@ fn front_edges(mesh: &Mesh) -> Vec<[[i32; 3]; 2]> {
 
 /// However uneven water is, its faces join without gaps or overlaps:
 /// it's a closed surface, every edge of a face shared with exactly one
-/// other face.
+/// other face. (It stands on leaves, which don't hide its bottom.)
 #[test]
 fn uneven_fluid_is_closed() {
     let amounts = [None, Some(900), Some(400), Some(120), Some(1)];
@@ -834,10 +904,10 @@ fn uneven_fluid_is_closed() {
             blocks.push((IVec3::new(4 + x, 5, 4 + z), "water", amount));
         }
     }
-    // A column falling onto one corner, and a sliver on top of another.
+    // Some more on top of one that's full, and a sliver on another.
     blocks.push((IVec3::new(4, 6, 4), "water", Some(300)));
-    blocks.push((IVec3::new(7, 6, 6), "water", Some(1)));
-    let mesh = fluid_mesh(&blocks);
+    blocks.push((IVec3::new(7, 6, 5), "water", Some(1)));
+    let mesh = fluid_mesh_on(block("leaves"), &blocks);
     let mut edges = front_edges(&mesh);
     edges.sort();
     let mut counts: Vec<([[i32; 3]; 2], usize)> = Vec::new();
@@ -883,8 +953,8 @@ fn fluid_heights_come_from_the_chunks_across_borders() {
 }
 
 /// The meshes of a row of three voxels of water along X, from `A`, with
-/// `block_id` in the middle one holding `amount` of it.
-fn waterlogged(block_id: &str, amount: u16) -> ChunkMeshes {
+/// `block_id` in the middle one holding `amount` of it, on a `floor`.
+fn waterlogged(block_id: &str, amount: u16, floor: BlockState) -> ChunkMeshes {
     let middle = A + IVec3::X;
     Neighborhood::with_fluid(|pos| {
         let water = VoxelFluid::full(block("water"));
@@ -903,6 +973,7 @@ fn waterlogged(block_id: &str, amount: u16) -> ChunkMeshes {
                 y: 0,
                 z: 0,
             } => (BlockState::AIR, OPEN_SKY, Some(water)),
+            IVec3 { y: -1, .. } => (floor, OPEN_SKY, None),
             _ => (BlockState::AIR, OPEN_SKY, None),
         }
     })
@@ -928,7 +999,7 @@ fn top_heights(mesh: &Mesh) -> Vec<f32> {
 /// has no face where the slab covers its voxel's bottom.
 #[test]
 fn a_slab_in_water_is_under_an_unbroken_surface() {
-    let row = waterlogged("slab(stone)", FULL_FLUID / 2);
+    let row = waterlogged("slab(stone)", FULL_FLUID / 2, block("leaves"));
     assert_eq!(top_heights(&row.translucent), [1.0]);
     // Three tops, two bottoms, two ends and six sides, front and back.
     assert_eq!(faces(&row.translucent), 2 * 13);
@@ -941,7 +1012,7 @@ fn a_slab_in_water_is_under_an_unbroken_surface() {
 /// counting the slab's water as the same fluid.
 #[test]
 fn water_in_a_slab_slopes_with_the_water_beside_it() {
-    let row = waterlogged("slab(stone)", FULL_FLUID / 4);
+    let row = waterlogged("slab(stone)", FULL_FLUID / 4, block("leaves"));
     assert_eq!(top_heights(&row.translucent), [0.875, 1.0]);
 }
 
@@ -949,10 +1020,10 @@ fn water_in_a_slab_slopes_with_the_water_beside_it() {
 /// whole, its surface unbroken.
 #[test]
 fn a_tuft_in_water_keeps_the_surface_whole() {
-    let row = waterlogged("tuft", FULL_FLUID);
+    let row = waterlogged("tuft", FULL_FLUID, block("stone"));
     assert!(faces(&row.cutout) > 0, "the tuft shows");
-    // Three tops, three bottoms, two ends and six sides.
-    assert_eq!(faces(&row.translucent), 2 * 14);
+    // Three tops, two ends and six sides.
+    assert_eq!(faces(&row.translucent), 2 * 11);
     assert_eq!(top_heights(&row.translucent), [1.0]);
 }
 

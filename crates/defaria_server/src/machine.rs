@@ -11,7 +11,8 @@
 //! - [`Tanks`]: named tanks of one fluid each;
 //! - [`Slots`]: named groups of item slots;
 //! - [`MachineActive`]: whether it's working, which puts the voxel in its
-//!   block's `active_state`.
+//!   block's `active_state`. One that takes power is dark while it waits
+//!   for it (`machine/lit.rs`).
 //!
 //! `defaria_core::machine` has the parts, and `exchange`, which moves
 //! items between a machine and the player (the screen using a machine
@@ -24,10 +25,11 @@
 //! their roles, which the solvers (energy, fluid, items) iterate. Nothing
 //! moves here; the solvers fill and drain the parts.
 
+pub(crate) mod lit;
 pub(crate) mod ports;
 
 use bevy::prelude::*;
-use defaria_core::machine::{EnergyBuffer, MachineActive, Slots, Tanks};
+use defaria_core::machine::{EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks};
 
 pub use ports::{MachinePortRef, MachinePorts, PortLink, Ports};
 
@@ -46,8 +48,10 @@ pub struct MachinePlugin;
 impl Plugin for MachinePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MachinePorts>()
-            .register_block_entity_part::<Ports>()
+            .register_required_components::<MachineActive, lit::Lit>();
+        app.register_block_entity_part::<Ports>()
             .register_block_entity_part::<MachineActive>()
+            .register_block_entity_part::<MachineStatus>()
             .register_block_entity_part::<EnergyBuffer>()
             .register_block_entity_part::<Tanks>()
             .register_block_entity_part::<Slots>()

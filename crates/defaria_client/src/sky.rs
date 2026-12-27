@@ -36,6 +36,12 @@ pub const AHEAD: f64 = 2.0;
 
 pub struct SkyPlugin;
 
+/// Where the client's content is put on the planet the server says, in
+/// `PreUpdate`: what goes by the planet as messages come (the player
+/// stepping again under its gravity) goes after.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct HearPlanet;
+
 impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ClearColor>()
@@ -48,7 +54,7 @@ impl Plugin for SkyPlugin {
                 PreUpdate,
                 (
                     hear_the_time.after(ReceiveSystems),
-                    hear_the_planet.after(ReceiveSystems),
+                    hear_the_planet.in_set(HearPlanet).after(ReceiveSystems),
                     share_the_time,
                     color_the_sky,
                 )
@@ -89,12 +95,12 @@ impl SkyClock {
 }
 
 /// Puts the client's content on the planet the server says the world is
-/// on, for its sky, kit and cracks. Changing it, which redraws what
-/// depends on the content, happens only when it differs, as the client
-/// joins.
+/// on, for its sky, gravity, player, kit and cracks. Changing it, which
+/// redraws what depends on the content, happens only when it differs, as
+/// the client joins.
 fn hear_the_planet(mut messages: MessageReader<FromServer>, mut content: ResMut<Content>) {
     for message in messages.read() {
-        if let ServerMessage::Planet(id) = &message.0
+        if let ServerMessage::Planet { id, .. } = &message.0
             && content.planet().is_none_or(|planet| &planet.id != id)
             && let Err(error) = content.set_planet(id)
         {
@@ -150,9 +156,9 @@ fn forget_the_time(mut clock: ResMut<SkyClock>) {
 }
 
 /// Puts the planet's sky at the time of day in the clear color and sky
-/// light, if it has changed by a step of 8-bit color: changing the light
-/// prepares the chunks' materials again, so it isn't done every frame.
-/// With no planet, they're left as they are.
+/// light, if it has changed by a step of 8-bit color, so the chunks'
+/// lighting isn't uploaded again every frame. With no planet, they're
+/// left as they are.
 fn color_the_sky(
     content: Res<Content>,
     clock: Res<SkyClock>,
@@ -257,7 +263,10 @@ mod tests {
         app.update();
         assert_ne!(colors(&app).0, [255, 0, 0]);
         app.world_mut()
-            .write_message(FromServer(ServerMessage::Planet("test:red".into())));
+            .write_message(FromServer(ServerMessage::Planet {
+                id: "test:red".into(),
+                visit: 0,
+            }));
         app.update();
         app.update();
         assert_eq!(colors(&app).0, [255, 0, 0]);

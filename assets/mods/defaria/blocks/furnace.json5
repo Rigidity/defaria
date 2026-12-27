@@ -1,18 +1,18 @@
 // A furnace: burns fuel (logs, planks, sticks, charcoal, coal) from its
-// fuel slot to smelt what's in its input (`smelting` recipes): a log into
+// fuel slot to smelt what's in its input (`smelting` recipes): two logs into
 // charcoal, sand into glass, cobbles into smooth stone, a lump of ore
-// into an ingot.
+// into an ingot. Metal takes the hotter fire of charcoal or coal.
 // It burns only while it has something to smelt, and glows while it
-// works. Its front faces you as you place it. Placeholder look, from the
-// stone and torch images, until it has art of its own.
+// works. Its front faces you as you place it.
 {
   name: "Furnace",
-  description: "Burns fuel to smelt",
+  description: "Use charcoal or Emberseed for metal. Wood works for simpler jobs.",
   properties: {
     lit: ["false", "true"],
-    // Facing you: the opposite of the way you look.
+    // Facing you: the opposite of the way you look. The first is what its
+    // icon shows, and south is a side that icons show.
     facing: {
-      values: ["north", "south", "east", "west"],
+      values: ["south", "north", "east", "west"],
       place: { from: "look", values: { north: "south", south: "north", east: "west", west: "east" } },
     },
   },
@@ -20,15 +20,15 @@
   // The cube's north face is the front; it turns to face `facing`.
   textures: { all: "furnace_side", up: "item_port", down: "item_port", south: "item_port", north: "furnace_front" },
   variants: [
-    { when: { lit: "true" }, textures: { north: "furnace_front_lit" }, light: [13, 9, 5] },
+    { when: { lit: "true" }, textures: { north: "furnace_front_lit" }, light: [6, 4, 2], glows: { north: 10 } },
     { when: { facing: "south" }, rotate: [0, 180, 0] },
     { when: { facing: "east" }, rotate: [0, 270, 0] },
     { when: { facing: "west" }, rotate: [0, 90, 0] },
   ],
   hardness: 2,
+  made_of: "#rock",
   weight: 3,
   category: "tools",
-  tool: { kind: "pickaxe", level: 0 },
   machine: {
     facing: "facing",
     ports: [
@@ -40,11 +40,10 @@
     // Joules: a second of its burning.
     energy: { capacity: 500 },
     // Watts while fuel burns: a log's 15 seconds make 7.5 kJ.
-    burns: { power: 500 },
+    burns: { stat: "fuel", heat_stat: "fuel_heat", slots: "fuel", power: 500 },
     recipes: "smelting",
     active_state: { lit: "true" },
     // Hums while it works.
     sound: "loops/machine",
   },
-  sounds: { all: "stone", step: "stone_step" },
 }

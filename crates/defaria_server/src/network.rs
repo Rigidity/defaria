@@ -27,6 +27,8 @@
 pub mod energy;
 mod graph;
 mod item;
+pub mod last_second;
+mod limits;
 pub mod remembered;
 mod state;
 pub mod tick;
@@ -35,9 +37,10 @@ use bevy::prelude::*;
 
 pub use graph::{Network, NetworkChanged, NetworkId, Networks, Port, Share};
 pub use item::{
-    Cursor, Endpoint, ItemNetworkPlugin, ItemRates, ItemRouting, ItemSource, ItemSystems,
-    MAX_MOVES_PER_TICK, route,
+    Cursor, Endpoint, ItemNetworkPlugin, ItemRouting, ItemSource, ItemSystems, ItemsSent,
+    MAX_MOVES_PER_TICK, Unsent, item_rate, route, transit::Carried,
 };
+pub use limits::{Limits, NetworkLimits};
 pub use remembered::{RememberedConduits, SavingFluid};
 pub use state::{
     NetworkAppExt, NetworkMap, NetworkState, NetworkStateSystems, divide, divide_by_share,
@@ -50,6 +53,7 @@ use crate::{
 };
 use defaria_core::{
     content::{BlockState, Content, Direction},
+    save::WorldFiles,
     world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap, PropertiesUpdated, VoxelChanged},
 };
 
@@ -78,6 +82,7 @@ impl Plugin for NetworkCorePlugin {
             .init_resource::<LoadedChunks>()
             .init_resource::<RememberedConduits>()
             .init_resource::<SavingFluid>()
+            .init_resource::<WorldFiles>()
             .add_observer(note_loaded_chunk)
             // Once the world's opened (its folder is known).
             .add_systems(PostStartup, remembered::open_conduits)
@@ -86,12 +91,16 @@ impl Plugin for NetworkCorePlugin {
                 SaveOnExit,
                 remembered::save_conduits.in_set(BeforeChunkSave),
             )
+            .init_resource::<NetworkLimits>()
             .add_message::<NetworkChanged>()
             .add_systems(
                 Update,
-                update_networks
-                    .in_set(NetworkSystems)
-                    .after(ConnectionSystems),
+                (
+                    update_networks
+                        .in_set(NetworkSystems)
+                        .after(ConnectionSystems),
+                    limits::find_limits.after(NetworkSystems),
+                ),
             );
     }
 }

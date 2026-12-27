@@ -7,6 +7,7 @@ use bevy::state::app::StatesPlugin;
 
 use super::*;
 use crate::settings::SettingsPlugin;
+use defaria_core::effect::SoundAt;
 use defaria_core::{
     content::{block, fixture},
     effect::BlockEffect,
@@ -40,6 +41,26 @@ fn show(app: &mut App, state: BlockState, kind: BlockEffectKind) {
     app.update();
 }
 
+/// Until the next hit on the same block is heard.
+fn wait_a_hit(app: &mut App) {
+    for _ in 0..3 {
+        app.update();
+    }
+}
+
+/// A drill's hits come quicker than their sounds: at most one each
+/// [`HIT_GAP`].
+#[test]
+fn quick_hits_dont_all_sound() {
+    let mut app = app();
+    for _ in 0..20 {
+        show(&mut app, block("stone"), BlockEffectKind::Hit);
+    }
+    // One every three frames of 0.05 s.
+    let heard = app.world().resource::<SoundLog>().count("fixture:stone");
+    assert_eq!(heard, 7);
+}
+
 /// Each thing the server shows happening to a block plays its sound:
 /// the block's own (glass's break), or its material's (stone's).
 #[test]
@@ -47,12 +68,21 @@ fn block_effects_play_the_blocks_sounds() {
     let mut app = app();
     show(&mut app, block("stone"), BlockEffectKind::Broken);
     show(&mut app, block("stone"), BlockEffectKind::Hit);
+    wait_a_hit(&mut app);
     show(&mut app, block("stone"), BlockEffectKind::Hit);
     assert_eq!(log(&app), BTreeMap::from([("fixture:stone".into(), 3)]));
     show(&mut app, block("glass"), BlockEffectKind::Broken);
     show(&mut app, block("glass"), BlockEffectKind::Placed);
     assert_eq!(app.world().resource::<SoundLog>().count("fixture:glass"), 1);
     assert_eq!(app.world().resource::<SoundLog>().count("fixture:stone"), 4);
+    // A hit that does nothing sounds the same whatever it's on.
+    wait_a_hit(&mut app);
+    show(&mut app, block("glass"), BlockEffectKind::Blocked);
+    wait_a_hit(&mut app);
+    show(&mut app, block("tuft"), BlockEffectKind::Blocked);
+    let sounds = app.world().resource::<SoundLog>();
+    assert_eq!(sounds.count("fixture:blocked"), 2);
+    assert_eq!(sounds.count("fixture:glass"), 1);
     // A block with no sounds plays nothing.
     let before = log(&app);
     show(&mut app, block("tuft"), BlockEffectKind::Broken);
@@ -380,11 +410,12 @@ mod playing {
         assert_eq!(settings.volume, Volume::Linear(0.5));
     }
 
-    /// What the server says was heard plays the sound that `plays` it:
-    /// the test mod's for a pickup (over the fixture's, loaded first),
-    /// the fixture's for eating.
+    /// What the server says was heard plays: for the engine's own events,
+    /// the sound that `plays` it, the test mod's for a pickup (over the
+    /// fixture's, loaded first) and the fixture's for eating. One that
+    /// isn't there plays nothing.
     #[test]
-    fn game_sounds_play_what_plays_them() {
+    fn sounds_from_the_server_play() {
         let content = test_content(&[
             ("sounds/ring.ogg", BYTES),
             (
@@ -392,20 +423,21 @@ mod playing {
                 r#"{ files: ["ring"], plays: ["pickup"] }"#,
             ),
         ]);
+        let game = |event| SoundAt::game(&content, event, Vec3::ONE).unwrap();
+        let nowhere = SoundAt {
+            at: Vec3::ONE,
+            sound: content.sounds.len() as u32,
+        };
+        let heard = [game(GameSound::Pickup), game(GameSound::Eat), nowhere];
         let mut app = chunk_app(content, Duration::from_millis(50));
         app.add_plugins(StatesPlugin)
             .init_state::<GameState>()
             .add_message::<FromServer>()
             .add_plugins((SettingsPlugin, SoundPlugin));
         app.update();
-        for sound in [GameSound::Pickup, GameSound::Eat] {
+        for sound in heard {
             app.world_mut()
-                .write_message(FromServer(ServerMessage::Sound(
-                    defaria_core::effect::SoundAt {
-                        at: Vec3::ONE,
-                        sound,
-                    },
-                )));
+                .write_message(FromServer(ServerMessage::Sound(sound)));
         }
         app.update();
         let log = app.world().resource::<SoundLog>().total().clone();
@@ -545,6 +577,8 @@ fn the_base_games_sounds_play() {
         GameSound::Drop,
         GameSound::Eat,
         GameSound::ToolBreak,
+        GameSound::Blocked,
+        GameSound::Overheat,
     ] {
         assert!(base.game_sound(event).is_some(), "nothing plays {event:?}");
     }

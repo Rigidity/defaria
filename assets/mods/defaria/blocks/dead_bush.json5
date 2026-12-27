@@ -11,6 +11,8 @@
   // Building over it replaces it, as it would air.
   replaceable: true,
   category: "natural",
+  // Dry twigs: a stick or two. Its wood's unknown, so the usual one.
+  drops: [{ item: "stick", count: [1, 2] }],
   support: [{ block: "soil", when: { soil: "sand", turf: "none" } }],
   sounds: { all: "leaves", step: "soil_step" },
 }

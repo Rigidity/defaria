@@ -27,6 +27,7 @@ pub mod game_mode;
 pub mod grave;
 pub mod hazard;
 pub mod inventory;
+pub mod leaf_decay;
 pub mod light;
 pub mod loader_block;
 pub mod machine;
@@ -47,6 +48,8 @@ pub mod streaming;
 pub mod support;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
+pub mod tool_heat;
+pub mod warnings;
 pub mod weather;
 pub mod worldgen;
 pub mod wrench;

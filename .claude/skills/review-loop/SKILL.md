@@ -15,7 +15,7 @@ The loop is: **scope and write the brief → implement → verify yourself → r
 
 These apply to you and to every reviewer:
 
-- **Never open the game window.** No `cargo run`, `cargo play`, `cargo shot` or `--screenshot`. Use `cargo headless <script>` to see the game. The user plays the windowed game themselves.
+- **Never open the game window.** No `cargo run`, `cargo play`, `cargo play-optimized`, `cargo shot` or `--screenshot`. Use `cargo headless <script>` to see the game. The user plays the windowed game themselves.
 - **Keep Bevy builds shared.** Don't run `cargo clean`, don't add `--release` or `--no-default-features` while iterating (each builds a second copy of Bevy), and don't change Bevy's version or features, `rust-toolchain.toml` or `[profile.*]` unless that's the task.
 - **One build at a time.** Every worktree of this project shares one target directory (set in the `.cargo/config.toml` above the worktrees). Parallel cargo commands wait on each other. If cargo prints `Blocking waiting for file lock`, wait; don't kill anything.
 - **Screenshots go to the scratchpad**, not the repo: scenario `screenshot` paths are relative to the working directory, so use absolute scratchpad paths.
@@ -43,6 +43,7 @@ The state file is the memory of the loop. Reviewers start with fresh context, an
 - Serves: <issue/PR link, or "user request">
 - Base: <origin/main, the parent branch in a gh stack, or the commit a PR follow-up starts from>
 - Branch: <rigidity/...>
+- Special focuses: <security or none, and why (section 3)>
 - Decisions: <each decision and why, noting who made it: the user, the issue, or the implementer. Mark choices that are the user's to confirm as "provisional, for the user: X, because Y; the alternative is Z".>
 - Out of scope: <things deliberately left alone, and why>
 - Settled: <points the user or the issue decided; not open for review>
@@ -67,7 +68,7 @@ The state file is the memory of the loop. Reviewers start with fresh context, an
 
 Work on a `rigidity/` branch (lowercase; never `Rigidity/`) created from a freshly fetched `origin/main`, unless you're continuing someone else's PR branch. For a bug fix, write the failing test first, or a scenario that shows the bug if it can only be seen.
 
-Follow `AGENTS.md`: one plugin per feature in its own module under `src/`, registered in `GamePlugin` (`src/lib.rs`, the only line you touch there); `Reflect` with `#[reflect(Component)]` on gameplay components; small single-purpose systems; messages and observers over systems that reach into many unrelated queries.
+Follow `AGENTS.md`: what a mod could decide goes in the schema, then in scripts, and in Rust only as the engine; one plugin per feature in its own module of the crate it belongs to, registered in `ClientPlugin` or `ServerPlugin` (`src/lib.rs`, the only line you touch there); `Reflect` with `#[reflect(Component)]` on gameplay components; small single-purpose systems; messages and observers over systems that reach into many unrelated queries.
 
 Every change needs both kinds of check:
 
@@ -89,9 +90,13 @@ Each round, launch the reviewers **in parallel** with the Agent tool (`general-p
 
 Adjust the set to the change:
 
-- **Small diff** (roughly under 100 changed lines): one code reviewer covering focuses 1–3, plus the playtest reviewer if the change is visible.
+- **Small diff** (roughly under 100 changed lines): one code reviewer covering focuses 1–3, and security if the change needs it, plus the playtest reviewer if the change is visible.
 - **Nothing visible** (a parser, a data format, the runner's own internals, docs): skip the playtest reviewer, and say so in the report.
 - **Performance work**: tell the playtest reviewer the baseline to compare against, and that measurement is its main job this round.
+
+**Security** is a special focus, for changes that touch permissions or privacy: who may run commands or change the world, what a server or client believes from the other side, what mods and their scripts can reach, and players' keys, saved servers and other private data. Before round 1, decide whether the work needs it, record it in the Brief, and launch that reviewer alongside the others from the first round. It repeats in every later round, like the others. If the need only becomes clear later, add it then. Work that doesn't need it changes nothing.
+
+Usability is part of the playtest, so it has no reviewer of its own: a feature players interact with gets the playtest reviewer from round 1.
 
 Build each prompt from [references/reviewer-brief.md](references/reviewer-brief.md), which holds the template, the checklist for each focus, the severities, and which choices are for the user. Give reviewers the Brief and Playtest sections, the base ref, the scratch directory and the focus, and nothing else: not your summary of the change, your reasoning about why it's correct, or the review log. They read the diff (`git diff <base>...HEAD`) and form their own view, and that independence is what makes a round worth running. The playtest reviewer gets your scenario list so it can start there, but it must also write its own. From round 2, reviewers still review the whole diff against the base, since fixes break things elsewhere; name the areas that changed since the last round so they look closely there.
 
@@ -114,7 +119,7 @@ Then run the quick checks (`cargo quick-test`, or `cargo nextest run <module>::`
 
 ## 5. When to stop
 
-- **Clean**: a round with no confirmed findings at major or above. Stop there; never start a round just for minor findings or nits.
+- **Clean**: a round that covered every focus the work needs, including security and the playtest where they apply, with no confirmed findings at major or above. Stop there; never start a round just for minor findings or nits.
 - **No progress**: the rounds are going in circles. Stop after fixing a round's findings if any of these holds:
   - a confirmed finding is the same defect, in the same code, as one that an earlier round fixed, and that round's fix was a real attempt at it (not one the round knowingly left partial). A different bug in the same area doesn't count;
   - the fixes are trading bugs back and forth: for three rounds in a row, every confirmed major-or-above finding is a regression that the previous round's fixes caused (it broke something that worked before the fix), and the fixes keep circling the same tension (fixing A breaks B, fixing B breaks A). New code having bugs of its own is normal and doesn't count: a finding that a fix is incomplete, misses an edge case or lacks a test is progress, so fix it and keep going;

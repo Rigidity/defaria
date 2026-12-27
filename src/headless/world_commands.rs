@@ -4,8 +4,8 @@
 //! reading the server's voxels here, `reload-mods`, which loads the
 //! mods again as editing them does in the windowed game,
 //! `player-light`, which puts a light in the player's hand, `light`,
-//! which puts one anywhere, and `distant-land`, which draws that many
-//! levels of distant land. The scene-building ones (`fill`,
+//! which puts one anywhere, `distant-land`, which draws that many
+//! levels of distant land, and `gallery`, which opens the widget gallery. The scene-building ones (`fill`,
 //! `give`, ...) and the `fluids` and `network` reports are server
 //! commands (`defaria_server::command`), which the runner sends.
 
@@ -69,6 +69,13 @@ pub(super) fn apply_world_commands(world: &mut World) {
                 world.insert_resource(defaria_client::far::FarOverride(levels));
                 Ok(())
             }
+            #[cfg(feature = "dev")]
+            Command::Gallery => {
+                world.trigger(defaria_client::ui::gallery::OpenGallery);
+                Ok(())
+            }
+            #[cfg(not(feature = "dev"))]
+            Command::Gallery => Err("gallery: only dev builds have it".into()),
             _ => Ok(()),
         };
         if let Err(error) = result {

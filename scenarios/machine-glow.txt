@@ -1,0 +1,136 @@
+# How bright working machines are at night: one electric furnace and a
+# row of ten, in dark rooms and outside under a midnight sky, then every
+# machine that lights up beside a torch and a lamp. Each furnace has a
+# generator behind the wall.
+# Run: cargo headless scenarios/machine-glow.txt
+camera 37 106 34 0 -30
+time set midnight
+weather clear
+settle
+fill 6 99 14 68 112 60 air
+fill 6 99 14 68 105 60 stone_bricks
+# Three rooms, and open ground to the south against a wall.
+fill 10 101 20 24 104 27 air
+fill 30 101 20 44 104 27 air
+fill 50 101 20 64 104 27 air
+fill 6 101 40 68 105 60 air
+# The rows of ten.
+fill 12 101 18 21 101 18 combustion_generator[facing=north]
+fill 12 101 19 21 101 19 wire
+fill 12 101 20 21 101 20 electric_furnace[facing=south]
+fill 12 101 38 21 101 38 combustion_generator[facing=north]
+fill 12 101 39 21 101 39 wire
+fill 12 101 40 21 101 40 electric_furnace[facing=south]
+# One each.
+fill 37 101 18 37 101 18 combustion_generator[facing=north]
+fill 37 101 19 37 101 19 wire
+fill 37 101 20 37 101 20 electric_furnace[facing=south]
+fill 37 101 38 37 101 38 combustion_generator[facing=north]
+fill 37 101 39 37 101 39 wire
+fill 37 101 40 37 101 40 electric_furnace[facing=south]
+# One of every kind. The powered ones share two generators.
+fill 53 101 18 54 101 18 combustion_generator[facing=north]
+fill 53 101 19 63 101 19 wire
+fill 51 101 20 51 101 20 furnace[facing=south]
+fill 53 101 20 53 101 20 combustion_generator[facing=south]
+fill 55 101 20 55 101 20 crusher[facing=south]
+fill 57 101 20 57 101 20 separator[facing=south]
+fill 59 101 20 59 101 20 electric_furnace[facing=south]
+wait 2
+put 12 101 18 fuel 2 coal
+put 13 101 18 fuel 2 coal
+put 14 101 18 fuel 2 coal
+put 15 101 18 fuel 2 coal
+put 16 101 18 fuel 2 coal
+put 17 101 18 fuel 2 coal
+put 18 101 18 fuel 2 coal
+put 19 101 18 fuel 2 coal
+put 20 101 18 fuel 2 coal
+put 21 101 18 fuel 2 coal
+put 37 101 18 fuel 2 coal
+put 12 101 38 fuel 2 coal
+put 13 101 38 fuel 2 coal
+put 14 101 38 fuel 2 coal
+put 15 101 38 fuel 2 coal
+put 16 101 38 fuel 2 coal
+put 17 101 38 fuel 2 coal
+put 18 101 38 fuel 2 coal
+put 19 101 38 fuel 2 coal
+put 20 101 38 fuel 2 coal
+put 21 101 38 fuel 2 coal
+put 37 101 38 fuel 2 coal
+put 53 101 18 fuel 4 coal
+put 54 101 18 fuel 4 coal
+wait 1300                                                 # every buffer fills
+put 12 101 20 input 5 ore_lump[metal=iron]
+put 13 101 20 input 5 ore_lump[metal=iron]
+put 14 101 20 input 5 ore_lump[metal=iron]
+put 15 101 20 input 5 ore_lump[metal=iron]
+put 16 101 20 input 5 ore_lump[metal=iron]
+put 17 101 20 input 5 ore_lump[metal=iron]
+put 18 101 20 input 5 ore_lump[metal=iron]
+put 19 101 20 input 5 ore_lump[metal=iron]
+put 20 101 20 input 5 ore_lump[metal=iron]
+put 21 101 20 input 5 ore_lump[metal=iron]
+put 37 101 20 input 5 ore_lump[metal=iron]
+put 12 101 40 input 5 ore_lump[metal=iron]
+put 13 101 40 input 5 ore_lump[metal=iron]
+put 14 101 40 input 5 ore_lump[metal=iron]
+put 15 101 40 input 5 ore_lump[metal=iron]
+put 16 101 40 input 5 ore_lump[metal=iron]
+put 17 101 40 input 5 ore_lump[metal=iron]
+put 18 101 40 input 5 ore_lump[metal=iron]
+put 19 101 40 input 5 ore_lump[metal=iron]
+put 20 101 40 input 5 ore_lump[metal=iron]
+put 21 101 40 input 5 ore_lump[metal=iron]
+put 37 101 40 input 5 ore_lump[metal=iron]
+put 51 101 20 fuel 4 coal
+put 51 101 20 input 5 ore_lump[metal=iron]
+put 53 101 20 fuel 2 coal
+put 55 101 20 input 20 ore_lump[metal=iron]
+put 57 101 20 input 20 stone[ore=copper]
+put 59 101 20 input 5 ore_lump[metal=iron]
+camera 37.5 101.1 27 0 -3
+wait 5
+screenshot target/scenarios/machine-glow/room-one.png
+wait 1
+camera 17 101.1 27.5 0 -3
+wait 5
+screenshot target/scenarios/machine-glow/room-ten.png
+wait 1
+camera 37.5 102 50 0 -8
+wait 5
+screenshot target/scenarios/machine-glow/night-one.png
+wait 1
+camera 17 102 52 0 -8
+wait 5
+screenshot target/scenarios/machine-glow/night-ten.png
+wait 1
+camera 55.5 101.1 26.5 0 -3
+wait 5
+screenshot target/scenarios/machine-glow/every-machine.png
+wait 1
+# The same row with a torch and a lamp beside it, to compare.
+fill 61 101 20 61 101 20 torch
+fill 63 101 20 63 101 20 lamp
+camera 57.5 101.1 27.5 0 -3
+wait 5
+screenshot target/scenarios/machine-glow/beside-torch-and-lamp.png
+wait 1
+# Lamps are meant to be bright: every kind, the powered one on the wire.
+fill 30 101 20 44 104 27 air
+fill 31 101 20 31 101 20 lamp
+fill 34 101 20 34 101 20 red_lamp
+fill 37 101 20 37 101 20 powered_lamp
+fill 40 101 20 40 101 20 green_lamp
+fill 43 101 20 43 101 20 blue_lamp
+wait 10
+camera 37.5 101.1 27 0 -3
+wait 5
+screenshot target/scenarios/machine-glow/lamps.png
+wait 1
+time set noon
+camera 17 102 48 0 -8
+wait 5
+screenshot target/scenarios/machine-glow/day-ten.png
+wait 1

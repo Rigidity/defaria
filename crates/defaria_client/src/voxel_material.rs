@@ -3,10 +3,13 @@
 //!
 //! Bevy's lights don't touch it. The shader lights the block texture's pixels
 //! with the light baked into the mesh (sky and block light, and ambient
-//! occlusion; see `meshing` and `light`) and with the dynamic lights in
-//! [`LightingUniform`]. The shader is `assets/shaders/voxel.wesl` and hot
-//! reloads in dev builds. Its vertex stage is our own too, since chunk
-//! meshes carry their light in custom vertex attributes.
+//! occlusion; see `meshing` and `light`) and with the sky's colour and the
+//! dynamic lights in [`Lighting`]. That's a buffer of its own, as is all
+//! that changes as the game's played: changing a material has Bevy prepare
+//! every mesh drawn with it again, thousands of them. The shader is
+//! `assets/shaders/voxel.wesl` and hot reloads in dev builds. Its vertex
+//! stage is our own too, since chunk meshes carry their light in custom
+//! vertex attributes.
 //!
 //! The material doesn't sample the layer PNGs directly. Once every image
 //! the mods' textures use has loaded, and again whenever one hot reloads,
@@ -29,6 +32,7 @@ use bevy::{
     render::{
         render_resource::{
             AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+            encase::StorageBuffer,
         },
         storage::ShaderBuffer,
     },
@@ -83,8 +87,9 @@ pub struct VoxelMaterial {
     #[texture(0, dimension = "2d_array")]
     #[sampler(1)]
     pub blocks: Handle<Image>,
-    #[uniform(2)]
-    pub lighting: LightingUniform,
+    /// The [`Lighting`], as [`BlockMaterial::lighting`].
+    #[storage(2, read_only, visibility(fragment))]
+    pub lighting: Handle<ShaderBuffer>,
     /// Each texture's frames and how it moves
     /// ([`block_texture::Animations::words`]).
     #[storage(3, read_only, visibility(fragment))]
@@ -122,7 +127,7 @@ impl From<&VoxelMaterial> for VoxelMaterialKey {
 /// The light that isn't baked into chunk meshes. Kept up to date by
 /// `dynamic_light`.
 #[derive(ShaderType, Debug, Clone, Copy, PartialEq)]
-pub struct LightingUniform {
+pub struct Lighting {
     /// Sky light's linear colour at full strength; `w` is how far out the
     /// loaded land reaches, in blocks, past which distant land's water
     /// turns opaque (0: it never does).
@@ -132,13 +137,22 @@ pub struct LightingUniform {
     pub dynamic: [GpuDynamicLight; MAX_DYNAMIC_LIGHTS],
 }
 
-impl Default for LightingUniform {
+impl Default for Lighting {
     fn default() -> Self {
         Self {
             sky: Vec4::ONE,
             dynamic_count: 0,
             dynamic: [GpuDynamicLight::default(); MAX_DYNAMIC_LIGHTS],
         }
+    }
+}
+
+impl Lighting {
+    /// The buffer the shader reads it from.
+    pub fn buffer(&self) -> ShaderBuffer {
+        let mut bytes = StorageBuffer::new(Vec::<u8>::new());
+        bytes.write(self).expect("a buffer grows to fit");
+        ShaderBuffer::new(bytes.into_inner(), RenderAssetUsages::RENDER_WORLD)
     }
 }
 
@@ -212,8 +226,9 @@ const VERTEX_INPUTS: [(MeshVertexAttribute, &str); 2] = [
 /// The materials chunk meshes are drawn with, one per
 /// [`Render`](defaria_core::content::Render), each with a copy for meshes
 /// fading (see [`VoxelMaterial::fading`]), and the images behind them.
-/// They differ only in how they blend: whatever changes one's texture or
-/// lighting changes all six (see [`BlockMaterial::all`]).
+/// They differ only in how they blend: whatever changes one's texture
+/// changes all six (see [`BlockMaterial::all`]), and they share the
+/// buffers they're lit from.
 #[derive(Resource, Debug, Clone)]
 pub struct BlockMaterial {
     pub material: Handle<VoxelMaterial>,
@@ -221,6 +236,11 @@ pub struct BlockMaterial {
     pub translucent: Handle<VoxelMaterial>,
     /// The fading copies of `material`, `cutout` and `translucent`.
     pub fading: [Handle<VoxelMaterial>; 3],
+    /// The [`Lighting`] they all have, and where its lights reach (see
+    /// [`VoxelMaterial::reach`]). To change either, put another buffer in
+    /// its place: the materials, and so the meshes, are left as they are.
+    pub lighting: Handle<ShaderBuffer>,
+    pub reach: Handle<ShaderBuffer>,
     /// The grayscale layer images as loaded, by asset path. The material's
     /// texture is built from them.
     pub layers: HashMap<String, Handle<Image>>,
@@ -320,18 +340,18 @@ impl FromWorld for BlockMaterial {
         let animations = world.resource::<Assets<ShaderBuffer>>().reserve_handle();
         // Until the table's first built.
         let faces = world.resource::<Assets<ShaderBuffer>>().reserve_handle();
+        let mut buffers = world.resource_mut::<Assets<ShaderBuffer>>();
+        let lighting = buffers.add(Lighting::default().buffer());
         // No lights yet: a word, as a binding can't be empty.
-        let reach = world
-            .resource_mut::<Assets<ShaderBuffer>>()
-            .add(ShaderBuffer::new(
-                vec![0u32],
-                RenderAssetUsages::RENDER_WORLD,
-            ));
+        let reach = buffers.add(ShaderBuffer::new(
+            vec![0u32],
+            RenderAssetUsages::RENDER_WORLD,
+        ));
         let mut materials = world.resource_mut::<Assets<VoxelMaterial>>();
         let mut add = |alpha_mode, fading| {
             materials.add(VoxelMaterial {
                 blocks: blocks.clone(),
-                lighting: default(),
+                lighting: lighting.clone(),
                 animations: animations.clone(),
                 faces: faces.clone(),
                 reach: reach.clone(),
@@ -349,6 +369,8 @@ impl FromWorld for BlockMaterial {
             cutout: add(modes[1], false),
             translucent: add(modes[2], false),
             fading: modes.map(|mode| add(mode, true)),
+            lighting,
+            reach,
             layers,
         }
     }
@@ -384,6 +406,8 @@ impl BlockMaterial {
             cutout: Handle::default(),
             translucent: Handle::default(),
             fading: default(),
+            lighting: default(),
+            reach: default(),
             layers: default(),
         }
     }
@@ -527,7 +551,7 @@ mod tests {
             std::fs::read_to_string(defaria_core::content::assets_dir().join(SHADER_PATH)).unwrap();
         assert!(shader.contains("@binding(0) var blocks: texture_2d_array<f32>"));
         assert!(shader.contains("@binding(1) var blocks_sampler: sampler"));
-        assert!(shader.contains("@binding(2) var<uniform> lighting: Lighting"));
+        assert!(shader.contains("@binding(2) var<storage, read> lighting: Lighting"));
         assert!(shader.contains("@binding(3) var<storage, read> animations: array<Animation>"));
         assert!(shader.contains("@binding(4) var<storage, read> faces: array<ModelFace>"));
         assert!(shader.contains("@binding(5) var<storage, read> reach: array<u32>"));
@@ -550,7 +574,19 @@ mod tests {
             "const HEIGHT_STEPS: f32 = {}.0;",
             packed::HEIGHT_STEPS
         )));
-        assert!(shader.contains("f32(field(words, HEIGHT)) / HEIGHT_STEPS"));
+        // And where a fall's corner is, as `packed::place_of`.
+        use defaria_core::world::fluid_fall::{ACROSS_STEPS, UP_STEPS};
+        for line in [
+            format!("const ACROSS: u32 = {}u;", ACROSS_STEPS + 1),
+            format!("const UP_STEPS: f32 = {UP_STEPS}.0;"),
+            "let height = field(words, HEIGHT);".into(),
+            "if height > u32(HEIGHT_STEPS) {".into(),
+            "local = fall_corner(height - u32(HEIGHT_STEPS) - 1u);".into(),
+            "let across = vec2<f32>(vec2<u32>(steps % ACROSS, (steps / ACROSS) % ACROSS)) / f32(ACROSS - 1u);".into(),
+            "return vec3<f32>(across.x, f32(steps / (ACROSS * ACROSS)) / UP_STEPS, across.y);".into(),
+        ] {
+            assert!(shader.contains(&line), "the shader doesn't say {line}");
+        }
         // The model face table's entries, as `ModelFace::words` writes
         // them: four corners' position and u, their v, the normal and
         // the layer.
@@ -583,8 +619,16 @@ mod tests {
             "return vec3<f32>(-round(normal.z), 0.0, round(normal.x));",
             "return position.xz;",
             "return vec2<f32>(dot(position, across(normal)), -position.y);",
-            "local.y = local.y * f32(field(words, HEIGHT)) / HEIGHT_STEPS;",
+            "local.y = local.y * f32(height) / HEIGHT_STEPS;",
             "let position = voxel + local;",
+            // Backs and fluids a hair farther than they are, so what's in
+            // the same plane wins. (Reversed depth: smaller is farther.)
+            "const BACK_DEPTH_BIAS: f32 = 2e-5;",
+            "const FLUID_DEPTH_BIAS: f32 = 1e-4;",
+            "const FLUID_DEPTH_GAP: f32 = 2e-3;",
+            "let fluid = FLUID_DEPTH_BIAS + FLUID_DEPTH_GAP / max(out.position.w, 0.1);",
+            "let bias = select(0.0, BACK_DEPTH_BIAS, back) + select(0.0, fluid, wrapped);",
+            "out.position.z = out.position.z * (1.0 - bias);",
             "out.world_normal = mesh_normal_local_to_world(select(normal, -normal, back), vertex.instance_index);",
             "out.uv = select(vec2<f32>(model.w, faces[face].v[corner]), uv_at(normal, position * scale), wrapped);",
             "out.light = unpack4x8unorm(field(words, LIGHT)) * MAX_LIGHT;",
@@ -650,10 +694,12 @@ mod tests {
         )));
         // The dynamic lights' boxes of detours, as `dynamic_light::reach`
         // lays them out, and where each light's box is.
-        use crate::dynamic_light::reach::{REACH_SIZE, UNREACHED};
+        use crate::dynamic_light::reach::{PARTS, REACH_SIZE, UNREACHED};
         for line in [
             format!("const REACH_SIZE: i32 = {REACH_SIZE};"),
             format!("const UNREACHED: f32 = {UNREACHED}.0;"),
+            format!("const REACH_PARTS: f32 = {PARTS}.0;"),
+            "let reach = light.levels.xyz - away - around / REACH_PARTS;".into(),
             "origin: vec4<i32>,".into(),
         ] {
             assert!(shader.contains(&line), "the shader doesn't say {line}");

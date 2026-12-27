@@ -8,8 +8,10 @@ use defaria_core::{
     inventory::{ItemStack, model::ItemData},
     net::{ClientLink, link},
     player::{Look, player},
+    streaming::StreamingSettings,
     testing::temp_folder,
     use_action::{Use, UseActionPlugin},
+    world::{Chunk, ChunkCoord, ChunkMap, KeptVoxel},
 };
 
 use super::*;
@@ -17,7 +19,8 @@ use crate::{
     block_entity::BlockEntityPlugin,
     server::PlayerInputs,
     stats::{StatsPlugin, set_health},
-    testing::{HOME, move_loader, world_app},
+    streaming::SaveNow,
+    testing::{HOME, finish_saving, move_loader, planet_folder, world_app},
 };
 
 /// The floor of the tests' column of air, around [`HOME`].
@@ -155,6 +158,7 @@ fn use_grave(app: &mut App, player: Entity, pos: IVec3) {
                 at: Vec3::new(0.5, 1.0, 0.5),
             }),
             sneak: false,
+            on_item: false,
         })));
     app.update();
     app.update();
@@ -195,6 +199,38 @@ fn creative_players_and_empty_handed_ones_leave_no_grave() {
     let (empty, _client) = spawn_player(&mut app, ABOVE, &[]);
     kill(&mut app, empty);
     assert_eq!(get(&mut app, GRAVE), Some(BlockState::AIR));
+}
+
+/// The gravestone is the planet's, called by its own name; on a planet
+/// with none, dying keeps everything.
+#[test]
+fn the_planet_says_what_a_grave_is() {
+    let mut app = app(None);
+    let mut content = defaria_core::testing::test_content(&[(
+        "blocks/urn.json5",
+        r#"{ name: "Urn", model: "fixture:cube", textures: { all: "fixture:crate_side" },
+             grave: true, mineable: false, item: false }"#,
+    )]);
+    let urn = content.default_state("test:urn").unwrap();
+    content.planets[0].grave = Some(urn);
+    app.insert_resource(content.clone());
+    let (player, mut client) = spawn_player(&mut app, ABOVE, &carried());
+    kill(&mut app, player);
+    assert_eq!(get(&mut app, GRAVE), Some(urn));
+    let at = format!("{} {} {}", GRAVE.x, GRAVE.y, GRAVE.z);
+    let told = format!("What you carried is in an urn at {at}: use it to take it back");
+    assert!(client.receive().iter().any(|message| matches!(
+        message,
+        ServerMessage::Chat(line) if line.text == told
+    )));
+
+    set(&mut app, &[(GRAVE, BlockState::AIR)]);
+    content.planets[0].grave = None;
+    app.insert_resource(content);
+    let (player, _client) = spawn_player(&mut app, ABOVE, &carried());
+    kill(&mut app, player);
+    assert_eq!(get(&mut app, GRAVE), Some(BlockState::AIR));
+    assert_eq!(totals(&inventory(&app, player)), totals(&carried()));
 }
 
 #[test]
@@ -316,6 +352,7 @@ fn a_grave_cant_be_placed_against_or_used_sneaking() {
                 at: Vec3::ZERO,
             }),
             sneak: true,
+            on_item: false,
         })));
     app.update();
     assert!(inventory(&app, other).is_empty(), "sneaking takes nothing");
@@ -373,6 +410,29 @@ fn a_grave_is_saved_with_its_chunk() {
         totals(&grave_items(&mut app, GRAVE).unwrap()),
         totals(&left)
     );
+}
+
+/// A grave keeps items no loaded mod defines too, and gives them back.
+#[test]
+fn a_grave_keeps_missing_items() {
+    let folder = temp_folder("grave-missing");
+    let mut app = app(Some(&folder));
+    let mut gems = ItemStack::new(ItemState::MISSING, 12);
+    gems.data.missing = Some("gone:gem".into());
+    let (dead, _client) = spawn_player(&mut app, ABOVE, std::slice::from_ref(&gems));
+    kill(&mut app, dead);
+    assert_eq!(
+        grave_items(&mut app, GRAVE),
+        Some(vec![gems.clone()]),
+        "as they die"
+    );
+    app.world_mut().entity_mut(dead).despawn();
+    move_loader(&mut app, HOME + Vec3::X * 16.0 * 40.0);
+    assert!(grave_items(&mut app, GRAVE).is_none(), "unloaded");
+    move_loader(&mut app, HOME);
+    let (taker, _client) = spawn_player(&mut app, ABOVE + DVec3::X, &[]);
+    use_grave(&mut app, taker, GRAVE);
+    assert_eq!(inventory(&app, taker), [gems]);
 }
 
 #[test]
@@ -480,6 +540,28 @@ mod spot {
         assert_eq!(at(&mut app, GRAVE - IVec3::Y), Some(GRAVE));
     }
 
+    /// A block no loaded mod defines is kept where it was: a gravestone
+    /// goes on top of it, not in its place.
+    #[test]
+    fn not_where_something_missing_is_kept() {
+        let mut app = app(None);
+        app.world_mut()
+            .run_system_once(|map: Res<ChunkMap>, mut chunks: Query<&mut Chunk>| {
+                let (coord, local) = ChunkCoord::split(GRAVE);
+                let mut chunk = chunks.get_mut(map.get(coord).unwrap()).unwrap();
+                let block = vec!["gone:lantern".to_owned()];
+                chunk.keep_at(local, KeptVoxel { block, ..default() });
+            })
+            .unwrap();
+        for feet in [GRAVE, GRAVE + IVec3::Y * 5] {
+            let spot = app
+                .world_mut()
+                .run_system_once(move |voxels: Voxels| grave_spot(fixture(), &voxels, feet))
+                .unwrap();
+            assert_eq!(spot, Some(GRAVE + IVec3::Y), "died at {feet}");
+        }
+    }
+
     #[test]
     fn with_no_ground_near_where_they_died() {
         let mut app = app(None);
@@ -498,5 +580,127 @@ mod spot {
             .run_system_once(move |voxels: Voxels| grave_spot(&content, &voxels, feet))
             .unwrap();
         assert_eq!(spot, Some(feet));
+    }
+}
+
+/// Who a gravestone's is, which their client is told.
+mod theirs {
+    use super::*;
+    use crate::grave::owners::{GRAVES_FILE, Graves};
+    use defaria_core::identity::PlayerId;
+
+    const ADA: PlayerId = PlayerId([1; 32]);
+    const BOB: PlayerId = PlayerId([2; 32]);
+
+    fn known_player(app: &mut App, id: PlayerId, items: &[ItemStack]) -> (Entity, ClientLink) {
+        let (player, client) = spawn_player(app, ABOVE, items);
+        app.world_mut().entity_mut(player).insert(id);
+        app.update();
+        (player, client)
+    }
+
+    /// The last word a client had of its gravestones.
+    fn told(client: &mut ClientLink) -> Option<Vec<IVec3>> {
+        (client.receive().into_iter())
+            .rev()
+            .find_map(|message| match message {
+                ServerMessage::Graves(graves) => Some(graves),
+                _ => None,
+            })
+    }
+
+    /// Only the player who died is told, until anyone empties it.
+    #[test]
+    fn until_its_emptied() {
+        let mut app = app(None);
+        let (ada, mut adas) = known_player(&mut app, ADA, &carried());
+        let (bob, mut bobs) = known_player(&mut app, BOB, &[]);
+        assert_eq!(told(&mut adas), Some(vec![]));
+        assert_eq!(told(&mut bobs), Some(vec![]));
+        kill(&mut app, ada);
+        assert_eq!(told(&mut adas), Some(vec![GRAVE]));
+        assert_eq!(told(&mut bobs), None);
+        use_grave(&mut app, bob, GRAVE);
+        assert_eq!(get(&mut app, GRAVE), Some(BlockState::AIR));
+        assert_eq!(told(&mut adas), Some(vec![]));
+        assert_eq!(told(&mut bobs), None);
+    }
+
+    /// The planet remembers it with its chunk unloaded, and when it's
+    /// opened again, before the chunk's there.
+    #[test]
+    fn while_nobodys_near_and_when_the_worlds_opened_again() {
+        let folder = temp_folder("graves");
+        let mut world = app(Some(&folder));
+        let (ada, _client) = known_player(&mut world, ADA, &carried());
+        kill(&mut world, ada);
+        assert_eq!(world.world().resource::<Graves>().of(ADA), [GRAVE]);
+        // Ada leaves, and nobody's near.
+        world.world_mut().despawn(ada);
+        move_loader(&mut world, HOME + Vec3::X * 2000.0);
+        assert_eq!(get(&mut world, GRAVE), None, "unloaded");
+        assert_eq!(world.world().resource::<Graves>().of(ADA), [GRAVE]);
+        world.world_mut().write_message(AppExit::Success);
+        world.update();
+        drop(world);
+        let text = std::fs::read_to_string(planet_folder(&folder).join(GRAVES_FILE)).unwrap();
+        assert!(text.contains(&ADA.to_string()), "{text}");
+
+        let again = world_app(fixture().clone())
+            .plugins((BlockEntityPlugin, UseActionPlugin, StatsPlugin, GravePlugin))
+            .folder(Some(&folder))
+            .build();
+        assert_eq!(again.world().resource::<Graves>().of(ADA), [GRAVE]);
+    }
+
+    /// Whose it is is saved with the chunk it's in, and not before, so a
+    /// crash leaves both or neither: made, and then emptied.
+    #[test]
+    fn saved_with_its_chunk() {
+        let folder = temp_folder("graves-saved");
+        let mut app = app(Some(&folder));
+        // By itself only much later, however long the disk takes.
+        app.world_mut()
+            .resource_mut::<StreamingSettings>()
+            .autosave_seconds = 1000.0;
+        let file = planet_folder(&folder).join(GRAVES_FILE);
+        let listed = || std::fs::read_to_string(&file).is_ok_and(|t| t.contains(&ADA.to_string()));
+        let save = |app: &mut App| {
+            app.world_mut().resource_mut::<SaveNow>().ask(SaveNow::Now);
+            finish_saving(app);
+        };
+        let (ada, _client) = known_player(&mut app, ADA, &carried());
+        save(&mut app);
+        kill(&mut app, ada);
+        finish_saving(&mut app);
+        assert!(!listed(), "made, not saved");
+        save(&mut app);
+        assert!(listed(), "saved");
+
+        let (bob, _client) = known_player(&mut app, BOB, &[]);
+        use_grave(&mut app, bob, GRAVE);
+        assert_eq!(app.world().resource::<Graves>().of(ADA), []);
+        finish_saving(&mut app);
+        assert!(listed(), "emptied, not saved");
+        save(&mut app);
+        assert!(!listed(), "saved again");
+    }
+
+    /// One the file has that isn't in the world is forgotten as its chunk
+    /// loads.
+    #[test]
+    fn but_not_one_that_isnt_there() {
+        let folder = temp_folder("graves-gone");
+        let far = IVec3::new(100_000, 40, 0);
+        let text = format!(
+            "{{ format: 1, graves: [{{ at: {:?}, player: \"{ADA}\" }}, {{ at: {:?}, player: \"{ADA}\" }}] }}",
+            GRAVE.to_array(),
+            far.to_array(),
+        );
+        let planet = planet_folder(&folder);
+        std::fs::create_dir_all(&planet).unwrap();
+        std::fs::write(planet.join(GRAVES_FILE), text).unwrap();
+        let app = app(Some(&folder));
+        assert_eq!(app.world().resource::<Graves>().of(ADA), [far]);
     }
 }

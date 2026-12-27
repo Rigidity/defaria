@@ -1,15 +1,20 @@
 //! The inventory screen (E), and the item lists, search and mouse
 //! gestures it and other screens are built from.
 //!
+//! - [`carried`]: what the player carries, the right half of every menu.
 //! - [`crafting`]: crafting by hand, on the screen in survival.
+//! - [`recipe_details`]: what the picked recipe takes, and the buttons
+//!   that make it.
 //! - [`list`]: lists of items on screen, sorted ([`list::ItemList`]).
 //! - [`gesture`]: the mouse on lists and the hotbar.
 //! - [`search`]: search queries for item lists.
 //! - [`screen`]: the inventory screen.
 
+pub mod carried;
 pub mod crafting;
 pub mod gesture;
 pub mod list;
+pub mod recipe_details;
 pub mod screen;
 pub mod search;
 
@@ -24,7 +29,9 @@ impl Plugin for InventoryScreenPlugin {
             search::SearchPlugin,
             gesture::GesturePlugin,
             screen::ScreenPlugin,
+            carried::CarriedPlugin,
             crafting::CraftingPlugin,
+            recipe_details::RecipeDetailsPlugin,
         ));
     }
 }

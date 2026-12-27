@@ -5,10 +5,10 @@
 //! - **Dying:** a survival player who dies ([`PlayerDied`]) gets back
 //!   what their crafting queue took, then everything in their
 //!   [`Inventory`] (fluid containers' fluid and unique items' data with
-//!   it) goes into a gravestone: the first block with `grave`
+//!   it) goes into a gravestone: the block the planet's `grave` names
 //!   ([`Content::grave`]), put on the ground nearest where they died
 //!   ([`grave_spot`]). Creative players keep everything, as does anyone
-//!   whose mods have no gravestone, or who carried nothing.
+//!   on a planet that names none, or who carried nothing.
 //! - **Holding:** the gravestone's block entity has a [`GraveItems`]
 //!   part, saved with its chunk. A gravestone is made of nothing (its
 //!   item, if its mod gives it one, places an empty one, which goes the
@@ -16,7 +16,13 @@
 //! - **Taking back:** using it (right click, without Shift) puts as much
 //!   of what it holds in the user's inventory as their weight limit lets
 //!   in, anyone's, and the rest stays. Once it's empty, it's gone.
-//!   It can't be mined (`mining`), which would lose what it holds.
+//!   It can't be mined (a `grave` is `mineable: false`), which would lose
+//!   what it holds.
+//! - **Finding it:** the planet remembers whose each is ([`owners`]), and
+//!   the player's client marks theirs on the map and in the world until
+//!   it's gone.
+
+pub mod owners;
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
@@ -25,21 +31,25 @@ use crate::{
     crafting::{CraftingQueue, give_back},
     server::Connection,
     stats::{PlayerDied, StatSystems},
+    streaming::{BeforeChunkSave, SaveOnExit},
 };
 use defaria_core::{
     block_entity::{BlockEntityPart, Value},
     chat::{ChatKind, ChatLine},
-    content::{BlockState, Content, FULL_FLUID},
+    content::{BlockState, Content, FULL_FLUID, with_article},
     game_mode::GameMode,
+    identity::PlayerId,
     inventory::{
         Inventory,
         saved::{load_stack, save_stack},
     },
     net::ServerMessage,
     physics::Body,
+    save::WorldFiles,
     use_action::{UseAction, UseStep},
     world::Voxels,
 };
+use owners::Graves;
 
 /// How far above where a player died a gravestone looks for room, if
 /// they died inside blocks.
@@ -53,9 +63,15 @@ pub struct GravePlugin;
 impl Plugin for GravePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<NewGraves>()
+            .init_resource::<Graves>()
+            .init_resource::<WorldFiles>()
             .register_type::<GraveItems>()
             .register_block_entity_part::<GraveItems>()
             .add_observer(fill_grave)
+            .add_observer(owners::forget_emptied)
+            .add_observer(owners::check_remembered)
+            // After the world has opened (its folder is known).
+            .add_systems(PostStartup, owners::open_graves)
             .add_systems(
                 Update,
                 (
@@ -64,8 +80,12 @@ impl Plugin for GravePlugin {
                     // (and filled) this frame.
                     make_graves.after(StatSystems).before(BlockEntitySystems),
                     take_from_graves.in_set(UseStep::Screen),
+                    // An emptied one's goes with its block entity.
+                    owners::send_graves.after(BlockEntitySystems),
+                    owners::save_graves.after(BeforeChunkSave),
                 ),
-            );
+            )
+            .add_systems(SaveOnExit, owners::save_graves.after(BeforeChunkSave));
     }
 }
 
@@ -124,10 +144,11 @@ pub struct NewGraves(HashMap<IVec3, Inventory>);
 /// can be reached, rising out of it, up to [`MAX_SURFACE`]. `None` if
 /// there's no free voxel to be found.
 pub fn grave_spot(content: &Content, voxels: &Voxels, feet: IVec3) -> Option<IVec3> {
+    // Not where something no loaded mod defines is kept, which the
+    // gravestone would take the place of for good.
     let free = |pos: IVec3| {
-        voxels
-            .get(pos)
-            .is_some_and(|state| content.state(state).replaceable)
+        (voxels.get(pos)).is_some_and(|state| content.state(state).replaceable)
+            && voxels.kept(pos).is_none()
     };
     // A full voxel of it: a film, or a pool's top that isn't full, the
     // gravestone goes in, pushing it aside.
@@ -155,12 +176,18 @@ pub fn grave_spot(content: &Content, voxels: &Voxels, feet: IVec3) -> Option<IVe
         let below = pos - IVec3::Y;
         match voxels.get(below) {
             // Ground.
-            Some(state) if !content.state(state).replaceable || hurts(below) => return Some(pos),
+            Some(_) if !free(below) || hurts(below) => return Some(pos),
             Some(_) => pos = below,
             // The world below isn't loaded: no ground to be sure of.
             None => return Some(start),
         }
     }
+}
+
+/// What a gravestone's block is called in a sentence: its name in lower
+/// case.
+fn called(content: &Content, grave: BlockState) -> String {
+    content.state(grave).name.to_lowercase()
 }
 
 /// Puts a gravestone, holding what they carried, where each survival
@@ -170,12 +197,14 @@ fn make_graves(
     content: Res<Content>,
     mut voxels: Voxels,
     mut new_graves: ResMut<NewGraves>,
+    mut graves: ResMut<Graves>,
     mut players: Query<(
         &Body,
         &mut Inventory,
         Option<&mut CraftingQueue>,
         Option<&GameMode>,
         Option<&Name>,
+        Option<&PlayerId>,
         Option<&mut Connection>,
     )>,
 ) {
@@ -184,7 +213,7 @@ fn make_graves(
         return;
     };
     for &PlayerDied { player } in died.read() {
-        let Ok((body, mut inventory, queue, mode, name, connection)) = players.get_mut(player)
+        let Ok((body, mut inventory, queue, mode, name, id, connection)) = players.get_mut(player)
         else {
             continue;
         };
@@ -209,13 +238,19 @@ fn make_graves(
             continue;
         };
         info!("{name}'s gravestone is at {pos}");
+        if let Some(&id) = id {
+            graves.remember(pos, id);
+        }
         if let Some(mut connection) = connection {
             connection.send(ServerMessage::Chat(ChatLine {
                 kind: ChatKind::Notice,
                 from: None,
                 text: format!(
-                    "What you carried is in a gravestone at {} {} {}: use it to take it back",
-                    pos.x, pos.y, pos.z
+                    "What you carried is in {} at {} {} {}: use it to take it back",
+                    with_article(&called(&content, grave)),
+                    pos.x,
+                    pos.y,
+                    pos.z
                 ),
             }));
         }
@@ -257,12 +292,12 @@ fn take_from_graves(
         let Some(hit) = using.target.filter(|_| !using.sneak) else {
             continue;
         };
-        if !voxels
+        let Some(grave) = voxels
             .get(hit.block)
-            .is_some_and(|state| content.is_grave(state))
-        {
+            .filter(|&state| content.is_grave(state))
+        else {
             continue;
-        }
+        };
         // Used: nothing is placed against it.
         action.claim();
         let Some(mut items) = (index.get(hit.block)).and_then(|entity| graves.get_mut(entity).ok())
@@ -276,7 +311,10 @@ fn take_from_graves(
             connection.send(ServerMessage::Chat(ChatLine {
                 kind: ChatKind::Notice,
                 from: None,
-                text: format!("You can't carry the rest: {left} more in the gravestone"),
+                text: format!(
+                    "You can't carry the rest: {left} more in the {}",
+                    called(&content, grave)
+                ),
             }));
         }
     }

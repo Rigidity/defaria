@@ -13,7 +13,7 @@
   // sideways: within a chunk of its own, every way.
   loads_chunks: { radius: 1 },
   hardness: 2,
+  made_of: "iron",
   weight: 4,
   category: "tools",
-  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
 }

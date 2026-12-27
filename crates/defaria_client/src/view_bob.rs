@@ -20,7 +20,7 @@ use std::f64::consts::PI;
 
 use bevy::{math::DVec3, prelude::*};
 
-use crate::fly_camera::EyeView;
+use crate::{fly_camera::EyeView, settings::PlayerSettings};
 use defaria_core::{
     feel::{FEEL, ViewTuning, ease},
     physics::Body,
@@ -36,7 +36,8 @@ pub struct ViewBobPlugin;
 
 impl Plugin for ViewBobPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(give_the_player_a_bob)
+        app.init_resource::<PlayerSettings>()
+            .add_observer(give_the_player_a_bob)
             .add_systems(FixedUpdate, count_steps.after(PlayerMovement))
             .add_systems(
                 RunFixedMainLoop,
@@ -60,11 +61,11 @@ pub struct ViewBob {
 
 impl ViewBob {
     /// The sway, `fraction` of the way through the step after the last
-    /// one: where the eye view goes relative to the eyes.
-    pub fn sway(&self, fraction: f64) -> Transform {
+    /// one, `share` of it: where the eye view goes relative to the eyes.
+    pub fn sway(&self, fraction: f64, share: f64) -> Transform {
         let walked = self.previous_walked + (self.walked - self.previous_walked) * fraction;
         let amount = self.previous_amount + (self.amount - self.previous_amount) * fraction;
-        sway(walked, amount)
+        sway(walked, amount * share)
     }
 
     /// Stops the sway at once, for a player put somewhere new.
@@ -122,10 +123,12 @@ fn count_steps(time: Res<Time>, mut players: Query<(&Body, &mut ViewBob)>) {
     }
 }
 
-/// Sways each eye view by the player it's the eyes of (its nearest
+/// Sways each eye view, by as much as the player's `view_bob` setting says,
+/// by the player it's the eyes of (its nearest
 /// ancestor with a [`ViewBob`]), between the last two physics steps.
 fn sway_the_view(
     time: Res<Time<Fixed>>,
+    settings: Res<PlayerSettings>,
     players: Query<&ViewBob>,
     parents: Query<&ChildOf>,
     mut views: Query<(Entity, &mut Transform), With<EyeView>>,
@@ -136,7 +139,7 @@ fn sway_the_view(
             .iter_ancestors(view)
             .find_map(|ancestor| players.get(ancestor).ok())
         {
-            *transform = bob.sway(fraction);
+            *transform = bob.sway(fraction, settings.0.view_bob.into());
         }
     }
 }
@@ -225,7 +228,7 @@ mod tests {
             amount: 1.0,
             previous_amount: 0.5,
         };
-        assert_eq!(bob.sway(0.5), sway(0.3, 0.75));
+        assert_eq!(bob.sway(0.5, 1.0), sway(0.3, 0.75));
 
         let mut app = app(IVec3::new(8, 8, 8), STEP / 2, floor(4));
         app.add_plugins(ViewBobPlugin)
@@ -239,7 +242,7 @@ mod tests {
             run(&mut app, STEP.as_secs_f64() / 2.0);
             let bob = *app.world().get::<ViewBob>(player).unwrap();
             let drawn = *app.world().get::<Transform>(view).unwrap();
-            if drawn.translation.distance(bob.sway(0.5).translation) < 1e-6 {
+            if drawn.translation.distance(bob.sway(0.5, 1.0).translation) < 1e-6 {
                 halfway += 1;
             }
             assert_ne!(bob.walked, bob.previous_walked);
@@ -267,6 +270,13 @@ mod tests {
         assert!((bob.amount - MAX_AMOUNT).abs() < 1e-2, "{bob:?}");
         // About 4.6 blocks a second, after getting up to speed.
         assert!((1.5..2.6).contains(&bob.walked), "{bob:?}");
+        assert_ne!(sway(&app), Transform::IDENTITY);
+        // Not for a player who doesn't want it to.
+        app.world_mut().resource_mut::<PlayerSettings>().0.view_bob = 0.0;
+        run(&mut app, 0.1);
+        assert_eq!(sway(&app), Transform::IDENTITY);
+        app.world_mut().resource_mut::<PlayerSettings>().0.view_bob = 1.0;
+        run(&mut app, 0.1);
         assert_ne!(sway(&app), Transform::IDENTITY);
         // The eyes, which the player aims from, don't sway.
         let eyes = defaria_core::player::tests::eye(&app, player);

@@ -1,5 +1,6 @@
-// A sapling of any wood: on a random tick it grows into that wood's tree,
-// as the terrain grows them (`world.place_feature`, scripts/sapling.luau).
+// A sapling of any wood: after a while (`growth_time`) it grows into that
+// wood's tree, as the terrain grows them (`world.place_feature`,
+// scripts/sapling.luau).
 // Leaves drop one now and then. A wood needs a tree feature of its own
 // id (features/oak.json5 for oak) for its saplings to grow. Placeholder
 // look: the fern, in the wood's leaves.
@@ -11,6 +12,9 @@
   textures: { all: { texture: "sapling", materials: { wood: "{wood}" } } },
   hardness: 0.05,
   weight: 0.05,
+  // About how long it takes to grow, in seconds: a day and its night
+  // (planets/home.json5). Each takes up to a quarter more or less.
+  stats: { growth_time: 1440 },
   fluid_room: 1,
   // The tree's trunk takes its place.
   replaceable: true,

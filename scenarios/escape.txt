@@ -15,14 +15,21 @@ hold KeyE 1
 wait 8
 screenshot target/scenarios/escape/salvage.png
 wait 1
-cursor 395 173
+cursor 654 194
+wait 4
+hold MouseLeft 1
+wait 5
+screenshot target/scenarios/escape/recipe.png
+wait 1
+cursor 670 518
 wait 4
 hold MouseLeft 1
 wait 145
 quests
+screenshot target/scenarios/escape/crafted.png
 wait 1
 # Assign the completed tool and take it in hand.
-cursor 395 435
+cursor 325 268
 wait 4
 hold Digit2 1
 wait 4

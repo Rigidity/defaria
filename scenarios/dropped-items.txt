@@ -4,7 +4,8 @@
 # one), with the block behind, which left click would mine; right click
 # picks it up (`inspect DroppedItem` shows one fewer), rather than
 # placing the block in hand. One lying in a tuft is found through it.
-# Walking onto one leaves it lying.
+# Walking onto one leaves it lying: these players' rules have no `pickup`
+# (scenarios/collecting-items.txt has some that do).
 mods test-mods
 camera 8.5 47.56 12.5 0 -20
 settle

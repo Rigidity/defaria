@@ -11,6 +11,7 @@
   variants: [
     { when: { lit: "true" }, textures: { all: "green_lamp" }, light: [15, 14, 12] },
   ],
+  made_of: "iron",
   hardness: 4,
   weight: 1,
   category: "lighting",

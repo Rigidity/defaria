@@ -12,6 +12,19 @@ pub const ON_USE: &str = "on_use";
 pub const ON_PLACED: &str = "on_placed";
 /// A block was replaced by another (air, when broken).
 pub const ON_BROKEN: &str = "on_broken";
+/// A player's hit is about to land on a block: its own script's, then the
+/// item in hand's. What it returns is how much damage it does.
+pub const ON_HIT: &str = "on_hit";
+/// [`ON_HIT`] for any block (a main script's).
+pub const ON_BLOCK_HIT: &str = "on_block_hit";
+/// A player is about to fell a tree: its own script's. What it returns
+/// says what comes down, or that nothing does.
+pub const ON_FELL: &str = "on_fell";
+/// [`ON_FELL`] for any tree (a main script's).
+pub const ON_TREE_FELL: &str = "on_tree_fell";
+/// Where a tree's logs and leaves go: a form's that names a script. The
+/// one hook that runs apart from the rest (see [`super::shape`]).
+pub const ON_SHAPE: &str = "on_shape";
 /// The block on one face of a block changed.
 pub const ON_NEIGHBOUR_CHANGED: &str = "on_neighbour_changed";
 /// A block's random tick.
@@ -35,6 +48,16 @@ pub const ON_PLAYER_DIED: &str = "on_player_died";
 pub const ON_DAMAGE: &str = "on_damage";
 /// A player mined a block (a main script's).
 pub const ON_BLOCK_MINED: &str = "on_block_mined";
+/// A player placed a block (a main script's).
+pub const ON_BLOCK_PLACED: &str = "on_block_placed";
+/// A player made something by hand (a main script's).
+pub const ON_CRAFTED: &str = "on_crafted";
+/// A player's tool wore through (a main script's).
+pub const ON_TOOL_BROKE: &str = "on_tool_broke";
+/// A player ate something (a main script's).
+pub const ON_ITEM_EATEN: &str = "on_item_eaten";
+/// A player who died came back (a main script's).
+pub const ON_PLAYER_RESPAWNED: &str = "on_player_respawned";
 /// A player said something (a main script's): `false` drops it.
 pub const ON_CHAT: &str = "on_chat";
 /// A player finished a quest (a main script's).
@@ -51,6 +74,11 @@ pub const ALL: &[&str] = &[
     ON_USE,
     ON_PLACED,
     ON_BROKEN,
+    ON_HIT,
+    ON_BLOCK_HIT,
+    ON_FELL,
+    ON_TREE_FELL,
+    ON_SHAPE,
     ON_NEIGHBOUR_CHANGED,
     ON_RANDOM_TICK,
     ON_SCHEDULED,
@@ -65,8 +93,32 @@ pub const ALL: &[&str] = &[
     ON_CHAT,
     ON_QUEST_DONE,
     ON_CLUE_FOUND,
+    ON_BLOCK_PLACED,
+    ON_CRAFTED,
+    ON_TOOL_BROKE,
+    ON_ITEM_EATEN,
+    ON_PLAYER_RESPAWNED,
     ON_JOIN,
     ON_MESSAGE,
+];
+
+/// The mod-wide hooks, which only a mod's main script has.
+pub const MAIN: &[&str] = &[
+    ON_PLAYER_JOINED,
+    ON_PLAYER_LEFT,
+    ON_PLAYER_DIED,
+    ON_PLAYER_RESPAWNED,
+    ON_BLOCK_HIT,
+    ON_TREE_FELL,
+    ON_BLOCK_MINED,
+    ON_BLOCK_PLACED,
+    ON_CRAFTED,
+    ON_TOOL_BROKE,
+    ON_ITEM_EATEN,
+    ON_DAMAGE,
+    ON_CHAT,
+    ON_QUEST_DONE,
+    ON_CLUE_FOUND,
 ];
 
 /// Whether `name` is a hook the engine calls.
@@ -136,6 +188,9 @@ mod tests {
         for hook in ALL {
             assert!(is_hook(hook));
             assert!(hook.starts_with("on_"));
+        }
+        for hook in MAIN {
+            assert!(is_hook(hook), "{hook}");
         }
         assert!(!is_hook("on_used"));
         assert!(!is_hook("use"));

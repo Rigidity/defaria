@@ -14,12 +14,14 @@ cargo run                    # dev build: dynamic linking, asset hot reload, BRP
 cargo test                   # headless tests
 cargo shot                   # render 60 frames, save target/screenshot.png, exit
 cargo headless <script>      # no window: play a scripted scenario (see scenarios/)
-cargo play                   # optimized build without dev features
+cargo play                   # play the dev build (the same as cargo run)
+cargo play-optimized         # optimized build without dev features, for judging performance
 cargo dist                   # shipping build (fat LTO, stripped, panic=abort)
 ```
 
 The `dev` feature is on by default so every cargo command shares one compiled
-Bevy. Only `cargo play` and `cargo dist` turn it off. Never ship a dev build.
+Bevy. Only `cargo play-optimized` and `cargo dist` turn it off. Never ship a
+dev build.
 
 ### Build performance notes
 
@@ -27,7 +29,21 @@ Bevy. Only `cargo play` and `cargo dist` turn it off. Never ship a dev build.
   so debug builds run at near-release speed while edit-to-rebuild stays ~2s on an M3 Max.
 - macOS's default linker (ld-prime) is already as fast as lld/sold, so no linker override.
 - `tracing` max levels compile out `trace` logs in debug and everything below `warn` in release.
-- New git worktrees: `scripts/seed-worktree-target.sh` clones the main checkout's
-  `target/` with APFS copy-on-write, so the worktree doesn't rebuild Bevy from scratch.
+- To reuse Bevy in new worktrees on macOS or Linux, run
+  `scripts/seed-worktree-target.sh --save` after `cargo quick-test` and
+  `cargo clippy --all-targets`. Then run `scripts/seed-worktree-target.sh` in each
+  fresh worktree before its first build. T3 Code does it for you, and so does Nimis
+  on each computer where the project's setup script in Nimis is set to this (a
+  failing one would stop the thread from starting, hence the fallback):
+
+  ```sh
+  sh -c '[ ! -f scripts/seed-worktree-target.sh ] || sh scripts/seed-worktree-target.sh || echo "Could not reuse the saved Bevy build. The first build here will compile it."'
+  ```
+
+  Each worktree gets a private `target/` with just the dependencies. APFS and Linux
+  filesystems with reflinks can share disk blocks until a file changes.
+  Otherwise budget a full copy per worktree and temporary space for another
+  copy when updating the seed. Set `DEFARIA_TARGET_SEED` to move the cache
+  from `~/.cache/cargo-targets/defaria-seed` to the worktrees' filesystem.
 - Not enabled (nightly-only, optional): `-Zshare-generics=y`, `-Zthreads=0`, and the
   Cranelift backend (Bevy's docs warn it can crash Bevy apps on macOS).

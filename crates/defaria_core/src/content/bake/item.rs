@@ -8,17 +8,31 @@ use super::{
     Def, Defs,
     categories::category,
     fill::{fill_description, fill_name, in_state, template_props, title_case},
+    material::{check_amount, check_tool_kind, hex_color},
     mix::{Attributes, Numbers},
     property::{check_count, combinations, properties},
+    state::check_light,
     texture::Textures,
     when::{When, all_whens},
 };
 use crate::content::{
-    Block, BlockState, Content, FULL_FLUID, Food, Item, ItemStateInfo, Property, State,
-    TOOL_DURABILITY, TOOL_LEVEL, TOOL_SPEED, check_name, qualify,
-    schema::{Attribute, BlockDef, FluidContainerDef, ItemAction, ItemDef, TextureRef},
+    Block, BlockState, Content, FULL_FLUID, Food, Item, ItemBar, ItemStateInfo, Property, State,
+    TOOL_COOLING, TOOL_DAMAGE, TOOL_DURABILITY, TOOL_HEATING, TOOL_LEVEL, Tool, ToolHeating,
+    check_name,
+    heat::bake_look,
+    qualify,
+    schema::{
+        Attribute, BlockDef, FluidContainerDef, ItemAction, ItemBarDef, ItemDef, ItemToolDef,
+        TextureRef, ToolHeatDef,
+    },
+    sound::{ItemSounds, item_sounds},
     stat::bake_food,
 };
+
+/// The least and most seconds between a tool's hits: quicker than a few
+/// frames, some would be lost.
+const MIN_INTERVAL: f32 = 0.05;
+const MAX_INTERVAL: f32 = 5.0;
 
 /// Gives each block an item, unless it opts out, then adds the item files.
 /// An item file with a block's id changes that block's item.
@@ -154,6 +168,9 @@ fn block_item(
     }
     let unique = file.and_then(|file| file.def.unique).unwrap_or(false);
     let data = item_data(unique, file.and_then(|file| file.def.data.clone()))?;
+    let bar = (file.and_then(|file| file.def.bar.as_ref()))
+        .map(|bar| item_bar(bar, &data))
+        .transpose()?;
     let script = file
         .and_then(|file| Some((file.def.script.as_ref()?, &file.namespace)))
         .map(|(script, namespace)| qualify(script, namespace))
@@ -165,6 +182,13 @@ fn block_item(
         .and_then(|file| Some((file.def.food.as_ref()?, &file.namespace)))
         .map(|(food, namespace)| bake_food(food, namespace, content))
         .transpose()?;
+    let sounds = file
+        .map(|file| {
+            let sounds = &file.def.sounds;
+            item_sounds(sounds, food.as_ref(), None, false, &file.namespace, content)
+        })
+        .transpose()?
+        .unwrap_or_default();
     let file_tags = file.map_or(&[][..], |file| &file.def.tags[..]);
     let tags = item_tags(block_def.def.tags.iter().chain(file_tags))?;
     push_item(
@@ -172,12 +196,20 @@ fn block_item(
         properties,
         unique,
         data,
+        bar,
         action,
         category,
         script,
         fluid_capacity,
+        file.and_then(|file| file.def.light)
+            .map(check_light)
+            .transpose()?,
+        file.is_some_and(|file| file.def.flip_in_hand),
+        file.and_then(|file| file.def.upright_in_hand)
+            .unwrap_or(true),
         food,
         None,
+        sounds,
         tags,
         states,
         content,
@@ -217,13 +249,15 @@ fn standalone_item(
         None,
         content,
     )
-    // A tool's speed, level and durability are worked out as stats, but written in
+    // A tool's damage, level and durability are worked out as stats, but written in
     // `tool`.
     .map_err(|error| {
         error
-            .replace(&format!("stats.{TOOL_SPEED}"), "tool.speed")
+            .replace(&format!("stats.{TOOL_DAMAGE}"), "tool.damage")
             .replace(&format!("stats.{TOOL_LEVEL}"), "tool.level")
             .replace(&format!("stats.{TOOL_DURABILITY}"), "tool.durability")
+            .replace(&format!("stats.{TOOL_HEATING}"), "tool.heat.heating")
+            .replace(&format!("stats.{TOOL_COOLING}"), "tool.heat.cooling")
     })?;
     let item = content.items.len();
     let mut states = Vec::with_capacity(count);
@@ -274,39 +308,59 @@ fn standalone_item(
     }
     if item_def.tool.is_some()
         && let Some(state) = (states.iter()).find(|state| {
-            let speed = state.stats.get(TOOL_SPEED).copied().unwrap_or(0.0);
-            !(speed.is_finite() && speed > 0.0)
+            let damage = state.stats.get(TOOL_DAMAGE).copied().unwrap_or(0.0);
+            !(damage.is_finite() && damage > 0.0)
         })
     {
         return Err(in_state(
             &state.values,
             format!(
-                "`tool.speed` must be more than 0, not {}",
-                state.stats[TOOL_SPEED]
+                "`tool.damage` must be more than 0, not {}",
+                state.stats[TOOL_DAMAGE]
             ),
         ));
     }
     let unique = item_def.unique.unwrap_or(false);
     let data = item_data(unique, item_def.data.clone())?;
+    let bar = (item_def.bar.as_ref())
+        .map(|bar| item_bar(bar, &data))
+        .transpose()?;
     let script = item_def
         .script
         .as_ref()
         .map(|script| qualify(script, &def.namespace))
         .transpose()
         .map_err(|error| format!("`script`: {error}"))?;
+    let food = (item_def.food.as_ref())
+        .map(|food| bake_food(food, &def.namespace, content))
+        .transpose()?;
+    let tool = (item_def.tool.as_ref())
+        .map(|tool| bake_tool(tool, &def.namespace, content))
+        .transpose()?;
+    let sounds = item_sounds(
+        &item_def.sounds,
+        food.as_ref(),
+        tool.as_ref(),
+        (item_def.tool.as_ref()).is_some_and(|tool| tool.durability.is_some()),
+        &def.namespace,
+        content,
+    )?;
     push_item(
         &def.id,
         properties,
         unique,
         data,
+        bar,
         item_def.action,
         category,
         script,
         fluid_capacity(item_def.fluid_container)?,
-        (item_def.food.as_ref())
-            .map(|food| bake_food(food, &def.namespace, content))
-            .transpose()?,
-        item_def.tool.as_ref().map(|tool| tool.kind.clone()),
+        item_def.light.map(check_light).transpose()?,
+        item_def.flip_in_hand,
+        item_def.upright_in_hand.unwrap_or(item_def.block.is_some()),
+        food,
+        tool,
+        sounds,
         item_tags(&item_def.tags)?,
         states,
         content,
@@ -401,21 +455,26 @@ fn item_tags<'a>(tags: impl IntoIterator<Item = &'a String>) -> Result<Vec<Strin
     Ok(out)
 }
 
-/// An item's stats, with a tool's speed and level among them
-/// ([`TOOL_SPEED`], [`TOOL_LEVEL`]), so they're worked out per state as
+/// An item's stats, with a tool's damage and level among them
+/// ([`TOOL_DAMAGE`], [`TOOL_LEVEL`]), so they're worked out per state as
 /// stats are.
 fn tool_stats(def: &ItemDef) -> Result<BTreeMap<String, Attribute>, String> {
     let mut stats = def.stats.clone();
     let Some(tool) = &def.tool else {
         return Ok(stats);
     };
-    check_name(&tool.kind).map_err(|error| format!("`tool.kind` {error}"))?;
-    for name in [TOOL_SPEED, TOOL_LEVEL, TOOL_DURABILITY] {
+    for name in [
+        TOOL_DAMAGE,
+        TOOL_LEVEL,
+        TOOL_DURABILITY,
+        TOOL_HEATING,
+        TOOL_COOLING,
+    ] {
         if stats.contains_key(name) {
             return Err(format!("`stats.{name}` is the tool's: set it in `tool`"));
         }
     }
-    stats.insert(TOOL_SPEED.into(), tool.speed.clone());
+    stats.insert(TOOL_DAMAGE.into(), tool.damage.clone());
     stats.insert(
         TOOL_LEVEL.into(),
         tool.level.clone().unwrap_or(Attribute::Fixed(0.0)),
@@ -426,7 +485,69 @@ fn tool_stats(def: &ItemDef) -> Result<BTreeMap<String, Attribute>, String> {
         }
         stats.insert(TOOL_DURABILITY.into(), durability.clone());
     }
+    if let Some(heat) = &tool.heat {
+        stats.insert(TOOL_HEATING.into(), heat.heating.clone());
+        stats.insert(TOOL_COOLING.into(), heat.cooling.clone());
+    }
     Ok(stats)
+}
+
+/// Checks the seconds between hits that `field` gives.
+pub(in crate::content) fn check_interval(field: &str, interval: f32) -> Result<(), String> {
+    if (MIN_INTERVAL..=MAX_INTERVAL).contains(&interval) {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{field}` must be {MIN_INTERVAL} to {MAX_INTERVAL} seconds, not {interval}"
+        ))
+    }
+}
+
+/// A tool's kinds, interval and wear, checked.
+fn bake_tool(def: &ItemToolDef, namespace: &str, content: &Content) -> Result<Tool, String> {
+    let kinds = def.kind.values().to_vec();
+    if kinds.is_empty() {
+        return Err("`tool.kind` lists no kinds".into());
+    }
+    for kind in &kinds {
+        check_tool_kind("tool.kind", kind)?;
+    }
+    if let Some(interval) = def.interval {
+        check_interval("tool.interval", interval)?;
+    }
+    check_amount("tool.wear", def.wear)?;
+    let heat = (def.heat.as_ref())
+        .map(|heat| bake_heat(heat, namespace, content))
+        .transpose()?;
+    Ok(Tool {
+        kinds,
+        interval: def.interval,
+        wear: def.wear,
+        steady: def.steady,
+        heat,
+    })
+}
+
+/// How a tool that heats up works hot and looks, checked.
+fn bake_heat(def: &ToolHeatDef, namespace: &str, content: &Content) -> Result<ToolHeating, String> {
+    for (field, value, range) in [
+        ("hot", def.hot, 0.0..=1.0),
+        ("speed", def.speed, 1.0..=10.0),
+        ("vent", def.vent, 0.1..=60.0),
+    ] {
+        if !range.contains(&value) {
+            let (least, most) = range.into_inner();
+            return Err(format!(
+                "`tool.heat.{field}` of {value}: it's {least} to {most}"
+            ));
+        }
+    }
+    Ok(ToolHeating {
+        hot: def.hot,
+        speed: def.speed,
+        vent: def.vent,
+        look: bake_look(&def.look, &def.words, namespace, content)?,
+    })
 }
 
 /// A unique item's starting data; any other item may not have any.
@@ -442,17 +563,48 @@ fn item_data(
     }
 }
 
+/// Bakes an item's `bar`, for a number its copies start with in `data`.
+fn item_bar(
+    def: &ItemBarDef,
+    data: &std::collections::BTreeMap<String, crate::block_entity::Value>,
+) -> Result<ItemBar, String> {
+    let name = &def.data;
+    match data.get(name) {
+        Some(value) if value.as_number().is_some() => {}
+        Some(_) => return Err(format!("`bar.data`: `{name}` in `data` isn't a number")),
+        None => {
+            return Err(format!(
+                "`bar.data`: there's no `{name}` in the item's `data`"
+            ));
+        }
+    }
+    if !(def.max.is_finite() && def.max > 0.0) {
+        return Err(format!("`bar.max` must be more than 0, not {}", def.max));
+    }
+    Ok(ItemBar {
+        data: name.clone(),
+        name: def.name.clone().unwrap_or_else(|| title_case(name)),
+        max: def.max,
+        color: hex_color("bar.color", &def.color)?,
+    })
+}
+
 fn push_item(
     id: &str,
     properties: Vec<Property>,
     unique: bool,
     data: std::collections::BTreeMap<String, crate::block_entity::Value>,
+    bar: Option<ItemBar>,
     action: Option<ItemAction>,
     category: Option<usize>,
     script: Option<String>,
     fluid_capacity: Option<u64>,
+    light: Option<[u8; 3]>,
+    flip_in_hand: bool,
+    upright_in_hand: bool,
     food: Option<Food>,
-    tool: Option<String>,
+    tool: Option<Tool>,
+    sounds: ItemSounds,
     tags: Vec<String>,
     states: Vec<ItemStateInfo>,
     content: &mut Content,
@@ -465,12 +617,17 @@ fn push_item(
         state_count: states.len() as u32,
         unique,
         data,
+        bar,
         category,
         action,
         script,
         fluid_capacity,
+        light,
+        flip_in_hand,
+        upright_in_hand,
         food,
         tool,
+        sounds,
         tags,
         // Filled once recipes are baked (`teaches`).
         teaches: Vec::new(),

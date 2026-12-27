@@ -10,7 +10,8 @@ pub mod exchange;
 mod parts;
 
 pub use parts::{
-    Burning, EnergyBuffer, MachineActive, SLOT_SIZE, SlotGroup, Slots, Tank, Tanks, slot_size,
+    Burning, EnergyBuffer, MAX_STATUS, MachineActive, MachineStatus, PausedFire, SLOT_SIZE,
+    SlotGroup, Slots, Tank, Tanks,
 };
 
 /// Whether `machine` has a screen: slots, tanks or recipes. Its energy

@@ -1,14 +1,14 @@
 //! Eating: an item with `food` (`content::Food`) in hand, used (right
 //! click, [`UseStep::Food`]) by a survival player who could do with what
 //! it feeds, starts being eaten ([`Eating`]). Held for the food's time,
-//! one is eaten: taken from the inventory, and each stat it feeds comes
-//! back by its amount. Letting go, putting it out of hand, dying or
-//! going creative stops it, and nothing is eaten. Another one takes
-//! another click.
+//! one is eaten: taken from the inventory, each stat it feeds comes back
+//! by its amount, and the player is left with what it `leaves`. Letting
+//! go, putting it out of hand, dying or going creative stops it, and
+//! nothing is eaten. Another one takes another click.
 
 use bevy::prelude::*;
 
-use crate::stats::Dead;
+use crate::{crafting::give_back, stats::Dead};
 use defaria_core::{
     content::{Content, Food, GameSound, ItemState},
     effect::SoundAt,
@@ -29,10 +29,15 @@ impl Plugin for FoodPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Eating>()
             .add_message::<SoundAt>()
+            .add_message::<Eaten>()
             .add_systems(Update, start_eating.in_set(UseStep::Food))
-            .add_systems(Update, eat.after(UseSystems));
+            .add_systems(Update, eat.in_set(EatSystems).after(UseSystems));
     }
 }
+
+/// Where food being eaten goes down.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EatSystems;
 
 /// A player eating, and how long it has.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
@@ -42,6 +47,13 @@ pub struct Eating {
     pub item: ItemState,
     /// Seconds it's been eaten for.
     pub elapsed: f32,
+}
+
+/// A player ate one of `item`.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Eaten {
+    pub player: Entity,
+    pub item: ItemState,
 }
 
 /// Whether eating `food` would bring back any of `stats`: some stat it
@@ -98,6 +110,7 @@ fn eat(
     time: Res<Time>,
     content: Res<Content>,
     mut sounds: MessageWriter<SoundAt>,
+    mut eaten: MessageWriter<Eaten>,
     mut players: Query<(
         Entity,
         Option<&Body>,
@@ -130,16 +143,22 @@ fn eat(
         commands.entity(entity).remove::<Eating>();
         if inventory.remove(eating.item, 1) {
             if let Some(body) = body {
-                sounds.write(SoundAt {
-                    at: body.position.as_vec3() + Vec3::Y * MOUTH,
-                    sound: GameSound::Eat,
-                });
+                let at = body.position.as_vec3() + Vec3::Y * MOUTH;
+                sounds.write_batch(SoundAt::item(&content, eating.item, GameSound::Eat, at));
             }
             for (id, amount) in &food.feeds {
                 if let Some(stat) = stats.get_mut(id) {
                     stat.change(*amount);
                 }
             }
+            // Whatever the weight limit: it was part of what they carried.
+            if let Some(leaves) = food.leaves {
+                give_back(&content, &mut inventory, &vec![(leaves, 1)]);
+            }
+            eaten.write(Eaten {
+                player: entity,
+                item: eating.item,
+            });
         }
     }
 }
@@ -198,6 +217,7 @@ mod tests {
             eyes: Transform::default(),
             target: None::<Hit>,
             sneak,
+            on_item: false,
         };
         let mut entity = app.world_mut().entity_mut(player);
         entity.insert((UseAction(Some(using)), HoldingUse(true)));
@@ -222,12 +242,20 @@ mod tests {
         }
     }
 
+    /// Every [`Eaten`] so far.
+    #[derive(Resource, Default)]
+    struct Heard(Vec<Eaten>);
+
     /// Held for its time (the fixture's ration: 1.5 seconds), one is eaten
-    /// and feeds hunger (30), kept within its most; then it takes another
-    /// click.
+    /// and feeds hunger (30), kept within its most, and is heard of; then
+    /// it takes another click.
     #[test]
     fn holding_eats_one() {
         let (mut app, player, ration) = app(50.0);
+        let hear = |mut eaten: MessageReader<Eaten>, mut heard: ResMut<Heard>| {
+            heard.0.extend(eaten.read());
+        };
+        app.init_resource::<Heard>().add_systems(Last, hear);
         click(&mut app, player, false);
         app.update();
         assert!(
@@ -254,6 +282,49 @@ mod tests {
             (hunger(&app, player), rations(&app, player, ration)),
             (100.0, 3)
         );
+        let item = ration;
+        assert_eq!(
+            app.world().resource::<Heard>().0,
+            [Eaten { player, item }; 2]
+        );
+    }
+
+    /// Eating a food that `leaves` something gives it, whatever the weight
+    /// limit, with the food's own sound rather than every food's.
+    #[test]
+    fn eating_leaves_whats_left_and_sounds_like_itself() {
+        let (mut app, player, _) = app(50.0);
+        let content = fixture();
+        let skewer = content.default_item("fixture:skewer").unwrap();
+        let stick = content.default_item("fixture:stick").unwrap();
+        #[derive(Resource, Default)]
+        struct Sounds(Vec<u32>);
+        let hear = |mut sounds: MessageReader<SoundAt>, mut heard: ResMut<Sounds>| {
+            heard.0.extend(sounds.read().map(|sound| sound.sound));
+        };
+        app.init_resource::<Sounds>().add_systems(Last, hear);
+        let mut entity = app.world_mut().entity_mut(player);
+        entity.insert(Body::new(
+            bevy::math::DVec3::ZERO,
+            bevy::math::DVec3::ONE,
+            0.0,
+        ));
+        let mut inventory = entity.get_mut::<Inventory>().unwrap();
+        assert!(inventory.add(content, ItemStack::new(skewer, 2)).is_none());
+        // Not even room for what it weighs now.
+        inventory.max_weight = Some(0.0);
+        (entity.get_mut::<Hotbar>().unwrap()).assign(0, Some(skewer));
+        for left in [1, 0] {
+            click(&mut app, player, false);
+            run(&mut app, 0.7);
+            let inventory = app.world().get::<Inventory>(player).unwrap();
+            assert_eq!(inventory.count(skewer), left);
+            assert_eq!(inventory.count(stick), 2 - left);
+            assert_eq!(inventory.max_weight, Some(0.0));
+        }
+        let wood = content.sound("fixture:wood").unwrap();
+        assert_ne!(content.game_sound(GameSound::Eat), Some(wood));
+        assert_eq!(app.world().resource::<Sounds>().0, [wood; 2]);
     }
 
     /// Letting go, or changing what's in hand, stops it, and nothing is

@@ -8,11 +8,12 @@
 //! broken, placed and each blow of mining) and for footsteps: every
 //! player drawn (the local one and other players' replicas) steps every
 //! [`STRIDE`] blocks it walks on the ground, sounding like the block
-//! under its feet. And the engine's own events: those the server says
-//! were heard somewhere (`defaria_core::effect::SoundAt`: an item picked
-//! up or thrown, eating, a tool breaking), and a button clicked, which
-//! plays where the player is, not from a place. Each plays the sound
-//! whose `plays` names it, if any.
+//! under its feet. And those the server says were heard somewhere
+//! (`defaria_core::effect::SoundAt`): the engine's own events (an item
+//! picked up or thrown, eating, a tool breaking) and what mods' scripts
+//! play. A button clicked, another of the engine's events, plays where the
+//! player is, not from a place. An event plays the sound whose `plays`
+//! names it, if any.
 //!
 //! Every sound file loads as the content does, and plays only once it's
 //! been checked to decode ([`decodes`]): Bevy's decoder panics on a file
@@ -38,8 +39,13 @@ use bevy::{
 use std::collections::BTreeMap;
 
 use crate::{
-    fly_camera::FlyCamera, net::FromServer, particles::Dice, replication::Replica,
-    session::GameState, settings::PlayerSettings, ui::UiButton,
+    fly_camera::FlyCamera,
+    net::FromServer,
+    particles::Dice,
+    replication::Replica,
+    session::GameState,
+    settings::PlayerSettings,
+    ui::{UiButton, toggle::UiToggle},
 };
 use defaria_core::{
     content::{BlockSound, BlockState, Content, GameSound},
@@ -52,6 +58,9 @@ use defaria_core::{
 
 /// How far a player walks between footsteps, in blocks.
 pub const STRIDE: f32 = 1.8;
+/// The least time between the sounds of hits on one block, in seconds: a
+/// drill's come quicker than they can be told apart.
+pub const HIT_GAP: f32 = 0.12;
 /// Farther than this in one frame is a jump to somewhere else, not a
 /// walk: no footstep.
 const TELEPORT: f32 = 4.0;
@@ -81,11 +90,7 @@ impl Plugin for SoundPlugin {
             .add_systems(
                 Update,
                 (
-                    (
-                        sounds_of_block_effects,
-                        game_sounds_from_the_server,
-                        footsteps,
-                    ),
+                    (sounds_of_block_effects, sounds_from_the_server, footsteps),
                     // Only with Bevy's audio (not headless, nor in tests).
                     (
                         load_sound_files.run_if(resource_changed::<Content>),
@@ -233,22 +238,39 @@ fn stride_other_players(add: On<Add<Replica>>, replicas: Query<&Replica>, mut co
     }
 }
 
-/// The sound of what the server shows happening to a block.
+/// The sound of what the server shows happening to a block: each hit's no
+/// closer to the last on it than [`HIT_GAP`].
 fn sounds_of_block_effects(
     mut messages: MessageReader<FromServer>,
     content: Res<Content>,
+    time: Res<Time>,
+    mut hits: Local<HashMap<IVec3, f32>>,
     mut sounds: MessageWriter<PlaySound>,
 ) {
     for FromServer(message) in messages.read() {
         let ServerMessage::BlockEffect(effect) = message else {
             continue;
         };
+        if let BlockEffectKind::Hit | BlockEffectKind::Blocked = effect.kind {
+            let now = time.elapsed_secs();
+            hits.retain(|_, last| (0.0..HIT_GAP).contains(&(now - *last)));
+            if hits.contains_key(&effect.pos) {
+                continue;
+            }
+            hits.insert(effect.pos, now);
+        }
         let event = match effect.kind {
             BlockEffectKind::Broken => BlockSound::Break,
             BlockEffectKind::Placed => BlockSound::Place,
             BlockEffectKind::Hit => BlockSound::Hit,
+            BlockEffectKind::Blocked => BlockSound::Hit,
         };
-        if let Some(sound) = block_sound(&content, effect.state, event) {
+        // What can't be damaged sounds the same whatever it is, if a sound
+        // `plays` for it.
+        let blocked = (effect.kind == BlockEffectKind::Blocked)
+            .then(|| content.game_sound(GameSound::Blocked))
+            .flatten();
+        if let Some(sound) = blocked.or_else(|| block_sound(&content, effect.state, event)) {
             sounds.write(PlaySound {
                 sound,
                 at: Some(effect.pos.as_vec3() + Vec3::splat(0.5)),
@@ -257,28 +279,24 @@ fn sounds_of_block_effects(
     }
 }
 
-/// The sound of what the server says was heard somewhere (an item
-/// picked up, a tool breaking): the sound that `plays` it, if any.
-fn game_sounds_from_the_server(
+/// The sounds the server says were heard somewhere (an item picked up,
+/// a script's).
+fn sounds_from_the_server(
     mut messages: MessageReader<FromServer>,
-    content: Res<Content>,
     mut sounds: MessageWriter<PlaySound>,
 ) {
     for FromServer(message) in messages.read() {
-        let ServerMessage::Sound(heard) = message else {
-            continue;
-        };
-        if let Some(sound) = content.game_sound(heard.sound) {
+        if let ServerMessage::Sound(heard) = message {
             sounds.write(PlaySound {
-                sound,
+                sound: heard.sound,
                 at: Some(heard.at),
             });
         }
     }
 }
 
-/// Every button clicks ([`click`]) when it's clicked.
-fn hear_buttons(add: On<Add<UiButton>>, mut commands: Commands) {
+/// Every button and toggle clicks ([`click`]) when it's clicked.
+fn hear_buttons(add: On<Add<(UiButton, UiToggle)>>, mut commands: Commands) {
     commands.entity(add.entity).observe(click);
 }
 

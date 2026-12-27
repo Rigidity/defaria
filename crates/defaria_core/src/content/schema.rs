@@ -146,6 +146,28 @@ pub struct MaterialDef {
     /// What blocks of it sound like, where a block names none of its own.
     #[serde(default)]
     pub sounds: Option<BlockSoundsDef>,
+    /// The particles that come off blocks of it, where a block names none
+    /// of its own.
+    #[serde(default)]
+    pub particles: BlockParticlesDef,
+    /// The tool that works it, which blocks made mostly of it need to be
+    /// mined. Left out, they break by hand.
+    #[serde(default)]
+    pub tool: Option<MaterialToolDef>,
+}
+
+/// A material's `tool`, what mines the blocks made of it, or a drop's,
+/// what it takes to get it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MaterialToolDef {
+    /// A kind of tool, as items name theirs: `pickaxe`, `axe`, ...
+    pub kind: String,
+    /// The least level of tool that works it: a lower one does it no
+    /// damage. Apart from its hardness, which is how much work it takes.
+    /// Default 0: any tool of the kind.
+    #[serde(default)]
+    pub level: f32,
 }
 
 /// `sounds/<name>.json5`: a sound effect, one of its `files` picked at
@@ -165,8 +187,9 @@ pub struct SoundDef {
     /// plays it from 10% lower to 10% higher. 0 to 0.5.
     #[serde(default = "default_pitch")]
     pub pitch: f32,
-    /// What the engine plays it for, besides the blocks and materials
-    /// that name it: clicking a button, picking an item up, and so on.
+    /// What the engine plays it for, besides the blocks, materials and
+    /// items that name it: clicking a button, picking an item up, and so
+    /// on.
     /// If two sounds play for one, the later mod's does.
     #[serde(default)]
     pub plays: Vec<GameSound>,
@@ -199,6 +222,10 @@ pub enum GameSound {
     Eat,
     /// A tool wearing out and breaking in a player's hand.
     ToolBreak,
+    /// A player hitting a block that what's in their hand can't damage.
+    Blocked,
+    /// A tool overheating in a player's hand.
+    Overheat,
 }
 
 fn full_volume() -> f32 {
@@ -225,7 +252,7 @@ pub struct BlockSoundsDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "sounds"))]
     pub place: Option<String>,
-    /// Each blow while it's being mined.
+    /// Each hit that damages it.
     #[serde(default)]
     #[schemars(extend("x-ref" = "sounds"))]
     pub hit: Option<String>,
@@ -233,6 +260,63 @@ pub struct BlockSoundsDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "sounds"))]
     pub step: Option<String>,
+}
+
+/// The particle effects (`particles/`) that come off a block. Each left
+/// out is bits coloured by its texture.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BlockParticlesDef {
+    /// When it's broken, from its middle.
+    #[serde(default, rename = "break")]
+    #[schemars(extend("x-ref" = "particles"))]
+    pub broken: Option<String>,
+    /// Each hit that damages it, off the face that's hit.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "particles"))]
+    pub hit: Option<String>,
+}
+
+/// Particles that come off a block for as long as it's there: a chimney's
+/// smoke.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GivesOffDef {
+    /// The particle effect (`particles/`).
+    #[schemars(extend("x-ref" = "particles"))]
+    pub particles: String,
+    /// Seconds between one burst of it and the next, 0.05 to 60.
+    pub every: f32,
+    /// Where it comes off, in blocks from the block's low corner, as in a
+    /// model, each -1 to 2. It turns with the block's `rotate`. Default
+    /// the middle.
+    #[serde(default = "middle")]
+    pub at: [f32; 3],
+}
+
+fn middle() -> [f32; 3] {
+    [0.5; 3]
+}
+
+/// What an item sounds like, instead of what plays for every item (a
+/// sound's `plays`).
+#[derive(Deserialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ItemSoundsDef {
+    /// When one is eaten, for `food`. Default the sound that plays `eat`.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub eat: Option<String>,
+    /// When it wears out and breaks, for a `tool` with `durability`.
+    /// Default the sound that plays `tool_break`.
+    #[serde(default, rename = "break")]
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub broken: Option<String>,
+    /// When it overheats, for a `tool` with `heat`. Default the sound that
+    /// plays `overheat`.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub overheat: Option<String>,
 }
 
 /// `textures/<name>.json5`.
@@ -356,12 +440,19 @@ pub struct PropertySpec {
     #[serde(default)]
     #[schemars(extend("x-ref" = "materials"))]
     pub materials: Option<OneOrMany>,
+    /// Fluids, each a fluid (a block with `fluid`) or `#tag` for every fluid
+    /// with that tag (that has a material of the same id, to color it by),
+    /// in order of id: for a machine's `gauge` to show what its tank
+    /// holds. Only for blocks, and never part of the item.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub fluids: Option<OneOrMany>,
     /// Adds the value `none` before the materials.
     #[serde(default)]
     pub optional: bool,
     /// The value the block or item has unless something sets it: one of
-    /// `values`, or a material (or `none`). Left out, it's the first value,
-    /// or `none` for an optional material.
+    /// `values`, a material (or `none`) or a fluid. Left out, it's the
+    /// first value, or `none` for an optional material.
     #[serde(default)]
     pub default: Option<String>,
     /// Whether the property is part of the block's item, so each of its
@@ -456,8 +547,8 @@ pub enum PlaceFrom {
 }
 
 /// What a variant's `when` asks of one property: a value, any of several,
-/// or none of them. A value may be `#tag`, matching every material with
-/// that tag.
+/// or none of them. A value may be `#tag`, matching every material (or
+/// fluid) with that tag.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Condition {
     Is(OneOrMany),
@@ -567,6 +658,12 @@ pub struct BlockDef {
     /// The light the block gives off: red, green and blue levels, 0 to 15.
     #[serde(default)]
     pub light: Option<[u8; 3]>,
+    /// Which of its faces glow, by their texture slot, and how brightly
+    /// each is drawn at least, however dark it is: a light level, 0 to 15.
+    /// The others are lit as any block's are. Left out, a block that gives
+    /// off light is drawn fully lit all over.
+    #[serde(default)]
+    pub glows: Option<BTreeMap<String, u8>>,
     /// How many levels light loses passing into the block, on top of the
     /// level per block it always loses: 0 to 15. Left out, 0.
     #[serde(default)]
@@ -638,12 +735,25 @@ pub struct BlockDef {
     /// where it is, so its chunks load when the world starts.
     #[serde(default)]
     pub loads_chunks: Option<LoadsChunksDef>,
-    /// It's a gravestone: where a survival player dies, the first block
-    /// (in load order) with `grave` is put, holding everything they
-    /// carried, until someone takes it all back. It has a block entity,
-    /// which keeps the items.
+    /// It's a gravestone: a planet that names it in its `grave` puts one
+    /// where a survival player dies, holding everything they carried,
+    /// until someone takes it all back. It has a block entity, which keeps
+    /// the items, and must be `mineable: false`, as mining it would lose
+    /// them.
     #[serde(default)]
     pub grave: bool,
+    /// Whether players can mine it. False for one nobody can, whatever's in
+    /// their hand, in creative too: only a script, a server command or the
+    /// block itself takes it away. Default true.
+    #[serde(default = "default_true")]
+    pub mineable: bool,
+    /// How much of a fall's damage landing on it does: 0 for one that
+    /// breaks any fall, 0.5 for half, 2 for twice. Landing on several, the
+    /// softest counts. It's for blocks to stand on: one with no collision,
+    /// or a fluid, does nothing (a fluid breaks falls as the player's
+    /// `fall.fluid` says). Default 1.
+    #[serde(default = "default_one")]
+    pub fall_damage: f32,
     /// Using it (right click, without Shift) makes it the player's respawn
     /// point: they come back on top of it when they die, while it stands.
     /// A bed.
@@ -666,20 +776,41 @@ pub struct BlockDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "blocks"))]
     pub support: Option<SupportsDef>,
+    /// Whether it leaves what it `drops` lying where it was when it breaks
+    /// for losing its `support`. Default false: it's lost, unless a player
+    /// mined what it rested on and could carry it.
+    #[serde(default)]
+    pub drops_unsupported: bool,
     /// What breaking it gives: items, each by chance and in the states a
     /// `when` matches. Left out, its own item; `[]`, nothing.
     #[serde(default)]
     pub drops: Option<Vec<DropDef>>,
-    /// The kind of tool that suits it (an item's `tool.kind`), which mines
-    /// it faster; with a `level`, it needs one of that level or more, and
-    /// without, it's slow to mine and gives nothing.
+    /// The material it counts as made of: whose tool mines it, and whose
+    /// sounds it makes where it names none. Left out, the one that counts
+    /// most in its `hardness`; a block whose hardness is a number needs this
+    /// to have one. `{property}` is that property's material, and `#tag` any
+    /// of those with the tag, which must all need the same kind of tool.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "materials"))]
+    pub made_of: Option<String>,
+    /// The tool it needs, over what its material says: only one of its
+    /// `kind` and at least its `level` does it any damage. Left out, its
+    /// material's `tool`, and by hand if that has none.
     #[serde(default)]
     pub tool: Option<BlockToolDef>,
     /// What it sounds like broken, placed, mined and walked on. What it
-    /// leaves out is its materials' (the first of its material
-    /// properties' with one).
+    /// leaves out is its materials' (its `made_of`'s, then the first of
+    /// its material properties' with one).
     #[serde(default)]
     pub sounds: Option<BlockSoundsDef>,
+    /// The particles that come off it hit and broken. What it leaves out
+    /// is its materials', as with `sounds`.
+    #[serde(default)]
+    pub particles: BlockParticlesDef,
+    /// Particles it gives off all the time, seen near it. Set it in a
+    /// variant for only some of its states. Not for a fluid.
+    #[serde(default)]
+    pub gives_off: Option<GivesOffDef>,
     /// Groups it's in, which shapes (and anything else naming blocks by
     /// `#tag`) pick blocks by. Names aren't qualified with the mod, so
     /// another mod's shapes reach it.
@@ -723,6 +854,29 @@ pub struct BlockShapeDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "categories"))]
     pub category: Option<String>,
+    /// How each block is cut into it. Left out, only recipes of their own
+    /// make its blocks.
+    #[serde(default)]
+    pub recipe: Option<ShapeRecipeDef>,
+}
+
+/// A shape's `recipe`: every block the shape is made from is cut into it
+/// this way, each combination of materials into the same. A recipe file
+/// that also makes one of its blocks from the block it's cut from replaces
+/// it there, for the tags they share (unless the file's is `hidden`).
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ShapeRecipeDef {
+    /// Who makes it, as a recipe's: `hand` for the player.
+    pub tags: OneOrMany,
+    /// How many of the block it takes. Default 1.
+    #[serde(default)]
+    pub takes: Option<u32>,
+    /// How many of the shape's blocks it makes. Default 1.
+    #[serde(default)]
+    pub makes: Option<u32>,
+    /// How long it takes, in seconds.
+    pub time: f32,
 }
 
 /// Some of an item, as a block drops it or a recipe gives it: `count` of
@@ -748,6 +902,10 @@ pub struct DropDef {
     /// out, all of them.
     #[serde(default)]
     pub when: BTreeMap<String, Condition>,
+    /// The tool it takes: it drops only when mined with one of this kind,
+    /// of this level or more. Left out, however the block breaks.
+    #[serde(default)]
+    pub tool: Option<MaterialToolDef>,
 }
 
 /// How many of an item: a number, or `[min, max]`, any number between them
@@ -949,29 +1107,31 @@ pub struct MachineDef {
     /// Its fluid tanks, by name.
     #[serde(default)]
     pub tanks: BTreeMap<String, TankDef>,
-    /// Its item slots: how many in each named group.
+    /// Its item slots: how many in each named group, or `{ count, size,
+    /// label }` for slots that hold more or less than 100, or a group its
+    /// screen calls something else.
     #[serde(default)]
-    pub slots: BTreeMap<String, u32>,
+    pub slots: BTreeMap<String, SlotGroupDef>,
     /// The property values it has while it's working, such as
     /// `{ lit: "true" }`. When it stops, they go back to the block's
     /// defaults.
     #[serde(default)]
     pub active_state: BTreeMap<String, String>,
     /// The recipes it runs: a recipe tag or a list of them, or
-    /// `{ tags, inputs, outputs }` naming where it takes and puts things.
+    /// `{ tags, inputs, outputs, speed, energy }` naming where it takes
+    /// and puts things, and how fast it runs them.
     #[serde(default)]
     pub recipes: Option<MachineRecipesDef>,
     /// Fluid whose movement against a face drives item output.
     #[serde(default)]
-    #[schemars(extend("x-ref" = "blocks"))]
-    pub flow_drive: Option<String>,
+    pub flow_drive: Option<FlowDriveDef>,
     /// Creative and test machines: keeps a slot group full of an item,
     /// out of nothing, for item networks to carry.
     #[serde(default)]
     pub emits: Option<EmitsDef>,
-    /// It burns fuel for energy: items with a `fuel` stat, one at a time
-    /// from a slot group, each making `power` watts into its energy
-    /// buffer for as many seconds as its `fuel` says.
+    /// It burns items for energy: those with the stat it names, one at a
+    /// time from a slot group, each making `power` watts into its energy
+    /// buffer for as many seconds as the stat says.
     #[serde(default)]
     pub burns: Option<BurnsDef>,
     /// The property, whose values are sides, that says which way it
@@ -981,7 +1141,7 @@ pub struct MachineDef {
     pub facing: Option<String>,
     /// It draws fluid from the world in front of it into a tank.
     #[serde(default)]
-    pub pump: Option<FluidMoverDef>,
+    pub pump: Option<PumpDef>,
     /// It pours fluid from a tank into the world in front of it.
     #[serde(default)]
     pub outlet: Option<FluidMoverDef>,
@@ -996,13 +1156,58 @@ pub struct MachineDef {
     pub sound: Option<String>,
 }
 
-/// A machine's `pump` or `outlet`: how fast, and which tank.
+/// A group of a machine's slots: how many, or `{ count, size, label }`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotGroupDef {
+    pub count: u32,
+    pub size: Option<u32>,
+    pub label: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+struct SlotGroupSpec {
+    /// How many slots, 1 to 256.
+    count: u32,
+    /// Maximum count and weight per slot, 1 to 10000. Default 100. An overweight item fits alone. A `unique`
+    /// item takes a slot of its own whatever the size.
+    #[serde(default)]
+    size: Option<u32>,
+    /// What the machine's screen calls the group. Left out, its name in
+    /// title case.
+    #[serde(default)]
+    label: Option<String>,
+}
+
+/// A machine's `pump`: how fast it draws, how far it reaches, and which
+/// tank it fills.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct PumpDef {
+    /// Blocks of fluid a second.
+    pub rate: f32,
+    /// The tank it fills. Left out, the machine's only tank.
+    #[serde(default)]
+    pub tank: Option<String>,
+    /// How many blocks from the voxel in front of it (sideways and down,
+    /// added up) it draws fluid from, 0 to 32. It looks through at most 8
+    /// voxels for each block, so it reaches the whole way only along
+    /// something narrow. Default 8.
+    #[serde(default = "default_pump_reach")]
+    pub reach: u32,
+}
+
+fn default_pump_reach() -> u32 {
+    8
+}
+
+/// A machine's `outlet`: how fast, and which tank.
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct FluidMoverDef {
     /// Blocks of fluid a second.
     pub rate: f32,
-    /// The tank it fills or drains. Left out, the machine's only tank.
+    /// The tank it drains. Left out, the machine's only tank.
     #[serde(default)]
     pub tank: Option<String>,
 }
@@ -1018,8 +1223,8 @@ pub struct GaugeDef {
     /// tank is, rounded up so any fluid shows.
     #[serde(default)]
     pub level: Option<String>,
-    /// A property set to the fluid the tank holds (the fluid block's name
-    /// without its mod), where that's one of its values.
+    /// A property of `fluids`, set to the fluid the tank holds, where
+    /// that's one of them.
     #[serde(default)]
     pub fluid: Option<String>,
 }
@@ -1035,6 +1240,10 @@ pub struct MachineRecipesDef {
     pub inputs: Option<Vec<String>>,
     /// Left out, whichever are called `output`.
     pub outputs: Option<Vec<String>>,
+    /// Left out, 1.
+    pub speed: Option<f32>,
+    /// Left out, 1.
+    pub energy: Option<f32>,
 }
 
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
@@ -1045,6 +1254,14 @@ struct MachineRecipesSpec {
     inputs: Option<Vec<String>>,
     #[serde(default)]
     outputs: Option<Vec<String>>,
+    /// How many times as fast as a recipe's `time` it runs, over 0.
+    /// Default 1. A recipe takes the same energy, sooner.
+    #[serde(default)]
+    speed: Option<f32>,
+    /// How many times the energy a recipe takes it uses, at least 0.
+    /// Default 1. What a recipe makes stays the same.
+    #[serde(default)]
+    energy: Option<f32>,
 }
 
 /// `recipes/<name>.json5`: what a recipe takes and makes, and who makes
@@ -1053,6 +1270,10 @@ struct MachineRecipesSpec {
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeDef {
+    /// Minimum fuel heat for each tick in a burner. Zero by default.
+    /// Machines without a burner can run the same recipe without fuel.
+    #[serde(default)]
+    pub min_heat: u32,
     /// Which machines run it: those whose `recipes` name one of these.
     pub tags: OneOrMany,
     /// Names for materials, each a material, `#tag` or a list of them. The
@@ -1068,9 +1289,9 @@ pub struct RecipeDef {
     /// outputs. Its inputs are what mending it takes.
     #[serde(default)]
     pub repair: Option<RecipeRepairDef>,
-    /// Only learned by analysing an item that `teaches` it, never from its
-    /// ingredients: an extra or shortcut recipe found in ruins. Default
-    /// false.
+    /// Only learned by analysing an item that `teaches` it (or from a
+    /// script's `player:learn`), never from its ingredients: an extra or
+    /// shortcut recipe found in ruins. Default false.
     #[serde(default)]
     pub hidden: bool,
     /// How long it takes, in seconds.
@@ -1198,6 +1419,17 @@ pub struct PortDef {
     pub filter: Option<MatcherDef>,
 }
 
+/// Flow required for an item machine to send items.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct FlowDriveDef {
+    /// Fluid moving against any face.
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub fluid: String,
+    /// Seconds the machine keeps sending after the last movement.
+    pub coast: f32,
+}
+
 /// A creative machine's endless supply of one item.
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
@@ -1210,12 +1442,19 @@ pub struct EmitsDef {
     pub slots: Option<String>,
 }
 
-/// A machine's `burns`: where its fuel is, and how much it makes.
+/// A machine's `burns`: what it burns, where from, and how much it makes.
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct BurnsDef {
-    /// The slot group it burns fuel from. Left out, the one called
-    /// `fuel`.
+    /// Optional item stat giving a fuel's heat level in whole numbers.
+    /// Without the stat, the fuel provides ordinary heat (level zero).
+    #[serde(default)]
+    pub heat_stat: Option<String>,
+    /// The stat of an item (or of the block it places) that says it burns
+    /// here, and for how many seconds: the base game's is `fuel`. One of
+    /// its `stats`, not `hardness` or `weight`.
+    pub stat: String,
+    /// The slot group it burns from. Left out, the machine's only group.
     #[serde(default)]
     pub slots: Option<String>,
     /// The watts it makes while it burns, at least 20. Its energy
@@ -1322,7 +1561,8 @@ pub struct EnergyDef {
     pub max_generate: Attribute,
     /// What it uses up each second while it's working; it works (and is
     /// in its `active_state`) only while its buffer pays for it: a
-    /// powered lamp.
+    /// powered lamp. With some of the power it needs, it's steadily lit
+    /// or dark rather than blinking.
     #[serde(default = "zero", rename = "use")]
     pub uses: Attribute,
 }
@@ -1337,10 +1577,15 @@ fn zero() -> Attribute {
 pub struct TankDef {
     /// How much it holds, in blocks of fluid.
     pub capacity: Attribute,
-    /// The fluids (blocks with `fluid`) it takes. Left out, any.
+    /// The fluids (blocks with `fluid`) it takes: each a fluid, or `#tag`
+    /// for every fluid with that tag. Left out, any.
     #[serde(default)]
     #[schemars(extend("x-ref" = "blocks"))]
-    pub accepts: Vec<String>,
+    pub accepts: Option<OneOrMany>,
+    /// What the machine's screen calls it. Left out, its name in title
+    /// case.
+    #[serde(default)]
+    pub label: Option<String>,
 }
 
 /// A block's block entity: what a new one starts with.
@@ -1360,6 +1605,12 @@ pub struct LoadsChunksDef {
     /// Chunks from its own: sideways (a circle, as a player's area is),
     /// and up and down. 0 is its own chunk alone.
     pub radius: i32,
+    /// For a machine: only while it's working. Idle for ten seconds, it
+    /// keeps only its own chunk running, so what feeds it there can start
+    /// it again, and it loads the rest once it's worked for ten more. The
+    /// machine needs an `active_state`. Default false.
+    #[serde(default)]
+    pub while_active: bool,
 }
 
 /// A block's `conduit`: the network kind it carries, and how much.
@@ -1380,6 +1631,10 @@ pub struct ConduitDef {
     /// What it passes on a second, in the solver's units: for a tube,
     /// items, which go through it at as many blocks a second.
     pub throughput: Attribute,
+    /// For a pipe: the hottest fluid it carries, against a fluid's
+    /// `temperature`. Left out, any.
+    #[serde(default)]
+    pub max_temperature: Option<Attribute>,
 }
 
 /// `networks/<name>.json5`: a kind of network conduits form.
@@ -1430,6 +1685,10 @@ pub struct FluidDef {
     /// second, from 0 (it doesn't, the default) to 1.
     #[serde(default)]
     pub evaporation: f32,
+    /// How hot it is, in kelvin: a pipe with a lower `max_temperature`
+    /// doesn't carry it. Left out, every pipe does.
+    #[serde(default)]
+    pub temperature: Option<f32>,
     /// The sound (`sounds/`) it makes where it's flowing (falling, or
     /// running downhill), looped, louder the more of it flows nearby.
     /// Still fluid is silent.
@@ -1447,6 +1706,9 @@ pub struct ParticlesDef {
     /// How many particles each burst makes, 1 to 64.
     pub count: usize,
     /// Their colours, as `#rrggbb`: each particle takes one at random.
+    /// Left out, they're picked from the texture of the block they come
+    /// off, or white if it's no block they come off.
+    #[serde(default)]
     pub colors: Vec<String>,
     /// How far from the middle they start, each way, in blocks.
     #[serde(default)]
@@ -1507,8 +1769,8 @@ pub struct StateDef {
 }
 
 /// `planets/<name>.json5`: a world the terrain generator builds, and how
-/// it looks. Until there's a way between planets, the world is on the
-/// last one loaded.
+/// it looks. A new world starts on the first one loaded, and keeps to it by
+/// id.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlanetDef {
@@ -1520,11 +1782,31 @@ pub struct PlanetDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "kits"))]
     pub kit: Option<String>,
+    /// The rules players play by here (`players/`), by id: their health,
+    /// reach and the like.
+    #[schemars(extend("x-ref" = "players"))]
+    pub player: String,
     /// The cracks drawn on a block being mined here (`cracks/`), by id.
     /// Left out, none.
     #[serde(default)]
     #[schemars(extend("x-ref" = "cracks"))]
     pub cracks: Option<String>,
+    /// How damaged blocks mend by themselves here. Left out, they don't:
+    /// damage lasts until the block breaks.
+    #[serde(default)]
+    pub mending: Option<MendingDef>,
+    /// The gravestone put where a survival player dies here, holding what
+    /// they carried: a block with `grave`, by id. Left out, dying keeps
+    /// everything.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub grave: Option<String>,
+    /// How hard players and dropped items are pulled down here, from 0.1 to
+    /// 4. At 0.5 a fall speeds up half as fast and hurts as one of half the
+    /// height, and a jump goes about twice as high; at 2, half as high, as
+    /// does a swimmer climbing out. Default 1.
+    #[serde(default)]
+    pub gravity: Option<f32>,
     pub sky: SkyDef,
     /// How it rains here. Left out, it never does.
     #[serde(default)]
@@ -1555,6 +1837,19 @@ pub struct PlanetDef {
     /// out. Left out, none.
     #[serde(default)]
     pub ambience: Vec<AmbienceDef>,
+}
+
+/// A planet's `mending`: how a damaged block left alone gets whole again.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MendingDef {
+    /// Seconds after its last hit before a block starts to, at least 1. A
+    /// tool that takes long between hits, or has to vent, puts it off for
+    /// longer, so mining steadily never loses anything.
+    pub delay: f32,
+    /// Seconds one about to break then takes to be whole. One less damaged
+    /// takes as much less.
+    pub time: f32,
 }
 
 /// One of a planet's `ambience`: a sound looped while the player is
@@ -1631,7 +1926,7 @@ pub struct ContactDef {
 #[serde(deny_unknown_fields)]
 pub struct AtmosphereDef {
     /// The stat it changes (`stats/`), as a reference (`air` is this
-    /// mod's). Not health: a stat hurts by its `at_none`.
+    /// mod's). Not health: a stat hurts by its `at_none` or `at_most`.
     #[schemars(extend("x-ref" = "stats"))]
     pub stat: String,
     /// How much it changes each second: negative drains it.
@@ -1641,8 +1936,8 @@ pub struct AtmosphereDef {
     pub when: AtmosphereWhenDef,
 }
 
-/// Where and when an atmosphere effect holds, or a music track may play:
-/// every one given must.
+/// Where and when an atmosphere effect holds, or a music track or
+/// ambience may play: every one given must.
 #[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct AtmosphereWhenDef {
@@ -1662,6 +1957,14 @@ pub struct AtmosphereWhenDef {
     /// `[0.75, 0.25]` is the night.
     #[serde(default)]
     pub time: Option<[f64; 2]>,
+    /// With it raining this hard on the planet, wherever they are, from
+    /// the first to the second (0 dry, 1 the hardest), both included:
+    /// `[0, 0]` is dry weather, `[0.01, 1]` any rain.
+    #[serde(default)]
+    pub rain: Option<[f32; 2]>,
+    /// With their eyes in a fluid (true), or out of any (false).
+    #[serde(default)]
+    pub submerged: Option<bool>,
 }
 
 /// One of a planet's `features`: what it places and where.
@@ -1716,8 +2019,8 @@ pub struct RocksPlacementDef {
     /// How many in each cell, 0 to 16: the whole number in every one,
     /// and one more in a share of them, the fraction.
     pub count: f32,
-    /// None within this many blocks of the world's start (`x` and `z`
-    /// 0), where new players are put, sideways: 0 to 4096. Left out, 0.
+    /// None within this many blocks of `x` and `z` 0, sideways: 0 to
+    /// 4096. Left out, 0. (New players start elsewhere.)
     #[serde(default)]
     pub clearing: u32,
 }
@@ -1739,8 +2042,8 @@ pub struct PoolsPlacementDef {
     /// How many in each cell, 0 to 16: the whole number in every one,
     /// and one more in a share of them, the fraction.
     pub count: f32,
-    /// None within this many blocks of the world's start (`x` and `z`
-    /// 0), where new players are put, sideways: 0 to 4096. Left out, 0.
+    /// None within this many blocks of `x` and `z` 0, sideways: 0 to
+    /// 4096. Left out, 0. (New players start elsewhere.)
     #[serde(default)]
     pub clearing: u32,
 }
@@ -1833,6 +2136,82 @@ pub struct SkyDef {
     /// the moons and the star.
     #[serde(default)]
     pub planets: Vec<SkyPlanetDef>,
+}
+
+/// `systems/<name>.json5`: a star and the orbits round it, which the pause
+/// menu shows as a chart while the player's on one of its planets.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct SystemDef {
+    /// The star's color, as `#rrggbb`.
+    pub star: String,
+    /// The orbits, the nearest the star first: 1 to 12.
+    pub orbits: Vec<OrbitDef>,
+}
+
+/// `themes/<name>.json5`: the interface's colours, each as `#rrggbb`. The
+/// menus and the HUD are drawn in the first theme loaded; a mod changes
+/// another's with a patch.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeDef {
+    /// Behind everything in a menu and on the HUD, and the space behind the
+    /// star chart.
+    pub panel: String,
+    /// What stands out from a panel: slots and buttons.
+    pub raised: String,
+    /// What's sunk into one: text fields, and the world behind a menu.
+    pub sunk: String,
+    /// Behind what's picked: a row of a list, the slot in hand.
+    pub picked: String,
+    /// The lines around panels.
+    pub line: String,
+    /// Fainter lines, in a panel: around slots, and the star chart's orbits.
+    pub faint_line: String,
+    /// Words, and the line around what the pointer's on.
+    pub text: String,
+    /// Words that matter less.
+    pub faint_text: String,
+    /// The line around what's picked, and the button a menu is mostly for.
+    pub accent: String,
+    /// What's done, or there's enough of.
+    pub good: String,
+    /// What there will be enough of, once more is made.
+    pub partly: String,
+    /// What's missing, or was refused.
+    pub bad: String,
+    /// Bars of stored energy.
+    pub energy: String,
+    /// Bars of burning fuel.
+    pub fire: String,
+    /// The bar of the player's health.
+    pub health: String,
+    /// The markers of the player's gravestones.
+    pub grave: String,
+    /// The colours a waypoint may have, 1 to 10. Waypoints are saved with
+    /// their colour's place here, so add new ones at the end.
+    pub waypoints: Vec<String>,
+}
+
+/// An orbit round a system's star, and what's on it.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct OrbitDef {
+    /// The planet on it (`planets/`), by id. None yet: the chart shows
+    /// somewhere nobody's been.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "planets"))]
+    pub planet: Option<String>,
+    /// How far round the star it's drawn, 0 to 1 clockwise from the right:
+    /// 0.25 is below the star, 0.5 left of it.
+    pub at: f64,
+    /// How big it's drawn, 0.5 to 2: 1 by default.
+    #[serde(default = "usual_size")]
+    pub size: f64,
+}
+
+fn usual_size() -> f64 {
+    1.0
 }
 
 /// Another planet in the sky.
@@ -1949,6 +2328,73 @@ pub struct WeatherDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "sounds"))]
     pub sound: Option<String>,
+    /// The puddles rain leaves on level ground. Left out, it leaves none.
+    #[serde(default)]
+    pub puddles: Option<PuddlesDef>,
+    /// How rain gathers in hollows. Left out, it doesn't.
+    #[serde(default)]
+    pub hollows: Option<HollowsDef>,
+    /// How the rain looks falling.
+    #[serde(default)]
+    pub look: RainLookDef,
+}
+
+/// The puddles rain leaves on level ground: patches a film deep, which
+/// spread as it rains and shrink as they dry, the same ones each time.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PuddlesDef {
+    /// How much of the level ground is under them at the most, more than 0
+    /// to 1.
+    pub cover: f64,
+    /// How much rain it takes to cover that much, in blocks deep, 0.001 to
+    /// 10. It dries again at the fluid's `evaporation`.
+    pub after: f64,
+    /// About how far apart they are, in blocks, 2 to 64.
+    pub spacing: f64,
+}
+
+/// How rain gathers in hollows: dips walled in all round by whole blocks.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HollowsDef {
+    /// How deep rain fills one, in blocks: at least the fluid's `film`, at
+    /// most 1. A deeper one is only filled this far.
+    pub depth: f64,
+    /// The most blocks its floor may have, 1 to 256 (64 is 8 by 8, say): a
+    /// dip with more is open ground.
+    pub floor: usize,
+}
+
+/// How a planet's rain looks: streaks that fall around the camera.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct RainLookDef {
+    /// A streak's colour in full daylight, as `#rrggbb`. Default a pale
+    /// tint of the `fluid`'s `view` colour.
+    pub color: Option<String>,
+    /// How solid a streak is, 0 (not there) to 1. Default 0.55.
+    pub opacity: f64,
+    /// How fast they fall, in blocks a second, 0.1 to 60. Default 22.
+    pub speed: f64,
+    /// How wide and how long a streak is, in blocks: 0.005 to 1, and 0.005
+    /// to 4. Default `[0.03, 0.7]`.
+    pub size: [f64; 2],
+    /// How many fall around the camera in the heaviest rain, 0 to 2000.
+    /// Default 700.
+    pub count: usize,
+}
+
+impl Default for RainLookDef {
+    fn default() -> Self {
+        Self {
+            color: None,
+            opacity: 0.55,
+            speed: 22.0,
+            size: [0.03, 0.7],
+            count: 700,
+        }
+    }
 }
 
 /// What a planet's ground is made of, from the top down.
@@ -2587,14 +3033,109 @@ pub struct TreeDef {
     /// The trunk, upright.
     pub log: StateDef,
     pub leaves: StateDef,
+    /// How its whole stem is cut at once. Left out, it isn't: each log
+    /// is mined on its own.
+    #[serde(default)]
+    pub felling: Option<FellingDef>,
+    /// Ticks until the last unsupported leaves fall (20 per second).
+    /// Zero (the default) keeps them.
+    #[serde(default)]
+    pub leaf_decay: u32,
+    /// The script whose `on_fell` is asked what happens as a player fells
+    /// it, in the mod's `scripts/`. See "Felling trees" in
+    /// `docs/scripting.md`.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "scripts"))]
+    pub script: Option<String>,
     /// Its forms, one picked for each tree by their weights.
     pub forms: Vec<TreeFormDef>,
 }
 
-/// One form of a tree.
+/// How a tree's whole stem is cut at once, by mining one of its logs.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct TreeFormDef {
+pub struct FellingDef {
+    /// The kind of tool that does it, as an item's `tool` names its own.
+    pub tool: String,
+    /// Extra hardness per additional log, as a fraction of one log: 0
+    /// to 1.
+    pub cost: f32,
+    /// What the cut of a sneaking player does.
+    #[serde(default)]
+    pub sneaking: SneakingCutDef,
+    /// What a tool does that hasn't the durability left to pay for every
+    /// log.
+    #[serde(default)]
+    pub too_worn: TooWornDef,
+    /// Which of the tree's logs come down.
+    #[serde(default)]
+    pub logs: FelledLogsDef,
+    /// The fewest hits it takes, however good the tool: 1 to 100. Left
+    /// out, 2.
+    #[serde(default = "two")]
+    pub min_hits: u32,
+    /// How much each additional log wears the tool, as a share of what
+    /// mining it on its own would: 0 for nothing, up to 10. Left out, 1.
+    #[serde(default = "default_one")]
+    pub wear: f32,
+}
+
+fn two() -> u32 {
+    2
+}
+
+/// What the cut of a sneaking player does to a tree that can be felled.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SneakingCutDef {
+    /// It cuts the one log, as if the tree weren't felled.
+    #[default]
+    Log,
+    /// It fells the tree, as standing does.
+    Tree,
+    /// Only a sneaking player fells the tree: standing cuts one log.
+    Only,
+}
+
+/// What a tool too worn to pay for every log of a tree does.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TooWornDef {
+    /// It cuts the one log.
+    #[default]
+    Log,
+    /// It cuts as many logs as it can pay for, those nearest the cut
+    /// first.
+    Part,
+    /// It fells the whole tree, and breaks.
+    Tree,
+}
+
+/// Which logs of a tree come down when it's felled.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum FelledLogsDef {
+    /// All of them, below the cut too.
+    #[default]
+    All,
+    /// The one cut and those higher up, leaving a stump.
+    Above,
+}
+
+/// One form of a tree: an upright trunk with a crown, `{ trunk, crown }`,
+/// a shape saved in a structure, `{ structure }`, or one a script gives
+/// each tree, `{ script }`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TreeFormDef {
+    Trunk(TrunkFormDef),
+    Structure(StructureFormDef),
+    Script(ScriptFormDef),
+}
+
+/// A tree with an upright trunk and a crown around it.
+#[derive(JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TrunkFormDef {
     /// How likely this form is, against the others'.
     #[serde(default = "one")]
     pub weight: u32,
@@ -2604,6 +3145,130 @@ pub struct TreeFormDef {
     /// What's on top of the trunk.
     #[serde(default)]
     pub top: TopDef,
+}
+
+/// A tree in a shape saved in a structure, branches, bends and all.
+#[derive(JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StructureFormDef {
+    /// How likely this form is, against the others'.
+    #[serde(default = "one")]
+    pub weight: u32,
+    /// The structure it's in, made only of the tree's `log` and `leaves`
+    /// blocks (in any of their states, so a branch can lie on its side)
+    /// and air, which is left out. Its bottom layer stands on the ground.
+    #[schemars(extend("x-ref" = "structures"))]
+    pub structure: String,
+    /// Where in the structure's bottom layer the tree grows from, `[x, z]`:
+    /// a log. Left out, its middle.
+    #[serde(default)]
+    pub root: Option<[u32; 2]>,
+    /// Whether each tree is turned one of four ways. On by default.
+    #[serde(default = "yes")]
+    pub turn: bool,
+}
+
+/// A tree whose every block a script says.
+#[derive(JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptFormDef {
+    /// How likely this form is, against the others'.
+    #[serde(default = "one")]
+    pub weight: u32,
+    /// The script whose `on_shape(tree)` says where each tree's logs and
+    /// leaves go. It runs as the land is made, apart from other scripts,
+    /// with only arithmetic and random numbers from the world's seed.
+    #[schemars(extend("x-ref" = "scripts"))]
+    pub script: String,
+}
+
+/// A tree's form as written, before it's told which it is.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TreeFormMap {
+    #[serde(default = "one")]
+    weight: u32,
+    trunk: Option<[i32; 2]>,
+    crown: Option<CrownDef>,
+    top: Option<TopDef>,
+    structure: Option<String>,
+    root: Option<[u32; 2]>,
+    turn: Option<bool>,
+    script: Option<String>,
+}
+
+impl TryFrom<TreeFormMap> for TreeFormDef {
+    type Error = String;
+
+    fn try_from(form: TreeFormMap) -> Result<Self, String> {
+        // A field of a form it isn't.
+        let stray = |fields: &[(&str, bool)], with: &str| {
+            (fields.iter().find(|(_, written)| *written)).map_or(Ok(()), |(field, _)| {
+                Err(format!("a form with `{with}` has no `{field}`"))
+            })
+        };
+        let weight = form.weight;
+        if let Some(script) = form.script {
+            stray(
+                &[
+                    ("trunk", form.trunk.is_some()),
+                    ("crown", form.crown.is_some()),
+                    ("top", form.top.is_some()),
+                    ("structure", form.structure.is_some()),
+                    ("root", form.root.is_some()),
+                    ("turn", form.turn.is_some()),
+                ],
+                "script",
+            )?;
+            return Ok(Self::Script(ScriptFormDef { weight, script }));
+        }
+        if let Some(structure) = form.structure {
+            stray(
+                &[
+                    ("trunk", form.trunk.is_some()),
+                    ("crown", form.crown.is_some()),
+                    ("top", form.top.is_some()),
+                ],
+                "structure",
+            )?;
+            return Ok(Self::Structure(StructureFormDef {
+                weight,
+                structure,
+                root: form.root,
+                turn: form.turn.unwrap_or(true),
+            }));
+        }
+        let (trunk, crown) = match (form.trunk, form.crown) {
+            (Some(trunk), Some(crown)) => (trunk, crown),
+            (None, None) => {
+                return Err(
+                    "a form needs a `trunk` and a `crown`, a `structure` or a `script`".into(),
+                );
+            }
+            (None, _) => return Err("missing field `trunk`".into()),
+            (_, None) => return Err("missing field `crown`".into()),
+        };
+        stray(
+            &[("root", form.root.is_some()), ("turn", form.turn.is_some())],
+            "trunk",
+        )?;
+        Ok(Self::Trunk(TrunkFormDef {
+            weight,
+            trunk,
+            crown,
+            top: form.top.unwrap_or_default(),
+        }))
+    }
+}
+
+impl Forms for TreeFormDef {
+    const EXPECTING: &'static str =
+        "a tree's form: `{ trunk, crown }`, `{ structure }` or `{ script }`";
+
+    fn from_map<'de, A: MapAccess<'de>>(access: A) -> Result<Self, A::Error> {
+        let form: TreeFormMap = map(access)?;
+        form.try_into().map_err(de::Error::custom)
+    }
 }
 
 /// A tree's crown.
@@ -2643,8 +3308,8 @@ pub enum TopDef {
     Spire,
 }
 
-/// `kits/<name>.json5`: what a new player starts with. The last one
-/// loaded is the one they get.
+/// `kits/<name>.json5`: what a new player starts with, on a planet
+/// that names it as its `kit`.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct KitDef {
@@ -2671,6 +3336,170 @@ fn one() -> u32 {
     1
 }
 
+/// `players/<name>.json5`: the rules a player plays by, on a planet that
+/// names it in its `player`.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerDef {
+    pub health: PlayerHealthDef,
+    /// The most a survival player carries, on the scale items' `weight`
+    /// is on.
+    pub max_weight: f32,
+    /// How far from their eyes a player breaks, places, uses and picks
+    /// things up, in blocks, over 0 to 32.
+    pub reach: f32,
+    pub jump: JumpDef,
+    /// Collecting dropped items by walking near them. Left out, a player
+    /// picks each up only by aiming at it and using it, which works either
+    /// way.
+    #[serde(default)]
+    pub pickup: Option<PickupDef>,
+    pub hand: HandDef,
+    /// How falls hurt a survival player. Left out, they don't.
+    #[serde(default)]
+    pub fall: Option<FallDef>,
+}
+
+/// A player's `health`.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerHealthDef {
+    /// The most they have, and what they start and respawn with.
+    pub max: f32,
+    /// How it comes back on its own. Left out, it doesn't.
+    #[serde(default)]
+    pub regen: Option<RegenDef>,
+    /// What the screen flashes as they're hurt, as `#rrggbb`. Default the
+    /// health bar's red.
+    #[serde(default)]
+    pub flash: Option<String>,
+    /// When its bar warns the player that it's low. Left out, it doesn't.
+    #[serde(default)]
+    pub warns: Option<StatWarnsDef>,
+}
+
+/// When a stat's bar warns the player, by pulsing: while it's `below` one
+/// amount, `above` another, or either.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StatWarnsDef {
+    /// It warns below this, more than 0 to the stat's `max`.
+    #[serde(default)]
+    pub below: Option<f32>,
+    /// It warns above this, from 0 to less than the stat's `max`: for one
+    /// that builds up (radiation).
+    #[serde(default)]
+    pub above: Option<f32>,
+    /// The colour its bar pulses, as `#rrggbb`, which the whole screen
+    /// flashes once too as it starts to. Left out, the bar dims and
+    /// brightens, and the screen doesn't flash.
+    #[serde(default)]
+    pub flash: Option<String>,
+}
+
+/// How a player's health comes back, while the stats that say (`heals`)
+/// let it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RegenDef {
+    /// Seconds after being hurt before it starts.
+    pub delay: f32,
+    /// How much comes back each second from then on, once a second.
+    pub rate: f32,
+}
+
+/// How a player jumps. Its height and time together set how hard they're
+/// pulled down, so how quickly they fall too: a high jump that's over
+/// quickly falls quickly.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct JumpDef {
+    /// How high it goes, in blocks, 0.1 to 32, where the planet's
+    /// `gravity` is 1. A little over what it should clear: 2.25 gets up two
+    /// blocks reliably. They climb out of a fluid onto a side as high.
+    pub height: f32,
+    /// Seconds to the top, 0.1 to 3: coming down again takes about as long.
+    /// A low hop needs a short one, or its player drifts down from every
+    /// ledge.
+    pub rise: f32,
+}
+
+/// How a player collects the dropped items they walk near.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PickupDef {
+    /// How near an item has to be to their body, in blocks, over 0 to 32.
+    pub reach: f32,
+    /// Seconds before they collect what they threw themselves, which also
+    /// waits until they've been out of its `reach`. Others collect it at
+    /// once.
+    pub delay: f32,
+}
+
+/// Mining by hand: with nothing held, or on a block that needs no tool,
+/// with anything.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HandDef {
+    /// How much hardness each hit takes off a block that needs no tool.
+    pub damage: f32,
+    /// Seconds between hits, 0.05 to 5, and between those of a tool that
+    /// doesn't say.
+    pub interval: f32,
+    /// What a player sees of their own hand. Left out, they see only what
+    /// it holds.
+    #[serde(default)]
+    pub look: Option<HandLookDef>,
+}
+
+/// A player's own right hand, as they see it: boxes, in pixels of an item
+/// it holds. X is to the right, Y up and Z back towards the player, from
+/// the middle of the grip, where a tool's handle stands up through it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HandLookDef {
+    /// The hand, which turns at the wrist (4 back from the grip) as it
+    /// swings, with what it holds.
+    pub hand: Vec<HandBoxDef>,
+    /// The arm behind it, which should be long enough to leave the screen:
+    /// 32 back is as far as a box goes.
+    #[serde(default)]
+    pub arm: Vec<HandBoxDef>,
+    /// The hand and arm show only while they hold nothing.
+    #[serde(default)]
+    pub empty_only: bool,
+}
+
+/// A box of one colour.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HandBoxDef {
+    /// Its lowest corner: X, Y and Z, each from -5.
+    pub from: [f32; 3],
+    /// Its highest: more than `from` each way, X and Y to 5, Z to 32.
+    pub to: [f32; 3],
+    /// Its colour, as `#rrggbb`, in full light.
+    pub color: String,
+}
+
+/// How falls hurt a player who lands.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FallDef {
+    /// The farthest they fall unhurt, in blocks, where the planet's
+    /// `gravity` is 1: a fall's height counts times that.
+    pub safe: f64,
+    /// Health a fall takes for each block, or part of one, past `safe`.
+    pub damage: f32,
+    /// How much of their body has to be under a fluid for it to break a
+    /// fall, from 0 (any) to 1 (all of it).
+    pub fluid: f64,
+    /// What everyone is told if it kills them, with `{player}` for their
+    /// name. Default "{player} died".
+    #[serde(default = "died")]
+    pub death: String,
+}
+
 /// `stats/<name>.json5`: a survival stat every player has beside health
 /// (hunger, say): its most, how it changes over time, what happens when
 /// it runs out, and its bar on the HUD.
@@ -2679,9 +3508,12 @@ fn one() -> u32 {
 pub struct StatDef {
     /// What it's called, to show.
     pub name: String,
-    /// The most a player has, and what a new (or respawned) one starts
-    /// with.
+    /// The most a player has.
     pub max: f32,
+    /// What a new (or respawned) player starts with, from 0 to `max`.
+    /// Default `max`.
+    #[serde(default)]
+    pub start: Option<f32>,
     /// Its bar's colour on the HUD, as `#rrggbb`.
     pub color: String,
     /// Where its bar goes on the HUD, after health: lower first, then in
@@ -2696,14 +3528,22 @@ pub struct StatDef {
     /// Default nothing.
     #[serde(default)]
     pub activity: ActivityDef,
-    /// What happens while it's at none. Default nothing.
+    /// What happens while it's at none. It needs a `start` above 0. Default
+    /// nothing.
     #[serde(default)]
-    pub at_none: Option<AtNoneDef>,
+    pub at_none: Option<AtLimitDef>,
+    /// What happens while it's at its most, for one that builds up
+    /// (radiation). It needs a `start` below `max`. Default nothing.
+    #[serde(default)]
+    pub at_most: Option<AtLimitDef>,
     /// Health comes back on its own only while this stat is above
     /// `above` (the player is fed), using `cost` of it for each health
     /// that comes back. Default: it has no say in health.
     #[serde(default)]
     pub heals: Option<HealsDef>,
+    /// When its bar warns the player. Left out, it doesn't.
+    #[serde(default)]
+    pub warns: Option<StatWarnsDef>,
 }
 
 /// How a stat lets health come back: only while it's above `above`,
@@ -2742,16 +3582,21 @@ pub struct FoodDef {
     /// Seconds of holding right click it takes to eat. Default 1.5.
     #[serde(default = "eating_time")]
     pub time: f32,
+    /// The item eating one leaves the player with (`"bowl"`), in its
+    /// default state. Default none.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "items"))]
+    pub leaves: Option<String>,
 }
 
 fn eating_time() -> f32 {
     1.5
 }
 
-/// What a stat at none does to the player.
+/// What a stat at none, or at its most, does to the player.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct AtNoneDef {
+pub struct AtLimitDef {
     /// Health it takes each second.
     pub damage: f32,
     /// What everyone is told if it kills the player, with `{player}` for
@@ -2828,7 +3673,7 @@ pub struct ClueDef {
 }
 
 /// One thing a quest asks for: exactly one of `have`, `make`, `place`,
-/// `reach` and `script`.
+/// `mine`, `reach`, `clue` and `script`.
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct GoalDef {
@@ -2844,14 +3689,24 @@ pub struct GoalDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "blocks"))]
     pub place: Option<MatcherDef>,
+    /// Mine `count` of the blocks this matcher matches.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub mine: Option<MatcherDef>,
     /// Go somewhere.
     #[serde(default)]
     pub reach: Option<ReachDef>,
-    /// A goal a script completes (`player:complete(quest, goal)`), by
-    /// this name, which is unique in its quest.
+    /// Find this clue.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "clues"))]
+    pub clue: Option<String>,
+    /// A goal a script moves on (`player:progress(quest, goal, count)`)
+    /// or completes (`player:complete(quest, goal)`), by this name, which
+    /// is unique in its quest.
     #[serde(default)]
     pub script: Option<String>,
-    /// How many, for `have`, `make` and `place`. Default 1.
+    /// How many, for `have`, `make`, `place`, `mine` and `script`.
+    /// Default 1.
     #[serde(default = "one")]
     pub count: u32,
     /// What it says on the quest screen. Default one made from the goal
@@ -2914,9 +3769,15 @@ pub struct VariantDef {
     /// The light the block gives off: red, green and blue levels, 0 to 15.
     #[serde(default)]
     pub light: Option<[u8; 3]>,
+    /// Which of its faces glow and how brightly, replacing the block's.
+    #[serde(default)]
+    pub glows: Option<BTreeMap<String, u8>>,
     /// How the variant's faces are drawn, replacing the block's.
     #[serde(default)]
     pub render: Option<Render>,
+    /// Particles it gives off all the time, replacing the block's.
+    #[serde(default)]
+    pub gives_off: Option<GivesOffDef>,
 }
 
 /// A model a block state adds to its own, where `when` matches.
@@ -3009,6 +3870,10 @@ pub struct ItemDef {
     /// scripts read and change (`item.data`): a table of plain values.
     #[serde(default)]
     pub data: Option<BTreeMap<String, crate::block_entity::Value>>,
+    /// A bar on the item's slot for a number in its `data`: how charged it
+    /// is, say.
+    #[serde(default)]
+    pub bar: Option<ItemBarDef>,
     /// How hard each state is. Left out, the block it places' (for a
     /// block's item, the state it places), or 0.
     #[serde(default)]
@@ -3038,16 +3903,39 @@ pub struct ItemDef {
     /// It holds fluid, as a bucket does (see `fluid_container`).
     #[serde(default)]
     pub fluid_container: Option<FluidContainerDef>,
+    /// The light it gives off in a player's hand: red, green and blue, 0
+    /// to 15 each. Left out, that of the block it places.
+    #[serde(default)]
+    pub light: Option<[u8; 3]>,
+    /// Its icon is turned over when it's drawn in a player's hand, along
+    /// the line from its bottom left corner to its top right one. The hand
+    /// holds an icon by its bottom left corner with its right side to the
+    /// front, so a tool whose working edge is drawn on the left, as an
+    /// axe's often is, needs this to be held edge first. Nothing to an
+    /// item drawn as its block.
+    #[serde(default)]
+    pub flip_in_hand: bool,
+    /// Its icon stands as it's drawn when it's in a player's hand, held by
+    /// the bottom of it, as a torch or a bucket is, rather than by its
+    /// bottom left corner, where a tool's handle is drawn. An item that
+    /// places a block is held so unless this says `false`, and any other
+    /// only if it says `true`. Nothing to an item drawn as its block.
+    pub upright_in_hand: Option<bool>,
     /// It's eaten: holding right click with it in hand eats one, feeding
     /// the player's stats.
     #[serde(default)]
     pub food: Option<FoodDef>,
-    /// It's a tool: what kind, how much faster it mines the blocks that
-    /// kind suits, and its level.
+    /// It's a tool: what kind, how much damage its hits do to the blocks
+    /// that need that kind, its level and how it wears.
     #[serde(default)]
     pub tool: Option<ItemToolDef>,
-    /// Recipe files (ids, every combination of their materials) that
-    /// analysing it teaches: using it (right click) learns them.
+    /// What eating it, wearing it out and overheating it sound like,
+    /// where that isn't what every item sounds like.
+    #[serde(default)]
+    pub sounds: ItemSoundsDef,
+    /// Recipes that analysing it teaches: using it (right click) learns
+    /// them. Each is a recipe file's id, for every combination of its
+    /// materials, or a block a shape's `recipe` makes (`slab(planks)`).
     #[serde(default)]
     #[schemars(extend("x-ref" = "recipes"))]
     pub teaches: Vec<String>,
@@ -3061,6 +3949,23 @@ pub struct ItemDef {
     /// join in.
     #[serde(default)]
     pub tags: Vec<String>,
+}
+
+/// A bar along the bottom of an item's slot, for a number in its `data`,
+/// which its tooltip says too.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ItemBarDef {
+    /// The name in the item's `data` of the number it shows.
+    pub data: String,
+    /// What the number is when the bar's full, more than 0.
+    pub max: f32,
+    /// The bar's colour, as `#rrggbb`.
+    pub color: String,
+    /// What the tooltip calls it. Default `data`'s name, `Charge` for
+    /// `charge`.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// Changes the item states whose properties match `when`: every variant
@@ -3106,14 +4011,17 @@ pub struct CategoryDef {
     pub order: i32,
 }
 
-/// The tool a block wants (see [`BlockDef::tool`]).
-#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+/// The tool a block needs, over its material's (see [`BlockDef::tool`]).
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct BlockToolDef {
-    /// A kind of tool, as items name theirs: `pickaxe`, `axe`, ...
-    pub kind: String,
-    /// The least level of tool that mines it. Left out, any tool or
-    /// none does, the tool only speeding it up.
+    /// A kind of tool, as items name theirs (`pickaxe`, `axe`, ...), or
+    /// `hand` for a block that breaks by hand, whatever it's made of. Left
+    /// out, its material's.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// The least level of tool that damages it. Left out, its materials'
+    /// for the same kind, or 0.
     #[serde(default)]
     pub level: Option<f32>,
 }
@@ -3122,20 +4030,171 @@ pub struct BlockToolDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ItemToolDef {
-    /// Its kind, which blocks' `tool.kind` name.
-    pub kind: String,
-    /// How many times faster it mines the blocks its kind suits: an
-    /// attribute, whose materials' stat is `tool_speed`.
-    pub speed: Attribute,
-    /// Its level, against a block's `tool.level`: an attribute, whose
+    /// Its kind, or a list of them, which the `tool.kind` of materials and
+    /// blocks name. It damages only what needs one of them (and, no better
+    /// than a hand, what needs no tool).
+    pub kind: OneOrMany,
+    /// How much hardness each of its hits takes off what needs it: an
+    /// attribute, whose materials' stat is `tool_damage`. A block breaks
+    /// once its hardness is gone.
+    pub damage: Attribute,
+    /// Seconds between its hits. Left out, a bare hand's (the `hand` of
+    /// the planet's `players/` file).
+    #[serde(default)]
+    pub interval: Option<f32>,
+    /// Its level, against the one a block needs: an attribute, whose
     /// materials' stat is `tool_level`. Default 0.
     #[serde(default)]
     pub level: Option<Attribute>,
-    /// How many blocks it mines before it breaks: an attribute, whose
+    /// How much use it has in it before it breaks: an attribute, whose
     /// materials' stat is `tool_durability`. Left out, it never wears.
     /// Only a `unique` item can have one, as each copy wears on its own.
     #[serde(default)]
     pub durability: Option<Attribute>,
+    /// How much of its `durability` each hit that does damage costs.
+    /// Default 1.
+    #[serde(default = "default_one")]
+    pub wear: f32,
+    /// Whether it works by being held to a block rather than swung, as a
+    /// drill does: the hand shakes instead of swinging, and a hit that does
+    /// less than its `damage` (the last of a block) costs that much less
+    /// `wear`, so what it costs goes by the damage it does. Give it a short
+    /// `interval`.
+    #[serde(default)]
+    pub steady: bool,
+    /// Set for a tool that heats up as it works, and overheats.
+    #[serde(default)]
+    pub heat: Option<ToolHeatDef>,
+}
+
+/// A tool's `heat`: from 0, cold, to 1, where it overheats and does
+/// nothing until it has vented, which leaves it cold.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ToolHeatDef {
+    /// How much it heats each second it works: an attribute, whose
+    /// materials' stat is `tool_heating`.
+    pub heating: Attribute,
+    /// How much it cools each second it doesn't: an attribute, whose
+    /// materials' stat is `tool_cooling`.
+    pub cooling: Attribute,
+    /// The heat it works faster from, 0 to 1. Default 0.5.
+    #[serde(default = "default_hot")]
+    pub hot: f32,
+    /// How many times as often it hits from there, 1 to 10. Default 1.
+    #[serde(default = "default_one")]
+    pub speed: f32,
+    /// Seconds it vents for once it overheats, 0.1 to 60.
+    pub vent: f32,
+    /// How it looks as it heats up. Left out, there's only its bar, in
+    /// white.
+    #[serde(default)]
+    pub look: HeatLookDef,
+    /// What's said under its bar. Left out, nothing.
+    #[serde(default)]
+    pub words: HeatWordsDef,
+}
+
+fn default_hot() -> f32 {
+    0.5
+}
+
+/// How a tool that heats up looks, to the player holding it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HeatLookDef {
+    /// The colours of its heat bar.
+    #[serde(default)]
+    pub colors: HeatColorsDef,
+    /// The heat it warns from that it's about to overheat, 0 to 1. Below
+    /// `hot`, it's from there. Left out, it never warns.
+    #[serde(default)]
+    pub warn: Option<f32>,
+    /// What it glows as it heats up. Left out, it doesn't.
+    #[serde(default)]
+    pub glow: Option<GlowDef>,
+    /// How hard a `steady` one shakes while it's held to a block, cold and
+    /// at its hottest, next to a steady tool that doesn't heat up: 0 (not
+    /// at all) to 5 each. Default `[1, 1]`.
+    #[serde(default = "even_shake")]
+    pub shake: [f32; 2],
+    /// A particle effect (`particles/`) that comes off it as it overheats,
+    /// once.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "particles"))]
+    pub overheats: Option<String>,
+    /// What comes off it after that, for as long as it vents.
+    #[serde(default)]
+    pub vents: Option<VentsDef>,
+}
+
+impl Default for HeatLookDef {
+    fn default() -> Self {
+        Self {
+            colors: HeatColorsDef::default(),
+            warn: None,
+            glow: None,
+            shake: even_shake(),
+            overheats: None,
+            vents: None,
+        }
+    }
+}
+
+fn even_shake() -> [f32; 2] {
+    [1.0, 1.0]
+}
+
+/// The colours of a tool's heat bar, as `#rrggbb`.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HeatColorsDef {
+    /// While it warms up. Default white.
+    #[serde(default)]
+    pub warming: Option<String>,
+    /// From `hot` up. Default `warming`'s.
+    #[serde(default)]
+    pub hot: Option<String>,
+    /// From `warn` up, and while it vents. Default `hot`'s.
+    #[serde(default)]
+    pub over: Option<String>,
+}
+
+/// What a tool glows as it heats up: not at all cold, and most at its
+/// hottest.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GlowDef {
+    /// As `#rrggbb`.
+    pub color: String,
+    /// How much of its colour that is at its hottest, 0 to 1 (all of it).
+    pub strength: f32,
+}
+
+/// What comes off a tool while it vents.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct VentsDef {
+    /// The particle effect (`particles/`).
+    #[schemars(extend("x-ref" = "particles"))]
+    pub particles: String,
+    /// Seconds between one burst of it and the next, 0.05 to 60.
+    pub every: f32,
+}
+
+/// What's said under a tool's heat bar. Each left out says nothing.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HeatWordsDef {
+    /// From `hot` up.
+    #[serde(default)]
+    pub hot: String,
+    /// From the look's `warn` up.
+    #[serde(default)]
+    pub warn: String,
+    /// While it vents.
+    #[serde(default)]
+    pub over: String,
 }
 
 /// A number a block or item works out per state, such as its hardness or
@@ -3272,7 +4331,9 @@ deserialize_forms!(
     MatcherDef,
     SupportsDef,
     FeatureChoiceDef,
-    CountDef
+    CountDef,
+    SlotGroupDef,
+    TreeFormDef
 );
 
 /// The JSON Schema of a type read in several forms ([`Forms`]): any one of
@@ -3298,9 +4359,9 @@ macro_rules! schema_forms {
 schema_forms! {
     TextureRef => "A texture as blocks and items name it: its id, or its id with materials for its `$inputs`.":
         |g| [schemars::json_schema!({ "type": "string", "x-ref": "textures" }), g.subschema_for::<BoundTexture>()];
-    PropertyDef => "A block or item property: a list of values, or the materials it can be. Its default is `default`, or else its first value.":
+    PropertyDef => "A block or item property: a list of values, or the materials or fluids it can be. Its default is `default`, or else its first value.":
         |g| [g.subschema_for::<Vec<String>>(), g.subschema_for::<PropertySpec>()];
-    Condition => "What a variant's `when` asks of one property: a value, any of several, or none of them. A value may be `#tag`, matching every material with that tag.":
+    Condition => "What a variant's `when` asks of one property: a value, any of several, or none of them. A value may be `#tag`, matching every material (or fluid) with that tag.":
         |g| [g.subschema_for::<OneOrMany>(), g.subschema_for::<NotCondition>()];
     OneOrMany => "A value or a list of values.":
         |g| [g.subschema_for::<String>(), g.subschema_for::<Vec<String>>()];
@@ -3322,7 +4383,15 @@ schema_forms! {
         |g| [g.subschema_for::<String>(), g.subschema_for::<Vec<GrowDef>>()];
     CountDef => "How many: a number, or `[min, max]` for one picked between them.":
         |g| [g.subschema_for::<u32>(), g.subschema_for::<(u32, u32)>()];
-    MachineRecipesDef => "A machine's `recipes`: a recipe tag, a list of them, or `{ tags, inputs, outputs }`.":
+    TreeFormDef => "One form of a tree: an upright trunk with a crown, a shape saved in a structure, or one a script gives each tree.":
+        |g| [
+            g.subschema_for::<TrunkFormDef>(),
+            g.subschema_for::<StructureFormDef>(),
+            g.subschema_for::<ScriptFormDef>(),
+        ];
+    SlotGroupDef => "A group of a machine's slots: how many, or `{ count, size, label }` to say how many of an item each holds and what the group is called.":
+        |g| [g.subschema_for::<u32>(), g.subschema_for::<SlotGroupSpec>()];
+    MachineRecipesDef => "A machine's `recipes`: a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy }`.":
         |g| [
             g.subschema_for::<String>(),
             g.subschema_for::<Vec<String>>(),
@@ -3425,6 +4494,37 @@ impl Forms for CountDef {
     }
 }
 
+impl Forms for SlotGroupDef {
+    const EXPECTING: &'static str = "how many slots, or `{ count, size, label }`";
+
+    fn from_u64<E: de::Error>(value: u64) -> Result<Self, E> {
+        Self::from_f64(value as f64)
+    }
+
+    fn from_i64<E: de::Error>(value: i64) -> Result<Self, E> {
+        Self::from_f64(value as f64)
+    }
+
+    fn from_f64<E: de::Error>(value: f64) -> Result<Self, E> {
+        if value.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&value) {
+            Ok(SlotGroupDef {
+                count: value as u32,
+                size: None,
+                label: None,
+            })
+        } else {
+            Err(E::custom(format!(
+                "how many slots is a whole number, not {value}"
+            )))
+        }
+    }
+
+    fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
+        let SlotGroupSpec { count, size, label } = map(m)?;
+        Ok(SlotGroupDef { count, size, label })
+    }
+}
+
 impl Forms for FeatureChoiceDef {
     const EXPECTING: &'static str = "a feature's id, or a list of `{ feature, from, to }`";
 
@@ -3502,23 +4602,29 @@ impl Forms for ConnectionsDef {
     }
 }
 
-impl Forms for MachineRecipesDef {
-    const EXPECTING: &'static str = "a recipe tag, a list of them, or `{ tags, inputs, outputs }`";
-
-    fn from_str<E: de::Error>(value: &str) -> Result<Self, E> {
-        Ok(MachineRecipesDef {
-            tags: vec![value.into()],
+impl MachineRecipesDef {
+    /// Recipes named by their tags alone.
+    fn of(tags: Vec<String>) -> Self {
+        MachineRecipesDef {
+            tags,
             inputs: None,
             outputs: None,
-        })
+            speed: None,
+            energy: None,
+        }
+    }
+}
+
+impl Forms for MachineRecipesDef {
+    const EXPECTING: &'static str =
+        "a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy }`";
+
+    fn from_str<E: de::Error>(value: &str) -> Result<Self, E> {
+        Ok(Self::of(vec![value.into()]))
     }
 
     fn from_seq<'de, A: SeqAccess<'de>>(s: A) -> Result<Self, A::Error> {
-        Ok(MachineRecipesDef {
-            tags: seq(s)?,
-            inputs: None,
-            outputs: None,
-        })
+        seq(s).map(Self::of)
     }
 
     fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
@@ -3527,6 +4633,8 @@ impl Forms for MachineRecipesDef {
             tags: spec.tags.values().to_vec(),
             inputs: spec.inputs,
             outputs: spec.outputs,
+            speed: spec.speed,
+            energy: spec.energy,
         })
     }
 }

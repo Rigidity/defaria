@@ -118,7 +118,7 @@ fn a_client_that_joins_from_the_menu_plays_there() {
         .query::<(&HotbarSlot, &ItemSlot)>()
         .iter(client.world())
         .filter(|(slot, _)| slot.0 == 0)
-        .map(|(_, item)| *item)
+        .map(|(_, item)| item.clone())
         .collect();
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].item, Some(first));

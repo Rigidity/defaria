@@ -1,0 +1,8 @@
+// Override the shape's automatic recipe so it can't spend ore as rock.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "stone", when: { rock: "{rock}", ore: "none" }, count: 1 }],
+  outputs: [{ item: "vertical_slab(stone)", properties: { rock: "{rock}" }, count: 2 }],
+  time: 0.5,
+}

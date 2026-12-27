@@ -5,7 +5,7 @@
 use bevy::prelude::*;
 use defaria_client::{
     death::{DeathScreen, RespawnButton},
-    hotbar_ui::AboveHotbar,
+    hotbar_ui::StatsPod,
     stats_hud::StatBar,
     ui::Bar,
 };
@@ -13,7 +13,8 @@ use defaria_core::{content::Content, game_mode::GameMode, inventory::Inventory};
 use defaria_core::{
     physics::Body,
     player::{LocalPlayer, Player, start_pose},
-    stats::{MAX_HEALTH, Stats},
+    stats::Stats,
+    testing::MAX_HEALTH,
 };
 use defaria_server::{inventory::player::NewPlayerMode, stats::Dead};
 
@@ -35,11 +36,11 @@ fn client_health(app: &mut App) -> f32 {
     players.single(app.world()).unwrap().health()
 }
 
-/// The health bar's fill, and whether its row shows.
+/// The health bar's fill, and whether its pod shows.
 fn health_bar(app: &mut App) -> (f32, bool) {
     let world = app.world_mut();
     let shown = world
-        .query_filtered::<&Node, With<AboveHotbar>>()
+        .query_filtered::<&Node, With<StatsPod>>()
         .single(world)
         .unwrap()
         .display

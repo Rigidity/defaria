@@ -24,13 +24,14 @@ use bevy::prelude::*;
 use crate::{
     block_entity::Value,
     chat::{ChatLine, CommandReply},
-    content::BlockState,
+    content::{BlockState, ItemState},
     crafting::CraftView,
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar},
+    hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, SlotEdit},
     inventory::{Inventory, ItemStack},
     light::ChunkLight,
-    machine::{Burning, EnergyBuffer, MachineActive, Slots, Tanks},
+    looked_at::LookedAt,
+    machine::{Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks},
     player::{Controls, Look, Motion},
     recipe::RecipeProgress,
     replication::{EntityPose, Kind, Pose},
@@ -64,10 +65,18 @@ pub enum ClientMessage {
     /// Whether the player holds the use button
     /// ([`HoldingUse`](crate::use_action::HoldingUse)).
     HoldingUse(bool),
-    /// The player's hotbar slots.
-    Hotbar(Hotbar),
-    /// The hotbar slot in hand.
-    ActiveSlot(ActiveSlot),
+    /// Whether mining switches the player to a tool that works (their
+    /// `switch_tools` setting): as it joins, and when it changes.
+    SwitchTools(bool),
+    /// The player's `change`th edit, counted from 1, which
+    /// [`PlayerState::hand`] answers. Sending only what changed preserves
+    /// pickups and tool switches the client hasn't heard about yet.
+    Hand {
+        /// `None` leaves the slot alone.
+        slots: [Option<SlotEdit>; HOTBAR_SLOTS],
+        active: Option<ActiveSlot>,
+        change: u32,
+    },
     /// Switch between creative and survival.
     ToggleGameMode,
     /// Move items between the player and the creative catalog, or between
@@ -145,13 +154,22 @@ pub enum Transfer {
         count: u32,
         first: Option<usize>,
     },
-    /// Up to `count` out of slot `index` of the open machine's slot group
-    /// `group` to the player (`machine::exchange::out_of_machine`).
+    /// Take up to `stack.count` if the slot still holds that kind.
+    /// Bind the shortcut only if something reached the pack.
     OutOfMachine {
         group: usize,
         index: usize,
-        count: u32,
+        stack: ItemStack,
+        bind: Option<Bind>,
     },
+}
+
+/// The hotbar slot what's taken out of a machine goes on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Bind {
+    pub slot: usize,
+    /// What the client showed there ([`SlotEdit::saw`]).
+    pub saw: Option<ItemState>,
 }
 
 /// What a server sends a client.
@@ -196,12 +214,23 @@ pub enum ServerMessage {
     /// Look this way: where the player looked when they were saved, as
     /// they join. (Otherwise the client keeps its player's look.)
     Look(crate::player::Look),
-    /// The block the client's player is mining and how far along it is,
-    /// when that changes (every frame, while it mines).
-    Mining {
-        target: Option<(IVec3, BlockState)>,
-        progress: f32,
+    /// The block at `pos` is damaged as much as this, having been hit (see
+    /// `mining`), and nothing else about its chunk changed. The client
+    /// works out for itself how it mends from then on (see `mending`).
+    Damage {
+        pos: IVec3,
+        damage: [crate::mending::PartDamage; 2],
     },
+    /// The player's hit on `state`, at `pos`, did nothing, and why (see
+    /// `mining`).
+    HitBlocked {
+        pos: IVec3,
+        state: BlockState,
+        why: crate::mining::Blocked,
+    },
+    /// One of the player's tools is as hot as this now, having worked (see
+    /// `tool_heat`).
+    ToolHeat(crate::tool_heat::ToolHeat),
     /// Something happened to a block in the client's range, to be shown
     /// (see `effect`).
     BlockEffect(crate::effect::BlockEffect),
@@ -223,13 +252,18 @@ pub enum ServerMessage {
     /// whether the distant land is all sent too (`far`, always with none).
     /// `land` is as far as it has the land, leaving out the box around the
     /// player under it, which can't be seen from above. `box_radius` is
-    /// how wide that box is (sideways, in chunks): wider underground. Sent
-    /// as that changes, after the chunks; the fog follows it.
+    /// how wide that box is (sideways, in chunks): wider underground.
+    /// `surface` is how far out the server was loading the land then
+    /// (`StreamingSettings::surface`), which tells a word said before the
+    /// player changed that from one said since. Sent as any of it changes,
+    /// and whenever the server's given another distance, after the chunks;
+    /// the fog follows it.
     Loaded {
         around: IVec3,
         radius: f32,
         land: f32,
         box_radius: i32,
+        surface: i32,
         far: bool,
     },
     /// The server has acted on the use that carried this edit and the
@@ -248,6 +282,9 @@ pub enum ServerMessage {
     MachineContents(MachineContents),
     /// The machine screen closed (the machine went).
     CloseScreen,
+    /// What the server knows of the block the player looks at, when it
+    /// changes: `None` once that's nothing.
+    LookedAt(Option<LookedAt>),
     /// A replicated entity (`replication`) came into the client's range:
     /// which (its id, for as long as it's in range), what kind, and where.
     Spawn { id: u64, kind: Kind, pose: Pose },
@@ -258,9 +295,12 @@ pub enum ServerMessage {
     /// [`ServerMessage::Spawn`] if it has any, and when it changes.
     HandLight { id: u64, light: [u8; 3] },
     /// Where the replicated entities in the client's range were at `time`
-    /// (seconds of the server's clock). Not reliable: another follows
-    /// soon.
+    /// (seconds of the server's clock), on the planet of `visit` (see
+    /// [`ServerMessage::Planet`]). Not reliable: another follows soon, and
+    /// one may come after the player has gone to another planet, whose
+    /// clock is its own.
     Snapshot {
+        visit: u32,
         time: f64,
         entities: Vec<EntityPose>,
     },
@@ -282,8 +322,16 @@ pub enum ServerMessage {
     /// command sets it. The client counts on from it in between.
     Time(u64),
     /// The world's planet, by id: sent as the client joins, which plays
-    /// with that planet's sky, kit and cracks (`Content::set_planet`).
-    Planet(String),
+    /// with that planet's sky, player's rules, kit and cracks
+    /// (`Content::set_planet`), and as the player arrives on another.
+    /// `visit` counts the planets the connection has been on, from 0, to
+    /// tell this one's snapshots from the last one's.
+    Planet { id: String, visit: u32 },
+    /// The chunks sent after this, until another says otherwise, are of
+    /// the planet of `visit`: sent before the first of them. `Planet`
+    /// can't say so, as it comes on another stream over the network, and
+    /// so before or after them.
+    ChunksOf { visit: u32 },
     /// How hard it's raining (`weather::Weather::rain`, 0 for not at
     /// all): sent as the client joins and whenever it changes.
     Weather(f32),
@@ -297,9 +345,15 @@ pub enum ServerMessage {
     /// The clues the player has found (`clue`): as it joins, and when
     /// they change.
     Clues(crate::clue::ClueLog),
+    /// Where the player's gravestones are on the planet (`grave`): as they
+    /// come to it, and when one's made or gone.
+    Graves(Vec<IVec3>),
     /// The player read a block that holds clue `id` (found just now or
     /// before): the client opens the journal at it.
     ReadClue(String),
+    /// A script tells the player something at the top of their screen, as
+    /// a quest done is told (`player:notify`): what happened, and to what.
+    Notice { heading: String, title: String },
     /// The ids of the recipes the player knows (`recipe_knowledge`): as
     /// it joins, and when they change.
     KnownRecipes(Vec<String>),
@@ -330,9 +384,11 @@ impl ServerMessage {
     pub fn bulk(&self) -> bool {
         matches!(
             self,
-            ServerMessage::Chunk { .. }
+            ServerMessage::ChunksOf { .. }
+                | ServerMessage::Chunk { .. }
                 | ServerMessage::ChunkChanged { .. }
                 | ServerMessage::LightChanged { .. }
+                | ServerMessage::Damage { .. }
                 | ServerMessage::UnderTheLand(_)
                 | ServerMessage::Unload(_)
                 | ServerMessage::Settled(_)
@@ -383,6 +439,11 @@ pub struct PlayerState {
     pub inventory: Inventory,
     pub hotbar: Hotbar,
     pub active: ActiveSlot,
+    /// The last of the client's own changes to those
+    /// ([`ClientMessage::Hand`]) the server had taken. The client leaves
+    /// alone a state from before its newest one, which would undo it; any
+    /// other is what it has now.
+    pub hand: u32,
     pub game_mode: GameMode,
 }
 
@@ -395,6 +456,7 @@ pub struct MachineContents {
     pub progress: Option<RecipeProgress>,
     pub active: Option<MachineActive>,
     pub burning: Option<Burning>,
+    pub status: Option<MachineStatus>,
 }
 
 /// A message from a mod's scripts on one side to the same mod's on the
@@ -714,6 +776,10 @@ impl<Out, In> Link<Out, In> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::looked_at::{
+        Doing, FluidLine, FluidState, ItemLine, ItemLineState, MachineDoing, MachinePower,
+        PowerLine, Supply,
+    };
 
     #[test]
     fn a_link_carries_messages_both_ways_in_order() {
@@ -829,6 +895,11 @@ mod tests {
         };
         let mut chunk = Chunk::default();
         chunk.set(1, 2, 3, block("stone"));
+        // Someone who comes later sees it damaged.
+        chunk.set_damage_at(
+            IVec3::new(1, 2, 3),
+            [321, 0].map(crate::mending::PartDamage::lasting),
+        );
         chunk.set_fluid_at(
             IVec3::new(4, 4, 4),
             crate::world::VoxelFluid::of(block("water"), 500),
@@ -873,12 +944,24 @@ mod tests {
                 inventory,
                 hotbar: Hotbar::default(),
                 active: ActiveSlot(4),
+                hand: 3,
                 game_mode: GameMode::Survival,
             }),
-            ServerMessage::Mining {
-                target: Some((IVec3::new(1, 2, 3), block("stone"))),
-                progress: 0.5,
+            ServerMessage::Damage {
+                pos: IVec3::new(1, 2, 3),
+                damage: [30_000, 0].map(crate::mending::PartDamage::lasting),
             },
+            ServerMessage::HitBlocked {
+                pos: IVec3::new(1, 2, 3),
+                state: block("stone"),
+                why: crate::mining::Blocked::Level,
+            },
+            ServerMessage::ToolHeat(crate::tool_heat::ToolHeat {
+                item: crate::content::ItemState(3),
+                heat: 0.5,
+                venting: 0.0,
+                working: 0.1,
+            }),
             ServerMessage::Settled(Some(IVec3::new(1, -2, 3))),
             ServerMessage::OpenScreen {
                 pos: IVec3::new(9, 8, 7),
@@ -886,6 +969,45 @@ mod tests {
             },
             ServerMessage::MachineContents(MachineContents::default()),
             ServerMessage::CloseScreen,
+            ServerMessage::LookedAt(None),
+            ServerMessage::LookedAt(Some(LookedAt {
+                pos: IVec3::new(9, 8, 7),
+                doing: Doing::Machine(Box::new(MachineDoing {
+                    items: vec![(crate::content::ItemState(3), 64)],
+                    more_kinds: 2,
+                    power: Some(MachinePower {
+                        got: 330,
+                        needed: 1000,
+                        supply: Supply::Short,
+                        ..default()
+                    }),
+                    ..default()
+                })),
+            })),
+            ServerMessage::LookedAt(Some(LookedAt {
+                pos: IVec3::new(9, 8, 7),
+                doing: Doing::Wire(PowerLine {
+                    limit: 680,
+                    weakest: Some((IVec3::new(3, 8, 7), block("stone"))),
+                    ..default()
+                }),
+            })),
+            ServerMessage::LookedAt(Some(LookedAt {
+                pos: IVec3::new(9, 8, 7),
+                doing: Doing::Pipe(FluidLine {
+                    state: FluidState::TooHot("fixture:lava".into()),
+                    limit: 1000,
+                    ..default()
+                }),
+            })),
+            ServerMessage::LookedAt(Some(LookedAt {
+                pos: IVec3::new(9, 8, 7),
+                doing: Doing::Tube(ItemLine {
+                    state: ItemLineState::Stuck(crate::content::ItemState(3), IVec3::new(3, 8, 7)),
+                    limit: 2.5,
+                    ..default()
+                }),
+            })),
             ServerMessage::Moved { tick: 7, motion },
             ServerMessage::Spawn {
                 id: 42,
@@ -893,6 +1015,7 @@ mod tests {
                 pose,
             },
             ServerMessage::Snapshot {
+                visit: 2,
                 time: 12.5,
                 entities: vec![EntityPose { id: 42, pose }],
             },
@@ -919,15 +1042,24 @@ mod tests {
                 }),
             }),
             ServerMessage::Time(86_400),
-            ServerMessage::Planet("fixture:home".into()),
+            ServerMessage::Planet {
+                id: "fixture:home".into(),
+                visit: 2,
+            },
+            ServerMessage::ChunksOf { visit: 2 },
             ServerMessage::Stats(crate::stats::Stats::new(crate::content::fixture())),
             ServerMessage::Died("Ada hit the ground too hard".into()),
             ServerMessage::Quests(crate::quest::QuestLog {
                 done: ["fixture:waystone".to_string()].into(),
                 progress: [("fixture:gather".to_string(), vec![1, 3])].into(),
             }),
+            ServerMessage::Graves(vec![IVec3::new(-3, 70, 12), IVec3::ZERO]),
             ServerMessage::Clues(crate::clue::ClueLog(["fixture:plaque".to_string()].into())),
             ServerMessage::ReadClue("fixture:plaque".into()),
+            ServerMessage::Notice {
+                heading: "Signal found".into(),
+                title: "Relay Nine".into(),
+            },
         ];
         for message in server {
             // Chat, command replies and the time must arrive (a time
@@ -962,6 +1094,22 @@ mod tests {
             ClientMessage::Respawn,
             ClientMessage::Paused(true),
             ClientMessage::DistantLand(3),
+            ClientMessage::SwitchTools(false),
+            ClientMessage::Hand {
+                slots: std::array::from_fn(|i| match i {
+                    0 => Some(SlotEdit {
+                        saw: None,
+                        item: Some(stone),
+                    }),
+                    1 => Some(SlotEdit {
+                        saw: Some(stone),
+                        item: None,
+                    }),
+                    _ => None,
+                }),
+                active: Some(ActiveSlot(2)),
+                change: 7,
+            },
             ClientMessage::Script(ScriptMessage {
                 value: None,
                 ..script_message()
@@ -972,6 +1120,18 @@ mod tests {
                 id: 7,
                 line: "fill 1 2 3 4 5 6 stone".into(),
             },
+            ClientMessage::Transfer(Transfer::OutOfMachine {
+                group: 1,
+                index: 2,
+                stack: ItemStack {
+                    data: crate::inventory::model::ItemData::holding("fixture:water", 500),
+                    ..ItemStack::new(stone, 3)
+                },
+                bind: Some(Bind {
+                    slot: 4,
+                    saw: Some(stone),
+                }),
+            }),
             ClientMessage::Transfer(Transfer::Catalog {
                 kind: ItemStack::new(stone, 1),
                 count: 10,

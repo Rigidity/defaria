@@ -17,10 +17,13 @@
 //!   What's on its way to a slot group counts against the group's room
 //!   when the solver sends more ([`route_into`](super::route_into)).
 //! - **Arriving:** at the end of its last tube it goes into its taker's
-//!   slot group. If it no longer fits there, or the network changed under
-//!   it (a tube broken, placed or blocked), it's sent on to its taker
-//!   again, or another that takes it, from where it is; with nowhere to
-//!   go it waits where it is, and tries again each tick.
+//!   slot group, by a port that still takes it ([`takes`]). If it no longer
+//!   fits there, or the network or the machine changed under it (a tube
+//!   broken, placed or blocked; the machine gone, or another in its
+//!   place), it's sent on to its taker again if that still takes it, or
+//!   another that does, from where it is; with nowhere to go it waits
+//!   where it is, and looks again when something on its network changes
+//!   ([`Changes`]).
 //! - **Breaks and freezes:** an item in a tube that's broken falls out as
 //!   a dropped item, there. A frozen network (one reaching into an
 //!   unloaded chunk) holds its items where they are.
@@ -31,26 +34,32 @@
 //! Nothing is made or lost: an item is taken out of one slot as it's
 //! spawned and put in another as it's despawned, or dropped.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::{collections::VecDeque, hash::BuildHasher};
 
 use bevy::{
     math::DVec3,
-    platform::collections::{HashMap, HashSet},
+    platform::{
+        collections::{HashMap, HashSet},
+        hash::FixedHasher,
+    },
     prelude::*,
 };
 
+use super::changes::{CountChanges, Stamp};
 use crate::{
     block_entity::{BlockEntities, BlockEntityChanged},
     dropped_item::drop_item,
-    machine::MachinePorts,
-    network::Networks,
-    save::player::ItemNames,
+    machine::{MachinePortRef, MachinePorts},
+    network::{NetworkId, Networks, Port},
     streaming::{ChunkUnloaded, ChunksSaving, SavedEntities},
 };
 use defaria_core::{
     block_entity::Value,
-    content::{Content, Direction, Solver},
-    inventory::ItemStack,
+    content::{Content, Direction, ItemState, Solver},
+    inventory::{
+        ItemStack,
+        saved::{load_stack, save_stack},
+    },
     machine::Slots,
     network::TICKS_PER_SECOND,
     replication::{Kind, Replicated},
@@ -67,6 +76,7 @@ pub const KIND: &str = "carried";
 /// another's. Its [`Transform`] is where it's drawn.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 #[reflect(Component)]
+#[require(Looked)]
 pub struct Carried {
     /// One item.
     pub stack: ItemStack,
@@ -84,9 +94,16 @@ pub struct Carried {
     pub ahead: Vec<IVec3>,
 }
 
+/// How things were when an item in a tube last looked at where it's
+/// going, so it looks again only when that may have changed: one with a
+/// destination when its way or the port at its end may have, one with
+/// none when anything it could find may have.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct Looked(Stamp);
+
 /// Where an item in a tube goes: a machine's slot group, through the tube
 /// on one of its faces.
-#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Destination {
     pub machine: IVec3,
     pub face: Direction,
@@ -275,18 +292,50 @@ fn search(
     None
 }
 
-/// Whether `ahead`, from `tube`, is still a path along the network to the
-/// tube of `to`, which still takes items there.
-fn still_goes(
-    networks: &Networks,
-    ports: &MachinePorts,
-    tube: IVec3,
-    ahead: &[IVec3],
-    to: Destination,
-) -> bool {
-    let Some(network) = networks.at(tube) else {
+/// Whether `port` takes `item`: it's an item port that takes, its filter
+/// passes the item, and its slot group has a use for it
+/// ([`Content::slot_group_takes`]). Not whether there's room.
+fn takes(content: &Content, port: &MachinePortRef, item: ItemState) -> bool {
+    let (Some(group), Some(machine)) = (port.slots, content.machine(port.state)) else {
         return false;
     };
+    port.role.takes()
+        && (port.item_filter(content)).is_none_or(|filter| filter.passes(item))
+        && content.slot_group_takes(machine, group, item)
+}
+
+/// The port at `to`'s face on network `id`, if it's indexed.
+fn port_at(ports: &MachinePorts, id: NetworkId, to: Destination) -> Option<&MachinePortRef> {
+    (ports.on(id).iter()).find(|port| port.pos == to.machine && port.face == to.face)
+}
+
+/// Whether `to` still takes `item` from network `id`: its face is joined
+/// to the network, and the port there still leads to its slot group and
+/// takes the item. A joined face with no port indexed is a machine's
+/// whose chunk isn't loaded: what's there isn't known, so items stay
+/// bound for it, and wait at the edge of the loaded world.
+fn still_takes(
+    content: &Content,
+    networks: &Networks,
+    ports: &MachinePorts,
+    id: NetworkId,
+    to: Destination,
+    item: ItemState,
+) -> bool {
+    let face = Port {
+        pos: to.machine,
+        face: to.face,
+    };
+    networks
+        .get(id)
+        .is_some_and(|network| network.ports().contains(&face))
+        && port_at(ports, id, to)
+            .is_none_or(|port| port.slots == Some(to.group) && takes(content, port, item))
+}
+
+/// Whether `ahead`, from `tube`, is still a path along the network to the
+/// tube of `to`.
+fn still_goes(networks: &Networks, tube: IVec3, ahead: &[IVec3], to: Destination) -> bool {
     let mut at = tube;
     for &next in ahead {
         if !networks.links(at).any(|pos| pos == next) {
@@ -295,12 +344,6 @@ fn still_goes(
         at = next;
     }
     at == to.tube()
-        && ports.on(network).iter().any(|port| {
-            port.pos == to.machine
-                && port.face == to.face
-                && port.slots == Some(to.group)
-                && port.role.takes()
-        })
 }
 
 /// Moves every item in a tube on by a network tick: through its tube, on
@@ -313,9 +356,9 @@ pub(super) fn move_carried(
     map: Res<ChunkMap>,
     networks: Res<Networks>,
     ports: Res<MachinePorts>,
-    index: Res<BlockEntities>,
+    mut count: CountChanges,
     mut slots: Query<&mut Slots, Without<crate::simulation::Frozen>>,
-    mut carried: Query<(Entity, &mut Carried, &mut Transform)>,
+    mut carried: Query<(Entity, &mut Carried, &mut Transform, &mut Looked)>,
     frozen: Option<Res<crate::simulation::FrozenChunks>>,
     mut commands: Commands,
 ) {
@@ -331,27 +374,32 @@ pub(super) fn move_carried(
         content: &content,
         networks: &networks,
         map: &map,
-        counts: occupancy(carried.iter().map(|(_, item, _)| item)),
-        jammed: jammed(carried.iter().map(|(_, item, _)| item)),
+        counts: occupancy(carried.iter().map(|(_, item, ..)| item)),
+        jammed: jammed(carried.iter().map(|(_, item, ..)| item)),
     };
     // Those nearest their destination first, so a line moves up
     // together, each into the room the one ahead left; the same order
     // every run.
-    let mut order: Vec<(Entity, usize, f32)> = carried
+    let mut order: Vec<(Entity, usize, f32, [i32; 3])> = carried
         .iter()
-        .map(|(entity, item, _)| (entity, item.ahead.len(), item.along))
+        .map(|(entity, item, ..)| (entity, item.ahead.len(), item.along, item.tube.to_array()))
         .collect();
-    order.sort_by(|a, b| a.1.cmp(&b.1).then(b.2.total_cmp(&a.2)).then(a.0.cmp(&b.0)));
+    order.sort_by(|a, b| {
+        (a.1.cmp(&b.1))
+            .then(b.2.total_cmp(&a.2))
+            .then(a.3.cmp(&b.3))
+            .then(a.0.cmp(&b.0))
+    });
     // Items at the end of a tube, waiting for the next: by their tube,
     // with the tube they want. Two waiting for each other's tubes swap.
     let mut waiting: HashMap<IVec3, (Entity, IVec3)> = carried
         .iter()
-        .filter(|(_, item, _)| item.along >= 1.0)
-        .filter_map(|(entity, item, _)| Some((item.tube, (entity, *item.ahead.first()?))))
+        .filter(|(_, item, ..)| item.along >= 1.0)
+        .filter_map(|(entity, item, ..)| Some((item.tube, (entity, *item.ahead.first()?))))
         .collect();
     for (entity, ..) in order {
         let mut swap = None;
-        let Ok((_, mut item, mut transform)) = carried.get_mut(entity) else {
+        let Ok((_, mut item, mut transform, mut looked)) = carried.get_mut(entity) else {
             continue;
         };
         if frozen_at(item.tube) {
@@ -374,12 +422,20 @@ pub(super) fn move_carried(
         {
             continue;
         }
-        if item
-            .to
-            .is_none_or(|to| !still_goes(&networks, &ports, item.tube, &item.ahead, to))
-        {
-            reroute(&tubes, &ports, &index, &slots, &mut item);
+        let now = count.changes.on(network);
+        let bound = item.to;
+        let settled = match item.to {
+            Some(to) => {
+                looked.0.ways == now.ways
+                    || still_takes(&content, &networks, &ports, network, to, item.stack.item)
+                        && still_goes(&networks, item.tube, &item.ahead, to)
+            }
+            None => looked.0 == now,
+        };
+        if !settled {
+            reroute(&tubes, &ports, network, &slots, &mut item);
         }
+        looked.0 = now;
         let Some((_, speed)) = tube(&content, &networks, item.tube) else {
             continue;
         };
@@ -417,19 +473,28 @@ pub(super) fn move_carried(
                     pass_on(&mut item);
                 }
                 (None, Some(to)) => {
-                    if deliver(&content, &index, &mut slots, to, &item.stack) {
+                    if deliver(&content, &ports, network, &mut slots, to, &item.stack) {
                         waiting.remove(&item.tube);
                         tubes.leave(item.tube);
                         freed.0.insert(item.tube, left);
+                        count.no_longer_bound_for(to.machine);
                         commands.entity(entity).despawn();
-                    } else {
-                        // It doesn't fit: somewhere else, next tick.
+                    } else if port_at(&ports, network, to).is_some()
+                        || count.index.get(to.machine).is_none()
+                    {
+                        // It can't go in: somewhere else, next tick.
                         item.to = None;
+                        looked.0 = Stamp::default();
                     }
+                    // Else the machine's chunk has just loaded, and its
+                    // port isn't indexed yet: it goes in next tick.
                     break;
                 }
                 (None, None) => break,
             }
+        }
+        if let Some(was) = bound.filter(|_| item.to != bound) {
+            count.no_longer_bound_for(was.machine);
         }
         let at = item.position().as_vec3();
         if transform.translation != at {
@@ -439,10 +504,10 @@ pub(super) fn move_carried(
         // The other must still be waiting for this one's tube, at the end
         // of its own.
         if let Some(other) = swap
-            && carried
-                .get(other)
-                .is_ok_and(|(_, other, _)| other.along >= 1.0 && other.ahead.first() == Some(&tube))
-            && let Ok([(_, mut item, mut here), (_, mut other, mut there)]) =
+            && carried.get(other).is_ok_and(|(_, other, ..)| {
+                other.along >= 1.0 && other.ahead.first() == Some(&tube)
+            })
+            && let Ok([(_, mut item, mut here, _), (_, mut other, mut there, _)]) =
                 carried.get_many_mut([entity, other])
         {
             waiting.remove(&item.tube);
@@ -462,16 +527,22 @@ fn pass_on(item: &mut Carried) {
     item.along = 0.0;
 }
 
-/// Puts an item into its destination's slot group, if it's still there
-/// and takes it. Whether it went in.
+/// Puts an item into its destination's slot group, if there's room.
+/// Whether it went in: not where the machine's chunk isn't loaded, or is
+/// out of the simulation's reach. (A port that's there takes the item: it
+/// was checked, by [`still_takes`], or routed this tick.)
 fn deliver(
     content: &Content,
-    index: &BlockEntities,
+    ports: &MachinePorts,
+    network: NetworkId,
     slots: &mut Query<&mut Slots, Without<crate::simulation::Frozen>>,
     to: Destination,
     stack: &ItemStack,
 ) -> bool {
-    let Some(mut slots) = index.get(to.machine).and_then(|e| slots.get_mut(e).ok()) else {
+    let Some(entity) = port_at(ports, network, to).and_then(|port| port.entity) else {
+        return false;
+    };
+    let Ok(mut slots) = slots.get_mut(entity) else {
         return false;
     };
     let Some(group) = slots.0.get(to.group) else {
@@ -485,79 +556,65 @@ fn deliver(
     true
 }
 
-/// Finds an item somewhere to go from where it is: its own destination if
-/// that's still joined, or else the first taker on its network (by the
-/// order they're listed) that takes it and has room, by a path from its
-/// tube. With none, it has nowhere to go for now.
+/// Finds an item on `network` somewhere to go from where it is: its own
+/// destination if that still takes it, or else the first taker on the
+/// network (by the order they're listed) that takes it and has room, by a
+/// path from its tube. With none, it has nowhere to go for now.
 fn reroute(
     tubes: &Tubes,
     ports: &MachinePorts,
-    index: &BlockEntities,
+    network: NetworkId,
     slots: &Query<&mut Slots, Without<crate::simulation::Frozen>>,
     item: &mut Carried,
 ) {
     let (content, networks) = (tubes.content, tubes.networks);
-    let room = |pos: IVec3| tubes.clear(pos);
-    let Some(network) = networks.at(item.tube) else {
-        return;
-    };
-    let mut choices: Vec<Destination> = Vec::new();
-    if let Some(to) = item.to {
-        choices.push(to);
-    }
-    for port in ports.on(network) {
-        let Some(group) = port.slots else { continue };
-        if !port.role.takes() {
-            continue;
-        }
-        let machine = content.machine(port.state);
-        let passes = machine.is_some_and(|machine| {
-            port.filter
-                .and_then(|filter| machine.filters.get(filter))
-                .is_none_or(|filter| filter.passes(item.stack.item))
-                && content.slot_group_takes(machine, group, item.stack.item)
-        });
-        let fits = index
-            .get(port.pos)
-            .and_then(|entity| slots.get(entity).ok())
-            .and_then(|slots| slots.0.get(group))
-            .is_some_and(|group| group.room_for(content, &item.stack) > 0);
-        if passes && fits {
-            choices.push(Destination {
-                machine: port.pos,
-                face: port.face,
-                group,
-            });
-        }
-    }
-    for to in choices {
-        if let Some(path) = path(networks, item.tube, to.tube(), room) {
+    let kind = item.stack.item;
+    let own = (item.to).filter(|&to| still_takes(content, networks, ports, network, to, kind));
+    let others = ports.on(network).iter().filter_map(|port| {
+        let group = port.slots.filter(|_| takes(content, port, kind))?;
+        let there = slots.get(port.entity?).ok()?;
+        let fits = there.0.get(group)?.room_for(content, &item.stack) > 0;
+        fits.then_some(Destination {
+            machine: port.pos,
+            face: port.face,
+            group,
+        })
+    });
+    let found = own.into_iter().chain(others).find_map(|to| {
+        let path = path(networks, item.tube, to.tube(), |pos| tubes.clear(pos))?;
+        Some((to, path))
+    });
+    match found {
+        Some((to, path)) => {
             item.to = Some(to);
             item.ahead = path[1..].to_vec();
-            return;
+        }
+        None => {
+            item.to = None;
+            item.ahead.clear();
         }
     }
-    item.to = None;
-    item.ahead.clear();
 }
 
-/// An item in a tube that's broken (or replaced by anything that isn't a
-/// tube on its network) falls out as a dropped item, there.
+/// An item in a tube that's broken, or replaced by anything that isn't an
+/// item tube, falls out as a dropped item, there. So does one whose tube
+/// no mod defines, once something's built in its place.
 pub(super) fn spill_broken_tubes(
     mut changes: MessageReader<VoxelChanged>,
     content: Res<Content>,
     carried: Query<(Entity, &Carried)>,
+    mut count: CountChanges,
     mut commands: Commands,
 ) {
+    if carried.is_empty() {
+        changes.clear();
+        return;
+    }
     let broken: HashSet<IVec3> = changes
         .read()
         .filter(|change| {
-            let item_tube = |state| {
-                content
-                    .conduit(state)
-                    .is_some_and(|c| content.networks[c.network].solver == Solver::Item)
-            };
-            item_tube(change.before) && !item_tube(change.after)
+            !(content.conduit(change.after))
+                .is_some_and(|c| content.networks[c.network].solver == Solver::Item)
         })
         .map(|change| change.pos)
         .collect();
@@ -568,6 +625,9 @@ pub(super) fn spill_broken_tubes(
         if broken.contains(&item.tube) {
             let at = item.tube.as_dvec3() + DVec3::new(0.5, 0.25, 0.5);
             drop_item(&mut commands, item.stack.clone(), at, DVec3::ZERO);
+            if let Some(to) = item.to {
+                count.no_longer_bound_for(to.machine);
+            }
             commands.entity(entity).despawn();
         }
     }
@@ -585,10 +645,9 @@ pub(super) fn record_carried(
     if saving.unloading.is_empty() && !saving.loaded {
         return;
     }
-    let names = ItemNames::new(&content);
     let mut by_chunk: HashMap<IVec3, Vec<SavedEntity>> = HashMap::new();
     for item in &carried {
-        let Some(data) = save(&names, item) else {
+        let Some(data) = save(&content, item) else {
             continue;
         };
         let chunk = ChunkCoord::split(item.tube).0.0;
@@ -629,14 +688,14 @@ fn read_ivec(value: Option<&Value>) -> Option<IVec3> {
     (xyz.len() == 3).then_some(IVec3::new(n(0)?, n(1)?, n(2)?))
 }
 
-/// An item in a tube's saved form: what it is, where and where it's
-/// going (its path is worked out again).
-fn save(names: &ItemNames, item: &Carried) -> Option<Value> {
-    let mut table = BTreeMap::new();
-    table.insert(
-        "item".into(),
-        Value::Text(names.name(item.stack.item)?.to_owned()),
-    );
+/// An item in a tube's saved form: its stack's ([`save_stack`]) but for
+/// the count, which is always one, with where it is and where it's going
+/// (its path is worked out again).
+fn save(content: &Content, item: &Carried) -> Option<Value> {
+    let Some(Value::Table(mut table)) = save_stack(content, &item.stack) else {
+        return None;
+    };
+    table.remove("count");
     table.insert("tube".into(), ivec(item.tube));
     table.insert("behind".into(), ivec(item.behind));
     table.insert("along".into(), Value::Float(item.along.into()));
@@ -649,26 +708,21 @@ fn save(names: &ItemNames, item: &Carried) -> Option<Value> {
 }
 
 /// An item in a tube from its saved form; `None` (with a warning) for one
-/// that can't be read or whose item no mod defines.
-fn load(names: &ItemNames, data: &Value) -> Option<Carried> {
+/// that can't be read.
+fn load(content: &Content, data: &Value) -> Option<Carried> {
     let Value::Table(table) = data else {
         warn!("dropped a saved item in a tube that isn't a table");
         return None;
     };
-    let name = match table.get("item") {
-        Some(Value::Text(name)) => name.as_str(),
-        _ => {
-            warn!("dropped a saved item in a tube that doesn't say what it is");
-            return None;
-        }
-    };
-    let Some(item) = names.item(name) else {
-        warn!("dropped a saved `{name}` in a tube: no mod defines it");
+    let mut stack = table.clone();
+    stack.insert("count".into(), Value::Int(1));
+    let Some(Some(stack)) = load_stack(content, &Value::Table(stack), "a tube") else {
+        warn!("dropped a saved item in a tube that can't be read");
         return None;
     };
     let (Some(tube), Some(behind)) = (read_ivec(table.get("tube")), read_ivec(table.get("behind")))
     else {
-        warn!("dropped a saved `{name}` in a tube that doesn't say where it is");
+        warn!("dropped a saved item in a tube that doesn't say where it is");
         return None;
     };
     let along = match table.get("along") {
@@ -692,7 +746,7 @@ fn load(names: &ItemNames, data: &Value) -> Option<Carried> {
         _ => None,
     };
     Some(Carried {
-        stack: ItemStack::one(item),
+        stack,
         tube,
         behind,
         along,
@@ -717,13 +771,12 @@ pub(super) fn spawn_saved_carried(
     if !saved.0.iter().any(|entity| entity.kind == KIND) {
         return;
     }
-    let names = ItemNames::new(&content);
     for entity in std::mem::take(&mut saved.bypass_change_detection().0) {
         if entity.kind != KIND {
             saved.bypass_change_detection().0.push(entity);
             continue;
         }
-        if let Some(item) = load(&names, &entity.data) {
+        if let Some(item) = load(&content, &entity.data) {
             // Saved again as the chunk next saves; kept until then.
             saved.bypass_change_detection().0.push(entity);
             spawn_carried(&mut commands, item);
@@ -767,4 +820,26 @@ pub fn incoming<'a>(
         }
     }
     incoming
+}
+
+/// What the items in each network's tubes come to: a number that differs
+/// if an item has come, gone, moved to another tube or turned to another
+/// destination, and doesn't as they move along their tubes: only that
+/// changes the room in the tubes, or what this network has on its way to
+/// each slot group. (What others it shares a machine with have is counted
+/// in [`Changes`](super::changes::Changes).)
+pub fn tallies<'a>(
+    networks: &Networks,
+    carried: impl Iterator<Item = (Entity, &'a Carried)>,
+) -> HashMap<NetworkId, u64> {
+    let mut tallies: HashMap<NetworkId, u64> = HashMap::new();
+    for (entity, item) in carried {
+        if let Some(network) = networks.at(item.tube) {
+            let one = FixedHasher.hash_one((entity, item.tube, item.to));
+            let tally = tallies.entry(network).or_default();
+            // Added up, so the order they come in makes no difference.
+            *tally = tally.wrapping_add(one);
+        }
+    }
+    tallies
 }

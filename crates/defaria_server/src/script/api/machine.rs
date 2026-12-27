@@ -1,5 +1,6 @@
 //! [`MachineRef`]: a machine's handle on itself in its own hooks, a block
-//! handle with its energy buffer, tanks, slots, ports and active flag.
+//! handle with its energy buffer, tanks, slots, ports, active
+//! flag and status.
 //!
 //! Like block handles, the handles here are plain values that reach the
 //! machine through the call's world function (`world.rs`), and only for
@@ -16,13 +17,12 @@ use mlua::{
 };
 
 use super::{
-    item_table,
+    stack_table,
     world::{Call, check_writable},
 };
 use crate::fluid_network::world::{pour, take};
 use defaria_core::{
-    inventory::ItemStack,
-    machine::{SlotGroup, Tank},
+    machine::{MachineStatus, SlotGroup, Tank},
     script::api::{
         Located, Op, add_block_fields, add_block_methods, current_serial, face_named, handle_pos,
         position, world_op,
@@ -37,7 +37,9 @@ use defaria_core::{
 /// - `m.ports`: its ports, a list of `{ face, kind, role, network,
 ///   frozen }`;
 /// - `m.active`, `m:set_active(on)`: whether it's working, which puts it
-///   in its `active_state`.
+///   in its `active_state`;
+/// - `m.status`, `m:set_status(text)`: what it says it's doing on its
+///   screen, or nil.
 ///
 /// [`BlockRef`]: defaria_core::script::api::BlockRef
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,7 +107,8 @@ pub struct TankRef {
 
 /// `m.slots[name]`: one of a machine's slot groups.
 ///
-/// - `name`, `#slots` (how many slots);
+/// - `name`, `size` (count and weight limit per slot), `#slots` (how
+///   many slots);
 /// - `slots:get(i)`: what slot `i` (from 1) holds, `{ id, name, state,
 ///   count }`, or nil;
 /// - `slots:count(id?)`: how many items it holds in all, or of item `id`;
@@ -123,6 +126,7 @@ impl UserData for MachineRef {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
         add_block_fields(fields);
         fields.add_field_method_get("active", |lua, m| m.op(lua, Op::Active, ()));
+        fields.add_field_method_get("status", |lua, m| m.op(lua, Op::Status, ()));
         fields.add_field_method_get("ports", |lua, m| m.op(lua, Op::Ports, ()));
         fields.add_field_method_get("energy", |lua, m| {
             if m.op(lua, Op::Energy, "present")? != Value::Boolean(true) {
@@ -168,6 +172,9 @@ impl UserData for MachineRef {
         add_block_methods(methods);
         methods.add_method("set_active", |lua, m, on: bool| {
             m.op(lua, Op::SetActive, on)
+        });
+        methods.add_method("set_status", |lua, m, text: Option<String>| {
+            m.op(lua, Op::SetStatus, text)
         });
     }
 }
@@ -243,6 +250,10 @@ impl UserData for TankRef {
 impl UserData for SlotsRef {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
         fields.add_field_method_get("name", |_, slots| Ok(slots.name.clone()));
+        fields.add_field_method_get("size", |lua, slots| {
+            let args = (slots.name.as_str(), "size");
+            world_op(lua, slots.serial, Op::Slots, slots.pos, args)
+        });
     }
 
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
@@ -341,7 +352,8 @@ impl Call<'_, '_, '_> {
             .ok_or_else(|| mlua::Error::runtime("the machine isn't there any more"))?;
         let mut args = args.into_iter();
         let mut arg = move || args.next().unwrap_or(Value::Nil);
-        let Ok((energy, tanks, slots, ports, active)) = self.machines.get_mut(entity) else {
+        let Ok((energy, tanks, slots, ports, active, status)) = self.machines.get_mut(entity)
+        else {
             return Err(mlua::Error::runtime("the machine isn't there any more"));
         };
         let no_tank =
@@ -360,6 +372,15 @@ impl Call<'_, '_, '_> {
                     active.0 = on;
                 }
                 Value::Boolean(changed)
+            }
+            Op::Status => match status {
+                Some(status) if !status.0.is_empty() => lua.pack(status.0.as_str())?,
+                _ => Value::Nil,
+            },
+            Op::SetStatus => {
+                let text: Option<String> = lua.unpack(arg())?;
+                let new = MachineStatus::of(text.as_deref().unwrap_or_default());
+                Value::Boolean(status.is_some_and(|mut status| status.set_if_neq(new)))
             }
             Op::Ports => {
                 let list = lua.create_table()?;
@@ -511,7 +532,10 @@ impl Call<'_, '_, '_> {
                     .as_deref()
                     .and_then(|s| s.group(&name))
                     .ok_or_else(|| no_slots(&name))?;
-                lua.pack(group.slots.len())?
+                match lua.unpack::<Option<String>>(arg())?.as_deref() {
+                    Some("size") => lua.pack(group.size)?,
+                    _ => lua.pack(group.slots.len())?,
+                }
             }
             Op::SlotGet => {
                 let name: String = lua.unpack(arg())?;
@@ -521,11 +545,7 @@ impl Call<'_, '_, '_> {
                     .and_then(|s| s.group(&name))
                     .ok_or_else(|| no_slots(&name))?;
                 match slot_index(group, index)?.and_then(|i| group.slots[i].as_ref()) {
-                    Some(stack) => {
-                        let table = item_table(lua, content, stack.item)?;
-                        table.raw_set("count", stack.count)?;
-                        Value::Table(table)
-                    }
+                    Some(stack) => Value::Table(stack_table(lua, content, stack)?),
                     None => Value::Nil,
                 }
             }
@@ -593,7 +613,7 @@ impl Call<'_, '_, '_> {
                 let back = slots.0[b].insert(content, taken);
                 debug_assert!(back.is_none(), "it had room");
                 if let Some(back) = back {
-                    put_back(&mut slots.0[a], index, back);
+                    slots.0[a].put_back(index, back);
                 }
                 lua.pack(count)?
             }
@@ -624,12 +644,4 @@ fn slot_index(group: &SlotGroup, index: i64) -> mlua::Result<Option<usize>> {
     }
     let index = (index - 1) as usize;
     Ok((index < group.slots.len()).then_some(index))
-}
-
-/// Puts `stack`, just taken out of slot `index`, back in it.
-fn put_back(group: &mut SlotGroup, index: usize, stack: ItemStack) {
-    match &mut group.slots[index] {
-        Some(there) => there.count += stack.count,
-        empty => *empty = Some(stack),
-    }
 }

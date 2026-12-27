@@ -1,7 +1,7 @@
 use super::*;
 use crate::content::{
-    BakedFace, BlockBox, Direction, SideTexture, bake::state::side_texture, bake::test_util::*,
-    test_mod as content,
+    BakedFace, BlockBox, Direction, MAX_LIGHT, SideTexture, bake::state::side_texture,
+    bake::test_util::*, test_mod as content,
 };
 
 #[test]
@@ -224,6 +224,58 @@ fn translucent_faces_hide_only_faces_with_their_texture() {
     );
 }
 
+/// A block that gives off light is drawn fully lit all over, unless
+/// `glows` says which faces are and how brightly: by slot, a side with
+/// none of its own taking its fallback's.
+#[test]
+fn faces_glow_as_the_block_says() {
+    let content = content(&[
+        (
+            "models/box.json5",
+            r#"{ boxes: [{ from: [0, 0, 0], to: [1, 1, 1] }] }"#,
+        ),
+        (
+            "blocks/oven.json5",
+            r#"{
+                properties: { lit: ["off", "all", "front", "sides", "none"] },
+                model: "box",
+                textures: { all: "a" },
+                variants: [
+                    { when: { lit: { not: "off" } }, light: [4, 2, 1] },
+                    { when: { lit: "front" }, glows: { north: 9 } },
+                    { when: { lit: "sides" }, glows: { side: 3, north: 9 } },
+                    { when: { lit: "none" }, glows: {} },
+                ],
+            }"#,
+        ),
+    ]);
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    let oven = content.block("test:oven").unwrap();
+    let glow = |lit, side| {
+        let state = content.state(oven.state(&[("lit", lit)]).unwrap());
+        let face = state.faces.iter().find(|face| face.cull == Some(side));
+        face.unwrap().glow
+    };
+    use Direction::{East, North, South, Up};
+    let faces = [North, South, East, Up];
+    assert_eq!(faces.map(|side| glow("off", side)), [0; 4]);
+    assert_eq!(faces.map(|side| glow("all", side)), [MAX_LIGHT; 4]);
+    assert_eq!(faces.map(|side| glow("front", side)), [9, 0, 0, 0]);
+    assert_eq!(faces.map(|side| glow("sides", side)), [9, 3, 3, 0]);
+    assert_eq!(faces.map(|side| glow("none", side)), [0; 4]);
+}
+
+/// A slot no model has, or a level past the most, is a mistake.
+#[test]
+fn glow_mistakes_are_reported() {
+    for (glows, error) in [("{ lid: 3 }", "slot `lid`"), ("{ all: 16 }", "level 16")] {
+        let file = format!(r#"{{ model: "quad", textures: {{ all: "a" }}, glows: {glows} }}"#);
+        let content = content(&[("blocks/oven.json5", &file)]);
+        assert!(content.block("test:oven").is_none());
+        assert!(errors(&content).contains(error), "{}", errors(&content));
+    }
+}
+
 /// A side's faces bake to the one texture they share, or none, or
 /// mixed; mixed never matches, and no faces match anything.
 #[test]
@@ -233,6 +285,7 @@ fn a_side_bakes_to_its_faces_texture() {
         normal: Vec3::Y,
         layer,
         cull,
+        glow: 0,
     };
     let up = Some(Direction::Up);
     let side = |faces: &[BakedFace]| side_texture(faces, Direction::Up);
@@ -336,4 +389,192 @@ fn later_variants_win_and_textures_merge_by_slot() {
     let y = content.state(block.state(&[("p", "y")]).unwrap());
     let faces: Vec<(Vec3, u32)> = y.faces.iter().map(|f| (f.normal, f.layer)).collect();
     assert_eq!(faces, [(Vec3::Y, c), (Vec3::NEG_Y, b)]);
+}
+
+/// Two tools and materials that need them: rock a pickaxe, iron one of
+/// level 2, oak an axe, coal none.
+const NEEDS: &[(&str, &str)] = &[
+    (
+        "materials/rock.json5",
+        r##"{ tags: ["rock"], palette: ["#000010", "#000020"], hardness: 2, weight: 1,
+             tool: { kind: "pickaxe" } }"##,
+    ),
+    (
+        "materials/iron.json5",
+        r##"{ tags: ["ore"], palette: ["#101010", "#202020"], hardness: 4, weight: 1,
+             tool: { kind: "pickaxe", level: 2 } }"##,
+    ),
+    (
+        "materials/coal.json5",
+        r##"{ tags: ["ore"], palette: ["#050505", "#060606"], hardness: 1, weight: 1 }"##,
+    ),
+    (
+        "materials/oak.json5",
+        r##"{ tags: ["wood"], palette: ["#100000", "#200000"], hardness: 1, weight: 1,
+             tool: { kind: "axe", level: 1 } }"##,
+    ),
+    (
+        "items/pick.json5",
+        r#"{ texture: "a", tool: { kind: "pickaxe", damage: 1, level: 3 } }"#,
+    ),
+    (
+        "items/axe.json5",
+        r#"{ texture: "a", tool: { kind: "axe", damage: 1, level: 1 } }"#,
+    ),
+];
+
+/// A block with `fields`, as the only one of a mod with [`NEEDS`].
+fn needing(fields: &str) -> Content {
+    let block = format!(r#"{{ model: "quad", textures: {{ all: "a" }}, {fields} }}"#);
+    let mut files = NEEDS.to_vec();
+    files.push(("blocks/thing.json5", &block));
+    content(&files)
+}
+
+/// The tool each state of a block needs is its main material's, at the
+/// highest level any of its materials asks for the same kind; a block with
+/// a number for its hardness says what it's `made_of`; and its own `tool`
+/// is over either.
+#[test]
+fn blocks_need_their_materials_tools() {
+    const ORE: &str = r##"properties: { rock: { materials: "#rock" }, wood: { materials: "#wood" },
+        ore: { materials: "#ore", optional: true, default: "none" } },
+        hardness: { materials: { rock: 2, ore: 1 } }"##;
+    let needs = |fields: &str, values: &[(&str, &str)]| {
+        let content = needing(fields);
+        assert!(content.errors.is_empty(), "{fields}: {}", errors(&content));
+        let state = content.state(content.block_state("test:thing", values).unwrap());
+        (state.tool.as_ref()).map(|tool| (tool.kind.clone(), tool.level))
+    };
+    let tool = |kind: &str, level| Some((kind.to_owned(), level));
+    assert_eq!(needs(ORE, &[]), tool("pickaxe", 0.0));
+    let iron = [("ore", "test:iron")];
+    assert_eq!(needs(ORE, &iron), tool("pickaxe", 2.0));
+    assert_eq!(needs(ORE, &[("ore", "test:coal")]), tool("pickaxe", 0.0));
+    // The most of it says the kind; what needs another kind has no say in
+    // the level.
+    let mixed = |shares: &str| ORE.replace("rock: 2, ore: 1", shares);
+    assert_eq!(needs(&mixed("rock: 1, wood: 2"), &[]), tool("axe", 1.0));
+    assert_eq!(needs(&mixed("rock: 2, wood: 1"), &[]), tool("pickaxe", 0.0));
+    // Equal shares: the first property's.
+    assert_eq!(needs(&mixed("wood: 1, rock: 1"), &[]), tool("pickaxe", 0.0));
+
+    assert_eq!(needs("hardness: 2", &[]), None);
+    let iron_made = r#"hardness: 2, made_of: "iron""#;
+    assert_eq!(needs(iron_made, &[]), tool("pickaxe", 2.0));
+    // One of its own materials, whatever else counts as much.
+    let own =
+        mixed(r#"wood: 1, rock: 1"#).replace("properties", r#"made_of: "{wood}", properties"#);
+    assert_eq!(needs(&own, &[]), tool("axe", 1.0));
+    // Any wood.
+    assert_eq!(
+        needs(r##"hardness: 2, made_of: "#wood""##, &[]),
+        tool("axe", 1.0)
+    );
+    let over = |tool: &str| format!("{iron_made}, tool: {{ {tool} }}");
+    assert_eq!(needs(&over("level: 1"), &[]), tool("pickaxe", 1.0));
+    assert_eq!(needs(&over(r#"kind: "axe""#), &[]), tool("axe", 0.0));
+    assert_eq!(needs(&over(r#"kind: "hand""#), &[]), None);
+    assert_eq!(
+        needs(r#"hardness: 1, tool: { kind: "pickaxe", level: 3 }"#, &[]),
+        tool("pickaxe", 3.0)
+    );
+
+    for (fields, error) in [
+        (r#"made_of: "mud""#, "`made_of`: no material `test:mud`"),
+        (
+            r##"made_of: "#mud""##,
+            "`made_of`: no material is tagged `mud`",
+        ),
+        // Coal needs none.
+        (
+            r##"made_of: "#ore""##,
+            "`made_of`: `test:coal` and `test:iron`, both `#ore`, need different tools",
+        ),
+        (
+            "tool: { level: 1 }",
+            "`tool` has no `kind`, and neither does the material it's made of",
+        ),
+        (
+            r#"tool: { kind: "hand", level: 1 }"#,
+            "`tool.level` is for a tool, not a hand",
+        ),
+        (
+            r#"tool: { kind: "pickaxe", level: -1 }"#,
+            "`tool.level` must be a number of at least 0, not -1",
+        ),
+        // Nothing could ever mine these.
+        (
+            r#"tool: { kind: "pickaxe", level: 4 }"#,
+            "it can't be mined: no item is a `pickaxe` of level 4 or more",
+        ),
+        (
+            r#"tool: { kind: "saw" }"#,
+            "it can't be mined: no item is a `saw` of level 0 or more",
+        ),
+    ] {
+        let bad = needing(fields);
+        assert!(errors(&bad).contains(error), "{fields}: {}", errors(&bad));
+    }
+}
+
+/// What a block says of mining it, landing on it and losing its support:
+/// one nobody can mine needs no tool that could, its shapes neither; and
+/// each mistake is an error naming the field.
+#[test]
+fn blocks_say_who_can_mine_them_and_how_they_break() {
+    let look = r#"model: "fixture:cube", textures: { all: "fixture:crate_side" }"#;
+    let load = |fields: &str| {
+        crate::content::Content::from_mods(crate::testing::test_mods(&[(
+            "blocks/odd.json5",
+            &format!("{{ {look}, {fields} }}"),
+        )]))
+    };
+    let content =
+        load(r#"mineable: false, tool: { kind: "nothing" }, fall_damage: 0.5, tags: ["cuttable"]"#);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    // Itself, and the slab made of it.
+    for id in ["test:odd", "fixture:slab(test:odd)"] {
+        let odd = content.default_state(id).unwrap();
+        assert!(!content.is_mineable(odd), "{id}");
+        assert_eq!(content.block_of(odd).fall_damage, 0.5, "{id}");
+    }
+    let content = load("hardness: 1");
+    let odd = content.default_state("test:odd").unwrap();
+    assert!(content.is_mineable(odd));
+    let block = content.block_of(odd);
+    assert_eq!((block.fall_damage, block.drops_unsupported), (1.0, false));
+    for (fields, error) in [
+        (
+            r#"tool: { kind: "nothing" }"#,
+            "it can't be mined: no item is a `nothing` of level 0 or more",
+        ),
+        (
+            "grave: true",
+            "a `grave` needs `mineable: false`: mining it would lose what it holds",
+        ),
+        (
+            r#"grave: true, mineable: false, support: { blocks: [{ block: "fixture:stone" }] }"#,
+            "a `grave` can't have `support`: it would lose what it holds",
+        ),
+        (
+            "grave: true, mineable: false, replaceable: true",
+            "a `grave` can't be `replaceable`: it would lose what it holds",
+        ),
+        (
+            "fall_damage: -1",
+            "`fall_damage` must be a number of at least 0, not -1",
+        ),
+        (
+            "drops_unsupported: true",
+            "`drops_unsupported` is for a block with `support`",
+        ),
+    ] {
+        let content = load(fields);
+        assert!(
+            content.errors.iter().any(|e| e.ends_with(error)),
+            "{fields}: {:#?}",
+            content.errors
+        );
+    }
 }

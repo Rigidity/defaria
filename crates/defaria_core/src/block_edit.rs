@@ -45,9 +45,6 @@ use crate::{
     world::{FLUID_STEPS, VoxelBlock, VoxelFluid, Voxels, filled, fluid_step, fluid_surface},
 };
 
-/// How far away, in blocks, you can break or place.
-pub const REACH: f32 = 8.0;
-
 /// A block a ray ran into.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Hit {
@@ -243,10 +240,11 @@ pub fn fluid_shape<'c>(
 }
 
 /// The block or fluid under the crosshair of a camera at `transform`,
-/// within [`REACH`], aiming at fluid.
+/// within the player's reach, aiming at fluid.
 pub fn fluid_target(transform: &Transform, content: &Content, voxels: &Voxels) -> Option<Hit> {
     let ray = Ray3d::new(transform.translation, transform.forward());
-    raycast(ray, REACH, |pos| match voxels.get_with_fluid(pos) {
+    let reach = content.player_rules().reach;
+    raycast(ray, reach, |pos| match voxels.get_with_fluid(pos) {
         Some((state, partial)) => fluid_shape(content, state, partial, &around(voxels, pos)),
         None => Cow::Borrowed(&[][..]),
     })
@@ -259,25 +257,58 @@ pub fn aims_at_fluid(content: &Content, item: Option<ItemState>) -> bool {
         .is_some_and(|item| item.fluid_capacity.is_some())
 }
 
+/// What's under the crosshair of a camera at `transform` with `held` in
+/// hand: the block, or with what [`aims_at_fluid`], the block or fluid.
+pub fn target_with(
+    held: Option<ItemState>,
+    transform: &Transform,
+    content: &Content,
+    voxels: &Voxels,
+) -> Option<Hit> {
+    if aims_at_fluid(content, held) {
+        fluid_target(transform, content, voxels)
+    } else {
+        crosshair_target(transform, content, voxels)
+    }
+}
+
 /// The ray from the camera through the crosshair.
 fn camera_ray(transform: &Transform) -> Ray3d {
     Ray3d::new(transform.translation, transform.forward())
 }
 
-/// The block under the crosshair of a camera at `transform`, within
-/// [`REACH`].
+/// The block under the crosshair of a camera at `transform`, within the
+/// player's reach ([`Content::player_rules`]).
 pub fn crosshair_target(transform: &Transform, content: &Content, voxels: &Voxels) -> Option<Hit> {
-    raycast(camera_ray(transform), REACH, |pos| {
+    let reach = content.player_rules().reach;
+    raycast(camera_ray(transform), reach, |pos| {
         target_at(content, voxels, pos).boxes
     })
 }
 
 /// The first block under the crosshair of a camera at `transform`, within
-/// [`REACH`], that a thing lying in the world could be behind: the first
-/// box the ray meets that collides (`Content::collision`), so a plant or
-/// a tuft, which it passes through, doesn't hide what lies in it.
+/// the player's reach, that a thing lying in the world could be behind:
+/// the first box the ray meets that collides (`Content::collision`), so a
+/// plant or a tuft, which it passes through, doesn't hide what lies in
+/// it.
 pub fn solid_target(transform: &Transform, content: &Content, voxels: &Voxels) -> Option<Hit> {
-    raycast(camera_ray(transform), REACH, |pos| {
+    let reach = content.player_rules().reach;
+    solid_along(camera_ray(transform), reach, content, voxels)
+}
+
+/// Whether nothing solid (as [`solid_target`] has it) is on the straight
+/// line between two points.
+pub fn clear_between(from: Vec3, to: Vec3, content: &Content, voxels: &Voxels) -> bool {
+    let Ok((direction, length)) = Dir3::new_and_length(to - from) else {
+        return true;
+    };
+    solid_along(Ray3d::new(from, direction), length, content, voxels).is_none()
+}
+
+/// The first block within `reach` along `ray` with a box it meets that
+/// collides.
+fn solid_along(ray: Ray3d, reach: f32, content: &Content, voxels: &Voxels) -> Option<Hit> {
+    raycast(ray, reach, |pos| {
         voxels.get(pos).map_or(Cow::Borrowed(&[][..]), |state| {
             if content.reads_around(state) {
                 content.collision(state, &around(voxels, pos))
@@ -344,9 +375,8 @@ pub fn placing_for(
 /// wrench, a fluid container, one with a script), a block with a script
 /// (unless sneaking with something in hand, which passes it by), a
 /// machine with a screen or a block holding a clue to read (unless
-/// sneaking). A client predicting placing
-/// goes by it: it doesn't know which hooks scripts have, so any script
-/// counts.
+/// sneaking). A client predicting placing goes by it: it doesn't know
+/// which hooks scripts have, so any script counts.
 pub fn claimed_before_placing(
     content: &Content,
     voxels: &Voxels,
@@ -742,6 +772,7 @@ mod tests {
                             at: Vec3::ZERO,
                         }),
                         sneak,
+                        on_item: false,
                     };
                     claimed_before_placing(&content, &voxels, &using, stone)
                 })
@@ -778,6 +809,7 @@ mod tests {
                             at: Vec3::ZERO,
                         }),
                         sneak,
+                        on_item: false,
                     };
                     claimed_before_placing(&content, &voxels, &using, stone)
                 })

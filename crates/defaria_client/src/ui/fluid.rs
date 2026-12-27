@@ -30,6 +30,12 @@ pub fn fluid_color(content: &Content, fluid: Option<BlockState>) -> Color {
         .map_or(NO_FLUID, |fluid| fluid.view_color)
 }
 
+/// [`fluid_color`], light enough to stand out on something dark.
+pub fn bright_fluid_color(content: &Content, fluid: Option<BlockState>) -> Color {
+    let color = Hsla::from(fluid_color(content, fluid));
+    color.with_lightness(color.lightness.max(0.55)).into()
+}
+
 /// The name of the fluid block `id` ("Water"), or, for one that isn't
 /// loaded, the id's name in title case.
 pub fn fluid_name(content: &Content, id: &str) -> String {

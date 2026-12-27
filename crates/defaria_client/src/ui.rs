@@ -1,6 +1,7 @@
 //! The UI toolkit: the pieces screens and the HUD are built from.
 //!
 //! - [`theme`]: the shared sizes and colors, [`UiTheme`].
+//! - [`scale`]: the UI growing with the window.
 //! - [`screen`]: the [`UiScreen`] marker on an open screen's root, which
 //!   takes the mouse and keyboard from the game, and the [`playing`] run
 //!   condition for gameplay input.
@@ -12,9 +13,14 @@
 //! - [`bar`]: bars filled part of the way ([`bar`](bar::bar)), for
 //!   tanks, energy and progress.
 //! - [`button`]: buttons ([`button`](button::button)), on Bevy's.
+//! - [`slider`]: a knob to drag along a line ([`slider`](slider::slider)),
+//!   on Bevy's.
+//! - [`toggle`]: a switch that's on or off ([`toggle`](toggle::toggle)),
+//!   on Bevy's checkbox.
+//! - [`row`]: a list's rows, one of them picked ([`pick_row`]).
 //! - [`text_field`]: single-line text fields ([`text_field`]), on Bevy's
 //!   text input, and the [`typing`] run condition.
-//! - [`font`]: the pixel font every text uses.
+//! - [`font`]: the font every text uses.
 //! - [`tooltip`]: text beside the pointer ([`Tooltip`]).
 //!
 //! Widgets are bundle-returning functions (or, where one part needs
@@ -37,25 +43,34 @@ pub mod font;
 pub mod gallery;
 pub mod icon;
 pub mod pointer;
+pub mod row;
+pub mod scale;
 pub mod screen;
 pub mod scroll;
+pub mod slider;
 pub mod slot;
 pub mod text_field;
 pub mod theme;
+pub mod toggle;
 pub mod tooltip;
 
 use bevy::prelude::*;
 
-pub use bar::{Bar, bar};
-pub use button::{UiButton, button, button_node};
-pub use fluid::{NO_FLUID, fluid_color, fluid_name, format_fluid};
+pub use bar::{Bar, bar, line_bar};
+pub use button::{
+    Faded, Plain, Prominent, UiButton, button, button_node, plain_button, set_prominent,
+};
+pub use fluid::{NO_FLUID, bright_fluid_color, fluid_color, fluid_name, format_fluid};
 pub use icon::ItemIcon;
 pub use pointer::{DRAG_DISTANCE, PointerTravel, UiPointer};
-pub use screen::{UiScreen, playing};
+pub use row::{Mark, PickRow, mark, pick_row};
+pub use screen::{OverOtherScreens, UiScreen, playing};
 pub use scroll::scroll_panel;
+pub use slider::slider;
 pub use slot::{ItemSlot, OwnTooltip, SlotFluid, item_slot};
 pub use text_field::{TextField, text_field, text_field_holding, typing};
 pub use theme::UiTheme;
+pub use toggle::{set_toggle, toggle};
 pub use tooltip::Tooltip;
 
 pub struct UiPlugin;
@@ -68,23 +83,28 @@ pub struct UiWidgetSystems;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<UiTheme>()
-            .configure_sets(
-                PostUpdate,
-                UiWidgetSystems.before(bevy::ui::UiSystems::Prepare),
-            )
-            .add_plugins((
-                font::FontPlugin,
-                screen::ScreenPlugin,
-                pointer::PointerPlugin,
-                bar::BarPlugin,
-                button::ButtonPlugin,
-                text_field::TextFieldPlugin,
-                scroll::ScrollPlugin,
-                icon::IconPlugin,
-                slot::SlotPlugin,
-                tooltip::TooltipPlugin,
-            ));
+        app.configure_sets(
+            PostUpdate,
+            UiWidgetSystems.before(bevy::ui::UiSystems::Prepare),
+        )
+        .add_plugins((
+            // Before the font, which goes in the theme.
+            theme::ThemePlugin,
+            font::FontPlugin,
+            scale::ScalePlugin,
+            screen::ScreenPlugin,
+            pointer::PointerPlugin,
+            bar::BarPlugin,
+            button::ButtonPlugin,
+            slider::SliderPlugin,
+            toggle::TogglePlugin,
+            row::RowPlugin,
+            text_field::TextFieldPlugin,
+            scroll::ScrollPlugin,
+            icon::IconPlugin,
+            slot::SlotPlugin,
+            tooltip::TooltipPlugin,
+        ));
         #[cfg(feature = "dev")]
         app.add_plugins(gallery::GalleryPlugin);
     }

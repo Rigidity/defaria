@@ -32,15 +32,14 @@ use defaria_core::{
     world::{RemeshChunks, Voxels},
 };
 use defaria_core::{
-    content::{FULL_FLUID, block, fixture, test_mod},
+    content::{FULL_FLUID, block, fixture},
     inventory::player::new_player,
-    mining::Mining,
     player::SIZE,
-    testing::{chunk_app, insert_chunk},
+    testing::{chunk_app, insert_chunk, test_content},
     use_action::{UseActionPlugin, UseSystems},
     world::{Chunk, ChunkCoord, VoxelBlock},
 };
-use defaria_server::block_edit::BlockEditPlugin;
+use defaria_server::block_edit::{BlockEditPlugin, Placed};
 use defaria_server::{
     mining::MiningPlugin,
     script::{
@@ -188,26 +187,62 @@ fn click(app: &mut App, button: MouseButton) {
     mouse.clear();
 }
 
-/// Holds left click until the targeted block breaks.
+/// The block under the crosshair.
+fn aimed(app: &mut App) -> Option<defaria_core::mining::Aimed> {
+    let eyes = defaria_core::player::tests::local_eyes(app);
+    app.world_mut()
+        .run_system_cached_with(
+            |eyes: In<Transform>, content: Res<Content>, voxels: Voxels| {
+                defaria_core::mining::aim(&content, &eyes, &voxels)
+            },
+            eyes,
+        )
+        .unwrap()
+}
+
+/// Puts the best tool for the block under the crosshair in hand, in the
+/// last slot, and returns the slot that was.
+fn take_its_tool(app: &mut App) -> ActiveSlot {
+    let item = aimed(app)
+        .and_then(|aimed| fixture().state(aimed.state).tool.as_ref())
+        .map(|tool| {
+            fixture()
+                .default_item(&format!("fixture:{}", tool.kind))
+                .unwrap()
+        });
+    let (mut hotbar, before) = player(app);
+    hotbar.assign(8, item);
+    set_hotbar(app, hotbar);
+    set_active(app, ActiveSlot(8));
+    before
+}
+
+fn set_active(app: &mut App, active: ActiveSlot) {
+    let mut slots = app
+        .world_mut()
+        .query_filtered::<&mut ActiveSlot, With<LocalPlayer>>();
+    *slots.single_mut(app.world_mut()).unwrap() = active;
+}
+
+/// Holds left click, with the tool it needs, until the targeted block
+/// breaks.
 fn mine_target(app: &mut App) {
+    let before = take_its_tool(app);
+    let target = aimed(app).expect("nothing to mine").pos;
     let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
     mouse.release_all();
     mouse.clear();
     mouse.press(MouseButton::Left);
-    let mut target = None;
     for _ in 0..200 {
         app.update();
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .clear();
-        let mut miners = app.world_mut().query::<&Mining>();
-        let mining = miners.single(app.world()).unwrap();
-        target = mining.target.map(|(pos, _)| pos).or(target);
-        if target.is_some_and(|pos| world_voxel(app, pos).is_air()) {
+        if world_voxel(app, target).is_air() {
             break;
         }
     }
-    assert!(target.is_some(), "nothing to mine");
+    set_active(app, before);
     app.world_mut()
         .resource_mut::<ButtonInput<MouseButton>>()
         .release(MouseButton::Left);
@@ -351,7 +386,7 @@ fn logs_placed_against_each_face_run_along_it() {
 /// facing the way you look faces west when you look mostly west.
 #[test]
 fn placing_reads_the_clicked_face_and_the_view() {
-    let content = test_mod(&[
+    let content = test_content(&[
         ("models/m.json5", "{ faces: [] }"),
         ("blocks/base.json5", r#"{ model: "m" }"#),
         (
@@ -368,7 +403,6 @@ fn placing_reads_the_clicked_face_and_the_view() {
             } } }"#,
         ),
     ]);
-    assert!(content.errors.is_empty(), "{:?}", content.errors);
     let half = content.block("test:half").unwrap();
     let facing = content.block("test:facing").unwrap();
     let expect = [
@@ -421,7 +455,7 @@ fn placing_reads_the_clicked_face_and_the_view() {
 /// plant stands on.
 #[test]
 fn blocks_rest_on_the_face_they_are_placed_against() {
-    let content = test_mod(&[
+    let content = test_content(&[
         ("models/m.json5", "{ faces: [] }"),
         (
             "models/solid.json5",
@@ -441,7 +475,6 @@ fn blocks_rest_on_the_face_they_are_placed_against() {
                  support: { side: "{on}", solid: true } }"#,
         ),
     ]);
-    assert!(content.errors.is_empty(), "{:?}", content.errors);
     let lamp = |on: &str| content.block_state("test:lamp", &[("on", on)]).unwrap();
     let wall = content.default_state("test:wall").unwrap();
     let mut hotbar = Hotbar::default();
@@ -531,8 +564,10 @@ fn hold(app: &mut App, id: &str) {
     press_key(app, KeyCode::Digit1);
 }
 
-/// Holds left click until the voxel at `pos` changes.
+/// Holds left click, with the tool it needs, until the voxel at `pos`
+/// changes.
 fn mine_until_changed(app: &mut App, pos: IVec3) {
+    let slot = take_its_tool(app);
     let before = world_voxel(app, pos);
     let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
     mouse.release_all();
@@ -548,6 +583,7 @@ fn mine_until_changed(app: &mut App, pos: IVec3) {
         }
     }
     assert_ne!(world_voxel(app, pos), before, "{pos} didn't change");
+    set_active(app, slot);
     app.world_mut()
         .resource_mut::<ButtonInput<MouseButton>>()
         .release(MouseButton::Left);
@@ -840,6 +876,8 @@ fn wires_are_placed_only_against_solid_faces() {
     let wire = fixture()
         .block_state("fixture:wire", &[("on", "down")])
         .unwrap();
+    app.init_resource::<PlacedSeen>()
+        .add_systems(Last, see_placed);
     // Down onto the dirt at (14, 1, 5), from high enough that the player
     // doesn't stand in the wire's voxel: on it.
     look_at(&mut app, Vec3::new(14.5, 5.5, 5.5), Vec3::NEG_Y);
@@ -858,6 +896,17 @@ fn wires_are_placed_only_against_solid_faces() {
         .unwrap();
     assert_eq!(voxel(&app, left, 14, 3, 5), on_wall);
     assert_eq!(count(&app, owner, "fixture:wire"), 0);
+    // Quests and scripts are told of the voxels filled, not those the
+    // crosshair was on.
+    let placed = |y, block| Placed {
+        player: owner,
+        pos: IVec3::new(14, y, 5),
+        block,
+    };
+    assert_eq!(
+        app.world().resource::<PlacedSeen>().0,
+        [placed(2, wire), placed(3, on_wall)]
+    );
 }
 
 /// The player in survival, with `items` in the inventory and on the
@@ -885,6 +934,14 @@ fn count(app: &App, owner: Entity, id: &str) -> u32 {
     app.world().get::<Inventory>(owner).unwrap().count(item)
 }
 
+/// Every [`Placed`] the server's placing has sent.
+#[derive(Resource, Default)]
+struct PlacedSeen(Vec<Placed>);
+
+fn see_placed(mut placed: MessageReader<Placed>, mut seen: ResMut<PlacedSeen>) {
+    seen.0.extend(placed.read().copied());
+}
+
 /// In survival, filling a half uses up the slab placed and gives
 /// nothing back; with no slab, nothing is filled.
 #[test]
@@ -898,6 +955,8 @@ fn filling_a_half_in_survival_uses_up_the_slab_and_gives_nothing() {
             .set(13, 1, 5, state);
     };
     set(&mut app, bottom);
+    app.init_resource::<PlacedSeen>()
+        .add_systems(Last, see_placed);
     let owner = survival_with(&mut app, &["fixture:slab(fixture:thatch)"]);
     look_at(
         &mut app,
@@ -905,6 +964,15 @@ fn filling_a_half_in_survival_uses_up_the_slab_and_gives_nothing() {
         Vec3::new(0.01, -1.0, 0.02).normalize(),
     );
     click(&mut app, MouseButton::Right);
+    // What quests and scripts are told: the half added, not both.
+    assert_eq!(
+        app.world().resource::<PlacedSeen>().0,
+        [Placed {
+            player: owner,
+            pos: IVec3::new(13, 1, 5),
+            block: slab("slab(thatch)", "top"),
+        }]
+    );
     let both = fixture()
         .combine(bottom, slab("slab(thatch)", "top"))
         .unwrap();
@@ -1222,6 +1290,7 @@ fn clicks_do_nothing_while_the_cursor_is_free() {
 fn the_crosshair_hides_while_a_screen_is_open() {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
+        .init_resource::<crate::ui::UiTheme>()
         .add_systems(Startup, spawn_crosshair)
         .add_systems(Update, show_crosshair);
     let shown = |app: &mut App| {

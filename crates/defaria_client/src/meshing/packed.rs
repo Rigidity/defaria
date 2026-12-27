@@ -15,20 +15,24 @@
 //! | 2 | 2 | which corner of the model face it is |
 //! | 2 | 1, 1, 1, 1 | flags: [`BACK`], [`FLOWING`], [`WRAPPED`], [`LIT_FROM_FRONT`] |
 //! | 3 | 16 | the model face's index in the table |
-//! | 3 | 16 | a fluid face's height at this corner, in [`HEIGHT_STEPS`] a block; on any other face, its [`PIECES`] |
+//! | 3 | 16 | a fluid face's height at this corner, in [`HEIGHT_STEPS`] a block, or past those, where a fall's is in its voxel; on any other face, its [`PIECES`] |
 //! | flow | 2 × 16 | a fluid face's flow here, `Snorm16x2` ([`ATTRIBUTE_FLOW`]) |
 //!
 //! The voxel position needs no more than 4 bits an axis: everything in a
 //! chunk's mesh is in one of its 16³ voxels, and where in the voxel comes
 //! from the table, at full precision, so rotated and odd model geometry
 //! costs nothing. The one shape the table can't hold is a fluid's surface,
-//! whose corners stand at heights its neighbours set: the vertex scales
-//! its model corner's height by its own ([`WRAPPED`] faces only), in
-//! steps of [`HEIGHT_STEPS`] a block: exact for every multiple of 1/16,
-//! 1/48 and 1/64 of a block, so for the averages of up to four fluid
-//! steps (see `FluidTop`) of a voxel all fluid can fill, and within a
-//! 100,000th of a block otherwise. A fluid face's texture coordinates come from where
-//! it is, which the shader works out from the position, as the mesher did.
+//! whose corners stand at heights its neighbours set: the vertex scales its
+//! model corner's height by its own ([`WRAPPED`] faces only), in steps of
+//! [`HEIGHT_STEPS`] a block: exact for every multiple of 1/16, 1/48 and
+//! 1/64 of a block, so for the averages of up to four fluid steps (see
+//! `FluidTop`) of a voxel all fluid can fill, and within a 12,000th of a
+//! block otherwise. The corners of a fall, thinner than its voxel (see
+//! `defaria_core::world::fluid_fall`), are moved across it too: theirs is
+//! one of the places [`ACROSS_STEPS`] across and [`UP_STEPS`] up a voxel,
+//! numbered in the values no height uses. A fluid face's texture
+//! coordinates come from where it is, which the shader works out from the
+//! position, as the mesher did.
 //!
 //! # The twist
 //!
@@ -55,6 +59,7 @@ use bevy::{
     mesh::{MeshVertexAttribute, VertexFormat},
     prelude::*,
 };
+use defaria_core::world::fluid_fall::{ACROSS_STEPS, UP_STEPS};
 
 /// A vertex's four packed words (see the module's table).
 pub const ATTRIBUTE_PACKED: MeshVertexAttribute =
@@ -160,9 +165,9 @@ pub const HEIGHT: Field = Field::new(3, 16, 16);
 /// on faces whose texture doesn't connect. In [`HEIGHT`]'s bits, which
 /// only [`WRAPPED`] faces use.
 pub const PIECES: Field = Field::new(3, 16, 12);
-/// A block's height in [`HEIGHT`]'s steps: 3 × 2¹⁴, so thirds and
-/// powers of two divide it.
-pub const HEIGHT_STEPS: u32 = 3 << 14;
+/// A block's height in [`HEIGHT`]'s steps: 3 × 2¹¹, so thirds and
+/// powers of two divide it, with room for a fall's corners past it.
+pub const HEIGHT_STEPS: u32 = 3 << 11;
 
 /// Every field, by the name the shader gives it, for checking they don't
 /// overlap and that the shader reads them where they are.
@@ -205,7 +210,12 @@ const _: () = assert!(fields_fit());
 // A chunk's voxels fit the position's bits, a face's twists theirs, and
 // every texture the table's layer.
 const _: () = assert!(defaria_core::world::CHUNK_SIZE == 1 << 4);
+/// How many places across a voxel a fall's corner can be at.
+const ACROSS: u32 = ACROSS_STEPS + 1;
+
 const _: () = assert!(HEIGHT_STEPS < 1 << HEIGHT.bits);
+// A fall's corners go in the values past every height.
+const _: () = assert!(HEIGHT_STEPS + ACROSS * ACROSS * (UP_STEPS + 1) < 1 << HEIGHT.bits);
 const _: () = assert!(
     PIECES.word == HEIGHT.word
         && PIECES.offset == HEIGHT.offset
@@ -215,6 +225,21 @@ const _: () = assert!(
 const _: () = assert!(HEIGHT_STEPS.is_multiple_of(16 * 3 * 4));
 const _: () = assert!((2 * u8::MAX as i32) < 1 << (LIGHT_TWIST_BITS - 1));
 const _: () = assert!(2 * 3 < 1 << (AO_TWIST_BITS - 1));
+
+/// Where a corner of a fluid's face is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Place {
+    /// Its model's corner, with the model this high, from 0 to 1.
+    Height(f32),
+    /// Here in its voxel, each from 0 to 1: a fall's.
+    At(Vec3),
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Self::Height(0.0)
+    }
+}
 
 /// What one vertex carries, before packing.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -228,8 +253,8 @@ pub struct Vertex {
     pub flowing: bool,
     pub wrapped: bool,
     pub lit_from_front: bool,
-    /// A fluid face's height at this corner, from 0 to 1.
-    pub height: f32,
+    /// Where a fluid face's corner is.
+    pub place: Place,
     /// Any other face's connected pieces (see [`PIECES`]).
     pub pieces: u16,
     /// Its corner's sky, red, green and blue light, 255 at level 15.
@@ -260,7 +285,11 @@ impl Vertex {
         LIT_FROM_FRONT.put(&mut words, self.lit_from_front as u32);
         FACE.put(&mut words, self.face as u32);
         if self.wrapped {
-            HEIGHT.put(&mut words, height_steps(self.height));
+            let height = match self.place {
+                Place::At(at) => HEIGHT_STEPS + 1 + place_steps(at),
+                Place::Height(height) => height_steps(height),
+            };
+            HEIGHT.put(&mut words, height);
         } else {
             PIECES.put(&mut words, self.pieces as u32);
         }
@@ -269,20 +298,21 @@ impl Vertex {
 
     /// As the shader unpacks it.
     pub fn unpack(words: [u32; 4]) -> Self {
+        let wrapped = WRAPPED.get(&words) != 0;
+        let height = if wrapped { HEIGHT.get(&words) } else { 0 };
         Self {
             voxel: UVec3::from_array(VOXEL.map(|field| field.get(&words))),
             corner: CORNER.get(&words) as u8,
             face: FACE.get(&words) as u16,
             back: BACK.get(&words) != 0,
             flowing: FLOWING.get(&words) != 0,
-            wrapped: WRAPPED.get(&words) != 0,
+            wrapped,
             lit_from_front: LIT_FROM_FRONT.get(&words) != 0,
-            height: if WRAPPED.get(&words) != 0 {
-                HEIGHT.get(&words) as f32 / HEIGHT_STEPS as f32
-            } else {
-                0.0
+            place: match height.checked_sub(HEIGHT_STEPS + 1) {
+                Some(place) => Place::At(place_of(place)),
+                None => Place::Height(height as f32 / HEIGHT_STEPS as f32),
             },
-            pieces: if WRAPPED.get(&words) != 0 {
+            pieces: if wrapped {
                 0
             } else {
                 PIECES.get(&words) as u16
@@ -298,6 +328,22 @@ impl Vertex {
 /// `height` (from 0 to 1 block) in [`HEIGHT_STEPS`].
 fn height_steps(height: f32) -> u32 {
     (height.clamp(0.0, 1.0) * HEIGHT_STEPS as f32).round() as u32
+}
+
+/// Where a fall's corner is in its voxel, in its steps: x fastest, then z,
+/// then y.
+fn place_steps(at: Vec3) -> u32 {
+    let steps = |v: f32, steps: u32| (v.clamp(0.0, 1.0) * steps as f32).round() as u32;
+    let (x, z) = (steps(at.x, ACROSS_STEPS), steps(at.z, ACROSS_STEPS));
+    x + ACROSS * (z + ACROSS * steps(at.y, UP_STEPS))
+}
+
+/// The corner [`place_steps`] made `steps` of.
+fn place_of(steps: u32) -> Vec3 {
+    let (x, z) = (steps % ACROSS, steps / ACROSS % ACROSS);
+    let across = |v: u32| v as f32 / ACROSS_STEPS as f32;
+    let y = (steps / (ACROSS * ACROSS)) as f32 / UP_STEPS as f32;
+    Vec3::new(across(x), y, across(z))
 }
 
 /// The twist of a face's corners' values (see the module docs), in their
@@ -339,7 +385,7 @@ mod tests {
                 flowing: true,
                 wrapped: true,
                 lit_from_front: true,
-                height: 1.0,
+                place: Place::Height(1.0),
                 pieces: 0,
                 light: [255, 0, 17, 254],
                 light_twist: [-510, 510, 0, -1],
@@ -350,7 +396,6 @@ mod tests {
                 voxel: UVec3::new(0, 15, 15),
                 corner: 1,
                 face: 1234,
-                height: 0.0,
                 pieces: 0o4321,
                 light_twist: [511, -512, 7, 255],
                 ao: 1,
@@ -365,18 +410,37 @@ mod tests {
         // half a step.
         for height in (0..=192).map(|i| i as f32 / 192.0).chain([1.0 / 3.0, 0.75]) {
             let vertex = Vertex {
-                height,
+                place: Place::Height(height),
                 wrapped: true,
                 ..default()
             };
-            assert_eq!(Vertex::unpack(vertex.pack()).height, height);
+            assert_eq!(Vertex::unpack(vertex.pack()), vertex);
+        }
+        // A fall's corners too, wherever one can be.
+        for (x, y, z) in [
+            (0, 0, 0),
+            (16, 192, 16),
+            (3, 192, 0),
+            (0, 191, 16),
+            (16, 1, 7),
+        ] {
+            let at = Vec3::new(x as f32 / 16.0, y as f32 / 192.0, z as f32 / 16.0);
+            let vertex = Vertex {
+                place: Place::At(at),
+                wrapped: true,
+                ..default()
+            };
+            assert_eq!(Vertex::unpack(vertex.pack()), vertex);
         }
         let odd = Vertex {
-            height: 0.437,
+            place: Place::Height(0.437),
             wrapped: true,
             ..default()
         };
-        let error = (Vertex::unpack(odd.pack()).height - 0.437).abs();
+        let Place::Height(height) = Vertex::unpack(odd.pack()).place else {
+            panic!("a height");
+        };
+        let error = (height - 0.437).abs();
         assert!(error <= 0.5 / HEIGHT_STEPS as f32, "{error}");
         // A fluid face's height isn't read as pieces, nor pieces as a
         // height, though they share the bits.
@@ -386,7 +450,7 @@ mod tests {
             pieces: 0o4444,
             ..default()
         };
-        assert_eq!(Vertex::unpack(pieced.pack()).height, 0.0);
+        assert_eq!(Vertex::unpack(pieced.pack()).place, Place::Height(0.0));
     }
 
     /// The bilinear blend of a quad's corners, from each triangle's

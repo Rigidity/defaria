@@ -11,73 +11,82 @@
 //! - **Closing:** E or Escape, as the inventory; and on its own when the
 //!   machine's block entity goes, because the machine was broken (or
 //!   replaced by another block) or its chunk unloaded.
-//! - **Layout:** a row of the machine's slot groups (a recipe machine's
+//! - **Layout:** in the frame every menu opens in ([`crate::frame`]), the
+//!   machine on the right: a row of its slot groups (a recipe machine's
 //!   inputs, then its progress and status, then its outputs and any other
-//!   groups), a bar per tank in its fluid's color, and its energy, each
-//!   named, with its numbers under it; under that, the player's inventory
-//!   as the inventory screen shows it, with how much they carry. A slot
-//!   group of more than four is a square-ish grid (nine is three by
-//!   three). The machine's part is at least as tall as three rows of
-//!   slots, so the panel's top stays put from one machine to the next.
-//!   A machine too wide for the window wraps its parts onto more lines,
-//!   and its part scrolls if they're then too tall.
+//!   groups) and a bar per tank in its fluid's color, each named (its
+//!   `label`, or its name in title case), then a line of its energy, and
+//!   at the bottom what its script says it's doing. On the
+//!   left, what the player carries, as the inventory screen shows it,
+//!   with what the machine won't take dim. A recipe machine lists what it
+//!   makes under its parts ([`makes`]). A
+//!   slot group of more than four is a square-ish grid (nine is three by
+//!   three). A machine too wide for its half wraps its parts onto more
+//!   lines, and they scroll if they're then too tall.
 //! - **Live:** slots, bars and status follow the machine every frame
 //!   while it's open.
 //! - **Moving items:** as in the inventory (see `inventory::gesture`):
 //!   left click on an entry of the player's inventory moves one into the
 //!   machine's input groups, Shift moves them all, right click half;
-//!   dragging one onto the machine moves them all (half with the right
+//!   dragging from the pack or hotbar moves them all (half with the right
 //!   button), into the slot group it's dropped on first, if it's dropped
 //!   on a slot (any group but a recipe machine's outputs). The same clicks on a machine's slot move its items to the
 //!   player. Moves never make or lose items, and keep to the player's
-//!   weight limit and the slots' sizes ([`super::exchange`]).
+//!   weight limit and the slots' sizes ([`super::exchange`]). Buttons
+//!   take all of a slot group ([`moving`]), and what a recipe takes goes in
+//!   with a click on it ([`makes`]).
+
+pub mod makes;
+pub mod moving;
 
 use bevy::{
-    picking::{
-        events::{PointerClick, PointerDragDrop},
-        pointer::PointerButton,
-    },
+    picking::{events::PointerClick, pointer::PointerButton},
     prelude::*,
 };
 
 use crate::{
-    hotbar_ui::hotbar_height,
+    frame::{FrameTitle, RIGHT_COLUMNS, frame, frame_root},
     input::actions::Actions,
     inventory_screen::{
+        carried::{ItemUse, carried},
+        crafting::seconds,
         gesture::amount_of as amount,
-        list::{ItemList, ListEntry, ListSource, Owner, item_list},
-        screen::{INVENTORY_ROWS, WeightLabel},
+        list::EntryClicks,
+        screen::rule,
     },
     net::{FromServer, ToServer},
-    ui::slot::slot_fluid,
+    ui::slot::{slot_fluid, slot_number},
     ui::{
-        Bar, ItemSlot, NO_FLUID, PointerTravel, Tooltip, UiScreen, UiTheme, bar, fluid_color,
-        fluid_name, format_fluid, item_slot, scroll::Scrollable, scroll_panel, typing,
+        Bar, ItemSlot, NO_FLUID, PointerTravel, Tooltip, UiScreen, UiTheme, bar, bar::DOT,
+        fluid_color, fluid_name, format_fluid, item_slot, line_bar, screen::CloseScreens,
+        scroll::Scrollable, scroll_panel, typing,
     },
 };
 use defaria_core::{
-    content::{BlockState, Content},
+    content::{BlockState, Content, Machine},
     game_mode::item_for_block,
-    machine::{Burning, EnergyBuffer, MachineActive, Slots, Tanks, exchange::input_groups},
+    inventory::ItemStack,
+    looked_at::power_role,
+    machine::{
+        Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks, exchange::input_groups,
+    },
     net::{ClientMessage, MachineContents, ServerMessage, Transfer},
+    network::TICKS_PER_SECOND,
     recipe::{RecipeProgress, RecipeStatus},
     settings::Action,
 };
 
-/// Space between the panel and the hotbar, in logical pixels.
-pub const ABOVE_HOTBAR: f32 = 12.0;
 /// Slot groups up to this size are one row; bigger ones are square-ish.
 pub const GROUP_ROW: usize = 4;
 /// The most slots in a row of a slot group; more wrap.
-pub const GROUP_COLUMNS: usize = 9;
-/// Rows of slots the machine's part of the screen is at least as tall as,
-/// and the most a slot group shows at once (more scroll).
-pub const MACHINE_ROWS: f32 = 3.0;
-/// A tank's or the energy buffer's bar, in logical pixels.
+pub const GROUP_COLUMNS: usize = RIGHT_COLUMNS;
+/// The most rows a slot group shows at once (more scroll).
+pub const MACHINE_ROWS: f32 = 8.0;
+/// How wide a tank's or the fuel's bar is, in logical pixels.
 pub const LEVEL_WIDTH: f32 = 24.0;
 /// The recipe progress bar, in logical pixels.
 pub const PROGRESS_WIDTH: f32 = 112.0;
-pub const PROGRESS_HEIGHT: f32 = 14.0;
+
 pub struct MachineScreenPlugin;
 
 impl Plugin for MachineScreenPlugin {
@@ -88,22 +97,30 @@ impl Plugin for MachineScreenPlugin {
             .register_type::<EnergyBar>()
             .register_type::<ProgressBar>()
             .register_type::<BurnBar>()
+            .add_plugins((makes::MakesPlugin, moving::MovingPlugin))
             .add_observer(click_machine_slot)
             .add_observer(click_player_entry)
-            .add_observer(drop_on_machine)
             .add_observer(tell_the_server_it_closed)
             .add_systems(
                 Update,
                 (
                     // The view a screen opens with is there for its contents.
-                    (open_machine_screen, show_machine_contents, close_on_server).chain(),
-                    close_machine_screen.run_if(not(typing)),
+                    (
+                        open_machine_screen,
+                        show_machine_contents,
+                        close_on_server.in_set(CloseScreens),
+                    )
+                        .chain(),
+                    close_machine_screen
+                        .run_if(not(typing))
+                        .in_set(CloseScreens),
                     (
                         show_slots,
                         show_tanks,
                         show_energy,
                         show_progress,
                         show_burning,
+                        show_script_status,
                     ),
                 )
                     .chain(),
@@ -158,14 +175,11 @@ pub struct BurnBar;
 #[derive(Component, Debug, Clone, Copy)]
 pub struct BurnText;
 
-/// The fuel's bar's colour: a flame's.
-pub const FLAME: Color = Color::srgb(0.95, 0.55, 0.15);
-
 /// The numbers under a tank's bar: what it holds, of how much.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct TankText(usize);
 
-/// The numbers under the energy bar.
+/// The numbers beside the energy bar.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct EnergyText;
 
@@ -173,9 +187,19 @@ pub struct EnergyText;
 #[derive(Component, Debug, Clone, Copy)]
 pub struct StatusText;
 
+/// The line under the machine's parts saying what its script says it's
+/// doing ([`MachineStatus`]).
+#[derive(Component, Debug, Clone, Copy)]
+pub struct ScriptStatusText;
+
 /// The machine's half of the screen, where the player's items are dropped.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct MachinePanel;
+
+/// The machine's parts, at the top of its half: they scroll if they don't
+/// fit.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct MachineParts;
 
 /// On the player's inventory list in a machine screen: clicks send its
 /// items to the machine.
@@ -184,7 +208,8 @@ pub struct SendsToMachine;
 
 /// The client's copy of the machine whose screen is open: the parts the
 /// server sends of it ([`Slots`], [`Tanks`], [`EnergyBuffer`],
-/// [`RecipeProgress`], [`MachineActive`]), as it sends them.
+/// [`RecipeProgress`], [`MachineActive`], [`Burning`],
+/// [`MachineStatus`]), as it sends them.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct MachineView;
 
@@ -196,6 +221,7 @@ pub fn open_machine_screen(
     content: Res<Content>,
     theme: Res<UiTheme>,
     open: Query<Entity, With<MachineScreen>>,
+    actions: Actions,
 ) {
     for FromServer(message) in messages.read() {
         let ServerMessage::OpenScreen { pos, state } = *message else {
@@ -213,7 +239,8 @@ pub fn open_machine_screen(
             pos,
             state,
         };
-        spawn_machine_screen(&mut commands, &theme, &content, screen);
+        let key = actions.binding(Action::Inventory).label();
+        spawn_machine_screen(&mut commands, &theme, &content, screen, key);
     }
 }
 
@@ -234,6 +261,7 @@ pub fn show_machine_contents(
             progress,
             active,
             burning,
+            status,
         } = contents.clone();
         for view in &views {
             let mut view = commands.entity(view);
@@ -257,24 +285,33 @@ pub fn show_machine_contents(
                 Some(active) => view.insert(active),
                 None => view.remove::<MachineActive>(),
             };
-            match burning {
+            match burning.clone() {
                 Some(burning) => view.insert(burning),
                 None => view.remove::<Burning>(),
+            };
+            match status.clone() {
+                Some(status) => view.insert(status),
+                None => view.remove::<MachineStatus>(),
             };
         }
     }
 }
 
-/// The screen closes when the server says so: its machine went.
+/// The screen closes when the server says so: its machine went, or the
+/// player did, to another planet. One opened since stays open.
 pub fn close_on_server(
     mut commands: Commands,
     mut messages: MessageReader<FromServer>,
     screens: Query<Entity, With<MachineScreen>>,
 ) {
-    if messages
-        .read()
-        .any(|FromServer(message)| matches!(message, ServerMessage::CloseScreen))
-    {
+    let close = (messages.read())
+        .filter_map(|FromServer(message)| match message {
+            ServerMessage::OpenScreen { .. } => Some(false),
+            ServerMessage::CloseScreen | ServerMessage::Planet { .. } => Some(true),
+            _ => None,
+        })
+        .last();
+    if close == Some(true) {
         for screen in &screens {
             commands.entity(screen).try_despawn();
         }
@@ -318,14 +355,6 @@ fn tell_the_server_it_closed(
     }
 }
 
-/// `name` with its first letter in capitals: `input` is `Input`.
-pub fn title_case(name: &str) -> String {
-    let mut chars = name.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
-}
-
 /// What a machine in `state` is called: its item's name, or its block's id.
 pub fn machine_name(content: &Content, state: BlockState) -> String {
     item_for_block(content, state)
@@ -358,13 +387,15 @@ pub fn section(
 
 /// The slots of slot group `group`, `count` of them, under its name. A
 /// group of more than [`MACHINE_ROWS`] rows scrolls, that many rows tall,
-/// so a big one still fits on the screen.
+/// so a big one still fits on the screen. `take` has a button under it that
+/// empties it, and says whether it's what the machine made.
 pub fn group_section(
     row: &mut ChildSpawnerCommands,
     theme: &UiTheme,
     name: &str,
     group: usize,
     count: usize,
+    take: Option<bool>,
 ) {
     let columns = group_columns(count);
     let rows = count.div_ceil(columns);
@@ -385,7 +416,7 @@ pub fn group_section(
             ));
         }
     };
-    section(row, theme, &title_case(name), |section| {
+    section(row, theme, name, |section| {
         if rows as f32 > MACHINE_ROWS {
             let height = MACHINE_ROWS * theme.slot_size + (MACHINE_ROWS - 1.0) * theme.slot_gap;
             let grid = Node {
@@ -396,6 +427,9 @@ pub fn group_section(
             scroll_panel(section, theme, grid, line, Name::new("Slot group"), slots);
         } else {
             section.spawn(grid).with_children(slots);
+        }
+        if let Some(made) = take {
+            moving::take_button(section, theme, group, made);
         }
     });
 }
@@ -417,32 +451,52 @@ pub fn level_numbers(amount: String, capacity: String) -> String {
     format!("{amount}\nof {capacity}")
 }
 
-/// The text under a bar, centred, saying its numbers.
-pub fn numbers_text(theme: &UiTheme) -> impl Bundle {
-    (
-        Text::default(),
-        TextLayout::justify(Justify::Center),
-        theme.text_font(),
-        TextColor(theme.text_dim),
-    )
+/// The words under a bar, centred: `marker`'s. They have room for two lines
+/// whatever they say, so nothing around them moves as they change.
+pub fn words_under(
+    parent: &mut ChildSpawnerCommands,
+    theme: &UiTheme,
+    width: Val,
+    marker: impl Bundle,
+) {
+    parent
+        .spawn(Node {
+            width,
+            height: px(theme.lines(2)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::FlexStart,
+            ..default()
+        })
+        .with_child((
+            marker,
+            Text::default(),
+            TextLayout::justify(Justify::Center),
+            theme.text_font(),
+            TextColor(theme.text_dim),
+        ));
 }
 
-/// How tall a tank's or the energy buffer's bar is: two slots.
+/// How wide the energy's numbers are: "999.9 kJ of 999.9 kJ" fits.
+const ENERGY_WIDTH: f32 = 170.0;
+
+/// How tall a tank's or the fuel's bar is: two slots.
 pub fn level_height(theme: &UiTheme) -> f32 {
     2.0 * theme.slot_size + theme.slot_gap
 }
 
-/// Spawns the screen `screen` names.
+/// Spawns the screen `screen` names. `key` closes it, as its frame says.
 pub fn spawn_machine_screen(
     commands: &mut Commands,
     theme: &UiTheme,
     content: &Content,
     screen: MachineScreen,
+    key: String,
 ) {
     let Some(machine) = content.machine(screen.state) else {
         return;
     };
-    let name = machine_name(content, screen.state);
+    let state = screen.state;
+    let name = machine_name(content, state);
     // Inputs, the progress, then the outputs and the rest.
     let inputs = input_groups(machine);
     let outputs = machine
@@ -460,136 +514,111 @@ pub fn spawn_machine_screen(
         .collect();
     let group = |row: &mut ChildSpawnerCommands, index: usize| {
         let spec = &machine.slots[index];
-        group_section(row, theme, &spec.name, index, spec.count as usize);
+        // Out of what it made, or of a machine that only holds things.
+        let made = outputs.contains(&index);
+        let take = (made || machine.recipes.is_none()).then_some(made);
+        let count = spec.count as usize;
+        group_section(row, theme, &spec.display_name(), index, count, take);
     };
-    let player = ListSource::Inventory(Owner::LocalPlayer);
+    let title = FrameTitle {
+        name: name.clone(),
+        icon: item_for_block(content, screen.state),
+        close: key,
+        ..default()
+    };
+    // Clicks go to the machine, not another list.
+    let left =
+        |half: &mut ChildSpawnerCommands| carried(half, theme, None, ItemUse::Put, SendsToMachine);
+    let parts = |half: &mut ChildSpawnerCommands| {
+        half.spawn((
+            MachineParts,
+            Scrollable {
+                line: theme.slot_size + theme.slot_gap,
+            },
+            Node {
+                overflow: Overflow::scroll_y(),
+                min_height: px(0),
+                justify_content: JustifyContent::Center,
+                // Every part's name on one line.
+                align_items: AlignItems::FlexStart,
+                align_content: AlignContent::FlexStart,
+                flex_wrap: FlexWrap::Wrap,
+                // A furnace's parts fit on one line.
+                column_gap: px(12),
+                row_gap: px(16),
+                ..default()
+            },
+        ))
+        .with_children(|row| {
+            for &index in &inputs {
+                group(row, index);
+            }
+            if machine.burns.is_some() {
+                section(row, theme, "Burning", |section| {
+                    section.spawn((BurnBar, level_bar(theme, theme.fire)));
+                    words_under(section, theme, Val::Auto, BurnText);
+                });
+            }
+            if machine.recipes.is_some() {
+                progress_section(row, theme);
+            }
+            for &index in &after {
+                group(row, index);
+            }
+            for (index, tank) in machine.tanks.iter().enumerate() {
+                section(row, theme, &tank.display_name(), |section| {
+                    section.spawn((TankBar(index), level_bar(theme, NO_FLUID)));
+                    words_under(section, theme, Val::Auto, TankText(index));
+                });
+            }
+        });
+    };
+    let right = |half: &mut ChildSpawnerCommands| {
+        let whole = Node {
+            flex_direction: FlexDirection::Column,
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            min_height: px(0),
+            row_gap: px(12),
+            ..default()
+        };
+        half.spawn((MachinePanel, whole)).with_children(|half| {
+            parts(half);
+            if machine.energy.is_some() && !fuel_only(content, machine) {
+                half.spawn(rule(theme));
+                energy_row(half, theme);
+            }
+            if machine.recipes.is_some() {
+                half.spawn(rule(theme));
+                makes::makes_section(half, theme, state);
+            }
+        });
+        // Its line is kept while it says nothing, so nothing moves as it
+        // comes and goes.
+        if content.block_of(state).script.is_some() {
+            half.spawn((
+                ScriptStatusText,
+                Text::default(),
+                theme.text_font(),
+                TextColor(theme.text_dim),
+                Node {
+                    min_height: px(theme.lines(1)),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ));
+        }
+    };
     commands
         .spawn((
             Name::new(format!("{name} screen")),
             screen,
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::FlexEnd,
-                padding: UiRect::bottom(px(hotbar_height(theme) + ABOVE_HOTBAR)),
-                ..default()
-            },
-            BackgroundColor(theme.backdrop),
-            // Over the hotbar, which stays clickable.
-            Pickable::IGNORE,
+            frame_root(theme),
         ))
-        .with_children(|root| {
-            root.spawn((
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    // No bigger than the window: a wide machine's parts
-                    // wrap, and scroll if that makes them too tall.
-                    max_width: percent(100),
-                    max_height: percent(100),
-                    padding: UiRect::all(px(theme.panel_padding)),
-                    border: UiRect::all(px(1)),
-                    row_gap: px(10),
-                    ..default()
-                },
-                BackgroundColor(theme.panel),
-                BorderColor::all(theme.panel_border),
-            ))
-            .with_children(|panel| {
-                panel.spawn((Text::new(name), theme.title_font(), TextColor(theme.text)));
-                panel
-                    .spawn((
-                        MachinePanel,
-                        Scrollable {
-                            line: theme.slot_size + theme.slot_gap,
-                        },
-                        Node {
-                            overflow: Overflow::scroll_y(),
-                            justify_content: JustifyContent::Center,
-                            // Every part's name on one line.
-                            align_items: AlignItems::FlexStart,
-                            flex_wrap: FlexWrap::Wrap,
-                            column_gap: px(28),
-                            row_gap: px(12),
-                            padding: UiRect::vertical(px(8)),
-                            // The same height for most machines, so the
-                            // panel doesn't jump between them.
-                            // (Names are a line of text: a little over
-                            // the font's size.)
-                            min_height: px(16.0
-                                + 1.5 * theme.font_size
-                                + 6.0
-                                + MACHINE_ROWS * theme.slot_size
-                                + (MACHINE_ROWS - 1.0) * theme.slot_gap),
-                            ..default()
-                        },
-                    ))
-                    .with_children(|row| {
-                        for &index in &inputs {
-                            group(row, index);
-                        }
-                        if machine.burns.is_some() {
-                            section(row, theme, "Burning", |section| {
-                                section.spawn((BurnBar, level_bar(theme, FLAME)));
-                                section.spawn((BurnText, numbers_text(theme)));
-                            });
-                        }
-                        if machine.recipes.is_some() {
-                            progress_section(row, theme);
-                        }
-                        for &index in &after {
-                            group(row, index);
-                        }
-                        for (index, tank) in machine.tanks.iter().enumerate() {
-                            section(row, theme, &title_case(&tank.name), |section| {
-                                section.spawn((TankBar(index), level_bar(theme, NO_FLUID)));
-                                section.spawn((TankText(index), numbers_text(theme)));
-                            });
-                        }
-                        if machine.energy.is_some() {
-                            section(row, theme, "Energy", |section| {
-                                section.spawn((EnergyBar, level_bar(theme, theme.energy)));
-                                section.spawn((EnergyText, numbers_text(theme)));
-                            });
-                        }
-                    });
-                panel.spawn((
-                    Node {
-                        justify_content: JustifyContent::SpaceBetween,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    children![
-                        (
-                            Text::new("Inventory"),
-                            theme.title_font(),
-                            TextColor(theme.text)
-                        ),
-                        (
-                            WeightLabel,
-                            Text::default(),
-                            theme.text_font(),
-                            TextColor(theme.text_dim),
-                        )
-                    ],
-                ));
-                item_list(
-                    panel,
-                    theme,
-                    ItemList {
-                        source: player,
-                        // Clicks go to the machine, not another list.
-                        sends_to: None,
-                    },
-                    INVENTORY_ROWS,
-                    (Name::new("Inventory list"), SendsToMachine),
-                );
-            });
-        });
+        .with_children(|root| frame(root, theme, title, (), left, right));
 }
 
-/// A vertical bar for a tank or the energy buffer, empty to start with.
+/// A vertical bar for a tank or what's burning, empty to start with.
 pub fn level_bar(theme: &UiTheme, color: Color) -> impl Bundle {
     (
         bar(
@@ -606,6 +635,53 @@ pub fn level_bar(theme: &UiTheme, color: Color) -> impl Bundle {
     )
 }
 
+/// The machine's energy, in a line across its half: a bar, and how much it
+/// holds of what it can.
+fn energy_row(half: &mut ChildSpawnerCommands, theme: &UiTheme) {
+    let color = theme.energy;
+    let level = Bar {
+        fraction: 0.0,
+        color,
+        vertical: false,
+    };
+    let row = Node {
+        align_items: AlignItems::Center,
+        column_gap: px(16),
+        flex_shrink: 0.0,
+        ..default()
+    };
+    half.spawn(row).with_children(|row| {
+        row.spawn((
+            Text::new("Energy"),
+            theme.text_font(),
+            TextColor(theme.text_dim),
+        ));
+        // Takes what the words leave.
+        let space = Node {
+            flex_grow: 1.0,
+            ..default()
+        };
+        row.spawn(space).with_children(|space| {
+            let line = line_bar(theme, level, percent(100));
+            space.spawn((EnergyBar, line, Tooltip::default()));
+        });
+        // As wide whatever it says, so the bar's length holds still.
+        row.spawn((
+            Node {
+                width: px(ENERGY_WIDTH),
+                justify_content: JustifyContent::FlexEnd,
+                ..default()
+            },
+            children![(
+                EnergyText,
+                Text::default(),
+                theme.text_font(),
+                TextColor(theme.text),
+            )],
+        ));
+    });
+}
+
 /// The recipe's progress bar and the status under it.
 pub fn progress_section(row: &mut ChildSpawnerCommands, theme: &UiTheme) {
     row.spawn(Node {
@@ -613,56 +689,89 @@ pub fn progress_section(row: &mut ChildSpawnerCommands, theme: &UiTheme) {
         align_items: AlignItems::Center,
         row_gap: px(6),
         // Level with the middle of the slots beside it, under their names.
-        margin: UiRect::top(px(theme.font_size
-            + 6.0
-            + (theme.slot_size - PROGRESS_HEIGHT) / 2.0)),
+        margin: UiRect::top(px(theme.lines(1) + 3.0 + (theme.slot_size - DOT) / 2.0)),
         ..default()
     })
     .with_children(|section| {
         section.spawn((
             ProgressBar,
-            bar(
+            line_bar(
                 theme,
                 Bar {
                     fraction: 0.0,
                     color: theme.progress,
                     vertical: false,
                 },
-                PROGRESS_WIDTH,
-                PROGRESS_HEIGHT,
+                px(PROGRESS_WIDTH),
             ),
             Tooltip::default(),
         ));
-        section.spawn((
-            StatusText,
-            Text::default(),
-            theme.text_font(),
-            TextColor(theme.text_dim),
-        ));
+        words_under(section, theme, px(PROGRESS_WIDTH), StatusText);
     });
 }
 
 /// How much energy, for people: joules, kilojoules or megajoules.
 pub fn format_energy(joules: u64) -> String {
-    let short = |value: f64, unit: &str| {
+    in_thousands(joules, "J")
+}
+
+/// Power for people: 680 W, 1.5 kW.
+pub fn format_power(watts: u64) -> String {
+    in_thousands(watts, "W")
+}
+
+fn in_thousands(amount: u64, unit: &str) -> String {
+    let short = |value: f64, prefix: &str| {
         let text = format!("{value:.1}");
-        format!("{} {unit}", text.trim_end_matches(".0"))
+        format!("{} {prefix}{unit}", text.trim_end_matches(".0"))
     };
-    match joules {
-        0..1000 => format!("{joules} J"),
-        1000..1_000_000 => short(joules as f64 / 1000.0, "kJ"),
-        _ => short(joules as f64 / 1_000_000.0, "MJ"),
+    match amount {
+        0..1000 => format!("{amount} {unit}"),
+        1000..1_000_000 => short(amount as f64 / 1000.0, "k"),
+        _ => short(amount as f64 / 1_000_000.0, "M"),
     }
 }
 
-/// What the status line says for `progress`.
-pub fn status_text(progress: &RecipeProgress) -> String {
+/// Without a power connection the buffer only carries the fire's heat
+/// from one tick to the next. Generators still show their power output.
+pub(crate) fn fuel_only(content: &Content, machine: &Machine) -> bool {
+    machine.burns.is_some() && power_role(content, machine).is_none()
+}
+
+/// What a machine in `state` says of the recipe it's on, over this `fire`:
+/// [`status_text`], about its fuel only if that's all it runs on.
+pub fn working_text(
+    content: &Content,
+    state: BlockState,
+    progress: &RecipeProgress,
+    fire: Option<&Burning>,
+) -> String {
+    let machine = content.machine(state);
+    let fuel = machine.is_some_and(|machine| fuel_only(content, machine));
+    status_text(progress, fire.filter(|_| fuel))
+}
+
+/// What the status line says for `progress`: while it runs, how far along
+/// it is ([`progress_text`]).
+pub fn status_text(progress: &RecipeProgress, fire: Option<&Burning>) -> String {
     match progress.status {
         RecipeStatus::Idle => "Idle".to_owned(),
-        RecipeStatus::Running => format!("{}%", (progress.fraction() * 100.0).floor()),
+        RecipeStatus::Running => progress_text(progress),
+        RecipeStatus::NoEnergy if fire.is_some_and(Burning::is_lit) => "Heating up".to_owned(),
+        RecipeStatus::NoEnergy if fire.is_some() => "Needs fuel".to_owned(),
         RecipeStatus::NoEnergy => "Needs energy".to_owned(),
+        RecipeStatus::NeedsHeat(level) if fire.is_some_and(|f| f.is_lit() && f.heat >= level) => {
+            "Heating up".to_owned()
+        }
+        RecipeStatus::NeedsHeat(_) => "Needs hotter fuel".to_owned(),
         RecipeStatus::OutputFull => "Output full".to_owned(),
     }
+}
+
+/// How far along the recipe is, in whole seconds of how many it takes.
+pub fn progress_text(progress: &RecipeProgress) -> String {
+    let done = progress.ticks / TICKS_PER_SECOND;
+    format!("{done} of {}", seconds(progress.total))
 }
 
 /// How full, from 0 to 1.
@@ -690,11 +799,20 @@ pub fn show_slots(
             .and_then(|group| group.slots.get(at.index))
             .and_then(Option::as_ref);
         slot.set_if_neq(ItemSlot {
+            slot_limit: stack.and_then(|stack| {
+                let group = &held.0[at.group];
+                let cap = group.slot_size(&content, stack);
+                ((cap < group.size || stack.count >= cap)
+                    && !defaria_core::inventory::model::is_unique(&content, stack.item))
+                .then_some((cap, group.size))
+            }),
             item: stack.map(|stack| stack.item),
             count: stack.map_or(0, |stack| stack.count),
             fluid: stack.and_then(|stack| slot_fluid(&content, stack)),
             durability: stack
                 .and_then(|stack| defaria_core::durability::durability(&content, stack)),
+            number: stack.and_then(|stack| slot_number(&content, stack)),
+            missing: stack.and_then(|stack| stack.data.missing_name()),
             ..default()
         });
     }
@@ -707,11 +825,15 @@ pub fn show_tanks(
     mut bars: Query<(&TankBar, &mut Bar, &mut Tooltip)>,
     mut numbers: Query<(&TankText, &mut Text)>,
 ) {
-    let Some(tanks) = screen.and_then(|screen| machines.get(screen.machine).ok()) else {
+    let Some(screen) = screen else {
+        return;
+    };
+    let (Ok(tanks), Some(machine)) = (machines.get(screen.machine), content.machine(screen.state))
+    else {
         return;
     };
     for (&TankBar(index), mut bar, mut tooltip) in &mut bars {
-        let Some(tank) = tanks.0.get(index) else {
+        let (Some(tank), Some(spec)) = (tanks.0.get(index), machine.tanks.get(index)) else {
             continue;
         };
         bar.set_if_neq(Bar {
@@ -730,7 +852,7 @@ pub fn show_tanks(
             .map_or_else(|| "Empty".to_owned(), |id| fluid_name(&content, id));
         let text = format!(
             "{} tank: {fluid}\n{} of {}",
-            title_case(&tank.name),
+            spec.display_name(),
             format_fluid(tank.amount),
             format_fluid(tank.capacity)
         );
@@ -772,7 +894,8 @@ pub fn show_energy(
             tooltip.0 = text;
         }
     }
-    let text = level_numbers(format_energy(energy.stored), format_energy(energy.capacity));
+    let (stored, capacity) = (format_energy(energy.stored), format_energy(energy.capacity));
+    let text = format!("{stored} of {capacity}");
     for mut line in &mut numbers {
         if line.0 != text {
             line.0.clone_from(&text);
@@ -784,9 +907,7 @@ pub fn show_energy(
 /// that nothing is.
 pub fn burning_text(burning: &Burning) -> String {
     if burning.is_lit() {
-        let seconds = burning
-            .left
-            .div_ceil(defaria_core::network::TICKS_PER_SECOND);
+        let seconds = burning.left.div_ceil(TICKS_PER_SECOND);
         format!("{seconds} s\nleft")
     } else {
         "Out".to_owned()
@@ -821,15 +942,17 @@ pub fn show_burning(
 }
 
 pub fn show_progress(
+    content: Res<Content>,
     screen: Option<Single<&MachineScreen>>,
-    machines: Query<&RecipeProgress>,
+    machines: Query<(&RecipeProgress, Option<&Burning>)>,
     mut bars: Query<(&mut Bar, &mut Tooltip), With<ProgressBar>>,
     mut lines: Query<&mut Text, With<StatusText>>,
 ) {
-    let Some(progress) = screen.and_then(|screen| machines.get(screen.machine).ok()) else {
+    let Some(screen) = screen else { return };
+    let Ok((progress, fire)) = machines.get(screen.machine) else {
         return;
     };
-    let status = status_text(progress);
+    let status = working_text(&content, screen.state, progress, fire);
     for (mut bar, mut tooltip) in &mut bars {
         let wanted = progress.fraction();
         if bar.fraction != wanted {
@@ -843,6 +966,21 @@ pub fn show_progress(
     for mut line in &mut lines {
         if line.0 != status {
             line.0.clone_from(&status);
+        }
+    }
+}
+
+/// Shows what the machine's script says it's doing.
+pub fn show_script_status(
+    screen: Option<Single<&MachineScreen>>,
+    machines: Query<&MachineStatus>,
+    mut lines: Query<&mut Text, With<ScriptStatusText>>,
+) {
+    let status = screen.and_then(|screen| machines.get(screen.machine).ok());
+    let status = status.map_or("", |status| status.0.as_str());
+    for mut line in &mut lines {
+        if line.0 != status {
+            line.0 = status.to_owned();
         }
     }
 }
@@ -864,7 +1002,7 @@ pub fn click_machine_slot(
     let Ok(&MachineSlot { group, index }) = slots.get(click.entity) else {
         return;
     };
-    if click.button == PointerButton::Middle || !travel.is_click() {
+    if click.button == PointerButton::Middle || !travel.is_click(click.button) {
         return;
     }
     let Some(screen) = screen else {
@@ -880,21 +1018,25 @@ pub fn click_machine_slot(
     to_server.write(ToServer(ClientMessage::Transfer(Transfer::OutOfMachine {
         group,
         index,
-        count,
+        stack: ItemStack {
+            count,
+            ..stack.clone()
+        },
+        bind: None,
     })));
 }
 
-/// Asks to move up to `count` of `entry`'s kind from the player into the
+/// Asks to move up to `count` of `stack`'s kind from the player into the
 /// machine whose screen is open: into slot group `first` first, if one's
 /// chosen.
 pub fn send_to_machine(
     to_server: &mut MessageWriter<ToServer>,
-    entry: &ListEntry,
+    stack: &ItemStack,
     count: u32,
     first: Option<usize>,
 ) {
     to_server.write(ToServer(ClientMessage::Transfer(Transfer::IntoMachine {
-        kind: entry.stack.clone(),
+        kind: stack.clone(),
         count,
         first,
     })));
@@ -905,64 +1047,64 @@ pub fn send_to_machine(
 pub fn click_player_entry(
     click: On<PointerClick>,
     keys: Res<ButtonInput<KeyCode>>,
-    travel: Res<PointerTravel>,
-    entries: Query<(&ListEntry, &ChildOf)>,
+    clicks: EntryClicks,
+    parents: Query<&ChildOf>,
     lists: Query<(), With<SendsToMachine>>,
     screen: Option<Single<&MachineScreen>>,
     mut to_server: MessageWriter<ToServer>,
 ) {
-    let Ok((entry, parent)) = entries.get(click.entity) else {
+    let (Some(entry), Ok(parent)) = (clicks.clicked(&click), parents.get(click.entity)) else {
         return;
     };
-    if !lists.contains(parent.parent())
-        || click.button == PointerButton::Middle
-        || !travel.is_click()
-    {
-        return;
-    }
-    if screen.is_none() {
+    if !lists.contains(parent.parent()) || screen.is_none() {
         return;
     }
     let count = amount(entry.stack.count, click.button, shift(&keys));
-    send_to_machine(&mut to_server, entry, count, None);
+    send_to_machine(&mut to_server, &entry.stack, count, None);
 }
 
-/// An entry of the player's inventory dropped on the machine's half of the
-/// screen goes in: all of it, or half with the right button. Dropped on
-/// one of its slots, it goes into that slot's group first.
-pub fn drop_on_machine(
-    drop: On<PointerDragDrop>,
-    entries: Query<&ListEntry>,
-    panels: Query<(), With<MachinePanel>>,
-    machine_slots: Query<&MachineSlot>,
-    parents: Query<&ChildOf>,
-    screen: Option<Single<&MachineScreen>>,
-    mut to_server: MessageWriter<ToServer>,
-) {
-    // A drop bubbles up; only the node it landed on counts.
-    if drop.entity != drop.original_event_target() {
-        return;
+#[cfg(test)]
+mod tests {
+    use defaria_core::content::BlockState;
+
+    use super::*;
+
+    /// Whether a screen that's open is still open after `messages` come in
+    /// one frame.
+    fn open_after(messages: &[ServerMessage]) -> bool {
+        let mut app = App::new();
+        app.add_message::<FromServer>()
+            .add_systems(Update, close_on_server);
+        let screen = MachineScreen {
+            machine: Entity::PLACEHOLDER,
+            pos: IVec3::ZERO,
+            state: BlockState::AIR,
+        };
+        let screen = app.world_mut().spawn(screen).id();
+        for message in messages {
+            app.world_mut().write_message(FromServer(message.clone()));
+        }
+        app.update();
+        app.world().get_entity(screen).is_ok()
     }
-    let Ok(entry) = entries.get(drop.dropped) else {
-        return;
-    };
-    if entry.source != ListSource::Inventory(Owner::LocalPlayer) {
-        return;
+
+    /// A screen closes when its machine goes and when the player arrives
+    /// on another planet, unless it was opened after.
+    #[test]
+    fn a_screen_closes_unless_opened_since() {
+        let open = ServerMessage::OpenScreen {
+            pos: IVec3::ZERO,
+            state: BlockState::AIR,
+        };
+        let planet = ServerMessage::Planet {
+            id: "test:other".into(),
+            visit: 1,
+        };
+        assert!(open_after(&[]));
+        for closing in [ServerMessage::CloseScreen, planet] {
+            assert!(!open_after(std::slice::from_ref(&closing)));
+            assert!(!open_after(&[open.clone(), closing.clone()]));
+            assert!(open_after(&[closing, open.clone()]));
+        }
     }
-    let under: Vec<Entity> = std::iter::once(drop.entity)
-        .chain(parents.iter_ancestors(drop.entity))
-        .collect();
-    let on_machine = under.iter().any(|&entity| panels.contains(entity));
-    let group = under
-        .iter()
-        .find_map(|&entity| machine_slots.get(entity).ok().map(|slot| slot.group));
-    if !on_machine || screen.is_none() {
-        return;
-    }
-    let count = amount(
-        entry.stack.count,
-        drop.button,
-        drop.button == PointerButton::Primary,
-    );
-    send_to_machine(&mut to_server, entry, count, group);
 }

@@ -10,7 +10,8 @@
 //!   is there they're put on top of it (if there's room; otherwise on
 //!   the ground above, as at the start), and if it isn't (broken, or its
 //!   mod changed), they forget it and go where new players start
-//!   instead, and are told. A player who leaves meanwhile comes back to
+//!   instead, and are told. One no loaded mod defines they keep, but
+//!   they go to the start all the same. A player who leaves meanwhile comes back to
 //!   it when they join (`inventory::player`).
 
 use bevy::{math::DVec3, prelude::*};
@@ -26,7 +27,7 @@ use defaria_core::{
     physics::{Aabb, Shapes, WorldShapes, collides},
     player::{Look, SIZE},
     use_action::{UseAction, UseStep},
-    world::{Chunk, ChunkMap, Voxels},
+    world::{Chunk, ChunkCoord, ChunkMap, KeptVoxel, Voxels},
 };
 
 pub struct RespawnPointPlugin;
@@ -125,7 +126,7 @@ fn set_respawn_points(
 
 /// Once a respawned player's respawn point has loaded: they're put on
 /// top of its block if they fit there, or, if it's gone, they forget it
-/// and go where new players start.
+/// (but while no loaded mod defines it) and go where new players start.
 fn check_respawn_points(
     content: Res<Content>,
     map: Res<ChunkMap>,
@@ -148,10 +149,12 @@ fn check_respawn_points(
             commands.entity(entity).remove::<CheckingRespawnPoint>();
             continue;
         };
-        let Some(state) = map.state_at(&chunks, pos) else {
+        let (coord, local) = ChunkCoord::split(pos);
+        let Some(chunk) = map.get(coord).and_then(|chunk| chunks.get(chunk).ok()) else {
             // Not loaded yet.
             continue;
         };
+        let state = chunk.at(local);
         let mut player = commands.entity(entity);
         player.remove::<CheckingRespawnPoint>();
         if content.is_respawn(state) {
@@ -168,12 +171,16 @@ fn check_respawn_points(
             }
             continue;
         }
-        player.remove::<RespawnPoint>();
         put_at_start(&mut player);
-        tell(
-            connection,
-            "Your respawn point is gone; you're back where you started".into(),
-        );
+        let missing = chunk.kept_at(local).is_some_and(KeptVoxel::has_block);
+        let text = if missing {
+            "Your respawn point is from a mod that isn't loaded; you're back where you started \
+             until it is"
+        } else {
+            player.remove::<RespawnPoint>();
+            "Your respawn point is gone; you're back where you started"
+        };
+        tell(connection, text.into());
     }
 }
 

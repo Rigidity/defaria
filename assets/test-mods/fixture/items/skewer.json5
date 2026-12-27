@@ -1,0 +1,11 @@
+// Food that sounds like itself and leaves something behind: eating one
+// gives its stick back. It borrows the mushroom's icon.
+{
+  name: "Skewer",
+  texture: "mushroom",
+  food: { feeds: { hunger: 10 }, time: 0.5, leaves: "stick" },
+  sounds: { eat: "wood" },
+  hardness: 0.5,
+  weight: 0.3,
+  category: "natural",
+}

@@ -224,6 +224,33 @@ mod tests {
         std::fs::remove_dir_all(copy).unwrap();
     }
 
+    #[test]
+    fn a_script_cannot_save_over_an_external_edit() {
+        let copy = test_mods_copy("outside");
+        let (exit, _) = play(
+            &copy,
+            "open fixture/materials/coal.json5
+            set .hardness 3
+            outside {hardness:7}
+            expect .hardness 3
+            unsaved 1",
+        );
+        assert_eq!(exit, AppExit::Success);
+        let (exit, _) = play(
+            &copy,
+            "open fixture/materials/coal.json5
+            set .hardness 3
+            outside {hardness:8}
+            save",
+        );
+        assert_ne!(exit, AppExit::Success);
+        assert_eq!(
+            std::fs::read_to_string(copy.join("fixture/materials/coal.json5")).unwrap(),
+            "{hardness:8}"
+        );
+        std::fs::remove_dir_all(copy).unwrap();
+    }
+
     /// The commands scenarios check with fail the run when they don't hold.
     #[test]
     fn failed_checks_fail_the_script() {

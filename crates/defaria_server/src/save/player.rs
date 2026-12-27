@@ -6,23 +6,21 @@
 //!
 //! Items are saved by name (`defaria:stone`,
 //! `defaria:pickaxe[handle=defaria:oak,head=defaria:iron]`), like blocks in
-//! chunks, since an [`ItemState`]'s number changes whenever a mod adds,
+//! chunks, since an `ItemState`'s number changes whenever a mod adds,
 //! removes or reorders items.
 
 use std::{io, path::Path};
 
-use bevy::platform::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
-use super::write_atomically;
 use defaria_core::{
     clue::ClueLog,
-    content::{Content, ItemState, StateName},
     game_mode::GameMode,
     identity::PlayerId,
     player::{Look, MAX_PITCH},
     quest::QuestLog,
     recipe_knowledge::RecipeKnowledge,
+    save::WorldFiles,
 };
 
 /// The player file format this build writes. 2 added the fluid in a
@@ -32,8 +30,8 @@ use defaria_core::{
 /// data; 8 their quests; 9 their respawn point; 10 a tool's wear; 11
 /// what they've carried and learned, for the recipes they know; 12 the
 /// clues they've found; 13 the planet they're on, and the one their
-/// respawn point is on.
-pub const PLAYER_FORMAT: u32 = 13;
+/// respawn point is on; 14 counts a tool's wear in thousandths of a use.
+pub const PLAYER_FORMAT: u32 = 14;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -70,9 +68,8 @@ pub struct PlayerFile {
     pub hotbar: Vec<Option<String>>,
     /// What the inventory holds.
     pub inventory: Vec<SavedStack>,
-    /// Their stats (`health`, and mods' by id), by id; one not saved is
-    /// full.
-    /// At no health they're dead, and join dead.
+    /// Their stats (`health`, and mods' by id), by id; one not saved is at
+    /// its `start` (health, full). At no health they're dead, and join dead.
     #[serde(default)]
     pub stats: std::collections::BTreeMap<String, f32>,
     /// What mods' scripts keep for them (`player.data`), by mod id.
@@ -152,7 +149,8 @@ pub struct SavedStack {
     /// A unique item's data, once a script has changed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<std::collections::BTreeMap<String, defaria_core::block_entity::Value>>,
-    /// How many uses of its durability a tool has spent, once it's worn.
+    /// How much of its durability a tool has spent, in thousandths of a
+    /// use, once it's worn.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub wear: u32,
 }
@@ -176,7 +174,21 @@ pub struct SavedFluid {
 /// read or is newer than this build.
 pub fn read(folder: &Path, id: PlayerId) -> Result<Option<PlayerFile>, String> {
     let path = path(folder, id);
-    let text = match std::fs::read_to_string(&path) {
+    parse(&path, std::fs::read_to_string(&path))
+}
+
+/// [`read`], as it was last put in `files` if it isn't written yet.
+pub fn read_latest(
+    files: &WorldFiles,
+    folder: &Path,
+    id: PlayerId,
+) -> Result<Option<PlayerFile>, String> {
+    let path = path(folder, id);
+    parse(&path, files.read(&path))
+}
+
+fn parse(path: &Path, text: io::Result<String>) -> Result<Option<PlayerFile>, String> {
+    let text = match text {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("can't read {}: {error}", path.display())),
@@ -193,95 +205,20 @@ pub fn read(folder: &Path, id: PlayerId) -> Result<Option<PlayerFile>, String> {
     Ok(Some(file))
 }
 
-/// Writes player `id`'s file in the world in `folder`, replacing the old
-/// one whole.
-pub fn write(folder: &Path, id: PlayerId, file: &PlayerFile) -> Result<(), String> {
-    let path = path(folder, id);
-    if let Some(players) = path.parent() {
-        std::fs::create_dir_all(players)
-            .map_err(|error| format!("can't create {}: {error}", players.display()))?;
-    }
-    let text = json5::to_string(file).map_err(|error| format!("{}: {error}", path.display()))?;
-    let text = format!("// A player in a Defaria world; see docs/world-format.md.\n{text}\n");
-    write_atomically(&path, text.as_bytes())
-        .map_err(|error| format!("can't write {}: {error}", path.display()))
-}
-
-/// Converts between item states and the names they're saved under.
-#[derive(Debug, Clone)]
-pub struct ItemNames {
-    /// By state index.
-    names: Vec<String>,
-    by_name: HashMap<String, ItemState>,
-    /// Each item's default state, by item id, for a saved state whose
-    /// properties don't exist any more.
-    by_item: HashMap<String, ItemState>,
-}
-
-impl ItemNames {
-    pub fn new(content: &Content) -> Self {
-        let names: Vec<String> = (0..content.item_states.len())
-            .map(|i| {
-                content
-                    .saved_item_name(ItemState(i as u32))
-                    .expect("every state has a name")
-            })
-            .collect();
-        let by_name = names
-            .iter()
-            .enumerate()
-            .map(|(i, name)| (name.clone(), ItemState(i as u32)))
-            .collect();
-        let by_item = content
-            .items
-            .iter()
-            .map(|item| (item.id.clone(), item.default_state()))
-            .collect();
-        Self {
-            names,
-            by_name,
-            by_item,
-        }
-    }
-
-    /// The name `item` is saved under. `None` for a state that doesn't
-    /// exist.
-    pub fn name(&self, item: ItemState) -> Option<&str> {
-        self.names.get(item.0 as usize).map(String::as_str)
-    }
-
-    /// The state saved as `name`. An item whose properties changed comes
-    /// back as its default state; one that's gone (its mod was removed)
-    /// doesn't come back.
-    pub fn item(&self, name: &str) -> Option<ItemState> {
-        if let Some(&item) = self.by_name.get(name) {
-            return Some(item);
-        }
-        self.by_item.get(StateName::id_of(name)).copied()
-    }
+/// Writes player `id`'s file in the world in `folder`, with `files`.
+pub fn write(files: &WorldFiles, folder: &Path, id: PlayerId, file: &PlayerFile) {
+    files.put_json5(
+        path(folder, id),
+        "A player in a Defaria world; see docs/world-format.md.",
+        file,
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use defaria_core::block_entity::Value;
-    use defaria_core::{content::fixture, testing::temp_folder};
-
-    #[test]
-    fn items_are_named_with_their_properties() {
-        let content = fixture();
-        let names = ItemNames::new(content);
-        let lamp = content.default_item("fixture:lamp").unwrap();
-        assert_eq!(names.name(lamp), Some("fixture:lamp"));
-        assert_eq!(names.item("fixture:lamp"), Some(lamp));
-        let pickaxe = content.default_item("fixture:pickaxe").unwrap();
-        let name = names.name(pickaxe).unwrap();
-        assert!(name.starts_with("fixture:pickaxe["), "{name}");
-        assert_eq!(names.item(name), Some(pickaxe));
-        // Properties that changed: the default state. Gone: nothing.
-        assert_eq!(names.item("fixture:pickaxe[head=nope]"), Some(pickaxe));
-        assert_eq!(names.item("gone:thing"), None);
-    }
+    use defaria_core::testing::temp_folder;
 
     #[test]
     fn the_file_round_trips() {
@@ -355,7 +292,7 @@ mod tests {
             },
             clues: ClueLog(["fixture:plaque".to_string()].into()),
         };
-        write(&folder, id, &file).unwrap();
+        write(&WorldFiles::at_once(), &folder, id, &file);
         assert_eq!(read(&folder, id), Ok(Some(file)));
         assert!(
             folder

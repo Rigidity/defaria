@@ -5,8 +5,17 @@ use bevy::prelude::*;
 use super::{Def, fill::title_case};
 use crate::{
     content::palette::Palette,
-    content::{BUILT_IN_STATS, Material, check_name, check_namespace, schema::MaterialDef},
+    content::{
+        BUILT_IN_STATS, BlockTool, Material, check_name, check_namespace, schema::MaterialDef,
+    },
 };
+
+/// The color `field` gives, as `#rrggbb`.
+pub(in crate::content) fn hex_color(field: &str, text: &str) -> Result<Color, String> {
+    Srgba::hex(text)
+        .map(Color::from)
+        .map_err(|_| format!("`{field}`: `{text}` isn't a hex color"))
+}
 
 /// A palette from 2 to 8 hex colors, darkest first.
 pub(super) fn palette(colors: &[String]) -> Result<Palette, String> {
@@ -53,11 +62,41 @@ pub(super) fn material(def: &Def<MaterialDef>) -> Result<Material, String> {
         weight: material.weight,
         stats: material.stats.clone(),
         sounds: Default::default(),
+        particles: Default::default(),
+        tool: (material.tool.as_ref())
+            .map(|tool| needed_tool(&tool.kind, tool.level))
+            .transpose()?,
     })
 }
 
+/// The kind a block's `tool` gives for one that breaks by hand.
+pub(super) const HAND: &str = "hand";
+
+/// A tool a material or block needs, checked.
+pub(in crate::content) fn needed_tool(kind: &str, level: f32) -> Result<BlockTool, String> {
+    check_tool_kind("tool.kind", kind)?;
+    check_amount("tool.level", level)?;
+    Ok(BlockTool {
+        kind: kind.into(),
+        level,
+    })
+}
+
+/// Checks a kind of tool that `field` (`tool.kind`) names, which is a name
+/// but `hand`.
+pub(in crate::content) fn check_tool_kind(field: &str, kind: &str) -> Result<(), String> {
+    check_name(kind).map_err(|error| format!("`{field}` {error}"))?;
+    if kind == HAND {
+        let whole = field.split('.').next().unwrap_or(field);
+        return Err(format!(
+            "`{field}` can't be `{HAND}` here: leave out `{whole}`"
+        ));
+    }
+    Ok(())
+}
+
 /// Checks a hardness, weight, stat or share: a number, not below 0.
-pub(super) fn check_amount(what: &str, value: f32) -> Result<(), String> {
+pub(in crate::content) fn check_amount(what: &str, value: f32) -> Result<(), String> {
     if value.is_finite() && value >= 0.0 {
         Ok(())
     } else {

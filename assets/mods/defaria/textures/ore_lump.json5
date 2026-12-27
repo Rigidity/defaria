@@ -1,5 +1,4 @@
-// PLACEHOLDER: a lump of ore's icon is the ore overlay's flecks alone, in the
-// metal's colors, until it has art of its own.
+// A cluster of chunks, tinted by metal.
 {
-  layers: [{ image: "ore_overlay", material: "$metal" }],
+  layers: [{ image: "items/metal_chunk", material: "$metal" }],
 }

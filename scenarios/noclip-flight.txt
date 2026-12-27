@@ -1,0 +1,28 @@
+# No-clip through the high ridge and out again. Check adjacent frames at
+# the end of the transition into the underground view.
+camera 1850 150 -100 47 -10
+settle
+distant-land 5
+wait 5
+settle
+time set noon
+weather clear 600
+hold MouseLeft 1
+hold KeyN 1
+wait 10
+inspect Player
+press KeyF
+press KeyW
+wait 750
+screenshot target/scenarios/noclip-flight/approach.png
+wait 158
+inspect ChunkFog
+screenshot target/scenarios/noclip-flight/inside.png
+wait 1
+inspect ChunkFog
+screenshot target/scenarios/noclip-flight/next.png
+wait 141
+inspect ChunkFog
+screenshot target/scenarios/noclip-flight/outside.png
+release KeyW
+release KeyF

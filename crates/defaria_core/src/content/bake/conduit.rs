@@ -27,6 +27,7 @@ pub(super) struct ConduitMix {
     group: Option<String>,
     capacity: Mix,
     throughput: Mix,
+    max_temperature: Option<Mix>,
 }
 
 impl ConduitMix {
@@ -55,6 +56,9 @@ impl ConduitMix {
             group: def.group.clone(),
             capacity: mix("capacity", &def.capacity)?,
             throughput: mix("throughput", &def.throughput)?,
+            max_temperature: (def.max_temperature.as_ref())
+                .map(|def| mix("max_temperature", def))
+                .transpose()?,
         })
     }
 
@@ -80,6 +84,8 @@ impl ConduitMix {
             group,
             capacity: self.capacity.value(properties, index, content),
             throughput: self.throughput.value(properties, index, content),
+            max_temperature: (self.max_temperature.as_ref())
+                .map(|mix| mix.value(properties, index, content)),
         })
     }
 }

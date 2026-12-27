@@ -1,0 +1,12 @@
+// A drill, by hand: 3 ingots of its bit's metal and 5 of its body's, for
+// each pair of metals.
+{
+  tags: ["hand"],
+  materials: { bit: "#metal", body: "#metal" },
+  inputs: [
+    { item: "ingot", when: { metal: "{bit}" }, count: 3 },
+    { item: "ingot", when: { metal: "{body}" }, count: 5 },
+  ],
+  outputs: [{ item: "drill", properties: { bit: "{bit}", body: "{body}" } }],
+  time: 3,
+}

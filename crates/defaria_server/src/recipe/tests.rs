@@ -13,7 +13,7 @@ use crate::{
     network::{NetworkClock, NetworkCorePlugin, energy::EnergyPlugin},
 };
 use defaria_core::{
-    block_entity::BlockEntityPart,
+    block_entity::{BlockEntityPart, Value},
     content::{BlockState, ItemState, block, block_with, fixture},
     testing::{chunk_app, insert_chunk, test_content},
     world::{Chunk, Voxels},
@@ -180,7 +180,7 @@ fn a_full_output_stops_the_furnace() {
     let mut furnace = Held::new("electric_furnace");
     furnace.energy().stored = 10_000;
     furnace.put("input", ore(STONE, IRON), 2);
-    furnace.put("output", ingot(IRON), 64);
+    furnace.put("output", ingot(IRON), 100);
     assert_eq!(furnace.run(10), 0);
     assert_eq!(furnace.progress.status, RecipeStatus::OutputFull);
     assert_eq!(furnace.slot("input").unwrap().count, 2);
@@ -191,7 +191,7 @@ fn a_full_output_stops_the_furnace() {
     assert_eq!(furnace.run(200), 79);
     assert_eq!(furnace.progress.status, RecipeStatus::OutputFull);
     assert_eq!(furnace.progress.recipe, None);
-    assert_eq!(furnace.slot("output").unwrap().count, 64);
+    assert_eq!(furnace.slot("output").unwrap().count, 100);
     assert_eq!(furnace.slot("input").unwrap().count, 1);
 
     // An output that fills while it runs (from a tube, say) keeps it
@@ -209,7 +209,7 @@ fn a_full_output_stops_the_furnace() {
         &mut furnace.holdings,
         &mut 0
     ));
-    assert_eq!(furnace.slot("output").unwrap().count, 64);
+    assert_eq!(furnace.slot("output").unwrap().count, 100);
     assert_eq!(furnace.progress.status, RecipeStatus::Idle);
     assert_eq!(furnace.energy().stored, 10_000 - 2 * 2000);
 
@@ -220,6 +220,91 @@ fn a_full_output_stops_the_furnace() {
     furnace.put("output", ingot("fixture:gold"), 1);
     assert_eq!(furnace.run(10), 0);
     assert_eq!(furnace.progress.status, RecipeStatus::OutputFull);
+}
+
+/// A machine runs recipes at its own `speed`, for its own `energy`, and
+/// the same catching up; saved part way, it goes on from there. What a
+/// recipe makes isn't scaled.
+#[test]
+fn a_machine_has_its_own_speed_and_energy() {
+    let machine = |numbers: &str| {
+        format!(
+            r#"{{ model: "fixture:cube", textures: {{ all: "fixture:machine_side" }},
+                 machine: {{
+                   ports: [{{ faces: ["up"], network: "fixture:electric", role: "consume" }}],
+                   slots: {{ input: 1, output: 1 }}, energy: {{ capacity: 10000, max_in: 1000 }},
+                   recipes: {{ tags: "smelting", {numbers} }},
+                 }} }}"#
+        )
+    };
+    let content = test_content(&[
+        ("blocks/slow.json5", &machine("speed: 0.5, energy: 2")),
+        ("blocks/fast.json5", &machine("speed: 4, energy: 0.5")),
+        ("blocks/free.json5", &machine("energy: 0")),
+        // So fast that it's less than a tick.
+        ("blocks/instant.json5", &machine("speed: 1000")),
+    ]);
+    // The recipe's own are 80 ticks and 2 kJ.
+    for (name, ticks, uses) in [
+        ("slow", 160, 4000),
+        ("fast", 20, 1000),
+        ("free", 80, 0),
+        ("instant", 1, 2000),
+    ] {
+        let state = content.default_state(&format!("test:{name}")).unwrap();
+        let mut progress = RecipeProgress::new(state, &content).unwrap();
+        let mut holdings = Holdings {
+            slots: Slots::new(state, &content),
+            energy: EnergyBuffer::new(state, &content),
+            ..default()
+        };
+        holdings.energy.as_mut().unwrap().stored = 10_000;
+        let input = holdings.slots.as_mut().unwrap().group_mut("input").unwrap();
+        input.insert(&content, ItemStack::new(ore(STONE, IRON), 1));
+        let (mut slots, mut energy) = (holdings.slots.clone().unwrap(), holdings.energy.unwrap());
+
+        for tick in 1..ticks {
+            assert!(
+                step(&content, &mut progress, &mut holdings, &mut 0),
+                "{name}"
+            );
+            assert_eq!((progress.ticks, progress.total), (tick, ticks), "{name}");
+            if tick == ticks / 2 {
+                let saved = progress.save(&content);
+                let version = RecipeProgress::VERSION;
+                let loaded = RecipeProgress::load(&saved, version, state, &content).unwrap();
+                assert_eq!((loaded.ticks, loaded.total), (tick, ticks), "{name}");
+                progress = loaded;
+            }
+        }
+        step(&content, &mut progress, &mut holdings, &mut 0);
+        let output = |slots: &Slots| slots.group("output").unwrap().slots[0].clone();
+        let iron = content.item("fixture:ingot").unwrap();
+        let iron = iron.state(&[("metal", IRON)]).unwrap();
+        let iron = Some(ItemStack::new(iron, 1));
+        assert_eq!(output(holdings.slots.as_ref().unwrap()), iron, "{name}");
+        assert_eq!(holdings.used, uses, "{name}");
+        assert_eq!(holdings.stored(), 10_000 - uses, "{name}");
+
+        let mut progress = RecipeProgress::new(state, &content).unwrap();
+        let mut alone = |ticks: u32| {
+            crate::catch_up::run_alone(
+                &content,
+                ticks.into(),
+                crate::catch_up::Alone {
+                    progress: Some(&mut progress),
+                    slots: Some(&mut slots),
+                    energy: Some(&mut energy),
+                    ..default()
+                },
+                &mut 0,
+            );
+            output(&slots)
+        };
+        assert_eq!(alone(ticks - 1), None, "{name}");
+        assert_eq!(alone(1), iron, "{name}");
+        assert_eq!(energy.stored, holdings.stored(), "{name}");
+    }
 }
 
 /// The fixture and two more `smelting` recipes, after its own: planks
@@ -234,7 +319,7 @@ fn dear_recipes() -> &'static Content {
             ),
             (
                 "recipes/spark.json5",
-                r#"{ tags: "smelting", inputs: [{ item: "fixture:stone", when: { ore: "fixture:iron" } }, { energy: 1000 }], outputs: [{ energy: 10 }], time: 1 }"#,
+                r#"{ tags: "electric_only", inputs: [{ item: "fixture:stone", when: { ore: "fixture:iron" } }, { energy: 1000 }], outputs: [{ energy: 10 }], time: 1 }"#,
             ),
         ])
     })
@@ -249,6 +334,10 @@ fn a_waiting_furnace_asks_for_the_recipe_it_would_start() {
     let content = dear_recipes();
     let state = block("electric_furnace");
     let mut progress = RecipeProgress::new(state, content).unwrap();
+    // Only the electric machine may also generate power from a recipe.
+    std::sync::Arc::make_mut(&mut progress.spec)
+        .tags
+        .push("electric_only".into());
     let mut holdings = Holdings {
         slots: Slots::new(state, content),
         energy: EnergyBuffer::new(state, content),
@@ -364,12 +453,91 @@ fn progress_round_trips_through_its_saved_form() {
         RecipeProgress::load(&idle.save(content), 1, state, content),
         Some(idle.clone())
     );
-    // A recipe that's gone is dropped, inputs and all.
-    let mut gone = furnace.progress.clone();
-    gone.recipe = Some("fixture:nothing".into());
-    let loaded = RecipeProgress::load(&gone.save(content), 1, state, content).unwrap();
-    assert_eq!(loaded, idle);
     assert_eq!(RecipeProgress::load(&saved, 2, state, content), None);
+}
+
+/// A machine whose recipe no loaded mod defines keeps it, as it has taken
+/// its inputs, and runs others meanwhile. Once its mod is back it goes on
+/// with it, after what it's running then.
+#[test]
+fn a_recipe_no_mod_defines_is_gone_on_with_once_its_back() {
+    let with = fixture();
+    let state = block("electric_furnace");
+    let furnace = || {
+        let mut furnace = Held::new("electric_furnace");
+        furnace.put("input", ore(STONE, IRON), 1);
+        furnace.energy().stored = 10_000;
+        furnace
+    };
+    let mut before = furnace();
+    before.run(40);
+    let saved = before.progress.save(with);
+    let id = before.progress.recipe.clone().unwrap();
+    // Named otherwise, no recipe has its id.
+    let Value::Table(mut table) = saved else {
+        panic!("{saved:?}")
+    };
+    table.insert("recipe".into(), Value::Text("gone:smelting".into()));
+    let load = |value: &Value| RecipeProgress::load(value, 1, state, with).unwrap();
+    let mut without = furnace();
+    without.progress = load(&Value::Table(table));
+    let missing = Some(("gone:smelting".to_owned(), 40));
+    assert_eq!(without.progress.recipe, None);
+    assert_eq!(without.progress.missing, missing);
+    without.run(20);
+    assert_eq!(without.progress.recipe.as_ref(), Some(&id), "another runs");
+    let kept = without.progress.save(with);
+    assert_eq!(load(&kept).missing, missing, "saved beside it");
+    without.run(200);
+    assert_eq!(without.progress.recipe, None);
+    assert_eq!(without.progress.missing, missing, "after it's done");
+
+    // Its mod back, while it's idle and while another's running.
+    let named = |value: Value| {
+        let Value::Table(mut table) = value else {
+            panic!("{value:?}")
+        };
+        let missing = [
+            ("recipe", Value::Text(id.clone())),
+            ("ticks", Value::Int(40)),
+        ];
+        let missing = missing.map(|(key, value)| (key.to_owned(), value));
+        table.insert("missing".into(), Value::Table(missing.into()));
+        Value::Table(table)
+    };
+    let idle = load(&named(without.progress.save(with)));
+    assert_eq!((idle.recipe.as_ref(), idle.ticks), (Some(&id), 40));
+    assert_eq!(idle.missing, None);
+    // Back as the mod of the one it ran meanwhile goes: that's kept instead.
+    let Value::Table(mut swapped) = named(kept.clone()) else {
+        unreachable!("`named` makes tables")
+    };
+    let other = ("gone:other".to_owned(), 20);
+    swapped.insert("recipe".into(), Value::Text(other.0.clone()));
+    swapped.insert("ticks".into(), Value::Int(other.1.into()));
+    let swapped = load(&Value::Table(swapped));
+    assert_eq!((swapped.recipe.as_ref(), swapped.ticks), (Some(&id), 40));
+    assert_eq!(swapped.missing, Some(other));
+    let mut busy = furnace();
+    busy.progress = load(&named(kept));
+    assert_eq!(busy.progress.missing, Some((id, 40)));
+    busy.group("input").slots[0] = None;
+    for _ in 0..200 {
+        if busy.progress.missing.is_none() {
+            break;
+        }
+        busy.run(1);
+    }
+    assert_eq!(busy.progress.missing, None);
+    assert!(
+        (40..=41).contains(&busy.progress.ticks),
+        "{:?}",
+        busy.progress
+    );
+    assert_eq!(
+        busy.progress.save(with),
+        load(&busy.progress.save(with)).save(with)
+    );
 }
 
 /// The registry knows the part, so `inspect RecipeProgress` shows it.
@@ -489,6 +657,117 @@ fn a_powered_furnace_smelts_and_lights_up() {
     let report = app.world().resource::<EnergyReport>();
     assert_eq!(stored + report.used, report.generated);
     assert!(report.used >= 4000);
+}
+
+/// A furnace that's lit goes dark when its power's cut, partway through a
+/// recipe, and stays so; with power again it goes on and is lit. Before
+/// it ever had power, it's dark. The voxel, which is what's drawn, says
+/// the same.
+#[test]
+fn a_furnace_is_dark_while_it_waits_for_power() {
+    let mut app = app();
+    let furnace = IVec3::new(2, 4, 4);
+    let wire = IVec3::new(2, 4, 3);
+    set(
+        &mut app,
+        vec![
+            (
+                furnace,
+                block_with("electric_furnace", &[("facing", "south")]),
+            ),
+            (IVec3::new(2, 4, 2), block("creative_generator")),
+        ],
+    );
+    let e = entity(&app, furnace);
+    app.world_mut()
+        .get_mut::<Slots>(e)
+        .unwrap()
+        .group_mut("input")
+        .unwrap()
+        .insert(fixture(), ItemStack::new(ore(STONE, IRON), 8));
+    let looks = |app: &mut App| {
+        let active = app.world().get::<MachineActive>(e).unwrap().0;
+        let lit = if active { "true" } else { "false" };
+        let facing = [("facing", "south"), ("lit", lit)];
+        assert_eq!(get(app, furnace), block_with("electric_furnace", &facing));
+        active
+    };
+    let status = |app: &App| app.world().get::<RecipeProgress>(e).unwrap().clone();
+    ticks(&mut app, 30);
+    assert_eq!(status(&app).status, RecipeStatus::NoEnergy);
+    assert!(!looks(&mut app), "never powered");
+
+    set(&mut app, vec![(wire, block("wire"))]);
+    ticks(&mut app, 3);
+    assert_eq!(status(&app).status, RecipeStatus::Running);
+    ticks(&mut app, 10);
+    assert!(looks(&mut app), "powered");
+
+    set(&mut app, vec![(wire, BlockState::AIR)]);
+    let drain = |app: &mut App| app.world_mut().get_mut::<EnergyBuffer>(e).unwrap().stored = 0;
+    drain(&mut app);
+    ticks(&mut app, 5);
+    assert!(looks(&mut app), "a moment without");
+    ticks(&mut app, 10);
+    let waiting = status(&app);
+    assert_eq!(waiting.status, RecipeStatus::NoEnergy);
+    assert!(waiting.recipe.is_some(), "it's partway");
+    for _ in 0..30 {
+        assert!(!looks(&mut app), "cut off");
+        ticks(&mut app, 1);
+    }
+
+    set(&mut app, vec![(wire, block("wire"))]);
+    ticks(&mut app, 20);
+    assert!(status(&app).ticks > waiting.ticks, "it went on");
+    assert!(looks(&mut app), "power back");
+}
+
+/// Short of power, a furnace runs on some ticks and waits on the others,
+/// and never blinks: with three quarters of what it needs it stays lit,
+/// and with a quarter it goes dark, though it still smelts.
+#[test]
+fn a_furnace_short_of_power_doesnt_blink() {
+    for (watts, settled) in [(375, true), (125, false)] {
+        let mut app = app();
+        let furnace = IVec3::new(2, 4, 4);
+        set(&mut app, vec![(furnace, block("electric_furnace"))]);
+        let e = entity(&app, furnace);
+        app.world_mut()
+            .get_mut::<Slots>(e)
+            .unwrap()
+            .group_mut("input")
+            .unwrap()
+            .insert(fixture(), ItemStack::new(ore(STONE, IRON), 8));
+        let mut looks = Vec::new();
+        let mut ran = 0;
+        for tick in 0..200 {
+            let mut buffer = app.world_mut().get_mut::<EnergyBuffer>(e).unwrap();
+            buffer.stored += watts * (tick + 1) / 20 - watts * tick / 20;
+            ticks(&mut app, 1);
+            looks.push(app.world().get::<MachineActive>(e).unwrap().0);
+            let progress = app.world().get::<RecipeProgress>(e).unwrap();
+            ran += usize::from(progress.status == RecipeStatus::Running);
+        }
+        assert!((20..180).contains(&ran), "{ran} at {watts} W");
+        let changes = looks.windows(2).filter(|two| two[0] != two[1]).count();
+        assert!(changes <= 2, "{changes} changes at {watts} W");
+        assert!(looks[100..].iter().all(|&lit| lit == settled), "{watts} W");
+
+        // Done, but with no room for what it made: it looks the same.
+        let glass = fixture().default_item("fixture:glass").unwrap();
+        let mut machine = app.world_mut().entity_mut(e);
+        let mut slots = machine.get_mut::<Slots>().unwrap();
+        slots.group_mut("output").unwrap().slots[0] = Some(ItemStack::new(glass, 1));
+        machine.get_mut::<EnergyBuffer>().unwrap().stored = 100;
+        let mut progress = machine.get_mut::<RecipeProgress>().unwrap();
+        assert!(progress.recipe.is_some());
+        progress.ticks = progress.total - 1;
+        ticks(&mut app, 20);
+        let progress = app.world().get::<RecipeProgress>(e).unwrap();
+        assert_eq!(progress.status, RecipeStatus::OutputFull);
+        assert_eq!(app.world().get::<MachineActive>(e).unwrap().0, settled);
+    }
 }
 
 /// Two furnaces on a generator that just covers both their recipes both
@@ -715,4 +994,34 @@ fn a_machine_keeps_what_it_keeps_and_rolls_its_outputs() {
         "glass {glasses} of {}",
         sticks.len()
     );
+}
+
+#[test]
+fn kept_inputs_stay_in_their_original_overweight_slot() {
+    let c = pressing();
+    let state = c.default_state("test:press").unwrap();
+    let machine = c.machine(state).unwrap().recipes.as_ref().unwrap();
+    let glass = c.default_item("fixture:glass").unwrap();
+    let planks = c.default_item("fixture:planks").unwrap();
+    let mut recipe = c.recipe("test:press").unwrap().clone();
+    recipe.inputs[0] = RecipeInput::Item {
+        items: vec![glass],
+        count: 1,
+        keep: true,
+    };
+    for count in [1, 40] {
+        let mut holdings = Holdings {
+            slots: Slots::new(state, &c),
+            ..default()
+        };
+        let input = holdings.slots.as_mut().unwrap().group_mut("input").unwrap();
+        input.slots = vec![
+            Some(ItemStack::new(glass, 64)),
+            Some(ItemStack::new(planks, count)),
+        ];
+        assert!(take_inputs(&recipe, machine, &mut holdings));
+        let input = holdings.slots.as_ref().unwrap().group("input").unwrap();
+        assert_eq!(input.slots[0], Some(ItemStack::new(glass, 64)));
+        assert_eq!(input.total(), 64 + u64::from(count) - 1);
+    }
 }

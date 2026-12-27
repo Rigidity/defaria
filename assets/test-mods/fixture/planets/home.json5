@@ -2,7 +2,13 @@
 // stopped using it. See "Planets" in docs/modding.md.
 {
   kit: "kit",
+  player: "human",
+  // Where a survival player dies, holding what they carried.
+  grave: "gravestone",
   cracks: "mining",
+  // A block nobody has hit for 10 seconds starts to mend, and one about to
+  // break is whole a minute later.
+  mending: { delay: 10, time: 60 },
   // Days of 20 minutes, starting at noon: the old sky all day, and dark
   // blue nights.
   sky: {
@@ -54,6 +60,8 @@
     strength: [1, 1],
     gloom: 0.5,
     sound: "rain",
+    puddles: { cover: 0.25, after: 0.1, spacing: 6 },
+    hollows: { depth: 0.5, floor: 64 },
   },
   // Plains, rolling hills everywhere, and away from the start, lowlands,
   // plateaus and mountains. Each curve's knots are [x, y, slope].
@@ -126,5 +134,5 @@
     ],
   },
   // Wind well above the sea, in the open.
-  ambience: [{ sound: "wind", when: { above: 40, sky_light: [13, 15] } }],
+  ambience: [{ sound: "wind", when: { above: 40, sky_light: [13, 15], rain: [0, 1], submerged: false } }],
 }

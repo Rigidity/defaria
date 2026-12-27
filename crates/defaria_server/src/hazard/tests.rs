@@ -4,16 +4,18 @@ use bevy::{ecs::system::RunSystemOnce, time::TimeUpdateStrategy};
 
 use defaria_core::{
     content::{
-        BlockState, block, fixture,
+        BlockState, FULL_FLUID, block, fixture,
         hazard::{Atmosphere, AtmosphereWhen},
         slab,
     },
     day::WorldTime,
     net::{ClientLink, link},
     player::{Look, player},
-    stats::MAX_HEALTH,
     stats::Stats,
+    testing::MAX_HEALTH,
+    weather::Weather,
     world::VoxelBlock,
+    world::VoxelFluid,
     world::Voxels,
 };
 
@@ -328,6 +330,38 @@ fn what_the_body_touches() {
     assert_eq!(touching(&mut app, on_floor), 1);
 }
 
+/// Lava falling past burns who's in it, not who stands in front of it in
+/// the same block: a fall is only as thick as what falls.
+#[test]
+fn a_fall_burns_only_where_it_is() {
+    let mut app = app(burning(&[block("lava")]));
+    // A thin sheet of it against the wall to the west, two high, coming
+    // over that.
+    let wall = FEET - IVec3::X;
+    app.world_mut()
+        .run_system_once(move |mut world: Voxels| {
+            for y in -2..2 {
+                world.set(wall + IVec3::Y * y, block("stone"));
+            }
+            world.set(FEET - IVec3::Y, BlockState::AIR);
+            let lava = VoxelFluid::of(block("lava"), FULL_FLUID / 8);
+            for pos in [
+                wall + IVec3::Y * 2,
+                FEET + IVec3::Y * 2,
+                FEET + IVec3::Y,
+                FEET,
+            ] {
+                assert!(world.set_fluid(pos, lava));
+            }
+        })
+        .unwrap();
+    app.update();
+    let half_width = defaria_core::player::SIZE.x / 2.0;
+    let feet = |gap: f64| FEET.as_dvec3() + DVec3::new(half_width + gap, 0.0, 0.5);
+    assert_eq!(touching(&mut app, feet(0.05)), 1, "in it");
+    assert_eq!(touching(&mut app, feet(0.2)), 0, "in front of it");
+}
+
 /// A stat a hazard drains reaches none, and hurts, even one whose own
 /// rate brings it back: its rate and the hazard's go together.
 #[test]
@@ -355,6 +389,77 @@ fn a_drained_stat_hurts_at_none_whatever_its_own_rate() {
     seconds(&mut app, 6.0);
     assert_eq!(stat(&app, player, "fixture:hunger"), 0.0);
     assert!(stat(&app, player, "health") < MAX_HEALTH, "starving");
+}
+
+/// And one a hazard fills reaches its most, whatever its own rate sheds.
+#[test]
+fn a_filled_stat_hurts_at_most_whatever_its_own_rate() {
+    let mut content = defaria_core::testing::test_content(&[(
+        "stats/dose.json5",
+        r##"{ name: "Dose", max: 10, start: 7, color: "#9bd64a", rate: -1,
+              at_most: { damage: 2 } }"##,
+    )]);
+    let home = (content.planets.iter_mut())
+        .find(|planet| planet.id == "fixture:home")
+        .unwrap();
+    home.atmosphere = vec![Atmosphere {
+        stat: "test:dose".into(),
+        rate: 3.0,
+        when: AtmosphereWhen::default(),
+    }];
+    let mut app = app(content);
+    let (player, _) = spawn_player(&mut app, GameMode::Survival);
+    seconds(&mut app, 6.0);
+    assert_eq!(stat(&app, player, "test:dose"), 10.0);
+    assert!(stat(&app, player, "health") < MAX_HEALTH, "irradiated");
+}
+
+/// Atmosphere effects by the rain, and by the eyes being in a fluid: not
+/// the feet alone.
+#[test]
+fn the_atmosphere_goes_by_rain_and_being_under() {
+    let mut content = fixture().clone();
+    let effect = |rate, when| Atmosphere {
+        stat: "fixture:hunger".into(),
+        rate,
+        when,
+    };
+    content.planets[0].atmosphere = vec![
+        effect(
+            -5.0,
+            AtmosphereWhen {
+                rain: Some([0.5, 1.0]),
+                ..default()
+            },
+        ),
+        effect(
+            -20.0,
+            AtmosphereWhen {
+                submerged: Some(true),
+                ..default()
+            },
+        ),
+    ];
+    let mut app = app(content);
+    let (player, _) = spawn_player(&mut app, GameMode::Survival);
+    // From just after a stat tick, a second is a whole one.
+    let drained = |app: &mut App| {
+        next_stat_tick(app, player, "fixture:hunger");
+        let before = stat(app, player, "fixture:hunger");
+        seconds(app, 1.0);
+        (before - stat(app, player, "fixture:hunger")).round()
+    };
+    assert_eq!(drained(&mut app), 0.0, "dry");
+    let rain = |rain| Weather { rain, until: None };
+    app.insert_resource(rain(0.25));
+    assert_eq!(drained(&mut app), 0.0, "drizzle");
+    app.insert_resource(rain(1.0));
+    assert_eq!(drained(&mut app), 5.0, "pouring");
+    app.insert_resource(rain(0.0));
+    set(&mut app, &[(FEET, block("water"))]);
+    assert_eq!(drained(&mut app), 0.0, "wading");
+    set(&mut app, &[(FEET + IVec3::Y, block("water"))]);
+    assert_eq!(drained(&mut app), 20.0, "under");
 }
 
 /// Atmosphere effects by the sky light at the eyes and the time of day.

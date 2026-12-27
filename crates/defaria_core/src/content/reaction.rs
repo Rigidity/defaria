@@ -23,7 +23,7 @@ pub struct Reaction {
     pub uses: u16,
     /// The particle effect shown where they meet, as an index into
     /// [`Content::particles`].
-    pub particles: Option<usize>,
+    pub particles: Option<u32>,
 }
 
 /// Bakes a reaction from mod `namespace`.
@@ -65,19 +65,9 @@ pub fn bake_reaction(
     if makes.is_air() || content.state(makes).is_fluid() {
         return Err(format!("`makes`: `{makes_id}` isn't a solid block"));
     }
-    let particles = match &def.particles {
-        Some(reference) => {
-            let id = qualify(reference, namespace)?;
-            Some(
-                content
-                    .particle_index
-                    .get(&id)
-                    .copied()
-                    .ok_or_else(|| format!("`particles`: no particle effect `{id}`"))?,
-            )
-        }
-        None => None,
-    };
+    let particles = (def.particles.as_ref())
+        .map(|id| super::particles::effect_ref("particles", id, namespace, content))
+        .transpose()?;
     Ok(Reaction {
         id: id.into(),
         particles,
@@ -169,10 +159,10 @@ mod tests {
             (def("lava", "water", "stone", 0.5, -1.0), "`uses`"),
             (
                 ReactionDef {
-                    particles: Some("smoke".into()),
+                    particles: Some("nothing".into()),
                     ..def("lava", "water", "stone", 0.5, 0.25)
                 },
-                "no particle effect `fixture:smoke`",
+                "no particle effect `fixture:nothing`",
             ),
         ] {
             let error = bake(bad.clone()).unwrap_err();

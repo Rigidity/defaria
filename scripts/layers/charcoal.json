@@ -1,0 +1,6 @@
+{
+  "source": "drafts/ores/lump-orchid-nuggets_3.png",
+  "layers": {
+    "items/charcoal": { "key": "l", "levels": [0, 7] }
+  }
+}

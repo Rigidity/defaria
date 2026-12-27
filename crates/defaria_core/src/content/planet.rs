@@ -4,7 +4,7 @@
 //! `docs/modding.md`). The generator is the server's `worldgen`; the
 //! client draws the sky.
 //!
-//! There's one world, on one planet, for now: the last one loaded
+//! A world names the planet it's on, the first one loaded until it does
 //! ([`Content::planet`]).
 
 use bevy::prelude::*;
@@ -13,15 +13,17 @@ use super::{
     BlockState, Content, block_state,
     climate::{Climate, bake_climate},
     feature::{Feature, Pool, Rock, StructureFeature, Tree, Vein},
+    player::PlayerRules,
     qualify,
     schema::{
         BiomeDef, CavesDef, CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef,
-        LandDef, MassesDef, MusicDef, PlacedFeatureDef, PlacementDef, PlanetBiomesDef, PlanetDef,
-        PoolsPlacementDef, RingDef, RocksPlacementDef, ShapeDef, StateDef, StructuresPlacementDef,
-        SurfaceDef,
+        LandDef, MassesDef, MendingDef, MusicDef, PlacedFeatureDef, PlacementDef, PlanetBiomesDef,
+        PlanetDef, PoolsPlacementDef, RingDef, RocksPlacementDef, ShapeDef, StateDef,
+        StructuresPlacementDef, SurfaceDef,
     },
     sky::{Sky, bake_sky},
 };
+use crate::mending::{Mending, ticks};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StartSite {
@@ -72,6 +74,11 @@ pub const MAX_CAVE_DEPTH: u32 = 1024;
 /// The most a 3D noise may be squashed, or stretched (its inverse).
 pub const MAX_SQUASH: f32 = 64.0;
 
+/// The weakest and strongest a planet's gravity may be: a jump goes about
+/// ten times as high, and takes ten times as long, with the least, and
+/// goes a quarter as high with the most.
+pub const GRAVITY: (f32, f32) = (0.1, 4.0);
+
 /// A planet, baked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planet {
@@ -80,16 +87,25 @@ pub struct Planet {
     /// The kit new players start with here, by id (in
     /// [`Content::kits`]).
     pub kit: Option<String>,
+    /// The gravestone put where a survival player dies here.
+    pub grave: Option<BlockState>,
+    /// What the engine's gravity is multiplied by here.
+    pub gravity: f32,
+    /// The rules players play by here, by id (in [`Content::players`]).
+    pub player: String,
     /// The cracks drawn on a block being mined here, by id (in
     /// [`Content::crack_sets`]).
     pub cracks: Option<String>,
+    /// How damaged blocks mend by themselves here; none if they don't.
+    pub mending: Option<Mending>,
     /// Its sky and days.
     pub sky: Sky,
     /// How it rains; none if it never does.
     pub weather: Option<Climate>,
     pub ground: Ground,
     pub sea: Sea,
-    pub cover: Option<Cover>,
+    /// Its `surface` placements, in the order it lists them.
+    pub covers: Vec<Cover>,
     pub shape: Shape,
     pub trees: Option<Trees>,
     pub structures: Option<Structures>,
@@ -209,7 +225,7 @@ pub struct Pools {
     /// How many in each cell: the whole number, and one more in this
     /// many thousandths of them.
     pub count: (u32, u64),
-    /// None within this many blocks of the world's start, sideways.
+    /// None within this many blocks of `x` and `z` 0, sideways.
     pub clearing: i32,
 }
 
@@ -222,7 +238,7 @@ pub struct Rocks {
     /// How many in each cell: the whole number, and one more in this
     /// many thousandths of them.
     pub count: (u32, u64),
-    /// None within this many blocks of the world's start, sideways.
+    /// None within this many blocks of `x` and `z` 0, sideways.
     pub clearing: i32,
 }
 
@@ -262,10 +278,17 @@ pub struct Sea {
     pub area: u64,
 }
 
-/// What grows here and there on the top of the ground.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What grows or lies here and there on the ground.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cover {
     pub block: BlockState,
+    /// The ground blocks it stands on, by its `support`: of the planet's
+    /// and its biomes' (a biome's own cover, only that biome's) tops,
+    /// shores and rock.
+    pub on: Vec<BlockState>,
+    /// Whether it goes only on the ground's top, never its shore or rock:
+    /// a block with no `support`, which would stand on anything.
+    pub top_only: bool,
     /// How many columns in a thousand it grows on.
     pub per_thousand: u64,
     /// Only in this of the planet's biomes, if it's a biome's.
@@ -518,6 +541,29 @@ impl Content {
         self.kits.get(self.planet()?.kit.as_ref()?)
     }
 
+    /// The rules a player plays by, on the world's planet: how much health
+    /// they have, how far they reach, how much they carry and the like.
+    /// Both sides read every one of them from here, so what else changes
+    /// them (gear, say) has one place to go. With no planet the world is
+    /// air, and a player there can do nothing.
+    pub fn player_rules(&self) -> &PlayerRules {
+        (self.planet())
+            .and_then(|planet| self.players.get(&planet.player))
+            .unwrap_or(&super::player::NO_PLANET)
+    }
+
+    /// What gravity is multiplied by on the world's planet: 1 with none.
+    /// Both sides move players by it.
+    pub fn gravity(&self) -> f64 {
+        self.planet()
+            .map_or(1.0, |planet| f64::from(planet.gravity))
+    }
+
+    /// How damaged blocks mend on the world's planet, if they do.
+    pub fn mending(&self) -> Option<Mending> {
+        self.planet()?.mending
+    }
+
     /// The crack images the world's planet names, as asset paths: none
     /// if it names none. What [`Self::cracks`] is kept as.
     pub(super) fn planets_cracks(&self) -> Vec<String> {
@@ -526,6 +572,32 @@ impl Content {
             .cloned()
             .unwrap_or_default()
     }
+}
+
+/// The longest damaged blocks may take to start mending, or to mend: a
+/// day, in seconds.
+pub const MAX_MENDING: f32 = 86_400.0;
+
+/// How a planet's damaged blocks mend, checked.
+fn bake_mending(def: &MendingDef) -> Result<Mending, String> {
+    // Less, and a hit landing a little late could find some of the last
+    // one's damage gone.
+    if !(1.0..=MAX_MENDING).contains(&def.delay) {
+        return Err(format!(
+            "`delay` must be from 1 to {MAX_MENDING}, not {}",
+            def.delay
+        ));
+    }
+    if !(def.time > 0.0 && def.time <= MAX_MENDING) {
+        return Err(format!(
+            "`time` must be more than 0, and at most {MAX_MENDING}, not {}",
+            def.time
+        ));
+    }
+    Ok(Mending {
+        delay: ticks(def.delay),
+        time: ticks(def.time),
+    })
 }
 
 /// Bakes planet `id`, from mod `namespace`.
@@ -572,7 +644,7 @@ pub fn bake_planet(
     }
     let shape = bake_shape(&def.shape)?;
     let Features {
-        cover,
+        mut covers,
         trees,
         structures,
         veins,
@@ -585,19 +657,67 @@ pub fn bake_planet(
         .map(|kit| qualify(kit, namespace))
         .transpose()
         .map_err(|error| format!("`kit`: {error}"))?;
+    let player = qualify(&def.player, namespace).map_err(|error| format!("`player`: {error}"))?;
     let cracks = def
         .cracks
         .as_ref()
         .map(|cracks| qualify(cracks, namespace))
         .transpose()
         .map_err(|error| format!("`cracks`: {error}"))?;
+    let grave = (def.grave.as_ref())
+        .map(|grave| grave_block(grave, namespace, content))
+        .transpose()
+        .map_err(|error| format!("`grave`: {error}"))?;
+    let gravity = def.gravity.unwrap_or(1.0);
+    let (weakest, strongest) = GRAVITY;
+    if !(weakest..=strongest).contains(&gravity) {
+        return Err(format!(
+            "`gravity` must be from {weakest} to {strongest}, not {gravity}"
+        ));
+    }
+    let mending = (def.mending.as_ref())
+        .map(bake_mending)
+        .transpose()
+        .map_err(|error| format!("`mending`: {error}"))?;
     let atmosphere = super::hazard::bake_atmosphere(&def.atmosphere, namespace, content)?;
-    let biomes = def
+    let mut biomes = def
         .biomes
         .as_ref()
         .map(|biomes| planet_biomes(biomes, ground, namespace, content))
         .transpose()
         .map_err(|error| format!("`biomes`: {error}"))?;
+    let mut grounds = vec![ground];
+    grounds.extend(
+        biomes
+            .iter()
+            .flat_map(|b| &b.list)
+            .map(|biome| biome.ground),
+    );
+    // What the land's made of: with biomes, only theirs. (The planet's own
+    // is still that of worlds from before it had any.)
+    let made_of = &grounds[usize::from(biomes.is_some())..];
+    let own = biomes.iter_mut().flat_map(|biomes| &mut biomes.list);
+    for cover in (covers.iter_mut()).chain(own.flat_map(|biome| &mut biome.features.covers)) {
+        let (all, used) = match cover.biome {
+            Some(biome) => (
+                &made_of[biome as usize..][..1],
+                &made_of[biome as usize..][..1],
+            ),
+            None => (&grounds[..], made_of),
+        };
+        cover.top_only = content.block_of(cover.block).support.is_none();
+        cover.on = stood_on(cover, all, content);
+        if stood_on(cover, used, content).is_empty() {
+            let from = match cover.biome {
+                Some(biome) => format!("`biomes`: `list` {}: its `features`", biome + 1),
+                None => "`features`".to_owned(),
+            };
+            return Err(format!(
+                "{from}: `{}` can't stand on any of the ground, by its `support`",
+                content.block_of(cover.block).id
+            ));
+        }
+    }
     let music = (def.music.as_ref())
         .map(|music| bake_music(music, namespace, content))
         .transpose()?;
@@ -606,16 +726,16 @@ pub fn bake_planet(
         .as_ref()
         .map(|weather| {
             let fluid = state("weather.fluid", &weather.fluid)?;
-            if content.state(fluid).fluid.is_none() {
+            let Some(rained) = &content.state(fluid).fluid else {
                 return Err(format!(
                     "`weather.fluid`: block `{}` isn't a fluid",
                     content.block_of(fluid).id
                 ));
-            }
+            };
             let sound = (weather.sound.as_ref())
                 .map(|sound| super::sound::sound_ref("weather.sound", sound, namespace, content))
                 .transpose()?;
-            bake_climate(weather, fluid, sound)
+            bake_climate(weather, fluid, rained.view_color, rained.film, sound)
         })
         .transpose()?;
     let ambience = (def.ambience.iter().enumerate())
@@ -667,7 +787,11 @@ pub fn bake_planet(
         ambience,
         id: id.into(),
         kit,
+        grave,
+        player,
+        gravity,
         cracks,
+        mending,
         sky,
         weather,
         ground,
@@ -679,7 +803,7 @@ pub fn bake_planet(
                 area => area,
             },
         },
-        cover,
+        covers,
         shape,
         trees,
         structures,
@@ -798,7 +922,7 @@ pub fn bake_biome(def: &BiomeDef, namespace: &str, content: &Content) -> Result<
 fn only_in(features: &Features, biome: u8) -> Features {
     let mut features = features.clone();
     let biome = Some(biome);
-    if let Some(cover) = &mut features.cover {
+    for cover in &mut features.covers {
         cover.biome = biome;
     }
     if let Some(trees) = &mut features.trees {
@@ -966,7 +1090,8 @@ fn bake_pools(
 /// What a planet's or a biome's `features` place, baked.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Features {
-    pub cover: Option<Cover>,
+    /// Its `surface` placements, in the order it lists them.
+    pub covers: Vec<Cover>,
     pub trees: Option<Trees>,
     pub structures: Option<Structures>,
     /// Its `depth` placements, in the order it lists them.
@@ -983,7 +1108,8 @@ fn bake_features(
     namespace: &str,
     content: &Content,
 ) -> Result<Features, String> {
-    let (mut cover, mut trees, mut structures) = (None, None, None);
+    let (mut trees, mut structures) = (None, None);
+    let mut covers = Vec::new();
     let mut veins = Vec::new();
     let mut pools = Vec::new();
     let mut rocks = Vec::new();
@@ -991,12 +1117,7 @@ fn bake_features(
         let at = |error: String| format!("`features` {}: {error}", i + 1);
         match &placed.placement {
             PlacementDef::Surface(surface) => {
-                if cover.is_some() {
-                    return Err(at(
-                        "the generator places one `surface` feature for now".into()
-                    ));
-                }
-                cover = Some(bake_cover(&placed.feature, surface, namespace, content).map_err(at)?);
+                covers.push(bake_cover(&placed.feature, surface, namespace, content).map_err(at)?);
             }
             PlacementDef::Cells(cells) => {
                 if trees.is_some() {
@@ -1047,7 +1168,7 @@ fn bake_features(
         }
     }
     Ok(Features {
-        cover,
+        covers,
         trees,
         structures,
         veins,
@@ -1370,9 +1491,26 @@ fn bake_cover(
     };
     Ok(Cover {
         block,
+        // The planet's grounds aren't known yet.
+        on: Vec::new(),
+        top_only: false,
         per_thousand: (def.chance * 1000.0).round() as u64,
         biome: None,
     })
+}
+
+/// Which blocks of `grounds` `cover` stands on (see [`Cover::on`]).
+fn stood_on(cover: &Cover, grounds: &[Ground], content: &Content) -> Vec<BlockState> {
+    let mut on: Vec<BlockState> = (grounds.iter())
+        .flat_map(|ground| match cover.top_only {
+            true => vec![ground.top],
+            false => vec![ground.top, ground.shore, ground.rock],
+        })
+        .filter(|&ground| content.supports(cover.block, ground))
+        .collect();
+    on.sort_unstable();
+    on.dedup();
+    on
 }
 
 fn bake_trees(
@@ -1539,6 +1677,17 @@ pub struct Track {
     pub when: super::hazard::AtmosphereWhen,
 }
 
+/// The block a planet's `grave` names, in its default state: one that
+/// holds what a player carried.
+fn grave_block(grave: &str, namespace: &str, content: &Content) -> Result<BlockState, String> {
+    let id = qualify(grave, namespace)?;
+    let block = (content.block(&id)).ok_or_else(|| format!("no block `{id}`"))?;
+    if !block.grave {
+        return Err(format!("`{id}` isn't a gravestone: it has no `grave`"));
+    }
+    Ok(block.default_state())
+}
+
 /// Bakes a planet's `music`, from mod `namespace`; the sounds must be
 /// loaded.
 fn bake_music(def: &MusicDef, namespace: &str, content: &Content) -> Result<Music, String> {
@@ -1596,6 +1745,8 @@ mod tests {
         let text = text
             .replace(r#"turf: "grass""#, r#"turf: "fixture:grass""#)
             .replace(r#"kit: ""#, r#"kit: "fixture:"#)
+            .replace(r#"grave: ""#, r#"grave: "fixture:"#)
+            .replace(r#"player: ""#, r#"player: "fixture:"#)
             .replace(r#"cracks: ""#, r#"cracks: "fixture:"#)
             .replace(r#"sound: ""#, r#"sound: "fixture:"#)
             .replace(r#"planet: ""#, r#"planet: "fixture:"#);
@@ -1617,7 +1768,7 @@ mod tests {
         assert_eq!(planet.ground.top, grass());
         assert_eq!(planet.ground.rock, block("stone"));
         assert_eq!(planet.sea.fluid, block("water"));
-        assert_eq!(planet.cover.unwrap().per_thousand, 80);
+        assert_eq!(planet.covers[0].per_thousand, 80);
         assert_eq!(planet.sky.day, Some(1200 * 20));
         assert_eq!(planet.sky.start_ticks(), 600 * 20, "noon");
         let trees = planet.trees.as_ref().unwrap();
@@ -2048,12 +2199,32 @@ mod tests {
         assert_eq!(content.planet().unwrap().id, "test:mine");
     }
 
-    /// A planet naming a kit or cracks that aren't there is an error, and
-    /// the planet doesn't load.
+    /// Players play by the rules of the world's planet's player.
     #[test]
-    fn a_planet_names_a_kit_and_cracks_that_are_there() {
+    fn the_worlds_planet_picks_the_player() {
+        let mut content = Content::from_mods(test_mods(&[
+            ("planets/mine.json5", &planet_with("  player", r#""moth""#)),
+            (
+                "players/moth.json5",
+                "{ health: { max: 5 }, max_weight: 10, reach: 4, jump: { height: 1, rise: 0.3 },
+                   hand: { damage: 0.1, interval: 1 } }",
+            ),
+        ]));
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        assert_eq!(content.player_rules(), fixture().player_rules());
+        content.set_planet("test:mine").unwrap();
+        assert_eq!(content.player_rules().reach, 4.0);
+        content.set_planet("fixture:home").unwrap();
+        assert_eq!(content.player_rules(), fixture().player_rules());
+    }
+
+    /// A planet naming a kit, player or cracks that aren't there is an
+    /// error, and the planet doesn't load; so is one naming no player.
+    #[test]
+    fn a_planet_names_a_kit_a_player_and_cracks_that_are_there() {
         for (field, error) in [
             ("  kit", "`kit`: no kit `test:nope`"),
+            ("  player", "`player`: no player `test:nope`"),
             ("  cracks", "`cracks`: no cracks `test:nope`"),
         ] {
             let content = load(&planet_with(field, r#""nope""#));
@@ -2061,6 +2232,88 @@ mod tests {
             assert!(errors.contains(error), "{errors}");
             assert!(content.planets.iter().all(|p| p.id != "test:mine"));
         }
+        let without = planet_with("  player", "null").replace("  player: null,", "");
+        let content = load(&without);
+        let errors = content.errors.join("\n");
+        assert!(errors.contains("missing field `player`"), "{errors}");
+        assert!(content.planets.iter().all(|p| p.id != "test:mine"));
+    }
+
+    /// A planet's `grave` is a block that can hold what a player carried;
+    /// a planet with none has no gravestone, whatever the mods define.
+    #[test]
+    fn a_planet_names_its_gravestone() {
+        assert_eq!(fixture().grave(), Some(block("gravestone")));
+        for (grave, error) in [
+            (r#""nope""#, "`grave`: no block `test:nope`"),
+            (
+                r#""fixture:stone""#,
+                "`grave`: `fixture:stone` isn't a gravestone: it has no `grave`",
+            ),
+        ] {
+            let content = load(&planet_with("  grave", grave));
+            let errors = content.errors.join("\n");
+            assert!(errors.contains(error), "{errors}");
+            assert!(content.planets.iter().all(|p| p.id != "test:mine"));
+        }
+        let mut content = load(&planet_with("  grave", "null"));
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        content.set_planet("test:mine").unwrap();
+        assert_eq!(content.grave(), None);
+    }
+
+    /// Damaged blocks mend as the planet says, and not at all if it doesn't.
+    #[test]
+    fn a_planet_says_how_blocks_mend() {
+        let home = fixture().mending().unwrap();
+        assert_eq!((home.delay, home.time), (200, 1200));
+        for (mending, error) in [
+            (
+                "{ delay: 0.5, time: 60 }",
+                "`mending`: `delay` must be from 1 to 86400, not 0.5",
+            ),
+            (
+                "{ delay: 10, time: 0 }",
+                "`mending`: `time` must be more than 0, and at most 86400, not 0",
+            ),
+            (
+                "{ delay: 10, time: 100000 }",
+                "`mending`: `time` must be more than 0, and at most 86400, not 100000",
+            ),
+        ] {
+            let errors = load(&planet_with("  mending", mending)).errors.join("\n");
+            assert!(errors.contains(error), "{errors}");
+        }
+        let mut content = load(&planet_with("  mending", "null"));
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        content.set_planet("test:mine").unwrap();
+        assert_eq!(content.mending(), None);
+    }
+
+    /// A planet's gravity is the engine's unless it says, within bounds, and
+    /// goes with the planet the world is on.
+    #[test]
+    fn a_planet_has_its_own_gravity() {
+        assert_eq!(fixture().gravity(), 1.0);
+        // The fixture's home doesn't say, so it goes in beside another field.
+        let with = |gravity: &str| {
+            planet_with(
+                "  player",
+                &format!("\"fixture:human\",\n  gravity: {gravity}"),
+            )
+        };
+        for gravity in ["0.05", "4.5", "-1"] {
+            let content = load(&with(gravity));
+            let errors = content.errors.join("\n");
+            let error = format!("`gravity` must be from 0.1 to 4, not {gravity}");
+            assert!(errors.contains(&error), "{errors}");
+        }
+        let mut content = load(&with("0.5"));
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        content.set_planet("test:mine").unwrap();
+        assert_eq!(content.gravity(), 0.5);
+        content.set_planet("fixture:home").unwrap();
+        assert_eq!(content.gravity(), 1.0);
     }
 
     /// The planets in a planet's sky are the loaded mods' others: one no
@@ -2236,14 +2489,9 @@ mod tests {
                 "`features` 1: `placement.chance` of 1.5: it's 0 to 1",
             ),
             (
-                "    { feature",
-                r#""fixture:tuft", placement: { type: "surface", chance: 0.5 } }, { feature: "fixture:tuft", placement: { type: "surface", chance: 0.5 } }"#,
-                "`features` 2: the generator places one `surface` feature for now",
-            ),
-            (
                 "        { feature",
                 r#""fixture:oak", form: 0.3 }"#,
-                "unknown field `form`, expected one of `feature`, `from`, `to` at line 94 column 35",
+                "unknown field `form`, expected one of `feature`, `from`, `to` at line 102 column 35",
             ),
             (
                 "    { feature",
@@ -2454,6 +2702,38 @@ mod tests {
                 content.errors
             );
         }
+        // A biome's cover stands on its own ground, and a planet's (the
+        // tufts) on any of its biomes', not on the planet's own grass, which
+        // no land is where every biome's is stone.
+        let stone =
+            r#"ground: { top: { block: "fixture:stone" }, shore: { block: "fixture:stone" } }"#;
+        let bush =
+            r#"{ feature: "fixture:dead_bush", placement: { type: "surface", chance: 0.5 } }"#;
+        let bare = format!("{{ {stone} }}");
+        let bushy = format!("{{ {stone}, features: [{bush}] }}");
+        let cant = "can't stand on any of the ground, by its `support`";
+        for (list, biome, error) in [
+            (
+                r#"["test:c", "test:b"]"#,
+                &bushy,
+                format!("`biomes`: `list` 2: its `features`: `fixture:dead_bush` {cant}"),
+            ),
+            (
+                r#"["test:b"]"#,
+                &bare,
+                format!("json5: `features`: `fixture:tuft` {cant}"),
+            ),
+        ] {
+            let content = load_biomes(
+                &format!("{{ blend: 0.2, list: {list} }}"),
+                &[("biomes/b.json5", biome), ("biomes/c.json5", "{}")],
+            );
+            assert!(
+                content.errors.iter().any(|e| e.contains(&error)),
+                "{error}: {:#?}",
+                content.errors
+            );
+        }
         // And one that's fine, using the land's own climate.
         let content = load_biomes(
             planet,
@@ -2515,11 +2795,11 @@ mod tests {
         let varied = (content.planets.iter())
             .find(|p| p.id == "fixture:varied")
             .unwrap();
-        assert!(varied.cover.is_none() && varied.trees.is_none());
+        assert!(varied.covers.is_empty() && varied.trees.is_none());
         let list = &varied.biomes.as_ref().unwrap().list;
         let desert = &list[1].features;
-        assert_eq!(desert.cover.unwrap().block, block("dead_bush"));
-        assert_eq!(desert.cover.unwrap().biome, Some(1));
+        assert_eq!(desert.covers[0].block, block("dead_bush"));
+        assert_eq!(desert.covers[0].biome, Some(1));
         assert!(desert.trees.is_none());
         assert_eq!(desert.veins[0].biome, Some(1));
         let wetlands = list[3].features.trees.as_ref().unwrap();

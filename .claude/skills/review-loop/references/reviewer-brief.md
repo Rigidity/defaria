@@ -15,14 +15,14 @@ Playtest notes from the implementer:
 
 Read the change with `git diff <base>...HEAD` (and `git log <base>..HEAD` for the commit messages). Read AGENTS.md first; it's short and it's the repo's contract. Read the surrounding code as needed. <For round 2+: "Since the last round, these areas changed: <files/functions>. Look closely there, but review the whole diff.">
 
-Your focus this round: <Correctness | Tests | Simplification and architecture | Playtest>. Other reviewers cover the other areas, so stay on yours.
-<Or, with a single code reviewer: "You cover three focuses: correctness, tests, and simplification and architecture. A separate reviewer playtests the change.">
+Your focus this round: <Correctness | Tests | Simplification and architecture | Security | Playtest>. Other reviewers cover the other areas, so stay on yours.
+<Or, with a single code reviewer: "You cover all of these focuses: correctness, tests, simplification and architecture<, security>. A separate reviewer playtests the change.">
 
-<the checklist for that focus, from below, or the first three for a single code reviewer>
+<the checklist for that focus, from below, or the one for each focus a single code reviewer covers>
 
 Rules:
 - Don't edit files in the repo. Write scratch files, scenario scripts and screenshots to <scratch dir>/ (absolute paths; scenario screenshot paths are relative to the working directory otherwise).
-- Never open the game window: no `cargo run`, `cargo play`, `cargo shot` or `--screenshot`. To see the game, run `cargo headless <script>`; the script format is documented at the top of src/headless.rs.
+- Never open the game window: no `cargo run`, `cargo play`, `cargo play-optimized`, `cargo shot` or `--screenshot`. To see the game, run `cargo headless <script>`; the script format is documented at the top of src/headless.rs.
 - Don't run `cargo clean`, and don't add `--release` or `--no-default-features`; each builds a second copy of Bevy. Other reviewers are building in parallel and share the target directory: if cargo prints `Blocking waiting for file lock`, wait for it.
 - To check whether a test would catch a regression by breaking the code (a mutant), or to run the base for comparison, never edit the repo. Use a scratch worktree with its own target directory, seeded with a compiled Bevy so it doesn't spend 10 minutes building one:
   ```sh
@@ -105,7 +105,9 @@ Performance:
 
 ## Checklist: simplification and architecture
 
-- Layout: one plugin per feature in its own module under `src/`; `src/lib.rs` only registers plugins; `src/main.rs` only parses CLI flags and sets up the `App`.
+- Schema, then script, then engine: apply that section of `AGENTS.md` to every constant, enum, default, special name and player-visible string or look the change adds to Rust. Something a mod should decide that's fixed in Rust, and not recorded in `docs/decisions.md`, is a major finding.
+- The content editor: a change to a mod format or the script API that the editor doesn't handle is a major finding. Go through the editor's part of the same section: the form can add, set, remove and save new fields, references are marked `x-ref` or `x-ref-keys`, new hooks are in new scripts' template, previews still draw, and the test mods use what's new.
+- Layout: one plugin per feature in its own module of the crate it belongs to (`crates/defaria_core`, `defaria_server` or `defaria_client`; see "Code layout" in `AGENTS.md`); `src/lib.rs` only registers plugins; `src/main.rs` only parses CLI flags and sets up the `App`.
 - Components derive `Reflect` with `#[reflect(Component)]` (needed for BRP and the runner's `inspect`).
 - Systems are small and do one job; cross-feature communication goes through messages, events or observers rather than one system reaching into many unrelated queries.
 - Is there a Bevy built-in for this (math helpers, primitives and meshes, `Timer`, run conditions, `ButtonInput`, picking, UI)? Is there a helper in the repo already?
@@ -116,6 +118,15 @@ Performance:
 - No changes to Bevy's version or features, `rust-toolchain.toml` or `[profile.*]` unless that's the task.
 - If the change works around a gap in the headless runner (an ad-hoc test harness, timing code in a test, a TODO to check visually), the runner should be extended instead.
 - Dead code, unused parameters, and comments that restate the code.
+
+## Checklist: security
+
+- Permissions: is each check made on the server, on every path to the action, and refused when it can't tell? Can a player who isn't an operator do or see something new?
+- Messages: does the server check what a client claims (positions, ids, amounts, what it holds), and does the client check what a server sends? Can a message of any size or shape crash, stall or fill the memory or disk of the other side?
+- Mods: can a mod or its scripts, including one a server sends, reach files, the network or other players' data beyond what the script API means to allow, or run without a limit?
+- Private data: does the change send, log or show a player's key (`identity.pem`), address, saved servers or paths on their computer? Are files that hold secrets still created readable only by their owner?
+- Names and text from other players: can they pass for someone else or for the game itself?
+- Leaking a key, running code outside the script sandbox, or acting without permission is a blocker.
 
 ## Checklist: playtest
 
@@ -131,4 +142,5 @@ Your job is to play the change headless and look at it the way a player would. S
 - Use `inspect` to check state the screenshots can't show precisely (positions, angles, counts), and compare it with what the input should have produced.
 - Performance: if the change could affect it (meshing, many entities, per-frame work), time a long scenario (600+ frames) on the branch and on the base (a scratch worktree at `<base>`, as described in the rules). Startup takes a few seconds, so short runs don't measure anything. If the runner can't measure what you need (per-frame times, for example), report that as a finding: the runner should be extended.
 - Report what you saw in each screenshot that matters, with its path, so the implementer can look at the same image.
+- For something players interact with: can a new player find it, tell what to do, see whether it worked, and recover from a mistake?
 - Feel is the user's call: if something works but might feel wrong (too fast, too twitchy), report it as minor with "For the user: yes" rather than as a bug.

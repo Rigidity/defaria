@@ -39,6 +39,7 @@ use defaria_core::{
         channel::{MESSAGE_BURST, MessageBudget, Recipient, SERVER_SLACK, check, value_to_lua},
         hook::ON_MESSAGE,
     },
+    world::RemeshChunks,
 };
 
 /// The most messages waiting to run, from every player.
@@ -52,7 +53,13 @@ pub(super) fn plugin(app: &mut App) {
         .register_required_components::<Connection, ScriptMessages>()
         .init_resource::<PendingMessages>()
         .add_observer(forget_players)
-        .add_systems(Update, (receive_messages, run_messages).chain())
+        .add_systems(
+            Update,
+            // As edits are, so what they change is all in the same save.
+            (receive_messages, run_messages)
+                .chain()
+                .before(RemeshChunks),
+        )
         .add_systems(Last, send_messages);
 }
 

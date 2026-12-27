@@ -151,7 +151,9 @@ pub(super) fn send_entities(
                 pose: shown.pose,
             })
             .collect();
+        let visit = connection.visit;
         connection.send(ServerMessage::Snapshot {
+            visit,
             time: now,
             entities,
         });

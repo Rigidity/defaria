@@ -1,0 +1,15 @@
+{
+  "source": "drafts/tools/metal-felling-blade-apricot_2.png",
+  "layers": {
+    "items/axe_handle": {
+      "key": "w",
+      "colors": ["#644223", "#352417", "#20150e"],
+      "levels": [1, 6]
+    },
+    "items/axe_head": {
+      "key": "h",
+      "colors": ["#ffd9ca", "#ee9f48", "#c56e3c", "#76361b"],
+      "levels": [2, 7]
+    }
+  }
+}

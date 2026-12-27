@@ -4,6 +4,8 @@
 //! the client predicts by.
 
 use bevy::prelude::*;
+
+use crate::dropped_item::DroppedItem;
 use defaria_core::{
     block_edit::{Placing, placing_for},
     content::{BlockState, Content},
@@ -49,6 +51,7 @@ impl Default for DropRng {
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Placed {
     pub player: Entity,
+    pub pos: IVec3,
     /// What's new in the voxel: the block, or the half it adds.
     pub block: BlockState,
 }
@@ -60,7 +63,8 @@ pub struct BlockEditSystems;
 /// Places the block in hand against the face aimed at, for each use no
 /// earlier step claimed, if it can go there and, in survival, the player
 /// has one. As the last step, it claims every use it sees, so none
-/// outlasts its frame.
+/// outlasts its frame. Bodies are in the way, but not dropped items,
+/// which come out on top of the block.
 fn edit_blocks(
     mut players: Query<(
         Entity,
@@ -71,7 +75,7 @@ fn edit_blocks(
         Option<&GameMode>,
     )>,
     content: Res<Content>,
-    bodies: Query<&Body>,
+    bodies: Query<&Body, Without<DroppedItem>>,
     mut voxels: Voxels,
     mut rng: ResMut<DropRng>,
     mut effects: MessageWriter<BlockEffect>,
@@ -103,11 +107,12 @@ fn edit_blocks(
         // A plant built over goes into the inventory in survival, if it
         // fits (otherwise it's lost, as when it loses its support).
         if let Some(inventory) = inventory {
-            harvest(mode, inventory, &content, replaced, &mut rng.0);
+            let _lost = harvest(mode, inventory, &content, replaced, None, &mut rng.0);
         }
         voxels.set_block(pos, block);
         placed.write(Placed {
             player,
+            pos,
             block: added,
         });
         // The block in hand, whichever half of a voxel it went in.

@@ -21,7 +21,7 @@ use std::{collections::VecDeque, sync::Arc};
 use bevy::{
     platform::collections::{HashMap, HashSet},
     prelude::*,
-    tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
+    tasks::{Task, futures::check_ready},
 };
 
 use crate::{
@@ -35,6 +35,8 @@ use defaria_core::{
     content::{BlockState, Content, Direction, FULL_FLUID},
     far::{self, Tile, TileCells},
     net::{ClientMessage, ServerMessage},
+    profile::{self, Area},
+    save::WorldFiles,
     streaming::StreamingSettings,
     world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap, VoxelChanged, VoxelFluid},
 };
@@ -51,6 +53,7 @@ pub struct FarPlugin;
 impl Plugin for FarPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BuiltChunks>()
+            .init_resource::<WorldFiles>()
             .add_systems(PostStartup, built::open_built)
             .add_systems(
                 Update,
@@ -237,6 +240,7 @@ fn send_far_land(
         Res<BuiltChunks>,
     ),
     mut full: Local<Option<Arc<Vec<bool>>>>,
+    timer: Option<Res<far::FarTaskTimer>>,
 ) {
     let (Some(source), Some(terrain)) = (
         source.as_ref(),
@@ -342,7 +346,10 @@ fn send_far_land(
                 saved,
                 full: full.clone(),
             };
-            let task = AsyncComputeTaskPool::get().spawn(async move { make(sources, column) });
+            let task = far::FarTaskTimer::spawn(timer.as_deref(), move || {
+                let _time = profile::task("making distant land", Area::DistantLand);
+                make(sources, column)
+            });
             far.making.push((column, task));
         }
         // Sent, once the client has its chunks and there's room.

@@ -4,8 +4,9 @@
 //! (`defaria_server::quest`), and saves it with the player.
 //!
 //! A quest is open once every quest it follows is done, and only an open
-//! quest's goals count: carrying, making, placing and going somewhere
-//! before it opens does nothing for it. A goal once met stays met, even
+//! quest's goals count: making, placing, mining and going somewhere
+//! before it opens does nothing for it, though what's carried and the
+//! clues found by then count as it does. A goal once met stays met, even
 //! a `have` goal whose items are put down again; a quest is done once
 //! every goal of it is met.
 //!

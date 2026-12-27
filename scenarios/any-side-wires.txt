@@ -1,0 +1,92 @@
+# Wires join any side of the machines that make, store or use power. Each
+# kind stands by itself with copper wire on its front, back, left, right
+# and top, then a power line that never touches a machine's back: it runs
+# from the sides of two generators past the sides of a battery and a crusher
+# and the front of an electric furnace, and all of them run, the battery
+# charging on what's left. Last, a field of solar panels
+# wired across their tops.
+# Run: cargo headless scenarios/any-side-wires.txt
+camera 24 107 40 0 -30
+time set noon
+weather clear
+settle
+fill 0 99 0 48 99 48 stone
+fill 0 100 0 48 112 48 air
+# By themselves, their fronts to the south.
+fill 8 100 30 8 100 30 combustion_generator[facing=south]
+fill 14 100 30 14 100 30 electric_furnace[facing=south]
+fill 20 100 30 20 100 30 crusher[facing=south]
+fill 26 100 30 26 100 30 separator[facing=south]
+fill 32 100 30 32 100 30 battery[facing=south]
+fill 38 100 30 38 100 30 solar_panel
+fill 8 101 30 8 101 30 wire
+fill 14 101 30 14 101 30 wire
+fill 20 101 30 20 101 30 wire
+fill 26 101 30 26 101 30 wire
+fill 32 101 30 32 101 30 wire
+fill 38 101 30 38 101 30 wire
+fill 7 100 30 7 100 30 wire
+fill 9 100 30 9 100 30 wire
+fill 8 100 29 8 100 29 wire
+fill 8 100 31 8 100 31 wire
+fill 13 100 30 13 100 30 wire
+fill 15 100 30 15 100 30 wire
+fill 14 100 29 14 100 29 wire
+fill 14 100 31 14 100 31 wire
+fill 19 100 30 19 100 30 wire
+fill 21 100 30 21 100 30 wire
+fill 20 100 29 20 100 29 wire
+fill 20 100 31 20 100 31 wire
+fill 25 100 30 25 100 30 wire
+fill 27 100 30 27 100 30 wire
+fill 26 100 29 26 100 29 wire
+fill 26 100 31 26 100 31 wire
+fill 31 100 30 31 100 30 wire
+fill 33 100 30 33 100 30 wire
+fill 32 100 29 32 100 29 wire
+fill 32 100 31 32 100 31 wire
+fill 37 100 30 37 100 30 wire
+fill 39 100 30 39 100 30 wire
+fill 38 100 29 38 100 29 wire
+fill 38 100 31 38 100 31 wire
+# The line.
+fill 10 100 12 10 100 12 combustion_generator[facing=south]
+fill 11 100 12 20 100 12 wire
+fill 11 100 13 11 100 13 combustion_generator[facing=east]
+fill 13 100 13 13 100 13 battery[facing=east]
+fill 15 100 11 15 100 11 electric_furnace[facing=south]
+fill 20 100 13 20 100 13 crusher[facing=west]
+# The panels, and a lamp on their wire.
+fill 28 100 10 32 100 12 solar_panel
+fill 28 101 10 32 101 12 wire
+fill 33 101 11 33 101 11 powered_lamp
+wait 2
+put 10 100 12 fuel 8 coal
+put 11 100 13 fuel 8 coal
+put 15 100 11 input 10 ore_lump[metal=iron]
+put 20 100 13 input 40 ore_lump[metal=iron]
+wait 1500                                                 # the crusher's buffer fills first
+network 12 100 12
+network 30 101 11
+inspect MachineActive
+inspect EnergyBuffer
+inspect RecipeProgress
+camera 14.5 103 36 -20 -25
+wait 5
+screenshot target/scenarios/any-side-wires/generator-furnace-crusher.png
+wait 1
+camera 32.5 103 36 -20 -25
+wait 5
+screenshot target/scenarios/any-side-wires/separator-battery-solar.png
+wait 1
+camera 15.5 104 19 0 -30
+wait 5
+screenshot target/scenarios/any-side-wires/line.png
+wait 1
+camera 14.5 103 6 180 -25
+wait 5
+screenshot target/scenarios/any-side-wires/line-from-behind.png
+wait 1
+camera 31 104 17 0 -30
+wait 5
+screenshot target/scenarios/any-side-wires/solar-field.png
