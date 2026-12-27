@@ -33,7 +33,7 @@ use defaria_core::{
 };
 use defaria_core::{
     content::{FULL_FLUID, block, fixture},
-    inventory::player::new_player,
+    inventory::{ItemStack, player::new_player},
     player::SIZE,
     testing::{chunk_app, insert_chunk, test_content},
     use_action::{UseActionPlugin, UseSystems},
@@ -1227,7 +1227,13 @@ fn right_click_with_an_item_that_places_nothing_does_nothing() {
 
 /// [`app`] with the fixture's script index.
 fn scripted_app() -> (App, Entity, Entity) {
-    let (mut app, left, right) = app();
+    scripted(app(), fixture())
+}
+
+fn scripted(
+    (mut app, left, right): (App, Entity, Entity),
+    content: &Content,
+) -> (App, Entity, Entity) {
     let ids: Vec<String> = fixture().mods.iter().map(|m| m.id.clone()).collect();
     use defaria_core::script::{ScriptRuntime, ScriptSettings, ScriptSources, Side};
     let runtime = ScriptRuntime::new(
@@ -1239,7 +1245,7 @@ fn scripted_app() -> (App, Entity, Entity) {
         ),
         ScriptSettings::untimed(),
     );
-    app.insert_resource(ScriptIndex::new(fixture(), &runtime))
+    app.insert_resource(ScriptIndex::new(content, &runtime))
         .add_systems(
             Update,
             (
@@ -1311,6 +1317,38 @@ fn right_click_uses_a_scripted_item() {
     assert_eq!(used.len(), 1);
     assert_eq!(Some(used[0].item), moss);
     assert_eq!(voxel(&app, left, 13, 1, 5), BlockState::AIR);
+}
+
+/// A broken tool with a script isn't used, in survival.
+#[test]
+fn right_click_doesnt_use_a_broken_tool() {
+    let content = test_content(&[(
+        "items/trowel.json5",
+        r#"{ texture: "fixture:moss", script: "fixture:moss", unique: true,
+             tool: { kind: "shovel", damage: 1, durability: 10 } }"#,
+    )]);
+    let trowel = content.default_item("test:trowel").unwrap();
+    let mut inventory = Inventory::new();
+    inventory.add(&content, ItemStack::one(trowel));
+    let mut hotbar = Hotbar::default();
+    hotbar.bind(0, &inventory.entries()[0]);
+    let (mut app, ..) = scripted(app_with(content.clone(), hotbar), &content);
+    let copy = inventory.entries()[0].data.copy.unwrap();
+    for (mode, wear, uses) in [
+        (GameMode::Survival, 9999, 1),
+        (GameMode::Survival, 10_000, 0),
+        (GameMode::Creative, 10_000, 1),
+    ] {
+        inventory.copy_mut(copy).unwrap().data.wear = wear;
+        let mut players = app
+            .world_mut()
+            .query_filtered::<Entity, With<LocalPlayer>>();
+        let player = players.single(app.world()).unwrap();
+        (app.world_mut().entity_mut(player)).insert((mode, inventory.clone()));
+        press_key(&mut app, KeyCode::Digit1);
+        click(&mut app, MouseButton::Right);
+        assert_eq!(drain::<ItemUsed>(&mut app).len(), uses, "{mode:?}, {wear}");
+    }
 }
 
 /// The left chunk's block at x = 0 faces -X, where there's no chunk.

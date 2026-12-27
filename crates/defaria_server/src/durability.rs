@@ -93,6 +93,23 @@ fn wear_tools(
     }
 }
 
+/// Wears the tool in hand by `amount`, if it's one that wears, and says so
+/// if that broke it. Its copy, or `None` if there's none that wears (which
+/// leaves the inventory unchanged, so it isn't sent again).
+pub fn wear_held(
+    content: &Content,
+    player: Entity,
+    (hotbar, active): (&Hotbar, ActiveSlot),
+    inventory: &mut Mut<Inventory>,
+    amount: u32,
+) -> Option<(u64, Option<ToolBroke>)> {
+    let held = hotbar.held(active, inventory)?;
+    let (item, copy) = (held.item, held.data.copy?);
+    most(content, item)?;
+    let broke = amount > 0 && wear(content, inventory, copy, amount) == Some(Wore::Broke);
+    Some((copy, broke.then_some(ToolBroke { player, item })))
+}
+
 /// Wears the tool in `player`'s hand by `uses`, as hits do: the `wear`
 /// command. What to answer.
 pub fn wear_in_hand(world: &mut World, player: Entity, uses: f32) -> Result<String, String> {
@@ -101,13 +118,14 @@ pub fn wear_in_hand(world: &mut World, player: Entity, uses: f32) -> Result<Stri
         let Ok((hotbar, &active, mut inventory)) = players.get_mut(world, player) else {
             return Err("there's no player to wear a tool of".into());
         };
-        let held = hotbar.held(active, &inventory);
-        let worn = held.filter(|stack| most(&content, stack.item).is_some());
-        let copy = worn.and_then(|stack| stack.data.copy);
-        let copy = copy.ok_or("what's in hand doesn't wear")?;
-        wear(&content, &mut inventory, copy, wear_units(uses));
+        let amount = wear_units(uses);
+        let worn = wear_held(&content, player, (hotbar, active), &mut inventory, amount);
+        let (copy, broke) = worn.ok_or("what's in hand doesn't wear")?;
         let stack = inventory.copy(copy).ok_or("the tool's gone")?;
         let (left, most) = durability(&content, stack).map_or((0, 0), |left| left.uses());
+        if let Some(broke) = broke {
+            world.write_message(broke);
+        }
         Ok(format!("{left} of {most} uses left"))
     })
 }
@@ -117,13 +135,15 @@ mod tests {
     use super::*;
     use defaria_core::{content::fixture, durability::WEAR_PER_USE, inventory::ItemStack};
 
-    /// The `wear` command wears what's in hand, no further than broken.
+    /// The `wear` command wears what's in hand, no further than broken,
+    /// and has it break as a hit does.
     #[test]
     fn the_wear_command_wears_whats_in_hand() {
         let content = fixture();
         let pickaxe = content.default_item("fixture:pickaxe").unwrap();
         let mut world = World::new();
         world.insert_resource(content.clone());
+        world.init_resource::<Messages<ToolBroke>>();
         let mut inventory = Inventory::new();
         inventory.add(content, ItemStack::one(pickaxe));
         let mut hotbar = Hotbar::default();
@@ -134,6 +154,9 @@ mod tests {
         assert_eq!(says, format!("{} of {whole} uses left", whole - 1));
         let says = wear_in_hand(&mut world, player, 1e9).unwrap();
         assert_eq!(says, format!("0 of {whole} uses left"));
+        wear_in_hand(&mut world, player, 1.0).unwrap();
+        let broke = world.resource_mut::<Messages<ToolBroke>>().drain().count();
+        assert_eq!(broke, 1);
         world.entity_mut(player).insert(ActiveSlot(1));
         assert!(wear_in_hand(&mut world, player, 1.0).is_err());
     }

@@ -119,8 +119,8 @@ A block's script (`script` in its file) can define:
 An item's script can define `on_use(item, player)` too: a player used
 the item in hand (right click) and the click didn't use the block it's
 on (a block whose script defines `on_use`, a machine's screen, a wrench
-on a conduit). In survival they need one of it for the hook to run, and
-returning `true` uses one up. A script that both a block and an item
+on a conduit). In survival they need one of it for the hook to run (and one
+that isn't broken, if it's a tool), and returning `true` uses one up. A script that both a block and an item
 name gets both uses in its one `on_use`: its first argument is a block
 handle for the block's and an item table (`{ id, name, state }`) for the
 item's. A unique item's table has `data` too: the copy in use's own (the

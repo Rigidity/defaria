@@ -400,8 +400,8 @@ different amounts are listed apart. Fluid an item can't hold any more (it
 isn't a container now, or it's more than it holds) is dropped with a
 warning, the container kept. A worn tool has `wear`: how
 many thousandths of its durability it has spent (left out for a new one); read
-back, it's kept below the tool's durability, and dropped for an item that
-no longer wears. An item with something in it has `packed`, as in a chunk
+back, it's kept to the tool's durability at most, at which the tool is
+broken, and dropped for an item that no longer wears. An item with something in it has `packed`, as in a chunk
 (see "Chunk blob"), and is listed by itself. The
 hotbar names kinds of items rather than holding them, so a slot can name
 something the inventory has none of. A slot of a unique item, or of one with something in it, names one copy

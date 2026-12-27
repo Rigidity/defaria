@@ -896,14 +896,16 @@ mod tests {
     }
 
     /// A tool held to the block shakes there while it's at it, with no
-    /// swing, and comes back to rest; not while it vents.
+    /// swing, and comes back to rest; not while it vents. Broken, it's
+    /// swung as a bare hand is.
     #[test]
     fn a_steady_tool_shakes_instead() {
         use defaria_core::{testing::test_content, tool_heat::ToolHeats};
         let (mut app, player) = app();
         let content = test_content(&[(
             "items/borer.json5",
-            r#"{ texture: "fixture:moss", tool: { kind: "pickaxe", damage: 0.1, interval: 0.1,
+            r#"{ texture: "fixture:moss", unique: true,
+                 tool: { kind: "pickaxe", damage: 0.1, interval: 0.1, durability: 10,
                  steady: true, heat: { heating: 0.2, cooling: 1, vent: 1,
                                        look: { shake: [0.5, 2.5] } } } }"#,
         )]);
@@ -954,6 +956,12 @@ mod tests {
             app.update();
         }
         assert!(at_rest(&mut app), "let go");
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        let copy = inventory.entries()[0].data.copy.unwrap();
+        inventory.copy_mut(copy).unwrap().data.wear = 10_000;
+        hold(&mut app, true);
+        app.update();
+        assert!(swing(&mut app).elapsed.is_some(), "broken");
     }
 
     /// The hand and arm show as the planet's player's look has them: with

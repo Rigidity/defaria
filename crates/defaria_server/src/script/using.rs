@@ -21,6 +21,7 @@ use defaria_core::{
     hotbar::{ActiveSlot, Hotbar, held},
     identity::PlayerId,
     inventory::{Inventory, model::Held},
+    mining::wielded,
     player::Player,
     use_action::{Use, UseAction, UseStep},
     world::Voxels,
@@ -103,7 +104,7 @@ pub fn use_scripted_block(
 
 /// Uses the item in a player's hand if they have one and its script
 /// defines `on_use`, claiming the use, when nothing used the block under
-/// the crosshair.
+/// the crosshair. A broken tool does nothing until it's repaired.
 pub fn use_scripted_item(
     mut players: Query<(
         Entity,
@@ -127,10 +128,12 @@ pub fn use_scripted_item(
             continue;
         };
         let playing = mode.copied().unwrap_or_default();
-        let Some(Held { item, copy }) = held(hotbar, *active, inventory, playing) else {
+        let in_hand = held(hotbar, *active, inventory, playing);
+        let Some(Held { item, copy }) = in_hand else {
             continue;
         };
-        if scripts.item_use(&content, item).is_none() {
+        let broken = !playing.is_creative() && wielded(&content, inventory, in_hand).is_none();
+        if broken || scripts.item_use(&content, item).is_none() {
             continue;
         }
         action.claim();

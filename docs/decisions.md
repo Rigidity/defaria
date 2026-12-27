@@ -19,10 +19,13 @@ have been good for says so (`Blocked::Broken`). Scripts are told of it
 (`broken` on a carried item) and still hear it break (`on_tool_broke`).
 
 **What's wrong with it.** The words, the red ring and the reddened icon that
-say it's broken are the engine's, the same for every tool.
+say it's broken are the engine's, the same for every tool. A broken tool
+keeps its hotbar slot, so a spare in the pack no longer takes it over as it
+did when the first was gone: the automatic switch only looks at the hotbar.
 
 **What should replace it.** A picture of its own for a broken tool, in its
-item's file.
+item's file. If fetching a spare turns out to be a chore, the automatic
+switch (`mining::tool_slot`) can look in the pack for one like it.
 
 **When to revisit.** With art for broken heads, or once weapons wear.
 

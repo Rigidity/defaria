@@ -1057,6 +1057,20 @@ fn a_broken_tool_is_a_bare_hand() {
     set(&mut app, STONE, block("stone"));
     click(&mut app, EVERY);
     assert_eq!(whys(&mut app), [Why::Broken]);
+    // What needs no tool it breaks just as fast as a hand does.
+    let dig = |app: &mut App| {
+        set(app, STONE, block("beacon"));
+        chunk(app).set_damage_at(STONE, default());
+        click(app, EVERY);
+        damage(app, STONE)
+    };
+    let with_it = dig(&mut app);
+    assert_ne!(with_it, [0; 2]);
+    let slot = in_hand(&mut app);
+    app.world_mut().entity_mut(player).insert(ActiveSlot(8));
+    assert_eq!(with_it, dig(&mut app));
+    app.world_mut().entity_mut(player).insert(ActiveSlot(slot));
+    set(&mut app, STONE, block("stone"));
     let worn = |app: &App| {
         let inventory = app.world().get::<Inventory>(player).unwrap();
         inventory.copy(copy).unwrap().data.wear

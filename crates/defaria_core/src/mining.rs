@@ -158,7 +158,8 @@ pub fn wielded(
 
 /// Why a hit on `state` that [`hit_rule`] stopped, for `blocked`, did
 /// nothing, with `held` in hand and [`wielded`] mined with: that the tool's
-/// broken, if it would have done otherwise.
+/// broken, if it would have done otherwise, or else what's wrong with it
+/// whole, since mending it wouldn't help.
 pub fn why_blocked(
     content: &Content,
     state: BlockState,
@@ -166,10 +167,12 @@ pub fn why_blocked(
     wielded: Option<ItemState>,
     blocked: Blocked,
 ) -> Blocked {
-    match held != wielded && hit_rule(content, state, held).is_ok() {
-        true => Blocked::Broken,
-        false => blocked,
+    if held == wielded {
+        return blocked;
     }
+    hit_rule(content, state, held)
+        .err()
+        .unwrap_or(Blocked::Broken)
 }
 
 /// The hotbar slot to switch to for a hit on `state`: the first whose item
@@ -427,6 +430,25 @@ mod tests {
             hit_rule(content, ore("fixture:gold"), Some(tool("pickaxe", "stone"))),
             Err(Blocked::Level)
         );
+    }
+
+    /// A broken tool that would have done whole wants mending; one that
+    /// wouldn't, of too low a level or the wrong kind, is told what the
+    /// block needs. With nothing broken, it's what stopped the hit.
+    #[test]
+    fn a_broken_tool_is_blamed_only_if_mending_it_would_help() {
+        let content = fixture();
+        let gold = state("stone", &[("ore", "fixture:gold")]);
+        let why = |state, held: ItemState, broken: bool| {
+            let wielded = (!broken).then_some(held);
+            let blocked = hit_rule(content, state, wielded).unwrap_err();
+            why_blocked(content, state, Some(held), wielded, blocked)
+        };
+        let [iron, stone] = ["iron", "stone"].map(|head| tool("pickaxe", head));
+        assert_eq!(why(gold, iron, true), Blocked::Broken);
+        assert_eq!(why(gold, stone, true), Blocked::Level);
+        assert_eq!(why(gold, stone, false), Blocked::Level);
+        assert_eq!(why(block("log"), iron, true), Blocked::Kind);
     }
 
     /// What needs no tool breaks by hand, no faster and at no cost with
