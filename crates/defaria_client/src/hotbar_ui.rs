@@ -25,7 +25,7 @@ use crate::{
     readouts::show_line,
     session::GameState,
     ui::bar::DOT,
-    ui::slot::{hotbar_fluid, slot_number},
+    ui::slot::{hotbar_fluid, slot_badge, slot_number},
     ui::{Bar, ItemSlot, PointerTravel, UiTheme, item_slot, line_bar, playing, typing},
 };
 use defaria_core::{
@@ -115,7 +115,7 @@ fn cycle_with_wheel(
 #[reflect(Component)]
 pub struct HotbarSlot(pub usize);
 
-/// The key that picks a slot, in its corner.
+/// The key that picks a slot, on a badge across from the moon.
 #[derive(Component, Debug, Clone, Copy)]
 struct SlotKey(usize);
 
@@ -323,24 +323,12 @@ fn spawn_hotbar(mut commands: Commands, theme: Res<UiTheme>) {
 }
 
 fn slot_key(theme: &UiTheme, index: usize) -> impl Bundle {
-    (
-        SlotKey(index),
-        Text::default(),
-        theme.text_font(),
-        TextColor(theme.text_dim),
-        TextShadow {
-            offset: Vec2::splat(1.0),
-            ..default()
-        },
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(2),
-            top: px(-theme.slot_border),
-            ..default()
-        },
-        ZIndex(1),
-        Pickable::IGNORE,
-    )
+    let at = UiRect {
+        left: px(-theme.slot_border),
+        top: px(-theme.slot_border),
+        ..UiRect::all(auto())
+    };
+    slot_badge(theme, at, SlotKey(index), "", theme.text_dim)
 }
 
 fn fill_hand_pod(pod: &mut ChildSpawnerCommands, theme: &UiTheme) {

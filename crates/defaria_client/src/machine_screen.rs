@@ -450,14 +450,29 @@ pub fn level_numbers(amount: String, capacity: String) -> String {
     format!("{amount}\nof {capacity}")
 }
 
-/// The text under a bar, centred, saying its numbers.
-pub fn numbers_text(theme: &UiTheme) -> impl Bundle {
-    (
-        Text::default(),
-        TextLayout::justify(Justify::Center),
-        theme.text_font(),
-        TextColor(theme.text_dim),
-    )
+/// The words under a bar, centred: `marker`'s. They have room for two lines
+/// whatever they say, so nothing around them moves as they change.
+pub fn words_under(
+    parent: &mut ChildSpawnerCommands,
+    theme: &UiTheme,
+    width: Val,
+    marker: impl Bundle,
+) {
+    parent
+        .spawn(Node {
+            width,
+            height: px(theme.lines(2)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::FlexStart,
+            ..default()
+        })
+        .with_child((
+            marker,
+            Text::default(),
+            TextLayout::justify(Justify::Center),
+            theme.text_font(),
+            TextColor(theme.text_dim),
+        ));
 }
 
 /// How wide the energy's numbers are: "999.9 kJ of 999.9 kJ" fits.
@@ -539,7 +554,7 @@ pub fn spawn_machine_screen(
             if machine.burns.is_some() {
                 section(row, theme, "Burning", |section| {
                     section.spawn((BurnBar, level_bar(theme, theme.fire)));
-                    section.spawn((BurnText, numbers_text(theme)));
+                    words_under(section, theme, Val::Auto, BurnText);
                 });
             }
             if machine.recipes.is_some() {
@@ -551,7 +566,7 @@ pub fn spawn_machine_screen(
             for (index, tank) in machine.tanks.iter().enumerate() {
                 section(row, theme, &tank.display_name(), |section| {
                     section.spawn((TankBar(index), level_bar(theme, NO_FLUID)));
-                    section.spawn((TankText(index), numbers_text(theme)));
+                    words_under(section, theme, Val::Auto, TankText(index));
                 });
             }
         });
@@ -576,13 +591,21 @@ pub fn spawn_machine_screen(
                 makes::makes_section(half, theme, state);
             }
         });
-        // At the bottom, so nothing moves as it comes and goes.
-        half.spawn((
-            ScriptStatusText,
-            Text::default(),
-            theme.text_font(),
-            TextColor(theme.text_dim),
-        ));
+        // Its line is kept while it says nothing, so nothing moves as it
+        // comes and goes.
+        if content.block_of(state).script.is_some() {
+            half.spawn((
+                ScriptStatusText,
+                Text::default(),
+                theme.text_font(),
+                TextColor(theme.text_dim),
+                Node {
+                    min_height: px(theme.lines(1)),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ));
+        }
     };
     commands
         .spawn((
@@ -681,12 +704,7 @@ pub fn progress_section(row: &mut ChildSpawnerCommands, theme: &UiTheme) {
             ),
             Tooltip::default(),
         ));
-        section.spawn((
-            StatusText,
-            Text::default(),
-            theme.text_font(),
-            TextColor(theme.text_dim),
-        ));
+        words_under(section, theme, px(PROGRESS_WIDTH), StatusText);
     });
 }
 

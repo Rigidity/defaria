@@ -6,8 +6,9 @@
 use bevy::{prelude::*, ui::UiGlobalTransform};
 use defaria_client::inventory_screen::{
     crafting::{CraftQueue, QueueSlot, RecipeEntry, ShowButton, ShowRecipes},
-    recipe_details::{MakeButton, PickedRecipe},
+    recipe_details::{MakeButton, PickedRecipe, WayButton},
 };
+use defaria_client::ui::{Faded, Prominent};
 use defaria_core::{
     content::{Content, ItemState},
     hotbar::Hotbar,
@@ -197,4 +198,79 @@ fn the_client_learns_what_the_player_knows() {
     assert!(!known(&app).contains(iron_bars));
     run_more(&mut app, "give stone[ore=iron] 1\nwait 3");
     assert!(known(&app).contains(iron_bars), "{:?}", known(&app));
+}
+
+/// Planks sawn or split are one tile, and a button beside it picks the
+/// other way, which is then what's made.
+#[test]
+fn a_button_picks_another_way_to_make_it() {
+    const SAW: &str = "fixture:planks[wood=fixture:oak]";
+    const SPLIT: &str = "fixture:split_planks[wood=fixture:oak]";
+    let mut app = test_game(
+        Script::parse(
+            "camera 40.5 122.56 41.5 0 -65.2\nsettle\nfill 40 120 41 40 120 41 stone\nwait 2",
+        )
+        .unwrap(),
+    );
+    settle(&mut app);
+    // Survival, with the notes that teach splitting read.
+    run_more(
+        &mut app,
+        "hold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 3\n\
+         give carpenters_notes 1\ngive log[wood=fixture:oak] 3\n\
+         hotbar 1 carpenters_notes\nwait 3\n\
+         hold MouseRight 1\nwait 4\nhold KeyE 1\nwait 3",
+    );
+    let tiles = |app: &mut App| -> Vec<(String, usize)> {
+        let mut entries = app.world_mut().query::<&RecipeEntry>();
+        (entries.iter(app.world()))
+            .filter(|entry| [SAW, SPLIT].contains(&entry.recipe.as_str()))
+            .map(|entry| (entry.recipe.clone(), entry.ways))
+            .collect()
+    };
+    let buttons = |app: &mut App| -> Vec<(String, bool)> {
+        let mut ways = (app.world_mut()).query::<(&WayButton, Has<Prominent>)>();
+        let mut ways: Vec<_> = (ways.iter(app.world()))
+            .map(|(way, on)| (way.0.clone(), on))
+            .collect();
+        ways.sort();
+        ways
+    };
+    assert_eq!(tiles(&mut app), [(SAW.to_owned(), 2)]);
+    assert!(buttons(&mut app).is_empty(), "nothing's picked");
+    let at = recipe_at(&mut app, SAW);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    assert_eq!(
+        buttons(&mut app),
+        [(SAW.to_owned(), true), (SPLIT.to_owned(), false)]
+    );
+    let at = button_at(&mut app, WayButton(SPLIT.to_owned()));
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    let picked = app.world().resource::<PickedRecipe>().0.clone();
+    assert_eq!(picked.as_deref(), Some(SPLIT));
+    assert_eq!(
+        buttons(&mut app),
+        [(SAW.to_owned(), false), (SPLIT.to_owned(), true)]
+    );
+    assert_eq!(tiles(&mut app), [(SPLIT.to_owned(), 2)]);
+    let planks = item(&app, "fixture:planks", &[("wood", "fixture:oak")]);
+    let before = inventory(&mut app).count(planks);
+    let at = button_at(&mut app, MakeButton::One);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 90");
+    let made = inventory(&mut app).count(planks) - before;
+    assert_eq!(made, 6, "split, not sawn");
+    // A way there's nothing left for is dim, and may still be picked.
+    let faded = |app: &mut App| -> Vec<bool> {
+        let mut ways = app.world_mut().query::<(&WayButton, Has<Faded>)>();
+        ways.iter(app.world()).map(|(_, faded)| faded).collect()
+    };
+    assert_eq!(faded(&mut app), [false, false]);
+    let server = crate::headless::server(&mut app);
+    let mut players = server.query_filtered::<&mut Inventory, With<defaria_core::player::Player>>();
+    *players.single_mut(server).unwrap() = Inventory::new();
+    run_more(&mut app, "wait 5");
+    assert_eq!(faded(&mut app), [true, true]);
 }

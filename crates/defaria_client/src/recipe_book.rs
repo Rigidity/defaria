@@ -5,10 +5,12 @@
 //!   it too).
 //! - On the left it lists each recipe file the player knows a recipe of,
 //!   grouped by who makes it (by hand first, then each machine tag), as
-//!   what the first combination of its materials they know gives.
+//!   what the first combination of its materials they know gives. Files
+//!   of one group that make the same item are one entry.
 //!   Searching narrows it to recipes taking or giving a matching item.
-//! - On the right is the one picked: each way to make it, by hand or in
-//!   a machine, with what that takes and how long.
+//! - On the right is the one picked: each way they know to make the item,
+//!   whichever recipe it's by, by hand or in a machine, with what that
+//!   takes and how long.
 //! - It says how many of all the recipe files they know, without listing
 //!   the rest.
 //! - Recipes learned since the book was last opened are marked new.
@@ -116,6 +118,8 @@ pub struct BookRow {
     pub recipe: String,
     pub new: bool,
     pub more: usize,
+    /// How many recipe files make it, by hand or in this group's machines.
+    pub recipes: usize,
 }
 
 fn forget_seen(mut seen: ResMut<BookSeen>, mut picked: ResMut<PickedEntry>) {
@@ -220,13 +224,27 @@ fn spawn_book(commands: &mut Commands, theme: &UiTheme, book: RecipeBook, key: S
     .with_children(|root| frame(root, theme, title, (), list, details));
 }
 
-/// One row of the book: a recipe file's first known combination, how
-/// many more of its combinations are known, and whether any is new.
+/// One row of the book: the first known combination of a recipe file, how
+/// many more things its combinations make, and whether any is new. Files
+/// whose first makes the same item are one row, and `recipes` is how many
+/// of the group's are on its page ([`on_its_page`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry<'a> {
     pub recipe: &'a Recipe,
     pub more: usize,
     pub new: bool,
+    pub recipes: usize,
+    /// Everything it makes.
+    makes: BTreeSet<ItemState>,
+}
+
+impl Entry<'_> {
+    /// Takes in another file's entry, of the same group.
+    fn take_in(&mut self, other: Self) {
+        self.makes.extend(other.makes);
+        self.more = self.makes.len() - 1;
+        self.new |= other.new;
+    }
 }
 
 /// What the book lists: groups by who makes the recipes (`hand` first,
@@ -268,20 +286,35 @@ pub fn book<'a>(
         let Some(&shown) = matching.first() else {
             continue;
         };
+        let makes: BTreeSet<ItemState> = mine.iter().filter_map(|recipe| recipe.makes()).collect();
         let entry = Entry {
             recipe: shown,
-            more: mine.len() - 1,
+            // Of one that makes no item, its combinations.
+            more: makes.len().checked_sub(1).unwrap_or(mine.len() - 1),
             new: mine.iter().any(|recipe| new(&recipe.id)),
+            recipes: 1,
+            makes,
         };
         for tag in &shown.tags {
             // Hand first, then the rest by name.
             let key = (tag != HAND, tag.clone());
-            groups.entry(key).or_default().push(entry.clone());
+            let group = groups.entry(key).or_default();
+            // Only one that shows the same: its page has this one's then.
+            let same = (group.iter_mut()).find(|there| there.recipe.makes_same(shown));
+            match same {
+                Some(there) => there.take_in(entry.clone()),
+                None => group.push(entry.clone()),
+            }
         }
     }
-    let groups = groups
-        .into_iter()
-        .map(|((_, tag), entries)| (tag, entries))
+    let groups = (groups.into_iter())
+        .map(|((_, tag), mut entries)| {
+            for entry in &mut entries {
+                let page = on_its_page(content, entry.recipe, known);
+                entry.recipes = page.iter().filter(|(way, _)| way.has_tag(&tag)).count();
+            }
+            (tag, entries)
+        })
         .collect();
     (groups, known_files, total)
 }
@@ -434,6 +467,26 @@ pub fn ways(content: &Content, recipe: &Recipe) -> Vec<Way> {
     ways
 }
 
+/// The recipes on the page of `recipe`: itself, then the others `known`
+/// that make the same item, the first of each file with how many more of
+/// it do.
+fn on_its_page<'a>(
+    content: &'a Content,
+    recipe: &'a Recipe,
+    known: Known,
+) -> Vec<(&'a Recipe, usize)> {
+    let mut page = vec![(recipe, 0)];
+    let others =
+        (content.recipes.iter()).filter(|other| other.id != recipe.id && other.makes_same(recipe));
+    for other in others.filter(|other| known.allows(&other.id)) {
+        match (page.iter_mut()).find(|(there, _)| there.template() == other.template()) {
+            Some((_, more)) => *more += 1,
+            None => page.push((other, 0)),
+        }
+    }
+    page
+}
+
 /// Fills the book's list, and keeps it in step with what's known and the
 /// search.
 fn fill_book(
@@ -471,7 +524,10 @@ fn fill_book(
         let listed = || groups.iter().flat_map(|(_, entries)| entries);
         let first_new = listed().find(|entry| filter.is_added() && entry.new);
         let kept = listed().find(|entry| picked.0.as_ref() == Some(&entry.recipe.id));
-        let pick = first_new.or(kept).or(listed().next());
+        // Or what makes the same, if it's now another's row.
+        let was = (picked.0.as_ref()).and_then(|id| content.recipe(id));
+        let alike = listed().find(|entry| was.is_some_and(|was| was.makes_same(entry.recipe)));
+        let pick = (first_new.or(kept).or(alike)).or(listed().next());
         picked.set_if_neq(PickedEntry(pick.map(|entry| entry.recipe.id.clone())));
         for &child in children.into_iter().flatten() {
             commands.entity(child).despawn();
@@ -494,20 +550,27 @@ fn fill_book(
 fn book_row(list: &mut ChildSpawnerCommands, theme: &UiTheme, content: &Content, entry: &Entry) {
     let recipe = entry.recipe;
     let gives = gives(content, recipe, false);
-    let texts: Vec<&str> = gives.iter().map(|part| part.text.as_str()).collect();
+    // Several recipes may each give another number of it.
+    let name = (recipe.makes().filter(|_| entry.recipes > 1))
+        .and_then(|item| content.item_full_name(item));
+    let text = name.unwrap_or_else(|| {
+        let texts: Vec<&str> = gives.iter().map(|part| part.text.as_str()).collect();
+        texts.join(", ")
+    });
     list.spawn((
         Name::new(format!("Recipe {}", recipe.id)),
         BookRow {
             recipe: recipe.id.clone(),
             new: entry.new,
             more: entry.more,
+            recipes: entry.recipes,
         },
         pick_row(theme),
     ))
     .with_children(|row| {
         row.spawn(icon(gives.iter().find_map(|part| part.icon)));
         row.spawn((
-            Text::new(texts.join(", ")),
+            Text::new(text),
             theme.text_font(),
             TextColor(theme.text),
             Node {
@@ -517,6 +580,9 @@ fn book_row(list: &mut ChildSpawnerCommands, theme: &UiTheme, content: &Content,
             },
             Pickable::IGNORE,
         ));
+        if entry.recipes > 1 {
+            row.spawn(dim_label(theme, format!("{} recipes", entry.recipes)));
+        }
         if entry.more > 0 {
             row.spawn(dim_label(theme, format!("+{}", entry.more)));
         }
@@ -564,12 +630,15 @@ fn show_picked(
     mut commands: Commands,
     theme: Res<UiTheme>,
     content: Res<Content>,
+    known: Res<KnownByServer>,
+    mode: Option<Single<&GameMode, With<LocalPlayer>>>,
     picked: Res<PickedEntry>,
     rows: Query<&BookRow>,
     details: Query<(Entity, Ref<BookDetails>)>,
 ) {
     for (entity, added) in &details {
-        if !(picked.is_changed() || content.is_changed() || added.is_added()) {
+        let changed = picked.is_changed() || content.is_changed() || known.is_changed();
+        if !(changed || added.is_added()) {
             continue;
         }
         let mut details = commands.entity(entity);
@@ -580,18 +649,29 @@ fn show_picked(
         let more = (rows.iter())
             .find(|row| row.recipe == recipe.id)
             .map_or(0, |row| row.more);
-        details.with_children(|details| recipe_page(details, &theme, &content, recipe, more));
+        let known = book_known(&known, mode.as_deref().copied());
+        let page = on_its_page(&content, recipe, known);
+        details.with_children(|details| recipe_page(details, &theme, &content, &page, more));
     }
 }
 
-/// What the book says of a recipe, `more` like which are known.
+/// What the book says of the first of `recipes`, `more` like which are
+/// known, with the others that make the same ([`on_its_page`]).
 fn recipe_page(
     page: &mut ChildSpawnerCommands,
     theme: &UiTheme,
     content: &Content,
-    recipe: &Recipe,
+    recipes: &[(&Recipe, usize)],
     more: usize,
 ) {
+    let recipe = recipes[0].0;
+    let ways: Vec<(Way, usize)> = (recipes.iter())
+        .flat_map(|&(recipe, more)| {
+            ways(content, recipe)
+                .into_iter()
+                .map(move |way| (way, more))
+        })
+        .collect();
     let line = || Node {
         column_gap: px(10),
         align_items: AlignItems::Center,
@@ -613,7 +693,16 @@ fn recipe_page(
             ));
         });
     };
-    let made = gives(content, recipe, false);
+    let mut made = gives(content, recipe, false);
+    // Where one way gives more of it than another, each says how many.
+    if let Some(item) = recipe.makes()
+        && ways.iter().any(|(way, _)| way.gives != made)
+    {
+        made = vec![Part {
+            icon: Some(item),
+            text: content.item_full_name(item).unwrap_or_default(),
+        }];
+    }
     for given in &made {
         part(page, given, theme.title_font());
     }
@@ -627,7 +716,7 @@ fn recipe_page(
         let text = format!("You know {more} more {kinds}, of other materials");
         page.spawn(dim_label(theme, text));
     }
-    for way in ways(content, recipe) {
+    for (way, others) in &ways {
         page.spawn(rule(theme));
         let who = match way.machines.as_slice() {
             [] => "By hand".to_owned(),
@@ -643,6 +732,10 @@ fn recipe_page(
         });
         for taken in &way.takes {
             part(page, taken, theme.text_font());
+        }
+        if *others > 0 {
+            let text = format!("Or {others} more, of other materials");
+            page.spawn(dim_label(theme, text));
         }
         if way.gives != made {
             for given in &way.gives {

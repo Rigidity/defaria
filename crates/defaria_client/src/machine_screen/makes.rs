@@ -7,8 +7,10 @@
 //! - The one it's making now is marked, and those the player has nothing
 //!   for are dim. What there's enough for as the screen opens is first,
 //!   and rows keep their order from then, so none moves as it's clicked.
-//! - Recipes of one file that give the same (charcoal, of any wood) are
-//!   one row, for whichever of them the player has the most for.
+//! - Recipes for the same item (an ingot, of dust or of a chunk of ore)
+//!   are one row that says what each takes, and puts in what one that's
+//!   already in the machine takes, or else what the player has the most for.
+//! - The list scrolls to what the machine makes as it starts on it.
 
 use std::collections::BTreeMap;
 
@@ -29,7 +31,7 @@ use crate::{
     recipe_book::book_known,
     ui::{
         ItemIcon, PointerTravel, Tooltip, UiTheme, UiWidgetSystems, fluid_name, format_fluid,
-        scroll_panel,
+        scroll::ShowChild, scroll_panel,
     },
 };
 use defaria_core::{
@@ -53,7 +55,7 @@ impl Plugin for MakesPlugin {
             .add_observer(put_in_what_it_takes)
             .add_systems(
                 Update,
-                (list_makes, show_enough)
+                (list_makes, show_enough, scroll_to_the_running)
                     .chain()
                     .after(super::open_machine_screen)
                     .after(ListSystems),
@@ -62,11 +64,15 @@ impl Plugin for MakesPlugin {
     }
 }
 
-const ROW_HEIGHT: f32 = 32.0;
+const ROW_HEIGHT: f32 = 56.0;
 const ROW_GAP: f32 = 4.0;
 const ICON: f32 = 24.0;
 /// The least the list is squeezed to by the machine's parts over it.
-const LEAST_HEIGHT: f32 = 3.0 * (ROW_HEIGHT + ROW_GAP);
+const LEAST_HEIGHT: f32 = 2.0 * (ROW_HEIGHT + ROW_GAP);
+
+/// Seconds without anything to make after which the machine starts afresh:
+/// longer than what a tube brings is apart.
+const IDLE: f32 = 1.0;
 
 /// The list; its children are [`MakesRow`]s.
 #[derive(Component, Reflect, Debug, Clone)]
@@ -81,14 +87,27 @@ pub struct MakesList {
 #[reflect(Component)]
 #[require(Hovered, Tooltip)]
 pub struct MakesRow {
-    pub recipes: Vec<String>,
+    /// The recipes, by the file they're from.
+    pub ways: Vec<Vec<String>>,
     /// How many times over the player carries what it takes.
     pub enough: u32,
 }
 
-/// The icon of the row's input with this index.
+impl MakesRow {
+    pub fn recipes(&self) -> impl DoubleEndedIterator<Item = &String> {
+        self.ways.iter().flatten()
+    }
+}
+
+/// The icon of an input, by its index, of one of the row's ways, by its.
 #[derive(Component, Debug, Clone, Copy)]
-struct InputIcon(usize);
+struct InputIcon {
+    way: usize,
+    input: usize,
+}
+
+/// The most ways a row shows the inputs of.
+const WAYS_SHOWN: usize = 2;
 
 /// The row's words that are dim while there's nothing for it.
 #[derive(Component, Debug, Clone, Copy)]
@@ -127,9 +146,13 @@ pub fn makes_section(half: &mut ChildSpawnerCommands, theme: &UiTheme, machine: 
 }
 
 /// The rows for `machine`: the recipes it can run that the player knows,
-/// in load order, with those of one file that give the same together.
-fn makes<'a>(content: &'a Content, machine: &Machine, known: Known) -> Vec<Vec<&'a Recipe>> {
-    let mut rows: Vec<Vec<&Recipe>> = Vec::new();
+/// in load order, with those for the same item ([`Recipe::makes`]) together,
+/// by the file they're from, and of one file's those that give the same.
+fn makes<'a>(content: &'a Content, machine: &Machine, known: Known) -> Vec<Vec<Vec<&'a Recipe>>> {
+    let is_way = |way: &Recipe, recipe: &Recipe| {
+        way.template() == recipe.template() && way.outputs == recipe.outputs
+    };
+    let mut rows: Vec<Vec<Vec<&Recipe>>> = Vec::new();
     let Some(spec) = &machine.recipes else {
         return rows;
     };
@@ -137,12 +160,17 @@ fn makes<'a>(content: &'a Content, machine: &Machine, known: Known) -> Vec<Vec<&
         if !known.allows(&recipe.id) || !content.can_run(machine, recipe) {
             continue;
         }
-        let same = rows
-            .iter_mut()
-            .find(|row| row[0].template() == recipe.template() && row[0].outputs == recipe.outputs);
-        match same {
-            Some(row) => row.push(recipe),
-            None => rows.push(vec![recipe]),
+        let same = rows.iter_mut().find(|row| {
+            let first = row[0][0];
+            recipe.makes_same(first) || is_way(first, recipe)
+        });
+        let Some(row) = same else {
+            rows.push(vec![vec![recipe]]);
+            continue;
+        };
+        match (row.iter_mut()).find(|way| is_way(way[0], recipe)) {
+            Some(way) => way.push(recipe),
+            None => row.push(vec![recipe]),
         }
     }
     rows
@@ -161,17 +189,50 @@ fn enough(content: &Content, have: &BTreeMap<ItemState, u32>, recipe: &Recipe) -
         .unwrap_or(0)
 }
 
-/// Of a row's `recipes`, the one there's the most for, the first of
-/// several, and how many times over.
-fn best<'a>(
+/// Of `recipes`, the one to put in for, and how many times over there's
+/// enough: the one that takes most of what's already put in the machine
+/// (`there`), or there's no room for another's; then the one there's the
+/// most for, the first of several.
+fn best<'a, 'b>(
     content: &'a Content,
     have: &BTreeMap<ItemState, u32>,
-    recipes: &[String],
+    there: &[ItemState],
+    recipes: impl DoubleEndedIterator<Item = &'b String>,
 ) -> Option<(&'a Recipe, u32)> {
-    (recipes.iter().rev())
+    let already_in = |recipe: &Recipe| {
+        let inputs = recipe.inputs.iter().filter(|input| {
+            !matches!(input, RecipeInput::Item { keep: true, .. })
+                && there.iter().any(|&item| input.takes(item))
+        });
+        inputs.count()
+    };
+    (recipes.rev())
         .filter_map(|id| content.recipe(id))
         .map(|recipe| (recipe, enough(content, have, recipe)))
-        .max_by_key(|&(_, enough)| enough)
+        .max_by_key(|&(recipe, enough)| (enough > 0, already_in(recipe), enough))
+}
+
+/// The items put in the machine for its recipes, once each: not its fuel,
+/// nor what it's made.
+fn put_in(machine: &Machine, slots: &Slots) -> Vec<ItemState> {
+    let inputs = machine.recipes.iter().flat_map(|spec| &spec.input_slots);
+    let groups = inputs.filter_map(|&group| slots.0.get(group));
+    let stacks = groups.flat_map(|group| group.slots.iter().flatten());
+    let mut items: Vec<ItemState> = stacks.map(|stack| stack.item).collect();
+    items.sort();
+    items.dedup();
+    items
+}
+
+/// [`put_in`] the machine on the screen.
+fn in_machine(
+    content: &Content,
+    screen: &MachineScreen,
+    machines: &Query<&Slots>,
+) -> Vec<ItemState> {
+    let slots = machines.get(screen.machine).ok();
+    let machine = content.machine(screen.state);
+    (machine.zip(slots)).map_or_else(Vec::new, |(machine, slots)| put_in(machine, slots))
 }
 
 /// What a recipe gives, in words.
@@ -188,21 +249,23 @@ fn gives_text(content: &Content, recipe: &Recipe) -> String {
     gives.join(", ")
 }
 
-/// Fills new lists, and again when what the player knows changes.
+/// Fills new lists, and again when what the player knows changes: what was
+/// there stays in its order then, and what's new comes after.
 fn list_makes(
     mut commands: Commands,
     theme: Res<UiTheme>,
     content: Res<Content>,
     known: Res<KnownByServer>,
     player: Option<Single<(&Inventory, Option<Ref<GameMode>>), With<LocalPlayer>>>,
-    lists: Query<(Entity, Ref<MakesList>)>,
+    lists: Query<(Entity, Ref<MakesList>, Option<&Children>)>,
+    shown: Query<&MakesRow>,
 ) {
     let Some((inventory, mode)) = player.map(Single::into_inner) else {
         return;
     };
     let mode_changed = mode.as_ref().is_some_and(|mode| mode.is_changed());
     let changed = known.is_changed() || content.is_changed() || mode_changed;
-    for (entity, list) in &lists {
+    for (entity, list, children) in &lists {
         if !(list.is_added() || changed) {
             continue;
         }
@@ -212,7 +275,18 @@ fn list_makes(
             continue;
         };
         let mut rows = makes(&content, machine, known);
-        rows.sort_by_key(|row| !row.iter().any(|recipe| enough(&content, &have, recipe) > 0));
+        let before: Vec<&MakesRow> = (children.into_iter().flatten())
+            .filter_map(|&row| shown.get(row).ok())
+            .collect();
+        rows.sort_by_cached_key(|row| {
+            let mut recipes = row.iter().flatten();
+            let place = (before.iter()).position(|was| {
+                was.recipes()
+                    .any(|id| row.iter().flatten().any(|r| r.id == *id))
+            });
+            let enough = recipes.any(|recipe| enough(&content, &have, recipe) > 0);
+            (place.unwrap_or(before.len()), !enough)
+        });
         commands
             .entity(entity)
             .despawn_related::<Children>()
@@ -224,26 +298,27 @@ fn list_makes(
                         TextColor(theme.text_dim),
                     ));
                 }
-                for recipes in rows {
-                    makes_row(list, &theme, &content, &recipes, machine.burns.is_some());
+                for ways in rows {
+                    makes_row(list, &theme, &content, &ways, machine.burns.is_some());
                 }
             });
     }
 }
 
+/// A row: what's made and how many there's enough for, over what it's from.
 fn makes_row(
     list: &mut ChildSpawnerCommands,
     theme: &UiTheme,
     content: &Content,
-    recipes: &[&Recipe],
+    ways: &[Vec<&Recipe>],
     burns: bool,
 ) {
-    let recipe = recipes[0];
     let words = |text: String| {
         (
             Text::new(text),
             theme.text_font(),
             TextColor(theme.text_dim),
+            TextLayout::no_wrap(),
             Pickable::IGNORE,
         )
     };
@@ -259,55 +334,89 @@ fn makes_row(
             Pickable::IGNORE,
         )
     };
+    let line = |indent: f32| {
+        (
+            Node {
+                height: px(ICON),
+                margin: UiRect::left(px(indent)),
+                column_gap: px(8),
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            Pickable::IGNORE,
+        )
+    };
+    let made = ways[0][0];
+    let ids = |way: &Vec<&Recipe>| way.iter().map(|recipe| recipe.id.clone()).collect();
     list.spawn((
         MakesRow {
-            recipes: recipes.iter().map(|recipe| recipe.id.clone()).collect(),
+            ways: ways.iter().map(ids).collect(),
             enough: 0,
         },
         Node {
             height: px(ROW_HEIGHT),
             flex_shrink: 0.0,
-            column_gap: px(8),
-            align_items: AlignItems::Center,
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::Center,
+            row_gap: px(2),
             padding: UiRect::horizontal(px(10)),
             border: UiRect::all(px(theme.panel_edge)),
             border_radius: BorderRadius::all(px(theme.row_radius)),
+            overflow: Overflow::clip(),
             ..default()
         },
         BackgroundColor(Color::NONE),
         BorderColor::all(Color::NONE),
     ))
     .with_children(|row| {
-        let needs = needs(content, &BTreeMap::new(), recipe, false);
-        for (index, needed) in needs.iter().enumerate() {
-            if needed.count > 1 {
-                row.spawn(words(needed.count.to_string()));
+        row.spawn(line(0.0)).with_children(|line| {
+            let item = made.item_outputs().next().map(|output| output.item);
+            if item.is_some() {
+                line.spawn(icon(item));
             }
-            row.spawn((InputIcon(index), icon(needed.icon)));
-        }
-        for input in &recipe.inputs {
-            if let RecipeInput::Fluid { fluid, amount } = input {
-                let name = fluid_name(content, fluid);
-                row.spawn(words(format!("{} {name}", format_fluid(*amount))));
+            line.spawn((MadeText, words(gives_text(content, made))));
+            line.spawn((
+                EnoughText,
+                words(String::new()),
+                Node {
+                    margin: UiRect::left(auto()),
+                    ..default()
+                },
+            ));
+        });
+        row.spawn(line(ICON + 8.0)).with_children(|line| {
+            // Any fuel does for the rest, so it goes without saying.
+            let hot = |way: &Vec<&Recipe>| burns && way[0].min_heat > 0;
+            let all_hot = ways.iter().all(hot);
+            line.spawn(words("from".to_owned()));
+            for (way, recipes) in ways.iter().take(WAYS_SHOWN).enumerate() {
+                if way > 0 {
+                    line.spawn(words("or".to_owned()));
+                }
+                let needs = needs(content, &BTreeMap::new(), recipes[0], false);
+                for (input, needed) in needs.iter().enumerate() {
+                    if needed.count > 1 {
+                        line.spawn(words(needed.count.to_string()));
+                    }
+                    line.spawn((InputIcon { way, input }, icon(needed.icon)));
+                }
+                for input in &recipes[0].inputs {
+                    if let RecipeInput::Fluid { fluid, amount } = input {
+                        let name = fluid_name(content, fluid);
+                        line.spawn(words(format!("{} {name}", format_fluid(*amount))));
+                    }
+                }
+                if hot(recipes) && !all_hot {
+                    line.spawn(words("with hot fuel".to_owned()));
+                }
             }
-        }
-        // Any fuel does for the rest, so it goes without saying.
-        if burns && recipe.min_heat > 0 {
-            row.spawn(words("and hot fuel".to_owned()));
-        }
-        row.spawn(words("makes".to_owned()));
-        if let Some(output) = recipe.item_outputs().next() {
-            row.spawn(icon(Some(output.item)));
-        }
-        row.spawn((MadeText, words(gives_text(content, recipe))));
-        row.spawn((
-            EnoughText,
-            words(String::new()),
-            Node {
-                margin: UiRect::left(auto()),
-                ..default()
-            },
-        ));
+            if ways.len() > WAYS_SHOWN {
+                line.spawn(words(format!("or {} more", ways.len() - WAYS_SHOWN)));
+            }
+            if all_hot {
+                line.spawn(words("with hot fuel".to_owned()));
+            }
+        });
     });
 }
 
@@ -315,20 +424,27 @@ fn makes_row(
 fn show_enough(
     content: Res<Content>,
     player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
-    mut rows: Query<(&mut MakesRow, &mut Tooltip, &Children)>,
+    screen: Option<Single<&MachineScreen>>,
+    machines: Query<&Slots>,
+    mut rows: Query<(Entity, &mut MakesRow, &mut Tooltip)>,
+    children: Query<&Children>,
     mut icons: Query<(&InputIcon, &mut ItemIcon)>,
-    mut texts: Query<&mut Text, With<EnoughText>>,
+    mut texts: Query<&mut Text, (With<EnoughText>, Without<MadeText>)>,
+    mut names: Query<&mut Text, With<MadeText>>,
+    mut there: Local<Vec<ItemState>>,
 ) {
     let Some(inventory) = player else {
         return;
     };
-    let new = rows.iter_mut().any(|(row, ..)| row.is_added());
-    if !(new || inventory.is_changed()) {
+    let new = rows.iter_mut().any(|(_, row, _)| row.is_added());
+    let now = screen.map_or_else(Vec::new, |screen| in_machine(&content, &screen, &machines));
+    if !(new || inventory.is_changed() || *there != now) {
         return;
     }
+    *there = now;
     let have = craftable_items(&inventory);
-    for (mut row, mut tooltip, children) in &mut rows {
-        let Some((recipe, enough)) = best(&content, &have, &row.recipes) else {
+    for (entity, mut row, mut tooltip) in &mut rows {
+        let Some((recipe, enough)) = best(&content, &have, &there, row.recipes()) else {
             continue;
         };
         if row.enough != enough {
@@ -339,24 +455,81 @@ fn show_enough(
         } else {
             String::new()
         };
-        let tip = if enough > 0 {
-            "Click: put in for 1, Shift: for all"
+        // With several ways, which one it's for.
+        let what = if row.ways.len() > 1 {
+            let taken = needs(&content, &have, recipe, false);
+            let taken = taken.iter().filter(|needed| !needed.keep);
+            let names: Vec<String> = taken.map(|needed| needed.name.clone()).collect();
+            format!("{} ", names.join(" and "))
         } else {
-            ""
+            String::new()
+        };
+        let tip = if enough > 0 {
+            format!("Click: put in {what}for 1, Shift: for all")
+        } else {
+            String::new()
         };
         if tooltip.0 != tip {
-            tip.clone_into(&mut tooltip.0);
+            tooltip.0 = tip;
         }
-        let needs = needs(&content, &have, recipe, false);
-        for &child in children {
-            if let Ok((input, mut icon)) = icons.get_mut(child) {
-                let item = needs.get(input.0).and_then(|needed| needed.icon);
+        // Each way shows what the player has most of, of what it takes.
+        let shown: Vec<Vec<Option<ItemState>>> = (row.ways.iter().take(WAYS_SHOWN))
+            .map(|way| {
+                let of_way = best(&content, &have, &there, way.iter());
+                let needs = of_way.map(|(recipe, _)| needs(&content, &have, recipe, false));
+                (needs.iter().flatten()).map(|needed| needed.icon).collect()
+            })
+            .collect();
+        for child in children.iter_descendants(entity) {
+            if let Ok((at, mut icon)) = icons.get_mut(child) {
+                let item = (shown.get(at.way)).and_then(|way| *way.get(at.input)?);
                 icon.set_if_neq(ItemIcon(item));
+            }
+            // Its ways may not give as many.
+            if let Ok(mut name) = names.get_mut(child) {
+                name.set_if_neq(Text(gives_text(&content, recipe)));
             }
             if let Ok(mut there) = texts.get_mut(child) {
                 there.set_if_neq(Text(text.clone()));
             }
         }
+    }
+}
+
+/// Scrolls the list to what the machine's making, as it starts on it or as
+/// the list opens: from then on it's the player's to
+/// scroll, through the next of the same, until it's been [`IDLE`].
+fn scroll_to_the_running(
+    mut commands: Commands,
+    time: Res<Time>,
+    screen: Option<Single<&MachineScreen>>,
+    machines: Query<&RecipeProgress>,
+    rows: Query<(Entity, &MakesRow, &ChildOf)>,
+    mut last: Local<Option<(Entity, String)>>,
+    mut idle: Local<f32>,
+) {
+    let progress = screen.and_then(|screen| machines.get(screen.machine).ok());
+    let Some(recipe) = progress.and_then(|progress| progress.recipe.as_ref()) else {
+        *idle += time.delta_secs();
+        if *idle > IDLE {
+            *last = None;
+        }
+        return;
+    };
+    *idle = 0.0;
+    let running = rows
+        .iter()
+        .find(|(_, row, _)| row.recipes().any(|id| id == recipe));
+    let Some((entity, row, list)) = running else {
+        return;
+    };
+    // By the recipe, as the rows are others once the list is filled again.
+    let same = (last.as_ref()).is_some_and(|(shown_in, before)| {
+        *shown_in == list.parent() && row.recipes().any(|id| id == before)
+    });
+    if !same {
+        *last = Some((list.parent(), recipe.clone()));
+        commands.entity(list.parent()).insert(ShowChild(entity));
     }
 }
 
@@ -368,16 +541,17 @@ fn style_rows(
     mut rows: Query<(
         &MakesRow,
         &Hovered,
-        &Children,
+        Entity,
         &mut BackgroundColor,
         &mut BorderColor,
     )>,
+    children: Query<&Children>,
     mut names: Query<&mut TextColor, With<MadeText>>,
 ) {
     let progress = screen.and_then(|screen| machines.get(screen.machine).ok());
     let running = progress.and_then(|progress| progress.recipe.as_ref());
-    for (row, hovered, children, mut fill, mut edge) in &mut rows {
-        let running = running.is_some_and(|recipe| row.recipes.contains(recipe));
+    for (row, hovered, entity, mut fill, mut edge) in &mut rows {
+        let running = running.is_some_and(|recipe| row.recipes().any(|id| id == recipe));
         let (background, border) = if running {
             (theme.slot_selected_fill, theme.slot_selected)
         } else if hovered.get() && row.enough > 0 {
@@ -392,7 +566,7 @@ fn style_rows(
         } else {
             theme.text_dim
         };
-        for &child in children {
+        for child in children.iter_descendants(entity) {
             if let Ok(mut name) = names.get_mut(child) {
                 name.set_if_neq(TextColor(color));
             }
@@ -451,23 +625,15 @@ fn put_in_what_it_takes(
         return;
     }
     let have = craftable_items(&inventory);
-    let Some((recipe, enough)) = best(&content, &have, &row.recipes) else {
+    let in_machine = in_machine(&content, &screen, &machines);
+    let Some((recipe, enough)) = best(&content, &have, &in_machine, row.recipes()) else {
         return;
     };
     if enough == 0 {
         return;
     }
     let times = amount_of(enough, click.button, shift(&keys));
-    let slots = machines.get(screen.machine).ok();
-    let there = |item| {
-        slots.is_some_and(|slots| {
-            let mut stacks = slots
-                .0
-                .iter()
-                .flat_map(|group| group.slots.iter().flatten());
-            stacks.any(|stack| stack.item == item)
-        })
-    };
+    let there = |item| in_machine.contains(&item);
     for transfer in ingredients(&inventory, recipe, times, there) {
         to_server.write(ToServer(ClientMessage::Transfer(transfer)));
     }
@@ -476,7 +642,7 @@ fn put_in_what_it_takes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use defaria_core::{inventory::ItemStack, testing::test_content};
+    use defaria_core::{inventory::ItemStack, machine::SlotGroup, testing::test_content};
 
     fn content() -> Content {
         test_content(&[
@@ -511,6 +677,12 @@ mod tests {
         log.state(&[("wood", wood)]).unwrap()
     }
 
+    fn ids(row: &[Vec<&Recipe>]) -> Vec<String> {
+        (row.iter().flatten())
+            .map(|recipe| recipe.id.clone())
+            .collect()
+    }
+
     /// Combinations of one recipe that give the same are one row, for the
     /// one there's the most for. What the player doesn't know is left out,
     /// and what the machine can't run: the kiln has no energy to melt with.
@@ -521,22 +693,221 @@ mod tests {
         let kiln = content.machine(kiln).unwrap();
         let rows = makes(&content, kiln, Known::All);
         assert_eq!(rows.len(), 2);
-        let char = rows.iter().find(|row| row.len() > 1).unwrap();
-        let ids: Vec<String> = char.iter().map(|recipe| recipe.id.clone()).collect();
+        let ids = ids(rows.iter().find(|row| row[0].len() > 1).unwrap());
 
         let mut inventory = Inventory::new();
         inventory.add(&content, ItemStack::new(log(&content, "fixture:oak"), 3));
         inventory.add(&content, ItemStack::new(log(&content, "fixture:birch"), 9));
         let have = craftable_items(&inventory);
-        let (recipe, enough) = best(&content, &have, &ids).unwrap();
+        let (recipe, enough) = best(&content, &have, &[], ids.iter()).unwrap();
         assert!(recipe.id.contains("birch"), "{}", recipe.id);
         assert_eq!(enough, 4);
         // With nothing for any of them, the first.
-        let (recipe, enough) = best(&content, &Default::default(), &ids).unwrap();
+        let (recipe, enough) = best(&content, &Default::default(), &[], ids.iter()).unwrap();
         assert_eq!((&recipe.id, enough), (&ids[0], 0));
+
+        // Its fuel, or what it's made, isn't what goes on.
+        let (oak, birch) = (log(&content, "fixture:oak"), log(&content, "fixture:birch"));
+        let have = [(oak, 2), (birch, 40)].into_iter().collect();
+        let group = |name: &str| SlotGroup {
+            name: name.into(),
+            slots: vec![None],
+            size: 100,
+        };
+        let mut slots = Slots(vec![group("input"), group("output")]);
+        let pick = |slots: &Slots| {
+            let (recipe, _) = best(&content, &have, &put_in(kiln, slots), ids.iter()).unwrap();
+            recipe.id.clone()
+        };
+        slots.group_mut("output").unwrap().slots[0] = Some(ItemStack::new(oak, 5));
+        assert!(pick(&slots).contains("birch"));
+        slots.group_mut("input").unwrap().slots[0] = Some(ItemStack::new(oak, 5));
+        assert!(pick(&slots).contains("oak"));
 
         let none = Default::default();
         assert!(makes(&content, kiln, Known::Only(&none)).is_empty());
+    }
+
+    /// Recipes for the same item are one row whatever their files: it puts
+    /// in what goes on with what's in the machine, or else what there's
+    /// the most for.
+    #[test]
+    fn two_recipes_for_an_item_are_one_row() {
+        let content = test_content(&[
+            (
+                "blocks/kiln.json5",
+                r#"{ name: "Kiln", model: "fixture:cube", textures: { all: "fixture:glass" },
+                     machine: { slots: { input: 1, output: 1 }, recipes: "testing" } }"#,
+            ),
+            (
+                "recipes/a.json5",
+                r#"{ tags: "testing", inputs: [{ item: "fixture:stone" }],
+                     outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+            ),
+            (
+                "recipes/b.json5",
+                r#"{ tags: "testing", inputs: [{ item: "fixture:lamp", count: 2 }],
+                     outputs: [{ item: "fixture:glass", count: 3 }], time: 1 }"#,
+            ),
+        ]);
+        let kiln = content.default_state("test:kiln").unwrap();
+        let rows = makes(&content, content.machine(kiln).unwrap(), Known::All);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].len(), 2, "two ways");
+        let ids = ids(&rows[0]);
+        assert_eq!(ids, ["test:a", "test:b"]);
+
+        let item = |id| content.default_item(id).unwrap();
+        let (stone, lamp) = (item("fixture:stone"), item("fixture:lamp"));
+        let put_in = |have: &[(ItemState, u32)], there: &[ItemState]| {
+            let have = have.iter().copied().collect();
+            let (recipe, enough) = best(&content, &have, there, ids.iter()).unwrap();
+            (recipe.id.clone(), enough)
+        };
+        let both = [(stone, 5), (lamp, 4)];
+        assert_eq!(put_in(&both, &[]), ("test:a".to_owned(), 5));
+        assert_eq!(put_in(&both, &[lamp]), ("test:b".to_owned(), 2));
+        // With none left of what's in there, the other.
+        assert_eq!(put_in(&[(stone, 5)], &[lamp]), ("test:a".to_owned(), 5));
+    }
+
+    /// What two ways share doesn't make both what's going on.
+    #[test]
+    fn a_shared_ingredient_does_not_pick_the_other_way() {
+        let recipe = |takes: &str| {
+            format!(
+                r#"{{ tags: "testing",
+                      inputs: [{{ item: "fixture:stone" }}, {{ item: "fixture:{takes}" }}],
+                      outputs: [{{ item: "fixture:bucket" }}], time: 1 }}"#
+            )
+        };
+        let content = test_content(&[
+            ("recipes/a.json5", &recipe("glass")),
+            ("recipes/b.json5", &recipe("lamp")),
+        ]);
+        let item = |id| content.default_item(id).unwrap();
+        let (stone, lamp) = (item("fixture:stone"), item("fixture:lamp"));
+        let have = [(stone, 10), (item("fixture:glass"), 9), (lamp, 4)];
+        let have = have.into_iter().collect();
+        let ids = ["test:a".to_owned(), "test:b".to_owned()];
+        let (recipe, _) = best(&content, &have, &[stone, lamp], ids.iter()).unwrap();
+        assert_eq!(recipe.id, "test:b");
+    }
+
+    /// Combinations that give something else besides are ways of their own.
+    #[test]
+    fn combinations_with_other_byproducts_are_other_ways() {
+        let content = test_content(&[
+            (
+                "blocks/kiln.json5",
+                r#"{ name: "Kiln", model: "fixture:cube", textures: { all: "fixture:glass" },
+                     machine: { slots: { input: 1, output: 2 }, recipes: "testing" } }"#,
+            ),
+            (
+                "recipes/crush.json5",
+                r##"{ tags: "testing", materials: { ore: "#ore" },
+                     inputs: [{ item: "fixture:stone", when: { ore: "{ore}" } }],
+                     outputs: [{ item: "fixture:glass" },
+                               { item: "fixture:ingot", properties: { metal: "{ore}" } }],
+                     time: 1 }"##,
+            ),
+        ]);
+        let combinations = (content.recipes.iter())
+            .filter(|recipe| recipe.id.starts_with("test:crush"))
+            .count();
+        assert!(combinations > 1);
+        let kiln = content.default_state("test:kiln").unwrap();
+        let rows = makes(&content, content.machine(kiln).unwrap(), Known::All);
+        assert_eq!(rows.len(), 1, "one item");
+        assert_eq!(rows[0].len(), combinations);
+    }
+
+    /// A row says what each way takes, which of them want hot fuel, and how
+    /// many more ways there are than it has room for.
+    #[test]
+    fn a_row_says_what_each_way_takes() {
+        let recipe = |takes: &str, more: &str| {
+            format!(
+                r#"{{ tags: "testing",
+                      inputs: [{{ item: "fixture:{takes}", count: 2 }}, {{ energy: 100 }}],
+                      outputs: [{{ item: "fixture:glass" }}], time: 1{more} }}"#
+            )
+        };
+        let content = test_content(&[
+            ("recipes/a.json5", &recipe("stone", "")),
+            ("recipes/b.json5", &recipe("lamp", ", min_heat: 1")),
+            ("recipes/c.json5", &recipe("bucket", "")),
+        ]);
+        let says = |ids: &[&str], burns: bool| -> Vec<String> {
+            let ways: Vec<Vec<&Recipe>> = (ids.iter())
+                .map(|id| vec![content.recipe(id).unwrap()])
+                .collect();
+            let theme = UiTheme::default();
+            let mut world = World::new();
+            let list = (world.commands().spawn_empty())
+                .with_children(|list| makes_row(list, &theme, &content, &ways, burns))
+                .id();
+            world.flush();
+            let children = |of: Entity| world.get::<Children>(of).unwrap().to_vec();
+            let line = children(children(list)[0])[1];
+            (children(line).into_iter())
+                .filter_map(|child| world.get::<Text>(child).map(|text| text.0.clone()))
+                .collect()
+        };
+        assert_eq!(says(&["test:b"], true), ["from", "2", "with hot fuel"]);
+        assert_eq!(says(&["test:b"], false), ["from", "2"], "it burns nothing");
+        assert_eq!(
+            says(&["test:b", "test:a"], true),
+            ["from", "2", "with hot fuel", "or", "2"]
+        );
+        assert_eq!(
+            says(&["test:a", "test:b", "test:c"], true),
+            ["from", "2", "or", "2", "with hot fuel", "or 1 more"]
+        );
+    }
+
+    /// The list scrolls once for each thing the machine starts on, and not
+    /// again for the next of the same, unless it's been idle.
+    #[test]
+    fn it_scrolls_as_the_machine_starts_on_something() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(200),
+            ))
+            .add_systems(Update, scroll_to_the_running);
+        let world = app.world_mut();
+        let machine = world.spawn(RecipeProgress::default()).id();
+        world.spawn(MachineScreen {
+            machine,
+            pos: IVec3::ZERO,
+            state: defaria_core::content::block("stone"),
+        });
+        let list = world.spawn_empty().id();
+        let [a, b] = ["a", "b"].map(|id| {
+            let row = MakesRow {
+                ways: vec![vec![id.to_owned()]],
+                enough: 0,
+            };
+            world.spawn((row, ChildOf(list))).id()
+        });
+        let mut runs = |recipe: Option<&str>, frames: u32| {
+            let mut progress = app.world_mut().get_mut::<RecipeProgress>(machine).unwrap();
+            progress.recipe = recipe.map(str::to_owned);
+            for _ in 0..frames {
+                app.update();
+            }
+            let shown = app.world_mut().entity_mut(list).take::<ShowChild>();
+            shown.map(|show| show.0)
+        };
+        assert_eq!(runs(None, 1), None);
+        assert_eq!(runs(Some("a"), 1), Some(a));
+        assert_eq!(runs(Some("a"), 1), None, "the player's to scroll");
+        assert_eq!(runs(None, 2), None);
+        assert_eq!(runs(Some("a"), 1), None, "the next of the same");
+        assert_eq!(runs(Some("b"), 1), Some(b));
+        assert_eq!(runs(None, 10), None);
+        assert_eq!(runs(Some("b"), 1), Some(b), "after being idle");
     }
 
     /// Putting in what it takes takes only what's needed of each stack, and

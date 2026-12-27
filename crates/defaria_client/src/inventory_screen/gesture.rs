@@ -5,8 +5,9 @@
 //! items into the catalog throws them away):
 //!
 //! - **Left click** an entry moves one to the other list; **Shift** moves
-//!   them all (from the catalog, [`CATALOG_BATCH`]); **right click** moves
-//!   half (from the catalog, [`CATALOG_HALF`]).
+//!   them all (from the catalog, [`catalog_stack`]); **right click** moves
+//!   half (from the catalog, [`CATALOG_HALF`]). The catalog gives a unique
+//!   item, such as a pickaxe, one at a time ([`catalog_stack`]).
 //! - **Dragging** an entry onto the other list moves them all (half with
 //!   the right button).
 //! - **Dragging** an entry onto a hotbar slot puts its item there, as do the
@@ -46,17 +47,18 @@ use crate::{
     ui::{ItemIcon, PointerTravel, UiPointer, UiTheme, typing},
 };
 use defaria_core::{
-    content::ItemState,
+    content::{Content, ItemState},
     hotbar::Hotbar,
-    inventory::{Inventory, ItemStack, transfer::half},
+    inventory::{
+        Inventory, ItemStack,
+        transfer::{catalog_stack, half},
+    },
     machine::Slots,
     net::{Bind, ClientMessage, Transfer},
     player::LocalPlayer,
     settings::{Action, Binding},
 };
 
-/// How many a shift-click takes from the catalog.
-pub const CATALOG_BATCH: u32 = 100;
 /// How many a right click takes from the catalog.
 pub const CATALOG_HALF: u32 = 10;
 
@@ -125,12 +127,15 @@ fn move_items(
 }
 
 /// How many a click or drag moves of `entry`.
-fn amount(entry: &ListEntry, button: PointerButton, all: bool) -> u32 {
-    match (button, all, entry.source == ListSource::Catalog) {
-        (PointerButton::Secondary, _, true) => CATALOG_HALF,
-        (_, true, true) => CATALOG_BATCH,
-        (_, _, true) => 1,
-        _ => amount_of(entry.stack.count, button, all),
+fn amount(content: &Content, entry: &ListEntry, button: PointerButton, all: bool) -> u32 {
+    if entry.source != ListSource::Catalog {
+        return amount_of(entry.stack.count, button, all);
+    }
+    let stack = catalog_stack(content, entry.stack.item);
+    match (button, all) {
+        (PointerButton::Secondary, _) => stack.min(CATALOG_HALF),
+        (_, true) => stack,
+        _ => 1,
     }
 }
 
@@ -158,6 +163,7 @@ fn click_entry(
     click: On<PointerClick>,
     keys: Res<ButtonInput<KeyCode>>,
     clicks: EntryClicks,
+    content: Res<Content>,
     parents: Query<&ChildOf>,
     lists: Query<&ItemList>,
     mut to_server: MessageWriter<ToServer>,
@@ -169,7 +175,7 @@ fn click_entry(
         return;
     };
     let shift = crate::machine_screen::shift(&keys);
-    let count = amount(entry, click.button, shift);
+    let count = amount(&content, entry, click.button, shift);
     move_items(&mut to_server, entry.source, to, &entry.stack, count);
 }
 
@@ -227,6 +233,7 @@ enum Target {
 /// A slot, list or panel may have children under the pointer.
 fn drop_on(
     drop: On<PointerDragDrop>,
+    content: Res<Content>,
     slots: Query<&HotbarSlot>,
     lists: Query<&ItemList>,
     panels: Query<(), With<MachinePanel>>,
@@ -276,7 +283,8 @@ fn drop_on(
         (Source::Entry(entry), Target::List(list)) => {
             drag.taken = true;
             if list != entry.source {
-                let count = amount(entry, drag.button, drag.button == PointerButton::Primary);
+                let all = drag.button == PointerButton::Primary;
+                let count = amount(&content, entry, drag.button, all);
                 move_items(&mut to_server, entry.source, list, &entry.stack, count);
             }
         }
@@ -369,7 +377,8 @@ fn end_drag(
             })
         });
         if !over_panel {
-            let count = amount(entry, drag.button, drag.button == PointerButton::Primary);
+            let all = drag.button == PointerButton::Primary;
+            let count = amount_of(entry.stack.count, drag.button, all);
             to_server.write(ToServer(ClientMessage::Drop(ItemStack {
                 count,
                 ..entry.stack.clone()

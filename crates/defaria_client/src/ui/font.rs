@@ -33,6 +33,12 @@ impl Plugin for FontPlugin {
 }
 
 impl UiTheme {
+    /// How tall `count` lines of body text are, in whole pixels.
+    pub fn lines(&self, count: u32) -> f32 {
+        // Bevy's own line height, of the font's size.
+        (count as f32 * 1.2 * self.font_size).ceil()
+    }
+
     /// Body text, at [`UiTheme::font_size`], unsmoothed.
     pub fn text_font(&self) -> TextFont {
         TextFont {

@@ -3,6 +3,10 @@
 //! whether the player has enough, and buttons to make one, five or all
 //! they can.
 //!
+//! When the player knows other recipes for the same item, a button for each
+//! picks it, named by what sets it apart ([`WayButton`]): there's one torch,
+//! made with leaves or with charcoal. Those that can't be made now are dim.
+//!
 //! It's the same height whatever's picked, so nothing around it moves; a
 //! recipe that takes more than fits scrolls. The pick is remembered while
 //! the screen is closed ([`PickedRecipe`]).
@@ -12,14 +16,21 @@ use std::collections::BTreeMap;
 use bevy::{prelude::*, ui::InteractionDisabled, ui_widgets::Activate};
 
 use super::{
-    crafting::{CRAFT_BATCH, KnownByServer, UNIQUE_BATCH, made_text, most, seconds, unique_output},
+    crafting::{
+        CRAFT_BATCH, KnownByServer, UNIQUE_BATCH, can_make, hand_ways, made_text, most, seconds,
+        unique_output,
+    },
     list::ListSystems,
     screen::format_weight,
 };
 use crate::{
+    frame::dim_label,
     net::ToServer,
     session::GameState,
-    ui::{ItemIcon, Prominent, UiTheme, button, screen::CloseScreens, scroll_panel},
+    ui::{
+        Faded, ItemIcon, Prominent, UiTheme, button, screen::CloseScreens, scroll_panel,
+        set_prominent,
+    },
 };
 use defaria_core::{
     content::{Content, ItemState, Recipe, RecipeInput},
@@ -37,16 +48,23 @@ impl Plugin for RecipeDetailsPlugin {
         app.init_resource::<PickedRecipe>()
             .register_type::<RecipeDetails>()
             .register_type::<MakeButton>()
+            .register_type::<WayButton>()
             .add_observer(make)
+            .add_observer(pick_way)
             .add_systems(OnEnter(GameState::Playing), forget_pick)
             // After the screen spawns, so it opens showing the pick.
-            .add_systems(Update, show_details.after(ListSystems).after(CloseScreens));
+            .add_systems(
+                Update,
+                (show_details, (show_ways, mark_way).chain())
+                    .after(ListSystems)
+                    .after(CloseScreens),
+            );
     }
 }
 
 /// How tall the details are: a heading, three things it takes and the
-/// buttons.
-const HEIGHT: f32 = 184.0;
+/// buttons, or two things and the ways to make it.
+const HEIGHT: f32 = 194.0;
 /// Between one of the things it takes and the next.
 const ROW_GAP: f32 = 2.0;
 /// The icon of one of them.
@@ -65,6 +83,16 @@ pub struct RecipeDetails;
 /// shows now (`None` within for nothing picked).
 #[derive(Component, Debug, Clone, Default, PartialEq)]
 struct DetailsBody(Option<Option<Details>>);
+
+/// The row of the ways to make what's picked, gone while there's one, and
+/// those it has now: each recipe's id, and what it's called.
+#[derive(Component, Debug, Clone, Default, PartialEq)]
+struct WayRow(Vec<(String, String)>);
+
+/// A button that picks another recipe for what's picked, by its id.
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq)]
+#[reflect(Component)]
+pub struct WayButton(pub String);
 
 /// The row of buttons, hidden while nothing's picked.
 #[derive(Component, Debug, Clone, Copy)]
@@ -285,6 +313,21 @@ pub fn recipe_details(panel: &mut ChildSpawnerCommands, theme: &UiTheme) {
                     flex_basis: px(0),
                     min_height: px(0),
                     ..column()
+                },
+            ));
+            details.spawn((
+                WayRow::default(),
+                Node {
+                    display: Display::None,
+                    column_gap: px(8),
+                    // More than fit go on another line, which what it takes
+                    // scrolls to leave room for.
+                    flex_wrap: FlexWrap::Wrap,
+                    row_gap: px(4),
+                    align_items: AlignItems::Center,
+                    flex_shrink: 0.0,
+                    margin: beside_scrollbar(theme),
+                    ..default()
                 },
             ));
             details
@@ -514,6 +557,147 @@ fn show_details(
     }
 }
 
+/// What each of several recipes for the same item is called: something
+/// only it takes, or else all it takes that they don't all; then, if that
+/// doesn't tell it from the others, how many it gives, or its number.
+pub fn way_names(content: &Content, ways: &[&Recipe]) -> Vec<String> {
+    let taken: Vec<Vec<&Vec<ItemState>>> = (ways.iter())
+        .map(|way| {
+            (way.inputs.iter())
+                .filter_map(|input| match input {
+                    RecipeInput::Item { items, .. } => Some(items),
+                    RecipeInput::Fluid { .. } | RecipeInput::Energy(_) => None,
+                })
+                .collect()
+        })
+        .collect();
+    let takers = |items: &Vec<ItemState>| taken.iter().filter(|way| way.contains(&items)).count();
+    let by_what_it_takes: Vec<String> = (taken.iter())
+        .map(|way| {
+            let own = way.iter().find(|items| takers(items) == 1);
+            let own = own.map(|items| input_name(content, items));
+            own.unwrap_or_else(|| {
+                let some = way.iter().filter(|items| takers(items) < ways.len());
+                let names: Vec<String> = some.map(|items| input_name(content, items)).collect();
+                names.join(" and ")
+            })
+        })
+        .collect();
+    let given = |way: &Recipe| way.item_outputs().next().map(|output| output.max);
+    (ways.iter().zip(&by_what_it_takes).enumerate())
+        .map(|(n, (way, name))| {
+            if !name.is_empty()
+                && by_what_it_takes
+                    .iter()
+                    .filter(|other| *other == name)
+                    .count()
+                    == 1
+            {
+                return name.clone();
+            }
+            let alike = ways.iter().filter(|other| given(other) == given(way));
+            match given(way) {
+                Some(count) if alike.count() == 1 => format!("{count} at once"),
+                _ => format!("Way {}", n + 1),
+            }
+        })
+        .collect()
+}
+
+/// Keeps the ways to make what's picked in step: the buttons are spawned
+/// again only when there are others, so one held down still clicks.
+fn show_ways(
+    mut commands: Commands,
+    theme: Res<UiTheme>,
+    content: Res<Content>,
+    known: Res<KnownByServer>,
+    picked: Res<PickedRecipe>,
+    player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
+    mut rows: Query<(Entity, &mut WayRow, &mut Node)>,
+    buttons: Query<(Entity, &WayButton, Has<Faded>)>,
+) {
+    let Some(inventory) = player else {
+        return;
+    };
+    let changed =
+        picked.is_changed() || inventory.is_changed() || known.is_changed() || content.is_changed();
+    for (entity, mut row, mut node) in &mut rows {
+        if !(changed || row.is_added()) {
+            continue;
+        }
+        let recipe = (picked.0.as_ref())
+            .filter(|id| known.known().allows(id))
+            .and_then(|id| content.recipe(id));
+        let ways = recipe.map_or_else(Vec::new, |recipe| {
+            hand_ways(&content, &inventory, recipe, known.known())
+        });
+        let wanted: Vec<(String, String)> = if ways.len() > 1 {
+            let names = way_names(&content, &ways);
+            let ids = ways.iter().map(|way| way.id.clone());
+            ids.zip(names).collect()
+        } else {
+            Vec::new()
+        };
+        // Those that can't be made now are dim.
+        let faded = |id: &str| {
+            (content.recipe(id))
+                .is_some_and(|way| !can_make(&content, &inventory, way, known.known()))
+        };
+        if row.0 == wanted {
+            for (button, WayButton(id), was) in &buttons {
+                match (faded(id), was) {
+                    (true, false) => {
+                        commands.entity(button).insert(Faded);
+                    }
+                    (false, true) => {
+                        commands.entity(button).remove::<Faded>();
+                    }
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        node.display = if wanted.is_empty() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        commands
+            .entity(entity)
+            .despawn_related::<Children>()
+            .with_children(|row| {
+                if !wanted.is_empty() {
+                    row.spawn(dim_label(&theme, "Ways to make it:"));
+                }
+                for (id, name) in &wanted {
+                    let mut way = row.spawn((WayButton(id.clone()), button(&theme, name.clone())));
+                    if faded(id) {
+                        way.insert(Faded);
+                    }
+                }
+            });
+        row.0 = wanted;
+    }
+}
+
+/// Fills the button of the way that's picked.
+fn mark_way(
+    mut commands: Commands,
+    picked: Res<PickedRecipe>,
+    buttons: Query<(Entity, &WayButton, Has<Prominent>)>,
+) {
+    for (button, WayButton(id), prominent) in &buttons {
+        let on = picked.0.as_ref() == Some(id);
+        set_prominent(&mut commands, button, on, prominent);
+    }
+}
+
+fn pick_way(pressed: On<Activate>, buttons: Query<&WayButton>, mut picked: ResMut<PickedRecipe>) {
+    if let Ok(WayButton(id)) = buttons.get(pressed.entity) {
+        picked.set_if_neq(PickedRecipe(Some(id.clone())));
+    }
+}
+
 /// A button asks the server for the picked recipe.
 fn make(
     pressed: On<Activate>,
@@ -587,6 +771,52 @@ mod tests {
             ]
         );
         assert_eq!(cant.can_make(), "can't make it yet");
+    }
+
+    /// Three ways that share what they take in pairs are still told apart.
+    #[test]
+    fn three_ways_have_three_names() {
+        let recipe = |a: &str, b: &str| {
+            format!(
+                r#"{{ tags: "hand", inputs: [{{ item: "fixture:{a}" }}, {{ item: "fixture:{b}" }}],
+                      outputs: [{{ item: "fixture:bucket" }}], time: 1 }}"#
+            )
+        };
+        let (a, b, c) = (
+            recipe("glass", "stone"),
+            recipe("glass", "lamp"),
+            recipe("stone", "lamp"),
+        );
+        let content = defaria_core::testing::test_content(&[
+            ("recipes/a.json5", &a),
+            ("recipes/b.json5", &b),
+            ("recipes/c.json5", &c),
+        ]);
+        let ways = ["test:a", "test:b", "test:c"].map(|id| content.recipe(id).unwrap());
+        let names = way_names(&content, &ways);
+        assert_eq!(
+            names,
+            [
+                "Glass and Stone or similar",
+                "Glass and Lamp",
+                "Stone or similar and Lamp"
+            ]
+        );
+    }
+
+    /// Ways that take the same are told apart by how many they give, or
+    /// numbered.
+    #[test]
+    fn ways_that_take_the_same_are_still_told_apart() {
+        let content = fixture();
+        let recipe = |id| content.recipe(id).unwrap();
+        let saw = recipe("fixture:planks[wood=fixture:oak]");
+        let split = recipe("fixture:split_planks[wood=fixture:oak]");
+        assert_eq!(
+            way_names(content, &[saw, split]),
+            ["4 at once", "6 at once"]
+        );
+        assert_eq!(way_names(content, &[saw, saw]), ["Way 1", "Way 2"]);
     }
 
     /// Two inputs of the same thing are one, so that having enough for

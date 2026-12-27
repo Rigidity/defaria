@@ -22,6 +22,7 @@ impl Plugin for ButtonPlugin {
         app.register_type::<UiButton>()
             .register_type::<Prominent>()
             .register_type::<Plain>()
+            .register_type::<Faded>()
             .add_systems(PostUpdate, style_buttons.in_set(UiWidgetSystems));
     }
 }
@@ -38,6 +39,25 @@ pub struct UiButton;
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct Prominent;
+
+/// On a [`UiButton`]: its words dim, as what it's for isn't to be had now,
+/// though it may still be pressed.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct Faded;
+
+/// Makes `button` [`Prominent`] or not, if it isn't already (`prominent`).
+pub fn set_prominent(commands: &mut Commands, button: Entity, on: bool, prominent: bool) {
+    match (on, prominent) {
+        (true, false) => {
+            commands.entity(button).insert(Prominent);
+        }
+        (false, true) => {
+            commands.entity(button).remove::<Prominent>();
+        }
+        _ => {}
+    }
+}
 
 /// On a [`UiButton`]: only its words, in the picked colour while the
 /// pointer's on it. For a menu that's a list of them ([`plain_button`]).
@@ -149,6 +169,7 @@ fn style_buttons(
             Has<InteractionDisabled>,
             Has<Prominent>,
             Has<Plain>,
+            Has<Faded>,
             &mut BackgroundColor,
             &mut BorderColor,
             &Children,
@@ -157,15 +178,25 @@ fn style_buttons(
     >,
     mut labels: Query<&mut TextColor>,
 ) {
-    for (hovered, pressed, disabled, prominent, plain, mut background, mut border, children) in
-        &mut buttons
+    for (
+        hovered,
+        pressed,
+        disabled,
+        prominent,
+        plain,
+        faded,
+        mut background,
+        mut border,
+        children,
+    ) in &mut buttons
     {
         let (fill, edge, text) = if plain && !disabled {
             plain_colors(&theme, hovered.get(), pressed)
         } else if prominent && !disabled {
             prominent_colors(&theme, hovered.get(), pressed)
         } else {
-            button_colors(&theme, hovered.get(), pressed, disabled)
+            let (fill, edge, text) = button_colors(&theme, hovered.get(), pressed, disabled);
+            (fill, edge, if faded { theme.text_dim } else { text })
         };
         background.set_if_neq(BackgroundColor(fill));
         border.set_if_neq(BorderColor::all(edge));

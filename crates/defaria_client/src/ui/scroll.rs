@@ -6,6 +6,8 @@
 //! the scrolled node, and can be dragged; it's hidden (keeping its space)
 //! while everything fits. Only vertical scrolling for now.
 //!
+//! [`ShowChild`] scrolls one to something in it.
+//!
 //! The wheel arrives as picking's `PointerScroll`, bubbling up from the
 //! node under the pointer to the [`Scrollable`] holding it. It isn't
 //! Bevy's `ScrollArea`, which scrolls every list by the same fixed 100
@@ -27,11 +29,12 @@ pub struct ScrollPlugin;
 impl Plugin for ScrollPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Scrollable>()
+            .register_type::<ShowChild>()
             .add_observer(scroll_with_wheel)
             .add_systems(
                 PostUpdate,
                 (
-                    keep_scroll_in_range,
+                    (show_child, keep_scroll_in_range).chain(),
                     // Before visibility is passed down, so a bar shows or
                     // hides on the frame its list changes size.
                     hide_idle_scrollbars.before(VisibilitySystems::VisibilityPropagate),
@@ -48,6 +51,43 @@ impl Plugin for ScrollPlugin {
 pub struct Scrollable {
     /// How far one notch of the wheel scrolls, in logical pixels.
     pub line: f32,
+}
+
+/// On a [`Scrollable`]: scrolls it, once, just as far as brings this child
+/// of its into view, as laid out this frame.
+///
+/// Bevy's `ScrollIntoView` acts only on a `ScrollArea`, which these aren't,
+/// and by the last frame's layout, which a child just spawned isn't in.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+#[reflect(Component)]
+pub struct ShowChild(pub Entity);
+
+/// After the layout, which says where the child is.
+fn show_child(
+    mut commands: Commands,
+    mut lists: Query<(
+        Entity,
+        &ShowChild,
+        &mut ScrollPosition,
+        &ComputedNode,
+        &UiGlobalTransform,
+    )>,
+    nodes: Query<(&ComputedNode, &UiGlobalTransform), Without<ShowChild>>,
+) {
+    for (entity, show, mut position, list, at) in &mut lists {
+        commands.entity(entity).remove::<ShowChild>();
+        let Ok((child, child_at)) = nodes.get(show.0) else {
+            continue;
+        };
+        let down = child_at.translation.y - at.translation.y;
+        // How far past the bottom of the view it goes, and past the top.
+        let below = (down + child.size.y / 2.0) - list.size.y / 2.0;
+        let above = (child.size.y / 2.0 - down) - list.size.y / 2.0;
+        let by = if above > 0.0 { -above } else { below.max(0.0) };
+        if by != 0.0 {
+            position.y += by * list.inverse_scale_factor;
+        }
+    }
 }
 
 /// A scrollable node laid out as `node`, with a scrollbar beside it (as
@@ -211,6 +251,7 @@ mod tests {
                     inverse_scale_factor: 0.5,
                     ..default()
                 },
+                UiGlobalTransform::default(),
             ))
             .id();
         (app, list)
@@ -278,6 +319,30 @@ mod tests {
             .id();
         turn(&mut app, bar, MouseScrollUnit::Line, -1.0);
         assert_eq!(scrolled(&app, list), 20.0);
+    }
+
+    /// It scrolls just as far as a child it's to show is past either end,
+    /// once.
+    #[test]
+    fn it_scrolls_to_a_child() {
+        let (mut app, list) = app();
+        // Its middle this far below the list's, in physical pixels.
+        let mut show = |below: f32| {
+            let node = ComputedNode {
+                size: Vec2::new(100.0, 20.0),
+                ..default()
+            };
+            let at = UiGlobalTransform::from_xy(0.0, below);
+            let child = app.world_mut().spawn((node, at, ChildOf(list))).id();
+            app.world_mut().entity_mut(list).insert(ShowChild(child));
+            app.update();
+            assert!(app.world().get::<ShowChild>(list).is_none());
+            scrolled(&app, list)
+        };
+        assert_eq!(show(30.0), 0.0, "in view");
+        assert_eq!(show(100.0), 30.0, "60 physical pixels below");
+        assert_eq!(show(0.0), 30.0);
+        assert_eq!(show(-60.0), 20.0, "20 above");
     }
 
     /// When the content shrinks, the position comes back in range.

@@ -31,6 +31,8 @@ pub struct UiTheme {
     pub ring: f32,
     /// How wide the moon on a selected slot is, its dark edge included.
     pub moon: f32,
+    /// How tall the badges on a slot are that say its count and its key.
+    pub badge: f32,
     /// Inside a button, left and right; half that above and below.
     pub button_padding: f32,
     /// Inside a text field.
@@ -131,6 +133,7 @@ impl UiTheme {
             row_radius: 14.0,
             ring: 3.0,
             moon: 14.0,
+            badge: 18.0,
             button_padding: 12.0,
             field_padding: 6.0,
             scrollbar_width: 6.0,

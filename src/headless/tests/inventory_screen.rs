@@ -21,13 +21,16 @@ use bevy::{
 use defaria_client::{
     hotbar_ui::HotbarSlot,
     inventory_screen::{
-        gesture::{CATALOG_BATCH, CATALOG_HALF},
+        gesture::CATALOG_HALF,
         list::{ListEntry, sorted_entries},
     },
+    net::ToServer,
 };
 use defaria_core::{
     content::ItemState,
     hotbar::{ActiveSlot, Hotbar},
+    inventory::{ItemStack, transfer::CATALOG_BATCH},
+    net::{ClientMessage, Transfer},
     player::Player,
     settings::SortItems,
     testing::KIT_COUNT as STARTING_COUNT,
@@ -259,6 +262,40 @@ fn clicks_move_items_in_and_out() {
     assert_eq!(inventory(&mut app).count(sand), 0);
     // Out of sand: its hotbar slot stays, at 0.
     assert_eq!(hotbar(&mut app).0[3], Some(sand));
+}
+
+/// The catalog gives a unique item one at a time, however it's asked for:
+/// each is an entry of its own.
+#[test]
+fn the_catalog_gives_one_of_a_unique_item() {
+    let mut app = open_inventory();
+    let wrench = item(&app, "fixture:wrench");
+    let have = |app: &mut App| inventory(app).count(wrench);
+    let start = have(&mut app);
+    let search = format!(
+        "{}\ntype wrench\nwait 3",
+        click("MouseLeft", search_boxes(&mut app)[1])
+    );
+    run_more(&mut app, &search);
+    let (at, to) = (catalog_at(&mut app, wrench), my_list_at(&mut app));
+    run_more(&mut app, "press ShiftLeft\nwait 1");
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "release ShiftLeft\nwait 1");
+    assert_eq!(have(&mut app), start + 1, "Shift");
+    run_more(&mut app, &click("MouseRight", at));
+    assert_eq!(have(&mut app), start + 2, "right click");
+    run_more(&mut app, &drag("MouseLeft", at, to));
+    assert_eq!(have(&mut app), start + 3, "a drag");
+    // The server holds a client that asks for more to it.
+    let asked = Transfer::Catalog {
+        kind: ItemStack::one(wrench),
+        count: u32::MAX,
+        to_player: true,
+    };
+    app.world_mut()
+        .write_message(ToServer(ClientMessage::Transfer(asked)));
+    run_more(&mut app, "wait 3");
+    assert_eq!(have(&mut app), start + 4, "asking for them all");
 }
 
 /// Dragging: catalog items onto the inventory list (a batch) and onto a
