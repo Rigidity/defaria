@@ -6,7 +6,7 @@ use crate::{
     fly_camera::{FlyCamera, place_the_camera},
     hand::Hand,
     hotbar_ui::HotbarRoot,
-    net::{ChunkReceived, ChunksOfVisit, FromServer, ToServer},
+    net::{ChunkReceived, FromServer, PlanetVisit, ToServer},
     pause::{AllowsPause, NotePaused, Paused},
     readouts::HudCorner,
     session::GameState,
@@ -26,6 +26,7 @@ pub(crate) fn plugin(app: &mut App) {
         Update,
         (lift.before(RemeshChunks), rise.after(NotePaused), validate).chain(),
     )
+    .add_systems(Last, finish_arrival)
     .add_systems(
         PostUpdate,
         (hide_hud, watch)
@@ -45,8 +46,8 @@ struct Lift {
     elapsed: f32,
     seconds: f32,
     visit: u32,
-    announced: Option<u32>,
     holding: bool,
+    arriving: bool,
     caption: Entity,
 }
 
@@ -72,12 +73,12 @@ fn lift(
     mut meshes: ResMut<Assets<Mesh>>,
     material: Res<BlockMaterial>,
     theme: Res<UiTheme>,
-    chunks: Res<ChunksOfVisit>,
+    visits: Res<PlanetVisit>,
 ) {
     // A final edit to an old chunk can arrive after the launch on
     // the other stream. Keep the hull out of that visit alone.
     if let Ok(flight) = flights.single()
-        && chunks.0 == Some(flight.visit.wrapping_sub(1))
+        && visits.chunks == Some(flight.visit.wrapping_sub(1))
         && !received.is_empty()
     {
         let changed: bevy::platform::collections::HashSet<_> =
@@ -107,7 +108,7 @@ fn lift(
         }
         // The bulk stream may already be on the new planet. Never
         // lift a copy out of the wrong terrain in that case, or on rejoin.
-        let control = control.filter(|_| chunks.0 == Some(visit.wrapping_sub(1)));
+        let control = control.filter(|_| visits.chunks == Some(visit.wrapping_sub(1)));
         let layout = control.map_or_else(Default::default, |pos| {
             find(&content, pos, |p| voxels.get(p))
         });
@@ -153,17 +154,7 @@ fn lift(
                     row_gap: px(12),
                     ..default()
                 },
-                children![(
-                    Text::new(format!("{title}   ·   {name}")),
-                    theme.title_font(),
-                    TextColor(theme.text),
-                    BackgroundColor(theme.panel),
-                    Node {
-                        padding: UiRect::axes(px(20), px(10)),
-                        border_radius: BorderRadius::MAX,
-                        ..default()
-                    }
-                )],
+                children![caption_text(&theme, format!("{title}   ·   {name}"))],
             ))
             .id();
         let center = (min + max + 1).as_vec3() / 2.;
@@ -186,8 +177,8 @@ fn lift(
                     elapsed: 0.,
                     seconds: seconds.max(0.01),
                     visit: *visit,
-                    announced: None,
                     holding: false,
+                    arriving: false,
                     caption,
                 },
                 Transform::default(),
@@ -211,6 +202,20 @@ fn lift(
             show_meshes(&mut commands, entity, built, None, &mut meshes, &material);
         }
     }
+}
+
+fn caption_text(theme: &UiTheme, title: String) -> impl Bundle {
+    (
+        Text::new(title),
+        theme.title_font(),
+        TextColor(theme.text),
+        BackgroundColor(theme.panel),
+        Node {
+            padding: UiRect::axes(px(20), px(10)),
+            border_radius: BorderRadius::MAX,
+            ..default()
+        },
+    )
 }
 
 // Only shorten the camera shot. A roof never stops travel. Inspect
@@ -317,59 +322,64 @@ fn an_overhang_only_shortens_the_shot() {
 fn rise(
     mut commands: Commands,
     mut messages: MessageReader<FromServer>,
-    chunks: Res<ChunksOfVisit>,
+    visits: Res<PlanetVisit>,
     time: Res<Time>,
     paused: Res<Paused>,
     mut captions: Query<&mut Visibility, With<AllowsPause>>,
     mut statuses: Query<&mut Text, With<Status>>,
-
     theme: Res<UiTheme>,
     mut flights: Query<(Entity, &mut Lift, &mut Transform)>,
 ) {
     for (entity, mut lift, mut pose) in &mut flights {
         for FromServer(message) in messages.read() {
-            match message {
-                ServerMessage::Planet { visit, .. } => lift.announced = Some(*visit),
-                ServerMessage::LandingBlocked {
-                    visit,
-                    suggested,
-                    aim,
-                } if *visit == lift.visit => {
-                    let status = format!(
-                        "Landing blocked near {} {} {}. Waiting for room or a new site.",
-                        aim.x, aim.y, aim.z
-                    );
-                    if lift.holding {
-                        for mut text in &mut statuses {
-                            text.0 = status.clone();
-                        }
-                        continue;
+            if let ServerMessage::LandingBlocked {
+                visit,
+                suggested,
+                aim,
+            } = message
+                && *visit == lift.visit
+                && !lift.arriving
+            {
+                let status = format!(
+                    "Landing blocked near {} {} {}. Waiting for room or a new site.",
+                    aim.x, aim.y, aim.z
+                );
+                if lift.holding {
+                    for mut text in &mut statuses {
+                        text.0 = status.clone();
                     }
-                    lift.holding = true;
-                    commands.entity(lift.caption).with_children(|panel| {
-                        panel.spawn((
-                            Status,
-                            Text::new(status),
-                            theme.text_font(),
-                            TextColor(theme.text),
-                            BackgroundColor(theme.panel),
-                        ));
-                        panel.spawn((
-                            Alternative(*suggested),
-                            text_field(&theme, 300., "X Y Z or leave blank for default", 32),
-                        ));
-                        panel
-                            .spawn((Retry, button(&theme, "Try this site")))
-                            .observe(retry);
-                    });
+                    continue;
                 }
-                _ => {}
+                lift.holding = true;
+                commands.entity(lift.caption).with_children(|panel| {
+                    panel.spawn((
+                        Status,
+                        Text::new(status),
+                        theme.text_font(),
+                        TextColor(theme.text),
+                        BackgroundColor(theme.panel),
+                    ));
+                    panel.spawn((
+                        Alternative(*suggested),
+                        text_field(&theme, 300., "X Y Z or leave blank for default", 32),
+                    ));
+                    panel
+                        .spawn((Retry, button(&theme, "Try this site")))
+                        .observe(retry);
+                });
             }
         }
-        if lift.arrived(chunks.0) {
-            commands.entity(lift.caption).despawn();
-            commands.entity(entity).despawn();
-            continue;
+        // The destination can take longer to load than the flight.
+        // Never draw the departing hull or aim at its old coordinates
+        // against the next planet's terrain, even when chunks lead.
+        if !lift.arriving && lift.reached(visits.chunks) {
+            lift.arriving = true;
+            lift.offset = Vec3::ZERO;
+            commands.entity(entity).despawn_children();
+            commands
+                .entity(lift.caption)
+                .despawn_children()
+                .with_child(caption_text(&theme, "Arriving…".into()));
         }
         if let Ok(mut caption) = captions.get_mut(lift.caption) {
             caption.set_if_neq(if paused.0 {
@@ -430,10 +440,28 @@ fn watch(
 }
 
 impl Lift {
-    fn arrived(&self, chunks: Option<u32>) -> bool {
-        self.announced.is_some_and(|visit| {
-            Some(visit) == chunks && visit.wrapping_sub(self.visit) < (1 << 31)
-        })
+    // Another transfer can supersede the flight during loading.
+    fn reached(&self, visit: Option<u32>) -> bool {
+        visit.is_some_and(|v| v.wrapping_sub(self.visit) < (1 << 31))
+    }
+}
+
+// Meshing can still unsettle the view in PostUpdate. Keep the screen
+// (and input lock) until the destination is ready around the passenger.
+fn finish_arrival(
+    mut commands: Commands,
+    visits: Res<PlanetVisit>,
+    status: Res<StreamingStatus>,
+    flights: Query<(Entity, &Lift)>,
+) {
+    if visits.changing() || !status.settled {
+        return;
+    }
+    for (entity, lift) in &flights {
+        if lift.reached(visits.planet) {
+            commands.entity(lift.caption).despawn();
+            commands.entity(entity).despawn();
+        }
     }
 }
 
@@ -477,28 +505,79 @@ fn retry(
 
 #[test]
 fn the_next_visit_needs_both_streams_even_on_rejoin() {
-    for visit in [0u32, 1, u32::MAX] {
-        let mut lift = Lift {
-            visit,
-            announced: None,
-            removed: vec![],
-            caption: Entity::PLACEHOLDER,
-            elapsed: 0.,
-            seconds: 1.,
-            offset: Vec3::ZERO,
-            rise: 0.,
-            eye_limit: 0.,
-            center: Vec3::ZERO,
-            holding: false,
-        };
-        let old = Some(visit.wrapping_sub(1));
-        assert!(!lift.arrived(Some(visit)));
-        lift.announced = old;
-        assert!(!lift.arrived(old));
-        assert!(!lift.arrived(Some(visit)));
-        lift.announced = Some(visit);
-        assert!(!lift.arrived(old));
-        assert!(!lift.arrived(None));
-        assert!(lift.arrived(Some(visit)));
+    let (mut app, mut server) = crate::net::tests::client();
+    app.init_resource::<Paused>()
+        .init_resource::<UiTheme>()
+        .add_systems(Update, rise)
+        .add_systems(Last, finish_arrival);
+
+    let planet = |visit| ServerMessage::Planet {
+        id: "fixture:rocks".into(),
+        visit,
+    };
+    let chunks = |visit| ServerMessage::ChunksOf { visit };
+    let ready = || ServerMessage::Settled(Some(IVec3::ZERO));
+    // A reconnect starts at visit zero. Repeat the same planet and
+    // coordinates, so neither identifies the destination by itself.
+    for visit in 0..4 {
+        let caption = app.world_mut().spawn(Visibility::default()).id();
+        let flight = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                Lift {
+                    visit,
+                    removed: vec![],
+                    caption,
+                    elapsed: 0.,
+                    seconds: 1.,
+                    offset: Vec3::X,
+                    rise: 0.,
+                    eye_limit: 0.,
+                    center: Vec3::ZERO,
+                    holding: false,
+                    arriving: false,
+                },
+            ))
+            .id();
+        let copy = app.world_mut().spawn(ChildOf(flight)).id();
+        app.update();
+        assert!(app.world().get_entity(copy).is_ok());
+        match visit {
+            0 => {
+                server.send(chunks(visit));
+                server.send(ready());
+                app.update();
+                assert!(app.world().get_entity(copy).is_err());
+                assert_eq!(app.world().get::<Lift>(flight).unwrap().offset, Vec3::ZERO);
+                server.send(planet(visit));
+            }
+            1 => {
+                server.send(planet(visit));
+                app.update();
+                assert!(app.world().get_entity(copy).is_ok());
+                server.send(chunks(visit));
+                app.update();
+                assert!(app.world().get_entity(copy).is_err());
+                server.send(ready());
+            }
+            2 => {
+                server.send(planet(visit));
+                server.send(chunks(visit));
+                server.send(ready());
+            }
+            _ => {
+                server.send(planet(visit));
+                server.send(chunks(visit));
+                app.update();
+                server.send(planet(visit + 1));
+                server.send(chunks(visit + 1));
+                server.send(ready());
+            }
+        }
+        assert!(app.world().get_entity(caption).is_ok());
+        app.update();
+        assert!(app.world().get_entity(caption).is_err());
+        assert!(app.world().get_entity(flight).is_err());
     }
 }

@@ -1,0 +1,18 @@
+// A stick lying on the ground, picked up by hand: a first tool's handle.
+// Each biome scatters its own wood's (`features/`). It gives the ordinary
+// stick, so it has no item of its own.
+{
+  name: "Loose {wood} Stick",
+  properties: { wood: { materials: "#wood", default: "oak" } },
+  model: "loose_stick",
+  textures: { all: { texture: "loose_stick", materials: { wood: "{wood}" } } },
+  item: false,
+  // Broken by hand in one hit, whatever the wood: it's only picked up.
+  hardness: 0.1,
+  weight: 0.1,
+  // It takes up no room: water fills its cell as it would air.
+  fluid_room: 1,
+  category: "natural",
+  support: { solid: true },
+  drops: [{ item: "stick", properties: { wood: "{wood}" } }],
+}

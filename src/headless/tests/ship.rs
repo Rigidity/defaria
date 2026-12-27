@@ -1332,11 +1332,12 @@ mod flight {
             player.position.floor().as_ivec3(),
             pos + IVec3::new(1, 2, 1)
         );
-        assert_eq!(
+        let visit = app.world().resource::<defaria_client::net::PlanetVisit>();
+        assert_eq!((visit.planet, visit.chunks), (Some(2), Some(2)));
+        assert!(
             app.world()
-                .resource::<defaria_client::net::ChunksOfVisit>()
-                .0,
-            Some(2)
+                .resource::<defaria_core::streaming::StreamingStatus>()
+                .settled
         );
     }
 

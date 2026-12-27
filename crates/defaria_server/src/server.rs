@@ -176,9 +176,6 @@ pub struct Connection {
     /// How many planets the client has been on before this one
     /// ([`ServerMessage::Planet`]).
     pub(crate) visit: u32,
-    /// The client's been told its chunks are of this planet
-    /// ([`ServerMessage::ChunksOf`]).
-    told_visit: bool,
     /// The player's gravestones as last sent ([`ServerMessage::Graves`]).
     pub(crate) graves: Option<Vec<IVec3>>,
     /// The player's been told that the world can't be saved, and not yet
@@ -235,7 +232,6 @@ impl Connection {
             state: None,
             hand: 0,
             visit: 0,
-            told_visit: false,
             graves: None,
             told_unsaved: false,
             machine: None,
@@ -738,6 +734,12 @@ fn send_chunks(
         let connection = &mut *connection;
         let center = loader_chunk(transform);
         let reach = loader.reach_with(&settings);
+        // Start this visit before even the first loading report. The
+        // chunks themselves may have to wait for the network.
+        if connection.center.is_none() {
+            let visit = connection.visit;
+            connection.send(ServerMessage::ChunksOf { visit });
+        }
         // Moved, or its reach changed (wider underground): the whole range
         // is worked out again.
         let moved = connection.center != Some(center) || connection.reach != Some(reach);
@@ -815,11 +817,6 @@ fn send_chunks(
             else {
                 continue;
             };
-            if !connection.told_visit {
-                connection.told_visit = true;
-                let visit = connection.visit;
-                send(connection, ServerMessage::ChunksOf { visit });
-            }
             connection.sent.insert(coord);
             connection.loaded_stale = true;
             fresh.insert(coord);
@@ -1632,6 +1629,14 @@ mod tests {
             sent.extend(client.receive());
         }
         assert!(chunks_in(&sent).is_empty(), "sent chunks while behind");
+        // Even when the chunks wait, the fog can already hear how much
+        // is loaded. It must know which visit that report belongs to.
+        let mut bulk = sent.iter().filter(|message| message.bulk());
+        assert!(matches!(
+            bulk.next(),
+            Some(ServerMessage::ChunksOf { visit: 0 })
+        ));
+        assert!(bulk.any(|message| matches!(message, ServerMessage::Loaded { .. })));
         // The rest goes meanwhile.
         assert!((sent.iter()).any(|message| matches!(message, ServerMessage::PlayerState(_))));
         assert!(!(sent.iter()).any(|message| matches!(message, ServerMessage::Settled(Some(_)))));

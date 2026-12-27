@@ -31,8 +31,11 @@ pub struct UiTheme {
     pub ring: f32,
     /// How wide the moon on a selected slot is, its dark edge included.
     pub moon: f32,
-    /// How tall the badges on a slot are that say its count and its key.
+    /// How tall a key's ring is, in a menu's title and hints.
     pub badge: f32,
+    /// How tall the badges on a slot are that say its count and its key:
+    /// small, so they leave its icon to see.
+    pub slot_badge: f32,
     /// Inside a button, left and right; half that above and below.
     pub button_padding: f32,
     /// Inside a text field.
@@ -43,10 +46,13 @@ pub struct UiTheme {
     /// The shortest a scrollbar's thumb gets, however long the content.
     pub scrollbar_min_thumb: f32,
     /// How tall text is: its capitals, in the UI's pixels, which are as
-    /// tall in any font ([`super::font`]). There are only these three, and
-    /// titles within a menu are the bold cut of the first. It's never
-    /// smaller on screen than `scale::LEAST_TEXT`.
+    /// tall in any font ([`super::font`]). There are only these four, and
+    /// titles within a menu are the bold cut of the first.
     pub text_height: f32,
+    /// The numbers on a slot's badges, a little smaller than text: the
+    /// smallest there is, so never smaller on screen than
+    /// `scale::LEAST_TEXT`.
+    pub badge_height: f32,
     /// A menu's title.
     pub title_height: f32,
     /// The game's name.
@@ -138,12 +144,14 @@ impl UiTheme {
             ring: 3.0,
             moon: 14.0,
             badge: 22.0,
+            slot_badge: 16.0,
             button_padding: 12.0,
             field_padding: 6.0,
             scrollbar_width: 6.0,
             scrollbar_gap: 4.0,
             scrollbar_min_thumb: 24.0,
             text_height: 11.25,
+            badge_height: 10.75,
             title_height: 18.0,
             name_height: 27.0,
 

@@ -1,0 +1,66 @@
+# The crafting list of the base game in survival, for telling its recipes
+# apart: with a little of everything, most can't be made, then with plenty of
+# stone and sticks, stone tools can be and iron ones can't. The hotbar has
+# counts of one to four digits, tools, items that have run out and an empty
+# slot, each with its key. At --size 2560x1440 the interface is twice as big,
+# so double the `cursor` places too.
+# Run: cargo headless scenarios/crafting-list.txt
+camera 30.5 47.62 33.5 -90 -12
+settle
+give ingot[metal=iron] 1
+give stone 1
+give stick 1
+give log 1
+give coal 1
+give torch 1
+give soil[soil=sand] 7
+give planks 40
+give pickaxe[head=iron] 1
+give pickaxe[head=stone] 1
+hotbar 1 pickaxe[head=stone]
+hotbar 2 pickaxe[head=iron]
+hotbar 3 torch
+hotbar 4 soil[soil=sand]
+hotbar 5 planks
+hotbar 6 soil[soil=dirt]
+hotbar 7 axe[head=stone]         # none of either: iron still isn't stone
+hotbar 8 axe[head=iron]
+wait 5
+hold MouseLeft 1                 # lock the cursor
+wait 1
+hold KeyC 1                      # survival
+hold Digit3 1
+wait 90
+screenshot target/scenarios/crafting-list/0-hotbar.png
+wait 1
+hold KeyE 1
+wait 10
+screenshot target/scenarios/crafting-list/1-little.png
+wait 1
+give stone 40
+give stick 12
+wait 10
+screenshot target/scenarios/crafting-list/2-stone.png
+wait 1
+cursor 655 192                   # the list's first
+wait 2
+hold MouseLeft 1
+wait 5
+hold MouseRight 1                # five of it
+wait 8
+screenshot target/scenarios/crafting-list/3-picked.png
+wait 1
+cursor 912 250                   # the tools, at the end
+wait 2
+scroll -40
+wait 10
+screenshot target/scenarios/crafting-list/4-end.png
+wait 1
+hold KeyE 1
+wait 3
+hold KeyC 1                      # creative, where there's no weight limit
+wait 5
+give soil[soil=dirt] 1234
+wait 60
+screenshot target/scenarios/crafting-list/5-counts.png
+wait 1

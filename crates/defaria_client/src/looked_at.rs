@@ -1,8 +1,9 @@
 //! What the player looks at, at the top of the screen: the block's icon
 //! and name, and for a machine, a wire, a pipe or a tube, a few lines on
 //! how it's doing: what's wrong first, then what it's working on, holds,
-//! gets of power or carries. Shown while no screen is open, unless the player's setting for
-//! it is off.
+//! gets of power or carries. A block that only some tool keeps, as an axe
+//! does leaves, says so in survival while that isn't in hand. Shown while
+//! no screen is open, unless the player's setting for it is off.
 //!
 //! The client names what's under its crosshair itself, at once. The rest
 //! only the server knows ([`LookedAt`], sent as it changes), so it follows
@@ -18,6 +19,7 @@ use crate::{
     machine_screen::{
         burning_text, format_energy, format_power, fraction, fuel_only, progress_text, working_text,
     },
+    mining_hint::tool_words,
     net::{FromServer, ReceiveSystems},
     notice::{self, HudTop, Notices, spawn_notices},
     readouts::eighth,
@@ -32,8 +34,9 @@ use crate::{
 use defaria_core::{
     block_edit::{aims_at_fluid, target_with},
     content::{BlockState, Content, ItemState},
-    game_mode::item_for_block,
-    hotbar::{ActiveSlot, Hotbar},
+    game_mode::{GameMode, item_for_block},
+    hotbar::{ActiveSlot, Hotbar, held_item},
+    inventory::Inventory,
     looked_at::{
         Doing, FluidLine, FluidState, ItemLine, ItemLineState, LineState, LookedAt, MachineDoing,
         MachinePower, PowerLine, PowerRole, Supply, has_more, power_role,
@@ -83,10 +86,10 @@ impl Plugin for LookedAtPlugin {
 pub struct LookedAtPanel {
     /// What it shows now, unless it's hidden.
     pub shows: Option<Panel>,
-    /// What that was worked out from: what's looked at, and what the
-    /// server said of it.
+    /// What that was worked out from: what's looked at, what the server
+    /// said of it, and the tool that keeps it, if it's not in hand.
     #[reflect(ignore)]
-    from: Option<(Seen, Option<LookedAt>)>,
+    from: Option<(Seen, Option<LookedAt>, Option<String>)>,
     /// How tall the notices above it were then.
     #[reflect(ignore)]
     notices: f32,
@@ -212,20 +215,44 @@ fn show(
     voxels: Voxels,
     mut said: ResMut<Said>,
     (targeted, replicas): (Res<TargetedItem>, Query<&Replica>),
-    player: Option<Single<(Eyes, Option<&Hotbar>, Option<&ActiveSlot>), With<LocalPlayer>>>,
+    player: Option<
+        Single<
+            (
+                Eyes,
+                Option<&Hotbar>,
+                Option<&ActiveSlot>,
+                Option<&GameMode>,
+                Option<&Inventory>,
+            ),
+            With<LocalPlayer>,
+        >,
+    >,
     screens: Query<(), With<UiScreen>>,
     panel: Single<(Entity, &mut LookedAtPanel)>,
     notices: Query<&ComputedNode, With<Notices>>,
 ) {
     let on = settings.is_none_or(|settings| settings.0.show_looked_at) && playing(screens);
+    let mut kept_with = None;
     let seen = player.filter(|_| on).and_then(|player| {
-        let (eyes, hotbar, active) = player.into_inner();
+        let (eyes, hotbar, active, mode, inventory) = player.into_inner();
         let item = targeted.0.and_then(|item| replicas.get(item).ok());
         if let Some(Kind::Item(item)) = item.map(|item| item.kind) {
             return Some(Seen::Item(item));
         }
         let held = hotbar.zip(active).and_then(|(h, active)| h.item(*active));
-        seen(&content, &voxels, &eyes.transform(), held)
+        let seen = seen(&content, &voxels, &eyes.transform(), held);
+        if let Some(Seen::Block(_, state)) = seen
+            && let Some(mode) = mode.filter(|mode| !mode.is_creative())
+        {
+            // A tool the player has run out of keeps nothing.
+            let held = (hotbar.zip(active))
+                .and_then(|(hotbar, active)| held_item(hotbar, *active, inventory, *mode));
+            kept_with = (content.kept_with(state, held)).map(|needs| {
+                let tool = held.and_then(|item| content.tool(item));
+                tool_words(&needs.kind, tool.is_some_and(|tool| tool.is(&needs.kind)))
+            });
+        }
+        seen
     });
     let (root, mut panel) = panel.into_inner();
 
@@ -243,7 +270,7 @@ fn show(
         return;
     }
 
-    let from = seen.map(|seen| (seen, of));
+    let from = seen.map(|seen| (seen, of, kept_with));
     let notices = (notices.iter())
         .map(|node| node.size().y * node.inverse_scale_factor())
         .sum();
@@ -254,8 +281,11 @@ fn show(
     {
         return;
     }
-    let shows = from.as_ref().map(|(seen, of)| {
+    let shows = from.as_ref().map(|(seen, of, kept_with)| {
         let mut shows = panel_for(&content, &theme, *seen, of.as_ref());
+        shows
+            .lines
+            .extend(kept_with.as_deref().map(|tool| kept_line(&theme, tool)));
         let fit = how_many_fit(&theme, &shows, tallest(notices));
         shows.lines.truncate(fit);
         shows
@@ -319,6 +349,12 @@ fn panel_for(content: &Content, theme: &UiTheme, seen: Seen, of: Option<&LookedA
             )
         },
     }
+}
+
+/// Says that breaking a block gives it only with this `tool`, in words
+/// ([`tool_words`]), which isn't in hand.
+fn kept_line(theme: &UiTheme, tool: &str) -> Line {
+    Line::Status(format!("Only kept with {tool}"), theme.text_dim)
 }
 
 /// A panel with no lines yet, of what has this `id`.
