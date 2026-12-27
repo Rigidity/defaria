@@ -136,6 +136,8 @@ const LIT_FROM_FRONT: vec3<u32> = vec3<u32>(2u, 31u, 1u);
 const FACE: vec3<u32> = vec3<u32>(3u, 0u, 16u);
 const HEIGHT: vec3<u32> = vec3<u32>(3u, 16u, 16u);
 const PIECES: vec3<u32> = vec3<u32>(3u, 16u, 12u);
+const AIR_LIGHT: vec3<u32> = vec3<u32>(3u, 28u, 3u);
+const BOTH_PLANES: vec3<u32> = vec3<u32>(3u, 31u, 1u);
 // A block's height in HEIGHT's steps.
 const HEIGHT_STEPS: f32 = 6144.0;
 // The places a fall's corner can be: across a voxel, and steps up one.
@@ -181,7 +183,8 @@ const FLOWS: u32 = 2u;
 // A face of distant land (a mesh whose voxels are bigger than a block).
 const FAR: u32 = 4u;
 // Where a connected face's pieces start in its flags: 3 bits a quarter.
-const PIECES_SHIFT: u32 = 3u;
+const PIECES_SHIFT: u32 = 4u;
+const VALLEY: u32 = 8u;
 // Distant land's water turns from translucent to opaque between these
 // many times the loaded land's reach (`lighting.sky.w`) from the camera:
 // its sea bed is too coarse to look like the real one through it (its
@@ -198,7 +201,7 @@ struct Vertex {
     @builtin(instance_index) instance_index: u32,
     @location(0) packed: vec4<u32>,
     // A fluid face's flow here, in its texture coordinates.
-    // On a block lit from above opaque fluid: height over it and 1.
+    // On a block lit from above opaque fluid: signed heights over its two planes.
     @location(1) flow: vec2<f32>,
 };
 
@@ -306,12 +309,19 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     // HEIGHT's bits hold the pieces on every face but a fluid's.
     let pieces = select(field(words, PIECES), 0u, wrapped);
     let far = select(0u, FAR, scale > 1.5);
-    let flags = select(0u, WRAPS, wrapped) | select(0u, FLOWS, field(words, FLOWING) != 0u) | far | (pieces << PIECES_SHIFT);
+    let valley = select(0u, VALLEY, !wrapped && field(words, BOTH_PLANES) != 0u);
+    let flags = valley | select(0u, WRAPS, wrapped) | select(0u, FLOWS, field(words, FLOWING) != 0u) | far | (pieces << PIECES_SHIFT);
     out.face = vec2<u32>(faces[face].texture, flags);
     var front = select(vec3<f32>(0.0), round(normal), field(words, LIT_FROM_FRONT) != 0u);
-    if !wrapped && vertex.flow.y > 0.0 {
-        // Dynamic lights read the same air as the mesher.
-        front = vec3<f32>(0.0, 1.0, 0.0);
+    let air = select(field(words, AIR_LIGHT), 0u, wrapped);
+    if air != 0u {
+        // The same air as the mesher: above, or beside in SIDES order.
+        let offsets = array<vec3<f32>, 5>(
+            vec3<f32>(0.0, 1.0, 0.0),
+            vec3<f32>(-1.0, 0.0, 0.0), vec3<f32>(1.0, 0.0, 0.0),
+            vec3<f32>(0.0, 0.0, -1.0), vec3<f32>(0.0, 0.0, 1.0),
+        );
+        front = offsets[air - 1u];
     }
     let lit = mesh_position_local_to_world(world_from_local, vec4<f32>(voxel + 0.5 + front, 1.0));
     out.lit_voxel = vec3<i32>(floor(lit.xyz));
@@ -592,7 +602,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let sky = lighting.sky.rgb * brightness(vec3<f32>(baked.x));
     // On a block crossing an opaque surface, only the part at or
     // above it gets the light of the air, including held lights.
-    let submerged = (in.face.y & WRAPS) == 0u && in.flow.x < 0.0;
+    // A valley is the higher plane, a ridge the lower. On ordinary
+    // blocks both heights are zero.
+    let below = in.flow < vec2<f32>(0.0);
+    let submerged = (in.face.y & WRAPS) == 0u && select(all(below), any(below), (in.face.y & VALLEY) != 0u);
     let light = select(max(max(sky, brightness(block)), vec3<f32>(AMBIENT)), vec3<f32>(AMBIENT), submerged);
     let occlusion = untwist(vec4<f32>(in.occlusion), vec4<f32>(in.occlusion_twist), in.corner).x;
     let ao = mix(OCCLUDED, 1.0, occlusion / 3.0);

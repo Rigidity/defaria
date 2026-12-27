@@ -557,12 +557,18 @@ mod tests {
         assert!(shader.contains("@binding(5) var<storage, read> reach: array<u32>"));
         // The packed vertex's fields, where the mesher puts them.
         use crate::meshing::{model_faces, packed};
-        let constants = packed::FIELDS.iter().map(|(name, field)| {
-            format!(
-                "const {name}: vec3<u32> = vec3<u32>({}u, {}u, {}u);",
-                field.word, field.offset, field.bits
-            )
-        });
+        let constants = packed::FIELDS
+            .iter()
+            .chain(&[
+                ("AIR_LIGHT", packed::AIR_LIGHT),
+                ("BOTH_PLANES", packed::BOTH_PLANES),
+            ])
+            .map(|(name, field)| {
+                format!(
+                    "const {name}: vec3<u32> = vec3<u32>({}u, {}u, {}u);",
+                    field.word, field.offset, field.bits
+                )
+            });
         for constant in constants {
             assert!(
                 shader.contains(&constant),
@@ -621,11 +627,14 @@ mod tests {
             "return vec2<f32>(dot(position, across(normal)), -position.y);",
             "local.y = local.y * f32(height) / HEIGHT_STEPS;",
             "let position = voxel + local;",
-            // A block's signed height over opaque fluid and the flag
-            // for sampling dynamic light from the air above it.
-            "if !wrapped && vertex.flow.y > 0.0 {",
-            "front = vec3<f32>(0.0, 1.0, 0.0);",
-            "let submerged = (in.face.y & WRAPS) == 0u && in.flow.x < 0.0;",
+            // A block's signed heights over opaque fluid and the air
+            // where the shader samples dynamic lights.
+            "let air = select(field(words, AIR_LIGHT), 0u, wrapped);",
+            "front = offsets[air - 1u];",
+            "out.flow = vertex.flow;",
+            "let below = in.flow < vec2<f32>(0.0);",
+            "let submerged = (in.face.y & WRAPS) == 0u && select(all(below), any(below), (in.face.y & VALLEY) != 0u);",
+            "let light = select(max(max(sky, brightness(block)), vec3<f32>(AMBIENT)), vec3<f32>(AMBIENT), submerged);",
             // Backs and fluids a hair farther than they are, so what's in
             // the same plane wins. (Reversed depth: smaller is farther.)
             "const BACK_DEPTH_BIAS: f32 = 2e-5;",
