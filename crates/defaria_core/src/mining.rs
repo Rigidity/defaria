@@ -83,6 +83,10 @@ pub enum Blocked {
     Never,
     /// The hit would break it, but the player can't carry what it gives.
     Full,
+    /// It would be taken up with what it holds, and the player can't carry
+    /// that: what it all weighs, rounded up, and how much more they can
+    /// carry, rounded down.
+    TooHeavy { weight: u32, room: u32 },
 }
 
 /// A player's hit on `state`, at `pos`, did nothing, and why: written by

@@ -527,7 +527,7 @@ fn apply_transfers(
                     else {
                         continue;
                     };
-                    if !there.same_kind(stack)
+                    if !there.looks_like(stack)
                         || bind.is_some_and(|bind| bind.slot >= hotbar.0.len())
                     {
                         continue;
@@ -545,7 +545,7 @@ fn apply_transfers(
                     {
                         // One that's an entry of its own is the last there.
                         let copy = (inventory.entries().last())
-                            .filter(|last| last.same_kind(stack))
+                            .filter(|last| last.looks_like(stack))
                             .and_then(|last| last.data.copy);
                         let mut slots = [None; HOTBAR_SLOTS];
                         slots[slot] = Some(SlotEdit {

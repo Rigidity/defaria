@@ -568,7 +568,10 @@ pub fn route_into(
                 let store = giver.role == PortRole::Store;
                 let known = refused.get(&stack.item).into_iter().flatten();
                 if known.into_iter().any(|no| {
-                    (is_unique(content, stack.item) || no.stack.same_kind(stack))
+                    (no.stack.same_kind(stack)
+                        || is_unique(content, stack.item)
+                            && no.stack.data.packed.is_none()
+                            && stack.data.packed.is_none())
                         && (store || !no.store)
                         && no.own.is_none_or(|own| own == giver.group)
                 }) {

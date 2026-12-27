@@ -6,7 +6,8 @@
 //! the first step of a use, [`UseStep::PickUp`]), taking as much of it as
 //! they can carry, or by walking near it, if their rules say so
 //! ([`collect`]). One left lying for [`LIFETIME`] seconds of loaded time
-//! is gone.
+//! is gone, unless it's a block taken up with something in it
+//! ([`packed`](crate::packed)).
 //!
 //! The server owns them and shows them to clients as
 //! [`Replicated`] entities of [`Kind::Item`], which they draw lying flat
@@ -31,6 +32,7 @@ use bevy::{
 
 use crate::{
     block_entity::BlockEntityChanged,
+    packed,
     server::Connection,
     stats::Dead,
     streaming::{BeforeChunkSave, ChunkUnloaded, ChunksSaving, SaveOnExit, SavedEntities},
@@ -41,10 +43,9 @@ use defaria_core::{
     content::{BlockState, Content, GameSound},
     dropped_item::{SIZE, targeted_item},
     effect::SoundAt,
-    game_mode::GameMode,
+    game_mode::{GameMode, rolled},
     inventory::{
         Inventory, ItemStack,
-        model::is_unique,
         saved::{load_stack, save_stack},
     },
     net::ClientMessage,
@@ -132,7 +133,8 @@ pub fn drop_item(commands: &mut Commands, stack: ItemStack, at: DVec3, velocity:
 }
 
 /// Leaves what mining `state` with nothing in hand gives, rolled from `rng`,
-/// lying in the voxel at `pos`.
+/// lying in the voxel at `pos`, with what its block entity holds in it
+/// ([`packed`](crate::packed)).
 pub fn drop_block(
     commands: &mut Commands,
     content: &Content,
@@ -140,10 +142,27 @@ pub fn drop_block(
     state: BlockState,
     rng: &mut u64,
 ) {
-    for (item, count) in content.roll_drops(state, rng) {
-        let at = pos.as_dvec3() + 0.5;
-        drop_item(commands, ItemStack::new(item, count), at, DVec3::ZERO);
+    let mut stacks = rolled(content, state, None, rng);
+    let drop_at = move |commands: &mut Commands, stacks: Vec<ItemStack>| {
+        for stack in stacks {
+            drop_item(commands, stack, pos.as_dvec3() + 0.5, DVec3::ZERO);
+        }
+    };
+    if !content.block_of(state).has_block_entity() {
+        drop_at(commands, stacks);
+        return;
     }
+    // Once what's changing it now has: the voxel's block entity outlasts
+    // the block until the end of the frame.
+    commands.queue(move |world: &mut World| {
+        if let Some(packed) = packed::pack(world, pos, state)
+            && packed::put_in(world.resource::<Content>(), state, &packed, &mut stacks)
+        {
+            packed::empty(world, pos, state);
+        }
+        drop_at(&mut world.commands(), stacks);
+        world.flush();
+    });
 }
 
 fn item_bundle(item: DroppedItem, at: DVec3, velocity: DVec3) -> impl Bundle {
@@ -267,12 +286,13 @@ fn throw(
     }
 }
 
-/// Items age, and go once they've lain long enough.
+/// Items age, and go once they've lain long enough, but for one with
+/// something packed in it: a crate of a player's things.
 fn age(time: Res<Time>, mut commands: Commands, mut items: Query<(Entity, &mut DroppedItem)>) {
     let dt = time.delta_secs();
     for (entity, mut item) in &mut items {
         item.age += dt;
-        if item.age >= LIFETIME {
+        if item.age >= LIFETIME && item.stack.data.packed.is_none() {
             commands.entity(entity).despawn();
         }
     }
@@ -291,7 +311,7 @@ fn merge(
     let all: Vec<(Entity, DVec3, ItemStack)> = items
         .iter()
         // (One just picked up has none left, and is about to go.)
-        .filter(|(_, _, item, _)| item.stack.count > 0 && !is_unique(&content, item.stack.item))
+        .filter(|(_, _, item, _)| item.stack.count > 0 && !item.stack.is_alone(&content))
         .map(|(entity, body, item, _)| (entity, body.position, item.stack.clone()))
         .collect();
     for (i, (a, at_a, stack_a)) in all.iter().enumerate() {

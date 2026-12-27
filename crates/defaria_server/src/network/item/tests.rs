@@ -103,6 +103,7 @@ fn group(size: usize, items: &[(ItemState, u32)]) -> SlotGroup {
         name: "items".into(),
         slots: vec![None; size],
         size: 64,
+        ..default()
     };
     for &(item, count) in items {
         assert!(
@@ -1292,6 +1293,55 @@ fn missing_items_in_tubes_are_kept() {
     let mut missing = ItemStack::one(ItemState::MISSING);
     missing.data.missing = Some("gone:gem[cut=round]".into());
     comes_back_in_a_tube("missing-in-tubes", missing);
+}
+
+/// A crate with `stack` in it, as breaking it gives.
+fn crate_of(stack: ItemStack) -> ItemStack {
+    use defaria_core::{
+        block_entity::{BlockEntityPart, SavedPart},
+        inventory::packed::Packed,
+    };
+    let state = state("fixture:crate");
+    let mut slots = Slots::new(state, content()).unwrap();
+    assert_eq!(slots.0[0].insert(content(), stack), None);
+    let part = SavedPart {
+        version: Slots::VERSION,
+        value: slots.save(content()),
+    };
+    let mut full = ItemStack::one(item("fixture:crate", &[]));
+    let parts = [(Slots::KEY.to_owned(), part)].into();
+    full.data.packed = Some(Packed::new(content(), state, parts).into());
+    full
+}
+
+/// So is a crate with things in it, with all of them.
+#[test]
+fn full_crates_in_tubes_keep_whats_in_them() {
+    let inner = crate_of(ItemStack::new(planks(), 7));
+    comes_back_in_a_tube("full-crates-in-tubes", crate_of(inner));
+}
+
+/// Tubes put containers in one another no deeper than a player can: a
+/// crate three deep stays where it is, and one two deep goes in, whole.
+#[test]
+fn tubes_nest_crates_no_deeper_than_three() {
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 2);
+    let two = crate_of(crate_of(ItemStack::new(planks(), 7)));
+    let three = crate_of(two.clone());
+    // As if put there before there was a limit.
+    let entity = (app.world().resource::<BlockEntities>().get(line.from)).unwrap();
+    let mut from = app.world_mut().get_mut::<Slots>(entity).unwrap();
+    from.0[0].slots[0] = Some(three.clone());
+    from.0[0].slots[1] = Some(two.clone());
+    run_ticks(&mut app, 80);
+    assert!(carried(&mut app).is_empty());
+    let holds = |app: &App, pos| -> Vec<ItemStack> {
+        let groups = slots(app, pos).0;
+        groups[0].slots.iter().flatten().cloned().collect()
+    };
+    assert_eq!(holds(&app, line.from), [three]);
+    assert_eq!(holds(&app, line.to), [two]);
 }
 
 /// Sends `stack` down a tube, and unloads its chunk and loads it again on

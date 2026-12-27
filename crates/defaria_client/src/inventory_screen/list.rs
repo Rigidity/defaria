@@ -435,6 +435,7 @@ pub(super) fn entry_slot(content: &Content, source: ListSource, stack: &ItemStac
         fluid: slot_fluid(content, stack),
         durability: defaria_core::durability::durability(content, stack),
         number: slot_number(content, stack),
+        packed: stack.data.packed.clone(),
         missing: stack.data.missing_name(),
         ..ItemSlot::item(stack.item)
     }

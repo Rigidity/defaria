@@ -825,9 +825,8 @@ pub fn show_slots(
             slot_limit: stack.and_then(|stack| {
                 let group = &held.0[at.group];
                 let cap = group.slot_size(&content, stack);
-                ((cap < group.size || stack.count >= cap)
-                    && !defaria_core::inventory::model::is_unique(&content, stack.item))
-                .then_some((cap, group.size))
+                ((cap < group.size || stack.count >= cap) && !stack.is_alone(&content))
+                    .then_some((cap, group.size))
             }),
             item: stack.map(|stack| stack.item),
             count: stack.map_or(0, |stack| stack.count),
@@ -835,6 +834,7 @@ pub fn show_slots(
             durability: stack
                 .and_then(|stack| defaria_core::durability::durability(&content, stack)),
             number: stack.and_then(|stack| slot_number(&content, stack)),
+            packed: stack.and_then(|stack| stack.data.packed.clone()),
             missing: stack.and_then(|stack| stack.data.missing_name()),
             ..default()
         });

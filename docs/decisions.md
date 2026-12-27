@@ -3,6 +3,46 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Blocks keep what they hold as they're broken, in their item (2026-12-27)
+
+**Context.** Players asked to move a crate or a furnace without emptying it
+first. Breaking one spilled its slots and lost its fluid, charge, fuel and
+the smelt under way.
+
+**Decision.** A block broken into its own item gives it with every part of
+its block entity in it, as saved (`inventory::packed::Packed`, in
+`ItemData::packed`), and placing it starts the new block entity from that.
+Each kind of part says whether it goes along (`BlockEntityPart::taking`):
+most do, some only beside something worth keeping (a status, a spent fire),
+and what belongs to where the block stood stays. There's no field to turn it
+on: a block whose drops don't include itself still spills. So whatever a
+mod's blocks keep is kept, and a new kind of part has only to answer
+`taking`.
+
+- Taking is one step on the server: hits on blocks with block entities run
+  with the world to themselves (`land_hits_on_block_entities`), which reads
+  what's in the block, gives it and empties it, so no tube, recipe or other
+  player's hit comes between.
+- Clients get a summary (`About`: weight, levels, what's inside), never the
+  contents.
+- A block too heavy to carry with all it holds can't be hit, nor does a hit
+  wear the tool. Every hit checks again, as a tube may be filling it.
+- Containers go three deep (`MAX_NESTING`), which each slot group checks as
+  something goes in; a machine's `nesting` can say less. Empty ones count, so
+  that filling one where it is never makes it too deep.
+
+**What's wrong with it.** Only slots spill when a block is replaced or loses
+its support, and the rest is lost. A loaded item's slot shows one mark,
+however full it is. Only blocks can be
+taken up so, though what's kept (`BlockEntityData`) names no block entity,
+so an entity's item could keep its own the same way.
+
+**What should replace it.** Spilling tanks as fluid in the world where
+there's room, and a hook for scripts as a block is taken up.
+
+**When to revisit.** When vehicles or mobs with inventories come, or a mod
+wants a block that empties itself first.
+
 ## Hotbar slots and clients name one copy of a unique item (2026-12-27)
 
 **Context.** Items that carry data of their own (worn tools, and soon

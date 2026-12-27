@@ -6,23 +6,25 @@
 //! (`content::ItemBar`) shows; and how full a fluid container is, in the
 //! fluid's color. The tooltip says them too. The pointer can hover it (a
 //! lighter frame, and the item's name as a tooltip) and click it. A
-//! selected slot has an amber frame with a moon on it.
+//! selected slot has an amber frame with a moon on it, and one whose item
+//! was taken up with things in it a square mark, down and to the left.
 //!
 //! Slots don't know what clicking them means: whoever spawns one observes
 //! picking's events on it (such as `PointerPress`) and sets its
 //! [`ItemSlot`].
 
-use std::f32::consts::TAU;
+use std::{f32::consts::TAU, sync::Arc};
 
 use bevy::{picking::hover::Hovered, prelude::*};
 
+use super::contents::contents_lines;
 use super::fluid::{bright_fluid_color, fluid_name, format_fluid};
 use super::{ItemIcon, Tooltip, UiTheme, UiWidgetSystems, icon::show_icons};
 use defaria_core::{
     content::{BlockState, Content, ItemBar, ItemState},
     durability::Durability,
     fluid_container,
-    inventory::{Inventory, ItemStack},
+    inventory::{Inventory, ItemStack, packed::Packed},
 };
 
 pub struct SlotPlugin;
@@ -68,6 +70,9 @@ pub struct ItemSlot {
     pub durability: Option<Durability>,
     /// For an item with a `bar`, the number it shows.
     pub number: Option<f32>,
+    /// For one with what its block held in it, that: a mark on the slot
+    /// says so, and the tooltip what.
+    pub packed: Option<Arc<Packed>>,
     /// For an item no loaded mod defines, its name as it was saved
     /// ([`ItemData::missing_name`]).
     pub missing: Option<String>,
@@ -135,6 +140,13 @@ struct SlotCount;
 /// The moon on a selected [`ItemSlot`]'s frame.
 #[derive(Component, Debug, Clone, Copy)]
 struct SlotMoon;
+
+/// The mark on an [`ItemSlot`] whose item has something packed in it.
+#[derive(Component, Debug, Clone, Copy)]
+struct SlotLoaded;
+
+/// How many kinds of item a tooltip lists of those in another.
+const KINDS_LISTED: usize = 6;
 
 /// A ring around an [`ItemSlot`]'s edge, hidden until there's something to
 /// show. In the order they go, from the slot's edge inward: a slot that
@@ -247,6 +259,7 @@ pub fn item_slot_hanging(theme: &UiTheme, slot: ItemSlot, out: f32) -> impl Bund
             slot_ring(SlotRing::Number),
             slot_ring(SlotRing::Fluid),
             slot_moon(theme),
+            slot_loaded(theme),
         ],
     )
 }
@@ -359,6 +372,30 @@ fn slot_moon(theme: &UiTheme) -> impl Bundle {
     )
 }
 
+/// The mark on a slot whose item has something in it, down and to the left,
+/// hidden.
+fn slot_loaded(theme: &UiTheme) -> impl Bundle {
+    let at = px(-theme.slot_border);
+    (
+        SlotLoaded,
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            left: at,
+            bottom: at,
+            width: px(theme.moon),
+            height: px(theme.moon),
+            border: UiRect::all(px(theme.slot_border)),
+            border_radius: BorderRadius::all(px(theme.slot_border * 2.0)),
+            ..default()
+        },
+        BackgroundColor(theme.text),
+        BorderColor::all(theme.panel),
+        ZIndex(1),
+        Pickable::IGNORE,
+    )
+}
+
 /// A ring's border, `fraction` of the way around from the top in `color`
 /// and the rest in `track`.
 fn ring_gradient(fraction: f32, color: Color, track: Color) -> BorderGradient {
@@ -406,6 +443,11 @@ fn show_slot_items(
         }
         if let Some((bar, number)) = shown_number(&content, slot) {
             text = format!("{text}\n{}", bar_text(bar, number));
+        }
+        if let Some(packed) = &slot.packed {
+            for line in contents_lines(&content, &packed.about, KINDS_LISTED) {
+                text = format!("{text}\n{line}");
+            }
         }
         if !own && tooltip.0 != text {
             tooltip.0 = text;
@@ -516,6 +558,7 @@ fn style_slots(
     )>,
     mut icons: Query<&mut ImageNode, With<SlotIcon>>,
     mut moons: Query<&mut Node, With<SlotMoon>>,
+    mut marks: Query<&mut Node, (With<SlotLoaded>, Without<SlotMoon>)>,
 ) {
     for (slot, hovered, mut border, mut background, children) in &mut slots {
         // No item: nothing at all. An image node without an image draws a
@@ -541,6 +584,15 @@ fn style_slots(
                 && node.display != moon
             {
                 node.display = moon;
+            }
+            let mark = match slot.packed {
+                Some(_) => Display::Flex,
+                None => Display::None,
+            };
+            if let Ok(mut node) = marks.get_mut(child)
+                && node.display != mark
+            {
+                node.display = mark;
             }
         }
         let (edge, fill) = if slot.selected {

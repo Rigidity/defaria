@@ -34,7 +34,7 @@ use crate::{
     streaming::{BeforeChunkSave, SaveOnExit},
 };
 use defaria_core::{
-    block_entity::{BlockEntityPart, Value},
+    block_entity::{BlockEntityPart, Taking, Value},
     chat::{ChatKind, ChatLine},
     content::{BlockState, Content, FULL_FLUID, with_article},
     game_mode::GameMode,
@@ -126,6 +126,11 @@ impl BlockEntityPart for GraveItems {
             }
         }
         Some(Self(items))
+    }
+
+    /// A gravestone goes once it's emptied.
+    fn taking(&self) -> Taking {
+        Taking::Left
     }
 }
 

@@ -15,7 +15,7 @@ use super::{
     offset_of, qualify,
     schema::{Attribute, MachineDef, MachineRecipesDef, PortFace, PortRole, Solver},
 };
-use crate::{content::ItemState, machine::SLOT_SIZE};
+use crate::{content::ItemState, inventory::packed::MAX_NESTING, machine::SLOT_SIZE};
 
 /// The most slots a group may have.
 pub const MAX_SLOTS: u32 = 256;
@@ -253,6 +253,10 @@ pub struct SlotGroupSpec {
     pub size: u32,
     /// What its screen calls it, if not its name in title case.
     pub label: Option<String>,
+    /// How many levels of containers go in it.
+    pub nesting: u32,
+    /// Whether items with something packed in them go in it.
+    pub loaded: bool,
 }
 
 impl SlotGroupSpec {
@@ -421,6 +425,15 @@ impl MachineMix {
                 .map_err(|error| format!("machine tank `{name}` accepts: {error}"))?;
             tanks.push((name.clone(), capacity, accepts, tank.label.clone()));
         }
+        let nesting = def.nesting.unwrap_or(MAX_NESTING);
+        if nesting == 0 || nesting > MAX_NESTING {
+            return Err(format!(
+                "machine `nesting` is {nesting}; it must be 1 to {MAX_NESTING}"
+            ));
+        }
+        if def.nesting.is_some() && def.slots.is_empty() {
+            return Err("a machine's `nesting` is of its `slots`, and it has none".into());
+        }
         let mut slots = Vec::new();
         for (name, group) in &def.slots {
             check_namespace(name).map_err(|error| format!("machine slot group name {error}"))?;
@@ -442,6 +455,8 @@ impl MachineMix {
                 count,
                 size,
                 label: group.label.clone(),
+                nesting: nesting - 1,
+                loaded: true,
             });
         }
 
@@ -732,6 +747,12 @@ impl MachineMix {
                  put in: give the fuel a group of its own",
                 slots[burns.slots].name
             ));
+        }
+        // What's packed in an item would go with it.
+        let used_up = (recipes.iter().flat_map(|recipes| &recipes.input_slots))
+            .chain(burns.iter().map(|burns| &burns.slots));
+        for &group in used_up {
+            slots[group].loaded = false;
         }
 
         Ok(MachineMix {

@@ -189,7 +189,8 @@ pub(crate) fn burn(
         };
         let Some((index, seconds, heat)) =
             group.slots.iter().enumerate().find_map(|(index, stack)| {
-                let item = stack.as_ref()?.item;
+                let stack = stack.as_ref().filter(|stack| stack.data.packed.is_none())?;
+                let item = stack.item;
                 let seconds = content.burn_seconds(&burns.stat, item)?;
                 let heat = burns.heat(content, item);
                 (heat >= required).then_some((index, seconds, heat))

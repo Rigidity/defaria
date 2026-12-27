@@ -48,8 +48,11 @@ use defaria_core::{
     world::{CHUNK_VOLUME, Chunk, KeptVoxel, RainHad, SavedEntity, Stem, TreePiece, VoxelFluid},
 };
 
-/// The chunk format this build writes.
-pub const CHUNK_FORMAT: u8 = 10;
+/// The chunk format this build writes. 11 added what a block held to the
+/// item it was broken into (`packed` on a stack), and is otherwise 10.
+pub const CHUNK_FORMAT: u8 = 11;
+/// The oldest it reads.
+const OLDEST_FORMAT: u8 = 10;
 /// The most entities a saved chunk may hold, against damaged data.
 const MAX_ENTITIES: usize = 1 << 16;
 /// How hard zlib tries: 0 (store) to 10. 6 is its usual default; it's
@@ -438,9 +441,10 @@ pub fn is_newer(blob: &[u8]) -> bool {
 /// simulated until.
 pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
     let (&format, compressed) = blob.split_first().ok_or("empty chunk")?;
-    if format != CHUNK_FORMAT {
+    if !(OLDEST_FORMAT..=CHUNK_FORMAT).contains(&format) {
         return Err(format!(
-            "chunk format {format} isn't one this build reads (it reads {CHUNK_FORMAT})"
+            "chunk format {format} isn't one this build reads (it reads {OLDEST_FORMAT} to \
+             {CHUNK_FORMAT})"
         ));
     }
     let payload = miniz_oxide::inflate::decompress_to_vec_zlib(compressed)
@@ -953,6 +957,21 @@ mod tests {
             );
             assert_eq!(chunk.trees.len(), 1);
         }
+    }
+
+    /// A chunk of the format before this one still reads, as the same.
+    #[test]
+    fn a_format_10_chunk_still_reads() {
+        let names = names();
+        let mut chunk = Chunk::default();
+        chunk.set_at(IVec3::ONE, block("crate"));
+        let mut blob = encode(&chunk, 5, &names);
+        assert_eq!(blob[0], CHUNK_FORMAT);
+        blob[0] = 10;
+        let (back, time) = decode(&blob, &names).unwrap();
+        assert_eq!((back.get(1, 1, 1), time), (block("crate"), 5));
+        blob[0] = 9;
+        assert!(decode(&blob, &names).is_err());
     }
 
     /// What rain a chunk has had is saved with it, but not if it's none.

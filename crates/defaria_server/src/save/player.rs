@@ -31,8 +31,9 @@ use defaria_core::{
 /// what they've carried and learned, for the recipes they know; 12 the
 /// clues they've found; 13 the planet they're on, and the one their
 /// respawn point is on; 14 counts a tool's wear in thousandths of a use; 15 which copies
-/// of unique items the hotbar names.
-pub const PLAYER_FORMAT: u32 = 15;
+/// of unique items the hotbar names; 16 what a block held, in the item it was
+/// broken into.
+pub const PLAYER_FORMAT: u32 = 16;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -159,6 +160,10 @@ pub struct SavedStack {
     /// use, once it's worn.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub wear: u32,
+    /// What the block it places held when it was broken, `{ block, parts }`,
+    /// for an item that has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub packed: Option<defaria_core::block_entity::Value>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -254,6 +259,7 @@ mod tests {
                     fluid: None,
                     data: None,
                     wear: 0,
+                    packed: None,
                 },
                 SavedStack {
                     item: "fixture:pickaxe".into(),
@@ -261,6 +267,21 @@ mod tests {
                     fluid: None,
                     data: Some([("worn".to_string(), Value::Float(0.25))].into()),
                     wear: 7,
+                    packed: Some(Value::Table(
+                        [
+                            ("block".to_string(), Value::Text("fixture:forge".into())),
+                            (
+                                "parts".to_string(),
+                                Value::List(vec![
+                                    Value::Int(3),
+                                    Value::Float(3.5),
+                                    Value::Table([].into()),
+                                    Value::Bool(true),
+                                ]),
+                            ),
+                        ]
+                        .into(),
+                    )),
                 },
             ],
             stats: [
@@ -343,6 +364,23 @@ mod tests {
         let file = read(&folder, id).unwrap().unwrap();
         assert!(file.hotbar_copies.is_empty());
         assert_eq!(file.inventory[0].wear, 9);
+    }
+
+    /// A format 15 file's items hold nothing, and are as they were otherwise.
+    #[test]
+    fn a_format_15_files_items_hold_nothing() {
+        let folder = temp_folder("player-format-15");
+        let id = PlayerId([3; 32]);
+        std::fs::create_dir_all(folder.join(PLAYERS_DIR)).unwrap();
+        std::fs::write(
+            path(&folder, id),
+            r#"{ format: 15, active_slot: 0, hotbar: ["fixture:crate"],
+                 hotbar_copies: [null], inventory: [{ item: "fixture:crate", count: 4 }] }"#,
+        )
+        .unwrap();
+        let file = read(&folder, id).unwrap().unwrap();
+        assert_eq!(file.inventory[0].count, 4);
+        assert_eq!(file.inventory[0].packed, None);
     }
 
     /// A saved look comes back within what a player may look, and one

@@ -60,7 +60,9 @@ impl MiningHint {
                     == needs(aimed.state).map(|tool| &tool.kind)
             }
             Blocked::Level => needs(self.state) == needs(aimed.state),
-            Blocked::Never | Blocked::Full => (self.pos, self.state) == (aimed.pos, aimed.state),
+            Blocked::Never | Blocked::Full | Blocked::TooHeavy { .. } => {
+                (self.pos, self.state) == (aimed.pos, aimed.state)
+            }
         }
     }
 }
@@ -114,6 +116,9 @@ pub fn hint_text(blocked: Blocked, kind: &str) -> String {
         Blocked::Level => format!("Needs {}", tool_words(kind, true)),
         Blocked::Never => "Can't be broken".into(),
         Blocked::Full => "Too heavy to carry".into(),
+        Blocked::TooHeavy { weight, room } => {
+            format!("Too heavy to pick up: it weighs {weight}, and you can carry {room} more")
+        }
     }
 }
 
@@ -203,6 +208,14 @@ mod tests {
         assert_eq!(
             hint_text(Blocked::Level, "pickaxe"),
             "Needs a better pickaxe"
+        );
+        let heavy = Blocked::TooHeavy {
+            weight: 803,
+            room: 497,
+        };
+        assert_eq!(
+            hint_text(heavy, "axe"),
+            "Too heavy to pick up: it weighs 803, and you can carry 497 more"
         );
     }
 

@@ -410,7 +410,7 @@ fn show_hotbar(
             continue;
         }
         let item = hotbar.0[index];
-        let count = item.map_or(0, |item| inventory.count(item));
+        let count = hotbar.count(index, &inventory);
         let in_hand = hotbar.held(ActiveSlot(index), &inventory);
         slot.set_if_neq(ItemSlot {
             item,
@@ -418,6 +418,7 @@ fn show_hotbar(
             selected: index == active.0,
             dimmed: item.is_some() && count == 0 && !creative,
             faded: false,
+            packed: in_hand.and_then(|stack| stack.data.packed.clone()),
             missing: None,
             slot_limit: None,
             fluid: item.and_then(|item| hotbar_fluid(&content, &inventory, item)),
@@ -622,6 +623,7 @@ mod tests {
                 selected: true,
                 dimmed: false,
                 faded: false,
+                packed: None,
                 missing: None,
                 slot_limit: None,
                 fluid: None,
@@ -638,6 +640,7 @@ mod tests {
                 selected: false,
                 dimmed: false,
                 faded: false,
+                packed: None,
                 missing: None,
                 slot_limit: None,
                 fluid: None,
@@ -656,6 +659,7 @@ mod tests {
                 selected: false,
                 dimmed: true,
                 faded: false,
+                packed: None,
                 missing: None,
                 slot_limit: None,
                 fluid: None,

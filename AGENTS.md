@@ -901,7 +901,16 @@ relative path.
   `crates/defaria_server/src/inventory/player.rs` gives players theirs,
   or what they had, and saves each by id in `players/<id>.json5`: what
   they carry, their game mode and where they were); `transfer.rs` moving items between
-  inventories and the creative catalog.
+  inventories and the creative catalog. A copy of a unique item is told
+  apart by its number (`ItemData::copy`; `ItemStack::is` is what a request
+  names).
+  `packed.rs` is what a block held, taken up with it (`Packed`, in
+  `ItemData::packed`: its block entity's parts as saved, and `About` them,
+  which is all clients are sent). `crates/defaria_server/src/packed.rs`
+  takes it out of a block that's broken (`mining`, `dropped_item`) and puts
+  it in one that's placed (`PlacedContents`); a new `BlockEntityPart` says
+  in `taking` whether it goes along. An item with something in it
+  (`Inventory::spare` leaves it out) is never used up.
   `crates/defaria_client/src/inventory_screen/`: the inventory screen (E)
   and what other screens build on: `list.rs` sorted item lists on
   screen, grouped by category and filtered by the search; `search.rs`
@@ -970,7 +979,7 @@ relative path.
   the log (`ServerMessage::Clues`); `crates/defaria_client/src/journal.rs`
   is the journal (L).
   `crates/defaria_core/src/hotbar.rs`: the hotbar (`Hotbar`, nine slots
-  naming kinds of item) and `ActiveSlot`;
+  naming kinds of item, and which copy where they're told apart) and `ActiveSlot`;
   `crates/defaria_client/src/hotbar_ui.rs` shows it, with how many the
   player has and each slot's key, picks the slot with the number keys and
   wheel, and has a pod on either side: the player's stats, and what's in

@@ -93,7 +93,7 @@ fn start_eating(
             continue;
         };
         let survival = mode.is_some_and(|mode| !mode.is_creative());
-        if using.sneak || !survival || inventory.count(item) == 0 || !could_eat(stats, food) {
+        if using.sneak || !survival || inventory.spare(item) == 0 || !could_eat(stats, food) {
             continue;
         }
         action.claim();

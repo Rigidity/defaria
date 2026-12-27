@@ -5,7 +5,7 @@
 
 use bevy::prelude::*;
 
-use crate::dropped_item::DroppedItem;
+use crate::{dropped_item::DroppedItem, packed::PlacedContents};
 use defaria_core::{
     block_edit::{Placing, placing_for},
     content::{BlockState, Content},
@@ -15,7 +15,7 @@ use defaria_core::{
     inventory::Inventory,
     physics::Body,
     use_action::{UseAction, UseStep},
-    world::{RemeshChunks, Voxels},
+    world::{RemeshChunks, VoxelBlock, Voxels},
 };
 
 pub struct BlockEditPlugin;
@@ -23,6 +23,7 @@ pub struct BlockEditPlugin;
 impl Plugin for BlockEditPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DropRng>()
+            .init_resource::<PlacedContents>()
             .add_message::<BlockEffect>()
             .add_message::<Placed>()
             .add_systems(
@@ -80,6 +81,7 @@ fn edit_blocks(
     mut rng: ResMut<DropRng>,
     mut effects: MessageWriter<BlockEffect>,
     mut placed: MessageWriter<Placed>,
+    mut contents: ResMut<PlacedContents>,
 ) {
     for (player, mut action, hotbar, active, inventory, mode) in &mut players {
         let Some(using) = action.pending() else {
@@ -101,7 +103,22 @@ fn edit_blocks(
             continue;
         };
         let mut inventory = inventory.map(Mut::into_inner);
-        if !use_up(mode, inventory.as_deref_mut(), held) {
+        // One with something in it goes in the world with it, in creative
+        // too: there's only the one.
+        let loaded = (inventory.as_deref())
+            .zip(held.copy)
+            .and_then(|(inventory, copy)| inventory.copy(copy))
+            .and_then(|stack| Some((stack.clone(), stack.data.packed.clone()?)));
+        if let Some((stack, packed)) = loaded {
+            // Not what holds something of another block's, which it would
+            // lose (its mod changed what it places).
+            let fits = |placed| content.block_of(placed).id == packed.contents.kind;
+            if !matches!(block, VoxelBlock::One(placed) if fits(placed)) {
+                continue;
+            }
+            (inventory.as_deref_mut()).map(|inventory| inventory.remove_kind(&stack, 1));
+            contents.0.insert(pos, stack);
+        } else if !use_up(mode, inventory.as_deref_mut(), held) {
             continue;
         }
         // A plant built over goes into the inventory in survival, if it

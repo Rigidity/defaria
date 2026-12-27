@@ -313,12 +313,15 @@ pub fn load(saved: &PlayerFile, content: &Content) -> (Inventory, Hotbar, Active
             fluid,
             stack.data.clone(),
             stack.wear,
+            stack.packed.as_ref(),
             "the saved inventory",
         );
         // Each copy of a unique item is saved on its own, but copies alike
         // are counted together while its mod is gone.
         let mut count = stack.count;
-        if is_unique(content, item) && count > MAX_COPIES {
+        if data.packed.is_some() {
+            count = count.min(1);
+        } else if is_unique(content, item) && count > MAX_COPIES {
             warn!(
                 "the saved inventory has {count} of unique `{}`; keeping {MAX_COPIES}",
                 stack.item
@@ -327,7 +330,8 @@ pub fn load(saved: &PlayerFile, content: &Content) -> (Inventory, Hotbar, Active
         }
         // Saved, so it fitted: the limit only applies from here on.
         inventory.add(content, ItemStack { item, data, count });
-        let copy = (inventory.entries().last()).filter(|_| is_unique(content, item) && count > 0);
+        let copy = (inventory.entries().last())
+            .filter(|stack| stack.item == item && stack.data.copy.is_some() && count > 0);
         copies.push(copy.cloned());
     }
     let mut hotbar = Hotbar::default();
@@ -366,6 +370,7 @@ pub fn save(
             }),
             data: stack.data.table.clone(),
             wear: stack.data.wear,
+            packed: stack.data.packed.as_ref().map(|packed| packed.save()),
         })
         .inspect(|_| copies.push(stack.data.copy))
     });
@@ -637,7 +642,7 @@ mod tests {
             .unwrap()
             .assign(3, None);
         let before = app.world().get::<Hotbar>(player).unwrap().clone();
-        let (item, data) = restore(fixture(), "gone:gem", None, None, 0, "a test");
+        let (item, data) = restore(fixture(), "gone:gem", None, None, 0, None, "a test");
         let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
         inventory.add(
             fixture(),
@@ -1210,6 +1215,7 @@ mod tests {
                     fluid: None,
                     data: None,
                     wear: 0,
+                    packed: None,
                 },
                 SavedStack {
                     item: "fixture:lamp".into(),
@@ -1217,6 +1223,7 @@ mod tests {
                     fluid: None,
                     data: None,
                     wear: 0,
+                    packed: None,
                 },
             ],
             stats: default(),
@@ -1253,6 +1260,7 @@ mod tests {
                 fluid: None,
                 data: None,
                 wear: 0,
+                packed: None,
             }],
             ..save(
                 &Inventory::new(),

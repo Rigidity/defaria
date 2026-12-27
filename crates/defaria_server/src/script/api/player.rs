@@ -173,8 +173,8 @@ impl ScriptPlayers<'_, '_> {
         };
         mode.is_none_or(|mode| mode.is_creative())
             || inventory.is_some_and(|inventory| match held.copy {
-                Some(copy) => inventory.copy(copy).is_some(),
-                None => inventory.count(held.item) > 0,
+                Some(copy) => inventory.copy(copy).is_some() && !inventory.is_loaded(copy),
+                None => inventory.spare(held.item) > 0,
             })
     }
 
@@ -355,14 +355,14 @@ impl ScriptPlayers<'_, '_> {
                 let matcher = matcher(lua, first, arg())?;
                 let mut inventory = inventory.ok_or_else(no_inventory)?;
                 let states = held(content, &inventory, &matcher)?;
-                let total: u64 = states.iter().map(|&s| inventory.count(s) as u64).sum();
+                let total: u64 = states.iter().map(|&s| inventory.spare(s) as u64).sum();
                 if total < count as u64 {
                     return Ok(Value::Boolean(false));
                 }
                 // The latest first, as the inventory takes.
                 let mut left = count;
                 for state in states.into_iter().rev() {
-                    let taken = left.min(inventory.count(state));
+                    let taken = left.min(inventory.spare(state));
                     inventory.remove(state, taken);
                     left -= taken;
                 }
