@@ -1039,8 +1039,8 @@ impl Neighborhood {
         light
     }
 
-    /// Inset faces meet their own fluid. A wall, even a dry one, meets
-    /// the surface in front of it. A slab can separate the two air spaces.
+    /// Inset faces meet their own fluid. Walls and floors meet the
+    /// fluid in front of them. A ceiling stays above the pool.
     fn shade_block_face(
         &self,
         content: &Content,
@@ -1051,7 +1051,7 @@ impl Neighborhood {
     ) -> FaceShading {
         let surface = match face.cull {
             None => inside,
-            Some(Direction::Up | Direction::Down) => None,
+            Some(Direction::Down) => None,
             Some(side) => self.block_surface(content, pos + side.normal(), opaque),
         };
         self.shade_face(content, pos, face, opaque, surface)
@@ -1456,13 +1456,14 @@ impl BlockSurface {
         let [a, b, c, d] = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(x, z)| self.top.corner(x, z));
         let mut heights = [Vec2::ZERO; 4];
         let mut buried = true;
+        let offset = face.cull.map_or(IVec3::ZERO, Direction::normal);
         for (h, v) in heights.iter_mut().zip(&face.vertices) {
-            let Vec3 { x, y, z } = v.pos;
-            *h = if let Some(side) = face.cull {
+            let local = v.pos - offset.as_vec3();
+            let Vec3 { x, y, z } = local;
+            *h = if offset.x != 0 || offset.z != 0 {
                 // In the neighbour's coordinates the wall lies on one
                 // edge. Its height is linear there, whichever triangle
                 // the shader selects in the block's coordinates.
-                let local = v.pos - side.normal().as_vec3();
                 Vec2::splat(y - self.top.at(local.xz()))
             } else {
                 let near = a + (b - a) * x + (c - a) * z;

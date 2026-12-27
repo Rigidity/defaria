@@ -2012,6 +2012,42 @@ fn check_dry_wall(side: IVec3, voxel: VoxelBlock) {
     assert_eq!(seen, 4 * voxel.parts().len());
 }
 
+/// A held light inside the oil voxel must not light the floor below
+/// it. Only standing, opaque, non-emitting fluid needs the cutoff.
+#[test]
+fn the_floor_below_an_opaque_film_stays_dark() {
+    let floor = A.with_y(CHUNK_SIZE as i32 - 1);
+    for kind in ["oil", "water", "lava"] {
+        let mesh = Neighborhood::with_fluid(|p| {
+            if p == floor {
+                (block("stone"), Light::DARK, None)
+            } else if p == floor + IVec3::Y {
+                (
+                    BlockState::AIR,
+                    Light::DARK,
+                    VoxelFluid::of(block(kind), FULL_FLUID / 8),
+                )
+            } else {
+                (BlockState::AIR, OPEN_SKY, None)
+            }
+        })
+        .mesh(fixture());
+        let mut seen = 0;
+        for (_, normal, v, gaps) in block_vertices(&mesh) {
+            if normal == Vec3::Y && v.voxel == floor.as_uvec3() {
+                if kind == "oil" {
+                    assert_eq!(v.light, [0; 4]);
+                    assert!((gaps + Vec2::splat(0.125)).abs().max_element() < 0.0001);
+                } else {
+                    assert_eq!(gaps, Vec2::ZERO);
+                }
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 4);
+    }
+}
+
 /// A roofed film can see light past a thin fall at the end of the
 /// ledge. Moving the wall onto a chunk boundary mustn't close that gap.
 #[test]
