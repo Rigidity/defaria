@@ -54,8 +54,8 @@ const PATIENCE: f32 = 0.25;
 /// crosshair.
 const MOST_TANKS: usize = 3;
 /// How wide the panel is at least, and at most.
-const NARROWEST: f32 = 200.0;
-const WIDEST: f32 = 360.0;
+const NARROWEST: f32 = 240.0;
+const WIDEST: f32 = 440.0;
 
 pub struct LookedAtPlugin;
 
@@ -564,7 +564,7 @@ fn draw(commands: &mut Commands, theme: &UiTheme, root: Entity, panel: Option<&P
             border_radius: BorderRadius::all(px(theme.row_radius)),
             ..default()
         },
-        BackgroundColor(theme.pod),
+        BackgroundColor(theme.panel),
         BorderColor::all(theme.panel_border),
     ))
     .with_children(|root| {
