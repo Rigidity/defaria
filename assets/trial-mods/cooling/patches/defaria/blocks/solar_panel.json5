@@ -1,0 +1,4 @@
+{
+  script: "cooling:solar_panel",
+  machine: { energy: { max_generate: 200 } },
+}

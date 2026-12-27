@@ -3,7 +3,6 @@
 // place it; wires join any side (Luma sockets mark the plain ones), and
 // tubes put items in through its top and take them out of its bottom. It
 // glows while it works.
-// Its speed depends on cooling (scripts/hot_machine.luau).
 {
   name: "Electric Furnace",
   properties: {
@@ -33,9 +32,6 @@
   made_of: "iron",
   weight: 4,
   category: "machines",
-  // Cooling can spend the buffer faster than the 1 kW input refills it.
-  stats: { top_speed: 150 },
-  script: "hot_machine",
   machine: {
     facing: "facing",
     ports: [

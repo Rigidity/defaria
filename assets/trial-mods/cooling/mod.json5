@@ -1,0 +1,7 @@
+{
+  id: "cooling",
+  name: "Machine cooling (trial)",
+  version: "0.1.0",
+  description: "Open up hot machines or cool them with water. Solar panels dim in rain.",
+  dependencies: ["defaria"],
+}

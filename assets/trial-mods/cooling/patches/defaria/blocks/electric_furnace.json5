@@ -1,0 +1,3 @@
+// Above 100%, the furnace spends its buffer faster than the 1 kW input
+// can refill it. Keep the usual recipe speed and input limit.
+{ script: "cooling:hot_machine", stats: { top_speed: 150 } }

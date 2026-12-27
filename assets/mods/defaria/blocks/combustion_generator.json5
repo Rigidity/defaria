@@ -4,9 +4,7 @@
 // place it; wires join any side (Luma sockets mark the plain ones), and
 // tubes put fuel in through its top.
 // It glows while it burns, and waits (keeping what's burning) while its
-// buffer is full. It runs hot: with its sides closed in it burns slower
-// (scripts/hot_machine.luau), making less power from the same fuel for
-// longer. Cooling takes it up to its usual 1 kW output.
+// buffer is full.
 {
   name: "Combustion Generator",
   properties: {
@@ -36,7 +34,6 @@
   made_of: "iron",
   weight: 4,
   category: "machines",
-  script: "hot_machine",
   machine: {
     facing: "facing",
     ports: [

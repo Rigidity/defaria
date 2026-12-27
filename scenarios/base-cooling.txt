@@ -1,4 +1,5 @@
-# Machines that go by where they stand (#483), in the base game. On a
+mods trial-mods
+# Machines that go by where they stand (#483), in the cooling trial. On a
 # floor under open sky, a combustion generator and two electric furnaces
 # side by side: looking at the one in the middle says what being shut in
 # costs it. A furnace walled in with stone is slower still, and its

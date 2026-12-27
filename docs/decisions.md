@@ -166,7 +166,8 @@ filter, give ports stable names.
 **Context.** Whether machines shaped by where they stand are fun (#483)
 is for playing to say, before the engine commits to a cooling rule.
 
-**Decision.** The electric furnace and the combustion generator share a
+**Decision.** Only the `cooling` trial mod changes the base machines.
+The electric furnace and the combustion generator share a
 script (`hot_machine.luau`) that adds up what their six sides shed and
 sets their speed by it, and the solar panel's makes less in rain. The
 numbers are the scripts' and the blocks' `stats`: `cooling` on a fluid,

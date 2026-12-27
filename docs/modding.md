@@ -5020,6 +5020,11 @@ items, though they're kept for when it's back.
 
 The trials there are now:
 
+- `cooling` (#483) patches the electric furnace and combustion generator
+  to slow down when enclosed. Water cools better than air. Above the
+  usual speed the furnace spends stored power, since it can take only
+  1 kW. The solar panel makes up to 200 W and dims in rain.
+  `scenarios/base-cooling.txt` shows the machines and their messages.
 - `ship`: the first ship (#489): a launch pad whose controller finds the
   ship on it, checks its cabin and shows what it adds up to. Nothing launches yet.
   `/planet ship:yard` goes to a flat field with a row of sample ships, one

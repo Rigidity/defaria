@@ -1,4 +1,4 @@
-//! The base game's machines that go by where they stand: the electric
+//! The trial's machines that go by where they stand: the electric
 //! furnace and the combustion generator, as fast as their sides are
 //! cooled (`scripts/hot_machine.luau`), and the solar panel, by the sky
 //! over it (`scripts/solar_panel.luau`).
@@ -16,9 +16,9 @@ use crate::headless::{Script, run_more, server, server_world, settle, test_game}
 /// Where the machine under test goes, high in open air.
 const AT: IVec3 = IVec3::new(40, 120, 40);
 
-/// The base game, the player hovering south of [`AT`] and looking at it.
+/// The trial,  the player hovering south of [`AT`] and looking at it.
 fn game() -> App {
-    let script = "mods mods\ncamera 40.5 120.5 44.5 0 0\nwait 2";
+    let script = "mods trial-mods\ncamera 40.5 120.5 44.5 0 0\nwait 2";
     let mut app = test_game(Script::parse(script).unwrap());
     settle(&mut app);
     app
@@ -253,6 +253,7 @@ fn a_furnace_from_an_older_world_finds_its_speed() {
          fill 40 120 40 40 120 40 electric_furnace\nwait 3\n\
          put 40 120 40 input 5 ore_lump[metal=iron]\nwait 3",
     );
+    run_more(&mut app, "random-ticks 0\nwait 2");
     // As it would load: nothing set by the script, and no look to come.
     let world = server(&mut app);
     let entity = world.resource::<BlockEntities>().get(AT).unwrap();
