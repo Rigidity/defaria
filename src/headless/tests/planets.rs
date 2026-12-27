@@ -14,6 +14,7 @@ use defaria_client::{
     chat::ChatLog,
     far::{FarOverride, FarTile},
     prediction::Prediction,
+    settings::PlayerSettings,
 };
 use defaria_core::{
     content::{Content, ItemState},
@@ -24,6 +25,7 @@ use defaria_core::{
     physics::Body,
     player::LocalPlayer,
     save::{DataFolder, REGIONS_DIR, WorldFolder, open_planet, planet_folder},
+    streaming::StreamingSettings,
     testing::temp_folder,
     world::{ChunkCoord, ChunkMap, Voxels},
 };
@@ -38,6 +40,7 @@ use super::mod_reload::copied_mods;
 use crate::{
     IntegratedServer,
     headless::{Script, finish_saving, run_more, server, server_world, settle, test_game},
+    integrated::DistancesFromSettings,
     planets::IDLE_SECONDS,
 };
 
@@ -694,6 +697,33 @@ fn time_on(app: &App, planet: &str) -> u64 {
 fn world_of<'a>(app: &'a mut App, planet: &str) -> &'a mut World {
     let server = app.world_mut().non_send_mut::<IntegratedServer>();
     server.into_inner().planet_mut(planet).unwrap().world_mut()
+}
+
+/// How far the player has the land loaded and simulated goes for every
+/// planet, those running and one started later.
+#[test]
+fn the_distances_go_for_every_planet() {
+    let mut app = game(&temp_folder("planets-distances"));
+    let set = |app: &mut App, render_distance: i32, simulation_distance: i32| {
+        let settings = &mut app.world_mut().resource_mut::<PlayerSettings>().0;
+        settings.render_distance = render_distance;
+        settings.simulation_distance = simulation_distance;
+    };
+    let distances = |app: &App, planet: &str| {
+        let server = app.world().non_send::<IntegratedServer>();
+        let planet = server.planets().unwrap().app(planet).unwrap();
+        let streaming = planet.world().resource::<StreamingSettings>();
+        (streaming.surface, streaming.simulation)
+    };
+    app.insert_resource(DistancesFromSettings);
+    set(&mut app, 5, 3);
+    until(&mut app, "heard", |app| distances(app, HOME) == (5, 3));
+    go(&mut app, MASSES);
+    assert_eq!(distances(&app, MASSES), (5, 3), "started since");
+    set(&mut app, 6, 4);
+    until(&mut app, "heard again", |app| {
+        [HOME, MASSES].map(|planet| distances(app, planet)) == [(6, 4); 2]
+    });
 }
 
 /// With two planets running, the world's time goes at its one rate,

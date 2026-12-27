@@ -43,6 +43,7 @@ use defaria_core::{
     save::{
         NewWorldPlanet, SaveFailure, WorldFiles, WorldFolder, WorldLock, WorldRefused, check_world,
     },
+    streaming::StreamingSettings,
 };
 use defaria_server::{
     chat::{ChatRelay, refusal},
@@ -122,11 +123,42 @@ impl Planet {
     }
 }
 
+/// How far out the land is loaded and simulated around a player, in chunks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Distances {
+    pub surface: i32,
+    pub simulation: i32,
+}
+
+impl Distances {
+    /// Those in `streaming`.
+    pub fn of(streaming: &StreamingSettings) -> Self {
+        Self {
+            surface: streaming.surface,
+            simulation: streaming.simulation,
+        }
+    }
+
+    /// Puts them in `streaming`.
+    pub fn set(self, streaming: &mut StreamingSettings) {
+        streaming.surface = self.surface;
+        streaming.simulation = self.simulation;
+    }
+
+    /// Has the server app `app` go by them.
+    fn set_in(self, app: &mut App) {
+        self.set(&mut (app.world_mut()).get_resource_or_insert_with(StreamingSettings::default));
+    }
+}
+
 /// The server apps of the planets of a world being played.
 pub struct Planets {
     /// The planet the world starts on first.
     planets: Vec<Planet>,
     build: BuildPlanet,
+    /// How far out the land is loaded and simulated, if that's changed since
+    /// they were built to.
+    distances: Option<Distances>,
     /// The planet each player who's joined since the server started is
     /// on, by id.
     on: HashMap<PlayerId, String>,
@@ -167,6 +199,7 @@ impl Planets {
         Self {
             planets: vec![Planet::new(id, app)],
             build,
+            distances: None,
             on: HashMap::new(),
             folder,
             time: None,
@@ -181,6 +214,15 @@ impl Planets {
     /// dedicated server's. (The game's own has a client, which holds it.)
     pub fn hold(&mut self, lock: WorldLock) {
         self.lock = Some(lock);
+    }
+
+    /// Has the land loaded and simulated `distances` out from now on, on
+    /// every planet.
+    pub fn set_distances(&mut self, distances: Distances) {
+        self.distances = Some(distances);
+        for planet in &mut self.planets {
+            distances.set_in(&mut planet.app);
+        }
     }
 
     /// Whether `planet` is stopping: saved, and written in the background.
@@ -270,6 +312,9 @@ impl Planets {
         info!("starting planet {planet}");
         let mut app = App::new();
         (self.build)(&mut app, Some(planet));
+        if let Some(distances) = self.distances {
+            distances.set_in(&mut app);
+        }
         // The first planet counts the world's time; this one follows.
         app.insert_resource(FollowsClock);
         // Both write the world's files, such as the players'.

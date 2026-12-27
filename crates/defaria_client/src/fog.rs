@@ -99,7 +99,12 @@ impl Plugin for FogPlugin {
         .register_type::<LoadedLand>()
         .add_systems(
             PreUpdate,
-            hear_what_is_loaded.after(crate::net::ReceiveSystems),
+            (
+                forget_what_may_go.run_if(resource_exists_and_changed::<StreamingSettings>),
+                hear_what_is_loaded,
+            )
+                .chain()
+                .after(crate::net::ReceiveSystems),
         )
         .add_systems(
             PostUpdate,
@@ -363,6 +368,18 @@ impl LoadedAround {
 }
 
 impl LoadedLand {
+    /// Trusts what's been heard no further out than the land's now loaded,
+    /// `surface` chunks: what was beyond may go, though the player stays
+    /// where it is, and a wider range's distant land is still to come.
+    pub fn limit(&mut self, surface: i32) {
+        for word in [&mut self.now, &mut self.before].into_iter().flatten() {
+            let most = most_loaded(surface, word.box_radius);
+            word.radius = word.radius.min(most);
+            word.land = word.land.min(most);
+        }
+        self.far = false;
+    }
+
     /// Takes in the server's word.
     pub fn hear(&mut self, around: IVec3, radius: f32, land: f32, box_radius: i32, far: bool) {
         let mut heard = LoadedAround {
@@ -481,8 +498,33 @@ pub fn undrawn_reach(
         .fold(1.0, f32::min)
 }
 
-/// Takes in what the server says is loaded around the player.
-fn hear_what_is_loaded(mut messages: MessageReader<FromServer>, mut loaded: ResMut<LoadedLand>) {
+/// The most the server says of what's loaded with the land out to `surface`
+/// chunks and a box of `box_radius`: every column nearer than one more.
+fn most_loaded(surface: i32, box_radius: i32) -> f32 {
+    surface.max(box_radius) as f32 + 1.0
+}
+
+/// The player had the land loaded further out or less far while playing
+/// ([`LoadedLand::limit`]).
+fn forget_what_may_go(
+    settings: Res<StreamingSettings>,
+    mut last: Local<Option<i32>>,
+    mut loaded: ResMut<LoadedLand>,
+) {
+    let was = last.replace(settings.surface);
+    if was.is_some_and(|was| was != settings.surface) {
+        loaded.limit(settings.surface);
+    }
+}
+
+/// Takes in what the server says is loaded around the player. What it said
+/// of a wider range than the player's just chosen, on its way since, goes
+/// for no more than the new one's.
+fn hear_what_is_loaded(
+    mut messages: MessageReader<FromServer>,
+    settings: Option<Res<StreamingSettings>>,
+    mut loaded: ResMut<LoadedLand>,
+) {
     for FromServer(message) in messages.read() {
         if let ServerMessage::Loaded {
             around,
@@ -492,7 +534,10 @@ fn hear_what_is_loaded(mut messages: MessageReader<FromServer>, mut loaded: ResM
             far,
         } = *message
         {
-            loaded.hear(around, radius, land, box_radius, far);
+            let most = settings.as_ref().map_or(f32::INFINITY, |settings| {
+                most_loaded(settings.surface, box_radius)
+            });
+            loaded.hear(around, radius.min(most), land.min(most), box_radius, far);
         }
     }
 }
@@ -1526,6 +1571,64 @@ mod tests {
         let fog = *app.world().resource::<ChunkFog>();
         assert_eq!(fog.scale, 1.0);
         assert_eq!(fog.shape, FogShape::new(&settings));
+    }
+
+    /// Having less land loaded while standing still, what's beyond isn't
+    /// trusted to be there when there's to be more again, till the server
+    /// says it's come back; nor is the distant land.
+    #[test]
+    fn another_view_distance_trusts_only_what_stays() {
+        let mut app = App::new();
+        app.add_message::<FromServer>()
+            .init_resource::<LoadedLand>()
+            .insert_resource(StreamingSettings {
+                surface: 24,
+                ..settings()
+            })
+            .add_systems(
+                Update,
+                (
+                    forget_what_may_go.run_if(resource_exists_and_changed::<StreamingSettings>),
+                    hear_what_is_loaded,
+                )
+                    .chain(),
+            );
+        let say = |app: &mut App, land: f32| {
+            app.world_mut()
+                .write_message(FromServer(ServerMessage::Loaded {
+                    around: IVec3::ZERO,
+                    radius: land,
+                    land,
+                    box_radius: 4,
+                    far: true,
+                }));
+            app.update();
+        };
+        let land = |app: &App| {
+            let loaded = app.world().resource::<LoadedLand>();
+            (loaded.now.unwrap().land, loaded.far)
+        };
+        let show = |app: &mut App, surface: i32| {
+            app.world_mut().resource_mut::<StreamingSettings>().surface = surface;
+            app.update();
+        };
+        say(&mut app, 25.0);
+        assert_eq!(land(&app), (25.0, true));
+        show(&mut app, 6);
+        assert_eq!(land(&app), (7.0, false));
+        // Said before the server heard.
+        say(&mut app, 25.0);
+        assert_eq!(land(&app).0, 7.0);
+        show(&mut app, 24);
+        assert_eq!(land(&app), (7.0, false), "it's still to load again");
+        say(&mut app, 25.0);
+        assert_eq!(land(&app), (25.0, true));
+        // Another setting changes nothing.
+        app.world_mut()
+            .resource_mut::<StreamingSettings>()
+            .simulation = 3;
+        app.update();
+        assert_eq!(land(&app), (25.0, true));
     }
 
     /// The fog reaches as far as the distant land the server sends, and

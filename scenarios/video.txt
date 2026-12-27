@@ -1,0 +1,55 @@
+# The video settings in the world: brighter, with a wider view and its edges
+# left rough, then all put back. The interface keeps its own brightness, and
+# the hand its shape.
+# Run: cargo headless scenarios/video.txt
+wait 5
+camera 64 56 92 0 -10
+settle
+hold MouseLeft 1                   # lock the cursor, playing
+hold Digit1 1
+screenshot target/scenarios/video/0-usual.png
+wait 1
+hold Escape 1                      # the pause menu
+wait 3
+cursor 100 259                     # Settings
+wait 2
+hold MouseLeft 1
+wait 3
+cursor 910 266                     # Brightness, near the most
+wait 2
+hold MouseLeft 1
+wait 2
+cursor 890 306                     # Field of view, wide
+wait 2
+hold MouseLeft 1
+wait 2
+cursor 1018 466                    # Smooth edges: off
+wait 2
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/video/1-changed.png
+inspect PlayerSettings
+wait 1
+hold Escape 1
+wait 3
+hold Escape 1                      # and to the world
+wait 20
+screenshot target/scenarios/video/2-bright-and-wide.png
+wait 1
+hold Escape 1
+wait 3
+cursor 100 259
+wait 2
+hold MouseLeft 1
+wait 3
+cursor 290 596                     # Reset these
+wait 2
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/video/3-reset.png
+wait 1
+hold Escape 1
+wait 3
+hold Escape 1
+wait 20
+screenshot target/scenarios/video/4-usual-again.png

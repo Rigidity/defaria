@@ -1039,8 +1039,12 @@ relative path.
   `crates/defaria_client/src/settings.rs` is the
   player's settings (`defaria_core::settings`, `settings.json5` in the
   data folder), which `crates/defaria_client/src/settings_screen.rs`
-  changes: a new one goes there, as an `Amount` (a slider) or a `Switch`
-  (a toggle).
+  changes: a new one goes there, in its group, as an `Amount` (a slider),
+  a `Switch` (a toggle) or a `Choice` (a few buttons), with what it does
+  in a sentence. Debug options go in its **Debugging** group.
+  `crates/defaria_client/src/video.rs` puts those of the window, the
+  frame rate and brightness into effect; `src/integrated.rs` passes the
+  view distances on to the player's own server.
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.
 - `crates/defaria_client/src/hand.rs` (and `hand/`): the local
   player's hand in first person and what it holds (a block's model, an

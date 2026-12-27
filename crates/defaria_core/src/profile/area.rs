@@ -144,6 +144,7 @@ pub(super) fn place(name: &str, lane: Lane) -> (Area, Kind) {
     let kind = match name {
         _ if name.ends_with("::render_system") => return (Screen, Kind::Waits),
         _ if name.ends_with("::prepare_windows") => return (Screen, Kind::Waits),
+        _ if name.ends_with("::hold_the_frame_rate") => return (Screen, Kind::Waits),
         _ if name.ends_with("::keep_pace_with_the_server") => return (Tools, Kind::Sleeps),
         _ if name.ends_with("::camera_driver") => Kind::Runs,
         _ => Kind::Work,

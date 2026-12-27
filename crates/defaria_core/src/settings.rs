@@ -26,6 +26,18 @@ pub struct Settings {
     pub volume: f32,
     /// How loud music is, 0 (none) to 1, on top of `volume`.
     pub music: f32,
+    /// Whether the game has a window or the whole screen.
+    pub window: WindowKind,
+    /// Whether a frame is drawn for each time the screen shows one, so
+    /// motion is even and nothing tears, rather than as many as can be.
+    pub vsync: bool,
+    /// The most frames drawn a second ([`FRAME_RATE_LIMITS`]); 0 for as
+    /// many as can be.
+    pub frame_rate_limit: u32,
+    /// How bright the world is drawn, times the usual ([`BRIGHTNESSES`]).
+    pub brightness: f32,
+    /// Whether the edges of blocks are smoothed.
+    pub smooth_edges: bool,
     /// How much of the world is seen, up and down, in degrees
     /// ([`FIELDS_OF_VIEW`]).
     pub field_of_view: f32,
@@ -115,6 +127,15 @@ impl InterfaceSize {
     pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
 }
 
+/// Whether the game has a window or the whole screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowKind {
+    #[default]
+    Windowed,
+    Fullscreen,
+}
+
 /// How what the player carries is sorted.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
 #[serde(rename_all = "snake_case")]
@@ -132,6 +153,10 @@ impl SortItems {
     pub const ALL: [Self; 3] = [Self::Kind, Self::Heaviest, Self::Newest];
 }
 
+/// The frame rate limits a player may pick, but for none.
+pub const FRAME_RATE_LIMITS: RangeInclusive<u32> = 30..=240;
+/// The brightnesses a player may pick, times the usual.
+pub const BRIGHTNESSES: RangeInclusive<f32> = 0.5..=2.0;
 /// The fields of view a player may pick, in degrees up and down.
 pub const FIELDS_OF_VIEW: RangeInclusive<f32> = 50.0..=110.0;
 /// The mouse sensitivities a player may pick, times the usual.
@@ -146,6 +171,11 @@ impl Default for Settings {
         Self {
             volume: 0.8,
             music: 0.5,
+            window: WindowKind::default(),
+            vsync: true,
+            frame_rate_limit: 0,
+            brightness: 1.0,
+            smooth_edges: true,
             field_of_view: 70.0,
             speed_widening: 1.0,
             view_bob: 1.0,
@@ -239,6 +269,14 @@ impl Settings {
         Self {
             volume: level(self.volume, defaults.volume),
             music: level(self.music, defaults.music),
+            window: self.window,
+            vsync: self.vsync,
+            frame_rate_limit: match self.frame_rate_limit {
+                0 => 0,
+                limit => limit.clamp(*FRAME_RATE_LIMITS.start(), *FRAME_RATE_LIMITS.end()),
+            },
+            brightness: within(self.brightness, BRIGHTNESSES, defaults.brightness),
+            smooth_edges: self.smooth_edges,
             field_of_view: within(self.field_of_view, FIELDS_OF_VIEW, defaults.field_of_view),
             speed_widening: level(self.speed_widening, defaults.speed_widening),
             view_bob: level(self.view_bob, defaults.view_bob),
@@ -284,6 +322,11 @@ mod tests {
         let mut quiet = Settings {
             volume: 0.25,
             music: 0.1,
+            window: WindowKind::Fullscreen,
+            vsync: false,
+            frame_rate_limit: 120,
+            brightness: 1.5,
+            smooth_edges: false,
             field_of_view: 95.0,
             speed_widening: 0.25,
             view_bob: 0.0,

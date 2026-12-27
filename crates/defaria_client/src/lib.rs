@@ -57,6 +57,7 @@ pub mod stats_hud;
 pub mod surroundings;
 pub mod tool_heat;
 pub mod ui;
+pub mod video;
 pub mod view_bob;
 pub mod voxel_material;
 pub mod weather;
