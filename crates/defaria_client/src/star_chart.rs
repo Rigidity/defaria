@@ -119,7 +119,7 @@ pub fn list_and_chart(
             height: percent(100),
             flex_shrink: 0.0,
             padding: UiRect::axes(px(48), px(64)),
-            row_gap: px(4),
+            row_gap: px(11),
             ..default()
         },
         Pickable::IGNORE,

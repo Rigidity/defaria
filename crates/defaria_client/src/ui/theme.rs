@@ -51,8 +51,6 @@ pub struct UiTheme {
     pub title_height: f32,
     /// The game's name.
     pub name_height: f32,
-    /// The pixel font's bold cut, for titles. Set when the font loads.
-    pub bold: Handle<Font>,
 
     pub panel: Color,
     pub panel_border: Color,
@@ -148,7 +146,6 @@ impl UiTheme {
             text_height: 11.25,
             title_height: 18.0,
             name_height: 27.0,
-            bold: Handle::default(),
 
             panel: panel.with_alpha(0.98),
             panel_border: line,
@@ -238,12 +235,8 @@ fn take_the_theme(
     if new == taken.0 {
         return;
     }
-    let bold = theme.bold.clone();
     let swaps = swaps(&theme, &UiTheme::of(&new));
-    *theme = UiTheme {
-        bold,
-        ..UiTheme::of(&new)
-    };
+    *theme = UiTheme::of(&new);
     taken.0 = new;
     let swap = |color: &mut Color| {
         let now = color.to_srgba();

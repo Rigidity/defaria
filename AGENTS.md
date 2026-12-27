@@ -770,7 +770,7 @@ relative path.
   `themes/` file's, `content::Theme`; never write a colour in a screen),
   screens (`UiScreen`, and the `playing` run
   condition gameplay input runs under), the pointer (Bevy's picking),
-  scrolling, the pixel font, buttons, text fields (and the `typing` run
+  scrolling, the font, buttons, text fields (and the `typing` run
   condition), item icons, item slots, bars and tooltips. Build new UI from these,
   in the feature's own module. A scenario's `gallery` opens a gallery of the
   widgets in dev builds (`crates/defaria_client/src/ui/gallery.rs`), for working on how they look.
