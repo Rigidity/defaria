@@ -39,7 +39,7 @@ pub(crate) fn plugin(app: &mut App) {
 struct Lift {
     removed: Vec<IVec3>,
     center: Vec3,
-    extent: f32,
+    offset: Vec3,
     rise: f32,
     eye_limit: f32,
     elapsed: f32,
@@ -172,7 +172,7 @@ fn lift(
         } else {
             (max - min + 1).max_element()
         };
-        let (rise, eye_limit) = frame(min, max, extent, |p| {
+        let (rise, eye_limit, offset) = frame(min, max, extent, |p| {
             voxels.get(p).is_some_and(|s| !s.is_air())
         });
         let flight = commands
@@ -180,7 +180,7 @@ fn lift(
                 Lift {
                     removed: layout.blocks,
                     center,
-                    extent: extent as f32,
+                    offset,
                     rise,
                     eye_limit,
                     elapsed: 0.,
@@ -215,19 +215,53 @@ fn lift(
 
 // Only shorten the camera shot. A roof never stops travel. Inspect
 // just the short stretch of the shot already loaded on this client.
-fn frame(min: IVec3, max: IVec3, extent: i32, solid: impl Fn(IVec3) -> bool) -> (f32, f32) {
+fn frame(min: IVec3, max: IVec3, extent: i32, solid: impl Fn(IVec3) -> bool) -> (f32, f32, Vec3) {
     let steps = 2 * extent;
     let room = (0..steps).find(|&dy| {
         (min.x..=max.x).any(|x| (min.z..=max.z).any(|z| solid(IVec3::new(x, max.y + 1 + dy, z))))
     });
     let rise = room.map_or(steps as f32, |n| (n as f32 - 0.1).max(0.));
     let center = (min + max + 1).as_vec3() / 2.;
-    let eye = center + EYE * extent as f32;
-    let top = (eye.y + rise * FOLLOW + 0.3).ceil() as i32;
-    let limit = (center.y.floor() as i32..=top)
-        .find(|&y| solid(IVec3::new(eye.x.floor() as i32, y, eye.z.floor() as i32)))
-        .map_or(f32::MAX, |y| y as f32 - 0.3);
-    (rise, limit)
+    // Try the other corners when a nearby wall hides the ship.
+    // Probe the start, middle and end of the shot at half-block steps.
+    let mut best = (rise, 0., Vec3::ZERO);
+    let mut most = 0;
+    for (x, z) in [(1., 1.), (-1., 1.), (1., -1.), (-1., -1.)] {
+        let offset = EYE * Vec3::new(x, 1., z) * extent as f32;
+        let eye = center + offset;
+        let top = (eye.y + rise * FOLLOW + 0.3).ceil() as i32;
+        let limit = (center.y.floor() as i32..=top)
+            .find(|&y| solid(IVec3::new(eye.x.floor() as i32, y, eye.z.floor() as i32)))
+            .map_or(f32::MAX, |y| y as f32 - 0.3);
+        let samples = extent * 4;
+        let clear = [0., 0.5, 1.]
+            .into_iter()
+            .map(|t| {
+                let up = Vec3::Y * t * rise;
+                let mut end = eye + up * FOLLOW;
+                end.y = end.y.min(limit);
+                (1..=samples)
+                    .take_while(|&i| {
+                        !solid(
+                            (center + up)
+                                .lerp(end, i as f32 / samples as f32)
+                                .floor()
+                                .as_ivec3(),
+                        )
+                    })
+                    .count()
+            })
+            .min()
+            .unwrap();
+        if clear > most {
+            best = (rise, limit, offset);
+            most = clear;
+        }
+        if clear == samples as usize {
+            break;
+        }
+    }
+    best
 }
 
 const EYE: Vec3 = Vec3::new(1.1, 0.65, 1.45);
@@ -238,9 +272,11 @@ fn an_overhang_only_shortens_the_shot() {
     let min = IVec3::new(62, 70, 88);
     let max = IVec3::new(66, 75, 93);
     assert_eq!(frame(min, max, 6, |_| false).0, 12.);
-    let (rise, limit) = frame(min, max, 6, |p| p.y == 78);
+    let (rise, limit, _) = frame(min, max, 6, |p| p.y == 78);
     assert!(rise > 1. && rise < 2.);
     assert!(limit < 78.);
+    let (_, _, offset) = frame(min, max, 6, |p| p.x == 68);
+    assert!(offset.x < 0.);
 }
 
 fn rise(
@@ -346,11 +382,11 @@ fn watch(
     let (Ok((lift, pose)), Ok(player)) = (flights.single(), players.single()) else {
         return;
     };
-    if lift.extent == 0. {
+    if lift.offset == Vec3::ZERO {
         return;
     }
     let center = lift.center + pose.translation;
-    let mut eye = lift.center + EYE * lift.extent + pose.translation * FOLLOW;
+    let mut eye = lift.center + lift.offset + pose.translation * FOLLOW;
     eye.y = eye.y.min(lift.eye_limit);
     let view = Transform::from_translation(eye).looking_at(center, Vec3::Y);
     for mut camera in &mut cameras {
@@ -414,7 +450,7 @@ fn the_next_visit_needs_both_streams_even_on_rejoin() {
             caption: Entity::PLACEHOLDER,
             elapsed: 0.,
             seconds: 1.,
-            extent: 0.,
+            offset: Vec3::ZERO,
             rise: 0.,
             eye_limit: 0.,
             center: Vec3::ZERO,

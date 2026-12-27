@@ -28,11 +28,10 @@ use defaria_core::{
     content::{BlockState, Content, Space},
     day::WorldTime,
     identity::PlayerId,
-    machine::{Burning, EnergyBuffer, Slots, Tanks},
+    machine::Tanks,
     net::{ClientMessage, ServerMessage},
     physics::{Aabb, WorldShapes, collides},
     player::SIZE,
-    recipe::RecipeProgress,
     save::{WorldFiles, WorldFolder},
     ship::{find, trips},
     world::{ChunkCoord, ChunkMap, VoxelBlock},
@@ -207,21 +206,6 @@ struct Block {
     scheduled: Option<u64>,
 }
 
-impl Block {
-    /// Some part readers accept missing groups or smaller inventories
-    /// by dropping their old contents. Require a lossless round trip.
-    fn check_part<P: BlockEntityPart>(&self, state: BlockState, content: &Content) -> Option<()> {
-        if let Some(saved) = self.parts.get(P::KEY) {
-            P::new(state, content)?;
-            let part = P::load(&saved.value, saved.version, state, content)?;
-            if part.save(content) != saved.value {
-                return None;
-            }
-        }
-        Some(())
-    }
-}
-
 #[derive(Serialize, Deserialize)]
 struct Passenger {
     id: PlayerId,
@@ -229,6 +213,15 @@ struct Passenger {
     file: PlayerFile,
     #[serde(skip)]
     client: Option<Client>,
+}
+
+impl Passenger {
+    fn keeps_inventory(&self, content: &Content) -> bool {
+        use crate::inventory::player;
+        let (inventory, hotbar, active) = player::load(&self.file, content);
+        player::save(&inventory, &hotbar, active, self.file.game_mode, content).inventory
+            == self.file.inventory
+    }
 }
 
 struct Client {
@@ -281,6 +274,7 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
                   content: Res<Content>,
                   mut voxels: Voxels,
                   entities: Res<BlockEntities>,
+                  registry: Res<BlockEntityParts>,
                   held: Query<(&SavedParts, Option<&Tanks>)>,
                   networks: Res<Networks>,
                   mut pools: ResMut<NetworkMap<FluidNet>>,
@@ -380,7 +374,7 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
                 }
                 // A stale item in a former tube, for example, would fail
                 // at touchdown. Check it while everything is still here.
-                Flight::unpack(&payload, &items, site.size, &content)
+                Flight::unpack(&payload, &items, site.size, &content, &registry)
                     .ok_or("Check the machines and items in tubes")?;
                 // Commit. Nothing below can refuse the launch.
                 for id in pipes {
@@ -531,9 +525,11 @@ impl Flight {
         cargo: &[Value],
         size: IVec3,
         content: &Content,
+        registry: &BlockEntityParts,
     ) -> Option<(Vec<VoxelBlock>, Vec<transit::Carried>)> {
         let names = StateNames::new(content);
         let mut blocks = Vec::new();
+        let mut states = bevy::platform::collections::HashMap::new();
         for block in payload {
             let state = |name: &String| {
                 let s = names.state(name);
@@ -546,61 +542,62 @@ impl Flight {
             blocks.push(match &block.states[..] {
                 [one] => {
                     let state = state(one)?;
-                    if !block.parts.is_empty() {
-                        if !content.block_of(state).has_block_entity() {
-                            return None;
-                        }
-                        // Chunk loading may replace an unreadable part with
-                        // an empty one. A flight must keep the original log.
-                        block.check_part::<Slots>(state, content)?;
-                        block.check_part::<Tanks>(state, content)?;
-                        block.check_part::<PipeFluid>(state, content)?;
-                        block.check_part::<EnergyBuffer>(state, content)?;
-                        block.check_part::<Burning>(state, content)?;
-                        block.check_part::<RecipeProgress>(state, content)?;
+                    if !block.parts.is_empty()
+                        && (!content.block_of(state).has_block_entity()
+                            || (block.parts.contains_key(PipeFluid::KEY)
+                                && !is_fluid_conduit(content, state))
+                            || !registry.restores(&block.parts, state, content))
+                    {
+                        return None;
                     }
+                    states.insert(block.offset, state);
                     VoxelBlock::One(state)
                 }
-                [low, high] => {
+                [low, high] if block.parts.is_empty() => {
                     let halves = [state(low)?, state(high)?];
-                    content.combined_state(halves)?;
+                    states.insert(block.offset, content.combined_state(halves)?);
                     VoxelBlock::Halves(halves)
                 }
                 _ => return None,
             });
         }
-        let mut items = Vec::new();
-        if !cargo.is_empty() {
-            let tubes: HashSet<_> = payload
-                .iter()
-                .zip(&blocks)
-                .filter_map(|(saved, block)| {
-                    let conduit = content.conduit(*block.parts().first()?)?;
-                    (content.networks[conduit.network].solver
-                        == defaria_core::content::Solver::Item)
-                        .then_some(saved.offset)
-                })
-                .collect();
-            for value in cargo {
-                let mut item = transit::load(content, value)?;
-                if !tubes.contains(&item.tube)
-                    || (item.tube.as_i64vec3() - item.behind.as_i64vec3())
-                        .abs()
-                        .element_sum()
-                        != 1
-                {
-                    return None;
-                }
-                // A route may already have gone stale. The solver finds
-                // a new destination rather than restoring an outside port.
-                if item
-                    .to
-                    .is_some_and(|to| to.machine.min_element() < 0 || to.machine.cmpge(size).any())
-                {
-                    item.to = None;
-                }
-                items.push(item);
+        // A changed mod can keep a state name but change what holds
+        // it up. The support solver will see every block on touchdown.
+        for (&pos, &state) in &states {
+            if let Some(side) = content.support_side(state)
+                && !content.supports(state, *states.get(&(pos + side.normal()))?)
+            {
+                return None;
             }
+        }
+        let mut items = Vec::new();
+        for value in cargo {
+            let mut item = transit::load(content, value)?;
+            let conduit = content.conduit(*states.get(&item.tube)?)?;
+            // Check the stack independently of routing and animation.
+            let original = value.as_table()?;
+            let saved = transit::save(content, &item)?;
+            let restored = saved.as_table()?;
+            if ["item", "data", "fluid", "amount", "wear"]
+                .iter()
+                .any(|&k| original.get(k) != restored.get(k))
+                || content.networks[conduit.network].solver != defaria_core::content::Solver::Item
+                || (item.tube.as_i64vec3() - item.behind.as_i64vec3())
+                    .abs()
+                    .element_sum()
+                    != 1
+            {
+                return None;
+            }
+            // A route may already have gone stale. The solver finds
+            // a new destination rather than restoring an outside port.
+            if item
+                .to
+                .is_some_and(|to| to.machine.min_element() < 0 || to.machine.cmpge(size).any())
+            {
+                item.to = None;
+            }
+            items.push(item);
         }
         Some((blocks, items))
     }
@@ -613,6 +610,7 @@ impl Flight {
             &self.items,
             self.site.size,
             world.resource::<Content>(),
+            world.resource::<BlockEntityParts>(),
         )
         .expect("validated flight");
         crate::script::main::ship(world, true, &self.from, at + self.blocks[0].offset);
@@ -731,7 +729,11 @@ pub struct Flights {
 
 const FILE: &str = "flights.json5";
 impl Flights {
-    pub fn open(folder: Option<&Path>, content: &Content) -> Result<Self, String> {
+    pub fn open(
+        folder: Option<&Path>,
+        content: &Content,
+        registry: &BlockEntityParts,
+    ) -> Result<Self, String> {
         let empty = Self {
             format: 1,
             ships: vec![],
@@ -781,8 +783,9 @@ impl Flights {
                         || p.feet.cmpge(site.size.as_dvec3()).any()
                         || p.file.planet.as_deref() != Some(ship.to.as_str())
                         || p.file.format != crate::save::player::PLAYER_FORMAT
+                        || !p.keeps_inventory(content)
                 })
-                || Flight::unpack(&ship.blocks, &ship.items, site.size, content).is_none()
+                || Flight::unpack(&ship.blocks, &ship.items, site.size, content, registry).is_none()
             {
                 return Err(format!(
                     "Can't restore a ship in {FILE}. Check the world's mods."

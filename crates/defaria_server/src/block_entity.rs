@@ -102,15 +102,32 @@ pub struct BlockEntity {
 pub struct SavedParts(pub BTreeMap<String, SavedPart>);
 
 /// The parts block entities can have.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub struct BlockEntityParts(Vec<PartFns>);
 
+#[derive(Clone)]
 struct PartFns {
+    restores: fn(&SavedPart, BlockState, &Content) -> bool,
     key: &'static str,
     add: fn(&mut EntityCommands, Option<&SavedPart>, BlockState, &Content),
 }
 
 impl BlockEntityParts {
+    /// A flight must not use the empty fallback for unreadable parts.
+    /// Even a successful read can drop slots if a group has shrunk.
+    pub(crate) fn restores(
+        &self,
+        saved: &BTreeMap<String, SavedPart>,
+        state: BlockState,
+        content: &Content,
+    ) -> bool {
+        saved.iter().all(|(key, value)| {
+            self.0
+                .iter()
+                .any(|p| p.key == key && (p.restores)(value, state, content))
+        })
+    }
+
     fn has(&self, key: &str) -> bool {
         self.0.iter().any(|part| part.key == key)
     }
@@ -134,6 +151,11 @@ impl RegisterBlockEntityPart for App {
         parts.0.push(PartFns {
             key: P::KEY,
             add: add_part::<P>,
+            restores: |saved, state, content| {
+                P::SAVED
+                    && P::load(&saved.value, saved.version, state, content)
+                        .is_some_and(|part| part.save(content) == saved.value)
+            },
         });
         if P::SAVED {
             self.add_systems(Update, save_changes::<P>.in_set(NoteChanges));

@@ -590,7 +590,7 @@ mod flight {
         testing::temp_folder,
     };
     use defaria_server::{
-        block_entity::BlockEntities,
+        block_entity::{BlockEntities, BlockEntityParts},
         fluid_network::FluidNet,
         network::{Carried, NetworkMap, Networks},
         server::{Connection, Incoming, Joining},
@@ -777,9 +777,38 @@ mod flight {
         let broken = temp_folder("ship-bad-tube");
         std::fs::create_dir_all(&broken).unwrap();
         let mut data = serde_json::to_value(world.resource::<Flights>()).unwrap();
+        let registry = world.resource::<BlockEntityParts>();
+        let refuses = |log: &serde_json::Value| {
+            std::fs::write(broken.join("flights.json5"), log.to_string()).unwrap();
+            Flights::open(Some(&broken), &content, registry).is_err()
+        };
+        assert!(!refuses(&data));
+        let mut changed = data.clone();
+        let shipment = &mut changed["ships"][0]["items"][0];
+        shipment["fluid"] = serde_json::json!("fixture:water");
+        shipment["amount"] = serde_json::json!(1000);
+        assert!(
+            refuses(&changed),
+            "a stack that cannot hold the saved fluid"
+        );
+        let mut changed = data.clone();
+        let blocks = changed["ships"][0]["blocks"].as_array_mut().unwrap();
+        let saved_machine = blocks
+            .iter_mut()
+            .find(|b| !b["parts"]["slots"].is_null())
+            .unwrap();
+        saved_machine["parts"]["data"] = serde_json::json!({"version":999,"value":{"switched":5}});
+        assert!(refuses(&changed), "newer script data");
+        let mut changed = data.clone();
+        let blocks = changed["ships"][0]["blocks"].as_array_mut().unwrap();
+        let foot = blocks.iter_mut().find(|b| b["offset"][1] == 0).unwrap();
+        let names = defaria_server::save::chunk::StateNames::new(&content);
+        let wire = content.default_state("fixture:wire").unwrap();
+        foot["states"] = serde_json::json!([names.name(wire)]);
+        foot["parts"] = serde_json::json!({});
+        assert!(refuses(&changed), "support left behind");
         data["ships"][0]["items"][0]["tube"] = serde_json::json!([999, 0, 0]);
-        std::fs::write(broken.join("flights.json5"), data.to_string()).unwrap();
-        assert!(Flights::open(Some(&broken), &content).is_err());
+        assert!(refuses(&data));
         assert_eq!(world.query::<&Connection>().iter(world).count(), 0);
         assert!(world.resource::<BlockEntities>().get(TANK).is_none());
         world
@@ -904,6 +933,7 @@ mod flight {
             world::{ChunkCoord, ChunkMap},
         };
         use defaria_server::script::schedule::{ScheduleQueue, Scheduled, ScheduledTicks};
+        let registry = server(&mut app).resource::<BlockEntityParts>().clone();
         let roof = IVec3::new(64, 75, 90);
         server(&mut app)
             .run_system_once(
@@ -933,7 +963,8 @@ mod flight {
         drop(app);
         let path = folder.join("flights.json5");
         assert!(path.exists());
-        let log = Flights::open(Some(&folder), defaria_core::content::fixture()).unwrap();
+        let log =
+            Flights::open(Some(&folder), defaria_core::content::fixture(), &registry).unwrap();
         assert_eq!(log.ships.len(), 1);
         assert!(log.ships[0].remaining > 0.);
         // A broken log must never be treated as an empty one.
@@ -945,7 +976,7 @@ mod flight {
         let info = dest.join("planet.json5");
         std::fs::write(&info, "{format:999}").unwrap();
         assert!(
-            Flights::open(Some(&broken), defaria_core::content::fixture())
+            Flights::open(Some(&broken), defaria_core::content::fixture(), &registry)
                 .err()
                 .unwrap()
                 .contains("newer")
@@ -953,6 +984,11 @@ mod flight {
         std::fs::remove_file(info).unwrap();
         let mut data: serde_json::Value =
             json5::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut changed = data.clone();
+        changed["ships"][0]["passengers"][0]["file"]["inventory"][0]["fluid"] =
+            serde_json::json!({"fluid":"fixture:water","amount":1000});
+        std::fs::write(broken.join("flights.json5"), changed.to_string()).unwrap();
+        assert!(Flights::open(Some(&broken), defaria_core::content::fixture(), &registry).is_err());
         let mut changed = data.clone();
         let slots = changed["ships"][0]["blocks"]
             .as_array_mut()
@@ -962,10 +998,10 @@ mod flight {
             .unwrap();
         slots["parts"]["slots"]["version"] = serde_json::json!(999);
         std::fs::write(broken.join("flights.json5"), changed.to_string()).unwrap();
-        assert!(Flights::open(Some(&broken), defaria_core::content::fixture()).is_err());
+        assert!(Flights::open(Some(&broken), defaria_core::content::fixture(), &registry).is_err());
         data["ships"][0]["blocks"][1]["offset"] = data["ships"][0]["blocks"][0]["offset"].clone();
         std::fs::write(broken.join("flights.json5"), data.to_string()).unwrap();
-        assert!(Flights::open(Some(&broken), defaria_core::content::fixture()).is_err());
+        assert!(Flights::open(Some(&broken), defaria_core::content::fixture(), &registry).is_err());
         // A returning passenger's old file must not start another planet
         // after the world has already refused this flight.
         let passenger = &data["ships"][0]["passengers"][0];
@@ -1040,7 +1076,7 @@ mod flight {
             app.update();
             drop(app);
             assert!(
-                Flights::open(Some(&folder), defaria_core::content::fixture())
+                Flights::open(Some(&folder), defaria_core::content::fixture(), &registry)
                     .unwrap()
                     .ships
                     .is_empty()
@@ -1130,6 +1166,18 @@ mod flight {
             .id();
         assert!(try_launch(world).contains("tubes"));
         assert!(world.despawn(stale));
+        let feet = world.get::<Body>(pilot).unwrap().position;
+        world
+            .get_mut::<Body>(pilot)
+            .unwrap()
+            .teleport(feet + bevy::math::DVec3::X * 100.);
+        assert!(
+            flight::check(world, &request)
+                .err()
+                .unwrap()
+                .contains("Stay by")
+        );
+        world.get_mut::<Body>(pilot).unwrap().teleport(feet);
         run_more(&mut app, "fill 64 71 91 64 71 91 wire[on=down]\nwait 6");
         assert!(try_launch(server(&mut app)).contains("launch pad"));
     }

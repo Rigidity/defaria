@@ -200,7 +200,14 @@ impl Planets {
             .map(|(id, _)| id)
             .collect();
         if let Some(content) = app.world().get_resource::<Content>() {
-            match Flights::open(folder.as_deref(), content) {
+            let registry = app
+                .world()
+                .get_resource::<defaria_server::block_entity::BlockEntityParts>();
+            match Flights::open(
+                folder.as_deref(),
+                content,
+                registry.unwrap_or(&Default::default()),
+            ) {
                 Ok(log) => {
                     app.insert_resource(log);
                 }
