@@ -1137,19 +1137,22 @@ fn fill_queue(
 
 /// How long everything queued has left.
 fn show_time_left(queue: Res<CraftQueue>, mut labels: Query<(Ref<TimeLeft>, &mut Text)>) {
-    let ticks: u32 = queue.0.iter().map(|view| view.ticks_left).sum();
-    let text = match queue.0.first() {
-        None => String::new(),
-        Some(CraftView {
-            weight_to_free: Some(weight),
-            ..
-        }) => waiting_text(*weight),
-        Some(_) => format!("{} left", seconds(ticks)),
-    };
     for (label, mut line) in &mut labels {
-        if (queue.is_changed() || label.is_added()) && line.0 != text {
-            line.0.clone_from(&text);
+        if !queue.is_changed() && !label.is_added() {
+            continue;
         }
+        let text = match queue.0.first() {
+            None => String::new(),
+            Some(CraftView {
+                weight_to_free: Some(weight),
+                ..
+            }) => waiting_text(*weight),
+            Some(_) => {
+                let ticks = queue.0.iter().map(|view| view.ticks_left).sum();
+                format!("{} left", seconds(ticks))
+            }
+        };
+        line.set_if_neq(Text(text));
     }
 }
 
