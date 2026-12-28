@@ -58,9 +58,9 @@ fn loaded(inventory: &Inventory) -> Vec<ItemStack> {
     stacks.filter(|stack| stack.is_loaded()).cloned().collect()
 }
 
-/// Has the player carrying a loaded crate put it on their first hotbar slot,
+/// Has the player carrying a loaded block put it on their first hotbar slot,
 /// as dragging it there does: the kit fills the bar.
-fn on_first_slot(server: &mut World) {
+pub(super) fn on_first_slot(server: &mut World) {
     let mut players = server.query_filtered::<(&Inventory, &mut Hotbar), With<Player>>();
     let mut players = players.iter_mut(server);
     let (inventory, mut hotbar) = players

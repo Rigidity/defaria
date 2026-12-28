@@ -128,6 +128,57 @@ fn closed_sides_slow_a_furnace() {
     }
 }
 
+/// Cooling alone leaves a plain item. Closing an item port with a wrench
+/// gives it a setting worth carrying. Put it back with more free space:
+/// the port stays closed but its old speed and warning must change.
+#[test]
+fn moving_a_furnace_keeps_its_ports_and_rechecks_its_surroundings() {
+    use defaria_core::{
+        content::{Content, Direction},
+        machine::sides::{Side, Sides},
+    };
+    use defaria_server::packed::pack;
+
+    let mut app = game();
+    run_more(
+        &mut app,
+        "hotbar 1 none\n\
+         fill 40 119 40 40 119 40 stone\n\
+         fill 40 120 39 40 120 39 stone\n\
+         fill 39 120 40 41 120 40 stone\n\
+         fill 40 120 40 40 120 40 electric_furnace\n\
+         wait 5\nhold MouseLeft 1\nwait 2",
+    );
+    assert_eq!(speed(&app), too_hot(50));
+    let world = server(&mut app);
+    let content = world.resource::<Content>();
+    let state = content.default_state("defaria:electric_furnace").unwrap();
+    assert!(pack(world, AT, state).is_none());
+    let mut sides = Sides::default();
+    let close = Side {
+        kind: content.network("defaria:item").unwrap(),
+        face: Direction::Up,
+        source: None,
+    };
+    assert!(sides.set(content.machine(state).unwrap(), close));
+    let entity = world.resource::<BlockEntities>().get(AT).unwrap();
+    world.entity_mut(entity).insert(sides.clone());
+    let packed = pack(world, AT, state).unwrap();
+    assert!(packed.contents.parts.contains_key("speed"));
+
+    run_more(
+        &mut app,
+        "hold MouseLeft 1\nwait 5\nfill 39 120 40 39 120 40 air\nwait 3",
+    );
+    super::portable::on_first_slot(server(&mut app));
+    run_more(
+        &mut app,
+        "wait 3\nhold Digit1 1\nwait 2\nhold MouseRight 1\nwait 5",
+    );
+    assert_eq!(part::<Sides>(&app, AT), sides);
+    assert_eq!(speed(&app), too_hot(75));
+}
+
 /// Water cools a side three times as well as air, once it half fills its
 /// space, and takes a furnace to one and a half times its usual speed at
 /// most, and a generator no further than its usual one. Oil cools less,
