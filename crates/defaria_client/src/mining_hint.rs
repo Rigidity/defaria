@@ -59,7 +59,7 @@ impl MiningHint {
                 needs(self.state).map(|tool| &tool.kind)
                     == needs(aimed.state).map(|tool| &tool.kind)
             }
-            Blocked::Level => needs(self.state) == needs(aimed.state),
+            Blocked::Level | Blocked::Broken => needs(self.state) == needs(aimed.state),
             Blocked::Never | Blocked::Full | Blocked::TooHeavy { .. } => {
                 (self.pos, self.state) == (aimed.pos, aimed.state)
             }
@@ -114,6 +114,7 @@ pub fn hint_text(blocked: Blocked, kind: &str) -> String {
     match blocked {
         Blocked::Kind => format!("Needs {}", tool_words(kind, false)),
         Blocked::Level => format!("Needs {}", tool_words(kind, true)),
+        Blocked::Broken => format!("Your {} is broken: mend it", kind.replace('_', " ")),
         Blocked::Never => "Can't be broken".into(),
         Blocked::Full => "Too heavy to carry".into(),
         Blocked::TooHeavy { weight, room } => {
@@ -218,6 +219,10 @@ mod tests {
             let heavy = hint_text(Blocked::TooHeavy { weight, room }, "axe");
             assert_eq!(heavy, format!("Too heavy to pick up: {says}"));
         }
+        assert_eq!(
+            hint_text(Blocked::Broken, "pickaxe"),
+            "Your pickaxe is broken: mend it"
+        );
     }
 
     /// A hit that did nothing says what the block needs, for a while, or

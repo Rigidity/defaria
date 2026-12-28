@@ -151,8 +151,8 @@ mod tests {
     use super::*;
     use crate::content::fixture;
 
-    /// A worn tool keeps its wear through its saved form, kept below its
-    /// durability on the way back.
+    /// A worn tool keeps its wear through its saved form, up to all of it: a
+    /// broken one is still broken.
     #[test]
     fn wear_round_trips() {
         let content = fixture();
@@ -165,10 +165,13 @@ mod tests {
             load_stack(content, &saved, "here"),
             Some(Some(stack.clone()))
         );
-        stack.data.wear = most + 5;
-        let saved = save_stack(content, &stack).unwrap();
-        let back = load_stack(content, &saved, "here").unwrap().unwrap();
-        assert_eq!(back.data.wear, most - 1);
+        for wear in [most, most + 5] {
+            stack.data.wear = wear;
+            let saved = save_stack(content, &stack).unwrap();
+            let back = load_stack(content, &saved, "here").unwrap().unwrap();
+            assert_eq!(back.data.wear, most);
+            assert!(crate::durability::is_broken(content, &back));
+        }
         // New: no `wear` at all.
         let saved = save_stack(content, &ItemStack::one(pickaxe)).unwrap();
         assert!(!saved.as_table().unwrap().contains_key("wear"));

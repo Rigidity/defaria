@@ -14,7 +14,7 @@ use mlua::{Lua, MultiValue, Table, Value};
 use super::{PlayerView, player_table};
 use crate::{
     clue::FindClue,
-    durability::ToolBroke,
+    durability::{ToolBroke, wear_held},
     quest::{complete_script_goal, progress_script_goal},
     script::storage::PlayerScriptData,
     server::Connection,
@@ -26,7 +26,7 @@ use defaria_core::{
     chat::{ChatKind, ChatLine, MAX_MESSAGE, clean_text},
     clue::ClueLog,
     content::{Content, ItemState, matcher::item_matches, schema::MatcherDef},
-    durability::{Wore, most, wear, wear_units},
+    durability::wear_units,
     game_mode::{GameMode, use_up},
     hotbar::{ActiveSlot, Hotbar},
     identity::PlayerId,
@@ -843,20 +843,11 @@ fn apply_player_actions(
             }
             PlayerAction::WearTool(amount) => {
                 if survival(entity)
-                    && amount > 0
                     && let Ok((mut inventory, hotbar, active)) = tools.get_mut(entity)
-                    // (Left alone if it isn't there or doesn't wear, so it
-                    // isn't sent again.)
-                    && let Some(&ItemStack { item, ref data, .. }) =
-                        hotbar.held(*active, &inventory)
-                    && let Some(copy) = data.copy
-                    && most(&content, item).is_some()
-                    && wear(&content, &mut inventory, copy, amount) == Some(Wore::Broke)
+                    && let Some((_, Some(it))) =
+                        wear_held(&content, entity, (hotbar, *active), &mut inventory, amount)
                 {
-                    broke.write(ToolBroke {
-                        player: entity,
-                        item,
-                    });
+                    broke.write(it);
                 }
             }
             PlayerAction::Notify { heading, title } => {

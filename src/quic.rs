@@ -99,9 +99,13 @@ pub use defaria_core::server_list::DEFAULT_PORT;
 
 /// The protocol's version: a client and server of different ones refuse
 /// each other.
-pub const PROTOCOL: u32 = 43;
+pub const PROTOCOL: u32 = 44;
 
-const ALPN: &[u8] = b"defaria/43";
+/// What the two ask for in the handshake: the game, and its [`PROTOCOL`].
+fn alpn() -> Vec<Vec<u8>> {
+    vec![format!("defaria/{PROTOCOL}").into_bytes()]
+}
+
 /// Frames bigger than this are deflated.
 const COMPRESS_OVER: usize = 512;
 /// The biggest frame a client accepts from its server, so a bad length
@@ -1360,7 +1364,7 @@ fn server_config(identity: &Identity) -> Result<ServerConfig, String> {
         .with_client_cert_verifier(Arc::new(AnyClient(provider)))
         .with_single_cert(vec![cert], key)
         .map_err(|error| error.to_string())?;
-    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.alpn_protocols = alpn();
     let crypto = QuicServerConfig::try_from(tls).map_err(|error| error.to_string())?;
     let mut config = ServerConfig::with_crypto(Arc::new(crypto));
     config.transport_config(transport());
@@ -1389,7 +1393,7 @@ fn client_config(
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_client_auth_cert(vec![cert], key)
         .map_err(|error| error.to_string())?;
-    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.alpn_protocols = alpn();
     let crypto = QuicClientConfig::try_from(tls).map_err(|error| error.to_string())?;
     let mut config = ClientConfig::new(Arc::new(crypto));
     config.transport_config(transport());

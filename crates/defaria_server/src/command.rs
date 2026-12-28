@@ -357,6 +357,10 @@ fn execute(
                 at.x, at.y, at.z
             )
         }
+        ServerCommand::Wear(uses) => {
+            let player = source.player("wear")?;
+            crate::durability::wear_in_hand(world, player, uses)?
+        }
         ServerCommand::Health(None) => {
             let player = source.player("health")?;
             crate::stats::report_health(world, player)?

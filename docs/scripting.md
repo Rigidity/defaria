@@ -119,8 +119,8 @@ A block's script (`script` in its file) can define:
 An item's script can define `on_use(item, player)` too: a player used
 the item in hand (right click) and the click didn't use the block it's
 on (a block whose script defines `on_use`, a machine's screen, a wrench
-on a conduit). In survival they need one of it for the hook to run, and
-returning `true` uses one up. A script that both a block and an item
+on a conduit). In survival they need one of it for the hook to run (and one
+that isn't broken, if it's a tool), and returning `true` uses one up. A script that both a block and an item
 name gets both uses in its one `on_use`: its first argument is a block
 handle for the block's and an item table (`{ id, name, state }`) for the
 item's. A unique item's table has `data` too: the copy in use's own (the
@@ -168,7 +168,7 @@ lands:
 | `on_block_hit(block, player, hit)` | Each mod's main script, for every block. |
 
 `hit` is `{ damage, item, heat, block }`: how much hardness it's about to
-take off, the item in hand (nil for none), how hot that is (0 to 1; 0 for one
+take off, the item in hand (nil for none, or a broken tool), how hot that is (0 to 1; 0 for one
 that doesn't [heat up](modding.md#tools-that-heat-up)) and the block hit, `{ id, name, state,
 tool }` (the half, in a voxel of two, where `block.id` is `"combined"`; its
 `tool` is as `block.tool`). Return a
@@ -407,10 +407,10 @@ On the server, a hook can act on any player it's handed, or finds with
 | | |
 |---|---|
 | `player.stats` | Their stats by id, each `{ value, max }`: `player.stats.health.value`, and a mod's (`stats/`) by its id, `player.stats["defaria:hunger"]`. Read-only. |
-| `player.item` | What's in their hand (the item their hotbar slot names), as `player:items()` lists it: `{ id, name, state, count, data }`. Nil with nothing there, or none left in survival; in creative, `count` may be 0. Read as it's asked for, so it's nil once a hook takes the last one. |
+| `player.item` | What's in their hand (the item their hotbar slot names), as `player:items()` lists it: `{ id, name, state, count, data }`, and `broken = true` for a tool that's worn through. Nil with nothing there, or none left in survival; in creative, `count` may be 0. Read as it's asked for, so it's nil once a hook takes the last one. |
 | `player:give(id, count, properties?, data?)` | Puts `count` of item `id` (in its default state, or with some properties set: `{ metal = "defaria:copper" }`; each copy of a unique item with `data`, if given, rather than the item's own) in their inventory, as many as its weight limit lets in (survival has one, creative none), at most 65,536 at once. Returns how many went in. |
 | `player:take(what, count, when?)` | Takes `count` of what a matcher matches (written as for [`block:is`](#blocks): an item id, a `#tag`, a table or a list), or of item `what` with the property values `when`: all of them, or none if they don't have that many, the latest first. One with [something in it](modding.md#taking-blocks-up-with-what-they-hold) (a crate of things) is never taken, nor counted towards them. Returns whether it did. |
-| `player:items(what?, when?)` | What they carry (of what a matcher, or an item and `when`, matches; all of it without one), a list of `{ id, name, state, count, data }`: `data` is a unique copy's own table, changed as a block's `data` is (kept if the hook succeeds). An item no loaded mod defines is listed with the `id` it had, the name `"Missing item"` and an empty `state`; no matcher matches it. |
+| `player:items(what?, when?)` | What they carry (of what a matcher, or an item and `when`, matches; all of it without one), a list of `{ id, name, state, count, data }` (and `broken`, as `player.item` has it): `data` is a unique copy's own table, changed as a block's `data` is (kept if the hook succeeds). An item no loaded mod defines is listed with the `id` it had, the name `"Missing item"` and an empty `state`; no matcher matches it. |
 | `player:count(what, when?)` | How many they have of what the matcher (or the item and `when`) matches, that `player:take` could take: not those with something in them. |
 | `player:damage(amount, cause?)` | Hurts them (in survival), as a fall would; `cause` finishes the death message after their name (`"was zapped"`; `"died"` if left out). |
 | `player:teleport(pos)` | Puts their feet at `pos`, a vector. |
@@ -421,7 +421,7 @@ On the server, a hook can act on any player it's handed, or finds with
 | `player:knows_clue(clue)` | Whether they've found clue `clue`. Naming a clue that isn't there is an error. |
 | `player:change_stat(stat, amount)` | Changes a stat by `amount`, within its most: `player:change_stat("health", 20)` heals them, `player:change_stat("mymod:warmth", 5)` warms them, and a negative amount takes away. In survival, if they're alive. Taking health hurts them as `player:damage` does, so `on_damage` hears it. A stat hurts at its `at_none` or `at_most` only if it's still there once its own `rate` has moved it, checked once a second: one a script fills that drains by itself never hurts, so use `player:damage` for that. A stat that isn't there is an error. |
 | `player:learn(recipe)` | They learn a recipe, as [analysing](modding.md#items) an item that `teaches` it would: a recipe file's id for every combination it makes (`"defaria:smelt_ore"`), or one recipe's. In survival (creative knows them all). A recipe that isn't there is an error. |
-| `player:wear_tool(uses)` | Wears the tool in their hand by that many uses of its [durability](modding.md#items), breaking it at the end of it. In survival; does nothing to what doesn't wear. |
+| `player:wear_tool(uses)` | Wears the tool in their hand by that many uses of its [durability](modding.md#items), breaking it at the end of it (it stays, and does nothing until it's repaired). In survival; does nothing to what doesn't wear. |
 | `player:quest_done(quest)` | Whether they've finished quest `quest` (an id). A quest that isn't there is an error. |
 | `player:notify(heading, title)` | Shows them a notice at the top of the screen, as a quest done has: `player:notify("Signal found", "Relay Nine")`. Each is at most 64 characters. A player is shown two at a time for a few seconds each, so keep it for what matters (`player:tell` for the rest): more than 4 in a frame, or once 8 are waiting, aren't shown. |
 | `player:heat_tool(amount)` | Heats what's in their hand by `amount` (1 is from cold to overheating), or cools it by one below 0: a block that's hard on drills, a coolant. Does nothing to an item that doesn't [heat up](modding.md#tools-that-heat-up), or to one that's venting. |
@@ -667,7 +667,7 @@ block or item names its scripts:
 | `on_block_mined(block, player, old)` | A player mined a block: `block` is the voxel now, `old` what was there (`{ id, name, state }`). It can change the block and the six next to it, as a block's hook can. Not called for what broke with it. |
 | `on_block_placed(block, player, placed)` | A player placed a block: `block` is the voxel now, `placed` the block they put there (`{ id, name, state }`), which is the half they added where the voxel holds two. It can change the block and the six next to it. Not called for what scripts and features place. |
 | `on_crafted(player, item, count)` | A player made `count` of `item` (`{ id, name, state }`) by hand, once it's in their inventory: what they asked for, not what was made on the way to it. Called each time a recipe finishes (ten times for ten asked for at once), for each kind of item it gives. |
-| `on_tool_broke(player, item)` | The tool in a player's hand wore through and is gone. |
+| `on_tool_broke(player, item)` | The tool in a player's hand wore through: it's still theirs, but broken until it's repaired. |
 | `on_item_eaten(player, item)` | A player ate one of a food, after it fed them. |
 | `on_block_hit(block, player, hit)` | A player's hit is about to land on a block, any block: return how much hardness it takes off ([Hits](#hits)). |
 | `on_tree_fell(tree, player)` | A player is about to fell a tree, any tree: return what comes down, or `false` to keep it up ([Felling trees](#felling-trees)). |

@@ -46,10 +46,10 @@ use crate::{fly_camera::EyeView, lighting::lit_color, voxel_material::BlockTiles
 use defaria_core::{
     content::{Content, ItemState},
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar, held_item, item_light},
+    hotbar::{ActiveSlot, Hotbar, held, held_item, item_light},
     inventory::Inventory,
     light::{ChunkLight, Light, SKY, SkyLight},
-    mining::Mining,
+    mining::{Mining, wielded},
     player::LocalPlayer,
     tool_heat::{ToolHeats, pace},
     use_action::HoldingUse,
@@ -392,7 +392,12 @@ fn start_swings(
     let mut shakes = None;
     if now.strikes(time.delta_secs(), creative) {
         let mode = mode.copied().unwrap_or_default();
-        let item = hotbar.and_then(|(hotbar, active)| held_item(hotbar, *active, inventory, mode));
+        let held = hotbar.and_then(|(hotbar, active)| held(hotbar, *active, inventory, mode));
+        // A broken tool swings as a bare hand does.
+        let item = match creative {
+            true => held.map(|held| held.item),
+            false => wielded(&content, inventory, held),
+        };
         let steady = (item.and_then(|item| content.tool(item))).is_some_and(|tool| tool.steady);
         match pace(&content, item, heats, creative) {
             None => now.waits(),
@@ -891,14 +896,16 @@ mod tests {
     }
 
     /// A tool held to the block shakes there while it's at it, with no
-    /// swing, and comes back to rest; not while it vents.
+    /// swing, and comes back to rest; not while it vents. Broken, it's
+    /// swung as a bare hand is.
     #[test]
     fn a_steady_tool_shakes_instead() {
         use defaria_core::{testing::test_content, tool_heat::ToolHeats};
         let (mut app, player) = app();
         let content = test_content(&[(
             "items/borer.json5",
-            r#"{ texture: "fixture:moss", tool: { kind: "pickaxe", damage: 0.1, interval: 0.1,
+            r#"{ texture: "fixture:moss", unique: true,
+                 tool: { kind: "pickaxe", damage: 0.1, interval: 0.1, durability: 10,
                  steady: true, heat: { heating: 0.2, cooling: 1, vent: 1,
                                        look: { shake: [0.5, 2.5] } } } }"#,
         )]);
@@ -949,6 +956,12 @@ mod tests {
             app.update();
         }
         assert!(at_rest(&mut app), "let go");
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        let copy = inventory.entries()[0].data.copy.unwrap();
+        inventory.copy_mut(copy).unwrap().data.wear = 10_000;
+        hold(&mut app, true);
+        app.update();
+        assert!(swing(&mut app).elapsed.is_some(), "broken");
     }
 
     /// The hand and arm show as the planet's player's look has them: with

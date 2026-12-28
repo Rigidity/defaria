@@ -1,0 +1,38 @@
+# Tools worn through, in the base game: a Brindle pickaxe breaks and stays in
+# the hotbar, red, does no more than a bare hand, and says so when it's hit
+# with; the inventory's tooltip says what to do about it.
+# Run: cargo headless scenarios/broken-tools.txt
+camera 64.5 90.7 92.5 0 0
+fill 60 88 84 68 96 96 air
+fill 60 88 84 68 88 96 stone
+fill 60 89 88 68 93 88 stone
+settle
+give pickaxe[head=iron] 1
+give pickaxe[head=copper] 1
+give ingot[metal=iron] 3
+hotbar 2 pickaxe[head=copper]
+hotbar 1 pickaxe[head=iron]
+wait 2
+hold MouseLeft 1                 # lock the cursor
+hold KeyC 1                      # survival
+wait 2
+wear 400
+wait 3
+screenshot target/scenarios/broken-tools/0-worn.png
+wait 1
+wear 100000
+wait 3
+screenshot target/scenarios/broken-tools/1-broken.png
+wait 1
+hotbar 2 stick                   # nothing left to switch to
+hotbar 1 pickaxe[head=iron]
+wait 1
+hold MouseLeft 40
+screenshot target/scenarios/broken-tools/2-what-it-says.png
+wait 1
+hold KeyE 1
+wait 3
+cursor 246 192                   # over it
+wait 5
+screenshot target/scenarios/broken-tools/3-inventory.png
+wait 1

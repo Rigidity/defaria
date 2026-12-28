@@ -2510,8 +2510,9 @@ The stats are the item's too, but it can't set them itself in `stats`.
 Only an item of its own can be a tool, not a block's.
 
 A tool with `durability` wears out: each hit that damages a block, by a
-survival player, costs its `wear`, and once it's used up it breaks and is
-gone. A hit that does no damage (the block needs another tool) costs
+survival player, costs its `wear`, and once it's used up it breaks. A
+broken tool stays where it was, does no more than a bare hand and is never
+switched to, until it's [repaired](#repairing). A hit that does no damage (the block needs another tool) costs
 nothing, and neither do blocks that break by hand, nor those with no
 hardness. So how many blocks a tool lasts is its durability over its
 `wear`, over the hits a block takes (its hardness over the tool's `damage`,
@@ -2519,8 +2520,8 @@ rounded up): a stone pickaxe's 390 is 130 blocks of stone, of 3 hits each.
 Only a `unique` item can have one, since each copy wears on its own; what
 it has spent is saved with it. With several copies, the one in hand is the
 one its hotbar slot names. Its tooltip says how much is left (`Durability:
-42 of 390`), and once it's worn its slot shows a bar along its bottom,
-green to red. A tool without `durability` never wears.
+42 of 390`, or that it's broken), and once it's worn its slot shows a ring
+of it, green to red. A tool without `durability` never wears.
 
 ```json5
 // items/shovel.json5: its head's stats. Dirt takes one hit, so each
@@ -3252,7 +3253,7 @@ listed in `plays`:
 | `drop` | a player throws an item, from where it leaves their hand |
 | `eat` | a player eats one of a food (unless the food has [its own](#items)) |
 | `blocked` | a hit does nothing to a block, from the block (with none, the block's own `hit` plays) |
-| `tool_break` | a tool wears out and breaks in a player's hand (unless it has [its own](#items)) |
+| `tool_break` | a tool wears out in a player's hand, and is broken (unless it has [its own](#items)) |
 | `overheat` | a tool [overheats](#tools-that-heat-up) in a player's hand (unless it has [its own](#items)) |
 
 ```json5

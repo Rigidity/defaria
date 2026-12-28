@@ -16,7 +16,7 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use defaria_core::effect::{BlockEffect, BlockEffectKind};
 use defaria_core::mining::{
     Aimed, Blocked, FULL_DAMAGE, HitBlocked, Mining, MiningSystems, aim, damage_share, hit_damage,
-    hit_wear, tool_slot, wear_for,
+    hit_wear, tool_slot, wear_for, why_blocked, wielded,
 };
 
 use crate::{
@@ -200,7 +200,14 @@ fn strike(
                 Some((inventory, &mode)) => held(hotbar, *active, Some(inventory), mode),
                 None => held(hotbar, *active, None, GameMode::Creative),
             });
-            let item = held.map(|held| held.item);
+            // A broken tool is as good as nothing in hand, to all that
+            // follows.
+            let inventory = carrier.map(|(inventory, _)| inventory);
+            let in_hand = held.map(|held| held.item);
+            let item = match creative {
+                true => in_hand,
+                false => wielded(&content, inventory, held),
+            };
             let Some(Pace { seconds, heat }) = pace(&content, item, heats, creative) else {
                 now.waits();
                 mining.set_if_neq(now);
@@ -217,10 +224,11 @@ fn strike(
                     part,
                     state,
                     item,
-                    copy: held.and_then(|held| held.copy),
+                    copy: held.filter(|_| item.is_some()).and_then(|held| held.copy),
                     damage: rule.unwrap_or(0.0),
                     wear: hit_wear(&content, state, item),
-                    blocked: rule.err(),
+                    blocked: (rule.err())
+                        .map(|blocked| why_blocked(&content, state, in_hand, item, blocked)),
                     heat,
                     seconds,
                     creative,
