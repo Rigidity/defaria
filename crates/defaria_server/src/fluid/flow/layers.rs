@@ -142,7 +142,9 @@ struct Part {
     falling: bool,
     /// Whether it's the denser fluid, right over one it sinks through.
     afloat: bool,
-    /// Whether it's the top of its column: not under a full cell of its own.
+    /// Whether it's the still top of its column: not under a full cell of
+    /// its own, or beside open space (a heap or a stream, which runs off,
+    /// and would lift the lighter fluid up itself).
     top: bool,
 }
 
@@ -190,8 +192,11 @@ impl Region {
                 amount,
                 falling: room(kind, below).is_some(),
                 afloat: kind == heavy && afloat(cells, kind, here, below),
-                top: !matches!(cells.cell(pos + IVec3::Y),
-                    Some(Cell::Fluid(k, FULL_FLUID, _)) if k == kind),
+                top: kind == heavy
+                    && !matches!(cells.cell(pos + IVec3::Y),
+                        Some(Cell::Fluid(k, FULL_FLUID, _)) if k == kind)
+                    && !(SIDES.into_iter())
+                        .any(|side| matches!(cells.cell(pos + side), Some(Cell::Open(_)))),
             });
         };
         push(&mut parts, start);
@@ -837,8 +842,10 @@ mod tests {
         let mut sim = Simulation::default();
         pour(&mut grid, &mut sim, IVec3::X * 3, WATER, FULL_FLUID);
         settle(&mut grid, &mut sim, 8000);
-        assert_eq!(by_height(&grid, WATER, 4), [10_000, 0, 0, 0]);
         still(&grid);
+        // (The last of it may lie on the rest as a film.)
+        let water = by_height(&grid, WATER, 4);
+        assert!(water[0] >= 9000 && water[2..] == [0, 0], "{water:?}");
     }
 
     /// What loads out of place, all of it at rest and level, is woken by

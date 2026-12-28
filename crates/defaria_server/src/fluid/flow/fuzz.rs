@@ -427,10 +427,10 @@ fn in_layers(grid: &Grid, whole: bool, seed: u64) {
         }
         for &(_, light) in grid.sinks.iter().filter(|(heavy, _)| *heavy == kind) {
             let is = |pos: IVec3, kind| held(pos).is_some_and(|(k, _)| k == kind);
-            if !waits
-                && held(pos + IVec3::Y) == Some((kind, FULL_FLUID))
-                && !SIDES.into_iter().any(|side| is(pos + side, light))
-            {
+            let top = held(pos + IVec3::Y) != Some((kind, FULL_FLUID))
+                && !(SIDES.into_iter())
+                    .any(|side| matches!(grid.cell(pos + side), Some(Cell::Open(_))));
+            if !waits && !top && !SIDES.into_iter().any(|side| is(pos + side, light)) {
                 continue;
             }
             let mut seen = vec![pos];
