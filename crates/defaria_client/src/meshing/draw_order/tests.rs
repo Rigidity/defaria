@@ -149,14 +149,16 @@ impl Draw<Transparent3d> for DrawsNothing {
 /// cube if it's land's. Which are drawn first to last, by their places in
 /// `meshes`.
 fn drawn_order(eye: Vec3, meshes: &[(TransparentSortingInfo3d, Option<LandCube>)]) -> Vec<usize> {
-    drawn_order_once_moved(eye, meshes, &[])
+    drawn_order_with(eye, meshes, &[], &[])
 }
 
-/// As [`drawn_order`], once each mesh of `moved`, by its place in `meshes`,
-/// has gone from where Bevy first saw it to having its middle there.
-fn drawn_order_once_moved(
+/// As [`drawn_order`], with some of `meshes`, by their places in it, on a
+/// side of the land, and some `moved` since Bevy first saw them, so that
+/// their middles are there now.
+fn drawn_order_with(
     eye: Vec3,
     meshes: &[(TransparentSortingInfo3d, Option<LandCube>)],
+    sides: &[(usize, LandSide)],
     moved: &[(usize, Vec3)],
 ) -> Vec<usize> {
     let mut render = SubApp::new();
@@ -184,7 +186,7 @@ fn drawn_order_once_moved(
     let draw_function: DrawFunctionId = functions.write().add(DrawsNothing);
     let mut phases = ViewSortedRenderPhases::<Transparent3d>::default();
     phases.prepare_for_new_frame(id);
-    let mut cubes = LandCubes::default();
+    let mut cubes = Extracted::<LandCube>::default();
     let entities: Vec<Entity> = (meshes.iter())
         .map(|&(sorting_info, cube)| {
             let entity = world.spawn_empty().id();
@@ -205,8 +207,10 @@ fn drawn_order_once_moved(
         })
         .collect();
     let (instances, assets) = moved_meshes(moved.iter().map(|&(i, to)| (entities[i], to)));
+    let sides = sides.iter().map(|&(i, side)| (entities[i], side));
     world.insert_resource(phases);
     world.insert_resource(cubes);
+    world.insert_resource(Extracted(sides.collect::<EntityHashMap<LandSide>>()));
     world.insert_resource(instances);
     world.insert_resource(assets);
     world.run_schedule(Render);
@@ -331,10 +335,7 @@ fn what_moves_is_drawn_where_it_has_got_to() {
         (3, Vec3::new(8.0, 8.0, -7.0)),
         (4, Vec3::new(8.0, 8.0, -9.0)),
     ];
-    assert_eq!(
-        drawn_order_once_moved(eye, &meshes, &moved),
-        [4, 3, 2, 0, 1]
-    );
+    assert_eq!(drawn_order_with(eye, &meshes, &[], &moved), [4, 3, 2, 0, 1]);
 }
 
 /// A raindrop on the far side of a pond's middle is drawn over the pond,
@@ -342,18 +343,14 @@ fn what_moves_is_drawn_where_it_has_got_to() {
 #[test]
 fn rain_is_drawn_over_the_land_in_its_own_cube() {
     let eye = Vec3::new(8.0, 30.0, 60.0);
-    let corner = Vec3::splat(0.01);
-    let rain = TransparentSortingInfo3d::Sorted {
-        mesh_center: corner,
-        depth_bias: OVER_LAND,
-    };
     let meshes = [
-        (rain, None),
+        (at(0.01, 0.01, 0.01), None),
         (at(15.9, 15.9, 15.9), chunk(0, 0, 0)),
         (at(8.0, 8.0, 17.0), chunk(0, 0, 1)),
         (at(8.0, 8.0, -1.0), chunk(0, 0, -1)),
     ];
-    assert_eq!(drawn_order(eye, &meshes), [3, 1, 0, 2]);
+    let sides = [(0, LandSide::InFront)];
+    assert_eq!(drawn_order_with(eye, &meshes, &sides, &[]), [3, 1, 0, 2]);
 }
 
 /// From under a pond, a raindrop above it is drawn before the surface it's
@@ -361,16 +358,13 @@ fn rain_is_drawn_over_the_land_in_its_own_cube() {
 #[test]
 fn rain_seen_from_under_water_is_drawn_before_its_surface() {
     let eye = Vec3::new(1.0, 2.0, 30.0);
-    let rain = TransparentSortingInfo3d::Sorted {
-        mesh_center: Vec3::new(1.0, 12.0, 15.5),
-        depth_bias: -OVER_LAND,
-    };
     let meshes = [
         (at(8.0, 10.0, 8.0), chunk(0, 0, 0)),
-        (rain, None),
+        (at(1.0, 12.0, 15.5), None),
         (at(8.0, 8.0, -1.0), chunk(0, 0, -1)),
     ];
-    assert_eq!(drawn_order(eye, &meshes), [2, 1, 0]);
+    let sides = [(1, LandSide::Behind)];
+    assert_eq!(drawn_order_with(eye, &meshes, &sides, &[]), [2, 1, 0]);
 }
 
 /// What's in hand is drawn after everything, wherever the player is, and
@@ -403,16 +397,16 @@ fn the_cubes_drawn_follow_the_land() {
     let kept = main.spawn(LandCube::from(tile)).id();
     let gone = main.spawn(LandCube::from(ChunkCoord(IVec3::ONE))).id();
     let mut render = World::new();
-    render.init_resource::<LandCubes>();
+    render.init_resource::<Extracted<LandCube>>();
     render.init_resource::<MainWorld>();
     let mut schedule = Schedule::default();
-    schedule.add_systems(extract_land_cubes);
+    schedule.add_systems(super::extract::<LandCube>);
     let mut extract = |main: &mut World| {
         // As Bevy does: the main world is lent to the render world.
         std::mem::swap(main, &mut **render.resource_mut::<MainWorld>());
         schedule.run(&mut render);
         std::mem::swap(main, &mut **render.resource_mut::<MainWorld>());
-        render.resource::<LandCubes>().0.clone()
+        render.resource::<Extracted<LandCube>>().0.clone()
     };
     assert_eq!(extract(&mut main).len(), 2);
     main.despawn(gone);

@@ -5201,10 +5201,10 @@ when they're in that chunk, as cracks are: behind a tube's glass or a
 pond's surface, one can be drawn over it. Rain, which never falls
 through water, is drawn after all of its chunk's faces instead, or before
 them while the camera's somewhere rain can't fall, looking out through a
-window or the water's surface (`OVER_LAND`). So from the open, a drop behind
+window or the water's surface (`LandSide`). So from the open, a drop behind
 glass, a waterfall or the side of a raised pool in the same chunk isn't
-tinted by it, and from under a roof, a drop in front of a pond is drawn as
-if behind it.
+tinted by it, and from under a roof or a tree, a drop in front of a pond is
+drawn as if behind it.
 
 **What should replace it.** Order-independent transparency (Bevy has an
 OIT pass), or sorting only the index buffer on the GPU. For water, add an

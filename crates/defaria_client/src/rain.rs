@@ -15,11 +15,11 @@
 //! loaded (the empty sky above the land). They face the camera, turning
 //! only about the vertical, and take the sky light's colour. In the
 //! open they're drawn over the water and glass around them, and from under
-//! a roof or water behind it ([`draw_drops`]).
+//! a roof or water behind it ([`choose_side`]).
 
 use bevy::prelude::*;
 
-use crate::{meshing::draw_order::OVER_LAND, session::GameState, weather::Clouds};
+use crate::{meshing::draw_order::LandSide, session::GameState, weather::Clouds};
 use defaria_core::{
     content::{Content, MAX_LIGHT, RainLook},
     light::{ChunkLight, SKY, SkyLight},
@@ -43,7 +43,7 @@ impl Plugin for RainPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Raindrop>().add_systems(
             Update,
-            (spawn_drops, fall, draw_drops)
+            (spawn_drops, fall, color_drops, choose_side)
                 .chain()
                 .run_if(in_state(GameState::Playing)),
         );
@@ -114,7 +114,6 @@ fn spawn_drops(
             double_sided: true,
             cull_mode: None,
             alpha_mode: AlphaMode::Blend,
-            depth_bias: OVER_LAND,
             ..default()
         });
         (meshes.add(Rectangle::from_size(look.size)), material)
@@ -128,6 +127,7 @@ fn spawn_drops(
         let mut drop = commands.spawn((
             Name::new("Raindrop"),
             Raindrop { index, open: false },
+            LandSide::InFront,
             Transform::from_translation(at),
             Visibility::Hidden,
             DespawnOnExit(GameState::Playing),
@@ -225,16 +225,10 @@ fn around(away: Vec3) -> Vec3 {
     )
 }
 
-/// Lights the streaks as the sky's light does the world, and has them drawn
-/// after the see-through faces in their chunks (a pond they fall in front
-/// of), or before them while the camera's somewhere rain can't fall, and
-/// looks out at it through a window or the water's surface.
-fn draw_drops(
+/// Lights the streaks as the sky's light does the world.
+fn color_drops(
     sky: Option<Res<SkyLight>>,
     look: Option<Res<DropLook>>,
-    cameras: Query<&GlobalTransform, With<Camera3d>>,
-    map: Res<ChunkMap>,
-    lights: Query<&ChunkLight>,
     mut materials: Option<ResMut<Assets<StandardMaterial>>>,
 ) {
     let (Some(look), Some(materials)) = (look, materials.as_deref_mut()) else {
@@ -251,17 +245,35 @@ fn draw_drops(
         base.blue * light.blue,
         base.alpha,
     ));
-    let in_the_open = (cameras.iter().next()).is_none_or(|camera| {
-        under_open_sky(&map, &lights, origin.previous(camera).floor().as_ivec3())
-    });
-    let depth_bias = if in_the_open { OVER_LAND } else { -OVER_LAND };
     if materials
         .get(material)
-        .is_some_and(|now| now.base_color != color || now.depth_bias != depth_bias)
+        .is_some_and(|material| material.base_color != color)
         && let Some(mut material) = materials.get_mut(material)
     {
         material.base_color = color;
-        material.depth_bias = depth_bias;
+    }
+}
+
+/// Has the streaks drawn over the see-through faces in their chunks (a pond
+/// they fall in front of), or behind them while the camera's somewhere rain
+/// can't fall, and looks out at it through a window or the water's surface.
+fn choose_side(
+    origin: crate::origin::Origin,
+    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    map: Res<ChunkMap>,
+    lights: Query<&ChunkLight>,
+    mut drops: Query<&mut LandSide, With<Raindrop>>,
+) {
+    let Some(camera) = cameras.iter().next() else {
+        return;
+    };
+    let side = if under_open_sky(&map, &lights, origin.previous(camera).floor().as_ivec3()) {
+        LandSide::InFront
+    } else {
+        LandSide::Behind
+    };
+    for mut drop in &mut drops {
+        drop.set_if_neq(side);
     }
 }
 
@@ -363,17 +375,18 @@ mod tests {
     #[test]
     fn rain_is_drawn_beyond_the_window_its_seen_through() {
         let mut app = app(1.0, sky_lit());
-        let bias = |app: &mut App, eyes: Vec3| {
+        let side = |app: &mut App, eyes: Vec3| {
             let mut cameras =
                 (app.world_mut()).query_filtered::<&mut GlobalTransform, With<Camera3d>>();
             *cameras.single_mut(app.world_mut()).unwrap() = GlobalTransform::from_translation(eyes);
             app.update();
-            let drops = app.world().resource::<DropLook>();
-            let materials = app.world().resource::<Assets<StandardMaterial>>();
-            materials
-                .get(drops.material.as_ref().unwrap())
-                .unwrap()
-                .depth_bias
+            let mut drops = app
+                .world_mut()
+                .query_filtered::<&LandSide, With<Raindrop>>();
+            let sides: Vec<LandSide> = drops.iter(app.world()).copied().collect();
+            assert!(!sides.is_empty());
+            assert!(sides.iter().all(|side| *side == sides[0]), "{sides:?}");
+            sides[0]
         };
         insert_chunk(
             &mut app,
@@ -381,9 +394,9 @@ mod tests {
             (Chunk::default(), ChunkLight::default()),
         );
         let (outside, inside) = (Vec3::new(8.5, 6.0, 8.5), Vec3::new(24.5, 6.0, 8.5));
-        assert_eq!(bias(&mut app, outside), OVER_LAND);
-        assert_eq!(bias(&mut app, inside), -OVER_LAND);
-        assert_eq!(bias(&mut app, outside), OVER_LAND);
+        assert_eq!(side(&mut app, outside), LandSide::InFront);
+        assert_eq!(side(&mut app, inside), LandSide::Behind);
+        assert_eq!(side(&mut app, outside), LandSide::InFront);
     }
 
     /// As many streaks fall as the rain is hard, around the camera, and
