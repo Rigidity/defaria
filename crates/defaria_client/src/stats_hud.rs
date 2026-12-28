@@ -93,6 +93,7 @@ pub struct ScreenFlash {
 
 /// A stat with a bar.
 struct ShownStat {
+    hide_when_full: bool,
     id: String,
     name: String,
     color: Color,
@@ -102,12 +103,14 @@ struct ShownStat {
 /// The stats with a bar, in order: health, then each the content defines.
 fn stat_bars(theme: &UiTheme, content: &Content) -> Vec<ShownStat> {
     let health = ShownStat {
+        hide_when_full: false,
         id: HEALTH.to_string(),
         name: "Health".to_string(),
         color: theme.health,
         warns: content.health_warns(),
     };
     let others = content.stats.iter().map(|kind| ShownStat {
+        hide_when_full: kind.hide_when_full,
         id: kind.id.clone(),
         name: kind.name.clone(),
         color: kind.color,
@@ -143,6 +146,9 @@ fn build_stat_bars(
     }
 }
 
+#[derive(Component)]
+struct HideWhenFull(String);
+
 fn spawn_stat(pod: &mut ChildSpawnerCommands, theme: &UiTheme, stat: ShownStat) {
     let full = Bar {
         fraction: 1.0,
@@ -154,6 +160,9 @@ fn spawn_stat(pod: &mut ChildSpawnerCommands, theme: &UiTheme, stat: ShownStat) 
         let parts = ((), StatBar(stat.id.clone()), StatLabel(stat.id.clone()));
         pod_line(row, theme, &stat.name, full, parts);
     });
+    if stat.hide_when_full {
+        row.insert(HideWhenFull(stat.id.clone()));
+    }
     if let Some(warns) = stat.warns {
         row.insert(Warning {
             stat: stat.id,
@@ -254,6 +263,7 @@ fn pulse_bars(
 fn show_stats(
     player: Option<Single<(Option<Ref<Stats>>, Option<Ref<GameMode>>), With<LocalPlayer>>>,
     mut pods: Query<&mut Node, With<StatsPod>>,
+    mut rows: Query<(&HideWhenFull, &mut Node), Without<StatsPod>>,
     mut bars: Query<(&StatBar, &mut Bar)>,
     mut labels: Query<(&StatLabel, &mut Text)>,
 ) {
@@ -269,6 +279,9 @@ fn show_stats(
     let Some(stats) = stats else {
         return;
     };
+    for (id, mut node) in &mut rows {
+        show_line(&mut node, stats.get(&id.0).is_some_and(|s| s.value < s.max));
+    }
     for (StatBar(id), mut bar) in &mut bars {
         let Some(stat) = stats.get(id) else {
             continue;
@@ -572,5 +585,24 @@ mod tests {
         assert_eq!(stat_text(100.0), "100");
         assert_eq!(stat_text(0.2), "1");
         assert_eq!(stat_text(0.0), "0");
+    }
+
+    #[test]
+    fn a_reserve_only_takes_space_until_full() {
+        let (mut app, _) = app();
+        app.world_mut().resource_mut::<Content>().stats[0].hide_when_full = true;
+        for (value, visible) in [(100., false), (75., true), (0., true), (100., false)] {
+            let stats = Stats::with_values(
+                &[("fixture:hunger".into(), value)].into(),
+                defaria_core::content::fixture(),
+            );
+            send(&mut app, stats);
+            let world = app.world_mut();
+            let node = world
+                .query_filtered::<&Node, With<HideWhenFull>>()
+                .single(world)
+                .unwrap();
+            assert_eq!(node.display != Display::None, visible);
+        }
     }
 }

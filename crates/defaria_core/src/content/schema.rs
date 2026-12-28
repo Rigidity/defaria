@@ -3625,6 +3625,9 @@ pub struct FallDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StatDef {
+    /// Hide the entire HUD row while this stat is full.
+    #[serde(default)]
+    pub hide_when_full: bool,
     /// What it's called, to show.
     pub name: String,
     /// The most a player has.

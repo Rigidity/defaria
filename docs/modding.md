@@ -5160,3 +5160,11 @@ and discoveries. Visits use the biome id unless the definition gives a
 `discovery_id`, a stable key in the mod's namespace. It need not refer to
 a file. For example, a biome moved to `v6/meadow` keeps its old visits
 with `discovery_id: "meadow"`.
+
+### Reserve bars
+
+A stat may set `hide_when_full: true` to show its HUD row only below
+maximum. This affects presentation alone. For example, the home planet
+drains oxygen by 5 per second with eyes submerged in any fluid and
+restores 20 per second in air. The stat's `at_none` deals 10 damage
+per second. Its low warning pulses the bar for the last quarter.

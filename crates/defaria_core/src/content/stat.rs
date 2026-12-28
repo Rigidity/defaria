@@ -17,6 +17,7 @@ use crate::stats::HEALTH;
 /// A stat players have, baked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StatKind {
+    pub hide_when_full: bool,
     /// `<mod>:<name>`: what players' [`Stats`](crate::stats::Stats) and
     /// saves know it by.
     pub id: String,
@@ -225,6 +226,7 @@ pub fn bake_stat(id: &str, def: &StatDef) -> Result<StatKind, String> {
         .map(|warns| bake_warns("warns", warns, def.max))
         .transpose()?;
     Ok(StatKind {
+        hide_when_full: def.hide_when_full,
         id: id.into(),
         name: def.name.clone(),
         max: def.max,

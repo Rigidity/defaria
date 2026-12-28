@@ -546,3 +546,51 @@ fn a_brief_touch_burns_immediately_but_is_recoverable() {
     seconds(&mut app, 20.);
     assert_eq!(stat(&app, player, "health"), MAX_HEALTH);
 }
+
+#[test]
+fn breath_depends_on_eyes_and_recovers_in_air() {
+    for fluid in ["oil", "water"] {
+        let mut content = defaria_core::testing::test_content(&[(
+            "stats/breath.json5",
+            r##"{name:"Breath",max:100,color:"#83d9e6",hide_when_full:true,at_none:{damage:10,death:"{player} drowned"}}"##,
+        )]);
+        let home = content
+            .planets
+            .iter_mut()
+            .find(|p| p.id == "fixture:home")
+            .unwrap();
+        home.atmosphere = [(true, -5.), (false, 20.)]
+            .map(|(submerged, rate)| Atmosphere {
+                stat: "test:breath".into(),
+                rate,
+                when: AtmosphereWhen {
+                    submerged: Some(submerged),
+                    ..default()
+                },
+            })
+            .into();
+        let mut app = app(content);
+        let (player, _) = spawn_player(&mut app, GameMode::Survival);
+        let (creative, _) = spawn_player(&mut app, GameMode::Creative);
+        set(&mut app, &[(FEET, block(fluid))]);
+        seconds(&mut app, 3.);
+        assert_eq!(stat(&app, player, "test:breath"), 100.);
+        set(&mut app, &[(FEET + IVec3::Y, block(fluid))]);
+        seconds(&mut app, 15.);
+        assert!(stat(&app, player, "test:breath") < 35.);
+        assert_eq!(stat(&app, player, "health"), MAX_HEALTH);
+        seconds(&mut app, 8.);
+        assert_eq!(stat(&app, player, "test:breath"), 0.);
+        assert!(stat(&app, player, "health") < MAX_HEALTH);
+        assert_eq!(stat(&app, creative, "test:breath"), 100.);
+        app.world_mut()
+            .run_system_once(|mut world: Voxels| world.set_fluid(FEET + IVec3::Y, None))
+            .unwrap();
+        seconds(&mut app, 7.);
+        assert_eq!(stat(&app, player, "test:breath"), 100.);
+        assert!(app.world().get::<Dead>(player).is_none());
+        set(&mut app, &[(FEET + IVec3::Y, block(fluid))]);
+        seconds(&mut app, 35.);
+        assert!(app.world().get::<Dead>(player).is_some());
+    }
+}
