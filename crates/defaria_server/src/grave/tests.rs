@@ -255,7 +255,7 @@ fn what_the_crafting_queue_took_goes_in_the_grave_too() {
         steps: [step].into(),
         made: vec![],
         ticks: 0,
-        blocked: false,
+        weight_to_free: None,
         repair: false,
     });
     app.world_mut().entity_mut(player).insert(queue);

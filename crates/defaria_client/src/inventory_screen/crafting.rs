@@ -27,7 +27,7 @@
 //! - With the screen closed, a small copy of the queue's first job (and
 //!   how many more) shows beside the hotbar while anything is queued.
 //! - While the first job waits for room in the inventory, its bar turns
-//!   gold and the line beside the queue says so.
+//!   gold and the line beside the queue says how much weight to free.
 
 use std::collections::BTreeMap;
 
@@ -183,7 +183,7 @@ struct QueueProgress;
 #[derive(Component, Debug, Clone, Copy)]
 struct QueueHint;
 
-/// The words beside the queue: how long it has left.
+/// The words beside the queue: time left or weight to free.
 #[derive(Component, Reflect, Debug, Clone, Copy)]
 #[reflect(Component)]
 pub struct TimeLeft;
@@ -924,6 +924,13 @@ fn click_queue(
     to_server.write(ToServer(ClientMessage::CancelCraft { job, all }));
 }
 
+/// Round up to a hundredth so even a small shortfall gives the player
+/// enough to free. The server has already allowed for float error.
+fn waiting_text(weight: f32) -> String {
+    let amount = (f64::from(weight) * 100.0).ceil() / 100.0;
+    format!("Free {amount} more weight")
+}
+
 /// What a queued job's slot says when hovered.
 fn describe_job(content: &Content, view: &CraftView, first: bool) -> String {
     let name = |item| content.item_full_name(item).unwrap_or_default();
@@ -940,15 +947,12 @@ fn describe_job(content: &Content, view: &CraftView, first: bool) -> String {
     } else {
         format!("{} {} to come", view.count, name(view.item))
     }];
-    if first {
-        if view.blocked {
-            lines.push("Waiting for room in your inventory".to_owned());
-        } else if view.making != view.item {
+    if first && let Some(weight) = view.weight_to_free {
+        lines.push(format!("{} for the next delivery", waiting_text(weight)));
+    } else {
+        if first && view.making != view.item {
             lines.push(format!("Making {} first", name(view.making)));
         }
-    }
-    // A blocked job's time doesn't pass.
-    if !(first && view.blocked) {
         lines.push(format!("{} left", seconds(view.ticks_left)));
     }
     lines.push("Click: cancel one, right click or Shift: cancel all".to_owned());
@@ -1116,7 +1120,7 @@ fn fill_queue(
         let running = first == Some(view.id);
         bar.set_if_neq(Bar {
             fraction: if running { fraction(view) } else { 0.0 },
-            color: if view.blocked {
+            color: if view.weight_to_free.is_some() {
                 theme.slot_selected
             } else {
                 theme.progress
@@ -1136,7 +1140,10 @@ fn show_time_left(queue: Res<CraftQueue>, mut labels: Query<(Ref<TimeLeft>, &mut
     let ticks: u32 = queue.0.iter().map(|view| view.ticks_left).sum();
     let text = match queue.0.first() {
         None => String::new(),
-        Some(first) if first.blocked => "Waiting for room in your inventory".to_owned(),
+        Some(CraftView {
+            weight_to_free: Some(weight),
+            ..
+        }) => waiting_text(*weight),
         Some(_) => format!("{} left", seconds(ticks)),
     };
     for (label, mut line) in &mut labels {
@@ -1716,7 +1723,7 @@ mod tests {
         assert!(!app.world().get::<RecipeGrid>(grid).unwrap().stale);
     }
 
-    fn view(id: u32, item: ItemState, blocked: bool) -> CraftView {
+    fn view(id: u32, item: ItemState) -> CraftView {
         CraftView {
             id,
             item,
@@ -1726,7 +1733,7 @@ mod tests {
             ticks: 5,
             total: 10,
             ticks_left: 25,
-            blocked,
+            weight_to_free: None,
             repair: false,
         }
     }
@@ -1736,7 +1743,7 @@ mod tests {
         use crate::ui::slot::{SlotBadge, SlotPlugin};
 
         let stone = fixture().default_item("fixture:stone").unwrap();
-        let mut job = view(0, stone, false);
+        let mut job = view(0, stone);
         job.count = 0;
         job.max_count = 2;
         let mut app = App::new();
@@ -1767,16 +1774,14 @@ mod tests {
         let stone = fixture().default_item("fixture:stone").unwrap();
         let name = fixture().item_full_name(stone).unwrap();
         assert!(
-            describe_job(fixture(), &view(0, stone, false), true)
+            describe_job(fixture(), &view(0, stone), true)
                 .starts_with(&format!("1 {name} to come"))
         );
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(fixture().clone())
             .init_resource::<UiTheme>()
-            .insert_resource(CraftQueue(
-                (0..3).map(|id| view(id, stone, false)).collect(),
-            ))
+            .insert_resource(CraftQueue((0..3).map(|id| view(id, stone)).collect()))
             .add_systems(Update, ((show_queue, fill_queue).chain(), show_time_left));
         let screen = app.world_mut().spawn(QueueRow).id();
         let hud = app.world_mut().spawn((QueueRow, Pickable::IGNORE)).id();
@@ -1802,12 +1807,18 @@ mod tests {
         assert_eq!(shown(&mut app, screen), (3, vec![]));
         assert_eq!(shown(&mut app, hud), (1, vec!["+2".to_owned()]));
         assert_eq!(app.world().get::<Text>(label).unwrap().0, "3.8 s left");
-        app.world_mut().resource_mut::<CraftQueue>().0[0].blocked = true;
+        app.world_mut().resource_mut::<CraftQueue>().0[0].weight_to_free = Some(1.2495);
         app.update();
         assert_eq!(
             app.world().get::<Text>(label).unwrap().0,
-            "Waiting for room in your inventory"
+            "Free 1.25 more weight"
         );
+    }
+
+    #[test]
+    fn small_shortfalls_never_read_as_zero_or_round_down() {
+        assert_eq!(waiting_text(0.0001), "Free 0.01 more weight");
+        assert_eq!(waiting_text(0.124), "Free 0.13 more weight");
     }
 
     #[test]
