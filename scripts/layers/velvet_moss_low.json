@@ -1,0 +1,9 @@
+{
+  "source": "drafts/plants/velvet-moss-scattered-mounds_2.png",
+  "layers": {
+    "velvet_moss_low": {
+      "key": "m",
+      "levels": [1, 7]
+    }
+  }
+}

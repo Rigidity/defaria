@@ -29,9 +29,9 @@ it does everything replicated. It isn't predicted, so on a slow connection
 it shows once the server has answered. It only lies flat on the ground, not
 on walls or a stand. Where a wrench and a fluid container keep Shift is in
 Rust, as what they do with it is; any other item says so itself
-(`uses_shift`). A lamp
-lying there lights the blocks around it and itself, but not other items: like
-dropped ones, they're lit by the world's light alone.
+(`uses_shift`). A lamp lying there lights the blocks around it and itself,
+but not other items: like dropped ones, they're lit by the world's light
+alone.
 
 **What should replace it.** Faces of the chunk's mesh, once items' models can
 be among the block models that vertices name; until then, not drawing those
@@ -40,6 +40,21 @@ it's held.
 
 **When to revisit.** If players lay out hundreds in one place, or stands and
 wall racks are wanted.
+
+## Loose sticks and Velvet Moss are slices of an image (2026-12-28)
+
+**Context.** The designer picked art for both that's an image seen from
+above. A box a pixel, for both, took 32% more vertices over a forest.
+
+**Decision.** Their models are the image stacked in 8 slices, a pixel high in
+all, written out by hand and drawn from below too. A forest takes 2% fewer
+vertices than with the few boxes they were before.
+
+**What's wrong with it.** Seen edge-on from close up, the slices show.
+
+**What should replace it.** A model made from an image, as the hand and
+dropped items have (`hand::mesh::extruded`), once more items lie on the
+ground as blocks.
 
 ## Gear changes the player's rules in one place (2026-12-27)
 
@@ -407,8 +422,10 @@ to be found by leads in the world, not by looking at a map.
   close. Distant land starts just inside that, so there's no gap where
   both are shown.
 - *Nothing on it is pointed out*: no icons for structures, clues or ores.
-- *It's the highest block that covers a quarter of its square*, by the
+- *It's the highest block that covers a third of its square*, by the
   average colour of its texture, with fluids tinting what's under them.
+  Faces over one another count once, so a stack of thin slices covers no
+  more than one does.
   Nothing in a mod says how it looks on the map.
 - *Distant land shows past it*, where the player has it on, fainter and in
   squares of 8 blocks: too coarse to show what stands on it, which can be

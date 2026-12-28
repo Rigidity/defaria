@@ -195,3 +195,43 @@ fn light_puts_lights_in_the_world() {
     run_more(&mut app, "light off\nwait 1");
     assert_eq!(placed(&mut app), []);
 }
+
+/// The water next door can use up the chunk's flow redraw just before
+/// the oil moves. The client must still see full sky immediately above
+/// every exposed face, including between redraws.
+#[test]
+fn draining_oil_stays_lit_between_redraws() {
+    use crate::headless::{Script, run_more, test_game};
+    use defaria_core::world::ChunkMap;
+
+    let (setup, _) = include_str!("../../../scenarios/oil-drain.txt")
+        .split_once("# Watch the top layer break up.")
+        .unwrap();
+    let mut app = test_game(Script::parse(setup).unwrap());
+    run_more(&mut app, "");
+    let mut covered = false;
+    let mut exposed = false;
+    for frame in 0..120 {
+        app.update();
+        let world = app.world();
+        let map = world.resource::<ChunkMap>();
+        for x in 29..=42 {
+            for z in 33..=46 {
+                let pos = IVec3::new(x, 122, z);
+                let (coord, local) = ChunkCoord::split(pos);
+                let entity = map.get(coord).unwrap();
+                let chunk = world.get::<Chunk>(entity).unwrap();
+                let light = world.get::<ChunkLight>(entity).unwrap();
+                let oil = chunk.fluid_at(local).is_some();
+                covered |= oil;
+                exposed |= !oil;
+                assert_eq!(
+                    light.at(local).sky(),
+                    if oil { 0 } else { 15 },
+                    "frame {frame} at {pos}, oil present: {oil}"
+                );
+            }
+        }
+    }
+    assert!(covered && exposed, "the top layer should break up");
+}

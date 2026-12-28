@@ -8,7 +8,10 @@
 //! Editing a chunk through [`Voxels`] marks it, and the chunks that show
 //! the voxel, changed, which is all it takes to update what's drawn.
 
-use bevy::{platform::collections::HashMap, prelude::*};
+use bevy::{
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 
 use crate::content::BlockState;
 
@@ -177,7 +180,12 @@ impl VoxelChanged {
 /// The voxels themselves always hold what flow left in them: only showing
 /// it waits.
 #[derive(Resource, Debug, Default)]
-pub struct FlowRedraws(pub bevy::platform::collections::HashSet<ChunkCoord>);
+pub struct FlowRedraws {
+    pub chunks: HashSet<ChunkCoord>,
+    /// The subset in which opaque fluid entered or left a voxel. A light
+    /// update already redraws the chunk, and must carry that fluid too.
+    pub opaque: HashSet<ChunkCoord>,
+}
 
 /// The fluid in a voxel changed, without its block changing, through
 /// [`Voxels::set_fluid`] or flow.

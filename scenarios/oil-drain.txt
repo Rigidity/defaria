@@ -1,0 +1,85 @@
+# A shallow layer levels out on a 14 x 14 pond. Drain the water first
+# so it keeps the shared chunk busy, then open the oil pond's floor.
+# The two drains empty into separate chambers. Watch for black squares
+# on the oil as the top layer breaks up. Omit the water drain for a control.
+# Run: cargo headless scenarios/oil-drain.txt --radius 4
+mods test-mods
+camera 38 134 47 0 -62
+settle
+time set noon
+hotbar 1 none
+fill 28 110 32 47 122 47 stone
+fill 29 111 33 42 118 46 air
+fill 44 111 33 46 118 46 air
+fill 29 120 33 42 122 46 air
+fill 29 120 33 42 121 46 oil
+fill 35 122 38 36 122 42 oil
+fill 44 120 33 46 122 46 water
+wait 300
+fill 45 119 39 45 119 39 air
+wait 20
+fill 37 119 39 38 119 40 air
+# Watch the top layer break up.
+wait 18
+screenshot target/scenarios/oil-drain/18.png
+wait 1
+screenshot target/scenarios/oil-drain/19.png
+wait 1
+screenshot target/scenarios/oil-drain/20.png
+wait 1
+screenshot target/scenarios/oil-drain/21.png
+wait 1
+screenshot target/scenarios/oil-drain/22.png
+wait 1
+screenshot target/scenarios/oil-drain/23.png
+wait 1
+screenshot target/scenarios/oil-drain/24.png
+wait 1
+screenshot target/scenarios/oil-drain/25.png
+wait 1
+screenshot target/scenarios/oil-drain/26.png
+wait 1
+screenshot target/scenarios/oil-drain/27.png
+wait 1
+screenshot target/scenarios/oil-drain/28.png
+wait 1
+screenshot target/scenarios/oil-drain/29.png
+wait 1
+screenshot target/scenarios/oil-drain/30.png
+wait 1
+screenshot target/scenarios/oil-drain/31.png
+wait 1
+screenshot target/scenarios/oil-drain/32.png
+wait 1
+screenshot target/scenarios/oil-drain/33.png
+wait 1
+screenshot target/scenarios/oil-drain/34.png
+wait 1
+screenshot target/scenarios/oil-drain/35.png
+wait 1
+screenshot target/scenarios/oil-drain/36.png
+wait 1
+screenshot target/scenarios/oil-drain/37.png
+wait 1
+screenshot target/scenarios/oil-drain/38.png
+wait 1
+screenshot target/scenarios/oil-drain/39.png
+wait 1
+screenshot target/scenarios/oil-drain/40.png
+wait 1
+screenshot target/scenarios/oil-drain/41.png
+wait 1
+screenshot target/scenarios/oil-drain/42.png
+wait 1
+screenshot target/scenarios/oil-drain/43.png
+wait 1
+screenshot target/scenarios/oil-drain/44.png
+wait 1
+screenshot target/scenarios/oil-drain/45.png
+wait 1
+screenshot target/scenarios/oil-drain/46.png
+wait 1
+screenshot target/scenarios/oil-drain/47.png
+wait 1
+screenshot target/scenarios/oil-drain/48.png
+wait 1

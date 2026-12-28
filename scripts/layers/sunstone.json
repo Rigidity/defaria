@@ -1,0 +1,6 @@
+{
+  "source": "drafts/ores/sunstone-facets_2.png",
+  "layers": {
+    "sunstone": { "key": "s", "levels": [0, 7] }
+  }
+}

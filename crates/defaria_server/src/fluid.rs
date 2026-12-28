@@ -419,16 +419,18 @@ fn redraw_flowed_chunks(
 ) {
     stats.most_flowed_chunks = stats
         .most_flowed_chunks
-        .max(pending.0.len().saturating_sub(*left_before));
+        .max(pending.chunks.len().saturating_sub(*left_before));
     let now = time.elapsed();
     let interval = std::time::Duration::from_secs_f32(settings.redraw_interval);
     times
         .marked
         .retain(|_, &mut at| now.saturating_sub(at) < interval);
     // Gone since: nothing to show.
-    pending.0.retain(|&coord| map.get(coord).is_some());
-    times.waiting.retain(|coord, _| pending.0.contains(coord));
-    for &coord in &pending.0 {
+    pending.chunks.retain(|&coord| map.get(coord).is_some());
+    times
+        .waiting
+        .retain(|coord, _| pending.chunks.contains(coord));
+    for &coord in &pending.chunks {
         times.waiting.entry(coord).or_insert(now);
     }
     let size = CHUNK_SIZE as f32;
@@ -439,7 +441,7 @@ fn redraw_flowed_chunks(
             .map(|player| player.translation.distance_squared(centre))
             .fold(f32::INFINITY, f32::min)
     };
-    let mut ready: Vec<(bool, u32, [i32; 3])> = (pending.0.iter())
+    let mut ready: Vec<(bool, u32, [i32; 3])> = (pending.chunks.iter())
         .filter(|&coord| !times.marked.contains_key(coord))
         .map(|&coord| {
             let patient = now.saturating_sub(times.waiting[&coord]) < REDRAW_PATIENCE;
@@ -450,17 +452,21 @@ fn redraw_flowed_chunks(
     let marked = ready.len().min(settings.redraws_per_frame);
     for &(_, _, at) in &ready[..marked] {
         let coord = ChunkCoord(IVec3::from_array(at));
-        pending.0.remove(&coord);
+        pending.chunks.remove(&coord);
         times.waiting.remove(&coord);
         times.marked.insert(coord, now);
         if let Some(mut chunk) = map.get(coord).and_then(|e| chunks.get_mut(e).ok()) {
             chunk.set_changed();
         }
     }
-    *left_before = pending.0.len();
+    let pending = &mut *pending;
+    pending
+        .opaque
+        .retain(|coord| pending.chunks.contains(coord));
+    *left_before = pending.chunks.len();
     stats.redrawn += marked as u64;
     stats.most_redrawn = stats.most_redrawn.max(marked);
-    stats.redraws_waiting = pending.0.len();
+    stats.redraws_waiting = pending.chunks.len();
 }
 
 /// Wakes the fluid that might move because a voxel was set to another
@@ -2105,7 +2111,7 @@ mod tests {
                 .world_mut()
                 .resource_mut::<defaria_core::world::FlowRedraws>();
             redraws
-                .0
+                .chunks
                 .extend(xs.iter().map(|&x| ChunkCoord(IVec3::new(x, 0, 0))));
         };
         // Four noted, and one that isn't loaded: two a frame, nearest first.
@@ -2118,7 +2124,19 @@ mod tests {
         // Noted again at once: they wait out the interval (20 ms a frame
         // here, real time included).
         note(&mut app, &[0]);
+        let origin = ChunkCoord(IVec3::ZERO);
+        app.world_mut()
+            .resource_mut::<defaria_core::world::FlowRedraws>()
+            .opaque
+            .insert(origin);
+        let opaque_pending = |app: &App| {
+            app.world()
+                .resource::<defaria_core::world::FlowRedraws>()
+                .opaque
+                .contains(&origin)
+        };
         app.update();
+        assert!(opaque_pending(&app));
         assert_eq!(changed(&mut app), Vec::<i32>::new());
         let mut frames = 1;
         while changed(&mut app).is_empty() {
@@ -2128,6 +2146,7 @@ mod tests {
         }
         assert_eq!(changed(&mut app), [0]);
         assert!(frames >= 4, "{frames} frames");
+        assert!(!opaque_pending(&app));
         let stats = app.world().resource::<FluidStats>().clone();
         assert_eq!((stats.redrawn, stats.redraws_waiting), (5, 0));
         // Nearer ones noted every frame don't keep a far one waiting longer

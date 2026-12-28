@@ -1,0 +1,84 @@
+// Moss cushions lying on the ground, made as the loose stick is: an image seen
+// from above, stacked in 8 slices to a pixel high. The higher slices keep only
+// its brighter pixels, so what's drawn brightest stands highest. They're walked
+// through, and the crosshair picks a sheet as thick as they are.
+{
+  slots: { low: null, mid: null, top: null },
+  occludes: [],
+  collision: [],
+  target: [{ from: [0, 0, 0], to: [1, 0.0625, 1] }],
+  faces: [
+    {
+      texture: "low",
+      vertices: [
+        { pos: [0, 0.0078125, 1], uv: [0, 1] },
+        { pos: [1, 0.0078125, 1], uv: [1, 1] },
+        { pos: [1, 0.0078125, 0], uv: [1, 0] },
+        { pos: [0, 0.0078125, 0], uv: [0, 0] },
+      ],
+    },
+    {
+      texture: "low",
+      vertices: [
+        { pos: [0, 0.015625, 1], uv: [0, 1] },
+        { pos: [1, 0.015625, 1], uv: [1, 1] },
+        { pos: [1, 0.015625, 0], uv: [1, 0] },
+        { pos: [0, 0.015625, 0], uv: [0, 0] },
+      ],
+    },
+    {
+      texture: "low",
+      vertices: [
+        { pos: [0, 0.0234375, 1], uv: [0, 1] },
+        { pos: [1, 0.0234375, 1], uv: [1, 1] },
+        { pos: [1, 0.0234375, 0], uv: [1, 0] },
+        { pos: [0, 0.0234375, 0], uv: [0, 0] },
+      ],
+    },
+    {
+      texture: "mid",
+      vertices: [
+        { pos: [0, 0.03125, 1], uv: [0, 1] },
+        { pos: [1, 0.03125, 1], uv: [1, 1] },
+        { pos: [1, 0.03125, 0], uv: [1, 0] },
+        { pos: [0, 0.03125, 0], uv: [0, 0] },
+      ],
+    },
+    {
+      texture: "mid",
+      vertices: [
+        { pos: [0, 0.0390625, 1], uv: [0, 1] },
+        { pos: [1, 0.0390625, 1], uv: [1, 1] },
+        { pos: [1, 0.0390625, 0], uv: [1, 0] },
+        { pos: [0, 0.0390625, 0], uv: [0, 0] },
+      ],
+    },
+    {
+      texture: "mid",
+      vertices: [
+        { pos: [0, 0.046875, 1], uv: [0, 1] },
+        { pos: [1, 0.046875, 1], uv: [1, 1] },
+        { pos: [1, 0.046875, 0], uv: [1, 0] },
+        { pos: [0, 0.046875, 0], uv: [0, 0] },
+      ],
+    },
+    {
+      texture: "top",
+      vertices: [
+        { pos: [0, 0.0546875, 1], uv: [0, 1] },
+        { pos: [1, 0.0546875, 1], uv: [1, 1] },
+        { pos: [1, 0.0546875, 0], uv: [1, 0] },
+        { pos: [0, 0.0546875, 0], uv: [0, 0] },
+      ],
+    },
+    {
+      texture: "top",
+      vertices: [
+        { pos: [0, 0.0625, 1], uv: [0, 1] },
+        { pos: [1, 0.0625, 1], uv: [1, 1] },
+        { pos: [1, 0.0625, 0], uv: [1, 0] },
+        { pos: [0, 0.0625, 0], uv: [0, 0] },
+      ],
+    },
+  ],
+}
