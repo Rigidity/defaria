@@ -1423,7 +1423,9 @@ backtracking to the next when it can't; a request takes everything it
 needs at once and joins the player's queue (`defaria_server::crafting`),
 and cancelling gives it back. The screen shows one slot per recipe file,
 its combinations the player can make, so a pickaxe templated over every
-rock and wood doesn't fill the grid.
+rock and wood doesn't fill the grid. The queue's weight prompt, like
+its cancellation and time labels, lives in the client until the UI
+has a shared catalogue of translatable strings.
 
 **What's wrong with it.**
 - Which recipe makes a missing ingredient is load order, not the

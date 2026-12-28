@@ -3292,8 +3292,10 @@ its outputs as it finishes. A step giving items to the player waits for
 room for its largest possible result, so waiting can't reveal a roll
 while the player can still cancel. The queue shows the guaranteed count
 of the first item and, on hover, the possible range for the remaining
-crafts. Hovering a recipe says which inputs it keeps and each output's
-count and chance.
+crafts. When a step waits, the queue shows how much more weight to free
+for that delivery, including by-products and any leftovers and kept
+inputs due back with it. Hovering a recipe says which inputs it keeps
+and each output's count and chance.
 
 ### Repairing
 
