@@ -8,7 +8,9 @@ use crate::{
     block_entity::{BlockEntityPlugin, SavedParts},
     connections::ConnectionsPlugin,
     fluid_container::FluidContainerPlugin,
+    machine::MachinePlugin,
     mining::{HitFilter, IncomingHit, IncomingHits, MiningPlugin},
+    network::NetworkCorePlugin,
     script::{ScriptPlugin, hooks::HookSettings, storage::ScriptStorage},
     support::SupportPlugin,
     testing::world_app,
@@ -18,6 +20,7 @@ use defaria_core::{
     block_edit::crosshair_target,
     content::load::order,
     inventory::model::{ItemData, is_unique},
+    machine::Slots,
     mining::{Blocked, HitBlocked, MiningSystems},
     script::{ScriptRuntime, ScriptSettings, Side, source::ScriptSources},
     testing::{test_content, test_mods},
@@ -69,6 +72,8 @@ fn content() -> &'static Content {
 struct Hits {
     next: Vec<IncomingHit>,
     blocked: Vec<Blocked>,
+    /// Where something's been placed so far, whoever placed it.
+    placed: Vec<IVec3>,
 }
 
 /// Loaded land with [`GROUND`] a stone in a clear space.
@@ -78,7 +83,12 @@ fn app() -> App {
 
 /// The same, with whatever `more` adds before it starts.
 fn app_with(more: impl FnOnce(&mut App)) -> App {
-    let mut app = world_app(content().clone())
+    app_of(content().clone(), more)
+}
+
+/// The same, playing `content`.
+fn app_of(content: Content, more: impl FnOnce(&mut App)) -> App {
+    let mut app = world_app(content)
         .plugins((
             UseActionPlugin,
             BlockEntityPlugin,
@@ -103,6 +113,9 @@ fn app_with(more: impl FnOnce(&mut App)) -> App {
                 hits.blocked.extend(blocked.read().map(|hit| hit.why));
             })
             .after(MiningSystems),
+            |mut placed: MessageReader<Placed>, mut hits: ResMut<Hits>| {
+                hits.placed.extend(placed.read().map(|placed| placed.pos));
+            },
         ),
     );
     for offset in 0..75 {
@@ -164,6 +177,23 @@ fn eyes(yaw: f32) -> Transform {
         .looking_at(middle, turned * Vec3::NEG_Z)
 }
 
+/// With `fixture`'s and `test`'s scripts running.
+fn scripted() -> App {
+    app_with(|app| {
+        let sources = ScriptSources::from_mods(&order(test_mods(&FILES), &mut Vec::new()));
+        app.insert_resource(ScriptRuntime::new(
+            Side::Server,
+            sources,
+            ScriptSettings::untimed(),
+        ))
+        .insert_resource(HookSettings::untimed())
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(20),
+        ))
+        .add_plugins(ScriptPlugin);
+    })
+}
+
 /// `player` right clicks, looking the way `eyes` do.
 fn click(app: &mut App, player: Entity, eyes: Transform, sneak: bool) {
     let target = (app.world_mut())
@@ -185,10 +215,18 @@ fn click(app: &mut App, player: Entity, eyes: Transform, sneak: bool) {
 /// Lands a hit of `player`'s that breaks what's at [`POS`].
 fn mine(app: &mut App, player: Entity) {
     let state = get(app, POS);
+    hit(app, player, POS, state);
+    app.update();
+    app.update();
+}
+
+/// `player` lands a hit next frame that breaks the block at `pos`, which is
+/// `state` by then.
+fn hit(app: &mut App, player: Entity, pos: IVec3, state: BlockState) {
     let creative = app.world().get::<GameMode>(player).unwrap().is_creative();
     let hit = IncomingHit {
         player,
-        pos: POS,
+        pos,
         part: 0,
         state,
         item: None,
@@ -201,8 +239,6 @@ fn mine(app: &mut App, player: Entity) {
         blocked: None,
     };
     app.world_mut().resource_mut::<Hits>().next.push(hit);
-    app.update();
-    app.update();
 }
 
 fn lying(app: &App) -> Option<LaidItem> {
@@ -265,10 +301,10 @@ fn every_item_that_places_nothing_can_be_laid() {
     for def in &content().items {
         let stack = ItemStack::one(def.default_state());
         let places = content().item_state(stack.item).unwrap().block;
-        let player = player(&mut app, GameMode::Survival, Some(stack.clone()));
-        if places.is_some() {
+        if places.is_some() || def.uses_shift {
             continue;
         }
+        let player = player(&mut app, GameMode::Survival, Some(stack.clone()));
         click(&mut app, player, eyes(0.0), true);
         assert_eq!(
             lying(&app).and_then(|laid| laid.stack),
@@ -372,25 +408,70 @@ fn mining_the_ground_under_it_drops_it() {
     let mut app = app();
     let owner = player(&mut app, GameMode::Survival, Some(worn.clone()));
     click(&mut app, owner, eyes(0.0), true);
-    let hit = IncomingHit {
-        player: owner,
-        pos: GROUND,
-        part: 0,
-        state: state("stone"),
-        item: None,
-        copy: None,
-        heat: 0.0,
-        creative: false,
-        damage: 100.0,
-        wear: 0,
-        seconds: 0.25,
-        blocked: None,
-    };
-    app.world_mut().resource_mut::<Hits>().next.push(hit);
+    hit(&mut app, owner, GROUND, state("stone"));
     app.update();
     app.update();
     assert!(get(&mut app, POS).is_air());
     assert_eq!(dropped(&mut app), [worn]);
+}
+
+/// Mined, or what it lies on is, in the very frame it's laid, before its
+/// block has a block entity: it stays till the next hit, or drops.
+#[test]
+fn one_laid_and_mined_at_once_isnt_lost() {
+    let [worn, ..] = hard_cases();
+    for (pos, block, stays) in [(POS, "laid_item", true), (GROUND, "stone", false)] {
+        let mut app = app();
+        let player = player(&mut app, GameMode::Survival, Some(worn.clone()));
+        hit(&mut app, player, pos, state(block));
+        click(&mut app, player, eyes(0.0), true);
+        assert_eq!(lying(&app).is_some(), stays, "{pos}");
+        let there = lying(&app).and_then(|laid| laid.stack);
+        let all: Vec<_> = (there.into_iter())
+            .chain(dropped(&mut app))
+            .chain(carried(&app, player).into_iter().filter(|s| *s == worn))
+            .collect();
+        assert_eq!(all, std::slice::from_ref(&worn), "{pos}");
+    }
+}
+
+/// Taking up what lies in a block that holds more spills the rest.
+#[test]
+fn a_shelf_with_slots_spills_them() {
+    let shelf = "patches/fixture/blocks/laid_item.json5";
+    let shelves = test_content(&[(shelf, "{ machine: { slots: { shelf: 1 } } }")]);
+    let mut app = app_of(shelves, |app| {
+        app.add_plugins((NetworkCorePlugin, MachinePlugin));
+    });
+    let [worn, ..] = hard_cases();
+    let player = player(&mut app, GameMode::Survival, Some(worn.clone()));
+    click(&mut app, player, eyes(0.0), true);
+    let stone = ItemStack::new(item("fixture:stone"), 5);
+    let entity = app.world().resource::<BlockEntities>().get(POS).unwrap();
+    let mut slots = app.world_mut().get_mut::<Slots>(entity).unwrap();
+    assert_eq!(slots.0[0].insert(content(), stone.clone()), None);
+    mine(&mut app, player);
+    assert_eq!(carried(&app, player), [worn]);
+    assert_eq!(dropped(&mut app), [stone]);
+}
+
+/// Laid over a plant, it gives the player what a block placed there would;
+/// and it's something placed, as quests count.
+#[test]
+fn it_goes_over_plants_as_a_block_does() {
+    let mut app = app();
+    set(&mut app, GROUND, state("soil"));
+    set(&mut app, POS, state("daisy"));
+    app.update();
+    let [worn, ..] = hard_cases();
+    let player = player(&mut app, GameMode::Survival, Some(worn.clone()));
+    click(&mut app, player, eyes(0.0), true);
+    assert_eq!(lying(&app).unwrap().stack, Some(worn));
+    assert_eq!(
+        carried(&app, player),
+        [ItemStack::one(item("fixture:daisy"))]
+    );
+    assert_eq!(app.world().resource::<Hits>().placed, [POS]);
 }
 
 /// What someone can't carry stays where it lies, and they're told why.
@@ -421,7 +502,11 @@ fn one_too_heavy_to_carry_stays() {
 fn a_tool_with_its_own_use_for_shift_keeps_it() {
     let [_, bucket, _] = hard_cases();
     let wrench = ItemStack::one(item("fixture:wrench"));
-    for (stack, on) in [(&wrench, "electric_furnace"), (&bucket, "electric_furnace")] {
+    for (stack, on) in [
+        (&wrench, "electric_furnace"),
+        (&wrench, "wire"),
+        (&bucket, "electric_furnace"),
+    ] {
         let mut app = app();
         set(&mut app, GROUND, state(on));
         app.update();
@@ -444,6 +529,50 @@ fn a_tool_with_its_own_use_for_shift_keeps_it() {
         let player = player(&mut app, GameMode::Survival, Some(bucket.clone()));
         click(&mut app, player, eyes(0.0), true);
         assert_eq!(lying(&app), None, "{water}");
+    }
+    // Aimed at from far above, with nothing by the ground.
+    let mut app = app();
+    let high = POS + IVec3::Y * 2;
+    let fluid = VoxelFluid {
+        kind: state("water"),
+        amount: 300,
+    };
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| voxels.set_fluid(high, Some(fluid)))
+        .unwrap();
+    let above = POS.as_vec3() + Vec3::new(0.5, 3.6, 0.5);
+    let down = Transform::from_translation(above).looking_to(Vec3::NEG_Y, Vec3::NEG_Z);
+    let moss = ItemStack::one(item("fixture:moss"));
+    for (stack, lies) in [(bucket, false), (moss, true)] {
+        let player = player(&mut app, GameMode::Survival, Some(stack));
+        click(&mut app, player, down, true);
+        assert_eq!(lying(&app).is_some(), lies);
+    }
+}
+
+/// An item with a script is used with Shift on a block that would be used
+/// without it, and laid anywhere else, unless it says Shift's its own.
+#[test]
+fn a_scripted_item_keeps_shift_where_it_needs_it() {
+    let [_, bucket, _] = hard_cases();
+    let moss = ItemStack::one(item("fixture:moss"));
+    let whistle = ItemStack::one(item("fixture:whistle"));
+    let stick = ItemStack::one(item("fixture:stick"));
+    for (stack, on, lies) in [
+        (&moss, "stone", true),
+        (&moss, "switch_lamp", false),
+        (&moss, "electric_furnace", false),
+        (&whistle, "stone", false),
+        (&bucket, "switch_lamp", false),
+        (&stick, "switch_lamp", true),
+    ] {
+        let mut app = scripted();
+        set(&mut app, GROUND, state(on));
+        app.update();
+        let player = player(&mut app, GameMode::Survival, Some(stack.clone()));
+        click(&mut app, player, eyes(0.0), true);
+        let name = &content().item_of(stack.item).unwrap().id;
+        assert_eq!(lying(&app).is_some(), lies, "{name} on {on}");
     }
 }
 
@@ -531,19 +660,7 @@ fn what_lays_names_is_checked() {
 /// can't change it by.
 #[test]
 fn scripts_read_what_lies_there() {
-    let sources = ScriptSources::from_mods(&order(test_mods(&FILES), &mut Vec::new()));
-    let mut app = app_with(|app| {
-        app.insert_resource(ScriptRuntime::new(
-            Side::Server,
-            sources,
-            ScriptSettings::untimed(),
-        ))
-        .insert_resource(HookSettings::untimed())
-        .insert_resource(TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::from_millis(20),
-        ))
-        .add_plugins(ScriptPlugin);
-    });
+    let mut app = scripted();
     let [.., diary] = hard_cases();
     let player = player(&mut app, GameMode::Survival, Some(diary.clone()));
     click(&mut app, player, eyes(0.0), true);

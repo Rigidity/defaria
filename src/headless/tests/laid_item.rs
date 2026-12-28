@@ -146,6 +146,14 @@ fn a_lamp_lights_where_it_lies_and_a_bucket_stays_full() {
         fixture().default_item("fixture:bucket").unwrap()
     );
     assert!(bucket.data.fluid.is_some(), "still full: {bucket:?}");
+    // With the lamp beside it, each is called what it is.
+    let beside = |x: f32| format!("camera {x} 102.56 41.5 0 -89\nwait 3\n");
+    run_more(&mut app, &format!("{}hold Digit1 1\nwait 3", beside(42.5)));
+    run_more(&mut app, LAY);
+    let name = |item| Some(fixture().item_name(item).unwrap().to_owned());
+    assert_eq!(named(&mut app), name(lamp.item));
+    run_more(&mut app, &beside(41.5));
+    assert_eq!(named(&mut app), name(bucket.item));
     run_more(&mut app, "hold MouseLeft 60\nwait 5");
     assert!(carries(&mut app, &bucket));
 }

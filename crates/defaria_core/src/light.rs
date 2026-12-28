@@ -59,6 +59,15 @@ impl Light {
         self.0 = (self.0 & !(0xF << shift)) | (level as u16) << shift;
     }
 
+    /// This light with its red, green and blue at least `levels`, as of
+    /// something that gives them off itself.
+    pub fn at_least(mut self, levels: [u8; 3]) -> Self {
+        for (channel, level) in (SKY + 1..).zip(levels) {
+            self.set(channel, self.get(channel).max(level));
+        }
+        self
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub const fn sky(self) -> u8 {
         self.get(SKY)

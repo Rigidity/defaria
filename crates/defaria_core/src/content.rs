@@ -1131,6 +1131,8 @@ pub struct Item {
     pub action: Option<ItemAction>,
     /// The id of the script whose `on_use` runs when it's used.
     pub script: Option<String>,
+    /// Using it with Shift is its own too, rather than putting it down.
+    pub uses_shift: bool,
     /// How much fluid one of it holds, in [`FULL_FLUID`] units, if it's a
     /// fluid container (a bucket; see `fluid_container`).
     pub fluid_capacity: Option<u64>,

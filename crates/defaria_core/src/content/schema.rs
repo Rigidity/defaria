@@ -4092,6 +4092,11 @@ pub struct ItemDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "scripts"))]
     pub script: Option<String>,
+    /// Shift and right click with it is its own, for its script to read
+    /// (`player.sneaking`): it uses the item, and never puts it down, as it
+    /// does others (a player's `lays`).
+    #[serde(default)]
+    pub uses_shift: bool,
     /// It holds fluid, as a bucket does (see `fluid_container`).
     #[serde(default)]
     pub fluid_container: Option<FluidContainerDef>,

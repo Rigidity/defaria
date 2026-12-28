@@ -7,8 +7,11 @@
 //!   item is the very one in hand, with its wear, its fluid and its data;
 //!   in creative too, or a new one if the player carries none. Where it
 //!   can't lie, or Shift is the item's own there ([`keeps_shift`]: a
-//!   wrench on a machine or a conduit, a fluid container on fluid or on a
-//!   block that's used), the click goes on to the next step.
+//!   wrench on a machine or a conduit, a fluid container on fluid, either
+//!   that or a scripted item on a block that's used, and an item that
+//!   `uses_shift` anywhere), the click goes on to the next step.
+//!   What's laid waits in [`NewlyLaid`] until its block has a block entity,
+//!   later that frame; nothing's mined there until it has.
 //! - **Holding:** the block's block entity has a [`LaidItem`] part, saved
 //!   with its chunk: one block for every item, so other mods' can be laid
 //!   too. Clients are shown it as they are any entity
@@ -29,11 +32,11 @@ use bevy::{
 use crate::{
     block_edit::{BlockEditSystems, DropRng, Placed},
     block_entity::{
-        BlockEntities, BlockEntity, BlockEntitySystems, RegisterBlockEntityPart,
+        BlockEntities, BlockEntitySystems, NoteChanges, RegisterBlockEntityPart,
         follow_block_changes,
     },
     dropped_item::{DroppedItem, drop_item},
-    script::ScriptIndex,
+    script::{ScriptIndex, using::is_used},
 };
 use defaria_core::{
     block_edit::{fluid_target, placing_block_for},
@@ -61,7 +64,6 @@ impl Plugin for LaidItemPlugin {
             .init_resource::<DropRng>()
             .register_type::<LaidItem>()
             .register_block_entity_part::<LaidItem>()
-            .add_observer(fill_laid)
             .add_systems(
                 Update,
                 (
@@ -73,7 +75,12 @@ impl Plugin for LaidItemPlugin {
                     spill_laid
                         .in_set(BlockEntitySystems)
                         .before(follow_block_changes),
-                    (drop_unplaced, show_laid).chain().after(BlockEntitySystems),
+                    // Once the block entities made this frame are there.
+                    fill_laid
+                        .in_set(BlockEntitySystems)
+                        .after(follow_block_changes)
+                        .before(NoteChanges),
+                    show_laid.after(BlockEntitySystems),
                 ),
             );
     }
@@ -131,7 +138,15 @@ impl BlockEntityPart for LaidItem {
 
 /// Items laid this frame, by voxel, until their block entities are made.
 #[derive(Resource, Debug, Default)]
-struct NewlyLaid(HashMap<IVec3, LaidItem>);
+pub(crate) struct NewlyLaid(HashMap<IVec3, LaidItem>);
+
+impl NewlyLaid {
+    /// Whether an item was laid at `pos` this frame, which its block doesn't
+    /// hold yet.
+    pub(crate) fn is_at(&self, pos: IVec3) -> bool {
+        self.0.contains_key(&pos)
+    }
+}
 
 /// The item lying in the voxel at `pos`, if one is.
 pub(crate) fn lying_at(world: &World, pos: IVec3) -> Option<ItemStack> {
@@ -156,27 +171,35 @@ fn turn_for(eyes: &Transform) -> u8 {
 }
 
 /// Whether Shift and right click with `item` does something of its own
-/// where it's aimed: a wrench on what has sides to set, or on a conduit; a
-/// fluid container on fluid or beside it, on a machine's tanks, or on a block that's
-/// used without Shift (`usable` says of one with a script), which is
-/// where it only pours with it.
+/// where it's aimed: anything, if it says so (`uses_shift`); a wrench on
+/// what has sides to set, or on a conduit; a fluid container on fluid or
+/// beside it; and a container, or an item with a script, on a block that's
+/// used without Shift, which is the only way to use them there.
 fn keeps_shift(
     content: &Content,
+    scripts: Option<&ScriptIndex>,
     voxels: &Voxels,
     using: &Use,
-    item: ItemState,
-    usable: impl Fn(BlockState) -> bool,
+    state: ItemState,
 ) -> bool {
-    let (Some(item), Some(hit)) = (content.item_of(item), using.target) else {
+    let (Some(item), Some(hit)) = (content.item_of(state), using.target) else {
         return false;
     };
-    let Some(state) = voxels.get(hit.block) else {
+    let Some(on) = voxels.get(hit.block) else {
         return false;
     };
-    let machine = content.machine(state);
+    if item.uses_shift {
+        return true;
+    }
     if item.action == Some(ItemAction::Wrench) {
-        return content.block_of(state).is_conduit()
+        let machine = content.machine(on);
+        return content.block_of(on).is_conduit()
             || machine.is_some_and(|machine| machine.side_kinds().next().is_some());
+    }
+    let holds_fluid = item.fluid_capacity.is_some();
+    let scripted = scripts.is_some_and(|scripts| scripts.item_use(content, state).is_some());
+    if (holds_fluid || scripted) && is_used(content, scripts, on) {
+        return true;
     }
     // Fluid beside it is on its way in, as where a bucket's just been filled.
     let on_fluid = || {
@@ -189,11 +212,7 @@ fn keeps_shift(
                 .is_some_and(|(_, fluid)| fluid.is_some())
         })
     };
-    item.fluid_capacity.is_some()
-        && (machine.is_some_and(|machine| !machine.tanks.is_empty())
-            || content.opens_on_use(state)
-            || usable(state)
-            || on_fluid())
+    holds_fluid && on_fluid()
 }
 
 /// Lays the item in hand where it's aimed, for each use with Shift held, if
@@ -229,9 +248,7 @@ fn lay_items(
             continue;
         };
         let lies = (content.item_state(held.item)).is_some_and(|item| item.block.is_none());
-        let usable =
-            |state| (scripts.as_ref()).is_some_and(|scripts| scripts.is_usable(&content, state));
-        if !lies || keeps_shift(&content, &voxels, &using, held.item, usable) {
+        if !lies || keeps_shift(&content, scripts.as_deref(), &voxels, &using, held.item) {
             continue;
         }
         let boxes = bodies.iter().map(Body::aabb);
@@ -288,21 +305,6 @@ fn lay_items(
     }
 }
 
-/// A laid item's block entity was made: if it was laid this frame, it holds
-/// what was.
-fn fill_laid(
-    add: On<Add<LaidItem>>,
-    mut laid: Query<(&BlockEntity, &mut LaidItem)>,
-    mut newly: ResMut<NewlyLaid>,
-) {
-    let Ok((entity, mut laid)) = laid.get_mut(add.entity) else {
-        return;
-    };
-    if let Some(new) = newly.0.remove(&entity.pos) {
-        *laid = new;
-    }
-}
-
 /// Leaves `stack` lying in the voxel at `pos` as a dropped item.
 fn drop_at(commands: &mut Commands, pos: IVec3, stack: ItemStack) {
     let at = pos.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
@@ -334,15 +336,31 @@ fn spill_laid(
     }
 }
 
-/// Drops what was laid this frame in a block that's gone already, so has no
-/// block entity to hold it.
-fn drop_unplaced(mut newly: ResMut<NewlyLaid>, mut commands: Commands) {
+/// Puts what was laid this frame in its block's block entity, or drops it
+/// if the block's gone already. By now what has a block entity is what's
+/// there at the end of the frame, whatever came and went during it.
+fn fill_laid(
+    mut newly: ResMut<NewlyLaid>,
+    index: Res<BlockEntities>,
+    mut blocks: Query<&mut LaidItem>,
+    mut commands: Commands,
+) {
     if newly.0.is_empty() {
         return;
     }
-    for (pos, laid) in newly.0.drain() {
-        if let Some(stack) = laid.stack {
-            drop_at(&mut commands, pos, stack);
+    for (pos, new) in newly.0.drain() {
+        let block = index
+            .get(pos)
+            .and_then(|entity| blocks.get_mut(entity).ok());
+        match (block, new.stack) {
+            (Some(mut block), stack) if block.stack.is_none() => {
+                *block = LaidItem {
+                    stack,
+                    turn: new.turn,
+                };
+            }
+            (_, Some(stack)) => drop_at(&mut commands, pos, stack),
+            _ => {}
         }
     }
 }

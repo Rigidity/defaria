@@ -31,7 +31,7 @@ use std::{collections::VecDeque, f32::consts::FRAC_PI_2};
 use bevy::{platform::collections::HashMap, prelude::*};
 use defaria_core::{
     content::{Content, ItemState},
-    light::{Light, SKY},
+    light::Light,
     net::ServerMessage,
     player::{EYE_HEIGHT, SIZE, SNEAK_EYE_HEIGHT, SWIM},
     replication::{HandLight, Kind, Pose, SNAPSHOT_INTERVAL},
@@ -632,17 +632,11 @@ fn light_items(
         }
         let voxel = transform.translation.floor().as_ivec3();
         let (coord, local) = defaria_core::world::ChunkCoord::split(voxel);
-        let mut light = map
+        let light = map
             .get(coord)
             .and_then(|chunk| chunks.get(chunk).ok())
             .map_or(Light::DARK, |light| light.at(local));
-        for (channel, level) in own.into_iter().flat_map(|own| own.0).enumerate() {
-            let channel = channel + SKY + 1;
-            if level > light.get(channel) {
-                light.set(channel, level);
-            }
-        }
-        let color = lit_color(sky, light);
+        let color = lit_color(sky, light.at_least(own.map_or([0; 3], |own| own.0)));
         let handle = &material.0;
         if materials.get(handle).is_some_and(|m| m.base_color != color)
             && let Some(mut material) = materials.get_mut(handle)

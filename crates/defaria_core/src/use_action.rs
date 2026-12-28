@@ -70,7 +70,8 @@ pub enum UseStep {
     /// With Shift, the item in hand is put down where it's aimed
     /// (`laid_item`), if it places no block and it can lie there.
     Lay,
-    /// The wrench in hand (`wrench`): every use with it in hand is its.
+    /// The wrench in hand (`wrench`): every use with it in hand is its,
+    /// but those that put it down.
     Wrench,
     /// A fluid container in hand (`fluid_container`).
     Container,

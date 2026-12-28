@@ -1956,8 +1956,10 @@ It goes where the block can be placed: with the `support` above, on solid
 ground. Shift and right click keeps doing what it does with a wrench on a
 machine with [ports for items or fluid](#machines) or on a wire, pipe or
 tube, and with a
-[fluid container](#items) on fluid or beside it, a machine with tanks or a
-block that's used by right click.
+[fluid container](#items) on fluid or beside it, or on a block that's used by
+right click (a machine with a screen, or one whose script has `on_use`). It
+uses an item with a script on such a block too, and anywhere one that says it
+[`uses_shift`](#items).
 
 It gets a block entity, which keeps the item, and must be `item: false`. A
 shape can't be made of it. Its script, if it has one, runs `on_placed` and
@@ -2460,6 +2462,7 @@ The base game and the test mods have the same three: `slab` and
   flip_in_hand: false,   // optional: its icon turned over in hand (see below)
   upright_in_hand: false, // optional: its icon as it's drawn in hand (see below)
   script: "pickaxe",      // optional: its `on_use` runs when it's used
+  uses_shift: false,     // optional: Shift is its script's too (see below)
   fluid_container: { capacity: 1 },  // optional: it holds fluid (a bucket)
   // optional: it's a tool (see below)
   tool: { kind: "pickaxe", damage: { materials: { head: 1 } }, level: 1 },
@@ -2494,7 +2497,9 @@ Scripts read them from `world.item_def(id).tags`.
   no arm to click (a wire lying on the machine) can be parted too. It
   places nothing, and
   while it's in hand right click on any block is its own: it doesn't
-  open machines' inventory screens or use scripted blocks. Sneak and
+  open machines' inventory screens or use scripted blocks. With Shift, on
+  what's neither a conduit nor a machine with sides to set, it's
+  [put down](#items-put-down). Sneak and
   use (Shift + right-click by default) on a machine with item or fluid
   ports opens its six sides. The face aimed at is highlighted. In takes
   from the line, Out gives to it, Both keeps storage behaviour, and Off
@@ -2530,6 +2535,11 @@ its bottom left corner, tipped so the line to its top right stands up. An
 item that places a block, such as a plant, is held upright unless this is
 `false`; any other only if it's `true`. With `flip_in_hand` too, an upright
 icon is turned over left to right.
+
+**`uses_shift`** is for an item whose script does something else with Shift
+held (`player.sneaking`). Shift and right click [puts down](#items-put-down)
+an item that places no block, wherever it can lie, before its `on_use`;
+with `true` it's never put down so, and the script gets the click.
 
 `food` makes it something to eat. Right click with it in hand, held for
 `time` seconds (default 1.5), eats one: it's taken from the inventory,
@@ -2800,7 +2810,8 @@ blocks of it (a bucket holds 1). Right click with it in hand:
 - on a block, pours the fullest container into the voxel in front of the
   face aimed at. On a block that does something when used (a machine
   with a screen, a scripted block) only with Shift held; without, the
-  click uses the block.
+  click uses the block. On any other, with no fluid beside it, Shift
+  [puts the container down](#items-put-down).
 - Pouring fills the room a voxel's block leaves for fluid (all of air's,
   a slab's half: see `fluid_room`), and taking takes the fluid a voxel
   holds beside its block (a slab in a pond), the block staying put.

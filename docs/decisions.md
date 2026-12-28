@@ -27,7 +27,9 @@ client, however far off, where a loose stick is a few faces of its chunk's
 mesh. The server looks through all of them every frame for each player, as
 it does everything replicated. It isn't predicted, so on a slow connection
 it shows once the server has answered. It only lies flat on the ground, not
-on walls or a stand. Which items keep Shift, and where, is in Rust. A lamp
+on walls or a stand. Where a wrench and a fluid container keep Shift is in
+Rust, as what they do with it is; any other item says so itself
+(`uses_shift`). A lamp
 lying there lights the blocks around it and itself, but not other items: like
 dropped ones, they're lit by the world's light alone.
 

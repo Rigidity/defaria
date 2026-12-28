@@ -1,0 +1,11 @@
+// A whistle: using it blows it, and with Shift it blows long, so it's never
+// put down with Shift (scripts/whistle.luau).
+{
+  name: "Whistle",
+  texture: "moss",
+  hardness: 0.1,
+  weight: 0.1,
+  category: "tools",
+  script: "whistle",
+  uses_shift: true,
+}
