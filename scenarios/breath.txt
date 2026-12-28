@@ -1,0 +1,19 @@
+# The base planet's oxygen and contact hazards.
+camera 35.5 122.56 41.5 0 0
+settle
+fill 32 120 38 38 125 44 stone
+fill 33 121 39 37 126 43 air
+fill 33 121 39 37 124 43 water
+wait 4
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+wait 340
+screenshot target/scenarios/breath/submerged.png
+wait 1
+hold Space 190
+screenshot target/scenarios/breath/recover.png
+wait 1
+hold Space 300
+screenshot target/scenarios/breath/full.png
+wait 2
