@@ -8,6 +8,36 @@ use crate::balance::table::same_number;
 pub(crate) struct NumberConflict {
     pub path: Vec<Step>,
     pub disk: Option<Json>,
+    /// An indexed number belongs to this entry, excluding the number.
+    entry: Option<Json>,
+}
+
+impl NumberConflict {
+    fn new(path: &[Step], disk: &Json) -> Self {
+        Self {
+            path: path.to_vec(),
+            disk: disk.at(path).cloned(),
+            entry: Self::entry(path, disk),
+        }
+    }
+
+    fn entry(path: &[Step], value: &Json) -> Option<Json> {
+        let index = path
+            .iter()
+            .position(|step| matches!(step, Step::Index(_)))?;
+        let mut entry = value.at(&path[..=index])?.clone();
+        entry.remove(&path[index + 1..]);
+        Some(entry)
+    }
+
+    pub(super) fn still_at(&self, value: &Json) -> bool {
+        self.entry == Self::entry(&self.path, value)
+    }
+
+    pub(super) fn agreed(&self, file: &FileRef, value: &Json) -> bool {
+        self.still_at(value)
+            && same_number(file, &self.path, value.at(&self.path), self.disk.as_ref())
+    }
 }
 
 /// Collect numeric leaf edits, including optional keys and new maps of
@@ -159,10 +189,7 @@ fn merge(
                 continue;
             }
             if !same_number(file, &path, target.at(&path), base.at(&path)) {
-                conflicts.push(NumberConflict {
-                    disk: disk.at(&path).cloned(),
-                    path: path.clone(),
-                });
+                conflicts.push(NumberConflict::new(&path, disk));
                 if !mine {
                     continue;
                 }
@@ -201,13 +228,14 @@ impl Document {
         // A later write to another field doesn't settle a prior conflict.
         for old in &self.number_conflicts {
             let path = &old.path;
-            if !same_number(&self.file, path, merged.value.at(path), disk.at(path))
+            if !old.still_at(&merged.value) || !old.still_at(&disk) {
+                return None;
+            }
+            let next = NumberConflict::new(path, &disk);
+            if !next.agreed(&self.file, &merged.value)
                 && !merged.conflicts.iter().any(|c| c.path == *path)
             {
-                merged.conflicts.push(NumberConflict {
-                    path: path.clone(),
-                    disk: disk.at(path).cloned(),
-                });
+                merged.conflicts.push(next);
             }
         }
         // Even a step beyond one equal to the baseline is reachable.
@@ -279,6 +307,9 @@ impl Editor {
         mine: bool,
     ) -> Result<(), String> {
         let doc = self.docs.get_mut(file).ok_or("File is closed")?;
+        if !doc.dirty() {
+            return Err("The file already matches disk.".into());
+        }
         let conflict = doc
             .number_conflicts
             .get(index)
@@ -287,11 +318,16 @@ impl Editor {
         if fs::read(self.project.path_of(file)).as_deref().ok() != Some(doc.disk_text.as_bytes()) {
             return Err(format!("{file} changed again. Review it before choosing."));
         }
+        let here = doc.value.as_ref().map_err(Clone::clone)?;
+        if doc.has_draft() || !conflict.still_at(here) {
+            return Err(
+                "The entry changed. Undo the change on the file page before choosing.".into(),
+            );
+        }
         if !mine {
             // Restore the disk spelling too (e.g. 2.500), unless doing so
             // would replace local comments or layout.
             let disk = Json::parse(&doc.disk_text)?;
-            let here = doc.value.as_ref().map_err(Clone::clone)?;
             let replay = numeric_edits(&doc.disk_text, &disk, &doc.current.source, here, &disk);
             let path = &conflict.path;
             doc.edit(None, |value| {
@@ -308,14 +344,6 @@ impl Editor {
                         return Err(changed());
                     }
                     replace(value, path, conflict.disk.as_ref()).ok_or_else(changed)?;
-                }
-                // The player can move ingredients in the form while the
-                // prompt is up. Never transfer a count to another entry.
-                if let Some(index) = path.iter().position(|step| matches!(step, Step::Index(_))) {
-                    let entry = &path[..=index];
-                    if value.at(entry) != disk.at(entry) {
-                        return Err(changed());
-                    }
                 }
                 Ok(())
             })?;

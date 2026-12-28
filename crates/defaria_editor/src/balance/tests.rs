@@ -1039,6 +1039,56 @@ fn a_local_note_and_a_disk_spelling_change_both_survive() {
 }
 
 #[test]
+fn a_moved_entry_with_the_same_count_cannot_settle_a_conflict() {
+    let mut bench = Bench::demo("moved-equal");
+    let swap = row("demo/recipes/swap.json5");
+    fs::create_dir_all(bench.path(&swap).parent().unwrap()).unwrap();
+    fs::write(bench.path(&swap), "{ inputs: [{ item: 'a', count: 2 }, { item: 'b', count: 7 }], outputs: [{ item: 'c' }], time: 1 }").unwrap();
+    bench.editor.rescan();
+    bench.show(Group::Recipes);
+    assert!(bench.set(&swap, "=takes1", "5"));
+    bench.outside(&swap, "count: 2", "count: 7");
+    bench.editor.rescan();
+    bench.editor.open(&swap.file).unwrap();
+    bench
+        .editor
+        .set(
+            &crate::value::parse_path("inputs"),
+            Json::parse("[{item:'b',count:7},{item:'a',count:5}]").unwrap(),
+        )
+        .unwrap();
+    assert!(bench.editor.save_all().is_err());
+    assert!(bench.editor.resolve_number(&swap.file, true).is_err());
+    assert!(bench.editor.resolve_number(&swap.file, false).is_err());
+    bench.outside(&swap, "time: 1", "time: 2");
+    bench.editor.rescan();
+    assert!(bench.editor.save_all().is_err());
+    assert!(bench.on_disk(&swap).contains("item: 'a', count: 7"));
+}
+
+#[test]
+fn undoing_a_conflict_then_editing_again_starts_from_disk() {
+    let mut bench = Bench::demo("undo-branch");
+    let gold = row(GOLD);
+    bench.show(Group::Materials);
+    assert!(bench.set(&gold, "hardness", "3"));
+    bench.outside(&gold, "1.50", "7");
+    bench.editor.rescan();
+    bench.editor.open(&gold.file).unwrap();
+    assert!(bench.editor.undo());
+    bench.editor.rescan();
+    assert!(!bench.editor.any_dirty());
+    assert!(bench.editor.redo());
+    assert!(bench.editor.save_all().is_err());
+    assert!(bench.editor.undo());
+    bench.editor.rescan();
+    bench.refresh();
+    assert!(bench.set(&gold, "hardness", "8"));
+    bench.editor.save_all().unwrap();
+    assert!(bench.on_disk(&gold).contains("hardness: 8"));
+}
+
+#[test]
 fn a_cell_being_typed_in_isnt_taken_over_a_number_that_changed() {
     let mut bench = Bench::demo("active");
     bench.show(Group::Materials);

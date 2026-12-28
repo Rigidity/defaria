@@ -161,6 +161,11 @@ impl Document {
         if next == self.current {
             return;
         }
+        // Undo may have returned to disk. A fresh edit drops the redo
+        // branch, including any unresolved choices belonging to it.
+        if !self.dirty() {
+            self.number_conflicts.clear();
+        }
         let grouped = self
             .last_edit
             .zip(now)
@@ -531,10 +536,12 @@ impl Editor {
         }
         let before = doc.text();
         // Typing the disk number has the same effect as choosing it.
-        if let Some(index) = doc.number_conflicts.iter().position(|c| {
-            c.path == path
-                && crate::balance::table::same_number(file, path, new.as_ref(), c.disk.as_ref())
-        }) {
+        if doc.dirty()
+            && let Some(index) = doc.number_conflicts.iter().position(|c| {
+                c.path == path
+                    && crate::balance::table::same_number(file, path, new.as_ref(), c.disk.as_ref())
+            })
+        {
             self.resolve_number_at(file, index, false)
                 .map_err(EditError::Refused)?;
             return Ok((before, self.docs[file].text()));
@@ -694,16 +701,8 @@ impl Editor {
         };
         if disk.as_deref() == Some(baseline) {
             if let Some(doc) = self.docs.get_mut(file) {
-                doc.number_conflicts.retain(|c| {
-                    !doc.value.as_ref().is_ok_and(|v| {
-                        crate::balance::table::same_number(
-                            file,
-                            &c.path,
-                            v.at(&c.path),
-                            c.disk.as_ref(),
-                        )
-                    })
-                });
+                doc.number_conflicts
+                    .retain(|c| !doc.value.as_ref().is_ok_and(|v| c.agreed(file, v)));
                 if !doc.number_conflicts.is_empty() {
                     self.conflicts.insert(file.clone(), disk);
                     return Err(format!("{file} has numbers to resolve before saving."));
