@@ -1,0 +1,39 @@
+# A Milkcap is food and a plant: a hungry survival player's click on grass
+# eats one, and never shows it planted, not even for the frames until the
+# server answers; with Shift the click plants it, and it stays as it was
+# first shown. `--server-thread` answers as late as the windowed game does.
+# Run: cargo headless scenarios/eating-a-milkcap.txt
+camera 48.5 83.5 51.5 0 -35                               # over a lawn in the air
+settle
+weather clear 100000
+time set noon
+fill 40 80 40 56 80 56 soil[turf=grass]
+fill 40 81 40 56 87 56 air
+wait 5
+hold MouseLeft 1                                          # lock the cursor
+hold KeyC 1                                               # survival
+wait 60                                                   # and down onto it
+give mushroom 5
+hotbar 1 mushroom
+stat hunger 50
+wait 5
+press MouseRight                                          # eat one
+screenshot target/scenarios/eating-a-milkcap/0-clicked.png
+wait 1
+screenshot target/scenarios/eating-a-milkcap/1-a-frame-on.png
+wait 60
+release MouseRight
+stat hunger                                               # about 58
+screenshot target/scenarios/eating-a-milkcap/2-eaten.png
+wait 1
+press ShiftLeft
+wait 30                                                   # crouched
+press MouseRight                                          # plant one
+wait 2
+screenshot target/scenarios/eating-a-milkcap/3-planted.png
+wait 60
+screenshot target/scenarios/eating-a-milkcap/4-settled.png
+wait 1
+release MouseRight
+release ShiftLeft
+wait 1
