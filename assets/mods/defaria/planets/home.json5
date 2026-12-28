@@ -207,15 +207,17 @@
       list: ["v6/cool_upland", "v6/meadow", "v6/ancient_valleys"],
     },
   }],
-  // Now and then a track, with minutes of silence between: in the open
-  // by day or by night, and under cover (caves, deep water, indoors).
+  // The v6 biomes belong to worlds made before generator 7.
+  // Pick once at the end of a quiet spell. Dawn opens the day, sunset the night.
   music: {
     silence: [120, 360],
     tracks: [
-      { sound: "music/calm_theme", when: { time: [0.25, 0.75], sky_light: [8, 15] } },
-      { sound: "music/ambient_track", when: { time: [0.25, 0.75], sky_light: [8, 15] } },
-      { sound: "music/ice_shine_bells", when: { time: [0.75, 0.25], sky_light: [8, 15] } },
-      { sound: "music/dungeon_ambience", when: { sky_light: [0, 7] } },
+      { sound: "music/lush_forest_day", biomes: ["cool_upland", "v6/cool_upland"], when: { time: [0.25, 0.75] } },
+      { sound: "music/lush_forest_night", biomes: ["cool_upland", "v6/cool_upland"], when: { time: [0.75, 0.25] } },
+      { sound: "music/glowing_meadow_day", biomes: ["meadow", "v6/meadow"], when: { time: [0.25, 0.75] } },
+      { sound: "music/glowing_meadow_night", biomes: ["meadow", "v6/meadow"], when: { time: [0.75, 0.25] } },
+      { sound: "music/ancient_valleys_day", biomes: ["ancient_valleys", "v6/ancient_valleys"], when: { time: [0.25, 0.75] } },
+      { sound: "music/ancient_valleys_night", biomes: ["ancient_valleys", "v6/ancient_valleys"], when: { time: [0.75, 0.25] } },
     ],
   },
   // Wind in the open up high, well above the sea, and a hush deep under

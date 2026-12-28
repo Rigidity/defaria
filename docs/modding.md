@@ -3697,8 +3697,14 @@ conditions as an [atmosphere](#hazards)'s: `above`, `below`,
 between one track and the next, from the first to the second, picked
 at random each time (default `[120, 360]`). Into a world, the first
 track comes sooner, after a sixth to a half of the shortest silence.
-When a silence ends, one of the tracks whose `when` holds for the
-player plays, at random; with none, it looks again a little later. A
+A track can also name `biomes`, a list of biome ids. A missing or empty
+list allows any location. Otherwise the player's current biome on this
+planet must match one of the ids. While the biome is unknown, or in a
+world without biomes, only unrestricted tracks can play. If a planet uses
+different biome files in `earlier_regions`, list both ids on a track to
+play it in both generations of the world.
+When a silence ends, one of the tracks matching both the biome and
+`when` plays at random. With none, it looks again after 15 seconds. A
 track plays to its end wherever the player goes. Tracks play as they
 are, not from a place and at their own pitch (a sound's `pitch` isn't
 used for music), at their sound's `volume` times the player's music
@@ -3713,18 +3719,17 @@ command). Left out, the planet has no music.
   music: {
     silence: [120, 360],
     tracks: [
-      // In the open by day, in the open by night, and under cover.
-      { sound: "music/calm_theme", when: { time: [0.25, 0.75], sky_light: [8, 15] } },
-      { sound: "music/ice_shine_bells", when: { time: [0.75, 0.25], sky_light: [8, 15] } },
-      { sound: "music/dungeon_ambience", when: { sky_light: [0, 7] } },
+      // The meadow's day and night tracks. The other regions have their own pairs.
+      { sound: "music/glowing_meadow_day", biomes: ["meadow", "v6/meadow"], when: { time: [0.25, 0.75] } },
+      { sound: "music/glowing_meadow_night", biomes: ["meadow", "v6/meadow"], when: { time: [0.75, 0.25] } },
     ],
   },
 }
 ```
 
-Sound files can be in folders under `sounds/` (`"music/calm_theme"` is
-`sounds/music/calm_theme.ogg`), and so can sound definitions
-(`sounds/music/calm_theme.json5` is the sound `music/calm_theme`). A
+Sound files can be in folders under `sounds/` (`"music/glowing_meadow_day"` is
+`sounds/music/glowing_meadow_day.ogg`), and so can sound definitions
+(`sounds/music/glowing_meadow_day.json5` is the sound `music/glowing_meadow_day`). A
 file is at most 4 MiB, a few minutes of music at a modest quality.
 
 ### Ambience

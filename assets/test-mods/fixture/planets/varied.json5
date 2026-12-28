@@ -93,6 +93,15 @@
     { feature: "coal_ore", placement: { type: "depth", depth: [6, 40], cell: 16, count: 3 } },
     { feature: "iron_ore", placement: { type: "depth", depth: [12, 64], cell: 16, count: 2.5 } },
   ],
+  // Short silences for the regional music tests.
+  music: {
+    silence: [2, 4],
+    tracks: [
+      { sound: "day_tune", biomes: ["grassland", "wetlands"], when: { time: [0.25, 0.75] } },
+      { sound: "deep_tune", biomes: ["highlands", "desert"], when: { time: [0.25, 0.75] } },
+      { sound: "night_tune", when: { time: [0.75, 0.25] } },
+    ],
+  },
   biomes: {
     // Warm to cold and dry to damp, changing over several hundred blocks.
     climate: {

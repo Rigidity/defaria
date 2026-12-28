@@ -1995,8 +1995,8 @@ pub struct MusicDef {
     /// to the second, picked at random each time. Default `[120, 360]`.
     #[serde(default = "default_silence")]
     pub silence: [f32; 2],
-    /// What may play. When a silence ends, one of those whose `when`
-    /// holds for the player plays; with none, the silence goes on.
+    /// When a silence ends, choose a track matching both `biomes` and
+    /// `when`. If none match, stay quiet.
     pub tracks: Vec<TrackDef>,
 }
 
@@ -2013,9 +2013,14 @@ pub struct TrackDef {
     /// `pitch` isn't used).
     #[schemars(extend("x-ref" = "sounds"))]
     pub sound: String,
-    /// Where and when it may play, as an atmosphere's `when`: underground
-    /// is a low `sky_light`, the night a `time` through midnight. Left
-    /// out, anywhere and any time.
+    /// Only start in one of these biomes. Omitted or empty matches
+    /// everywhere, even where the player has no biome.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "biomes"))]
+    pub biomes: Vec<String>,
+    /// Additional conditions, as in an atmosphere's `when`. Use low
+    /// `sky_light` for underground or a `time` through midnight for night.
+    /// Omit for no conditions beyond the biome.
     #[serde(default)]
     pub when: AtmosphereWhenDef,
 }

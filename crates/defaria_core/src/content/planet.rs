@@ -807,6 +807,7 @@ pub fn bake_planet(
             super::hazard::check_when(&format!("{field}.when"), &ambience.when)?;
             Ok(Track {
                 sound,
+                biomes: Vec::new(),
                 when: ambience.when,
             })
         })
@@ -1777,6 +1778,8 @@ pub struct Music {
 pub struct Track {
     /// The sound it plays, by its index in [`Content::sounds`].
     pub sound: u32,
+    /// Qualified biome ids for music. An empty list allows any location.
+    pub biomes: Vec<String>,
     /// Where and when it may play.
     pub when: super::hazard::AtmosphereWhen,
 }
@@ -1809,8 +1812,22 @@ fn bake_music(def: &MusicDef, namespace: &str, content: &Content) -> Result<Musi
             let sound =
                 (content.sound(&id)).ok_or_else(|| format!("`{field}.sound`: no sound `{id}`"))?;
             super::hazard::check_when(&format!("{field}.when"), &track.when)?;
+            let biomes = track
+                .biomes
+                .iter()
+                .enumerate()
+                .map(|(j, biome)| {
+                    let at = |error: String| format!("`{field}.biomes[{j}]`: {error}");
+                    let id = qualify(biome, namespace).map_err(at)?;
+                    if !content.biomes.contains_key(&id) {
+                        return Err(at(format!("no biome `{id}`")));
+                    }
+                    Ok(id)
+                })
+                .collect::<Result<_, String>>()?;
             Ok(Track {
                 sound,
+                biomes,
                 when: track.when,
             })
         })
@@ -2582,6 +2599,11 @@ mod tests {
         );
         assert_eq!(music.tracks[2].when.sky_light, Some([0, 7]));
         for (field, value, error) in [
+            (
+                "      { sound",
+                r#""fixture:day_tune", biomes: ["missing"] }"#,
+                "`music.tracks[0].biomes[0]`: no biome `test:missing`",
+            ),
             ("    silence", "[9, 5]", "`music.silence` must be seconds"),
             ("    silence", "[-1, 5]", "`music.silence` must be seconds"),
             (
