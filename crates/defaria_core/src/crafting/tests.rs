@@ -336,71 +336,46 @@ fn meadow_plants_make_a_light_by_hand() {
     }
 }
 
-/// The base game's stained glass and lamps are made by hand from glass,
-/// a torch and the flowers that colour them, and moss from tufts.
+/// What comes in colors is dyed by hand, with dye made from plants or
+/// mixed from other dyes along the way.
 #[test]
-fn the_base_games_glass_and_lamps_take_their_colours_from_plants() {
+fn the_base_games_colors_come_from_plants() {
     let content = Content::load(crate::content::MODS_DIR);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
     let one = |id: &str| content.default_item(id).unwrap();
-    let carried = have(&[
+    let bloom = |color: &str| {
+        let color = format!("defaria:colors/{color}");
+        item(&content, "defaria:tulip", &[("color", color.as_str())])
+    };
+    let craft = |have: &BTreeMap<ItemState, u32>, id: &str, color: &str| {
+        let id = format!("defaria:{id}[color=defaria:colors/{color}]");
+        craftable(&content, have, recipe(&content, &id))
+    };
+    let red = have(&[
         (one("defaria:glass"), 4),
-        (one("defaria:torch"), 1),
-        (
-            item(
-                &content,
-                "defaria:tulip",
-                &[("petals", "defaria:petals/red")],
-            ),
-            2,
-        ),
-        (one("defaria:bluebell"), 1),
-        (one("defaria:tuft"), 2),
+        (one("defaria:lamp"), 4),
+        (one("defaria:torch"), 4),
+        (one("defaria:tuft"), 16),
+        (bloom("red"), 1),
     ]);
-    for id in [
-        "defaria:stained_glass/red",
-        "defaria:stained_glass/blue",
-        "defaria:lamp",
-        "defaria:moss",
-    ] {
+    assert_eq!(craft(&red, "dye/bloom", "red"), Craftable::Now);
+    // The dye's made first, and white wool from the tufts.
+    for id in ["glass", "lamp", "torch", "wool"] {
+        let id = format!("dyed/{id}");
         assert_eq!(
-            craftable(&content, &carried, recipe(&content, id)),
-            Craftable::Now,
+            craft(&red, &id, "red"),
+            Craftable::WithIntermediates,
             "{id}"
         );
+        assert_eq!(craft(&red, &id, "blue"), Craftable::No, "{id}");
+        // Orange takes yellow too.
+        assert_eq!(craft(&red, &id, "orange"), Craftable::No, "{id}");
     }
-    // A coloured lamp makes its lamp first.
+    let mut both = red;
+    both.insert(bloom("yellow"), 1);
     assert_eq!(
-        craftable(&content, &carried, recipe(&content, "defaria:red_lamp")),
+        craft(&both, "dyed/glass", "orange"),
         Craftable::WithIntermediates
-    );
-    // A Honeybell stains glass yellow, never red.
-    let yellow = have(&[
-        (one("defaria:glass"), 3),
-        (
-            item(
-                &content,
-                "defaria:tulip",
-                &[("petals", "defaria:petals/yellow")],
-            ),
-            1,
-        ),
-    ]);
-    assert_eq!(
-        craftable(
-            &content,
-            &yellow,
-            recipe(&content, "defaria:stained_glass/yellow")
-        ),
-        Craftable::Now
-    );
-    assert_eq!(
-        craftable(
-            &content,
-            &yellow,
-            recipe(&content, "defaria:stained_glass/red")
-        ),
-        Craftable::No
     );
 }
 
