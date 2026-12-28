@@ -23,6 +23,11 @@ wait 2
 screenshot target/scenarios/editor/players/robot.png
 wait 1
 print
+# What items they put down lie in, which has to be a block that holds one.
+set .lays "defaria:stone"
+errors some
+set .lays "defaria:laid_item"
+errors 0
 # A mistake is marked where it is.
 set .reach 100
 errors some

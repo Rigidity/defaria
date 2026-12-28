@@ -625,6 +625,9 @@ pub struct Block {
     pub loads_chunks: Option<LoadsChunks>,
     /// Whether it's a gravestone (see [`Content::grave`]).
     pub grave: bool,
+    /// Whether it's an item lying where a player put it down (see
+    /// [`Content::lays`]).
+    pub laid_item: bool,
     /// Whether players can mine it.
     pub mineable: bool,
     /// How much of a fall's damage landing on it does.
@@ -1574,6 +1577,17 @@ impl Content {
     /// Whether `state` is a gravestone's.
     pub fn is_grave(&self, state: BlockState) -> bool {
         self.block_of(state).grave
+    }
+
+    /// The block an item a player puts down lies there as on the world's
+    /// planet. `None` if its players can't.
+    pub fn lays(&self) -> Option<BlockState> {
+        self.default_state(self.player_rules().lays.as_ref()?)
+    }
+
+    /// Whether `state` holds an item a player put down.
+    pub fn is_laid_item(&self, state: BlockState) -> bool {
+        self.block_of(state).laid_item
     }
 
     /// Whether using `state` sets the player's respawn point.

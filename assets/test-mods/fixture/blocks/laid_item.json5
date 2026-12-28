@@ -1,0 +1,11 @@
+// Any item that places no block of its own, put down: the human's `lays`.
+{
+  name: "Item",
+  model: "laid_item",
+  laid_item: true,
+  item: false,
+  hardness: 0.1,
+  fluid_room: 1,
+  support: { solid: true },
+  sounds: { place: "drop", break: "pickup" },
+}

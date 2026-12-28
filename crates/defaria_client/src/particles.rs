@@ -249,7 +249,7 @@ fn block_effect_burst(
 }
 
 /// The burst a block effect makes, if it makes one, seen from `eye`: a hit
-/// that does nothing makes none. One broken, or hit, is as the block's
+/// that does nothing makes none, nor does a block with nothing to see. One broken, or hit, is as the block's
 /// `particles` say, or bits of it.
 fn block_burst(
     content: &Content,
@@ -278,6 +278,10 @@ fn block_burst(
             burst.spread[axis] = 0.0;
         }
         return Some(burst);
+    }
+    // Nothing of it to fly off: an item put down, which isn't its block's.
+    if content.state(effect.state).faces.is_empty() {
+        return None;
     }
     let mut colors = || block_colors(content, tiles, effect.state, 8, rng);
     Some(match effect.kind {

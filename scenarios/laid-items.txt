@@ -1,0 +1,244 @@
+# Items put down with Shift and right click: the base game's tools and parts
+# laid out in two rows on a stone floor, each a block across with its top
+# away from the player; a bucket still full of water and a worn drill, both
+# taken up again as they were; one laid from each side, turned four ways;
+# the headlamp lighting the floor at night; and one under water. The panel
+# at the top names the item the crosshair is on.
+# Run: cargo headless scenarios/laid-items.txt
+camera 64.5 103 66 0 -40
+settle
+fill 56 100 56 74 100 74 stone
+fill 56 101 56 74 108 74 air
+wait 2
+hold MouseLeft 1                    # lock the cursor
+wait 1
+hold KeyC 1                         # survival, where what's put down is gone from the hand
+wait 40
+give pickaxe[head=copper] 1
+hotbar 1 pickaxe[head=copper]
+hold Digit1 1
+wait 1
+camera 60.5 102.6 63.7 0 -52
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+wait 2
+give axe[head=stone] 1
+hotbar 1 axe[head=stone]
+hold Digit1 1
+wait 1
+camera 62.5 102.6 63.7 0 -52
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+wait 2
+give shovel[head=iron] 1
+hotbar 1 shovel[head=iron]
+hold Digit1 1
+wait 1
+camera 64.5 102.6 63.7 0 -52
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+wait 2
+give wrench 1
+hotbar 1 wrench
+hold Digit1 1
+wait 1
+camera 66.5 102.6 63.7 0 -52
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+wait 2
+give drill 1
+hotbar 1 drill
+hold Digit1 1
+wait 1
+wear 200
+camera 68.5 102.6 63.7 0 -52
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+wait 2
+give bucket 1 water 1
+hotbar 1 bucket
+hold Digit1 1
+wait 1
+camera 60.5 102.6 65.7 0 -52
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+wait 2
+give wick_headlamp 1
+hotbar 1 wick_headlamp
+hold Digit1 1
+wait 1
+camera 62.5 102.6 65.7 0 -52
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+wait 2
+give chainsaw 1
+hotbar 1 chainsaw
+hold Digit1 1
+wait 1
+camera 64.5 102.6 65.7 0 -52
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+wait 2
+give ingot[metal=copper] 1
+hotbar 1 ingot[metal=copper]
+hold Digit1 1
+wait 1
+camera 66.5 102.6 65.7 0 -52
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+wait 2
+give pickaxe_head[material=gold] 1
+hotbar 1 pickaxe_head[material=gold]
+hold Digit1 1
+wait 1
+camera 68.5 102.6 65.7 0 -52
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+wait 2
+hotbar 1 none
+camera 64.5 103.4 67.5 0 -42
+wait 20
+screenshot target/scenarios/laid-items/0-laid-out.png
+wait 1
+camera 60.5 102.6 65.6 0 -52         # at the bucket: named, and picked up full
+wait 20
+screenshot target/scenarios/laid-items/1-bucket.png
+wait 1
+hold MouseLeft 30
+wait 5
+camera 68.5 102.6 63.6 0 -52         # and the worn drill
+wait 2
+hold MouseLeft 30
+wait 5
+inspect Inventory
+hold KeyE 1
+wait 20
+screenshot target/scenarios/laid-items/2-taken-up.png
+wait 1
+hold KeyE 1
+wait 5
+camera 62.5 101.3 65.4 0 -22         # low and close, at the headlamp
+wait 5
+screenshot target/scenarios/laid-items/3-low.png
+wait 1
+give axe[head=copper] 1
+hotbar 1 axe[head=copper]
+hold Digit1 1
+camera 60.5 102.6 71.7 0 -52
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+wait 2
+give axe[head=copper] 1
+hotbar 1 axe[head=copper]
+hold Digit1 1
+camera 63.7 102.6 70.5 90 -52
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+wait 2
+give axe[head=copper] 1
+hotbar 1 axe[head=copper]
+hold Digit1 1
+camera 64.5 102.6 69.3 180 -52
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+wait 2
+give axe[head=copper] 1
+hotbar 1 axe[head=copper]
+hold Digit1 1
+camera 65.3 102.6 70.5 270 -52
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+wait 2
+hotbar 1 none
+camera 63.5 104.5 73.5 0 -58          # tops away from where each was laid from
+wait 5
+screenshot target/scenarios/laid-items/4-four-ways.png
+wait 1
+time set midnight
+camera 62.5 103.4 68 0 -42
+wait 20
+screenshot target/scenarios/laid-items/5-night.png
+wait 1
+time set noon
+fill 64 100 64 66 100 66 air          # what lies on it drops
+fill 64 99 64 66 99 66 stone
+wait 30
+camera 65.5 103 68.5 0 -45
+wait 5
+screenshot target/scenarios/laid-items/6-ground-gone.png
+wait 1
+give wrench 1
+hotbar 1 wrench
+fill 70 101 70 73 101 73 glass        # a basin, a wrench in it, then water
+fill 71 101 71 72 101 72 air
+camera 71.5 103.6 71.9 0 -78
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+wait 2
+pour 72 101 72 water 1
+pour 72 101 71 water 1
+pour 71 101 72 water 1
+pour 71 101 71 water 1
+wait 60
+screenshot target/scenarios/laid-items/7-in-water.png
+wait 1

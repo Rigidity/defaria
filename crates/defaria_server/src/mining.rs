@@ -22,6 +22,7 @@ use defaria_core::mining::{
 use crate::{
     block_edit::{BlockEditSystems, DropRng},
     dropped_item::drop_resting,
+    laid_item,
     packed::{self, PlacedContents},
     support::{around, leave_drops, unsupported},
     tool_heat::ToolHeatPlugin,
@@ -255,6 +256,8 @@ fn strike(
 #[derive(Resource, Debug, Default)]
 struct HitContents {
     held: HashMap<IVec3, Option<Arc<Packed>>>,
+    /// The items lying in those that are items put down ([`laid_item`]).
+    laid: HashMap<IVec3, ItemStack>,
     /// Those broken with what they held given to who broke them, which is to
     /// be gone from the block.
     taken: Vec<(IVec3, BlockState)>,
@@ -279,17 +282,24 @@ fn land_hits_on_block_entities(world: &mut World) {
         .filter(|hit| content.block_of(hit.state).has_block_entity())
         .map(|hit| (hit.pos, hit.state))
         .collect();
+    let laid = (on.iter())
+        .filter_map(|&(pos, _)| Some((pos, laid_item::lying_at(world, pos)?)))
+        .collect();
     let held = (on.into_iter())
         .map(|(pos, state)| (pos, packed::pack(world, pos, state)))
         .collect();
-    world.resource_mut::<HitContents>().held = held;
+    let mut contents = world.resource_mut::<HitContents>();
+    contents.held = held;
+    contents.laid = laid;
     if let Err(error) = world.run_system_cached(land_hits) {
         error!("hits couldn't land: {error}");
     }
     let mut contents = world.resource_mut::<HitContents>();
     contents.held.clear();
+    contents.laid.clear();
     for (pos, state) in std::mem::take(&mut contents.taken) {
         packed::empty(world, pos, state);
+        laid_item::take_from(world, pos);
     }
 }
 
@@ -377,6 +387,7 @@ fn land_hits(
         }
         let mut why = None;
         let held = contents.held.get(&pos).filter(|_| whole.parts().len() == 1);
+        let laid = contents.laid.get(&pos);
         // What breaking it gives them, if this hit may have to know.
         let breaks = damage[hit.part] == FULL_DAMAGE;
         let mut roll = rng.0;
@@ -384,12 +395,21 @@ fn land_hits(
             .filter(|_| share > 0 && (breaks || held.is_some()))
             .map(|_| {
                 let held = held.and_then(Option::as_ref);
-                gives(&content, state, hit.item, held, hit.creative, &mut roll)
+                gives(
+                    &content,
+                    state,
+                    hit.item,
+                    held,
+                    laid,
+                    hit.creative,
+                    &mut roll,
+                )
             });
         // One that would go with what it holds has to be one they can carry
         // from the first hit, not only the last: a tube may be filling it.
         let container = given.as_ref().filter(|(gives, _)| {
-            held.is_some() && !hit.creative && packed::own_item(&content, state, gives).is_some()
+            let goes_along = laid.is_some() || packed::own_item(&content, state, gives).is_some();
+            held.is_some() && !hit.creative && goes_along
         });
         let too_heavy = container
             .zip(carriers.get(player).ok())
@@ -477,12 +497,14 @@ fn land_hits(
 /// What breaking `state` with `tool` in hand gives who does, rolled from
 /// `rng`, and whether what it `held` goes with it: whether an item placing
 /// it again is among them, which has it in. In creative it's that item
-/// alone, if it held anything.
+/// alone, if it held anything. The item `laid` there, if one is, is given
+/// too, in creative as well.
 fn gives(
     content: &Content,
     state: BlockState,
     tool: Option<ItemState>,
     held: Option<&Arc<Packed>>,
+    laid: Option<&ItemStack>,
     creative: bool,
     rng: &mut u64,
 ) -> (Vec<ItemStack>, bool) {
@@ -497,7 +519,8 @@ fn gives(
     if creative && !taken {
         stacks.clear();
     }
-    (stacks, taken)
+    stacks.extend(laid.cloned());
+    (stacks, taken || laid.is_some())
 }
 
 /// Why a player can't take up `gives`, if they can't carry it all.

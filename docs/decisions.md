@@ -3,6 +3,42 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## An item put down is one block holding any item, drawn as an entity (2026-12-28)
+
+**Context.** The designer asked for every item to go on the ground, as loose
+sticks do, and chose Shift and right click for it. A tool with its wear, a
+bucket with its water and other mods' items all have to come back as they
+were.
+
+**Decision.** One block (`laid_item`), which a player's `lays` names, holds
+the item in its block entity (`defaria_server::laid_item`). A block for each
+item would need a state for each pair of a tool's materials, and files for
+every item of every mod. The step that puts an item down comes before the
+wrench's and the fluid container's (`UseStep::Lay`), and leaves them the uses
+Shift already has for them (`keeps_shift`), so the other steps know nothing
+of it.
+
+Clients are sent it as they are a dropped item (`replication`), under a kind
+of its own that's in no snapshot, as it never moves, and draw it with the
+dropped items' model, a block across.
+
+**What's wrong with it.** Each is an entity and a material of its own on the
+client, however far off, where a loose stick is a few faces of its chunk's
+mesh. The server looks through all of them every frame for each player, as
+it does everything replicated. It isn't predicted, so on a slow connection
+it shows once the server has answered. It only lies flat on the ground, not
+on walls or a stand. Which items keep Shift, and where, is in Rust. A lamp
+lying there lights the blocks around it and itself, but not other items: like
+dropped ones, they're lit by the world's light alone.
+
+**What should replace it.** Faces of the chunk's mesh, once items' models can
+be among the block models that vertices name; until then, not drawing those
+far off. A block that shows its item standing or hung is a field saying how
+it's held.
+
+**When to revisit.** If players lay out hundreds in one place, or stands and
+wall racks are wanted.
+
 ## Gear changes the player's rules in one place (2026-12-27)
 
 **Context.** Playtesting asked for packs to carry more and for a light that

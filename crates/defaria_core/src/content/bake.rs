@@ -161,7 +161,7 @@ use super::{
     machine::bake_machine_items,
     next,
     planet::{bake_biome, bake_planet},
-    player::check_player,
+    player::{check_player, laid_block},
     quest::bake_quests,
     reaction::bake_reaction,
     recipe::bake_recipe,
@@ -374,6 +374,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             block_entity: None,
             loads_chunks: None,
             grave: false,
+            laid_item: false,
             mineable: true,
             fall_damage: 1.0,
             drops_unsupported: false,
@@ -676,9 +677,19 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         }
     }
     for def in &defs.players {
-        match check_player(&def.def) {
-            Ok(()) => {
-                content.players.insert(def.id.clone(), def.def.clone());
+        let lays = check_player(&def.def).and_then(|()| {
+            (def.def.lays.as_ref())
+                .map(|lays| laid_block(lays, &def.namespace, &content))
+                .transpose()
+                .map_err(|error| format!("`lays`: {error}"))
+        });
+        match lays {
+            Ok(lays) => {
+                let rules = PlayerDef {
+                    lays,
+                    ..def.def.clone()
+                };
+                content.players.insert(def.id.clone(), rules);
             }
             Err(error) => report(&def.file, Err(error)),
         }

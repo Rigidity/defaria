@@ -1,0 +1,376 @@
+//! Items put down: a player lays what's in their hand on the ground, where
+//! it stays until someone takes it up.
+//!
+//! - **Laying:** Shift and right click with an item that places no block
+//!   ([`UseStep::Lay`]) puts it in a block the player's rules name
+//!   (`lays`, [`Content::lays`]), where that block could be placed. The
+//!   item is the very one in hand, with its wear, its fluid and its data;
+//!   in creative too, or a new one if the player carries none. Where it
+//!   can't lie, or Shift is the item's own there ([`keeps_shift`]: a
+//!   wrench on a machine or a conduit, a fluid container on fluid or on a
+//!   block that's used), the click goes on to the next step.
+//! - **Holding:** the block's block entity has a [`LaidItem`] part, saved
+//!   with its chunk: one block for every item, so other mods' can be laid
+//!   too. Clients are shown it as they are any entity
+//!   ([`Kind::Laid`]), with the light it gives off in hand.
+//! - **Taking up:** breaking the block gives who does the item back
+//!   ([`mining`](crate::mining)), in creative too, or isn't done if they
+//!   can't carry it. When the block goes any other way (what it lay on is
+//!   broken, a script replaces it), the item's left there as a dropped one.
+
+use std::f32::consts::FRAC_PI_2;
+
+use bevy::{
+    math::DVec3,
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
+
+use crate::{
+    block_edit::{BlockEditSystems, DropRng, Placed},
+    block_entity::{
+        BlockEntities, BlockEntity, BlockEntitySystems, RegisterBlockEntityPart,
+        follow_block_changes,
+    },
+    dropped_item::{DroppedItem, drop_item},
+    script::ScriptIndex,
+};
+use defaria_core::{
+    block_edit::{fluid_target, placing_block_for},
+    block_entity::{BlockEntityPart, Taking, Value},
+    content::{BlockState, Content, Direction, ItemAction, ItemState},
+    effect::{BlockEffect, BlockEffectKind},
+    game_mode::{GameMode, harvest},
+    hotbar::{ActiveSlot, Hotbar, held},
+    inventory::{
+        Inventory, ItemStack,
+        saved::{load_stack, save_stack},
+    },
+    physics::Body,
+    player::Look,
+    replication::{HandLight, Kind, Replicated},
+    use_action::{Use, UseAction, UseStep},
+    world::{RemeshChunks, VoxelChanged, Voxels},
+};
+
+pub struct LaidItemPlugin;
+
+impl Plugin for LaidItemPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<NewlyLaid>()
+            .init_resource::<DropRng>()
+            .register_type::<LaidItem>()
+            .register_block_entity_part::<LaidItem>()
+            .add_observer(fill_laid)
+            .add_systems(
+                Update,
+                (
+                    lay_items
+                        .in_set(UseStep::Lay)
+                        .before(BlockEditSystems)
+                        .before(RemeshChunks),
+                    // While the block entity of one that's gone is there.
+                    spill_laid
+                        .in_set(BlockEntitySystems)
+                        .before(follow_block_changes),
+                    (drop_unplaced, show_laid).chain().after(BlockEntitySystems),
+                ),
+            );
+    }
+}
+
+/// The item lying in a block with `laid_item`, and which way.
+#[derive(Component, Reflect, Debug, Clone, Default, PartialEq)]
+#[reflect(Component)]
+pub struct LaidItem {
+    /// One item. None in a block that something other than a player put
+    /// there (the `fill` command).
+    pub stack: Option<ItemStack>,
+    /// How many quarter turns it's turned, counter-clockwise from above:
+    /// at 0 its top is to the north, as it is laid facing north.
+    pub turn: u8,
+}
+
+impl BlockEntityPart for LaidItem {
+    const KEY: &'static str = "laid_item";
+
+    fn new(state: BlockState, content: &Content) -> Option<Self> {
+        content.is_laid_item(state).then(Self::default)
+    }
+
+    /// `stack`, as a machine's slot saves one, and `turn`.
+    fn save(&self, content: &Content) -> Value {
+        let stack = (self.stack.as_ref()).and_then(|stack| save_stack(content, stack));
+        let parts = [("turn".to_owned(), Value::Int(self.turn.into()))]
+            .into_iter()
+            .chain(stack.map(|stack| ("stack".to_owned(), stack)));
+        Value::Table(parts.collect())
+    }
+
+    fn load(value: &Value, version: u32, state: BlockState, content: &Content) -> Option<Self> {
+        if version != Self::VERSION || !content.is_laid_item(state) {
+            return None;
+        }
+        let parts = value.as_table()?;
+        let turn = u8::try_from(parts.get("turn")?.as_int()?).ok()?;
+        let stack = match parts.get("stack") {
+            Some(saved) => load_stack(content, saved, "an item put down")?,
+            None => None,
+        };
+        Some(Self {
+            stack,
+            turn: turn % 4,
+        })
+    }
+
+    /// The item's given on its own (`mining`), never in a block's.
+    fn taking(&self) -> Taking {
+        Taking::Left
+    }
+}
+
+/// Items laid this frame, by voxel, until their block entities are made.
+#[derive(Resource, Debug, Default)]
+struct NewlyLaid(HashMap<IVec3, LaidItem>);
+
+/// The item lying in the voxel at `pos`, if one is.
+pub(crate) fn lying_at(world: &World, pos: IVec3) -> Option<ItemStack> {
+    let entity = world.get_resource::<BlockEntities>()?.get(pos)?;
+    world.get::<LaidItem>(entity)?.stack.clone()
+}
+
+/// Empties the voxel at `pos` of the item lying there, which someone has
+/// now.
+pub(crate) fn take_from(world: &mut World, pos: IVec3) {
+    let entity = world.resource::<BlockEntities>().get(pos);
+    if let Some(mut laid) = entity.and_then(|entity| world.get_mut::<LaidItem>(entity)) {
+        laid.stack = None;
+    }
+}
+
+/// How many quarter turns something laid by someone looking the way `eyes`
+/// do is turned, so its top is away from them.
+fn turn_for(eyes: &Transform) -> u8 {
+    let quarters = (Look::from_rotation(eyes.rotation).yaw / FRAC_PI_2).round();
+    quarters.rem_euclid(4.0) as u8
+}
+
+/// Whether Shift and right click with `item` does something of its own
+/// where it's aimed: a wrench on what has sides to set, or on a conduit; a
+/// fluid container on fluid or beside it, on a machine's tanks, or on a block that's
+/// used without Shift (`usable` says of one with a script), which is
+/// where it only pours with it.
+fn keeps_shift(
+    content: &Content,
+    voxels: &Voxels,
+    using: &Use,
+    item: ItemState,
+    usable: impl Fn(BlockState) -> bool,
+) -> bool {
+    let (Some(item), Some(hit)) = (content.item_of(item), using.target) else {
+        return false;
+    };
+    let Some(state) = voxels.get(hit.block) else {
+        return false;
+    };
+    let machine = content.machine(state);
+    if item.action == Some(ItemAction::Wrench) {
+        return content.block_of(state).is_conduit()
+            || machine.is_some_and(|machine| machine.side_kinds().next().is_some());
+    }
+    // Fluid beside it is on its way in, as where a bucket's just been filled.
+    let on_fluid = || {
+        let aimed = fluid_target(&using.eyes, content, voxels).map(|hit| hit.block);
+        let front = hit.block + hit.normal;
+        let around = Direction::ALL.map(|side| front + side.normal());
+        (aimed.into_iter().chain([front]).chain(around)).any(|pos| {
+            voxels
+                .get_with_fluid(pos)
+                .is_some_and(|(_, fluid)| fluid.is_some())
+        })
+    };
+    item.fluid_capacity.is_some()
+        && (machine.is_some_and(|machine| !machine.tanks.is_empty())
+            || content.opens_on_use(state)
+            || usable(state)
+            || on_fluid())
+}
+
+/// Lays the item in hand where it's aimed, for each use with Shift held, if
+/// it's one that places no block, it can lie there and Shift isn't its own
+/// there.
+fn lay_items(
+    mut players: Query<(
+        Entity,
+        &mut UseAction,
+        &Hotbar,
+        &ActiveSlot,
+        Option<&mut Inventory>,
+        Option<&GameMode>,
+    )>,
+    content: Res<Content>,
+    scripts: Option<Res<ScriptIndex>>,
+    bodies: Query<&Body, Without<DroppedItem>>,
+    mut voxels: Voxels,
+    mut rng: ResMut<DropRng>,
+    mut newly: ResMut<NewlyLaid>,
+    mut effects: MessageWriter<BlockEffect>,
+    mut placed: MessageWriter<Placed>,
+) {
+    let Some(block) = content.lays() else {
+        return;
+    };
+    for (player, mut action, hotbar, active, mut inventory, mode) in &mut players {
+        let Some(using) = action.pending().filter(|using| using.sneak) else {
+            continue;
+        };
+        let mode = mode.copied().unwrap_or_default();
+        let Some(held) = held(hotbar, *active, inventory.as_deref(), mode) else {
+            continue;
+        };
+        let lies = (content.item_state(held.item)).is_some_and(|item| item.block.is_none());
+        let usable =
+            |state| (scripts.as_ref()).is_some_and(|scripts| scripts.is_usable(&content, state));
+        if !lies || keeps_shift(&content, &voxels, &using, held.item, usable) {
+            continue;
+        }
+        let boxes = bodies.iter().map(Body::aabb);
+        let Some(placing) = placing_block_for(&content, &voxels, &using, block, mode, boxes) else {
+            continue;
+        };
+        // The very one in hand, or in creative one from nowhere.
+        let carried = (inventory.as_deref())
+            .and_then(|inventory| hotbar.held(*active, inventory))
+            .map(|stack| ItemStack {
+                count: 1,
+                ..stack.clone()
+            });
+        let stack = match (carried, &mut inventory) {
+            (Some(stack), Some(inventory)) => {
+                if !inventory.remove_kind(&stack, 1) {
+                    continue;
+                }
+                stack
+            }
+            _ => ItemStack::one(held.item),
+        };
+        action.claim();
+        // A plant it's laid over, as when a block's placed over one.
+        if let Some(inventory) = &mut inventory {
+            let _lost = harvest(
+                mode,
+                inventory,
+                &content,
+                placing.replaced,
+                None,
+                &mut rng.0,
+            );
+        }
+        voxels.set_block(placing.pos, placing.block);
+        let turn = turn_for(&using.eyes);
+        newly.0.insert(
+            placing.pos,
+            LaidItem {
+                stack: Some(stack),
+                turn,
+            },
+        );
+        placed.write(Placed {
+            player,
+            pos: placing.pos,
+            block: placing.added,
+        });
+        effects.write(BlockEffect {
+            pos: placing.pos,
+            state: placing.added,
+            kind: BlockEffectKind::Placed,
+        });
+    }
+}
+
+/// A laid item's block entity was made: if it was laid this frame, it holds
+/// what was.
+fn fill_laid(
+    add: On<Add<LaidItem>>,
+    mut laid: Query<(&BlockEntity, &mut LaidItem)>,
+    mut newly: ResMut<NewlyLaid>,
+) {
+    let Ok((entity, mut laid)) = laid.get_mut(add.entity) else {
+        return;
+    };
+    if let Some(new) = newly.0.remove(&entity.pos) {
+        *laid = new;
+    }
+}
+
+/// Leaves `stack` lying in the voxel at `pos` as a dropped item.
+fn drop_at(commands: &mut Commands, pos: IVec3, stack: ItemStack) {
+    let at = pos.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+    drop_item(commands, stack, at, DVec3::ZERO);
+}
+
+/// Drops the item lying in each block replaced by another, unless whoever
+/// broke it has it.
+fn spill_laid(
+    mut changes: MessageReader<VoxelChanged>,
+    content: Res<Content>,
+    index: Res<BlockEntities>,
+    mut laid: Query<&mut LaidItem>,
+    mut commands: Commands,
+) {
+    let mut gone = HashSet::new();
+    for change in changes.read() {
+        if content.state(change.before).block == content.state(change.after).block
+            || !gone.insert(change.pos)
+        {
+            continue;
+        }
+        let stack = (index.get(change.pos))
+            .and_then(|entity| laid.get_mut(entity).ok())
+            .and_then(|mut laid| laid.stack.take());
+        if let Some(stack) = stack {
+            drop_at(&mut commands, change.pos, stack);
+        }
+    }
+}
+
+/// Drops what was laid this frame in a block that's gone already, so has no
+/// block entity to hold it.
+fn drop_unplaced(mut newly: ResMut<NewlyLaid>, mut commands: Commands) {
+    if newly.0.is_empty() {
+        return;
+    }
+    for (pos, laid) in newly.0.drain() {
+        if let Some(stack) = laid.stack {
+            drop_at(&mut commands, pos, stack);
+        }
+    }
+}
+
+/// Shows clients each item as it's laid or loaded, and no more once it's
+/// taken.
+fn show_laid(
+    laid: Query<(Entity, &LaidItem), Changed<LaidItem>>,
+    content: Res<Content>,
+    mut commands: Commands,
+) {
+    for (entity, laid) in &laid {
+        let mut entity = commands.entity(entity);
+        let Some(stack) = &laid.stack else {
+            entity.try_remove::<(Replicated, HandLight, Look)>();
+            continue;
+        };
+        let light = (content.item_of(stack.item)).and_then(|item| item.light);
+        entity.try_insert((
+            Replicated(Kind::Laid(stack.item)),
+            HandLight(light.unwrap_or_default()),
+            Look {
+                yaw: f32::from(laid.turn) * FRAC_PI_2,
+                pitch: 0.0,
+            },
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests;
