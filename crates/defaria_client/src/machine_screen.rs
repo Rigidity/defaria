@@ -1050,10 +1050,14 @@ fn click_machine_slot(
     click: On<PointerClick>,
     keys: Res<ButtonInput<KeyCode>>,
     travel: Res<PointerTravel>,
+    slots: Query<(), With<MachineSlot>>,
     pressed: Res<PressedMachineSlots>,
     mut to_server: MessageWriter<ToServer>,
 ) {
-    if click.button == PointerButton::Middle || !travel.is_click(click.button) {
+    if click.button == PointerButton::Middle
+        || !travel.is_click(click.button)
+        || !slots.contains(click.entity)
+    {
         return;
     }
     let Some((_, MachineSlot { group, index }, stack)) = pressed.get(click.entity, click.button)

@@ -1267,6 +1267,67 @@ fn moving_a_machine_slot_keeps_the_pressed_index() {
     }
 }
 
+/// Reopening even the same machine retires the old screen. A held
+/// button must not withdraw from the new one, even with an exact match.
+#[test]
+fn replacing_the_screen_cancels_a_machine_drag() {
+    use defaria_client::net::FromServer;
+    use defaria_core::net::ServerMessage;
+
+    for started in [false, true] {
+        let mut app = game();
+        run_more(
+            &mut app,
+            "fill 64 70 89 64 70 89 crate\nwait 3\nput 64 70 89 items 5 log\nwait 2",
+        );
+        open(&mut app);
+        let from = slot_at(&mut app, 0, 0);
+        let ore = ore(&app);
+        let to = entry_at(&mut app, ore);
+        let log = app
+            .world()
+            .resource::<Content>()
+            .default_item("fixture:log")
+            .unwrap();
+        let before = carried(&mut app, log);
+        run_more(
+            &mut app,
+            &format!(
+                "cursor {} {}\nwait 2\npress MouseLeft\nwait 2",
+                from.x, from.y
+            ),
+        );
+        if started {
+            let middle = (from + to) * 0.5;
+            run_more(
+                &mut app,
+                &format!("cursor {} {}\nwait 2", middle.x, middle.y),
+            );
+        }
+        let world = app.world_mut();
+        let (old, screen) = world
+            .query::<(Entity, &MachineScreen)>()
+            .single(world)
+            .unwrap();
+        world.write_message(FromServer(ServerMessage::OpenScreen {
+            pos: screen.pos,
+            state: screen.state,
+            side: None,
+        }));
+        run_more(&mut app, "wait 5");
+        assert!(is_open(&mut app) && app.world().get_entity(old).is_err());
+        assert_eq!(entry_at(&mut app, ore), to);
+        run_more(
+            &mut app,
+            &format!(
+                "cursor {} {}\nwait 2\nrelease MouseLeft\nwait 4",
+                to.x, to.y
+            ),
+        );
+        assert_eq!(carried(&mut app, log), before, "drag started: {started}");
+    }
+}
+
 /// The same transfer routes in both modes. Keep input and fuel separate
 /// so that starting a recipe can't consume any of the stacks we count.
 #[test]
