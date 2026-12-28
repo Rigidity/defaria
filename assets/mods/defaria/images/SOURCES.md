@@ -10,6 +10,7 @@ settings for each are in `scripts/layers/`.
 
 | File | Source | Date |
 |---|---|---|
+| `shore_slate.png` | Draft `terrain/home-banded-stone_1` in the art repo (Retro Diffusion `rd_craft__texture`, request `c4ff4f4d-ee53-4cfe-b0ab-95982612ed1b`), converted to gray levels by `scripts/split-layers.py shore_slate` | 2026-12-27 |
 | `stone.png` | Draft `terrain/home-flecked-stone_2` in the art repo (Retro Diffusion `rd_craft__texture`, request `7b608c22-2883-4096-94c4-6f3e72266284`), converted to gray levels by `scripts/split-layers.py stone`. Also the loose stones, and what ore, moss, the gravestone and the chunk loader are drawn over | 2026-12-27 |
 | `dirt.png` | Draft `terrain/home-root-soil_1` in the art repo (Retro Diffusion `rd_craft__texture`, request `943c92cb-5554-4b1e-b32b-c04f37e9d3d5`), converted to gray levels by `scripts/split-layers.py dirt` | 2026-12-25 |
 | `sand.png` | Draft `terrain/home-pink-sand_4` in the art repo (Retro Diffusion `rd_craft__texture`, request `2cfb3316-8e24-4711-86d4-2eade2b9c5b8`), converted to gray levels by `scripts/split-layers.py sand` | 2026-12-25 |

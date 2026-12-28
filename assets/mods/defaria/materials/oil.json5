@@ -1,7 +1,10 @@
-// PLACEHOLDER for the content pass. Near-black brown with a dull sheen
-// at its lightest.
+// Plum with amber glints where the surface catches the light.
 {
-  palette: ["#090705", "#16110b", "#241b11", "#3c3226"],
+  // The ripple animation uses levels 2–5. Its brightest pixels get the amber.
+  palette: [
+    "#140e19", "#1d1321", "#261728", "#321b2e",
+    "#401f34", "#a96932", "#ba8346", "#d19e5d",
+  ],
   hardness: 0,
   weight: 1,
 }

@@ -1,0 +1,6 @@
+{
+  "source": "drafts/terrain/home-banded-stone_1.png",
+  "layers": {
+    "shore_slate": { "key": "s", "levels": [1, 6] }
+  }
+}

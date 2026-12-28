@@ -1,4 +1,4 @@
-// Violet metal for solar cells. Fast, soft tools.
+// Orchid metal for solar cells. Fast, soft tools.
 {
   type: "vein",
   block: { block: "stone", properties: { ore: "gold" } },

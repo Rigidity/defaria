@@ -2222,6 +2222,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_base_games_moss_hugs_the_ground_and_milkcaps_are_a_snack() {
+        let base = Content::load(MODS_DIR);
+        let moss = base.state(base.default_state("defaria:velvet_moss").unwrap());
+        assert!(moss.collision.is_empty());
+        assert!(!moss.target.is_empty());
+        assert!(moss.target.iter().all(|b| b.max.y <= 3.0 / 16.0));
+        assert!(!moss.faces.is_empty());
+        for face in &moss.faces {
+            assert!(face.vertices.iter().all(|v| v.pos.y <= 3.0 / 16.0));
+        }
+        let cap = base
+            .item("defaria:mushroom")
+            .unwrap()
+            .food
+            .as_ref()
+            .unwrap();
+        assert_eq!(cap.feeds, [("defaria:hunger".to_string(), 8.0)]);
+    }
+
     /// With nothing but bare hands, a new player of the base game can get a
     /// rock pickaxe, axe and shovel from what the land has, by hand alone,
     /// and with those, before any furnace, what's made of the leaves an axe
@@ -2438,7 +2458,7 @@ mod tests {
             }
             let needs = match whole {
                 "gravestone" => continue,
-                "soil" | "pebbles" | "black_sand" => Some("shovel"),
+                "soil" | "black_sand" => Some("shovel"),
                 _ if axe.contains(&whole) => Some("axe"),
                 _ if hand.contains(&whole) => None,
                 _ => Some("pickaxe"),
