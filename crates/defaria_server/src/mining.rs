@@ -189,11 +189,14 @@ fn strike(
                 && match switches.0 {
                     ToolSwitch::Never => false,
                     ToolSwitch::Always => true,
-                    ToolSwitch::ToolsOnly => {
-                        defaria_core::hotbar::held_item(hotbar, **active, Some(inventory), GameMode::Survival)
-                            .and_then(|item| content.tool(item))
-                            .is_some()
-                    }
+                    ToolSwitch::ToolsOnly => defaria_core::hotbar::held_item(
+                        hotbar,
+                        **active,
+                        Some(inventory),
+                        GameMode::Survival,
+                    )
+                    .and_then(|item| content.tool(item))
+                    .is_some(),
                 }
                 && let Some(slot) =
                     tool_slot(&content, aimed.state, hotbar, **active, inventory, heats)
