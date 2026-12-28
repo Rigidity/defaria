@@ -33,8 +33,9 @@ use defaria_core::{
 /// respawn point is on; 14 counts a tool's wear in thousandths of a use; 15 which copies
 /// of unique items the hotbar names; 16 what a block held, in the item it was
 /// broken into.
-/// 17 records discoveries. 15 and 16 belong to the portable inventory stack.
-pub const PLAYER_FORMAT: u32 = 17;
+/// 17 recorded discoveries without portable inventories. 19 combines both.
+/// 18 is reserved for gear.
+pub const PLAYER_FORMAT: u32 = 19;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -101,6 +102,8 @@ pub struct PlayerFile {
     /// The clues they've found, by id (`clue`).
     #[serde(default, skip_serializing_if = "ClueLog::is_empty")]
     pub clues: ClueLog,
+    #[serde(default)]
+    pub visits: crate::location::Visits,
 }
 
 /// Where a saved player was: their feet, whether they were flying and
@@ -213,7 +216,7 @@ fn parse(path: &Path, text: io::Result<String>) -> Result<Option<PlayerFile>, St
     let Header { format } =
         json5::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
     match format {
-        1..=14 | PLAYER_FORMAT => {}
+        1..=17 | PLAYER_FORMAT => {}
         newer if newer > PLAYER_FORMAT => {
             return Err(format!(
                 "{} is player format {format}, newer than this build's {PLAYER_FORMAT}",
@@ -334,6 +337,7 @@ mod tests {
                 );
                 recipes
             },
+            visits: Default::default(),
             clues: ClueLog(["fixture:plaque".to_string()].into()),
         };
         write(&WorldFiles::at_once(), &folder, id, &file);
@@ -430,6 +434,34 @@ mod tests {
     }
 
     #[test]
+    fn portable_items_and_discoveries_survive_combined_saves() {
+        let path = Path::new("player.json5");
+        for format in [15, 16, 17] {
+            let mut file = parse(path, Ok(format!(r#"{{format:{format},active_slot:0,hotbar:["fixture:pickaxe"], inventory:[{{item:"fixture:pickaxe",count:1,wear:1250}}]}}"#))).unwrap().unwrap();
+            if format != 17 {
+                file.hotbar_copies = vec![Some(0)];
+            }
+            if format == 16 {
+                file.inventory[0].packed = Some(defaria_core::block_entity::Value::Table(
+                    [("parts".into(), defaria_core::block_entity::Value::Int(3))].into(),
+                ));
+            }
+            let visits: crate::location::Visits = json5::from_str(r#"{planets:["fixture:home"],regions:[["fixture:home","fixture:desert"]],last_planet:"fixture:home"}"#).unwrap();
+            if format == 17 {
+                file.visits = visits.clone();
+            }
+            let mut migrated = parse(path, Ok(json5::to_string(&file).unwrap()))
+                .unwrap()
+                .unwrap();
+            assert_eq!(migrated, file);
+            migrated.visits = visits;
+            migrated.format = PLAYER_FORMAT;
+            let saved = json5::to_string(&migrated).unwrap();
+            assert_eq!(parse(path, Ok(saved)).unwrap(), Some(migrated));
+        }
+    }
+
+    #[test]
     fn discovery_preserves_format_14_inventory_and_rejects_unknown_layouts() {
         let path = Path::new("player.json5");
         let old = r#"{format:14,active_slot:0,hotbar:["fixture:pickaxe"],
@@ -443,7 +475,7 @@ mod tests {
         file.visits=json5::from_str(r#"{planets:["fixture:home"],regions:[["fixture:home","fixture:desert"]],last_planet:"fixture:home"}"#).unwrap();
         let saved = json5::to_string(&file).unwrap();
         assert_eq!(parse(path, Ok(saved)).unwrap(), Some(file));
-        for format in [0, 15, 16] {
+        for format in [0, 18] {
             for input in [
                 old.replace("format:14", &format!("format:{format}")),
                 format!("{{format:{format},inventory:{{}}}}"),
