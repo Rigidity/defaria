@@ -2013,6 +2013,11 @@ pub struct TrackDef {
     /// `pitch` isn't used).
     #[schemars(extend("x-ref" = "sounds"))]
     pub sound: String,
+    /// Only start in one of these biomes. Omitted or empty matches
+    /// everywhere, even where the player has no biome.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "biomes"))]
+    pub biomes: Vec<String>,
     /// Where and when it may play, as an atmosphere's `when`: underground
     /// is a low `sky_light`, the night a `time` through midnight. Left
     /// out, anywhere and any time.

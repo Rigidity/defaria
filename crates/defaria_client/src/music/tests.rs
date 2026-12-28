@@ -22,7 +22,7 @@ fn music() -> &'static Music {
 
 fn tunes(around: Surroundings) -> Vec<String> {
     let content = fixture();
-    playable(music(), &around)
+    playable(music(), &around, None)
         .into_iter()
         .map(|i| content.sounds[music().tracks[i].sound as usize].id.clone())
         .collect()
@@ -161,4 +161,107 @@ fn tracks_play_under_both_volumes() {
     assert_eq!(track_volume(0.8, &settings(1.0, 0.5)), 0.4);
     assert_eq!(track_volume(0.8, &settings(0.5, 0.5)), 0.2);
     assert_eq!(track_volume(0.8, &settings(0.0, 1.0)), 0.0);
+}
+
+/// The shipped playlist has exactly one choice in each region on both
+/// sides of sunrise and sunset, including midnight and underground.
+#[test]
+fn first_planet_has_one_track_per_region_and_time() {
+    let content = Content::load(defaria_core::content::MODS_DIR);
+    assert!(content.errors.is_empty(), "{:?}", content.errors);
+    let music = content.planet().unwrap().music.as_ref().unwrap();
+    assert_eq!(music.silence, (120.0, 360.0));
+    for (biome, theme) in [
+        ("defaria:cool_upland", "lush_forest"),
+        ("defaria:meadow", "glowing_meadow"),
+        ("defaria:ancient_valleys", "ancient_valleys"),
+        ("defaria:v6/cool_upland", "lush_forest"),
+        ("defaria:v6/meadow", "glowing_meadow"),
+        ("defaria:v6/ancient_valleys", "ancient_valleys"),
+    ] {
+        for (time, phase) in [
+            (0.0, "night"),
+            (0.249, "night"),
+            (0.25, "day"),
+            (0.749, "day"),
+            (0.75, "night"),
+            (0.99, "night"),
+        ] {
+            let around = Surroundings { time, ..default() };
+            let choices = playable(music, &around, Some(biome));
+            assert_eq!(choices.len(), 1, "{biome} at {time}");
+            let track = &music.tracks[choices[0]];
+            assert_eq!(
+                content.sounds[track.sound as usize].id,
+                format!("defaria:music/{theme}_{phase}")
+            );
+        }
+    }
+    for absent in [None, Some("other:meadow")] {
+        assert!(playable(music, &Surroundings::default(), absent).is_empty());
+    }
+}
+
+/// A stale location from another planet can't start a tune. Receiving
+/// the right one during a retry waits, as does crossing mid-track.
+#[test]
+fn a_new_region_is_sampled_only_after_the_track_and_the_silence() {
+    let mut app = app(15, 0.5);
+    let world = app.world_mut();
+    world
+        .resource_mut::<Content>()
+        .set_planet("fixture:varied")
+        .unwrap();
+    let local = world
+        .query_filtered::<Entity, With<LocalPlayer>>()
+        .single(world)
+        .unwrap();
+    let region = |planet: &str, id: &str| Region {
+        planet: planet.into(),
+        id: id.into(),
+        name: "Same label".into(),
+    };
+    world
+        .entity_mut(local)
+        .insert(region("fixture:home", "fixture:grassland"));
+    run(&mut app, 1.2);
+    let retry = app.world().resource::<MusicPlayer>().quiet_until.unwrap();
+    assert!((15.0..=16.1).contains(&retry));
+    app.world_mut()
+        .entity_mut(local)
+        .insert(region("fixture:varied", "fixture:wetlands"));
+    run(&mut app, 13.9);
+    assert!(app.world().resource::<SoundLog>().total().is_empty());
+    run(&mut app, 1.2);
+    assert_eq!(played(&app, "fixture:day_tune"), 1);
+
+    // Stand in for a real audio entity, which Bevy despawns at the end.
+    let world = app.world_mut();
+    let track = world.spawn(MusicTrack { volume: 1.0 }).id();
+    world.resource_mut::<MusicPlayer>().playing = Some(Some(track));
+    world
+        .entity_mut(local)
+        .insert(region("fixture:varied", "fixture:desert"));
+    world.resource_mut::<SkyClock>().ticks = 0.0;
+    run(&mut app, 6.0);
+    assert_eq!(
+        app.world().resource::<MusicPlayer>().playing,
+        Some(Some(track))
+    );
+    assert_eq!(played(&app, "fixture:night_tune"), 0);
+    app.world_mut().despawn(track);
+    run(&mut app, 2.0);
+    assert_eq!(played(&app, "fixture:night_tune"), 0);
+    // By the next start it's day again, in the desert.
+    let noon = app
+        .world()
+        .resource::<Content>()
+        .planet()
+        .unwrap()
+        .sky
+        .next(0, 0.5);
+    app.world_mut().resource_mut::<SkyClock>().ticks = noon as f64;
+    run(&mut app, 2.3);
+    assert_eq!(played(&app, "fixture:deep_tune"), 1);
+    assert_eq!(played(&app, "fixture:day_tune"), 1);
 }

@@ -390,6 +390,12 @@ runs rounds of code review and headless playtesting, fixes what they find, and
 ends in a PR. Agents other than Claude Code can read `SKILL.md` there and
 follow it directly.
 
+## Music
+
+Before making or replacing a track, read [Making music for Defaria](docs/music.md).
+It covers the approved sound, an example Sound request, mixing, private
+masters and in-game checks. Choose a musical character for each planet.
+
 ## Art
 
 Block textures are 16×16 grayscale layer images (or vertical strips of
@@ -1067,9 +1073,9 @@ relative path.
   mod data names or a new `GameSound`'s. It counts each in the `SoundLog`, which is
   all headless runs and tests get (no `AudioPlugin`; the `sounds`
   command prints it). `crates/defaria_client/src/music.rs` plays a
-  planet's `music` (`content::Music`): a track whose `when` holds for
-  the local player now and then, with silences between, at the music
-  volume. `crates/defaria_client/src/ambience.rs` plays the looped
+  planet's `music` (`content::Music`): a track matching the player's biome
+  and `when` conditions, with silences between, at the music volume.
+  `crates/defaria_client/src/ambience.rs` plays the looped
   sounds (`Loops`): machines working (`Content::running_sound`, a
   machine's `sound` in its active state) and fluid flowing, found per
   chunk as it changes (`ChunkSounds`), the nearest few heard from where
