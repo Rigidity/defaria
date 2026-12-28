@@ -72,8 +72,9 @@ impl Plugin for DrawOrderPlugin {
 /// The `depth_bias` of a material whose meshes are drawn after the land in
 /// the cubes they're in, whichever is nearer; less than none of it, and
 /// they're drawn before that land. For raindrops, which would otherwise be
-/// drawn under a pond whose middle is nearer: they stop at water, so they're
-/// all on the eyes' side of its surface, or all beyond it from under water.
+/// drawn under a pond whose middle is nearer: they stop at water and roofs,
+/// so in the open they're mostly in front of what's see-through, and all
+/// beyond it from indoors or under water.
 /// More than the depth between any two places in a chunk.
 pub const OVER_LAND: f32 = 2.0 * CHUNK_SIZE as f32;
 

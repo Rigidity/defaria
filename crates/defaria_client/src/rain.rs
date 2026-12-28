@@ -13,16 +13,15 @@
 //! behind comes back in from the opposite side ([`around`]). They're shown
 //! only while they're under open sky: full sky light, or a chunk that isn't
 //! loaded (the empty sky above the land). They face the camera, turning
-//! only about the vertical, and take the sky light's colour. Rain never
-//! falls through a fluid, so it's drawn over the water around it, or under
-//! it while the camera's under water ([`draw_drops`]).
+//! only about the vertical, and take the sky light's colour. In the
+//! open they're drawn over the water and glass around them, and from under
+//! a roof or water behind it ([`draw_drops`]).
 
 use bevy::prelude::*;
 
 use crate::{meshing::draw_order::OVER_LAND, session::GameState, weather::Clouds};
 use defaria_core::{
     content::{Content, MAX_LIGHT, RainLook},
-    fluid::FluidView,
     light::{ChunkLight, SKY, SkyLight},
     perlin::splitmix64,
     world::{ChunkCoord, ChunkMap},
@@ -139,6 +138,15 @@ fn spawn_drops(
     }
 }
 
+/// Whether rain can fall in the `voxel`: it has the sky's full light, or
+/// its chunk isn't loaded (the empty sky above the land).
+fn under_open_sky(map: &ChunkMap, lights: &Query<&ChunkLight>, voxel: IVec3) -> bool {
+    let (coord, local) = ChunkCoord::split(voxel);
+    map.get(coord)
+        .and_then(|chunk| lights.get(chunk).ok())
+        .is_none_or(|light| light.at(local).get(SKY) == MAX_LIGHT)
+}
+
 /// Moves the streaks down, starts again those that have landed or fallen
 /// out of the box, keeps the rest around the camera as it moves, and shows
 /// as many as the rain calls for of those under open sky.
@@ -163,12 +171,7 @@ fn fall(
         return;
     };
     let shown = (clouds.rain * look.count as f32).round() as usize;
-    let open_sky = |at: Vec3| {
-        let (coord, local) = ChunkCoord::split(origin.voxel(at));
-        map.get(coord)
-            .and_then(|chunk| lights.get(chunk).ok())
-            .is_none_or(|light| light.at(local).get(SKY) == MAX_LIGHT)
-    };
+    let open_sky = |at: Vec3| under_open_sky(&map, &lights, origin.voxel(at));
     // Where a long streak has landed: its lower end, but for the half block
     // that even a slab's roof hides.
     let end = Vec3::Y * (look.size.y / 2.0 - 0.5).max(0.0);
@@ -223,13 +226,15 @@ fn around(away: Vec3) -> Vec3 {
 }
 
 /// Lights the streaks as the sky's light does the world, and has them drawn
-/// after the water in their chunks, or before it while the camera's in a
-/// fluid and looks out through its surface.
+/// after the see-through faces in their chunks (a pond they fall in front
+/// of), or before them while the camera's somewhere rain can't fall, and
+/// looks out at it through a window or the water's surface.
 fn draw_drops(
     sky: Option<Res<SkyLight>>,
     look: Option<Res<DropLook>>,
     cameras: Query<&GlobalTransform, With<Camera3d>>,
-    fluids: FluidView,
+    map: Res<ChunkMap>,
+    lights: Query<&ChunkLight>,
     mut materials: Option<ResMut<Assets<StandardMaterial>>>,
 ) {
     let (Some(look), Some(materials)) = (look, materials.as_deref_mut()) else {
@@ -246,9 +251,10 @@ fn draw_drops(
         base.blue * light.blue,
         base.alpha,
     ));
-    let submerged = (cameras.iter().next())
-        .is_some_and(|camera| fluids.fluid_at(camera.translation()).is_some());
-    let depth_bias = if submerged { -OVER_LAND } else { OVER_LAND };
+    let in_the_open = (cameras.iter().next()).is_none_or(|camera| {
+        under_open_sky(&map, &lights, origin.previous(camera).floor().as_ivec3())
+    });
+    let depth_bias = if in_the_open { OVER_LAND } else { -OVER_LAND };
     if materials
         .get(material)
         .is_some_and(|now| now.base_color != color || now.depth_bias != depth_bias)
@@ -298,7 +304,7 @@ mod tests {
     use super::*;
     use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
     use defaria_core::{
-        content::{block, fixture},
+        content::fixture,
         light::Light,
         testing::{chunk_app, insert_chunk},
         world::Chunk,
@@ -352,10 +358,10 @@ mod tests {
             .collect()
     }
 
-    /// Streaks are drawn after the water around them, and before it for a
-    /// camera under it.
+    /// Streaks are drawn after the water and glass around them, and before
+    /// them for a camera out of the rain, under a roof or water.
     #[test]
-    fn rain_is_drawn_beyond_the_water_the_camera_is_in() {
+    fn rain_is_drawn_beyond_the_window_its_seen_through() {
         let mut app = app(1.0, sky_lit());
         let bias = |app: &mut App, eyes: Vec3| {
             let mut cameras =
@@ -369,15 +375,15 @@ mod tests {
                 .unwrap()
                 .depth_bias
         };
-        let mut pond = Chunk::default();
-        for y in 0..4 {
-            pond.fill_fluid_at(IVec3::new(8, y, 8), block("water"));
-        }
-        insert_chunk(&mut app, IVec3::X, (pond, sky_lit()));
-        let (above, under) = (Vec3::new(24.5, 6.0, 8.5), Vec3::new(24.5, 2.0, 8.5));
-        assert_eq!(bias(&mut app, above), OVER_LAND);
-        assert_eq!(bias(&mut app, under), -OVER_LAND);
-        assert_eq!(bias(&mut app, above), OVER_LAND);
+        insert_chunk(
+            &mut app,
+            IVec3::X,
+            (Chunk::default(), ChunkLight::default()),
+        );
+        let (outside, inside) = (Vec3::new(8.5, 6.0, 8.5), Vec3::new(24.5, 6.0, 8.5));
+        assert_eq!(bias(&mut app, outside), OVER_LAND);
+        assert_eq!(bias(&mut app, inside), -OVER_LAND);
+        assert_eq!(bias(&mut app, outside), OVER_LAND);
     }
 
     /// As many streaks fall as the rain is hard, around the camera, and
