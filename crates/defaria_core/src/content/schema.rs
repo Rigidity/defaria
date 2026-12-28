@@ -763,6 +763,16 @@ pub struct BlockDef {
     /// them.
     #[serde(default)]
     pub grave: bool,
+    /// It's an item lying where a player put it down: players whose `lays`
+    /// names it put it there, holding the item they had in hand (Shift and
+    /// right click), which is drawn lying flat at the bottom of its voxel,
+    /// a pixel thick, over the block's own look. Breaking it gives that
+    /// very item, whatever `drops` gives too, and it's left lying there as
+    /// a dropped item if the block goes another way. It has a block entity,
+    /// which keeps the item, and must be `item: false`, as laying an item
+    /// is what places it.
+    #[serde(default)]
+    pub laid_item: bool,
     /// Whether players can mine it. False for one nobody can, whatever's in
     /// their hand, in creative too: only a script, a server command or the
     /// block itself takes it away. Default true.
@@ -3486,6 +3496,12 @@ pub struct PlayerDef {
     /// other mods' items go in it too. One that no item goes in isn't shown.
     #[serde(default)]
     pub wears: BTreeMap<String, WearSlotDef>,
+    /// What an item they put down lies there as (Shift and right click, with
+    /// one that places no block): a block with `laid_item`, by id. It goes
+    /// where that block can be placed. Left out, they can't.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub lays: Option<String>,
 }
 
 /// A place a player can wear something.
@@ -4054,6 +4070,11 @@ pub struct ItemDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "scripts"))]
     pub script: Option<String>,
+    /// Shift and right click with it is its own, for its script to read
+    /// (`player.sneaking`): it uses the item, and never puts it down, as it
+    /// does others (a player's `lays`).
+    #[serde(default)]
+    pub uses_shift: bool,
     /// It holds fluid, as a bucket does (see `fluid_container`).
     #[serde(default)]
     pub fluid_container: Option<FluidContainerDef>,

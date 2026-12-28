@@ -22,6 +22,7 @@ mod identity;
 mod inventory_screen;
 mod item_bar;
 mod joining;
+mod laid_item;
 mod light;
 mod looked_at;
 mod machine_screen;

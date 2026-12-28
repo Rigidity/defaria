@@ -2,7 +2,6 @@
   name: "Sunstone",
   description: "Smelt for two glass. Common under Glowing Meadow.",
   model: "cube",
-  render: "translucent",
   textures: { all: "sunstone" },
   hardness: 1.5,
   made_of: "stone",

@@ -17,6 +17,7 @@ use crate::{
     block_edit::DropRng,
     block_entity::{BlockData, BlockEntities},
     dropped_item::{drop_block, drop_item},
+    laid_item::LaidItem,
     machine::Ports,
     network::{Networks, energy::EnergyReport},
     support::{around, unsupported},
@@ -74,6 +75,7 @@ pub struct ScriptWorld<'w, 's> {
     pub voxels: Voxels<'w, 's>,
     block_entities: Res<'w, BlockEntities>,
     data: Query<'w, 's, &'static mut BlockData>,
+    laid: Query<'w, 's, &'static LaidItem>,
     map: Res<'w, ChunkMap>,
     lights: Query<'w, 's, &'static ChunkLight>,
     machines: Query<'w, 's, MachineParts>,
@@ -151,6 +153,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             voxels,
             block_entities,
             data,
+            laid,
             map,
             lights,
             machines,
@@ -174,6 +177,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             voxels,
             block_entities,
             data,
+            laid,
             map,
             lights,
             machines,
@@ -334,6 +338,7 @@ pub(super) struct Call<'a, 'w, 's> {
     pub(super) voxels: &'a mut Voxels<'w, 's>,
     pub(super) block_entities: &'a BlockEntities,
     data: &'a mut Query<'w, 's, &'static mut BlockData>,
+    laid: &'a Query<'w, 's, &'static LaidItem>,
     map: &'a ChunkMap,
     lights: &'a Query<'w, 's, &'static ChunkLight>,
     pub(super) machines: &'a mut Query<'w, 's, MachineParts>,
@@ -561,6 +566,21 @@ impl Call<'_, '_, '_> {
                     .map_or(Value::Nil, |tick| {
                         Value::Integer(tick.due.saturating_sub(self.time) as i64)
                     })
+            }
+            Op::LaidItem => {
+                let laid = (self.block_entities.get(pos))
+                    .and_then(|entity| self.laid.get(entity).ok())
+                    .and_then(|laid| laid.stack.as_ref());
+                match laid {
+                    Some(stack) => {
+                        let item = super::stack_table(lua, content, stack)?;
+                        if let Some(data) = stack.data.table(content, stack.item) {
+                            item.raw_set("data", table_to_lua(lua, data)?)?;
+                        }
+                        Value::Table(item)
+                    }
+                    None => Value::Nil,
+                }
             }
             _ => unreachable!("{op:?} is a read or a machine's"),
         })

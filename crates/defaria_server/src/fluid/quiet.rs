@@ -59,7 +59,7 @@ fn remesh_settled(
         }
         // Within flow's budget, where there is one (the server).
         if let Some(redraws) = redraws.as_mut() {
-            redraws.0.insert(coord);
+            redraws.chunks.insert(coord);
         } else if let Some(mut chunk) = map
             .get(coord)
             .and_then(|entity| chunks.get_mut(entity).ok())

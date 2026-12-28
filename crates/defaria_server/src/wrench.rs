@@ -21,7 +21,9 @@
 //! the networks all follow. A wrench places nothing. Its use comes first
 //! ([`UseStep::Wrench`]): with a wrench in hand, right click on any block
 //! is the wrench's. Sneaking on a machine with item or fluid ports opens
-//! its side settings instead of toggling the adjacent connection.
+//! its side settings instead of toggling the adjacent connection, and on
+//! what's neither such a machine nor a conduit it puts the wrench down
+//! ([`laid_item`](crate::laid_item)).
 
 use bevy::prelude::*;
 

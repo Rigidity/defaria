@@ -212,7 +212,6 @@ pub struct Region {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ServerMessage {
     /// A chunk in the client's range, whole: its blocks, fluid and light.
-    /// Also sent again when it changes.
     Chunk {
         coord: ChunkCoord,
         chunk: Chunk,
@@ -221,9 +220,14 @@ pub enum ServerMessage {
         /// in the box around the player: out of sight from above the land.
         under_the_land: bool,
     },
-    /// A chunk's blocks or fluid changed visibly.
-    ChunkChanged { coord: ChunkCoord, chunk: Chunk },
-    /// A chunk's light changed.
+    /// A chunk's blocks or fluid changed visibly. Any change to its
+    /// light travels in the same message so it reaches the same frame.
+    ChunkChanged {
+        coord: ChunkCoord,
+        chunk: Chunk,
+        light: Option<ChunkLight>,
+    },
+    /// Only the chunk's light changed.
     LightChanged {
         coord: ChunkCoord,
         light: ChunkLight,
@@ -476,8 +480,13 @@ impl Weigh for ServerMessage {
                     + chunk.fluid_layer().heap_bytes()
                     + light.levels().heap_bytes()
             }
-            ServerMessage::ChunkChanged { chunk, .. } => {
-                OVERHEAD + chunk.voxels().heap_bytes() + chunk.fluid_layer().heap_bytes()
+            ServerMessage::ChunkChanged { chunk, light, .. } => {
+                OVERHEAD
+                    + chunk.voxels().heap_bytes()
+                    + chunk.fluid_layer().heap_bytes()
+                    + light
+                        .as_ref()
+                        .map_or(0, |light| light.levels().heap_bytes())
             }
             ServerMessage::LightChanged { light, .. } => OVERHEAD + light.levels().heap_bytes(),
             message if message.bulk() => 16,
@@ -1027,6 +1036,7 @@ mod tests {
             ServerMessage::ChunkChanged {
                 coord: ChunkCoord(IVec3::ZERO),
                 chunk,
+                light: Some(ChunkLight::default()),
             },
             ServerMessage::Unload(ChunkCoord(IVec3::ONE)),
             ServerMessage::PlayerState(PlayerState {

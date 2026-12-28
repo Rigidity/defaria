@@ -161,6 +161,7 @@ pub(super) fn add_combined(content: &mut Content, errors: &mut Vec<String>) {
         block_entity: None,
         loads_chunks: None,
         grave: false,
+        laid_item: false,
         mineable: true,
         fall_damage: 1.0,
         drops_unsupported: false,

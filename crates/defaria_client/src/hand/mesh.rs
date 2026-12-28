@@ -5,10 +5,10 @@
 //! - A block is its default state's baked model (any shape: a slab, a
 //!   plant's crossed faces), textured from an atlas of the tiles its
 //!   faces use, side by side.
-//! - An item with a texture of its own is that tile extruded: the tile on
-//!   the front and back, and an edge a pixel deep around each opaque
-//!   pixel where it meets a clear one or the tile's edge, coloured by that
-//!   pixel.
+//! - An item with a texture of its own is that tile extruded: each opaque
+//!   pixel's square on the front and back, and an edge a pixel deep where
+//!   it meets a clear one or the tile's edge, all coloured by that pixel.
+//!   They share their corners, so nothing behind shows through between them.
 //! - The hand and arm are boxes, each of one colour.
 //!
 //! Each face is shaded by which way it faces, in its vertex colours, as
@@ -379,22 +379,23 @@ pub fn extruded(tile: &[u8]) -> Option<Textured> {
                     normal,
                 );
             }
+            // Its own square, front and back. One of the whole tile, its
+            // clear texels cut away, wouldn't quite meet the edges.
+            for (z, normal) in [(half, Vec3::Z), (-half, Vec3::NEG_Z)] {
+                builder.polygon(
+                    &[
+                        (corner(fx, fy, z), middle),
+                        (corner(fx + 1.0, fy, z), middle),
+                        (corner(fx + 1.0, fy + 1.0, z), middle),
+                        (corner(fx, fy + 1.0, z), middle),
+                    ],
+                    normal,
+                );
+            }
         }
     }
     if !any {
         return None;
-    }
-    // The whole tile, front and back; its clear texels are cut away.
-    for (z, normal) in [(half, Vec3::Z), (-half, Vec3::NEG_Z)] {
-        builder.polygon(
-            &[
-                (corner(0.0, 0.0, z), uv(0.0, 0.0)),
-                (corner(16.0, 0.0, z), uv(16.0, 0.0)),
-                (corner(16.0, 16.0, z), uv(16.0, 16.0)),
-                (corner(0.0, 16.0, z), uv(0.0, 16.0)),
-            ],
-            normal,
-        );
     }
     Some(Textured {
         mesh: builder.mesh(),
@@ -551,10 +552,9 @@ mod tests {
         let built = extruded(&tile).unwrap();
         assert_eq!(triangles(&built.mesh).len(), (4 + 2) * 2);
         faces_outward(&built.mesh);
-        // The edges are around that pixel: x from 3/16 to 4/16 across.
+        // All of it is around that pixel: x from 3/16 to 4/16 across.
         let pixel = 1.0 / 16.0;
-        let edges: Vec<Vec3> = positions(&built.mesh)[..16].to_vec();
-        for p in &edges {
+        for p in &positions(&built.mesh) {
             assert!(p.x >= 3.0 * pixel - 0.5 - 1e-6 && p.x <= 4.0 * pixel - 0.5 + 1e-6);
             assert!(p.z.abs() <= pixel / 2.0 + 1e-6);
         }
@@ -568,8 +568,42 @@ mod tests {
             tile[((5 * TILE_SIZE + x) * 4 + 3) as usize] = 255;
         }
         let built = extruded(&tile).unwrap();
-        // Six edges (two long sides of two each, two ends), front, back.
-        assert_eq!(triangles(&built.mesh).len(), (6 + 2) * 2);
+        // Six edges (two long sides of two each, two ends), and each one's
+        // front and back.
+        assert_eq!(triangles(&built.mesh).len(), (6 + 4) * 2);
+    }
+
+    /// An extruded tile is closed: every side of its triangles is another's
+    /// too, corner for corner, so there's no crack to see through.
+    #[test]
+    fn an_extruded_tile_has_no_cracks() {
+        let mut tile = vec![0; (TILE_SIZE * TILE_SIZE * 4) as usize];
+        // A ring, with a pixel off its corner.
+        for (x, y) in [
+            (0, 0),
+            (1, 0),
+            (2, 0),
+            (0, 1),
+            (2, 1),
+            (0, 2),
+            (1, 2),
+            (2, 2),
+            (3, 3),
+        ] {
+            tile[((y * TILE_SIZE + x) * 4 + 3) as usize] = 255;
+        }
+        let built = extruded(&tile).unwrap();
+        faces_outward(&built.mesh);
+        let mut sides = std::collections::HashMap::new();
+        for [a, b, c] in triangles(&built.mesh) {
+            for (from, to) in [(a, b), (b, c), (c, a)] {
+                let key = |p: Vec3| p.to_array().map(f32::to_bits);
+                *sides.entry((key(from), key(to))).or_insert(0) += 1;
+            }
+        }
+        for (&(from, to), count) in &sides {
+            assert_eq!(sides.get(&(to, from)), Some(count));
+        }
     }
 
     /// Turned over, a tile keeps its rising diagonal and swaps the sides of

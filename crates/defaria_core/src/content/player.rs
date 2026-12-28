@@ -11,8 +11,9 @@ pub use super::schema::{
     PickupDef as PickupRules, PlayerDef as PlayerRules, WearSlotDef as WearSlot,
 };
 use super::{
+    Content,
     bake::{check_amount, check_interval, hex_color},
-    check_namespace,
+    check_namespace, qualify,
     schema::{HandDef, PlayerHealthDef},
     stat::bake_warns,
 };
@@ -91,7 +92,19 @@ pub(super) static NO_PLANET: PlayerRules = PlayerRules {
     },
     fall: None,
     wears: BTreeMap::new(),
+    lays: None,
 };
+
+/// The id of the block a player's `lays` names, in a file of mod
+/// `namespace`'s: one that holds an item.
+pub(super) fn laid_block(lays: &str, namespace: &str, content: &Content) -> Result<String, String> {
+    let id = qualify(lays, namespace)?;
+    let block = (content.block(&id)).ok_or_else(|| format!("no block `{id}`"))?;
+    if !block.laid_item {
+        return Err(format!("`{id}` holds no item: it has no `laid_item`"));
+    }
+    Ok(id)
+}
 
 /// Checks a player's numbers.
 pub(super) fn check_player(def: &PlayerRules) -> Result<(), String> {
