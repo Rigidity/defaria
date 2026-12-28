@@ -4,7 +4,7 @@
 use super::{Document, Editor, FileRef, Json, Step, fs, write};
 use crate::balance::table::same_number;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NumberConflict {
     pub path: Vec<Step>,
     pub disk: Option<Json>,
@@ -25,6 +25,10 @@ impl NumberConflict {
         let index = path
             .iter()
             .position(|step| matches!(step, Step::Index(_)))?;
+        if index + 1 == path.len() {
+            // A positional number is the entire element.
+            return None;
+        }
         let mut entry = value.at(&path[..=index])?.clone();
         entry.remove(&path[index + 1..]);
         Some(entry)
@@ -207,6 +211,20 @@ fn merge(
 }
 
 impl Document {
+    /// A snapshot may be older than the last save. Its unresolved paths
+    /// still need a choice against the current disk version.
+    pub(super) fn refresh_conflicts(&mut self) {
+        if self.current.number_conflicts.is_empty() {
+            return;
+        }
+        if let (Ok(disk), Ok(here)) = (Json::parse(&self.disk_text), &self.value) {
+            self.current.number_conflicts.retain_mut(|c| {
+                c.disk = disk.at(&c.path).cloned();
+                !c.agreed(&self.file, here)
+            });
+        }
+    }
+
     pub(super) fn reconcile(&mut self, text: &str) -> Option<()> {
         if self.has_draft() {
             return None;
@@ -226,7 +244,7 @@ impl Document {
         };
         let mut merged = apply(&self.current.source, self.value.as_ref().ok()?)?;
         // A later write to another field doesn't settle a prior conflict.
-        for old in &self.number_conflicts {
+        for old in &self.current.number_conflicts {
             let path = &old.path;
             if !old.still_at(&merged.value) || !old.still_at(&disk) {
                 return None;
@@ -237,6 +255,9 @@ impl Document {
             {
                 merged.conflicts.push(next);
             }
+        }
+        if merged.conflicts.iter().any(|c| !c.still_at(&merged.value)) {
+            return None;
         }
         // Even a step beyond one equal to the baseline is reachable.
         // Stop history at the first step that could restore stale data.
@@ -258,7 +279,7 @@ impl Document {
                 step.source = next.source;
             }
         }
-        self.number_conflicts = merged.conflicts;
+        self.current.number_conflicts = merged.conflicts;
         self.disk_text = text.into();
         self.current.source = merged.source;
         self.value = Ok(merged.value);
@@ -281,7 +302,7 @@ impl Editor {
             return false;
         }
         self.conflicts.remove(file);
-        if !doc.number_conflicts.is_empty() {
+        if !doc.current.number_conflicts.is_empty() {
             self.conflicts.insert(file.clone(), Some(text.into_bytes()));
         }
         true
@@ -292,7 +313,7 @@ impl Editor {
         if self.conflicts.get(file)?.as_deref()? != doc.disk_text.as_bytes() {
             return None;
         }
-        doc.number_conflicts.first()
+        doc.current.number_conflicts.first()
     }
 
     /// Resolve just the number shown. Neither choice writes to disk.
@@ -311,6 +332,7 @@ impl Editor {
             return Err("The file already matches disk.".into());
         }
         let conflict = doc
+            .current
             .number_conflicts
             .get(index)
             .ok_or("No number to resolve")?
@@ -354,8 +376,8 @@ impl Editor {
                 doc.current.source = source;
             }
         }
-        doc.number_conflicts.remove(index);
-        if doc.number_conflicts.is_empty() {
+        doc.current.number_conflicts.remove(index);
+        if doc.current.number_conflicts.is_empty() {
             self.conflicts.remove(file);
         }
         self.generation += 1;

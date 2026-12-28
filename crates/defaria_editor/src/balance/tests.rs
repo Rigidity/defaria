@@ -998,6 +998,9 @@ fn a_clean_reload_after_choosing_disk_keeps_newer_fields_on_undo() {
     bench.editor.rescan();
     bench.editor.open(&gold.file).unwrap();
     assert!(bench.editor.undo());
+    // Undoing Use disk brings back the unresolved choice as well.
+    assert!(bench.editor.save_all().is_err());
+    bench.editor.resolve_number(&gold.file, true).unwrap();
     bench.editor.save_all().unwrap();
     assert!(bench.on_disk(&gold).contains("hardness: 3"));
     assert!(bench.on_disk(&gold).contains("weight: 9"));
@@ -1086,6 +1089,64 @@ fn undoing_a_conflict_then_editing_again_starts_from_disk() {
     assert!(bench.set(&gold, "hardness", "8"));
     bench.editor.save_all().unwrap();
     assert!(bench.on_disk(&gold).contains("hardness: 8"));
+}
+
+#[test]
+fn redo_restores_pending_choices_after_a_dirty_or_clean_rescan() {
+    for dirty in [true, false] {
+        let mut bench = Bench::demo("pending-redo");
+        let gold = row(GOLD);
+        bench.show(Group::Materials);
+        if dirty {
+            assert!(bench.set(&gold, "weight", "6"));
+        }
+        assert!(bench.set(&gold, "hardness", "3"));
+        bench.outside(&gold, "1.50", "7");
+        bench.editor.rescan();
+        bench.editor.open(&gold.file).unwrap();
+        assert!(bench.editor.undo());
+        assert_eq!(bench.editor.is_dirty(&gold.file), dirty);
+        if !dirty {
+            bench.outside(&gold, "weight: 5", "weight: 9");
+        }
+        bench.editor.rescan();
+        assert!(bench.editor.redo());
+        assert!(bench.editor.save_all().is_err());
+        assert!(bench.editor.number_conflict(&gold.file).is_some());
+        assert!(bench.on_disk(&gold).contains("hardness: 7"));
+    }
+}
+
+#[test]
+fn positional_numbers_in_the_form_can_be_resolved_alongside_balance_edits() {
+    for mine in [false, true] {
+        let mut bench = Bench::demo("positional");
+        let lamp = row("demo/blocks/lamp.json5");
+        fs::create_dir_all(bench.path(&lamp).parent().unwrap()).unwrap();
+        fs::write(
+            bench.path(&lamp),
+            "{ name: 'Lamp', weight: 1, light: [15, 0, 0] }",
+        )
+        .unwrap();
+        bench.editor.rescan();
+        bench.show(Group::Blocks);
+        assert!(bench.set(&lamp, "weight", "2"));
+        bench.editor.open(&lamp.file).unwrap();
+        bench
+            .editor
+            .set(
+                &crate::value::parse_path("light.0"),
+                Json::parse("13").unwrap(),
+            )
+            .unwrap();
+        bench.outside(&lamp, "[15", "[12");
+        bench.editor.rescan();
+        bench.editor.resolve_number(&lamp.file, mine).unwrap();
+        bench.editor.save_all().unwrap();
+        let expected = if mine { "[13" } else { "[12" };
+        assert!(bench.on_disk(&lamp).contains(expected));
+        assert!(bench.on_disk(&lamp).contains("weight: 2"));
+    }
 }
 
 #[test]

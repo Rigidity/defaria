@@ -58,7 +58,6 @@ pub struct Document {
     current: Snapshot,
     /// The balance table has edits in this file since the last save.
     balance_edit: bool,
-    number_conflicts: Vec<reconcile::NumberConflict>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     last_edit: Option<f64>,
@@ -72,6 +71,8 @@ struct Snapshot {
     draft: Option<String>,
     // Drafts in history can only be patched once their syntax is valid.
     pending: Vec<PendingRename>,
+    // Undoing a conflict must not silently authorize redoing it later.
+    number_conflicts: Vec<reconcile::NumberConflict>,
 }
 
 /// An incomplete draft may add or move references. Remember which names
@@ -132,10 +133,10 @@ impl Document {
                 source: text.clone(),
                 draft: None,
                 pending: vec![],
+                number_conflicts: vec![],
             },
             disk_text: text,
             balance_edit: false,
-            number_conflicts: vec![],
             undo: Vec::new(),
             redo: Vec::new(),
             last_edit: None,
@@ -160,11 +161,6 @@ impl Document {
     fn record(&mut self, next: Snapshot, now: Option<f64>) {
         if next == self.current {
             return;
-        }
-        // Undo may have returned to disk. A fresh edit drops the redo
-        // branch, including any unresolved choices belonging to it.
-        if !self.dirty() {
-            self.number_conflicts.clear();
         }
         let grouped = self
             .last_edit
@@ -211,6 +207,7 @@ impl Document {
                         source: text,
                         draft: None,
                         pending: vec![],
+                        number_conflicts: self.current.number_conflicts.clone(),
                     },
                     Some(now),
                 );
@@ -225,6 +222,7 @@ impl Document {
                             source: self.current.source.clone(),
                             draft: Some(text),
                             pending: vec![],
+                            number_conflicts: self.current.number_conflicts.clone(),
                         },
                         None,
                     );
@@ -240,6 +238,7 @@ impl Document {
                 source: self.disk_text.clone(),
                 draft: None,
                 pending: vec![],
+                number_conflicts: vec![],
             },
             None,
         );
@@ -259,6 +258,7 @@ impl Document {
                         source,
                         draft: None,
                         pending: vec![],
+                        number_conflicts: self.current.number_conflicts.clone(),
                     },
                     now,
                 );
@@ -298,6 +298,7 @@ impl Document {
         self.redo
             .push(std::mem::replace(&mut self.current, previous));
         self.value = Json::parse(&self.current.source);
+        self.refresh_conflicts();
         self.last_edit = None;
         true
     }
@@ -308,6 +309,7 @@ impl Document {
         };
         self.undo.push(std::mem::replace(&mut self.current, next));
         self.value = Json::parse(&self.current.source);
+        self.refresh_conflicts();
         self.last_edit = None;
         true
     }
@@ -537,7 +539,7 @@ impl Editor {
         let before = doc.text();
         // Typing the disk number has the same effect as choosing it.
         if doc.dirty()
-            && let Some(index) = doc.number_conflicts.iter().position(|c| {
+            && let Some(index) = doc.current.number_conflicts.iter().position(|c| {
                 c.path == path
                     && crate::balance::table::same_number(file, path, new.as_ref(), c.disk.as_ref())
             })
@@ -701,9 +703,10 @@ impl Editor {
         };
         if disk.as_deref() == Some(baseline) {
             if let Some(doc) = self.docs.get_mut(file) {
-                doc.number_conflicts
+                doc.current
+                    .number_conflicts
                     .retain(|c| !doc.value.as_ref().is_ok_and(|v| c.agreed(file, v)));
-                if !doc.number_conflicts.is_empty() {
+                if !doc.current.number_conflicts.is_empty() {
                     self.conflicts.insert(file.clone(), disk);
                     return Err(format!("{file} has numbers to resolve before saving."));
                 }
@@ -777,7 +780,7 @@ impl Editor {
                     // Keep undo of Revert based on the latest disk version.
                     doc.reconcile(&text);
                 }
-                doc.number_conflicts.clear();
+                doc.current.number_conflicts.clear();
                 doc.balance_edit = false;
                 doc.disk_text = text;
                 doc.revert();
@@ -839,7 +842,7 @@ impl Editor {
             doc.last_edit = None;
             doc.disk_text.clone_from(&doc.current.source);
             doc.balance_edit = false;
-            doc.number_conflicts.clear();
+            doc.current.number_conflicts.clear();
         }
         self.conflicts.remove(file);
         if recreate {
