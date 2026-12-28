@@ -2,7 +2,7 @@
 # in its walls: down the tunnel with no light, then that, the tunnel's end and
 # a room off it with the headlamp worn and a pickaxe in hand, and with a Wick
 # Lantern placed right behind the player's head instead. The lantern should be
-# a bit brighter.
+# a bit brighter overall, though barely in the room.
 # Run: cargo headless scenarios/headlamp.txt
 camera 0.5 -58.38 0.5 0 -8
 settle
