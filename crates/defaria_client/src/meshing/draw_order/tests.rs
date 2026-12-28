@@ -144,6 +144,16 @@ impl Draw<Transparent3d> for DrawsNothing {
     }
 }
 
+/// Runs `extract` in the `render` world with the `main` world lent to it, as
+/// Bevy does.
+fn extract_from(main: &mut World, render: &mut World, extract: impl FnOnce(&mut World)) {
+    render.init_resource::<MainWorld>();
+    std::mem::swap(main, &mut **render.resource_mut::<MainWorld>());
+    extract(render);
+    std::mem::swap(main, &mut **render.resource_mut::<MainWorld>());
+    main.clear_trackers();
+}
+
 /// Sorts meshes as the render world does each frame: Bevy, then by cube,
 /// seen from `eye` looking north. Each is where Bevy sorts it by, and its
 /// cube if it's land's. Which are drawn first to last, by their places in
@@ -169,7 +179,23 @@ fn drawn_order_with(
     let mut app = App::new();
     app.insert_sub_app(RenderApp, render);
     app.add_plugins(DrawOrderPlugin);
+    let entities: Vec<Entity> = (meshes.iter())
+        .map(|&(_, cube)| {
+            let mut mesh = app.world_mut().spawn_empty();
+            if let Some(cube) = cube {
+                mesh.insert(cube);
+            }
+            mesh.id()
+        })
+        .collect();
+    for &(i, side) in sides {
+        app.world_mut().entity_mut(entities[i]).insert(side);
+    }
+    let mut main = std::mem::take(app.world_mut());
     let world = app.sub_app_mut(RenderApp).world_mut();
+    extract_from(&mut main, world, |world| {
+        world.run_schedule(ExtractSchedule);
+    });
     let camera = world.spawn_empty().id();
     let id = RetainedViewEntity::new(camera.into(), None, 0);
     world.spawn(ExtractedView {
@@ -186,31 +212,21 @@ fn drawn_order_with(
     let draw_function: DrawFunctionId = functions.write().add(DrawsNothing);
     let mut phases = ViewSortedRenderPhases::<Transparent3d>::default();
     phases.prepare_for_new_frame(id);
-    let mut cubes = Extracted::<LandCube>::default();
-    let entities: Vec<Entity> = (meshes.iter())
-        .map(|&(sorting_info, cube)| {
-            let entity = world.spawn_empty().id();
-            if let Some(cube) = cube {
-                cubes.0.insert(entity, cube);
-            }
-            phases.get_mut(&id).unwrap().add_retained(Transparent3d {
-                sorting_info,
-                distance: 0.0,
-                pipeline: CachedRenderPipelineId::INVALID,
-                entity: (Entity::PLACEHOLDER, MainEntity::from(entity)),
-                draw_function,
-                batch_range: 0..1,
-                extra_index: PhaseItemExtraIndex::None,
-                indexed: true,
-            });
-            entity
-        })
-        .collect();
+    let phase = phases.get_mut(&id).unwrap();
+    for (&(sorting_info, _), &entity) in meshes.iter().zip(&entities) {
+        phase.add_retained(Transparent3d {
+            sorting_info,
+            distance: 0.0,
+            pipeline: CachedRenderPipelineId::INVALID,
+            entity: (Entity::PLACEHOLDER, MainEntity::from(entity)),
+            draw_function,
+            batch_range: 0..1,
+            extra_index: PhaseItemExtraIndex::None,
+            indexed: true,
+        });
+    }
     let (instances, assets) = moved_meshes(moved.iter().map(|&(i, to)| (entities[i], to)));
-    let sides = sides.iter().map(|&(i, side)| (entities[i], side));
     world.insert_resource(phases);
-    world.insert_resource(cubes);
-    world.insert_resource(Extracted(sides.collect::<EntityHashMap<LandSide>>()));
     world.insert_resource(instances);
     world.insert_resource(assets);
     world.run_schedule(Render);
@@ -386,31 +402,32 @@ fn whats_in_hand_is_still_last_and_gizmos_first() {
     assert_eq!(drawn_order(eye, &meshes), [2, 3, 1, 0]);
 }
 
-/// The render world's list of cubes follows the main world's.
+/// The render world's list of what's on the main world's entities follows
+/// it as they come, change and go.
 #[test]
-fn the_cubes_drawn_follow_the_land() {
+fn whats_extracted_follows_the_main_world() {
     let mut main = World::new();
-    let tile = Tile {
-        level: 3,
-        coord: IVec3::new(1, 0, -2),
-    };
-    let kept = main.spawn(LandCube::from(tile)).id();
-    let gone = main.spawn(LandCube::from(ChunkCoord(IVec3::ONE))).id();
+    let changed = main.spawn(LandSide::InFront).id();
+    let gone = main.spawn(LandSide::InFront).id();
+    let back = main.spawn(LandSide::Behind).id();
     let mut render = World::new();
-    render.init_resource::<Extracted<LandCube>>();
-    render.init_resource::<MainWorld>();
+    render.init_resource::<Extracted<LandSide>>();
     let mut schedule = Schedule::default();
-    schedule.add_systems(super::extract::<LandCube>);
-    let mut extract = |main: &mut World| {
-        // As Bevy does: the main world is lent to the render world.
-        std::mem::swap(main, &mut **render.resource_mut::<MainWorld>());
-        schedule.run(&mut render);
-        std::mem::swap(main, &mut **render.resource_mut::<MainWorld>());
-        render.resource::<Extracted<LandCube>>().0.clone()
+    schedule.add_systems(super::extract::<LandSide>);
+    let mut extracted = |main: &mut World| {
+        extract_from(main, &mut render, |render| {
+            schedule.run(render);
+        });
+        render.resource::<Extracted<LandSide>>().0.clone()
     };
-    assert_eq!(extract(&mut main).len(), 2);
+    assert_eq!(extracted(&mut main).len(), 3);
+    *main.get_mut::<LandSide>(changed).unwrap() = LandSide::Behind;
     main.despawn(gone);
-    let cubes = extract(&mut main);
-    assert_eq!(cubes.len(), 1);
-    assert_eq!(cubes[&kept], tile.into());
+    main.entity_mut(back)
+        .remove::<LandSide>()
+        .insert(LandSide::InFront);
+    let sides = extracted(&mut main);
+    assert_eq!(sides.len(), 2);
+    assert_eq!(sides[&changed], LandSide::Behind);
+    assert_eq!(sides[&back], LandSide::InFront);
 }
