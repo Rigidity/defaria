@@ -99,7 +99,7 @@ pub use defaria_core::server_list::DEFAULT_PORT;
 
 /// The protocol's version: a client and server of different ones refuse
 /// each other.
-pub const PROTOCOL: u32 = 60;
+pub const PROTOCOL: u32 = 69;
 
 fn protocol_refusal(protocol: u32) -> Option<String> {
     (protocol != PROTOCOL)
@@ -1867,6 +1867,38 @@ mod tests {
         let error = join(&listener, &Identity::generate()).err().unwrap();
         assert!(error.contains("same version"), "{error}");
         assert!(listener.accept().is_empty());
+    }
+
+    /// Earlier speed trials (47, 59, 64) and the portable-item (45) and
+    /// discovery (60) protocols lack parts of this layout. Check the
+    /// hello even if a peer has negotiated the current ALPN.
+    #[test]
+    fn an_old_machine_protocol_is_refused_before_mod_transfer() {
+        for protocol in [45, 47, 59, 60, 64] {
+            let listener = server();
+            let config = client_config(&Identity::generate(), None, Default::default()).unwrap();
+            let answer = smol::block_on(async {
+                let endpoint = Endpoint::client(local()).unwrap();
+                let connection = endpoint
+                    .connect_with(config, listener.address, CERT_NAME)
+                    .unwrap()
+                    .await
+                    .unwrap();
+                let (mut send, mut receive) = connection.open_bi().await.unwrap();
+                let hello = Handshake::Hello {
+                    protocol,
+                    name: "Tester".into(),
+                };
+                write_frame(&mut send, &encode(&hello)).await.unwrap();
+                let frame = read_frame(&mut receive, MAX_MOD_LIST).await.unwrap();
+                decode::<Handshake>(&frame).unwrap()
+            });
+            let Handshake::Refused(reason) = answer else {
+                panic!("{answer:?}");
+            };
+            assert!(reason.contains(&format!("game {protocol}")), "{reason}");
+            assert!(listener.accept().is_empty());
+        }
     }
 
     /// A client that asks for a mod the server didn't offer is refused.
