@@ -1084,7 +1084,11 @@ fn discovery_is_once_across_planets_and_rejoining() {
             .is_some()
     );
 
-    app.world_mut().write_message(AppExit::Success);
+    // Leaving synchronously saves every planet before we open the world again.
+    use defaria_client::session::GameState;
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Menu);
     app.update();
     drop(app);
     let mut app = game(&folder);
