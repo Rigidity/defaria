@@ -1,0 +1,7 @@
+{
+  "source": "work/oil/broad-waves.png",
+  "note": "Two drafts, stacked as they were made: oil-glossy-waves_2 over oil-glossy-waves_3. The game fades slowly between them.",
+  "layers": {
+    "oil": { "key": "o", "levels": [0, 7] }
+  }
+}

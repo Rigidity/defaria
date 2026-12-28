@@ -1,9 +1,9 @@
-// Plum with amber glints where the surface catches the light.
+// Near black, with a faint cool sheen along the tops of the waves. The
+// steps are small on purpose: a bright one reads as ore, not a slick.
 {
-  // The ripple animation uses levels 2–5. Its brightest pixels get the amber.
   palette: [
-    "#140e19", "#1d1321", "#261728", "#321b2e",
-    "#401f34", "#a96932", "#ba8346", "#d19e5d",
+    "#0e0b13", "#110e18", "#14101c", "#171320",
+    "#1b1726", "#201c2e", "#272538", "#313449",
   ],
   hardness: 0,
   weight: 1,
