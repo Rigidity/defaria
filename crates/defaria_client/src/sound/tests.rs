@@ -170,6 +170,7 @@ fn other_players_step() {
                     feet,
                     look: default(),
                     crouched: false,
+                    extension: 0,
                     swimming,
                 }),
                 Transform::from_translation(feet.as_vec3() + Vec3::Y * 0.9),

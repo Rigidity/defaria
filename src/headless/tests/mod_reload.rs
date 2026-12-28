@@ -431,3 +431,75 @@ fn editing_the_mods_on_disk_reloads_them() {
         assert!(content.block("fixture:aaa").is_some());
     }
 }
+
+/// A script-spawned body is shared while present, but belongs to neither
+/// the player's save nor the planet's chunks.
+#[test]
+fn wanderers_leave_with_the_planet_and_world() {
+    use defaria_core::replication::{Extension, Rig};
+    let (mods, script) = copied_mods("wanderers");
+    let trial = mods.join("encounter");
+    std::fs::create_dir_all(trial.join("scripts")).unwrap();
+    std::fs::write(
+        trial.join("mod.json5"),
+        r#"{ id:"encounter", name:"Encounter", main:"test", dependencies:["fixture"] }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        trial.join("scripts/test.luau"),
+        r#"
+local v = vector.create
+commands.register("encounter", "", function()
+    local ok = world.wander(v(64,70,86), {
+        item = "fixture:stone", near = "fixture:glass", speed = .5, radius = 3,
+        shy = 3, release = 4, transition = .2, chance = .5, rest = 1, linger = 2,
+        parts = {{ size=v(.5,.2,.5), rest=v(0,.1,0), moving=v(0,.6,0),
+                   rotation=vector.zero, turn=v(0,20,0) }},
+    })
+    return ok, "encounter"
+end)
+"#,
+    )
+    .unwrap();
+    let mut app = on_disk("wanderers", test_game(script));
+    let count = |world: &mut World| world.query::<&Rig>().iter(world).count();
+    let spawn = "camera 64.5 71.6 91.5 0 -10\nsettle\nfill 60 69 82 68 69 90 stone\nfill 60 70 82 68 74 90 air\nwait 5\ncommand encounter\nwait 40";
+    let run = |app: &mut App, lines: &str| {
+        play_until(app, lines, |app| {
+            app.world().resource::<ScriptRunner>().commands.is_empty()
+        });
+    };
+    run(&mut app, spawn);
+    assert_eq!(count(app.world_mut()), 1);
+    let body = |world: &mut World| {
+        let (pose, at) = world
+            .query::<(&Extension, &Transform)>()
+            .single(world)
+            .unwrap();
+        (pose.0, at.translation)
+    };
+    let (open, first) = body(server(&mut app));
+    assert_eq!(open, 1.);
+    assert_ne!(first, Vec3::new(64.5, 70., 86.5));
+    run(&mut app, "camera 64.5 71.6 87.5 0 -30\nwait 35");
+    let (closed, still) = body(server(&mut app));
+    assert_eq!(closed, 0.);
+    run(&mut app, "wait 25");
+    assert_eq!(body(server(&mut app)).1, still);
+    run(&mut app, "camera 64.5 71.6 93 0 -10\nwait 35");
+    assert_eq!(body(server(&mut app)).0, 1.);
+    run(&mut app, "wait 1\nplanet fixture:masses\nwait 5\nsettle");
+    assert_eq!(count(app.world_mut()), 0);
+    assert_eq!(count(server(&mut app)), 0);
+    run(&mut app, "wait 1\nplanet fixture:home\nwait 5\nsettle");
+    assert_eq!(count(app.world_mut()), 0);
+    run(&mut app, spawn);
+    assert_eq!(count(app.world_mut()), 1);
+    std::fs::write(mods.join("fixture").join(FIRST.0), FIRST.1).unwrap();
+    play_until(&mut app, "reload-mods", |app| {
+        chat_says(app, "Mods reloaded")
+    });
+    run(&mut app, "wait 10\nsettle");
+    assert_eq!(count(server(&mut app)), 0);
+    assert_eq!(count(app.world_mut()), 0);
+}

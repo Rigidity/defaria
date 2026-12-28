@@ -33,7 +33,7 @@ use defaria_core::{
     content::{Content, ItemState},
     net::ServerMessage,
     player::{EYE_HEIGHT, SIZE, SNEAK_EYE_HEIGHT, SWIM},
-    replication::{HandLight, Kind, Pose, SNAPSHOT_INTERVAL},
+    replication::{HandLight, Kind, Pose, Rig, SNAPSHOT_INTERVAL},
 };
 
 use crate::{
@@ -82,7 +82,15 @@ impl Plugin for ReplicationPlugin {
             .add_systems(OnExit(GameState::Playing), forget)
             .add_systems(
                 Update,
-                (take_entities, shape_items, play_back, light_items).chain(),
+                (
+                    take_entities,
+                    shape_items,
+                    shape_rigs,
+                    play_back,
+                    animate_parts,
+                    light_items,
+                )
+                    .chain(),
             );
     }
 }
@@ -341,7 +349,12 @@ fn take_entities(
     let (now, elapsed) = (time.elapsed_secs_f64(), time.delta_secs_f64());
     for FromServer(message) in messages.read() {
         match message {
-            ServerMessage::Spawn { id, kind, pose } => {
+            ServerMessage::Spawn {
+                id,
+                kind,
+                pose,
+                rig,
+            } => {
                 // Where it was when it came into range: on the server's
                 // clock, about when the message was sent (or, before any
                 // snapshot, from the start).
@@ -377,6 +390,9 @@ fn take_entities(
                         material = materials.add(own);
                     }
                     replica.insert((Mesh3d(mesh), MeshMaterial3d(material)));
+                }
+                if let (Kind::Wanderer(_), Some(rig)) = (kind, rig) {
+                    replica.insert(rig.clone());
                 }
                 ids.0.insert(*id, replica.id());
             }
@@ -452,6 +468,7 @@ impl Looks {
         content: Option<&Content>,
     ) -> Option<(Handle<Mesh>, Handle<StandardMaterial>)> {
         match kind {
+            Kind::Wanderer(_) => None,
             Kind::Player => Some(
                 self.player
                     .get_or_insert_with(|| {
@@ -590,6 +607,82 @@ fn shape_items(
     }
 }
 
+/// Each moving part uses the same item mesh and light. Keep the material
+/// handle on the root too, so light_items samples the world once per body.
+fn shape_rigs(
+    mut commands: Commands,
+    content: Option<Res<Content>>,
+    tiles: Option<Res<BlockTiles>>,
+    rigs: Query<(
+        Entity,
+        &Replica,
+        &Rig,
+        Has<MeshMaterial3d<StandardMaterial>>,
+    )>,
+    mut meshes: Option<ResMut<Assets<Mesh>>>,
+    mut materials: Option<ResMut<Assets<StandardMaterial>>>,
+    mut images: Option<ResMut<Assets<Image>>>,
+) {
+    let (Some(content), Some(tiles), Some(meshes), Some(materials), Some(images)) = (
+        content,
+        tiles.filter(|tiles| !tiles.0.is_empty()),
+        meshes.as_deref_mut(),
+        materials.as_deref_mut(),
+        images.as_deref_mut(),
+    ) else {
+        return;
+    };
+    for (entity, replica, rig, drawn) in &rigs {
+        let Kind::Wanderer(item) = replica.kind else {
+            continue;
+        };
+        if drawn && !tiles.is_changed() && !content.is_changed() {
+            continue;
+        }
+        let Some((built, _)) = mesh::item(&content, &tiles.0, item) else {
+            continue;
+        };
+        let material = MeshMaterial3d(materials.add(StandardMaterial {
+            base_color_texture: Some(images.add(built.image())),
+            alpha_mode: mesh::alpha_mode(&content, item),
+            unlit: true,
+            fog_enabled: false,
+            ..default()
+        }));
+        let mesh = Mesh3d(meshes.add(built.mesh));
+        commands
+            .entity(entity)
+            .despawn_children()
+            .insert(material.clone())
+            .with_children(|parent| {
+                for &part in &rig.0 {
+                    parent.spawn((MovingPart(part), mesh.clone(), material.clone()));
+                }
+            });
+    }
+}
+
+#[derive(Component)]
+struct MovingPart(defaria_core::replication::Part);
+
+fn animate_parts(
+    roots: Query<&DrawnPose>,
+    mut parts: Query<(&ChildOf, &MovingPart, &mut Transform)>,
+) {
+    for (parent, MovingPart(part), mut transform) in &mut parts {
+        let Ok(pose) = roots.get(parent.parent()) else {
+            continue;
+        };
+        let t = pose.0.extension as f32 / 255.;
+        let t = t * t * (3. - 2. * t);
+        *transform = Transform {
+            translation: part.rest.lerp(part.moving, t),
+            rotation: part.rotation.slerp(part.turn, t),
+            scale: part.size,
+        };
+    }
+}
+
 /// A dropped item replica that's been given its model, if it has one,
 /// and whether it lies flat (an item's tile) rather than standing as a
 /// block (`item_target` outlines it so).
@@ -613,7 +706,10 @@ fn light_items(
     };
     let sky = sky.map_or(Color::WHITE, |sky| sky.0).to_linear();
     for (replica, transform, material) in &items {
-        if !matches!(replica.kind, Kind::Item(_) | Kind::Carried(_)) {
+        if !matches!(
+            replica.kind,
+            Kind::Item(_) | Kind::Carried(_) | Kind::Wanderer(_)
+        ) {
             continue;
         }
         let voxel = transform.translation.floor().as_ivec3();
@@ -709,6 +805,7 @@ fn figure(kind: Kind, pose: &Pose, time: f64, id: u64) -> Transform {
                 .with_rotation(Quat::from_rotation_y((time * ITEM_TURN / 2.0) as f32))
                 .with_scale(Vec3::splat(CARRIED_SCALE))
         }
+        Kind::Wanderer(_) => Transform::from_translation(pose.feet.as_vec3()),
         Kind::Player if pose.swimming => {
             // The standing box tipped forward onto its front, its middle
             // as high as the swimming body's.
@@ -750,6 +847,7 @@ mod tests {
             look: Look::default(),
             crouched: false,
             swimming: false,
+            extension: 0,
         }
     }
 
@@ -798,6 +896,7 @@ mod tests {
     fn replicas_come_and_go() {
         let mut app = app();
         let spawn = ServerMessage::Spawn {
+            rig: None,
             id: 7,
             kind: Kind::Player,
             pose: pose(0.0),
@@ -821,6 +920,46 @@ mod tests {
         );
         send(&mut app, [ServerMessage::Despawn(7)]);
         assert_eq!(replicas(&mut app), 0);
+    }
+
+    #[test]
+    fn moving_parts_interpolate_and_leave_with_their_parent() {
+        use defaria_core::{content::fixture, replication::Part};
+        let content = fixture().clone();
+        let item = content.default_item("fixture:stone").unwrap();
+        let tiles = BlockTiles(vec![vec![255; 1024]; content.textures.len()]);
+        let mut app = app();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<Image>>()
+            .insert_resource(content)
+            .insert_resource(tiles);
+        let mut open = pose(0.);
+        open.extension = 255;
+        let halfway = pose(0.).lerp(&open, 0.5);
+        send(
+            &mut app,
+            [ServerMessage::Spawn {
+                id: 7,
+                kind: Kind::Wanderer(item),
+                pose: halfway,
+                rig: Some(Rig(vec![Part {
+                    size: Vec3::ONE,
+                    rest: Vec3::ZERO,
+                    moving: Vec3::Y,
+                    rotation: Quat::IDENTITY,
+                    turn: Quat::from_rotation_y(1.),
+                }])),
+            }],
+        );
+        let mut parts = app
+            .world_mut()
+            .query_filtered::<&Transform, With<MovingPart>>();
+        let part = parts.single(app.world()).unwrap();
+        assert!((part.translation.y - 0.5).abs() < 0.01);
+        assert!(part.rotation.angle_between(Quat::from_rotation_y(0.5)) < 0.01);
+        send(&mut app, [ServerMessage::Despawn(7)]);
+        assert_eq!(parts.iter(app.world()).count(), 0);
     }
 
     /// See-through blocks lying in the world, and in tubes, are drawn
@@ -851,6 +990,7 @@ mod tests {
         {
             let id = id as u64;
             let spawn = ServerMessage::Spawn {
+                rig: None,
                 id,
                 kind,
                 pose: pose(0.0),
@@ -875,6 +1015,7 @@ mod tests {
             std::time::Duration::from_millis(50),
         ));
         let spawn = |x| ServerMessage::Spawn {
+            rig: None,
             id: 7,
             kind: Kind::Player,
             pose: pose(x),

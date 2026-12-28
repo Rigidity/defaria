@@ -160,6 +160,7 @@ mod tests {
                 look: default(),
                 crouched: false,
                 swimming: false,
+                extension: 0,
             }),
         ));
         // A tuft in the voxel the item lies in: a plant doesn't hide it.

@@ -1,5 +1,5 @@
 //! Entities the server shows its clients as they move: players,
-//! dropped items and items in tubes now, mobs later, by one mechanism rather than one per kind.
+//! dropped items, items in tubes and wandering creatures, by one mechanism rather than one per kind.
 //!
 //! An entity marked [`Replicated`] is sent to each client that has the
 //! chunk it's in: once, reliably, when it comes into the client's range
@@ -43,6 +43,8 @@ pub struct HandLight(pub [u8; 3]);
 )]
 pub enum Kind {
     Player,
+    /// An assembly of moving copies of an item's mesh.
+    Wanderer(crate::content::ItemState),
     /// A dropped item, of this item state: drawn as its icon, small and
     /// turning.
     Item(crate::content::ItemState),
@@ -50,6 +52,25 @@ pub enum Kind {
     /// icon, smaller, at the middle of the tube.
     Carried(crate::content::ItemState),
 }
+
+/// Received once on entering range. Offsets are from the feet.
+#[derive(Component, Reflect, Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[reflect(Component)]
+pub struct Rig(pub Vec<Part>);
+
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Part {
+    pub size: Vec3,
+    pub rest: Vec3,
+    pub moving: Vec3,
+    pub rotation: Quat,
+    pub turn: Quat,
+}
+
+/// Fraction of the way from the resting pose to the travelling pose.
+#[derive(Component, Reflect, Debug, Default)]
+#[reflect(Component)]
+pub struct Extension(pub f32);
 
 /// Where a replicated entity is at a moment, and which way it looks.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -61,6 +82,8 @@ pub struct Pose {
     pub crouched: bool,
     /// Lying flat, as a player swimming fast is.
     pub swimming: bool,
+    /// Extension, quantized from zero to 255.
+    pub extension: u8,
 }
 
 impl Pose {
@@ -79,6 +102,9 @@ impl Pose {
             },
             crouched: self.crouched,
             swimming: self.swimming,
+            extension: (self.extension as f64)
+                .lerp(next.extension as f64, t)
+                .round() as u8,
         }
     }
 }
@@ -100,6 +126,7 @@ mod tests {
             look: Look { yaw, pitch: 0.0 },
             crouched: false,
             swimming: false,
+            extension: 0,
         }
     }
 

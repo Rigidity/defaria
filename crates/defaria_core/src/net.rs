@@ -295,7 +295,12 @@ pub enum ServerMessage {
     LookedAt(Option<LookedAt>),
     /// A replicated entity (`replication`) came into the client's range:
     /// which (its id, for as long as it's in range), what kind, and where.
-    Spawn { id: u64, kind: Kind, pose: Pose },
+    Spawn {
+        id: u64,
+        kind: Kind,
+        pose: Pose,
+        rig: Option<crate::replication::Rig>,
+    },
     /// A replicated entity left the client's range, or went.
     Despawn(u64),
     /// The light a replicated entity's hand gives off
@@ -932,6 +937,7 @@ mod tests {
             },
             crouched: true,
             swimming: true,
+            extension: 127,
         };
         let mut inventory = Inventory::new();
         inventory.add(fixture(), ItemStack::new(stone, 12));
@@ -1035,6 +1041,7 @@ mod tests {
             ServerMessage::Spawn {
                 id: 42,
                 kind: Kind::Player,
+                rig: None,
                 pose,
             },
             ServerMessage::Snapshot {

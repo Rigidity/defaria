@@ -3,6 +3,23 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Temporary wandering entities for the fauna trial (2026-12-27)
+
+A script can start a moving body using an existing item's mesh in two
+poses. The server chooses level steps on dry, open ground, pauses and
+tracks the nearest player. Mods set the proportions and poses, distances,
+timing and what makes it linger. Clients receive the parts on entering
+range and one byte of pose in each entity snapshot (protocol 57). A
+late arrival sees the same movement without replaying a script.
+
+This lets us try one encounter without putting a population in saved
+worlds. Leaving the ground, losing the space for a step or losing all
+players ends it. There's no combat, targeting or pathfinding. If another
+creature needs different routes or senses, expose those as movement
+options or script events. Before persistent creatures, give them chunk
+ownership and a named definition to load again. If many bodies share
+poses, send the definition once instead of with every spawn.
+
 ## The profiler names areas by where systems are, in Rust (2026-12-26)
 
 **Context.** The frame profiler says what a slow frame went on in words a

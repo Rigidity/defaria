@@ -4882,6 +4882,18 @@ items, though they're kept for when it's back.
 
 The trials there are now:
 
+- `foldstone` adds one encounter to try by hand. Start a **new** world
+  with `cargo play -- --mods trial-mods`. Stand on a dry, flat patch
+  with space ahead and type `/foldstone` in chat (operators only).
+  Look five blocks ahead. Walk within three blocks, then back away
+  more than four. Try it beside exposed ore and on plain ground.
+  When it stops on its own, does it seem to be choosing a place?
+  Its route is random. It can rest longer beside an exposed mineral.
+  It never digs, attacks, blocks you or drops anything. It has no
+  automatic spawn and **isn't saved**. Try the command again after
+  reloading. See `scenarios/foldstone.txt` and
+  [wandering entities](scripting.md#wandering-entities).
+
 - `ship`: the first ship (#489): a launch pad whose controller finds the
   ship on it, checks its cabin and shows what it adds up to. Nothing launches yet.
   `/planet ship:yard` goes to a flat field with a row of sample ships, one

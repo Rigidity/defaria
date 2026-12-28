@@ -14,7 +14,7 @@ use defaria_core::{
     net::ServerMessage,
     physics::Body,
     player::{Look, Player},
-    replication::{EntityPose, HandLight, Pose, Replicated, SNAPSHOT_INTERVAL},
+    replication::{EntityPose, Extension, HandLight, Pose, Replicated, Rig, SNAPSHOT_INTERVAL},
     world::ChunkCoord,
 };
 
@@ -78,17 +78,20 @@ pub(super) fn send_entities(
         Option<&Look>,
         Option<&Player>,
         Ref<HandLight>,
+        Option<&Extension>,
     )>,
+    rigs: Query<&Rig>,
     mut connections: Query<(Entity, &mut Connection, &mut Interest)>,
 ) {
     let now = time.elapsed_secs_f64();
     let all: Vec<Shown> = entities
         .iter()
         .map(
-            |(entity, replicated, transform, body, look, player, hand)| {
+            |(entity, replicated, transform, body, look, player, hand, extension)| {
                 let feet = body.map_or(transform.translation.as_dvec3(), |body| body.position);
                 let pose = Pose {
                     feet,
+                    extension: extension.map_or(0, |e| (e.0 * 255.).round() as u8),
                     look: look.copied().unwrap_or_default(),
                     crouched: player.is_some_and(|player| player.sneaking),
                     swimming: player.is_some_and(|player| player.swimming),
@@ -125,6 +128,7 @@ pub(super) fn send_entities(
                     id: shown.id,
                     kind: shown.kind.0,
                     pose: shown.pose,
+                    rig: rigs.get(Entity::from_bits(shown.id)).ok().cloned(),
                 });
             }
             // One that's just come is told its hand's light if it has
@@ -225,6 +229,58 @@ mod tests {
             .unwrap()
             .sent
             .insert(IVec3::ZERO);
+    }
+
+    #[test]
+    fn a_late_observer_gets_the_current_pose_and_rig() {
+        use defaria_core::replication::{Kind, Part};
+        let (mut app, mut first, connection, entity) = watched([0; 3]);
+        let item = defaria_core::content::fixture()
+            .default_item("fixture:stone")
+            .unwrap();
+        let rig = Rig(vec![Part {
+            size: Vec3::ONE,
+            rest: Vec3::ZERO,
+            moving: Vec3::Y,
+            rotation: Quat::IDENTITY,
+            turn: Quat::from_rotation_y(1.),
+        }]);
+        app.world_mut().entity_mut(entity).insert((
+            Replicated(Kind::Wanderer(item)),
+            Extension(0.),
+            rig.clone(),
+        ));
+        send_the_chunk(&mut app, connection);
+        app.update();
+        first.receive();
+        app.world_mut().get_mut::<Extension>(entity).unwrap().0 = 0.5;
+        let (mut late, server) = defaria_core::net::link();
+        let connection = app
+            .world_mut()
+            .spawn((Connection::new(server), Interest::default()))
+            .id();
+        send_the_chunk(&mut app, connection);
+        app.update();
+        let pose = late
+            .receive()
+            .into_iter()
+            .find_map(|m| match m {
+                ServerMessage::Spawn {
+                    pose,
+                    rig: Some(parts),
+                    ..
+                } if parts == rig => Some(pose),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(pose.extension, 128);
+        assert_eq!(pose.feet, bevy::math::DVec3::ONE);
+        assert!(
+            first
+                .receive()
+                .into_iter()
+                .all(|m| !matches!(m, ServerMessage::Spawn { .. }))
+        );
     }
 
     /// A client is told of the light in a player's hand as the player

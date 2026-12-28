@@ -72,6 +72,7 @@ pub enum Op {
     Players,
     PlaceFeature,
     Find,
+    Wander,
     Drop,
     Destroy,
     PlaySound,
@@ -100,7 +101,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 50] = [
+    const ALL: [Op; 51] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
@@ -128,6 +129,7 @@ impl Op {
         Op::Players,
         Op::PlaceFeature,
         Op::Find,
+        Op::Wander,
         Op::Drop,
         Op::Destroy,
         Op::PlaySound,
@@ -174,6 +176,7 @@ impl Op {
                     | Op::Player
                     | Op::Players
                     | Op::PlaceFeature
+                    | Op::Wander
                     | Op::Drop
                     | Op::Destroy
                     | Op::PlaySound
@@ -196,6 +199,7 @@ impl Op {
             Op::Player => "a player's methods",
             Op::Players => "world.players",
             Op::PlaceFeature => "world.place_feature",
+            Op::Wander => "world.wander",
             Op::Drop => "world.drop",
             Op::Destroy => "block:destroy",
             Op::PlaySound => "world.play_sound",
@@ -749,6 +753,13 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
         lua.create_function(|lua, (id, pos): (String, mlua::Vector)| {
             let pos = super::block::position(lua, MultiValue::from_vec(vec![Value::Vector(pos)]))?;
             world_op(lua, current_serial(lua), Op::PlaceFeature, pos, id)
+        })?,
+    )?;
+    table.raw_set(
+        "wander",
+        lua.create_function(|lua, (at, options): (Value, Table)| {
+            let pos = super::block::place(at)?.floor().as_ivec3();
+            world_op(lua, current_serial(lua), Op::Wander, pos, options)
         })?,
     )?;
     table.raw_set(

@@ -271,6 +271,13 @@ export type Weather = {
 	rain: number,
 }
 
+export type Wanderer = {
+    item: string,
+    parts: { { size: vector, rest: vector, moving: vector, rotation: vector, turn: vector } },
+    speed: number, radius: number, shy: number, release: number, transition: number,
+    near: Matcher, chance: number, rest: number, linger: number,
+}
+
 declare world: {
 	block: ((pos: vector) -> Block?) & ((x: number, y: number, z: number) -> Block?),
 	block_def: (id: string) -> BlockDef?,
@@ -281,6 +288,7 @@ declare world: {
 	players: () -> { Player }?,
 	find: (pos: vector, radius: number, matcher: Matcher) -> { Block },
 	place_feature: (id: string, pos: vector) -> number,
+	wander: (at: vector | Block, options: Wanderer) -> boolean,
 	-- `place`: a vector, the very place, or a block, for its middle.
 	drop: (
 		id: string,

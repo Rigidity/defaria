@@ -13,6 +13,7 @@ use super::{
     player::{ScriptPlayers, new_stack},
     value::table_from_lua,
 };
+use crate::script::wander::Population;
 use crate::{
     block_edit::DropRng,
     block_entity::{BlockData, BlockEntities},
@@ -94,6 +95,7 @@ pub struct ScriptWorld<'w, 's> {
     sounds: MessageWriter<'w, SoundAt>,
     particles: MessageWriter<'w, ParticlesAt>,
     commands: Commands<'w, 's>,
+    population: Option<ResMut<'w, Population>>,
     /// The players playing: their `data`, inventories and the rest.
     pub players: ScriptPlayers<'w, 's>,
 }
@@ -164,6 +166,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             sounds,
             particles,
             commands,
+            population,
             players,
         } = self;
         WorldCall(RefCell::new(Call {
@@ -187,6 +190,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             sounds,
             particles,
             commands,
+            population: population.as_deref_mut(),
             players,
             origin,
             also: Vec::new(),
@@ -352,6 +356,7 @@ pub(super) struct Call<'a, 'w, 's> {
     sounds: &'a mut MessageWriter<'w, SoundAt>,
     particles: &'a mut MessageWriter<'w, ParticlesAt>,
     commands: &'a mut Commands<'w, 's>,
+    population: Option<&'a mut Population>,
     players: &'a mut ScriptPlayers<'w, 's>,
     pub(super) origin: Option<IVec3>,
     /// More blocks it may change, wherever they are.
@@ -383,6 +388,23 @@ impl Call<'_, '_, '_> {
             Op::PlaceFeature => {
                 let id: String = lua.unpack(args.into_iter().next().unwrap_or(Value::Nil))?;
                 return Ok(Value::Integer(self.place_feature(lua, &id, pos)? as i64));
+            }
+            Op::Wander => {
+                let options = lua.unpack_multi(args)?;
+                let population = self
+                    .population
+                    .as_deref_mut()
+                    .ok_or_else(|| mlua::Error::runtime("no wandering entities here"))?;
+                return population
+                    .spawn(
+                        self.commands,
+                        self.voxels,
+                        self.content,
+                        pos,
+                        options,
+                        self.time,
+                    )
+                    .map(Value::Boolean);
             }
             Op::Drop => return Ok(Value::Boolean(self.drop(lua, pos, args)?)),
             Op::PlaySound | Op::ShowParticles => {

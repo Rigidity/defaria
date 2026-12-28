@@ -30,6 +30,7 @@ pub mod random_tick;
 pub mod schedule;
 pub mod storage;
 pub mod using;
+mod wander;
 
 use bevy::prelude::*;
 
@@ -46,6 +47,7 @@ impl Plugin for ScriptPlugin {
         schedule::plugin(app);
         storage::plugin(app);
         api::plugin(app);
+        wander::plugin(app);
         main::plugin(app);
         fell::plugin(app);
         hit::plugin(app);

@@ -382,6 +382,7 @@ variable and using it in a later call is an error.
 | `world.material_def(id)` | What a material is: `{ id, name, tags, stats }`, `tags` a list and `stats` its stats by name (`hardness`, `weight` and its own), or nil if there's no such material. |
 | `world.find(pos, radius, matcher)` | Handles on the loaded blocks within `radius` (a whole number, at most 16) of `pos` on each axis that a matcher (as `block:is` takes one: `"defaria:water"`, `"#rock"`, a table, a list) matches, nearest first, at most 64. Searched in the engine, a step for every 64 voxels looked at (a radius of 16 is 561). |
 | `world.place_feature(id, pos)` | On the server, grows feature `id` (a tree, from `features/`) from `pos`, the voxel above the ground, as the terrain generator grows them: into air and replaceable blocks (a plant, a sapling) without fluid or a block entity only, and not where there's a block or fluid no loaded mod defines, or a block of a material none does, as ordinary edits. A tree placed so is felled and decays as one the terrain grew, if its feature [asks for it](modding.md#chopping-trees). A tree needs room for its whole trunk (no water, no ceiling in the way), or for every log of one in a shape of its own, or nothing of it is placed. Returns how many blocks it placed (0 where there's no room, or where any of it would reach land that isn't loaded, so ask again later, or if the script that shapes it fails). A hook may place 4, a step for each block, within 16 blocks of its own block on each axis (a hook with no block of its own, a main script's, a command, `on_message`, isn't bound so: what it places is its mod's say); a fifth is an error, as is a feature that would make a block with a block entity. On a client, an error, as changing the world is. |
+| `world.wander(at, options)` | On the server, starts a temporary [wandering entity](#wandering-entities) in the voxel containing a vector or block handle. Returns whether it found room. |
 | `world.drop(id, place, count?, properties?, data?)` | On the server, puts `count` (1 if left out, at most 65,536) of item `id` in the world as a dropped item, which falls and lies there until it's picked up. `place` is a vector, the very place, or a block handle, for the middle of the block (`block.pos` is its corner). An item put inside a solid block comes out on top of it, or of what's stacked on it: drop it in the open block beside it (`block:neighbour("up")`). `properties` and `data` are as [`player:give`](#players-and-items) takes them. Returns whether it did: false where the world isn't loaded, or for a `count` of 0. A hook may call this and `block:destroy` 16 times between them; a 17th is an error. On a client, an error. |
 | `world.play_sound(id, place)` | On the server, plays sound `id` (from a mod's `sounds/`) at `place`, as `world.drop` takes one, to every player within hearing of it: it fades with distance, and isn't heard past 48 blocks. A hook may call this and `world.show_particles` 16 times between them; a 17th is an error, as is a sound that doesn't exist. Players hear one of a sound in a block at once however many are played there, and at most 16 sounds a frame, the nearest. On a client, an error. |
 | `world.show_particles(id, place)` | On the server, shows a burst of the particle effect `id` (from a mod's `particles/`) at `place`, to every player near enough to have the world there: one of an effect in a block at once, and at most 16 bursts a frame, the nearest. Counts towards the same 16 a hook as `world.play_sound`. An effect that doesn't exist is an error. On a client, an error. |
@@ -389,6 +390,34 @@ variable and using it in a later call is an error.
 | `world.time()` | The world's time: `{ ticks, day, time, daylight }`. `ticks` count 20 a second of play (they stop while the game is paused, and only go forward), `day` is which day it is from 1, `time` the time of day from 0 up to 1 (0 midnight, 0.5 noon), and `daylight` how bright the sky's light is then, 0 to 1 (the luminance of the planet's sky light colour; see "Days and the sky" in `docs/modding.md`). Something that runs on sunlight goes by `daylight` as well as its sky light level, which is the same by night as by day: `light.sky / 15 * world.time().daylight`. |
 | `world.weather()` | The planet's weather now: `{ raining, rain }`, whether it's raining and how hard, from 0 to 1 (see "Weather" in `docs/modding.md`). It rains only on what's open to the sky: check the block's `light.sky` too. On a client, nil. |
 | `world.faces` | The six faces' names: `up`, `down`, `north`, `south`, `east`, `west`. |
+
+### Wandering entities
+
+`world.wander(at, options)` needs a dry air cell on a full collision
+box. It returns false without room or at the limit of 32 per planet.
+The entity walks on that level in cardinal steps, in loaded space.
+It disappears if either end of a step loses its footing, fills up or
+unloads, or the planet loses its last player. It has no inventory,
+combat, collision with players, or saved state.
+
+See `assets/trial-mods/foldstone/scripts/encounter.luau` for a complete
+call. All options are required.
+
+- `item` names the mesh to use, including its mod. Each of 1 to 12
+  `parts` is a copy. Give it five vectors. `size` scales the mesh on
+  each axis (0.001 to 1). `rest` and `moving` give its centre relative
+  to the feet in each pose (−1 to 1 block per axis). `rotation` and
+  `turn` give the corresponding orientations in degrees (±360, YXZ
+  Euler order). Fit the whole pose in one cell.
+- `speed` is blocks a second (0.01 to 8) and `radius` the distance
+  from the spawn cell (1 to 64 whole blocks). `shy` is how close any
+  player's feet must come to stop it (0 to 64 blocks). It stays still
+  until everyone is beyond `release` (at least `shy`, at most 64).
+  `transition` gives seconds between poses (0.01 to 60).
+- At each arrival it may pause with probability `chance` (0 to 1). Give a block matcher in `near`.
+  A match immediately below or on one of the four sides changes
+  the length of a pause from `rest` to `linger` seconds (both 0 to
+  600). Neither the direction nor the chance depends on a match.
 
 ### Players and items
 
