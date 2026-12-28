@@ -203,7 +203,7 @@ fn only_the_part_that_wears_says_for_how_long() {
 }
 
 /// A tool wears by one part, each comes in every material it does, and none
-/// is a block's item, which could have something in it.
+/// can place a block that could hold something.
 #[test]
 fn parts_that_would_lose_something_are_refused() {
     let tool = r#"tool: { kind: "axe", damage: 1,
@@ -241,19 +241,26 @@ fn parts_that_would_lose_something_are_refused() {
             .any(|error| error.contains("comes in no such part")),
         "{errors:#?}"
     );
-    let errors = content(
-        "body_block",
-        &[(
-            "blocks/body_block.json5",
-            r##"{ properties: { metal: { materials: "#metal" } }, model: "fixture:cube", textures: { all: "fixture:moss" } }"##,
-        )],
-    );
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.contains("can't be a block's item")),
-        "{errors:#?}"
-    );
+    // A plain block can also be a part. Anything with its own block
+    // entity could carry contents, even if the item itself has no data.
+    let body = |extra: &str| {
+        let block = format!(
+            r##"{{ properties: {{ metal: {{ materials: "#metal" }} }}, model: "fixture:cube",
+                    textures: {{ all: "fixture:moss" }}, {extra} }}"##
+        );
+        content("body_block", &[("blocks/body_block.json5", &block)])
+    };
+    let errors = body("");
+    assert!(errors.is_empty(), "{errors:#?}");
+    for extra in ["block_entity: {}", "machine: { slots: { items: 1 } }"] {
+        let errors = body(extra);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("can't place a block with a block entity")),
+            "{errors:#?}"
+        );
+    }
 }
 
 /// The base game's tools all come apart, each into parts only it takes: a

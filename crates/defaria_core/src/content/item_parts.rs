@@ -193,10 +193,9 @@ fn bake_part(
         ));
     }
     let block = content.item_states[part.first_state as usize].block;
-    if block.is_some() {
+    if block.is_some_and(|state| content.block_of(state).has_block_entity()) {
         return Err(format!(
-            "`{id}` can't be a block's item: what the block held would have no place in what \
-             it's part of"
+            "`{id}` can't place a block with a block entity: the tool couldn't keep its contents"
         ));
     }
     match (def.wears, part.unique) {
