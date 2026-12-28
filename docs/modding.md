@@ -3226,10 +3226,14 @@ given back.
 A kept input (`keep: true`) is taken with the job like any other, and
 given back to it as each recipe that keeps it finishes, so one hammer
 makes as many as there's wood for, and comes back to the player once
-the job's done. An output by chance is rolled when the request is
-queued; making missing ingredients counts only on what a recipe surely
-gives (outputs with no `chance`, at their least). Hovering a recipe
-says which inputs it keeps and each output's count and chance.
+the job's done. Making missing ingredients counts only on what a recipe
+surely gives (outputs with no `chance`, at their least). Each step rolls
+its outputs as it finishes. A step giving items to the player waits for
+room for its largest possible result, so waiting can't reveal a roll
+while the player can still cancel. The queue shows the guaranteed count
+of the first item and, on hover, the possible range for the remaining
+crafts. Hovering a recipe says which inputs it keeps and each output's
+count and chance.
 
 ### Repairing
 

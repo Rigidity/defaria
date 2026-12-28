@@ -930,6 +930,13 @@ fn describe_job(content: &Content, view: &CraftView, first: bool) -> String {
     // A repair gives nothing new: it says what it mends.
     let mut lines = vec![if view.repair {
         format!("Repairing {}", name(view.item))
+    } else if view.count < view.max_count {
+        format!(
+            "{}-{} {} to come",
+            view.count,
+            view.max_count,
+            name(view.item)
+        )
     } else {
         format!("{} {} to come", view.count, name(view.item))
     }];
@@ -1711,6 +1718,7 @@ mod tests {
             id,
             item,
             count: 1,
+            max_count: 1,
             making: item,
             ticks: 5,
             total: 10,
@@ -1727,6 +1735,11 @@ mod tests {
     #[test]
     fn the_queue_shows_its_jobs() {
         let stone = fixture().default_item("fixture:stone").unwrap();
+        let name = fixture().item_full_name(stone).unwrap();
+        assert!(
+            describe_job(fixture(), &view(0, stone, false), true)
+                .starts_with(&format!("1 {name} to come"))
+        );
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(fixture().clone())

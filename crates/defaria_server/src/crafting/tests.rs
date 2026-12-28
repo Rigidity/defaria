@@ -42,13 +42,17 @@ fn inventory(content: &Content) -> Inventory {
 /// Ticks the queue until it's empty, at most `limit` times; returns how
 /// many it took.
 fn run(queue: &mut CraftingQueue, content: &Content, inventory: &mut Inventory, limit: u32) -> u32 {
+    let mut rng = 0;
     for n in 1..=limit {
-        queue.tick(content, inventory, &mut Vec::new());
+        queue.tick(content, inventory, &mut Vec::new(), &mut rng);
         if queue.jobs.is_empty() {
             return n;
         }
     }
-    panic!("still crafting after {limit} ticks: {:?}", queue.views());
+    panic!(
+        "still crafting after {limit} ticks: {:?}",
+        queue.views(content)
+    );
 }
 
 /// A request takes everything it needs at once, makes the intermediate
@@ -60,14 +64,11 @@ fn a_request_makes_its_ingredients_then_the_item() {
     let items = items(content);
     let mut inventory = inventory(content);
     let mut queue = CraftingQueue::default();
-    assert_eq!(
-        queue.request(content, &mut inventory, PICKAXE, 1, &mut 0),
-        1
-    );
+    assert_eq!(queue.request(content, &mut inventory, PICKAXE, 1), 1);
     // A log and 3 stone are gone already.
     assert_eq!(inventory.count(items.log), 4);
     assert_eq!(inventory.count(items.stone), 7);
-    let view = &queue.views()[0];
+    let view = &queue.views(content)[0];
     assert_eq!((view.item, view.count), (items.pickaxe, 1));
     // First the planks, half a second.
     assert_eq!((view.making, view.total), (items.planks, 10));
@@ -75,7 +76,7 @@ fn a_request_makes_its_ingredients_then_the_item() {
     let mut made = Vec::new();
     let mut ticks = 0;
     while !queue.jobs.is_empty() && ticks < 100 {
-        queue.tick(content, &mut inventory, &mut made);
+        queue.tick(content, &mut inventory, &mut made, &mut 0);
         ticks += 1;
     }
     assert_eq!(ticks, 40);
@@ -94,18 +95,12 @@ fn impossible_requests_are_dropped() {
     let content = fixture();
     let mut inventory = Inventory::new();
     let mut queue = CraftingQueue::default();
-    assert_eq!(
-        queue.request(content, &mut inventory, PICKAXE, 1, &mut 0),
-        0
-    );
+    assert_eq!(queue.request(content, &mut inventory, PICKAXE, 1), 0);
     let mut inventory = self::inventory(content);
     let before = inventory.clone();
     let smelting = "fixture:smelt_sand";
-    assert_eq!(
-        queue.request(content, &mut inventory, smelting, 1, &mut 0),
-        0
-    );
-    assert_eq!(queue.request(content, &mut inventory, "nope", 1, &mut 0), 0);
+    assert_eq!(queue.request(content, &mut inventory, smelting, 1), 0);
+    assert_eq!(queue.request(content, &mut inventory, "nope", 1), 0);
     assert!(queue.jobs.is_empty());
     assert_eq!(inventory, before);
 }
@@ -119,18 +114,15 @@ fn cancelling_gives_back_what_was_taken() {
     let mut inventory = inventory(content);
     let before = inventory.clone();
     let mut queue = CraftingQueue::default();
-    assert_eq!(
-        queue.request(content, &mut inventory, PICKAXE, 3, &mut 0),
-        3
-    );
+    assert_eq!(queue.request(content, &mut inventory, PICKAXE, 3), 3);
     assert_eq!(inventory.count(items.stone), 1);
     let id = queue.jobs[0].id;
     // The planks and the first sticks are made.
     for _ in 0..20 {
-        queue.tick(content, &mut inventory, &mut Vec::new());
+        queue.tick(content, &mut inventory, &mut Vec::new(), &mut 0);
     }
     assert!(queue.cancel(content, &mut inventory, id, false));
-    assert_eq!(queue.views()[0].count, 2);
+    assert_eq!(queue.views(content)[0].count, 2);
     assert_eq!(inventory.count(items.stone), 4);
     assert!(queue.cancel(content, &mut inventory, id, true));
     assert!(queue.jobs.is_empty());
@@ -152,16 +144,125 @@ fn jobs_run_in_order() {
     let mut inventory = inventory(content);
     let mut queue = CraftingQueue::default();
     let planks = "fixture:planks[wood=fixture:oak]";
-    assert_eq!(queue.request(content, &mut inventory, planks, 2, &mut 0), 2);
-    assert_eq!(
-        queue.request(content, &mut inventory, PICKAXE, 1, &mut 0),
-        1
-    );
+    assert_eq!(queue.request(content, &mut inventory, planks, 2), 2);
+    assert_eq!(queue.request(content, &mut inventory, PICKAXE, 1), 1);
     assert_eq!(queue.jobs.len(), 2);
-    assert_eq!(queue.views()[0].item, items.planks);
+    let view = &queue.views(content)[0];
+    assert_eq!(
+        (view.item, view.count, view.max_count),
+        (items.planks, 8, 8)
+    );
     run(&mut queue, content, &mut inventory, 200);
     assert_eq!(inventory.count(items.pickaxe), 1);
     assert_eq!(inventory.count(items.log), 2);
+}
+
+/// No roll before delivery, even if the player leaves room for just the
+/// smallest output. Both the range and the bonus are for the same item.
+#[test]
+fn random_crafts_roll_once_per_finished_unit() {
+    let content = defaria_core::testing::test_content(&[(
+        "recipes/split.json5",
+        r#"{ tags: "hand", time: 0.1,
+             inputs: [{ item: "fixture:stone" }],
+             outputs: [{ item: "fixture:glass", count: [2, 3] },
+                       { item: "fixture:glass", chance: 0.5 }] }"#,
+    )]);
+    let stone = items(&content).stone;
+    let glass = content.default_item("fixture:glass").unwrap();
+    let mut inventory = Inventory::new();
+    inventory.add(&content, ItemStack::new(stone, 5));
+    let mut queue = CraftingQueue::default();
+    assert_eq!(queue.request(&content, &mut inventory, "test:split", 5), 5);
+    let view = &queue.views(&content)[0];
+    assert_eq!((view.count, view.max_count), (10, 20));
+    let id = view.id;
+    let mut rng = 3;
+    let mut made = Vec::new();
+    inventory.max_weight = Some(ItemStack::new(glass, 2).weight(&content));
+    for _ in 0..10 {
+        assert!(!queue.tick(&content, &mut inventory, &mut made, &mut rng));
+    }
+    assert!(queue.views(&content)[0].blocked);
+    assert_eq!(rng, 3);
+    assert!(made.is_empty());
+    assert_eq!(queue.refund(), [(stone, 5)]);
+    assert!(queue.cancel(&content, &mut inventory, id, false));
+    assert_eq!(inventory.count(stone), 1);
+    inventory.max_weight = None;
+    let mut expected_rng = rng;
+    let expected = content
+        .recipe("test:split")
+        .unwrap()
+        .roll_outputs(&mut expected_rng);
+    assert!(queue.tick(&content, &mut inventory, &mut made, &mut rng));
+    assert_eq!(rng, expected_rng);
+    assert_eq!(made, expected);
+    let view = &queue.views(&content)[0];
+    assert_eq!((view.count, view.max_count), (6, 12));
+    assert_eq!(queue.refund(), [(stone, 3)]);
+    assert!(queue.cancel(&content, &mut inventory, id, true));
+    assert_eq!(inventory.count(stone), 4);
+    assert_eq!(inventory.count(glass), expected[0].1);
+}
+
+/// A chance output listed first never changes the step's identity, even
+/// when another item is guaranteed.
+#[test]
+fn a_chance_output_does_not_choose_the_item_being_made() {
+    let content = defaria_core::testing::test_content(&[(
+        "recipes/split.json5",
+        r#"{ tags: "hand", time: 1,
+             inputs: [{ item: "fixture:stone" }],
+             outputs: [{ item: "fixture:knife", chance: 0.5 }, { item: "fixture:glass" }] }"#,
+    )]);
+    let knife = content.default_item("fixture:knife").unwrap();
+    let mut inventory = inventory(&content);
+    let mut queue = CraftingQueue::default();
+    assert_eq!(queue.request(&content, &mut inventory, "test:split", 2), 2);
+    let view = &queue.views(&content)[0];
+    assert_eq!((view.item, view.making), (knife, knife));
+    assert_eq!((view.count, view.max_count), (0, 2));
+}
+
+/// Cancelling after an intermediate step returns what it actually made,
+/// and the unused inputs of the requested recipe.
+#[test]
+fn an_intermediate_rolls_only_when_it_finishes() {
+    let content = defaria_core::testing::test_content(&[
+        (
+            "recipes/split.json5",
+            r#"{ tags: "hand", time: 0.1,
+                 inputs: [{ item: "fixture:stone" }],
+                 outputs: [{ item: "fixture:glass", count: [1, 2] }] }"#,
+        ),
+        (
+            "recipes/use_glass.json5",
+            r#"{ tags: "hand", time: 1,
+                 inputs: [{ item: "fixture:glass" }, { item: "fixture:stone" }],
+                 outputs: [{ item: "fixture:knife" }] }"#,
+        ),
+    ]);
+    let glass = content.default_item("fixture:glass").unwrap();
+    let stone = items(&content).stone;
+    let mut inventory = inventory(&content);
+    let mut queue = CraftingQueue::default();
+    assert_eq!(
+        queue.request(&content, &mut inventory, "test:use_glass", 1),
+        1
+    );
+    let view = &queue.views(&content)[0];
+    assert_eq!(view.making, glass);
+    let mut rng = 0;
+    let mut made = Vec::new();
+    assert!(!queue.tick(&content, &mut inventory, &mut made, &mut rng));
+    assert_eq!(rng, 0);
+    assert!(!queue.tick(&content, &mut inventory, &mut made, &mut rng));
+    assert!(made.is_empty());
+    assert_ne!(rng, 0);
+    assert!(queue.cancel(&content, &mut inventory, view.id, true));
+    assert_eq!(inventory.count(stone), 9);
+    assert_eq!(inventory.count(glass), 2, "the roll included a bonus");
 }
 
 /// The item asked for waits until it fits in the inventory.
@@ -172,16 +273,16 @@ fn the_item_waits_for_room() {
     let mut inventory = inventory(content);
     let mut queue = CraftingQueue::default();
     let planks = "fixture:planks[wood=fixture:oak]";
-    queue.request(content, &mut inventory, planks, 1, &mut 0);
+    queue.request(content, &mut inventory, planks, 1);
     // No room for anything more.
     inventory.max_weight = Some(inventory.weight(content));
     for _ in 0..30 {
-        assert!(!queue.tick(content, &mut inventory, &mut Vec::new()));
+        assert!(!queue.tick(content, &mut inventory, &mut Vec::new(), &mut 0));
     }
-    assert!(queue.views()[0].blocked);
+    assert!(queue.views(content)[0].blocked);
     inventory.max_weight = None;
     let mut made = Vec::new();
-    assert!(queue.tick(content, &mut inventory, &mut made));
+    assert!(queue.tick(content, &mut inventory, &mut made, &mut 0));
     assert!(queue.jobs.is_empty());
     assert_eq!(inventory.count(items.planks), 4);
     assert_eq!(made, [(items.planks, 4)], "what it made, as it's given");
@@ -194,7 +295,7 @@ fn a_queue_refunds_everything() {
     let mut inventory = inventory(content);
     let before = inventory.clone();
     let mut queue = CraftingQueue::default();
-    queue.request(content, &mut inventory, PICKAXE, 2, &mut 0);
+    queue.request(content, &mut inventory, PICKAXE, 2);
     let mut back = inventory.clone();
     give_back(content, &mut back, &queue.refund());
     let sorted = |inventory: &Inventory| {
@@ -216,10 +317,10 @@ fn a_full_queue_takes_no_more() {
     let mut queue = CraftingQueue::default();
     let planks = "fixture:planks[wood=fixture:oak]";
     for _ in 0..MAX_JOBS {
-        assert_eq!(queue.request(content, &mut inventory, planks, 1, &mut 0), 1);
+        assert_eq!(queue.request(content, &mut inventory, planks, 1), 1);
     }
     let before = inventory.clone();
-    assert_eq!(queue.request(content, &mut inventory, planks, 1, &mut 0), 0);
+    assert_eq!(queue.request(content, &mut inventory, planks, 1), 0);
     assert_eq!(inventory, before);
     assert_eq!(queue.jobs.len(), MAX_JOBS);
 }
@@ -233,11 +334,11 @@ fn cancelling_the_last_unit_cancels_the_job() {
     let items = items(content);
     let mut inventory = inventory(content);
     let mut queue = CraftingQueue::default();
-    queue.request(content, &mut inventory, PICKAXE, 1, &mut 0);
+    queue.request(content, &mut inventory, PICKAXE, 1);
     let id = queue.jobs[0].id;
     // The planks are made; the sticks are under way.
     for _ in 0..15 {
-        queue.tick(content, &mut inventory, &mut Vec::new());
+        queue.tick(content, &mut inventory, &mut Vec::new(), &mut 0);
     }
     assert!(queue.cancel(content, &mut inventory, id, false));
     assert!(queue.jobs.is_empty());
@@ -254,17 +355,17 @@ fn leftovers_wait_for_room_too() {
     let items = items(content);
     let mut inventory = inventory(content);
     let mut queue = CraftingQueue::default();
-    queue.request(content, &mut inventory, PICKAXE, 1, &mut 0);
+    queue.request(content, &mut inventory, PICKAXE, 1);
     // Room for the pickaxe alone.
     let pickaxe = ItemStack::new(items.pickaxe, 1).weight(content);
     inventory.max_weight = Some(inventory.weight(content) + pickaxe);
     for _ in 0..100 {
-        queue.tick(content, &mut inventory, &mut Vec::new());
+        queue.tick(content, &mut inventory, &mut Vec::new(), &mut 0);
     }
-    assert!(queue.views()[0].blocked);
+    assert!(queue.views(content)[0].blocked);
     assert_eq!(inventory.count(items.pickaxe), 0);
     inventory.max_weight = None;
-    queue.tick(content, &mut inventory, &mut Vec::new());
+    queue.tick(content, &mut inventory, &mut Vec::new(), &mut 0);
     assert!(queue.jobs.is_empty());
     assert_eq!(inventory.count(items.pickaxe), 1);
 }
@@ -278,14 +379,14 @@ fn leftovers_are_weighed_after_the_last_step() {
     let items = items(content);
     let mut inventory = inventory(content);
     let mut queue = CraftingQueue::default();
-    queue.request(content, &mut inventory, PICKAXE, 1, &mut 0);
+    queue.request(content, &mut inventory, PICKAXE, 1);
     let weight = |item, count| ItemStack::new(item, count).weight(content);
     let gives = weight(items.pickaxe, 1) + weight(items.planks, 2) + weight(items.sticks, 2);
     inventory.max_weight = Some(inventory.weight(content) + gives);
     for _ in 0..100 {
-        queue.tick(content, &mut inventory, &mut Vec::new());
+        queue.tick(content, &mut inventory, &mut Vec::new(), &mut 0);
     }
-    assert!(queue.jobs.is_empty(), "{:?}", queue.views());
+    assert!(queue.jobs.is_empty(), "{:?}", queue.views(content));
     assert_eq!(inventory.count(items.pickaxe), 1);
 }
 
@@ -300,6 +401,7 @@ fn running_the_queue_says_what_it_made() {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
         .insert_resource(content.clone())
+        .init_resource::<DropRng>()
         .init_resource::<Heard>()
         .add_message::<Crafted>()
         .add_systems(
@@ -314,7 +416,7 @@ fn running_the_queue_says_what_it_made() {
         );
     let mut inventory = inventory(content);
     let mut queue = CraftingQueue::default();
-    queue.request(content, &mut inventory, PICKAXE, 1, &mut 0);
+    queue.request(content, &mut inventory, PICKAXE, 1);
     let player = app.world_mut().spawn((inventory, queue)).id();
     for _ in 0..45 {
         app.update();
@@ -340,7 +442,7 @@ fn creative_cancels_the_queue() {
     let mut inventory = inventory(content);
     let before = inventory.clone();
     let mut queue = CraftingQueue::default();
-    queue.request(content, &mut inventory, PICKAXE, 2, &mut 0);
+    queue.request(content, &mut inventory, PICKAXE, 2);
     let player = app
         .world_mut()
         .spawn((inventory, queue, GameMode::Survival))
@@ -382,10 +484,7 @@ fn a_kept_input_comes_back_when_the_job_is_done() {
     inventory.add(&content, ItemStack::new(knife, 1));
     inventory.add(&content, ItemStack::new(items.planks, 3));
     let mut queue = CraftingQueue::default();
-    assert_eq!(
-        queue.request(&content, &mut inventory, "test:carve", 3, &mut 0),
-        3
-    );
+    assert_eq!(queue.request(&content, &mut inventory, "test:carve", 3), 3);
     // Taken while it works.
     assert_eq!(inventory.count(knife), 0);
     run(&mut queue, &content, &mut inventory, 200);
@@ -423,22 +522,15 @@ fn a_repair_mends_the_most_worn_tool() {
     let half = (most as f32 * 0.5).round() as u32;
     let mut inventory = inventory(content);
     let mut queue = CraftingQueue::default();
-    let mut rng = 1;
     // Nothing worn: nothing to do.
     inventory.add(content, ItemStack::one(items.pickaxe));
-    assert_eq!(
-        queue.request(content, &mut inventory, REPAIR, 1, &mut rng),
-        0
-    );
+    assert_eq!(queue.request(content, &mut inventory, REPAIR, 1), 0);
     inventory.add(content, worn(content, most - 1));
     inventory.add(content, worn(content, 5));
     // Asked for five: two worn pickaxes, so two.
-    assert_eq!(
-        queue.request(content, &mut inventory, REPAIR, 5, &mut rng),
-        2
-    );
+    assert_eq!(queue.request(content, &mut inventory, REPAIR, 5), 2);
     assert_eq!(inventory.count(items.stone), 8);
-    assert_eq!(queue.views()[0].item, items.pickaxe);
+    assert_eq!(queue.views(content)[0].item, items.pickaxe);
     run(&mut queue, content, &mut inventory, 100);
     // Each mends the most worn there is: the first takes the nearly broken
     // one down by half, which leaves it still the most worn, and the
@@ -456,17 +548,10 @@ fn a_repair_with_nothing_left_to_mend_gives_back_its_stone() {
     let items = items(content);
     let mut inventory = inventory(content);
     let mut queue = CraftingQueue::default();
-    let mut rng = 1;
     inventory.add(content, worn(content, 3));
     // Two requests for the one worn pickaxe: the second finds it mended.
-    assert_eq!(
-        queue.request(content, &mut inventory, REPAIR, 1, &mut rng),
-        1
-    );
-    assert_eq!(
-        queue.request(content, &mut inventory, REPAIR, 1, &mut rng),
-        1
-    );
+    assert_eq!(queue.request(content, &mut inventory, REPAIR, 1), 1);
+    assert_eq!(queue.request(content, &mut inventory, REPAIR, 1), 1);
     assert_eq!(inventory.count(items.stone), 8);
     run(&mut queue, content, &mut inventory, 100);
     assert_eq!(wears(content, &inventory), [0]);
@@ -482,14 +567,7 @@ fn unknown_recipes_arent_made() {
     let mut queue = CraftingQueue::default();
     let none = std::collections::BTreeSet::new();
     assert_eq!(
-        queue.request_known(
-            content,
-            &mut inventory,
-            PICKAXE,
-            1,
-            Known::Only(&none),
-            &mut 1
-        ),
+        queue.request_known(content, &mut inventory, PICKAXE, 1, Known::Only(&none)),
         0
     );
     assert_eq!(inventory, self::inventory(content));
@@ -500,14 +578,7 @@ fn unknown_recipes_arent_made() {
     );
     assert!(known.contains(PICKAXE));
     assert_eq!(
-        queue.request_known(
-            content,
-            &mut inventory,
-            PICKAXE,
-            1,
-            Known::Only(&known),
-            &mut 1
-        ),
+        queue.request_known(content, &mut inventory, PICKAXE, 1, Known::Only(&known)),
         1
     );
 }
@@ -528,7 +599,7 @@ fn a_chainsaw_is_mended_with_its_chains_metal() {
     inventory.add(content, ItemStack::new(iron, 3));
     inventory.add(content, ItemStack::new(copper, 5));
     let recipe = "fixture:chainsaw[body=fixture:copper,chain=fixture:iron]";
-    assert_eq!(queue.request(content, &mut inventory, recipe, 1, &mut 0), 1);
+    assert_eq!(queue.request(content, &mut inventory, recipe, 1), 1);
     assert_eq!(run(&mut queue, content, &mut inventory, 100), 60);
     assert_eq!((inventory.count(iron), inventory.count(copper)), (0, 0));
     assert_eq!(inventory.count(saw), 1);
@@ -543,9 +614,9 @@ fn a_chainsaw_is_mended_with_its_chains_metal() {
     inventory.add(content, ItemStack::new(copper, 2));
     inventory.add(content, ItemStack::new(iron, 2));
     let wrong = "fixture:repair_saw_chain[metal=fixture:copper]";
-    assert_eq!(queue.request(content, &mut inventory, wrong, 1, &mut 0), 0);
+    assert_eq!(queue.request(content, &mut inventory, wrong, 1), 0);
     let repair = "fixture:repair_saw_chain[metal=fixture:iron]";
-    assert_eq!(queue.request(content, &mut inventory, repair, 1, &mut 0), 1);
+    assert_eq!(queue.request(content, &mut inventory, repair, 1), 1);
     assert_eq!(run(&mut queue, content, &mut inventory, 100), 20);
     assert_eq!((inventory.count(iron), inventory.count(copper)), (0, 2));
     assert_eq!(inventory.latest(saw).unwrap().data.wear, 1);
@@ -578,16 +649,16 @@ fn a_batch_gives_the_by_product_with_each() {
     inventory.add(&content, ItemStack::new(ore, 5));
     let mut queue = CraftingQueue::default();
     // Asked for more than there is: as many as there are.
-    assert_eq!(queue.request(&content, &mut inventory, CRACK, 9, &mut 0), 5);
+    assert_eq!(queue.request(&content, &mut inventory, CRACK, 9), 5);
     assert_eq!(inventory.count(ore), 0);
     let mut made = Vec::new();
     for cracked in 1..=5 {
         for _ in 0..19 {
-            assert!(!queue.tick(&content, &mut inventory, &mut made));
+            assert!(!queue.tick(&content, &mut inventory, &mut made, &mut 0));
         }
         assert_eq!(inventory.count(ingot), cracked - 1);
         assert_eq!(inventory.count(rock), cracked - 1);
-        assert!(queue.tick(&content, &mut inventory, &mut made));
+        assert!(queue.tick(&content, &mut inventory, &mut made, &mut 0));
         assert_eq!(made, [(ingot, 1), (rock, 1)]);
         assert_eq!(inventory.count(ingot), cracked);
         assert_eq!(inventory.count(rock), cracked);
@@ -605,20 +676,20 @@ fn an_item_waits_for_room_for_its_by_product() {
     let mut inventory = Inventory::new();
     inventory.add(&content, ItemStack::new(ore, 2));
     let mut queue = CraftingQueue::default();
-    assert_eq!(queue.request(&content, &mut inventory, CRACK, 2, &mut 0), 2);
+    assert_eq!(queue.request(&content, &mut inventory, CRACK, 2), 2);
     let both = weight(ingot) + weight(rock);
     inventory.max_weight = Some(both - 0.1);
     for _ in 0..60 {
-        assert!(!queue.tick(&content, &mut inventory, &mut Vec::new()));
+        assert!(!queue.tick(&content, &mut inventory, &mut Vec::new(), &mut 0));
     }
-    assert!(queue.views()[0].blocked);
+    assert!(queue.views(&content)[0].blocked);
     assert_eq!((inventory.count(ingot), inventory.count(rock)), (0, 0));
     // Room for the first ore's exactly; the second's then waits.
     inventory.max_weight = Some(both);
     for _ in 0..60 {
-        queue.tick(&content, &mut inventory, &mut Vec::new());
+        queue.tick(&content, &mut inventory, &mut Vec::new(), &mut 0);
     }
-    assert!(queue.views()[0].blocked);
+    assert!(queue.views(&content)[0].blocked);
     assert_eq!((inventory.count(ingot), inventory.count(rock)), (1, 1));
     // Cancelled while it waits, it's still ore.
     let id = queue.jobs[0].id;
@@ -637,10 +708,10 @@ fn cancelling_gives_no_by_product() {
     let mut queue = CraftingQueue::default();
     let mut left = 5;
     for all in [false, true] {
-        queue.request(&content, &mut inventory, CRACK, left, &mut 0);
+        queue.request(&content, &mut inventory, CRACK, left);
         // One done, and the next almost.
         for _ in 0..39 {
-            queue.tick(&content, &mut inventory, &mut Vec::new());
+            queue.tick(&content, &mut inventory, &mut Vec::new(), &mut 0);
         }
         left -= 1;
         let id = queue.jobs[0].id;
