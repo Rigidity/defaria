@@ -22,6 +22,7 @@ use super::{
     list::{EntryClicks, ItemList, ListSource, ListSystems, Owner, item_list},
     screen::{WeightBar, WeightLabel, heading, rule},
     search::SearchBox,
+    tool_parts::PartsButton,
     trash::{ask_to_trash, trash_button},
 };
 use crate::{
@@ -30,7 +31,10 @@ use crate::{
     session::GameState,
     settings::PlayerSettings,
     ui::format::format_weight,
-    ui::{Bar, ItemIcon, Prominent, UiTheme, UiWidgetSystems, button, line_bar, text_field},
+    ui::{
+        Bar, ItemIcon, Prominent, UiTheme, UiWidgetSystems, button, button_node, line_bar,
+        text_field,
+    },
 };
 use defaria_core::{
     content::Content,
@@ -271,6 +275,13 @@ fn picked_words(about: &mut ChildSpawnerCommands, theme: &UiTheme) {
             TextColor(theme.text_dim),
         ));
     });
+    // For a tool or a part of one, where its parts can be shown.
+    about
+        .spawn((PartsButton, button(theme, "Parts")))
+        .insert(Node {
+            display: Display::None,
+            ..button_node(theme)
+        });
 }
 
 fn picked_buttons(row: &mut ChildSpawnerCommands, theme: &UiTheme, does: ItemUse) {

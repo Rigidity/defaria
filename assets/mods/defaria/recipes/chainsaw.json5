@@ -1,12 +1,12 @@
-// A chainsaw, by hand: 3 ingots of its chain's metal and 5 of its body's, for
-// each pair of metals.
+// A chainsaw, by hand: a saw chain in a chainsaw body, for each pair of metals.
+// What it's missing of the two is made first.
 {
   tags: ["hand"],
   materials: { chain: "#metal", body: "#metal" },
   inputs: [
-    { item: "ingot", when: { metal: "{chain}" }, count: 3 },
-    { item: "ingot", when: { metal: "{body}" }, count: 5 },
+    { item: "saw_chain", when: { metal: "{chain}" } },
+    { item: "chainsaw_body", when: { metal: "{body}" } },
   ],
   outputs: [{ item: "chainsaw", properties: { chain: "{chain}", body: "{body}" } }],
-  time: 3,
+  time: 1,
 }

@@ -1,0 +1,9 @@
+// The rest of a chainsaw, which doesn't wear.
+{
+  name: "{metal} Chainsaw Body",
+  properties: { metal: { materials: "#metal", default: "iron" } },
+  texture: { texture: "ingot", materials: { metal: "{metal}" } },
+  hardness: { materials: { metal: 1 } },
+  weight: { base: 0.7, materials: { metal: 1 } },
+  category: "materials",
+}

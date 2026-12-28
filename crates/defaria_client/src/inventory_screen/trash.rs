@@ -77,9 +77,9 @@ pub struct TrashPrompt {
 #[reflect(Component)]
 pub struct TrashCount(pub u32);
 
-/// Over the whole inventory once the panel has closed, unseen, for as long
-/// as a second click may follow the first, or one meant for the panel
-/// still be on its way.
+/// Over the whole inventory, unseen, once the panel has closed or a tool's
+/// parts were changed (`tool_parts`), for as long as a second click may
+/// follow the first, or one meant for what was there still be on its way.
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component)]
 pub struct SecondClick(Timer);
@@ -299,6 +299,12 @@ fn keep(
 /// one, do nothing.
 fn close(commands: &mut Commands, prompt: Entity, screen: &ChildOf) {
     commands.entity(prompt).try_despawn();
+    ignore_second_click(commands, screen.parent());
+}
+
+/// Has a second click on the inventory `screen`, or one still on its way, do
+/// nothing: what it was meant for has changed under it.
+pub(super) fn ignore_second_click(commands: &mut Commands, screen: Entity) {
     let over = Node {
         position_type: PositionType::Absolute,
         width: percent(100),
@@ -311,7 +317,7 @@ fn close(commands: &mut Commands, prompt: Entity, screen: &ChildOf) {
     // The screen may have closed too: a player who dies has nothing left,
     // and gets the death screen.
     commands
-        .entity(screen.parent())
+        .entity(screen)
         .queue_silenced(|mut screen: EntityWorldMut| {
             screen.with_child(guard);
         });

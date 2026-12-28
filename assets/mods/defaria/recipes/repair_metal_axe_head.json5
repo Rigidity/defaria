@@ -1,0 +1,9 @@
+// A worn metal axe head, loose or on a tool, mended by hand with an ingot of its metal:
+// as good as new, for less than a new one takes.
+{
+  tags: ["hand"],
+  materials: { metal: "#metal" },
+  inputs: [{ item: "ingot", when: { metal: "{metal}" } }],
+  repair: { item: "axe_head", when: { material: "{metal}" }, share: 1 },
+  time: 1,
+}

@@ -2621,6 +2621,59 @@ nothing in creative. Scripts read it as `hit.heat` and change it with
 A worn tool is mended by a hand recipe with `repair` (see
 [Repairing](#repairing)).
 
+#### Tools made of parts
+
+A tool with `parts` comes apart into other items, and players change its
+parts for others in their inventory, anywhere and for nothing:
+
+```json5
+// items/drill.json5
+properties: {
+  bit: { materials: "#metal" },
+  body: { materials: "#metal" },
+},
+parts: {
+  bit: { item: "drill_bit", wears: true },
+  body: { item: "drill_body" },
+},
+
+// items/drill_bit.json5
+{
+  name: "{metal} Drill Bit",
+  properties: { metal: { materials: "#metal" } },
+  unique: true,
+  weight: { base: 0.3, materials: { metal: 1 } },
+  // ...
+}
+```
+
+- **Each key** is a property of the tool's, and every property it has needs
+  one: a drill whose `bit` is iron has the iron `drill_bit`. The tool's name,
+  picture and numbers come from its properties as any item's do, so another
+  part changes them all.
+- **`item`** is what the part is on its own: an item of one property,
+  which has at least the values the tool's takes. Several
+  tools can take the same part. It can't be a tool or a block's item, or
+  have `data`, a `fluid_container` or anything else that differs from copy
+  to copy, but for its wear; one a script has given `data` isn't fitted, as
+  that would be lost. Players see the part called by the tool's property's
+  `name`.
+- **`wears`** marks the part that wears out, one for each tool. Its wear is
+  the tool's: it stays with it when it's taken off, and comes along when it's
+  fitted. So its item is `unique`, and the tool's `tool.durability` has to be
+  the same whatever its other parts are. The part shows how much is left of
+  it as the tool does, and a broken one is broken on any tool.
+- A tool with `parts` has no `weight`: it weighs what they do together.
+- It stays the same copy whatever's fitted to it, with its place in the
+  hotbar and its `data`. One with `data` of its own can't be taken apart, as
+  that would have nowhere to go, and a tool that's [hot](#tools-that-heat-up)
+  can't be changed until it's cold.
+
+Players do it with the **Parts** button by an item they've picked. Making a
+tool from new parts is a recipe like any other (`inputs: [{ item:
+"drill_bit", … }, { item: "drill_body", … }]`), which makes the parts that
+are missing first; recipes never take a worn part.
+
 `fluid_container` makes it hold some of one fluid, up to `capacity`
 blocks of it (a bucket holds 1). Right click with it in hand:
 
@@ -3123,15 +3176,18 @@ when it's done the most worn copy the player carries of the tools
 `repair` matches gets `share` of its durability back (over 0, at most 1,
 the default, as good as new). `item`, `when` and `materials` match tools
 as an item input's do, `{name}` filled in by the recipe's `materials`;
-each tool must have a [`durability`](#items).
+each tool must have a [`durability`](#items). For a [tool made of
+parts](#tools-made-of-parts), name the part that wears: it's mended on its
+own and on every tool that has it.
 
 ```json5
-// recipes/repair_rock_pickaxe.json5: half back for a block of its rock.
+// recipes/repair_rock_pickaxe_head.json5: half back for a loose stone of
+// its rock.
 {
   tags: ["hand"],
   materials: { rock: "#rock" },
-  inputs: [{ item: "stone", when: { rock: "{rock}" } }],
-  repair: { item: "pickaxe", when: { head: "{rock}" }, share: 0.5 },
+  inputs: [{ item: "loose_stone", when: { rock: "{rock}" } }],
+  repair: { item: "pickaxe_head", when: { material: "{rock}" }, share: 0.5 },
   time: 1,
 }
 ```

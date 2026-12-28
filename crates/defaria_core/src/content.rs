@@ -35,6 +35,7 @@ mod drops;
 mod feature;
 pub mod hazard;
 mod heat;
+pub mod item_parts;
 mod kind;
 pub use kind::{DefKind, manifest_schema};
 mod climate;
@@ -1139,6 +1140,11 @@ pub struct Item {
     pub food: Option<Food>,
     /// What it is as a tool, if it's one.
     pub tool: Option<Tool>,
+    /// The parts it's made of, if it's a tool that comes apart.
+    pub parts: Vec<item_parts::ItemPart>,
+    /// Whether it's the part of a tool that wears out: it has the tool's
+    /// durability.
+    pub wears: bool,
     /// What it sounds like, where every item doesn't sound the same.
     pub sounds: ItemSounds,
     /// Groups it's in: its file's `tags`, and for a block's item its
@@ -1659,9 +1665,7 @@ impl Content {
             damage: stats.get(TOOL_DAMAGE).copied().unwrap_or(0.0),
             interval: (tool.interval).unwrap_or(self.player_rules().hand.interval),
             level: stats.get(TOOL_LEVEL).copied().unwrap_or(0.0),
-            durability: stats
-                .get(TOOL_DURABILITY)
-                .map(|&uses| wear_units(uses).max(1)),
+            durability: self.durability(item),
             wear: wear_units(tool.wear),
             steady: tool.steady,
             heat: tool.heat.as_ref().map(|heat| HeatStats {
@@ -1672,6 +1676,20 @@ impl Content {
                 vent: heat.vent,
             }),
         })
+    }
+
+    /// How much wear `item` takes before it breaks, if it wears: a tool
+    /// with a durability, or the part one wears out by
+    /// ([`Item::wears`]).
+    pub fn durability(&self, item: ItemState) -> Option<u32> {
+        let uses = self.item_state(item)?.stats.get(TOOL_DURABILITY)?;
+        let own = self.item_of(item)?;
+        (own.tool.is_some() || own.wears).then(|| crate::durability::wear_units(*uses).max(1))
+    }
+
+    /// Whether `item` wears ([`Content::durability`]).
+    pub fn item_wears(&self, item: ItemState) -> bool {
+        self.durability(item).is_some()
     }
 
     /// How `item` looks as it heats up, if it's a tool that does.
@@ -2414,19 +2432,29 @@ mod tests {
             };
             let stones = common("defaria:loose_stone");
             assert_eq!(common("defaria:loose_stick"), stones, "biome {i}");
-            for recipe in ["rock_pickaxe", "rock_axe", "rock_shovel"] {
-                let id = format!("defaria:{recipe}[");
-                let makes = (content.recipes_of(&["hand".to_owned()]))
+            // What recipes whose ids start with `defaria:{of}[` make by hand
+            // of what's in `have`.
+            let made = |have: &[ItemState], of: &str| -> Vec<ItemState> {
+                let id = format!("defaria:{of}[");
+                (content.recipes_of(&["hand".to_owned()]))
                     .filter(|recipe| recipe.id.starts_with(&id))
-                    .any(|recipe| {
+                    .filter(|recipe| {
                         recipe.inputs.iter().all(|input| match input {
                             RecipeInput::Item { items, .. } => {
                                 items.iter().any(|item| have.contains(item))
                             }
                             _ => false,
                         })
-                    });
-                assert!(makes, "no {recipe} from the ground of biome {i}");
+                    })
+                    .flat_map(|recipe| recipe.item_outputs().map(|output| output.item))
+                    .collect()
+            };
+            for tool in ["pickaxe", "axe", "shovel"] {
+                let heads = made(&have, &format!("rock_{tool}_head"));
+                assert!(made(&have, tool).is_empty(), "it takes a head");
+                let with_heads = [have.clone(), heads].concat();
+                let makes = !made(&with_heads, tool).is_empty();
+                assert!(makes, "no rock {tool} from the ground of biome {i}");
             }
         }
     }

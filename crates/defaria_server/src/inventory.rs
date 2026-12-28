@@ -34,7 +34,7 @@ impl Plugin for InventoryPlugin {
 /// what has something packed in it is a thing of its own, by its number.
 #[derive(Component, Reflect, Default)]
 #[reflect(Component)]
-struct PreviouslyCarried {
+pub(crate) struct PreviouslyCarried {
     kinds: HashSet<ItemState>,
     loaded: HashSet<u64>,
 }
@@ -49,6 +49,12 @@ impl PreviouslyCarried {
             };
         }
         carried
+    }
+
+    /// `item` isn't something they've come by, so it takes no hotbar slot:
+    /// it was part of what they had.
+    pub(crate) fn had(&mut self, item: ItemState) {
+        self.kinds.insert(item);
     }
 }
 
@@ -80,7 +86,11 @@ fn fill_hotbar(
         Or<(Changed<Inventory>, Changed<Hotbar>)>,
     >,
 ) {
-    for (inventory, mode, mut carried, mut hotbar) in &mut players {
+    for (inventory, mode, mut carried, mut on_bar) in &mut players {
+        // First, so a tool that's become another item (given another head)
+        // is known to be on the bar.
+        let mut hotbar = on_bar.clone();
+        hotbar.follow(inventory);
         if !mode.is_creative() {
             for stack in inventory.entries() {
                 if let Some(copy) = loaded(stack) {
@@ -115,9 +125,8 @@ fn fill_hotbar(
         }
         // Even gains in creative or with a full bar aren't new later.
         *carried = PreviouslyCarried::of(inventory);
-        let mut followed = hotbar.clone();
-        followed.follow(inventory);
-        hotbar.set_if_neq(followed);
+        hotbar.follow(inventory);
+        on_bar.set_if_neq(hotbar);
     }
 }
 
@@ -125,6 +134,96 @@ fn fill_hotbar(
 mod tests {
     use super::*;
     use defaria_core::{content::fixture, testing::crate_of};
+
+    /// A tool whose item changes, as with another head, stays on its slot
+    /// and takes no other.
+    #[test]
+    fn a_changed_tool_keeps_to_its_slot() {
+        let content = fixture();
+        let saw = content.item("fixture:chainsaw").unwrap();
+        let [iron, copper] = ["fixture:iron", "fixture:copper"]
+            .map(|metal| saw.state(&[("chain", metal), ("body", metal)]).unwrap());
+        let mut app = App::new();
+        app.add_observer(start_tracking)
+            .add_systems(Last, fill_hotbar);
+        let mut inventory = Inventory::new();
+        inventory.add(content, ItemStack::one(iron));
+        let copy = inventory.entries()[0].data.copy;
+        let mut hotbar = Hotbar::default();
+        hotbar.bind(3, &inventory.entries()[0]);
+        let player = (app.world_mut())
+            .spawn((Player::default(), inventory, GameMode::Survival, hotbar))
+            .id();
+        app.update();
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        inventory.copy_mut(copy.unwrap()).unwrap().item = copper;
+        app.update();
+        let hotbar = app.world().get::<Hotbar>(player).unwrap();
+        let mut only = [None; HOTBAR_SLOTS];
+        only[3] = Some(copper);
+        assert_eq!((hotbar.0, hotbar.copy(3)), (only, copy));
+    }
+
+    /// Changing the parts of a tool that's off the hotbar leaves it off, with
+    /// what came off; one put together goes on it.
+    #[test]
+    fn only_a_new_tool_goes_on_the_hotbar() {
+        use crate::{server::Connection, tool_parts::ToolPartsPlugin};
+        use defaria_core::{net::ClientMessage, tool_parts::PartsChange};
+        let content = fixture();
+        let item =
+            |id: &str, values: &[(&str, &str)]| content.item(id).unwrap().state(values).unwrap();
+        let iron = [("metal", "fixture:iron")];
+        let saw = item("fixture:chainsaw", &[("chain", "fixture:copper")]);
+        let iron_saw = item("fixture:chainsaw", &[("chain", "fixture:iron")]);
+        let mut inventory = Inventory::new();
+        inventory.add(content, ItemStack::one(saw));
+        inventory.add(content, ItemStack::one(item("fixture:saw_chain", &iron)));
+        let tool = inventory.entries()[0].data.copy.unwrap();
+        let with = inventory.entries()[1].clone();
+        let mut app = App::new();
+        app.insert_resource(content.clone())
+            .add_plugins(ToolPartsPlugin)
+            .add_observer(start_tracking)
+            .add_systems(Last, fill_hotbar);
+        let (_, server) = defaria_core::net::link();
+        let player = (Player::default(), GameMode::Survival, Hotbar::default());
+        let player = (app.world_mut())
+            .spawn((player, inventory, Connection::new(server)))
+            .id();
+        app.update();
+        let mut ask = |change: PartsChange| {
+            let mut connection = app.world_mut().get_mut::<Connection>(player).unwrap();
+            connection.set_inbox(vec![ClientMessage::ChangeParts(change)]);
+            app.update();
+            let mut connection = app.world_mut().get_mut::<Connection>(player).unwrap();
+            connection.set_inbox(Vec::new());
+            let inventory = app.world().get::<Inventory>(player).unwrap().clone();
+            let bar = app.world().get::<Hotbar>(player).unwrap().0;
+            let bar: Vec<ItemState> = bar.into_iter().flatten().collect();
+            (inventory, bar)
+        };
+        let swap = PartsChange::Swap {
+            tool,
+            part: 1,
+            with,
+        };
+        let (after, bar) = ask(swap);
+        assert_eq!(after.copy(tool).unwrap().item, iron_saw);
+        assert_eq!(bar, []);
+        let (parts, bar) = ask(PartsChange::TakeApart { tool });
+        assert_eq!((parts.entries().len(), bar), (3, vec![]));
+        let part = |id: &str, metal: &str| {
+            let part = item(id, &[("metal", metal)]);
+            parts.latest(part).unwrap().clone()
+        };
+        let parts = vec![
+            part("fixture:chainsaw_body", "fixture:iron"),
+            part("fixture:saw_chain", "fixture:iron"),
+        ];
+        let (_, bar) = ask(PartsChange::Assemble { item: saw, parts });
+        assert_eq!(bar, [iron_saw]);
+    }
 
     /// A crate with things in it goes on the slot plain ones ran out of,
     /// or else a free one, apart from them; and one the player takes off

@@ -46,6 +46,7 @@ pub struct RecipeDetailsPlugin;
 impl Plugin for RecipeDetailsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PickedRecipe>()
+            .init_resource::<LastWorn>()
             .register_type::<RecipeDetails>()
             .register_type::<MakeButton>()
             .register_type::<WayButton>()
@@ -78,6 +79,33 @@ const ROW_ICON: f32 = 24.0;
 /// The hand recipe the player picked, by its id.
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
 pub struct PickedRecipe(pub Option<String>);
+
+/// The copy the details last showed a repair of while it was worn, by its
+/// number (`ItemData::copy`), and the repair's id. Once it's mended they
+/// still show it, rather than another the repair covers that never was worn.
+#[derive(Resource, Debug, Clone, Default)]
+struct LastWorn(Option<(String, u64)>);
+
+impl LastWorn {
+    /// What to show `recipe` as: what it makes, or what it mends or, with
+    /// nothing worn left, last did, while the player has it.
+    fn shown(
+        &mut self,
+        content: &Content,
+        inventory: &Inventory,
+        recipe: &Recipe,
+    ) -> Option<ItemState> {
+        if let Some(worn) = crafting::most_worn(content, inventory, recipe) {
+            self.0 = worn.data.copy.map(|copy| (recipe.id.clone(), copy));
+            return Some(worn.item);
+        }
+        let last = self.0.as_ref().filter(|(id, _)| *id == recipe.id);
+        last.and_then(|&(_, copy)| Some(inventory.copy(copy)?.item))
+            // (Its head may have been changed since.)
+            .filter(|item| (recipe.repair.iter()).any(|repair| repair.items.contains(item)))
+            .or_else(|| crafting::shown_item(content, inventory, recipe))
+    }
+}
 
 /// The details' node.
 #[derive(Component, Reflect, Debug, Clone, Copy)]
@@ -254,17 +282,25 @@ struct Details {
     most: u32,
     unique: bool,
     repair: bool,
+    /// Whether it's a repair with nothing worn left to mend.
+    mended: bool,
 }
 
 impl Details {
-    fn of(content: &Content, inventory: &Inventory, recipe: &Recipe, known: Known) -> Self {
+    /// Those of `recipe`, shown as `icon`.
+    fn of(
+        content: &Content,
+        inventory: &Inventory,
+        recipe: &Recipe,
+        icon: Option<ItemState>,
+        known: Known,
+    ) -> Self {
         let have = craftable_items(inventory);
         let most = most(content, inventory, &have, recipe, known);
-        let icon = crafting::shown_item(content, inventory, recipe);
         let info = icon.and_then(|item| content.item_state(item));
         Self {
             icon,
-            makes: made_text(content, inventory, recipe),
+            makes: made_text(content, recipe, icon),
             about: info.and_then(|info| info.description.clone()),
             time: seconds(recipe.ticks),
             weight: weight_text(content, recipe, icon),
@@ -272,14 +308,14 @@ impl Details {
             most,
             unique: unique_output(content, recipe),
             repair: recipe.repair.is_some(),
+            mended: recipe.repair.is_some()
+                && crafting::repairs_left(content, inventory, recipe) == 0,
         }
     }
 
     fn can_make(&self) -> String {
         match self.most {
-            0 if self.repair && self.needs.iter().all(Needed::enough) => {
-                "nothing to repair".to_owned()
-            }
+            0 if self.mended => "nothing left to mend".to_owned(),
             0 => "can't make it yet".to_owned(),
             most if most >= MAX_REQUEST => format!("enough for {MAX_REQUEST}+"),
             most => format!("enough for {most}"),
@@ -501,8 +537,9 @@ fn needed_row(theme: &UiTheme, needed: &Needed) -> impl Bundle {
 }
 
 /// A new world's recipes are its own.
-fn forget_pick(mut picked: ResMut<PickedRecipe>) {
+fn forget_pick(mut picked: ResMut<PickedRecipe>, mut last_worn: ResMut<LastWorn>) {
     picked.set_if_neq(PickedRecipe::default());
+    *last_worn = default();
 }
 
 /// Keeps the details in step with the pick, what the player carries and
@@ -514,6 +551,7 @@ fn show_details(
     content: Res<Content>,
     known: Res<KnownByServer>,
     picked: Res<PickedRecipe>,
+    mut last_worn: ResMut<LastWorn>,
     player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
     mut bodies: Query<(Entity, &mut DetailsBody)>,
     mut rows: Query<&mut Visibility, With<MakeRow>>,
@@ -533,7 +571,10 @@ fn show_details(
     let details = (picked.0.as_ref())
         .filter(|id| known.known().allows(id))
         .and_then(|id| content.recipe(id))
-        .map(|recipe| Details::of(&content, &inventory, recipe, known.known()));
+        .map(|recipe| {
+            let icon = last_worn.shown(&content, &inventory, recipe);
+            Details::of(&content, &inventory, recipe, icon, known.known())
+        });
     for (entity, mut shown) in &mut bodies {
         if shown.0.as_ref() == Some(&details) {
             continue;
@@ -773,7 +814,8 @@ mod tests {
     fn pickaxe(inventory: &Inventory) -> Details {
         let content = fixture();
         let recipe = content.recipe(PICKAXE).unwrap();
-        Details::of(content, inventory, recipe, Known::All)
+        let icon = crafting::shown_item(content, inventory, recipe);
+        Details::of(content, inventory, recipe, icon, Known::All)
     }
 
     /// Each thing a recipe takes says whether there's enough, whether the
@@ -806,6 +848,71 @@ mod tests {
         assert_eq!(cant.can_make(), "can't make it yet");
     }
 
+    /// Once the last worn thing a repair mends is whole, it says so of that
+    /// one, not of another it covers that never was worn, though it's the
+    /// first they carry; also when the screen's opened again. Without it,
+    /// it's one they do carry.
+    #[test]
+    fn a_repair_done_says_theres_nothing_left() {
+        let content = fixture();
+        let pickaxe = content.item("fixture:pickaxe").unwrap();
+        let of = |wood, wear| {
+            let state = [("head", "fixture:stone"), ("handle", wood)];
+            let mut stack = ItemStack::one(pickaxe.state(&state).unwrap());
+            stack.data.wear = wear;
+            stack
+        };
+        let (oak, birch) = ("fixture:oak", "fixture:birch");
+        let mut inventory = Inventory::new();
+        inventory.add(content, of(oak, 0));
+        inventory.add(content, of(birch, 9));
+        let copy = inventory.entries()[1].data.copy.unwrap();
+        let id = "fixture:repair_pickaxe[rock=fixture:stone]";
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(content.clone())
+            .insert_resource(PickedRecipe(Some(id.into())))
+            .init_resource::<UiTheme>()
+            .init_resource::<KnownByServer>()
+            .init_resource::<LastWorn>()
+            .add_systems(Update, show_details);
+        let player = app.world_mut().spawn((LocalPlayer, inventory)).id();
+        let theme = UiTheme::default();
+        let open = |app: &mut App| {
+            let mut commands = app.world_mut().commands();
+            let mut screen = commands.spawn(Node::default());
+            screen.with_children(|panel| recipe_details(panel, &theme));
+            screen.id()
+        };
+        let says = |app: &mut App, wood: &str, can: &str| {
+            app.update();
+            let world = app.world_mut();
+            let mut texts = world.query::<&Text>();
+            let said: Vec<&str> = texts.iter(world).map(|text| text.0.as_str()).collect();
+            let mends = format!("Repairs Stone Pickaxe (Handle: {wood}) by 50%");
+            for words in [mends.as_str(), can] {
+                assert!(said.contains(&words), "{words}: {said:?}");
+            }
+        };
+        let screen = open(&mut app);
+        says(&mut app, "Birch", "can't make it yet");
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        inventory.copy_mut(copy).unwrap().data.wear = 0;
+        let first = crafting::shown_item(content, &inventory, content.recipe(id).unwrap());
+        assert_eq!(first, Some(of(oak, 0).item));
+        says(&mut app, "Birch", "nothing left to mend");
+        app.world_mut().despawn(screen);
+        open(&mut app);
+        says(&mut app, "Birch", "nothing left to mend");
+
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        assert!(inventory.remove_copy(copy));
+        says(&mut app, "Oak", "nothing left to mend");
+        app.world_mut().run_system_cached(forget_pick).unwrap();
+        assert!(app.world().resource::<LastWorn>().0.is_none());
+    }
+
     /// A recipe that gives something else besides says what it all weighs,
     /// and any other what one of its item does.
     #[test]
@@ -828,7 +935,8 @@ mod tests {
         };
         let shown = |id: &str| {
             let recipe = content.recipe(id).unwrap();
-            Details::of(&content, &Inventory::new(), recipe, Known::All).weight
+            let icon = recipe.item_outputs().next().map(|output| output.item);
+            Details::of(&content, &Inventory::new(), recipe, icon, Known::All).weight
         };
         let (glass, stone) = (weight("fixture:glass"), weight("fixture:stone"));
         let all = format_weight(glass + 2.0 * stone);
@@ -951,6 +1059,7 @@ mod tests {
             .insert_resource(fixture().clone())
             .init_resource::<UiTheme>()
             .init_resource::<KnownByServer>()
+            .init_resource::<LastWorn>()
             .init_resource::<PickedRecipe>()
             .add_systems(Update, show_details);
         app.world_mut().spawn((LocalPlayer, carrying(3, 7)));

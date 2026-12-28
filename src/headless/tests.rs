@@ -50,6 +50,7 @@ mod sound;
 mod spawn;
 mod stats;
 mod support;
+mod tool_parts;
 mod ui;
 mod wrench;
 

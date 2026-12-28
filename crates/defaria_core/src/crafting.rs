@@ -225,15 +225,19 @@ pub fn repairs_left(content: &Content, inventory: &Inventory, recipe: &Recipe) -
 }
 
 /// What a recipe is shown and queued as: its first item output, or for a
-/// repair the tool it mends (the most worn copy in `inventory`, or the
-/// first it could mend).
+/// repair the tool it mends (the most worn copy in `inventory`, or with none
+/// worn any there, or the first it could mend).
 pub fn shown_item(content: &Content, inventory: &Inventory, recipe: &Recipe) -> Option<ItemState> {
     if let Some(output) = recipe.item_outputs().next() {
         return Some(output.item);
     }
     let repair = recipe.repair.as_ref()?;
     let worn = most_worn(content, inventory, recipe).map(|stack| stack.item);
-    worn.or_else(|| repair.items.first().copied())
+    worn.or_else(|| {
+        let mut carried = inventory.entries().iter().map(|stack| stack.item);
+        carried.find(|item| repair.items.contains(item))
+    })
+    .or_else(|| repair.items.first().copied())
 }
 
 /// The copy a repair recipe would mend now: the most worn in `inventory`

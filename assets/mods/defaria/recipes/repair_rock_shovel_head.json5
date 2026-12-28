@@ -1,0 +1,9 @@
+// A worn rock shovel head, loose or on a tool, mended by hand with a loose stone of its rock:
+// as good as new, for less than a new one takes.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "loose_stone", when: { rock: "{rock}" } }],
+  repair: { item: "shovel_head", when: { material: "{rock}" }, share: 1 },
+  time: 1,
+}

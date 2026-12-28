@@ -98,6 +98,9 @@ fn block_item(
         )?,
     };
     if let Some(file) = file {
+        if !file.def.parts.is_empty() {
+            return Err("a block's item can't have `parts`; they're a tool's".into());
+        }
         if !file.def.properties.is_empty() {
             return Err("a block's item has the block's properties; it can't add its own".into());
         }
@@ -629,6 +632,9 @@ fn push_item(
         tool,
         sounds,
         tags,
+        // Filled once every item is in (`item_parts`).
+        parts: Vec::new(),
+        wears: false,
         // Filled once recipes are baked (`teaches`).
         teaches: Vec::new(),
     });

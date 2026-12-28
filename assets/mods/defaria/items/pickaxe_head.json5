@@ -1,0 +1,12 @@
+// The working part of a pickaxe, which wears out: its wear is the pickaxe's.
+{
+  name: "{material} Pickaxe Head",
+  properties: { material: { materials: ["#wood", "#rock", "#metal"], default: "stone" } },
+  texture: { texture: "pickaxe_head", materials: { material: "{material}" } },
+  description: "For a pickaxe. It does the work, and wears out.",
+  // Each wears on its own.
+  unique: true,
+  hardness: { materials: { material: 1 } },
+  weight: { base: 0.45, materials: { material: 1 } },
+  category: "tools",
+}

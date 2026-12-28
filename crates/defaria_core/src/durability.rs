@@ -72,7 +72,7 @@ impl Durability {
 
 /// How much wear `item` takes before it breaks, if it wears.
 pub fn most(content: &Content, item: ItemState) -> Option<u32> {
-    content.tool(item)?.durability
+    content.durability(item)
 }
 
 /// How much of `stack` is left, if it's a tool that wears.

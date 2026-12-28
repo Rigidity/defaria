@@ -1,12 +1,12 @@
-// A drill, by hand: 3 ingots of its bit's metal and 5 of its body's, for
-// each pair of metals.
+// A drill, by hand: a drill bit in a drill body, for each pair of metals.
+// What it's missing of the two is made first.
 {
   tags: ["hand"],
   materials: { bit: "#metal", body: "#metal" },
   inputs: [
-    { item: "ingot", when: { metal: "{bit}" }, count: 3 },
-    { item: "ingot", when: { metal: "{body}" }, count: 5 },
+    { item: "drill_bit", when: { metal: "{bit}" } },
+    { item: "drill_body", when: { metal: "{body}" } },
   ],
   outputs: [{ item: "drill", properties: { bit: "{bit}", body: "{body}" } }],
-  time: 3,
+  time: 1,
 }

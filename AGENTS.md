@@ -845,6 +845,12 @@ relative path.
   the tool in hand on each hit that does damage (`HitLanded`); one worn
   through is broken (`is_broken`), which mining takes for a bare hand
   (`mining::wielded`).
+  `crates/defaria_core/src/tool_parts.rs`: taking tools apart and changing
+  their parts (an item's `parts`, baked in `content/item_parts.rs`), worked
+  out on a copy of the inventory (`change`); `crates/defaria_server/src/tool_parts.rs`
+  does what players ask (`ClientMessage::ChangeParts`), and
+  `crates/defaria_client/src/inventory_screen/tool_parts.rs` is the panel for
+  it, over the inventory screen's right half.
   `crates/defaria_core/src/tool_heat.rs`: tools that heat up as they work,
   hit more often hot, and vent once they overheat, such as the drill (a
   tool's `heat`): how hot each of a player's is (`ToolHeats`), which both

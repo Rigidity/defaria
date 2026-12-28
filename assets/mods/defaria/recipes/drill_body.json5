@@ -1,0 +1,10 @@
+// A drill body of any metal, from five ingots of it, by hand.
+{
+  tags: ["hand"],
+  materials: { metal: "#metal" },
+  inputs: [
+    { item: "ingot", when: { metal: "{metal}" }, count: 5 },
+  ],
+  outputs: [{ item: "drill_body", properties: { metal: "{metal}" } }],
+  time: 1,
+}
