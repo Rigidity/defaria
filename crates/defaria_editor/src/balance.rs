@@ -81,6 +81,8 @@ struct Active {
     began: String,
     /// Whether the text field is still to be given the keyboard.
     focus: bool,
+    /// Whether it's to have it again as it was, after it wasn't drawn.
+    refocus: bool,
     /// Why what's typed wasn't taken.
     error: Option<String>,
     /// Set once the file's number isn't what it was when typing began.
@@ -279,11 +281,11 @@ impl Balance {
         let typed = active.text.trim() != active.began;
         match (row, &mut self.active) {
             (Some(row), Some(active)) => {
+                // Its field wasn't drawn while it was lost, or is another
+                // row's now, so it lost the keyboard.
+                active.refocus |= active.lost || active.place.row != row;
                 active.lost = false;
-                if active.place.row != row {
-                    active.place.row = row;
-                    active.focus = true;
-                }
+                active.place.row = row;
             }
             (None, Some(active)) if typed => active.lost = true,
             _ => self.active = None,
@@ -316,6 +318,7 @@ impl Balance {
             began: text.clone(),
             text,
             focus: true,
+            refocus: false,
             error: None,
             changed: false,
             lost: false,
@@ -486,6 +489,12 @@ impl Balance {
         self.group = place.group;
         self.pointed_out = Some(place.clone());
         self.reveal = Some(place);
+    }
+
+    /// Stops pointing out a cell gone to, once the mouse is used. Before
+    /// anything drawn acts on the click, as that may point out another.
+    pub fn clicked(&mut self) {
+        self.pointed_out = None;
     }
 
     /// The next cell that way that can be changed.

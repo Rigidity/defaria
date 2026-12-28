@@ -692,6 +692,17 @@ impl<'a> Mixed<'a> {
         (how, from)
     }
 
+    /// Whether these states have different materials for it to count.
+    fn varies(&self, states: &[Values]) -> bool {
+        fn of<'v>(values: Values<'v>, property: &str) -> Option<&'v str> {
+            let (_, value) = values.iter().find(|(name, _)| name == property)?;
+            Some(value)
+        }
+        self.shares.iter().any(|(property, _)| {
+            (states.windows(2)).any(|pair| of(pair[0], property) != of(pair[1], property))
+        })
+    }
+
     /// How it's worked out, whatever its materials are.
     fn formula(&self) -> String {
         let parts: Vec<String> = (self.shares.iter())
@@ -722,24 +733,30 @@ impl<'a> Mixed<'a> {
     }
 }
 
+/// A state's properties and their values.
+type Values<'a> = &'a [(String, String)];
+
 /// How `known`, the number at `path`, comes to be what it is, if it's an
-/// average of materials' stats (of `own`, unless it names one): in the state
-/// with these `values`, or for a range, in general.
+/// average of materials' stats (of `own`, unless it names one): from which
+/// materials, if they're the same in all the `states` it's the number of, or
+/// in general.
 fn explained(
     facts: &Facts,
     subject: &Subject,
     path: &[Step],
     own: &str,
-    values: &[(String, String)],
+    states: &[Values],
     mut known: Known,
 ) -> Known {
     if let Some(mixed) = Mixed::read(subject.at(path), own)
-        && let Some(content) = facts.content
+        && let (Some(content), Some(values)) = (facts.content, states.first())
     {
-        if known.note.is_empty() {
-            (known.note, known.from) = mixed.explain(values, content, facts.refs);
-        } else {
+        if !known.note.is_empty() {
             known.note = format!("{}\n{}", mixed.formula(), known.note);
+        } else if mixed.varies(states) {
+            known.note = format!("{}, the same in each", mixed.formula());
+        } else {
+            (known.note, known.from) = mixed.explain(values, content, facts.refs);
         }
     }
     known
@@ -802,6 +819,12 @@ fn telling_states<S: Copy, T: PartialEq>(
             Some((at(&values)?, label.join(",")))
         })
         .collect()
+}
+
+/// Whether a state with these `values` is one of those a row that
+/// [`telling_states`] labelled `label` is for.
+fn is_labelled(values: Values, label: &str) -> bool {
+    parts(label).all(|part| (values.iter()).any(|(name, value)| (&name[..], &value[..]) == part))
 }
 
 /// Every key of the map at `path` in any of these files.

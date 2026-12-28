@@ -322,6 +322,9 @@ fn machines_and_wires_and_recipes_have_the_games_numbers() {
         input.field.as_ref().unwrap().path,
         crate::value::parse_path("machine.slots.input")
     );
+    // Without it, it would have no such slots.
+    assert!(!bench.set(&furnace, "machine.slots.input.count", ""));
+    bench.balance.active = None;
     // In a short form, there's no speed to set, but the game has one.
     let speed = bench.value(&furnace, "machine.recipes.speed");
     assert_eq!(speed.field, None);
@@ -335,20 +338,12 @@ fn machines_and_wires_and_recipes_have_the_games_numbers() {
     assert_eq!(bench.text(&iron, "conduit.throughput"), "170 W");
     let from = bench.value(&iron, "conduit.throughput").from.clone();
     assert_eq!(from.unwrap().column, "stats.conductivity");
-
+    let from = bench.value(&iron, "hardness").from.clone().unwrap();
+    assert_eq!(from.row, row("fixture/materials/iron.json5"));
     assert_eq!(bench.text(&iron, "conduit.throughput.base"), "1000");
-    // A block of one material says which, one of several what each has.
+    // A block of several materials says what each has.
     bench.show(Group::Blocks);
     let named = |file: &str| row(&format!("fixture/blocks/{file}.json5"));
-    let linked = (bench.balance.table.rows.iter())
-        .filter_map(
-            |row| match &row.cells[bench.balance.table.column("hardness")?] {
-                Cell::Number(value) => value.from.as_ref(),
-                _ => None,
-            },
-        )
-        .count();
-    assert!(linked > 0);
     let planks = bench.value(&named("planks"), "hardness");
     assert!(matches!(planks.shown, Shown::Worked(low, high) if low < high));
     assert!(
@@ -356,6 +351,12 @@ fn machines_and_wires_and_recipes_have_the_games_numbers() {
         "{}",
         planks.note
     );
+    // Though they all have the same, it isn't one of them's.
+    let planks = bench.value(&named("planks"), "weight");
+    assert_eq!(planks.shown, Shown::Worked(1.0, 1.0));
+    assert!(planks.note.contains("the same in each"), "{}", planks.note);
+    assert_eq!(planks.from, None);
+    assert_eq!(bench.text(&named("gravestone"), "=tool"), "can't be mined");
 
     bench.show(Group::Recipes);
     let smelt = row("fixture/recipes/smelt_ore.json5");
@@ -369,6 +370,75 @@ fn machines_and_wires_and_recipes_have_the_games_numbers() {
     // One, though its file doesn't say.
     let output = bench.value(&smelt, "=makes1");
     assert_eq!(output.shown, Shown::Default(Some((1.0, 1.0))));
+}
+
+/// A number that differs between states a row is for is a range, not the
+/// first one's.
+#[test]
+fn a_row_of_several_states_has_them_all() {
+    let mut bench = Bench::fixture("states");
+    let battery = row("fixture/blocks/battery.json5");
+    bench.outside(
+        &battery,
+        "properties: {",
+        "properties: { metal: { materials: \"#metal\", default: \"iron\" },",
+    );
+    bench.outside(
+        &battery,
+        "capacity: 100000",
+        "capacity: { base: 1000, stat: \"hardness\", materials: { metal: 1 } }",
+    );
+    bench.outside(
+        &row("fixture/materials/birch.json5"),
+        "weight: 1",
+        "weight: 9",
+    );
+    bench.editor.rescan();
+    bench.check();
+    bench.show(Group::Machines);
+    let capacity = bench.value(&battery, "machine.energy.capacity");
+    let Shown::Worked(low, high) = capacity.shown else {
+        panic!("{capacity:?}");
+    };
+    // Gold's and iron's.
+    assert_eq!((low.round(), high), (1200.0, 3000.0));
+    assert!(capacity.note.contains("its metal material's hardness"));
+    assert_eq!(capacity.from, None);
+    // A pickaxe's handle makes no difference but to its weight.
+    bench.show(Group::Tools);
+    let pickaxe = state("fixture/items/pickaxe.json5", "head=fixture:iron");
+    let weight = &bench.value(&pickaxe, "weight").shown;
+    assert!(
+        matches!(weight, Shown::Worked(low, high) if low < high),
+        "{weight:?}"
+    );
+}
+
+#[test]
+fn a_stats_help_names_what_reads_it() {
+    let mut bench = Bench::demo("readers");
+    bench.outside(&row(GOLD), "tool_damage: 0", "tool_damage: 0, damage: 2");
+    // One stat's a tool's damage, and the other only has the name.
+    for (file, text) in [
+        (
+            "demo/items/axe.json5",
+            r#"{ name: "Axe", tool: { kind: "axe", damage: { materials: { head: 1 } } } }"#,
+        ),
+        (
+            "demo/blocks/spikes.json5",
+            r#"{ name: "Spikes", stats: { damage: { materials: { metal: 1 } } } }"#,
+        ),
+    ] {
+        let path = bench.path(&row(file));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    bench.editor.rescan();
+    bench.show(Group::Materials);
+    let table = &bench.balance.table;
+    let help = |stat: &str| &table.columns[table.column(stat).unwrap()].help;
+    assert_eq!(help("stats.tool_damage"), "Read by Axe (damage)");
+    assert_eq!(help("stats.damage"), "Read by Spikes (damage)");
 }
 
 /// Changing a number and saving it changes what the game plays, and what's
@@ -429,6 +499,23 @@ fn missing_default_and_zero_are_told_apart() {
     assert_eq!(bench.value(&tin, column).shown, Shown::Missing);
     // Hardness can't be left out.
     assert!(!bench.set(&tin, "hardness", ""));
+
+    // Nor is what an item had until now a default.
+    let mut bench = Bench::fixture("missing-item");
+    let pickaxe = row("fixture/items/pickaxe.json5");
+    for key in [&pickaxe, &row("fixture/items/axe.json5")] {
+        bench.outside(
+            key,
+            "category: \"tools\"",
+            "stats: { fuel: 60 }, category: \"tools\"",
+        );
+    }
+    bench.editor.rescan();
+    bench.check();
+    bench.show(Group::Items);
+    assert_eq!(bench.text(&pickaxe, "stats.fuel"), "60");
+    assert!(bench.set(&pickaxe, "stats.fuel", ""));
+    assert_eq!(bench.value(&pickaxe, "stats.fuel").shown, Shown::Missing);
 }
 
 #[test]
@@ -607,6 +694,19 @@ fn a_cell_being_typed_in_whose_row_goes_moves_or_waits() {
     assert!(bench.balance.active.as_ref().unwrap().lost);
     assert!(!bench.balance.commit(&mut bench.editor));
     assert!(!bench.editor.any_dirty());
+    // One again: what was typed is there, with the keyboard.
+    bench.outside(&axe, "tool_was: {", "tool: {");
+    bench.editor.rescan();
+    bench.refresh();
+    let active = bench.balance.active.as_ref().unwrap();
+    assert_eq!(
+        (active.text.as_str(), active.lost, active.refocus),
+        ("0.9", false, true)
+    );
+    bench.outside(&axe, "tool: {", "tool_was: {");
+    bench.editor.rescan();
+    bench.refresh();
+    assert!(bench.balance.active.as_ref().unwrap().lost);
     bench.balance.settle(false, &mut bench.editor);
     assert!(bench.balance.commit(&mut bench.editor));
 }

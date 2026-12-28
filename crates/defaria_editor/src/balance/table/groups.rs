@@ -3,8 +3,9 @@
 
 use defaria_core::{
     content::{
-        BlockState, FULL_FLUID, ItemState, Machine, RecipeInput, RecipeOutput, Solver, State,
-        TOOL_COOLING, TOOL_DAMAGE, TOOL_DURABILITY, TOOL_HEATING, TOOL_LEVEL, qualify,
+        BlockState, FULL_FLUID, Item, ItemState, ItemStateInfo, Machine, RecipeInput, RecipeOutput,
+        Solver, State, TOOL_COOLING, TOOL_DAMAGE, TOOL_DURABILITY, TOOL_HEATING, TOOL_LEVEL,
+        qualify,
     },
     durability::WEAR_PER_USE,
     network::TICKS_PER_SECOND,
@@ -67,31 +68,49 @@ pub fn materials(facts: &Facts) -> Table {
     table.finish(rows, &KINDS)
 }
 
+/// A tool's numbers that average a stat of their own unless they name one.
+const TOOL_STATS: [(&str, &str); 5] = [
+    ("tool.damage", TOOL_DAMAGE),
+    ("tool.level", TOOL_LEVEL),
+    ("tool.durability", TOOL_DURABILITY),
+    ("tool.heat.heating", TOOL_HEATING),
+    ("tool.heat.cooling", TOOL_COOLING),
+];
+
+/// The stat an item's or block's field at `path` averages unless it names
+/// one: a tool's own, or the one it's called.
+fn own_stat(path: &[Step]) -> &str {
+    let text = id_of_path(path);
+    match (TOOL_STATS.iter().find(|(tool, _)| *tool == text), path) {
+        (Some((_, stat)), _) => stat,
+        (None, [.., Step::Key(name)]) => name,
+        _ => "",
+    }
+}
+
 /// What averages each stat of materials: the fields of blocks and items
-/// that do, as `Drill: damage`.
+/// that do, as `Drill (damage)`.
 fn stat_readers(facts: &Facts) -> BTreeMap<String, BTreeSet<String>> {
     fn walk(
         value: &Json,
-        field: &str,
+        path: &mut Vec<Step>,
         owner: &str,
         found: &mut BTreeMap<String, BTreeSet<String>>,
     ) {
-        let own = match field {
-            "damage" => TOOL_DAMAGE,
-            "level" => TOOL_LEVEL,
-            "durability" => TOOL_DURABILITY,
-            "heating" => TOOL_HEATING,
-            "cooling" => TOOL_COOLING,
-            _ => field,
-        };
-        if let Some(mixed) = Mixed::read(Some(value), own) {
+        if let Some(mixed) = Mixed::read(Some(value), own_stat(path)) {
+            let field: &str = match path.last() {
+                Some(Step::Key(name)) => name,
+                _ => "",
+            };
             found
                 .entry(mixed.stat.to_string())
                 .or_default()
                 .insert(format!("{owner} ({})", field.replace('_', " ")));
         } else if let Json::Object(members) = value {
             for (key, member) in members {
-                walk(member, key, owner, found);
+                path.push(Step::Key(key.clone()));
+                walk(member, path, owner, found);
+                path.pop();
             }
         }
     }
@@ -99,7 +118,8 @@ fn stat_readers(facts: &Facts) -> BTreeMap<String, BTreeSet<String>> {
     for kind in [DefKind::Items, DefKind::Blocks] {
         for (file, source) in facts.sources.of(kind) {
             if let Ok(value) = &source.value {
-                walk(value, "", &title_case(file.name()), &mut found);
+                let owner = title_case(file.name());
+                walk(value, &mut Vec::new(), &owner, &mut found);
             }
         }
     }
@@ -181,44 +201,60 @@ pub fn tools(facts: &Facts) -> Table {
         for (state, label) in states {
             let info = state.and_then(|state| facts.content?.item_state(state));
             let tool = state.and_then(|state| facts.content?.tool(state));
+            // Those it's a row for, alike as tools.
+            let alike: Vec<_> = (item.map(|(content, item)| states_of_item(content, item)))
+                .unwrap_or_default()
+                .iter()
+                .filter(|state| is_labelled(&state.values, &label))
+                .collect();
+            let values: Vec<_> = alike.iter().map(|state| &state.values[..]).collect();
             let mut cells = Cells::new();
             cells.insert("=kind".into(), Cell::Text(words(subject.at("tool.kind"))));
             let heat = tool.and_then(|tool| tool.heat);
             let uses = |units: u32| f64::from(units) / f64::from(WEAR_PER_USE);
-            for (path, own, value) in [
+            let weight = Known::over(
+                (alike.iter()).map(|state| (state.name.clone(), f64::from(state.weight))),
+            );
+            for (path, known) in [
                 (
                     "tool.damage",
-                    TOOL_DAMAGE,
-                    tool.map(|t| f64::from(t.damage)),
+                    Known::maybe(tool.map(|t| f64::from(t.damage))),
                 ),
-                ("tool.level", TOOL_LEVEL, tool.map(|t| f64::from(t.level))),
+                ("tool.level", Known::maybe(tool.map(|t| f64::from(t.level)))),
                 (
                     "tool.durability",
-                    TOOL_DURABILITY,
-                    tool.and_then(|t| t.durability).map(uses),
+                    Known::maybe(tool.and_then(|t| t.durability).map(uses)),
                 ),
                 (
                     "tool.heat.heating",
-                    TOOL_HEATING,
-                    heat.map(|h| f64::from(h.heating)),
+                    Known::maybe(heat.map(|h| f64::from(h.heating))),
                 ),
                 (
                     "tool.heat.cooling",
-                    TOOL_COOLING,
-                    heat.map(|h| f64::from(h.cooling)),
+                    Known::maybe(heat.map(|h| f64::from(h.cooling))),
                 ),
-                ("tool.interval", "", tool.map(|t| f64::from(t.interval))),
-                ("tool.wear", "", tool.map(|t| uses(t.wear))),
-                ("tool.heat.hot", "", heat.map(|h| f64::from(h.hot))),
-                ("tool.heat.speed", "", heat.map(|h| f64::from(h.speed))),
-                ("tool.heat.vent", "", heat.map(|h| f64::from(h.vent))),
-                ("weight", "weight", info.map(|info| f64::from(info.weight))),
+                (
+                    "tool.interval",
+                    Known::maybe(tool.map(|t| f64::from(t.interval))),
+                ),
+                ("tool.wear", Known::maybe(tool.map(|t| uses(t.wear)))),
+                (
+                    "tool.heat.hot",
+                    Known::maybe(heat.map(|h| f64::from(h.hot))),
+                ),
+                (
+                    "tool.heat.speed",
+                    Known::maybe(heat.map(|h| f64::from(h.speed))),
+                ),
+                (
+                    "tool.heat.vent",
+                    Known::maybe(heat.map(|h| f64::from(h.vent))),
+                ),
+                ("weight", weight),
             ] {
-                let mut known = Known::maybe(value);
-                if let Some(info) = info {
-                    let path = parse_path(path);
-                    known = explained(facts, &subject, &path, own, &info.values, known);
-                }
+                let steps = parse_path(path);
+                let own = own_stat(&steps);
+                let mut known = explained(facts, &subject, &steps, own, &values, known);
                 let parts = path == "weight" && subject.at("parts").is_some();
                 if parts {
                     known.note = "What its parts weigh together".into();
@@ -414,9 +450,9 @@ pub fn machines(facts: &Facts) -> Table {
                 (states.iter())
                     .filter_map(|s| Some((s.name.clone(), value(s.machine.as_deref()?)?))),
             );
-            if let (Some(Step::Key(own)), Some((content, state))) = (path.last(), state) {
-                let values = &content.state(state).values;
-                known = explained(facts, &subject, path, own, values, known);
+            if let Some(Step::Key(own)) = path.last() {
+                let values: Vec<_> = states.iter().map(|s| &s.values[..]).collect();
+                known = explained(facts, &subject, path, own, &values, known);
             }
             cells.insert(id_of_path(path), subject.cell(path, known));
         };
@@ -474,7 +510,15 @@ pub fn machines(facts: &Facts) -> Table {
             } else {
                 let alone = matches!(written, Json::Number(_));
                 let at = path(if alone { "" } else { "count" });
-                subject.cell(&at[..], Known::maybe(made.map(|g| g.count)))
+                let mut cell = subject.cell(&at[..], Known::maybe(made.map(|g| g.count)));
+                if alone
+                    && let Cell::Number(value) = &mut cell
+                    && let Some(field) = &mut value.field
+                {
+                    // Without it, there'd be no such slots.
+                    field.optional = false;
+                }
+                cell
             };
             cells.insert(id_of_path(&path("count")), count);
             let (part, known) = if by_weight {
@@ -513,6 +557,12 @@ pub fn machines(facts: &Facts) -> Table {
 fn usual_state<'a>(facts: &Facts<'a>, id: &str) -> Option<(&'a Content, BlockState)> {
     let content = facts.content?;
     Some((content, content.block(id)?.default_state()))
+}
+
+/// Every state of an item.
+fn states_of_item<'a>(content: &'a Content, item: &Item) -> &'a [ItemStateInfo] {
+    let first = item.first_state as usize;
+    &content.item_states[first..first + item.state_count as usize]
 }
 
 /// Every state of a block, if the loader made it.
@@ -583,6 +633,14 @@ pub fn conduits(facts: &Facts) -> Table {
         };
         for (state, label) in states {
             let info = state.and_then(|state| Some(facts.content?.state(state)));
+            // Those it's a row for, alike as conduits.
+            let alike: Vec<_> = (states_of(facts, &table.id_of(subject.file)).iter())
+                .filter(|state| is_labelled(&state.values, &label))
+                .collect();
+            let values: Vec<_> = alike.iter().map(|state| &state.values[..]).collect();
+            let over = |value: fn(&State) -> f32| {
+                Known::over((alike.iter()).map(|s| (s.name.clone(), f64::from(value(s)))))
+            };
             let conduit = state.and_then(|state| facts.content?.conduit(state));
             let network = conduit.and_then(|c| facts.content?.networks.get(c.network));
             let (flow, held) = match network.map(|network| network.solver) {
@@ -597,33 +655,30 @@ pub fn conduits(facts: &Facts) -> Table {
                 |network| network.name.clone(),
             );
             cells.insert("=network".into(), Cell::Text(carries));
-            for (path, own, unit, value) in [
+            for (path, own, unit, known) in [
                 (
                     "conduit.throughput",
                     "throughput",
                     flow,
-                    conduit.map(|c| c.throughput),
+                    Known::maybe(conduit.map(|c| c.throughput)),
                 ),
                 (
                     "conduit.capacity",
                     "capacity",
                     held,
-                    conduit.map(|c| c.capacity),
+                    Known::maybe(conduit.map(|c| c.capacity)),
                 ),
                 (
                     "conduit.max_temperature",
                     "max_temperature",
                     [""; 2],
-                    conduit.and_then(|c| c.max_temperature),
+                    Known::maybe(conduit.and_then(|c| c.max_temperature)),
                 ),
-                ("hardness", "hardness", [""; 2], info.map(|s| s.hardness)),
-                ("weight", "weight", [""; 2], info.map(|s| s.weight)),
+                ("hardness", "hardness", [""; 2], over(|s| s.hardness)),
+                ("weight", "weight", [""; 2], over(|s| s.weight)),
             ] {
-                let mut known = Known::maybe(value);
-                if let Some(info) = info {
-                    let path = parse_path(path);
-                    known = explained(facts, &subject, &path, own, &info.values, known);
-                }
+                let steps = parse_path(path);
+                let known = explained(facts, &subject, &steps, own, &values, known);
                 let mut cell = subject.cell(path, known);
                 if let Cell::Number(value) = &mut cell
                     && value.shown != Shown::Missing
@@ -682,10 +737,7 @@ pub fn items(facts: &Facts) -> Table {
     for subject in table.subjects(ITEM) {
         let made = (facts.content)
             .and_then(|content| Some((content, content.item(&table.id_of(subject.file))?)));
-        let states = made.map_or(&[][..], |(content, item)| {
-            let first = item.first_state as usize;
-            &content.item_states[first..first + item.state_count as usize]
-        });
+        let states = made.map_or(&[][..], |(content, item)| states_of_item(content, item));
         let item = made.map(|(_, item)| item);
         let mut cells = Cells::new();
         let category = made
@@ -701,12 +753,10 @@ pub fn items(facts: &Facts) -> Table {
                 known
             }
         };
-        let values = made
-            .and_then(|(content, item)| content.item_state(item.default_state()))
-            .map_or(&[][..], |state| &state.values);
+        let values: Vec<_> = states.iter().map(|state| &state.values[..]).collect();
         let explain =
-            |path: &[Step], own: &str, known| explained(facts, &subject, path, own, values, known);
-        let over = |value: &dyn Fn(&defaria_core::content::ItemStateInfo) -> Option<f32>| {
+            |path: &[Step], own: &str, known| explained(facts, &subject, path, own, &values, known);
+        let over = |value: &dyn Fn(&ItemStateInfo) -> Option<f32>| {
             Known::over((states.iter()).filter_map(|s| Some((s.name.clone(), value(s)?.into()))))
         };
         for (path, known) in [
@@ -733,12 +783,15 @@ pub fn items(facts: &Facts) -> Table {
             cells.insert(path.into(), cell);
         }
         for stat in &stats {
-            let known = over(&|s| s.stats.get(stat).copied());
             let path = under("stats", stat, "");
             let known = if subject.at(&path[..]).is_some() {
-                explain(&path, stat, known)
+                explain(&path, stat, over(&|s| s.stats.get(stat).copied()))
+            } else if subject.made {
+                placed(over(&|s| s.stats.get(stat).copied()))
             } else {
-                placed(known)
+                // Its own before a change isn't what it has without it.
+                let block = |s: &ItemStateInfo| Some(facts.content?.state(s.block?));
+                placed(over(&|s| block(s)?.stats.get(stat).copied()))
             };
             cells.insert(format!("stats.{stat}"), stat_cell(&subject, stat, known));
         }
@@ -831,9 +884,9 @@ fn block_numbers<'a>(
     let over = |value: &dyn Fn(&State) -> Option<f32>| {
         Known::over((states.iter()).filter_map(|s| Some((s.name.clone(), value(s)?.into()))))
     };
-    let values = state.map_or(&[][..], |(content, state)| &content.state(state).values);
+    let values: Vec<_> = states.iter().map(|state| &state.values[..]).collect();
     let explain =
-        |path: &[Step], own: &str, known| explained(facts, subject, path, own, values, known);
+        |path: &[Step], own: &str, known| explained(facts, subject, path, own, &values, known);
     let mut cells = Cells::new();
     for (path, known) in [
         ("hardness", over(&|s| Some(s.hardness))),
@@ -843,13 +896,14 @@ fn block_numbers<'a>(
         cells.insert(path.into(), subject.cell(path, known));
     }
     for stat in stats {
-        // A default it had before a change isn't one: it has none.
-        let known = if subject.made {
+        let path = under("stats", stat, "");
+        // Its own before a change isn't what it has without it.
+        let known = if subject.made || subject.at(&path[..]).is_some() {
             over(&|s| s.stats.get(stat).copied())
         } else {
             Known::default()
         };
-        let known = explain(&under("stats", stat, ""), stat, known);
+        let known = explain(&path, stat, known);
         cells.insert(format!("stats.{stat}"), stat_cell(subject, stat, known));
     }
     (state, cells)
@@ -896,12 +950,13 @@ pub fn blocks(facts: &Facts) -> Table {
         let (state, mut cells) = block_numbers(facts, &table, &subject, &stats);
         cells.insert("=category".into(), Cell::Text(category_of(facts, &subject)));
         let made = state.map(|(content, state)| (content.block_of(state), content.state(state)));
-        if made.is_some() {
-            let id = table.id_of(subject.file);
-            cells.insert(
-                "=tool".into(),
-                Cell::Text(mined_with(states_of(facts, &id))),
-            );
+        if let Some((block, _)) = made {
+            let tools = if block.mineable {
+                mined_with(states_of(facts, &table.id_of(subject.file)))
+            } else {
+                "can't be mined".into()
+            };
+            cells.insert("=tool".into(), Cell::Text(tools));
         }
         let full = f64::from(FULL_FLUID);
         let fluid = made.and_then(|(_, state)| state.fluid.as_ref());

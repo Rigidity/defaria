@@ -127,6 +127,9 @@ const FOLD_PREVIEW_BELOW: f32 = 800.0;
 
 /// Draws the editor for a frame, at `now` seconds.
 pub fn draw(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi, now: f64) {
+    if ctx.input(|input| input.pointer.any_click()) {
+        ui_state.balance.clicked();
+    }
     shortcuts(ctx, editor, ui_state);
     // What's typed in a cell is taken before anything leaves it behind.
     if (ui_state.view != View::Balance || ui_state.quitting) && !ui_state.balance.commit(editor) {

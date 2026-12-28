@@ -223,18 +223,21 @@ fn changed_while_typing(ui: &mut Ui, editor: &mut Editor, balance: &mut Balance)
     let can_use = now.is_some() && !entry;
     let (label, error) = (active.label.clone(), active.error.clone());
     let mut mine = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.colored_label(ERROR, format!("{label} changed while you were typing."));
-        ui.label(format!("{there} You typed {typed}."));
-        if let Some(error) = &error {
-            ui.colored_label(ERROR, error);
-        }
-        if can_use && ui.button("Use mine").clicked() {
-            mine = Some(true);
-        }
-        if ui.button("Drop mine").clicked() {
-            mine = Some(false);
-        }
+    // A release after a rescan must not click a different button.
+    ui.push_id((can_use, error.is_some()), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(ERROR, format!("{label} changed while you were typing."));
+            ui.label(format!("{there} You typed {typed}."));
+            if let Some(error) = &error {
+                ui.colored_label(ERROR, error);
+            }
+            if can_use && ui.button("Use mine").clicked() {
+                mine = Some(true);
+            }
+            if ui.button("Drop mine").clicked() {
+                mine = Some(false);
+            }
+        });
     });
     if let Some(mine) = mine {
         balance.settle(mine, editor);
@@ -433,9 +436,6 @@ fn grid(
             let edge = ui.painter().with_clip_rect(clip);
             edge.vline(view.left() + NAMES, view.y_range(), line);
         });
-    if ui.input(|input| input.pointer.any_click()) {
-        balance.pointed_out = None;
-    }
     balance.table = table;
     balance.order.rows = order;
     balance.widths = widths;
@@ -715,7 +715,10 @@ fn typing(ui: &mut Ui, balance: &mut Balance, rect: Rect, cell: &Cell) -> Option
         state.cursor.set_char_range(Some(all));
         state.store(ui.ctx(), id);
         ui.memory_mut(|memory| memory.request_focus(id));
+    } else if active.refocus {
+        ui.memory_mut(|memory| memory.request_focus(id));
     }
+    active.refocus = false;
     let wrong = active.error.is_some() || active.changed;
     let hint = match cell {
         Cell::Number(value) if matches!(value.shown, Shown::Default(_)) => cell.text(),
