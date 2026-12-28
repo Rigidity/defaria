@@ -1,6 +1,6 @@
 {
   "source": "work/oil/broad-waves.png",
-  "note": "Two drafts, stacked as they were made: oil-glossy-waves-more_2 over oil-side-waves_3, chosen because their waves run on across the tile's edges. The game fades slowly between them.",
+  "note": "Two drafts, oil-glossy-waves-more_2 over oil-side-waves_3, chosen because their waves run on across the tile's edges. Each was made gray and stretched to the same range of brightness first (magick -colorspace Gray -auto-level), so the pool doesn't pulse as the game fades between them.",
   "layers": {
     "oil": { "key": "o", "levels": [0, 7] }
   }

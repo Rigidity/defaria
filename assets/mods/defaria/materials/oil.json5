@@ -1,9 +1,9 @@
-// Near black, with a faint cool sheen along the waves. The four lightest
-// are close together on purpose: a few bright pixels read as ore.
+// Near black, with a faint cool sheen along the waves. The steps are small
+// on purpose: strong waves read as rough stone, and bright pixels as ore.
 {
   palette: [
-    "#0d0a12", "#14101b", "#1b1726", "#231f31",
-    "#2a283c", "#2d2c41", "#303046", "#33344b",
+    "#14111b", "#171420", "#1b1826", "#1f1c2c",
+    "#232032", "#272538", "#2b2a3f", "#303047",
   ],
   hardness: 0,
   weight: 1,

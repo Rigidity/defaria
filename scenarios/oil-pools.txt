@@ -1,14 +1,15 @@
 # The base game's oil in pools many blocks across: at noon with its side
-# behind glass and more falling in, then in a closed cave by torchlight and
-# by a light in hand. It should look like one dark liquid, with no tile's
-# edge showing and nothing in it that could pass for ore.
+# behind glass and more falling in, in a closed cave by torchlight and by a
+# light in hand, from under the surface, and let out over the floor. It
+# should look like one dark liquid, with no tile's edge showing and nothing
+# in it that could pass for ore.
 # Run: cargo headless scenarios/oil-pools.txt --radius 4
 time set noon
 weather clear 100000
-camera 12 206 24 0 -30
+camera 12 206 17.5 0 -35
 settle
 hotbar 1 none
-# The open pool, two deep, with a glass front and a ledge behind it.
+# The open pool, two deep, with a glass front.
 fill 0 198 0 23 199 23 stone
 fill 0 200 0 23 201 14 stone
 fill 2 200 2 21 201 13 oil
@@ -42,7 +43,7 @@ fill 13 202 2 18 205 4 stone         # a ledge, and oil let go on it
 fill 14 205 3 17 205 4 air
 fill 14 205 3 17 205 4 oil
 camera 12.5 204.6 11.5 -20 -12
-wait 45
+wait 90
 screenshot target/scenarios/oil-pools/falling.png
 wait 1
 camera 12 205.4 59.5 0 -28             # the cave, by its torches
@@ -61,4 +62,9 @@ time set noon
 camera 8 201.3 8 0 30                # the eyes in the oil, looking up
 wait 20
 screenshot target/scenarios/oil-pools/under.png
+wait 1
+fill 5 200 14 14 201 14 air          # some of the glass out: its bare side
+camera 9.5 202.4 20 0 -20
+wait 20
+screenshot target/scenarios/oil-pools/let-out.png
 wait 1
