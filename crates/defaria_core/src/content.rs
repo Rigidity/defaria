@@ -2395,8 +2395,14 @@ mod tests {
             let of = [("wood", wood)];
             let loose = content.block("defaria:loose_stick").unwrap();
             let stick = content.item("defaria:stick").unwrap();
-            let given = could_give(&content, loose.state(&of).unwrap(), None);
-            assert_eq!(given, [stick.state(&of).unwrap()], "{wood}");
+            let state = loose.state(&of).unwrap();
+            let item = stick.state(&of).unwrap();
+            assert_eq!(
+                content.item_state(item).unwrap().block,
+                Some(state),
+                "{wood}"
+            );
+            assert_eq!(content.roll_drops(state, &mut 0), [(item, 1)], "{wood}");
         }
     }
 
