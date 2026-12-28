@@ -69,10 +69,7 @@ fn damage_is_saved_with_the_world() {
                     rendering: false,
                 },
             ));
-        app.insert_resource(StreamingSettings {
-            radius: 2,
-            ..default()
-        });
+        app.insert_resource(StreamingSettings::out_to(2));
         app.finish();
         app.cleanup();
         for _ in 0..crate::headless::SETTLE_TIMEOUT_FRAMES {
