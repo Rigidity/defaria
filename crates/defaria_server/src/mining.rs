@@ -190,7 +190,7 @@ fn strike(
                     ToolSwitch::Never => false,
                     ToolSwitch::Always => true,
                     ToolSwitch::ToolsOnly => {
-                        held_item(hotbar, **active, Some(inventory), GameMode::Survival)
+                        defaria_core::hotbar::held_item(hotbar, **active, Some(inventory), GameMode::Survival)
                             .and_then(|item| content.tool(item))
                             .is_some()
                     }
