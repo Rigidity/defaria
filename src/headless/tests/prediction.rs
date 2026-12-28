@@ -13,11 +13,16 @@ use defaria_core::{
     inventory::ItemStack,
     physics::Body,
     player::LocalPlayer,
+    stats::Stats,
     world::Voxels,
 };
-use defaria_server::{dropped_item::drop_item, server::PlayerInputs};
+use defaria_server::{
+    command::Operators, dropped_item::drop_item, food::Eating, server::PlayerInputs,
+};
 
-use crate::headless::{Conditions, Multiplayer, test_multiplayer, test_multiplayer_over};
+use crate::headless::{
+    Conditions, Multiplayer, test_multiplayer, test_multiplayer_over, test_player_id,
+};
 
 /// Client `index`'s player's body as the client has it.
 fn client_body(game: &mut Multiplayer, index: usize) -> Body {
@@ -234,6 +239,95 @@ fn a_refused_edit_is_rolled_back() {
     assert_eq!(voxel(&mut game.server, placed), Some(BlockState::AIR));
     assert_eq!(voxel(&mut game.clients[0], placed), Some(BlockState::AIR));
     assert_eq!(edits(&game, 0), (0, 1));
+}
+
+/// A block that's food too, as the base game's Milkcap is: a hungry player's
+/// click eats it, so the client never shows it placed, not even until the
+/// server answers, nor when it hasn't heard yet that they're hungry. A full
+/// player's places it, once the server says so. With Shift it's placed at
+/// once.
+#[test]
+fn food_that_places_a_block_isnt_shown_placed_while_its_eaten() {
+    let (mut game, _) = over_a_stone();
+    // Stone to stand on, and to click ahead of the player.
+    game.server
+        .world_mut()
+        .run_system_once(|mut voxels: Voxels| {
+            for (x, z) in (62..67).flat_map(|x| (84..91).map(move |z| (x, z))) {
+                voxels.set(IVec3::new(x, 60, z), block("stone"));
+            }
+        })
+        .unwrap();
+    let ration = fixture().default_item("fixture:ration").unwrap();
+    let food = fixture().item_of(ration).unwrap().food.clone();
+    let stone = fixture().default_item("fixture:stone").unwrap();
+    let apps = game.clients.iter_mut().chain([&mut game.server]);
+    for app in apps {
+        let mut content = app.world_mut().resource_mut::<Content>();
+        let item = content.item_state(stone).unwrap().item;
+        content.items[item].food = food.clone();
+        // Hunger only changes as the test says.
+        for stat in &mut content.stats {
+            stat.rate = 0.0;
+        }
+    }
+    game.server
+        .world_mut()
+        .insert_resource(Operators([test_player_id(0)].into()));
+    // Looking down at the floor a little ahead: the same block standing and
+    // crouched.
+    game.run(
+        0,
+        "camera 64.5 62.56 88.9 0 -45\nwait 2\nhold KeyC 1\nwait 30",
+    );
+    game.run(0, "give stone 3\nwait 30");
+    let ahead = IVec3::new(64, 61, 87);
+    let eating = |game: &mut Multiplayer| {
+        let world = game.server.world_mut();
+        world.query::<&Eating>().iter(world).count()
+    };
+
+    // Full: placed, but not before the server says.
+    game.run(0, "hold MouseRight 1\nwait 1");
+    assert_eq!(voxel(&mut game.clients[0], ahead), Some(BlockState::AIR));
+    game.run(0, "wait 30");
+    assert_eq!(voxel(&mut game.server, ahead), Some(block("stone")));
+    assert_eq!(voxel(&mut game.clients[0], ahead), Some(block("stone")));
+    game.server
+        .world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            voxels.set(ahead, BlockState::AIR);
+        })
+        .unwrap();
+    game.run(0, "wait 30");
+
+    // Just hungry, which the client hasn't been told.
+    const HUNGER: &str = "fixture:hunger";
+    let world = game.server.world_mut();
+    for mut stats in world.query::<&mut Stats>().iter_mut(world) {
+        let hunger = stats.bypass_change_detection().get_mut(HUNGER);
+        hunger.unwrap().change(-0.02);
+    }
+    let mut ate = false;
+    game.run_watching(0, "hold MouseRight 30\nwait 30", |game| {
+        assert_eq!(voxel(&mut game.clients[0], ahead), Some(BlockState::AIR));
+        assert_eq!(edits(game, 0), (0, 0), "nothing predicted");
+        ate |= eating(game) == 1;
+    });
+    assert!(ate, "the click ate");
+    let world = game.clients[0].world_mut();
+    let mut players = world.query_filtered::<&Stats, With<LocalPlayer>>();
+    let hunger = players.single(world).unwrap().get(HUNGER).unwrap();
+    assert_eq!(hunger.fraction(), 1.0, "as far as the client knew");
+    assert_eq!(voxel(&mut game.server, ahead), Some(BlockState::AIR));
+
+    game.run(0, "press ShiftLeft\nwait 1\nhold MouseRight 1\nwait 1");
+    assert_eq!(voxel(&mut game.clients[0], ahead), Some(block("stone")));
+    assert_eq!(voxel(&mut game.server, ahead), Some(BlockState::AIR));
+    game.run(0, "wait 30\nrelease ShiftLeft");
+    assert_eq!(voxel(&mut game.server, ahead), Some(block("stone")));
+    assert_eq!(voxel(&mut game.clients[0], ahead), Some(block("stone")));
+    assert_eq!(edits(&game, 0), (0, 0), "not rolled back");
 }
 
 /// One with things in it stays with the player who couldn't place it, with
