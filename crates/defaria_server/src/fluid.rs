@@ -1755,6 +1755,70 @@ mod tests {
         assert!(woken < 600, "{woken} woken in a pond of {}", 14 * 14 * 13);
     }
 
+    /// Water poured on one side of a pool of oil that lies across a chunk
+    /// border, by the densities of the blocks themselves: it sinks, and
+    /// spreads over the whole floor, with all the oil on top of it.
+    #[test]
+    fn water_sinks_through_oil_across_chunks() {
+        let mut app = app();
+        // A pool 8 by 4 and 4 deep in stone, half in each chunk, with two
+        // blocks' depth of oil in it.
+        for x in -1..=0 {
+            let mut chunk = Chunk::filled(block("stone"));
+            for i in if x == -1 { 12..16 } else { 0..4 } {
+                for k in 4..8 {
+                    for j in 1..5 {
+                        let pos = IVec3::new(i, j, k);
+                        if j <= 2 {
+                            chunk.set_to_fluid(pos, block("oil"));
+                        } else {
+                            chunk.set(i as usize, j as usize, k as usize, BlockState::AIR);
+                        }
+                    }
+                }
+            }
+            insert_chunk(&mut app, IVec3::new(x, 0, 0), chunk);
+        }
+        run(&mut app, 1.0);
+        // As much water as covers the floor, in the first chunk's corner.
+        let above = IVec3::new(-4, 4, 4);
+        let mut poured = 0;
+        for _ in 0..200 {
+            if poured < 32 && amount(&app, above) == 0 {
+                app.world_mut()
+                    .run_system_once(move |mut voxels: Voxels| {
+                        voxels.set(above, block("water"));
+                    })
+                    .unwrap();
+                poured += 1;
+            }
+            run(&mut app, 0.25);
+        }
+        assert_eq!(poured, 32, "the pour backed up");
+        run(&mut app, 20.0);
+        assert_eq!(app.world().resource::<FluidStats>().active, 0, "settled");
+        let totals = |app: &App, y: i32| {
+            let mut totals = [0u32; 2];
+            for x in -4..4 {
+                for z in 4..8 {
+                    let pos = IVec3::new(x, y, z);
+                    let (coord, local) = ChunkCoord::split(pos);
+                    let entity = app.world().resource::<ChunkMap>().get(coord).unwrap();
+                    let chunk = app.world().get::<Chunk>(entity).unwrap();
+                    if let Some(fluid) = chunk.fluid_at(local) {
+                        let oil = fluid.kind == block("oil");
+                        totals[usize::from(oil)] += u32::from(fluid.amount);
+                    }
+                }
+            }
+            totals
+        };
+        let levels = [1, 2, 3, 4].map(|y| totals(&app, y));
+        assert_eq!(levels[0], [32_000, 0], "{levels:?}");
+        let oil: u32 = levels.iter().map(|[_, oil]| oil).sum();
+        assert_eq!(oil, 64_000, "{levels:?}");
+    }
+
     /// Water falling and spreading across chunk borders keeps all of itself.
     #[test]
     fn falling_and_spreading_across_chunks_loses_nothing() {

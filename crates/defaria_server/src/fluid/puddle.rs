@@ -181,7 +181,7 @@ mod tests {
     use super::{rest as rest_in, *};
     use crate::fluid::flow::{
         Cells, Plan, Simulation, might_move,
-        tests::{Grid, LAVA, WATER, fluids},
+        tests::{Grid, LAVA, OIL, WATER, fluids},
     };
     use defaria_core::perlin::splitmix64;
 
@@ -279,21 +279,25 @@ mod tests {
     }
 
     /// A ring of blocks round some of a sea, or of a pond, is no hollow:
-    /// rain in it would run off through the water under it.
+    /// rain in it would run off through the water under it, or sink through
+    /// oil. So rain leaves nothing lying on either.
     #[test]
     fn a_ring_on_the_water_holds_nothing() {
-        let mut grid = field(10);
-        for x in -10..=10 {
-            for z in -10..=10 {
-                let water = Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID);
-                grid.cells.insert(at(x, 1, z), water);
-                if x.abs().max(z.abs()) == 2 {
-                    grid.cells.insert(at(x, 2, z), Cell::Closed);
+        for under in [WATER, OIL] {
+            let mut grid = field(10);
+            grid.sinks = vec![(WATER, OIL)];
+            for x in -10..=10 {
+                for z in -10..=10 {
+                    let pond = Cell::Fluid(under, FULL_FLUID, FULL_FLUID);
+                    grid.cells.insert(at(x, 1, z), pond);
+                    if x.abs().max(z.abs()) == 2 {
+                        grid.cells.insert(at(x, 2, z), Cell::Closed);
+                    }
                 }
             }
+            assert_eq!(rest(&grid, WATER, at(0, 2, 0)), None);
+            assert_eq!(rest(&grid, WATER, at(6, 2, 0)), None);
         }
-        assert_eq!(rest(&grid, WATER, at(0, 2, 0)), None);
-        assert_eq!(rest(&grid, WATER, at(6, 2, 0)), None);
     }
 
     #[test]

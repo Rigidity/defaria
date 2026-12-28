@@ -169,10 +169,11 @@ fn opening(cells: &impl CellView, kind: BlockState, key: LinkKey) -> (i64, i64) 
 fn by_a_drop(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
     SIDES.iter().any(|&side| {
         let beside = cells.cell(pos + side);
+        if !passable(kind, beside) || partial(beside) {
+            return false;
+        }
         let below = cells.cell(pos + side - IVec3::Y);
-        passable(kind, beside)
-            && !partial(beside)
-            && (matches!(below, Some(Cell::Open(_))) || afloat(cells, kind, beside, below))
+        matches!(below, Some(Cell::Open(_))) || afloat(cells, kind, beside, below)
     })
 }
 
@@ -239,10 +240,12 @@ pub(super) fn partial(cell: Option<Cell>) -> bool {
 /// on a fluid it sinks through, however little of it waits there to (see
 /// [`super::layers`]).
 pub fn resting(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
-    let (here, below) = (cells.cell(pos), cells.cell(pos - IVec3::Y));
-    matches!(here, Some(Cell::Fluid(k, ..)) if k == kind)
-        && room(kind, below).is_none()
-        && !afloat(cells, kind, here, below)
+    let here = cells.cell(pos);
+    if !matches!(here, Some(Cell::Fluid(k, ..)) if k == kind) {
+        return false;
+    }
+    let below = cells.cell(pos - IVec3::Y);
+    room(kind, below).is_none() && !afloat(cells, kind, here, below)
 }
 
 /// The top of the stack of `kind` whose floor is at `floor`, if there's
@@ -306,25 +309,20 @@ impl Plan {
                 break;
             }
             match cells.cell(floor - IVec3::Y) {
-                // (But not into one afloat: what's on that spreads over
-                // the fluid it's sinking through, rather than piling up.)
-                Some(Cell::Fluid(k, amount, room))
-                    if k == kind
-                        && amount == room
-                        && !afloat(
-                            cells,
-                            kind,
-                            cells.cell(floor - IVec3::Y),
-                            cells.cell(floor - IVec3::Y * 2),
-                        ) =>
-                {
+                Some(Cell::Fluid(k, amount, room)) if k == kind && amount == room => {
                     floor -= IVec3::Y;
                 }
                 _ => break,
             }
         }
-        if !resting(cells, kind, floor) {
+        let (here, below) = (cells.cell(floor), cells.cell(floor - IVec3::Y));
+        if room(kind, below).is_some() {
             return None;
+        }
+        if afloat(cells, kind, here, below) {
+            // What's on a full cell afloat (`pos` isn't) spreads over the
+            // fluid that's sinking through, rather than piling up on it.
+            floor += IVec3::Y;
         }
         // Up from `pos`: the cells between it and the floor are full.
         let (top, amount, room) = top_of(cells, kind, pos)?;
@@ -449,7 +447,9 @@ impl Plan {
         let stack = self.stack(cells, kind, bottom);
         let falls = || {
             let below = cells.cell(bottom - IVec3::Y);
-            room(kind, below).is_some() || afloat(cells, kind, cells.cell(bottom), below)
+            room(kind, below).is_some()
+                || matches!(below, Some(Cell::Fluid(k, ..)) if k != kind)
+                    && afloat(cells, kind, cells.cell(bottom), below)
         };
         Side {
             bottom,
