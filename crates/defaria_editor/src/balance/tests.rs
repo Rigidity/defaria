@@ -872,6 +872,116 @@ fn a_conflict_does_not_hide_new_edits_to_other_numbers() {
 }
 
 #[test]
+fn repeated_baselines_and_unreplayable_redo_cannot_restore_stale_fields() {
+    let mut bench = Bench::demo("history");
+    let gold = row(GOLD);
+    bench.show(Group::Materials);
+    for (key, val) in [("weight", "6"), ("weight", "5"), ("hardness", "3")] {
+        assert!(bench.set(&gold, key, val));
+    }
+    bench.editor.open(&gold.file).unwrap();
+    let changed = bench.editor.docs[&gold.file]
+        .text()
+        .replace("Soft.", "Local note.");
+    bench.editor.current().unwrap().type_json(changed, 1.0);
+    assert!(bench.editor.undo());
+    bench.outside(&gold, "Gold", "Gilt");
+    bench.editor.rescan();
+    assert!(bench.editor.conflicts.is_empty());
+    assert!(!bench.editor.redo());
+    assert!(bench.editor.undo());
+    assert!(bench.editor.undo());
+    bench.editor.save_all().unwrap();
+    assert!(bench.on_disk(&gold).contains("Gilt"));
+    assert!(bench.on_disk(&gold).contains("weight: 6"));
+}
+
+#[test]
+fn a_conflicting_redo_cannot_silently_overwrite_disk() {
+    let mut bench = Bench::demo("redo-conflict");
+    let gold = row(GOLD);
+    bench.show(Group::Materials);
+    assert!(bench.set(&gold, "hardness", "3"));
+    assert!(bench.set(&gold, "weight", "6"));
+    bench.editor.open(&gold.file).unwrap();
+    assert!(bench.editor.undo());
+    bench.outside(&gold, "weight: 5", "weight: 7");
+    bench.editor.rescan();
+    assert!(!bench.editor.redo());
+    bench.editor.save_all().unwrap();
+    assert!(bench.on_disk(&gold).contains("weight: 7"));
+}
+
+#[test]
+fn restoring_a_removed_number_keeps_its_position_and_spelling() {
+    let mut bench = Bench::demo("restore-optional");
+    let gold = row(GOLD);
+    bench.outside(&gold, "tool_damage: 0", "tool_damage: 0, other: 1");
+    bench.show(Group::Materials);
+    assert!(bench.set(&gold, "stats.tool_damage", ""));
+    bench.outside(&gold, "tool_damage: 0", "tool_damage: 7.00");
+    bench.editor.rescan();
+    bench.editor.resolve_number(&gold.file, false).unwrap();
+    assert_eq!(bench.editor.docs[&gold.file].text(), bench.on_disk(&gold));
+    assert!(!bench.editor.any_dirty());
+}
+
+#[test]
+fn a_pending_choice_cannot_follow_an_index_to_a_different_ingredient() {
+    let mut bench = Bench::demo("local-move");
+    let swap = row("demo/recipes/swap.json5");
+    fs::create_dir_all(bench.path(&swap).parent().unwrap()).unwrap();
+    fs::write(
+        bench.path(&swap),
+        "{ inputs: [{ item: 'a', count: 2 }], outputs: [{ item: 'c' }], time: 1 }",
+    )
+    .unwrap();
+    bench.editor.rescan();
+    bench.show(Group::Recipes);
+    assert!(bench.set(&swap, "=takes1", "5"));
+    bench.outside(&swap, "count: 2", "count: 7");
+    bench.editor.rescan();
+    assert!(bench.editor.number_conflict(&swap.file).is_some());
+    bench.editor.open(&swap.file).unwrap();
+    bench
+        .editor
+        .set(
+            &crate::value::parse_path("inputs.0.item"),
+            Json::String("d".into()),
+        )
+        .unwrap();
+    assert!(bench.editor.resolve_number(&swap.file, false).is_err());
+    assert!(bench.editor.docs[&swap.file].text().contains("count: 5"));
+    assert!(bench.editor.save_all().is_err());
+    assert!(bench.on_disk(&swap).contains("item: 'a', count: 7"));
+}
+
+#[test]
+fn equivalent_spellings_are_not_conflicting_edits() {
+    let mut bench = Bench::demo("spelling");
+    let gold = row(GOLD);
+    bench.show(Group::Materials);
+    assert!(bench.set(&gold, "hardness", "33"));
+    bench.outside(&gold, "1.50", "33.00");
+    bench.editor.rescan();
+    assert_eq!(bench.editor.docs[&gold.file].text(), bench.on_disk(&gold));
+    assert!(!bench.editor.any_dirty());
+    assert!(bench.set(&gold, "weight", "9"));
+    bench.outside(&gold, "weight: 5", "weight: 5.0");
+    bench.editor.save_all().unwrap();
+    assert!(bench.on_disk(&gold).contains("weight: 9,"));
+    assert!(bench.on_disk(&gold).contains("hardness: 33.00"));
+    let file = FileRef::new("demo", "recipes/swap.json5");
+    let count = crate::value::parse_path("inputs.0.count");
+    assert!(!table::same_number(
+        &file,
+        &count,
+        Json::parse("3").ok().as_ref(),
+        Json::parse("3.0").ok().as_ref()
+    ));
+}
+
+#[test]
 fn a_cell_being_typed_in_isnt_taken_over_a_number_that_changed() {
     let mut bench = Bench::demo("active");
     bench.show(Group::Materials);

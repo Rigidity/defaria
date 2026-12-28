@@ -104,7 +104,9 @@ you both changed the same number to different values, choose **Use mine**
 or **Use disk** for that number. Neither choice writes the file. Press
 ⌘S when you're ready. If the edits can't safely be combined, for example
 because a recipe ingredient moved or both copies have new comments, the
-editor still asks which whole file to keep.
+editor still asks which whole file to keep. After a merge the file page's
+undo and redo histories stop at any step that could restore an older
+copy of someone else's work.
 
 What it doesn't do:
 

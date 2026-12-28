@@ -2,6 +2,7 @@
 //! editor's comments or whitespace as disposable.
 
 use super::{Document, Editor, FileRef, Json, Step, fs, write};
+use crate::balance::table::same_number;
 
 #[derive(Debug, Clone)]
 pub(crate) struct NumberConflict {
@@ -96,6 +97,32 @@ fn replace(json: &mut Json, path: &[Step], value: Option<&Json>) -> Option<()> {
     Some(())
 }
 
+fn numeric_edits(
+    base_text: &str,
+    base: &Json,
+    text: &str,
+    edits: &Json,
+    target: &Json,
+) -> Option<Vec<Vec<Step>>> {
+    let mut paths = vec![];
+    changes(
+        Some(base),
+        Some(edits),
+        Some(target),
+        &mut vec![],
+        &mut paths,
+    )?;
+    // Require the exact source, including key order and comments.
+    let mut replayed = base.clone();
+    for path in &paths {
+        replace(&mut replayed, path, edits.at(path))?;
+    }
+    if write::patch(base_text, base, &replayed, None).ok()? != text {
+        return None;
+    }
+    Some(paths)
+}
+
 struct Merge {
     value: Json,
     source: String,
@@ -106,6 +133,7 @@ struct Merge {
 /// Prefer the latest disk layout, or keep local raw edits when only the
 /// disk side can safely be replayed.
 fn merge(
+    file: &FileRef,
     base_text: &str,
     base: &Json,
     local_text: &str,
@@ -119,29 +147,16 @@ fn merge(
         } else {
             (disk, disk_text, local, local_text)
         };
-        let mut paths = vec![];
-        changes(
-            Some(base),
-            Some(edits),
-            Some(target),
-            &mut vec![],
-            &mut paths,
-        )?;
-        // Require the exact source, including key order and comments.
-        let mut replayed = base.clone();
-        for path in &paths {
-            replace(&mut replayed, path, edits.at(path))?;
-        }
-        if write::patch(base_text, base, &replayed, None).ok()? != text {
-            return None;
-        }
+        let paths = numeric_edits(base_text, base, text, edits, target)?;
         let mut value = target.clone();
         let mut conflicts = vec![];
         for path in paths {
-            if edits.at(&path) == target.at(&path) {
+            if same_number(file, &path, edits.at(&path), target.at(&path))
+                || same_number(file, &path, edits.at(&path), base.at(&path))
+            {
                 continue;
             }
-            if target.at(&path) != base.at(&path) {
+            if !same_number(file, &path, target.at(&path), base.at(&path)) {
                 conflicts.push(NumberConflict {
                     disk: disk.at(&path).cloned(),
                     path: path.clone(),
@@ -169,8 +184,17 @@ impl Document {
         }
         let base = Json::parse(&self.disk_text).ok()?;
         let disk = Json::parse(text).ok()?;
-        let apply =
-            |source: &str, value: &Json| merge(&self.disk_text, &base, source, value, text, &disk);
+        let apply = |source: &str, value: &Json| {
+            merge(
+                &self.file,
+                &self.disk_text,
+                &base,
+                source,
+                value,
+                text,
+                &disk,
+            )
+        };
         let mut merged = apply(&self.current.source, self.value.as_ref().ok()?)?;
         // A later write to another field doesn't settle a prior conflict.
         for old in &self.number_conflicts {
@@ -184,18 +208,21 @@ impl Document {
                 });
             }
         }
-        // Undo and redo on the file's page mustn't restore an older copy
-        // of unrelated fields. Rebase the unsaved steps too.
+        // Even a step beyond one equal to the baseline is reachable.
+        // Stop history at the first step that could restore stale data.
         for history in [&mut self.undo, &mut self.redo] {
-            for step in history.iter_mut().rev() {
-                if step.source == self.disk_text {
+            for i in (0..history.len()).rev() {
+                let step = &mut history[i];
+                if step.source == self.disk_text && step.draft.is_none() {
                     step.source = text.to_owned();
-                    break;
+                    continue;
                 }
-                let Some(next) = Json::parse(&step.source)
+                let next = Json::parse(&step.source)
                     .ok()
                     .and_then(|v| apply(&step.source, &v))
-                else {
+                    .filter(|next| step.draft.is_none() && next.conflicts.is_empty());
+                let Some(next) = next else {
+                    history.drain(..=i);
                     break;
                 };
                 step.source = next.source;
@@ -253,15 +280,36 @@ impl Editor {
             // would replace local comments or layout.
             let disk = Json::parse(&doc.disk_text)?;
             let here = doc.value.as_ref().map_err(Clone::clone)?;
-            let replayable =
-                write::patch(&doc.disk_text, &disk, here, None).as_ref() == Ok(&doc.current.source);
+            let replay = numeric_edits(&doc.disk_text, &disk, &doc.current.source, here, &disk);
+            let path = &conflict.path;
             doc.edit(None, |value| {
-                replace(value, &conflict.path, conflict.disk.as_ref())
-                    .ok_or_else(|| "This field changed. Check it again.".into())
+                let changed =
+                    || "This field changed. Check it on the file page before choosing.".to_string();
+                if let Some(paths) = &replay {
+                    let mut result = disk.clone();
+                    for other in paths.iter().filter(|other| *other != path) {
+                        replace(&mut result, other, value.at(other)).ok_or_else(changed)?;
+                    }
+                    *value = result;
+                } else {
+                    if !matches!(value.at(path), None | Some(Json::Number(_))) {
+                        return Err(changed());
+                    }
+                    replace(value, path, conflict.disk.as_ref()).ok_or_else(changed)?;
+                }
+                // The player can move ingredients in the form while the
+                // prompt is up. Never transfer a count to another entry.
+                if let Some(index) = path.iter().position(|step| matches!(step, Step::Index(_))) {
+                    let entry = &path[..=index];
+                    if value.at(entry) != disk.at(entry) {
+                        return Err(changed());
+                    }
+                }
+                Ok(())
             })?;
-            if replayable
-                && let Ok(source) =
-                    write::patch(&doc.disk_text, &disk, doc.value.as_ref().unwrap(), None)
+            if replay.is_some()
+                && let Ok(value) = &doc.value
+                && let Ok(source) = write::patch(&doc.disk_text, &disk, value, None)
             {
                 doc.current.source = source;
             }
