@@ -191,3 +191,53 @@ fn the_base_game_has_fewer_smaller_regional_deposits() {
     }
     assert!(forest[1]>=3 && meadow[1]>=3);
 }
+
+/// Check real, dry gather sites on a short walk and the rock a pick
+/// can reach before deep mining. A valley start needs to leave for Luma.
+#[test]
+fn the_base_game_supports_survival_starts_in_all_three_regions() {
+    let base=content::Content::load(content::MODS_DIR);
+    let mut starts=[0;3];
+    let ore=|id|base.block_state("defaria:stone",&[("rock","defaria:stone"),("ore",id)]).unwrap();
+    let ores=[ore("defaria:iron"),ore("defaria:copper"),ore("defaria:coal")];
+    let stone=base.default_state("defaria:loose_stone").unwrap();
+    let brush=base.default_state("defaria:dead_bush").unwrap();
+    let grass=base.default_state("defaria:tuft").unwrap();
+    let food=base.default_state("defaria:mushroom").unwrap();
+    for seed in [TerrainSettings::default().seed,0,14,99,1001] {
+        let t=Terrain::new(seed,base.planet().unwrap());
+        let start=crate::spawn::Start::on(&t).feet.floor().as_ivec3().xz();
+        let region=t.column_at(start.x,start.y).biome;
+        starts[region as usize]+=1;
+        let mut at=super::tests::generated(&t);
+        let (mut stones,mut handles,mut wood,mut caps,mut tufts)=(0,0,0,0,0);
+        let mut minerals=[0;3];
+        for x in start.x-32..start.x+32 {
+            for z in start.y-32..start.y+32 {
+                let col=t.column_at(x,z);
+                if col.top < t.blocks.sea.level {continue;}
+                let pos=IVec3::new(x,col.top,z);
+                let block=at(pos);
+                if col.biome==2 {
+                    assert!(block!=food && block!=grass, "{seed} {pos}");
+                }
+                stones+=usize::from(block==stone);
+                handles+=usize::from(block==brush || base.block_of(block).id=="defaria:loose_stick");
+                wood+=usize::from(t.blocks.is_log(block));
+                caps+=usize::from(block==food);
+                tufts+=usize::from(block==grass);
+                for depth in 1..=30 {
+                    let rock=at(pos-IVec3::Y*(1+depth));
+                    if let Some(i)=ores.iter().position(|&ore|ore==rock){minerals[i]+=1;}
+                }
+            }
+        }
+        println!("Seed {seed} at {start:?} in {region}: {stones} stones, {handles} handles, {wood} logs, {caps} caps, {tufts} tufts, Brindle/Luma/Volcanite {minerals:?}");
+        assert!(stones>=8 && handles>=2 && wood>0,"{seed}");
+        assert!(minerals[0]>=10 && minerals[2]>=3, "{seed}");
+        if region!=2 {
+            assert!(minerals[1]>=3 && tufts>=2 && caps>0,"{seed}");
+        }
+    }
+    assert!(starts.iter().all(|&n|n>0),"{starts:?}");
+}

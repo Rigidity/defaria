@@ -11,6 +11,7 @@
     { feature: "daisy", placement: { type: "surface", chance: 0.006 } },
     { feature: "mushroom", placement: { type: "surface", chance: 0.003 } },
     { feature: "loose_wickwood_stick", placement: { type: "surface", chance: 0.01 } },
+    { feature: "tuft", placement: { type: "surface", chance: 0.06 } },
     {
       feature: [{ feature: "wickwood" }],
       placement: {

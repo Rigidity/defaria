@@ -8,6 +8,8 @@
     { feature: "velvet_moss", placement: { type: "surface", chance: 0.048 } },
     { feature: "honeybell", placement: { type: "surface", chance: 0.018 } },
     { feature: "loose_oak_stick", placement: { type: "surface", chance: 0.01 } },
+    { feature: "mushroom", placement: { type: "surface", chance: 0.002 } },
+    { feature: "tuft", placement: { type: "surface", chance: 0.06 } },
     {
       // The first two ranges cover the hills. Wickwood only rolls as a stray.
       feature: [{ feature: "birch", to: -0.07 }, { feature: "oak", from: -0.07 }, { feature: "wickwood" }],

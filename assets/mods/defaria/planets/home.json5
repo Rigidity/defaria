@@ -151,9 +151,6 @@
     { feature: "rock_outcrop", placement: { type: "rocks", cell: 128, count: 1, clearing: 48 } },
     { feature: "rock_spire", placement: { type: "rocks", cell: 256, count: 1, clearing: 48 } },
     { feature: "rock_arch", placement: { type: "rocks", cell: 512, count: 1, clearing: 48 } },
-    // A meal, lamp fibre and the parts for first tools in every region.
-    { feature: "mushroom", placement: { type: "surface", chance: 0.005 } },
-    { feature: "tuft", placement: { type: "surface", chance: 0.06 } },
     // Each biome scatters as many loose sticks of its own wood.
     { feature: "loose_stone", placement: { type: "surface", chance: 0.01 } },
     { feature: "dead_bush", placement: { type: "surface", chance: 0.009 } },
