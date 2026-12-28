@@ -133,6 +133,7 @@ pub fn wear_in_hand(world: &mut World, player: Entity, uses: f32) -> Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::time::TimeUpdateStrategy;
     use defaria_core::{content::fixture, durability::WEAR_PER_USE, inventory::ItemStack};
 
     /// The `wear` command wears what's in hand, no further than broken,
@@ -177,6 +178,8 @@ mod tests {
             .insert_resource(content.clone())
             .add_message::<HitLanded>()
             .add_plugins(DurabilityPlugin);
+        let step = app.world().resource::<Time<Fixed>>().timestep();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(step));
         let mut inventory = Inventory::new();
         inventory.add(content, ItemStack::one(item));
         let copy = inventory.entries()[0].data.copy;
@@ -195,28 +198,31 @@ mod tests {
                 seconds: 0.25,
             });
             app.update();
+            // Read each hit's messages now. After two more fixed steps
+            // Bevy can drop the break message.
+            app.world_mut()
+                .resource_mut::<Messages<ToolBroke>>()
+                .drain()
+                .collect::<Vec<_>>()
         };
         let wear_of = |app: &App| {
             let inventory = app.world().get::<Inventory>(player).unwrap();
             inventory.latest(item).map(|stack| stack.data.wear)
         };
-        hit(&mut app, WEAR_PER_USE);
-        hit(&mut app, WEAR_PER_USE / 4);
+        assert!(hit(&mut app, WEAR_PER_USE).is_empty());
+        assert_eq!(wear_of(&app), Some(WEAR_PER_USE));
+        assert!(hit(&mut app, WEAR_PER_USE / 4).is_empty());
         assert_eq!(wear_of(&app), Some(WEAR_PER_USE * 5 / 4));
         let most = most(content, item).unwrap();
         assert_eq!(most, 390 * WEAR_PER_USE);
-        hit(&mut app, most - WEAR_PER_USE * 5 / 4 - 1);
+        assert!(hit(&mut app, most - WEAR_PER_USE * 5 / 4 - 1).is_empty());
         assert_eq!(wear_of(&app), Some(most - 1));
-        for _ in 0..3 {
-            hit(&mut app, WEAR_PER_USE);
+        assert_eq!(hit(&mut app, WEAR_PER_USE), [ToolBroke { player, item }]);
+        assert_eq!(wear_of(&app), Some(most));
+        for _ in 0..2 {
+            assert!(hit(&mut app, WEAR_PER_USE).is_empty());
             assert_eq!(wear_of(&app), Some(most));
         }
-        let broke: Vec<ToolBroke> = app
-            .world_mut()
-            .resource_mut::<Messages<ToolBroke>>()
-            .drain()
-            .collect();
-        assert_eq!(broke, [ToolBroke { player, item }]);
     }
 
     /// A tool breaking is heard where its player is: its own sound for it,
