@@ -874,8 +874,8 @@ any block whose own drop takes a tool (`Content::kept_with`).
 played them. An axe cuts leaves no faster than a hand and doesn't wear on
 them. Hitting them with another tool in hand doesn't switch to an axe on
 the hotbar, as anything breaks them. The panel's words are the engine's,
-as the mining hint's are. A loose stick has no item, so the panel shows
-its name with no icon.
+as the mining hint's are. A loose stick uses the icon of the stick that
+places it, in the same wood.
 
 **When to revisit.** After the designer has played it, or if a tool for
 leaves alone (shears) comes.

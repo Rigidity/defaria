@@ -2,6 +2,8 @@
 // furnace.
 {
   name: "{wood} Stick",
+  // Lay it on solid ground, in the wood it came from.
+  block: "loose_stick",
   properties: { wood: { materials: "#wood", default: "oak" } },
   texture: { texture: "stick", materials: { wood: "{wood}" } },
   hardness: { materials: { wood: 1 } },

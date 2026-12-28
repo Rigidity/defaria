@@ -72,6 +72,7 @@ impl Plugin for GesturePlugin {
             .register_type::<DragIcon>()
             .add_observer(click_entry)
             .add_observer(start_drag)
+            .add_observer(cancel_machine_drag)
             .add_observer(drop_on)
             .add_observer(end_drag)
             .add_systems(Startup, spawn_drag_icon)
@@ -81,7 +82,7 @@ impl Plugin for GesturePlugin {
                     // Before the hotbar, which takes the number keys
                     // that are left.
                     bind_with_keys.run_if(not(typing)).before(HotbarInput),
-                    show_drag_icon,
+                    show_drag_icon.after(crate::ui::screen::CloseScreens),
                 ),
             );
     }
@@ -186,7 +187,7 @@ fn start_drag(
     entries: Query<(), With<ListEntry>>,
     pressed: Res<PressedEntries>,
     slots: Query<&HotbarSlot>,
-    machine_slots: Query<&MachineSlot>,
+    machine_slots: Query<(), With<MachineSlot>>,
     screen: Option<Single<&MachineScreen>>,
     machine_press: Option<Res<PressedMachineSlots>>,
     mut dragging: ResMut<Dragging>,
@@ -207,8 +208,8 @@ fn start_drag(
         && (drag.button == PointerButton::Primary || screen.is_some())
     {
         Source::Hotbar(index)
-    } else if let Ok(&slot) = machine_slots.get(drag.entity)
-        && let Some((pos, stack)) = machine_press
+    } else if machine_slots.contains(drag.entity)
+        && let Some((pos, slot, stack)) = machine_press
             .as_deref()
             .and_then(|p| p.get(drag.entity, drag.button))
     {
@@ -222,6 +223,18 @@ fn start_drag(
         source,
         taken: false,
     });
+}
+
+/// Closing or replacing the screen retires its slots. Stop showing the
+/// dragged item and ignore the release, even over another machine.
+fn cancel_machine_drag(removed: On<Remove<MachineSlot>>, mut dragging: ResMut<Dragging>) {
+    if dragging
+        .0
+        .as_ref()
+        .is_some_and(|drag| drag.entity == removed.entity)
+    {
+        dragging.0 = None;
+    }
 }
 
 enum Target {
@@ -462,7 +475,7 @@ fn bind_with_keys(
 /// The icon of what's being dragged, under the pointer.
 #[derive(Component, Reflect, Debug, Clone, Copy)]
 #[reflect(Component)]
-struct DragIcon;
+pub struct DragIcon;
 
 fn spawn_drag_icon(mut commands: Commands, theme: Res<UiTheme>) {
     commands.spawn((
