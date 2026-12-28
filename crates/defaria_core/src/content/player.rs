@@ -2,14 +2,17 @@
 //! "Players" in `docs/modding.md`), which a planet names. Everything reads
 //! them through [`Content::player_rules`](super::Content::player_rules).
 
+use std::collections::BTreeMap;
+
 use bevy::{color::Color, math::Vec3};
 
 pub use super::schema::{
     FallDef as FallRules, HandBoxDef as HandBox, HandLookDef as HandLook, JumpDef as JumpRules,
-    PickupDef as PickupRules, PlayerDef as PlayerRules,
+    PickupDef as PickupRules, PlayerDef as PlayerRules, WearSlotDef as WearSlot,
 };
 use super::{
     bake::{check_amount, check_interval, hex_color},
+    check_namespace,
     schema::{HandDef, PlayerHealthDef},
     stat::bake_warns,
 };
@@ -87,6 +90,7 @@ pub(super) static NO_PLANET: PlayerRules = PlayerRules {
         look: None,
     },
     fall: None,
+    wears: BTreeMap::new(),
 };
 
 /// Checks a player's numbers.
@@ -143,6 +147,9 @@ pub(super) fn check_player(def: &PlayerRules) -> Result<(), String> {
                 check_hand_box(&format!("hand.look.{part}[{i}]"), piece)?;
             }
         }
+    }
+    for slot in def.wears.keys() {
+        check_namespace(slot).map_err(|error| format!("`wears.{slot}`: {error}"))?;
     }
     if let Some(fall) = &def.fall {
         if !(fall.safe.is_finite() && fall.safe >= 0.0) {

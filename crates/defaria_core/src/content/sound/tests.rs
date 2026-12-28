@@ -180,6 +180,7 @@ fn sounds_play_for_game_events() {
         GameSound::ToolBreak,
         GameSound::Blocked,
         GameSound::Overheat,
+        GameSound::Wear,
     ] {
         assert!(fixture.game_sound(event).is_some(), "{event:?}");
     }

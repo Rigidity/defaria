@@ -7,5 +7,6 @@
   pitch: 0.08,
   // Many at once are one sound.
   gap: 0.15,
-  plays: ["pickup"],
+  // And something put on or taken off, for now.
+  plays: ["pickup", "wear"],
 }

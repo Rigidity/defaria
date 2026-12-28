@@ -1,0 +1,9 @@
+// Worn on the back, to carry more.
+{
+  name: "Pack",
+  texture: "thatch",
+  hardness: 0.3,
+  weight: 2,
+  category: "tools",
+  wear: { slots: ["back"], adds: { max_weight: 100 } },
+}

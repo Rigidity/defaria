@@ -26,7 +26,11 @@ screenshot target/scenarios/portable-contents/1-carried.png
 wait 1
 hold KeyE 1
 wait 3
-cursor 252 498                   # over it: what's in it
+cursor 252 400                   # below the rest
+wait 1
+scroll -10
+wait 3
+cursor 252 406                   # over it: what's in it
 wait 5
 screenshot target/scenarios/portable-contents/2-tooltip.png
 wait 1

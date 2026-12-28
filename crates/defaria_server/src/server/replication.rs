@@ -9,17 +9,18 @@ use super::Connection;
 use defaria_core::{
     content::Content,
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar, item_light},
+    hotbar::{ActiveSlot, Hotbar},
     inventory::Inventory,
     net::ServerMessage,
     physics::Body,
     player::{Look, Player},
     replication::{EntityPose, HandLight, Pose, Replicated, SNAPSHOT_INTERVAL},
     world::ChunkCoord,
+    worn::{Worn, light},
 };
 
-/// Keeps each player's [`HandLight`] the light of the item in its hand,
-/// as its own client lights it (`hotbar::item_light`).
+/// Keeps each player's [`HandLight`] the light of the item in its hand and
+/// what it wears, as its own client lights it (`worn::light`).
 pub(super) fn light_the_hands(
     content: Res<Content>,
     mut players: Query<(
@@ -27,13 +28,14 @@ pub(super) fn light_the_hands(
         &ActiveSlot,
         Option<&Inventory>,
         Option<&GameMode>,
+        Option<&Worn>,
         &mut HandLight,
     )>,
 ) {
-    for (hotbar, active, inventory, mode, mut hand) in &mut players {
+    for (hotbar, active, inventory, mode, worn, mut hand) in &mut players {
         let mode = mode.copied().unwrap_or_default();
-        hand.set_if_neq(HandLight(item_light(
-            &content, hotbar, *active, inventory, mode,
+        hand.set_if_neq(HandLight(light(
+            &content, hotbar, *active, inventory, mode, worn,
         )));
     }
 }

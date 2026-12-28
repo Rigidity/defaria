@@ -1,0 +1,7 @@
+// A lantern tied to a band of grass, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "wick_lantern" }, { item: "tuft", count: 4 }],
+  outputs: [{ item: "wick_headlamp" }],
+  time: 2,
+}

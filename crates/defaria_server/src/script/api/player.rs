@@ -856,7 +856,11 @@ fn apply_player_actions(
                 if *sent <= MAX_NOTICES
                     && let Ok(mut connection) = connections.get_mut(entity)
                 {
-                    connection.send(ServerMessage::Notice { heading, title });
+                    connection.send(ServerMessage::Notice {
+                        heading,
+                        title,
+                        replaces: false,
+                    });
                 }
             }
         }

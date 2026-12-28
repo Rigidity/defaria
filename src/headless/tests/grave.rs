@@ -45,7 +45,7 @@ fn block_at(app: &mut App, pos: IVec3) -> String {
 fn grave_holds(app: &mut App) -> Option<usize> {
     let world = server(app);
     let entity = world.resource::<BlockEntities>().get(GRAVE)?;
-    Some(world.get::<GraveItems>(entity)?.0.entries().len())
+    Some(world.get::<GraveItems>(entity)?.carried.entries().len())
 }
 
 #[test]

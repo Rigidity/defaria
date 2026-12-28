@@ -336,8 +336,9 @@ fn apply_state(
         active: new_active,
         hand,
         game_mode,
+        worn,
     } = state;
-    commands.entity(entity).insert(inventory);
+    commands.entity(entity).insert((inventory, worn));
     // Only a change of it is one: menus list everything again for it.
     commands.queue(move |world: &mut World| {
         if world.get::<GameMode>(entity) != Some(&game_mode)
@@ -633,6 +634,7 @@ mod tests {
             active: ActiveSlot(active),
             hand,
             game_mode,
+            worn: default(),
         })
     }
 

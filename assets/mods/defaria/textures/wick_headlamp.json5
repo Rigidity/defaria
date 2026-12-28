@@ -1,0 +1,8 @@
+// A band of plaited grass with a lantern at the front, in the colors of its
+// draft (`scripts/layers/wick_headlamp.json`).
+{
+  layers: [
+    { image: "items/wick_headlamp_band", palette: ["#053025", "#04553d", "#0c7659", "#1b9e71", "#7bd777"] },
+    { image: "items/wick_headlamp_lamp", palette: ["#054e4f", "#2fb89b", "#6cffe8", "#fcfffd"] },
+  ],
+}

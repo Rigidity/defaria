@@ -725,7 +725,7 @@ fn scripts_care_for_a_player() {
         assert_eq!(wear_of(&app, ada, pickaxe), Some(worn));
         let notices: Vec<(String, String)> = (client.receive().into_iter())
             .filter_map(|message| match message {
-                ServerMessage::Notice { heading, title } => Some((heading, title)),
+                ServerMessage::Notice { heading, title, .. } => Some((heading, title)),
                 _ => None,
             })
             .collect();

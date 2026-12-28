@@ -20,7 +20,7 @@ use crate::content::{
 };
 
 /// A `light`, if no level of it is too bright.
-pub(super) fn check_light(light: [u8; 3]) -> Result<[u8; 3], String> {
+pub(in crate::content) fn check_light(light: [u8; 3]) -> Result<[u8; 3], String> {
     match light.iter().find(|&&level| level > MAX_LIGHT) {
         Some(level) => Err(format!(
             "light level {level} is too bright; the most is {MAX_LIGHT}"

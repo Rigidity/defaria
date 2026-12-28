@@ -5,7 +5,7 @@
 //! - **Dying:** a survival player who dies ([`PlayerDied`]) gets back
 //!   what their crafting queue took, then everything in their
 //!   [`Inventory`] (fluid containers' fluid and unique items' data with
-//!   it) goes into a gravestone: the block the planet's `grave` names
+//!   it), and what they wear, goes into a gravestone: the block the planet's `grave` names
 //!   ([`Content::grave`]), put on the ground nearest where they died
 //!   ([`grave_spot`]). Creative players keep everything, as does anyone
 //!   on a planet that names none, or who carried nothing.
@@ -15,7 +15,10 @@
 //!   first time it's used).
 //! - **Taking back:** using it (right click, without Shift) puts as much
 //!   of what it holds in the user's inventory as their weight limit lets
-//!   in, anyone's, and the rest stays. Once it's empty, it's gone.
+//!   in, anyone's, and the rest stays. Its owner first has on again what
+//!   they wore, where nothing else is now, so a pack's there to carry the
+//!   rest in; anyone else gets it with the other items. Once it's empty,
+//!   it's gone.
 //!   It can't be mined (a `grave` is `mineable: false`), which would lose
 //!   what it holds.
 //! - **Finding it:** the planet remembers whose each is ([`owners`]), and
@@ -30,7 +33,7 @@ use crate::{
     block_entity::{BlockEntities, BlockEntitySystems, RegisterBlockEntityPart},
     crafting::{CraftingQueue, give_back},
     server::Connection,
-    stats::{PlayerDied, StatSystems},
+    stats::{Dead, PlayerDied, StatSystems},
     streaming::{BeforeChunkSave, SaveOnExit},
 };
 use defaria_core::{
@@ -48,6 +51,7 @@ use defaria_core::{
     save::WorldFiles,
     use_action::{UseAction, UseStep},
     world::Voxels,
+    worn::{self, Worn, max_weight},
 };
 use owners::Graves;
 
@@ -93,39 +97,70 @@ impl Plugin for GravePlugin {
 /// less what's been taken back.
 #[derive(Component, Reflect, Debug, Clone, Default, PartialEq)]
 #[reflect(Component)]
-pub struct GraveItems(pub Inventory);
+pub struct GraveItems {
+    pub carried: Inventory,
+    /// What they wore, by the slot it was in.
+    pub worn: Worn,
+}
+
+impl GraveItems {
+    fn is_empty(&self) -> bool {
+        self.carried.is_empty() && self.worn.0.is_empty()
+    }
+}
 
 impl BlockEntityPart for GraveItems {
     const KEY: &'static str = "grave";
+    /// 2 added what they wore.
+    const VERSION: u32 = 2;
 
     fn new(state: BlockState, content: &Content) -> Option<Self> {
         content.is_grave(state).then(Self::default)
     }
 
-    /// A list of its stacks, each as machines' slots save theirs.
+    /// `carried`, a list of its stacks, each as machines' slots save
+    /// theirs, and `worn`, one of those by slot.
     fn save(&self, content: &Content) -> Value {
-        let stacks = self.0.entries().iter();
-        Value::List(
-            stacks
-                .filter_map(|stack| save_stack(content, stack))
-                .collect(),
-        )
+        let carried = self.carried.entries().iter();
+        let carried = carried.filter_map(|stack| save_stack(content, stack));
+        let worn = self.worn.0.iter();
+        let worn =
+            worn.filter_map(|(slot, stack)| Some((slot.clone(), save_stack(content, stack)?)));
+        let parts = [
+            ("carried".to_owned(), Value::List(carried.collect())),
+            ("worn".to_owned(), Value::Table(worn.collect())),
+        ];
+        Value::Table(parts.into())
     }
 
     fn load(value: &Value, version: u32, state: BlockState, content: &Content) -> Option<Self> {
-        if version != Self::VERSION || !content.is_grave(state) {
+        if !content.is_grave(state) {
             return None;
         }
-        let Value::List(saved) = value else {
+        let parts = match version {
+            1 => None,
+            Self::VERSION => Some(value.as_table()?),
+            _ => return None,
+        };
+        // All there was in version 1.
+        let carried = parts.map_or(Some(value), |parts| parts.get("carried"));
+        let Some(Value::List(saved)) = carried else {
             return None;
         };
-        let mut items = Inventory::new();
+        let mut items = Self::default();
         for saved in saved {
             if let Some(stack) = load_stack(content, saved, "a gravestone")? {
-                items.add(content, stack);
+                items.carried.add(content, stack);
             }
         }
-        Some(Self(items))
+        if let Some(parts) = parts {
+            for (slot, saved) in parts.get("worn")?.as_table()? {
+                if let Some(stack) = load_stack(content, saved, "a gravestone")? {
+                    items.worn.0.insert(slot.clone(), stack);
+                }
+            }
+        }
+        Some(items)
     }
 
     /// A gravestone goes once it's emptied.
@@ -137,7 +172,7 @@ impl BlockEntityPart for GraveItems {
 /// Gravestones put this frame, by voxel, with what they're to hold, until
 /// their block entities are made.
 #[derive(Resource, Debug, Default)]
-pub struct NewGraves(HashMap<IVec3, Inventory>);
+pub struct NewGraves(HashMap<IVec3, GraveItems>);
 
 /// Where a gravestone goes for a player who died with their feet in the
 /// voxel `feet`: the free voxel (one a block placed there replaces: air,
@@ -206,6 +241,7 @@ fn make_graves(
     mut players: Query<(
         &Body,
         &mut Inventory,
+        Option<&mut Worn>,
         Option<&mut CraftingQueue>,
         Option<&GameMode>,
         Option<&Name>,
@@ -218,7 +254,8 @@ fn make_graves(
         return;
     };
     for &PlayerDied { player } in died.read() {
-        let Ok((body, mut inventory, queue, mode, name, id, connection)) = players.get_mut(player)
+        let Ok((body, mut inventory, mut worn, queue, mode, name, id, connection)) =
+            players.get_mut(player)
         else {
             continue;
         };
@@ -232,7 +269,7 @@ fn make_graves(
             give_back(&content, &mut inventory, &queue.refund());
             queue.jobs.clear();
         }
-        if inventory.is_empty() {
+        if inventory.is_empty() && worn.as_ref().is_none_or(|worn| worn.0.is_empty()) {
             continue;
         }
         let feet = body.position.floor().as_ivec3();
@@ -259,8 +296,15 @@ fn make_graves(
                 ),
             }));
         }
+        // The limit goes by what they wear, now nothing (`game_mode`).
         let limit = inventory.max_weight;
-        let items = std::mem::replace(&mut *inventory, Inventory::new());
+        let items = GraveItems {
+            carried: std::mem::replace(&mut *inventory, Inventory::new()),
+            worn: (worn.as_mut())
+                .filter(|worn| !worn.0.is_empty())
+                .map(|worn| std::mem::take(&mut **worn))
+                .unwrap_or_default(),
+        };
         inventory.max_weight = limit;
         new_graves.0.insert(pos, items);
     }
@@ -277,7 +321,7 @@ fn fill_grave(
         return;
     };
     if let Some(carried) = new_graves.0.remove(&entity.pos) {
-        items.0 = carried;
+        *items = carried;
     }
 }
 
@@ -287,10 +331,21 @@ fn take_from_graves(
     content: Res<Content>,
     mut voxels: Voxels,
     index: Res<BlockEntities>,
+    owners: Res<Graves>,
     mut graves: Query<&mut GraveItems>,
-    mut players: Query<(&mut UseAction, &mut Inventory, Option<&mut Connection>)>,
+    // The dead take nothing back until they're up again.
+    mut players: Query<
+        (
+            &mut UseAction,
+            &mut Inventory,
+            Option<&mut Worn>,
+            Option<&PlayerId>,
+            Option<&mut Connection>,
+        ),
+        Without<Dead>,
+    >,
 ) {
-    for (mut action, mut inventory, connection) in &mut players {
+    for (mut action, mut inventory, worn, id, connection) in &mut players {
         let Some(using) = action.pending() else {
             continue;
         };
@@ -309,8 +364,21 @@ fn take_from_graves(
         else {
             continue;
         };
-        let left = take_all(&content, &mut items.0, &mut inventory);
-        if items.0.is_empty() {
+        let own = id.is_some_and(|&id| owners.is(hit.block, id));
+        if let Some(mut worn) = worn.filter(|_| own) {
+            put_on_again(&content, &mut items.worn, &mut inventory, &mut worn);
+        }
+        // What has nowhere to go on is one more item.
+        let mut left = take_all(&content, &mut items.carried, &mut inventory);
+        let mut kept = Worn::default();
+        for (slot, stack) in std::mem::take(&mut items.worn.0) {
+            if let Some(stack) = inventory.add(&content, stack) {
+                left += 1;
+                kept.0.insert(slot, stack);
+            }
+        }
+        items.worn = kept;
+        if items.is_empty() {
             voxels.set(hit.block, BlockState::AIR);
         } else if let Some(mut connection) = connection {
             connection.send(ServerMessage::Chat(ChatLine {
@@ -322,6 +390,19 @@ fn take_from_graves(
                 ),
             }));
         }
+    }
+}
+
+/// Puts on `worn` what of `from` is worn in a slot with nothing in it now,
+/// and has `inventory`'s limit follow, if it has one. The rest stays.
+fn put_on_again(content: &Content, from: &mut Worn, inventory: &mut Inventory, worn: &mut Worn) {
+    for (slot, stack) in std::mem::take(&mut from.0) {
+        let free = !worn.0.contains_key(&slot) && worn::belongs(content, &slot, &stack);
+        let to = if free { &mut *worn } else { &mut *from };
+        to.0.insert(slot, stack);
+    }
+    if inventory.max_weight.is_some() {
+        inventory.max_weight = Some(max_weight(content, worn));
     }
 }
 

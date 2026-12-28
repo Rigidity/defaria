@@ -14,7 +14,7 @@
 //! it too. In order, picking up the dropped item under the crosshair,
 //! the wrench (an item's action, in hand), a fluid container in hand, a block's script's `on_use`,
 //! reading a block that holds a clue, a machine's screen or a ship's, an item's script's `on_use`, eating the food in
-//! hand, and last placing the block in hand.
+//! hand, putting on what's worn, and last placing the block in hand.
 //!
 //! Some uses last while right click is held (eating): [`HoldingUse`] is
 //! whether it is, which the client sends as it changes.
@@ -43,6 +43,7 @@ impl Plugin for UseActionPlugin {
                     UseStep::Screen.run_if(pending),
                     UseStep::Item.run_if(pending),
                     UseStep::Food.run_if(pending),
+                    UseStep::Wear.run_if(pending),
                     UseStep::Place.run_if(pending),
                 )
                     .chain_ignore_deferred()
@@ -84,6 +85,8 @@ pub enum UseStep {
     /// Food in hand starts being eaten (`food`), while the player could
     /// eat it.
     Food,
+    /// Something to wear in hand is put on (`worn`).
+    Wear,
     /// The block in hand is placed (`block_edit`). It claims every use,
     /// so none outlasts its frame.
     Place,
