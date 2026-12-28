@@ -2291,6 +2291,35 @@ pub mod tests {
         assert!(fell > 30, "{fell} ran off");
     }
 
+    /// A film on the shore of a full pool, two cells from it and too thin to
+    /// spread, runs off into it once the pool has gone down, though only
+    /// levelling moved it there.
+    #[test]
+    fn a_film_runs_off_the_shore_of_a_pool_that_went_down() {
+        for (kind, amount) in [(WATER, 40), (LAVA, 200)] {
+            // A shore, a pool two deep, and a wide basin joined to it at the
+            // bottom.
+            let mut grid = Grid::default();
+            grid.open(IVec3::new(0, 2, 0), IVec3::new(9, 2, 2));
+            grid.open(IVec3::new(2, 0, 0), IVec3::new(9, 1, 2));
+            grid.open(IVec3::new(10, 0, 0), IVec3::new(40, 0, 2));
+            let film = IVec3::new(0, 2, 1);
+            grid.set(film, Cell::Fluid(kind, amount, FULL_FLUID));
+            let mut sim = Simulation::default();
+            for x in 2..=9 {
+                for y in 0..=1 {
+                    for z in 0..=2 {
+                        pour(&mut grid, &mut sim, IVec3::new(x, y, z), WATER, FULL_FLUID);
+                    }
+                }
+            }
+            settle(&mut grid, &mut sim, 2000);
+            assert_eq!(grid.amount(IVec3::new(9, 1, 2)), 0, "the pool went down");
+            let left = grid.amount(film);
+            assert!(left < amount / 4, "{left} of {kind:?} is left on the shore");
+        }
+    }
+
     /// A slab full of water on a full stack is a stack of its own: it
     /// levels with the water beside it through its own opening, and the
     /// full cell under it stays full.
