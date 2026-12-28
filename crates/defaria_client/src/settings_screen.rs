@@ -37,7 +37,7 @@ use defaria_core::{
     far::MAX_LEVELS,
     settings::{
         BRIGHTNESSES, FIELDS_OF_VIEW, FRAME_RATE_LIMITS, InterfaceSize, MOUSE_SENSITIVITIES,
-        RENDER_DISTANCES, SIMULATION_DISTANCES, Settings, WindowKind,
+        RENDER_DISTANCES, SIMULATION_DISTANCES, Settings, ToolSwitch, WindowKind,
     },
 };
 
@@ -158,7 +158,14 @@ impl Group {
                 Row::Amount(Amount::MouseSensitivity),
                 Row::Switch(Switch::InvertMouse),
                 Row::Bindings,
-                Row::Switch(Switch::SwitchTools),
+                Row::Choices(
+                    "Auto switch",
+                    &[
+                        Choice::Tool(ToolSwitch::ToolsOnly),
+                        Choice::Tool(ToolSwitch::Always),
+                        Choice::Tool(ToolSwitch::Never),
+                    ],
+                ),
             ],
             Self::Interface => &[
                 Row::Choices(
@@ -422,7 +429,6 @@ pub struct AmountText;
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
 pub enum Switch {
-    SwitchTools,
     InvertMouse,
     Vsync,
     SmoothEdges,
@@ -443,7 +449,6 @@ pub enum Switch {
 impl Switch {
     fn name(self) -> &'static str {
         match self {
-            Self::SwitchTools => "Switch to the right tool",
             Self::InvertMouse => "Mouse up looks down",
             Self::Vsync => "VSync",
             Self::SmoothEdges => "Smooth edges",
@@ -459,7 +464,6 @@ impl Switch {
 
     fn about(self) -> &'static str {
         match self {
-            Self::SwitchTools => "Mining takes out the first tool on your hotbar that works.",
             Self::InvertMouse => "Turns the mouse's up and down around.",
             Self::Vsync => {
                 "Draws a frame each time the screen shows one, so moving is even \
@@ -490,7 +494,6 @@ impl Switch {
 
     fn of(self, settings: &mut Settings) -> &mut bool {
         match self {
-            Self::SwitchTools => &mut settings.switch_tools,
             Self::InvertMouse => &mut settings.invert_mouse,
             Self::Vsync => &mut settings.vsync,
             Self::SmoothEdges => &mut settings.smooth_edges,
@@ -509,6 +512,7 @@ impl Switch {
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
 pub enum Choice {
+    Tool(ToolSwitch),
     Window(WindowKind),
     Size(InterfaceSize),
 }
@@ -516,6 +520,9 @@ pub enum Choice {
 impl Choice {
     fn name(self) -> &'static str {
         match self {
+            Self::Tool(ToolSwitch::ToolsOnly) => "Tools Only",
+            Self::Tool(ToolSwitch::Always) => "Always",
+            Self::Tool(ToolSwitch::Never) => "Never",
             Self::Window(WindowKind::Windowed) => "In a window",
             Self::Window(WindowKind::Fullscreen) => "Full screen",
             Self::Size(InterfaceSize::Small) => "Small",
@@ -527,6 +534,9 @@ impl Choice {
     /// What it's a choice of.
     fn about(self) -> &'static str {
         match self {
+            Self::Tool(_) => {
+                "Mining picks a suitable hotbar tool. Tools Only switches if you hold a tool. Always also switches from an empty hand or another item."
+            }
             Self::Window(_) => "Whether the game has a window or the whole screen.",
             Self::Size(_) => {
                 "How big menus and words are. They grow with the window. Words \
@@ -538,6 +548,7 @@ impl Choice {
 
     fn is_on(self, settings: &Settings) -> bool {
         match self {
+            Self::Tool(mode) => settings.switch_tools == mode,
             Self::Window(window) => settings.window == window,
             Self::Size(size) => settings.interface_size == size,
         }
@@ -545,6 +556,7 @@ impl Choice {
 
     fn set(self, settings: &mut Settings) {
         match self {
+            Self::Tool(mode) => settings.switch_tools = mode,
             Self::Window(window) => settings.window = window,
             Self::Size(size) => settings.interface_size = size,
         }

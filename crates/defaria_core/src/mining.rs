@@ -17,8 +17,8 @@
 //!   needs none breaks by hand, or with anything held.
 //! - A survival player whose item can't damage the block they hit switches
 //!   to the first in their hotbar that can ([`tool_slot`]; one that's
-//!   venting only if no other can), unless they've turned that off (the
-//!   `switch_tools` setting).
+//!   venting only if no other can). By default they must already be
+//!   holding a tool (the `switch_tools` setting).
 //! - A tool may heat up as it works, hit more often once it's hot, and do
 //!   nothing while it vents, having overheated ([`tool_heat`]).
 //! - A tool that's worn through ([`durability`]) does no more than a bare

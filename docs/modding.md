@@ -1612,13 +1612,16 @@ Hitting a block with what can't damage it makes the sound that
 crosshair. Scripts can change what any hit does: see `on_hit` in
 [scripting.md](scripting.md#hits).
 
-A survival player hitting a block that what they're holding can't damage is
-switched to the first tool in their hotbar, from the left, that can, and
-that hit is made with it. (One that's [venting](#tools-that-heat-up) is
-picked only if no other can.) It's the same check of kind and level, so a mod's
-tools work with nothing more to say; it doesn't know what scripts do to
-hits. They aren't switched back after, nor while what they hold does
-damage, however slowly. A player can turn it off in the settings.
+In survival, **Auto switch** under Settings → Controls defaults to **Tools
+Only**. It can switch tools when the player holds a tool that can't damage
+the block. **Always** also switches from an empty hand or another item.
+**Never** leaves the choice to the player.
+
+The first tool on the hotbar from the left that can damage the block makes
+that hit. A [venting](#tools-that-heat-up) tool is picked only if no other
+can. The choice uses the same kind and level checks for every mod's tools
+and doesn't consider what scripts do to hits. The tool stays selected.
+If the item in hand already does damage, however slowly, it stays in hand.
 
 What damage a block has goes with it: it's gone once the block breaks or
 another takes its place, and stays as the same block's properties change
