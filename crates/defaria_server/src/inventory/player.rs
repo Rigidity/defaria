@@ -29,7 +29,7 @@ use defaria_core::inventory::{
 
 use crate::{
     crafting::{CraftingQueue, give_back},
-    respawn_point::{CheckingRespawnPoint, RespawnElsewhere, RespawnPoint},
+    respawn_point::{CheckAir, CheckingRespawnPoint, RespawnElsewhere, RespawnPoint},
     save::player::{
         self as file, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedLook, SavedPosition, SavedStack,
     },
@@ -236,17 +236,22 @@ fn equip_new_player(
         }
         // Saved while respawning at their respawn point, waiting for its
         // chunk: they go on doing so.
-        None => match respawn {
+        None => match respawn
+            .filter(|_| saved.checking_air == Some(CheckAir::Bed) || saved.format < 20)
+        {
             Some(point) => {
                 let point = RespawnPoint(IVec3::from_array(point));
                 player
                     .queue(move |mut entity: EntityWorldMut| {
                         put_player(&mut entity, point.feet(), false, None);
                     })
-                    .insert((PlaceOnGround, CheckingRespawnPoint));
+                    .insert((PlaceOnGround, CheckingRespawnPoint, CheckAir::Bed));
             }
             None => {
                 player.insert(PlaceOnGround);
+                if saved.checking_air.is_some() {
+                    player.insert(CheckAir::Start);
+                }
             }
         },
     }
@@ -403,6 +408,7 @@ pub fn save(
         respawn: None,
         respawn_planet: None,
         recipes: default(),
+        checking_air: None,
         visits: default(),
         clues: default(),
     }
@@ -419,7 +425,7 @@ pub(crate) type Saved<'a> = (
     Option<(&'a Body, &'a Player, &'a Look)>,
     Option<&'a CraftingQueue>,
     Option<&'a Stats>,
-    Option<&'a PlaceOnGround>,
+    (Option<&'a PlaceOnGround>, Option<&'a CheckAir>),
     Option<&'a PlayerScriptData>,
     Option<&'a QuestLog>,
     (Option<&'a RespawnPoint>, Option<&'a RespawnElsewhere>),
@@ -439,7 +445,7 @@ pub(crate) fn saved_player(
         body,
         crafting,
         stats,
-        placing,
+        (placing, checking_air),
         script_data,
         quests,
         (respawn, elsewhere),
@@ -468,7 +474,7 @@ pub(crate) fn saved_player(
             .unwrap_or_default(),
         // Still waiting for the ground, they wait again when they're back.
         position: body
-            .filter(|_| placing.is_none())
+            .filter(|_| placing.is_none() && checking_air.is_none())
             .map(|(body, player, look)| SavedPosition {
                 feet: body.position.to_array(),
                 flying: player.flying,
@@ -481,6 +487,10 @@ pub(crate) fn saved_player(
         respawn,
         respawn_planet,
         recipes: recipes.cloned().unwrap_or_default(),
+        checking_air: checking_air.map(|stage| match stage {
+            CheckAir::Bed => CheckAir::Bed,
+            CheckAir::Start | CheckAir::Leaving => CheckAir::Start,
+        }),
         visits: visits.cloned().unwrap_or_default(),
         clues: clues.cloned().unwrap_or_default(),
         ..save(&inventory, hotbar, *active, *mode, content)
@@ -739,7 +749,7 @@ mod tests {
         let world = app.world_mut();
         world
             .entity_mut(again)
-            .insert((PlaceOnGround, CheckingRespawnPoint));
+            .insert((PlaceOnGround, CheckingRespawnPoint, CheckAir::Bed));
         world.despawn(again);
         let back = join(&mut app, Some(id));
         app.update();
@@ -750,6 +760,30 @@ mod tests {
             world.get::<Body>(back).unwrap().position,
             RespawnPoint(point).feet()
         );
+    }
+
+    #[test]
+    fn rejoining_during_fallback_resumes_the_check_but_normal_travel_does_not() {
+        for stage in [Some(CheckAir::Start), Some(CheckAir::Leaving), None] {
+            let mut app = app(None);
+            let id = PlayerId([5; 32]);
+            let first = join(&mut app, Some(id));
+            let mut entity = app.world_mut().entity_mut(first);
+            entity.insert(PlaceOnGround);
+            if let Some(check) = stage {
+                entity.insert(check);
+            } else {
+                entity.insert(RespawnPoint(IVec3::X));
+            }
+            entity.despawn();
+            let again = join(&mut app, Some(id));
+            app.update();
+            assert_eq!(
+                app.world().get::<CheckAir>(again).copied(),
+                stage.map(|_| CheckAir::Start)
+            );
+            assert!(app.world().get::<CheckingRespawnPoint>(again).is_none());
+        }
     }
 
     /// A file saying the player's on another planet, with their respawn
@@ -1236,6 +1270,7 @@ mod tests {
             respawn: None,
             respawn_planet: None,
             recipes: default(),
+            checking_air: None,
             visits: default(),
             clues: default(),
             hotbar_copies: default(),

@@ -203,11 +203,15 @@ pub fn put_at_start(player: &mut EntityCommands) {
 }
 
 /// Checked only after final ground placement, including a low bed or its roof.
-#[derive(Component, Reflect, Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Component, Reflect, Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize,
+)]
 #[reflect(Component)]
-pub(crate) enum CheckAir {
+#[serde(rename_all = "snake_case")]
+pub enum CheckAir {
     Bed,
     Start,
+    #[serde(skip)]
     Leaving,
 }
 
@@ -258,7 +262,13 @@ fn check_air(
                 }
                 rate >= 0.
             });
-        if breathable && contacts.iter().all(|(_, c)| c.damage == 0.) {
+        // find_ground also returns the top of a fluid. A standing player
+        // would sink immediately, even though their eyes are dry this frame.
+        let supported = defaria_core::physics::collides(
+            Aabb::standing(body.position - DVec3::Y * 0.01, SIZE),
+            &shapes,
+        );
+        if supported && breathable && contacts.iter().all(|(_, c)| c.damage == 0.) {
             target.remove::<CheckAir>();
             continue;
         }

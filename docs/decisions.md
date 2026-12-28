@@ -6392,3 +6392,9 @@ what's not loaded under the land dark rather than as sky.
 
 **When to revisit.** If long straight caves become common, or the extra
 chunks cost too much.
+
+### Respawn messages
+
+The server still sends plain text for death and respawn notices, including a
+skipped bed or a move to a refuge. Move these together to message keys and
+mod-defined strings when chat supports localized notices.

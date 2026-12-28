@@ -35,7 +35,8 @@ use defaria_core::{
 /// broken into.
 /// 17 recorded discoveries without portable inventories. 19 combines both.
 /// 18 is reserved for gear.
-pub const PLAYER_FORMAT: u32 = 19;
+/// 20 remembers an unfinished respawn across transfers and reconnects.
+pub const PLAYER_FORMAT: u32 = 20;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -104,6 +105,8 @@ pub struct PlayerFile {
     pub clues: ClueLog,
     #[serde(default)]
     pub visits: crate::location::Visits,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checking_air: Option<crate::respawn_point::CheckAir>,
 }
 
 /// Where a saved player was: their feet, whether they were flying and
@@ -216,7 +219,7 @@ fn parse(path: &Path, text: io::Result<String>) -> Result<Option<PlayerFile>, St
     let Header { format } =
         json5::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
     match format {
-        1..=17 | PLAYER_FORMAT => {}
+        1..=17 | 19 | PLAYER_FORMAT => {}
         newer if newer > PLAYER_FORMAT => {
             return Err(format!(
                 "{} is player format {format}, newer than this build's {PLAYER_FORMAT}",
@@ -337,6 +340,7 @@ mod tests {
                 );
                 recipes
             },
+            checking_air: None,
             visits: Default::default(),
             clues: ClueLog(["fixture:plaque".to_string()].into()),
         };

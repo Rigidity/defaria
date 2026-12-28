@@ -328,15 +328,19 @@ fn no_air_anywhere_waits_for_retry_without_another_death() {
         feet: POINT.as_dvec3() + DVec3::new(2.5, 2., 0.5),
         look: default(),
     });
+    #[derive(Resource, Default)]
+    struct Deaths(usize);
+    app.init_resource::<Deaths>().add_systems(
+        Last,
+        |mut deaths: ResMut<Deaths>, mut events: MessageReader<crate::stats::PlayerDied>| {
+            deaths.0 += events.read().count()
+        },
+    );
     die_and_respawn(&mut app, player);
-    let mut deaths = app
-        .world_mut()
-        .resource_mut::<Messages<crate::stats::PlayerDied>>()
-        .get_cursor_current();
     for _ in 0..30 {
         app.update();
         assert!(app.world().get::<Dead>(player).is_some());
-        assert_eq!(deaths.read(app.world().resource()).count(), 0);
+        assert_eq!(app.world().resource::<Deaths>().0, 1);
     }
     app.world_mut().resource_mut::<Weather>().rain = 0.;
     app.world_mut()
@@ -349,4 +353,17 @@ fn no_air_anywhere_waits_for_retry_without_another_death() {
         app.world().get::<Body>(player).unwrap().position.xz(),
         RespawnPoint(POINT).feet().xz()
     );
+}
+
+#[test]
+fn a_fluid_surface_is_not_safe_ground_even_with_dry_eyes() {
+    let mut app = app();
+    let (player, _client) = spawn_player(&mut app);
+    set(&mut app, &[(POINT + IVec3::X * 2, block("lava"))]);
+    app.insert_resource(crate::spawn::Start {
+        feet: POINT.as_dvec3() + DVec3::new(2.5, 2., 0.5),
+        look: default(),
+    });
+    die_and_respawn(&mut app, player);
+    assert!(app.world().get::<Dead>(player).is_some());
 }

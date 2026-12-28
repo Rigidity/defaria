@@ -198,7 +198,7 @@ fn apply_hazards(
             Option<&mut ContactHits>,
             Option<&GameMode>,
         ),
-        Without<Dead>,
+        (Without<Dead>, Without<crate::respawn_point::CheckAir>),
     >,
     mut damage: MessageWriter<Damage>,
     mut commands: Commands,
