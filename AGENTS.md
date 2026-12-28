@@ -809,7 +809,8 @@ relative path.
   drives editing with the mouse end to end.
 - `crates/defaria_core/src/use_action.rs`: right click as a `UseAction` on the player (a
   `Use`: the eyes, the crosshair's block, Shift), set by `input::using` and
-  acted on in order of precedence by the steps of `UseStep` (the wrench,
+  acted on in order of precedence by the steps of `UseStep` (putting down
+  what's in hand, the wrench,
   a fluid container, a block's script, reading a block that holds a
   clue, a machine's screen, an item's script or analysing the item,
   eating food, putting on what's worn, placing), each claiming the use when it's theirs. New things
@@ -936,6 +937,12 @@ relative path.
   `trash.rs` the prompt that destroys the picked item once it's
   confirmed (the server's `inventory/trash.rs` does it);
   `screen.rs` the screen itself.
+- Items put down: `crates/defaria_server/src/laid_item.rs` puts the item in
+  hand in the block a player's `lays` names (`UseStep::Lay`: Shift and right
+  click, with one that places no block) and keeps it in its block entity
+  (`LaidItem`); `mining` gives it back, and it drops if the block goes
+  another way. Clients draw it as a replica that never moves
+  (`replication::Kind::Laid`).
 - Things to wear: an item's `wear` and a player's `wears` are baked in
   `crates/defaria_core/src/content/wear.rs`; `crates/defaria_core/src/worn.rs`
   is what a player has on (`Worn`), working out a change to it (`change`),

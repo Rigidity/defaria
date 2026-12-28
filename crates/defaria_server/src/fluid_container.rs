@@ -26,6 +26,8 @@
 //!   voxel in front of the face aimed at. On a block that does something
 //!   when used (a machine with a screen, a scripted block) it only does so
 //!   with Shift: without, the click goes on to the block.
+//! - **Shift and right click anywhere else** puts the container down
+//!   ([`laid_item`](crate::laid_item)), where it can lie.
 //! - **Right click on a machine with tanks** takes from a tank holding
 //!   fluid a container takes, or else (or with Shift) pours into a tank
 //!   that takes the fluid and has room. With nothing to move, the click
@@ -46,7 +48,7 @@ use defaria_core::{fluid::FluidAmount, fluid_container::capacity};
 use crate::{
     block_entity::BlockEntities,
     fluid_network::world::{pour, take},
-    script::ScriptIndex,
+    script::{ScriptIndex, using::is_used},
 };
 use defaria_core::{
     block_edit::{Hit, fluid_target},
@@ -375,12 +377,7 @@ fn use_container(
         {
             use_on_tanks(&content, inventory, item, capacity, &mut tanks, pour_only)
         } else {
-            let usable = |state| {
-                content.opens_on_use(state)
-                    || scripts
-                        .as_ref()
-                        .is_some_and(|scripts| scripts.is_usable(&content, state))
-            };
+            let usable = |state| is_used(&content, scripts.as_deref(), state);
             use_on_world(
                 &content,
                 &mut voxels,

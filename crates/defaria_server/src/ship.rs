@@ -3,8 +3,8 @@
 //! what the ship adds up to (a [`ShipReport`]) as it changes.
 //!
 //! `defaria_core::ship` finds the ship; this weighs what's in it, which
-//! only the server knows: its machines' slots and tanks, and what its
-//! travellers carry. Nothing launches yet.
+//! only the server knows: its machines' slots and tanks, the items put down
+//! in it, and what its travellers carry. Nothing launches yet.
 //!
 //! Not weighed: the items in tubes and the fluid in pipes.
 
@@ -12,6 +12,7 @@ use bevy::prelude::*;
 
 use crate::{
     block_entity::BlockEntities,
+    laid_item::LaidItem,
     server::{Connection, SendSystems},
 };
 use defaria_core::{
@@ -115,7 +116,15 @@ fn send_ship_reports(
 pub struct Ships<'w, 's> {
     voxels: Voxels<'w, 's>,
     entities: Res<'w, BlockEntities>,
-    held: Query<'w, 's, (Option<&'static Slots>, Option<&'static Tanks>)>,
+    held: Query<
+        'w,
+        's,
+        (
+            Option<&'static Slots>,
+            Option<&'static Tanks>,
+            Option<&'static LaidItem>,
+        ),
+    >,
     players:
         Query<'w, 's, (Entity, &'static Body, &'static Inventory, &'static Worn), With<Player>>,
 }
@@ -167,13 +176,14 @@ impl Ships<'_, '_> {
         let blocks = |amount: u64| amount as f32 / f32::from(FULL_FLUID);
         let mut fuel_weight = 0.0;
         for &pos in &layout.blocks {
-            let Some((slots, tanks)) =
+            let Some((slots, tanks, laid)) =
                 (self.entities.get(pos)).and_then(|entity| self.held.get(entity).ok())
             else {
                 continue;
             };
             let stacks = (slots.iter().flat_map(|slots| &slots.0))
-                .flat_map(|group| group.slots.iter().flatten());
+                .flat_map(|group| group.slots.iter().flatten())
+                .chain(laid.and_then(|laid| laid.stack.as_ref()));
             stats.cargo += stacks.map(|stack| stack.weight(content)).sum::<f32>();
             for tank in tanks.iter().flat_map(|tanks| &tanks.0) {
                 if let Some(fluid) = &tank.fluid {

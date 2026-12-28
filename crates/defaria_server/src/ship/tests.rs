@@ -16,8 +16,8 @@ use defaria_core::{
 
 use super::*;
 use crate::{
-    block_entity::BlockEntityPlugin, machine::MachinePlugin, network::NetworkCorePlugin,
-    server::PlayerInputs, testing::world_app,
+    block_entity::BlockEntityPlugin, laid_item::LaidItem, machine::MachinePlugin,
+    network::NetworkCorePlugin, server::PlayerInputs, testing::world_app,
 };
 
 /// The pad's lowest corner. The world's loaded around it.
@@ -184,6 +184,15 @@ fn what_tanks_and_crates_hold_and_travellers_carry_is_weight() {
     assert!(slots.0[0].insert(content, stone.clone()).is_none());
     let loaded = stats(&mut app, pilot);
     assert!((loaded.cargo - fuelled.cargo - load).abs() < 1e-3);
+
+    // And what's put down aboard.
+    let laid = LaidItem {
+        stack: Some(stone.clone()),
+        turn: 0,
+    };
+    app.world_mut().entity_mut(crate_).insert(laid);
+    let strewn = stats(&mut app, pilot);
+    assert!((strewn.cargo - loaded.cargo - load).abs() < 1e-3);
 
     // The pilot's pack, wherever they are; another player's in the cabin,
     // and not one's on the roof.

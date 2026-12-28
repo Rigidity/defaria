@@ -12,6 +12,7 @@
 //! each step runs only while the use is unclaimed, and claims it
 //! ([`UseAction::claim`]) if it's the step's, so nothing after it acts on
 //! it too. In order, picking up the dropped item under the crosshair,
+//! putting down the item in hand (with Shift, one that places no block),
 //! the wrench (an item's action, in hand), a fluid container in hand, a block's script's `on_use`,
 //! reading a block that holds a clue, a machine's screen or a ship's, an item's script's `on_use`, eating the food in
 //! hand, putting on what's worn, and last placing the block in hand.
@@ -36,6 +37,7 @@ impl Plugin for UseActionPlugin {
                 (
                     UseStep::Input,
                     UseStep::PickUp.run_if(pending),
+                    UseStep::Lay.run_if(pending),
                     UseStep::Wrench.run_if(pending),
                     UseStep::Container.run_if(pending),
                     UseStep::Block.run_if(pending),
@@ -65,7 +67,11 @@ pub enum UseStep {
     /// The dropped item under the crosshair, in front of any block, is
     /// picked up (`dropped_item`; see [`crate::dropped_item`]).
     PickUp,
-    /// The wrench in hand (`wrench`): every use with it in hand is its.
+    /// With Shift, the item in hand is put down where it's aimed
+    /// (`laid_item`), if it places no block and it can lie there.
+    Lay,
+    /// The wrench in hand (`wrench`): every use with it in hand is its,
+    /// but those that put it down.
     Wrench,
     /// A fluid container in hand (`fluid_container`).
     Container,
@@ -127,8 +133,8 @@ pub struct Use {
     /// any.
     pub target: Option<Hit>,
     /// Shift is held: the player sneaks past what a block does when used
-    /// (a machine's screen, a script's `on_use`) or pours rather than
-    /// takes with a fluid container.
+    /// (a machine's screen, a script's `on_use`), pours rather than takes
+    /// with a fluid container, or puts down what's in their hand.
     pub sneak: bool,
     /// The client had a dropped item under the crosshair. The use is on
     /// the item then even if the server finds none: it was just collected

@@ -4,9 +4,10 @@
 # The player has three empty buckets. Looking down at the pond, each right
 # click takes water from the voxel aimed at: the first a full block, the
 # next what flow has run back into the hole, the third tops that bucket up
-# (a part-filled bucket fills before an empty one). Over the pit, Shift and
-# right click pours (a plain click would take back what's just been
-# poured, with an empty bucket to hand), one bucket a click. `fluids`
+# (a part-filled bucket fills before an empty one). Over the pit, right click
+# pours, and once there's water in it Shift and right click does (a plain
+# click would take back what's just been poured, with an empty bucket to
+# hand, and Shift on the dry pit would put the bucket down). `fluids`
 # shows 9000 of water all the way through: in the world, or in the
 # buckets in the inventory (`inspect Inventory`). The hotbar's bucket shows how full the buckets are, and
 # the inventory screen shows each kind with its own gauge, and what it
@@ -49,9 +50,9 @@ screenshot target/scenarios/bucket/1-pond-taken.png
 wait 1
 camera 33.5 250 29.5 0 -89.4                              # straight down over the pit
 wait 2
-press ShiftLeft                                           # Shift pours
 hold MouseRight 1                                         # pour one
 wait 20
+press ShiftLeft                                           # Shift pours, with water there
 hold MouseRight 1                                         # and the next
 wait 20
 hold MouseRight 1                                         # and nothing: the third is empty

@@ -29,4 +29,5 @@
   fall: { safe: 5, damage: 3, fluid: 0.25, death: "{player} hit the ground too hard" },
   // Nothing goes on the belt, so it isn't shown.
   wears: { head: {}, back: { order: 1 }, belt: { name: "Belt loop", order: 2 } },
+  lays: "laid_item",
 }

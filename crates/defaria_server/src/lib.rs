@@ -27,6 +27,7 @@ pub mod game_mode;
 pub mod grave;
 pub mod hazard;
 pub mod inventory;
+pub mod laid_item;
 pub mod leaf_decay;
 pub mod light;
 pub mod loader_block;

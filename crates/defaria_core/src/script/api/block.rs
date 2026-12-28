@@ -243,6 +243,9 @@ pub fn add_block_methods<T: Located, M: mlua::UserDataMethods<T>>(methods: &mut 
     methods.add_method("scheduled", |lua, block, ()| {
         block.op(lua, Op::Scheduled, ())
     });
+    methods.add_method("laid_item", |lua, block, ()| {
+        block.op(lua, Op::LaidItem, ())
+    });
     methods.add_method("is", |lua, block, matcher: Value| {
         block.op(lua, Op::Is, matcher)
     });
