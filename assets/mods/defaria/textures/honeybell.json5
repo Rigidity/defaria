@@ -1,0 +1,7 @@
+// The hanging flower heads share Duskbell's silhouette.
+{
+  layers: [
+    { image: "bluebell_stem", material: "grass" },
+    { image: "bluebell_bloom", palette: ["#ab460d", "#f19b14", "#ffd94e", "#fff7bd"] },
+  ],
+}

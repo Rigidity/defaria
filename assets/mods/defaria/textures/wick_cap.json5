@@ -1,0 +1,7 @@
+// A dark woven rim around a plug of glowing paste.
+{
+  layers: [
+    { image: "wickwood_log_top", palette: ["#19465d", "#308b91", "#62d6c8", "#bcffdf"] },
+    { image: "wickwood_log_top_bark", palette: ["#261936", "#51354a", "#935944", "#e8a253"] },
+  ],
+}

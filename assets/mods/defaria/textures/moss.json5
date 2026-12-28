@@ -1,4 +1,4 @@
 // A clump of moss, on its own: the moss item's icon.
 {
-  layers: [{ image: "moss", material: "grass" }],
+  layers: [{ image: "moss", palette: ["#22452c", "#48752e", "#86af40", "#d2e775"] }],
 }

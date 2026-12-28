@@ -1,6 +1,6 @@
 {
   layers: [
-    { image: "oak_log_top", palette: ["#392b3b", "#645164", "#998074", "#d5b896"] },
-    { image: "oak_log_top_bark", palette: ["#2f2234", "#433043", "#604c5c", "#90776d"] },
+    { image: "oak_log_top", palette: ["#443548", "#635065", "#846965", "#b39280"] },
+    { image: "oak_log_top_bark", palette: ["#443548", "#544055", "#776161", "#a38573"] },
   ],
 }
