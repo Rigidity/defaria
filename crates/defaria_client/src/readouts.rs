@@ -174,6 +174,7 @@ fn show_readouts(
     settings: Res<PlayerSettings>,
     rate: Res<FrameRate>,
     player: Option<Single<(&Body, &Look, Option<&crate::arrival::Region>), With<LocalPlayer>>>,
+    screens: Query<(), With<crate::ui::UiScreen>>,
     mut lines: Query<(&Readout, &mut Text, &mut Node)>,
 ) {
     for (readout, mut text, mut node) in &mut lines {
@@ -185,7 +186,7 @@ fn show_readouts(
                     Readout::Coordinates => Some({
                         let mut label = coordinates_text(body.position);
                         if let Some(region) = region {
-                            label.push_str("  ·  ");
+                            label.push_str(if screens.is_empty() { "  ·  " } else { "\n" });
                             label.push_str(&region.0);
                         }
                         label
@@ -327,5 +328,18 @@ mod tests {
         let [_, coordinates, direction] = show(&mut app, [true; 3]);
         assert_eq!(coordinates.unwrap(), "X -21  Y 70  Z -9");
         assert_eq!(direction.unwrap(), "Facing NE");
+        app.world_mut()
+            .entity_mut(player)
+            .insert(crate::arrival::Region("Highlands".into()));
+        assert_eq!(
+            show(&mut app, [true; 3])[1].as_deref(),
+            Some("X -21  Y 70  Z -9  ·  Highlands")
+        );
+        app.world_mut().spawn(crate::ui::UiScreen);
+        assert_eq!(
+            show(&mut app, [true; 3])[1].as_deref(),
+            Some("X -21  Y 70  Z -9\nHighlands")
+        );
+        assert_eq!(show(&mut app, [false; 3])[1], None);
     }
 }

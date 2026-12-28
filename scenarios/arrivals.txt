@@ -1,8 +1,8 @@
 # First planet, a planet with biomes, then a quieter return.
 mods test-mods
-wait 125
+wait 10
 screenshot target/scenarios/arrivals/home.png
-wait 90
+wait 205
 sounds
 planet fixture:varied
 wait 130
