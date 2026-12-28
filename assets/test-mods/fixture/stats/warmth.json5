@@ -2,7 +2,7 @@
 {
   name: "Warmth",
   color: "#89caf5",
-  order: 4,
+  order: 1,
   max: 100,
   rate: 5,
   hide_when_full: true,

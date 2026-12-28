@@ -605,11 +605,11 @@ mod tests {
             );
             send(&mut app, stats);
             let world = app.world_mut();
-            let node = world
-                .query_filtered::<&Node, With<HideWhenFull>>()
-                .single(world)
-                .unwrap();
-            assert_eq!(node.display != Display::None, visible);
+            let mut rows = world.query::<(&HideWhenFull, &Node)>();
+            for (id, shown) in [("fixture:recovery", visible), ("fixture:warmth", false)] {
+                let (_, node) = rows.iter(world).find(|(row, _)| row.0 == id).unwrap();
+                assert_eq!(node.display != Display::None, shown);
+            }
         }
     }
 }
