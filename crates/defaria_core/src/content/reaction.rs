@@ -34,6 +34,10 @@ pub struct Sinks {
     pub needs: u16,
     /// The lighter one's `film`: thinner than that, it doesn't spread.
     pub film: u16,
+    /// How little of it is left in a voxel where it has run out: it flows
+    /// until it's level to within its `ripple`, a few of which add up along
+    /// the way out.
+    pub dregs: u16,
 }
 
 /// Bakes a reaction from mod `namespace`.
@@ -120,10 +124,12 @@ impl Content {
     /// they mustn't react.
     pub fn sinks(&self, a: BlockState, b: BlockState) -> Option<Sinks> {
         let fluid = |state| self.state(state).fluid.as_ref();
-        let (heavy, light) = (fluid(a)?.density?, fluid(b)?.density?);
-        (heavy > light && self.reaction(a, b).is_none()).then(|| Sinks {
-            needs: (f32::from(FULL_FLUID) * light / heavy).ceil() as u16,
-            film: fluid(b).map_or(0, |light| light.film),
+        let (heavy, light) = (fluid(a)?, fluid(b)?);
+        let (weight, lighter) = (heavy.density?, light.density?);
+        (weight > lighter && self.reaction(a, b).is_none()).then(|| Sinks {
+            needs: (f32::from(FULL_FLUID) * lighter / weight).ceil() as u16,
+            film: light.film,
+            dregs: heavy.ripple.saturating_mul(4),
         })
     }
 }
@@ -157,6 +163,7 @@ mod tests {
         let sinks = Sinks {
             needs: 850,
             film: 125,
+            dregs: 8,
         };
         assert_eq!(content.sinks(block("water"), block("oil")), Some(sinks));
         assert_eq!(content.sinks(block("oil"), block("water")), None);

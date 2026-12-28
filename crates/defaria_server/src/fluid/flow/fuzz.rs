@@ -476,8 +476,14 @@ fn in_layers(grid: &Grid, whole: bool, seed: u64) {
         // Nor does more of a lighter one hang over a cell of it that has room
         // on its level.
         let leaves = |there: IVec3| {
-            let open = |side| matches!(grid.cell(there + side), Some(Cell::Open(_)));
-            held(there).is_some_and(|(k, _)| k == kind) && SIDES.into_iter().any(open)
+            // (Not onto a slab higher than it stands.)
+            let runs = |amount: u16| {
+                SIDES.into_iter().any(|side| {
+                    matches!(grid.cell(there + side), Some(Cell::Open(room))
+                        if amount + room > FULL_FLUID)
+                })
+            };
+            held(there).is_some_and(|(k, amount)| k == kind && runs(amount))
         };
         if !waits
             && amount < FULL_FLUID
@@ -490,25 +496,26 @@ fn in_layers(grid: &Grid, whole: bool, seed: u64) {
                 .map(|&(_, amount)| u32::from(FULL_FLUID - amount))
                 .sum();
             // (Enough of it to fill the level, and lie over it all; or where
-            // `kind` is running out, to fill it once a film of that's left.)
+            // `kind` is running out, next to none left of that,
+            // and more than a film over some of it.)
             let space: u32 = (level.iter())
                 .map(|&there| u32::from(FULL_FLUID - grid.amount(there)))
                 .sum();
-            let over: u32 = (level.iter())
-                .flat_map(|&there| {
-                    (1..)
-                        .map_while(move |up| held(there + IVec3::Y * up))
-                        .take_while(|&(k, _)| k == light)
-                })
-                .map(|(_, amount)| u32::from(amount))
-                .sum();
+            let over = |there: IVec3| -> u32 {
+                (1..)
+                    .map_while(|up| held(there + IVec3::Y * up))
+                    .take_while(|&(k, _)| k == light)
+                    .map(|(_, amount)| u32::from(amount))
+                    .sum()
+            };
             let denser: u32 = (level.iter().filter_map(|&there| held(there)))
                 .map(|(k, amount)| if k == kind { amount.into() } else { 0 })
                 .sum();
             let enough = if level.iter().any(|&there| leaves(there)) {
-                denser <= film && over >= space
+                let thick = |&there: &IVec3| over(there) > sinks.film.into();
+                denser <= u32::from(sinks.dregs) * level.len() as u32 && level.iter().any(thick)
             } else {
-                over >= space + film
+                level.iter().map(|&there| over(there)).sum::<u32>() >= space + film
             };
             assert!(
                 !enough || room < u32::from(amount),
@@ -688,84 +695,96 @@ fn layered_scenes_end_in_order() {
         Some(seed) => vec![seed],
         None => (0..n).map(|i| 0x1A7E ^ (i * 0x9E37_79B9)).collect(),
     };
-    let mut touching = 0;
-    for &seed in &seeds {
-        let mut rng = Rng(seed);
-        let mut grid = Grid {
-            sinks: vec![(LAVA, WATER), (LAVA, OIL), (WATER, OIL)],
-            ..Grid::default()
-        };
-        let size = IVec3::new(4 + rng.below(6) as i32, 6, 2 + rng.below(5) as i32);
-        grid.open(IVec3::ZERO, size);
-        for _ in 0..rng.below(20) {
-            let at = |rng: &mut Rng| rng.below(9) as i32;
-            let pos = IVec3::new(at(&mut rng), at(&mut rng) / 2, at(&mut rng));
-            if grid.cells.contains_key(&pos) {
-                // (Now and then a slab.)
-                let slab = rng.below(4) == 0;
-                let cell = if slab { Cell::Open(500) } else { Cell::Closed };
-                grid.cells.insert(pos, cell);
-            }
-        }
-        for _ in 0..4 + rng.below(5) {
-            let kind = [WATER, LAVA, OIL][rng.below(3) as usize];
-            let corner = IVec3::new(
-                rng.below(size.x as u32) as i32,
-                rng.below(4) as i32,
-                rng.below(size.z as u32) as i32,
-            );
-            let far = corner + IVec3::new(rng.below(5) as i32, 1, rng.below(4) as i32);
-            for x in corner.x..=far.x {
-                for y in corner.y..=far.y {
-                    for z in corner.z..=far.z {
-                        let pos = IVec3::new(x, y, z);
-                        if let Some(&Cell::Open(room)) = grid.cells.get(&pos) {
-                            let part = rng.below(4) == 0;
-                            let amount = if part {
-                                1 + rng.below(u32::from(room) - 1) as u16
-                            } else {
-                                room
-                            };
-                            grid.cells.insert(pos, Cell::Fluid(kind, amount, room));
-                        }
-                    }
-                }
-            }
-        }
-        let cells = fluid_cells(&grid);
-        let kind = |pos: IVec3| super::layers::kind_at(&grid, pos);
-        touching += usize::from(cells.iter().any(|&pos| {
-            matches!((kind(pos), kind(pos - IVec3::Y)),
-                (Some(a), Some(b)) if grid.sinks.contains(&(a, b)))
-        }));
-        let rooms = |grid: &Grid| -> HashMap<IVec3, u16> {
-            (grid.cells.iter())
-                .map(|(&pos, &cell)| (pos, super::stack::room_of(Some(cell))))
-                .collect()
-        };
-        let before = rooms(&grid);
-        let mut sim = Simulation::default();
-        for pos in movers(&grid, &sim) {
-            sim.wake(&grid, pos);
-        }
-        let totals = [WATER, LAVA, OIL].map(|kind| grid.total(kind));
-        for _ in 0..40_000 {
-            if sim.active() == 0 {
-                break;
-            }
-            sim.tick(&mut grid, fluids, 0.1, usize::MAX);
-        }
-        assert_eq!(sim.active(), 0, "seed {seed:#x}: never settled");
-        let left = [WATER, LAVA, OIL].map(|kind| grid.total(kind));
-        assert_eq!(left, totals, "seed {seed:#x}");
-        assert!(rooms(&grid) == before, "seed {seed:#x}: rooms changed");
-        in_layers(&grid, true, seed);
-        assert_eq!(movers(&grid, &sim), [], "seed {seed:#x}");
-    }
+    let touching = seeds.iter().filter(|&&seed| layered(seed)).count();
     assert!(
         one.is_some() || touching > seeds.len() / 3,
         "{touching} with anything to sink"
     );
+}
+
+/// A scene where levelling emptied a cell inside a body of the densest fluid
+/// without waking a film of the lightest two cells off, which could then run
+/// into it.
+#[test]
+fn what_levelling_empties_wakes_films() {
+    layered(0xcc2ed7b7b88);
+}
+
+/// Runs a layered scene, and says whether anything in it lay on what it sinks
+/// through at first.
+fn layered(seed: u64) -> bool {
+    let mut rng = Rng(seed);
+    let mut grid = Grid {
+        sinks: vec![(LAVA, WATER), (LAVA, OIL), (WATER, OIL)],
+        ..Grid::default()
+    };
+    let size = IVec3::new(4 + rng.below(6) as i32, 6, 2 + rng.below(5) as i32);
+    grid.open(IVec3::ZERO, size);
+    for _ in 0..rng.below(20) {
+        let at = |rng: &mut Rng| rng.below(9) as i32;
+        let pos = IVec3::new(at(&mut rng), at(&mut rng) / 2, at(&mut rng));
+        if grid.cells.contains_key(&pos) {
+            // (Now and then a slab.)
+            let slab = rng.below(4) == 0;
+            let cell = if slab { Cell::Open(500) } else { Cell::Closed };
+            grid.cells.insert(pos, cell);
+        }
+    }
+    for _ in 0..4 + rng.below(5) {
+        let kind = [WATER, LAVA, OIL][rng.below(3) as usize];
+        let corner = IVec3::new(
+            rng.below(size.x as u32) as i32,
+            rng.below(4) as i32,
+            rng.below(size.z as u32) as i32,
+        );
+        let far = corner + IVec3::new(rng.below(5) as i32, 1, rng.below(4) as i32);
+        for x in corner.x..=far.x {
+            for y in corner.y..=far.y {
+                for z in corner.z..=far.z {
+                    let pos = IVec3::new(x, y, z);
+                    if let Some(&Cell::Open(room)) = grid.cells.get(&pos) {
+                        let part = rng.below(4) == 0;
+                        let amount = if part {
+                            1 + rng.below(u32::from(room) - 1) as u16
+                        } else {
+                            room
+                        };
+                        grid.cells.insert(pos, Cell::Fluid(kind, amount, room));
+                    }
+                }
+            }
+        }
+    }
+    let cells = fluid_cells(&grid);
+    let kind = |pos: IVec3| super::layers::kind_at(&grid, pos);
+    let touching = cells.iter().any(|&pos| {
+        matches!((kind(pos), kind(pos - IVec3::Y)),
+            (Some(a), Some(b)) if grid.sinks.contains(&(a, b)))
+    });
+    let rooms = |grid: &Grid| -> HashMap<IVec3, u16> {
+        (grid.cells.iter())
+            .map(|(&pos, &cell)| (pos, super::stack::room_of(Some(cell))))
+            .collect()
+    };
+    let before = rooms(&grid);
+    let mut sim = Simulation::default();
+    for pos in movers(&grid, &sim) {
+        sim.wake(&grid, pos);
+    }
+    let totals = [WATER, LAVA, OIL].map(|kind| grid.total(kind));
+    for _ in 0..40_000 {
+        if sim.active() == 0 {
+            break;
+        }
+        sim.tick(&mut grid, fluids, 0.1, usize::MAX);
+    }
+    assert_eq!(sim.active(), 0, "seed {seed:#x}: never settled");
+    let left = [WATER, LAVA, OIL].map(|kind| grid.total(kind));
+    assert_eq!(left, totals, "seed {seed:#x}");
+    assert!(rooms(&grid) == before, "seed {seed:#x}: rooms changed");
+    in_layers(&grid, true, seed);
+    assert_eq!(movers(&grid, &sim), [], "seed {seed:#x}");
+    touching
 }
 
 #[test]

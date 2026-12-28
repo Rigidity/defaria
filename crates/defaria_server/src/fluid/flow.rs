@@ -1709,6 +1709,7 @@ pub mod tests {
             self.sinks.contains(&(a, b)).then(|| Sinks {
                 needs: LIFTS,
                 film: fluids(b).unwrap().film,
+                dregs: 4 * fluids(a).unwrap().ripple,
             })
         }
     }

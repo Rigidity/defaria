@@ -40,7 +40,7 @@ use bevy::prelude::*;
 use defaria_core::content::{BlockState, FULL_FLUID, Fluid};
 
 use super::stack::{Plan, bottom_of, partial, room_of};
-use super::{Cell, CellView, SIDES, layers};
+use super::{Cell, CellView, NEAR_SIDES, SIDES, layers};
 
 const UNIT: i64 = FULL_FLUID as i64;
 
@@ -902,7 +902,8 @@ pub struct Levelled {
     pub into_seas: u64,
     /// Stacks of bodies left alone this step (see [`Calm`]), to step again.
     pub waiting: Vec<IVec3>,
-    /// The cells of `writes` inside their bodies (see [`Moved::inside`]):
+    /// The cells of `writes` inside their bodies (see [`Moved::inside`]),
+    /// but those left empty near another fluid's film ([`by_film`]):
     /// nothing but levelling moves fluid there, so setting them wakes
     /// nothing. (Waking them filled the next step with a whole lake's
     /// surface, which spread it over many ticks: a big lake filled a
@@ -1348,7 +1349,9 @@ impl LevelJob {
                     };
                     if cell != Some(now) {
                         done.writes.push((pos, now));
-                        if inside {
+                        // (A film may run off an edge into a cell left empty.)
+                        let quiet = inside && (amount > 0 || !by_film(cells, kind, pos));
+                        if quiet {
                             done.quiet.insert(pos);
                         }
                         if sea {
@@ -1365,6 +1368,18 @@ impl LevelJob {
         }
         done
     }
+}
+
+/// Whether other fluid than a body of `kind`'s own is within reach of a drop
+/// at `pos`, in its surface (see [`NEAR_SIDES`]): some other's, or any on what
+/// stands out of it.
+fn by_film(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
+    NEAR_SIDES.into_iter().any(|offset| {
+        let at = pos + offset;
+        let own = matches!(cells.cell(at), Some(Cell::Fluid(k, ..)) if k == kind);
+        (!own && matches!(cells.cell(at), Some(Cell::Fluid(..))))
+            || matches!(cells.cell(at + IVec3::Y), Some(Cell::Fluid(..)))
+    })
 }
 
 /// Whether `found`, a column of `kind`, is still as it was: the same

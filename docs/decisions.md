@@ -6440,12 +6440,15 @@ lava has none. `flow::layers` moves them:
 - Where a level of the denser fluid under the lighter isn't full, it draws
   together into fewer voxels, and the lighter comes down into those it
   leaves, so there's no gap between them. It comes off the top of the
-  columns around, a little from each, so no pit opens in its surface. Only
-  where there's enough of the lighter to fill that level and leave a film
-  (its own `film`) over it all: a thin slick would lie in pits in a pond
-  instead of over it. And where any of the denser is beside open space on
-  that level, not until only a film of it is left: the lighter would come
-  down in its way and shut the rest in.
+  columns around, a little from each and never the last film (its own
+  `film`), so no pit opens in its surface. Only where there's enough of the
+  lighter to fill that level and leave a film over it all: a thin slick
+  would lie in pits in a pond instead of over it. While any of the denser
+  is falling, enough to fill the level with none of the denser left on it,
+  or the lighter would run short partway as the pond drains. And where any
+  of the denser is beside open space on that level, not until next to none
+  of it is left (a few times its `ripple`): the lighter would come down in
+  its way and shut the rest in.
 
 Each only ever lowers the denser fluid (or puts more of it in one place, or
 lowers the lighter), so they end. (What runs off a sinking column does so
@@ -6465,7 +6468,10 @@ its voxel, there's a gap over it. That gap is a whole pool's under a slick
 too thin to fill it, and where the water ran out through a hole in its side
 onto flat ground: the film it leaves there, joined to what's left inside,
 still holds the oil up, or stops it in the doorway, as it did before
-densities. (Over a drop, the oil runs out after it.)
+densities. Over a drop, the oil runs out after it, but not through a
+passage two or more blocks long with a ceiling: the film left on its floor
+fills it, and holds all the oil back. What's left of the water on a level
+the oil runs over can end as a film in a few voxels, bare among the oil.
 Trading voxels is by whole blocks, so the top of the water under oil is flat
 only to a block: a film of water on the water under it doesn't push out a
 block of oil left beside it on the floor, unless there's a block's weight of
