@@ -2693,6 +2693,12 @@ pub struct SeaDef {
     /// gives (to a cut, a pump) or takes in moves its level by that much
     /// spread over this many columns.
     pub area: u64,
+    /// How full the voxels at its surface are, in blocks: more than 0, up
+    /// to 1. 0.875 leaves its shores standing an eighth of a block out of
+    /// it. Left out, 1: full to the brim. Worlds made before generator 8
+    /// have full ones.
+    #[serde(default)]
+    pub fill: Option<f32>,
 }
 
 /// The shape of a planet's land, by the generator that makes it
@@ -3104,6 +3110,12 @@ pub struct PoolDef {
     /// pool sunk into the top is open above.
     #[serde(default)]
     pub gap: Option<[u32; 2]>,
+    /// How full the voxels at its surface start, in blocks: more than 0,
+    /// up to 1. 0.875 leaves its banks standing an eighth of a block out
+    /// of it. Left out, 1: full to the brim. Worlds made before generator
+    /// 8 have full ones.
+    #[serde(default)]
+    pub fill: Option<f32>,
     /// What closes its sides and floor where the ground beside it isn't
     /// solid (a cave, air on a slope, other fluid): a block that isn't a
     /// fluid or air.

@@ -108,7 +108,9 @@ planet's own ground and shape everywhere, version 4 rivers and
 plateaus, version 5 biomes' own features and version 6 regional pools,
 rocks and structures plus pool and rock clearings around the actual start,
 version 7 broader regions, smaller fossil trunks and regional ores and
-ground cover on the first planet). The planet's `earlier_regions` keeps
+ground cover on the first planet, version 8 seas and pools short of the
+brim, as their `fill` says: an older world's stay full, and its sea is
+kept at the brim). The planet's `earlier_regions` keeps
 its previous biome and feature lists for generators 1 through 6, so
 the world keeps generating as that version did, so a change to how
 planets generate doesn't leave seams where saved land meets new. A

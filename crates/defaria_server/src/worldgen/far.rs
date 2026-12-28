@@ -168,6 +168,7 @@ impl Terrain {
         let cell = tile.cell();
         let origin = tile.origin();
         let (sea, deepest) = (self.blocks.sea.level, self.blocks.deepest);
+        let surface = self.blocks.sea.surface();
         let mut chunk = Chunk::default();
         // A cell's middle, by its height in the tile (up to one past the
         // top, and as many as soil needs to be told).
@@ -208,9 +209,10 @@ impl Terrain {
                         };
                         chunk.set_at(local, state);
                     } else if origin.y + y * cell < sea {
-                        // Up to the sea's level, at every level of detail.
-                        let deep = (sea - origin.y - y * cell).min(cell);
-                        let amount = (FULL_FLUID as i32 * deep / cell) as u16;
+                        // Up to the sea's surface, at every level of detail.
+                        let full = i64::from(FULL_FLUID);
+                        let deep = surface - i64::from(origin.y + y * cell) * full;
+                        let amount = (deep / i64::from(cell)).min(full) as u16;
                         let fluid = VoxelFluid::of(self.blocks.sea.fluid, amount);
                         chunk.start_fluid_at(local, fluid, FULL_FLUID);
                     }
@@ -498,6 +500,40 @@ mod tests {
             }
         }
         tiles
+    }
+
+    /// Far water stands where the near water does, short of the brim as the
+    /// sea's `fill` says, and full below: a column of its cells holds what
+    /// a column of its voxels does, to a unit a cell.
+    #[test]
+    fn far_water_stands_where_the_sea_does() {
+        let planet = (fixture().planets.iter())
+            .find(|planet| planet.id == "fixture:pools")
+            .unwrap();
+        let seed = TerrainSettings::default().seed;
+        for generator in [7, defaria_core::save::GENERATOR] {
+            let terrain = Terrain::with_generator(seed, generator, planet);
+            let surface = planet.sea_for(generator).surface();
+            for level in 1..=3 {
+                let mut tops = 0;
+                for (tile, cells) in cells_around(&terrain, level) {
+                    for (index, fluid) in cells.fluids() {
+                        let cell = i64::from(tile.cell());
+                        let bottom = tile.origin().y + Chunk::position_of(index).y * tile.cell();
+                        let full = i64::from(FULL_FLUID);
+                        let top = i64::from(bottom) * full + i64::from(fluid.amount) * cell;
+                        if fluid.amount == FULL_FLUID {
+                            assert!(top <= surface, "level {level}: {top}");
+                        } else {
+                            assert!((surface - cell..=surface).contains(&top), "{level}: {top}");
+                            tops += 1;
+                        }
+                    }
+                }
+                // (A full sea's surface is on these cells' edges at levels 1 and 2.)
+                assert!(tops > 0 || generator == 7 && level < 3, "level {level}");
+            }
+        }
     }
 
     /// Trees show past level 1 too: a level 2 tile's cells hold leaves

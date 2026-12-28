@@ -43,7 +43,8 @@ pub const WORLD_FORMAT: u32 = 8;
 /// `docs/decisions.md`. 2 added caves; 3 biomes; 4 rivers and plateaus; 5 biomes' features.
 /// 6 adds biome landmarks and clears pools and rocks around the actual start.
 /// 7 gives planets separate biome and placement lists for older worlds.
-pub const GENERATOR: u32 = 7;
+/// 8 leaves seas and pools short of the brim, as their `fill` says.
+pub const GENERATOR: u32 = 8;
 /// The world's settings file, in its folder.
 pub const WORLD_FILE: &str = "world.json5";
 /// The folder of region files, in each planet's ([`planet_folder`]).
