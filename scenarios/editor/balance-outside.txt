@@ -1,0 +1,38 @@
+# The balance table while another program changes the same files.
+view balance
+settle
+# A file that isn't open, or has no changes, shows what it says now.
+outside-set defaria/materials/gold.json5 hardness 41
+wait 3
+expect-cell defaria/materials/gold.json5 hardness 41
+unsaved 0
+# The number being typed over changes: what's typed waits.
+cell defaria/materials/gold.json5 hardness
+type 42
+wait 3
+outside-set defaria/materials/gold.json5 hardness 43
+wait 3
+key Enter
+wait 3
+screenshot target/scenarios/editor/balance-outside/typing.png
+wait 1
+expect-cell defaria/materials/gold.json5 hardness 43
+unsaved 0
+key Escape
+wait 2
+# An unsaved change isn't saved over another's to the same file.
+cell defaria/materials/gold.json5 hardness
+type 44
+wait 1
+key Enter
+wait 2
+key Escape
+unsaved 1
+outside-set defaria/materials/gold.json5 weight 45
+key cmd+S
+wait 3
+unsaved 1
+expect-cell defaria/materials/gold.json5 hardness 44
+screenshot target/scenarios/editor/balance-outside/conflict.png
+wait 1
+errors 0

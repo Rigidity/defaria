@@ -16,9 +16,12 @@
 //!   .layers[0].image "stone"`), adding the key if it's missing.
 //! - `outside <json5>`: simulate another editor saving the open form in
 //!   the headless copy, then scan for changes.
+//! - `outside-set <mod>/<path> <field> <json5>`: simulate another editor
+//!   changing one value of a file in the headless copy, open or not,
+//!   keeping the rest of its text, then scan for changes.
 //! - `remove <path>`: remove a key or a list's item from the open file.
-//! - `undo`, `redo` (failing when there's nothing to undo or redo),
-//!   `save`, `save-all`.
+//! - `undo`, `redo` (failing when there's nothing to undo or redo, in the
+//!   view shown), `save`, `save-all`.
 //! - `new <mod> <kind> <name>`: make a file (`new defaria blocks marble`;
 //!   the kind is its folder) and open it.
 //! - `delete <mod>/<path>`: delete a file.
@@ -40,12 +43,28 @@
 //!   new line, `\t` a tab).
 //! - `tab form` or `tab json5`: show the open file as a form or as text.
 //! - `search <text>`: filter the file list.
+//! - `view files` or `view balance`: show the files, or the balance table.
+//!   `open` shows the files.
+//! - `group <name>`: show a group of the balance table (`group tools`).
+//! - `filter <text>`: filter its rows.
+//! - `sort <column> [down]`: sort it by a column, named by its field's path
+//!   (`stats.speed`), or by `=` and a name where the game works it out
+//!   (`=rate`; `=name` is the row's name). The columns are in
+//!   `balance/table/groups.rs`.
+//! - `cell <row> <column>`: click a cell, scrolling to it first. A row is
+//!   `<mod>/<path>`, with the state it's of in brackets if its file has
+//!   several (`mymod/items/axe.json5[head=mymod:gold]`).
+//! - `expect-cell <row> <column> <text>`: fail unless a cell says that
+//!   (nothing, for a blank one).
+//! - `expect-rows <mod>/<path>...`: fail unless the table starts with rows
+//!   of those files, in order.
 //! - `cursor <x> <y>`: move the pointer to a point, in logical pixels.
 //! - `click <x> <y>`: click there: the pointer moves there, presses and
 //!   lets go, a frame each.
 //! - `type <text>`: type text into whatever has the keyboard.
 //! - `key <name>`: press and let go of a key: `Enter`, `Escape`, `Tab`,
-//!   `Backspace`, or a letter with `cmd+` before it (`cmd+S`).
+//!   `Backspace`, or one with `cmd+` or `shift+` before it (`cmd+S`,
+//!   `shift+Tab`).
 //! - `errors <count>`: settle, then fail unless the loader finds that many
 //!   errors; `errors some` fails unless it finds at least one.
 //! - `print`: print the open file as it would be saved.
@@ -75,10 +94,11 @@ use bevy_egui::{PrimaryEguiContext, egui, input::EguiInputEvent};
 use defaria_core::content::DefKind;
 
 use crate::{
+    balance::table::{Group, Place, RowKey},
     editor::Editor,
     image::Ink,
     project::FileRef,
-    ui::{EditorUi, Tab},
+    ui::{self, EditorUi, Tab, View},
     value::{Json, Step, parse_path},
     write,
 };
@@ -97,6 +117,7 @@ pub enum Command {
     Set(Vec<Step>, Json),
     Remove(Vec<Step>),
     Outside(String),
+    OutsideSet(FileRef, Vec<Step>, Json),
     Undo,
     Redo,
     Save,
@@ -114,6 +135,15 @@ pub enum Command {
     Turn(f32, f32),
     Tab(Tab),
     Search(String),
+    View(View),
+    Group(Group),
+    Filter(String),
+    Sort(String, bool),
+    Cell(RowKey, String),
+    /// A cell's click, once it's been scrolled to.
+    ClickCell(RowKey, String),
+    ExpectCell(RowKey, String, String),
+    ExpectRows(Vec<FileRef>),
     Cursor(f32, f32),
     Click(f32, f32),
     Type(String),
@@ -192,6 +222,19 @@ fn parse_command(line: &str) -> Result<Command, String> {
             .ok_or("needs <x> <y>")?;
         Ok((number(x)?, number(y.trim())?))
     };
+    let row = |text: &str| -> Result<RowKey, String> {
+        let (path, state) = match text.split_once('[') {
+            Some((path, state)) => (
+                path,
+                state.strip_suffix(']').ok_or("a row's `[` needs a `]`")?,
+            ),
+            None => (text, ""),
+        };
+        Ok(RowKey {
+            file: file(path)?,
+            state: state.into(),
+        })
+    };
     Ok(match name {
         "wait" => Command::Wait(rest.parse().map_err(|_| "wait needs a number of frames")?),
         "settle" => Command::Settle,
@@ -205,6 +248,13 @@ fn parse_command(line: &str) -> Result<Command, String> {
         "outside" => {
             Json::parse(rest)?;
             Command::Outside(rest.into())
+        }
+        "outside-set" => {
+            let words: Vec<&str> = rest.splitn(3, char::is_whitespace).collect();
+            let [path, field, value] = words[..] else {
+                return Err("outside-set needs <mod>/<path> <field> <json5>".into());
+            };
+            Command::OutsideSet(file(path)?, parse_path(field), Json::parse(value.trim())?)
         }
         "remove" => Command::Remove(parse_path(rest)),
         "undo" => Command::Undo,
@@ -284,6 +334,37 @@ fn parse_command(line: &str) -> Result<Command, String> {
             _ => return Err("tab is `form` or `json5`".into()),
         }),
         "search" => Command::Search(rest.into()),
+        "view" => Command::View(match rest {
+            "files" => View::Files,
+            "balance" => View::Balance,
+            _ => return Err("view is `files` or `balance`".into()),
+        }),
+        "group" => Command::Group(Group::parse(rest).ok_or_else(|| format!("no group `{rest}`"))?),
+        "filter" => Command::Filter(rest.into()),
+        "sort" => match rest.split_once(char::is_whitespace) {
+            Some((column, "down")) => Command::Sort(column.into(), true),
+            None if !rest.is_empty() => Command::Sort(rest.into(), false),
+            _ => return Err("sort needs <column> [down]".into()),
+        },
+        "cell" => {
+            let (key, column) = rest
+                .split_once(char::is_whitespace)
+                .ok_or("cell needs <row> <column>")?;
+            Command::Cell(row(key)?, column.trim().into())
+        }
+        "expect-cell" => {
+            let mut words = rest.splitn(3, char::is_whitespace);
+            let (Some(key), Some(column)) = (words.next(), words.next()) else {
+                return Err("expect-cell needs <row> <column> <text>".into());
+            };
+            let text = words.next().unwrap_or_default().trim();
+            Command::ExpectCell(row(key)?, column.into(), text.into())
+        }
+        "expect-rows" => Command::ExpectRows(
+            rest.split_whitespace()
+                .map(file)
+                .collect::<Result<_, _>>()?,
+        ),
         "cursor" => {
             let (x, y) = point(rest)?;
             Command::Cursor(x, y)
@@ -294,9 +375,12 @@ fn parse_command(line: &str) -> Result<Command, String> {
         }
         "type" => Command::Type(rest.into()),
         "key" => {
-            let (modifiers, name) = match rest.strip_prefix("cmd+") {
-                Some(name) => (egui::Modifiers::COMMAND, name),
-                None => (egui::Modifiers::NONE, rest),
+            let (modifiers, name) = if let Some(name) = rest.strip_prefix("cmd+") {
+                (egui::Modifiers::COMMAND, name)
+            } else if let Some(name) = rest.strip_prefix("shift+") {
+                (egui::Modifiers::SHIFT, name)
+            } else {
+                (egui::Modifiers::NONE, rest)
             };
             let key = egui::Key::from_name(name).ok_or_else(|| format!("no key `{name}`"))?;
             Command::Key(key, modifiers)
@@ -471,7 +555,10 @@ fn execute(
         Command::Wait(frames) => runner.waiting = frames,
         Command::Settle => runner.settling = Some(ErrorCount::Any),
         Command::Errors(count) => runner.settling = Some(count),
-        Command::Open(file) => editor.open(&file)?,
+        Command::Open(file) => {
+            editor.open(&file)?;
+            world.resource_mut::<EditorUi>().view = View::Files;
+        }
         Command::Set(path, value) => editor.set(&path, value)?,
         Command::Remove(path) => editor.remove(&path)?,
         Command::Outside(text) => {
@@ -479,13 +566,23 @@ fn execute(
             fs::write(editor.project.path_of(&file), text).map_err(|e| e.to_string())?;
             editor.rescan();
         }
+        Command::OutsideSet(file, path, value) => {
+            let on_disk = editor.project.path_of(&file);
+            let text = fs::read_to_string(&on_disk).map_err(|e| format!("{file}: {e}"))?;
+            let before = Json::parse(&text)?;
+            let mut after = before.clone();
+            after.set(&path, value)?;
+            let text = write::patch(&text, &before, &after, None)?;
+            fs::write(on_disk, text).map_err(|e| format!("{file}: {e}"))?;
+            editor.rescan();
+        }
         Command::Undo => {
-            if !editor.undo() {
+            if !with_ui(world, ui::undo) {
                 return Err("nothing to undo".into());
             }
         }
         Command::Redo => {
-            if !editor.redo() {
+            if !with_ui(world, ui::redo) {
                 return Err("nothing to redo".into());
             }
         }
@@ -585,6 +682,68 @@ fn execute(
         }
         Command::Tab(tab) => world.resource_mut::<EditorUi>().tab = tab,
         Command::Search(text) => world.resource_mut::<EditorUi>().search = text,
+        // What reads the table waits for it to be drawn.
+        Command::View(view) => {
+            world.resource_mut::<EditorUi>().view = view;
+            runner.waiting = 2;
+        }
+        Command::Group(group) => {
+            with_ui(world, |editor, ui_state| {
+                ui_state.balance.show(group, editor)
+            });
+            runner.waiting = 2;
+        }
+        Command::Filter(text) => {
+            world.resource_mut::<EditorUi>().balance.filter = text;
+            runner.waiting = 2;
+        }
+        Command::Sort(column, down) => {
+            let mut ui_state = world.resource_mut::<EditorUi>();
+            ui_state.balance.sort(Some((&column, down)));
+            runner.waiting = 2;
+        }
+        Command::Cell(row, column) => {
+            let balance = &mut world.resource_mut::<EditorUi>().balance;
+            if balance.text(&row, &column).is_none() {
+                return Err(format!("no cell {column} of {}{}", row.file, row.state));
+            }
+            balance.goto(Place {
+                group: balance.group(),
+                row: row.clone(),
+                column: column.clone(),
+            });
+            let line = runner.commands[runner.next - 1].0;
+            let click = Command::ClickCell(row, column);
+            runner.commands.insert(runner.next, (line, click));
+            runner.waiting = 3;
+        }
+        Command::ClickCell(row, column) => {
+            let rect = (world.resource::<EditorUi>().balance)
+                .rect(&row, &column)
+                .ok_or_else(|| format!("{column} of {} isn't in view", row.file))?;
+            let (x, y) = rect.center().into();
+            return execute(world, runner, context, Command::Click(x, y));
+        }
+        Command::ExpectCell(row, column, expected) => {
+            let found = (world.resource::<EditorUi>().balance)
+                .text(&row, &column)
+                .ok_or_else(|| format!("no cell {column} of {}", row.file))?;
+            if found != expected {
+                return Err(format!(
+                    "expected `{expected}` in {column}, found `{found}`"
+                ));
+            }
+        }
+        Command::ExpectRows(expected) => {
+            let found: Vec<FileRef> = (world.resource::<EditorUi>().balance.rows().iter())
+                .take(expected.len())
+                .map(|row| row.file.clone())
+                .collect();
+            if found != expected {
+                let names: Vec<String> = found.iter().map(FileRef::to_string).collect();
+                return Err(format!("the first rows are {}", names.join(", ")));
+            }
+        }
         Command::Cursor(x, y) => {
             context.ok_or("no egui context yet")?;
             runner
@@ -641,6 +800,13 @@ fn execute(
         }
     }
     Ok(())
+}
+
+/// Runs `action` with the editor and its UI's state.
+fn with_ui<T>(world: &mut World, action: impl FnOnce(&mut Editor, &mut EditorUi) -> T) -> T {
+    world.resource_scope(|world, mut ui_state: Mut<EditorUi>| {
+        action(&mut world.resource_mut::<Editor>(), &mut ui_state)
+    })
 }
 
 /// Copies the folder `from` into `to` (made fresh), for a headless run to
@@ -837,6 +1003,42 @@ mod tests {
             Command::Outside("{a:1}".into())
         );
         assert!(parse_command("outside {").is_err());
+        let axe = FileRef::new("demo", "items/axe.json5");
+        assert_eq!(
+            parse_command("outside-set demo/items/axe.json5 .tool.damage 1.5").unwrap(),
+            Command::OutsideSet(
+                axe.clone(),
+                parse_path("tool.damage"),
+                Json::parse("1.5").unwrap()
+            )
+        );
+        assert_eq!(
+            parse_command("group tools").unwrap(),
+            Command::Group(Group::Tools)
+        );
+        assert_eq!(
+            parse_command("group wires").unwrap(),
+            Command::Group(Group::Conduits)
+        );
+        assert!(parse_command("group").is_err());
+        assert_eq!(
+            parse_command("sort =rate down").unwrap(),
+            Command::Sort("=rate".into(), true)
+        );
+        assert!(parse_command("sort").is_err());
+        let gold = RowKey {
+            file: axe.clone(),
+            state: "head=demo:gold".into(),
+        };
+        assert_eq!(
+            parse_command("cell demo/items/axe.json5[head=demo:gold] =rate").unwrap(),
+            Command::Cell(gold, "=rate".into())
+        );
+        assert_eq!(
+            parse_command("expect-cell demo/items/axe.json5 =takes1 3 × ingot").unwrap(),
+            Command::ExpectCell(RowKey::of(&axe), "=takes1".into(), "3 × ingot".into())
+        );
+        assert!(parse_command("cell demo/items/axe.json5[head =rate").is_err());
         assert!(EditorScript::parse("frobnicate").is_err());
         assert!(EditorScript::parse("new defaria nonsense x").is_err());
     }

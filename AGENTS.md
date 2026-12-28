@@ -523,7 +523,9 @@ The code is a Cargo workspace of five crates:
   `EditorPlugin`, drawn with egui (`bevy_egui`): mods' definition files
   as forms built from their JSON Schema (`schema.rs`, `form.rs`), the
   files and their undo histories (`editor.rs`, `project.rs`), the
-  loader's check of the files as edited (`check.rs`), the references
+  loader's check of the files as edited (`check.rs`), the table that
+  compares and changes their numbers (`balance.rs`; its columns are listed in
+  `balance/table/groups.rs`, so add a new field worth comparing there), the references
   between files (`refs.rs`: what a field marked `x-ref`, or a map's
   keys marked `x-ref-keys`, in core's `schema.rs` names; mark new
   reference fields so), the pixel editor

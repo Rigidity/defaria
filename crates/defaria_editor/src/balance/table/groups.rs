@@ -1,0 +1,1093 @@
+//! Each group's rows and columns: which fields are worth comparing, what
+//! they're called and measured in, and what the loader has for each.
+
+use defaria_core::{
+    content::{
+        BlockState, ItemState, RecipeInput, RecipeOutput, Solver, TOOL_COOLING, TOOL_DAMAGE,
+        TOOL_DURABILITY, TOOL_HEATING, TOOL_LEVEL,
+    },
+    durability::WEAR_PER_USE,
+    network::TICKS_PER_SECOND,
+};
+
+use super::*;
+use crate::refs::Resolved;
+
+pub fn materials(facts: &Facts) -> Table {
+    const KINDS: [DefKind; 1] = [DefKind::Materials];
+    let mut table = Builder::new(facts, &KINDS);
+    table.worked(
+        "=tags",
+        "Tags",
+        "",
+        "The groups it's in, which properties choose from",
+    );
+    table.field(DefKind::Materials, "hardness", "Hardness", "");
+    table.field(DefKind::Materials, "weight", "Weight", "");
+    table.field(DefKind::Materials, "tool.level", "Tool level needed", "");
+    let stats = keys(facts.sources.of(DefKind::Materials), "stats");
+    let readers = stat_readers(facts);
+    for stat in &stats {
+        let used = match readers.get(stat) {
+            Some(used) => format!(
+                "Read by {}",
+                used.iter().cloned().collect::<Vec<_>>().join(", ")
+            ),
+            None => "No block or item works anything out from it".into(),
+        };
+        table.worked(&format!("stats.{stat}"), &title_case(stat), "", &used);
+    }
+    let mut rows = Vec::new();
+    for subject in table.subjects(DefKind::Materials) {
+        let id = table.id_of(subject.file);
+        let made = facts.content.and_then(|content| content.materials.get(&id));
+        let mut cells = Cells::new();
+        cells.insert("=tags".into(), Cell::Text(words(subject.at("tags"))));
+        for (path, value) in [
+            ("hardness", made.map(|m| m.hardness)),
+            ("weight", made.map(|m| m.weight)),
+            (
+                "tool.level",
+                made.and_then(|m| Some(m.tool.as_ref()?.level)),
+            ),
+        ] {
+            cells.insert(path.into(), subject.cell(path, Known::maybe(value)));
+        }
+        for stat in &stats {
+            let known = Known::maybe(made.and_then(|m| m.stats.get(stat).copied()))
+                .note("Not set: this material has no such stat, which isn't the same as 0");
+            cells.insert(format!("stats.{stat}"), stat_cell(&subject, stat, known));
+        }
+        rows.push((
+            RowKey::of(subject.file),
+            made.map(|m| m.name.clone()),
+            cells,
+        ));
+    }
+    table.finish(rows, &KINDS)
+}
+
+/// What averages each stat of materials: the fields of blocks and items
+/// that do, as `Drill: damage`.
+fn stat_readers(facts: &Facts) -> BTreeMap<String, BTreeSet<String>> {
+    fn walk(
+        value: &Json,
+        field: &str,
+        owner: &str,
+        found: &mut BTreeMap<String, BTreeSet<String>>,
+    ) {
+        let own = match field {
+            "damage" => TOOL_DAMAGE,
+            "level" => TOOL_LEVEL,
+            "durability" => TOOL_DURABILITY,
+            "heating" => TOOL_HEATING,
+            "cooling" => TOOL_COOLING,
+            _ => field,
+        };
+        if let Some(mixed) = Mixed::read(Some(value), own) {
+            found
+                .entry(mixed.stat.to_string())
+                .or_default()
+                .insert(format!("{owner} ({})", field.replace('_', " ")));
+        } else if let Json::Object(members) = value {
+            for (key, member) in members {
+                walk(member, key, owner, found);
+            }
+        }
+    }
+    let mut found = BTreeMap::new();
+    for kind in [DefKind::Items, DefKind::Blocks] {
+        for (file, source) in facts.sources.of(kind) {
+            if let Ok(value) = &source.value {
+                walk(value, "", &title_case(file.name()), &mut found);
+            }
+        }
+    }
+    found
+}
+
+pub fn tools(facts: &Facts) -> Table {
+    const KINDS: [DefKind; 2] = [DefKind::Items, DefKind::Players];
+    const ITEM: DefKind = DefKind::Items;
+    let mut table = Builder::new(facts, &KINDS);
+    table.worked("=kind", "Works", "", "The kinds of tool it counts as");
+    table.field(ITEM, "tool.damage", "Damage per hit", "hardness");
+    table.field(ITEM, "tool.interval", "Time per hit", "s");
+    table.worked(
+        "=rate",
+        "Damage per second",
+        "hardness/s",
+        "Damage per hit over time per hit: how quickly it mines what needs it. Cold, for a tool that heats up.",
+    );
+    table.worked(
+        "=hot_rate",
+        "Damage per second, hot",
+        "hardness/s",
+        "The same once it's hot enough to work faster",
+    );
+    table.field(ITEM, "tool.level", "Level", "");
+    table.field(ITEM, "tool.durability", "Durability", "uses");
+    table.field(ITEM, "tool.wear", "Wear per hit", "uses");
+    table.worked(
+        "=hits",
+        "Hits until broken",
+        "",
+        "Durability over wear per hit: hits that each do their full damage",
+    );
+    table.worked(
+        "=lifetime",
+        "Mined until broken",
+        "hardness",
+        "All the hardness it takes off before it breaks: a block of hardness 2 is 2 of it",
+    );
+    table.field(ITEM, "tool.heat.heating", "Heating", "/s");
+    table.field(ITEM, "tool.heat.cooling", "Cooling", "/s");
+    table.field(ITEM, "tool.heat.hot", "Hot from", "0–1");
+    table.field(ITEM, "tool.heat.speed", "Speed when hot", "×");
+    table.field(ITEM, "tool.heat.vent", "Venting", "s");
+    table.field(ITEM, "weight", "Weight", "");
+    let mut rows = Vec::new();
+    for subject in table.subjects(ITEM) {
+        if subject.at("tool").is_none() {
+            continue;
+        }
+        let item = (facts.content)
+            .and_then(|content| Some((content, content.item(&table.id_of(subject.file))?)));
+        // Every state that's a different tool, or one row of what's written
+        // until the loader has made it.
+        let states = item.map_or_else(Vec::new, |(content, item)| {
+            telling_states(
+                &item.properties,
+                &content.item_states[item.first_state as usize].values,
+                |values| item.state(values),
+                |state| {
+                    content.tool(state).map(|tool| {
+                        let heat = tool.heat.map(|heat| (heat.heating, heat.cooling));
+                        (tool.damage, tool.level, tool.durability, heat)
+                    })
+                },
+            )
+        });
+        let states: Vec<(Option<ItemState>, String)> = if states.is_empty() {
+            vec![(None, String::new())]
+        } else {
+            (states.into_iter())
+                .map(|(state, label)| (Some(state), label))
+                .collect()
+        };
+        let shared = states.len() > 1;
+        for (state, label) in states {
+            let info = state.and_then(|state| facts.content?.item_state(state));
+            let tool = state.and_then(|state| facts.content?.tool(state));
+            let mut cells = Cells::new();
+            cells.insert("=kind".into(), Cell::Text(words(subject.at("tool.kind"))));
+            let heat = tool.and_then(|tool| tool.heat);
+            let uses = |units: u32| f64::from(units) / f64::from(WEAR_PER_USE);
+            for (path, own, value) in [
+                (
+                    "tool.damage",
+                    TOOL_DAMAGE,
+                    tool.map(|t| f64::from(t.damage)),
+                ),
+                ("tool.level", TOOL_LEVEL, tool.map(|t| f64::from(t.level))),
+                (
+                    "tool.durability",
+                    TOOL_DURABILITY,
+                    tool.and_then(|t| t.durability).map(uses),
+                ),
+                (
+                    "tool.heat.heating",
+                    TOOL_HEATING,
+                    heat.map(|h| f64::from(h.heating)),
+                ),
+                (
+                    "tool.heat.cooling",
+                    TOOL_COOLING,
+                    heat.map(|h| f64::from(h.cooling)),
+                ),
+                ("tool.interval", "", tool.map(|t| f64::from(t.interval))),
+                ("tool.wear", "", tool.map(|t| uses(t.wear))),
+                ("tool.heat.hot", "", heat.map(|h| f64::from(h.hot))),
+                ("tool.heat.speed", "", heat.map(|h| f64::from(h.speed))),
+                ("tool.heat.vent", "", heat.map(|h| f64::from(h.vent))),
+                ("weight", "weight", info.map(|info| f64::from(info.weight))),
+            ] {
+                let mut known = Known::maybe(value);
+                if let (Some(mixed), Some(info), Some(content)) =
+                    (Mixed::read(subject.at(path), own), info, facts.content)
+                {
+                    (known.note, known.from) = mixed.explain(&info.values, content, facts.refs);
+                }
+                let parts = path == "weight" && subject.at("parts").is_some();
+                if parts {
+                    known.note = "What its parts weigh together".into();
+                }
+                if path == "tool.interval" && subject.at(path).is_none() {
+                    known.note = "A bare hand's, as the player's rules have it".into();
+                }
+                let mut cell = subject.cell(path, known);
+                if let Cell::Number(value) = &mut cell {
+                    if parts {
+                        value.field = None;
+                        if let Shown::Default(Some((low, high))) = value.shown {
+                            value.shown = Shown::Worked(low, high);
+                        }
+                    }
+                    if shared && matches!(value.shown, Shown::Written(..)) && value.note.is_empty()
+                    {
+                        value.note = "The same for every material it's made in".into();
+                    }
+                }
+                cells.insert(path.into(), cell);
+            }
+            if let Some(tool) = tool {
+                let rate = f64::from(tool.damage) / f64::from(tool.interval);
+                let mut add = |id: &str, value: f64, note: &str| {
+                    cells.insert(id.into(), worked(value, note));
+                };
+                add("=rate", rate, "Damage per hit ÷ time per hit");
+                if let Some(heat) = heat {
+                    add(
+                        "=hot_rate",
+                        rate * f64::from(heat.speed),
+                        "Damage per second × speed when hot",
+                    );
+                }
+                if let Some(durability) = tool.durability.filter(|_| tool.wear > 0) {
+                    // Whole hits: the one that wears it through still lands.
+                    let hits = durability.div_ceil(tool.wear);
+                    add(
+                        "=hits",
+                        f64::from(hits),
+                        "Durability ÷ wear per hit, rounded up",
+                    );
+                    add(
+                        "=lifetime",
+                        f64::from(hits) * f64::from(tool.damage),
+                        "Hits until broken × damage per hit",
+                    );
+                }
+            }
+            let key = RowKey {
+                file: subject.file.clone(),
+                state: label,
+            };
+            rows.push((key, info.map(|info| info.name.clone()), cells));
+        }
+    }
+    for subject in table.subjects(DefKind::Players) {
+        let id = table.id_of(subject.file);
+        let hand = facts
+            .content
+            .and_then(|content| Some(content.players.get(&id)?.hand.clone()));
+        let mut cells = Cells::new();
+        cells.insert("=kind".into(), Cell::Text("what needs no tool".into()));
+        for (column, path, value) in [
+            (
+                "tool.damage",
+                "hand.damage",
+                hand.as_ref().map(|h| h.damage),
+            ),
+            (
+                "tool.interval",
+                "hand.interval",
+                hand.as_ref().map(|h| h.interval),
+            ),
+        ] {
+            cells.insert(column.into(), subject.cell(path, Known::maybe(value)));
+        }
+        if let Some(hand) = &hand {
+            let rate = f64::from(hand.damage) / f64::from(hand.interval);
+            cells.insert(
+                "=rate".into(),
+                worked(rate, "Damage per hit ÷ time per hit"),
+            );
+        }
+        let name = format!("Bare hands ({})", title_case(subject.file.name()));
+        rows.push((RowKey::of(subject.file), Some(name), cells));
+    }
+    table.finish(rows, &KINDS)
+}
+
+/// A number that's only ever worked out.
+fn worked(value: f64, note: &str) -> Cell {
+    Cell::Number(Box::new(Value {
+        shown: Shown::Worked(value, value),
+        unit: String::new(),
+        field: None,
+        note: note.into(),
+        from: None,
+        saved: None,
+    }))
+}
+
+/// A string, or a list of them, as words.
+fn words(value: Option<&Json>) -> String {
+    match value {
+        Some(Json::String(text)) => text.clone(),
+        Some(Json::Array(items)) => (items.iter())
+            .filter_map(Json::as_str)
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => String::new(),
+    }
+}
+
+pub fn machines(facts: &Facts) -> Table {
+    const KIND: DefKind = DefKind::Blocks;
+    let mut table = Builder::new(facts, &[KIND]);
+    const ENERGY: [(&str, &str, &str); 6] = [
+        ("machine.energy.capacity", "Energy stored", "J"),
+        ("machine.energy.max_in", "Most taken in", "W"),
+        ("machine.energy.max_out", "Most given out", "W"),
+        ("machine.energy.use", "Used while working", "W"),
+        ("machine.energy.generate", "Makes", "W"),
+        ("machine.energy.max_generate", "Script may make", "W"),
+    ];
+    table.worked("=runs", "Runs", "", "The tags of the recipes it runs");
+    table.field(KIND, "machine.recipes.speed", "Recipe speed", "×");
+    table.field(KIND, "machine.recipes.energy", "Recipe energy", "×");
+    table.worked(
+        "=draw",
+        "Hungriest recipe",
+        "W",
+        "The most any recipe it runs draws, at its speed and energy. More than it takes in, and it slows down.",
+    );
+    for (path, title, unit) in ENERGY {
+        table.field(KIND, path, title, unit);
+    }
+    table.field(KIND, "machine.burns.power", "Burns fuel for", "W");
+    table.field(KIND, "machine.pump.rate", "Pumps", "blocks/s");
+    table.field(KIND, "machine.pump.reach", "Pump reach", "blocks");
+    table.field(KIND, "machine.outlet.rate", "Pours", "blocks/s");
+    let tanks = keys(facts.sources.of(KIND), "machine.tanks");
+    for tank in &tanks {
+        let title = format!("Tank: {}", title_case(tank).to_lowercase());
+        table.field(
+            KIND,
+            &format!("machine.tanks.{tank}.capacity"),
+            &title,
+            "blocks",
+        );
+    }
+    let groups = keys(facts.sources.of(KIND), "machine.slots");
+    for group in &groups {
+        let name = title_case(group);
+        for (part, title, unit) in [
+            ("count", format!("{name} slots"), ""),
+            ("size", format!("{name} slot size"), "items"),
+            ("max_weight", format!("{name} weight limit"), ""),
+        ] {
+            table.field(KIND, &format!("machine.slots.{group}.{part}"), &title, unit);
+        }
+    }
+    let mut rows = Vec::new();
+    for subject in table.subjects(KIND) {
+        if subject.at("machine").is_none() {
+            continue;
+        }
+        let state = usual_state(facts, &table.id_of(subject.file));
+        let made = state.and_then(|(content, state)| content.machine(state));
+        let mut cells = Cells::new();
+        let runs = subject.at("machine.recipes");
+        cells.insert(
+            "=runs".into(),
+            Cell::Text(words(runs.and_then(|runs| runs.get("tags")).or(runs))),
+        );
+        let recipes = made.and_then(|machine| machine.recipes.as_ref());
+        let energy = made.and_then(|machine| machine.energy);
+        // What each state's numbers are, for ones worked out from materials.
+        let mut add = |path: &str, value: Option<f64>| {
+            let mut known = Known::maybe(value);
+            if let (Some(mixed), Some((content, state))) = (
+                Mixed::read(subject.at(path), path.rsplit('.').next().unwrap()),
+                state,
+            ) {
+                let values = &content.state(state).values;
+                (known.note, known.from) = mixed.explain(values, content, facts.refs);
+            }
+            cells.insert(path.into(), subject.cell(path, known));
+        };
+        add("machine.recipes.speed", recipes.map(|r| r.speed.into()));
+        add("machine.recipes.energy", recipes.map(|r| r.energy.into()));
+        for (path, value) in ENERGY.iter().map(|(path, ..)| *path).zip([
+            energy.map(|e| e.capacity),
+            energy.map(|e| e.max_in),
+            energy.map(|e| e.max_out),
+            energy.map(|e| e.uses),
+            energy.map(|e| e.generate),
+            energy.map(|e| e.max_generate),
+        ]) {
+            add(path, value.map(|value| value as f64));
+        }
+        let burns = made.and_then(|machine| machine.burns.as_ref());
+        add("machine.burns.power", burns.map(|b| b.power as f64));
+        let pump = made.and_then(|machine| machine.pump.as_ref());
+        add("machine.pump.rate", pump.map(|p| p.mover.rate.into()));
+        add("machine.pump.reach", pump.map(|p| p.reach.into()));
+        let outlet = made.and_then(|machine| machine.outlet.as_ref());
+        add("machine.outlet.rate", outlet.map(|o| o.rate.into()));
+        for tank in &tanks {
+            let made = made.and_then(|m| Some(&m.tanks[m.tank(tank)?]));
+            let blocks =
+                made.map(|t| t.capacity as f64 / f64::from(defaria_core::content::FULL_FLUID));
+            add(&format!("machine.tanks.{tank}.capacity"), blocks);
+        }
+        for group in &groups {
+            let path = format!("machine.slots.{group}");
+            let Some(written) = subject.at(&path) else {
+                continue;
+            };
+            let made = made.and_then(|m| Some(&m.slots[m.slot_group(group)?]));
+            // `input: 1` is the count alone.
+            let count = if matches!(written, Json::Number(_)) {
+                subject.cell(&path, Known::maybe(made.map(|g| g.count)))
+            } else if written.get("max_weight").is_some() {
+                Cell::Blank("As many slots as its weight limit needs".into())
+            } else {
+                subject.cell(
+                    &format!("{path}.count"),
+                    Known::maybe(made.map(|g| g.count)),
+                )
+            };
+            cells.insert(format!("{path}.count"), count);
+            if written.get("max_weight").is_some() {
+                let limit = Known::maybe(made.and_then(|g| g.max_weight));
+                cells.insert(
+                    format!("{path}.max_weight"),
+                    subject.cell(&format!("{path}.max_weight"), limit),
+                );
+            } else {
+                cells.insert(
+                    format!("{path}.size"),
+                    subject.cell(&format!("{path}.size"), Known::maybe(made.map(|g| g.size))),
+                );
+            }
+        }
+        if let (Some((content, _)), Some(machine), Some(runs)) = (state, made, recipes) {
+            let draw = content
+                .recipes_of(&runs.tags)
+                .filter(|recipe| content.can_run(machine, recipe))
+                .map(|recipe| {
+                    let watts = runs.uses(recipe) as f64 * f64::from(TICKS_PER_SECOND)
+                        / f64::from(runs.ticks(recipe));
+                    (watts, recipe.template())
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .filter(|(watts, _)| *watts > 0.0);
+            if let Some((watts, recipe)) = draw {
+                let name = title_case(recipe);
+                cells.insert(
+                    "=draw".into(),
+                    worked(watts, &format!("Drawn by the recipe {name}")),
+                );
+            }
+        }
+        rows.push(block_row(&subject, state, cells));
+    }
+    table.finish(rows, &[KIND])
+}
+
+/// The state a block's placed in, if the loader made it.
+fn usual_state<'a>(facts: &Facts<'a>, id: &str) -> Option<(&'a Content, BlockState)> {
+    let content = facts.content?;
+    Some((content, content.block(id)?.default_state()))
+}
+
+/// A block's one row, named as the game names it unless that goes by its
+/// material.
+fn block_row(
+    subject: &Subject,
+    state: Option<(&Content, BlockState)>,
+    cells: Cells,
+) -> (RowKey, Option<String>, Cells) {
+    let name = state
+        .map(|(content, state)| content.state(state))
+        .filter(|state| state.named.is_empty())
+        .map(|state| state.name.clone());
+    (RowKey::of(subject.file), name, cells)
+}
+
+pub fn conduits(facts: &Facts) -> Table {
+    const KIND: DefKind = DefKind::Blocks;
+    let mut table = Builder::new(facts, &[KIND]);
+    table.worked(
+        "=network",
+        "Carries",
+        "",
+        "The kind of network it's part of",
+    );
+    table.field(KIND, "conduit.throughput", "Passes on", "a second");
+    table.field(KIND, "conduit.capacity", "Holds", "");
+    table.field(KIND, "conduit.max_temperature", "Hottest fluid", "K");
+    table.field(KIND, "hardness", "Hardness", "");
+    table.field(KIND, "weight", "Weight", "");
+    let mut rows = Vec::new();
+    for subject in table.subjects(KIND) {
+        if subject.at("conduit").is_none() {
+            continue;
+        }
+        let block = (facts.content)
+            .and_then(|content| Some((content, content.block(&table.id_of(subject.file))?)));
+        let states = block.map_or_else(Vec::new, |(content, block)| {
+            telling_states(
+                &block.properties,
+                &content.state(block.default_state()).values,
+                |values| block.state(values),
+                |state| {
+                    content
+                        .conduit(state)
+                        .map(|c| (c.capacity, c.throughput, c.max_temperature))
+                },
+            )
+        });
+        let states: Vec<(Option<BlockState>, String)> = if states.is_empty() {
+            vec![(None, String::new())]
+        } else {
+            (states.into_iter())
+                .map(|(state, label)| (Some(state), label))
+                .collect()
+        };
+        for (state, label) in states {
+            let info = state.and_then(|state| Some(facts.content?.state(state)));
+            let conduit = state.and_then(|state| facts.content?.conduit(state));
+            let network = conduit.and_then(|c| facts.content?.networks.get(c.network));
+            let (flow, held) = match network.map(|network| network.solver) {
+                Some(Solver::Energy) => ("W", "J"),
+                Some(Solver::Fluid) => ("blocks", "blocks"),
+                Some(Solver::Item) => ("items", "items"),
+                None => ("", ""),
+            };
+            let mut cells = Cells::new();
+            let carries = network.map_or_else(
+                || title_case(&words(subject.at("conduit.network"))),
+                |network| network.name.clone(),
+            );
+            cells.insert("=network".into(), Cell::Text(carries));
+            for (path, own, unit, value) in [
+                (
+                    "conduit.throughput",
+                    "throughput",
+                    flow,
+                    conduit.map(|c| c.throughput),
+                ),
+                (
+                    "conduit.capacity",
+                    "capacity",
+                    held,
+                    conduit.map(|c| c.capacity),
+                ),
+                (
+                    "conduit.max_temperature",
+                    "max_temperature",
+                    "",
+                    conduit.and_then(|c| c.max_temperature),
+                ),
+                ("hardness", "hardness", "", info.map(|s| s.hardness)),
+                ("weight", "weight", "", info.map(|s| s.weight)),
+            ] {
+                let mut known = Known::maybe(value);
+                if let (Some(mixed), Some(info), Some(content)) =
+                    (Mixed::read(subject.at(path), own), info, facts.content)
+                {
+                    (known.note, known.from) = mixed.explain(&info.values, content, facts.refs);
+                }
+                let mut cell = subject.cell(path, known);
+                if let Cell::Number(value) = &mut cell
+                    && value.shown != Shown::Missing
+                {
+                    let one = matches!(value.shown, Shown::Written(n, _) | Shown::Worked(n, _) if n == 1.0);
+                    value.unit = match unit.strip_suffix('s') {
+                        Some(unit) if one => unit.into(),
+                        _ => unit.into(),
+                    };
+                }
+                cells.insert(path.into(), cell);
+            }
+            let key = RowKey {
+                file: subject.file.clone(),
+                state: label,
+            };
+            rows.push((key, info.map(|info| info.name.clone()), cells));
+        }
+    }
+    table.finish(rows, &[KIND])
+}
+
+pub fn items(facts: &Facts) -> Table {
+    const KINDS: [DefKind; 2] = [DefKind::Items, DefKind::Blocks];
+    const ITEM: DefKind = DefKind::Items;
+    let mut table = Builder::new(facts, &KINDS);
+    table.worked(
+        "=category",
+        "Category",
+        "",
+        "What it's listed under in the inventory",
+    );
+    table.field(ITEM, "weight", "Weight", "");
+    table.always();
+    table.field(ITEM, "hardness", "Hardness", "");
+    let mut stats: BTreeSet<String> = keys(facts.sources.of(ITEM), "stats").into_iter().collect();
+    stats.extend(keys(facts.sources.of(DefKind::Blocks), "stats"));
+    for stat in &stats {
+        table.field(ITEM, &format!("stats.{stat}"), &title_case(stat), "");
+    }
+    let feeds = keys(facts.sources.of(ITEM), "food.feeds");
+    for stat in &feeds {
+        let title = format!("Feeds {}", title_case(stat).to_lowercase());
+        table.worked(
+            &format!("food.feeds.{stat}"),
+            &title,
+            "",
+            "How much of this stat eating one gives back",
+        );
+    }
+    table.field(ITEM, "food.time", "Eating time", "s");
+    table.field(ITEM, "wear.adds.max_weight", "Worn: carry more", "");
+    table.field(ITEM, "fluid_container.capacity", "Holds fluid", "blocks");
+    let mut rows = Vec::new();
+    for subject in table.subjects(ITEM) {
+        let made = (facts.content)
+            .and_then(|content| Some((content, content.item(&table.id_of(subject.file))?)));
+        let states = made.map_or(&[][..], |(content, item)| {
+            let first = item.first_state as usize;
+            &content.item_states[first..first + item.state_count as usize]
+        });
+        let item = made.map(|(_, item)| item);
+        let mut cells = Cells::new();
+        let category = made
+            .and_then(|(content, item)| Some(content.categories[item.category?].name.clone()))
+            .unwrap_or_else(|| words(subject.at("category")));
+        cells.insert("=category".into(), Cell::Text(category));
+        // What it leaves out is the block's it places.
+        let places = states.iter().any(|state| state.block.is_some());
+        let placed = |known: Known| {
+            if places {
+                known.note("Left out, so it's the block's it places")
+            } else {
+                known
+            }
+        };
+        let over = |value: &dyn Fn(&defaria_core::content::ItemStateInfo) -> Option<f32>| {
+            Known::over((states.iter()).filter_map(|s| Some((s.name.clone(), value(s)?))))
+        };
+        for (path, known) in [
+            ("weight", over(&|s| Some(s.weight))),
+            ("hardness", over(&|s| Some(s.hardness))),
+        ] {
+            let written = subject.at(path).is_some();
+            let parts = path == "weight" && subject.at("parts").is_some();
+            let known = if written || parts {
+                known
+            } else {
+                placed(known)
+            };
+            let mut cell = subject.cell(path, known);
+            if parts && let Cell::Number(value) = &mut cell {
+                value.field = None;
+                value.note = "What its parts weigh together".into();
+                if let Shown::Default(Some((low, high))) = value.shown {
+                    value.shown = Shown::Worked(low, high);
+                }
+            }
+            cells.insert(path.into(), cell);
+        }
+        for stat in &stats {
+            let known = over(&|s| s.stats.get(stat).copied());
+            let known = if subject.at(&format!("stats.{stat}")).is_some() {
+                known
+            } else {
+                placed(known)
+            };
+            cells.insert(format!("stats.{stat}"), stat_cell(&subject, stat, known));
+        }
+        for stat in &feeds {
+            let mut cell = subject.cell(&format!("food.feeds.{stat}"), Known::default());
+            if let Cell::Number(value) = &mut cell
+                && value.shown == Shown::Default(None)
+            {
+                value.shown = Shown::Missing;
+            }
+            cells.insert(format!("food.feeds.{stat}"), cell);
+        }
+        let food = item.and_then(|item| item.food.as_ref());
+        let capacity = item.and_then(|item| item.fluid_capacity);
+        let adds = item.and_then(|item| item.wear.as_ref());
+        for (path, value) in [
+            ("food.time", food.map(|food| f64::from(food.time))),
+            (
+                "wear.adds.max_weight",
+                adds.map(|wear| f64::from(wear.max_weight)),
+            ),
+            (
+                "fluid_container.capacity",
+                capacity.map(|c| c as f64 / f64::from(defaria_core::content::FULL_FLUID)),
+            ),
+        ] {
+            cells.insert(path.into(), subject.cell(path, Known::maybe(value)));
+        }
+        let name = (states.first())
+            .filter(|state| state.named.is_empty())
+            .map(|state| state.name.clone());
+        rows.push((RowKey::of(subject.file), name, cells));
+    }
+    for subject in table.subjects(DefKind::Blocks) {
+        if !matches!(subject.at("stats"), Some(Json::Object(stats)) if !stats.is_empty()) {
+            continue;
+        }
+        let (state, mut cells) = block_numbers(facts, &table, &subject, &stats);
+        cells.insert("=category".into(), Cell::Text(category_of(facts, &subject)));
+        rows.push(block_row(&subject, state, cells));
+    }
+    let mut table = table.finish(rows, &[ITEM]);
+    // One that's an item's own and one that's a block's can share a name.
+    table.rows.sort_by(|a, b| a.key.cmp(&b.key));
+    table
+}
+
+/// A stat an item or block may have, which has no default.
+fn stat_cell(subject: &Subject, stat: &str, known: Known) -> Cell {
+    let mut cell = subject.stat("stats", stat, known);
+    if let Cell::Number(value) = &mut cell
+        && value.shown == Shown::Default(None)
+    {
+        value.shown = Shown::Missing;
+    }
+    cell
+}
+
+/// The category a block's file names, as the inventory heads it.
+fn category_of(facts: &Facts, subject: &Subject) -> String {
+    let named = words(subject.at("category"));
+    let kind = RefKind::Def(DefKind::Categories);
+    let Resolved::Found(file) = facts.refs.resolve(kind, &named, &subject.file.module) else {
+        return title_case(&named);
+    };
+    (facts.refs.id_of(&file))
+        .and_then(|id| {
+            let categories = &facts.content?.categories;
+            Some(
+                categories
+                    .iter()
+                    .find(|category| category.id == id)?
+                    .name
+                    .clone(),
+            )
+        })
+        .unwrap_or_else(|| title_case(&named))
+}
+
+/// A block's hardness, weight and stats, over all its states.
+fn block_numbers<'a>(
+    facts: &Facts<'a>,
+    table: &Builder,
+    subject: &Subject,
+    stats: &BTreeSet<String>,
+) -> (Option<(&'a Content, BlockState)>, Cells) {
+    let id = table.id_of(subject.file);
+    let state = usual_state(facts, &id);
+    let states: &[_] = state.map_or(&[], |(content, _)| {
+        let block = content.block(&id).expect("it has a state");
+        let first = usize::from(block.first_state);
+        &content.states[first..first + usize::from(block.state_count)]
+    });
+    let over = |value: &dyn Fn(&defaria_core::content::State) -> Option<f32>| {
+        Known::over((states.iter()).filter_map(|s| Some((s.name.clone(), value(s)?))))
+    };
+    let mut cells = Cells::new();
+    for (path, known) in [
+        ("hardness", over(&|s| Some(s.hardness))),
+        ("weight", over(&|s| Some(s.weight))),
+    ] {
+        cells.insert(path.into(), subject.cell(path, known));
+    }
+    for stat in stats {
+        let known = over(&|s| s.stats.get(stat).copied());
+        cells.insert(format!("stats.{stat}"), stat_cell(subject, stat, known));
+    }
+    (state, cells)
+}
+
+pub fn blocks(facts: &Facts) -> Table {
+    const KIND: DefKind = DefKind::Blocks;
+    let mut table = Builder::new(facts, &[KIND]);
+    table.worked(
+        "=category",
+        "Category",
+        "",
+        "What its item is listed under in the inventory",
+    );
+    table.field(KIND, "hardness", "Hardness", "");
+    table.field(KIND, "weight", "Weight", "");
+    table.worked(
+        "=tool",
+        "Mined with",
+        "",
+        "The tool it needs, from its own `tool` or its material's, and the least level of it",
+    );
+    table.field(KIND, "tool.level", "Tool level", "");
+    let stats: BTreeSet<String> = keys(facts.sources.of(KIND), "stats").into_iter().collect();
+    for stat in &stats {
+        table.field(KIND, &format!("stats.{stat}"), &title_case(stat), "");
+    }
+    table.field(KIND, "fall_damage", "Fall damage", "×");
+    table.field(KIND, "contact.damage", "Contact damage", "health/s");
+    table.field(KIND, "light_filter", "Light filtered", "levels");
+    table.field(KIND, "fluid_room", "Room for fluid", "blocks");
+    table.field(KIND, "loads_chunks.radius", "Loads chunks", "chunks");
+    for (path, title, unit) in [
+        ("fluid.speed", "Flow speed", "blocks/s"),
+        ("fluid.rate", "Flow steps", "/s"),
+        ("fluid.move_speed", "Swimming speed", "×"),
+        ("fluid.evaporation", "Evaporation", "blocks/s"),
+        ("fluid.temperature", "Temperature", "K"),
+    ] {
+        table.field(KIND, path, title, unit);
+    }
+    let mut rows = Vec::new();
+    for subject in table.subjects(KIND) {
+        let (state, mut cells) = block_numbers(facts, &table, &subject, &stats);
+        cells.insert("=category".into(), Cell::Text(category_of(facts, &subject)));
+        let made = state.map(|(content, state)| (content.block_of(state), content.state(state)));
+        if let Some((_, state)) = made {
+            let needs = match &state.tool {
+                Some(tool) if tool.level > 0.0 => {
+                    format!("{} {}", tool.kind, tidy(tool.level.into()))
+                }
+                Some(tool) => tool.kind.clone(),
+                None => "nothing".into(),
+            };
+            cells.insert("=tool".into(), Cell::Text(needs));
+        }
+        let full = f64::from(defaria_core::content::FULL_FLUID);
+        let fluid = made.and_then(|(_, state)| state.fluid.as_ref());
+        for (path, value) in [
+            (
+                "tool.level",
+                made.and_then(|(_, s)| Some(f64::from(s.tool.as_ref()?.level))),
+            ),
+            ("fall_damage", made.map(|(b, _)| b.fall_damage.into())),
+            (
+                "contact.damage",
+                made.and_then(|(b, _)| Some(b.contact.as_ref()?.damage.into())),
+            ),
+            ("light_filter", made.map(|(_, s)| s.light_filter.into())),
+            (
+                "fluid_room",
+                made.map(|(_, s)| f64::from(s.fluid_room) / full),
+            ),
+            ("loads_chunks.radius", None),
+            ("fluid.speed", None),
+            ("fluid.rate", None),
+            ("fluid.move_speed", None),
+            ("fluid.evaporation", fluid.map(|f| f.evaporation.into())),
+            (
+                "fluid.temperature",
+                fluid.and_then(|f| Some(f.temperature?.into())),
+            ),
+        ] {
+            cells.insert(path.into(), subject.cell(path, Known::maybe(value)));
+        }
+        rows.push(block_row(&subject, state, cells));
+    }
+    table.finish(rows, &[KIND])
+}
+
+pub fn recipes(facts: &Facts) -> Table {
+    const KIND: DefKind = DefKind::Recipes;
+    let mut table = Builder::new(facts, &[KIND]);
+    table.worked(
+        "=by",
+        "Made by",
+        "",
+        "Its tags: machines that run one of them, or `hand` for the player",
+    );
+    table.field(KIND, "time", "Time", "s");
+    table.worked("=energy", "Energy taken", "J", "Energy drawn over its time");
+    table.worked(
+        "=power",
+        "Power",
+        "W",
+        "Energy over time, in a machine that runs it at 1× speed and energy",
+    );
+    table.worked(
+        "=makes_energy",
+        "Energy made",
+        "J",
+        "Energy made over its time",
+    );
+    table.field(KIND, "min_heat", "Fuel heat needed", "");
+    // As many as the recipe with most has.
+    let things = |list: &str| {
+        (facts.sources.of(KIND))
+            .filter_map(|(_, source)| Some(entries(source.value.as_ref().ok()?, list).len()))
+            .max()
+            .unwrap_or_default()
+    };
+    let (takes, makes) = (things("inputs"), things("outputs"));
+    for i in 1..=takes {
+        table.worked(
+            &format!("=takes{i}"),
+            &format!("Takes {i}"),
+            "",
+            "How much of each thing it takes",
+        );
+    }
+    for i in 1..=makes {
+        table.worked(
+            &format!("=makes{i}"),
+            &format!("Makes {i}"),
+            "",
+            "How much of each thing it gives",
+        );
+        table.worked(
+            &format!("=chance{i}"),
+            &format!("Chance of {i}"),
+            "0–1",
+            "How likely it is to give it",
+        );
+    }
+    table.field(KIND, "repair.share", "Mends", "0–1");
+    let mut rows = Vec::new();
+    for subject in table.subjects(KIND) {
+        let module = &subject.file.module;
+        let id = table.id_of(subject.file);
+        // Every combination of its materials takes and gives as much.
+        let made = (facts.content).and_then(|content| {
+            content
+                .recipes
+                .iter()
+                .find(|recipe| recipe.template() == id)
+        });
+        let mut cells = Cells::new();
+        cells.insert("=by".into(), Cell::Text(words(subject.at("tags"))));
+        let ticks = made.map(|recipe| f64::from(recipe.ticks) / f64::from(TICKS_PER_SECOND));
+        cells.insert("time".into(), subject.cell("time", Known::maybe(ticks)));
+        cells.insert(
+            "min_heat".into(),
+            subject.cell("min_heat", Known::maybe(made.map(|r| r.min_heat))),
+        );
+        let share = made.and_then(|recipe| Some(recipe.repair.as_ref()?.share));
+        cells.insert(
+            "repair.share".into(),
+            subject.cell("repair.share", Known::maybe(share)),
+        );
+        for (list, column) in [("inputs", "=energy"), ("outputs", "=makes_energy")] {
+            let energy: Vec<String> = match subject.at(list) {
+                Some(Json::Array(items)) => (0..items.len())
+                    .filter(|i| items[*i].get("energy").is_some())
+                    .map(|i| format!("{list}[{i}].energy"))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let cell = match &energy[..] {
+                [] => continue,
+                [path] => subject.cell(path, Known::default()),
+                several => {
+                    let total = several.iter().filter_map(|path| match subject.at(path)? {
+                        Json::Number(number) => Some(number.as_f64()),
+                        _ => None,
+                    });
+                    worked(total.sum(), "Several added up: its page has each")
+                }
+            };
+            cells.insert(column.into(), cell);
+        }
+        if let (Some(recipe), Some(seconds)) = (made, ticks)
+            && recipe.uses() > 0
+        {
+            let watts = recipe.uses() as f64 / seconds;
+            cells.insert("=power".into(), worked(watts, "Energy taken ÷ time"));
+        }
+        for (list, column) in [("inputs", "=takes"), ("outputs", "=makes")] {
+            for (n, (i, entry)) in entries(subject.value, list).into_iter().enumerate() {
+                let path = format!("{list}[{i}]");
+                let known = made.map_or_else(Known::default, |recipe| {
+                    if list == "inputs" {
+                        match recipe.inputs.get(i) {
+                            Some(RecipeInput::Item { count, .. }) => Known::one(*count),
+                            _ => Known::default(),
+                        }
+                    } else {
+                        match recipe.outputs.get(i) {
+                            Some(RecipeOutput::Item(output)) => Known {
+                                range: Some((output.min.into(), output.max.into())),
+                                ..Known::default()
+                            },
+                            _ => Known::default(),
+                        }
+                    }
+                });
+                let (part, unit) = match entry.get("fluid") {
+                    Some(fluid) => (
+                        "amount",
+                        format!(
+                            "blocks {}",
+                            thing(facts, module, DefKind::Blocks, Some(fluid))
+                        ),
+                    ),
+                    None => (
+                        "count",
+                        format!(
+                            "× {}",
+                            thing(facts, module, DefKind::Items, entry.get("item"))
+                        ),
+                    ),
+                };
+                let mut cell = subject.cell(&format!("{path}.{part}"), known);
+                if let Cell::Number(value) = &mut cell {
+                    value.unit = unit;
+                    if entry.get("keep") == Some(&Json::Bool(true)) {
+                        value.note = "Needed, but not used up".into();
+                    }
+                }
+                cells.insert(format!("{column}{}", n + 1), cell);
+                if list == "outputs" && entry.get("item").is_some() {
+                    let chance = made.and_then(|recipe| match recipe.outputs.get(i)? {
+                        RecipeOutput::Item(output) => Some(output.chance),
+                        _ => None,
+                    });
+                    cells.insert(
+                        format!("=chance{}", n + 1),
+                        subject.cell(&format!("{path}.chance"), Known::maybe(chance)),
+                    );
+                }
+            }
+        }
+        rows.push((RowKey::of(subject.file), None, cells));
+    }
+    table.finish(rows, &[KIND])
+}
+
+/// A recipe's entries that are things (items and fluids), with where in the
+/// list each is.
+fn entries<'a>(recipe: &'a Json, list: &str) -> Vec<(usize, &'a Json)> {
+    match recipe.get(list) {
+        Some(Json::Array(items)) => (items.iter().enumerate())
+            .filter(|(_, entry)| entry.get("energy").is_none())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// What a recipe's entry is of, in a few words: what the game calls it,
+/// unless that goes by its material.
+fn thing(facts: &Facts, module: &str, kind: DefKind, named: Option<&Json>) -> String {
+    let Some(Json::String(text)) = named else {
+        return "any of several".into();
+    };
+    if let Some(tag) = text.strip_prefix('#') {
+        return format!("any {}", tag.replace('_', " "));
+    }
+    let name = match facts.refs.resolve(RefKind::Def(kind), text, module) {
+        Resolved::Found(file) => (facts.refs.id_of(&file))
+            .and_then(|id| {
+                let content = facts.content?;
+                content.item_state(content.default_item(&id)?)
+            })
+            .filter(|item| item.named.is_empty())
+            .map(|item| item.name.clone()),
+        _ => None,
+    };
+    name.unwrap_or_else(|| title_case(text)).to_lowercase()
+}

@@ -1,0 +1,931 @@
+//! The balance table apart from how it's drawn: its rows and columns, read
+//! from the mods' files, with what the game's own loader makes of them
+//! beside what's written.
+//!
+//! Nothing here knows a mod's content. The columns are fields of the mod
+//! formats, and one for each stat, food, tank and slot group the files name.
+
+mod groups;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use defaria_core::content::{Content, DefKind, Property, title_case};
+use schemars::Schema;
+
+use super::source::{Source, Sources};
+use crate::{
+    project::FileRef,
+    refs::{RefIndex, RefKind},
+    schema::{Node, Shape},
+    value::{Json, Number, Step, parse_path, path_text},
+    write,
+};
+
+/// A set of rows worth comparing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Group {
+    #[default]
+    Materials,
+    Tools,
+    Machines,
+    Conduits,
+    Items,
+    Blocks,
+    Recipes,
+}
+
+impl Group {
+    pub const ALL: [Group; 7] = [
+        Group::Materials,
+        Group::Tools,
+        Group::Machines,
+        Group::Conduits,
+        Group::Items,
+        Group::Blocks,
+        Group::Recipes,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::Materials => "Materials",
+            Group::Tools => "Tools",
+            Group::Machines => "Machines",
+            Group::Conduits => "Wires & pipes",
+            Group::Items => "Items",
+            Group::Blocks => "Blocks",
+            Group::Recipes => "Recipes",
+        }
+    }
+
+    pub fn help(self) -> &'static str {
+        match self {
+            Group::Materials => {
+                "Every material's own numbers. Tools, wires and blocks made of it are worked out from these."
+            }
+            Group::Tools => {
+                "Every tool in each material that changes what it does, and the player's bare hands."
+            }
+            Group::Machines => "What machines hold, draw, make and move.",
+            Group::Conduits => {
+                "Wires, pipes and tubes in each material that changes what they carry."
+            }
+            Group::Items => {
+                "Every item, with food, fuel and what's worn, and the blocks whose items have stats."
+            }
+            Group::Blocks => "Every block. A block made of several materials shows a range.",
+            Group::Recipes => "What recipes take, make and cost.",
+        }
+    }
+
+    /// Reads its label, in any case, or its first word.
+    pub fn parse(text: &str) -> Option<Group> {
+        Group::ALL.into_iter().find(|group| {
+            let label = group.label().to_lowercase();
+            label == text || label.split(' ').next() == Some(text)
+        })
+    }
+}
+
+/// Which row: a file, and which of its states, where it has a row for
+/// several (`head=mymod:gold`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RowKey {
+    pub file: FileRef,
+    pub state: String,
+}
+
+impl RowKey {
+    pub fn of(file: &FileRef) -> RowKey {
+        RowKey {
+            file: file.clone(),
+            state: String::new(),
+        }
+    }
+}
+
+/// A place in the table.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Place {
+    pub group: Group,
+    pub row: RowKey,
+    pub column: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Column {
+    /// The path of the field it shows, or `=` and a name for one that's
+    /// worked out.
+    pub id: String,
+    pub title: String,
+    pub unit: &'static str,
+    pub help: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub key: RowKey,
+    pub name: String,
+    /// Its file's path, without what every one of its kind has.
+    pub detail: String,
+    /// Why it can't be read, if it can't.
+    pub problem: Option<String>,
+    pub unsaved: bool,
+    /// Other mods' patches of it, which change what the game uses.
+    pub patches: Vec<FileRef>,
+    /// One for each column.
+    pub cells: Vec<Cell>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Cell {
+    /// It has no such number, and why.
+    Blank(String),
+    Text(String),
+    Number(Box<Value>),
+}
+
+/// A number in the table.
+#[derive(Debug, Clone)]
+pub struct Value {
+    pub shown: Shown,
+    /// Its unit, where a column has several.
+    pub unit: String,
+    /// What typing in it changes. Without it, it can't be changed here.
+    pub field: Option<Field>,
+    /// Where it comes from, in words.
+    pub note: String,
+    /// Where to change it, when that's another cell.
+    pub from: Option<Place>,
+    /// What's saved, when that's something else: the number as text, or
+    /// `not set`.
+    pub saved: Option<String>,
+}
+
+/// How a number comes to be what it is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shown {
+    /// In the file: its number, and that as text.
+    Written(f64, String),
+    /// The file leaves it out, and the game uses this (from least to most).
+    /// `None` until the loader has said.
+    Default(Option<(f64, f64)>),
+    /// The file leaves it out, and it has none: not the same as 0.
+    Missing,
+    /// Worked out by the game from other numbers, from least to most.
+    Worked(f64, f64),
+}
+
+/// A number in a file that can be typed over.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Field {
+    pub path: Vec<Step>,
+    pub integer: bool,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    /// Whether it can be left out, which goes back to its default.
+    pub optional: bool,
+}
+
+impl Field {
+    /// The part of the file an edit of it is an edit of, so must be as it
+    /// was: itself, or the whole entry of a list it's in, since another
+    /// entry may take its place.
+    pub fn guard(&self) -> &[Step] {
+        let list = (self.path.iter()).rposition(|step| matches!(step, Step::Index(_)));
+        &self.path[..list.map_or(self.path.len(), |index| index + 1)]
+    }
+
+    /// Reads what was typed: a number, or `None` to leave the field out.
+    pub fn read(&self, text: &str) -> Result<Option<Json>, String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return if self.optional {
+                Ok(None)
+            } else {
+                Err("It needs a number".into())
+            };
+        }
+        let number = match text.parse::<i64>() {
+            Ok(whole) => Number::Int(whole),
+            Err(_) => match text.parse::<f64>() {
+                // The game keeps most as `f32`.
+                Ok(number) if (number as f32).is_finite() => Number::Float(number),
+                _ => return Err(format!("`{text}` isn't a number")),
+            },
+        };
+        if self.integer && !matches!(number, Number::Int(_)) {
+            return Err(format!("`{text}` isn't a whole number"));
+        }
+        let value = number.as_f64();
+        if let Some(min) = self.min.filter(|min| value < *min) {
+            return Err(format!("It must be at least {}", tidy(min)));
+        }
+        if let Some(max) = self.max.filter(|max| value > *max) {
+            return Err(format!("It must be at most {}", tidy(max)));
+        }
+        Ok(Some(Json::Number(number)))
+    }
+}
+
+impl Cell {
+    /// What to sort it by: the least it is, or the most.
+    pub fn number(&self, most: bool) -> Option<f64> {
+        let Cell::Number(value) = self else {
+            return None;
+        };
+        match value.shown {
+            Shown::Written(number, _) => Some(number),
+            Shown::Default(Some((low, high))) | Shown::Worked(low, high) => {
+                Some(if most { high } else { low })
+            }
+            Shown::Default(None) | Shown::Missing => None,
+        }
+    }
+
+    /// What it says, without its colour.
+    pub fn text(&self) -> String {
+        match self {
+            Cell::Blank(_) => String::new(),
+            Cell::Text(text) => text.clone(),
+            Cell::Number(value) => {
+                let range = |low: f64, high: f64| {
+                    if tidy(low) == tidy(high) {
+                        tidy(low)
+                    } else {
+                        format!("{} – {}", tidy(low), tidy(high))
+                    }
+                };
+                let number = match &value.shown {
+                    Shown::Written(_, text) => text.clone(),
+                    Shown::Default(Some((low, high))) | Shown::Worked(low, high) => {
+                        range(*low, *high)
+                    }
+                    Shown::Default(None) => "default".into(),
+                    Shown::Missing => "—".into(),
+                };
+                if value.unit.is_empty() {
+                    number
+                } else {
+                    format!("{number} {}", value.unit)
+                }
+            }
+        }
+    }
+
+    /// Whether it's a reason to show its column: something a file says, or
+    /// that's worked out from what one says.
+    fn counts(&self) -> bool {
+        match self {
+            Cell::Blank(_) => false,
+            Cell::Text(text) => !text.is_empty(),
+            Cell::Number(value) => {
+                matches!(value.shown, Shown::Written(..) | Shown::Worked(..))
+            }
+        }
+    }
+}
+
+/// A number that was worked out, to four significant figures: the inputs
+/// have fewer, and `f32`s have noise after about seven.
+pub fn tidy(value: f64) -> String {
+    if value == 0.0 || !value.is_finite() {
+        return format!("{}", value + 0.0);
+    }
+    let digits = 3 - value.abs().log10().floor() as i32;
+    if digits <= 0 {
+        return format!("{value:.0}");
+    }
+    let text = format!("{value:.*}", digits as usize);
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// A group's rows and columns.
+#[derive(Debug, Clone, Default)]
+pub struct Table {
+    pub columns: Vec<Column>,
+    pub rows: Vec<Row>,
+}
+
+impl Table {
+    pub fn row(&self, key: &RowKey) -> Option<&Row> {
+        self.rows.iter().find(|row| row.key == *key)
+    }
+
+    pub fn column(&self, id: &str) -> Option<usize> {
+        self.columns.iter().position(|column| column.id == id)
+    }
+
+    pub fn cell(&self, key: &RowKey, column: &str) -> Option<&Cell> {
+        self.row(key)?.cells.get(self.column(column)?)
+    }
+}
+
+/// What the table's made from.
+pub struct Facts<'a> {
+    pub sources: &'a Sources,
+    pub refs: &'a RefIndex,
+    /// What the loader made of the files, if it has.
+    pub content: Option<&'a Content>,
+    /// Whether that's of the files as they are now.
+    pub current: bool,
+}
+
+/// What the game uses for a number, and why.
+#[derive(Clone, Default)]
+struct Known {
+    range: Option<(f64, f64)>,
+    note: String,
+    from: Option<Place>,
+}
+
+impl Known {
+    fn one(value: impl Into<f64>) -> Known {
+        let value = value.into();
+        Known {
+            range: Some((value, value)),
+            ..Known::default()
+        }
+    }
+
+    fn maybe(value: Option<impl Into<f64>>) -> Known {
+        value.map_or_else(Known::default, Known::one)
+    }
+
+    fn note(self, note: impl Into<String>) -> Known {
+        Known {
+            note: note.into(),
+            ..self
+        }
+    }
+
+    /// The range of what `values` says of each named state.
+    fn over(values: impl Iterator<Item = (String, f32)>) -> Known {
+        let mut range: Option<(f64, f64)> = None;
+        let mut named: Vec<String> = Vec::new();
+        for (name, value) in values {
+            let value = f64::from(value);
+            range = Some(range.map_or((value, value), |(low, high)| {
+                (low.min(value), high.max(value))
+            }));
+            let line = format!("{name}: {}", tidy(value));
+            if !named.contains(&line) {
+                named.push(line);
+            }
+        }
+        const SHOWN: usize = 12;
+        let more = named.len().saturating_sub(SHOWN);
+        let mut note = String::new();
+        if range.is_some_and(|(low, high)| low != high) {
+            named.truncate(SHOWN);
+            note = named.join("\n");
+            if more > 0 {
+                note += &format!("\nand {more} more");
+            }
+        }
+        Known {
+            range,
+            note,
+            from: None,
+        }
+    }
+}
+
+/// A file as rows are made of it.
+struct Subject<'a> {
+    file: &'a FileRef,
+    value: &'a Json,
+    saved: Option<&'a Option<Json>>,
+    schema: Node<'a>,
+    patched: bool,
+    current: bool,
+}
+
+const NOT_LOADED: &str = "The loader hasn't made it: see Problems";
+
+impl<'a> Subject<'a> {
+    fn at(&self, path: &str) -> Option<&'a Json> {
+        self.value.at(&parse_path(path))
+    }
+
+    /// The number at `path`: what the file says, with what the game uses
+    /// (`known`) for one it leaves out or works out.
+    fn cell(&self, path: &str, known: Known) -> Cell {
+        let steps = parse_path(path);
+        let found = find_field(self.schema, &steps);
+        let field = found.and_then(|(node, required)| {
+            let (integer, min, max) = numeric(node)?;
+            Some(Field {
+                path: steps.clone(),
+                integer,
+                min,
+                max,
+                optional: !required,
+            })
+        });
+        let mut cell = Value {
+            shown: Shown::Missing,
+            unit: String::new(),
+            field,
+            note: String::new(),
+            from: None,
+            saved: self.saved(&steps),
+        };
+        match self.value.at(&steps) {
+            Some(value @ Json::Number(number)) => {
+                let number = number.as_f64();
+                cell.shown = Shown::Written(number, write::inline(value));
+                if self.patched
+                    && self.current
+                    && let Some((low, high)) = known.range
+                    && (low - number).abs().max((high - number).abs())
+                        > 1e-6 * number.abs().max(1.0)
+                {
+                    cell.note = format!("Patched: the game uses {}", tidy(low));
+                }
+            }
+            Some(_) => {
+                // Written some other way: an average of materials' stats, a
+                // range. Its own page changes that.
+                cell.field = None;
+                let Some((low, high)) = known.range else {
+                    return Cell::Blank(NOT_LOADED.into());
+                };
+                cell.shown = Shown::Worked(low, high);
+                cell.note = known.note;
+                cell.from = known.from;
+            }
+            None => {
+                let (_, parent) = steps.split_last().expect("a field has a name");
+                match (parent.is_empty(), self.value.at(parent)) {
+                    (true, _) | (_, Some(Json::Object(_))) => {}
+                    // Its parent is in a shorter form, or isn't there.
+                    (_, Some(_)) => {
+                        cell.field = None;
+                        cell.note = format!(
+                            "`{}` is written in its short form. Give it settings in its page to change this.",
+                            path_text(parent).trim_start_matches('.')
+                        );
+                    }
+                    (_, None) => {
+                        return Cell::Blank(format!(
+                            "It has no `{}`",
+                            path_text(parent).trim_start_matches('.')
+                        ));
+                    }
+                }
+                if known.range.is_some() || !self.current {
+                    cell.shown = Shown::Default(known.range);
+                }
+                if cell.note.is_empty() {
+                    cell.note = known.note;
+                }
+                cell.from = known.from;
+            }
+        }
+        Cell::Number(Box::new(cell))
+    }
+
+    /// One of a map's numbers, which the map can be made for: a material's
+    /// stat.
+    fn stat(&self, map: &str, name: &str, known: Known) -> Cell {
+        let steps = [parse_path(map), vec![Step::Key(name.into())]].concat();
+        if self.value.at(&parse_path(map)).is_some() {
+            return self.cell(&format!("{map}.{name}"), known);
+        }
+        let shown = match known.range {
+            Some(range) => Shown::Default(Some(range)),
+            None => Shown::Missing,
+        };
+        Cell::Number(Box::new(Value {
+            shown,
+            unit: String::new(),
+            saved: self.saved(&steps),
+            field: Some(Field {
+                path: steps,
+                integer: false,
+                min: None,
+                max: None,
+                optional: true,
+            }),
+            note: known.note,
+            from: known.from,
+        }))
+    }
+
+    /// What's saved at `path`, if that isn't what's here.
+    fn saved(&self, path: &[Step]) -> Option<String> {
+        let saved = self.saved?.as_ref()?.at(path);
+        (saved != self.value.at(path)).then(|| match saved {
+            Some(value) => write::inline(value),
+            None => "not set".into(),
+        })
+    }
+}
+
+/// The schema of what's at `path`, through whichever forms have it, and
+/// whether it must be there.
+fn find_field<'a>(node: Node<'a>, path: &[Step]) -> Option<(Node<'a>, bool)> {
+    let Some((step, rest)) = path.split_first() else {
+        return Some((node, false));
+    };
+    let last = |(field, required): (Node<'a>, bool)| {
+        if rest.is_empty() {
+            Some((field, required))
+        } else {
+            find_field(field, rest)
+        }
+    };
+    match (node.shape(), step) {
+        (
+            Shape::Struct {
+                properties,
+                required,
+            },
+            Step::Key(key),
+        ) => {
+            let field = properties.get(key)?;
+            last((node.resolve().with(field), required.contains(&key.as_str())))
+        }
+        (Shape::Map(values), Step::Key(_)) => last((values, false)),
+        (Shape::List { items, .. }, Step::Index(_)) => last((items, true)),
+        (Shape::Variants(forms), _) => forms.into_iter().find_map(|form| find_field(form, path)),
+        _ => None,
+    }
+}
+
+/// Whether a field that can be a number is a whole one, and its limits.
+fn numeric(node: Node) -> Option<(bool, Option<f64>, Option<f64>)> {
+    match node.shape() {
+        Shape::Integer { min, max } => Some((true, min, max)),
+        Shape::Number { min, max } => Some((false, min, max)),
+        Shape::Variants(forms) => forms.into_iter().find_map(numeric),
+        _ => None,
+    }
+}
+
+/// An attribute written as an average or sum of materials' stats.
+struct Mixed<'a> {
+    base: f64,
+    stat: &'a str,
+    default: Option<f64>,
+    /// How much each property's material counts.
+    shares: Vec<(&'a str, f64)>,
+    sum: bool,
+}
+
+impl<'a> Mixed<'a> {
+    /// `own` is the stat it averages unless it names one.
+    fn read(value: Option<&'a Json>, own: &'a str) -> Option<Mixed<'a>> {
+        let value = value?;
+        let number = |value: Option<&Json>| match value {
+            Some(Json::Number(number)) => Some(number.as_f64()),
+            _ => None,
+        };
+        let Json::Object(shares) = value.get("materials")? else {
+            return None;
+        };
+        Some(Mixed {
+            base: number(value.get("base")).unwrap_or(1.0),
+            stat: value.get("stat").and_then(Json::as_str).unwrap_or(own),
+            default: number(value.get("default")),
+            shares: (shares.iter())
+                .filter_map(|(property, share)| Some((property.as_str(), number(Some(share))?)))
+                .collect(),
+            sum: value.get("sum") == Some(&Json::Bool(true)),
+        })
+    }
+
+    /// How it comes to be what it is in the state with these values, and
+    /// the cell of the material that counts most.
+    fn explain(
+        &self,
+        values: &[(String, String)],
+        content: &Content,
+        refs: &RefIndex,
+    ) -> (String, Option<Place>) {
+        let material_of = |property: &str| {
+            let (_, id) = values.iter().find(|(name, _)| name == property)?;
+            content.materials.get(id)
+        };
+        let mut parts = Vec::new();
+        let mut most: Option<(f64, &str)> = None;
+        let several = self.shares.len() > 1;
+        for &(property, share) in &self.shares {
+            let Some(material) = material_of(property) else {
+                continue;
+            };
+            let value = match (material.stat(self.stat), self.default) {
+                (Some(value), _) => tidy(f64::from(value)),
+                (None, Some(default)) => format!("not set, so {}", tidy(default)),
+                (None, None) => continue,
+            };
+            let times = if several || share != 1.0 {
+                format!(", counted {}×", tidy(share))
+            } else {
+                String::new()
+            };
+            parts.push(format!(
+                "{}'s {} ({value}){times}",
+                material.name, self.stat
+            ));
+            if most.is_none_or(|(counts, _)| share > counts) {
+                most = Some((share, &material.id));
+            }
+        }
+        let how = match (several, self.sum) {
+            (true, true) => "the sum of ",
+            (true, false) => "the average of ",
+            (false, _) => "",
+        };
+        let times = if self.base == 1.0 {
+            String::new()
+        } else {
+            format!("{} × ", tidy(self.base))
+        };
+        let from = most.and_then(|(_, id)| {
+            let kind = RefKind::Def(DefKind::Materials);
+            let file = refs.defs.get(&(kind, id.to_string()))?;
+            Some(Place {
+                group: Group::Materials,
+                row: RowKey::of(file),
+                column: stat_column(self.stat),
+            })
+        });
+        (format!("{times}{how}{}", parts.join(" and ")), from)
+    }
+}
+
+/// The Materials column a stat averaged from materials is in.
+fn stat_column(stat: &str) -> String {
+    if defaria_core::content::BUILT_IN_STATS.contains(&stat) {
+        stat.to_string()
+    } else {
+        format!("stats.{stat}")
+    }
+}
+
+/// The states worth a row of their own: every combination of the
+/// properties that change `what`, with the others at their defaults.
+fn telling_states<S: Copy, T: PartialEq>(
+    properties: &[Property],
+    default: &[(String, String)],
+    state: impl Fn(&[(&str, &str)]) -> Option<S>,
+    what: impl Fn(S) -> T,
+) -> Vec<(S, String)> {
+    let at = |changes: &[(&str, &str)]| {
+        let values: Vec<(&str, &str)> = default
+            .iter()
+            .map(|(name, value)| {
+                let changed = changes.iter().find(|(changed, _)| changed == name);
+                (name.as_str(), changed.map_or(value.as_str(), |(_, v)| *v))
+            })
+            .collect();
+        state(&values)
+    };
+    let Some(usual) = at(&[]) else {
+        return Vec::new();
+    };
+    let usual = what(usual);
+    let telling: Vec<&Property> = properties
+        .iter()
+        .filter(|property| {
+            (property.values.iter())
+                .filter_map(|value| at(&[(&property.name, value)]))
+                .any(|state| what(state) != usual)
+        })
+        .collect();
+    let mut combinations: Vec<Vec<(&str, &str)>> = vec![Vec::new()];
+    for property in telling {
+        combinations = combinations
+            .iter()
+            .flat_map(|before| {
+                property.values.iter().map(|value| {
+                    [&before[..], &[(property.name.as_str(), value.as_str())]].concat()
+                })
+            })
+            .collect();
+    }
+    combinations
+        .into_iter()
+        .filter_map(|values| {
+            let label: Vec<String> = values.iter().map(|(n, v)| format!("{n}={v}")).collect();
+            Some((at(&values)?, label.join(",")))
+        })
+        .collect()
+}
+
+/// Every key of the map at `path` in any of these files.
+fn keys<'a>(files: impl Iterator<Item = (&'a FileRef, &'a Source)>, path: &str) -> Vec<String> {
+    let path = parse_path(path);
+    let mut keys = BTreeSet::new();
+    for (_, source) in files {
+        if let Ok(value) = &source.value
+            && let Some(Json::Object(members)) = value.at(&path)
+        {
+            keys.extend(members.iter().map(|(key, _)| key.clone()));
+        }
+    }
+    keys.into_iter().collect()
+}
+
+/// A table being made: its columns first, then rows' cells by column id.
+struct Builder<'a> {
+    facts: &'a Facts<'a>,
+    schemas: BTreeMap<DefKind, Schema>,
+    /// Each with whether it's shown though no row has anything in it.
+    columns: Vec<(Column, bool)>,
+    rows: Vec<Row>,
+}
+
+/// A row's cells, by column id.
+type Cells = BTreeMap<String, Cell>;
+
+impl<'a> Builder<'a> {
+    fn new(facts: &'a Facts<'a>, kinds: &[DefKind]) -> Builder<'a> {
+        Builder {
+            facts,
+            schemas: kinds.iter().map(|kind| (*kind, kind.schema())).collect(),
+            columns: Vec::new(),
+            rows: Vec::new(),
+        }
+    }
+
+    /// Adds a column of the field at `id` in files of `kind`, whose help is
+    /// the format's own.
+    fn field(&mut self, kind: DefKind, id: &str, title: &str, unit: &'static str) {
+        let help = find_field(Node::root(self.schemas[&kind].as_value()), &parse_path(id))
+            .and_then(|(node, _)| node.description())
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.columns.push((
+            Column {
+                id: id.into(),
+                title: title.into(),
+                unit,
+                help,
+            },
+            false,
+        ));
+    }
+
+    /// Adds a column that no field is behind on its own.
+    fn worked(&mut self, id: &str, title: &str, unit: &'static str, help: &str) {
+        self.columns.push((
+            Column {
+                id: id.into(),
+                title: title.into(),
+                unit,
+                help: help.into(),
+            },
+            false,
+        ));
+    }
+
+    /// Keeps the last column though no file sets it.
+    fn always(&mut self) {
+        if let Some((_, always)) = self.columns.last_mut() {
+            *always = true;
+        }
+    }
+
+    fn id_of(&self, file: &FileRef) -> String {
+        self.facts.refs.id_of(file).unwrap_or_default()
+    }
+
+    /// The files of `kind`, each with what rows are made of it from, or a
+    /// row saying why it can't be read.
+    fn subjects<'b>(&'b self, kind: DefKind) -> Vec<Subject<'b>> {
+        self.facts
+            .sources
+            .of(kind)
+            .filter_map(|(file, source)| {
+                Some(Subject {
+                    file,
+                    value: source.value.as_ref().ok()?,
+                    saved: source.unsaved_over.as_ref(),
+                    schema: Node::root(self.schemas[&kind].as_value()),
+                    patched: !patches(self.facts.refs, file).is_empty(),
+                    current: self.facts.current,
+                })
+            })
+            .collect()
+    }
+
+    /// Adds to the names of rows of one file that share one the materials
+    /// that make them different, as the game does: `Iron Drill (Body: Copper)`.
+    fn tell_apart(&mut self) {
+        let mut named: BTreeMap<(FileRef, String), Vec<usize>> = BTreeMap::new();
+        for (i, row) in self.rows.iter().enumerate() {
+            let name = (row.key.file.clone(), row.name.clone());
+            named.entry(name).or_default().push(i);
+        }
+        for alike in named.into_values().filter(|alike| alike.len() > 1) {
+            let states: Vec<String> = (alike.iter())
+                .map(|&i| self.rows[i].key.state.clone())
+                .collect();
+            let differs = |property: &str, value: &str| {
+                (states.iter()).any(|state| !parts(state).any(|part| part == (property, value)))
+            };
+            for (i, state) in alike.into_iter().zip(&states) {
+                let told: Vec<String> = parts(state)
+                    .filter(|(property, value)| differs(property, value))
+                    .map(|(property, value)| {
+                        let material =
+                            (self.facts.content).and_then(|content| content.materials.get(value));
+                        let value = material.map_or(value, |material| &material.name);
+                        format!("{}: {value}", title_case(property))
+                    })
+                    .collect();
+                if !told.is_empty() {
+                    self.rows[i].name += &format!(" ({})", told.join(", "));
+                }
+            }
+        }
+    }
+
+    fn finish(
+        mut self,
+        mut rows: Vec<(RowKey, Option<String>, Cells)>,
+        kinds: &[DefKind],
+    ) -> Table {
+        // A file that doesn't read has a row that says so, in every group
+        // it may be in.
+        for kind in kinds {
+            for (file, source) in self.facts.sources.of(*kind) {
+                if source.value.is_err() {
+                    rows.push((RowKey::of(file), None, Cells::new()));
+                }
+            }
+        }
+        for (key, name, mut cells) in rows {
+            let source = &self.facts.sources.files[&key.file];
+            let problem = source.value.as_ref().err().cloned();
+            let blank = if problem.is_some() {
+                "Its JSON5 doesn't read"
+            } else {
+                "It has no such number"
+            };
+            let cells = (self.columns.iter())
+                .map(|(column, _)| {
+                    cells
+                        .remove(&column.id)
+                        .unwrap_or_else(|| Cell::Blank(blank.into()))
+                })
+                .collect();
+            let detail = key.file.path.trim_end_matches(".json5");
+            self.rows.push(Row {
+                name: name.unwrap_or_else(|| title_case(key.file.name())),
+                detail: detail.to_string(),
+                problem,
+                unsaved: source.unsaved_over.is_some(),
+                patches: patches(self.facts.refs, &key.file),
+                cells,
+                key,
+            });
+        }
+        self.tell_apart();
+        let shown: Vec<bool> = (self.columns.iter().enumerate())
+            .map(|(i, (_, always))| *always || self.rows.iter().any(|row| row.cells[i].counts()))
+            .collect();
+        for row in &mut self.rows {
+            let mut shown = shown.iter();
+            row.cells.retain(|_| *shown.next().unwrap());
+        }
+        let mut shown = shown.iter();
+        self.columns.retain(|_| *shown.next().unwrap());
+        Table {
+            columns: self.columns.into_iter().map(|(column, _)| column).collect(),
+            rows: self.rows,
+        }
+    }
+}
+
+/// The property values of a row's state, by property.
+fn parts(state: &str) -> impl Iterator<Item = (&str, &str)> {
+    state.split(',').filter_map(|part| part.split_once('='))
+}
+
+fn patches(refs: &RefIndex, file: &FileRef) -> Vec<FileRef> {
+    refs.uses
+        .get(file)
+        .into_iter()
+        .flatten()
+        .filter(|reference| reference.patch)
+        .map(|reference| reference.file.clone())
+        .collect()
+}
+
+/// Makes `group`'s table.
+pub fn build(group: Group, facts: &Facts) -> Table {
+    match group {
+        Group::Materials => groups::materials(facts),
+        Group::Tools => groups::tools(facts),
+        Group::Machines => groups::machines(facts),
+        Group::Conduits => groups::conduits(facts),
+        Group::Items => groups::items(facts),
+        Group::Blocks => groups::blocks(facts),
+        Group::Recipes => groups::recipes(facts),
+    }
+}
