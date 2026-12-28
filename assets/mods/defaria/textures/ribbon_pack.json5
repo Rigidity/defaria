@@ -1,0 +1,8 @@
+// Plaited Ribbon Grass and stick straps, in the colors of its draft
+// (`scripts/layers/ribbon_pack.json`).
+{
+  layers: [
+    { image: "items/ribbon_pack_weave", palette: ["#04343a", "#0f655c", "#1e9989", "#4ecfa4", "#89f1cf"] },
+    { image: "items/ribbon_pack_straps", palette: ["#301f0f", "#5d4024", "#825e36", "#a57c47"] },
+  ],
+}
