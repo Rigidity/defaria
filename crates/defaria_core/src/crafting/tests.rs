@@ -356,12 +356,20 @@ fn the_base_games_colors_come_from_plants() {
         (one("defaria:glass"), 4),
         (one("defaria:lamp"), 4),
         (one("defaria:torch"), 4),
-        (one("defaria:tuft"), 16),
+        (one("defaria:tuft"), 24),
         (bloom("red"), 1),
     ]);
     assert_eq!(craft(&red, "dye/bloom", "red"), Craftable::Now);
-    // The dye's made first, and white wool from the tufts.
-    for id in ["glass", "lamp", "torch", "wool"] {
+    // The dye's made first, and white wool from the tufts, cut or not.
+    for id in [
+        "glass",
+        "lamp",
+        "torch",
+        "wool",
+        "wool_slab",
+        "wool_vertical_slab",
+        "wool_stairs",
+    ] {
         let id = format!("dyed/{id}");
         assert_eq!(
             craft(&red, &id, "red"),
@@ -371,6 +379,18 @@ fn the_base_games_colors_come_from_plants() {
         assert_eq!(craft(&red, &id, "blue"), Craftable::No, "{id}");
         // Orange takes yellow too.
         assert_eq!(craft(&red, &id, "orange"), Craftable::No, "{id}");
+    }
+    // Pieces already cut are dyed as they are.
+    for (id, shape, count) in [
+        ("wool_slab", "slab", 8),
+        ("wool_vertical_slab", "vertical_slab", 8),
+        ("wool_stairs", "stairs", 5),
+    ] {
+        let dye = item(&content, "defaria:dye", &[("color", "defaria:colors/blue")]);
+        let pieces = one(&format!("defaria:{shape}(defaria:wool)"));
+        let cut = have(&[(pieces, count), (dye, 1)]);
+        let id = format!("dyed/{id}");
+        assert_eq!(craft(&cut, &id, "blue"), Craftable::Now, "{id}");
     }
     let mut both = red;
     both.insert(bloom("yellow"), 1);

@@ -1,0 +1,8 @@
+// White wool slabs, dyed: eight are the four blocks one dye colors.
+{
+  tags: ["hand"],
+  materials: { color: "#color" },
+  inputs: [{ item: "slab(wool)", when: { color: "colors/white" }, count: 8 }, { item: "dye", when: { color: "{color}" } }],
+  outputs: [{ item: "slab(wool)", properties: { color: "{color}" }, count: 8 }],
+  time: 1,
+}
