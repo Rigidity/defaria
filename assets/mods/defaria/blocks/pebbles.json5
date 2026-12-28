@@ -2,7 +2,7 @@
 {
   name: "Shore Slate",
   model: "cube",
-  textures: { end: "shore_slate_top", side: "shore_slate_side" },
+  textures: { all: "shore_slate" },
   made_of: "stone",
   hardness: 0.5,
   weight: 1.5,

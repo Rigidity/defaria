@@ -1,0 +1,2 @@
+// Thin layers of slate.
+{ layers: [{ image: "shore_slate", palette: ["#293749", "#475d70", "#758d9a", "#aabec3"] }] }

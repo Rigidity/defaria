@@ -1,13 +1,13 @@
 // A stick lying on the ground: the stick item's image, laid flat and stacked
-// in 16 slices, an eighth of a pixel apart, to 2/16 high. That close, they
+// in 8 slices, an eighth of a pixel apart, to a pixel high. That close, they
 // look solid from where a player stands, with far fewer faces than a box for
 // each pixel, which matters as sticks are scattered over the land. It's walked
-// over, and the crosshair picks a low box around it.
+// over, and the crosshair picks a sheet as thick as it is.
 {
   slots: { all: null },
   occludes: [],
   collision: [],
-  target: [{ from: [0.0625, 0, 0.0625], to: [0.9375, 0.1875, 0.9375] }],
+  target: [{ from: [0, 0, 0], to: [1, 0.0625, 1] }],
   faces: [
     {
       texture: "all",
@@ -79,78 +79,6 @@
         { pos: [1, 0.0625, 1], uv: [1, 1] },
         { pos: [1, 0.0625, 0], uv: [1, 0] },
         { pos: [0, 0.0625, 0], uv: [0, 0] },
-      ],
-    },
-    {
-      texture: "all",
-      vertices: [
-        { pos: [0, 0.0703125, 1], uv: [0, 1] },
-        { pos: [1, 0.0703125, 1], uv: [1, 1] },
-        { pos: [1, 0.0703125, 0], uv: [1, 0] },
-        { pos: [0, 0.0703125, 0], uv: [0, 0] },
-      ],
-    },
-    {
-      texture: "all",
-      vertices: [
-        { pos: [0, 0.078125, 1], uv: [0, 1] },
-        { pos: [1, 0.078125, 1], uv: [1, 1] },
-        { pos: [1, 0.078125, 0], uv: [1, 0] },
-        { pos: [0, 0.078125, 0], uv: [0, 0] },
-      ],
-    },
-    {
-      texture: "all",
-      vertices: [
-        { pos: [0, 0.0859375, 1], uv: [0, 1] },
-        { pos: [1, 0.0859375, 1], uv: [1, 1] },
-        { pos: [1, 0.0859375, 0], uv: [1, 0] },
-        { pos: [0, 0.0859375, 0], uv: [0, 0] },
-      ],
-    },
-    {
-      texture: "all",
-      vertices: [
-        { pos: [0, 0.09375, 1], uv: [0, 1] },
-        { pos: [1, 0.09375, 1], uv: [1, 1] },
-        { pos: [1, 0.09375, 0], uv: [1, 0] },
-        { pos: [0, 0.09375, 0], uv: [0, 0] },
-      ],
-    },
-    {
-      texture: "all",
-      vertices: [
-        { pos: [0, 0.1015625, 1], uv: [0, 1] },
-        { pos: [1, 0.1015625, 1], uv: [1, 1] },
-        { pos: [1, 0.1015625, 0], uv: [1, 0] },
-        { pos: [0, 0.1015625, 0], uv: [0, 0] },
-      ],
-    },
-    {
-      texture: "all",
-      vertices: [
-        { pos: [0, 0.109375, 1], uv: [0, 1] },
-        { pos: [1, 0.109375, 1], uv: [1, 1] },
-        { pos: [1, 0.109375, 0], uv: [1, 0] },
-        { pos: [0, 0.109375, 0], uv: [0, 0] },
-      ],
-    },
-    {
-      texture: "all",
-      vertices: [
-        { pos: [0, 0.1171875, 1], uv: [0, 1] },
-        { pos: [1, 0.1171875, 1], uv: [1, 1] },
-        { pos: [1, 0.1171875, 0], uv: [1, 0] },
-        { pos: [0, 0.1171875, 0], uv: [0, 0] },
-      ],
-    },
-    {
-      texture: "all",
-      vertices: [
-        { pos: [0, 0.125, 1], uv: [0, 1] },
-        { pos: [1, 0.125, 1], uv: [1, 1] },
-        { pos: [1, 0.125, 0], uv: [1, 0] },
-        { pos: [0, 0.125, 0], uv: [0, 0] },
       ],
     },
   ],

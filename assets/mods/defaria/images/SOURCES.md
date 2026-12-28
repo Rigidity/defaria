@@ -10,8 +10,7 @@ settings for each are in `scripts/layers/`.
 
 | File | Source | Date |
 |---|---|---|
-| `shore_slate_top.png` | Draft `terrain/shore-slate-smooth-sheet_3` in the art repo (Retro Diffusion `rd_craft__texture`, request `057c13e2-d458-455e-bb9d-4b42bd2e6b67`), converted to gray levels by `scripts/split-layers.py shore_slate_top`. The top and bottom | 2026-12-28 |
-| `shore_slate_side.png` | Draft `terrain/shore-slate-layered-side_2` in the art repo (Retro Diffusion `rd_craft__texture`, request `1fab8e5a-f639-42fa-8c13-62cb27721b1f`), converted to gray levels by `scripts/split-layers.py shore_slate_side`. The four sides | 2026-12-28 |
+| `shore_slate.png` | Draft `terrain/shore-slate-layered-side_2` in the art repo (Retro Diffusion `rd_craft__texture`, request `1fab8e5a-f639-42fa-8c13-62cb27721b1f`), converted to gray levels by `scripts/split-layers.py shore_slate` | 2026-12-28 |
 | `sunstone.png` | Draft `ores/sunstone-facets_2` in the art repo (Retro Diffusion `rd_craft__texture`, request `83a4783f-725d-4c52-98b5-0105c6b057e2`), converted to gray levels by `scripts/split-layers.py sunstone` | 2026-12-28 |
 | `velvet_moss_low.png`, `velvet_moss_mid.png`, `velvet_moss_top.png` | Draft `plants/velvet-moss-scattered-mounds_2` in the art repo (Retro Diffusion `rd_craft__item`, request `25996d19-c82c-4824-8a23-9caf09ca6b71`), converted to gray levels by `scripts/split-layers.py` with each one's name. The whole image, its pixels of level 3 and up, and those of level 5 and up, for the slices the moss on the ground is stacked from | 2026-12-28 |
 | `items/velvet_moss.png` | Draft `plants/velvet-moss-cushions_3` in the art repo (Retro Diffusion `rd_craft__item`, request `02cf062e-154c-494a-ac50-3735d2ca4d05`), converted to gray levels by `scripts/split-layers.py velvet_moss`. The moss item's icon | 2026-12-28 |

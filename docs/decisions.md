@@ -8,8 +8,9 @@ what should replace them. Newest first.
 **Context.** The designer picked art for both that's an image seen from
 above. A box a pixel, for both, took 32% more vertices over a forest.
 
-**Decision.** Their models are the image stacked in 16 slices, written out
-by hand and drawn from below too. They take 3% more vertices.
+**Decision.** Their models are the image stacked in 8 slices, a pixel high in
+all, written out by hand and drawn from below too. A forest takes 2% fewer
+vertices than with the few boxes they were before.
 
 **What's wrong with it.** Seen edge-on from close up, the slices show.
 
