@@ -572,12 +572,24 @@ fn breath_depends_on_eyes_and_recovers_in_air() {
         let mut app = app(content);
         let (player, _) = spawn_player(&mut app, GameMode::Survival);
         let (creative, _) = spawn_player(&mut app, GameMode::Creative);
+        let (beside, _) = spawn_at(
+            &mut app,
+            GameMode::Survival,
+            FEET.as_dvec3() + DVec3::new(2.5, 0., 0.5),
+        );
         set(&mut app, &[(FEET, block(fluid))]);
         seconds(&mut app, 3.);
         assert_eq!(stat(&app, player, "test:breath"), 100.);
         set(&mut app, &[(FEET + IVec3::Y, block(fluid))]);
         seconds(&mut app, 15.);
-        assert!(stat(&app, player, "test:breath") < 35.);
+        let remaining = stat(&app, player, "test:breath");
+        assert!((15.0..35.0).contains(&remaining));
+        assert_eq!(stat(&app, beside, "test:breath"), 100.);
+        // Use the same stat map as the player file, while still submerged.
+        let saved = app.world().get::<Stats>(player).unwrap().values();
+        let restored = Stats::with_values(&saved, app.world().resource::<Content>());
+        app.world_mut().entity_mut(player).insert(restored);
+        assert_eq!(stat(&app, player, "test:breath"), remaining);
         assert_eq!(stat(&app, player, "health"), MAX_HEALTH);
         seconds(&mut app, 8.);
         assert_eq!(stat(&app, player, "test:breath"), 0.);
@@ -592,5 +604,13 @@ fn breath_depends_on_eyes_and_recovers_in_air() {
         set(&mut app, &[(FEET + IVec3::Y, block(fluid))]);
         seconds(&mut app, 35.);
         assert!(app.world().get::<Dead>(player).is_some());
+        assert_eq!(stat(&app, beside, "health"), MAX_HEALTH);
+        app.world_mut()
+            .get_mut::<Connection>(player)
+            .unwrap()
+            .set_inbox(vec![defaria_core::net::ClientMessage::Respawn]);
+        app.update();
+        assert!(app.world().get::<Dead>(player).is_none());
+        assert_eq!(stat(&app, player, "test:breath"), 100.);
     }
 }
