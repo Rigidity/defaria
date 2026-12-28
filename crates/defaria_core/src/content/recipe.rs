@@ -25,6 +25,10 @@ use super::{
 };
 use crate::{machine::SLOT_SIZE, network::TICKS_PER_SECOND};
 
+mod shaped;
+
+pub(super) use shaped::bake_shaped;
+
 /// A recipe, baked: for a templated one, one combination of its materials.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recipe {
@@ -32,8 +36,13 @@ pub struct Recipe {
     pub min_heat: u32,
     /// Its file's id, and for a templated one its materials:
     /// `defaria:smelt_ore[ore=defaria:iron]`. One a shape makes has the id
-    /// of the block it gives. What a machine's progress is saved under.
+    /// of the block it gives, and one a file's `shapes` makes its shape's
+    /// after the file's (`defaria:dye_wool(defaria:slab)[..]`). What a
+    /// machine's progress is saved under.
     pub id: String,
+    /// The id of the file it's from, which items teach it by: the start of
+    /// its own.
+    pub file: String,
     /// Who makes it: machines whose `recipes` name one of these, and the
     /// player for [`HAND`].
     pub tags: Vec<String>,
@@ -111,10 +120,17 @@ impl Recipe {
             .sum()
     }
 
-    /// Its file's id: for a templated recipe, the id all its
-    /// combinations share (`defaria:smelt_ore`).
+    /// Its id without its materials: for a templated recipe, the id all its
+    /// combinations share (`defaria:smelt_ore`). Those a file's `shapes`
+    /// make have one of their own for each shape.
     pub fn template(&self) -> &str {
         self.id.split_once('[').map_or(&self.id, |(file, _)| file)
+    }
+
+    /// Whether `id` names it: its own, its [`Self::template`]'s or its
+    /// file's.
+    pub fn is_named(&self, id: &str) -> bool {
+        [self.id.as_str(), self.template(), &self.file].contains(&id)
     }
 
     /// The item it's a way to make: the first it gives. Lists of recipes
@@ -919,6 +935,7 @@ pub(super) fn bake_shape_recipes(
             energy: None,
         }],
         repair: None,
+        shapes: false,
         hidden: false,
         time: def.time,
         min_heat: 0,
@@ -1046,6 +1063,8 @@ fn bake_one(
     }
     let recipe = Recipe {
         id,
+        // A shape's are baked one by one, with their materials in the id.
+        file: file_id.split('[').next().unwrap_or(file_id).to_owned(),
         tags,
         inputs,
         outputs,

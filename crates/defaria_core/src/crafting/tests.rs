@@ -349,6 +349,14 @@ fn the_base_games_colors_come_from_plants() {
         item(&content, "defaria:tulip", &[("color", color.as_str())])
     };
     let craft = |have: &BTreeMap<ItemState, u32>, id: &str, color: &str| {
+        let id = match id.split_once('/') {
+            // `dyed/wool/slab`: the shape's of `dyed/wool`.
+            Some((_, rest)) if rest.contains('/') => {
+                let (file, shape) = id.rsplit_once('/').unwrap();
+                format!("{file}(defaria:{shape})")
+            }
+            _ => id.to_owned(),
+        };
         let id = format!("defaria:{id}[color=defaria:colors/{color}]");
         craftable(&content, have, recipe(&content, &id))
     };
@@ -366,9 +374,9 @@ fn the_base_games_colors_come_from_plants() {
         "lamp",
         "torch",
         "wool",
-        "wool_slab",
-        "wool_vertical_slab",
-        "wool_stairs",
+        "wool/slab",
+        "wool/vertical_slab",
+        "wool/stairs",
     ] {
         let id = format!("dyed/{id}");
         assert_eq!(
@@ -381,15 +389,11 @@ fn the_base_games_colors_come_from_plants() {
         assert_eq!(craft(&red, &id, "orange"), Craftable::No, "{id}");
     }
     // Pieces already cut are dyed as they are.
-    for (id, shape, count) in [
-        ("wool_slab", "slab", 8),
-        ("wool_vertical_slab", "vertical_slab", 8),
-        ("wool_stairs", "stairs", 5),
-    ] {
+    for (shape, count) in [("slab", 8), ("vertical_slab", 8), ("stairs", 5)] {
         let dye = item(&content, "defaria:dye", &[("color", "defaria:colors/blue")]);
         let pieces = one(&format!("defaria:{shape}(defaria:wool)"));
         let cut = have(&[(pieces, count), (dye, 1)]);
-        let id = format!("dyed/{id}");
+        let id = format!("dyed/wool/{shape}");
         assert_eq!(craft(&cut, &id, "blue"), Craftable::Now, "{id}");
     }
     let mut both = red;

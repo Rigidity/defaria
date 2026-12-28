@@ -1,8 +1,9 @@
-// White wool, dyed.
+// White wool, dyed, whole or cut: slabs, stairs and any other shape.
 {
   tags: ["hand"],
   materials: { color: "#color" },
   inputs: [{ item: "wool", when: { color: "colors/white" }, count: 4 }, { item: "dye", when: { color: "{color}" } }],
   outputs: [{ item: "wool", properties: { color: "{color}" }, count: 4 }],
+  shapes: true,
   time: 1,
 }

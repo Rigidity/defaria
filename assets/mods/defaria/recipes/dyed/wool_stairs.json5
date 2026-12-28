@@ -1,8 +1,0 @@
-// White wool stairs, dyed: five are just under the four blocks one dye colors.
-{
-  tags: ["hand"],
-  materials: { color: "#color" },
-  inputs: [{ item: "stairs(wool)", when: { color: "colors/white" }, count: 5 }, { item: "dye", when: { color: "{color}" } }],
-  outputs: [{ item: "stairs(wool)", properties: { color: "{color}" }, count: 5 }],
-  time: 1,
-}
