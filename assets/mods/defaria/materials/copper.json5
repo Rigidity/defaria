@@ -1,8 +1,8 @@
-// A bright, sea-green conductor for long wire runs.
+// A bright, blue-silver conductor for long wire runs.
 {
   name: "Luma",
   tags: ["metal", "ore"],
-  palette: ["#10343b", "#145057", "#196963", "#278c80", "#49ac94", "#68cfb6", "#91edcd", "#c0ffe1"],
+  palette: ["#15264b", "#1b4376", "#246297", "#3884b8", "#66a6d2", "#93c5e8", "#c1e5f7", "#eafcff"],
   hardness: 2,
   // What's made of it needs a pickaxe.
   tool: { kind: "pickaxe" },

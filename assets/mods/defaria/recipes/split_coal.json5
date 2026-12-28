@@ -1,5 +1,5 @@
 // Free the same one or two pieces of fuel a vein used to drop, and the
-// rock they were in. The coal is listed first, so wanting rock never
+// rock they were in. The Volcanite is listed first, so wanting rock never
 // splits it.
 {
   tags: ["hand"],

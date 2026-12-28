@@ -2424,13 +2424,16 @@ mod tests {
         let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
         assert!(base.errors.is_empty(), "{:#?}", base.errors);
         let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
-        let kinds = terrain.lodes.veins();
+        let mut at = generated(&terrain);
+        let kinds = &base.planet().unwrap().veins;
         let mut placed = vec![0; kinds.len()];
         for vein in terrain.veins(IVec2::splat(-64), IVec2::splat(63)) {
+            // Only compare the shared placements here.
+            if vein.kind >= kinds.len() {
+                continue;
+            }
             let ore = kinds[vein.kind].vein.block;
-            placed[vein.kind] += (vein.blocks.iter())
-                .filter(|&&pos| terrain.voxel(pos) == ore)
-                .count();
+            placed[vein.kind] += (vein.blocks.iter()).filter(|&&pos| at(pos) == ore).count();
         }
         let named: Vec<_> = (kinds.iter().zip(&placed))
             .map(|(kind, n)| (base.state(kind.vein.block).name.clone(), *n))
@@ -2453,6 +2456,57 @@ mod tests {
                 && glass > electronics,
             "{named:?}: {density:?}"
         );
+    }
+
+    /// Count actual deposits per column, including the effects of caves,
+    /// overlapping veins and ore that crosses a biome boundary.
+    #[test]
+    fn the_base_games_ores_are_shared_but_richer_in_their_home_regions() {
+        let base = content::Content::load(content::MODS_DIR);
+        let planet = base.planet().unwrap();
+        let terrain = Terrain::new(TerrainSettings::default().seed, planet);
+        let regions = &planet.biomes.as_ref().unwrap().list;
+        let mut at = generated(&terrain);
+        let mut area = vec![0; regions.len()];
+        let mut deposits = vec![HashMap::<BlockState, usize>::new(); regions.len()];
+        for x in -32..96 {
+            for z in -64..128 {
+                let column = terrain.column_at(x, z);
+                let region = column.biome as usize;
+                area[region] += 1;
+                let top = terrain.top(x, z);
+                for y in top - 121..top {
+                    *deposits[region].entry(at(IVec3::new(x, y, z))).or_default() += 1;
+                }
+            }
+        }
+        let ore = |id| {
+            base.block_state("defaria:stone", &[("rock", "defaria:stone"), ("ore", id)])
+                .unwrap()
+        };
+        for (state, home) in [
+            (ore("defaria:iron"), "defaria:cool_upland"),
+            (ore("defaria:copper"), "defaria:meadow"),
+            (
+                base.default_state("defaria:sunstone").unwrap(),
+                "defaria:meadow",
+            ),
+            (ore("defaria:coal"), "defaria:ancient_valleys"),
+            (ore("defaria:gold"), "defaria:ancient_valleys"),
+        ] {
+            let i = regions.iter().position(|b| b.id == home).unwrap();
+            let counts: Vec<_> = deposits
+                .iter()
+                .map(|d| d.get(&state).copied().unwrap_or(0))
+                .collect();
+            for (j, &n) in counts.iter().enumerate() {
+                assert!(
+                    n > 0 && (j == i || n * area[i] < counts[i] * area[j]),
+                    "{} in {home}: {counts:?} over {area:?} columns",
+                    base.state(state).name
+                );
+            }
+        }
     }
 
     /// Even where a tree's crown reaches into a formation, only loose

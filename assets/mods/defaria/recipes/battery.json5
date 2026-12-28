@@ -1,4 +1,4 @@
-// A battery: a casing and three copper ingots, by hand.
+// A battery: a casing and three Luma ingots, by hand.
 {
   tags: ["hand"],
   inputs: [{ item: "machine_casing" }, { item: "ingot", when: { metal: "copper" }, count: 3 }],

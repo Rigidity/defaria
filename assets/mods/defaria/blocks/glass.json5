@@ -2,6 +2,7 @@
 // blocks are hidden, so a wall of it looks like one pane.
 {
   name: "Glass",
+  description: "Smelt sand or Sunstone. Tint with plants or use in lamps.",
   model: "cube",
   render: "translucent",
   textures: { all: "glass" },

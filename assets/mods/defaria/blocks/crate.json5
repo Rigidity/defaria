@@ -1,5 +1,5 @@
 // Nine slots of items. Tubes put items in through its top and take them
-// out of its bottom: the gold sockets.
+// out of its bottom: the Veyrite sockets.
 {
   name: "Crate",
   model: "cube",

@@ -1,5 +1,5 @@
 // Stores energy. Its front faces you as you place it, and wires join it
-// on any side (copper sockets mark the plain ones).
+// on any side (Luma sockets mark the plain ones).
 {
   name: "Battery",
   properties: {

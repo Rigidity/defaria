@@ -25,5 +25,8 @@
         kinds: { scale: 100, octaves: 1, altitude: 100 },
       },
     },
+    // Luma near the surface, with pockets of amber Sunstone.
+    { feature: "copper_ore", placement: { type: "depth", depth: [5, 30], cell: 16, count: 2 } },
+    { feature: "sunstone", placement: { type: "depth", depth: [4, 18], cell: 16, count: 1.5 } },
   ],
 }

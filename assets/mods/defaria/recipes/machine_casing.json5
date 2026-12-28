@@ -1,4 +1,4 @@
-// The plain casing every machine is built in: five iron ingots, by hand.
+// The plain casing every machine is built in: five Brindle ingots, by hand.
 {
   tags: ["hand"],
   inputs: [{ item: "ingot", when: { metal: "iron" }, count: 5 }],

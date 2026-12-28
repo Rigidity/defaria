@@ -365,7 +365,7 @@ fn the_base_games_glass_and_lamps_take_their_colours_from_plants() {
         craftable(&content, &carried, recipe(&content, "defaria:red_lamp")),
         Craftable::WithIntermediates
     );
-    // A yellow tulip doesn't stain glass red.
+    // A Honeybell stains glass yellow, never red.
     let yellow = have(&[
         (one("defaria:glass"), 3),
         (
@@ -381,10 +381,60 @@ fn the_base_games_glass_and_lamps_take_their_colours_from_plants() {
         craftable(
             &content,
             &yellow,
+            recipe(&content, "defaria:stained_glass/yellow")
+        ),
+        Craftable::Now
+    );
+    assert_eq!(
+        craftable(
+            &content,
+            &yellow,
             recipe(&content, "defaria:stained_glass/red")
         ),
         Craftable::No
     );
+}
+
+/// The same metal runs from its ore through smelting to the finished
+/// product. A player searching for the deposit's name can find each step.
+#[test]
+fn base_metal_names_follow_the_material_through_crafting() {
+    let content = Content::load(crate::content::MODS_DIR);
+    let name = |state| &content.item_state(state).unwrap().name;
+    for (id, metal) in [
+        ("defaria:iron", "Brindle"),
+        ("defaria:copper", "Luma"),
+        ("defaria:gold", "Veyrite"),
+    ] {
+        let ore = item(
+            &content,
+            "defaria:stone",
+            &[("rock", "defaria:stone"), ("ore", id)],
+        );
+        assert_eq!(name(ore), &format!("{metal} Ore in Stone"));
+        let chunk = item(&content, "defaria:ore_lump", &[("metal", id)]);
+        assert_eq!(name(chunk), &format!("{metal} Chunk"));
+        let melt = recipe(&content, &format!("defaria:smelt_ore_lump[metal={id}]"));
+        let (ingot, _) = melt.sure_outputs().next().unwrap();
+        assert_eq!(name(ingot), &format!("{metal} Ingot"));
+        let carried = have(&[
+            (ingot, 3),
+            (content.default_item("defaria:stick").unwrap(), 1),
+        ]);
+        for (product, noun) in [
+            (format!("wire[metal={id}]"), "Wire"),
+            (format!("pipe[metal={id}]"), "Pipe"),
+            (
+                format!("metal_pickaxe[metal={id},wood=defaria:oak]"),
+                "Pickaxe",
+            ),
+        ] {
+            let recipe = recipe(&content, &format!("defaria:{product}"));
+            assert_eq!(craftable(&content, &carried, recipe), Craftable::Now);
+            let (made, _) = recipe.sure_outputs().next().unwrap();
+            assert_eq!(name(made), &format!("{metal} {noun}"));
+        }
+    }
 }
 
 /// The base game's tools, conduits and machines are made by hand from

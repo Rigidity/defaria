@@ -1,4 +1,4 @@
-// A metal bucket, made of iron. It holds one block of one fluid: right click takes it
+// A metal bucket, made of Brindle. It holds one block of one fluid: right click takes it
 // from a pond or a machine's tank and pours it out again (see
 // `fluid_container` in docs/modding.md). Filled buckets count together
 // only with ones holding the same fluid and amount.

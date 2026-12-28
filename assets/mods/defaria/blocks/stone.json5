@@ -4,8 +4,7 @@
   name: "{rock}",
   properties: {
     rock: { materials: "#rock", default: "stone" },
-    // Ore in the rock, as veins in the terrain place it (PLACEHOLDER ores
-    // for the content pass). Its slabs and stairs are of the rock alone.
+    // Slabs and stairs can only be made from plain rock.
     ore: { materials: "#ore", optional: true, shaped: false },
   },
   model: "cube",
@@ -13,11 +12,11 @@
   variants: [
     {
       when: { ore: { not: "none" } },
-      name: "{rock} {ore} Ore",
+      name: "{ore} Ore in {rock}",
       textures: { all: { texture: "ore", materials: { rock: "{rock}", ore: "{ore}" } } },
     },
   ],
-  // Half rock, half ore: iron ore is harder to mine than plain stone.
+  // Half rock, half ore: Brindle ore is harder to mine than plain stone.
   hardness: { materials: { rock: 1, ore: 1 } },
   // Mined as its rock is, whatever ore's in it.
   made_of: "{rock}",
