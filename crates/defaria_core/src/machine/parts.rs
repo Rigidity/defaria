@@ -198,6 +198,12 @@ impl BlockEntityPart for MachineSpeed {
                 .unwrap_or(new),
         )
     }
+
+    /// Speed travels with a loaded machine. An empty one can stack and
+    /// its script can set the speed again on placement.
+    fn taking(&self) -> Taking {
+        Taking::Along
+    }
 }
 
 /// The energy a machine holds, in joules, and how fast (in watts) it may take

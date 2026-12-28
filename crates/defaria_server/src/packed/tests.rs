@@ -24,7 +24,7 @@ use defaria_core::{
         Inventory,
         saved::{load_stack, save_stack},
     },
-    machine::{Burning, EnergyBuffer, MachineStatus, Slots, Tanks},
+    machine::{Burning, EnergyBuffer, MachineSpeed, MachineStatus, Slots, Tanks},
     mining::{Blocked, HitBlocked},
     recipe::RecipeProgress,
     testing::test_content,
@@ -50,6 +50,13 @@ fn content() -> &'static Content {
                      hardness: 1, machine: { slots: { items: 2 } },
                      support: { solid: true }, drops_unsupported: true }"#,
             ),
+            (
+                "blocks/kiln.json5",
+                r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, weight: 1,
+                     hardness: 1, script: "kiln", machine: { slots: { fuel: 1 },
+                     energy: { capacity: 1000 }, burns: { stat: "fuel", power: 100 } } }"#,
+            ),
+            ("scripts/kiln.luau", "function on_placed(m) end"),
             (
                 "blocks/cell.json5",
                 r#"{ model: "fixture:cube", textures: { all: "fixture:battery_side" }, weight: 1,
@@ -405,6 +412,29 @@ fn empty_crates_stack() {
         strike(&mut app, miner, 100.0);
     }
     assert_eq!(carried(&app, miner), [stack("fixture:crate", 2)]);
+}
+
+/// A script's speed and status travel with a charge, but on their own
+/// don't separate a machine from a new one in the inventory.
+#[test]
+fn an_empty_slow_machine_stacks() {
+    let mut app = app();
+    let miner = player(&mut app, 1000.0, GameMode::Survival);
+    let slow = MachineSpeed::of(0.5).unwrap();
+    set(&mut app, POS, "test:kiln");
+    edit::<MachineSpeed>(&mut app, |speed| *speed = slow);
+    edit::<MachineStatus>(&mut app, |status| *status = MachineStatus::of("Warm"));
+    edit::<EnergyBuffer>(&mut app, |energy| energy.stored = 5);
+    strike(&mut app, miner, 100.0);
+    place(&mut app, miner);
+    assert_eq!(part::<MachineSpeed>(&app, POS), slow);
+    assert_eq!(part::<EnergyBuffer>(&app, POS).stored, 5);
+
+    edit::<EnergyBuffer>(&mut app, |energy| energy.stored = 0);
+    strike(&mut app, miner, 100.0);
+    set(&mut app, POS, "test:kiln");
+    strike(&mut app, miner, 100.0);
+    assert_eq!(carried(&app, miner), [stack("test:kiln", 2)]);
 }
 
 /// A crate that's too heavy with what's in it can't be started on: a hit

@@ -120,7 +120,7 @@ declare class Machine extends Block
 	speed: number?
 	function set_active(self, on: boolean): boolean
 	function set_status(self, text: string?): boolean
-	-- From 0 (stopped) to 10.
+	-- From 0 (stopped) to 10. Only loaded items keep it on pickup.
 	function set_speed(self, speed: number): boolean
 	function set_port(self, kind: string, face: Face, role: "input" | "output" | "store" | "off", source: Face?): boolean
 	function reset_ports(self): boolean
