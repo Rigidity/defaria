@@ -1,0 +1,61 @@
+name: CI experiment
+on:
+  pull_request:
+    paths: [.github/workflows/experiment.yml]
+concurrency:
+  group: experiment-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: 0
+jobs:
+  profile:
+    name: experiment (${{ matrix.set }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        set: [opt, lto]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          mold: "true"
+          nextest: "true"
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: test-ci-o1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+      - name: Measure
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\)'
+          measure() {
+            name=$1; shift
+            # Dependencies first where the setting changes them, then only our crates.
+            cargo build -q --profile ci --locked --workspace --tests --bins "$@"
+            find src crates -name '*.rs' -exec touch {} +
+            s=$SECONDS
+            cargo build --profile ci --locked --workspace --tests --bins --timings "$@" 2>&1 | tail -1
+            b=$((SECONDS - s)); mkdir -p timings; cp target/cargo-timings/cargo-timing.html "timings/$name.html"
+            s=$SECONDS
+            cargo nextest run --cargo-profile ci --locked --workspace --no-fail-fast --partition slice:1/6 "$@" 2>&1 | tail -4 || true
+            echo "RESULT $name build=$b tests=$((SECONDS - s))"
+          }
+          P=profile.ci
+          measure base
+          if [ ${{ matrix.set }} = opt ]; then
+            measure ui0 --config "$P.package.defaria_client.opt-level=0" --config "$P.package.defaria_editor.opt-level=0" --config "$P.package.defaria.opt-level=0"
+            measure all0 --config "$P.package.defaria_client.opt-level=0" --config "$P.package.defaria_editor.opt-level=0" --config "$P.package.defaria.opt-level=0" --config "$P.package.defaria_core.opt-level=0" --config "$P.package.defaria_server.opt-level=0"
+          else
+            measure ltooff --config "$P.lto=\"off\""
+            measure ltooff-cgu64 --config "$P.lto=\"off\"" --config "$P.package.defaria.codegen-units=64" --config "$P.package.defaria_client.codegen-units=64" --config "$P.package.defaria_core.codegen-units=64" --config "$P.package.defaria_server.codegen-units=64" --config "$P.package.defaria_editor.codegen-units=64"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timings-${{ matrix.set }}
+          path: timings

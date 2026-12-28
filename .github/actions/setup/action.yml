@@ -8,6 +8,9 @@ inputs:
   mold:
     description: Make mold the default linker. Doesn't change RUSTFLAGS, so cached builds stay valid.
     default: "false"
+  nextest:
+    description: Install cargo-nextest, which runs the tests.
+    default: "false"
 
 runs:
   using: composite
@@ -39,3 +42,8 @@ runs:
 
     - uses: rui314/setup-mold@v1
       if: inputs.mold == 'true'
+
+    - name: Install cargo-nextest
+      if: inputs.nextest == 'true'
+      shell: bash
+      run: curl -LsSf --retry 3 https://get.nexte.st/0.9.154/linux | tar zxf - -C ~/.cargo/bin
