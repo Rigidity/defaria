@@ -1084,9 +1084,11 @@ fn discovery_is_once_across_planets_and_rejoining() {
             .is_some()
     );
 
-    finish_saving(&mut app);
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
     drop(app);
     let mut app = game(&folder);
+    assert_eq!(planet_of_player(&app), "fixture:varied");
     assert_eq!(discoveries(&mut app), 0);
     assert!(
         app.world_mut()
@@ -1097,5 +1099,4 @@ fn discovery_is_once_across_planets_and_rejoining() {
     );
     go(&mut app, HOME);
     assert_eq!(discoveries(&mut app), 0);
-    finish_saving(&mut app);
 }
