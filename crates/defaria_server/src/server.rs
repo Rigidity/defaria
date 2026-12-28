@@ -17,10 +17,7 @@ pub(crate) mod sides;
 
 pub use movement::PlayerInputs;
 
-use bevy::{
-    platform::collections::{HashMap, HashSet},
-    prelude::*,
-};
+use bevy::{platform::collections::HashSet, prelude::*};
 
 use crate::{
     block_entity::BlockEntities,
@@ -175,9 +172,6 @@ pub struct Connection {
     inbox: Vec<ClientMessage>,
     /// The chunks the client has.
     sent: HashSet<IVec3>,
-    /// The latest settled light for a chunk waiting for its fluid redraw.
-    /// The live light may be partway through another flood fill by then.
-    held_light: HashMap<IVec3, ChunkLight>,
     /// The player's state as last sent.
     state: Option<PlayerState>,
     /// The last of the client's changes to its hotbar and slot taken
@@ -238,7 +232,6 @@ impl Connection {
             link,
             inbox: Vec::new(),
             sent: HashSet::new(),
-            held_light: HashMap::new(),
             state: None,
             hand: 0,
             visit: 0,
@@ -831,7 +824,6 @@ fn send_chunks(
         for coord in dropped {
             connection.loaded_stale = true;
             connection.land_unknown.remove(&coord);
-            connection.held_light.remove(&coord);
             if connection.sent.remove(&coord) {
                 send(connection, ServerMessage::Unload(ChunkCoord(coord)));
             }
@@ -924,26 +916,18 @@ fn send_chunks(
             if !connection.sent.contains(&coord.0) || fresh.contains(&coord.0) {
                 continue;
             }
-            // Light moves with the simulated fluid. Sending it ahead of
-            // the surface can leave the air above the old surface dark.
-            // Any chunk update (even an edit before flow's turn) carries
-            // the current fluid, so release the light with that update.
-            if chunk.is_changed() {
-                let held = connection.held_light.remove(&coord.0);
-                let light = light.is_changed().then(|| (*light).clone()).or(held);
+            // A relit border must reach both sides together. The light
+            // already triggers a remesh, so include any pending change
+            // to which voxels block it, without speeding up clear water.
+            if chunk.is_changed() || redraws.as_ref().is_some_and(|r| r.opaque.contains(coord)) {
                 send(
                     connection,
                     ServerMessage::ChunkChanged {
                         coord: *coord,
-                        chunk: (*chunk).clone(),
-                        light,
+                        chunk: chunk.for_client(),
+                        light: light.is_changed().then(|| (*light).clone()),
                     },
                 );
-            } else if redraws
-                .as_ref()
-                .is_some_and(|pending| pending.0.contains(coord))
-            {
-                connection.held_light.insert(coord.0, (*light).clone());
             } else {
                 send(
                     connection,
@@ -2079,61 +2063,42 @@ mod tests {
         assert_eq!(chunk.at(local), block("stone"));
     }
 
-    /// Flow can move several times between redraws. Only the latest
-    /// settled light goes, even when the redraw itself changes no light.
+    /// A relit border is sampled on both sides. While one chunk waits
+    /// for flow, the wall next door still needs that light this frame.
     #[test]
-    fn light_waits_for_the_flow_redraw() {
-        use defaria_core::light::Light;
+    fn a_pending_flow_redraw_does_not_delay_border_light() {
+        use defaria_core::world::VoxelFluid;
 
         let (mut app, mut client, _) = server();
-        let (coord, local) = ChunkCoord::split(START_POSITION.floor().as_ivec3());
-        let entity = app.world().resource::<ChunkMap>().get(coord).unwrap();
-        let updates = |app: &mut App, client: &mut ClientLink| {
-            app.update();
-            client
-                .receive()
-                .into_iter()
-                .filter(|message| {
-                    matches!(
-                        message,
-                        ServerMessage::ChunkChanged { coord: at, .. }
-                            | ServerMessage::LightChanged { coord: at, .. } if *at == coord
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        let relight = |app: &mut App, sky| {
-            app.world_mut()
-                .get_mut::<ChunkLight>(entity)
-                .unwrap()
-                .set_at(local, Light::new(sky, [0; 3]));
-        };
         app.init_resource::<FlowRedraws>();
+        let (wall_chunk, _) = ChunkCoord::split(START_POSITION.floor().as_ivec3());
+        let wall = wall_chunk.origin() + IVec3::new(0, 11, 8);
+        let (next, face) = ChunkCoord::split(wall - IVec3::X);
         app.world_mut()
-            .resource_mut::<FlowRedraws>()
-            .0
-            .insert(coord);
-        for sky in [3, 7] {
-            relight(&mut app, sky);
-            assert!(updates(&mut app, &mut client).is_empty());
-        }
+            .run_system_once(move |mut voxels: Voxels| {
+                voxels.set(wall, block("stone"));
+            })
+            .unwrap();
+        app.update();
+        client.receive();
+
+        // Only the lamp's chunk is edited. Water in the next chunk
+        // shouldn't require resending its geometry with the light.
         app.world_mut()
-            .resource_mut::<FlowRedraws>()
-            .0
-            .remove(&coord);
-        app.world_mut()
-            .get_mut::<Chunk>(entity)
-            .unwrap()
-            .set_changed();
-        assert!(matches!(
-            updates(&mut app, &mut client).as_slice(),
-            [ServerMessage::ChunkChanged { light: Some(light), .. }] if light.at(local).sky() == 7
-        ));
-        relight(&mut app, 9);
-        assert!(matches!(
-            updates(&mut app, &mut client).as_slice(),
-            [ServerMessage::LightChanged { light, .. }] if light.at(local).sky() == 9
-        ));
+            .run_system_once(move |mut voxels: Voxels| {
+                voxels.flow_fluid(wall - IVec3::X * 8, Some(VoxelFluid::full(block("water"))));
+                voxels.set(wall + IVec3::new(2, 2, 0), block("red_lamp"));
+            })
+            .unwrap();
+        app.update();
+        assert!(app.world().resource::<FlowRedraws>().chunks.contains(&next));
+        let sent = client.receive();
+        assert!(sent.iter().any(|message| matches!(message,
+            ServerMessage::ChunkChanged { coord, light: Some(_), .. } if *coord == wall_chunk
+        )));
+        assert!(sent.iter().any(|message| matches!(message,
+            ServerMessage::LightChanged { coord, light } if *coord == next && light.at(face).block()[0] > 0
+        )));
     }
 
     /// A block's damage reaches the clients that have its chunk without
