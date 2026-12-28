@@ -794,6 +794,10 @@ fn fluid_mesh(blocks: &[(IVec3, &str, Option<u16>)]) -> Mesh {
 
 /// The same, standing on a `floor` just under them.
 fn fluid_mesh_on(floor: BlockState, blocks: &[(IVec3, &str, Option<u16>)]) -> Mesh {
+    fluid_meshes_on(floor, blocks).translucent
+}
+
+fn fluid_meshes_on(floor: BlockState, blocks: &[(IVec3, &str, Option<u16>)]) -> ChunkMeshes {
     let lowest = blocks.iter().map(|(pos, ..)| pos.y).min().unwrap();
     Neighborhood::with_fluid(|pos| {
         let empty = if pos.y == lowest - 1 {
@@ -810,7 +814,6 @@ fn fluid_mesh_on(floor: BlockState, blocks: &[(IVec3, &str, Option<u16>)]) -> Me
         )
     })
     .meshes(fixture())
-    .translucent
 }
 
 fn positions(mesh: &Mesh) -> Vec<Vec3> {
@@ -1097,6 +1100,43 @@ fn a_fluids_side_shows_over_a_lower_one() {
     assert_eq!(side(500, 500), [0.0; 0]);
     assert_eq!(side(250, FULL_FLUID), [0.0; 0]);
     assert_eq!(side(FULL_FLUID, FULL_FLUID), [0.0; 0]);
+}
+
+/// Lava's side shows over shallower oil too, though both are opaque.
+#[test]
+fn lavas_side_shows_over_lower_oil() {
+    let blocks = [(A, "lava", None), (B, "oil", Some(250))];
+    let mesh = fluid_meshes_on(block("stone"), &blocks).opaque;
+    let strip: Vec<f32> = (positions(&mesh).iter())
+        .filter(|p| p.x == B.x as f32 && p.y > A.y as f32)
+        .map(|p| p.y - A.y as f32)
+        .collect();
+    assert!(strip.contains(&0.25) && strip.contains(&1.0), "{strip:?}");
+}
+
+/// Where the lower fluid's surface slopes, the side over it starts from it
+/// at each end, on either side of it.
+#[test]
+fn a_fluids_side_starts_from_the_lower_ones_slope() {
+    for (water, lava) in [(A, B), (B, A)] {
+        let out = lava - water;
+        // The lava is lower behind, and lower still at one end.
+        let blocks = [
+            (water, "water", None),
+            (lava, "lava", Some(750)),
+            (lava + out, "lava", Some(250)),
+            (lava + IVec3::Z, "lava", Some(250)),
+        ];
+        let mesh = fluid_mesh_on(block("stone"), &blocks);
+        let foot = |z: i32| {
+            (positions(&mesh).iter())
+                .filter(|p| p.x == B.x as f32 && p.z == z as f32)
+                .map(|p| p.y - A.y as f32)
+                .fold(f32::INFINITY, f32::min)
+        };
+        let feet = [foot(A.z), foot(A.z + 1)];
+        assert_eq!(feet, [0.75, 0.5], "water at {water}");
+    }
 }
 
 /// A sliver of water on a pond's surface is drawn on top of it, and the

@@ -44,7 +44,9 @@
 //! What levelling sets inside a body (a column with its body's fluid, or
 //! walls, on all four sides) wakes nothing: only levelling moves fluid
 //! there, and a stack of each body that moved is carried to the next step
-//! to level it on ([`pool::Levelled::wake`]). So a big body's steps are as
+//! to level it on ([`pool::Levelled::wake`]). (But a cell it empties near
+//! a film on what stands beside it wakes that, which may run off into it
+//! now.) So a big body's steps are as
 //! small as its edges, and it fills a channel as fast as a pond does.
 //!
 //! - A film thinner than the fluid's `film` doesn't spread onto dry
@@ -2291,32 +2293,34 @@ pub mod tests {
         assert!(fell > 30, "{fell} ran off");
     }
 
-    /// A film on the shore of a full pool, two cells from it and too thin to
-    /// spread, runs off into it once the pool has gone down, though only
-    /// levelling moved it there.
+    /// A film on the shore of a full pool, two cells from it (straight out
+    /// from its side, or round its corner) and too thin to spread, runs off
+    /// into it once the pool has gone down, though only levelling moved it
+    /// there.
     #[test]
     fn a_film_runs_off_the_shore_of_a_pool_that_went_down() {
-        for (kind, amount) in [(WATER, 40), (LAVA, 200)] {
+        let films = [IVec3::new(0, 2, 3), IVec3::new(1, 2, 0)];
+        let cases = films.map(|film| [(film, WATER, 40), (film, LAVA, 200)]);
+        for (film, kind, amount) in cases.into_iter().flatten() {
             // A shore, a pool two deep, and a wide basin joined to it at the
             // bottom.
             let mut grid = Grid::default();
-            grid.open(IVec3::new(0, 2, 0), IVec3::new(9, 2, 2));
-            grid.open(IVec3::new(2, 0, 0), IVec3::new(9, 1, 2));
-            grid.open(IVec3::new(10, 0, 0), IVec3::new(40, 0, 2));
-            let film = IVec3::new(0, 2, 1);
+            grid.open(IVec3::new(0, 2, 0), IVec3::new(9, 2, 4));
+            grid.open(IVec3::new(2, 0, 1), IVec3::new(9, 1, 4));
+            grid.open(IVec3::new(10, 0, 1), IVec3::new(40, 0, 4));
             grid.set(film, Cell::Fluid(kind, amount, FULL_FLUID));
             let mut sim = Simulation::default();
             for x in 2..=9 {
                 for y in 0..=1 {
-                    for z in 0..=2 {
+                    for z in 1..=4 {
                         pour(&mut grid, &mut sim, IVec3::new(x, y, z), WATER, FULL_FLUID);
                     }
                 }
             }
             settle(&mut grid, &mut sim, 2000);
-            assert_eq!(grid.amount(IVec3::new(9, 1, 2)), 0, "the pool went down");
+            assert_eq!(grid.amount(IVec3::new(9, 1, 4)), 0, "the pool went down");
             let left = grid.amount(film);
-            assert!(left < amount / 4, "{left} of {kind:?} is left on the shore");
+            assert!(left < amount / 4, "{left} of {kind:?} is left at {film}");
         }
     }
 
