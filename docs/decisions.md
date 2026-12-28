@@ -3,6 +3,20 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Discovery notices
+
+For the first playtest the server uses one set of crossing rules for all
+planets. It samples two blocks around the player, waits 1.5 seconds in a
+region or six near a border, then suppresses another notice for 12 seconds.
+The client uses one centered title layout with separate first-visit and
+return timings, fades and emphasis. Names, discovery keys and the cue
+already come from mods.
+
+The timings and layout are temporarily in Rust so we can test travel and
+border crossings before committing to settings for each kind of place.
+Move crossing distance, dwell and cooldown into the planet definition
+and presentation into the HUD theme when exposing these settings to mods.
+
 ## A tool's parts are its properties, and one number (2026-12-27)
 
 **Context.** Tools are taken apart and their parts swapped in the pack, and
