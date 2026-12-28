@@ -82,7 +82,7 @@ impl Plugin for GesturePlugin {
                     // Before the hotbar, which takes the number keys
                     // that are left.
                     bind_with_keys.run_if(not(typing)).before(HotbarInput),
-                    show_drag_icon,
+                    show_drag_icon.after(crate::ui::screen::CloseScreens),
                 ),
             );
     }

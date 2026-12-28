@@ -1323,9 +1323,10 @@ fn replacing_the_screen_cancels_a_machine_drag() {
             state: screen.state,
             side: None,
         }));
-        run_more(&mut app, "wait 5");
+        app.update();
         assert!(is_open(&mut app) && app.world().get_entity(old).is_err());
         assert!(!dragging(app.world_mut()));
+        run_more(&mut app, "wait 4");
         assert_eq!(entry_at(&mut app, ore), to);
         run_more(
             &mut app,
