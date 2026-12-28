@@ -930,6 +930,13 @@ fn describe_job(content: &Content, view: &CraftView, first: bool) -> String {
     // A repair gives nothing new: it says what it mends.
     let mut lines = vec![if view.repair {
         format!("Repairing {}", name(view.item))
+    } else if view.count < view.max_count {
+        format!(
+            "{}-{} {} to come",
+            view.count,
+            view.max_count,
+            name(view.item)
+        )
     } else {
         format!("{} {} to come", view.count, name(view.item))
     }];
@@ -1089,6 +1096,9 @@ fn fill_queue(
         item_slot.set_if_neq(ItemSlot {
             item: Some(view.item),
             count: view.count,
+            // A chance-only item has no guaranteed copies. Show its zero
+            // so it can't be mistaken for a single guaranteed item.
+            dimmed: view.count == 0 && view.max_count > 0,
             ..default()
         });
         let text = describe_job(&content, view, first == Some(view.id));
@@ -1711,6 +1721,7 @@ mod tests {
             id,
             item,
             count: 1,
+            max_count: 1,
             making: item,
             ticks: 5,
             total: 10,
@@ -1720,6 +1731,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_chance_only_output_shows_zero_on_both_rows() {
+        use crate::ui::slot::{SlotBadge, SlotPlugin};
+
+        let stone = fixture().default_item("fixture:stone").unwrap();
+        let mut job = view(0, stone, false);
+        job.count = 0;
+        job.max_count = 2;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, SlotPlugin))
+            .insert_resource(fixture().clone())
+            .init_resource::<UiTheme>()
+            .insert_resource(CraftQueue(vec![job]))
+            .add_systems(Update, (show_queue, fill_queue).chain());
+        app.world_mut().spawn(QueueRow);
+        app.world_mut().spawn((QueueRow, Pickable::IGNORE));
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let mut badges = world.query_filtered::<&Children, With<SlotBadge>>();
+        let counts: Vec<_> = badges
+            .iter(world)
+            .map(|children| world.get::<Text>(children[0]).unwrap().0.as_str())
+            .collect();
+        assert_eq!(counts, ["0", "0"]);
+    }
+
     /// The screen's queue row shows each job; the hotbar's copy (not to be
     /// clicked) only the first and how many more, clear of the hotbar. The
     /// heading says how long they've left, or that the first waits for
@@ -1727,6 +1765,11 @@ mod tests {
     #[test]
     fn the_queue_shows_its_jobs() {
         let stone = fixture().default_item("fixture:stone").unwrap();
+        let name = fixture().item_full_name(stone).unwrap();
+        assert!(
+            describe_job(fixture(), &view(0, stone, false), true)
+                .starts_with(&format!("1 {name} to come"))
+        );
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(fixture().clone())
