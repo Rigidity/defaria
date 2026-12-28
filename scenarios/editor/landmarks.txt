@@ -5,7 +5,7 @@ errors 0
 set .form "spire"
 errors 0
 set .form "column"
-set .height [7,12]
+set .height [3,5]
 errors 0
 settle
 screenshot target/scenarios/editor/landmarks/column.png

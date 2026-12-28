@@ -5283,7 +5283,12 @@ made the world (`generator`, `defaria_core::save::GENERATOR`, format 6;
 a world saved before has 1, the heightmap, which version 1 still
 generates). A world made by a newer generator than the build knows isn't
 opened, as one of a newer format isn't. The server keeps the
-world's version (`TerrainSettings::generator`).
+world's version (`TerrainSettings::generator`). For generator 7 the
+first planet keeps its old climate and placement lists in
+`earlier_regions`, including copies of the biome and feature definitions
+that changed. This leaves the engine independent of the mod's names and
+preserves the ordering that seeds earlier terrain. The ground, shape and
+unchanged features are shared across versions.
 
 **What's wrong with it.** A change to generation must bump `GENERATOR`
 and keep older worlds generating as they did where that's a switch (a

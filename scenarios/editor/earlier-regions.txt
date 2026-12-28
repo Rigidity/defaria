@@ -22,3 +22,12 @@ errors 0
 save-all
 unsaved 0
 expect .earlier_regions[0].features[0].feature "loose_stone"
+open defaria/biomes/cool_upland.json5
+expect .features[7].feature "iron_ore"
+expect .features[7].placement.contained true
+remove .features[7].placement.contained
+errors 0
+set .features[7].placement.contained false
+save-all
+unsaved 0
+errors 0

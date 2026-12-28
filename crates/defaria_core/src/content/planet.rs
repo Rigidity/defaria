@@ -132,7 +132,9 @@ impl Planet {
 
     /// The biome and placement lists for a world that predates the current ones.
     pub fn earlier_regions_for(&self, generator: u32) -> Option<&EarlierRegions> {
-        self.earlier_regions.iter().find(|entry| generator <= entry.through)
+        self.earlier_regions
+            .iter()
+            .find(|entry| generator <= entry.through)
     }
 
     /// Resolve the biome indices of terrain generated with this world's version.
@@ -140,7 +142,9 @@ impl Planet {
         if generator < Self::BIOMES_SINCE {
             return None;
         }
-        self.earlier_regions_for(generator).map_or(&self.biomes, |entry| &entry.biomes).as_ref()
+        self.earlier_regions_for(generator)
+            .map_or(&self.biomes, |entry| &entry.biomes)
+            .as_ref()
     }
 }
 
@@ -695,17 +699,46 @@ pub fn bake_planet(
         ));
     }
     let shape = bake_shape(&def.shape)?;
-    let (Features { covers, trees, structures, veins, pools, rocks }, biomes) =
-        bake_regions(&def.features, def.biomes.as_ref(), ground, namespace, content)?;
+    let (
+        Features {
+            covers,
+            trees,
+            structures,
+            veins,
+            pools,
+            rocks,
+        },
+        biomes,
+    ) = bake_regions(
+        &def.features,
+        def.biomes.as_ref(),
+        ground,
+        namespace,
+        content,
+    )?;
     let mut earlier_regions = Vec::new();
     let mut previous = 0;
     for (index, old) in def.earlier_regions.iter().enumerate() {
         let at = |error: String| format!("`earlier_regions` {}: {error}", index + 1);
         if old.through <= previous || old.through >= crate::save::GENERATOR {
-            return Err(at(format!("`through` must increase from 1 and stay below {}", crate::save::GENERATOR)));
+            return Err(at(format!(
+                "`through` must increase from 1 and stay below {}",
+                crate::save::GENERATOR
+            )));
         }
-        let (features, biomes) = bake_regions(&old.features, old.biomes.as_ref(), ground, namespace, content).map_err(at)?;
-        earlier_regions.push(EarlierRegions { through: old.through, features, biomes });
+        let (features, biomes) = bake_regions(
+            &old.features,
+            old.biomes.as_ref(),
+            ground,
+            namespace,
+            content,
+        )
+        .map_err(at)?;
+        earlier_regions.push(EarlierRegions {
+            through: old.through,
+            features,
+            biomes,
+        });
         previous = old.through;
     }
     let kit = def
@@ -841,7 +874,9 @@ fn bake_regions(
     // is still that of worlds from before it had any.)
     let made_of = &grounds[usize::from(biomes.is_some())..];
     let own = biomes.iter_mut().flat_map(|biomes| &mut biomes.list);
-    for cover in (features.covers.iter_mut()).chain(own.flat_map(|biome| &mut biome.features.covers)) {
+    for cover in
+        (features.covers.iter_mut()).chain(own.flat_map(|biome| &mut biome.features.covers))
+    {
         let (all, used) = match cover.biome {
             Some(biome) => (
                 &made_of[biome as usize..][..1],
@@ -1855,12 +1890,28 @@ mod tests {
             ("[{through: 5}, {through: 5}]", "through"),
             ("[{through: 5}, {through: 3}]", "through"),
             ("[{through: 99999}]", "through"),
-            (r#"[{through: 6, biomes: {blend: 1, list: ["gone"]}}]"#, "no biome"),
-            (r#"[{through: 6, features: [{feature: "gone", placement: {type: "surface", chance: 1}}]}]"#, "gone"),
+            (
+                r#"[{through: 6, biomes: {blend: 1, list: ["gone"]}}]"#,
+                "no biome",
+            ),
+            (
+                r#"[{through: 6, features: [{feature: "gone", placement: {type: "surface", chance: 1}}]}]"#,
+                "gone",
+            ),
         ] {
-            let planet = text.replace("features: []", &format!("features: [], earlier_regions: {regions}"));
+            let planet = text.replace(
+                "features: []",
+                &format!("features: [], earlier_regions: {regions}"),
+            );
             let loaded = Content::from_mods(test_mods(&[("planets/test.json5", &planet)]));
-            assert!(loaded.errors.iter().any(|error| error.contains("earlier_regions") && error.contains(reason)), "{regions}: {:?}",loaded.errors);
+            assert!(
+                loaded
+                    .errors
+                    .iter()
+                    .any(|error| error.contains("earlier_regions") && error.contains(reason)),
+                "{regions}: {:?}",
+                loaded.errors
+            );
         }
     }
 

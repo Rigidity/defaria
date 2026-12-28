@@ -29,12 +29,12 @@ use defaria_core::{
 };
 
 mod biome;
-#[cfg(test)]
-mod regions;
 mod caves;
 mod density;
 mod far;
 pub mod pools;
+#[cfg(test)]
+mod regions;
 pub mod rocks;
 mod shape;
 mod spline;
@@ -233,14 +233,17 @@ impl Terrain {
         let biomes = planet.biomes_for(generator);
         let climate = || biomes.map(|biomes| Climate::new(seed, biomes));
         // The planet's features everywhere, then each biome's in it.
-        let planet_features = earlier.map_or_else(|| Features {
-            covers: planet.covers.clone(),
-            trees: planet.trees.clone(),
-            structures: planet.structures.clone(),
-            veins: planet.veins.clone(),
-            pools: planet.pools.clone(),
-            rocks: planet.rocks.clone(),
-        }, |entry| entry.features.clone());
+        let planet_features = earlier.map_or_else(
+            || Features {
+                covers: planet.covers.clone(),
+                trees: planet.trees.clone(),
+                structures: planet.structures.clone(),
+                veins: planet.veins.clone(),
+                pools: planet.pools.clone(),
+                rocks: planet.rocks.clone(),
+            },
+            |entry| entry.features.clone(),
+        );
         let mut features = vec![&planet_features];
         if generator >= BIOME_FEATURES_SINCE {
             features.extend(biomes.iter().flat_map(|b| &b.list).map(|b| &b.features));
@@ -492,8 +495,10 @@ impl Terrain {
         let mut voxel = self.ground_voxel(pos);
         for vein in self.veins(pos.xz(), pos.xz()) {
             let veins = &self.lodes.veins()[vein.kind];
-            if vein.blocks.contains(&pos) && veins.vein.replaces(voxel)
-                && within_placement(veins, self.column_at(pos.x,pos.z),pos.y) {
+            if vein.blocks.contains(&pos)
+                && veins.vein.replaces(voxel)
+                && within_placement(veins, self.column_at(pos.x, pos.z), pos.y)
+            {
                 voxel = veins.vein.block;
             }
         }
@@ -1079,7 +1084,11 @@ impl Terrain {
                     && (0..size).contains(&local.y)
                     && chunk.fluid_at(local).is_none()
                     && kind.replaces(chunk.at(local))
-                    && within_placement(placement,ground.columns[(local.z*size+local.x) as usize],pos.y)
+                    && within_placement(
+                        placement,
+                        ground.columns[(local.z * size + local.x) as usize],
+                        pos.y,
+                    )
                 {
                     chunk.set_at(local, kind.block);
                 }
@@ -1227,8 +1236,9 @@ struct Fields {
 
 /// Use the local column's own top, even where the vein meets a cliff.
 fn within_placement(veins: &content::Veins, column: Column, y: i32) -> bool {
-    !veins.contained || (veins.biome.is_none_or(|b| b == column.biome)
-        && (veins.depth.0..=veins.depth.1).contains(&(column.top - 1 - y)))
+    !veins.contained
+        || (veins.biome.is_none_or(|b| b == column.biome)
+            && (veins.depth.0..=veins.depth.1).contains(&(column.top - 1 - y)))
 }
 
 /// A chunk column's ground: see [`Terrain::ground`].
@@ -2383,7 +2393,8 @@ mod tests {
     fn the_base_game_keeps_the_generator_six_harvest() {
         let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
         assert!(base.errors.is_empty(), "{:#?}", base.errors);
-        let terrain = Terrain::with_generator(TerrainSettings::default().seed, 6, base.planet().unwrap());
+        let terrain =
+            Terrain::with_generator(TerrainSettings::default().seed, 6, base.planet().unwrap());
         let mut at = generated(&terrain);
         for (x, y, z, id) in [
             (61, 20, 96, "defaria:dead_bush"),
@@ -2509,8 +2520,7 @@ mod tests {
         }
     }
 
-    /// Count open basins per dry area, not per biome (the meadow is much
-    /// larger). Sample one column per 64-square across the survey.
+    /// Compare open basins by dry area. Sample one column per 64-square.
     #[test]
     fn the_valleys_are_the_best_place_to_find_both_open_fluids() {
         let base = content::Content::load(content::MODS_DIR);
@@ -2817,6 +2827,10 @@ mod tests {
                             .is_some_and(|b| regions[b as usize].id == "defaria:ancient_valleys")
                 })
                 .unwrap();
+            if id == "defaria:fossil_stump" {
+                assert_eq!(kind.rock.size, (2, 4));
+                assert_eq!(kind.rock.height, (3, 6));
+            }
             assert_eq!(kind.rock.form, form);
             assert_eq!(kind.rock.block, base.default_state(block).unwrap());
         }

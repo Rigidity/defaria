@@ -333,3 +333,25 @@ fn what_a_recipe_takes_shows_whole() {
     assert_eq!(world.get::<Children>(list).unwrap().len(), 3);
     assert_eq!(max_scroll(world.get::<ComputedNode>(list).unwrap()), 0.0);
 }
+
+/// The base game's seed tour is tied to natural harvest sites. Check
+/// its survival recipe and the placed block, even with no renderer.
+#[test]
+fn the_first_walk_crafts_and_places_a_wick_lantern() {
+    use crate::headless::server_world;
+    use defaria_core::world::{Chunk, ChunkCoord, ChunkMap};
+    let text = include_str!("../../../scenarios/wick-lantern.txt");
+    let (make, place) = text.split_once("hotbar 9 none").unwrap();
+    let mut app = test_game(Script::parse(&format!("mods mods\n{make}")).unwrap());
+    run_more(&mut app, "");
+    let content = app.world().resource::<Content>();
+    let lamp = content.default_item("defaria:wick_lantern").unwrap();
+    let block = content.default_state("defaria:wick_lantern").unwrap();
+    assert_eq!(inventory(&mut app).count(lamp), 1);
+    run_more(&mut app, &format!("hotbar 9 none{place}"));
+    assert_eq!(inventory(&mut app).count(lamp), 0);
+    let world = server_world(&app);
+    let (coord, local) = ChunkCoord::split(IVec3::new(64, 18, -51));
+    let entity = world.resource::<ChunkMap>().get(coord).unwrap();
+    assert_eq!(world.get::<Chunk>(entity).unwrap().at(local), block);
+}

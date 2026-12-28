@@ -418,6 +418,59 @@ mod tests {
         assert!(seen[0] > 100 && seen[1] > 10 && seen[3] > 100, "{seen:?}");
     }
 
+    /// Exercise clipping at an actual border with the same positions,
+    /// first with only the start constrained, then with every voxel.
+    #[test]
+    fn contained_veins_stop_at_their_own_depth_and_biome() {
+        let mut planet = varied().clone();
+        planet.veins.clear();
+        let placement = &mut planet.biomes.as_mut().unwrap().list[1].features.veins[0];
+        assert!(placement.contained);
+        placement.count = (32, 0);
+        placement.depth = (15, 15);
+        let ore = placement.vein.block;
+        let clipped = Terrain::new(seed(), &planet);
+        planet.biomes.as_mut().unwrap().list[1].features.veins[0].contained = false;
+        let full = Terrain::new(seed(), &planet);
+        let mut actual = super::super::tests::generated(&clipped);
+        let mut original = super::super::tests::generated(&full);
+        let mut checked = [false; 3];
+        let climate = Climate::new(seed(), planet.biomes.as_ref().unwrap());
+        let shape = TerrainShape::new(seed(), planet.shape.land().unwrap(), Some(climate));
+        for (x, z) in columns(800, 16) {
+            if shape.blend_at(x, z).biome != 1
+                || [(-16, 0), (16, 0), (0, -16), (0, 16)]
+                    .iter()
+                    .all(|&(dx, dz)| shape.blend_at(x + dx, z + dz).biome == 1)
+            {
+                continue;
+            }
+            let middle = IVec2::new(x, z);
+            for vein in full.veins(middle - 16, middle + 16) {
+                for pos in vein.blocks {
+                    let col = full.column_at(pos.x, pos.z);
+                    let case = if col.biome != 1 {
+                        0
+                    } else if col.top - 1 - pos.y != 15 {
+                        1
+                    } else {
+                        2
+                    };
+                    if checked[case] || original(pos) != ore {
+                        continue;
+                    }
+                    assert_eq!(actual(pos) == ore, case == 2, "{pos}");
+                    assert_eq!(clipped.voxel(pos) == ore, case == 2, "{pos}");
+                    checked[case] = true;
+                }
+                if checked == [true; 3] {
+                    return;
+                }
+            }
+        }
+        panic!("missing coverage: {checked:?}");
+    }
+
     /// A biome's veins start only in it.
     #[test]
     fn biomes_place_their_own_veins() {

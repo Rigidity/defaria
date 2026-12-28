@@ -2,12 +2,12 @@
 wait 5
 time set noon
 weather clear 100000
-camera 60 24 100 12 -23
+camera 67 21.5 95 0 -32
 settle
 wait 6
 screenshot target/scenarios/regional-flora/understory.png
 wait 1
-camera 64 32 55 177 -12
+camera 64 28 67 177 -16
 settle
 wait 6
 screenshot target/scenarios/regional-flora/treeline.png
@@ -17,14 +17,14 @@ weather clear 100000
 wait 16
 screenshot target/scenarios/regional-flora/treeline-night.png
 wait 1
-camera 90 16 32 43 -25
+camera 176 17 5 0 -25
 settle
 wait 6
 screenshot target/scenarios/regional-flora/shore.png
 wait 1
 time set sunset
 weather clear 100000
-camera 63 27 -6 176 -14
+camera 63 25 -38 176 -14
 settle
 wait 12
 screenshot target/scenarios/regional-flora/dusk.png
