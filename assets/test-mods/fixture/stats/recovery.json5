@@ -2,7 +2,7 @@
 {
   name: "Oil: healing paused",
   color: "#e6ad66",
-  order: 3,
+  order: 1,
   max: 10,
   rate: 1,
   hide_when_full: true,

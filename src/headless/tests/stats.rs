@@ -274,10 +274,13 @@ fn shallow_oil_pauses_healing_until_the_recovery_bar_fills() {
     };
     assert_eq!(client_health(&mut app), 60.);
     assert_eq!(recovery(&mut app), 0.);
+    // Direct healing still works. Only natural regeneration pauses.
+    run_more(&mut app, "health 65\nwait 120");
+    assert_eq!(client_health(&mut app), 65.);
     run_more(&mut app, "command tp 39.5 123.65 41.5\nwait 300");
-    assert_eq!(client_health(&mut app), 60.);
+    assert_eq!(client_health(&mut app), 65.);
     assert!((0.4..=0.6).contains(&recovery(&mut app)));
     run_more(&mut app, "wait 450");
     assert_eq!(recovery(&mut app), 1.);
-    assert!(client_health(&mut app) > 60.);
+    assert!(client_health(&mut app) > 65.);
 }
