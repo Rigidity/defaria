@@ -312,6 +312,15 @@ fn meadow_plants_make_a_light_by_hand() {
     let tile_light = placed_light("defaria:light_tile");
     let lamp_light = placed_light("defaria:wick_lantern");
     assert!(tile_light.iter().max() < lamp_light.iter().max());
+    // The headlamp's levels are the same worn as in the hand, below the
+    // lantern's in every colour, and its brightest is above a tile's.
+    let id = "defaria:wick_headlamp";
+    let worn_light = content.wear(one(id)).unwrap().light;
+    assert_eq!(content.item(id).unwrap().light, Some(worn_light));
+    assert!(worn_light.iter().max() > tile_light.iter().max());
+    for (worn, placed) in worn_light.iter().zip(lamp_light) {
+        assert!(*worn < placed, "{worn_light:?} {lamp_light:?}");
+    }
     for item in [lantern, one("defaria:light_tile")] {
         let mut bar = Hotbar::default();
         bar.0[0] = Some(item);

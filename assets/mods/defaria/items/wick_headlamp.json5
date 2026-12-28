@@ -1,11 +1,14 @@
-// Light with both hands free, and as much in the hand. About two thirds as
-// bright as the Wick Lantern, so lanterns are still worth placing.
+// Light with both hands free, and as much in the hand. Three levels below the
+// Wick Lantern in each colour, so a lantern beside you still lights a tunnel
+// more overall; in a big open room they're about even. Two below would match
+// the lantern or beat it: a carried light fades with the straight distance, but
+// a placed one with each step along the grid, so it falls short on diagonals.
 {
   name: "Wick Headlamp",
   description: "A Wick Lantern on a band of Ribbon Grass",
   texture: "wick_headlamp",
   weight: 0.3,
   category: "lighting",
-  light: [7, 10, 9],
-  wear: { slots: ["head"], light: [7, 10, 9] },
+  light: [8, 12, 11],
+  wear: { slots: ["head"], light: [8, 12, 11] },
 }
