@@ -57,7 +57,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 
 use defaria_core::fluid::{FluidReader, FluidView};
 use defaria_core::{
-    content::{BlockState, Content, FULL_FLUID},
+    content::{BlockState, Content, FULL_FLUID, Sinks},
     effect::ParticlesAt,
     weather::Soaked,
     world::{
@@ -242,7 +242,7 @@ impl CellView for WorldCells<'_, '_> {
         reaction_of(&self.content, a, b)
     }
 
-    fn sinks(&self, a: BlockState, b: BlockState) -> Option<u16> {
+    fn sinks(&self, a: BlockState, b: BlockState) -> Option<Sinks> {
         self.content.sinks(a, b)
     }
 }
@@ -257,7 +257,7 @@ impl CellView for FluidReader<'_, '_, '_> {
         reaction_of(self.content, a, b)
     }
 
-    fn sinks(&self, a: BlockState, b: BlockState) -> Option<u16> {
+    fn sinks(&self, a: BlockState, b: BlockState) -> Option<Sinks> {
         self.content.sinks(a, b)
     }
 }
@@ -272,7 +272,7 @@ impl CellView for FluidView<'_, '_> {
         reaction_of(&self.content, a, b)
     }
 
-    fn sinks(&self, a: BlockState, b: BlockState) -> Option<u16> {
+    fn sinks(&self, a: BlockState, b: BlockState) -> Option<Sinks> {
         self.content.sinks(a, b)
     }
 }
@@ -814,7 +814,7 @@ impl CellView for NearChunks<'_, '_, '_> {
         reaction_of(&self.view.content, a, b)
     }
 
-    fn sinks(&self, a: BlockState, b: BlockState) -> Option<u16> {
+    fn sinks(&self, a: BlockState, b: BlockState) -> Option<Sinks> {
         self.view.content.sinks(a, b)
     }
 }

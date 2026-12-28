@@ -107,7 +107,7 @@ pub use player::{
     FallRules, HAND_ROOM, HandBox, HandLook, JumpRules, Launch, PickupRules, PlayerRules,
 };
 pub use quest::{Goal, GoalKind, Quest, Reach};
-pub use reaction::Reaction;
+pub use reaction::{Reaction, Sinks};
 pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};
 pub use schema::GameSound;
 pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};

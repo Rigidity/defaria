@@ -26,6 +26,16 @@ pub struct Reaction {
     pub particles: Option<u32>,
 }
 
+/// How a fluid sinks through a lighter one (see [`Content::sinks`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sinks {
+    /// How much of it weighs as much as a block of the lighter one, rounded
+    /// up, in thousandths of a block.
+    pub needs: u16,
+    /// The lighter one's `film`: thinner than that, it doesn't spread.
+    pub film: u16,
+}
+
 /// Bakes a reaction from mod `namespace`.
 pub fn bake_reaction(
     id: &str,
@@ -105,15 +115,16 @@ impl Content {
             .map(|&index| &self.reactions[index])
     }
 
-    /// If fluid `a` sinks through fluid `b` (block states), which floats on
-    /// it, how much of `a` weighs as much as a block of `b`, rounded up.
-    /// They must both have a `density`, `a`'s be more, and they mustn't
-    /// react.
-    pub fn sinks(&self, a: BlockState, b: BlockState) -> Option<u16> {
-        let density = |state| self.state(state).fluid.as_ref()?.density;
-        let (a_density, b_density) = (density(a)?, density(b)?);
-        (a_density > b_density && self.reaction(a, b).is_none())
-            .then(|| (f32::from(FULL_FLUID) * b_density / a_density).ceil() as u16)
+    /// How fluid `a` sinks through fluid `b` (block states), which floats on
+    /// it, if it does. They must both have a `density`, `a`'s be more, and
+    /// they mustn't react.
+    pub fn sinks(&self, a: BlockState, b: BlockState) -> Option<Sinks> {
+        let fluid = |state| self.state(state).fluid.as_ref();
+        let (heavy, light) = (fluid(a)?.density?, fluid(b)?.density?);
+        (heavy > light && self.reaction(a, b).is_none()).then(|| Sinks {
+            needs: (f32::from(FULL_FLUID) * light / heavy).ceil() as u16,
+            film: fluid(b).map_or(0, |light| light.film),
+        })
     }
 }
 
@@ -143,7 +154,11 @@ mod tests {
     #[test]
     fn denser_fluids_sink_through_lighter_ones() {
         let content = fixture();
-        assert_eq!(content.sinks(block("water"), block("oil")), Some(850));
+        let sinks = Sinks {
+            needs: 850,
+            film: 125,
+        };
+        assert_eq!(content.sinks(block("water"), block("oil")), Some(sinks));
         assert_eq!(content.sinks(block("oil"), block("water")), None);
         assert_eq!(content.sinks(block("water"), block("water")), None);
         let weight = |id| content.state(block(id)).weight;
@@ -178,7 +193,7 @@ mod tests {
         assert!(content.errors.is_empty(), "{:?}", content.errors);
         let at = |id| content.default_state(id).unwrap();
         // (A block of the acid: 133.3 of mercury.)
-        let sinks = |a, b| content.sinks(at(a), at(b));
+        let sinks = |a, b| content.sinks(at(a), at(b)).map(|sinks| sinks.needs);
         assert_eq!(sinks("test:mercury", "test:acid"), Some(134));
         assert_eq!(sinks("test:mercury", "test:brine"), None, "they react");
         assert_eq!(sinks("test:acid", "test:brine"), None, "as dense");

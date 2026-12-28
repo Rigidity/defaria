@@ -477,21 +477,20 @@ fn in_layers(grid: &Grid, whole: bool, seed: u64) {
         // on its level.
         let leaves = |there: IVec3| {
             let open = |side| matches!(grid.cell(there + side), Some(Cell::Open(_)));
-            there.y == pos.y
-                && held(there).is_some_and(|(k, _)| k == kind)
-                && SIDES.into_iter().any(open)
+            held(there).is_some_and(|(k, _)| k == kind) && SIDES.into_iter().any(open)
         };
         if !waits
             && amount < FULL_FLUID
-            && !fluid_cells(grid).into_iter().any(leaves)
             && let Some((light, _)) = held(pos + IVec3::Y)
-            && grid.sinks(kind, light).is_some()
+            && let Some(sinks) = grid.sinks(kind, light)
         {
             let (rest, level) = level_of(grid, pos, kind, light);
+            let film = u32::from(sinks.film) * level.len() as u32;
             let room: u32 = (rest.iter().skip(1))
                 .map(|&(_, amount)| u32::from(FULL_FLUID - amount))
                 .sum();
-            // (Enough of it to fill the level, and lie over it all.)
+            // (Enough of it to fill the level, and lie over it all; or where
+            // `kind` is running out, to fill it once a film of that's left.)
             let space: u32 = (level.iter())
                 .map(|&there| u32::from(FULL_FLUID - grid.amount(there)))
                 .sum();
@@ -503,8 +502,16 @@ fn in_layers(grid: &Grid, whole: bool, seed: u64) {
                 })
                 .map(|(_, amount)| u32::from(amount))
                 .sum();
+            let denser: u32 = (level.iter().filter_map(|&there| held(there)))
+                .map(|(k, amount)| if k == kind { amount.into() } else { 0 })
+                .sum();
+            let enough = if level.iter().any(|&there| leaves(there)) {
+                denser <= film && over >= space
+            } else {
+                over >= space + film
+            };
             assert!(
-                room < u32::from(amount) || over < space + level.len() as u32 * 125,
+                !enough || room < u32::from(amount),
                 "seed {seed:#x}: {light:?} hangs over {pos}"
             );
         }
@@ -749,7 +756,8 @@ fn layered_scenes_end_in_order() {
             sim.tick(&mut grid, fluids, 0.1, usize::MAX);
         }
         assert_eq!(sim.active(), 0, "seed {seed:#x}: never settled");
-        assert_eq!([WATER, LAVA, OIL].map(|kind| grid.total(kind)), totals);
+        let left = [WATER, LAVA, OIL].map(|kind| grid.total(kind));
+        assert_eq!(left, totals, "seed {seed:#x}");
         assert!(rooms(&grid) == before, "seed {seed:#x}: rooms changed");
         in_layers(&grid, true, seed);
         assert_eq!(movers(&grid, &sim), [], "seed {seed:#x}");

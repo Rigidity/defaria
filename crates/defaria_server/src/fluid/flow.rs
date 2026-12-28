@@ -95,7 +95,7 @@ use bevy::platform::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
 
-use defaria_core::content::{BlockState, FULL_FLUID, Fluid};
+use defaria_core::content::{BlockState, FULL_FLUID, Fluid, Sinks};
 use stack::Target;
 
 /// What a cell holds, as flow sees it.
@@ -135,10 +135,9 @@ pub trait CellView {
     /// one through the other, see [`CellView::sinks`]).
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<Reaction>;
 
-    /// If fluid `a` sinks through fluid `b` (it's denser, and they don't
-    /// react, see [`layers`]), how much of it weighs as much as a block of
-    /// that.
-    fn sinks(&self, a: BlockState, b: BlockState) -> Option<u16>;
+    /// How fluid `a` sinks through fluid `b`, if it does (it's denser, and
+    /// they don't react, see [`layers`]).
+    fn sinks(&self, a: BlockState, b: BlockState) -> Option<Sinks>;
 }
 
 /// A grid of cells that fluid flows through.
@@ -834,7 +833,7 @@ impl<C: CellView> CellView for Layer<'_, C> {
         self.world.reaction(a, b)
     }
 
-    fn sinks(&self, a: BlockState, b: BlockState) -> Option<u16> {
+    fn sinks(&self, a: BlockState, b: BlockState) -> Option<Sinks> {
         self.world.sinks(a, b)
     }
 }
@@ -1706,8 +1705,11 @@ pub mod tests {
                 .map(|&(_, _, reaction)| reaction)
         }
 
-        fn sinks(&self, a: BlockState, b: BlockState) -> Option<u16> {
-            self.sinks.contains(&(a, b)).then_some(LIFTS)
+        fn sinks(&self, a: BlockState, b: BlockState) -> Option<Sinks> {
+            self.sinks.contains(&(a, b)).then(|| Sinks {
+                needs: LIFTS,
+                film: fluids(b).unwrap().film,
+            })
         }
     }
 

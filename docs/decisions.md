@@ -6439,11 +6439,13 @@ lava has none. `flow::layers` moves them:
   that would lift the lighter fluid up to it.)
 - Where a level of the denser fluid under the lighter isn't full, it draws
   together into fewer voxels, and the lighter comes down into those it
-  leaves, so there's no gap between them. Only where there's enough of the
-  lighter to fill that level and leave a film over it all: a thin slick
-  would lie in pits in a pond instead of over it. And not while any of the
-  denser is beside open space on that level: the lighter would come down in
-  its way and shut the rest in.
+  leaves, so there's no gap between them. It comes off the top of the
+  columns around, a little from each, so no pit opens in its surface. Only
+  where there's enough of the lighter to fill that level and leave a film
+  (its own `film`) over it all: a thin slick would lie in pits in a pond
+  instead of over it. And where any of the denser is beside open space on
+  that level, not until only a film of it is left: the lighter would come
+  down in its way and shut the rest in.
 
 Each only ever lowers the denser fluid (or puts more of it in one place, or
 lowers the lighter), so they end. (What runs off a sinking column does so
@@ -6460,9 +6462,10 @@ that touches no other costs next to nothing more.
 block of water (what weighs less than one of oil) is left floating on a pool
 of oil, and where the last of the water on a level under oil doesn't fill
 its voxel, there's a gap over it. That gap is a whole pool's under a slick
-too thin to fill it, and where the water ran out through a hole in its
-side: the film it leaves, however thin, still holds the oil up, or stops it
-in the doorway, as it did before densities.
+too thin to fill it, and where the water ran out through a hole in its side
+onto flat ground: the film it leaves there, joined to what's left inside,
+still holds the oil up, or stops it in the doorway, as it did before
+densities. (Over a drop, the oil runs out after it.)
 Trading voxels is by whole blocks, so the top of the water under oil is flat
 only to a block: a film of water on the water under it doesn't push out a
 block of oil left beside it on the floor, unless there's a block's weight of

@@ -29,7 +29,7 @@ use std::collections::VecDeque;
 use bevy::prelude::*;
 
 use defaria_core::{
-    content::{BlockState, Climate, Content, FULL_FLUID, Fluid, Puddles},
+    content::{BlockState, Climate, Content, FULL_FLUID, Fluid, Puddles, Sinks},
     day::{WorldTime, daylight},
     light::ChunkLight,
     perlin::{Perlin, splitmix64},
@@ -474,7 +474,7 @@ impl CellView for Loaded<'_, '_, '_> {
         self.0.reaction(a, b)
     }
 
-    fn sinks(&self, a: BlockState, b: BlockState) -> Option<u16> {
+    fn sinks(&self, a: BlockState, b: BlockState) -> Option<Sinks> {
         self.0.sinks(a, b)
     }
 }

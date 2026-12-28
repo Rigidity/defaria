@@ -14,7 +14,7 @@ use bevy::platform::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
 
-use defaria_core::content::{BlockState, FULL_FLUID, Fluid};
+use defaria_core::content::{BlockState, FULL_FLUID, Fluid, Sinks};
 
 use super::{
     Cell, CellView, SIDES,
@@ -208,7 +208,7 @@ impl<C: CellView> CellView for Counted<'_, C> {
         self.cells.reaction(a, b)
     }
 
-    fn sinks(&self, a: BlockState, b: BlockState) -> Option<u16> {
+    fn sinks(&self, a: BlockState, b: BlockState) -> Option<Sinks> {
         self.cells.sinks(a, b)
     }
 }
