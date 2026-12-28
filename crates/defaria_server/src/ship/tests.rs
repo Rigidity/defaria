@@ -204,6 +204,13 @@ fn what_tanks_and_crates_hold_and_travellers_carry_is_weight() {
     let one = stats(&mut app, inside);
     assert_eq!(one.travellers, 1);
     assert!((one.carried - load).abs() < 1e-3);
+    // What they wear weighs on the ship too.
+    let pack = ItemStack::one(content.default_item("fixture:pack").unwrap());
+    let more = pack.weight(content);
+    let worn = Worn([("back".to_owned(), pack)].into());
+    app.world_mut().entity_mut(inside).insert(worn);
+    let dressed = stats(&mut app, inside);
+    assert!((dressed.carried - load - more).abs() < 1e-3);
 }
 
 #[test]

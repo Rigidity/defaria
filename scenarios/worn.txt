@@ -1,0 +1,57 @@
+# Things to wear: the slots over what's carried, a light on the head with a
+# tool in hand, and a pack that a full player can't take off, which says why.
+# Run: cargo headless scenarios/worn.txt
+mods test-mods
+time set midnight
+camera 48.5 82.5 47.5 0 -15
+settle
+fill 44 80 40 52 88 50 air
+fill 44 79 40 52 79 50 stone
+fill 44 80 40 52 84 40 planks
+camera 48.5 81.7 47.5 0 -10
+give pack 1
+give lamp_cap 1
+hotbar 1 lamp_cap
+hotbar 2 pickaxe
+hotbar 3 pack
+wait 3
+hold MouseLeft 1                 # lock the cursor
+wait 2
+hold KeyC 1                      # survival
+wait 2
+hold Digit2 1
+wait 20
+screenshot target/scenarios/worn/0-dark.png
+wait 1
+hold KeyE 1
+wait 6
+screenshot target/scenarios/worn/1-slots.png
+wait 1
+hold KeyE 1
+wait 3
+hold Digit1 1
+wait 3
+hold MouseRight 1                # the cap, from the hand
+wait 3
+hold Digit3 1
+wait 3
+hold MouseRight 1                # the pack
+wait 3
+hold Digit2 1
+wait 20
+screenshot target/scenarios/worn/2-lit.png
+inspect Worn
+wait 1
+give stone 200                   # more than there's room for without it
+wait 3
+hold KeyE 1
+wait 6
+screenshot target/scenarios/worn/3-worn.png
+wait 1
+cursor 420 200                   # over the pack
+wait 6
+screenshot target/scenarios/worn/4-why-not.png
+wait 1
+hold MouseLeft 1                 # it stays on
+wait 6
+inspect Worn

@@ -24,6 +24,7 @@ use super::{
     search::SearchBox,
     tool_parts::PartsButton,
     trash::{ask_to_trash, trash_button},
+    worn::{WearButton, worn_row},
 };
 use crate::{
     frame::LEFT_COLUMNS,
@@ -141,6 +142,10 @@ pub fn carried(
         vertical: false,
     };
     half.spawn((WeightBar, line_bar(theme, empty, percent(100))));
+    // Where there's room, and no machine to fill.
+    if does == ItemUse::Drop {
+        worn_row(half);
+    }
     half.spawn(Node {
         align_items: AlignItems::Center,
         justify_content: JustifyContent::SpaceBetween,
@@ -290,6 +295,13 @@ fn picked_buttons(row: &mut ChildSpawnerCommands, theme: &UiTheme, does: ItemUse
         ItemUse::Put => "Put",
     };
     let one = ItemButton { does, all: false };
+    if does == ItemUse::Drop {
+        // First, where the way to use it is looked for.
+        row.spawn((WearButton, button(theme, "Wear"))).insert(Node {
+            display: Display::None,
+            ..button_node(theme)
+        });
+    }
     row.spawn((one, button(theme, format!("{verb} 1"))));
     let all = ItemButton { does, all: true };
     let mut all = row.spawn((all, button(theme, format!("{verb} all"))));

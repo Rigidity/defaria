@@ -1,5 +1,5 @@
 //! Players' saved state: what they carry, their hotbar and the slot in
-//! hand, their game mode, their stats, their quests and where they were, kept by their id
+//! hand, what they wear, their game mode, their stats, their quests and where they were, kept by their id
 //! (`PlayerId`) in the world's `players/<id>.json5`.
 //!
 //! A player who joins gets what they had when they were last saved: from
@@ -52,6 +52,7 @@ use defaria_core::{
     recipe_knowledge::RecipeKnowledge,
     save::{WorldFiles, WorldFolder},
     stats::Stats,
+    worn::Worn,
 };
 
 pub struct PlayerInventoryPlugin;
@@ -186,7 +187,8 @@ fn equip_new_player(
         ));
         return;
     };
-    let (inventory, hotbar, active) = load(&saved, &content);
+    let (mut inventory, hotbar, active) = load(&saved, &content);
+    let worn = load_worn(&saved, &content, &mut inventory);
     let stats = Stats::with_values(&saved.stats, &content);
     let mut player = commands.entity(entity);
     player.insert_if_new((
@@ -196,13 +198,14 @@ fn equip_new_player(
         saved.game_mode,
         PlayerScriptData(saved.script_data.clone()),
     ));
-    // Over the empty logs every player is given (`quest`, `clue`), and
-    // the empty knowledge (`recipe_knowledge`).
+    // Over the empty logs every player is given (`quest`, `clue`), the empty
+    // knowledge (`recipe_knowledge`) and the nothing they wear.
     player.insert((
         saved.quests.clone(),
         saved.recipes.clone(),
         saved.clues.clone(),
         saved.visits.clone(),
+        worn,
     ));
     // A respawn point counts only on its own planet.
     let respawn = match saved.respawn {
@@ -303,6 +306,68 @@ fn put_at(entity: &mut EntityWorldMut, position: SavedPosition) {
 /// a mistake in a file edited by hand.
 const MAX_COPIES: u32 = 10_000;
 
+/// One saved stack. A copy of a unique item is saved on its own, but copies
+/// alike are counted together while its mod is gone, and there are at most
+/// [`MAX_COPIES`] in one.
+fn load_stack(content: &Content, stack: &SavedStack, what: &str) -> ItemStack {
+    let fluid = stack.fluid.as_ref().map(|held| FluidAmount {
+        fluid: held.fluid.clone(),
+        amount: held.amount,
+    });
+    let (item, data) = restore(
+        content,
+        &stack.item,
+        fluid,
+        stack.data.clone(),
+        stack.wear,
+        stack.packed.as_ref(),
+        what,
+    );
+    let mut count = stack.count;
+    if data.packed.is_some() {
+        count = count.min(1);
+    } else if is_unique(content, item) && count > MAX_COPIES {
+        warn!(
+            "{what} has {count} of unique `{}`; keeping {MAX_COPIES}",
+            stack.item
+        );
+        count = MAX_COPIES;
+    }
+    ItemStack { item, data, count }
+}
+
+fn save_stack(content: &Content, stack: &ItemStack) -> Option<SavedStack> {
+    Some(SavedStack {
+        item: saved_name(content, stack)?,
+        count: stack.count,
+        fluid: stack.data.fluid.as_ref().map(|held| SavedFluid {
+            fluid: held.fluid.clone(),
+            amount: held.amount,
+        }),
+        data: stack.data.table.clone(),
+        wear: stack.data.wear,
+        packed: stack.data.packed.as_ref().map(|packed| packed.save()),
+    })
+}
+
+/// What `saved` wears. What isn't worn there now (its mod, or the planet's
+/// player, has changed) goes in `inventory`, which has no limit yet.
+fn load_worn(saved: &PlayerFile, content: &Content, inventory: &mut Inventory) -> Worn {
+    let one = |stack: &SavedStack| ItemStack {
+        count: 1,
+        ..load_stack(content, stack, "what a player wears")
+    };
+    let worn = saved.worn.iter().filter(|(_, stack)| stack.count > 0);
+    let mut worn = Worn(
+        worn.map(|(slot, stack)| (slot.clone(), one(stack)))
+            .collect(),
+    );
+    for stack in worn.take_misplaced(content) {
+        inventory.add(content, stack);
+    }
+    worn
+}
+
 /// What `saved` holds. Items no loaded mod defines are kept as they were
 /// saved ([`restore`]), but the hotbar forgets them.
 pub fn load(saved: &PlayerFile, content: &Content) -> (Inventory, Hotbar, ActiveSlot) {
@@ -310,33 +375,10 @@ pub fn load(saved: &PlayerFile, content: &Content) -> (Inventory, Hotbar, Active
     // The copy each saved stack of a unique item became, for the hotbar.
     let mut copies = Vec::with_capacity(saved.inventory.len());
     for stack in &saved.inventory {
-        let fluid = stack.fluid.as_ref().map(|held| FluidAmount {
-            fluid: held.fluid.clone(),
-            amount: held.amount,
-        });
-        let (item, data) = restore(
-            content,
-            &stack.item,
-            fluid,
-            stack.data.clone(),
-            stack.wear,
-            stack.packed.as_ref(),
-            "the saved inventory",
-        );
-        // Each copy of a unique item is saved on its own, but copies alike
-        // are counted together while its mod is gone.
-        let mut count = stack.count;
-        if data.packed.is_some() {
-            count = count.min(1);
-        } else if is_unique(content, item) && count > MAX_COPIES {
-            warn!(
-                "the saved inventory has {count} of unique `{}`; keeping {MAX_COPIES}",
-                stack.item
-            );
-            count = MAX_COPIES;
-        }
+        let stack = load_stack(content, stack, "the saved inventory");
+        let (item, count) = (stack.item, stack.count);
         // Saved, so it fitted: the limit only applies from here on.
-        inventory.add(content, ItemStack { item, data, count });
+        inventory.add(content, stack);
         let copy = (inventory.entries().last())
             .filter(|stack| stack.item == item && stack.data.copy.is_some() && count > 0);
         copies.push(copy.cloned());
@@ -367,20 +409,10 @@ pub fn save(
 ) -> PlayerFile {
     // The number of each entry saved, for the hotbar to name copies by.
     let mut copies = Vec::with_capacity(inventory.entries().len());
-    let stacks = inventory.entries().iter().filter_map(|stack| {
-        Some(SavedStack {
-            item: saved_name(content, stack)?,
-            count: stack.count,
-            fluid: stack.data.fluid.as_ref().map(|held| SavedFluid {
-                fluid: held.fluid.clone(),
-                amount: held.amount,
-            }),
-            data: stack.data.table.clone(),
-            wear: stack.data.wear,
-            packed: stack.data.packed.as_ref().map(|packed| packed.save()),
-        })
-        .inspect(|_| copies.push(stack.data.copy))
-    });
+    let stacks = inventory
+        .entries()
+        .iter()
+        .filter_map(|stack| save_stack(content, stack).inspect(|_| copies.push(stack.data.copy)));
     let stacks: Vec<SavedStack> = stacks.collect();
     let names = (hotbar.0.iter()).map(|item| item.and_then(|item| content.saved_item_name(item)));
     let mut hotbar_copies: Vec<Option<usize>> = (0..HOTBAR_SLOTS)
@@ -402,6 +434,7 @@ pub fn save(
         hotbar: names.collect(),
         hotbar_copies,
         inventory: stacks,
+        worn: default(),
         stats: default(),
         script_data: default(),
         quests: default(),
@@ -430,7 +463,11 @@ pub(crate) type Saved<'a> = (
     Option<&'a QuestLog>,
     (Option<&'a RespawnPoint>, Option<&'a RespawnElsewhere>),
     Option<&'a RecipeKnowledge>,
-    (Option<&'a ClueLog>, Option<&'a crate::location::Visits>),
+    (
+        Option<&'a ClueLog>,
+        Option<&'a crate::location::Visits>,
+        Option<&'a Worn>,
+    ),
 );
 
 /// A player's file, as they are now.
@@ -450,7 +487,7 @@ pub(crate) fn saved_player(
         quests,
         (respawn, elsewhere),
         recipes,
-        (clues, visits),
+        (clues, visits, worn),
     ): Saved,
     content: &Content,
 ) -> PlayerFile {
@@ -493,6 +530,9 @@ pub(crate) fn saved_player(
         }),
         visits: visits.cloned().unwrap_or_default(),
         clues: clues.cloned().unwrap_or_default(),
+        worn: (worn.iter().flat_map(|worn| &worn.0))
+            .filter_map(|(slot, stack)| Some((slot.clone(), save_stack(content, stack)?)))
+            .collect(),
         ..save(&inventory, hotbar, *active, *mode, content)
     }
 }
@@ -573,6 +613,7 @@ mod tests {
         streaming::StreamingSettings,
         testing::temp_folder,
         world::{ChunkCoord, Voxels},
+        worn::max_weight,
     };
 
     /// An app with players' saves and nothing else, in the world in
@@ -1274,6 +1315,7 @@ mod tests {
             visits: default(),
             clues: default(),
             hotbar_copies: default(),
+            worn: default(),
         };
         let (inventory, hotbar, active) = load(&saved, content);
         assert_eq!(active, ActiveSlot(HOTBAR_SLOTS - 1));
@@ -1313,5 +1355,174 @@ mod tests {
         let (inventory, ..) = load(&saved, content);
         assert_eq!(inventory.entries().len(), 5);
         assert!(inventory.entries().iter().all(|stack| stack.count == 1));
+    }
+
+    /// What comes off goes back with what they carry without taking a place
+    /// in the hotbar, as it's nothing new.
+    #[test]
+    fn what_comes_off_takes_no_hotbar_slot() {
+        use crate::{server::Connection, worn::WornPlugin};
+        use defaria_core::{
+            net::{ClientMessage, link},
+            use_action::UseActionPlugin,
+            worn::WearChange,
+        };
+        let cap = fixture().default_item("fixture:lamp_cap").unwrap();
+        let mut app = app(None);
+        app.add_plugins((UseActionPlugin, WornPlugin));
+        let player = join(&mut app, None);
+        let (_client, server) = link();
+        (app.world_mut().entity_mut(player)).insert((GameMode::Survival, Connection::new(server)));
+        app.update();
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        assert_eq!(inventory.add(fixture(), ItemStack::one(cap)), None);
+        app.update();
+        let mut hotbar = app.world_mut().get_mut::<Hotbar>(player).unwrap();
+        for slot in 0..9 {
+            hotbar.assign(slot, None);
+        }
+        app.update();
+        let on = WearChange::PutOn {
+            stack: ItemStack::one(cap),
+            slot: None,
+        };
+        let off = WearChange::TakeOff {
+            bind: None,
+            slot: "head".into(),
+        };
+        for (change, carried) in [(on, 0), (off, 1)] {
+            let mut connection = app.world_mut().get_mut::<Connection>(player).unwrap();
+            connection.set_inbox(vec![ClientMessage::Wear(change)]);
+            app.update();
+            let mut connection = app.world_mut().get_mut::<Connection>(player).unwrap();
+            connection.set_inbox(vec![]);
+            app.update();
+            let inventory = app.world().get::<Inventory>(player).unwrap();
+            assert_eq!(inventory.count(cap), carried);
+        }
+        let hotbar = app.world().get::<Hotbar>(player).unwrap();
+        assert_eq!(hotbar.0, [None; 9]);
+    }
+
+    /// What's worn is saved in its slot, with its data. What isn't worn there
+    /// any more is carried instead, and what no mod defines stays on, doing
+    /// nothing.
+    #[test]
+    fn what_they_wear_is_saved_in_its_slot() {
+        let content = fixture();
+        let folder = temp_folder("players-worn");
+        let id = PlayerId([7; 32]);
+        let one = |id: &str| SavedStack {
+            item: id.into(),
+            count: 1,
+            fluid: None,
+            data: None,
+            wear: 0,
+            packed: None,
+        };
+        let satchel = SavedStack {
+            data: Some([("dye".to_owned(), defaria_core::block_entity::Value::Int(3))].into()),
+            ..one("fixture:satchel")
+        };
+        let saved = PlayerFile {
+            worn: [
+                ("back".to_owned(), satchel),
+                ("belt".to_owned(), one("gone:pouch")),
+                ("head".to_owned(), one("fixture:stone")),
+                ("tail".to_owned(), one("fixture:lamp_cap")),
+            ]
+            .into(),
+            ..save(
+                &Inventory::new(),
+                &Hotbar::default(),
+                ActiveSlot(0),
+                GameMode::Survival,
+                content,
+            )
+        };
+        file::write(&WorldFiles::at_once(), &folder, id, &saved);
+        let mut app = app(Some(folder.clone()));
+        let player = join(&mut app, Some(id));
+        let world = app.world();
+        let worn = world.get::<Worn>(player).unwrap();
+        assert_eq!(worn.0.keys().collect::<Vec<_>>(), ["back", "belt"]);
+        assert_eq!(
+            worn.0["back"].item,
+            content.default_item("fixture:satchel").unwrap()
+        );
+        assert_eq!(worn.0["belt"].data.missing.as_deref(), Some("gone:pouch"));
+        assert_eq!(
+            max_weight(content, worn),
+            content.player_rules().max_weight + 40.0
+        );
+        let inventory = world.get::<Inventory>(player).unwrap();
+        for id in ["fixture:stone", "fixture:lamp_cap"] {
+            assert_eq!(
+                inventory.count(content.default_item(id).unwrap()),
+                1,
+                "{id}"
+            );
+        }
+        save_world(&mut app);
+        let again = file::read(&folder, id).unwrap().unwrap();
+        let kept = ["back", "belt"].map(|slot| (slot.to_owned(), saved.worn[slot].clone()));
+        assert_eq!(again.worn, kept.into());
+    }
+
+    /// Someone who leaves while they respawn, and comes back to a server
+    /// started since, goes on where they were with all they had: what they
+    /// wear, what they carry and where they've been.
+    #[test]
+    fn leaving_mid_respawn_keeps_gear_and_discoveries() {
+        let content = fixture();
+        let satchel = ItemStack::one(content.default_item("fixture:satchel").unwrap());
+        let stone = content.default_item("fixture:stone").unwrap();
+        let point = IVec3::new(40, 12, -3);
+        let visits: crate::location::Visits = json5::from_str(
+            r#"{ planets: ["fixture:home"], regions: [["fixture:home", "fixture:desert"]],
+                 last_planet: "fixture:home" }"#,
+        )
+        .unwrap();
+        for (leaving, back) in [
+            (CheckAir::Bed, CheckAir::Bed),
+            (CheckAir::Start, CheckAir::Start),
+            (CheckAir::Leaving, CheckAir::Start),
+        ] {
+            let folder = temp_folder(&format!("players-mid-respawn-{leaving:?}"));
+            let id = PlayerId([7; 32]);
+            let mut before = app(Some(folder.clone()));
+            let player = join(&mut before, Some(id));
+            let mut entity = before.world_mut().entity_mut(player);
+            entity.insert((
+                Worn([("back".to_owned(), satchel.clone())].into()),
+                visits.clone(),
+                RespawnPoint(point),
+                PlaceOnGround,
+                leaving,
+            ));
+            let mut inventory = entity.get_mut::<Inventory>().unwrap();
+            inventory.add(content, ItemStack::new(stone, 12));
+            let carried = inventory.count(stone);
+            save_world(&mut before);
+            drop(before);
+
+            let saved = file::read(&folder, id).unwrap().unwrap();
+            assert_eq!(saved.format, file::PLAYER_FORMAT);
+            assert_eq!(saved.checking_air, Some(back));
+            let mut after = app(Some(folder));
+            let player = join(&mut after, Some(id));
+            let world = after.world();
+            assert_eq!(world.get::<CheckAir>(player), Some(&back));
+            assert_eq!(
+                world.get::<CheckingRespawnPoint>(player).is_some(),
+                back == CheckAir::Bed
+            );
+            assert_eq!(world.get::<Worn>(player).unwrap().0["back"], satchel);
+            assert_eq!(world.get::<crate::location::Visits>(player), Some(&visits));
+            assert_eq!(
+                world.get::<Inventory>(player).unwrap().count(stone),
+                carried
+            );
+        }
     }
 }

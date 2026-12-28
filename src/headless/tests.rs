@@ -53,6 +53,7 @@ mod stats;
 mod support;
 mod tool_parts;
 mod ui;
+mod worn;
 mod wrench;
 
 use super::SETTLE_TIMEOUT_FRAMES;

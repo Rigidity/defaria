@@ -234,6 +234,8 @@ pub enum GameSound {
     Blocked,
     /// A tool overheating in a player's hand.
     Overheat,
+    /// A player putting something on, or taking it off.
+    Wear,
 }
 
 fn full_volume() -> f32 {
@@ -3501,6 +3503,24 @@ pub struct PlayerDef {
     /// How falls hurt a survival player. Left out, they don't.
     #[serde(default)]
     pub fall: Option<FallDef>,
+    /// Where they can wear things, one in each, by what items' `wear.slots`
+    /// and saves call it. As tags' names, not qualified with the mod, so
+    /// other mods' items go in it too. One that no item goes in isn't shown.
+    #[serde(default)]
+    pub wears: BTreeMap<String, WearSlotDef>,
+}
+
+/// A place a player can wear something.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WearSlotDef {
+    /// What players are shown. Left out, what it's called, in title case.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Where it's shown among the others, the lowest first; those with the
+    /// same are in order of what they're called. Default 0.
+    #[serde(default)]
+    pub order: i32,
 }
 
 /// A player's `health`.
@@ -4081,6 +4101,9 @@ pub struct ItemDef {
     /// the player's stats.
     #[serde(default)]
     pub food: Option<FoodDef>,
+    /// It's worn: where, and what it does there.
+    #[serde(default)]
+    pub wear: Option<WearDef>,
     /// It's a tool: what kind, how much damage its hits do to the blocks
     /// that need that kind, its level and how it wears.
     #[serde(default)]
@@ -4112,6 +4135,35 @@ pub struct ItemDef {
     /// join in.
     #[serde(default)]
     pub tags: Vec<String>,
+}
+
+/// `wear` on an item: a player can put it on. Worn, it's out of what they
+/// carry, so it weighs nothing against what they can and isn't used up by
+/// crafting.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WearDef {
+    /// Where it goes, any one of these: each one of a player's `wears`.
+    pub slots: Vec<String>,
+    /// How it changes the rules of the player wearing it, added to those of
+    /// all else they wear.
+    #[serde(default)]
+    pub adds: WearAddsDef,
+    /// The light it gives off while it's worn: red, green and blue, 0 to 15
+    /// each. With others, and what's in the player's hand, the brightest of
+    /// each colour shows. Left out, none.
+    #[serde(default)]
+    pub light: Option<[u8; 3]>,
+}
+
+/// What something worn adds to the rules of the player wearing it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct WearAddsDef {
+    /// How much more they carry, on the scale of their `max_weight`. A
+    /// player can't take off what they couldn't carry everything without.
+    #[serde(default)]
+    pub max_weight: f32,
 }
 
 /// One of the parts a tool is put together from.

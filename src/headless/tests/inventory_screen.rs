@@ -80,7 +80,7 @@ fn entry_at(app: &mut App, source: ListSource, item: ItemState) -> Vec2 {
         .translation
 }
 
-fn catalog_at(app: &mut App, item: ItemState) -> Vec2 {
+pub(super) fn catalog_at(app: &mut App, item: ItemState) -> Vec2 {
     entry_at(app, ListSource::Catalog, item)
 }
 
@@ -156,7 +156,7 @@ pub(super) fn drag(button: &str, from: Vec2, to: Vec2) -> String {
 
 /// A game with the inventory open, the cursor locked first so closing
 /// it locks it again.
-fn open_inventory() -> App {
+pub(super) fn open_inventory() -> App {
     let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
     settle(&mut app);
     run_more(&mut app, "hold MouseLeft 1\nwait 1\nhold KeyE 1\nwait 3");
@@ -665,7 +665,7 @@ fn heading_texts(app: &mut App) -> Vec<String> {
 }
 
 /// Where the search box of the left half is, and of the right.
-fn search_boxes(app: &mut App) -> [Vec2; 2] {
+pub(super) fn search_boxes(app: &mut App) -> [Vec2; 2] {
     let mut boxes = app
         .world_mut()
         .query_filtered::<&UiGlobalTransform, With<SearchBox>>();
@@ -1350,6 +1350,10 @@ fn a_slot_and_a_throw_are_of_the_copy_picked() {
     let mut players = server.query_filtered::<(&mut Inventory, &mut Hotbar), With<Player>>();
     let (mut carried, mut bar) = players.single_mut(server).unwrap();
     *bar = Hotbar::default();
+    // Only them, so that they're among the rows that show.
+    for stack in carried.entries().to_vec() {
+        assert!(carried.remove(stack.item, stack.count));
+    }
     carried.add(fixture(), ItemStack::new(pickaxe, 2));
     let copies: Vec<u64> = (carried.entries().iter())
         .filter(|stack| stack.item == pickaxe)

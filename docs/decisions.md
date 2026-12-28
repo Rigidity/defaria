@@ -3,6 +3,44 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Gear changes the player's rules in one place (2026-12-27)
+
+**Context.** Playtesting asked for packs to carry more and for a light that
+leaves both hands free (#703, #439), and space suits, air and power will
+want to be worn too. The designer asked for one backpack at a time, apart
+from clothes and suits, which can be built up to do several things.
+
+**Decision.** A player's `wears` (in `players/`) names slots, and an item's
+`wear` says which it goes in and what it does there: what it adds to the
+rules, and light. The engine knows no slot by name, and one item can do
+everything any can. What's worn is kept apart from the inventory (`Worn`),
+so it weighs nothing against the limit it raises, no recipe uses it up and
+no hotbar slot has it. `worn::change` works a change out on copies, for the
+client to show and the server to do. `worn::max_weight` and `worn::light`
+are the only places that add up what gear does, on both sides.
+
+Nothing falls out of a pack that's taken off: it stays on until what's
+carried fits without it, and the player's told how much too much that is.
+Someone who carries too much some other way (a mod lowers a pack) keeps it
+all and takes in no more until they carry less, as with weight elsewhere. A
+gravestone keeps what was worn by its slot, so taking it back puts it on
+first and there's room for the rest.
+
+**What's wrong with it.** What gear does is `max_weight` and `light` alone;
+air, fluids, power, warmth and protection need fields of their own, and
+systems that use them up. Scripts can't see or change what's worn, and
+quests that ask a player to have something don't count what they have on.
+Other players see the light someone wears, but not the thing itself: there
+are no player models to put it on. The slot's names are all that says what
+goes in it.
+
+**What should replace it.** More of the player's rules in `adds`, a tank or a
+battery as parts of a worn item (as packed blocks keep theirs), and
+`player.worn` for scripts.
+
+**When to revisit.** With space suits and oxygen, or the first script that
+asks what a player has on.
+
 ## Discovery notices
 
 For the first playtest the server uses one set of crossing rules for all
@@ -580,16 +618,16 @@ reads them through one function, `Content::player_rules`. A tool that
 doesn't say how often it hits goes by the hand's `interval`.
 
 **What's wrong with it.** The rules are the planet's, the same for
-everyone on it: `player_rules` isn't asked about anyone in particular, so
-gear and bags have nowhere to come in. How a player moves but
+everyone on it, but for how much they carry, which what they wear adds to
+("Gear changes the player's rules in one place"). How a player moves but
 for the jump (`FEEL`) and creative's pace are still the engine's, and so is the "{player} died" of a
 death with no words of its own.
 
-**What should replace it.** `player_rules` taking the player's gear and
-giving their own rules, once gear is designed (#439).
+**What should replace it.** The rest of the rules asked for by player, as
+`worn::max_weight` is.
 
-**When to revisit.** With the first thing worn or carried that changes
-one of the numbers.
+**When to revisit.** With the first thing worn that changes another of the
+numbers.
 
 ## Blocks say who mines them, what falls on them and what they leave (2026-12-23)
 
@@ -4364,15 +4402,13 @@ limit, as made things always have). The scale's table is in "Weight" in
 
 **What's wrong with it.** The numbers (500, and each material's weight)
 are a first pass, picked so a few kinds of building block and the tools
-fit, not tuned against play. The limit is the planet's player's, and
-nothing raises it yet. An entity has at most one
-inventory, so an item holding items (a bag) has nowhere to keep them.
+fit, not tuned against play. The Ribbon Pack's 150 more is a first guess
+too.
 
-**What should replace it.** The limit as part of the player that gear
-and bags raise (with wearable gear, #361), and numbers tuned once there's
-a tier of content to play through.
+**What should replace it.** Numbers tuned once there's a tier of content to
+play through.
 
-**When to revisit.** With gear or bags, when playtests show carrying
+**When to revisit.** When playtests show carrying
 too much or too little, or when a mod's content needs a different scale.
 
 ## Fluid flows downhill by stacks, and bodies level as one (2026-11-29)

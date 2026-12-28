@@ -170,6 +170,7 @@ use super::{
     support,
     system::bake_system,
     theme::bake_theme,
+    wear::bake_wear,
 };
 use block::add_block;
 pub(super) use block::check_some_tool;
@@ -182,6 +183,7 @@ pub(super) use material::needed_tool;
 pub(super) use material::{check_amount, check_tool_kind, hex_color};
 use model::model;
 use parse::{Patches, is_patch, parse_file, read_patch};
+pub(super) use state::check_light;
 pub use texture::MAX_TILES;
 use texture::{Textures, image_path, template};
 
@@ -679,6 +681,11 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
                 content.players.insert(def.id.clone(), def.def.clone());
             }
             Err(error) => report(&def.file, Err(error)),
+        }
+    }
+    for def in &defs.items {
+        if let Some(wear) = &def.def.wear {
+            report(&def.file, bake_wear(&def.id, wear, &mut content));
         }
     }
     // A planet's kit, player and cracks load after it, so they're checked

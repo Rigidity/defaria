@@ -1,0 +1,9 @@
+// A light worn on the head. Dimmer than the lamps, and greener.
+{
+  name: "Lamp Cap",
+  texture: "mushroom",
+  hardness: 0.3,
+  weight: 0.5,
+  category: "tools",
+  wear: { slots: ["head"], light: [4, 9, 6] },
+}

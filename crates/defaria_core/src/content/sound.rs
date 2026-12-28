@@ -191,7 +191,8 @@ impl ItemSounds {
             | GameSound::Click
             | GameSound::Pickup
             | GameSound::Drop
-            | GameSound::Blocked => None,
+            | GameSound::Blocked
+            | GameSound::Wear => None,
         }
     }
 }

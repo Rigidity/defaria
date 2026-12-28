@@ -707,8 +707,8 @@ fn recipe_page(
     for given in &made {
         part(page, given, theme.title_font());
     }
-    let about = (made.iter().find_map(|given| given.icon))
-        .and_then(|item| content.item_state(item)?.description.clone());
+    let about =
+        (made.iter().find_map(|given| given.icon)).and_then(|item| content.item_about(item));
     if let Some(about) = about {
         page.spawn(dim_label(theme, about));
     }

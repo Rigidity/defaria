@@ -46,7 +46,7 @@ use crate::{fly_camera::EyeView, lighting::lit_color, voxel_material::BlockTiles
 use defaria_core::{
     content::{Content, ItemState},
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar, held, held_item, item_light},
+    hotbar::{ActiveSlot, Hotbar, held, held_item},
     inventory::Inventory,
     light::{ChunkLight, Light, SKY, SkyLight},
     mining::{Mining, wielded},
@@ -54,6 +54,7 @@ use defaria_core::{
     tool_heat::{ToolHeats, pace},
     use_action::HoldingUse,
     world::{ChunkCoord, ChunkMap},
+    worn::{self, Worn},
 };
 
 /// Where the hand rests and how it swings: every number of its look, in
@@ -625,6 +626,7 @@ fn light_the_hand(
             Option<&Inventory>,
             Option<&GameMode>,
             Option<&ToolHeats>,
+            Option<&Worn>,
         ),
         With<LocalPlayer>,
     >,
@@ -649,18 +651,19 @@ fn light_the_hand(
         .map_or(Light::new(15, [0; 3]), |light| light.at(local));
     // What it glows, and how much of its colour that is.
     let mut glow = None;
-    if let Some((hotbar, active, inventory, mode, heats)) = players.iter().next() {
+    if let Some((hotbar, active, inventory, mode, heats, worn)) = players.iter().next() {
         if let (Some(heats), Some(item)) = (heats, hotbar.item(*active)) {
             let heat = heats.of(item).heat;
             glow = (content.heat_look(item).and_then(|look| look.glow))
                 .map(|(color, strength)| (color, heat * heat * strength));
         }
-        let held = item_light(
+        let held = worn::light(
             &content,
             hotbar,
             *active,
             inventory,
             mode.copied().unwrap_or_default(),
+            worn,
         );
         for (channel, level) in held.into_iter().enumerate() {
             let channel = channel + SKY + 1;

@@ -50,7 +50,7 @@ use crate::{
 use defaria_core::{
     content::Content,
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar, item_light},
+    hotbar::{ActiveSlot, Hotbar},
     inventory::Inventory,
     light::{Crossing, LightTable, Lit, SkyLight},
     player::{EYE_HEIGHT, LocalPlayer, Player, SIZE},
@@ -58,6 +58,7 @@ use defaria_core::{
     replication::HandLight,
     streaming::StreamingSettings,
     world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
+    worn::{self, Worn},
 };
 
 pub struct DynamicLightPlugin;
@@ -101,10 +102,11 @@ pub struct HeldLight;
 #[reflect(Component)]
 pub struct HeldItemLight;
 
-/// The light the local player's hand gives off: its item's `light`,
-/// or that of the item's block, if it has any of the item (or plays in creative, where
-/// there's always more), as a [`HeldItemLight`] at the eyes. Changed, or
-/// taken away, as the item in hand does.
+/// The light the local player gives off, by what's in their hand (its item's
+/// `light`, or that of the item's block, if they have any of it, or play in
+/// creative, where there's always more) and what they wear ([`worn::light`]),
+/// as one [`HeldItemLight`] at the eyes. Changed, or taken away, as those
+/// do.
 fn light_the_held_item(
     mut commands: Commands,
     content: Res<Content>,
@@ -116,6 +118,7 @@ fn light_the_held_item(
                 &ActiveSlot,
                 Option<&Inventory>,
                 Option<&GameMode>,
+                Option<&Worn>,
             ),
             With<LocalPlayer>,
         >,
@@ -123,9 +126,9 @@ fn light_the_held_item(
     mut lights: Query<(Entity, &mut DynamicLight), With<HeldItemLight>>,
 ) {
     let levels = player.as_ref().and_then(|player| {
-        let (_, hotbar, active, inventory, mode) = **player;
+        let (_, hotbar, active, inventory, mode, worn) = **player;
         let mode = mode.copied().unwrap_or_default();
-        let light = item_light(&content, hotbar, *active, inventory, mode);
+        let light = worn::light(&content, hotbar, *active, inventory, mode, worn);
         (light != [0; 3]).then(|| Vec3::from_array(light.map(f32::from)))
     });
     let mut current = lights.iter_mut();
