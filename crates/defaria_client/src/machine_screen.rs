@@ -1012,15 +1012,19 @@ pub fn shift(keys: &ButtonInput<KeyCode>) -> bool {
     keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
 }
 
-/// A machine or another player may replace a stack between pressing
-/// the button and starting a drag. Clicks and drags use what was pressed.
+/// A grid can reorder its slots, and a machine or another player can
+/// replace a stack. Keep the slot and its contents together from the press.
 #[derive(Resource, Default)]
-pub(crate) struct PressedMachineSlots([Option<(Entity, IVec3, ItemStack)>; 3]);
+pub(crate) struct PressedMachineSlots([Option<(Entity, IVec3, MachineSlot, ItemStack)>; 3]);
 
 impl PressedMachineSlots {
-    pub(crate) fn get(&self, entity: Entity, button: PointerButton) -> Option<(IVec3, &ItemStack)> {
-        let (pressed, pos, stack) = self.0[button as usize].as_ref()?;
-        (*pressed == entity).then_some((*pos, stack))
+    pub(crate) fn get(
+        &self,
+        entity: Entity,
+        button: PointerButton,
+    ) -> Option<(IVec3, MachineSlot, &ItemStack)> {
+        let (pressed, pos, slot, stack) = self.0[button as usize].as_ref()?;
+        (*pressed == entity).then_some((*pos, *slot, stack))
     }
 }
 
@@ -1037,7 +1041,7 @@ fn press_machine_slot(
     pressed.0[press.button as usize] = screen.and_then(|screen| {
         let held = machines.get(screen.machine).ok()?;
         let stack = held.0.get(slot.group)?.slots.get(slot.index)?.as_ref()?;
-        Some((press.entity, screen.pos, stack.clone()))
+        Some((press.entity, screen.pos, *slot, stack.clone()))
     });
 }
 
@@ -1046,17 +1050,18 @@ fn click_machine_slot(
     click: On<PointerClick>,
     keys: Res<ButtonInput<KeyCode>>,
     travel: Res<PointerTravel>,
-    slots: Query<&MachineSlot>,
+    slots: Query<(), With<MachineSlot>>,
     pressed: Res<PressedMachineSlots>,
     mut to_server: MessageWriter<ToServer>,
 ) {
-    let Ok(&MachineSlot { group, index }) = slots.get(click.entity) else {
-        return;
-    };
-    if click.button == PointerButton::Middle || !travel.is_click(click.button) {
+    if click.button == PointerButton::Middle
+        || !travel.is_click(click.button)
+        || !slots.contains(click.entity)
+    {
         return;
     }
-    let Some((_, stack)) = pressed.get(click.entity, click.button) else {
+    let Some((_, MachineSlot { group, index }, stack)) = pressed.get(click.entity, click.button)
+    else {
         return;
     };
     let count = amount(stack.count, click.button, shift(&keys));
