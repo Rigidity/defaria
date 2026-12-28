@@ -421,16 +421,23 @@ fn base_metal_names_follow_the_material_through_crafting() {
             (ingot, 3),
             (content.default_item("defaria:stick").unwrap(), 1),
         ]);
-        for (product, noun) in [
-            (format!("wire[metal={id}]"), "Wire"),
-            (format!("pipe[metal={id}]"), "Pipe"),
+        // The pickaxe's head is made first.
+        for (product, noun, how) in [
+            (format!("wire[metal={id}]"), "Wire", Craftable::Now),
+            (format!("pipe[metal={id}]"), "Pipe", Craftable::Now),
             (
-                format!("metal_pickaxe[metal={id},wood=defaria:oak]"),
+                format!("metal_pickaxe_head[metal={id}]"),
+                "Pickaxe Head",
+                Craftable::Now,
+            ),
+            (
+                format!("pickaxe[head={id},wood=defaria:oak]"),
                 "Pickaxe",
+                Craftable::WithIntermediates,
             ),
         ] {
             let recipe = recipe(&content, &format!("defaria:{product}"));
-            assert_eq!(craftable(&content, &carried, recipe), Craftable::Now);
+            assert_eq!(craftable(&content, &carried, recipe), how, "{product}");
             let (made, _) = recipe.sure_outputs().next().unwrap();
             assert_eq!(name(made), &format!("{metal} {noun}"));
         }
