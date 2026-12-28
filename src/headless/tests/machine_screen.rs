@@ -1133,10 +1133,7 @@ fn drag_output_directly_to_fuel() {
     use super::inventory_screen::drag;
     use defaria_core::player::Player;
     let mut app = game();
-    run_more(
-        &mut app,
-        "fill 64 70 89 64 70 89 forge\nwait 3\nput 64 70 89 output 5 log\nwait 2",
-    );
+    run_more(&mut app, "fill 64 70 89 64 70 89 forge\nwait 3");
     let world = crate::headless::server(&mut app);
     *world
         .query_filtered::<&mut Inventory, With<Player>>()
@@ -1149,6 +1146,18 @@ fn drag_output_directly_to_fuel() {
         .unwrap();
     let [input, fuel, output] =
         ["input", "fuel", "output"].map(|name| machine.slot_group(name).unwrap());
+    // The output appears after the press but before the first movement.
+    // It must stay put until the next drag.
+    let out = slot_at(&mut app, output, 0);
+    let burn = slot_at(&mut app, fuel, 0);
+    run_more(
+        &mut app,
+        &drag("MouseLeft", out, burn).replace(
+            "press MouseLeft",
+            "press MouseLeft\nwait 1\nput 64 70 89 output 5 log\nwait 4",
+        ),
+    );
+    let content = app.world().resource::<Content>();
     // Stale source, stale screen, and out-of-range indices.
     use defaria_client::net::ToServer;
     use defaria_core::net::{ClientMessage, Transfer};
@@ -1170,7 +1179,7 @@ fn drag_output_directly_to_fuel() {
             })));
     }
     run_more(&mut app, "wait 3");
-    let [into, burn, out] = [input, fuel, output].map(|group| slot_at(&mut app, group, 0));
+    let into = slot_at(&mut app, input, 0);
     for (button, from, to, expected) in [
         ("MouseLeft", out, into, [0, 0, 5]),
         ("MouseRight", out, burn, [0, 3, 2]),

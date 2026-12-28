@@ -43,7 +43,9 @@ use super::list::{EntryClicks, ItemList, ListEntry, ListSource, Owner, PressedEn
 use crate::{
     hotbar_ui::{HotbarInput, HotbarSlot},
     input::actions::{Actions, TypedKeys},
-    machine_screen::{MachinePanel, MachineScreen, MachineSlot, send_to_machine},
+    machine_screen::{
+        MachinePanel, MachineScreen, MachineSlot, PressedMachineSlots, send_to_machine,
+    },
     net::ToServer,
     ui::{ItemIcon, PointerTravel, UiPointer, UiTheme, typing},
 };
@@ -54,7 +56,6 @@ use defaria_core::{
         Inventory, ItemStack,
         transfer::{catalog_stack, half},
     },
-    machine::Slots,
     net::{Bind, ClientMessage, Transfer},
     player::LocalPlayer,
     settings::{Action, Binding},
@@ -187,7 +188,7 @@ fn start_drag(
     slots: Query<&HotbarSlot>,
     machine_slots: Query<&MachineSlot>,
     screen: Option<Single<&MachineScreen>>,
-    machines: Query<&Slots>,
+    machine_press: Option<Res<PressedMachineSlots>>,
     mut dragging: ResMut<Dragging>,
 ) {
     if drag.button == PointerButton::Middle
@@ -207,14 +208,11 @@ fn start_drag(
     {
         Source::Hotbar(index)
     } else if let Ok(&slot) = machine_slots.get(drag.entity)
-        && let Some(screen) = screen
-        && let Ok(held) = machines.get(screen.machine)
-        && let Some(Some(stack)) = held
-            .0
-            .get(slot.group)
-            .and_then(|group| group.slots.get(slot.index))
+        && let Some((pos, stack)) = machine_press
+            .as_deref()
+            .and_then(|p| p.get(drag.entity, drag.button))
     {
-        Source::Machine(screen.pos, slot, stack.clone())
+        Source::Machine(pos, slot, stack.clone())
     } else {
         return;
     };
