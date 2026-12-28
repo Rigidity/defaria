@@ -52,7 +52,8 @@ comments for you to keep or delete in the JSON5 tab. That tab saves
 your exact text, including changes to just comments or spacing.
 
 When another editor changes a file, an unedited copy reloads automatically.
-For unsaved edits, follow the link in Problems. **Reload from disk** takes
+For unsaved edits, follow the link in Problems. Balance can combine
+number changes as described below. For whole-file conflicts, **Reload from disk** takes
 the outside version. **Keep and save** replaces it with yours. A deleted
 file can be recreated or its edits discarded. Save all skips conflicts
 and saves the other files. Undo after Revert restores even incomplete JSON5.
@@ -93,10 +94,17 @@ in a dev build, saving restarts its world with the new numbers.
 
 Files changed by another program show their new numbers within a couple of
 seconds. If the number being typed over changes, what's typed waits until
-you choose **Use mine** or **Drop mine**, and a file with unsaved
-changes asks as it does on its page, with what differs: one version of the
-file is kept whole, so note any numbers you want from the other. Rows keep their places while numbers
-change; **Sort again** puts them back in order.
+you choose **Use mine** or **Drop mine**. Rows keep their places while
+numbers change. **Sort again** puts them back in order.
+
+If you already changed a number in Balance, the editor compares your
+edits and the file on disk with the last version it loaded or saved.
+Changes to different numbers appear together, still unsaved here. If
+you both changed the same number to different values, choose **Use mine**
+or **Use disk** for that number. Neither choice writes the file. Press
+⌘S when you're ready. If the edits can't safely be combined, for example
+because a recipe ingredient moved or both copies have new comments, the
+editor still asks which whole file to keep.
 
 What it doesn't do:
 

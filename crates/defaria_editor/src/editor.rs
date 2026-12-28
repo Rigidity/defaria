@@ -2,6 +2,8 @@
 //! files open in it, their undo histories, and saving. The UI and headless
 //! scripts both work through these methods.
 
+mod reconcile;
+
 use std::{collections::BTreeMap, fs};
 
 use bevy::prelude::Resource;
@@ -54,6 +56,9 @@ pub struct Document {
     /// What it holds, or why it doesn't read.
     pub value: Result<Json, String>,
     current: Snapshot,
+    /// The balance table has edits in this file since the last save.
+    balance_edit: bool,
+    number_conflicts: Vec<reconcile::NumberConflict>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     last_edit: Option<f64>,
@@ -129,6 +134,8 @@ impl Document {
                 pending: vec![],
             },
             disk_text: text,
+            balance_edit: false,
+            number_conflicts: vec![],
             undo: Vec::new(),
             redo: Vec::new(),
             last_edit: None,
@@ -532,6 +539,7 @@ impl Editor {
         })
         .map_err(EditError::Refused)?;
         let after = doc.text();
+        doc.balance_edit |= before != after;
         self.generation += 1;
         Ok((before, after))
     }
@@ -566,6 +574,7 @@ impl Editor {
             back(doc);
             return false;
         }
+        doc.balance_edit = true;
         self.generation += 1;
         true
     }
@@ -675,6 +684,17 @@ impl Editor {
             Err(error) => return Err(format!("{file}: {error}")),
         };
         if disk.as_deref() == Some(baseline) {
+            if let Some(doc) = self.docs.get_mut(file) {
+                doc.number_conflicts.retain(|c| {
+                    !doc.value
+                        .as_ref()
+                        .is_ok_and(|v| v.at(&c.path) == c.disk.as_ref())
+                });
+                if !doc.number_conflicts.is_empty() {
+                    self.conflicts.insert(file.clone(), disk);
+                    return Err(format!("{file} has numbers to resolve before saving."));
+                }
+            }
             self.conflicts.remove(file);
             if keep {
                 return Err(format!(
@@ -698,7 +718,7 @@ impl Editor {
         if self
             .conflicts
             .get(file)
-            .is_none_or(|old| old.is_some() != disk.is_some())
+            .is_none_or(|old| old.is_some() != disk.is_some() || old.as_deref() == Some(baseline))
         {
             self.conflicts.insert(file.clone(), disk);
         }
@@ -740,6 +760,8 @@ impl Editor {
         } else {
             let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
             if let Some(doc) = self.docs.get_mut(file) {
+                doc.number_conflicts.clear();
+                doc.balance_edit = false;
                 doc.disk_text = text;
                 doc.revert();
             } else if let Some(script) = self.scripts.get_mut(file) {
@@ -761,6 +783,12 @@ impl Editor {
     fn save_checked(&mut self, file: &FileRef, keep: bool) -> Result<(), String> {
         if !self.is_dirty(file) {
             return Ok(());
+        }
+        if !keep && self.reconcile_numbers(file) {
+            self.generation += 1;
+            if !self.is_dirty(file) {
+                return Ok(());
+            }
         }
         let bytes = if let Some(script) = self.scripts.get(file) {
             script.text.as_bytes().to_vec()
@@ -793,6 +821,8 @@ impl Editor {
         } else if let Some(doc) = self.docs.get_mut(file) {
             doc.last_edit = None;
             doc.disk_text.clone_from(&doc.current.source);
+            doc.balance_edit = false;
+            doc.number_conflicts.clear();
         }
         self.conflicts.remove(file);
         if recreate {
@@ -1250,6 +1280,7 @@ impl Editor {
         let dirty = self.dirty_files();
         self.conflicts.retain(|file, _| dirty.contains(file));
         for file in dirty {
+            changed |= self.reconcile_numbers(&file);
             let _ = self.check_disk(&file, false);
         }
         let project = &self.project;
