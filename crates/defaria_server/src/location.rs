@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 pub struct LocationPlugin;
 impl Plugin for LocationPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, locate);
+        app.add_systems(Last, locate.after(crate::server::SendSystems));
     }
 }
 
@@ -120,7 +120,7 @@ fn locate(
         let first_region =
             biome.is_some_and(|b| visits.regions.insert((planet.id.clone(), b.id.clone())));
         let first = first_planet || first_region;
-        if initial && (crossing.respawning || (!entering && !first)) {
+        if initial && !first && (crossing.respawning || !entering) {
             continue;
         }
         let title = match biome {
@@ -156,9 +156,8 @@ mod tests {
     fn each_connection_discovers_for_itself() {
         use bevy::{math::DVec3, time::TimeUpdateStrategy};
         use defaria_core::{content::fixture, net::link};
-        let mut content = fixture().clone();
-        content.set_planet("fixture:varied").unwrap();
-        let mut app = crate::testing::world_app(content)
+        let mut app = crate::testing::world_app(fixture().clone())
+            .resource(defaria_core::save::NewWorldPlanet("fixture:varied".into()))
             .plugins(LocationPlugin)
             .resource(TimeUpdateStrategy::ManualDuration(
                 std::time::Duration::from_millis(100),

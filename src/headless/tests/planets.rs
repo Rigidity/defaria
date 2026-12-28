@@ -1083,11 +1083,19 @@ fn discovery_is_once_across_planets_and_rejoining() {
             .next()
             .is_some()
     );
-    go(&mut app, HOME);
-    assert_eq!(discoveries(&mut app), 2);
+
     finish_saving(&mut app);
     drop(app);
     let mut app = game(&folder);
+    assert_eq!(discoveries(&mut app), 0);
+    assert!(
+        app.world_mut()
+            .query::<&defaria_client::arrival::Region>()
+            .iter(app.world())
+            .next()
+            .is_some()
+    );
+    go(&mut app, HOME);
     assert_eq!(discoveries(&mut app), 0);
     finish_saving(&mut app);
 }
