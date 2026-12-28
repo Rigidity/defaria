@@ -157,8 +157,8 @@ fn jobs_run_in_order() {
     assert_eq!(inventory.count(items.log), 2);
 }
 
-/// No roll before delivery, even if the player leaves room for just the
-/// smallest output. Both the range and the bonus are for the same item.
+/// No roll before delivery, even with room for everything but the bonus.
+/// Both the range and the bonus are for the same item.
 #[test]
 fn random_crafts_roll_once_per_finished_unit() {
     let content = defaria_core::testing::test_content(&[(
@@ -179,7 +179,7 @@ fn random_crafts_roll_once_per_finished_unit() {
     let id = view.id;
     let mut rng = 3;
     let mut made = Vec::new();
-    inventory.max_weight = Some(ItemStack::new(glass, 2).weight(&content));
+    inventory.max_weight = Some(ItemStack::new(glass, 3).weight(&content));
     for _ in 0..10 {
         assert!(!queue.tick(&content, &mut inventory, &mut made, &mut rng));
     }
@@ -189,7 +189,8 @@ fn random_crafts_roll_once_per_finished_unit() {
     assert_eq!(queue.refund(), [(stone, 5)]);
     assert!(queue.cancel(&content, &mut inventory, id, false));
     assert_eq!(inventory.count(stone), 1);
-    inventory.max_weight = None;
+    inventory.max_weight =
+        Some(inventory.weight(&content) + ItemStack::new(glass, 4).weight(&content));
     let mut expected_rng = rng;
     let expected = content
         .recipe("test:split")

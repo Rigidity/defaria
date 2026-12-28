@@ -1096,6 +1096,9 @@ fn fill_queue(
         item_slot.set_if_neq(ItemSlot {
             item: Some(view.item),
             count: view.count,
+            // A chance-only item has no guaranteed copies. Show its zero
+            // so it can't be mistaken for a single guaranteed item.
+            dimmed: view.count == 0 && view.max_count > 0,
             ..default()
         });
         let text = describe_job(&content, view, first == Some(view.id));
@@ -1726,6 +1729,33 @@ mod tests {
             blocked,
             repair: false,
         }
+    }
+
+    #[test]
+    fn a_chance_only_output_shows_zero_on_both_rows() {
+        use crate::ui::slot::{SlotBadge, SlotPlugin};
+
+        let stone = fixture().default_item("fixture:stone").unwrap();
+        let mut job = view(0, stone, false);
+        job.count = 0;
+        job.max_count = 2;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, SlotPlugin))
+            .insert_resource(fixture().clone())
+            .init_resource::<UiTheme>()
+            .insert_resource(CraftQueue(vec![job]))
+            .add_systems(Update, (show_queue, fill_queue).chain());
+        app.world_mut().spawn(QueueRow);
+        app.world_mut().spawn((QueueRow, Pickable::IGNORE));
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let mut badges = world.query_filtered::<&Children, With<SlotBadge>>();
+        let counts: Vec<_> = badges
+            .iter(world)
+            .map(|children| world.get::<Text>(children[0]).unwrap().0.as_str())
+            .collect();
+        assert_eq!(counts, ["0", "0"]);
     }
 
     /// The screen's queue row shows each job; the hotbar's copy (not to be
