@@ -5,7 +5,8 @@
   laid_item: true,
   item: false,
   hardness: 0.1,
+  weight: 0.01,
   fluid_room: 1,
   support: { solid: true },
-  sounds: { place: "drop", break: "pickup" },
+  sounds: { all: "drop", break: "pickup" },
 }

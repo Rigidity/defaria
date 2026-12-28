@@ -1932,8 +1932,10 @@ block for every item, other mods' too.
   // Putting an item down is what places it.
   item: false,
   hardness: 0.1,
+  weight: 0.01,               // the item weighs its own besides
   fluid_room: 1,
   support: { solid: true },
+  sounds: { all: "drop", break: "pickup" },
 }
 ```
 

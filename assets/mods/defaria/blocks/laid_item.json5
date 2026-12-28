@@ -9,8 +9,12 @@
   item: false,
   // Taken up by hand in one hit, as a loose stick is.
   hardness: 0.1,
+  // Next to nothing: the item weighs what it weighs.
+  weight: 0.01,
+  // Next to nothing: the item weighs what it weighs.
+  weight: 0.01,
   // It takes up no room: water fills its cell as it would air.
   fluid_room: 1,
   support: { solid: true },
-  sounds: { place: "drop", break: "pickup" },
+  sounds: { all: "drop", break: "pickup" },
 }

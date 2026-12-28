@@ -2532,7 +2532,7 @@ mod tests {
         let hand = ids(
             "leaves tuft dead_bush loose_stone loose_stick fern bluebell daisy tulip mushroom sapling glass \
              stained_glass thatch torch bedroll lamp red_lamp green_lamp blue_lamp powered_lamp \
-             wick_tip velvet_moss wick_lantern light_tile",
+             wick_tip velvet_moss wick_lantern light_tile laid_item",
         );
         let mut seen = 0;
         for block in &content.blocks {
