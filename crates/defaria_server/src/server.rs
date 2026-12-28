@@ -47,7 +47,7 @@ use defaria_core::{
     replication::{Kind, Replicated},
     streaming::{Reach, StreamingSettings, StreamingStatus},
     use_action::{HoldingUse, Use, UseAction, UseStep},
-    world::{Chunk, ChunkCoord, ChunkMap, DamageChanged, Voxels},
+    world::{Chunk, ChunkCoord, ChunkMap, DamageChanged, FlowRedraws, Voxels},
     worn::Worn,
 };
 
@@ -770,6 +770,7 @@ fn open_machine_screens(
 /// gets its world, just slower. Changes to chunks it has always go.
 fn send_chunks(
     settings: Res<StreamingSettings>,
+    redraws: Option<Res<FlowRedraws>>,
     streamed: Res<crate::streaming::Chunks>,
     map: Res<ChunkMap>,
     chunks: Query<(&Chunk, &ChunkLight)>,
@@ -915,16 +916,19 @@ fn send_chunks(
             if !connection.sent.contains(&coord.0) || fresh.contains(&coord.0) {
                 continue;
             }
-            if chunk.is_changed() {
+            // A relit border must reach both sides together. The light
+            // already triggers a remesh, so include any pending change
+            // to which voxels block it, without speeding up clear water.
+            if chunk.is_changed() || redraws.as_ref().is_some_and(|r| r.opaque.contains(coord)) {
                 send(
                     connection,
                     ServerMessage::ChunkChanged {
                         coord: *coord,
-                        chunk: (*chunk).clone(),
+                        chunk: chunk.for_client(),
+                        light: light.is_changed().then(|| (*light).clone()),
                     },
                 );
-            }
-            if light.is_changed() {
+            } else {
                 send(
                     connection,
                     ServerMessage::LightChanged {
@@ -2057,6 +2061,44 @@ mod tests {
             unreachable!();
         };
         assert_eq!(chunk.at(local), block("stone"));
+    }
+
+    /// A relit border is sampled on both sides. While one chunk waits
+    /// for flow, the wall next door still needs that light this frame.
+    #[test]
+    fn a_pending_flow_redraw_does_not_delay_border_light() {
+        use defaria_core::world::VoxelFluid;
+
+        let (mut app, mut client, _) = server();
+        app.init_resource::<FlowRedraws>();
+        let (wall_chunk, _) = ChunkCoord::split(START_POSITION.floor().as_ivec3());
+        let wall = wall_chunk.origin() + IVec3::new(0, 11, 8);
+        let (next, face) = ChunkCoord::split(wall - IVec3::X);
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                voxels.set(wall, block("stone"));
+            })
+            .unwrap();
+        app.update();
+        client.receive();
+
+        // Only the lamp's chunk is edited. Water in the next chunk
+        // shouldn't require resending its geometry with the light.
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                voxels.flow_fluid(wall - IVec3::X * 8, Some(VoxelFluid::full(block("water"))));
+                voxels.set(wall + IVec3::new(2, 2, 0), block("red_lamp"));
+            })
+            .unwrap();
+        app.update();
+        assert!(app.world().resource::<FlowRedraws>().chunks.contains(&next));
+        let sent = client.receive();
+        assert!(sent.iter().any(|message| matches!(message,
+            ServerMessage::ChunkChanged { coord, light: Some(_), .. } if *coord == wall_chunk
+        )));
+        assert!(sent.iter().any(|message| matches!(message,
+            ServerMessage::LightChanged { coord, light } if *coord == next && light.at(face).block()[0] > 0
+        )));
     }
 
     /// A block's damage reaches the clients that have its chunk without

@@ -240,9 +240,16 @@ fn receive(
                 touched.insert(coord.0);
                 received.write(ChunkReceived(coord.0));
             }
-            ServerMessage::ChunkChanged { coord, chunk } => {
+            ServerMessage::ChunkChanged {
+                coord,
+                chunk,
+                light,
+            } => {
                 if let Some(entity) = map.get(coord) {
                     commands.entity(entity).insert(chunk);
+                    if let Some(light) = light {
+                        commands.entity(entity).insert(light);
+                    }
                     received.write(ChunkReceived(coord.0));
                 }
             }
