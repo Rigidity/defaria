@@ -1,5 +1,5 @@
 # The blocks and items with art of their own that a player meets first: each
-# wood's sapling and planks, each ore, the machines that burn and smelt, lamps
+# wood's sapling, planks, each ore, the machines that burn and smelt, lamps
 # and light tiles, and the bedroll each way round.
 # Run: cargo headless scenarios/base-textures.txt
 camera 22 111 16 180 -28
