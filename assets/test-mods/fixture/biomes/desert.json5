@@ -1,6 +1,7 @@
 // Hot and dry: deep sand, flat and low, never rugged, with more
 // plateaus: mesas.
 {
+  discovery_id: "dunes",
   name: "Desert",
   climate: { warmth: [0.3, 1], damp: [-1, 0] },
   ground: {

@@ -2560,6 +2560,10 @@ pub struct ClimateNoiseDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct BiomeDef {
+    /// Stable key for saved visits, qualified like an id. Defaults to this
+    /// biome's id. Keep the old key when moving a historical definition.
+    #[serde(default)]
+    pub discovery_id: Option<String>,
     /// The name shown on arrival and beside coordinates. Defaults to the title of the id.
     #[serde(default)]
     pub name: Option<String>,

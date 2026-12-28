@@ -1,5 +1,7 @@
 // Ancient Valleys. Dry brush and red flowers between fossil trunks.
 {
+  name: "Ancient Valleys",
+  discovery_id: "ancient_valleys",
   climate: { humidity: [-1, -0.32] },
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "ochre" } },

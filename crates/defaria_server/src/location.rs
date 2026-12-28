@@ -118,7 +118,7 @@ fn locate(
         let first_planet = visits.planets.insert(planet.id.clone());
         visits.last_planet = Some(planet.id.clone());
         let first_region =
-            biome.is_some_and(|b| visits.regions.insert((planet.id.clone(), b.id.clone())));
+            biome.is_some_and(|b| visits.regions.insert((planet.id.clone(), b.discovery_id.clone())));
         let first = first_planet || first_region;
         if initial && !first && (crossing.respawning || !entering) {
             continue;
@@ -180,7 +180,7 @@ mod tests {
                     .unwrap()
                     .list
                 {
-                    visits.regions.insert((id.clone(), b.id.clone()));
+                    visits.regions.insert((id.clone(), b.discovery_id.clone()));
                 }
             }
             app.world_mut().spawn((
