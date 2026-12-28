@@ -343,20 +343,30 @@ fn a_panel_makes_less_in_rain_and_at_night_and_says_why() {
 #[test]
 fn cooling_and_solar_readouts_follow_the_player_between_planets() {
     let mut app = game();
-    let build = "time set noon\n\
-                 fill 39 119 39 41 121 40 stone\n\
+    let build = "fill 39 119 39 41 121 40 stone\n\
                  fill 40 120 40 40 120 40 electric_furnace\n\
                  fill 40 120 39 40 120 39 air\n\
                  fill 45 120 40 45 120 40 solar_panel\nwait 10";
-    let check = |app: &mut App, percent, solar: &str| {
+    let check = |app: &mut App, percent, raining| {
         run_more(app, "camera 40.5 120.5 44.5 0 0\nsettle");
+        let rain = app
+            .world()
+            .resource::<defaria_client::weather::Clouds>()
+            .heard;
+        assert_eq!(rain, if raining { 1.0 } else { 0.0 });
+        let solar = if raining { "Raining: 60%" } else { "" };
         assert_eq!(speed(app), too_hot(percent));
         assert_eq!(looked_at(app), too_hot(percent).1);
         run_more(app, "camera 45.5 120.5 44.5 0 0");
         assert_eq!(looked_at(app), solar);
     };
-    run_more(&mut app, &format!("weather rain 1 600\n{build}"));
-    check(&mut app, 50, "Raining: 60%");
+    // The planets share a clock. Setting noon again on the other one
+    // would skip a day and end the storm at home.
+    run_more(
+        &mut app,
+        &format!("time set noon\nweather rain 1 600\n{build}"),
+    );
+    check(&mut app, 50, true);
 
     run_more(
         &mut app,
@@ -366,12 +376,12 @@ fn cooling_and_solar_readouts_follow_the_player_between_planets() {
         &mut app,
         &format!("{build}\nfill 40 121 40 40 121 40 air\nwait 3"),
     );
-    check(&mut app, 75, "");
+    check(&mut app, 75, false);
 
     run_more(&mut app, "command planet defaria:home\nwait 5");
-    check(&mut app, 50, "Raining: 60%");
+    check(&mut app, 50, true);
     run_more(&mut app, "weather clear\nwait 10");
-    check(&mut app, 50, "");
+    check(&mut app, 50, false);
 }
 
 /// Three electric furnaces with independent wires, and a fuel furnace.
