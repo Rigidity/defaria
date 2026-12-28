@@ -1,0 +1,10 @@
+// Oil empties the bar. Healing is allowed again on the tenth dry tick.
+{
+  name: "Oil: healing paused",
+  color: "#e6ad66",
+  order: 3,
+  max: 10,
+  rate: 1,
+  hide_when_full: true,
+  heals: { above: 9, cost: 0 },
+}

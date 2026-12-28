@@ -133,20 +133,24 @@ pub struct Damage {
 /// taken as the stats next tick.
 #[derive(Component, Reflect, Debug, Clone, Default, PartialEq)]
 #[reflect(Component)]
-pub struct HazardChanges(pub Vec<(String, f32)>);
+pub struct HazardChanges {
+    pub amounts: Vec<(String, f32)>,
+    /// Stats held at zero this frame, even between stat ticks.
+    pub empties: Vec<String>,
+}
 
 impl HazardChanges {
     /// Adds `amount` to stat `id`'s.
     pub fn add(&mut self, id: &str, amount: f32) {
-        match self.0.iter_mut().find(|(there, _)| there == id) {
+        match self.amounts.iter_mut().find(|(there, _)| there == id) {
             Some((_, there)) => *there += amount,
-            None => self.0.push((id.to_string(), amount)),
+            None => self.amounts.push((id.to_string(), amount)),
         }
     }
 
     /// Stat `id`'s, and none left.
     fn take(&mut self, id: &str) -> f32 {
-        (self.0.iter_mut())
+        (self.amounts.iter_mut())
             .find(|(there, _)| there == id)
             .map_or(0.0, |(_, amount)| std::mem::take(amount))
     }
@@ -268,10 +272,25 @@ fn tick_stats(
         *since -= STAT_TICK;
         ticks += 1;
     }
-    if ticks == 0 || content.stats.is_empty() {
+    if content.stats.is_empty() {
         return;
     }
     for (entity, mut stats, exertion, mut hazards, mode) in &mut players {
+        let emptied = hazards
+            .as_mut()
+            .map(|h| std::mem::take(&mut h.empties))
+            .unwrap_or_default();
+        if ticks == 0 {
+            for id in emptied {
+                if let Some(stat) = stats.bypass_change_detection().get_mut(&id)
+                    && stat.value != 0.0
+                {
+                    stat.value = 0.0;
+                    stats.set_changed();
+                }
+            }
+            continue;
+        }
         let exertion = exertion
             .map(|mut exertion| exertion.take())
             .unwrap_or_default();
@@ -296,7 +315,11 @@ fn tick_stats(
                     .as_mut()
                     .map_or(0.0, |hazards| hazards.take(&kind.id));
             for _ in 0..ticks {
-                stat.change(kind.rate * STAT_TICK + std::mem::take(&mut owed));
+                if emptied.contains(&kind.id) {
+                    stat.value = 0.0;
+                } else {
+                    stat.change(kind.rate * STAT_TICK + std::mem::take(&mut owed));
+                }
                 if stat.value <= 0.0 {
                     empty_ticks += 1;
                 }

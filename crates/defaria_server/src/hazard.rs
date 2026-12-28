@@ -205,7 +205,7 @@ fn apply_hazards(
             continue;
         }
         let mut rates = HazardChanges::default();
-        let mut add = |id: &str, rate: f32| rates.add(id, rate * seconds);
+
         let now = time.elapsed_secs_f64();
         let mut new_hits = ContactHits::default();
         let hits = match hits {
@@ -214,6 +214,9 @@ fn apply_hazards(
         };
         hits.0.retain(|(_, until)| *until > now);
         for (kind, contact) in contacts(&content, &shapes, &fluids, body.aabb()) {
+            if let Some(id) = &contact.empties {
+                rates.empties.push(id.clone());
+            }
             if contact.damage > 0.0 && !hits.0.iter().any(|(k, _)| *k == kind) {
                 hits.0.push((kind, now + f64::from(HAZARD_TICK)));
                 damage.write(Damage {
@@ -226,16 +229,13 @@ fn apply_hazards(
                 continue;
             }
             for (id, rate) in &contact.stats {
-                add(id, *rate);
+                rates.add(id, *rate * seconds);
             }
         }
         if !new_hits.0.is_empty() {
             commands.entity(entity).insert(new_hits);
         }
-        if ticks == 0 {
-            continue;
-        }
-        if !atmosphere.is_empty() {
+        if ticks > 0 && !atmosphere.is_empty() {
             let eyes = body.position + DVec3::Y * player.eye_height;
             let around = Surroundings {
                 feet: body.position.y,
@@ -246,18 +246,19 @@ fn apply_hazards(
             };
             for effect in atmosphere {
                 if effect.when.holds(&around) {
-                    add(&effect.stat, effect.rate);
+                    rates.add(&effect.stat, effect.rate * seconds);
                 }
             }
         }
         // `stats` changes the stats by them, with their own rates, so one
         // a hazard drains reaches none (and hurts) whatever its own rate.
-        if rates.0.is_empty() {
+        if rates.amounts.is_empty() && rates.empties.is_empty() {
             continue;
         }
         match there {
             Some(mut there) => {
-                for (id, amount) in rates.0 {
+                there.empties = rates.empties;
+                for (id, amount) in rates.amounts {
                     there.add(&id, amount);
                 }
             }

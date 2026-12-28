@@ -460,11 +460,15 @@ mod tests {
         let hunger = defaria_core::content::fixture()
             .stat("fixture:hunger")
             .unwrap();
+        let recovery = defaria_core::content::fixture()
+            .stat("fixture:recovery")
+            .unwrap();
         assert_eq!(
             bars(&mut app),
             [
                 (HEALTH.into(), theme.health),
-                (hunger.id.clone(), hunger.color)
+                (hunger.id.clone(), hunger.color),
+                (recovery.id.clone(), recovery.color)
             ]
         );
         let mut content = defaria_core::content::fixture().clone();
@@ -590,10 +594,9 @@ mod tests {
     #[test]
     fn a_reserve_only_takes_space_until_full() {
         let (mut app, _) = app();
-        app.world_mut().resource_mut::<Content>().stats[0].hide_when_full = true;
-        for (value, visible) in [(100., false), (75., true), (0., true), (100., false)] {
+        for (value, visible) in [(10., false), (9., true), (0., true), (10., false)] {
             let stats = Stats::with_values(
-                &[("fixture:hunger".into(), value)].into(),
+                &[("fixture:recovery".into(), value)].into(),
                 defaria_core::content::fixture(),
             );
             send(&mut app, stats);

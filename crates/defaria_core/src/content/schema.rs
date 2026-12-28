@@ -2025,6 +2025,10 @@ pub struct TrackDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ContactDef {
+    /// Hold this mod stat at zero throughout contact, even on a brief touch.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "stats"))]
+    pub empties: Option<String>,
     /// Health it takes each second. Default 0.
     #[serde(default)]
     pub damage: f32,
