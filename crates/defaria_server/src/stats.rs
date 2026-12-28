@@ -478,7 +478,7 @@ pub fn respawn(
         }
         let mut player = commands.entity(entity);
         // Where they died isn't where they are now.
-        player.remove::<(Dead, HazardChanges)>();
+        player.remove::<(Dead, HazardChanges, crate::hazard::ContactHits)>();
         match point {
             Some(&point) => {
                 player
@@ -794,6 +794,9 @@ mod tests {
         assert_eq!(health(&app, player), 0.0, "no healing while dead");
         assert!(app.world().get::<Dead>(player).is_some());
 
+        app.world_mut()
+            .entity_mut(player)
+            .insert(crate::hazard::ContactHits::default());
         // Its connection takes what the client sent at the start of a
         // frame (`server::receive`), which this app hasn't got.
         let world = app.world_mut();
@@ -803,6 +806,11 @@ mod tests {
             .set_inbox(vec![ClientMessage::Respawn]);
         app.update();
         assert!(app.world().get::<Dead>(player).is_none());
+        assert!(
+            app.world()
+                .get::<crate::hazard::ContactHits>(player)
+                .is_none()
+        );
         assert_eq!(health(&app, player), MAX_HEALTH);
         let (feet, _) = start_pose();
         let world = app.world();

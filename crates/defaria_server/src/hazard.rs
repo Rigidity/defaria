@@ -15,8 +15,8 @@
 //!   rain, and whether their eyes are in a fluid. A stat hurts them by its
 //!   own `at_none` and `at_most` (`stats`).
 //!
-//! Both are looked at every [`HAZARD_TICK`], for survival players who
-//! are alive: damage is taken then, a share of a second's, and the stats'
+//! Contact damage starts on the first frame of contact, then at most
+//! once per kind every [`HAZARD_TICK`]. At that same interval the stats'
 //! changes add up in the player's [`HazardChanges`], which `stats`
 //! takes with the stats' own changes as they tick (once a second). What protects from them (gear) is still to
 //! come.
@@ -149,7 +149,13 @@ pub fn contacts<'c>(
     found
 }
 
-/// Every [`HAZARD_TICK`], what survival players touch and their planet's
+/// When each kind may next hurt this player. Stepping back in during
+/// the same interval doesn't charge a second hit.
+#[derive(Component, Reflect, Default)]
+#[reflect(Component)]
+pub(crate) struct ContactHits(Vec<(usize, f64)>);
+
+/// What survival players touch and their planet's
 /// atmosphere hurt them and change their stats.
 fn apply_hazards(
     time: Res<Time>,
@@ -166,6 +172,7 @@ fn apply_hazards(
             &Body,
             &Player,
             Option<&mut HazardChanges>,
+            Option<&mut ContactHits>,
             Option<&GameMode>,
         ),
         Without<Dead>,
@@ -179,7 +186,7 @@ fn apply_hazards(
         *since -= HAZARD_TICK;
         ticks += 1;
     }
-    if ticks == 0 {
+    if time.delta_secs() == 0.0 {
         return;
     }
     let seconds = HAZARD_TICK * ticks as f32;
@@ -190,7 +197,7 @@ fn apply_hazards(
         planet.sky.time_of_day(ticks as f64)
     });
     let rain = weather.map_or(0.0, |weather| weather.rain);
-    for (entity, body, player, there, mode) in &mut players {
+    for (entity, body, player, there, hits, mode) in &mut players {
         if mode.is_none_or(|mode| mode.is_creative()) {
             if let Some(mut there) = there {
                 there.set_if_neq(HazardChanges::default());
@@ -199,17 +206,34 @@ fn apply_hazards(
         }
         let mut rates = HazardChanges::default();
         let mut add = |id: &str, rate: f32| rates.add(id, rate * seconds);
-        for (_, contact) in contacts(&content, &shapes, &fluids, body.aabb()) {
-            if contact.damage > 0.0 {
+        let now = time.elapsed_secs_f64();
+        let mut new_hits = ContactHits::default();
+        let hits = match hits {
+            Some(hits) => hits.into_inner(),
+            None => &mut new_hits,
+        };
+        hits.0.retain(|(_, until)| *until > now);
+        for (kind, contact) in contacts(&content, &shapes, &fluids, body.aabb()) {
+            if contact.damage > 0.0 && !hits.0.iter().any(|(k, _)| *k == kind) {
+                hits.0.push((kind, now + f64::from(HAZARD_TICK)));
                 damage.write(Damage {
                     target: entity,
-                    amount: contact.damage * seconds,
+                    amount: contact.damage * HAZARD_TICK,
                     cause: DamageCause::Contact(contact.death.clone()),
                 });
+            }
+            if ticks == 0 {
+                continue;
             }
             for (id, rate) in &contact.stats {
                 add(id, *rate);
             }
+        }
+        if !new_hits.0.is_empty() {
+            commands.entity(entity).insert(new_hits);
+        }
+        if ticks == 0 {
+            continue;
         }
         if !atmosphere.is_empty() {
             let eyes = body.position + DVec3::Y * player.eye_height;

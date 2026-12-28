@@ -4756,8 +4756,8 @@ value until one does, and a new one starts at its `start`.
 
 What the world does to a survival player is data too: blocks and fluids
 that hurt (or change stats) on contact, and a planet's atmosphere
-changing stats by where the player is. They're looked at every half
-second: damage is taken then, and the stats' changes add up and come
+changing stats by where the player is. Contact damage takes half a second’s worth immediately and then every half
+second, even across quick exits and returns. Every half second the stats' changes add up and come
 with the stats' own once a second, so a stat a hazard drains reaches
 none (and its `at_none` hurts) even while its own `rate` brings it
 back, as one they fill reaches its most. What a stat's `activity` changes
@@ -4775,7 +4775,7 @@ however many voxels of it they touch.
 {
   // ...
   contact: {
-    damage: 4,                          // health a second; default 0
+    damage: 20,                         // health a second; default 0
     death: "{player} tried to swim in lava",  // default "{player} died"
     stats: { temperature: 20 },         // a second, by stat (`stats/`); default none
   },
