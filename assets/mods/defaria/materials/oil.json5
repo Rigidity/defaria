@@ -1,6 +1,10 @@
 // Plum with amber glints where the surface catches the light.
 {
-  palette: ["#140e19", "#29182b", "#492237", "#965b36"],
+  // The ripple animation uses levels 2–5. Its brightest pixels get the amber.
+  palette: [
+    "#140e19", "#1d1321", "#261728", "#321b2e",
+    "#401f34", "#a96932", "#ba8346", "#d19e5d",
+  ],
   hardness: 0,
   weight: 1,
 }

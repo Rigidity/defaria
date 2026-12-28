@@ -2227,6 +2227,8 @@ mod tests {
         let base = Content::load(MODS_DIR);
         let moss = base.state(base.default_state("defaria:velvet_moss").unwrap());
         assert!(moss.collision.is_empty());
+        assert!(!moss.target.is_empty());
+        assert!(moss.target.iter().all(|b| b.max.y <= 3.0 / 16.0));
         assert!(!moss.faces.is_empty());
         for face in &moss.faces {
             assert!(face.vertices.iter().all(|v| v.pos.y <= 3.0 / 16.0));
