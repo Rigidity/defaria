@@ -12,7 +12,6 @@ use mlua::{Error, Table, Vector};
 
 // Bound the work a script can add to every tick and to a client's first snapshot.
 const MAX_ACTIVE: usize = 32;
-const MAX_PARTS: usize = 12;
 
 #[derive(Resource, Default)]
 pub(super) struct Population(Vec<Entity>);
@@ -76,12 +75,8 @@ fn part(table: Table) -> mlua::Result<Part> {
             v.z.to_radians(),
         ))
     };
-    let size = vector("size", 1.)?;
-    if size.min_element() < 0.001 {
-        return Err(Error::runtime("invalid part size"));
-    }
     Ok(Part {
-        size,
+        size: vector("size", 1.)?,
         rest: vector("rest", 1.)?,
         moving: vector("moving", 1.)?,
         rotation: rotation("rotation")?,
@@ -107,7 +102,7 @@ impl Population {
             .default_item(&options.raw_get::<String>("item")?)
             .ok_or_else(|| Error::runtime("unknown wanderer item"))?;
         let parts: Table = options.raw_get("parts")?;
-        if !(1..=MAX_PARTS).contains(&parts.raw_len()) {
+        if !(1..=Rig::MAX_PARTS).contains(&parts.raw_len()) {
             return Err(Error::runtime("a wanderer needs 1 to 12 parts"));
         }
         let rig = (1..=parts.raw_len())
@@ -153,7 +148,7 @@ impl Population {
                 .spawn((
                     wanderer,
                     Replicated(Kind::Wanderer(item)),
-                    Rig(rig),
+                    Rig::try_from(rig).map_err(Error::runtime)?,
                     Extension::default(),
                     Transform::from_translation(center(pos)),
                 ))
@@ -257,56 +252,45 @@ mod tests {
     };
     use std::time::Duration;
 
-    #[test]
-    fn a_wanderer_stays_on_its_ledge_and_leaves_with_the_last_player() {
+    // The only way forward has either a preferred floor or the same
+    // material buried under it. A wall blocks the next step.
+    fn stop_length(exposed: bool, chance: f32) -> usize {
         let content = fixture().clone();
         let floor = content.default_state("fixture:stone").unwrap();
+        let preferred = content.default_state("fixture:glass").unwrap();
         let mut app = chunk_app(content, Duration::from_millis(50));
         plugin(&mut app);
         let mut chunk = Chunk::default();
-        for x in 2..=7 {
-            chunk.set(x, 0, 2, floor);
+        for x in 3..=5 {
+            chunk.set(x, 1, 2, floor);
         }
-        chunk.set(5, 1, 2, floor);
+        chunk.set(4, usize::from(exposed), 2, preferred);
+        chunk.set(5, 2, 2, floor);
         insert_chunk(&mut app, IVec3::ZERO, chunk);
         let player = app
             .world_mut()
-            .spawn((Player::default(), Transform::from_xyz(10., 1., 2.)))
+            .spawn((Player::default(), Transform::from_xyz(10., 2., 2.)))
             .id();
-        let pos = IVec3::new(3, 1, 2);
-        let mut w = Wanderer {
+        let pos = IVec3::new(3, 2, 2);
+        let w = Wanderer {
             home: pos,
             from: pos,
             to: pos,
             last: pos,
             progress: 0.,
             radius: 3,
-            speed: 3.,
+            speed: 2.,
             shy: 1.,
             release: 2.,
             startled: false,
             transition: 0.1,
             wait: 0.,
-            chance: 0.5,
             rest: 0.3,
             linger: 0.7,
-            preferred: vec![floor],
+            preferred: vec![preferred],
+            chance,
             seed: 0,
         };
-        let mut saw_rest = false;
-        for seed in 0..32 {
-            w.seed = seed;
-            let buried = w.pause(|at| (at == pos - IVec3::Y * 2).then_some(floor));
-            w.seed = seed;
-            let exposed = w.pause(|at| (at == pos + IVec3::X).then_some(floor));
-            if buried != 0. {
-                assert_eq!((buried, exposed), (0.3, 0.7));
-                saw_rest = true;
-            } else {
-                assert_eq!(exposed, 0.);
-            }
-        }
-        assert!(saw_rest);
         let entity = app
             .world_mut()
             .spawn((
@@ -315,17 +299,34 @@ mod tests {
                 Transform::from_translation(center(pos)),
             ))
             .id();
-        let mut moved = false;
-        for _ in 0..100 {
+        let mut stopped = 0;
+        let mut returned = false;
+        for _ in 0..60 {
             app.update();
             let p = app.world().get::<Transform>(entity).unwrap().translation;
-            assert!((2.5..=4.5).contains(&p.x));
-            assert_eq!((p.y, p.z), (1., 2.5));
-            moved |= p.x != 3.5;
+            assert!((3.5..=4.5).contains(&p.x));
+            assert_eq!((p.y, p.z), (2., 2.5));
+            let body = app.world().get::<Wanderer>(entity).unwrap();
+            if body.from != pos {
+                if body.progress > 0. {
+                    returned = true;
+                    break;
+                }
+                stopped += 1;
+            }
         }
-        assert!(moved);
+        assert!(returned);
         app.world_mut().despawn(player);
         app.update();
         assert!(app.world().get_entity(entity).is_err());
+        stopped
+    }
+
+    #[test]
+    fn only_an_exposed_match_extends_a_stop() {
+        let short = stop_length(false, 1.);
+        let long = stop_length(true, 1.);
+        assert!(short > 3 && long > short + 5, "{short} vs {long}");
+        assert!(stop_length(true, 0.) <= 1);
     }
 }

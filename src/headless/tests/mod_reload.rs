@@ -491,6 +491,13 @@ end)
     run(&mut app, "wait 1\nplanet fixture:masses\nwait 5\nsettle");
     assert_eq!(count(app.world_mut()), 0);
     assert_eq!(count(server(&mut app)), 0);
+    if let Some(home) = app
+        .world_mut()
+        .non_send_mut::<crate::IntegratedServer>()
+        .planet_mut("fixture:home")
+    {
+        assert_eq!(count(home.world_mut()), 0);
+    }
     run(&mut app, "wait 1\nplanet fixture:home\nwait 5\nsettle");
     assert_eq!(count(app.world_mut()), 0);
     run(&mut app, spawn);

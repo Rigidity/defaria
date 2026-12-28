@@ -56,7 +56,36 @@ pub enum Kind {
 /// Received once on entering range. Offsets are from the feet.
 #[derive(Component, Reflect, Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[reflect(Component)]
+#[serde(try_from = "Vec<Part>")]
 pub struct Rig(pub Vec<Part>);
+
+impl Rig {
+    pub const MAX_PARTS: usize = 12;
+}
+
+// Apply the same limits before a script spawns anything and when a
+// remote server sends the rig, before constructing any child meshes.
+impl TryFrom<Vec<Part>> for Rig {
+    type Error = &'static str;
+
+    fn try_from(parts: Vec<Part>) -> Result<Self, Self::Error> {
+        if !(1..=Self::MAX_PARTS).contains(&parts.len()) {
+            return Err("a wanderer needs 1 to 12 parts");
+        }
+        for p in &parts {
+            if !p.size.cmpge(Vec3::splat(0.001)).all()
+                || !p.size.cmple(Vec3::ONE).all()
+                || !p.rest.abs().cmple(Vec3::ONE).all()
+                || !p.moving.abs().cmple(Vec3::ONE).all()
+                || !p.rotation.is_normalized()
+                || !p.turn.is_normalized()
+            {
+                return Err("invalid wanderer part transform");
+            }
+        }
+        Ok(Self(parts))
+    }
+}
 
 #[derive(Reflect, Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Part {
@@ -119,6 +148,38 @@ pub struct EntityPose {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_bounded_rigs_round_trip() {
+        use crate::net::{decode, encode};
+        let part = Part {
+            size: Vec3::ONE,
+            rest: Vec3::ZERO,
+            moving: Vec3::Y,
+            rotation: Quat::IDENTITY,
+            turn: Quat::from_rotation_x(0.5),
+        };
+        let rig = Rig(vec![part]);
+        assert_eq!(decode::<Rig>(&encode(&rig)).unwrap(), rig);
+        for invalid in [
+            vec![],
+            vec![part; Rig::MAX_PARTS + 1],
+            vec![Part {
+                size: Vec3::ZERO,
+                ..part
+            }],
+            vec![Part {
+                rest: Vec3::splat(f32::NAN),
+                ..part
+            }],
+            vec![Part {
+                turn: Quat::from_xyzw(0., 0., 0., 0.),
+                ..part
+            }],
+        ] {
+            assert!(decode::<Rig>(&encode(&Rig(invalid))).is_err());
+        }
+    }
 
     fn pose(x: f64, yaw: f32) -> Pose {
         Pose {
