@@ -1129,8 +1129,10 @@ fn a_fluids_side_starts_from_the_lower_ones_slope() {
         ];
         let mesh = fluid_mesh_on(block("stone"), &blocks);
         let foot = |z: i32| {
-            (positions(&mesh).iter())
-                .filter(|p| p.x == B.x as f32 && p.z == z as f32)
+            (positions(&mesh).chunks(4))
+                .filter(|quad| quad.iter().all(|p| p.x == B.x as f32))
+                .flatten()
+                .filter(|p| p.z == z as f32)
                 .map(|p| p.y - A.y as f32)
                 .fold(f32::INFINITY, f32::min)
         };
