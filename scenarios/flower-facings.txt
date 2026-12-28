@@ -1,0 +1,27 @@
+# Flowers facing each of four ways: each kind planted all four ways round
+# on a platform in the sky, then wild ones, which face any way at random.
+# Run: cargo headless scenarios/flower-facings.txt
+camera 24 104 27 0 -30
+settle
+time set 12:00
+fill 14 100 14 34 100 28 soil[turf=grass]
+fill 20 101 22 20 101 22 tulip[facing=north]
+fill 22 101 22 22 101 22 tulip[facing=east]
+fill 24 101 22 24 101 22 tulip[facing=south]
+fill 26 101 22 26 101 22 tulip[facing=west]
+fill 20 101 20 20 101 20 daisy[facing=north]
+fill 22 101 20 22 101 20 daisy[facing=east]
+fill 24 101 20 24 101 20 daisy[facing=south]
+fill 26 101 20 26 101 20 daisy[facing=west]
+fill 20 101 18 20 101 18 bluebell[facing=north]
+fill 22 101 18 22 101 18 bluebell[facing=east]
+fill 24 101 18 24 101 18 bluebell[facing=south]
+fill 26 101 18 26 101 18 bluebell[facing=west]
+camera 23 103.4 25 0 -30
+wait 20
+screenshot target/scenarios/flower-facings/planted.png
+wait 1
+camera 64.5 27 65.5 158 -35
+settle
+wait 20
+screenshot target/scenarios/flower-facings/wild.png

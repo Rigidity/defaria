@@ -1,1 +1,1 @@
-{ type: "block", block: "tulip", properties: { color: "colors/pink" } }
+{ type: "block", block: "tulip", properties: { color: "colors/pink" }, random: ["facing"] }

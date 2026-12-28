@@ -3004,12 +3004,29 @@ pub struct GrowDef {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum FeatureDef {
     Tree(TreeDef),
-    /// One block state: what a `surface` placement puts on the ground.
-    Block(StateDef),
+    /// One block: what a `surface` placement puts on the ground.
+    Block(BlockFeatureDef),
     Structure(StructureFeatureDef),
     Vein(VeinDef),
     Pool(PoolDef),
     Rock(RockDef),
+}
+
+/// A feature that is one block.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BlockFeatureDef {
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub block: String,
+    /// The values of the properties it doesn't leave at their defaults. A
+    /// material property's value is a material id, which a reference in
+    /// the same mod can leave the mod out of.
+    #[serde(default)]
+    pub properties: BTreeMap<String, String>,
+    /// The properties that take any of their values, each as likely, at
+    /// random wherever it's placed: the way a flower faces.
+    #[serde(default)]
+    pub random: Vec<String>,
 }
 
 /// A feature that stands a formation of one block (rock) on the ground:

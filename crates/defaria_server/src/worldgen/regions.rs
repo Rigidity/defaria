@@ -71,7 +71,7 @@ fn milkcaps_are_scarce_and_none_grow_in_the_valleys() {
         .map(|region| {
             (planet.covers.iter())
                 .chain(&region.features.covers)
-                .filter(|c| c.block == cap)
+                .filter(|c| c.blocks.contains(&cap))
                 .map(|c| c.per_thousand)
                 .sum()
         })

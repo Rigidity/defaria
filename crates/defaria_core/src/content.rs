@@ -2292,7 +2292,7 @@ mod tests {
             .iter()
             .chain(biomes.iter().flat_map(|b| &b.features.covers))
             .filter(|cover| cover.per_thousand > 0);
-        land.extend(covers.map(|cover| cover.block));
+        land.extend(covers.flat_map(|cover| cover.blocks.clone()));
         land.extend(
             planet
                 .veins
@@ -2435,20 +2435,20 @@ mod tests {
             for cover in planet.covers.iter().chain(&biome.features.covers) {
                 // Rattlebrush also drops sticks, but cannot stand in for local timber.
                 if !matches!(
-                    content.block_of(cover.block).id.as_str(),
+                    content.block_of(cover.blocks[0]).id.as_str(),
                     "defaria:loose_stick" | "defaria:loose_stone"
                 ) {
                     continue;
                 }
                 let lies_here = cover.per_thousand > 0 && cover.on.contains(&top);
-                if !lies_here || hit_rule(&content, cover.block, None).is_err() {
+                if !lies_here || hit_rule(&content, cover.blocks[0], None).is_err() {
                     continue;
                 }
-                have.extend(could_give(&content, cover.block, None));
+                have.extend(could_give(&content, cover.blocks[0], None));
             }
             let common = |id: &str| {
                 let covers = planet.covers.iter().chain(&biome.features.covers);
-                let of = covers.filter(|cover| content.block_of(cover.block).id == id);
+                let of = covers.filter(|cover| content.block_of(cover.blocks[0]).id == id);
                 of.map(|cover| cover.per_thousand).sum::<u64>()
             };
             let stones = common("defaria:loose_stone");

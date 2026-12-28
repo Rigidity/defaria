@@ -4218,6 +4218,12 @@ a `vein` (see [Veins](#veins)), a `pool` (see [Pools](#pools)) or a
 { type: "block", block: "tuft" }
 ```
 
+```json5
+// features/cinderbloom.json5: `random` properties take any of their values,
+// each as likely, wherever it's placed. Here, each flower faces its own way.
+{ type: "block", block: "tulip", properties: { color: "colors/red" }, random: ["facing"] }
+```
+
 A tree:
 
 ```json5

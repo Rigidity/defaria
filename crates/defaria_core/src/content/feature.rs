@@ -10,9 +10,9 @@ use bevy::math::IVec3;
 use super::{
     BlockState, Content, block_state, matcher,
     schema::{
-        CrownDef, FeatureDef, FelledLogsDef, FellingDef, PoolDef, RockDef, RockFormDef,
-        SneakingCutDef, StateDef, StructureFormDef, TooWornDef, TopDef, TreeDef, TreeFormDef,
-        TrunkFormDef, VeinDef,
+        BlockFeatureDef, CrownDef, FeatureDef, FelledLogsDef, FellingDef, PoolDef, RockDef,
+        RockFormDef, SneakingCutDef, StateDef, StructureFormDef, TooWornDef, TopDef, TreeDef,
+        TreeFormDef, TrunkFormDef, VeinDef,
     },
 };
 use crate::script::ShapeScript;
@@ -58,8 +58,9 @@ pub const ROCK_REACH: i32 = 32;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Feature {
     Tree(Tree),
-    /// One block state, placed on the ground.
-    Block(BlockState),
+    /// One block, placed on the ground, in any of these states (at least
+    /// one), picked at random.
+    Block(Vec<BlockState>),
     Structure(StructureFeature),
     Vein(Vein),
     Pool(Pool),
@@ -308,6 +309,43 @@ pub enum Top {
     Spire,
 }
 
+/// The states a `block` feature is placed in: the one it names, with each
+/// value of its `random` properties.
+fn bake_block(
+    def: &BlockFeatureDef,
+    namespace: &str,
+    content: &Content,
+) -> Result<Vec<BlockState>, String> {
+    // Checked as it's named first.
+    block_state(&def.block, &def.properties, namespace, content)?;
+    let block = content
+        .block(&super::qualify(&def.block, namespace)?)
+        .expect("it has a state");
+    let mut choices = vec![def.properties.clone()];
+    for name in &def.random {
+        let property = (block.properties.iter())
+            .find(|property| &property.name == name)
+            .ok_or_else(|| format!("`random`: block `{}` has no property `{name}`", block.id))?;
+        if choices[0].contains_key(name) {
+            return Err(format!(
+                "`random`: `{name}` is there twice, or in `properties` too"
+            ));
+        }
+        choices = (choices.iter())
+            .flat_map(|chosen| {
+                property.values.iter().map(|value| {
+                    let mut chosen = chosen.clone();
+                    chosen.insert(name.clone(), value.clone());
+                    chosen
+                })
+            })
+            .collect();
+    }
+    (choices.iter())
+        .map(|properties| block_state(&def.block, properties, namespace, content))
+        .collect()
+}
+
 /// Bakes feature `id`, from mod `namespace`.
 pub fn bake_feature(
     id: &str,
@@ -317,9 +355,7 @@ pub fn bake_feature(
 ) -> Result<Feature, String> {
     match def {
         FeatureDef::Tree(tree) => bake_tree(id, tree, namespace, content).map(Feature::Tree),
-        FeatureDef::Block(state) => {
-            block_state(&state.block, &state.properties, namespace, content).map(Feature::Block)
-        }
+        FeatureDef::Block(def) => bake_block(def, namespace, content).map(Feature::Block),
         FeatureDef::Structure(def) => {
             let structure_id = super::qualify(&def.structure, namespace)?;
             let structure = content
@@ -694,6 +730,38 @@ mod tests {
             }}"#
         );
         Content::from_mods(test_mods(&[("features/mine.json5", &text)]))
+    }
+
+    /// A `block` feature is placed in the state it names, or with each
+    /// value of its `random` properties, the others as it says.
+    #[test]
+    fn a_block_feature_takes_any_value_of_its_random_properties() {
+        let bake = |text: &str| {
+            let content = Content::from_mods(test_mods(&[("features/mine.json5", text)]));
+            match content.feature("test:mine") {
+                Some(Feature::Block(states)) => Ok(states.clone()),
+                _ => Err(content.errors.join("\n")),
+            }
+        };
+        let log = |axis: &str| block_with("log", &[("wood", "fixture:birch"), ("axis", axis)]);
+        let birch = r#"type: "block", block: "fixture:log", properties: { wood: "fixture:birch" }"#;
+        assert_eq!(bake(&format!("{{ {birch} }}")), Ok(vec![log("y")]));
+        let mut any = bake(&format!(r#"{{ {birch}, random: ["axis"] }}"#)).unwrap();
+        any.sort_unstable();
+        let mut axes = ["x", "y", "z"].map(log);
+        axes.sort_unstable();
+        assert_eq!(any, axes);
+        for (random, error) in [
+            (r#"["facing"]"#, "has no property `facing`"),
+            (
+                r#"["wood"]"#,
+                "`wood` is there twice, or in `properties` too",
+            ),
+            (r#"["axis", "axis"]"#, "`axis` is there twice"),
+        ] {
+            let errors = bake(&format!("{{ {birch}, random: {random} }}")).unwrap_err();
+            assert!(errors.contains(error), "{random}: {errors}");
+        }
     }
 
     /// The errors of a tree with these fields beside its `forms`.

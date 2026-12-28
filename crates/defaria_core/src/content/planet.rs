@@ -299,7 +299,9 @@ pub struct Sea {
 /// What grows or lies here and there on the ground.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cover {
-    pub block: BlockState,
+    /// The states of one block, at least one: each is in any of them, at
+    /// random.
+    pub blocks: Vec<BlockState>,
     /// The ground blocks it stands on, by its `support`: of the planet's
     /// and its biomes' (a biome's own cover, only that biome's) tops,
     /// shores and rock.
@@ -831,7 +833,7 @@ fn bake_regions(
             ),
             None => (&grounds[..], made_of),
         };
-        cover.top_only = content.block_of(cover.block).support.is_none();
+        cover.top_only = content.block_of(cover.blocks[0]).support.is_none();
         cover.on = stood_on(cover, all, content);
         if stood_on(cover, used, content).is_empty() {
             let from = match cover.biome {
@@ -840,7 +842,7 @@ fn bake_regions(
             };
             return Err(format!(
                 "{from}: `{}` can't stand on any of the ground, by its `support`",
-                content.block_of(cover.block).id
+                content.block_of(cover.blocks[0]).id
             ));
         }
     }
@@ -1521,8 +1523,8 @@ fn bake_cover(
         return Err(format!("`placement.chance` of {}: it's 0 to 1", def.chance));
     }
     let id = qualify(feature, namespace)?;
-    let block = match content.feature(&id) {
-        Some(Feature::Block(block)) => *block,
+    let blocks = match content.feature(&id) {
+        Some(Feature::Block(blocks)) => blocks.clone(),
         Some(_) => {
             return Err(format!(
                 "`{id}` isn't a `block` feature, which a `surface` placement places"
@@ -1531,7 +1533,7 @@ fn bake_cover(
         None => return Err(format!("no feature `{id}`")),
     };
     Ok(Cover {
-        block,
+        blocks,
         // The planet's grounds aren't known yet.
         on: Vec::new(),
         top_only: false,
@@ -1547,7 +1549,7 @@ fn stood_on(cover: &Cover, grounds: &[Ground], content: &Content) -> Vec<BlockSt
             true => vec![ground.top],
             false => vec![ground.top, ground.shore, ground.rock],
         })
-        .filter(|&ground| content.supports(cover.block, ground))
+        .filter(|&ground| (cover.blocks.iter()).all(|&block| content.supports(block, ground)))
         .collect();
     on.sort_unstable();
     on.dedup();
@@ -2896,7 +2898,7 @@ mod tests {
         assert!(varied.covers.is_empty() && varied.trees.is_none());
         let list = &varied.biomes.as_ref().unwrap().list;
         let desert = &list[1].features;
-        assert_eq!(desert.covers[0].block, block("dead_bush"));
+        assert_eq!(desert.covers[0].blocks, [block("dead_bush")]);
         assert_eq!(desert.covers[0].biome, Some(1));
         assert!(desert.trees.is_none());
         assert_eq!(desert.veins[0].biome, Some(1));
