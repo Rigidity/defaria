@@ -815,6 +815,9 @@ fn a_moved_ingredient_is_not_replaced_by_an_unsaved_count() {
     assert!(bench.editor.is_dirty(&swap.file));
     assert!(bench.editor.number_conflict(&swap.file).is_none());
     assert!(bench.editor.conflicts.contains_key(&swap.file));
+    bench.editor.rescan();
+    bench.refresh();
+    assert_eq!(bench.balance.differences(&swap.file), ["inputs differs"]);
 }
 
 #[test]
@@ -979,6 +982,60 @@ fn equivalent_spellings_are_not_conflicting_edits() {
         Json::parse("3").ok().as_ref(),
         Json::parse("3.0").ok().as_ref()
     ));
+}
+
+#[test]
+fn a_clean_reload_after_choosing_disk_keeps_newer_fields_on_undo() {
+    let mut bench = Bench::demo("clean-undo");
+    let gold = row(GOLD);
+    bench.show(Group::Materials);
+    assert!(bench.set(&gold, "hardness", "3"));
+    bench.outside(&gold, "1.50", "7");
+    bench.editor.rescan();
+    bench.editor.resolve_number(&gold.file, false).unwrap();
+    assert!(!bench.editor.is_dirty(&gold.file));
+    bench.outside(&gold, "weight: 5", "weight: 9");
+    bench.editor.rescan();
+    bench.editor.open(&gold.file).unwrap();
+    assert!(bench.editor.undo());
+    bench.editor.save_all().unwrap();
+    assert!(bench.on_disk(&gold).contains("hardness: 3"));
+    assert!(bench.on_disk(&gold).contains("weight: 9"));
+}
+
+#[test]
+fn typing_the_disk_number_settles_a_choice_and_keeps_the_disk_spelling() {
+    let mut bench = Bench::demo("converge");
+    let gold = row(GOLD);
+    bench.show(Group::Materials);
+    assert!(bench.set(&gold, "hardness", "3"));
+    bench.outside(&gold, "1.50", "7.00");
+    bench.editor.rescan();
+    bench.refresh();
+    assert!(bench.editor.number_conflict(&gold.file).is_some());
+    assert!(bench.set(&gold, "hardness", "7"));
+    assert!(bench.editor.conflicts.is_empty());
+    bench.editor.save_all().unwrap();
+    assert!(bench.on_disk(&gold).contains("hardness: 7.00"));
+}
+
+#[test]
+fn a_local_note_and_a_disk_spelling_change_both_survive() {
+    let mut bench = Bench::demo("spelling-note");
+    let gold = row(GOLD);
+    bench.show(Group::Materials);
+    assert!(bench.set(&gold, "hardness", "3"));
+    bench.editor.open(&gold.file).unwrap();
+    let here = bench.editor.docs[&gold.file]
+        .text()
+        .replace("Soft.", "Local note.");
+    bench.editor.current().unwrap().type_json(here.clone(), 0.0);
+    bench.outside(&gold, "weight: 5", "weight: 5.0");
+    bench.editor.save_all().unwrap();
+    assert_eq!(
+        bench.on_disk(&gold),
+        here.replace("weight: 5", "weight: 5.0")
+    );
 }
 
 #[test]

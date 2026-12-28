@@ -530,6 +530,15 @@ impl Editor {
             return Err(EditError::Changed);
         }
         let before = doc.text();
+        // Typing the disk number has the same effect as choosing it.
+        if let Some(index) = doc.number_conflicts.iter().position(|c| {
+            c.path == path
+                && crate::balance::table::same_number(file, path, new.as_ref(), c.disk.as_ref())
+        }) {
+            self.resolve_number_at(file, index, false)
+                .map_err(EditError::Refused)?;
+            return Ok((before, self.docs[file].text()));
+        }
         doc.edit(None, |json| match new {
             Some(new) => json.set(path, new),
             None => json
@@ -686,9 +695,14 @@ impl Editor {
         if disk.as_deref() == Some(baseline) {
             if let Some(doc) = self.docs.get_mut(file) {
                 doc.number_conflicts.retain(|c| {
-                    !doc.value
-                        .as_ref()
-                        .is_ok_and(|v| v.at(&c.path) == c.disk.as_ref())
+                    !doc.value.as_ref().is_ok_and(|v| {
+                        crate::balance::table::same_number(
+                            file,
+                            &c.path,
+                            v.at(&c.path),
+                            c.disk.as_ref(),
+                        )
+                    })
                 });
                 if !doc.number_conflicts.is_empty() {
                     self.conflicts.insert(file.clone(), disk);
@@ -760,6 +774,10 @@ impl Editor {
         } else {
             let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
             if let Some(doc) = self.docs.get_mut(file) {
+                if doc.balance_edit && doc.disk_text != text {
+                    // Keep undo of Revert based on the latest disk version.
+                    doc.reconcile(&text);
+                }
                 doc.number_conflicts.clear();
                 doc.balance_edit = false;
                 doc.disk_text = text;
@@ -1294,9 +1312,11 @@ impl Editor {
                 continue;
             };
             if text != doc.disk_text {
-                let undo = std::mem::take(&mut doc.undo);
-                *doc = Document::read(doc.file.clone(), text);
-                doc.undo = undo;
+                // Even a clean document can still undo a Balance edit.
+                // Never carry old snapshots verbatim over a newer file.
+                if (!doc.can_undo() && !doc.can_redo()) || doc.reconcile(&text).is_none() {
+                    *doc = Document::read(doc.file.clone(), text);
+                }
                 changed = true;
             }
         }

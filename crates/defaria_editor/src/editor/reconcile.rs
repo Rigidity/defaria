@@ -151,8 +151,10 @@ fn merge(
         let mut value = target.clone();
         let mut conflicts = vec![];
         for path in paths {
-            if same_number(file, &path, edits.at(&path), target.at(&path))
-                || same_number(file, &path, edits.at(&path), base.at(&path))
+            // Where only one side changed, keep even a spelling change.
+            if target.at(&path) != base.at(&path)
+                && (same_number(file, &path, edits.at(&path), target.at(&path))
+                    || same_number(file, &path, edits.at(&path), base.at(&path)))
             {
                 continue;
             }
@@ -178,7 +180,7 @@ fn merge(
 }
 
 impl Document {
-    fn reconcile(&mut self, text: &str) -> Option<()> {
+    pub(super) fn reconcile(&mut self, text: &str) -> Option<()> {
         if self.has_draft() {
             return None;
         }
@@ -199,7 +201,7 @@ impl Document {
         // A later write to another field doesn't settle a prior conflict.
         for old in &self.number_conflicts {
             let path = &old.path;
-            if merged.value.at(path) != disk.at(path)
+            if !same_number(&self.file, path, merged.value.at(path), disk.at(path))
                 && !merged.conflicts.iter().any(|c| c.path == *path)
             {
                 merged.conflicts.push(NumberConflict {
@@ -267,11 +269,21 @@ impl Editor {
 
     /// Resolve just the number shown. Neither choice writes to disk.
     pub(crate) fn resolve_number(&mut self, file: &FileRef, mine: bool) -> Result<(), String> {
-        let conflict = self
-            .number_conflict(file)
+        self.resolve_number_at(file, 0, mine)
+    }
+
+    pub(super) fn resolve_number_at(
+        &mut self,
+        file: &FileRef,
+        index: usize,
+        mine: bool,
+    ) -> Result<(), String> {
+        let doc = self.docs.get_mut(file).ok_or("File is closed")?;
+        let conflict = doc
+            .number_conflicts
+            .get(index)
             .ok_or("No number to resolve")?
             .clone();
-        let doc = self.docs.get_mut(file).unwrap();
         if fs::read(self.project.path_of(file)).as_deref().ok() != Some(doc.disk_text.as_bytes()) {
             return Err(format!("{file} changed again. Review it before choosing."));
         }
@@ -314,7 +326,7 @@ impl Editor {
                 doc.current.source = source;
             }
         }
-        doc.number_conflicts.remove(0);
+        doc.number_conflicts.remove(index);
         if doc.number_conflicts.is_empty() {
             self.conflicts.remove(file);
         }
