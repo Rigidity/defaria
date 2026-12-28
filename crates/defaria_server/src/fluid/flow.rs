@@ -1709,7 +1709,7 @@ pub mod tests {
             self.sinks.contains(&(a, b)).then(|| Sinks {
                 needs: LIFTS,
                 film: fluids(b).unwrap().film,
-                dregs: 4 * fluids(a).unwrap().ripple,
+                ripple: fluids(a).unwrap().ripple,
             })
         }
     }
@@ -3516,7 +3516,7 @@ pub mod tests {
 
     /// Lava turning to stone where it meets water, as the fixture's
     /// `reactions/lava_water.json5` has it.
-    const LAVA_WATER: Reaction = Reaction {
+    pub const LAVA_WATER: Reaction = Reaction {
         fluid: LAVA,
         makes: STONE,
         at_least: FULL_FLUID / 2,

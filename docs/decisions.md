@@ -6521,8 +6521,8 @@ lava has none. `flow::layers` moves them:
   of the denser is beside a whole block of open space on that level (not
   over a dry slab, which it would have run onto), falls away from it, or
   is still running off over slabs beside it, not until next to none of it is
-  left (a few times its `ripple`): the lighter would come down in its way
-  and shut the rest in.
+  left (a few times its `ripple` in each voxel, or a quarter of a block in
+  all): the lighter would come down in its way and shut the rest in.
 
 Each only ever lowers the denser fluid (or puts more of it in one place, or
 lowers the lighter), so they end. (What runs off a sinking column does so
@@ -6544,10 +6544,13 @@ onto flat ground: the film it leaves there, joined to what's left inside,
 still holds the oil up, or stops it in the doorway, as it did before
 densities. Over a drop, the oil runs out after it, but not through a
 passage two or more blocks long with a ceiling: the film left on its floor
-fills it, and holds all the oil back. What's left of the water on a level
+fills it, and holds all the oil back. In a wide pool, what's left of the
+water can come to more than that and still draw together, which stops some
+of the oil: one 13 voxels square, with nearly a block of water under the
+oil, kept 28 blocks of oil after draining over a drop. What's left on a level
 the oil runs over can end as a film in a few voxels, bare among the oil.
 Water that ends still on a ledge just above a pool of oil can lift a little
-of the oil onto it: on 8 of 150 random hillsides it did, up to 2.2 blocks of
+of the oil onto it: on 8 of 150 random hillsides it did, up to 2.6 blocks of
 oil, no more than two blocks above the pool.
 Trading voxels is by whole blocks, so the top of the water under oil is flat
 only to a block: a film of water on the water under it doesn't push out a

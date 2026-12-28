@@ -82,6 +82,12 @@ const COLUMN: i32 = 64;
 /// it settles: a dent in its surface too shallow to stand out.
 const DENT: u16 = FULL_FLUID / 8;
 
+/// How much of a denser fluid that has run out from under a lighter one is
+/// next to none, in however few cells. As the lighter comes down, what's left
+/// draws together, so there's soon more of it in each than its own `dregs`,
+/// and the lighter would stop partway, in lumps.
+pub const DREGS: u32 = FULL_FLUID as u32 / 4;
+
 /// The most cells that gather, spread or settle in a region a step: a
 /// quarter of those that would, up to this many. So a pool turns over bit by
 /// bit, not a layer at a jump, and a step's searches are bounded.
@@ -146,18 +152,18 @@ pub fn runs_out(
 }
 
 /// Whether `amount` of `kind` at `pos` falls away through the open cell at
-/// `beside`. A film stays on an edge where it's level, within `dregs`, with
-/// what's under the next cell, or would be used up by what's at the bottom of
-/// the way there ([`spent_on`]).
+/// `beside`. A film stays on an edge where it's level, within its `ripple`,
+/// with what's under the next cell, or would be used up by what's at the
+/// bottom of the way there ([`spent_on`]).
 fn spills(
     cells: &impl CellView,
     kind: BlockState,
     (pos, amount): (IVec3, u16),
     beside: IVec3,
-    dregs: u16,
+    ripple: u16,
 ) -> bool {
     let below = cells.cell(beside - IVec3::Y);
-    if room(kind, below).is_none_or(|room| room + amount <= dregs) {
+    if room(kind, below).is_none_or(|room| room + amount <= ripple) {
         return false;
     }
     // (The way goes down as far as both columns are open to it.)
@@ -395,9 +401,9 @@ impl Region {
             // The cells beside it that it runs out into, or has.
             let mut out = SIDES.map(|side| pos + side).to_vec();
             out.retain(|&beside| {
-                kind == heavy && runs_out(cells, kind, beside, sinks.dregs, most, &mut slabs)
+                kind == heavy && runs_out(cells, kind, beside, sinks.dregs(), most, &mut slabs)
             });
-            let drop = |&beside: &IVec3| spills(cells, kind, (pos, amount), beside, sinks.dregs);
+            let drop = |&beside: &IVec3| spills(cells, kind, (pos, amount), beside, sinks.ripple);
             index.insert(pos, parts.len());
             parts.push(Part {
                 pos,
@@ -539,7 +545,7 @@ impl Region {
         });
         let cells = level.len() as u32;
         let settles = if leaves {
-            denser <= held * u32::from(self.sinks.dregs)
+            denser <= (held * u32::from(self.sinks.dregs())).max(DREGS)
         } else {
             let room = if self.drains { space + denser } else { space };
             lighter >= room + cells * u32::from(self.sinks.film)
@@ -864,9 +870,17 @@ const SETTLES: usize = 2;
 /// Which of `parts`, each with those `around` it, are on a level the denser
 /// fluid is running out from (see [`Region::runs`]).
 fn running_out(parts: &[Part], around: &[[Option<usize>; 6]]) -> Vec<bool> {
-    let mut runs: Vec<bool> = (parts.iter())
-        .map(|part| part.spills || (part.heavy && part.falling))
-        .collect();
+    let mut runs: Vec<bool> = parts.iter().map(|part| part.spills).collect();
+    // The columns that fall, from the bottom up: a thick stream's cells are
+    // full, so only the lowest has room below it.
+    let up = AROUND.iter().position(|&offset| offset == IVec3::Y);
+    for i in (0..parts.len()).filter(|&i| parts[i].falling) {
+        let mut next = Some(i);
+        while let Some(at) = next.filter(|&at| parts[at].heavy) {
+            runs[at] = true;
+            next = up.and_then(|up| around[at][up]);
+        }
+    }
     let mut queue: Vec<usize> = (0..parts.len()).filter(|&i| runs[i]).collect();
     // And all on their levels.
     while let Some(at) = queue.pop() {
@@ -1017,7 +1031,7 @@ fn write(
 mod tests {
     use super::super::{
         LOOKS_PER_VISIT, Plan, Simulation, might_move, push_aside,
-        tests::{Grid, LAVA, LIFTS, OIL, WATER, fluids, pour, settle},
+        tests::{Grid, LAVA, LAVA_WATER, LIFTS, OIL, WATER, fluids, pour, settle},
     };
     use super::*;
 
@@ -1410,6 +1424,39 @@ mod tests {
         }
     }
 
+    /// Nor does oil stay behind in lumps, stopped partway down by the last of
+    /// the water, once that has drawn together under it.
+    #[test]
+    fn oil_over_the_last_of_the_water_all_runs_out() {
+        for (water, wide) in [(400, 3), (800, 3)] {
+            let mut grid = grid(IVec3::ZERO, IVec3::new(4, 3, wide - 1));
+            full(&mut grid, IVec3::ZERO, IVec3::new(4, 0, wide - 1), WATER);
+            for (x, z) in (0..5).flat_map(|x| (0..wide).map(move |z| (x, z))) {
+                for (y, kind, amount) in [(1, WATER, water), (2, OIL, 800)] {
+                    let part = Cell::Fluid(kind, amount, FULL_FLUID);
+                    grid.cells.insert(IVec3::new(x, y, z), part);
+                }
+            }
+            let doorway = IVec3::new(5, 1, wide / 2);
+            grid.open(doorway, doorway + IVec3::Y * 2);
+            grid.open(IVec3::new(6, -4, 0), IVec3::new(13, 3, wide - 1));
+            let mut sim = Simulation::default();
+            sim.wake_around(&grid, doorway);
+            // (In the game's steps: at longer ones, it all comes down at once.)
+            for _ in 0..12_000 {
+                sim.tick(&mut grid, fluids, 1.0 / 60.0, usize::MAX);
+            }
+            still(&grid);
+            let left: u32 = (grid.cells.iter())
+                .filter_map(|(pos, cell)| match *cell {
+                    Cell::Fluid(OIL, amount, _) if pos.x < 5 => Some(u32::from(amount)),
+                    _ => None,
+                })
+                .sum();
+            assert!(left < 500, "{water} of water: {left} of oil left");
+        }
+    }
+
     /// Over a slab in the doorway, the water runs out until it's down to the
     /// slab, as it would with no oil on it, and most of the oil after it.
     #[test]
@@ -1717,6 +1764,65 @@ mod tests {
             let (moves, _) = region.moves();
             let found = moves.iter().any(|step| matches!(step, Move::Spread { .. }));
             assert_eq!(found, spreads, "over a drop: {drop}");
+        }
+    }
+
+    /// Lava keeps to an edge if it runs down a wall of itself to water that
+    /// would use it up, but not if it would fall there from a ledge.
+    #[test]
+    fn lava_spills_from_a_ledge_to_the_water_under_it() {
+        for (wall, falls) in [(true, false), (false, true)] {
+            let mut grid = grid(IVec3::X, IVec3::new(1, 3, 0));
+            grid.reactions = vec![(LAVA, WATER, LAVA_WATER)];
+            full(&mut grid, IVec3::X, IVec3::X, WATER);
+            let ledge = IVec3::Y * 3;
+            let lowest = if wall { IVec3::ZERO } else { ledge };
+            grid.open(lowest, ledge);
+            full(&mut grid, lowest, ledge, LAVA);
+            let found = spills(&grid, LAVA, (ledge, 500), ledge + IVec3::X, 50);
+            assert_eq!(found, falls, "down a wall of it: {wall}");
+        }
+    }
+
+    /// What falls into a pool of oil doesn't pull it up to where it comes from:
+    /// water in a stream thick enough to fill its cells, or a thick fluid that
+    /// still runs off a cliff from a heap a little lower than that.
+    #[test]
+    fn what_falls_into_oil_lifts_none_of_it_to_the_top() {
+        for (heavy, most) in [(WATER, 0), (LAVA, 5000)] {
+            let mut grid = Grid {
+                sinks: vec![(heavy, OIL)],
+                ..default()
+            };
+            // Where it is at first, no oil should be.
+            let (long, low) = if heavy == WATER {
+                grid.open(IVec3::Y * 5, IVec3::new(5, 9, 2));
+                full(&mut grid, IVec3::Y * 5, IVec3::new(5, 6, 2), heavy);
+                grid.open(IVec3::ZERO, IVec3::new(11, 2, 2));
+                grid.open(IVec3::new(3, 0, 0), IVec3::new(3, 5, 1));
+                full(&mut grid, IVec3::ZERO, IVec3::new(11, 0, 2), OIL);
+                (6, 5)
+            } else {
+                grid.open(IVec3::Y * 3, IVec3::new(11, 7, 5));
+                grid.open(IVec3::X * 12, IVec3::new(23, 7, 5));
+                full(&mut grid, IVec3::Y * 3, IVec3::new(11, 4, 5), heavy);
+                full(&mut grid, IVec3::X * 12, IVec3::new(23, 0, 5), OIL);
+                (12, 3)
+            };
+            let mut sim = Simulation::default();
+            let cells: Vec<IVec3> = grid.cells.keys().copied().collect();
+            for pos in cells {
+                sim.wake(&grid, pos);
+            }
+            for tick in 0..3000 {
+                sim.tick(&mut grid, fluids, 1.0 / 60.0, usize::MAX);
+                let lifted: u32 = (grid.cells.keys())
+                    .filter(|&&pos| pos.x < long && pos.y >= low)
+                    .filter(|&&pos| kind_at(&grid, pos) == Some(OIL))
+                    .map(|&pos| u32::from(grid.amount(pos)))
+                    .sum();
+                assert!(lifted <= most, "{heavy:?}: {lifted} after {tick}");
+            }
         }
     }
 

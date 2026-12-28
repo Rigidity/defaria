@@ -509,10 +509,11 @@ fn in_layers(grid: &Grid, whole: bool, seed: u64) {
                 .filter(|&(k, _)| k == kind)
                 .map(|(_, amount)| amount.into())
                 .collect();
-            let enough = if level.iter().any(|&there| leaves(there, sinks.dregs)) {
+            let enough = if level.iter().any(|&there| leaves(there, sinks.dregs())) {
                 let thick = |&there: &IVec3| over(there) > sinks.film.into();
-                let dregs = u32::from(sinks.dregs) * denser.len() as u32;
-                denser.iter().sum::<u32>() <= dregs && level.iter().any(thick)
+                let dregs = u32::from(sinks.dregs()) * denser.len() as u32;
+                denser.iter().sum::<u32>() <= dregs.max(super::layers::DREGS)
+                    && level.iter().any(thick)
             } else {
                 level.iter().map(|&there| over(there)).sum::<u32>() >= space + film
             };
