@@ -1,8 +1,8 @@
 {
-  name: "Dark Pebbles",
+  name: "Shore Slate",
   model: "cube",
   textures: { all: "pebbles" },
-  made_of: "sand",
+  made_of: "stone",
   hardness: 0.5,
   weight: 1.5,
   category: "natural",
