@@ -373,13 +373,8 @@ impl Inventory {
     /// what's there of the same kind (or, for a unique item, an entry per
     /// copy). Returns what didn't fit, if anything.
     pub fn add(&mut self, content: &Content, mut stack: ItemStack) -> Option<ItemStack> {
-        let mut allowed = stack.count.min(self.room_for(content, &stack));
-        // A count can't go past what a u32 holds; the rest doesn't fit.
         let unique = stack.is_alone(content);
-        if !unique && let Some(existing) = self.entries.iter().find(|there| there.same_kind(&stack))
-        {
-            allowed = allowed.min(u32::MAX - existing.count);
-        }
+        let allowed = self.accepted_count(content, &stack, unique);
         let refused = stack.count - allowed;
         if allowed > 0 {
             if unique {
@@ -468,7 +463,17 @@ impl Inventory {
 
     /// Whether all of `stack` would fit.
     pub fn fits(&self, content: &Content, stack: &ItemStack) -> bool {
-        stack.count <= self.room_for(content, stack)
+        self.accepted_count(content, stack, stack.is_alone(content)) == stack.count
+    }
+
+    fn accepted_count(&self, content: &Content, stack: &ItemStack, unique: bool) -> u32 {
+        let mut allowed = stack.count.min(self.room_for(content, stack));
+        // A count can't go past what a u32 holds; the rest doesn't fit.
+        if !unique && let Some(existing) = self.entries.iter().find(|there| there.same_kind(stack))
+        {
+            allowed = allowed.min(u32::MAX - existing.count);
+        }
+        allowed
     }
 
     /// How many of `item` can be used up: all it has ([`Inventory::count`])
@@ -705,6 +710,8 @@ mod tests {
             inventory.add(content, ItemStack::new(stone, u32::MAX - 5)),
             None
         );
+        assert!(inventory.fits(content, &ItemStack::new(stone, 5)));
+        assert!(!inventory.fits(content, &ItemStack::new(stone, 6)));
         assert_eq!(
             inventory.add(content, ItemStack::new(stone, 10)),
             Some(ItemStack::new(stone, 5))

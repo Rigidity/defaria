@@ -606,14 +606,15 @@ fn steady_hits_lose_nothing_to_mending() {
 fn hits_with_no_room_put_mending_off() {
     let mut app = app();
     let pickaxe = tool("pickaxe", "iron");
-    let room = item_weight(fixture(), pickaxe);
     let player = local(&mut app);
-    app.world_mut()
-        .entity_mut(player)
-        .insert(Inventory::new().with_max_weight(room));
     hold(&mut app, pickaxe);
-    click(&mut app, EVERY);
+    assert_eq!(click(&mut app, EVERY), [(0, Hit)]);
     let once = damage(&mut app, STONE);
+    // Room changed since the first hit.
+    app.world_mut()
+        .get_mut::<Inventory>(player)
+        .unwrap()
+        .max_weight = Some(item_weight(fixture(), pickaxe));
     for _ in 0..5 {
         pass(&mut app, 8.0);
         assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
@@ -670,10 +671,47 @@ fn a_block_that_doesnt_fit_stays() {
         .insert(Inventory::new().with_max_weight(room));
     hold(&mut app, pickaxe);
     let hits = run(&mut app, 2 * EVERY + 1, true);
-    assert_eq!(hits, [(0, Hit), (EVERY, Blocked), (2 * EVERY, Blocked)]);
+    assert_eq!(hits, [(0, Blocked), (EVERY, Blocked), (2 * EVERY, Blocked)]);
     assert_eq!(at(&mut app, STONE), block("stone"));
-    assert_eq!(wear(&mut app), [WEAR_PER_USE]);
-    assert_eq!(whys(&mut app), [Why::Full; 2]);
+    assert_eq!(damage(&mut app, STONE), [0; 2]);
+    assert!(wear(&mut app).is_empty());
+    assert_eq!(whys(&mut app), [Why::Full; 3]);
+}
+
+/// Check the whole guaranteed pickup against the pack, including a
+/// partially filled stack. Never roll optional extras on a nonfinal hit.
+#[test]
+fn the_minimum_pickup_must_fit_together() {
+    let content = test_content(&[(
+        "blocks/shrub.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, hardness: 2,
+          drops: [{ item: "fixture:glass", count: [2, 3] },
+                  { item: "fixture:stone", tool: { kind: "axe" } },
+                  { item: "fixture:stone", chance: 0.5 }] }"#,
+    )]);
+    let shrub = content.default_state("test:shrub").unwrap();
+    let axe = tool_in(&content, "axe", "iron");
+    let glass = content.default_item("fixture:glass").unwrap();
+    let stone = content.default_item("fixture:stone").unwrap();
+    let room = item_weight(&content, axe) + 3.0 * item_weight(&content, glass);
+    let mut pack = Inventory::new().with_max_weight(room);
+    pack.add(&content, ItemStack::one(glass));
+    let mut app = app_with(content.clone(), Duration::from_secs_f32(STEP));
+    let player = local(&mut app);
+    app.world_mut().entity_mut(player).insert(pack);
+    set(&mut app, STONE, shrub);
+    hold(&mut app, axe);
+    let seed = app.world().resource::<DropRng>().0;
+    assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
+    assert_eq!(whys(&mut app), [Why::Full]);
+    assert_eq!(damage(&mut app, STONE), [0; 2]);
+    app.world_mut()
+        .get_mut::<Inventory>(player)
+        .unwrap()
+        .max_weight = Some(room + item_weight(&content, stone));
+    assert_eq!(click(&mut app, EVERY), [(0, Hit)]);
+    assert_eq!(count(&mut app, glass), 1);
+    assert_eq!(app.world().resource::<DropRng>().0, seed);
 }
 
 /// A block with `drops` gives those, in survival, not its own item.
@@ -1751,10 +1789,8 @@ mod trees {
         assert_eq!(wear(&mut app), [4000]);
     }
 
-    /// A tree whose log the player has no room for doesn't mend while they
-    /// keep trying.
     #[test]
-    fn a_tree_that_doesnt_fit_doesnt_mend_between_hits() {
+    fn felling_needs_room_for_the_target_log_from_the_start() {
         let mut app = tree(4, "iron");
         let player = local(&mut app);
         let axe = tool("axe", "iron");
@@ -1763,8 +1799,22 @@ mod trees {
             .entity_mut(player)
             .insert(Inventory::new().with_max_weight(room));
         hold(&mut app, axe);
+        assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
+        assert_eq!(whys(&mut app), [Why::Full]);
+        assert_eq!(damage(&mut app, STONE), [0; 2]);
+        assert!(wear(&mut app).is_empty());
+    }
+
+    #[test]
+    fn a_tree_that_stops_fitting_doesnt_mend_between_hits() {
+        let mut app = tree(4, "iron");
+        let player = local(&mut app);
         assert_eq!(click(&mut app, EVERY), [(0, Hit)]);
         let once = damage(&mut app, STONE);
+        app.world_mut()
+            .get_mut::<Inventory>(player)
+            .unwrap()
+            .max_weight = Some(item_weight(fixture(), tool("axe", "iron")));
         for _ in 0..4 {
             pass(&mut app, 8.0);
             assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);

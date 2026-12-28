@@ -259,12 +259,31 @@ impl Content {
         held: Option<ItemState>,
         rng: &mut u64,
     ) -> Vec<(ItemState, u32)> {
+        self.drops_with(state, held, |drop| drop.roll(rng))
+    }
+
+    /// What the player must have room for even on the first hit. Optional
+    /// drops and extra items in a range are rolled only on the final hit.
+    pub fn guaranteed_drops(
+        &self,
+        state: BlockState,
+        held: Option<ItemState>,
+    ) -> Vec<(ItemState, u32)> {
+        self.drops_with(state, held, ItemOutput::sure)
+    }
+
+    fn drops_with(
+        &self,
+        state: BlockState,
+        held: Option<ItemState>,
+        mut amount: impl FnMut(&ItemOutput) -> u32,
+    ) -> Vec<(ItemState, u32)> {
         let mut out: Vec<(ItemState, u32)> = Vec::new();
         match &self.state(state).drops {
             Some(drops) => {
                 let got = drops.iter().filter(|drop| drop.comes_with(self, held));
                 for drop in got.map(|drop| &drop.output) {
-                    let count = drop.roll(rng);
+                    let count = amount(drop);
                     if count == 0 {
                         continue;
                     }

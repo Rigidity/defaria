@@ -396,8 +396,22 @@ fn land_hits(
             why = too_heavy;
             BlockEffectKind::Blocked
         } else if !breaks {
-            voxels.hit(pos, hit.part, damage[hit.part], busy);
-            BlockEffectKind::Hit
+            // Check the current pack after scripts and earlier hits. The
+            // final hit checks the actual roll, including the targeted log
+            // of a tree. Extra logs can still fall to the ground.
+            if !hit.creative
+                && let Ok((inventory, _)) = carriers.get(player)
+                && !defaria_core::game_mode::pickup_fits(&content, inventory, state, hit.item)
+            {
+                if before > 0 {
+                    voxels.hit(pos, hit.part, before, busy);
+                }
+                why = Some(Blocked::Full);
+                BlockEffectKind::Blocked
+            } else {
+                voxels.hit(pos, hit.part, damage[hit.part], busy);
+                BlockEffectKind::Hit
+            }
         } else if let Some(taken) = {
             rng.0 = roll;
             break_block(
