@@ -135,18 +135,25 @@ fn start_music(app: &mut App) {
 /// shares one tune.
 #[test]
 fn regional_music_follows_the_servers_location() {
+    use defaria_client::net::FromServer;
+    use defaria_core::net::{Region, ServerMessage};
+
     let mut app = test_game(Script::parse("planet fixture:varied\nwait 5").unwrap());
     settle(&mut app);
     run_more(&mut app, "time set noon\nwait 5");
     let region = app
         .world_mut()
-        .query::<&defaria_client::arrival::Region>()
+        .query::<&Region>()
         .single(app.world())
         .unwrap();
     assert_eq!(region.planet, "fixture:varied");
-    let (expected, other) = match region.id.as_str() {
-        "fixture:grassland" | "fixture:wetlands" => ("fixture:day_tune", "fixture:deep_tune"),
-        "fixture:highlands" | "fixture:desert" => ("fixture:deep_tune", "fixture:day_tune"),
+    let (expected, other, destination) = match region.id.as_str() {
+        "fixture:grassland" | "fixture:wetlands" => {
+            ("fixture:day_tune", "fixture:deep_tune", "fixture:desert")
+        }
+        "fixture:highlands" | "fixture:desert" => {
+            ("fixture:deep_tune", "fixture:day_tune", "fixture:grassland")
+        }
         id => panic!("unexpected biome {id}"),
     };
     let before = played(&app, expected);
@@ -154,6 +161,19 @@ fn regional_music_follows_the_servers_location() {
     start_music(&mut app);
     assert!(played(&app, expected) > before);
     assert_eq!(played(&app, other), previous);
+
+    // A crossing arriving on the very frame the silence expires counts.
+    let after = played(&app, expected);
+    app.world_mut()
+        .write_message(FromServer(ServerMessage::Biome(Some(Region {
+            planet: "fixture:varied".into(),
+            id: destination.into(),
+            name: "Across the border".into(),
+        }))));
+    start_music(&mut app);
+    assert_eq!(played(&app, expected), after);
+    assert_eq!(played(&app, other), previous + 1);
+
     run_more(&mut app, "time set midnight\nwait 5");
     start_music(&mut app);
     assert!(played(&app, "fixture:night_tune") > 0);

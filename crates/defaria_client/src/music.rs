@@ -17,7 +17,7 @@
 //! audio to play it on: headless runs and tests have none, so there a
 //! track ends as it starts.
 
-use bevy::{audio::Volume, prelude::*};
+use bevy::{audio::Volume, prelude::*, transform::TransformSystems};
 
 use crate::{
     arrival::Region,
@@ -52,7 +52,11 @@ impl Plugin for MusicPlugin {
                 // Arrival applies the server's biome to the player in Update.
                 PostUpdate,
                 (
-                    play_music.run_if(in_state(GameState::Playing)),
+                    // Queue the track before Bevy starts audio after propagation.
+                    // Its sink must be ready for volume changes next frame.
+                    play_music
+                        .before(TransformSystems::Propagate)
+                        .run_if(in_state(GameState::Playing)),
                     follow_the_music_volume.run_if(resource_changed::<PlayerSettings>),
                 ),
             );

@@ -93,6 +93,20 @@ fn run(app: &mut App, seconds: f32) {
     }
 }
 
+/// Bevy starts queued audio after propagation. A delayed start would
+/// leave no sink for a volume change on the next frame.
+#[test]
+fn music_is_queued_before_audio_playback() {
+    let mut app = app(15, 0.5);
+    app.world_mut().resource_mut::<MusicPlayer>().quiet_until = Some(0.0);
+    app.add_systems(
+        PostUpdate,
+        (|log: Res<SoundLog>| assert_eq!(log.count("fixture:day_tune"), 1))
+            .in_set(TransformSystems::Propagate),
+    );
+    app.update();
+}
+
 /// Into a world, quiet first (a sixth to a half of the shortest silence,
 /// so under a second here); then a track that may play; then a silence
 /// of 2 to 4 seconds between each and the next: in 20 seconds, at most
