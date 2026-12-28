@@ -1,6 +1,7 @@
-// Oil: broad, low waves in a strip of 2 frames, two and a half seconds
-// each, fading into each other, so a still pool heaves slowly. Where it
-// flows, it creeps along at a third of a block a second.
+// Oil: broad, low waves in a strip of 2 frames, the second the first moved
+// by about a wave, two and a half seconds each, fading into each other, so
+// a still pool heaves slowly. Where it flows, it creeps along at a third of
+// a block a second.
 {
   layers: [{ image: "oil", material: "oil" }],
   animation: { frame_time: 2.5, blend: true, scroll: 0.3 },
