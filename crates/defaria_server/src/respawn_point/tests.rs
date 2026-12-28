@@ -260,11 +260,12 @@ fn a_player_moved_meanwhile_stays_where_they_were_put() {
     use_block(&mut app, player, POINT, false);
     let elsewhere = POINT.as_dvec3() + DVec3::new(2.5, 3.0, 0.5);
     let mut entity = app.world_mut().entity_mut(player);
-    entity.insert(CheckingRespawnPoint);
-    put_player(&mut entity, elsewhere, true, None);
+    entity.insert((CheckingRespawnPoint, CheckAir::Bed, PlaceOnGround));
+    crate::spawn::put_player(&mut entity, elsewhere, true, None);
     app.update();
     let world = app.world();
     assert!(world.get::<CheckingRespawnPoint>(player).is_none());
+    assert!(world.get::<CheckAir>(player).is_none());
     assert_eq!(world.get::<Body>(player).unwrap().position, elsewhere);
 }
 

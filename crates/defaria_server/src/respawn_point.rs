@@ -18,7 +18,7 @@ use bevy::{math::DVec3, prelude::*};
 
 use crate::{
     server::{Connection, ReceiveSystems},
-    spawn::{PlaceOnGround, SpawnSystems, Start, put_player},
+    spawn::{PlaceOnGround, SpawnSystems, Start, place_player},
 };
 use defaria_core::{
     chat::{ChatKind, ChatLine},
@@ -169,7 +169,7 @@ fn check_respawn_points(
             let feet = pos.as_dvec3() + DVec3::new(0.5, f64::from(top), 0.5);
             if !collides(Aabb::standing(feet, SIZE), &shapes) {
                 player.queue(move |mut entity: EntityWorldMut| {
-                    put_player(&mut entity, feet, false, None);
+                    place_player(&mut entity, feet, false, None);
                 });
             }
             continue;
@@ -197,7 +197,7 @@ pub fn put_at_start(player: &mut EntityCommands) {
             // Facing the start's way, but level: on the ground, the start's
             // look (down from above the hills) would be at their feet.
             let look = Look { pitch: 0.0, ..look };
-            put_player(&mut entity, feet, false, Some(look));
+            place_player(&mut entity, feet, false, Some(look));
         })
         .insert(PlaceOnGround);
 }
@@ -226,6 +226,7 @@ fn check_air(
         (
             Entity,
             &CheckAir,
+            Has<crate::spawn::NoGround>,
             &defaria_core::physics::Body,
             &defaria_core::player::Player,
             &mut defaria_core::stats::Stats,
@@ -238,8 +239,11 @@ fn check_air(
     let Some(planet) = content.planet() else {
         return;
     };
-    for (entity, check, body, player, mut stats, connection) in &mut players {
+    for (entity, check, no_ground, body, player, mut stats, connection) in &mut players {
         let mut target = commands.entity(entity);
+        if no_ground {
+            target.remove::<crate::spawn::NoGround>();
+        }
         let around = air.at(&fluids, body.position, player.eye_height);
         let contacts = crate::hazard::contacts(content, &shapes, &fluids, body.aabb());
         let breathable = !around.submerged
@@ -268,7 +272,7 @@ fn check_air(
             Aabb::standing(body.position - DVec3::Y * 0.01, SIZE),
             &shapes,
         );
-        if supported && breathable && contacts.iter().all(|(_, c)| c.damage == 0.) {
+        if !no_ground && supported && breathable && contacts.iter().all(|(_, c)| c.damage == 0.) {
             target.remove::<CheckAir>();
             continue;
         }

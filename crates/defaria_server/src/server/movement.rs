@@ -384,7 +384,11 @@ pub(super) fn move_by_inputs(
                 }
                 // Put somewhere by its client: it stays there.
                 if placing {
-                    commands.entity(entity).remove::<PlaceOnGround>();
+                    commands.entity(entity).remove::<(
+                        PlaceOnGround,
+                        crate::respawn_point::CheckAir,
+                        crate::respawn_point::CheckingRespawnPoint,
+                    )>();
                 }
             }
             look.set_if_neq(input.look);
