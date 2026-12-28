@@ -986,7 +986,11 @@ pub fn bake_biome(def: &BiomeDef, namespace: &str, content: &Content) -> Result<
     };
     let features = bake_features(&def.features, namespace, content)?;
     Ok(Biome {
-        discovery_id: def.discovery_id.as_deref().map(|key| qualify(key, namespace)).transpose()?,
+        discovery_id: def
+            .discovery_id
+            .as_deref()
+            .map(|key| qualify(key, namespace))
+            .transpose()?,
         name: def.name.clone(),
         features,
         climate,
@@ -2788,6 +2792,8 @@ mod tests {
         let [grassland, desert, highlands, _] = &biomes.list[..] else {
             unreachable!()
         };
+        assert_eq!(grassland.discovery_id, grassland.id);
+        assert_eq!(desert.discovery_id, "fixture:dunes");
         assert_eq!(grassland.ground, planet.ground);
         assert_eq!(grassland.land, BiomeLand::PLANET);
         let sand = block_with("soil", &[("soil", "fixture:sand")]);

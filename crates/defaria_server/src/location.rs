@@ -117,8 +117,11 @@ fn locate(
         let entering = visits.last_planet.as_ref() != Some(&planet.id);
         let first_planet = visits.planets.insert(planet.id.clone());
         visits.last_planet = Some(planet.id.clone());
-        let first_region =
-            biome.is_some_and(|b| visits.regions.insert((planet.id.clone(), b.discovery_id.clone())));
+        let first_region = biome.is_some_and(|b| {
+            visits
+                .regions
+                .insert((planet.id.clone(), b.discovery_id.clone()))
+        });
         let first = first_planet || first_region;
         if initial && !first && (crossing.respawning || !entering) {
             continue;
