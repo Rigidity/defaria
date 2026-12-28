@@ -1,6 +1,6 @@
-# Crack iron ore by hand in survival: each gives a chunk and the plain rock
+# Crack Brindle ore by hand in survival: each gives a chunk and the plain rock
 # it was in. The recipe shows both, then a batch of five fills the pack.
-# Coal is split the same way.
+# Volcanite is split the same way.
 # Run: cargo headless scenarios/cracking-ore.txt
 camera 48.5 82.56 47.5 0 -20
 settle
@@ -15,11 +15,11 @@ hold KeyC 1
 wait 20
 hold KeyE 1
 wait 8
-cursor 735 142
+cursor 825 142
 wait 2
 hold MouseLeft 1
 wait 2
-type iron chunk
+type brindle chunk
 wait 8
 cursor 655 192
 wait 2
@@ -36,7 +36,7 @@ wait 2
 inspect Inventory
 screenshot target/scenarios/cracking-ore/3-done.png
 wait 1
-cursor 735 142
+cursor 825 142
 wait 2
 hold MouseLeft 1
 wait 2
@@ -60,7 +60,13 @@ hold Backspace 1
 wait 1
 hold Backspace 1
 wait 1
-type coal
+hold Backspace 1
+wait 1
+hold Backspace 1
+wait 1
+hold Backspace 1
+wait 1
+type volcanite
 wait 8
 give stone[ore=coal] 2
 wait 8

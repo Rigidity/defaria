@@ -1,6 +1,6 @@
-# The base game's furnace smelting iron chunks into ingots on coal: one
-# lump of coal's sixty seconds smelts five chunks (twelve seconds
-# each), so after 25 seconds two ingots are out and the coal still burns.
+# The base game's furnace smelting Brindle chunks into ingots on Volcanite: one
+# lump of Volcanite's sixty seconds smelts five chunks (twelve seconds
+# each), so after 25 seconds two ingots are out and the Volcanite still burns.
 # Run: cargo headless scenarios/smelting-ore.txt
 camera 48.5 82.5 47.5 0 -15         # in front of it, looking north
 settle

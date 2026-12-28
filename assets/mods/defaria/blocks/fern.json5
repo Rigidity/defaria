@@ -1,7 +1,5 @@
-// A fern, drawn as two crossed quads like the grass tuft. It stands on
-// grass, or bare dirt.
 {
-  name: "Fern",
+  name: "Foldleaf",
   model: "cross",
   render: "cutout",
   textures: { all: "fern" },

@@ -1,0 +1,5 @@
+{
+  layers: [
+    { image: "smooth_stone", palette: ["#20707d", "#43a6aa", "#69d8cd", "#a9fcea"] },
+  ],
+}

@@ -1,6 +1,4 @@
-// The first planet: grassy dirt over stone, sandy shores and sea beds,
-// tufts on the grass, forests of three trees, and days and nights. See
-// "Planets" in docs/modding.md.
+// First planet trial. All three regions share a sea, caves and common ores.
 {
   // Health, reach and the like: players/human.json5.
   player: "human",
@@ -89,12 +87,12 @@
   shape: {
     type: "land",
     height: 22,
-    hills: { scale: 80, octaves: 3, height: 36 },
+    hills: { scale: 88, octaves: 3, height: 27 },
     continents: {
       scale: 900,
       octaves: 4,
       // Lowland basins, plains flat across the middle, and plateaus.
-      height: [[-1, -45, 0], [-0.5, -25, 40], [-0.15, 0, 0], [0.1, 0, 0], [0.4, 40, 120], [0.7, 85, 100], [1, 110, 0]],
+      height: [[-1, -45, 0], [-0.75, -24, 95], [-0.56, -2, 28], [-0.32, 0, 0], [0.1, 0, 0], [0.4, 40, 120], [0.7, 85, 100], [1, 110, 0]],
       mountains: [[-0.6, 0.25, 0], [0, 0.6, 0.8], [0.6, 1, 0]],
     },
     erosion: {
@@ -113,8 +111,8 @@
     // between the cliffs are grassy.
     rock_line: 130,
     cliff: 4.5,
-    // The plain hills the start was built on, out to 200 blocks.
-    calm: { radius: 200, edge: 300 },
+    // Let regional relief show on the first walk.
+    calm: { radius: 8, edge: 64 },
     // Where it's rugged, ledges and overhangs up to 12 blocks deep, ...
     overhangs: { scale: 40, squash: 4, octaves: 3, depth: 12 },
     // ... and steps of a flat ledge and a sheer cliff, 12 blocks tall.
@@ -136,14 +134,13 @@
   // What's placed on the land: ore in the rock, pools of lava and oil,
   // rock formations, tufts of grass and loose stones on its top, and trees.
   features: [
-    // PLACEHOLDER ores for the content pass, in 16-block cells of
-    // columns: coal near the top and densest (about 1 in 130 voxels of
-    // rock between its depths), copper and iron deeper (about 1 in 360
-    // and 1 in 280), gold rare and deepest (about 1 in 1400).
+    // Shallow fuel, glass stone and tool metals. Deeper Veyrite for cells.
+    // Keep material IDs for existing recipes and machines.
     { feature: "coal_ore", placement: { type: "depth", depth: [3, 36], cell: 16, count: 5 } },
-    { feature: "copper_ore", placement: { type: "depth", depth: [10, 70], cell: 16, count: 4 } },
-    { feature: "iron_ore", placement: { type: "depth", depth: [24, 110], cell: 16, count: 9 } },
-    { feature: "gold_ore", placement: { type: "depth", depth: [60, 160], cell: 16, count: 5 } },
+    { feature: "copper_ore", placement: { type: "depth", depth: [5, 65], cell: 16, count: 4 } },
+    { feature: "iron_ore", placement: { type: "depth", depth: [6, 90], cell: 16, count: 9 } },
+    { feature: "gold_ore", placement: { type: "depth", depth: [26, 120], cell: 16, count: 5 } },
+    { feature: "sunstone", placement: { type: "depth", depth: [4, 28], cell: 16, count: 3 } },
     // PLACEHOLDER pools for the content pass, none within 96 blocks of
     // the start: pockets of lava deep down, about one in each 96-block
     // square, and now and then a small pool of it on the surface, about
@@ -161,24 +158,18 @@
     { feature: "rock_outcrop", placement: { type: "rocks", cell: 128, count: 1, clearing: 48 } },
     { feature: "rock_spire", placement: { type: "rocks", cell: 256, count: 1, clearing: 48 } },
     { feature: "rock_arch", placement: { type: "rocks", cell: 512, count: 1, clearing: 48 } },
-    // Tufts of grass on one column of the top in about twelve, in every
-    // biome. Each biome grows its own trees and flowers (biomes/).
-    { feature: "tuft", placement: { type: "surface", chance: 0.08 } },
-    // Loose stones for a player's first tools, on any ground: two or three
-    // in each 16 by 16. Each biome scatters as many loose sticks of its own
-    // wood. And dead bushes, for more sticks, on the shores.
+    // A meal, lamp fibre and the parts for first tools in every region.
+    { feature: "mushroom", placement: { type: "surface", chance: 0.005 } },
+    { feature: "tuft", placement: { type: "surface", chance: 0.06 } },
+    // Each biome scatters as many loose sticks of its own wood.
     { feature: "loose_stone", placement: { type: "surface", chance: 0.01 } },
-    { feature: "dead_bush", placement: { type: "surface", chance: 0.06 } },
+    { feature: "dead_bush", placement: { type: "surface", chance: 0.009 } },
   ],
-  // Two placeholder biomes, picked by how warm the land is: meadows of
-  // the planet's own ground, oaks and birches and daisies, and cooler
-  // uplands of bluish grass, spruces and ferns. Warmth
-  // changes over a thousand blocks or so, and the land blends between
-  // them over a fifth of its range.
+  // A continuous band of meadows between the wet and dry extremes.
   biomes: {
-    climate: { warmth: { scale: 1100, octaves: 3 } },
-    blend: 0.2,
-    list: ["meadow", "cool_upland"],
+    climate: { humidity: { scale: 340, octaves: 2 } },
+    blend: 0.27,
+    list: ["cool_upland", "meadow", "ancient_valleys"],
   },
   // Now and then a track, with minutes of silence between: in the open
   // by day or by night, and under cover (caves, deep water, indoors).

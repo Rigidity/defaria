@@ -1,5 +1,3 @@
-// A tall cone of tiers, with a leaf on top. The lowest tier is high
-// enough to walk under on level ground.
 {
   type: "tree",
   log: { block: "log", properties: { wood: "spruce", axis: "y" } },
@@ -7,10 +5,6 @@
   felling: { tool: "axe", cost: 0.3 },
   leaf_decay: 60,
   forms: [
-    {
-      trunk: [7, 10],
-      crown: { tiers: { lowest: [3, 4], widest: 2, wider_from: 9 } },
-      top: "spire",
-    },
+    { structure: "paperthorn", root: [5, 2] },
   ],
 }

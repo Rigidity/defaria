@@ -1,0 +1,9 @@
+{
+  name: "Black Sand",
+  model: "cube",
+  textures: { all: "black_sand" },
+  made_of: "sand",
+  hardness: 0.5,
+  weight: 1.5,
+  category: "natural",
+}

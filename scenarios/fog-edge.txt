@@ -5,6 +5,7 @@
 # the loaded chunks; `--far 3` adds distant land, which the fog opens out
 # to once it has come.
 # Run: cargo headless scenarios/fog-edge.txt
+mods test-mods
 camera 64 56 92 -60 -20            # the start, looking east
 settle
 screenshot target/scenarios/fog-edge/0-start.png

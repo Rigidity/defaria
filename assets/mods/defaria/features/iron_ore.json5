@@ -1,4 +1,4 @@
-// PLACEHOLDER for the content pass. Iron: clusters of 5 to 12, deeper still. In plain rock only.
+// Tough enough for tool heads and the load-bearing shell of a machine.
 {
   type: "vein",
   block: { block: "stone", properties: { ore: "iron" } },

@@ -1,0 +1,9 @@
+{
+  name: "Petrified Wood",
+  model: "cube",
+  textures: { end: "petrified_wood", side: "fossil_bark" },
+  hardness: 1.5,
+  made_of: "stone",
+  weight: 2,
+  category: "natural",
+}

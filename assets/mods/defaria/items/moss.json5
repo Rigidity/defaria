@@ -1,7 +1,7 @@
 // A clump of moss. Used on bare stone, it makes it mossy, and is used up
 // (scripts/moss.luau).
 {
-  name: "Moss",
+  name: "Velvet Moss",
   texture: "moss",
   upright_in_hand: true,
   hardness: 0.1,

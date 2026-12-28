@@ -2297,18 +2297,25 @@ mod tests {
         }
     }
 
+    pub(super) fn base_woods(content: &Content) -> impl Iterator<Item = &str> {
+        content
+            .materials
+            .values()
+            .filter(|material| material.tags.iter().any(|tag| tag == "wood"))
+            .map(|material| material.id.as_str())
+    }
+
     /// Leaves are kept only when cut with an axe in hand, a chainsaw being
     /// one: neither by hand or with another tool, nor when a felled tree's
     /// crown falls (nothing in hand).
     #[test]
     fn leaves_are_kept_only_with_an_axe() {
         let content = Content::load(MODS_DIR);
-        for wood in ["oak", "birch", "spruce"] {
-            let wood = format!("defaria:{wood}");
+        for wood in base_woods(&content) {
             let leaves = content.block("defaria:leaves").unwrap();
-            let state = leaves.state(&[("wood", &wood)]).unwrap();
+            let state = leaves.state(&[("wood", wood)]).unwrap();
             let own = content.item("defaria:leaves").unwrap();
-            let own = own.state(&[("wood", &wood)]).unwrap();
+            let own = own.state(&[("wood", wood)]).unwrap();
             let gives = |held: Option<&str>| {
                 let held = held.map(|id| content.default_item(id).unwrap());
                 could_give(&content, state, held).contains(&own)
@@ -2336,7 +2343,7 @@ mod tests {
     #[test]
     fn a_loose_stick_is_a_stick_of_its_wood() {
         let content = Content::load(MODS_DIR);
-        for wood in ["defaria:oak", "defaria:birch", "defaria:spruce"] {
+        for wood in base_woods(&content) {
             let of = [("wood", wood)];
             let loose = content.block("defaria:loose_stick").unwrap();
             let stick = content.item("defaria:stick").unwrap();
@@ -2357,6 +2364,13 @@ mod tests {
             let top = biome.ground.top;
             let mut have = Vec::new();
             for cover in planet.covers.iter().chain(&biome.features.covers) {
+                // Rattlebrush also drops sticks, but cannot stand in for local timber.
+                if !matches!(
+                    content.block_of(cover.block).id.as_str(),
+                    "defaria:loose_stick" | "defaria:loose_stone"
+                ) {
+                    continue;
+                }
                 let lies_here = cover.per_thousand > 0 && cover.on.contains(&top);
                 if !lies_here || hit_rule(&content, cover.block, None).is_err() {
                     continue;
@@ -2397,7 +2411,8 @@ mod tests {
         let axe = ids("log planks crate");
         let hand = ids(
             "leaves tuft dead_bush loose_stone loose_stick fern bluebell daisy tulip mushroom sapling glass \
-             stained_glass thatch torch bedroll lamp red_lamp green_lamp blue_lamp powered_lamp",
+             stained_glass thatch torch bedroll lamp red_lamp green_lamp blue_lamp powered_lamp \
+             wick_tip velvet_moss wick_lantern light_tile",
         );
         let mut seen = 0;
         for block in &content.blocks {
@@ -2413,7 +2428,7 @@ mod tests {
             }
             let needs = match whole {
                 "gravestone" => continue,
-                "soil" => Some("shovel"),
+                "soil" | "pebbles" | "black_sand" => Some("shovel"),
                 _ if axe.contains(&whole) => Some("axe"),
                 _ if hand.contains(&whole) => None,
                 _ => Some("pickaxe"),

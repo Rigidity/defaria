@@ -3367,7 +3367,7 @@ saying where, by its `type`:
   the tufts of grass on the base game's plains. It goes on the ground's
   `top`, its `shore` just out of the sea and its bare `rock` (but not on
   cliffs), wherever its block's [`support`](#blocks) lets it stand: the
-  loose stones on any of them, the dead bushes only on sand. A block with
+  loose stones on any of them, the Wick Tips on soil. A block with
   no `support` goes only on the `top`; one that can stand on none of the
   ground is an error.
 - **`cells`**: trees, one to a cell of a grid where noise says so (see
@@ -3851,7 +3851,7 @@ features: [
 A biome's **`ground`** gives any of `top`, `soil`, `depth` and `shore`
 (as the planet's); those it leaves out are the planet's. The `rock`
 under every biome is the planet's. Grass of another colour is a turf
-of another material on the top (the base game's cool uplands have
+of another material on the top (the base game's Glowing Meadow has
 `bluish_grass`).
 
 A biome's **`land`** changes a `land` shape: `height` adds blocks to the

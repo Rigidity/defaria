@@ -11,6 +11,9 @@
   // Light loses a level more a block in them: the shade under a tree.
   light_filter: 1,
   textures: { all: { texture: "leaves", materials: { wood: "{wood}" } } },
+  variants: [
+    { when: { wood: "wickwood" }, light: [2, 7, 7], glows: { all: 11 } },
+  ],
   hardness: 0.2,
   weight: 0.2,
   category: "natural",

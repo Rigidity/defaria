@@ -1,7 +1,8 @@
-// A daisy, drawn as two crossed quads like the grass tuft. It stands on
-// grass, or bare dirt.
 {
-  name: "Daisy",
+  name: "Pinlight",
+  description: "Press into Glow Paste for a Wick Lantern",
+  tags: ["glow"],
+  light: [8, 6, 2],
   model: "cross",
   render: "cutout",
   textures: { all: "daisy" },

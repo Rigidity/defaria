@@ -252,6 +252,74 @@ fn the_base_game_crafts_from_the_terrain() {
     for id in ["defaria:glass", "defaria:smooth_stone[rock=defaria:stone]"] {
         assert_eq!(recipe(&content, id).tags, ["smelting"], "{id}");
     }
+    let sunstone = recipe(&content, "defaria:sunstone_glass");
+    assert_eq!(sunstone.tags, ["smelting"]);
+    assert!(
+        matches!(&sunstone.inputs[0], RecipeInput::Item { items, count: 1, keep: false, .. }
+        if items == &[content.default_item("defaria:sunstone").unwrap()])
+    );
+    assert_eq!(
+        sunstone.sure_outputs().collect::<Vec<_>>(),
+        [(content.default_item("defaria:glass").unwrap(), 2)]
+    );
+}
+
+/// Check the base mod's recipes alongside its other terrain crafts. The
+/// first light needs neither a tool nor a furnace, even for the paste.
+#[test]
+fn meadow_plants_make_a_light_by_hand() {
+    use crate::{
+        game_mode::GameMode,
+        hotbar::{ActiveSlot, Hotbar, item_light},
+    };
+
+    let content = Content::load(crate::content::MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let one = |id| content.default_item(id).unwrap();
+    let lantern = one("defaria:wick_lantern");
+    let make = recipe(&content, "defaria:wick_lantern");
+    let tile = recipe(&content, "defaria:light_tile");
+    let placed_light = |id| content.state(content.default_state(id).unwrap()).light;
+    assert_ne!(placed_light("defaria:light_tile"), [0; 3]);
+    let grass = one("defaria:tuft");
+    let craft = |carried: &BTreeMap<ItemState, u32>, recipe: &Recipe| {
+        let known = crate::recipe_knowledge::known_recipes(
+            &content,
+            &carried.keys().copied().collect(),
+            &default(),
+        );
+        plan_known(&content, carried, recipe, 1, Known::Only(&known))
+    };
+    assert_eq!(craft(&have(&[(grass, 2)]), make).units, 0);
+    for id in [
+        "defaria:wick_tip",
+        "defaria:bluebell",
+        "defaria:daisy",
+        "defaria:mushroom",
+    ] {
+        assert_ne!(placed_light(id), [0; 3], "{id}");
+        let carried = have(&[(one(id), 1), (grass, 2)]);
+        assert_eq!(craft(&have(&[(one(id), 1), (grass, 1)]), make).units, 0);
+        let job = craft(&carried, make);
+        assert_eq!(job.units, 1, "{id}");
+        assert_eq!(job.steps[0].recipe, "defaria:glow_paste");
+        assert_eq!(job.steps[1].outputs, [(lantern, 1)]);
+        let stone = have(&[(one(id), 1), (one("defaria:stone"), 1)]);
+        let job = craft(&stone, tile);
+        assert_eq!(job.units, 1, "{id}");
+        assert_eq!(job.steps[1].outputs, [(one("defaria:light_tile"), 1)]);
+    }
+
+    let mut bar = Hotbar::default();
+    bar.0[0] = Some(lantern);
+    let slot = ActiveSlot(0);
+    let placed = content.state(bar.block(slot, &content).unwrap()).light;
+    assert_ne!(placed, [0; 3]);
+    let mut pack = Inventory::new();
+    let light = |pack: &Inventory| item_light(&content, &bar, slot, Some(pack), GameMode::Survival);
+    assert_eq!(light(&pack), [0; 3]);
+    assert!(pack.add(&content, ItemStack::one(lantern)).is_none());
+    assert_eq!(light(&pack), placed);
 }
 
 /// The base game's stained glass and lamps are made by hand from glass,

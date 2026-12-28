@@ -1,0 +1,16 @@
+{
+  name: "Wick Tip",
+  description: "Press into Glow Paste for a Wick Lantern",
+  tags: ["glow"],
+  model: "cross",
+  render: "cutout",
+  textures: { all: "wick_tip" },
+  light: [2, 9, 10],
+  hardness: 0.05,
+  weight: 0.05,
+  fluid_room: 1,
+  replaceable: true,
+  category: "natural",
+  support: { block: "soil", when: { soil: "dirt" } },
+  sounds: { all: "leaves", step: "soil_step" },
+}

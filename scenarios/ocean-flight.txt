@@ -3,6 +3,7 @@
 # chunk-crossing spikes; `systems` breaks the slowest frame of the flight
 # down by system.
 # Run: cargo headless scenarios/ocean-flight.txt
+mods test-mods
 camera 3000 40 0 0 -20
 settle
 screenshot target/scenarios/ocean-flight/0-start.png

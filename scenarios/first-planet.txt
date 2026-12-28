@@ -1,0 +1,77 @@
+# The first planet, natural terrain throughout. Use --radius 10 for the views.
+# New players face north from (64, 92). Follow decreasing Z through both edges.
+# Jump up ledges. Skirt the first opening at X 55 from Z -12 to -25,
+# then return to X 64. Stop short of the next cave at Z -54.
+wait 5
+time set noon
+camera 64.5 31 94.5 -5 -22
+settle
+wait 5
+screenshot target/scenarios/first-planet/forest.png
+wait 1
+camera 64.5 25 46.5 158 -18
+settle
+wait 5
+screenshot target/scenarios/first-planet/forest-edge.png
+wait 1
+camera 58.5 26 25.5 -20 -13
+settle
+wait 5
+screenshot target/scenarios/first-planet/meadow.png
+wait 1
+time set sunset
+wait 15
+screenshot target/scenarios/first-planet/dusk.png
+wait 1
+time set midnight
+wait 15
+screenshot target/scenarios/first-planet/night.png
+wait 1
+time set noon
+camera 64.5 32 -8.5 0 -17
+settle
+wait 5
+screenshot target/scenarios/first-planet/valley-edge.png
+wait 1
+camera 64.5 21 -43.5 0 -14
+settle
+wait 5
+screenshot target/scenarios/first-planet/valley.png
+wait 1
+camera 62.5 18.8 -40.5 0 -29
+settle
+wait 5
+screenshot target/scenarios/first-planet/fossil.png
+wait 1
+# Natural oil seep and lava pool. Both still generate planet-wide.
+camera -71 28 -261 180 -35
+settle
+wait 5
+screenshot target/scenarios/first-planet/oil.png
+wait 1
+camera 503 22 -10 0 -38
+settle
+wait 5
+screenshot target/scenarios/first-planet/lava.png
+wait 1
+# The same sea against each region.
+camera 129 21 91 100 -36
+settle
+wait 5
+screenshot target/scenarios/first-planet/pebbles.png
+wait 1
+camera 90 19 34 83 -30
+settle
+wait 5
+screenshot target/scenarios/first-planet/sand.png
+wait 1
+camera 483 21 -4 -21 -33
+settle
+wait 5
+screenshot target/scenarios/first-planet/black-sand.png
+wait 1
+camera 505 23 39 55 -38
+settle
+wait 5
+screenshot target/scenarios/first-planet/valley-coast.png
+wait 1

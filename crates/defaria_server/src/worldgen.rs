@@ -1863,7 +1863,7 @@ mod tests {
     }
 
     /// The fixture planet with the base game's caves.
-    fn caved() -> Planet {
+    pub(super) fn caved() -> Planet {
         let mut planet = planet().clone();
         let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
         let land = planet.shape.land_mut().unwrap();
@@ -2257,9 +2257,48 @@ mod tests {
         assert!(ore >= 500, "only {ore} ore");
     }
 
-    /// The base game's placeholder ores are all there, in the rock around
-    /// the start, as dense as their placements mean them to be: coal the
-    /// densest between its depths, then iron and copper, and gold rare.
+    /// The empty-handed start and the harvest in scenarios/wick-lantern.txt
+    /// should stay playable when the base planet's terrain changes.
+    #[test]
+    fn the_base_game_starts_near_tool_and_lantern_materials() {
+        let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
+        assert!(base.errors.is_empty(), "{:#?}", base.errors);
+        let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
+        let mut at = generated(&terrain);
+        for (x, y, z, id) in [
+            (61, 20, 96, "defaria:dead_bush"),
+            (68, 19, 88, "defaria:mushroom"),
+            (62, 16, 82, "defaria:loose_stone"),
+            (74, 16, 83, "defaria:loose_stone"),
+            (72, 16, 79, "defaria:loose_stone"),
+            (72, 17, 70, "defaria:loose_stone"),
+            (62, 23, 18, "defaria:wick_tip"),
+            (63, 22, 19, "defaria:tuft"),
+            (64, 22, 18, "defaria:tuft"),
+        ] {
+            assert_eq!(
+                at(IVec3::new(x, y, z)),
+                base.default_state(id).unwrap(),
+                "{id}"
+            );
+        }
+        // Loose handles use the local timber in each region.
+        for (x, y, z, wood) in [
+            (69, 18, 94, "defaria:oak"),
+            (71, 21, 13, "defaria:wickwood"),
+            (63, 19, -63, "defaria:spruce"),
+        ] {
+            assert_eq!(
+                at(IVec3::new(x, y, z)),
+                base.block_state("defaria:loose_stick", &[("wood", wood)])
+                    .unwrap(),
+                "{wood}"
+            );
+        }
+    }
+
+    /// The base game's veins around the start: fuel is plentiful, glass
+    /// stone common, and the electronics metal rarer than the tool metals.
     #[test]
     fn the_base_game_has_its_ores() {
         let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
@@ -2283,11 +2322,15 @@ mod tests {
                 n as f32 / (128.0 * 128.0 * (deep - shallow) as f32)
             })
             .collect();
-        let [coal, copper, iron, gold] = density[..] else {
+        let [fuel, conductor, structural, electronics, glass] = density[..] else {
             panic!("{named:?}");
         };
         assert!(
-            coal > iron && iron > copper && copper > 2.0 * gold && gold > 0.0002,
+            fuel > structural
+                && structural > conductor
+                && conductor > 2.0 * electronics
+                && electronics > 0.0002
+                && glass > electronics,
             "{named:?}: {density:?}"
         );
     }

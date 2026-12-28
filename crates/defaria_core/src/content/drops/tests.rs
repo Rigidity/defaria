@@ -225,7 +225,7 @@ fn drop_materials_need_no_mod() {
 fn base_leaves_drop_sticks_and_saplings() {
     let content = Content::load(crate::content::MODS_DIR);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
-    for wood in ["defaria:oak", "defaria:birch", "defaria:spruce"] {
+    for wood in crate::content::tests::base_woods(&content) {
         let of = [("wood", wood)];
         let leaves = content.block("defaria:leaves").unwrap();
         let leaves = leaves.state(&of).unwrap();
@@ -245,11 +245,8 @@ fn base_leaves_drop_sticks_and_saplings() {
 fn every_base_wood_has_a_tree_for_its_saplings() {
     let content = Content::load(crate::content::MODS_DIR);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
-    let woods: Vec<&str> = (content.materials.values())
-        .filter(|material| material.tags.iter().any(|tag| tag == "wood"))
-        .map(|material| material.id.as_str())
-        .collect();
-    assert!(woods.len() >= 3, "{woods:?}");
+    let woods: Vec<_> = crate::content::tests::base_woods(&content).collect();
+    assert!(woods.len() >= 4, "{woods:?}");
     for wood in woods {
         assert!(
             matches!(

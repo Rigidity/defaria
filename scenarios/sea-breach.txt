@@ -5,7 +5,8 @@
 # active, and that the water's total stays the same while nothing loads;
 # `fluids` on the cut's box how much has poured into it.
 # Run: cargo headless scenarios/sea-breach.txt
-camera 2866 50 70 0 -30
+mods test-mods
+camera 2862 64 43 0 -60
 settle
 timing
 wait 120
@@ -59,6 +60,6 @@ fluids
 screenshot target/scenarios/sea-breach/3-later.png
 # Close to the cut: full, and level with the sea.
 wait 1
-camera 2862 40 40 0 -40
+camera 2862 36 25 0 -55
 wait 2
 screenshot target/scenarios/sea-breach/4-cut.png

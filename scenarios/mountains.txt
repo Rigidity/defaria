@@ -2,6 +2,7 @@
 # stress testing rendering and streaming. Compare the `timing` lines between
 # runs on the same machine.
 # Run: cargo headless scenarios/mountains.txt
+mods test-mods
 distant-land 3                     # distant land throughout (off by default); --far doesn't override this line
 camera 1700 40 -230 45 20          # in the foothills, looking north-west up at the highest peak
 settle
