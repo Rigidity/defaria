@@ -14,6 +14,7 @@
 use bevy::prelude::*;
 
 use crate::{
+    arrival::{self, Arrival},
     crosshair::BlockOutlineSystems,
     item_target::TargetedItem,
     machine_screen::{burning_text, fraction, fuel_only, progress_text, working_text},
@@ -75,7 +76,7 @@ impl Plugin for LookedAtPlugin {
             .add_systems(OnEnter(GameState::Playing), forget)
             .add_systems(PreUpdate, hear.after(ReceiveSystems))
             // Once it's known what the crosshair is on.
-            .add_systems(Update, show.after(BlockOutlineSystems));
+            .add_systems(Update, show.after(BlockOutlineSystems).after(arrival::show));
     }
 }
 
@@ -91,9 +92,9 @@ pub struct LookedAtPanel {
     from: Option<(Seen, Option<LookedAt>, Option<String>)>,
     #[reflect(ignore)]
     wrench: bool,
-    /// How tall the notices above it were then.
+    /// Room between notices above it and the crosshair or arrival below.
     #[reflect(ignore)]
-    notices: f32,
+    room: f32,
 }
 
 /// What the server last said of what the player looks at.
@@ -231,6 +232,7 @@ fn show(
     screens: Query<(), With<UiScreen>>,
     panel: Single<(Entity, &mut LookedAtPanel)>,
     notices: Query<&ComputedNode, With<Notices>>,
+    arrival: Option<Single<&Arrival>>,
 ) {
     let mut wrench = false;
     let on = settings
@@ -268,6 +270,12 @@ fn show(
     });
     let (root, mut panel) = panel.into_inner();
 
+    let notices = notices
+        .iter()
+        .map(|node| node.size().y * node.inverse_scale_factor())
+        .sum();
+    let room = tallest(notices, arrival.is_some_and(|title| title.showing()));
+
     // What the server says of it, if it has: until then the panel stays as
     // it was, for a moment.
     let asks = match seen {
@@ -277,19 +285,16 @@ fn show(
     let of = said.of.as_ref().filter(|of| asks == Some(of.pos)).cloned();
     if asks.is_none() || of.is_some() {
         said.waited = 0.0;
-    } else if panel.shows.is_some() && said.waited < PATIENCE {
+    } else if panel.shows.is_some() && said.waited < PATIENCE && room == panel.room {
         said.waited += time.delta_secs();
         return;
     }
 
     let from = seen.map(|seen| (seen, of, kept_with));
-    let notices = (notices.iter())
-        .map(|node| node.size().y * node.inverse_scale_factor())
-        .sum();
     if panel.from == from
         && panel.wrench == wrench
         && !settings.as_ref().is_some_and(|s| s.is_changed())
-        && panel.notices == notices
+        && panel.room == room
         && !content.is_changed()
         && !theme.is_changed()
     {
@@ -321,24 +326,29 @@ fn show(
         shows
             .lines
             .extend(kept_with.as_deref().map(|tool| kept_line(&theme, tool)));
-        let fit = how_many_fit(&theme, &shows, tallest(notices));
+        let fit = how_many_fit(&theme, &shows, room);
         shows.lines.truncate(fit);
         shows
     });
-    let most = tallest(notices) + theme.lines(1);
+    let most = room + theme.lines(1);
     draw(&mut commands, &theme, root, shows.as_ref(), most);
     *panel = LookedAtPanel {
         wrench,
         shows,
         from,
-        notices,
+        room,
     };
 }
 
 /// How tall the panel may be under notices this tall, to stay above the
-/// crosshair in the smallest window.
-fn tallest(notices: f32) -> f32 {
-    ROOM.y / 2.0 - CLEAR - notice::TOP - notices - notice::GAP
+/// crosshair or the temporary arrival title in the smallest window.
+fn tallest(notices: f32, arriving: bool) -> f32 {
+    let bottom = if arriving {
+        ROOM.y * arrival::TOP_PERCENT / 100.0
+    } else {
+        ROOM.y / 2.0
+    };
+    bottom - CLEAR - notice::TOP - notices - notice::GAP
 }
 
 /// How many of `panel`'s lines fit in one this `tall`, if none wrap. The

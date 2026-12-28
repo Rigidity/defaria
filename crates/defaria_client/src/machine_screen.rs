@@ -781,15 +781,25 @@ pub fn status_text(progress: &RecipeProgress, fire: Option<&Burning>) -> String 
     }
 }
 
+// Use whole ticks for both labels. The bar's floating-point fraction
+// can round an exact percentage down (53 of 100 to 52%).
+fn progress_percent(progress: &RecipeProgress) -> u64 {
+    (u64::from(progress.ticks) * 100)
+        .checked_div(u64::from(progress.total))
+        .unwrap_or_default()
+}
+
+fn progress_tooltip(progress: &RecipeProgress) -> String {
+    format!("Progress: {}%", progress_percent(progress))
+}
+
 /// Work ticks measure seconds only at the usual speed. At other speeds
 /// show the fraction done, even as the speed or power supply changes.
 pub fn progress_text(progress: &RecipeProgress, speed: Option<MachineSpeed>) -> String {
     if let Some(speed) = speed
         && speed != MachineSpeed::default()
     {
-        let percent = (u64::from(progress.ticks) * 100)
-            .checked_div(u64::from(progress.total))
-            .unwrap_or_default();
+        let percent = progress_percent(progress);
         return if speed.is_stopped() {
             format!("Paused at {percent}%")
         } else {
@@ -999,7 +1009,7 @@ pub fn show_progress(
         if bar.fraction != wanted {
             bar.fraction = wanted;
         }
-        let text = format!("Progress: {}%", (wanted * 100.0).floor());
+        let text = progress_tooltip(progress);
         if tooltip.0 != text {
             tooltip.0 = text;
         }
@@ -1146,6 +1156,7 @@ mod tests {
             ..default()
         };
         assert_eq!(progress_text(&progress, Some(speed)), "53%");
+        assert_eq!(progress_tooltip(&progress), "Progress: 53%");
         assert_eq!(progress_text(&RecipeProgress::default(), Some(speed)), "0%");
         let mut fire = Burning {
             left: 42,

@@ -625,11 +625,26 @@ fn what_does_not_fit_above_the_crosshair_is_left_out() {
     };
     let fits = |lines: &[&Line], notices| {
         let lines = lines.iter().map(|&line| line.clone()).collect();
-        how_many_fit(&theme, &panel(lines), tallest(notices))
+        how_many_fit(&theme, &panel(lines), tallest(notices, false))
     };
     // As much as a furnace short of power has.
     let furnace = [&status, &status, &meter, &meter, &status];
     assert_eq!(fits(&furnace, 0.0), 5);
+    // A wrench hint, cooling status and power warnings stay above
+    // the arrival title. Lower priority lines return when it fades.
+    let mut hot = panel(vec![status.clone(); 4]);
+    hot.from = Some("Mod".into());
+    hot.lines
+        .extend([meter.clone(), meter.clone(), status.clone()]);
+    let room = tallest(0.0, true);
+    let fit = how_many_fit(&theme, &hot, room);
+    assert!((4..hot.lines.len()).contains(&fit));
+    assert_eq!(
+        how_many_fit(&theme, &hot, tallest(0.0, false)),
+        hot.lines.len()
+    );
+    let bottom = notice::TOP + notice::GAP + room + theme.lines(1);
+    assert!(bottom < ROOM.y * arrival::TOP_PERCENT / 100.0);
     // Under two notices.
     assert_eq!(fits(&furnace, 122.0), 4);
     // One with fuel and three tanks too.

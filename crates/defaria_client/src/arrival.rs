@@ -25,13 +25,23 @@ pub struct Arrival {
     first: bool,
 }
 
+/// The top of the title, as a percentage of the screen height. The
+/// crosshair panel makes room for it while it's showing.
+pub(crate) const TOP_PERCENT: f32 = 36.0;
+
+impl Arrival {
+    pub(crate) fn showing(&self) -> bool {
+        self.left > 0.
+    }
+}
+
 fn spawn(mut commands: Commands) {
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
                 width: percent(100),
-                top: percent(36),
+                top: percent(TOP_PERCENT),
                 justify_content: JustifyContent::Center,
                 ..default()
             },
@@ -52,7 +62,7 @@ fn spawn(mut commands: Commands) {
         ));
 }
 
-fn show(
+pub(crate) fn show(
     mut commands: Commands,
     mut messages: MessageReader<FromServer>,
     mut sounds: MessageWriter<PlaySound>,
