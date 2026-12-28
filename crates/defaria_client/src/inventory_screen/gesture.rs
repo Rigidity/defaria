@@ -186,7 +186,6 @@ fn start_drag(
     entries: Query<(), With<ListEntry>>,
     pressed: Res<PressedEntries>,
     slots: Query<&HotbarSlot>,
-    machine_slots: Query<&MachineSlot>,
     screen: Option<Single<&MachineScreen>>,
     machine_press: Option<Res<PressedMachineSlots>>,
     mut dragging: ResMut<Dragging>,
@@ -207,10 +206,9 @@ fn start_drag(
         && (drag.button == PointerButton::Primary || screen.is_some())
     {
         Source::Hotbar(index)
-    } else if let Ok(&slot) = machine_slots.get(drag.entity)
-        && let Some((pos, stack)) = machine_press
-            .as_deref()
-            .and_then(|p| p.get(drag.entity, drag.button))
+    } else if let Some((pos, slot, stack)) = machine_press
+        .as_deref()
+        .and_then(|p| p.get(drag.entity, drag.button))
     {
         Source::Machine(pos, slot, stack.clone())
     } else {

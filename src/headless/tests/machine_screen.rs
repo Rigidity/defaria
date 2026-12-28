@@ -1213,6 +1213,60 @@ fn drag_output_directly_to_fuel() {
     assert_eq!(slots.0[output].total(), 3);
 }
 
+/// Reordering the grid changes which slot a button displays. A click or
+/// drag already in progress must still take from the slot we pressed.
+#[test]
+fn moving_a_machine_slot_keeps_the_pressed_index() {
+    let mut app = game();
+    run_more(
+        &mut app,
+        "fill 64 70 89 64 70 89 crate\nwait 3\nput 64 70 89 items 5 log\nput 64 70 89 items 2 glass\nwait 2",
+    );
+    open(&mut app);
+    let content = app.world().resource::<Content>();
+    let log = content.default_item("fixture:log").unwrap();
+    let glass = content.default_item("fixture:glass").unwrap();
+    let before = carried(&mut app, log);
+    for drag in [false, true] {
+        let from = slot_at(&mut app, 0, 0);
+        run_more(
+            &mut app,
+            &format!(
+                "cursor {} {}\nwait 2\npress MouseLeft\nwait 2",
+                from.x, from.y
+            ),
+        );
+
+        // Exchange the two displayed positions, leaving storage untouched.
+        let world = app.world_mut();
+        for mut slot in world.query::<&mut MachineSlot>().iter_mut(world) {
+            if slot.index < 2 {
+                slot.index = 1 - slot.index;
+            }
+        }
+        if drag {
+            let ore = ore(&app);
+            let to = entry_at(&mut app, ore);
+            let middle = (from + to) * 0.5;
+            run_more(
+                &mut app,
+                &format!(
+                    "cursor {} {}\nwait 1\ncursor {} {}\nwait 2",
+                    middle.x, middle.y, to.x, to.y
+                ),
+            );
+        }
+        run_more(&mut app, "release MouseLeft\nwait 4");
+        let taken = if drag { 5 } else { 1 };
+        assert_eq!(carried(&mut app, log), before + taken);
+        let world = crate::headless::server_world(&app);
+        let entity = world.resource::<BlockEntities>().get(FURNACE).unwrap();
+        let slots = world.get::<Slots>(entity).unwrap();
+        assert_eq!(slots.0[0].slots[1], Some(ItemStack::new(glass, 2)));
+        assert_eq!(slots.total(), u64::from(7 - taken));
+    }
+}
+
 /// The same transfer routes in both modes. Keep input and fuel separate
 /// so that starting a recipe can't consume any of the stacks we count.
 #[test]
