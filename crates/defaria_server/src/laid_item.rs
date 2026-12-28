@@ -11,7 +11,8 @@
 //!   that or a scripted item on a block that's used, and an item that
 //!   `uses_shift` anywhere), the click goes on to the next step.
 //!   What's laid waits in [`NewlyLaid`] until its block has a block entity,
-//!   later that frame; nothing's mined there until it has.
+//!   later that frame; nothing's mined there until it has. With Shift on
+//!   one that lies there already, nothing happens.
 //! - **Holding:** the block's block entity has a [`LaidItem`] part, saved
 //!   with its chunk: one block for every item, so other mods' can be laid
 //!   too. Clients are shown it as they are any entity
@@ -23,11 +24,7 @@
 
 use std::f32::consts::FRAC_PI_2;
 
-use bevy::{
-    math::DVec3,
-    platform::collections::{HashMap, HashSet},
-    prelude::*,
-};
+use bevy::{math::DVec3, platform::collections::HashMap, prelude::*};
 
 use crate::{
     block_edit::{BlockEditSystems, DropRng, Placed},
@@ -198,7 +195,9 @@ fn keeps_shift(
     }
     let holds_fluid = item.fluid_capacity.is_some();
     let scripted = scripts.is_some_and(|scripts| scripts.item_use(content, state).is_some());
-    if (holds_fluid || scripted) && is_used(content, scripts, on) {
+    // One that's read takes no click from a container: it pours there.
+    let read = scripted && content.clues_read.contains_key(&on);
+    if read || (holds_fluid || scripted) && is_used(content, scripts, on) {
         return true;
     }
     // Fluid beside it is on its way in, as where a bucket's just been filled.
@@ -253,6 +252,12 @@ fn lay_items(
         }
         let boxes = bodies.iter().map(Body::aabb);
         let Some(placing) = placing_block_for(&content, &voxels, &using, block, mode, boxes) else {
+            // Another click where something's just been laid is no wish to
+            // pour the next bucket over it.
+            let on = using.target.and_then(|hit| voxels.get(hit.block));
+            if on.is_some_and(|on| content.is_laid_item(on)) {
+                action.claim();
+            }
             continue;
         };
         // The very one in hand, or in creative one from nowhere.
@@ -320,11 +325,8 @@ fn spill_laid(
     mut laid: Query<&mut LaidItem>,
     mut commands: Commands,
 ) {
-    let mut gone = HashSet::new();
     for change in changes.read() {
-        if content.state(change.before).block == content.state(change.after).block
-            || !gone.insert(change.pos)
-        {
+        if content.state(change.before).block == content.state(change.after).block {
             continue;
         }
         let stack = (index.get(change.pos))

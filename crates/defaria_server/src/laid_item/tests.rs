@@ -74,6 +74,8 @@ struct Hits {
     blocked: Vec<Blocked>,
     /// Where something's been placed so far, whoever placed it.
     placed: Vec<IVec3>,
+    /// And where that's been shown, and heard.
+    shown: Vec<IVec3>,
 }
 
 /// Loaded land with [`GROUND`] a stone in a clear space.
@@ -113,8 +115,13 @@ fn app_of(content: Content, more: impl FnOnce(&mut App)) -> App {
                 hits.blocked.extend(blocked.read().map(|hit| hit.why));
             })
             .after(MiningSystems),
-            |mut placed: MessageReader<Placed>, mut hits: ResMut<Hits>| {
+            |mut placed: MessageReader<Placed>,
+             mut effects: MessageReader<BlockEffect>,
+             mut hits: ResMut<Hits>| {
                 hits.placed.extend(placed.read().map(|placed| placed.pos));
+                let placed = |effect: &&BlockEffect| effect.kind == BlockEffectKind::Placed;
+                let shown = effects.read().filter(placed).map(|effect| effect.pos);
+                hits.shown.extend(shown);
             },
         ),
     );
@@ -352,6 +359,23 @@ fn one_at_a_time_on_the_ground_with_shift() {
     assert_eq!(carried(&app, player)[0].count, 2);
 }
 
+/// Shift and right click where one's just been laid doesn't pour the next
+/// bucket over it.
+#[test]
+fn a_second_bucket_isnt_poured_on_the_first() {
+    let mut app = app();
+    let [_, bucket, _] = hard_cases();
+    let two = ItemStack {
+        count: 2,
+        ..bucket.clone()
+    };
+    let player = player(&mut app, GameMode::Survival, Some(two));
+    click(&mut app, player, eyes(0.0), true);
+    click(&mut app, player, eyes(0.0), true);
+    assert_eq!(lying(&app).unwrap().stack, Some(bucket.clone()));
+    assert_eq!(carried(&app, player), [bucket]);
+}
+
 /// Its top is away from whoever laid it.
 #[test]
 fn it_lies_the_way_they_look() {
@@ -471,7 +495,11 @@ fn it_goes_over_plants_as_a_block_does() {
         carried(&app, player),
         [ItemStack::one(item("fixture:daisy"))]
     );
-    assert_eq!(app.world().resource::<Hits>().placed, [POS]);
+    let hits = app.world().resource::<Hits>();
+    assert_eq!(
+        (&hits.placed[..], &hits.shown[..]),
+        (&[POS][..], &[POS][..])
+    );
 }
 
 /// What someone can't carry stays where it lies, and they're told why.
@@ -502,11 +530,7 @@ fn one_too_heavy_to_carry_stays() {
 fn a_tool_with_its_own_use_for_shift_keeps_it() {
     let [_, bucket, _] = hard_cases();
     let wrench = ItemStack::one(item("fixture:wrench"));
-    for (stack, on) in [
-        (&wrench, "electric_furnace"),
-        (&wrench, "wire"),
-        (&bucket, "electric_furnace"),
-    ] {
+    for (stack, on) in [(&wrench, "electric_furnace"), (&bucket, "electric_furnace")] {
         let mut app = app();
         set(&mut app, GROUND, state(on));
         app.update();
@@ -550,6 +574,27 @@ fn a_tool_with_its_own_use_for_shift_keeps_it() {
     }
 }
 
+/// The wrench keeps Shift on a wire lying on the floor, aimed at from its
+/// side, where another item is laid in front of it.
+#[test]
+fn a_wrench_isnt_laid_beside_a_wire() {
+    let wrench = ItemStack::one(item("fixture:wrench"));
+    let mut app = app();
+    set(&mut app, GROUND + IVec3::Z, state("stone"));
+    set(&mut app, POS, state("wire"));
+    app.update();
+    let corner = POS.as_vec3();
+    let side = Transform::from_translation(corner + Vec3::new(0.5, 0.56, 2.3))
+        .looking_at(corner + Vec3::new(0.5, 0.06, 0.5), Vec3::Y);
+    let moss = ItemStack::one(item("fixture:moss"));
+    for (stack, lies) in [(wrench, false), (moss, true)] {
+        let player = player(&mut app, GameMode::Survival, Some(stack.clone()));
+        click(&mut app, player, side, true);
+        let there = get(&mut app, POS + IVec3::Z) == state("laid_item");
+        assert_eq!(there, lies, "{stack:?}");
+    }
+}
+
 /// An item with a script is used with Shift on a block that would be used
 /// without it, and laid anywhere else, unless it says Shift's its own.
 #[test]
@@ -562,6 +607,8 @@ fn a_scripted_item_keeps_shift_where_it_needs_it() {
         (&moss, "stone", true),
         (&moss, "switch_lamp", false),
         (&moss, "electric_furnace", false),
+        (&moss, "plaque", false),
+        (&bucket, "plaque", true),
         (&whistle, "stone", false),
         (&bucket, "switch_lamp", false),
         (&stick, "switch_lamp", true),

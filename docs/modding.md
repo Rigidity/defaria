@@ -1958,8 +1958,9 @@ machine with [ports for items or fluid](#machines) or on a wire, pipe or
 tube, and with a
 [fluid container](#items) on fluid or beside it, or on a block that's used by
 right click (a machine with a screen, or one whose script has `on_use`). It
-uses an item with a script on such a block too, and anywhere one that says it
-[`uses_shift`](#items).
+uses an item with a script on such a block too, or on one that's
+[read](#clues) for a clue, and anywhere one that says it
+[`uses_shift`](#items). On an item lying there already it does nothing.
 
 It gets a block entity, which keeps the item, and must be `item: false`. A
 shape can't be made of it. Its script, if it has one, runs `on_placed` and
