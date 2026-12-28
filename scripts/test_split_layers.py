@@ -81,6 +81,22 @@ class Split(unittest.TestCase):
         keys, _ = split_layers.split(rows, settings(split=grid("", 32)))
         self.assertEqual(keys[20][3], "h")
 
+    def test_an_image_moves_down_over_clear_pixels(self):
+        rows = image(*METAL)
+        self.assertIs(split_layers.lower(rows, 0), rows)
+        moved = split_layers.lower(rows, 2)
+        self.assertEqual(len(moved), 16)
+        self.assertEqual(moved[2], rows[0])
+        self.assertEqual(moved[0], [CLEAR] * 16)
+        for down in [15, 1]:
+            with self.assertRaises(Problem):
+                split_layers.lower(split_layers.lower(rows, 15), down)
+        for wrong in [-1, 16, True, "1"]:
+            with self.assertRaises(Problem):
+                split_layers.lower(rows, wrong)
+        with self.assertRaises(Problem):
+            split_layers.lower(image(height=32), 1)
+
     def test_mistakes_are_reported(self):
         layers = settings()["layers"]
         for given in [

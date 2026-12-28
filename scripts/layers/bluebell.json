@@ -1,0 +1,34 @@
+{
+  "source": "drafts/plants/upright-violet-goblets_4.png",
+  "down": 1,
+  "layers": {
+    "bluebell_stem": {
+      "key": "s",
+      "colors": [
+        "#0c3e06",
+        "#0c4006",
+        "#1a730b",
+        "#47bc2b",
+        "#96e35d"
+      ],
+      "levels": [
+        0,
+        6
+      ]
+    },
+    "bluebell_bloom": {
+      "key": "b",
+      "colors": [
+        "#340e5b",
+        "#431372",
+        "#4a157c",
+        "#782fcd",
+        "#e1cefb"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}
