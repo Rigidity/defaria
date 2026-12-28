@@ -235,6 +235,7 @@ fn the_base_game_crafts_from_the_terrain() {
         "defaria:slab(defaria:cobblestone)[rock=defaria:stone]",
         "defaria:vertical_slab(defaria:stone_bricks)[rock=defaria:stone]",
         "defaria:stairs(defaria:thatch)",
+        "defaria:stairs(defaria:wool)[color=defaria:colors/white]",
     ] {
         let recipe = recipe(&content, id);
         assert_ne!(craftable(&content, &have, recipe), Craftable::No, "{id}");

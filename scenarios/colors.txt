@@ -1,7 +1,7 @@
-# Everything that comes in colors, in each of the base game's: sand, wool,
-# stained glass, light tiles, lamps, powered lamps without power, torches,
-# bedrolls and Cinderblooms, by day and by night; then the four woods'
-# trunks and leaves side by side, and dyes in hand.
+# Everything that comes in colors, in each of the base game's: sand, wool
+# (whole and cut), stained glass, light tiles, lamps, powered lamps without
+# power, torches, bedrolls and Cinderblooms, by day and by night; then the
+# four woods' trunks and leaves side by side, and dyes in hand.
 # Run: cargo headless scenarios/colors.txt
 camera 22 111 16 180 -28
 settle
@@ -129,6 +129,11 @@ fill 32 106 35 33 106 35 powered_lamp[color=colors/pink]
 fill 32 101 24 32 101 24 torch[color=colors/pink]
 fill 32 102 14 32 102 14 tulip[color=colors/pink]
 fill 32 101 20 32 101 20 bedroll[color=colors/pink]
+# Wool cut into shapes, in front of the sand.
+fill 10 101 27 13 101 27 stairs(wool)[color=colors/red,facing=north]
+fill 16 101 27 19 101 27 slab(wool)[color=colors/blue]
+fill 22 101 27 25 101 27 vertical_slab(wool)[color=colors/yellow,half=north]
+fill 28 101 27 31 101 27 slab(wool)[color=colors/green,half=bottom]+slab(wool)[color=colors/pink,half=top]
 time set 12:00
 camera 22 111 18 180 -30
 wait 30
