@@ -11,8 +11,8 @@
 //!   that or a scripted item on a block that's used, and an item that
 //!   `uses_shift` anywhere), the click goes on to the next step.
 //!   What's laid waits in [`NewlyLaid`] until its block has a block entity,
-//!   later that frame; nothing's mined there until it has. With Shift on
-//!   one that lies there already, nothing happens.
+//!   later that frame; nothing's mined there until it has. With Shift
+//!   where one lies already, nothing happens.
 //! - **Holding:** the block's block entity has a [`LaidItem`] part, saved
 //!   with its chunk: one block for every item, so other mods' can be laid
 //!   too. Clients are shown it as they are any entity
@@ -252,10 +252,12 @@ fn lay_items(
         }
         let boxes = bodies.iter().map(Body::aabb);
         let Some(placing) = placing_block_for(&content, &voxels, &using, block, mode, boxes) else {
-            // Another click where something's just been laid is no wish to
-            // pour the next bucket over it.
-            let on = using.target.and_then(|hit| voxels.get(hit.block));
-            if on.is_some_and(|on| content.is_laid_item(on)) {
+            // Another click where something's just been laid, aimed at it or
+            // at the wall behind it, is no wish to pour the next bucket
+            // over it.
+            let there = |pos| (voxels.get(pos)).is_some_and(|on| content.is_laid_item(on));
+            let hit = using.target;
+            if hit.is_some_and(|hit| there(hit.block) || there(hit.block + hit.normal)) {
                 action.claim();
             }
             continue;

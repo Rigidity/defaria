@@ -360,20 +360,28 @@ fn one_at_a_time_on_the_ground_with_shift() {
 }
 
 /// Shift and right click where one's just been laid doesn't pour the next
-/// bucket over it.
+/// bucket over it, aimed at the ground or at a wall behind it.
 #[test]
 fn a_second_bucket_isnt_poured_on_the_first() {
-    let mut app = app();
     let [_, bucket, _] = hard_cases();
-    let two = ItemStack {
-        count: 2,
-        ..bucket.clone()
-    };
-    let player = player(&mut app, GameMode::Survival, Some(two));
-    click(&mut app, player, eyes(0.0), true);
-    click(&mut app, player, eyes(0.0), true);
-    assert_eq!(lying(&app).unwrap().stack, Some(bucket.clone()));
-    assert_eq!(carried(&app, player), [bucket]);
+    let wall = POS + IVec3::NEG_Z;
+    let foot = wall.as_vec3() + Vec3::new(0.5, 0.5, 1.0);
+    let at_wall = Transform::from_translation(foot + Vec3::new(0.0, 1.0, 1.5));
+    for eyes in [eyes(0.0), at_wall.looking_at(foot, Vec3::Y)] {
+        let mut app = app();
+        set(&mut app, wall, state("stone"));
+        app.update();
+        let two = ItemStack {
+            count: 2,
+            ..bucket.clone()
+        };
+        let player = player(&mut app, GameMode::Survival, Some(two));
+        click(&mut app, player, eyes, true);
+        assert_eq!(lying(&app).unwrap().stack, Some(bucket.clone()));
+        click(&mut app, player, eyes, true);
+        assert_eq!(lying(&app).unwrap().stack, Some(bucket.clone()));
+        assert_eq!(carried(&app, player), std::slice::from_ref(&bucket));
+    }
 }
 
 /// Its top is away from whoever laid it.

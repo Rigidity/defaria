@@ -1960,7 +1960,7 @@ tube, and with a
 right click (a machine with a screen, or one whose script has `on_use`). It
 uses an item with a script on such a block too, or on one that's
 [read](#clues) for a clue, and anywhere one that says it
-[`uses_shift`](#items). On an item lying there already it does nothing.
+[`uses_shift`](#items). Where an item lies already it does nothing.
 
 It gets a block entity, which keeps the item, and must be `item: false`. A
 shape can't be made of it. Its script, if it has one, runs `on_placed` and
