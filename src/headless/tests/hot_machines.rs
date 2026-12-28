@@ -39,24 +39,28 @@ fn speed(app: &App) -> (f64, String) {
 
 /// Read the script's message above the power diagnostics. The panel updates
 /// every quarter second, so at dusk the server may already have a new value.
-fn looked_at(app: &mut App) -> String {
+fn panel_lines(app: &mut App) -> &[Line] {
     run_more(app, "wait 20");
     let world = app.world_mut();
-    let panel = world
+    &world
         .query::<&LookedAtPanel>()
         .single(world)
         .unwrap()
         .shows
         .as_ref()
-        .unwrap();
-    match panel.lines.first() {
+        .unwrap()
+        .lines
+}
+
+fn looked_at(app: &mut App) -> String {
+    match panel_lines(app).first() {
         Some(Line::Status(text, _)) => text.clone(),
         _ => String::new(),
     }
 }
 
 fn too_hot(percent: u32) -> (f64, String) {
-    let says = format!("Too hot: {percent}%. Open a side or add water");
+    let says = format!("Too hot: {percent}%. Clear space or add water");
     (percent.into(), says)
 }
 
@@ -88,6 +92,13 @@ fn closed_sides_slow_a_furnace() {
     );
     assert_eq!(speed(&app), too_hot(75));
     assert_eq!(looked_at(&mut app), too_hot(75).1);
+    // A wrench offers to edit ports. Cooling still calls for free space.
+    run_more(&mut app, "hotbar 1 wrench");
+    assert!(matches!(
+        panel_lines(&mut app),
+        [Line::Number(action, _), Line::Status(hint, _), ..]
+            if action == "Set sides" && hint == &too_hot(75).1
+    ));
     run_more(&mut app, "fill 40 121 40 40 121 40 glass\nwait 3");
     assert_eq!(speed(&app), too_hot(50));
     run_more(&mut app, "fill 40 120 39 40 120 39 stone\nwait 3");

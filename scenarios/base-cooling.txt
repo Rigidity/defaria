@@ -52,6 +52,12 @@ camera 26.5 46.5 36.5 0 0                                 # at the walled in fur
 wait 5
 hold MouseLeft 1                                          # lock the cursor
 wait 1
+hotbar 1 wrench
+wait 8
+screenshot target/scenarios/base-cooling/wrench.png        # settings and cooling are separate
+wait 1
+hotbar 1 none
+wait 5
 hold MouseRight 1                                         # and open its screen
 wait 5
 inspect MachineSpeed

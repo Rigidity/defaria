@@ -179,7 +179,7 @@ numbers are the scripts' and the blocks' `stats`: `cooling` on a fluid,
 - *Extra cooling spends stored power.* An electric furnace smelts an
   ingot in 6 seconds at 1 kW (#649), or 4 seconds at 1.5 kW when cooled
   to 150%. Both use 6 kJ. Its 10 kJ buffer can cover the difference for
-  about 20 seconds. Copper carries 4 kW, but the furnace takes only 1 kW
+  about 20 seconds. Luma carries 4 kW, but the furnace takes only 1 kW
   across all its connections. Extra generators cannot sustain the boost.
   The trial leaves both limits alone and calls this out in the hint.
 - *All six sides are looked at every 2 seconds* as well as when a

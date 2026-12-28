@@ -65,7 +65,7 @@ local function look(m)
 	local percent = math.clamp(math.min(air, USUAL) + fluids, SLOWEST, most)
 	m:set_speed(percent / 100)
 	if percent < USUAL then
-		m:set_status(`Too hot: {percent}%. Open a side or add water`)
+		m:set_status(`Too hot: {percent}%. Clear space or add water`)
 	elseif percent > USUAL then
 		-- The furnace can draw only its usual power from the line.
 		-- Extra work spends what it stored while idle.
