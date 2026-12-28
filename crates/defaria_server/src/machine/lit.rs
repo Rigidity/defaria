@@ -51,7 +51,9 @@ impl Lit {
     }
 
     /// Count work actually done against work requested. Normalize by the
-    /// rate so a power cut takes about half a second, to a work step.
+    /// rate so a power cut takes about half a second, but always count
+    /// at least two payments. At very low speeds a single missed payment
+    /// would otherwise make a partly powered machine blink.
     pub fn work(
         &mut self,
         done: u32,
@@ -60,7 +62,8 @@ impl Lit {
         was: bool,
     ) -> bool {
         let balance = f64::from(done) * 2.0 - f64::from(ticks);
-        let change = (1000.0 * balance / speed.factor()).round() as i32;
+        let per_step = (1000.0 / speed.factor()).min(f64::from(Self::FULL) / 2.0);
+        let change = (per_step * balance).round() as i32;
         self.level = (self.level + change).clamp(0, Self::FULL);
         match self.level {
             0 => self.enough = false,
@@ -125,6 +128,25 @@ mod tests {
             let settled = &looks[400..];
             assert_eq!(changes(settled), 0, "{thousandths}");
             assert_eq!(settled[0], thousandths >= 500, "{thousandths}");
+        }
+    }
+
+    /// At a tenth speed a 500 W recipe costs 25 J every ten network
+    /// ticks. A steady 30 W covers three payments in five.
+    #[test]
+    fn sparse_payments_stay_lit_on_more_than_half_power() {
+        let speed = defaria_core::machine::MachineSpeed::of(0.1).unwrap();
+        let mut lit = Lit::default();
+        let mut was = false;
+        let mut stored = 0;
+        for step in 0..20 {
+            stored += 15;
+            let paid = stored >= 25;
+            if paid {
+                stored -= 25;
+            }
+            was = lit.work(u32::from(paid), 1, speed, was);
+            assert_eq!(was, step > 0, "payment {step}");
         }
     }
 
