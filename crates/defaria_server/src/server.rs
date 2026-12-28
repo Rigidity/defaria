@@ -17,7 +17,10 @@ pub(crate) mod sides;
 
 pub use movement::PlayerInputs;
 
-use bevy::{platform::collections::HashSet, prelude::*};
+use bevy::{
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 
 use crate::{
     block_entity::BlockEntities,
@@ -47,7 +50,7 @@ use defaria_core::{
     replication::{Kind, Replicated},
     streaming::{Reach, StreamingSettings, StreamingStatus},
     use_action::{HoldingUse, Use, UseAction, UseStep},
-    world::{Chunk, ChunkCoord, ChunkMap, DamageChanged, Voxels},
+    world::{Chunk, ChunkCoord, ChunkMap, DamageChanged, FlowRedraws, Voxels},
     worn::Worn,
 };
 
@@ -172,6 +175,9 @@ pub struct Connection {
     inbox: Vec<ClientMessage>,
     /// The chunks the client has.
     sent: HashSet<IVec3>,
+    /// The latest settled light for a chunk waiting for its fluid redraw.
+    /// The live light may be partway through another flood fill by then.
+    held_light: HashMap<IVec3, ChunkLight>,
     /// The player's state as last sent.
     state: Option<PlayerState>,
     /// The last of the client's changes to its hotbar and slot taken
@@ -232,6 +238,7 @@ impl Connection {
             link,
             inbox: Vec::new(),
             sent: HashSet::new(),
+            held_light: HashMap::new(),
             state: None,
             hand: 0,
             visit: 0,
@@ -770,6 +777,7 @@ fn open_machine_screens(
 /// gets its world, just slower. Changes to chunks it has always go.
 fn send_chunks(
     settings: Res<StreamingSettings>,
+    redraws: Option<Res<FlowRedraws>>,
     streamed: Res<crate::streaming::Chunks>,
     map: Res<ChunkMap>,
     chunks: Query<(&Chunk, &ChunkLight)>,
@@ -823,6 +831,7 @@ fn send_chunks(
         for coord in dropped {
             connection.loaded_stale = true;
             connection.land_unknown.remove(&coord);
+            connection.held_light.remove(&coord);
             if connection.sent.remove(&coord) {
                 send(connection, ServerMessage::Unload(ChunkCoord(coord)));
             }
@@ -915,16 +924,27 @@ fn send_chunks(
             if !connection.sent.contains(&coord.0) || fresh.contains(&coord.0) {
                 continue;
             }
+            // Light moves with the simulated fluid. Sending it ahead of
+            // the surface can leave the air above the old surface dark.
+            // Any chunk update (even an edit before flow's turn) carries
+            // the current fluid, so release the light with that update.
             if chunk.is_changed() {
+                let held = connection.held_light.remove(&coord.0);
+                let light = light.is_changed().then(|| (*light).clone()).or(held);
                 send(
                     connection,
                     ServerMessage::ChunkChanged {
                         coord: *coord,
                         chunk: (*chunk).clone(),
+                        light,
                     },
                 );
-            }
-            if light.is_changed() {
+            } else if redraws
+                .as_ref()
+                .is_some_and(|pending| pending.0.contains(coord))
+            {
+                connection.held_light.insert(coord.0, (*light).clone());
+            } else {
                 send(
                     connection,
                     ServerMessage::LightChanged {
@@ -2057,6 +2077,63 @@ mod tests {
             unreachable!();
         };
         assert_eq!(chunk.at(local), block("stone"));
+    }
+
+    /// Flow can move several times between redraws. Only the latest
+    /// settled light goes, even when the redraw itself changes no light.
+    #[test]
+    fn light_waits_for_the_flow_redraw() {
+        use defaria_core::light::Light;
+
+        let (mut app, mut client, _) = server();
+        let (coord, local) = ChunkCoord::split(START_POSITION.floor().as_ivec3());
+        let entity = app.world().resource::<ChunkMap>().get(coord).unwrap();
+        let updates = |app: &mut App, client: &mut ClientLink| {
+            app.update();
+            client
+                .receive()
+                .into_iter()
+                .filter(|message| {
+                    matches!(
+                        message,
+                        ServerMessage::ChunkChanged { coord: at, .. }
+                            | ServerMessage::LightChanged { coord: at, .. } if *at == coord
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let relight = |app: &mut App, sky| {
+            app.world_mut()
+                .get_mut::<ChunkLight>(entity)
+                .unwrap()
+                .set_at(local, Light::new(sky, [0; 3]));
+        };
+        app.init_resource::<FlowRedraws>();
+        app.world_mut()
+            .resource_mut::<FlowRedraws>()
+            .0
+            .insert(coord);
+        for sky in [3, 7] {
+            relight(&mut app, sky);
+            assert!(updates(&mut app, &mut client).is_empty());
+        }
+        app.world_mut()
+            .resource_mut::<FlowRedraws>()
+            .0
+            .remove(&coord);
+        app.world_mut()
+            .get_mut::<Chunk>(entity)
+            .unwrap()
+            .set_changed();
+        assert!(matches!(
+            updates(&mut app, &mut client).as_slice(),
+            [ServerMessage::ChunkChanged { light: Some(light), .. }] if light.at(local).sky() == 7
+        ));
+        relight(&mut app, 9);
+        assert!(matches!(
+            updates(&mut app, &mut client).as_slice(),
+            [ServerMessage::LightChanged { light, .. }] if light.at(local).sky() == 9
+        ));
     }
 
     /// A block's damage reaches the clients that have its chunk without
