@@ -108,7 +108,7 @@ fn predict_placing(
     let Some(item) = held_item(hotbar, *active, inventory, mode) else {
         return;
     };
-    if claimed_before_placing(&content, &voxels, &using, Some(item)) {
+    if claimed_before_placing(&content, &voxels, &using, Some(item), mode) {
         return;
     }
     let boxes = std::iter::once(body.aabb());

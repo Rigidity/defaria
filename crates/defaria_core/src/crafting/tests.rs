@@ -590,44 +590,16 @@ fn a_kept_input_is_needed_once_and_not_used_up() {
     assert_eq!(plan_for(&content, &[(planks, 3)], "test:carve", 3).units, 0);
 }
 
-/// A plan counts only what surely comes; the server's plan rolls the
-/// rest.
+/// A plan counts only the guaranteed sticks, even over a large batch.
 #[test]
-fn outputs_by_chance_are_rolled_into_the_servers_plan() {
+fn a_plan_only_counts_guaranteed_outputs() {
     let content = carving();
-    let knife = content.item("fixture:knife").unwrap().default_state();
+    let knife = content.default_item("fixture:knife").unwrap();
     let planks = item(&content, "fixture:planks", &[("wood", "fixture:oak")]);
     let stick = item(&content, "fixture:stick", &[("wood", "fixture:oak")]);
-    let carve = recipe(&content, "test:carve");
-    let have = have(&[(knife, 1), (planks, 200)]);
-    assert_eq!(
-        plan(&content, &have, carve, 1).steps[0].outputs,
-        [(stick, 2)]
-    );
-    let mut rng = 3;
-    let rolled = plan_rolled(
-        &content,
-        &have,
-        carve,
-        200,
-        crate::recipe_knowledge::Known::All,
-        &mut rng,
-    );
-    let extra = rolled
-        .steps
-        .iter()
-        .filter(|step| step.outputs == [(stick, 3)])
-        .count();
-    assert!(
-        (60..140).contains(&extra),
-        "{extra} of 200 with the extra stick"
-    );
-    assert!(
-        rolled
-            .steps
-            .iter()
-            .all(|step| step.outputs == [(stick, 2)] || step.outputs == [(stick, 3)])
-    );
+    let plan = plan_for(&content, &[(knife, 1), (planks, 200)], "test:carve", 200);
+    assert_eq!(plan.units, 200);
+    assert!(plan.steps.iter().all(|step| step.outputs == [(stick, 2)]));
 }
 
 /// A tool kept along a chain of recipes is found whatever order a

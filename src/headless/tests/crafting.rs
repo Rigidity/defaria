@@ -176,6 +176,58 @@ fn the_queue_cancels() {
     assert_eq!(inventory(&mut app).count(stone), before);
 }
 
+/// A batch shows the possible range until each craft finishes, including
+/// after cancelling one. The inventory only receives the actual rolls.
+#[test]
+fn random_batch_shows_the_range_in_both_queue_rows() {
+    use defaria_client::ui::{ItemSlot, Tooltip};
+
+    let content = test_content(&[(
+        "recipes/split.json5",
+        r#"{ tags: "hand", inputs: [{ item: "fixture:stone" }],
+             outputs: [{ item: "fixture:glass", count: [1, 2] }], time: 1 }"#,
+    )]);
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    app.insert_resource(content);
+    open_crafting(&mut app);
+    let stone = item(&app, "fixture:stone", &[]);
+    let glass = item(&app, "fixture:glass", &[]);
+    let before = inventory(&mut app).count(stone);
+    let at = recipe_at(&mut app, "test:split");
+    run_more(&mut app, &click("MouseRight", at));
+    let check = |app: &mut App, units: u32| {
+        let world = app.world_mut();
+        let mut slots = world.query_filtered::<(&ItemSlot, &Tooltip), With<QueueSlot>>();
+        assert_eq!(slots.iter(world).count(), 2);
+        for (slot, tooltip) in slots.iter(world) {
+            assert_eq!((slot.item, slot.count), (Some(glass), units));
+            assert!(
+                tooltip
+                    .0
+                    .starts_with(&format!("{units}-{} Glass to come", 2 * units)),
+                "{}",
+                tooltip.0
+            );
+        }
+    };
+    run_more(&mut app, "wait 3");
+    check(&mut app, 5);
+    let at = queue_slot_at(&mut app);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    check(&mut app, 4);
+    assert_eq!(inventory(&mut app).count(glass), 0);
+    run_more(&mut app, "wait 60");
+    check(&mut app, 3);
+    let delivered = inventory(&mut app).count(glass);
+    assert!((1..=2).contains(&delivered));
+    run_more(&mut app, &click("MouseRight", at));
+    run_more(&mut app, "wait 3");
+    assert!(app.world().resource::<CraftQueue>().0.is_empty());
+    assert_eq!(inventory(&mut app).count(glass), delivered);
+    assert_eq!(inventory(&mut app).count(stone), before - 1);
+}
+
 /// Creative has no crafting: the server queues nothing a creative player
 /// asks for, and takes nothing.
 #[test]

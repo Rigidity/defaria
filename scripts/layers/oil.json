@@ -1,0 +1,7 @@
+{
+  "source": "work/oil/broad-waves.png",
+  "note": "The draft oil-glossy-waves-more_2, chosen because its waves run on across the tile's edges, over a copy of itself moved 2 pixels right and 5 down, wrapping round, about the gap between its waves: so each wave rolls into the next as the game fades between the two, and the pool neither pulses nor shows its tiles. Made with magick <draft> -alpha off -colorspace Gray -auto-level ( +clone -roll +2+5 ) -append.",
+  "layers": {
+    "oil": { "key": "o", "levels": [0, 7] }
+  }
+}

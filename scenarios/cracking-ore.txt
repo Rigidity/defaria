@@ -68,15 +68,19 @@ hold Backspace 1
 wait 1
 type volcanite
 wait 8
-give stone[ore=coal] 2
+give stone[ore=coal] 5
 wait 8
 cursor 655 192
 wait 2
 hold MouseLeft 1
 wait 8
 hold MouseRight 1
-wait 150
+wait 8
+cursor 654 579                   # the range for the five still to split
+wait 5
+screenshot target/scenarios/cracking-ore/4-queued.png
+wait 305
 cursor 5 5
 wait 2
-screenshot target/scenarios/cracking-ore/4-coal.png
+screenshot target/scenarios/cracking-ore/5-coal.png
 wait 1
