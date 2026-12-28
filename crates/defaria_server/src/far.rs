@@ -33,7 +33,7 @@ use crate::{
 pub use built::BuiltChunks;
 use defaria_core::{
     content::{BlockState, Content, Direction, FULL_FLUID},
-    far::{self, Tile, TileCells},
+    far::{self, Tile, TileCells, cell_fluid},
     net::{ClientMessage, ServerMessage},
     profile::{self, Area},
     save::WorldFiles,
@@ -495,7 +495,7 @@ fn from_chunks<'a>(
         }
         let fluid = kind.and_then(|kind| {
             let amount = (amount / read.max(1)).min(FULL_FLUID as u32) as u16;
-            VoxelFluid::of(kind, amount)
+            VoxelFluid::of(kind, cell_fluid(amount, cell))
         });
         tile.cells.start_fluid_at(local, fluid, FULL_FLUID);
     }

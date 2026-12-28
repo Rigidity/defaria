@@ -27,8 +27,8 @@
 //!   loads many sea chunks doesn't look at all of them at once. Fluid never flows into or out of a
 //!   chunk that isn't loaded; it waits at the edge.
 //!
-//! Generated seas and ponds are full voxels on solid ground, so they load
-//! settled and stay put until something disturbs them.
+//! Generated seas and ponds are level, on solid ground and full below their
+//! surface, so they load settled and stay put until something disturbs them.
 //!
 //! With the eyes inside a fluid, the fog is the fluid's color and short,
 //! as the fluid's `view` says (see `docs/modding.md`).
@@ -57,7 +57,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 
 use defaria_core::fluid::{FluidReader, FluidView};
 use defaria_core::{
-    content::{BlockState, Content, FULL_FLUID},
+    content::{BlockState, Content, FULL_FLUID, Fluid},
     effect::ParticlesAt,
     save::GENERATOR,
     weather::Soaked,
@@ -703,6 +703,9 @@ fn wake_loaded_chunks(
                 return;
             };
             let pos = origin + local;
+            if sea_at_rest(&counted, sea, fluid, pos) {
+                return;
+            }
             let plan = plans
                 .entry(kind)
                 .or_insert_with(|| flow::Plan::with_sea(sea));
@@ -751,6 +754,43 @@ fn wake_loaded_chunks(
         }
         looked += counted.looked.get();
     }
+}
+
+/// Whether the fluid at `pos` is in the still surface of the sea, where the
+/// land is made with it, between more of it or walls. Its neighbours say so
+/// alone: [`flow::might_move`] would too, but it knows only a full surface
+/// by them, and looks through a region of the sea for one short of its brim
+/// (a `fill`), for each chunk of it that loads. Where the sea's surface
+/// isn't at one height, the cells beside the difference are asked themselves.
+fn sea_at_rest(
+    cells: &impl CellView,
+    sea: Option<flow::pool::SeaLevel>,
+    fluid: &Fluid,
+    pos: IVec3,
+) -> bool {
+    let Some(sea) = sea else {
+        return false;
+    };
+    let amount = sea.base - pos.y as i64 * FULL_FLUID as i64;
+    // (A film runs off edges further away than its neighbours.)
+    if !(fluid.film as i64..=FULL_FLUID as i64).contains(&amount) {
+        return false;
+    }
+    let is_surface = |at: IVec3| {
+        cells.cell(at) == Some(Cell::Fluid(sea.fluid, amount as u16, FULL_FLUID))
+            && matches!(
+                cells.cell(at + IVec3::Y),
+                Some(Cell::Open(_) | Cell::Closed) | None
+            )
+    };
+    let wall = |at: IVec3| matches!(cells.cell(at), Some(Cell::Closed) | None);
+    let below = pos - IVec3::Y;
+    is_surface(pos)
+        && (wall(below)
+            || cells.cell(below) == Some(Cell::Fluid(sea.fluid, FULL_FLUID, FULL_FLUID)))
+        && [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z]
+            .into_iter()
+            .all(|side| wall(pos + side) || is_surface(pos + side))
 }
 
 /// The world's cells as flow sees them, read straight from the 27 chunks
@@ -1375,17 +1415,23 @@ mod tests {
     /// it no further than it stands itself.
     #[test]
     fn the_sea_keeps_what_a_cut_draws_from_it() {
-        for planet in ["fixture:home", "fixture:pools"] {
-            a_cut_draws_from_the_sea_of(planet);
-        }
+        a_cut_draws_from_the_sea_of("fixture:home", GENERATOR);
+        a_cut_draws_from_the_sea_of("fixture:pools", GENERATOR);
+        // A world from before seas had a `fill` has a full one, which stays
+        // at the brim.
+        a_cut_draws_from_the_sea_of("fixture:pools", 7);
     }
 
-    fn a_cut_draws_from_the_sea_of(planet: &str) {
+    fn a_cut_draws_from_the_sea_of(planet: &str, generator: u32) {
         let mut app = app();
         let mut content = fixture().clone();
         content.set_planet(planet).unwrap();
-        let fill = content.planet().unwrap().sea.fill;
+        let fill = content.planet().unwrap().sea_for(generator).fill;
         app.insert_resource(content);
+        app.insert_resource(TerrainSettings {
+            generator,
+            ..default()
+        });
         // The fixture's sea stands at y 12: a sea 130 across and 2 deep on
         // a stone bed at y 9, and east of it a dry cut 10 by 10, breached.
         let water = |p: IVec3| p.y >= 10 && p.y <= 11 && p.x < 130 && p.z < 130;
@@ -1445,6 +1491,112 @@ mod tests {
             );
         }
         assert!(balance < 0, "the sea gave: {balance}");
+    }
+
+    /// A still sea loads with nothing woken, and in as few frames short of
+    /// its brim as full: how full it is, its world's generator says. A dip in
+    /// it wakes as little of either.
+    #[test]
+    fn a_still_sea_loads_asleep_however_full() {
+        let across = 9;
+        let load = |generator: u32, dip: bool| {
+            let mut app = app();
+            let mut content = fixture().clone();
+            content.set_planet("fixture:pools").unwrap();
+            let sea = content.planet().unwrap().sea_for(generator);
+            app.insert_resource(content);
+            app.insert_resource(TerrainSettings {
+                generator,
+                ..default()
+            });
+            for cx in 0..across {
+                for cz in 0..across {
+                    let mut chunk = Chunk::filled(block("stone"));
+                    for x in 0..16 {
+                        for z in 0..16 {
+                            for y in 10..16 {
+                                chunk.set_at(IVec3::new(x, y, z), BlockState::AIR);
+                            }
+                            chunk.fill_fluid_at(IVec3::new(x, 10, z), sea.fluid);
+                            let middle = (cx, cz, x, z) == (4, 4, 8, 8);
+                            let amount = sea.fill - (dip && middle) as u16;
+                            let water = VoxelFluid::of(sea.fluid, amount);
+                            chunk.start_fluid_at(IVec3::new(x, 11, z), water, FULL_FLUID);
+                        }
+                    }
+                    insert_chunk(&mut app, IVec3::new(cx, 0, cz), chunk);
+                }
+            }
+            let mut frames = 0;
+            while frames == 0 || !app.world().resource::<LoadedToWake>().0.is_empty() {
+                app.update();
+                frames += 1;
+            }
+            let active = app.world().resource::<FluidSim>().sim.active();
+            (frames, active)
+        };
+        let full = load(7, false);
+        assert_eq!(full.1, 0);
+        assert_eq!(load(GENERATOR, false), full, "frames, and cells awake");
+        let (full, short) = (load(7, true).1, load(GENERATOR, true).1);
+        assert!(full < 10 && short < 10, "{full} and {short} cells awake");
+    }
+
+    /// Only the still surface of the sea, at the height it's made at, is
+    /// told by its neighbours: not beside a lower or higher cell of it, a
+    /// drop or open air, on or under anything it may fall or flow into, nor
+    /// at another height. What it says is still, flow says so too.
+    #[test]
+    fn the_sea_is_at_rest_only_between_more_of_it() {
+        use flow::tests::{Grid, LAVA, WATER, fluids};
+        let sea = Some(flow::pool::SeaLevel {
+            fluid: WATER,
+            base: 1875,
+            surface: 1875,
+        });
+        let at = IVec3::new(4, 1, 4);
+        let water = |amount| Cell::Fluid(WATER, amount, FULL_FLUID);
+        let lake = || {
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(8, 2, 8));
+            for x in 0..9 {
+                for z in 0..9 {
+                    grid.set(IVec3::new(x, 0, z), water(FULL_FLUID));
+                    grid.set(IVec3::new(x, 1, z), water(875));
+                }
+            }
+            grid
+        };
+        let fluid = fluids(WATER).unwrap();
+        let rests = |grid: &Grid, pos| {
+            let rests = sea_at_rest(grid, sea, fluid, pos);
+            let mut plan = flow::Plan::with_sea(sea);
+            assert!(
+                !rests || !flow::might_move(grid, fluid, pos, &mut plan),
+                "{pos}"
+            );
+            rests
+        };
+        let still = lake();
+        assert!(rests(&still, at) && rests(&still, IVec3::new(0, 1, 0)));
+        assert!(!rests(&still, at - IVec3::Y), "not under its surface");
+        assert!(!sea_at_rest(&still, None, fluid, at));
+        for (offset, cell) in [
+            (IVec3::X, water(870)),
+            (IVec3::NEG_X, water(FULL_FLUID)),
+            (IVec3::Z, Cell::OPEN),
+            (IVec3::NEG_Z, Cell::Fluid(LAVA, 875, FULL_FLUID)),
+            (IVec3::NEG_Z, Cell::Fluid(WATER, 875, 900)),
+            (IVec3::NEG_Y, water(900)),
+            (IVec3::NEG_Y, Cell::OPEN),
+            (IVec3::Y, water(10)),
+            (IVec3::new(1, 1, 0), water(10)),
+            (IVec3::ZERO, water(874)),
+        ] {
+            let mut grid = lake();
+            grid.set(at + offset, cell);
+            assert!(!rests(&grid, at), "{cell:?} at {offset}");
+        }
     }
 
     /// Places `state` at each of `at` in one frame, as an edit.
