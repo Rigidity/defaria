@@ -449,12 +449,11 @@ mod tests {
             for vein in full.veins(middle - 16, middle + 16) {
                 for pos in vein.blocks {
                     let col = full.column_at(pos.x, pos.z);
-                    let case = if col.biome != 1 {
-                        0
-                    } else if col.top - 1 - pos.y != 15 {
-                        1
-                    } else {
-                        2
+                    let case = match (col.biome == 1, col.top - 1 - pos.y == 15) {
+                        (false, true) => 0,
+                        (true, false) => 1,
+                        (true, true) => 2,
+                        (false, false) => continue,
                     };
                     if checked[case] || original(pos) != ore {
                         continue;

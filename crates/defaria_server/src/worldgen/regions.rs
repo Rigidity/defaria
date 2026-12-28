@@ -117,6 +117,71 @@ fn earlier_worlds_keep_their_region_lists_and_chunks() {
     }
 }
 
+/// Independent landmarks from the last generator-six build on the
+/// original tour seed. Catch accidental edits to the retained lists
+/// themselves, including the stump's bulk and the old shared mines.
+#[test]
+fn the_original_mines_and_fossil_survive_in_generator_six() {
+    let base = content::Content::load(content::MODS_DIR);
+    let t = Terrain::with_generator(233_808_922, 6, base.planet().unwrap());
+    let mut at = super::tests::generated(&t);
+    for (x, y, z, id) in [
+        (64, 14, 92, "defaria:coal"),
+        (79, 14, 98, "defaria:iron"),
+        (55, 12, 73, "defaria:copper"),
+        (53, -11, 98, "defaria:gold"),
+    ] {
+        let pos = IVec3::new(x, y, z);
+        assert_eq!(
+            at(pos),
+            base.block_state("defaria:stone", &[("rock", "defaria:stone"), ("ore", id)])
+                .unwrap(),
+            "{pos}"
+        );
+    }
+    assert_eq!(
+        at(IVec3::new(67, 12, 94)),
+        base.default_state("defaria:sunstone").unwrap()
+    );
+    let trunk = IVec3::new(-35, 41, -157);
+    let old = t
+        .rocks(trunk.xz(), trunk.xz())
+        .into_iter()
+        .find(|r| r.base == trunk)
+        .unwrap();
+    assert_eq!(old.blocks.len(), 965);
+    let wood = base.default_state("defaria:petrified_wood").unwrap();
+    assert_eq!(at(trunk + IVec3::Y * 7), wood);
+}
+
+#[test]
+fn forest_and_meadow_milkcaps_are_scarcer_than_before() {
+    let base = content::Content::load(content::MODS_DIR);
+    let planet = base.planet().unwrap();
+    let cap = base.default_state("defaria:mushroom").unwrap();
+    let rates = |version| {
+        let covers = planet
+            .earlier_regions_for(version)
+            .map_or(&planet.covers, |e| &e.features.covers);
+        planet
+            .biomes_for(version)
+            .unwrap()
+            .list
+            .iter()
+            .map(|region| {
+                covers
+                    .iter()
+                    .chain(&region.features.covers)
+                    .filter(|c| c.block == cap)
+                    .map(|c| c.per_thousand)
+                    .sum::<u64>()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rates(6), [5, 8, 5]);
+    assert_eq!(rates(GENERATOR), [2, 3, 0]);
+}
+
 /// Compare the same nine 48-square digs before and after. Count distinct
 /// blocks recovered from chunks, so caves and overlapping deposits matter.
 /// Assign an ore block to the first matching vein only.
