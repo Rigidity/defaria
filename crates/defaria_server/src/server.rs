@@ -509,48 +509,21 @@ fn apply_transfers(
                     }
                 }
                 Transfer::WithinMachine {
-                    pos,
                     group,
                     index: slot,
                     stack,
-                    to,
-                } => {
-                    if connection
-                        .machine
-                        .as_ref()
-                        .is_none_or(|(open, _)| open != pos)
-                    {
-                        continue;
-                    }
-                    let Some(machine) = voxels.get(*pos).and_then(|state| content.machine(state))
-                    else {
-                        continue;
-                    };
-                    let Some(mut slots) = index.get(*pos).and_then(|e| machines.get_mut(e).ok())
-                    else {
-                        continue;
-                    };
-                    if can_put(machine, *to)
-                        && let Some(Some(there)) =
-                            slots.0.get(*group).and_then(|g| g.slots.get(*slot))
-                        && there.same_kind(stack)
-                    {
-                        slots.move_between(
-                            &content,
-                            Some(machine),
-                            *group,
-                            *slot,
-                            *to,
-                            stack.count,
-                        );
-                    }
+                    ..
                 }
-                Transfer::OutOfMachine {
+                | Transfer::OutOfMachine {
                     group,
                     index: slot,
                     stack,
-                    bind,
+                    ..
                 } => {
+                    let bind = match transfer_message {
+                        Transfer::OutOfMachine { bind, .. } => *bind,
+                        _ => None,
+                    };
                     let Some((pos, _)) = connection.machine else {
                         continue;
                     };
@@ -569,6 +542,23 @@ fn apply_transfers(
                     {
                         continue;
                     }
+                    if let Transfer::WithinMachine { pos: seen, to, .. } = transfer_message {
+                        if *seen == pos
+                            && let Some(machine) =
+                                voxels.get(pos).and_then(|state| content.machine(state))
+                            && can_put(machine, *to)
+                        {
+                            slots.move_between(
+                                &content,
+                                Some(machine),
+                                *group,
+                                *slot,
+                                *to,
+                                stack.count,
+                            );
+                        }
+                        continue;
+                    }
                     let moved = out_of_machine(
                         &content,
                         &mut inventory,
@@ -578,7 +568,7 @@ fn apply_transfers(
                         stack.count,
                     );
                     if moved > 0
-                        && let Some(Bind { slot, saw }) = *bind
+                        && let Some(Bind { slot, saw }) = bind
                     {
                         // One that's an entry of its own is the last there.
                         let copy = (inventory.entries().last())

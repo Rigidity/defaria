@@ -3757,7 +3757,10 @@ never starts on. Machines without recipes take anything in every group.
 Dragging between a machine and the pack or hotbar moves the carried
 stack, half with the right button. A hotbar shortcut stays bound when
 putting items in, even on a refused transfer. Dragging out onto the bar
-also binds the item. Number keys don't bind machine slots. Fluid and energy
+also binds the item. Dragging between groups on one machine moves all
+or half directly, even with a full pack. Only the chosen group can take
+the items and output-only groups refuse them. Number keys don't bind
+machine slots. Fluid and energy
 can't be moved by hand (no buckets or batteries in slots). One generated
 row is fine for a few groups but doesn't suit a machine with many (it
 wraps onto more lines, and scrolls once those don't fit), and a mod
