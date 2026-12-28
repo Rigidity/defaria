@@ -253,7 +253,9 @@ struct Transfer {
 }
 
 /// What of the fluid at `pos` falls into the cell below: as much as fits,
-/// up to its `fall`. Pushes onto `meetings` if a different fluid is below.
+/// up to its `fall`; or off the side of its own sinking through a lighter
+/// fluid, if it's on that (see [`layers::run_off`]). Pushes onto
+/// `meetings` if a different fluid is below.
 fn fall(
     cells: &impl CellView,
     fluid: &Fluid,
@@ -270,10 +272,13 @@ fn fall(
     {
         meetings.push((pos, below));
     }
-    let space = room(kind, under)?;
+    let (to, space) = match room(kind, under) {
+        Some(space) => (below, space),
+        None => layers::run_off(cells, kind, pos)?,
+    };
     Some(Transfer {
         from: pos,
-        to: below,
+        to,
         amount: amount.min(space).min(fluid.fall),
     })
 }
@@ -710,8 +715,8 @@ struct Queue {
     bodies: HashSet<IVec3>,
     /// Where this fluid touches a quicker one it settles in layers with
     /// (cells of either), to look for what sinks at the end of its next
-    /// step (see [`layers`]).
-    touching: HashSet<IVec3>,
+    /// step (see [`layers`]), and since which of its `rounds`.
+    touching: HashMap<IVec3, u32>,
     /// The step under way, if one is.
     step: Option<Step>,
     /// Seconds toward the next step.
@@ -1041,6 +1046,7 @@ impl Simulation {
                     let looked = layers::settle(
                         cells,
                         &mut queue.touching,
+                        queue.rounds,
                         |a, b| slower(a, b) == kind,
                         limits.region,
                         &mut changed,
@@ -1129,7 +1135,8 @@ impl Simulation {
             self.wake_around(cells, cell);
         }
         for (kind, pos) in touching {
-            self.queues.entry(kind).or_default().touching.insert(pos);
+            let queue = self.queues.entry(kind).or_default();
+            queue.touching.entry(pos).or_insert(queue.rounds);
         }
         self.queues.retain(|_, queue| {
             !queue.next.is_empty()

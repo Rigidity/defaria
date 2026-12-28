@@ -3,12 +3,12 @@
 //!
 //! A **stack** is a run of one fluid up a column, resting at its bottom
 //! (its floor, on a closed cell, another fluid it doesn't sink through, a
-//! block with partial room, or the edge of the loaded world) and full through every cell but
-//! its top: one surface, one height. A **link** is an opening between two
-//! neighbouring columns: a run of cells open to the fluid in both, from
-//! its bottom up to [`MAX_DEPTH`] cells. Which cells an opening is made of
-//! depends only on the two columns, so it's the same link from either
-//! side, and is planned once a step by its [`LinkKey`].
+//! block with partial room, or the edge of the loaded world) and full
+//! through every cell but its top: one surface, one height. A **link** is
+//! an opening between two neighbouring columns: a run of cells open to the
+//! fluid in both, from its bottom up to [`MAX_DEPTH`] cells. Which cells an
+//! opening is made of depends only on the two columns, so it's the same
+//! link from either side, and is planned once a step by its [`LinkKey`].
 
 use bevy::platform::collections::{HashMap, HashSet};
 
@@ -167,9 +167,10 @@ fn opening(cells: &impl CellView, kind: BlockState, key: LinkKey) -> (i64, i64) 
 }
 
 /// Whether the cell at `pos` is beside a drop: a side it could run off,
-/// open to `kind` over open space or a fluid it sinks through. A film on a step reaches the step's
-/// edge this way, and runs off it, rather than stopping a cell short; a
-/// slab over air isn't one, since a film can't climb onto its floor.
+/// open to `kind` over open space or a fluid it sinks through. A film on a
+/// step reaches the step's edge this way, and runs off it, rather than
+/// stopping a cell short; a slab over air isn't one, since a film can't
+/// climb onto its floor.
 fn by_a_drop(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
     SIDES.iter().any(|&side| {
         let beside = cells.cell(pos + side);
@@ -242,7 +243,7 @@ pub(super) fn partial(cell: Option<Cell>) -> bool {
 
 /// Whether the cell at `pos` holds `kind` resting on what's below it: not
 /// on a fluid it sinks through, however little of it waits there to (see
-/// [`super::layers`]).
+/// [`super::layers`]). (On more of `kind`, if that's at rest itself.)
 pub fn resting(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
     let here = cells.cell(pos);
     if !matches!(here, Some(Cell::Fluid(k, ..)) if k == kind) {
@@ -320,13 +321,8 @@ impl Plan {
             }
         }
         let (here, below) = (cells.cell(floor), cells.cell(floor - IVec3::Y));
-        if room(kind, below).is_some() {
+        if room(kind, below).is_some() || afloat(cells, kind, here, below) {
             return None;
-        }
-        if afloat(cells, kind, here, below) {
-            // What's on a full cell afloat (`pos` isn't) spreads over the
-            // fluid that's sinking through, rather than piling up on it.
-            floor += IVec3::Y;
         }
         // Up from `pos`: the cells between it and the floor are full.
         let (top, amount, room) = top_of(cells, kind, pos)?;

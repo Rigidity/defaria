@@ -4,8 +4,9 @@
 //! never made or lost (but by reactions and blocks placed into it, and what
 //! the sea gives and takes in), every scene settles, and (levelling whole
 //! bodies) [`might_move`] wakes exactly the cells that would move. Fluids
-//! that don't react settle in layers in most scenes ([`Layers`]), and end
-//! with nothing out of place ([`in_layers`]).
+//! that don't react settle in layers in many scenes ([`Layers`]), and end
+//! with nothing out of place ([`in_layers`]); and in all of a set of plainer
+//! scenes made for it ([`layered_scenes_end_in_order`]).
 //!
 //! `FUZZ_N` sets how many scenes (200 by default, and as many with a pump
 //! and an outlet), `FUZZ_START` the first, and `FUZZ_SEED` runs one scene by
@@ -396,12 +397,12 @@ fn machine(grid: &mut Grid, sim: &mut Simulation, moving: &mut Moving, open: &[I
     }
 }
 
-/// Checks that, settled, no full cell of a denser fluid lies on a lighter
-/// one it sinks through, and what's too little to sink isn't beside more
-/// of it that is too. And if regions are `whole`, that no full cell on top
-/// of its column, or beside the lighter fluid, has a lower cell of that to
-/// go to, and what's too little to sink no lower cell with room, or more of
-/// it on its level, by a search of its own.
+/// Checks that, settled, no cell of a denser fluid lies on as much of a
+/// lighter one it sinks through, or less, and what's too little to sink
+/// isn't beside more of it that is too. And if regions are `whole`, that no
+/// full cell on top of its column, or beside the lighter fluid, has a lower
+/// cell of that to go to, and what's too little to sink no lower cell with
+/// room, or more of it on its level, by a search of its own.
 fn in_layers(grid: &Grid, whole: bool, seed: u64) {
     let held = |pos: IVec3| match grid.cell(pos) {
         Some(Cell::Fluid(kind, amount, FULL_FLUID)) => Some((kind, amount)),
@@ -417,7 +418,8 @@ fn in_layers(grid: &Grid, whole: bool, seed: u64) {
         };
         let waits = afloat(pos).is_some();
         if waits {
-            assert!(amount < FULL_FLUID, "seed {seed:#x}: left unsunk at {pos}");
+            let under = held(pos - IVec3::Y).map_or(0, |(_, amount)| amount);
+            assert!(amount < under, "seed {seed:#x}: left unsunk at {pos}");
             let beside = (SIDES.into_iter())
                 .find(|&side| afloat(pos + side).is_some_and(|(other, _)| other == kind));
             assert_eq!(beside, None, "seed {seed:#x}: left apart at {pos}");
@@ -577,6 +579,79 @@ fn what_levelling_fills_sinks() {
     for layers in [Layers::LavaSinks, Layers::WaterSinks, Layers::Three] {
         run(0x9931faf3fe0, false, layers);
     }
+}
+
+/// Scenes of a few walls and heaps of three fluids that sink through each
+/// other, with nothing else going on, end in layers.
+#[test]
+fn layered_scenes_end_in_order() {
+    let var = |name: &str| std::env::var(name).ok().and_then(|n| n.parse::<u64>().ok());
+    let mut touching = 0;
+    let n = var("FUZZ_LAYERED").unwrap_or(100);
+    for seed in 0..n {
+        let mut rng = Rng(0x1A7E ^ (seed * 0x9E37_79B9));
+        let mut grid = Grid {
+            sinks: vec![(LAVA, WATER), (LAVA, OIL), (WATER, OIL)],
+            ..Grid::default()
+        };
+        let size = IVec3::new(4 + rng.below(6) as i32, 6, 2 + rng.below(5) as i32);
+        grid.open(IVec3::ZERO, size);
+        for _ in 0..rng.below(20) {
+            let at = |rng: &mut Rng| rng.below(9) as i32;
+            let pos = IVec3::new(at(&mut rng), at(&mut rng) / 2, at(&mut rng));
+            if grid.cells.contains_key(&pos) {
+                grid.cells.insert(pos, Cell::Closed);
+            }
+        }
+        for _ in 0..4 + rng.below(5) {
+            let kind = [WATER, LAVA, OIL][rng.below(3) as usize];
+            let corner = IVec3::new(
+                rng.below(size.x as u32) as i32,
+                rng.below(4) as i32,
+                rng.below(size.z as u32) as i32,
+            );
+            let far = corner + IVec3::new(rng.below(5) as i32, 1, rng.below(4) as i32);
+            for x in corner.x..=far.x {
+                for y in corner.y..=far.y {
+                    for z in corner.z..=far.z {
+                        let pos = IVec3::new(x, y, z);
+                        if grid.cells.get(&pos) == Some(&Cell::OPEN) {
+                            let part = rng.below(4) == 0;
+                            let amount = if part {
+                                1 + rng.below(999) as u16
+                            } else {
+                                FULL_FLUID
+                            };
+                            grid.cells
+                                .insert(pos, Cell::Fluid(kind, amount, FULL_FLUID));
+                        }
+                    }
+                }
+            }
+        }
+        let cells = fluid_cells(&grid);
+        let kind = |pos: IVec3| super::layers::kind_at(&grid, pos);
+        touching += usize::from(cells.iter().any(|&pos| {
+            matches!((kind(pos), kind(pos - IVec3::Y)),
+                (Some(a), Some(b)) if grid.sinks.contains(&(a, b)))
+        }));
+        let mut sim = Simulation::default();
+        for &pos in &cells {
+            sim.wake(&grid, pos);
+        }
+        let totals = [WATER, LAVA, OIL].map(|kind| grid.total(kind));
+        for _ in 0..40_000 {
+            if sim.active() == 0 {
+                break;
+            }
+            sim.tick(&mut grid, fluids, 0.1, usize::MAX);
+        }
+        assert_eq!(sim.active(), 0, "seed {seed}: never settled");
+        assert_eq!([WATER, LAVA, OIL].map(|kind| grid.total(kind)), totals);
+        in_layers(&grid, true, seed);
+        assert_eq!(movers(&grid, &sim), [], "seed {seed}");
+    }
+    assert!(touching as u64 > n / 2, "{touching} with anything to sink");
 }
 
 #[test]

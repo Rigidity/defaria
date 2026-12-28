@@ -27,6 +27,9 @@
 //! holds spread over its planet's `sea.area`). So a breach in a sea fills
 //! the cut as fast as a pond fills a channel, the sea stays flat, and no
 //! fluid is made or lost.
+//!
+//! Looking through a body also finds where it touches a fluid that it
+//! settles in layers with ([`Levelled::touching`], see [`layers`]).
 
 use std::collections::VecDeque;
 
@@ -112,10 +115,6 @@ struct Column {
     /// lake it fell from), not to one on the same bed (a lake's edge by a
     /// channel).
     heap: bool,
-    /// Whether a denser fluid is afloat on it (see [`layers`]).
-    laden: bool,
-    /// Whether it floats on a denser fluid.
-    floats: bool,
 }
 
 /// A body (or the region of one levelled at a time) found from a stack.
@@ -136,12 +135,15 @@ struct Found {
     /// already this step), each with the index of the column it joins.
     past: Vec<(usize, Column)>,
     /// Where it touches a fluid it settles in layers with (see [`layers`]),
-    /// a cell of each: side by side, a denser one afloat on it, and the
-    /// first place it floats on one (which is as it should be, but what's
-    /// under it may have somewhere lower to go).
+    /// a cell of each: side by side, a denser one afloat on it, and a place
+    /// every [`layers::APART`] columns where it floats on one, or a lighter
+    /// one on it (which is as it should be, but the denser may have
+    /// somewhere lower to go).
     touching: Vec<(IVec3, IVec3)>,
-    /// Whether it's found a place it floats.
-    floats: bool,
+    /// The column from which to note the next place it floats, and the next
+    /// that a lighter fluid floats on it.
+    floats: usize,
+    carries: usize,
 }
 
 impl Column {
@@ -173,17 +175,10 @@ fn column(cells: &impl CellView, kind: BlockState, plan: &mut Plan, pos: IVec3) 
     let drop = SIDES
         .iter()
         .any(|&side| open(top + side) && open(top + side - IVec3::Y));
-    let floor = cells.cell(stack.floor);
-    let base = bottom_of(stack.floor.y, room_of(floor));
+    let base = bottom_of(stack.floor.y, room_of(cells.cell(stack.floor)));
     // Its ceiling: up through open cells that take the fluid whole (not
     // through more fluid, which is falling, and would be written over).
     let mut ceiling = stack.top + 1;
-    let over = cells.cell(stack.floor.with_y(ceiling));
-    let laden = matches!(over, Some(Cell::Fluid(other, ..)) if other != kind
-        && layers::afloat(cells, other, over, cells.cell(top)));
-    let floats = matches!(cells.cell(stack.floor - IVec3::Y),
-        Some(Cell::Fluid(under, _, FULL_FLUID))
-            if under != kind && !partial(floor) && cells.sinks(under, kind));
     while ceiling < stack.top + 1 + MOST_ROOM {
         let cell = cells.cell(stack.floor.with_y(ceiling));
         if !matches!(cell, Some(Cell::Open(_))) || partial(cell) {
@@ -200,9 +195,13 @@ fn column(cells: &impl CellView, kind: BlockState, plan: &mut Plan, pos: IVec3) 
         drop,
         open_bottom,
         heap: false,
-        laden,
-        floats,
     })
+}
+
+/// Whether the fluid at `pos` is one that sinks through that at `through`.
+fn sinks_into(cells: &impl CellView, pos: IVec3, through: IVec3) -> bool {
+    layers::kind_at(cells, pos)
+        .is_some_and(|kind| layers::afloat(cells, kind, cells.cell(pos), cells.cell(through)))
 }
 
 /// A body being found, a column at a time, nearest first, so a big one's
@@ -236,7 +235,8 @@ impl Search {
                 bordered: false,
                 past: Vec::new(),
                 touching: Vec::new(),
-                floats: false,
+                floats: 0,
+                carries: 0,
             },
             index: HashMap::from([(first.floor, 0)]),
             queue: VecDeque::from([first]),
@@ -271,12 +271,19 @@ impl Search {
                 floor, top, head, ..
             } = here_column;
             let here = index[&floor];
-            if here_column.laden {
-                (found.touching).push((floor.with_y(top + 1), floor.with_y(top)));
+            // Where a denser fluid is afloat on it, and now and then where a
+            // lighter one floats on it, or it on a denser.
+            let (last, over, under) = (floor.with_y(top), floor.with_y(top + 1), floor - IVec3::Y);
+            if sinks_into(cells, over, last) {
+                found.touching.push((over, last));
             }
-            if here_column.floats && !found.floats {
-                found.floats = true;
-                found.touching.push((floor, floor - IVec3::Y));
+            if here >= found.carries && sinks_into(cells, last, over) {
+                found.carries = here + layers::APART;
+                found.touching.push((over, last));
+            }
+            if here >= found.floats && sinks_into(cells, under, floor) {
+                found.floats = here + layers::APART;
+                found.touching.push((floor, under));
             }
             for side in SIDES {
                 // The fluid beside this column under its surface, each stack of
@@ -1407,8 +1414,6 @@ mod tests {
             drop: false,
             open_bottom: false,
             heap: false,
-            laden: false,
-            floats: false,
         }
     }
 
