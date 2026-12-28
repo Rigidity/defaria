@@ -411,7 +411,7 @@ fn show_hotbar(
         }
         let item = hotbar.0[index];
         let count = item.map_or(0, |item| inventory.count(item));
-        let in_hand = item.and_then(|item| inventory.in_hand(item));
+        let in_hand = hotbar.held(ActiveSlot(index), &inventory);
         slot.set_if_neq(ItemSlot {
             item,
             count,

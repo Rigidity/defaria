@@ -1008,6 +1008,35 @@ fn a_hit_switches_to_the_first_tool_that_works() {
     assert!(wear(&mut app).is_empty());
 }
 
+/// Of two pickaxes alike, the one the slot in hand names is the one that
+/// wears, though the other came later; and once it's gone, the slot is of
+/// the other.
+#[test]
+fn the_copy_in_hand_is_the_one_that_wears() {
+    let mut app = app();
+    app.add_plugins(crate::durability::DurabilityPlugin);
+    let pickaxe = tool("pickaxe", "iron");
+    carry(&mut app, &[pickaxe, pickaxe]);
+    let player = local(&mut app);
+    let first = {
+        let inventory = app.world().get::<Inventory>(player).unwrap();
+        inventory.entries()[0].clone()
+    };
+    (app.world_mut().get_mut::<Hotbar>(player).unwrap()).bind(0, &first);
+    click(&mut app, EVERY);
+    let wears = |app: &App| -> Vec<u32> {
+        let inventory = app.world().get::<Inventory>(player).unwrap();
+        let picks = (inventory.entries().iter()).filter(|stack| stack.item == pickaxe);
+        picks.map(|stack| stack.data.wear).collect()
+    };
+    assert_eq!(wears(&app), [WEAR_PER_USE, 0]);
+    let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+    assert!(inventory.remove_copy(first.data.copy.unwrap()));
+    set(&mut app, STONE, block("stone"));
+    click(&mut app, EVERY);
+    assert_eq!(wears(&app), [WEAR_PER_USE]);
+}
+
 /// Holding on from dirt into stone switches without another click, in the
 /// same number of hits as clicking.
 #[test]
@@ -1485,6 +1514,27 @@ mod trees {
         }
     }
 
+    /// An axe that never wears has no copies to tell apart, and fells a
+    /// whole tree all the same.
+    #[test]
+    fn an_axe_that_isnt_unique_fells_the_whole_tree() {
+        let content = test_content(&[(
+            "items/axe.json5",
+            r#"{ texture: "fixture:moss", tool: { kind: "axe", damage: 1 } }"#,
+        )]);
+        let axe = content.default_item("test:axe").unwrap();
+        let mut app = app_with(content, Duration::from_secs_f32(STEP));
+        app.add_plugins(DurabilityPlugin);
+        plant(&mut app, STONE - IVec3::Y, 4, "fixture:oak");
+        hold(&mut app, axe);
+        for _ in 0..10 {
+            click(&mut app, EVERY);
+        }
+        for y in 0..4 {
+            assert!(at(&mut app, STONE.with_y(y)).is_air(), "{y}");
+        }
+    }
+
     /// A shaped tree comes down with its branches, wherever they are, and
     /// nothing that's not its own.
     #[test]
@@ -1687,7 +1737,8 @@ mod trees {
             let player = local(&mut app);
             let mut inv = app.world_mut().get_mut::<Inventory>(player).unwrap();
             let spent = durability::most(&content, axe).unwrap() - left;
-            durability::wear(&content, &mut inv, axe, spent);
+            let copy = inv.latest(axe).unwrap().data.copy.unwrap();
+            durability::wear(&content, &mut inv, copy, spent);
             click(&mut app, EVERY);
             click(&mut app, EVERY);
             if left == 11999 {
@@ -1954,7 +2005,8 @@ mod trees {
         hold(&mut app, axe);
         let player = local(&mut app);
         let mut inv = app.world_mut().get_mut::<Inventory>(player).unwrap();
-        durability::wear(&content, &mut inv, axe, durability::wear_units(9.0 - uses));
+        let copy = inv.latest(axe).unwrap().data.copy.unwrap();
+        durability::wear(&content, &mut inv, copy, durability::wear_units(9.0 - uses));
         sneak(&mut app, sneaking);
         for _ in 0..hits {
             click(&mut app, EVERY);

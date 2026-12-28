@@ -11,7 +11,7 @@ use defaria_core::{
     content::{BlockState, Content},
     effect::{BlockEffect, BlockEffectKind},
     game_mode::{GameMode, harvest, use_up},
-    hotbar::{ActiveSlot, Hotbar},
+    hotbar::{ActiveSlot, Hotbar, held},
     inventory::Inventory,
     physics::Body,
     use_action::{UseAction, UseStep},
@@ -86,22 +86,22 @@ fn edit_blocks(
             continue;
         };
         action.claim();
-        let Some(item) = hotbar.item(*active) else {
+        let mode = mode.copied().unwrap_or_default();
+        let Some(held) = held(hotbar, *active, inventory.as_deref(), mode) else {
             continue;
         };
-        let mode = mode.copied().unwrap_or_default();
         let boxes = bodies.iter().map(Body::aabb);
         let Some(Placing {
             pos,
             block,
             added,
             replaced,
-        }) = placing_for(&content, &voxels, &using, hotbar, *active, mode, boxes)
+        }) = placing_for(&content, &voxels, &using, held.item, mode, boxes)
         else {
             continue;
         };
         let mut inventory = inventory.map(Mut::into_inner);
-        if !use_up(mode, inventory.as_deref_mut(), item) {
+        if !use_up(mode, inventory.as_deref_mut(), held) {
             continue;
         }
         // A plant built over goes into the inventory in survival, if it
@@ -116,7 +116,7 @@ fn edit_blocks(
             block: added,
         });
         // The block in hand, whichever half of a voxel it went in.
-        let Some(state) = content.item_state(item).and_then(|item| item.block) else {
+        let Some(state) = content.item_state(held.item).and_then(|item| item.block) else {
             continue;
         };
         effects.write(BlockEffect {

@@ -46,11 +46,13 @@ fn start_tracking(
 }
 
 /// After mining, pickups, crafting and other gains, walk the inventory
-/// in arrival order, before the server sends the player their state.
+/// in arrival order, before the server sends the player their state. The
+/// slots then name the copies of unique items they hold
+/// ([`Hotbar::follow`]).
 fn fill_hotbar(
     mut players: Query<
         (&Inventory, &GameMode, &mut PreviouslyCarried, &mut Hotbar),
-        Changed<Inventory>,
+        Or<(Changed<Inventory>, Changed<Hotbar>)>,
     >,
 ) {
     for (inventory, mode, mut carried, mut hotbar) in &mut players {
@@ -73,5 +75,8 @@ fn fill_hotbar(
         carried
             .0
             .extend(inventory.entries().iter().map(|stack| stack.item));
+        let mut followed = hotbar.clone();
+        followed.follow(inventory);
+        hotbar.set_if_neq(followed);
     }
 }

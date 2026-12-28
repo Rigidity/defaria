@@ -1138,13 +1138,13 @@ fn hotbar_edits_and_a_pickup_cross_on_a_delayed_connection() {
     });
     expected.assign(0, Some(pickaxe));
     expected.assign(1, None);
-    assert_eq!(hotbar(&mut game.clients[0]), expected);
+    assert_eq!(hotbar(&mut game.clients[0]).0, expected.0);
     let server = game.server.world_mut();
     let (bar, slot) = server
         .query::<(&Hotbar, &ActiveSlot)>()
         .single(server)
         .unwrap();
-    assert_eq!(bar, &expected);
+    assert_eq!(bar.0, expected.0);
     assert_eq!(*slot, ActiveSlot(2));
 
     // This time both fill slot 2. Bind stone there just as the server
@@ -1163,7 +1163,7 @@ fn hotbar_edits_and_a_pickup_cross_on_a_delayed_connection() {
     *active_slot = ActiveSlot(4);
     game.run(0, "hold Digit2 1\nwait 16");
     expected.assign(1, Some(stone));
-    assert_eq!(hotbar(&mut game.clients[0]), expected);
+    assert_eq!(hotbar(&mut game.clients[0]).0, expected.0);
     assert_eq!(active(&mut game.clients[0]), ActiveSlot(4));
     assert_eq!(inventory(&mut game.clients[0]).count(axe), 1);
 }
@@ -1329,8 +1329,71 @@ fn a_new_kind_moves_over_for_a_shortcut_that_crossed_it() {
     game.run(0, "hold Digit2 1\nwait 16");
     expected.assign(1, Some(lamp));
     expected.assign(6, Some(axe));
-    assert_eq!(hotbar(&mut game.clients[0]), expected);
+    assert_eq!(hotbar(&mut game.clients[0]).0, expected.0);
     let server = game.server.world_mut();
     let bar = server.query::<&Hotbar>().single(server).unwrap();
-    assert_eq!(bar, &expected);
+    assert_eq!(bar.0, expected.0);
+}
+
+/// Two pickaxes alike: dragged onto a slot, the one the player took hold
+/// of goes there, and thrown from the hand it's that one that goes, seen
+/// so by the client though the two look the same.
+#[test]
+fn a_slot_and_a_throw_are_of_the_copy_picked() {
+    use defaria_core::content::fixture;
+
+    let mut game = crate::headless::test_multiplayer(1);
+    game.settle();
+    game.run(0, "hold KeyC 1\nwait 4");
+    let pickaxe = item(&game.clients[0], "fixture:pickaxe");
+    let server = game.server.world_mut();
+    let mut players = server.query_filtered::<(&mut Inventory, &mut Hotbar), With<Player>>();
+    let (mut carried, mut bar) = players.single_mut(server).unwrap();
+    *bar = Hotbar::default();
+    carried.add(fixture(), ItemStack::new(pickaxe, 2));
+    let copies: Vec<u64> = (carried.entries().iter())
+        .filter(|stack| stack.item == pickaxe)
+        .map(|stack| stack.data.copy.unwrap())
+        .collect();
+    game.run(0, "wait 4");
+    // The new kind took the first slot, with the copy that came last.
+    assert_eq!(hotbar(&mut game.clients[0]).copy(0), Some(copies[1]));
+
+    game.run(0, "hold KeyE 1\nwait 3");
+    let client = &mut game.clients[0];
+    let first = client
+        .world_mut()
+        .query::<(&ListEntry, &UiGlobalTransform)>()
+        .iter(client.world())
+        .find(|(entry, _)| entry.stack.data.copy == Some(copies[0]))
+        .map(|(_, at)| at.translation)
+        .unwrap();
+    let game_at = |at: Vec2| format!("cursor {} {}\nwait 2", at.x, at.y);
+    game.run(0, &game_at(first));
+    game.run(
+        0,
+        "hold Digit3 1\nwait 4\nhold KeyE 1\nwait 2\nhold Digit3 1\nwait 4",
+    );
+    let bar = hotbar(&mut game.clients[0]);
+    assert_eq!(
+        (bar.copy(0), bar.copy(2)),
+        (Some(copies[1]), Some(copies[0]))
+    );
+    assert_eq!(active(&mut game.clients[0]), ActiveSlot(2));
+
+    game.run(0, "hold KeyQ 1\nwait 4");
+    let after = [
+        inventory(&mut game.clients[0]),
+        server_inventory(&mut game.server),
+    ];
+    for carried in after {
+        assert!(carried.copy(copies[0]).is_none());
+        assert!(carried.copy(copies[1]).is_some());
+    }
+}
+
+fn server_inventory(server: &mut App) -> Inventory {
+    let world = server.world_mut();
+    let mut players = world.query_filtered::<&Inventory, With<Player>>();
+    players.single(world).unwrap().clone()
 }

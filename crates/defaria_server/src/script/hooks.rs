@@ -41,6 +41,7 @@ use super::{
 use crate::fluid_network::FluidSystems;
 use defaria_core::{
     content::{BlockState, Content, Direction, Feature, ItemState},
+    inventory::model::Held,
     script::{
         Caller, ScriptRuntime, ScriptsReloaded,
         hook::{
@@ -105,6 +106,8 @@ pub struct BlockUsed {
 pub struct ItemUsed {
     pub player: Entity,
     pub item: ItemState,
+    /// Which copy of it, if it's unique and they have one.
+    pub copy: Option<u64>,
     pub view: PlayerView,
 }
 
@@ -722,24 +725,28 @@ pub(super) fn run_item_hooks(
         let Some(kind) = world.content.item_state(used.item).map(|info| info.item) else {
             continue;
         };
-        if !world.players.has_one(used.player, used.item) {
+        let held = Held {
+            item: used.item,
+            copy: used.copy,
+        };
+        if !world.players.has(used.player, held) {
             continue;
         }
         let origin = used.view.target.map(|(pos, _)| pos);
-        // A unique item's copy (the latest) has its `data` in its table,
+        // A unique item's copy has its `data` in its table,
         // kept when the hook returns, as a block's is.
         let call = world.begin(origin);
         let result = runtime.call_scoped(Caller::Item(kind), script, ON_USE, |lua, scope, hook| {
             call.run::<_, Option<bool>>(lua, scope, hook, |lua, content| {
                 let item = item_table(lua, content, used.item)?;
-                if let Some(data) = call.copy_table(lua, used.player, used.item)? {
+                if let Some(data) = call.copy_table(lua, used.player, held)? {
                     item.raw_set("data", data)?;
                 }
                 Ok((item, player_table(lua, &used.view)?))
             })
         });
         if let Ok(Some(Some(true))) = result {
-            world.players.use_up(used.player, used.item);
+            world.players.use_up(used.player, held);
         }
     }
 }

@@ -24,7 +24,7 @@ use crate::{
 use defaria_core::{
     content::{BlockState, Content, ItemState},
     game_mode::{GameMode, harvest, rolled, with_all},
-    hotbar::{ActiveSlot, Hotbar, held_item},
+    hotbar::{ActiveSlot, Hotbar, held},
     inventory::Inventory,
     player::{Eyes, Player},
     tool_heat::{Pace, ToolHeats, busy, pace},
@@ -88,6 +88,8 @@ pub struct HitLanded {
     /// What was in their hand, and how much the hit wears it (see
     /// `durability`): 0 where the block needs no tool.
     pub item: Option<ItemState>,
+    /// Which copy of it, if it's unique: the one that wears.
+    pub copy: Option<u64>,
     pub wear: u32,
     /// Seconds until their next can land: how long it kept them busy.
     pub seconds: f32,
@@ -101,8 +103,9 @@ pub struct IncomingHit {
     /// Which of its [`VoxelBlock::parts`] it's on, and that part's state.
     pub part: usize,
     pub state: BlockState,
-    /// What's in the player's hand.
+    /// What's in the player's hand, and which copy of a unique item.
     pub item: Option<ItemState>,
+    pub copy: Option<u64>,
     /// How much hardness it takes off, 0 for a hit that does nothing.
     pub damage: f32,
     /// How much it wears `item`, if it does any damage.
@@ -181,10 +184,11 @@ fn strike(
             {
                 **active = slot;
             }
-            let item = hand.and_then(|(hotbar, active)| match carrier {
-                Some((inventory, &mode)) => held_item(hotbar, *active, Some(inventory), mode),
-                None => hotbar.item(*active),
+            let held = hand.and_then(|(hotbar, active)| match carrier {
+                Some((inventory, &mode)) => held(hotbar, *active, Some(inventory), mode),
+                None => held(hotbar, *active, None, GameMode::Creative),
             });
+            let item = held.map(|held| held.item);
             let Some(Pace { seconds, heat }) = pace(&content, item, heats, creative) else {
                 now.waits();
                 mining.set_if_neq(now);
@@ -201,6 +205,7 @@ fn strike(
                     part,
                     state,
                     item,
+                    copy: held.and_then(|held| held.copy),
                     damage: rule.unwrap_or(0.0),
                     wear: hit_wear(&content, state, item),
                     blocked: rule.err(),
@@ -340,6 +345,7 @@ fn land_hits(
             landed.write(HitLanded {
                 player,
                 item: hit.item,
+                copy: hit.copy,
                 wear: cut.map_or_else(
                     || wear_for(&content, hit.item, hit.wear, share.min(left), hardness),
                     |cut| cut.wear,

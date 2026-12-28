@@ -3,6 +3,42 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Hotbar slots and clients name one copy of a unique item (2026-12-27)
+
+**Context.** Items that carry data of their own (worn tools, and soon
+crates with things in them and tools built of parts) need to be told
+apart: thrown, put away, worn or used, it has to be the one the player
+picked. A hotbar slot named only a kind of item and meant the latest copy
+of it, and a client asked for a copy by describing it, wear and all, so
+what it asked for could be gone or changed by the time the server read it.
+
+**Decision.** Every copy of a unique item has a number (`ItemData::copy`),
+given on the server as it first goes in an inventory, sent to clients and
+never saved. `ItemStack::is` is the one rule for what a request names: that
+number if it has one, whatever's become of the copy since, or else the kind.
+A copy that's gone is never swapped for one like it: the request does
+nothing. What moves is always the server's own item, never the client's
+description of it. Equality ignores the number (`ItemStack::identical`
+doesn't), so equal stacks still merge and compare as before.
+
+A hotbar slot names a copy beside its kind and holds to it. When that copy
+goes, the slot takes up the latest of its kind that no other slot names
+(`Hotbar::held`, the same on both sides; `Hotbar::follow` keeps the names).
+A hit wears the copy it was made with, and a script's hook gets the `data`
+of the copy used. The binding is saved as the entry's place in the inventory
+(player format 15).
+
+**What's wrong with it.** A new tool no longer comes into use by itself
+while an older one like it lasts: that's asked for by dragging it onto the
+slot. Buckets aren't unique, so a slot still can't name one bucket of
+several. A recipe that mends takes the most worn copy, not one picked.
+
+**What should replace it.** Naming the item to mend, with the tools' parts.
+Buckets by number, if choosing one turns out to matter.
+
+**When to revisit.** If players are puzzled by which of two tools is in
+hand, or numbers are wanted across restarts.
+
 ## Wrench settings reuse the ports a machine declares (2026-12-27)
 
 A side can use an existing item or fluid port, keeping its filter and
@@ -4183,14 +4219,11 @@ limit, as made things always have). The scale's table is in "Weight" in
 are a first pass, picked so a few kinds of building block and the tools
 fit, not tuned against play. The limit is the planet's player's, and
 nothing raises it yet. An entity has at most one
-inventory, so an item holding items (a bag) has nowhere to keep them. A
-hotbar slot names an item state, so it can't pick out one particular
-unique item (one tool of several).
+inventory, so an item holding items (a bag) has nowhere to keep them.
 
 **What should replace it.** The limit as part of the player that gear
 and bags raise (with wearable gear, #361), and numbers tuned once there's
-a tier of content to play through. Hotbar slots that can name one unique
-item.
+a tier of content to play through.
 
 **When to revisit.** With gear or bags, when playtests show carrying
 too much or too little, or when a mod's content needs a different scale.
@@ -5808,16 +5841,14 @@ with the inventory. Each hit of a survival player's that damages a
 block needing the tool wears the copy in hand by the tool's `wear`
 (`defaria_server::durability`, on `HitLanded`; until #478 it was each block
 mined, see "Mining is hits that leave damage"); at its durability it breaks and is gone, rather than
-staying as an unusable tool. The copy in hand is the latest the player
-got (`Inventory::in_hand`), since the hotbar names kinds, not copies. A
+staying as an unusable tool. The copy in hand is the one the hotbar slot names (`Hotbar::held`). A
 hand recipe with `repair` mends the most worn copy of the tools it
 matches by a `share` of its durability; the base game's take one block
 of a rock head's rock, or a stick of a wooden head's wood, for half. The
 tooltip says what's left, and a worn tool's slot shows a bar.
 
 **What's wrong with it.** Breaking loses the tool outright, where an
-unusable tool kept for repair would be gentler. The copy in hand being
-the latest means a new tool is used before an older worn one. Only
+unusable tool kept for repair would be gentler. Only
 mining wears a tool: a kept tool in a recipe (`keep`) doesn't, and a
 worn tool can't be used as one, since recipes only take items with no
 data of their own. Repairs are hand recipes only, so no machine mends

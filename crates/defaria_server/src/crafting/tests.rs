@@ -538,7 +538,8 @@ fn a_chainsaw_is_mended_with_its_chains_metal() {
     let heat = stats.heat.unwrap();
     assert_eq!((heat.heating, heat.cooling), (0.16, 1.2));
     let half = durability::most(content, saw).unwrap() / 2;
-    durability::wear(content, &mut inventory, saw, half + 1);
+    let copy = inventory.latest(saw).unwrap().data.copy.unwrap();
+    durability::wear(content, &mut inventory, copy, half + 1);
     inventory.add(content, ItemStack::new(copper, 2));
     inventory.add(content, ItemStack::new(iron, 2));
     let wrong = "fixture:repair_chainsaw[metal=fixture:copper]";
@@ -547,7 +548,7 @@ fn a_chainsaw_is_mended_with_its_chains_metal() {
     assert_eq!(queue.request(content, &mut inventory, repair, 1, &mut 0), 1);
     assert_eq!(run(&mut queue, content, &mut inventory, 100), 20);
     assert_eq!((inventory.count(iron), inventory.count(copper)), (0, 2));
-    assert_eq!(inventory.in_hand(saw).unwrap().data.wear, 1);
+    assert_eq!(inventory.latest(saw).unwrap().data.wear, 1);
 }
 
 const CRACK: &str = "test:crack";

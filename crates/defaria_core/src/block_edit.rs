@@ -40,7 +40,6 @@ use bevy::prelude::*;
 use crate::{
     content::{Around, BlockBox, BlockState, Content, Direction, ItemState, Target},
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar},
     physics::Aabb,
     use_action::Use,
     world::{FLUID_STEPS, VoxelBlock, VoxelFluid, Voxels, filled, fluid_step, fluid_surface},
@@ -320,7 +319,7 @@ fn solid_along(ray: Ray3d, reach: f32, content: &Content, voxels: &Voxels) -> Op
     })
 }
 
-/// What placing the block in hand does for `using`, if it can: where it
+/// What placing `item`, the one in hand, does for `using`, if it can: where it
 /// goes, the voxel's new state and what it replaces. Not into the eyes
 /// (but for a block with no collision, such as a torch, which goes on the
 /// wall of the space the player's in), outside the world, over another
@@ -334,13 +333,12 @@ pub fn placing_for(
     content: &Content,
     voxels: &Voxels,
     using: &Use,
-    hotbar: &Hotbar,
-    active: ActiveSlot,
+    item: ItemState,
     mode: GameMode,
     mut bodies: impl Iterator<Item = Aabb>,
 ) -> Option<Placing> {
     let hit = using.target?;
-    let item_block = hotbar.block(active, content)?;
+    let item_block = content.item_state(item)?.block?;
     let mut placing = placing(content, voxels, hit, item_block, &using.eyes)?;
     let rests = |pos: IVec3, block: BlockState| {
         content.support_side(block).is_none_or(|side| {

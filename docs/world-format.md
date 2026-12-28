@@ -324,7 +324,7 @@ player and on any server.
 
 ```json5
 {
-  format: 13,         // this file's format
+  format: 15,         // this file's format
   name: "Player",     // what they were called, for people reading this
   // The planet they're on, by id: they join there, and `position` is on
   // it.
@@ -342,6 +342,9 @@ player and on any server.
   active_slot: 2,     // the hotbar slot in hand, 0 to 8
   // Each hotbar slot's item, or null for an empty slot.
   hotbar: ["defaria:dirt", null, "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]"],
+  // Which of `inventory` each slot naming one copy of a unique item
+  // names, from 0. Left out when none does.
+  hotbar_copies: [null, null, 2, null, null, null, null, null, null],
   inventory: [        // what the inventory holds, how many of each
     { item: "defaria:dirt", count: 1250 },
     { item: "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]", count: 1 },
@@ -398,7 +401,9 @@ many thousandths of its durability it has spent (left out for a new one); read
 back, it's kept below the tool's durability, and dropped for an item that
 no longer wears. The
 hotbar names kinds of items rather than holding them, so a slot can name
-something the inventory has none of.
+something the inventory has none of. A slot of a unique item names one copy
+of it too (`hotbar_copies`, since format 15); one that names none, or one
+that isn't there, takes up any copy no other slot names.
 
 Items are saved by name, like blocks in chunks: the item's id, then its
 property values in brackets, sorted by property name, if it has any. An item

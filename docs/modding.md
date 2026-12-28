@@ -2476,7 +2476,7 @@ hardness. So how many blocks a tool lasts is its durability over its
 rounded up): a stone pickaxe's 390 is 130 blocks of stone, of 3 hits each.
 Only a `unique` item can have one, since each copy wears on its own; what
 it has spent is saved with it. With several copies, the one in hand is the
-latest the player got. Its tooltip says how much is left (`Durability:
+one its hotbar slot names. Its tooltip says how much is left (`Durability:
 42 of 390`), and once it's worn its slot shows a bar along its bottom,
 green to red. A tool without `durability` never wears.
 

@@ -4,7 +4,10 @@
 //! (see `block_edit`).
 //!
 //! A slot doesn't hold items: it names a kind of item, and shows how many
-//! of it the player's [`Inventory`] has. Running out leaves the slot as it
+//! of it the player's [`Inventory`] has. One of a unique item (a tool)
+//! names which copy too, so two pickaxes alike can have a slot each; when
+//! that copy goes, the slot takes up another of its kind that no other
+//! slot names ([`Hotbar::follow`]). Running out leaves the slot as it
 //! was, at 0 and dimmed (in survival), ready for when more turn up.
 //! In survival, collecting a kind the player had none of fills the first
 //! empty slot if the hotbar doesn't already name it. Clearing a slot
@@ -27,14 +30,14 @@ use bevy::prelude::*;
 
 use crate::{
     content::{BlockState, Content, ItemState},
-    game_mode::{GameMode, has_one},
-    inventory::Inventory,
+    game_mode::GameMode,
+    inventory::{Inventory, ItemStack, model::Held},
 };
 
 pub const HOTBAR_SLOTS: usize = 9;
 
 /// The light the item in a player's hand gives off: its own `light`, or
-/// that of the block it places, while they have one to use ([`has_one`]:
+/// that of the block it places, while they have one to use ([`held`]:
 /// always in creative); none for an item with neither. The same
 /// on the client, for its own player's hand, and the server, for what
 /// the other players see (`replication::HandLight`).
@@ -54,16 +57,28 @@ pub fn item_light(
 }
 
 /// The item in a player's hand: the active slot's, while they have one of
-/// it ([`has_one`]: always in creative).
+/// it ([`Hotbar::held`]), or in creative always.
 pub fn held_item(
     hotbar: &Hotbar,
     active: ActiveSlot,
     inventory: Option<&Inventory>,
     mode: GameMode,
 ) -> Option<ItemState> {
-    hotbar
-        .item(active)
-        .filter(|&item| has_one(mode, inventory, item))
+    held(hotbar, active, inventory, mode).map(|held| held.item)
+}
+
+/// [`held_item`], and which copy of a unique item it is.
+pub fn held(
+    hotbar: &Hotbar,
+    active: ActiveSlot,
+    inventory: Option<&Inventory>,
+    mode: GameMode,
+) -> Option<Held> {
+    let has = inventory.and_then(|inventory| hotbar.held(active, inventory));
+    has.map(Held::from).or_else(|| {
+        let item = hotbar.item(active).filter(|_| mode.is_creative())?;
+        Some(Held { item, copy: None })
+    })
 }
 
 /// Whether the selected item is a wrench the player can use.
@@ -87,12 +102,18 @@ impl Plugin for HotbarPlugin {
     }
 }
 
-/// The kind of item in each hotbar slot, slot 1 first.
+/// The kind of item in each hotbar slot, slot 1 first, and for a unique
+/// item which copy of it ([`ItemData::copy`]).
+///
+/// [`ItemData::copy`]: crate::inventory::ItemData::copy
 #[derive(
     Component, Reflect, Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize,
 )]
 #[reflect(Component)]
-pub struct Hotbar(pub [Option<ItemState>; HOTBAR_SLOTS]);
+pub struct Hotbar(
+    pub [Option<ItemState>; HOTBAR_SLOTS],
+    [Option<u64>; HOTBAR_SLOTS],
+);
 
 impl Hotbar {
     /// The item the active slot names.
@@ -105,6 +126,60 @@ impl Hotbar {
         content.item_state(self.item(active)?)?.block
     }
 
+    /// The copy `slot` names, if it names one.
+    pub fn copy(&self, slot: usize) -> Option<u64> {
+        self.0.get(slot).copied().flatten()?;
+        self.1[slot]
+    }
+
+    /// What the active slot is of `inventory`'s: the copy it names, or, if
+    /// it names none or that's gone, the latest of its kind that no other
+    /// slot names. The same on the client as on the server.
+    pub fn held<'a>(&self, active: ActiveSlot, inventory: &'a Inventory) -> Option<&'a ItemStack> {
+        let item = self.item(active)?;
+        let named = self.1[active.0].and_then(|copy| inventory.copy(copy));
+        named.or_else(|| {
+            let others = || (0..HOTBAR_SLOTS).filter(|&slot| slot != active.0);
+            (inventory.entries().iter().rev()).find(|stack| {
+                let copy = stack.data.copy;
+                stack.item == item
+                    && (copy.is_none() || others().all(|slot| self.copy(slot) != copy))
+            })
+        })
+    }
+
+    /// Keeps the slots in step with what's in `inventory`: one that names a
+    /// copy follows it as it changes, and one whose copy is gone, or that
+    /// names only a kind of unique item, takes up the one it holds
+    /// ([`Hotbar::held`]).
+    pub fn follow(&mut self, inventory: &Inventory) {
+        for slot in 0..HOTBAR_SLOTS {
+            let Some(item) = self.0[slot] else {
+                self.1[slot] = None;
+                continue;
+            };
+            let held = self.held(ActiveSlot(slot), inventory);
+            self.0[slot] = Some(held.map_or(item, |stack| stack.item));
+            self.1[slot] = held.and_then(|stack| stack.data.copy);
+        }
+    }
+
+    /// What `slot` names, and how [`Hotbar::edited`] tells slots apart.
+    fn names(&self, slot: usize) -> (Option<ItemState>, Option<u64>) {
+        (self.0[slot], self.copy(slot))
+    }
+
+    /// The edit that makes `slot` what it is here from what it was in
+    /// `before`, if it's changed.
+    pub fn edit_from(&self, before: &Hotbar, slot: usize) -> Option<SlotEdit> {
+        let (item, copy) = self.names(slot);
+        (before.names(slot) != (item, copy)).then_some(SlotEdit {
+            saw: before.0[slot],
+            item,
+            copy,
+        })
+    }
+
     /// Apply a client's edits to the server's bar. A move or swap
     /// touches only its endpoints, even if a kit named a kind twice.
     /// A new binding also takes the item out of any slot the server
@@ -115,24 +190,22 @@ impl Hotbar {
     pub fn edited(&self, slots: &[Option<SlotEdit>; HOTBAR_SLOTS]) -> Self {
         let mut bar = self.clone();
         for (index, edit) in slots.iter().enumerate() {
-            let Some(SlotEdit { item, .. }) = *edit else {
+            let Some(SlotEdit { item, copy, .. }) = *edit else {
                 continue;
             };
-            let moved = self
-                .0
-                .iter()
-                .zip(slots)
-                .any(|(&old, edit)| old == item && edit.is_some());
+            let moved = (slots.iter().enumerate())
+                .any(|(old, edit)| self.names(old) == (item, copy) && edit.is_some());
             if moved {
                 bar.0[index] = item;
+                bar.1[index] = copy;
             } else {
-                bar.assign(index, item);
+                bar.put(index, item, copy);
             }
         }
         for (index, edit) in slots.iter().enumerate() {
-            let there = self.0[index];
+            let (there, copy) = self.names(index);
             let unseen = there.is_some() && edit.is_some_and(|edit| edit.saw != there);
-            if !unseen || bar.0.contains(&there) {
+            if !unseen || (0..HOTBAR_SLOTS).any(|slot| bar.names(slot) == (there, copy)) {
                 continue;
             }
             let free = match bar.0[index] {
@@ -141,28 +214,46 @@ impl Hotbar {
             };
             if let Some(free) = free {
                 bar.0[free] = there;
+                bar.1[free] = copy;
             }
         }
         bar
     }
 
-    /// Puts `item` in `slot`, taking it out of any other slot it was in,
-    /// so each kind is in one slot at most. An item no mod defines can't go
-    /// in one: a slot couldn't say which it is.
+    /// Puts a kind of item in `slot`, taking it out of any other slot it
+    /// was in, so each kind is in one slot at most, besides copies of it
+    /// slots name. An item no mod defines can't go in one: a slot couldn't
+    /// say which it is.
     pub fn assign(&mut self, slot: usize, item: Option<ItemState>) {
+        self.put(slot, item, None);
+    }
+
+    /// Puts what `stack` is in `slot`: that copy of a unique item, out of
+    /// any other slot naming it, or else the kind
+    /// ([`Hotbar::assign`]).
+    pub fn bind(&mut self, slot: usize, stack: &ItemStack) {
+        self.put(slot, Some(stack.item), stack.data.copy);
+    }
+
+    fn put(&mut self, slot: usize, item: Option<ItemState>, copy: Option<u64>) {
         if item == Some(ItemState::MISSING) {
             return;
         }
-        if let Some(item) = item {
-            for other in &mut self.0 {
-                if *other == Some(item) {
-                    *other = None;
-                }
+        for other in 0..HOTBAR_SLOTS {
+            if item.is_some() && self.names(other) == (item, copy) {
+                self.0[other] = None;
+                self.1[other] = None;
             }
         }
-        if let Some(there) = self.0.get_mut(slot) {
-            *there = item;
+        if slot < HOTBAR_SLOTS {
+            self.0[slot] = item;
+            self.1[slot] = copy;
         }
+    }
+
+    pub fn swap(&mut self, a: usize, b: usize) {
+        self.0.swap(a, b);
+        self.1.swap(a, b);
     }
 }
 
@@ -174,6 +265,8 @@ pub struct SlotEdit {
     pub saw: Option<ItemState>,
     /// What it put there, or `None` to clear it.
     pub item: Option<ItemState>,
+    /// Which copy, of a unique item.
+    pub copy: Option<u64>,
 }
 
 /// The hotbar slot in hand, from 0: whose item right click uses.
@@ -202,7 +295,11 @@ mod tests {
     use super::*;
 
     fn edit(saw: Option<ItemState>, item: Option<ItemState>) -> Option<SlotEdit> {
-        Some(SlotEdit { saw, item })
+        Some(SlotEdit {
+            saw,
+            item,
+            copy: None,
+        })
     }
 
     #[test]
@@ -232,7 +329,7 @@ mod tests {
     #[test]
     fn an_edit_moves_only_a_kind_the_client_didnt_see() {
         let [stone, grass, axe] = [1, 2, 3].map(|item| Some(ItemState(item)));
-        let mut bar = Hotbar([stone; HOTBAR_SLOTS]);
+        let mut bar = Hotbar([stone; HOTBAR_SLOTS], default());
         bar.0[..5].copy_from_slice(&[stone, axe, None, None, stone]);
         let edited = |edits: &[(usize, Option<SlotEdit>)]| {
             let mut slots = [None; HOTBAR_SLOTS];
@@ -275,6 +372,61 @@ mod tests {
         let mut slots = [None; HOTBAR_SLOTS];
         slots[1] = edit(None, Some(ItemState(4)));
         assert!(!bar.edited(&slots).0.contains(&axe));
+    }
+
+    /// Two pickaxes alike each have a slot, which holds that one however
+    /// they're picked up, moved or changed. When one goes, its slot takes
+    /// up a spare no other slot names, or shows there's none.
+    #[test]
+    fn slots_hold_the_copy_they_name() {
+        let content = crate::content::fixture();
+        let item = content.item("fixture:pickaxe").unwrap();
+        let of = |head: &str| {
+            let head = format!("fixture:{head}");
+            item.state(&[("head", &head)]).unwrap()
+        };
+        let (iron, stone) = (of("iron"), of("stone"));
+        let mut inventory = Inventory::new();
+        inventory.add(content, ItemStack::new(iron, 3));
+        let [a, b, c] = [0, 1, 2].map(|i| inventory.entries()[i].clone());
+        let copy = |bar: &Hotbar, inventory: &Inventory, slot| {
+            let held = bar.held(ActiveSlot(slot), inventory);
+            held.map(|stack| stack.data.copy.unwrap())
+        };
+        let mut bar = Hotbar::default();
+        bar.bind(0, &a);
+        bar.bind(1, &b);
+        assert_eq!(copy(&bar, &inventory, 0), a.data.copy);
+        assert_eq!(copy(&bar, &inventory, 1), b.data.copy);
+        // Naming the kind alone holds the latest there is that's spare.
+        bar.0[2] = Some(iron);
+        assert_eq!(copy(&bar, &inventory, 2), c.data.copy);
+        bar.follow(&inventory);
+        assert_eq!(bar.copy(2), c.data.copy);
+
+        // Moved by a client's edits, each goes with its copy.
+        let mut moved = bar.clone();
+        moved.swap(0, 1);
+        let edits = std::array::from_fn(|slot| moved.edit_from(&bar, slot));
+        assert_eq!(bar.edited(&edits), moved);
+        bar = moved;
+
+        // Changed into another state, it's followed.
+        let changed = inventory.copy_mut(a.data.copy.unwrap()).unwrap();
+        changed.item = stone;
+        bar.follow(&inventory);
+        assert_eq!(bar.0[..3], [iron, stone, iron].map(Some));
+
+        // The first slot's goes: the only other iron one is the third's.
+        assert!(inventory.remove_copy(b.data.copy.unwrap()));
+        assert_eq!(copy(&bar, &inventory, 0), None);
+        bar.follow(&inventory);
+        assert_eq!((bar.0[0], bar.copy(0)), (Some(iron), None));
+        bar.assign(2, None);
+        assert_eq!(copy(&bar, &inventory, 0), c.data.copy);
+        let survival =
+            |slot| held_item(&bar, ActiveSlot(slot), Some(&inventory), GameMode::Survival);
+        assert_eq!((survival(0), survival(2)), (Some(iron), None));
     }
 
     #[test]

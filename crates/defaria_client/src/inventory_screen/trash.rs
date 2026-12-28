@@ -63,7 +63,7 @@ const DOUBLE_CLICK: f32 = 0.5;
 pub struct TrashPrompt {
     pub stack: ItemStack,
     /// How many of its kind the player had as it opened: as many as the
-    /// stack, or for a unique item every copy like it.
+    /// stack.
     pub of: u32,
 }
 
@@ -100,7 +100,7 @@ pub fn ask_to_trash(
         return;
     };
     if let Some(stack) = picked_stack(&picked, &inventory) {
-        let of = inventory.count_kind(stack);
+        let of = inventory.count_unchanged(stack);
         commands.entity(*screen).with_children(|screen| {
             spawn_prompt(screen, &content, &theme, stack, of);
         });
@@ -297,7 +297,7 @@ fn close_once_untrue(
     player: Option<Single<&Inventory, With<LocalPlayer>>>,
 ) {
     for (entity, prompt, screen) in &prompts {
-        let has = (player.as_ref()).map_or(0, |inventory| inventory.count_kind(&prompt.stack));
+        let has = (player.as_ref()).map_or(0, |inventory| inventory.count_unchanged(&prompt.stack));
         if has < prompt.of {
             close(&mut commands, entity, screen);
         }

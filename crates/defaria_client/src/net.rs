@@ -19,7 +19,7 @@ use bevy::{platform::collections::HashSet, prelude::*};
 use crate::session::GameState;
 use defaria_core::{
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar, SlotEdit},
+    hotbar::{ActiveSlot, Hotbar},
     mending::MendClock,
     mining::Mining,
     net::{ClientLink, ClientMessage, PlayerState, ServerMessage},
@@ -449,12 +449,7 @@ fn send_intents(
         && (&known.0, &known.1) != (hotbar, active)
     {
         let (previous, selected) = known;
-        let slots = std::array::from_fn(|i| {
-            (previous.0[i] != hotbar.0[i]).then_some(SlotEdit {
-                saw: previous.0[i],
-                item: hotbar.0[i],
-            })
-        });
+        let slots = std::array::from_fn(|i| hotbar.edit_from(previous, i));
         let selection = (selected != active).then_some(*active);
         joined.hand = Some((hotbar.clone(), *active));
         joined.changes += 1;

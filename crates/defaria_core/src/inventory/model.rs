@@ -14,8 +14,9 @@
 //!   so filled ones count together only with ones holding the same fluid
 //!   and amount, and the fluid adds to its weight.
 //! - A `unique` item (see `docs/modding.md`) is the exception: every copy
-//!   is its own entry, with a count of one, as it will carry data of its
-//!   own (wear, say).
+//!   is its own entry, with a count of one, as it carries data of its
+//!   own (wear, say), and has a number ([`ItemData::copy`]) that says which
+//!   it is: what the hotbar, a script and a client asking for one hold to.
 //! - With a [`Inventory::max_weight`], nothing goes in that would take the
 //!   total over it.
 //! - Entries are kept in the order they arrived. How they're shown (sorted,
@@ -48,11 +49,11 @@ pub struct ItemData {
     /// ([`ItemState::MISSING`]): the rest is then as it was saved, to go
     /// back to the item once a mod defines it again.
     pub missing: Option<String>,
-    /// Which copy of a unique item it is, while it's in an inventory
-    /// (given as it goes in, [`Inventory::add`]): what a script's handle
-    /// on it holds to, however the inventory changes around it. Never
-    /// saved or sent, and not part of what it's equal to.
-    #[serde(skip)]
+    /// Which copy of a unique item it is, given as it first goes in an
+    /// inventory ([`Inventory::add`]): what a hotbar slot, a script's
+    /// handle and a client asking for it name it by, however the inventory
+    /// changes around it. Clients are told it. Never saved, and not part of
+    /// what it's equal to.
     pub copy: Option<u64>,
 }
 
@@ -182,6 +183,41 @@ impl ItemStack {
     pub fn same_kind(&self, other: &ItemStack) -> bool {
         self.item == other.item && self.data == other.data
     }
+
+    /// Whether this is what `wanted` names: that very copy if it has a
+    /// number ([`ItemData::copy`]), whatever's become of it since, or else
+    /// one of the same kind.
+    pub fn is(&self, wanted: &ItemStack) -> bool {
+        match wanted.data.copy {
+            Some(copy) => self.data.copy == Some(copy),
+            None => self.same_kind(wanted),
+        }
+    }
+
+    /// Whether the two are equal and the same copy: what shows one, or
+    /// tells a client of it, goes by.
+    pub fn identical(&self, other: &ItemStack) -> bool {
+        self == other && self.data.copy == other.data.copy
+    }
+}
+
+/// What's in a hand: a kind of item, and which copy of a unique one
+/// ([`ItemData::copy`]).
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Held {
+    pub item: ItemState,
+    /// `None` for an item that isn't unique, or in creative one the player
+    /// has none of.
+    pub copy: Option<u64>,
+}
+
+impl From<&ItemStack> for Held {
+    fn from(stack: &ItemStack) -> Self {
+        Self {
+            item: stack.item,
+            copy: stack.data.copy,
+        }
+    }
 }
 
 /// What one `item` weighs.
@@ -239,11 +275,27 @@ impl Inventory {
             .fold(0, |sum: u32, stack| sum.saturating_add(stack.count))
     }
 
-    /// How many of `kind`'s item with its data it has.
+    /// Whether it has the very same entries as `other`, in order, copies'
+    /// numbers included, and the same limit.
+    pub fn identical(&self, other: &Inventory) -> bool {
+        self.max_weight == other.max_weight
+            && self.entries.len() == other.entries.len()
+            && (self.entries.iter().zip(&other.entries)).all(|(a, b)| a.identical(b))
+    }
+
+    /// How many of what `kind` names it has ([`ItemStack::is`]).
     pub fn count_kind(&self, kind: &ItemStack) -> u32 {
         self.entries
             .iter()
-            .filter(|stack| stack.same_kind(kind))
+            .filter(|stack| stack.is(kind))
+            .fold(0, |sum: u32, stack| sum.saturating_add(stack.count))
+    }
+
+    /// How many it has of what `seen` names that are still as `seen` was:
+    /// for one that names a copy, none if that's changed since.
+    pub fn count_unchanged(&self, seen: &ItemStack) -> u32 {
+        (self.entries.iter())
+            .filter(|stack| stack.is(seen) && stack.same_kind(seen))
             .fold(0, |sum: u32, stack| sum.saturating_add(stack.count))
     }
 
@@ -301,21 +353,16 @@ impl Inventory {
             {
                 existing.count += allowed;
             } else {
-                self.entries.push(ItemStack {
+                let mut new = ItemStack {
                     count: allowed,
                     ..stack.clone()
-                });
+                };
+                new.data.copy = None;
+                self.entries.push(new);
             }
         }
         stack.count = refused;
         (refused > 0).then_some(stack)
-    }
-
-    /// The latest copy of unique `item` it holds (the one a use of `item`
-    /// is about, and the one taking one takes): its [`ItemData::copy`].
-    pub fn latest_copy(&self, item: ItemState) -> Option<u64> {
-        let stack = self.entries.iter().rev().find(|stack| stack.item == item)?;
-        stack.data.copy
     }
 
     /// The unique copy [`ItemData::copy`] names, if it's still here.
@@ -342,10 +389,9 @@ impl Inventory {
         self.entries.len() != before
     }
 
-    /// The copy of `item` that's in hand when the hotbar names it: the
-    /// latest of them (see [`Inventory::latest_copy`]). The same on the
-    /// client, which isn't told copies' numbers, as on the server.
-    pub fn in_hand(&self, item: ItemState) -> Option<&ItemStack> {
+    /// The latest entry of `item`: which a hotbar slot naming only the
+    /// kind means (see [`Hotbar::held`](crate::hotbar::Hotbar::held)).
+    pub fn latest(&self, item: ItemState) -> Option<&ItemStack> {
         self.entries.iter().rev().find(|stack| stack.item == item)
     }
 
@@ -413,9 +459,26 @@ impl Inventory {
         true
     }
 
-    /// Takes `count` of `kind`'s item with its data out, the latest
-    /// entries first, or nothing at all if it doesn't have that many.
-    /// Returns whether it did.
+    /// Takes one of `held`'s item out: that copy, or without one the
+    /// latest there is. Returns whether it had it.
+    pub fn remove_held(&mut self, held: Held) -> bool {
+        match held.copy {
+            Some(copy) => self.remove_copy(copy),
+            None => self.remove(held.item, 1),
+        }
+    }
+
+    /// Takes up to `count` of what `wanted` names out ([`ItemStack::is`]),
+    /// as it is here rather than as whoever wants it says.
+    pub fn take(&mut self, wanted: &ItemStack, count: u32) -> Option<ItemStack> {
+        let there = self.entries.iter().find(|stack| stack.is(wanted))?.clone();
+        let count = count.min(self.count_kind(&there));
+        (count > 0 && self.remove_kind(&there, count)).then_some(ItemStack { count, ..there })
+    }
+
+    /// Takes `count` of what `kind` names out ([`ItemStack::is`]), the
+    /// latest entries first, or nothing at all if it doesn't have that
+    /// many. Returns whether it did.
     pub fn remove_kind(&mut self, kind: &ItemStack, count: u32) -> bool {
         if self.count_kind(kind) < count {
             return false;
@@ -425,7 +488,7 @@ impl Inventory {
             if left == 0 {
                 break;
             }
-            if stack.same_kind(kind) {
+            if stack.is(kind) {
                 let taken = stack.count.min(left);
                 stack.count -= taken;
                 left -= taken;
@@ -470,6 +533,36 @@ mod tests {
         assert_eq!(inventory.count(pickaxe), 3);
         assert!(inventory.remove(pickaxe, 2));
         assert_eq!(inventory.entries().len(), 1);
+    }
+
+    /// A copy is found and taken by its number, wherever it is among
+    /// others just like it and however it's changed since; one that's gone
+    /// is never another. A kind without a number is any of them.
+    #[test]
+    fn a_copy_is_found_by_its_number() {
+        let content = fixture();
+        let pickaxe = item("fixture:pickaxe");
+        let mut inventory = Inventory::new();
+        inventory.add(content, ItemStack::new(pickaxe, 3));
+        let numbers: Vec<_> = (inventory.entries().iter())
+            .map(|stack| stack.data.copy.unwrap())
+            .collect();
+        let seen = inventory.entries()[0].clone();
+        inventory.copy_mut(numbers[0]).unwrap().data.wear = 7;
+        assert_eq!(inventory.count_kind(&seen), 1);
+        let taken = inventory.take(&seen, 5).unwrap();
+        assert_eq!((taken.count, taken.data.wear), (1, 7), "as it is now");
+        assert_eq!(inventory.take(&seen, 1), None);
+        assert_eq!(inventory.count(pickaxe), 2);
+        assert!(!inventory.remove_held(Held::from(&seen)));
+        let middle = Held {
+            item: pickaxe,
+            copy: Some(numbers[1]),
+        };
+        assert!(inventory.remove_held(middle));
+        assert_eq!(inventory.entries()[0].data.copy, Some(numbers[2]));
+        assert!(inventory.take(&ItemStack::one(pickaxe), 1).is_some());
+        assert!(inventory.is_empty());
     }
 
     /// Light things with weights a float can't hold exactly (0.2, 0.05)

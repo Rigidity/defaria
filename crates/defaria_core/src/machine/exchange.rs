@@ -46,7 +46,7 @@ pub fn input_groups_from(machine: &Machine, first: Option<usize>) -> Vec<usize> 
     groups
 }
 
-/// Moves up to `count` of `kind`'s item with its data from `inventory`
+/// Moves up to `count` of what `kind` names ([`ItemStack::is`]) from `inventory`
 /// into `machine`'s [`input_groups`] in `slots`, in order, onto slots of
 /// the same kind first within each. No more than the inventory has nor
 /// than the groups have room for, and only into groups that take it
@@ -73,6 +73,10 @@ pub fn into_machine_from(
     count: u32,
     first: Option<usize>,
 ) -> u32 {
+    let Some(kind) = (inventory.entries().iter()).find(|stack| stack.is(kind)) else {
+        return 0;
+    };
+    let kind = &kind.clone();
     let mut left = count.min(inventory.count_kind(kind));
     let mut moved = 0;
     // Fuel a recipe takes (a log in a furnace) goes into the fuel group

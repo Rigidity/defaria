@@ -63,16 +63,14 @@ const PICKED_HEIGHT: f32 = 40.0;
 /// Between its lines, where its buttons are under it.
 const PICKED_GAP: f32 = 8.0;
 
-/// The kind of item the player picked of what they carry (its count is of
-/// when it was picked).
+/// What the player picked of what they carry: a kind of item, or one copy
+/// of a unique one (as it was when it was picked).
 #[derive(Resource, Debug, Clone, Default, PartialEq)]
 pub struct PickedItem(pub Option<ItemStack>);
 
 impl PickedItem {
     pub fn is(&self, stack: &ItemStack) -> bool {
-        self.0
-            .as_ref()
-            .is_some_and(|picked| picked.same_kind(stack))
+        self.0.as_ref().is_some_and(|picked| stack.is(picked))
     }
 }
 

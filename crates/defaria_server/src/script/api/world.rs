@@ -33,7 +33,7 @@ use defaria_core::{
     content::{BlockState, Content},
     day::WorldTime,
     effect::{BlockEffect, BlockEffectKind, ParticlesAt, SoundAt},
-    inventory::ItemStack,
+    inventory::{ItemStack, model::Held},
     light::{ChunkLight, Light},
     machine::{EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks},
     mending::Damage,
@@ -260,23 +260,18 @@ impl WorldCall<'_, '_, '_> {
         self
     }
 
-    /// `player`'s latest copy of unique `item`'s `data`, as a hook it's
+    /// The `data` of the unique copy `player` `held`, as a hook it's
     /// used in gets it (`item.data`): the same table `player:items()`
     /// hands out in the call, kept when the hook returns as a block's is.
     /// `None` for an item that isn't unique, or a player without one.
     /// Call it in [`WorldCall::run`]'s `args`.
-    pub fn copy_table(
-        &self,
-        lua: &Lua,
-        player: Entity,
-        item: defaria_core::content::ItemState,
-    ) -> mlua::Result<Option<Table>> {
+    pub fn copy_table(&self, lua: &Lua, player: Entity, held: Held) -> mlua::Result<Option<Table>> {
         let mut call = self.0.borrow_mut();
         let content = call.content;
-        let Some((copy, data)) = call.players.copy_data(content, player, item) else {
+        let Some((copy, data)) = call.players.copy_data(content, player, held) else {
             // None carried (the hotbar names a kind of item, not a copy):
             // what it starts with, kept nowhere.
-            return match content.item_of(item) {
+            return match content.item_of(held.item) {
                 Some(def) if def.unique => Ok(Some(table_to_lua(lua, &def.data)?)),
                 _ => Ok(None),
             };

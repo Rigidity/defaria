@@ -300,6 +300,8 @@ const MAX_COPIES: u32 = 10_000;
 /// saved ([`restore`]), but the hotbar forgets them.
 pub fn load(saved: &PlayerFile, content: &Content) -> (Inventory, Hotbar, ActiveSlot) {
     let mut inventory = Inventory::new();
+    // The copy each saved stack of a unique item became, for the hotbar.
+    let mut copies = Vec::with_capacity(saved.inventory.len());
     for stack in &saved.inventory {
         let fluid = stack.fluid.as_ref().map(|held| FluidAmount {
             fluid: held.fluid.clone(),
@@ -325,10 +327,19 @@ pub fn load(saved: &PlayerFile, content: &Content) -> (Inventory, Hotbar, Active
         }
         // Saved, so it fitted: the limit only applies from here on.
         inventory.add(content, ItemStack { item, data, count });
+        let copy = (inventory.entries().last()).filter(|_| is_unique(content, item) && count > 0);
+        copies.push(copy.cloned());
     }
     let mut hotbar = Hotbar::default();
     for (slot, name) in saved.hotbar.iter().take(HOTBAR_SLOTS).enumerate() {
         hotbar.0[slot] = (name.as_deref()).and_then(|name| content.saved_item(name));
+        let copy = (saved.hotbar_copies.get(slot).copied().flatten())
+            .and_then(|index| copies.get(index)?.as_ref());
+        if let Some(stack) = copy
+            && hotbar.0[slot] == Some(stack.item)
+        {
+            hotbar.bind(slot, stack);
+        }
     }
     let active = ActiveSlot(saved.active_slot.min(HOTBAR_SLOTS - 1));
     (inventory, hotbar, active)
@@ -343,6 +354,8 @@ pub fn save(
     mode: GameMode,
     content: &Content,
 ) -> PlayerFile {
+    // The number of each entry saved, for the hotbar to name copies by.
+    let mut copies = Vec::with_capacity(inventory.entries().len());
     let stacks = inventory.entries().iter().filter_map(|stack| {
         Some(SavedStack {
             item: saved_name(content, stack)?,
@@ -354,11 +367,19 @@ pub fn save(
             data: stack.data.table.clone(),
             wear: stack.data.wear,
         })
+        .inspect(|_| copies.push(stack.data.copy))
     });
-    let hotbar = hotbar
-        .0
-        .iter()
-        .map(|item| item.and_then(|item| content.saved_item_name(item)));
+    let stacks: Vec<SavedStack> = stacks.collect();
+    let names = (hotbar.0.iter()).map(|item| item.and_then(|item| content.saved_item_name(item)));
+    let mut hotbar_copies: Vec<Option<usize>> = (0..HOTBAR_SLOTS)
+        .map(|slot| {
+            let copy = hotbar.copy(slot)?;
+            copies.iter().position(|&saved| saved == Some(copy))
+        })
+        .collect();
+    if hotbar_copies.iter().all(Option::is_none) {
+        hotbar_copies.clear();
+    }
     PlayerFile {
         format: PLAYER_FORMAT,
         name: String::new(),
@@ -366,8 +387,9 @@ pub fn save(
         position: None,
         game_mode: mode,
         active_slot: active.0,
-        hotbar: hotbar.collect(),
-        inventory: stacks.collect(),
+        hotbar: names.collect(),
+        hotbar_copies,
+        inventory: stacks,
         stats: default(),
         script_data: default(),
         quests: default(),
@@ -593,7 +615,8 @@ mod tests {
         expected.assign(1, Some(pickaxe));
         expected.assign(3, Some(stone_pick));
         expected.assign(5, None);
-        assert_eq!(app.world().get::<Hotbar>(player), Some(&expected));
+        let kinds = |app: &App| app.world().get::<Hotbar>(player).unwrap().0;
+        assert_eq!(kinds(&app), expected.0);
         assert_eq!(app.world().get::<ActiveSlot>(player), Some(&ActiveSlot(0)));
         // Getting the reserved item leaves it in its slot, without a duplicate.
         app.world_mut()
@@ -601,7 +624,7 @@ mod tests {
             .unwrap()
             .add(content, ItemStack::one(axe));
         app.update();
-        assert_eq!(app.world().get::<Hotbar>(player), Some(&expected));
+        assert_eq!(kinds(&app), expected.0);
     }
 
     /// The hotbar can't name items no mod defines, so they don't fill it.
@@ -1120,6 +1143,55 @@ mod tests {
         assert_eq!(load(&saved, content), (inventory, hotbar, ActiveSlot(4)));
     }
 
+    /// Slots naming one of several tools alike name the same ones once
+    /// they're loaded, among entries the file leaves out or counts
+    /// together. A file from before that, or one naming nothing that's
+    /// there, still names the kind.
+    #[test]
+    fn slots_keep_the_copies_they_name() {
+        let content = fixture();
+        let stone = content.default_item("fixture:stone").unwrap();
+        let pickaxe = content.default_item("fixture:pickaxe").unwrap();
+        let mut inventory = Inventory::new();
+        for wear in [1000, 2000, 3000] {
+            inventory.add(content, ItemStack::new(stone, 1));
+            let mut worn = ItemStack::one(pickaxe);
+            worn.data.wear = wear;
+            inventory.add(content, worn);
+        }
+        let mut hotbar = Hotbar::default();
+        let worn = |inventory: &Inventory, wear| {
+            let mut entries = inventory.entries().iter();
+            entries
+                .find(|stack| stack.data.wear == wear)
+                .unwrap()
+                .clone()
+        };
+        hotbar.bind(2, &worn(&inventory, 1000));
+        hotbar.bind(5, &worn(&inventory, 3000));
+        let active = ActiveSlot(2);
+        let mut saved = save(&inventory, &hotbar, active, GameMode::Survival, content);
+        let wear_in = |saved: &PlayerFile, slot| {
+            let (inventory, hotbar, _) = load(saved, content);
+            assert_eq!(hotbar.0[slot], Some(pickaxe));
+            let held = hotbar.held(ActiveSlot(slot), &inventory);
+            (hotbar.copy(slot).is_some(), held.unwrap().data.wear)
+        };
+        assert_eq!(wear_in(&saved, 2), (true, 1000));
+        assert_eq!(wear_in(&saved, 5), (true, 3000));
+        // One before them naming the kind alone stays, to take up another.
+        let mut beside = hotbar.clone();
+        beside.0[0] = Some(pickaxe);
+        let beside = save(&inventory, &beside, active, GameMode::Survival, content);
+        assert_eq!(wear_in(&beside, 0), (false, 2000));
+        assert_eq!(wear_in(&beside, 2), (true, 1000));
+        saved.hotbar_copies = vec![None, None, Some(99), None, None, Some(0)];
+        assert_eq!(wear_in(&saved, 2), (false, 3000));
+        assert_eq!(wear_in(&saved, 5), (false, 3000), "that's a stone");
+        saved.hotbar_copies.clear();
+        assert_eq!(wear_in(&saved, 2), (false, 3000));
+    }
+
     #[test]
     fn loading_keeps_items_no_mod_defines() {
         let content = fixture();
@@ -1154,6 +1226,7 @@ mod tests {
             respawn_planet: None,
             recipes: default(),
             clues: default(),
+            hotbar_copies: default(),
         };
         let (inventory, hotbar, active) = load(&saved, content);
         assert_eq!(active, ActiveSlot(HOTBAR_SLOTS - 1));

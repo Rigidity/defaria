@@ -17,7 +17,7 @@ use defaria_core::{
     block_edit::{claimed_before_placing, placing_for},
     content::Content,
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar},
+    hotbar::{ActiveSlot, Hotbar, held_item},
     inventory::Inventory,
     net::ServerMessage,
     physics::Body,
@@ -104,18 +104,15 @@ fn predict_placing(
     if using.on_item {
         return;
     }
-    let Some(item) = hotbar.item(*active) else {
+    let mode = mode.copied().unwrap_or_default();
+    let Some(item) = held_item(hotbar, *active, inventory, mode) else {
         return;
     };
     if claimed_before_placing(&content, &voxels, &using, Some(item)) {
         return;
     }
-    let mode = mode.copied().unwrap_or_default();
-    if !defaria_core::game_mode::has_one(mode, inventory, item) {
-        return;
-    }
     let boxes = std::iter::once(body.aabb());
-    let Some(placing) = placing_for(&content, &voxels, &using, hotbar, *active, mode, boxes) else {
+    let Some(placing) = placing_for(&content, &voxels, &using, item, mode, boxes) else {
         return;
     };
     let Some(server) = voxels.block(placing.pos) else {

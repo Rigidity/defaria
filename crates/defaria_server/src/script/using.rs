@@ -18,9 +18,9 @@ use super::{BlockUsed, ItemUsed, ScriptIndex, api::PlayerView};
 use defaria_core::{
     content::{Content, Direction},
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar, held_item},
+    hotbar::{ActiveSlot, Hotbar, held},
     identity::PlayerId,
-    inventory::Inventory,
+    inventory::{Inventory, model::Held},
     player::Player,
     use_action::{Use, UseAction, UseStep},
     world::Voxels,
@@ -127,7 +127,7 @@ pub fn use_scripted_item(
             continue;
         };
         let playing = mode.copied().unwrap_or_default();
-        let Some(item) = held_item(hotbar, *active, inventory, playing) else {
+        let Some(Held { item, copy }) = held(hotbar, *active, inventory, playing) else {
             continue;
         };
         if scripts.item_use(&content, item).is_none() {
@@ -137,6 +137,7 @@ pub fn use_scripted_item(
         uses.write(ItemUsed {
             player: entity,
             item,
+            copy,
             view: view(id, using, mode, walker),
         });
     }

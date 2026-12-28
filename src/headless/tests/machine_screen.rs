@@ -1401,6 +1401,7 @@ fn withdrawals_and_shortcut_edits_follow_inbox_order() {
         slots[0] = Some(SlotEdit {
             saw: Some(glass),
             item: None,
+            copy: None,
         });
         let mut messages = [
             ClientMessage::Transfer(Transfer::OutOfMachine {
@@ -1430,6 +1431,48 @@ fn withdrawals_and_shortcut_edits_follow_inbox_order() {
         assert_eq!(bar.0[0], expected);
         assert_eq!(pack.count(glass), change);
     }
+}
+
+/// A tool taken out of a machine onto the hotbar has a slot of its own: one
+/// like it that another slot names keeps its.
+#[test]
+fn a_tool_dragged_out_leaves_the_slot_of_another_like_it() {
+    use defaria_client::net::ToServer;
+    use defaria_core::{
+        hotbar::Hotbar,
+        net::{Bind, ClientMessage, Transfer},
+        player::Player,
+    };
+    let mut app = game();
+    run_more(
+        &mut app,
+        "give pickaxe 1\nhotbar 1 pickaxe\nput 64 70 89 output 1 pickaxe\nwait 3",
+    );
+    open(&mut app);
+    let bar = |app: &mut App| {
+        let server = crate::headless::server(app);
+        let mut players = server.query_filtered::<&Hotbar, With<Player>>();
+        players.single(server).unwrap().clone()
+    };
+    let before = bar(&mut app);
+    assert!(before.copy(0).is_some());
+    let pickaxe = before.0[0].unwrap();
+    app.world_mut()
+        .write_message(ToServer(ClientMessage::Transfer(Transfer::OutOfMachine {
+            group: 1,
+            index: 0,
+            stack: ItemStack::one(pickaxe),
+            bind: Some(Bind { slot: 4, saw: None }),
+        })));
+    run_more(&mut app, "wait 3");
+    let after = bar(&mut app);
+    assert_eq!((after.0[0], after.copy(0)), (Some(pickaxe), before.copy(0)));
+    assert_eq!(after.0[4], Some(pickaxe));
+    assert!(
+        after
+            .copy(4)
+            .is_some_and(|copy| Some(copy) != before.copy(0))
+    );
 }
 
 #[test]
