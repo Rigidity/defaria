@@ -3,7 +3,7 @@
   type: "rock",
   block: { block: "petrified_wood" },
   form: "column",
-  size: [4, 7],
-  height: [6, 12],
+  size: [2, 4],
+  height: [3, 6],
   rough: 0.38,
 }

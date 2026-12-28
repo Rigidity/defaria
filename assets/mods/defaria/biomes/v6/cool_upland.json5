@@ -1,0 +1,30 @@
+// Lush Forest. The tallest and reddest timber grows high on the hills.
+{
+  climate: { humidity: [0.3, 1] },
+  ground: { shore: { block: "pebbles" } },
+  land: { height: 3, hills: 1.15, rugged: 0.6, plateaus: 0.25, rivers: 0.42 },
+  features: [
+    { feature: "fern", placement: { type: "surface", chance: 0.068 } },
+    { feature: "velvet_moss", placement: { type: "surface", chance: 0.048 } },
+    { feature: "honeybell", placement: { type: "surface", chance: 0.018 } },
+    { feature: "loose_oak_stick", placement: { type: "surface", chance: 0.01 } },
+    {
+      // The first two ranges cover the hills. Wickwood only rolls as a stray.
+      feature: [{ feature: "birch", to: -0.07 }, { feature: "oak", from: -0.07 }, { feature: "wickwood" }],
+      placement: {
+        type: "cells",
+        cell: 7,
+        forests: {
+          scale: 105,
+          octaves: 3,
+          chance: [[-0.7, 0.26, 0], [0, 0.82, 0], [0.6, 0.95, 0]],
+        },
+        clearing: { radius: 5, edge: 6 },
+        kinds: { scale: 55, octaves: 2, altitude: 100 },
+        strays: 9,
+      },
+    },
+    // Shallow Brindle for tools and machine casings.
+    { feature: "iron_ore", placement: { type: "depth", depth: [6, 32], cell: 16, count: 4 } },
+  ],
+}

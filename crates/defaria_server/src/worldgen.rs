@@ -29,6 +29,8 @@ use defaria_core::{
 };
 
 mod biome;
+#[cfg(test)]
+mod regions;
 mod caves;
 mod density;
 mod far;
@@ -198,8 +200,6 @@ pub struct Terrain {
 
 /// The first generator version with caves.
 pub(crate) const CAVES_SINCE: u32 = 2;
-/// The first generator version with biomes.
-const BIOMES_SINCE: u32 = 3;
 /// The first generator version with rivers and plateaus.
 const RIVERS_SINCE: u32 = 4;
 /// The first generator version whose biomes place features.
@@ -229,17 +229,18 @@ impl Terrain {
             .and_then(|land| land.caves)
             .filter(|_| generator >= CAVES_SINCE)
             .map(|caves| Carver::new(seed, caves));
-        let biomes = (planet.biomes.as_ref()).filter(|_| generator >= BIOMES_SINCE);
+        let earlier = planet.earlier_regions_for(generator);
+        let biomes = planet.biomes_for(generator);
         let climate = || biomes.map(|biomes| Climate::new(seed, biomes));
         // The planet's features everywhere, then each biome's in it.
-        let planet_features = Features {
+        let planet_features = earlier.map_or_else(|| Features {
             covers: planet.covers.clone(),
             trees: planet.trees.clone(),
             structures: planet.structures.clone(),
             veins: planet.veins.clone(),
             pools: planet.pools.clone(),
             rocks: planet.rocks.clone(),
-        };
+        }, |entry| entry.features.clone());
         let mut features = vec![&planet_features];
         if generator >= BIOME_FEATURES_SINCE {
             features.extend(biomes.iter().flat_map(|b| &b.list).map(|b| &b.features));
@@ -2253,7 +2254,7 @@ mod tests {
 
     /// The voxels of generated chunks, generating each the first time it's
     /// asked for.
-    fn generated(terrain: &Terrain) -> impl FnMut(IVec3) -> BlockState + '_ {
+    pub(super) fn generated(terrain: &Terrain) -> impl FnMut(IVec3) -> BlockState + '_ {
         let mut chunks = HashMap::<ChunkCoord, Chunk>::new();
         move |pos| {
             let (coord, local) = ChunkCoord::split(pos);
@@ -2368,13 +2369,12 @@ mod tests {
         }
     }
 
-    /// The empty-handed start and the harvest in scenarios/wick-lantern.txt
-    /// should stay playable when the base planet's terrain changes.
+    /// Fixed samples of the old forest, meadow, valley and shoreline.
     #[test]
-    fn the_base_game_starts_near_tool_and_lantern_materials() {
+    fn the_base_game_keeps_the_generator_six_harvest() {
         let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
         assert!(base.errors.is_empty(), "{:#?}", base.errors);
-        let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
+        let terrain = Terrain::with_generator(TerrainSettings::default().seed, 6, base.planet().unwrap());
         let mut at = generated(&terrain);
         for (x, y, z, id) in [
             (61, 20, 96, "defaria:dead_bush"),

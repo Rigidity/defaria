@@ -208,7 +208,7 @@ mod tests {
 
     use bevy::prelude::*;
 
-    use crate::worldgen::{BIOMES_SINCE, Terrain, TerrainSettings, shape::TerrainShape};
+    use crate::worldgen::{Terrain, TerrainSettings, shape::TerrainShape};
     use defaria_core::{
         content::{Planet, fixture},
         world::{CHUNK_SIZE, ChunkCoord},
@@ -338,8 +338,8 @@ mod tests {
     fn worlds_from_before_biomes_generate_without_them() {
         let mut plain = varied().clone();
         plain.biomes = None;
-        let old = Terrain::with_generator(seed(), BIOMES_SINCE - 1, varied());
-        let without = Terrain::with_generator(seed(), BIOMES_SINCE - 1, &plain);
+        let old = Terrain::with_generator(seed(), Planet::BIOMES_SINCE - 1, varied());
+        let without = Terrain::with_generator(seed(), Planet::BIOMES_SINCE - 1, &plain);
         let new = Terrain::new(seed(), varied());
         let mut differ = false;
         for coord in [
@@ -488,7 +488,7 @@ mod tests {
             if planet.shape.land().is_none() {
                 continue;
             }
-            for generator in [BIOMES_SINCE - 1, BIOMES_SINCE] {
+            for generator in [Planet::BIOMES_SINCE - 1, Planet::BIOMES_SINCE] {
                 // The best of a few runs, each from scratch: the machine
                 // may be busy with other work.
                 let (mut best, mut chunks) = (std::time::Duration::MAX, 0);

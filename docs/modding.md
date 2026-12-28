@@ -3897,6 +3897,18 @@ Biomes come with version 3 of the generator: a world made before keeps
 generating without them, as its planet's own ground and shape. The test
 mods' `varied` planet shows four (`scenarios/biomes.txt`).
 
+To preserve existing worlds across a change of regions, the planet can
+give `earlier_regions`, in order of increasing `through` (at least 1 and
+less than the current generator version). The first entry whose `through`
+is at least the world's saved generator number supplies **both** lists,
+`biomes` and `features`, in place of the planet's current ones. Omission
+inside an entry means no biomes or no placements. Without a matching
+entry the current lists apply. The older generator's own limits still
+apply. See `planets/home.json5`, where `through: 6` keeps the climate and
+placements from before generator 7. Keep previous definitions under
+distinct names when changing them, and retain placement order since it
+affects the seed. Other planet settings, including the shape, are shared.
+
 ### Trees
 
 A `cells` placement splits the world into square cells, each growing at
