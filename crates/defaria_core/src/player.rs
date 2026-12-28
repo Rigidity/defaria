@@ -624,6 +624,7 @@ fn move_player(
         if shift {
             target.y = target.y.min(-SWIM.dive);
         }
+        target.y = target.y.min(SWIM.climb);
         let target = target * move_speed;
         let decay = 1.0 / SWIM.sprint_response;
         for axis in 0..3 {
@@ -677,10 +678,12 @@ fn move_player(
     // Swimming up into a wall climbs it, and out over it as a jump would.
     let moved = body.position - before;
     let blocked = (moved.xz() - motion.xz()).length() > 1e-6;
-    if let Some((_, depth)) = immersion.filter(|&(_, depth)| depth > 0.0 && jump && blocked) {
+    if let Some((move_speed, depth)) =
+        immersion.filter(|&(_, depth)| depth > 0.0 && jump && blocked)
+    {
         let under = depth > 0.999;
         let climb = if under {
-            SWIM.climb.min(launch.speed)
+            (SWIM.climb * move_speed).min(launch.speed)
         } else {
             launch.speed
         };
@@ -1479,6 +1482,30 @@ pub mod tests {
         }
     }
 
+    #[test]
+    fn swim_ascent_depends_on_the_fluid_even_against_a_wall() {
+        for (fluid, factor) in [("water", 0.5), ("oil", 0.3), ("lava", 0.25)] {
+            for wall in [false, true] {
+                let mut app = app(IVec3::new(8, 8, 8), FRAME, move |pos| {
+                    if wall && pos.z < 8 {
+                        block("stone")
+                    } else {
+                        block(fluid)
+                    }
+                });
+                let player = spawn(&mut app, DVec3::new(8.5, 3., 8.5));
+                hold(&mut app, &[KeyCode::Space, KeyCode::KeyW]);
+                run(&mut app, 1.5);
+                let speed = body(&app, player).velocity.y;
+                let target = if wall { SWIM.climb } else { SWIM.rise };
+                assert!(
+                    (speed - target * factor).abs() < 0.03,
+                    "{fluid} wall={wall} speed={speed}"
+                );
+            }
+        }
+    }
+
     /// Water half as deep as the player slows walking to its
     /// `move_speed`: half.
     #[test]
@@ -1698,7 +1725,7 @@ pub mod tests {
             app.world_mut().get_mut::<Look>(player).unwrap().yaw = std::f32::consts::PI;
             hold(&mut app, &[KeyCode::Space, KeyCode::KeyW]);
             let mut fastest: f64 = 0.0;
-            for _ in 0..480 {
+            for _ in 0..(7.0 / STEP.as_secs_f64()) as usize {
                 run(&mut app, STEP.as_secs_f64());
                 let body = body(&app, player);
                 if body.position.y + SIZE.y < 12.0 {
