@@ -476,14 +476,11 @@ fn in_layers(grid: &Grid, whole: bool, seed: u64) {
         // Nor does more of a lighter one hang over a cell of it that has room
         // on its level.
         let leaves = |there: IVec3, dregs: u16| {
-            let runs = |amount: u16| {
-                (SIDES.into_iter()).any(|side| {
-                    let slabs = &mut default();
-                    let (what, most) = ((kind, amount), usize::MAX);
-                    super::layers::runs_out(grid, what, there + side, dregs, most, slabs)
-                })
+            let runs = |side| {
+                let (slabs, most) = (&mut default(), usize::MAX);
+                super::layers::runs_out(grid, kind, there + side, dregs, most, slabs)
             };
-            held(there).is_some_and(|(k, amount)| k == kind && runs(amount))
+            held(there).is_some_and(|(k, _)| k == kind) && SIDES.into_iter().any(runs)
         };
         if !waits
             && amount < FULL_FLUID
@@ -710,6 +707,16 @@ fn layered_scenes_end_in_order() {
 #[test]
 fn what_levelling_empties_wakes_films() {
     layered(0xcc2ed7b7b88);
+}
+
+/// Scenes that end with a film of a denser fluid still on an edge, level with
+/// what's under that or kept back by what would use it up. It's not running
+/// out, so what else is on its level spreads as ever.
+#[test]
+fn a_still_film_on_an_edge_holds_nothing_up() {
+    layered(0x24978a89cc33);
+    let seed = 0xc61d6d1f5624f3;
+    run(seed, false, Layers::of(seed));
 }
 
 /// Runs a layered scene, and says whether anything in it lay on what it sinks

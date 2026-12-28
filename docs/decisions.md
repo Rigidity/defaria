@@ -6448,7 +6448,8 @@ lava has none. `flow::layers` moves them:
   would lie in pits in a pond instead of over it. While any of the denser
   is falling, enough to fill the level with none of the denser left on it,
   or the lighter would run short partway as the pond drains. And where any
-  of the denser is beside open space on that level, falls away from it, or
+  of the denser is beside a whole block of open space on that level (not
+  over a dry slab, which it would have run onto), falls away from it, or
   is still running off over slabs beside it, not until next to none of it is
   left (a few times its `ripple`): the lighter would come down in its way
   and shut the rest in.
@@ -6476,7 +6477,7 @@ passage two or more blocks long with a ceiling: the film left on its floor
 fills it, and holds all the oil back. What's left of the water on a level
 the oil runs over can end as a film in a few voxels, bare among the oil.
 Water that ends still on a ledge just above a pool of oil can lift a little
-of the oil onto it: on 8 of 150 random hillsides it did, up to 2.5 blocks of
+of the oil onto it: on 8 of 150 random hillsides it did, up to 2.2 blocks of
 oil, no more than two blocks above the pool.
 Trading voxels is by whole blocks, so the top of the water under oil is flat
 only to a block: a film of water on the water under it doesn't push out a
@@ -6484,8 +6485,8 @@ block of oil left beside it on the floor, unless there's a block's weight of
 it on that level. At most 4,096 voxels are looked through at once, so a
 bigger pool settles a part at a time, and what's too far apart to be in one
 part stays: of 3,000 blocks of water poured in the corner of a pool of oil
-60 voxels wide and 3 deep, about 190 end a block higher than the rest, and
-in one 120 wide and 2 deep, some 75. (`might_move` still wakes the oil
+60 voxels wide and 3 deep, about 180 end a block higher than the rest, and
+in one 120 wide and 2 deep, some 70. (`might_move` still wakes the oil
 partway between, for nothing, as such a pool loads.) Fluids don't trade
 places in what room slabs leave. The moves change a big body while its
 levelling is still being worked out over a few ticks, which drops that

@@ -61,7 +61,7 @@ use bevy::prelude::*;
 use defaria_core::content::{BlockState, FULL_FLUID, Sinks};
 
 use super::{
-    AROUND, Cell, CellView, Cells, SIDES, added, fill, room, sideways,
+    AROUND, Cell, CellView, Cells, SIDES, added, fill, room, sideways, spent_on,
     stack::{Counted, room_of},
 };
 
@@ -119,19 +119,20 @@ pub fn ordered(cells: &impl CellView, a: BlockState, b: BlockState) -> Option<Pa
     sinks(a, b).or_else(|| sinks(b, a))
 }
 
-/// Whether `amount` of `kind` runs out into the cell at `beside`: open space,
-/// but not onto a slab that's higher, or after what's still running off slabs
-/// there ([`runs_off`], kept in `slabs` for each cell it went through).
+/// Whether `kind` runs out into the cell at `beside`: a whole block of open
+/// space, or after what's still running off slabs there ([`runs_off`], kept in
+/// `slabs` for each cell it went through). Not over a dry slab: what's high
+/// enough to run onto that has by the next step, and the rest stays.
 pub fn runs_out(
     cells: &impl CellView,
-    (kind, amount): (BlockState, u16),
+    kind: BlockState,
     beside: IVec3,
     dregs: u16,
     most: usize,
     slabs: &mut HashMap<IVec3, bool>,
 ) -> bool {
     match cells.cell(beside) {
-        Some(Cell::Open(room)) => amount > FULL_FLUID - room,
+        Some(Cell::Open(room)) => room == FULL_FLUID,
         Some(Cell::Fluid(k, on, room)) if k == kind && on > dregs && room < FULL_FLUID => {
             if let Some(&runs) = slabs.get(&beside) {
                 return runs;
@@ -142,6 +143,29 @@ pub fn runs_out(
         }
         _ => false,
     }
+}
+
+/// Whether `amount` of `kind` at `pos` falls away through the open cell at
+/// `beside`. A film stays on an edge where it's level, within `dregs`, with
+/// what's under the next cell, or would be used up by what's at the bottom of
+/// the way there ([`spent_on`]).
+fn spills(
+    cells: &impl CellView,
+    kind: BlockState,
+    (pos, amount): (IVec3, u16),
+    beside: IVec3,
+    dregs: u16,
+) -> bool {
+    let below = cells.cell(beside - IVec3::Y);
+    if room(kind, below).is_none_or(|room| room + amount <= dregs) {
+        return false;
+    }
+    // (The way goes down as far as both columns are open to it.)
+    let down = |i: i32| (pos - IVec3::Y * i, cells.cell(beside - IVec3::Y * i));
+    let bottom = (1..COLUMN).map(down).find(|&(own, there)| {
+        !matches!(there, Some(Cell::Open(_))) || kind_at(cells, own) != Some(kind)
+    });
+    !bottom.is_some_and(|(_, there)| spent_on(cells, kind, there))
 }
 
 /// Whether `kind`, on a slab at `start`, still runs off it or off those joined
@@ -371,10 +395,9 @@ impl Region {
             // The cells beside it that it runs out into, or has.
             let mut out = SIDES.map(|side| pos + side).to_vec();
             out.retain(|&beside| {
-                let what = (kind, amount);
-                kind == heavy && runs_out(cells, what, beside, sinks.dregs, most, &mut slabs)
+                kind == heavy && runs_out(cells, kind, beside, sinks.dregs, most, &mut slabs)
             });
-            let drop = |&beside: &IVec3| room(kind, cells.cell(beside - IVec3::Y)).is_some();
+            let drop = |&beside: &IVec3| spills(cells, kind, (pos, amount), beside, sinks.dregs);
             index.insert(pos, parts.len());
             parts.push(Part {
                 pos,
@@ -841,21 +864,10 @@ const SETTLES: usize = 2;
 /// Which of `parts`, each with those `around` it, are on a level the denser
 /// fluid is running out from (see [`Region::runs`]).
 fn running_out(parts: &[Part], around: &[[Option<usize>; 6]]) -> Vec<bool> {
-    let mut runs = vec![false; parts.len()];
-    let up = AROUND.iter().position(|&offset| offset == IVec3::Y);
-    let above = |i: usize| up.and_then(|up| around[i][up]);
-    // The columns that fall, from the bottom up.
-    for i in (0..parts.len()).filter(|&i| parts[i].falling) {
-        let mut next = Some(i);
-        while let Some(at) = next.filter(|&at| parts[at].heavy && !runs[at]) {
-            runs[at] = true;
-            next = above(at);
-        }
-    }
-    // What spills, and all on their levels.
-    let mut queue: Vec<usize> = (0..parts.len())
-        .filter(|&i| runs[i] || parts[i].spills)
+    let mut runs: Vec<bool> = (parts.iter())
+        .map(|part| part.spills || (part.heavy && part.falling))
         .collect();
+    let mut queue: Vec<usize> = (0..parts.len()).filter(|&i| runs[i]).collect();
     // And all on their levels.
     while let Some(at) = queue.pop() {
         for (there, offset) in around[at].into_iter().zip(AROUND) {
@@ -1804,7 +1816,7 @@ mod tests {
     /// is what stands on slabs, level to within a ripple: the oil comes down.
     #[test]
     fn a_still_slab_does_not_hold_oil_up() {
-        for (water, on) in [(400, [0, 0]), (700, [202, 201])] {
+        for (water, on) in [(400, [0, 0]), (550, [0, 0]), (700, [202, 201])] {
             let mut grid = grid(IVec3::ZERO, IVec3::new(5, 4, 5));
             for (x, z) in (0..6).flat_map(|x| (0..6).map(move |z| (x, z))) {
                 let part = Cell::Fluid(WATER, water, FULL_FLUID);
@@ -2495,6 +2507,34 @@ mod tests {
                 "{water}: {looked}"
             );
         }
+    }
+
+    /// Nor does each cell beside wet slabs look through all of those, or each
+    /// of a level that's too light for a lower one look for that.
+    #[test]
+    fn what_has_been_tried_is_not_looked_for_again() {
+        let mut pool = grid(IVec3::ZERO, IVec3::new(19, 2, 19));
+        full(&mut pool, IVec3::ZERO, IVec3::new(19, 0, 19), WATER);
+        full(&mut pool, IVec3::Y, IVec3::new(19, 1, 19), OIL);
+        for (x, z) in (20..60).flat_map(|x| (-20..40).map(move |z| (x, z))) {
+            let wet = Cell::Fluid(WATER, 500, 500);
+            pool.cells.insert(IVec3::new(x, 0, z), wet);
+        }
+        let counted = Counted::new(&pool);
+        Region::find(&counted, water_and_oil(&pool), IVec3::Y, REGION);
+        assert!(counted.looked.get() < 60_000, "{}", counted.looked.get());
+
+        let mut ledge = grid(IVec3::Y, IVec3::new(19, 3, 19));
+        full(&mut ledge, IVec3::Y * 2, IVec3::new(19, 2, 19), OIL);
+        for (x, z) in (0..20).flat_map(|x| (0..20).map(move |z| (x, z))) {
+            let film = Cell::Fluid(WATER, 1, FULL_FLUID);
+            ledge.cells.insert(IVec3::new(x, 1, z), film);
+        }
+        full(&mut ledge, IVec3::ZERO, IVec3::ZERO, OIL);
+        full(&mut ledge, IVec3::Y, IVec3::Y, OIL);
+        let region = Region::find(&ledge, water_and_oil(&ledge), IVec3::Y * 2, REGION);
+        let (_, looked) = region.moves();
+        assert!(looked < 10_000, "{looked}");
     }
 
     /// In a pool bigger than a region, water still gets away from under
