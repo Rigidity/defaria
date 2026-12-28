@@ -1107,11 +1107,18 @@ fn a_fluids_side_shows_over_a_lower_one() {
 fn lavas_side_shows_over_lower_oil() {
     let blocks = [(A, "lava", None), (B, "oil", Some(250))];
     let mesh = fluid_meshes_on(block("stone"), &blocks).opaque;
-    let strip: Vec<f32> = (positions(&mesh).iter())
-        .filter(|p| p.x == B.x as f32 && p.y > A.y as f32)
-        .map(|p| p.y - A.y as f32)
+    // Each face between the two, by its lowest corner and its highest.
+    let between: Vec<[f32; 2]> = (positions(&mesh).chunks(4))
+        .filter(|quad| quad.iter().all(|p| p.x == B.x as f32))
+        .map(|quad| {
+            let heights = quad.iter().map(|p| p.y - A.y as f32);
+            [
+                heights.clone().fold(f32::INFINITY, f32::min),
+                heights.fold(f32::NEG_INFINITY, f32::max),
+            ]
+        })
         .collect();
-    assert!(strip.contains(&0.25) && strip.contains(&1.0), "{strip:?}");
+    assert!(between.contains(&[0.25, 1.0]), "{between:?}");
 }
 
 /// Where the lower fluid's surface slopes, the side over it starts from it
