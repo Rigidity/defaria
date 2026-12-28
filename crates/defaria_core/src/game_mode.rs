@@ -151,6 +151,25 @@ pub fn with_all(
         .then_some(after)
 }
 
+/// Can the miner carry all drops guaranteed by the block and held tool?
+pub fn pickup_fits(
+    content: &Content,
+    inventory: &Inventory,
+    state: BlockState,
+    held: Option<ItemState>,
+) -> bool {
+    let stacks: Vec<_> = content
+        .guaranteed_drops(state, held)
+        .into_iter()
+        .map(|(item, count)| ItemStack::new(item, count))
+        .collect();
+    match stacks.as_slice() {
+        [] => true,
+        [stack] => inventory.fits(content, stack),
+        _ => with_all(inventory, content, &stacks).is_some(),
+    }
+}
+
 /// What breaking `state` with `held` in hand gives, rolled from `rng`, as
 /// stacks.
 pub fn rolled(

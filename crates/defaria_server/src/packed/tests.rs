@@ -457,6 +457,28 @@ fn a_crate_too_heavy_to_carry_cant_be_started_on() {
     assert_eq!(about.count(), 1);
 }
 
+/// A full stack of empty crates does not have to fit another one:
+/// the loaded crate takes its own entry.
+#[test]
+fn a_loaded_crate_fits_beside_a_full_stack_of_empty_ones() {
+    let mut app = app();
+    let miner = player(&mut app, f32::MAX, GameMode::Survival);
+    let empty = stack("fixture:crate", u32::MAX);
+    let mut inventory = app.world_mut().get_mut::<Inventory>(miner).unwrap();
+    assert!(inventory.add(content(), empty.clone()).is_none());
+    set(&mut app, POS, "fixture:crate");
+    put(&mut app, stack("fixture:stone", 1));
+    strike(&mut app, miner, 0.5);
+    let hits = app.world().resource::<Hits>();
+    assert_eq!(hits.landed, 1);
+    assert!(hits.blocked.is_empty());
+    strike(&mut app, miner, 100.0);
+    let items = carried(&app, miner);
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0], empty);
+    assert!(items[1].is_loaded());
+}
+
 /// Two players breaking a crate on one frame get one crate between them,
 /// and what reaches it once it's broken spills.
 #[test]

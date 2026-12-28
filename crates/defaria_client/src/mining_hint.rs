@@ -151,6 +151,15 @@ fn show_hint(
     if hint.left > 0.0 {
         hint.left -= time.delta_secs();
     }
+    // A tool change dismisses the previous explanation. The server
+    // may also send a new one with that very change, e.g. when a hit
+    // automatically selects a tool but the pickup won't fit.
+    let player = players.iter().next();
+    if let Some((_, Some(slot))) = &player
+        && slot.is_changed()
+    {
+        hint.left = 0.0;
+    }
     for FromServer(message) in messages.read() {
         match message {
             &ServerMessage::HitBlocked { pos, state, why } => {
@@ -173,10 +182,9 @@ fn show_hint(
         }
     }
     if hint.left > 0.0
-        && let Some((eyes, slot)) = players.iter().next()
-        && (slot.is_some_and(|slot| slot.is_changed())
-            || aim(&content, &eyes.transform(), &voxels)
-                .is_none_or(|aimed| !hint.says(&content, &aimed)))
+        && let Some((eyes, _)) = player
+        && aim(&content, &eyes.transform(), &voxels)
+            .is_none_or(|aimed| !hint.says(&content, &aimed))
     {
         hint.left = 0.0;
     }
@@ -295,5 +303,17 @@ mod tests {
         let player = local(&mut app);
         app.world_mut().entity_mut(player).insert(ActiveSlot(1));
         assert_eq!(shown(&mut app, None), None);
+
+        // A single blocked hit can also have switched to the right tool.
+        app.world_mut().entity_mut(player).insert(ActiveSlot(0));
+        let full = ServerMessage::HitBlocked {
+            pos,
+            state,
+            why: Blocked::Full,
+        };
+        assert_eq!(
+            shown(&mut app, Some(full)).as_deref(),
+            Some("Too heavy to carry")
+        );
     }
 }
