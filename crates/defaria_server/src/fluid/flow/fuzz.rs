@@ -475,12 +475,12 @@ fn in_layers(grid: &Grid, whole: bool, seed: u64) {
         }
         // Nor does more of a lighter one hang over a cell of it that has room
         // on its level.
-        let leaves = |there: IVec3| {
-            // (Not onto a slab higher than it stands.)
+        let leaves = |there: IVec3, dregs: u16| {
             let runs = |amount: u16| {
-                SIDES.into_iter().any(|side| {
-                    matches!(grid.cell(there + side), Some(Cell::Open(room))
-                        if amount + room > FULL_FLUID)
+                (SIDES.into_iter()).any(|side| {
+                    let slabs = &mut default();
+                    let (what, most) = ((kind, amount), usize::MAX);
+                    super::layers::runs_out(grid, what, there + side, dregs, most, slabs)
                 })
             };
             held(there).is_some_and(|(k, amount)| k == kind && runs(amount))
@@ -508,12 +508,14 @@ fn in_layers(grid: &Grid, whole: bool, seed: u64) {
                     .map(|(_, amount)| u32::from(amount))
                     .sum()
             };
-            let denser: u32 = (level.iter().filter_map(|&there| held(there)))
-                .map(|(k, amount)| if k == kind { amount.into() } else { 0 })
-                .sum();
-            let enough = if level.iter().any(|&there| leaves(there)) {
+            let denser: Vec<u32> = (level.iter().filter_map(|&there| held(there)))
+                .filter(|&(k, _)| k == kind)
+                .map(|(_, amount)| amount.into())
+                .collect();
+            let enough = if level.iter().any(|&there| leaves(there, sinks.dregs)) {
                 let thick = |&there: &IVec3| over(there) > sinks.film.into();
-                denser <= u32::from(sinks.dregs) * level.len() as u32 && level.iter().any(thick)
+                let dregs = u32::from(sinks.dregs) * denser.len() as u32;
+                denser.iter().sum::<u32>() <= dregs && level.iter().any(thick)
             } else {
                 level.iter().map(|&there| over(there)).sum::<u32>() >= space + film
             };

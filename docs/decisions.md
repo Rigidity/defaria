@@ -6435,8 +6435,10 @@ lava has none. `flow::layers` moves them:
   it takes along up to a block of what's nearest at rest on its level, or a
   pool's top layer, seldom quite full, would stay up. So it covers the floor
   of a pool a layer at a time, and goes round a bend or through a hole under
-  the oil. (Not the top of a heap or a stream, with open space beside it:
-  that would lift the lighter fluid up to it.)
+  the oil. (Not the top of a heap or a stream, with open space beside it, or
+  anything on a level that's still running out over an edge or down a column
+  that's falling: that would lift the lighter fluid up to it, as up the
+  steps it runs down.)
 - Where a level of the denser fluid under the lighter isn't full, it draws
   together into fewer voxels, and the lighter comes down into those it
   leaves, so there's no gap between them. It comes off the top of the
@@ -6446,9 +6448,10 @@ lava has none. `flow::layers` moves them:
   would lie in pits in a pond instead of over it. While any of the denser
   is falling, enough to fill the level with none of the denser left on it,
   or the lighter would run short partway as the pond drains. And where any
-  of the denser is beside open space on that level, not until next to none
-  of it is left (a few times its `ripple`): the lighter would come down in
-  its way and shut the rest in.
+  of the denser is beside open space on that level, falls away from it, or
+  is still running off over slabs beside it, not until next to none of it is
+  left (a few times its `ripple`): the lighter would come down in its way
+  and shut the rest in.
 
 Each only ever lowers the denser fluid (or puts more of it in one place, or
 lowers the lighter), so they end. (What runs off a sinking column does so
@@ -6472,6 +6475,9 @@ densities. Over a drop, the oil runs out after it, but not through a
 passage two or more blocks long with a ceiling: the film left on its floor
 fills it, and holds all the oil back. What's left of the water on a level
 the oil runs over can end as a film in a few voxels, bare among the oil.
+Water that ends still on a ledge just above a pool of oil can lift a little
+of the oil onto it: on 8 of 150 random hillsides it did, up to 2.5 blocks of
+oil, no more than two blocks above the pool.
 Trading voxels is by whole blocks, so the top of the water under oil is flat
 only to a block: a film of water on the water under it doesn't push out a
 block of oil left beside it on the floor, unless there's a block's weight of
