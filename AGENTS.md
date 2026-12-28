@@ -1121,9 +1121,7 @@ relative path.
   through it), and a walk from the camera's chunk through them.
 - Food: items with `food` (`content::Food`) are eaten while right
   click is held (`use_action::HoldingUse`, which the client sends as it
-  changes): `crates/defaria_core/src/food.rs` is whether a use eats
-  (`eaten_by`), which the client's prediction of placing goes by too, and
-  `crates/defaria_server/src/food.rs` starts it as a step of
+  changes): `crates/defaria_server/src/food.rs` starts it as a step of
   a use (`UseStep::Food`) and eats one after its time, feeding the
   stats it names.
 - Dropped items: `crates/defaria_server/src/dropped_item.rs`, items

@@ -10,9 +10,8 @@ use bevy::prelude::*;
 
 use crate::{crafting::give_back, stats::Dead};
 use defaria_core::{
-    content::{Content, GameSound, ItemState},
+    content::{Content, Food, GameSound, ItemState},
     effect::SoundAt,
-    food::eaten_by,
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     inventory::{Inventory, model::Held},
@@ -57,7 +56,16 @@ pub struct Eaten {
     pub item: ItemState,
 }
 
-/// Food in hand, used, starts being eaten, if [`eaten_by`] says so.
+/// Whether eating `food` would bring back any of `stats`: some stat it
+/// feeds isn't full.
+fn could_eat(stats: &Stats, food: &Food) -> bool {
+    (food.feeds.iter()).any(|(id, amount)| {
+        *amount > 0.0 && stats.get(id).is_some_and(|stat| stat.value < stat.max)
+    })
+}
+
+/// Food in hand, used, starts being eaten, if the player could do with
+/// it. Shift passes the use on (to place a block that's food too).
 fn start_eating(
     mut commands: Commands,
     content: Res<Content>,
@@ -81,9 +89,14 @@ fn start_eating(
         let Some(item) = hotbar.item(*active) else {
             continue;
         };
-        let mode = mode.copied().unwrap_or_default();
-        if hotbar.count(active.0, inventory) == 0
-            || eaten_by(&content, &using, item, mode, stats).is_none()
+        let Some(food) = content.item_of(item).and_then(|item| item.food.as_ref()) else {
+            continue;
+        };
+        let survival = mode.is_some_and(|mode| !mode.is_creative());
+        if using.sneak
+            || !survival
+            || hotbar.count(active.0, inventory) == 0
+            || !could_eat(stats, food)
         {
             continue;
         }

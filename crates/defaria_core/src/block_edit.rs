@@ -39,10 +39,8 @@ use bevy::prelude::*;
 
 use crate::{
     content::{Around, BlockBox, BlockState, Content, Direction, ItemState, Target},
-    food::eaten_by,
     game_mode::GameMode,
     physics::Aabb,
-    stats::Stats,
     use_action::Use,
     world::{FLUID_STEPS, VoxelBlock, VoxelFluid, Voxels, filled, fluid_step, fluid_surface},
 };
@@ -380,27 +378,23 @@ pub fn placing_for(
 /// wrench, a fluid container, one with a script), a block with a script
 /// (unless sneaking with something in hand, which passes it by), a
 /// machine with a screen or a block holding a clue to read (unless
-/// sneaking), or food the player eats ([`eaten_by`], by their `stats`, if
-/// they're known). A client predicting placing goes by it: it doesn't
-/// know which hooks scripts have, so any script counts.
+/// sneaking), or food in survival (unless sneaking). A client predicting
+/// placing goes by it: it doesn't know which hooks scripts have, so any
+/// script counts, and its copy of the player's stats can be behind the
+/// server's, so food counts even if they look full.
 pub fn claimed_before_placing(
     content: &Content,
     voxels: &Voxels,
     using: &Use,
     item: Option<ItemState>,
     mode: GameMode,
-    stats: Option<&Stats>,
 ) -> bool {
-    if let (Some(item), Some(stats)) = (item, stats)
-        && eaten_by(content, using, item, mode, stats).is_some()
-    {
-        return true;
-    }
     let item = item
         .and_then(|item| content.item_state(item))
         .map(|info| &content.items[info.item]);
     if item.is_some_and(|item| {
-        item.action.is_some() || item.fluid_capacity.is_some() || item.script.is_some()
+        let eaten = item.food.is_some() && !mode.is_creative() && !using.sneak;
+        item.action.is_some() || item.fluid_capacity.is_some() || item.script.is_some() || eaten
     }) {
         return true;
     }
@@ -787,14 +781,7 @@ mod tests {
                         sneak,
                         on_item: false,
                     };
-                    claimed_before_placing(
-                        &content,
-                        &voxels,
-                        &using,
-                        stone,
-                        GameMode::Creative,
-                        None,
-                    )
+                    claimed_before_placing(&content, &voxels, &using, stone, GameMode::Creative)
                 })
                 .unwrap()
         };
@@ -831,14 +818,7 @@ mod tests {
                         sneak,
                         on_item: false,
                     };
-                    claimed_before_placing(
-                        &content,
-                        &voxels,
-                        &using,
-                        stone,
-                        GameMode::Creative,
-                        None,
-                    )
+                    claimed_before_placing(&content, &voxels, &using, stone, GameMode::Creative)
                 })
                 .unwrap()
         };
@@ -875,14 +855,7 @@ mod tests {
                         sneak,
                         on_item: false,
                     };
-                    claimed_before_placing(
-                        &content,
-                        &voxels,
-                        &using,
-                        stone,
-                        GameMode::Creative,
-                        None,
-                    )
+                    claimed_before_placing(&content, &voxels, &using, stone, GameMode::Creative)
                 })
                 .unwrap()
         };
@@ -891,5 +864,35 @@ mod tests {
             assert_eq!(claimed(&mut app, at, false), shows);
             assert!(!claimed(&mut app, at, true));
         }
+    }
+
+    /// Food may be eaten in survival, so the client doesn't predict a block
+    /// that's food too placed, unless the player sneaks. In creative nothing's
+    /// eaten. What isn't food is placed either way.
+    #[test]
+    fn food_may_be_eaten_not_placed() {
+        use bevy::ecs::system::RunSystemOnce;
+        let content = fixture().clone();
+        let mut app = crate::testing::chunk_app(content.clone(), std::time::Duration::ZERO);
+        let claimed = |app: &mut App, item: &str, mode: GameMode, sneak: bool| {
+            let content = content.clone();
+            let item = content.default_item(item);
+            app.world_mut()
+                .run_system_once(move |voxels: Voxels| {
+                    let using = Use {
+                        eyes: Transform::default(),
+                        target: None,
+                        sneak,
+                        on_item: false,
+                    };
+                    claimed_before_placing(&content, &voxels, &using, item, mode)
+                })
+                .unwrap()
+        };
+        let (ration, stone) = ("fixture:ration", "fixture:stone");
+        assert!(claimed(&mut app, ration, GameMode::Survival, false));
+        assert!(!claimed(&mut app, ration, GameMode::Survival, true));
+        assert!(!claimed(&mut app, ration, GameMode::Creative, false));
+        assert!(!claimed(&mut app, stone, GameMode::Survival, false));
     }
 }

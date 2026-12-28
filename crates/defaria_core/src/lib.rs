@@ -27,7 +27,6 @@ pub mod far;
 pub mod feel;
 pub mod fluid;
 pub mod fluid_container;
-pub mod food;
 pub mod game_mode;
 pub mod hotbar;
 pub mod identity;

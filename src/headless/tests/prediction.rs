@@ -13,6 +13,7 @@ use defaria_core::{
     inventory::ItemStack,
     physics::Body,
     player::LocalPlayer,
+    stats::Stats,
     world::Voxels,
 };
 use defaria_server::{
@@ -242,7 +243,9 @@ fn a_refused_edit_is_rolled_back() {
 
 /// A block that's food too, as the base game's Milkcap is: a hungry player's
 /// click eats it, so the client never shows it placed, not even until the
-/// server answers. With Shift it's placed, at once and on the server.
+/// server answers, nor when it hasn't heard yet that they're hungry. A full
+/// player's places it, once the server says so. With Shift it's placed at
+/// once.
 #[test]
 fn food_that_places_a_block_isnt_shown_placed_while_its_eaten() {
     let (mut game, _) = over_a_stone();
@@ -263,6 +266,10 @@ fn food_that_places_a_block_isnt_shown_placed_while_its_eaten() {
         let mut content = app.world_mut().resource_mut::<Content>();
         let item = content.item_state(stone).unwrap().item;
         content.items[item].food = food.clone();
+        // Hunger only changes as the test says.
+        for stat in &mut content.stats {
+            stat.rate = 0.0;
+        }
     }
     game.server
         .world_mut()
@@ -273,13 +280,34 @@ fn food_that_places_a_block_isnt_shown_placed_while_its_eaten() {
         0,
         "camera 64.5 62.56 88.9 0 -45\nwait 2\nhold KeyC 1\nwait 30",
     );
-    game.run(0, "give stone 3\nstat hunger 50\nwait 30");
+    game.run(0, "give stone 3\nwait 30");
     let ahead = IVec3::new(64, 61, 87);
     let eating = |game: &mut Multiplayer| {
         let world = game.server.world_mut();
         world.query::<&Eating>().iter(world).count()
     };
 
+    // Full: placed, but not before the server says.
+    game.run(0, "hold MouseRight 1\nwait 1");
+    assert_eq!(voxel(&mut game.clients[0], ahead), Some(BlockState::AIR));
+    game.run(0, "wait 30");
+    assert_eq!(voxel(&mut game.server, ahead), Some(block("stone")));
+    assert_eq!(voxel(&mut game.clients[0], ahead), Some(block("stone")));
+    game.server
+        .world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            voxels.set(ahead, BlockState::AIR);
+        })
+        .unwrap();
+    game.run(0, "wait 30");
+
+    // Just hungry, which the client hasn't been told.
+    const HUNGER: &str = "fixture:hunger";
+    let world = game.server.world_mut();
+    for mut stats in world.query::<&mut Stats>().iter_mut(world) {
+        let hunger = stats.bypass_change_detection().get_mut(HUNGER);
+        hunger.unwrap().change(-0.02);
+    }
     let mut ate = false;
     game.run_watching(0, "hold MouseRight 30\nwait 30", |game| {
         assert_eq!(voxel(&mut game.clients[0], ahead), Some(BlockState::AIR));
@@ -287,6 +315,10 @@ fn food_that_places_a_block_isnt_shown_placed_while_its_eaten() {
         ate |= eating(game) == 1;
     });
     assert!(ate, "the click ate");
+    let world = game.clients[0].world_mut();
+    let mut players = world.query_filtered::<&Stats, With<LocalPlayer>>();
+    let hunger = players.single(world).unwrap().get(HUNGER).unwrap();
+    assert_eq!(hunger.fraction(), 1.0, "as far as the client knew");
     assert_eq!(voxel(&mut game.server, ahead), Some(BlockState::AIR));
 
     game.run(0, "press ShiftLeft\nwait 1\nhold MouseRight 1\nwait 1");
