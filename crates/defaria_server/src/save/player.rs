@@ -33,7 +33,8 @@ use defaria_core::{
 /// respawn point is on; 14 counts a tool's wear in thousandths of a use; 15 which copies
 /// of unique items the hotbar names; 16 what a block held, in the item it was
 /// broken into.
-pub const PLAYER_FORMAT: u32 = 16;
+/// 17 records discoveries. 15 and 16 belong to the portable inventory stack.
+pub const PLAYER_FORMAT: u32 = 17;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -204,15 +205,30 @@ fn parse(path: &Path, text: io::Result<String>) -> Result<Option<PlayerFile>, St
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("can't read {}: {error}", path.display())),
     };
+    // Check the version before interpreting a possibly different inventory.
+    #[derive(Deserialize)]
+    struct Header {
+        format: u32,
+    }
+    let Header { format } =
+        json5::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+    match format {
+        1..=14 | PLAYER_FORMAT => {}
+        newer if newer > PLAYER_FORMAT => {
+            return Err(format!(
+                "{} is player format {format}, newer than this build's {PLAYER_FORMAT}",
+                path.display()
+            ));
+        }
+        _ => {
+            return Err(format!(
+                "{} has unsupported player format {format}",
+                path.display()
+            ));
+        }
+    }
     let file: PlayerFile =
         json5::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
-    if file.format > PLAYER_FORMAT {
-        return Err(format!(
-            "{} is player format {}, newer than this build's {PLAYER_FORMAT}",
-            path.display(),
-            file.format
-        ));
-    }
     Ok(Some(file))
 }
 
@@ -411,5 +427,33 @@ mod tests {
         )
         .unwrap();
         assert!(read(&folder, id).unwrap_err().contains("newer"));
+    }
+
+    #[test]
+    fn discovery_preserves_format_14_inventory_and_rejects_unknown_layouts() {
+        let path = Path::new("player.json5");
+        let old = r#"{format:14,active_slot:0,hotbar:["fixture:pickaxe"],
+          inventory:[{item:"fixture:pickaxe",count:1,wear:1250},{item:"fixture:stone",count:8}]}"#;
+        let mut file = parse(path, Ok(old.into())).unwrap().unwrap();
+        assert_eq!(file.visits, crate::location::Visits::default());
+        assert_eq!(file.inventory[0].wear, 1250);
+        assert_eq!(file.inventory[1].count, 8);
+        assert_eq!(file.hotbar[0].as_deref(), Some("fixture:pickaxe"));
+        file.format = PLAYER_FORMAT;
+        file.visits=json5::from_str(r#"{planets:["fixture:home"],regions:[["fixture:home","fixture:desert"]],last_planet:"fixture:home"}"#).unwrap();
+        let saved = json5::to_string(&file).unwrap();
+        assert_eq!(parse(path, Ok(saved)).unwrap(), Some(file));
+        for format in [0, 15, 16] {
+            for input in [
+                old.replace("format:14", &format!("format:{format}")),
+                format!("{{format:{format},inventory:{{}}}}"),
+            ] {
+                let error = parse(path, Ok(input)).unwrap_err();
+                assert!(
+                    error.contains(&format!("unsupported player format {format}")),
+                    "{error}"
+                );
+            }
+        }
     }
 }
