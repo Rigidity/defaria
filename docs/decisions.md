@@ -6439,10 +6439,9 @@ block of water is left floating on a pool of oil, and where water under oil
 doesn't fill its voxel, there's a gap over it. Trading voxels is by whole
 blocks, so the top of the water under oil is flat only to a block: a film
 of water on the water under it doesn't push out a block of oil left beside
-it on the floor. At most
-4,096 voxels are looked through at once, so a wider pool settles a part at
-a time and may be left a block uneven. Fluids don't trade places in what
-room slabs leave. The moves change a big body while its levelling is still
+it on the floor. At most 4,096 voxels are looked through at once, so a
+wider pool settles a part at a time and may be left a block uneven. Fluids
+don't trade places in what room slabs leave. The moves change a big body while its levelling is still
 being worked out over a few ticks, which drops that levelling and starts it
 again, so a very wide pool flattens late while something sinks in it. And
 where a chunk loads with oil level with the oil beside it but a lower bed,

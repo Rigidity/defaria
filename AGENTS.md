@@ -1021,8 +1021,8 @@ relative path.
   downhill (`flow/stack.rs`), each body levelling as one (`flow/pool.rs`),
   a denser fluid sinking through a lighter one and spreading out under it,
   by their `density` (`flow/layers.rs`), losing fluid only to blocks
-  placed into it with nowhere to push it and to reactions (`reactions/` in a mod), which it
-  counts. `crates/defaria_server/src/fluid/evaporation.rs` dries up films under open sky, also
+  placed into it with nowhere to push it and to reactions (`reactions/`
+  in a mod), which it counts. `crates/defaria_server/src/fluid/evaporation.rs` dries up films under open sky, also
   counted. `crates/defaria_core/src/fluid.rs` is what both sides see of
   it: `FluidView`, what the player swims in, and `FluidAmount`.
   `crates/defaria_core/src/world/fluid_fall.rs` is the shape of falling
