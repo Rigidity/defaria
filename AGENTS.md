@@ -1236,8 +1236,9 @@ relative path.
   client is sent them. `crates/defaria_client/src/machine_screen.rs`: the screen
   using a machine opens, laid out from its definition, with what a recipe
   machine makes in a list whose rows put in what they take
-  (`machine_screen/makes.rs`) and buttons that empty slot groups
-  (`machine_screen/moving.rs`);
+  (`machine_screen/makes.rs`), rows that are added as a group limited by
+  weight fills (`machine_screen/by_weight.rs`) and buttons that empty slot
+  groups (`machine_screen/moving.rs`);
   `crates/defaria_core/src/machine/exchange.rs`: moving items between the player and a
   machine. Using a block (right click) is
   its step of a use (`use_action::UseStep::Screen`), before placing.

@@ -3943,10 +3943,44 @@ The player carries items by weight. Machines keep named input, fuel and
 output groups, so recipes, tubes and scripts can address them separately.
 The furnace playtest settled how much fits in each slot (#656).
 
-Each slot holds up to 100 of a kind and up to 100 weight. A crate with
-nine slots can hold 900 light items or 450 stone. The group's `size`
-overrides both limits. Unique and oversized items take one slot each.
+Each slot holds up to 100 of a kind and up to 100 weight. The group's
+`size` overrides both limits. Unique and oversized items take one slot each.
 Changing a limit leaves existing stacks intact, even above the limit.
+
+Storage is different: see the next one.
+
+## Crates are limited by weight alone (2026-12-27)
+
+**Context.** A crate had nine slots, so ten odd items filled it with most
+of its weight to spare. The player's own inventory has no slots, only a
+weight, and playtesting asked for crates to work the same way.
+
+**Decision.** A slot group may have a `max_weight` in place of a `count`
+and `size`. It holds any kinds up to that weight, one slot a kind (a unique
+or loaded item has one of its own), and its slots are added as they're
+needed. Taking a slot's items leaves it empty until something else goes in,
+so that another player's click, or an item on its way out by a tube, still
+finds what it named by its slot; the empty ones at the end go. The screen
+shows them sorted and without gaps, in rows that scroll, and keeps them
+where they are while the pointer's over them or something's dragged out of
+them. The base game's crate holds
+900, what its nine slots of 100 did, and one saved with slots loads with
+everything it had.
+
+Recipes and fuel go by slots (which are free, and what's in each), so the
+groups they use can't have a `max_weight`, and machines keep their slots.
+
+**The shortcut.** A group holds at most 1,000 kinds (`MAX_KINDS`), so that
+no crate gets too big to send to whoever has it open, to save, or for a
+tube to look through. Nothing tells the player that's why no more goes in,
+and all of an open crate is sent again when anything in it changes: a
+client too slow to keep up with one of so many kinds, changing all the
+time, could be dropped for the messages waiting for it.
+
+**What should replace it.** Sending only the slots that changed.
+
+**When to revisit.** If anyone fills a crate with that many kinds, or open
+crates show in what a server sends.
 
 ## Machine ports are worked out from the state, and indexed whole (2026-11-26)
 

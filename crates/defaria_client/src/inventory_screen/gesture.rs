@@ -91,7 +91,15 @@ impl Plugin for GesturePlugin {
 /// The pointer can drag with both buttons. Only the first drag owns
 /// the icon and may act on release.
 #[derive(Resource, Default)]
-struct Dragging(Option<Drag>);
+pub struct Dragging(Option<Drag>);
+
+impl Dragging {
+    /// The machine's slot that what's being dragged came from.
+    pub fn machine_slot(&self) -> Option<Entity> {
+        let drag = self.0.as_ref()?;
+        matches!(drag.source, Source::Machine(..)).then_some(drag.entity)
+    }
+}
 
 struct Drag {
     entity: Entity,

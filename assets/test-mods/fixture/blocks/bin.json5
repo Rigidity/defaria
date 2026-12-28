@@ -1,0 +1,16 @@
+// A crate limited by weight alone, with as many slots as it needs.
+{
+  name: "Bin",
+  model: "cube",
+  textures: { side: "crate_side", end: "item_port" },
+  hardness: 1.5,
+  weight: 3,
+  category: "machines",
+  machine: {
+    ports: [
+      { faces: ["up"], network: "item", role: "input" },
+      { faces: ["down"], network: "item", role: "output" },
+    ],
+    slots: { items: { max_weight: 900 } },
+  },
+}

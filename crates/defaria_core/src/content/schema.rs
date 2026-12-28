@@ -1143,7 +1143,8 @@ pub struct MachineDef {
     pub tanks: BTreeMap<String, TankDef>,
     /// Its item slots: how many in each named group, or `{ count, size,
     /// label }` for slots that hold more or less than 100, or a group its
-    /// screen calls something else.
+    /// screen calls something else. `{ max_weight }` is a group limited by
+    /// weight alone, with as many slots as it needs.
     #[serde(default)]
     pub slots: BTreeMap<String, SlotGroupDef>,
     /// How many containers deep its slots go, itself included, 1 to 3: a
@@ -1192,23 +1193,33 @@ pub struct MachineDef {
     pub sound: Option<String>,
 }
 
-/// A group of a machine's slots: how many, or `{ count, size, label }`.
+/// A group of a machine's slots: how many, or `{ count, size, label }`, or
+/// `{ max_weight, label }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotGroupDef {
-    pub count: u32,
+    pub count: Option<u32>,
     pub size: Option<u32>,
+    pub max_weight: Option<u32>,
     pub label: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 struct SlotGroupSpec {
-    /// How many slots, 1 to 256.
-    count: u32,
+    /// How many slots, 1 to 256. Leave it out for a group with a
+    /// `max_weight`.
+    #[serde(default)]
+    count: Option<u32>,
     /// Maximum count and weight per slot, 1 to 10000. Default 100. An overweight item fits alone. A `unique`
     /// item takes a slot of its own whatever the size.
     #[serde(default)]
     size: Option<u32>,
+    /// What everything in the group may weigh together, 1 to 10000, instead
+    /// of a `count` and `size`: it holds any number of any kinds of item up
+    /// to that, as the player's inventory does. Not for slots a machine's
+    /// recipes or fuel use.
+    #[serde(default)]
+    max_weight: Option<u32>,
     /// What the machine's screen calls the group. Left out, its name in
     /// title case.
     #[serde(default)]
@@ -4560,7 +4571,7 @@ schema_forms! {
             g.subschema_for::<StructureFormDef>(),
             g.subschema_for::<ScriptFormDef>(),
         ];
-    SlotGroupDef => "A group of a machine's slots: how many, or `{ count, size, label }` to say how many of an item each holds and what the group is called.":
+    SlotGroupDef => "A group of a machine's slots: how many, `{ count, size, label }` to say how many of an item each holds and what the group is called, or `{ max_weight, label }` for one limited by weight alone.":
         |g| [g.subschema_for::<u32>(), g.subschema_for::<SlotGroupSpec>()];
     MachineRecipesDef => "A machine's `recipes`: a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy }`.":
         |g| [
@@ -4666,7 +4677,8 @@ impl Forms for CountDef {
 }
 
 impl Forms for SlotGroupDef {
-    const EXPECTING: &'static str = "how many slots, or `{ count, size, label }`";
+    const EXPECTING: &'static str =
+        "how many slots, `{ count, size, label }` or `{ max_weight, label }`";
 
     fn from_u64<E: de::Error>(value: u64) -> Result<Self, E> {
         Self::from_f64(value as f64)
@@ -4679,8 +4691,9 @@ impl Forms for SlotGroupDef {
     fn from_f64<E: de::Error>(value: f64) -> Result<Self, E> {
         if value.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&value) {
             Ok(SlotGroupDef {
-                count: value as u32,
+                count: Some(value as u32),
                 size: None,
+                max_weight: None,
                 label: None,
             })
         } else {
@@ -4691,8 +4704,18 @@ impl Forms for SlotGroupDef {
     }
 
     fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
-        let SlotGroupSpec { count, size, label } = map(m)?;
-        Ok(SlotGroupDef { count, size, label })
+        let SlotGroupSpec {
+            count,
+            size,
+            max_weight,
+            label,
+        } = map(m)?;
+        Ok(SlotGroupDef {
+            count,
+            size,
+            max_weight,
+            label,
+        })
     }
 }
 
