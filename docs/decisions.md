@@ -1903,9 +1903,14 @@ bandwidth for light or chunks shows up in the `net` report.
   messages lost.
 - Only placing is predicted, and conservatively: a client doesn't know
   which hooks scripts have, so it doesn't predict a use on a block with
-  any script, or with an item that has a script or an action. It checks
-  its own body, not other players', so a block placed into someone is
-  placed and rolled back. Breaking isn't predicted: it takes time the
+  any script, or with an item that has a script or an action. Nor does it
+  predict placing food in survival without Shift, which the server may
+  eat instead. It doesn't go by its copy of the player's stats, which can
+  be behind the server's, so a full player's plant shows once the server
+  has placed it. (Its copy of the game mode can be behind too: food
+  clicked within a round trip of leaving creative is placed and rolled
+  back.) It checks its own body, not other players', so a block placed
+  into someone is placed and rolled back. Breaking isn't predicted: it takes time the
   server keeps. The server answers a use's edit after the chunks it
   changed, on the same stream, so the client takes what the server has
   once it's answered.
