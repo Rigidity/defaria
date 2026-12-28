@@ -3,10 +3,7 @@
   "layers": {
     "velvet_moss_low": {
       "key": "m",
-      "levels": [
-        1,
-        7
-      ]
+      "levels": [1, 7]
     }
   }
 }

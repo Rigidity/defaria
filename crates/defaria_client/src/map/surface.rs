@@ -68,7 +68,8 @@ fn look(content: &Content, tiles: &[Vec<u8>], state: BlockState) -> Option<Look>
         cover += alpha * share;
         area += share * texels.len() as f32;
     }
-    // Faces over one another cover no more than one of them does.
+    // Faces across the whole square over one another count as one, of their
+    // average cover.
     (cover / area.max(1.0) >= LEAST_COVER).then(|| Look {
         color: LinearRgba::from_vec3(sum / cover),
         opacity: cover / area,

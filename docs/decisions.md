@@ -3,6 +3,20 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Loose sticks and Velvet Moss are slices of an image (2026-12-28)
+
+**Context.** The designer picked art for both that's an image seen from
+above. A box a pixel, for both, took 32% more vertices over a forest.
+
+**Decision.** Their models are the image stacked in 16 slices, written out
+by hand and drawn from below too. They take 3% more vertices.
+
+**What's wrong with it.** Seen edge-on from close up, the slices show.
+
+**What should replace it.** A model made from an image, as the hand and
+dropped items have (`hand::mesh::extruded`), once more items lie on the
+ground as blocks.
+
 ## Gear changes the player's rules in one place (2026-12-27)
 
 **Context.** Playtesting asked for packs to carry more and for a light that
@@ -369,8 +383,10 @@ to be found by leads in the world, not by looking at a map.
   close. Distant land starts just inside that, so there's no gap where
   both are shown.
 - *Nothing on it is pointed out*: no icons for structures, clues or ores.
-- *It's the highest block that covers a quarter of its square*, by the
+- *It's the highest block that covers a third of its square*, by the
   average colour of its texture, with fluids tinting what's under them.
+  Faces over one another count once, so a stack of thin slices covers no
+  more than one does.
   Nothing in a mod says how it looks on the map.
 - *Distant land shows past it*, where the player has it on, fainter and in
   squares of 8 blocks: too coarse to show what stands on it, which can be
@@ -890,16 +906,6 @@ lone blocks, which leave no seam.
 placed by chance alone, and don't come back. Each looks like one model,
 always turned the same way. A tool-less player in a hole of dirt can't dig
 out of it, only jump or build.
-
-**Sticks and moss are slices of an image** (2026-12-28). The models of a
-loose stick and of Velvet Moss are images seen from above, stacked in 16
-slices written out by hand, and drawn from below too. A box a pixel, for
-both, took 32% more vertices over a forest; these take 3%. Seen edge-on
-from close up, the slices show.
-
-**What should replace the slices.** A model made from an image, as the hand
-and dropped items have (`hand::mesh::extruded`), once more items lie on the
-ground as blocks.
 
 **When to revisit.** When the biomes are designed, or stones run out near
 where people settle.

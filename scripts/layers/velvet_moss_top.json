@@ -1,14 +1,6 @@
 {
   "source": "drafts/plants/velvet-moss-scattered-mounds_2.png",
-  "layers": {
-    "velvet_moss_top": {
-      "key": "m",
-      "levels": [
-        1,
-        7
-      ]
-    }
-  },
+  "note": "velvet_moss_low's pixels of level 5 and up, at the same levels: the slices at the cushions' tops. Remake it if that changes.",
   "split": [
     "................",
     ".....---........",
@@ -44,5 +36,11 @@
     "...5............",
     "................",
     "................"
-  ]
+  ],
+  "layers": {
+    "velvet_moss_top": {
+      "key": "m",
+      "levels": [1, 7]
+    }
+  }
 }
