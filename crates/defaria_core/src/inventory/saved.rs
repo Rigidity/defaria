@@ -4,7 +4,8 @@
 //! A stack is `{ item, count }`, the item by its saved name
 //! (`Content::saved_item_name`), with `fluid` and `amount` for a fluid
 //! container holding some, `data` for a unique item whose data a script
-//! changed, and `wear` for a worn tool.
+//! changed, `wear` for a worn tool, and `packed` for one with what its
+//! block held in it ([`Packed::save`]).
 //!
 //! An item no loaded mod defines isn't lost: it's read as
 //! [`ItemState::MISSING`], with everything saved of it in its data, saved
@@ -23,11 +24,12 @@ use crate::{
     inventory::{
         ItemStack,
         model::{ItemData, is_unique},
+        packed::Packed,
     },
 };
 
 /// The item saved as `name`, and its data, with what was saved of each:
-/// the fluid it held, its table and its wear. One no loaded mod defines
+/// the fluid it held, its table, its wear and what's packed in it. One no loaded mod defines
 /// (or whose material or fluid none does) is [`ItemState::MISSING`], with
 /// all of it kept. `what` says where it was, in the log.
 pub fn restore(
@@ -36,6 +38,7 @@ pub fn restore(
     fluid: Option<FluidAmount>,
     table: Option<BTreeMap<String, Value>>,
     wear: u32,
+    packed: Option<&Value>,
     what: &str,
 ) -> (ItemState, ItemData) {
     // A container's fluid is part of what it is.
@@ -52,11 +55,19 @@ pub fn restore(
             "{what} has `{name}`, but no mod that loaded defines `{gone}`; it's kept until one does"
         );
     });
+    let packed = |item| {
+        let packed = Packed::load(content, item, packed?);
+        if packed.is_none() {
+            warn!("{what} has `{name}` with something in it that can't be read; it's lost");
+        }
+        packed.map(std::sync::Arc::new)
+    };
     let Ok(item) = item else {
         let data = ItemData {
             fluid,
             wear,
             table,
+            packed: packed(ItemState::MISSING),
             missing: Some(name.to_owned()),
             copy: None,
         };
@@ -72,6 +83,7 @@ pub fn restore(
         data.table = table;
     }
     data.wear = crate::durability::loaded_wear(content, item, wear);
+    data.packed = packed(item);
     (item, data)
 }
 
@@ -96,6 +108,9 @@ pub fn save_stack(content: &Content, stack: &ItemStack) -> Option<Value> {
     }
     if stack.data.wear > 0 {
         table.insert("wear".to_string(), Value::Int(stack.data.wear.into()));
+    }
+    if let Some(packed) = &stack.data.packed {
+        table.insert("packed".to_string(), packed.save());
     }
     Some(Value::Table(table))
 }
@@ -125,7 +140,9 @@ pub fn load_stack(content: &Content, value: &Value, what: &str) -> Option<Option
     if count == 0 {
         return Some(None);
     }
-    let (item, data) = restore(content, name, fluid, table, wear, what);
+    let (item, data) = restore(content, name, fluid, table, wear, saved.get("packed"), what);
+    // What's in one is in no other.
+    let count = if data.packed.is_some() { 1 } else { count };
     Some(Some(ItemStack { item, data, count }))
 }
 
@@ -242,7 +259,7 @@ mod tests {
     fn missing_items_merge_only_with_their_own_kind() {
         let content = fixture();
         let missing = |name: &str, count| {
-            let (item, data) = restore(content, name, None, None, 0, "here");
+            let (item, data) = restore(content, name, None, None, 0, None, "here");
             ItemStack { item, data, count }
         };
         let mut inventory = crate::inventory::Inventory::new().with_max_weight(1.0);
@@ -260,7 +277,7 @@ mod tests {
             fluid: "fixture:water".into(),
             amount: 1000,
         };
-        let (item, data) = restore(content, "gone:flask", Some(water), None, 0, "here");
+        let (item, data) = restore(content, "gone:flask", Some(water), None, 0, None, "here");
         inventory.add(
             content,
             ItemStack {

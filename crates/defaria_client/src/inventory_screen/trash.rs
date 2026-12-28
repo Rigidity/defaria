@@ -6,6 +6,8 @@
 //!   it opened, which its buttons say. More arriving since are kept, and
 //!   if there are fewer (or they've changed) it closes: what it says is
 //!   no longer so. The server holds to the same.
+//! - Of something with things in it (a crate that was taken up), it lists
+//!   all of them, those in containers inside it and their fluids too.
 //! - **Keep** stands out, Escape does the same, and closing the inventory
 //!   closes it too. None of them asks the server for anything.
 //! - Clicking twice does no more than once. The panel opens away from the
@@ -26,8 +28,8 @@ use crate::{
     frame::{button_row, dim_label, panel, panel_root},
     net::ToServer,
     ui::{
-        OverOtherScreens, Prominent, UiScreen, UiTheme, button, fluid_name, format_fluid,
-        item_slot, screen::CloseScreens,
+        OverOtherScreens, Prominent, UiScreen, UiTheme, button, contents_lines, fluid_name,
+        format_fluid, item_slot, screen::CloseScreens, scroll_panel,
     },
 };
 use defaria_core::{
@@ -50,6 +52,9 @@ impl Plugin for TrashPlugin {
             );
     }
 }
+
+/// How tall the list of what's in an item gets before it scrolls.
+const INSIDE_HEIGHT: f32 = 200.0;
 
 /// How long after the first click a second one is still part of a double
 /// click, in seconds.
@@ -147,6 +152,29 @@ fn spawn_prompt(
             for line in also_lost(content, stack) {
                 panel.spawn((Text::new(line), theme.text_font(), TextColor(theme.text)));
             }
+            let inside = also_inside(content, stack);
+            if !inside.is_empty() {
+                let list = Node {
+                    flex_direction: FlexDirection::Column,
+                    flex_grow: 1.0,
+                    max_height: px(INSIDE_HEIGHT),
+                    row_gap: px(2),
+                    ..default()
+                };
+                let name = Name::new("What's inside");
+                scroll_panel(panel, theme, list, 48.0, name, |list| {
+                    for line in inside {
+                        let text = (Text::new(line), theme.text_font(), TextColor(theme.text));
+                        list.spawn((
+                            text,
+                            Node {
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                        ));
+                    }
+                });
+            }
             panel.spawn((
                 Text::new("What you trash is gone for good."),
                 theme.text_font(),
@@ -165,7 +193,9 @@ fn spawn_prompt(
                 };
                 row.spawn(counts).with_children(|row| {
                     for count in counts_to_trash(stack.count) {
-                        let label = if stack.count == 1 {
+                        let label = if stack.is_loaded() {
+                            "Trash it and all in it".to_owned()
+                        } else if stack.count == 1 {
                             "Trash it".to_owned()
                         } else if count == stack.count {
                             format!("Trash all {count}")
@@ -189,6 +219,14 @@ fn counts_to_trash(count: u32) -> Vec<u32> {
     counts
 }
 
+/// Everything in `stack` that goes with it, a line each, if it has
+/// something packed in it.
+fn also_inside(content: &Content, stack: &ItemStack) -> Vec<String> {
+    (stack.data.packed.as_ref()).map_or_else(Vec::new, |packed| {
+        contents_lines(content, &packed.about, usize::MAX)
+    })
+}
+
 /// What goes with `stack` that its name doesn't say, a line each.
 fn also_lost(content: &Content, stack: &ItemStack) -> Vec<String> {
     // Every field, so whatever items come to hold (other items, say) has
@@ -200,6 +238,8 @@ fn also_lost(content: &Content, stack: &ItemStack) -> Vec<String> {
         // A script's own: what it means only its mod knows. The slot shows
         // the part of it that's the item's `bar`, if it has one.
         table: _,
+        // Listed by itself: see `also_inside`.
+        packed: _,
         missing,
         // Only which copy it is.
         copy: _,
@@ -341,6 +381,33 @@ mod tests {
         let mut missing = ItemStack::one(ItemState::MISSING);
         missing.data.missing = Some("gone:gem".into());
         assert_eq!(also_lost(content, &missing).len(), 1);
+    }
+
+    /// All that's in a crate is listed, with what's in the crates in it and
+    /// the water in a bucket there.
+    #[test]
+    fn it_lists_everything_inside() {
+        use defaria_core::testing::crate_of;
+        let content = fixture();
+        let item = |id: &str| content.default_item(id).unwrap();
+        let mut water = ItemStack::one(item("fixture:bucket"));
+        water.data = ItemData::holding("fixture:water", 500);
+        let inner = crate_of(content, &[ItemStack::new(item("fixture:glass"), 3), water]);
+        let outer = crate_of(content, &[inner, ItemStack::new(item("fixture:stone"), 7)]);
+        let lines = also_inside(content, &outer);
+        assert!(lines[0].starts_with("Holds 12 items"), "{lines:?}");
+        for line in [
+            "  7 Stone",
+            "  3 Glass",
+            "  1 Crate",
+            "  1 Bucket",
+            "  500 L of Water",
+        ] {
+            assert!(lines.iter().any(|said| said == line), "{line}: {lines:?}");
+        }
+        assert!(also_lost(content, &outer).is_empty());
+        let plain = ItemStack::one(item("fixture:crate"));
+        assert!(also_inside(content, &plain).is_empty());
     }
 
     /// It stays open as more arrive, and closes once there are fewer than

@@ -7,7 +7,10 @@
 //! of it the player's [`Inventory`] has. One of a unique item (a tool)
 //! names which copy too, so two pickaxes alike can have a slot each; when
 //! that copy goes, the slot takes up another of its kind that no other
-//! slot names ([`Hotbar::follow`]). Running out leaves the slot as it
+//! slot names ([`Hotbar::follow`]). So does a slot with one of an item that
+//! has something packed in it (a crate with things in, `inventory::packed`),
+//! but a slot that names only the kind never holds one: placing or using up
+//! plain ones never goes on to it. Running out leaves the slot as it
 //! was, at 0 and dimmed (in survival), ready for when more turn up.
 //! In survival, collecting a kind the player had none of fills the first
 //! empty slot if the hotbar doesn't already name it. Clearing a slot
@@ -134,7 +137,8 @@ impl Hotbar {
 
     /// What the active slot is of `inventory`'s: the copy it names, or, if
     /// it names none or that's gone, the latest of its kind that no other
-    /// slot names. The same on the client as on the server.
+    /// slot names and that has nothing packed in it. The same on the client
+    /// as on the server.
     pub fn held<'a>(&self, active: ActiveSlot, inventory: &'a Inventory) -> Option<&'a ItemStack> {
         let item = self.item(active)?;
         let named = self.1[active.0].and_then(|copy| inventory.copy(copy));
@@ -143,6 +147,7 @@ impl Hotbar {
             (inventory.entries().iter().rev()).find(|stack| {
                 let copy = stack.data.copy;
                 stack.item == item
+                    && !stack.is_loaded()
                     && (copy.is_none() || others().all(|slot| self.copy(slot) != copy))
             })
         })
@@ -220,6 +225,17 @@ impl Hotbar {
         bar
     }
 
+    /// How many of `inventory`'s `slot` stands for: none if it would have
+    /// nothing in hand ([`Hotbar::held`]), the one it names if that has
+    /// something packed in it, or else all of its kind that don't.
+    pub fn count(&self, slot: usize, inventory: &Inventory) -> u32 {
+        match self.held(ActiveSlot(slot), inventory) {
+            Some(stack) if stack.is_loaded() => stack.count,
+            Some(stack) => inventory.spare(stack.item),
+            None => 0,
+        }
+    }
+
     /// Puts a kind of item in `slot`, taking it out of any other slot it
     /// was in, so each kind is in one slot at most, besides copies of it
     /// slots name. An item no mod defines can't go in one: a slot couldn't
@@ -228,9 +244,9 @@ impl Hotbar {
         self.put(slot, item, None);
     }
 
-    /// Puts what `stack` is in `slot`: that copy of a unique item, out of
-    /// any other slot naming it, or else the kind
-    /// ([`Hotbar::assign`]).
+    /// Puts what `stack` is in `slot`: that copy of a unique item, or of one
+    /// with something packed in it, out of any other slot naming it, or else
+    /// the kind ([`Hotbar::assign`]).
     pub fn bind(&mut self, slot: usize, stack: &ItemStack) {
         self.put(slot, Some(stack.item), stack.data.copy);
     }
@@ -422,11 +438,44 @@ mod tests {
         assert_eq!(copy(&bar, &inventory, 0), None);
         bar.follow(&inventory);
         assert_eq!((bar.0[0], bar.copy(0)), (Some(iron), None));
+        assert_eq!(bar.count(0, &inventory), 0, "the third's isn't its own");
         bar.assign(2, None);
         assert_eq!(copy(&bar, &inventory, 0), c.data.copy);
         let survival =
             |slot| held_item(&bar, ActiveSlot(slot), Some(&inventory), GameMode::Survival);
         assert_eq!((survival(0), survival(2)), (Some(iron), None));
+    }
+
+    /// A slot of plain crates never goes on to one with things in it, which
+    /// has a slot of its own if it's bound to one, counted apart.
+    #[test]
+    fn plain_and_loaded_ones_have_slots_of_their_own() {
+        let content = crate::content::fixture();
+        let crates = content.default_item("fixture:crate").unwrap();
+        let mut loaded = ItemStack::one(crates);
+        loaded.data.packed = Some(std::sync::Arc::default());
+        let mut inventory = Inventory::new();
+        inventory.add(content, ItemStack::new(crates, 2));
+        inventory.add(content, loaded);
+        let loaded = inventory.entries()[1].clone();
+        let mut bar = Hotbar::default();
+        bar.0[0] = Some(crates);
+        bar.bind(1, &loaded);
+        bar.follow(&inventory);
+        let held = |bar: &Hotbar, inventory: &Inventory, slot| {
+            let held = bar.held(ActiveSlot(slot), inventory);
+            held.map(|stack| (stack.count, stack.is_loaded()))
+        };
+        assert_eq!(held(&bar, &inventory, 0), Some((2, false)));
+        assert_eq!(held(&bar, &inventory, 1), Some((1, true)));
+        assert_eq!((bar.count(0, &inventory), bar.count(1, &inventory)), (2, 1));
+
+        // The plain ones run out: the slot waits for more.
+        assert!(inventory.remove(crates, 2));
+        bar.follow(&inventory);
+        assert_eq!(held(&bar, &inventory, 0), None);
+        assert_eq!(bar.count(0, &inventory), 0);
+        assert_eq!(held(&bar, &inventory, 1), Some((1, true)));
     }
 
     #[test]

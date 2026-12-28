@@ -33,6 +33,7 @@ mod mod_transfer;
 mod multiplayer;
 mod planets;
 mod player_save;
+mod portable;
 mod prediction;
 mod profiler;
 mod quests;

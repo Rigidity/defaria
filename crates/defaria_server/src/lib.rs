@@ -33,6 +33,7 @@ pub mod loader_block;
 pub mod machine;
 pub mod mining;
 pub mod network;
+pub mod packed;
 pub mod planet;
 pub mod quest;
 pub mod recipe;

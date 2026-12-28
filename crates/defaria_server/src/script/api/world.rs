@@ -782,7 +782,7 @@ impl Call<'_, '_, '_> {
             ));
         }
         self.count_drop()?;
-        self.tables.retain(|(at, _)| *at != Kept::Block(pos));
+        self.settle_data(pos, drops)?;
         for &state in block.parts() {
             self.effects.write(BlockEffect {
                 pos,
@@ -800,13 +800,31 @@ impl Call<'_, '_, '_> {
         // `drops_unsupported`).
         for pos in around(pos).filter(|_| drops) {
             if let Some(resting) = unsupported(self.content, self.voxels, pos) {
-                self.tables.retain(|(at, _)| *at != Kept::Block(pos));
+                self.settle_data(pos, true)?;
                 drop_block(self.commands, self.content, pos, resting, self.drop_rng);
                 self.voxels.set(pos, BlockState::AIR);
                 self.drop_scheduled(pos);
             }
         }
         Ok(true)
+    }
+
+    /// Takes back the `data` table handed out for the block at `pos`, which is
+    /// about to go, writing what the script made of it if it's `kept` in the
+    /// item it drops.
+    fn settle_data(&mut self, pos: IVec3, kept: bool) -> mlua::Result<()> {
+        let handed = (self.tables.iter()).position(|(at, _)| *at == Kept::Block(pos));
+        let Some((_, table)) = handed.map(|index| self.tables.remove(index)) else {
+            return Ok(());
+        };
+        if kept
+            && let entries = table_from_lua(&table, "data")?
+            && let Some(entity) = self.block_entities.get(pos)
+            && let Ok(mut data) = self.data.get_mut(entity)
+        {
+            data.0 = entries;
+        }
+        Ok(())
     }
 
     /// Drops the scheduled tick of the voxel at `pos`, whose block the

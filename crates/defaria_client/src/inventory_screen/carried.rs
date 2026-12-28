@@ -20,7 +20,7 @@ use bevy::{
 
 use super::{
     list::{EntryClicks, ItemList, ListSource, ListSystems, Owner, item_list},
-    screen::{WeightBar, WeightLabel, format_weight, heading, rule},
+    screen::{WeightBar, WeightLabel, heading, rule},
     search::SearchBox,
     trash::{ask_to_trash, trash_button},
 };
@@ -29,6 +29,7 @@ use crate::{
     net::ToServer,
     session::GameState,
     settings::PlayerSettings,
+    ui::format::format_weight,
     ui::{Bar, ItemIcon, Prominent, UiTheme, UiWidgetSystems, button, line_bar, text_field},
 };
 use defaria_core::{

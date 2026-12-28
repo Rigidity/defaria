@@ -21,10 +21,10 @@ use bevy::{
 
 use crate::{
     input::actions::Actions,
-    inventory_screen::screen::format_weight,
     readouts::show_line,
     session::GameState,
     ui::bar::DOT,
+    ui::format::format_weight,
     ui::slot::{hotbar_fluid, item_slot_hanging, slot_badge, slot_number},
     ui::{Bar, ItemSlot, PointerTravel, UiTheme, line_bar, playing, typing},
 };
@@ -410,7 +410,7 @@ fn show_hotbar(
             continue;
         }
         let item = hotbar.0[index];
-        let count = item.map_or(0, |item| inventory.count(item));
+        let count = hotbar.count(index, &inventory);
         let in_hand = hotbar.held(ActiveSlot(index), &inventory);
         slot.set_if_neq(ItemSlot {
             item,
@@ -418,7 +418,9 @@ fn show_hotbar(
             selected: index == active.0,
             dimmed: item.is_some() && count == 0 && !creative,
             faded: false,
+            packed: in_hand.and_then(|stack| stack.data.packed.clone()),
             missing: None,
+            note: None,
             slot_limit: None,
             fluid: item.and_then(|item| hotbar_fluid(&content, &inventory, item)),
             // The copy in hand's.
@@ -622,7 +624,9 @@ mod tests {
                 selected: true,
                 dimmed: false,
                 faded: false,
+                packed: None,
                 missing: None,
+                note: None,
                 slot_limit: None,
                 fluid: None,
                 durability: None,
@@ -638,7 +642,9 @@ mod tests {
                 selected: false,
                 dimmed: false,
                 faded: false,
+                packed: None,
                 missing: None,
+                note: None,
                 slot_limit: None,
                 fluid: None,
                 durability: None,
@@ -656,7 +662,9 @@ mod tests {
                 selected: false,
                 dimmed: true,
                 faded: false,
+                packed: None,
                 missing: None,
+                note: None,
                 slot_limit: None,
                 fluid: None,
                 durability: None,

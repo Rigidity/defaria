@@ -1144,6 +1144,11 @@ pub struct MachineDef {
     /// screen calls something else.
     #[serde(default)]
     pub slots: BTreeMap<String, SlotGroupDef>,
+    /// How many containers deep its slots go, itself included, 1 to 3: a
+    /// container is an item whose block has slots, empty or not. Default 3,
+    /// a crate in a crate in a crate; 1 takes no containers.
+    #[serde(default)]
+    pub nesting: Option<u32>,
     /// The property values it has while it's working, such as
     /// `{ lit: "true" }`. When it stops, they go back to the block's
     /// defaults.

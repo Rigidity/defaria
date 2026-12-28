@@ -490,6 +490,7 @@ fn slots_hold_items_without_losing_any() {
         name: "g".into(),
         slots: vec![None; 3],
         size: SLOT_SIZE,
+        ..default()
     };
     assert_eq!(group.room_for(content, &ItemStack::one(stone)), 3 * 50);
     assert_eq!(group.insert(content, ItemStack::new(stone, 72)), None);

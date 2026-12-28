@@ -17,6 +17,9 @@
 //!   is its own entry, with a count of one, as it carries data of its
 //!   own (wear, say), and has a number ([`ItemData::copy`]) that says which
 //!   it is: what the hotbar, a script and a client asking for one hold to.
+//! - So is an item with a block's contents in it ([`ItemData::packed`]): a
+//!   crate that was broken with things in it. Nothing that uses up items by
+//!   their kind (a recipe, a script) takes one ([`Inventory::remove`]).
 //! - With a [`Inventory::max_weight`], nothing goes in that would take the
 //!   total over it.
 //! - Entries are kept in the order they arrived. How they're shown (sorted,
@@ -24,15 +27,17 @@
 
 use bevy::prelude::*;
 
+use super::packed::{Packed, fluid_weight};
 use crate::{
-    content::{Content, FULL_FLUID, ItemState},
+    content::{Content, ItemState},
     fluid::FluidAmount,
 };
 
 /// What sets one copy of an item apart from another of the same state:
 /// the fluid a container holds (see `fluid_container`), how worn a tool
 /// is (see `durability`), a unique item's own table, which scripts
-/// read and write (`item.data`), and what an item no mod defines was.
+/// read and write (`item.data`), what the block it places held when it was
+/// taken up, and what an item no mod defines was.
 /// Stacks only merge when their data is equal (their [`ItemData::copy`] aside).
 #[derive(Reflect, Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ItemData {
@@ -45,11 +50,16 @@ pub struct ItemData {
     /// starts with (`Item::data`, which [`ItemData::table`] reads).
     #[serde(with = "crate::net::flat_table")]
     pub table: Option<std::collections::BTreeMap<String, crate::block_entity::Value>>,
+    /// What the block it places held when it was broken, which it holds
+    /// again once it's placed: never on more than one of a stack.
+    #[serde(with = "super::packed::on_the_wire")]
+    pub packed: Option<std::sync::Arc<Packed>>,
     /// The name it was saved under, for an item no loaded mod defines
     /// ([`ItemState::MISSING`]): the rest is then as it was saved, to go
     /// back to the item once a mod defines it again.
     pub missing: Option<String>,
-    /// Which copy of a unique item it is, given as it first goes in an
+    /// Which copy of a unique item it is (or of one with something
+    /// [`packed`](ItemData::packed)), given as it first goes in an
     /// inventory ([`Inventory::add`]): what a hotbar slot, a script's
     /// handle and a client asking for it name it by, however the inventory
     /// changes around it. Clients are told it. Never saved, and not part of
@@ -62,6 +72,7 @@ impl PartialEq for ItemData {
         self.fluid == other.fluid
             && self.wear == other.wear
             && self.table == other.table
+            && self.packed == other.packed
             && self.missing == other.missing
     }
 }
@@ -133,15 +144,15 @@ impl ItemData {
     }
 
     /// What this data adds to one item's weight: its fluid,
-    /// at the fluid's block's weight per full block. A missing item weighs
-    /// nothing, whatever it holds.
+    /// at the fluid's block's weight per full block, and all that's packed
+    /// in it. A missing item weighs nothing, whatever it holds.
     pub fn weight(&self, content: &Content) -> f32 {
         if self.missing.is_some() {
             return 0.0;
         }
-        self.fluid.as_ref().map_or(0.0, |held| {
-            content.fluid_weight(&held.fluid) * held.amount as f32 / FULL_FLUID as f32
-        })
+        let fluid = (self.fluid.as_ref())
+            .map_or(0.0, |held| fluid_weight(content, &held.fluid, held.amount));
+        fluid + (self.packed.as_ref()).map_or(0.0, |packed| packed.about.weight)
     }
 }
 
@@ -178,8 +189,14 @@ impl ItemStack {
         self.weight_each(content) * self.count as f32
     }
 
-    /// Whether `other` is the same kind: they count together, unless the
-    /// item is unique.
+    /// Whether it's an entry of its own wherever it is, one to a slot: a
+    /// unique item's, or one with something packed in it.
+    pub fn is_alone(&self, content: &Content) -> bool {
+        self.is_loaded() || is_unique(content, self.item)
+    }
+
+    /// Whether `other` is the same kind: they count together, unless each
+    /// [is alone](ItemStack::is_alone).
     pub fn same_kind(&self, other: &ItemStack) -> bool {
         self.item == other.item && self.data == other.data
     }
@@ -192,6 +209,31 @@ impl ItemStack {
             Some(copy) => self.data.copy == Some(copy),
             None => self.same_kind(wanted),
         }
+    }
+
+    /// Whether it has something packed in it (`inventory::packed`), so it's
+    /// never used up, spent or made into something else.
+    pub fn is_loaded(&self) -> bool {
+        self.data.packed.is_some()
+    }
+
+    /// Whether it's what a client, which isn't told what's packed in items
+    /// but only what that's about, has as `seen`.
+    pub fn looks_like(&self, seen: &ItemStack) -> bool {
+        let ItemData {
+            fluid,
+            wear,
+            table,
+            packed,
+            missing,
+            copy: _,
+        } = &self.data;
+        let other = &seen.data;
+        self.item == seen.item
+            && (fluid, wear, table, missing)
+                == (&other.fluid, &other.wear, &other.table, &other.missing)
+            && packed.as_ref().map(|packed| &packed.about)
+                == other.packed.as_ref().map(|packed| &packed.about)
     }
 
     /// Whether the two are equal and the same copy: what shows one, or
@@ -291,11 +333,12 @@ impl Inventory {
             .fold(0, |sum: u32, stack| sum.saturating_add(stack.count))
     }
 
-    /// How many it has of what `seen` names that are still as `seen` was:
-    /// for one that names a copy, none if that's changed since.
+    /// How many it has of what `seen` names that are still as `seen` was,
+    /// by all a client's told of them ([`ItemStack::looks_like`]): for one
+    /// that names a copy, none if that's changed since.
     pub fn count_unchanged(&self, seen: &ItemStack) -> u32 {
         (self.entries.iter())
-            .filter(|stack| stack.is(seen) && stack.same_kind(seen))
+            .filter(|stack| stack.is(seen) && stack.looks_like(seen))
             .fold(0, |sum: u32, stack| sum.saturating_add(stack.count))
     }
 
@@ -313,8 +356,14 @@ impl Inventory {
     /// How many more of `kind`'s item with its data its weight limit lets
     /// in: unlimited (`u32::MAX`) without a limit or for weightless items.
     pub fn room_for(&self, content: &Content, kind: &ItemStack) -> u32 {
-        let each = kind.weight_each(content);
-        match self.spare_weight(content) {
+        Self::room_in(self.spare_weight(content), kind.weight_each(content))
+    }
+
+    /// How many weighing `each` go in `spare`, an inventory's
+    /// [`Inventory::spare_weight`]: [`Inventory::room_for`] for many kinds
+    /// at once, without weighing the inventory again for each.
+    pub fn room_in(spare: Option<f32>, each: f32) -> u32 {
+        match spare {
             Some(spare) if each > 0.0 => (spare / each).floor().min(u32::MAX as f32) as u32,
             _ => u32::MAX,
         }
@@ -326,7 +375,7 @@ impl Inventory {
     pub fn add(&mut self, content: &Content, mut stack: ItemStack) -> Option<ItemStack> {
         let mut allowed = stack.count.min(self.room_for(content, &stack));
         // A count can't go past what a u32 holds; the rest doesn't fit.
-        let unique = is_unique(content, stack.item);
+        let unique = stack.is_alone(content);
         if !unique && let Some(existing) = self.entries.iter().find(|there| there.same_kind(&stack))
         {
             allowed = allowed.min(u32::MAX - existing.count);
@@ -381,6 +430,11 @@ impl Inventory {
             .find(|stack| stack.data.copy == Some(copy))
     }
 
+    /// Whether the copy [`ItemData::copy`] names has something packed in it.
+    pub fn is_loaded(&self, copy: u64) -> bool {
+        self.copy(copy).is_some_and(ItemStack::is_loaded)
+    }
+
     /// Takes the unique copy [`ItemData::copy`] names out. Returns whether
     /// it was here.
     pub fn remove_copy(&mut self, copy: u64) -> bool {
@@ -417,11 +471,19 @@ impl Inventory {
         stack.count <= self.room_for(content, stack)
     }
 
+    /// How many of `item` can be used up: all it has ([`Inventory::count`])
+    /// but those with something packed in them, which would be lost.
+    pub fn spare(&self, item: ItemState) -> u32 {
+        (self.entries.iter())
+            .filter(|stack| stack.item == item && !stack.is_loaded())
+            .fold(0, |sum: u32, stack| sum.saturating_add(stack.count))
+    }
+
     /// Takes `count` of `item` out (of any data, the latest entries first),
-    /// or nothing at all if it doesn't have that many. Returns whether it
-    /// did.
+    /// or nothing at all if it doesn't have that many to spare
+    /// ([`Inventory::spare`]). Returns whether it did.
     pub fn remove(&mut self, item: ItemState, count: u32) -> bool {
-        if self.count(item) < count {
+        if self.spare(item) < count {
             return false;
         }
         let mut left = count;
@@ -429,7 +491,7 @@ impl Inventory {
             if left == 0 {
                 break;
             }
-            if stack.item == item {
+            if stack.item == item && !stack.is_loaded() {
                 let taken = stack.count.min(left);
                 stack.count -= taken;
                 left -= taken;
@@ -459,10 +521,12 @@ impl Inventory {
         true
     }
 
-    /// Takes one of `held`'s item out: that copy, or without one the
-    /// latest there is. Returns whether it had it.
+    /// Uses up one of `held`'s item: that copy, or without one the latest
+    /// there is, but not one with something packed in it. Returns whether
+    /// it did.
     pub fn remove_held(&mut self, held: Held) -> bool {
         match held.copy {
+            Some(copy) if self.is_loaded(copy) => false,
             Some(copy) => self.remove_copy(copy),
             None => self.remove(held.item, 1),
         }

@@ -682,11 +682,11 @@ fn a_machine_reaches_only_the_blocks_next_to_it() {
     assert!(disabled(&app, at));
 }
 
-/// A machine another's script breaks spills what its slots held, gives its
-/// own item, each once, and doesn't tick any more, though it was due on
-/// the same step.
+/// A machine another's script breaks drops as its own item, with what its
+/// slots held in it, each once, and doesn't tick any more, though it was
+/// due on the same step.
 #[test]
-fn a_machine_broken_by_another_spills_and_stops() {
+fn a_machine_broken_by_another_drops_and_stops() {
     let mut app = app();
     let at = (0..14)
         .map(|x| v(x, 4, 4))
@@ -710,15 +710,18 @@ fn a_machine_broken_by_another_spills_and_stops() {
         .iter(world))
     .map(|item| {
         let name = content().saved_item_name(item.stack.item).unwrap();
-        (name, item.stack.count)
+        (name, item.stack.count, item.stack.data.packed.clone())
     })
     .collect();
-    lying.sort();
-    let [(stones, 12), (own, 1)] = &lying[..] else {
-        panic!("{lying:?}");
+    let Some((own, 1, Some(packed))) = lying.pop() else {
+        panic!("one ghost, with something in it");
     };
-    assert!(stones.starts_with("fixture:stone"), "{stones}");
     assert_eq!(own, "test:ghost");
+    assert!(lying.is_empty(), "{lying:?}");
+    let [inside] = &packed.about.items[..] else {
+        panic!("{:?}", packed.about);
+    };
+    assert_eq!((inside.item, inside.count), (stone(), 12));
 }
 
 /// Once a network tick's machines have used its steps, the rest skip

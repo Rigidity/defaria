@@ -1541,7 +1541,8 @@ For a matcher or a rule:
   A survival player who mined what it rested on takes that along instead,
   and only what doesn't fit is left lying. Nothing's left when a creative
   player did, nor when it's built over. For what's worth going back for,
-  such as a lamp hung on a wall.
+  such as a lamp hung on a wall. (A block with something in it is always
+  left lying, [with that in it](#taking-blocks-up-with-what-they-hold).)
 
 A block without `support` stands anywhere, in mid-air too.
 
@@ -1769,7 +1770,8 @@ drops: [
 
 `drops: []` gives nothing. What a block drops goes into the miner's
 inventory, all of it or, if it's too heavy to carry, none, and the
-block isn't broken. A plant broken with what it rests on gives its
+block isn't broken. One that [keeps what it holds](#taking-blocks-up-with-what-they-hold)
+and is too heavy can't be hit at all, and the player is told why. A plant broken with what it rests on gives its
 drops the same way. A shaped block (a slab) drops its own item, not its
 block's drops. Drops are only for survival: creative gives nothing.
 
@@ -1778,8 +1780,8 @@ block's drops. Drops are only for survival: creative gives nothing.
 A block with `block_entity` gives each of its voxels data of its own,
 beyond its state, saved with its chunk: what a machine stores, or a
 script's table. Placing the block makes a new one; changing only its
-state (a furnace turning lit) keeps it; breaking or replacing the block
-removes it.
+state (a furnace turning lit) keeps it; replacing the block removes it, and
+breaking it gives it to the block's item (below).
 
 ```json5
 {
@@ -1798,6 +1800,38 @@ removes it.
 empty table, for a block with a [script](#scripts)). Features of the
 game (machines, conduits, scripts) add their own parts to the block
 entities of the blocks they apply to.
+
+#### Taking blocks up with what they hold
+
+A block broken into its own item keeps what its block entity held in that
+item, and placing the item puts it all back: a crate its items, a furnace
+its fuel, the fire burning in it and a half-done smelt, a tank its fluid, a
+battery its charge, a scripted block its `data`. Nothing has to ask for it.
+It's so for whatever breaks the block and leaves its item: mining in
+survival, a script's `block:destroy({ drops = true })`.
+
+- The first of the block's [`drops`](#drops) whose item places the same
+  block takes it. A block whose drops have none such loses it instead: what
+  its slots held is left lying there, and the rest is gone. The same goes for
+  one something else replaces.
+- One that breaks because its [support](#support) went is left lying there
+  with what it held in it.
+- In creative, where breaking a block gives nothing, one with something in
+  it is still taken up.
+- An item with something in it is an entry of its own, never one of a
+  stack, and shows what's in it when it's pointed at. One whose block had
+  nothing beyond what a new one has is a plain item, and stacks.
+- It weighs what's in it too, all the way down. A block that would be too
+  heavy to carry with what it holds can't be mined at all: a hit does no
+  damage, doesn't wear the tool and says how heavy it is.
+- It's never used up as an ingredient, as fuel or by a recipe, nor eaten,
+  and doesn't disappear when it lies in the world. A script's
+  `player:take` leaves it.
+- A crate in a crate in a crate is as deep as they go: see a machine's
+  [`nesting`](#machines).
+- What belongs to where a block stands rather than to the block stays
+  behind: a pipe's share of its network's fluid (which goes back to the
+  network or spills), the faces a wrench blocked, a gravestone's items.
 
 ### Chunk loaders
 
@@ -2093,8 +2127,15 @@ Every field is optional; `machine: {}` is a machine with nothing.
   Stone weighing 2 fits 50. A `unique` or overweight item fits alone.
   Existing stacks above the limit stay intact and accept no more until
   below it. In `{ count, size }`, `size` sets both limits from 1 to 10000.
-  `slots: { items: { count: 4, size: 1000 } }`. A group or a tank can also
+  `slots: { items: { count: 4, size: 1000 } }`. Slots a recipe takes its
+  inputs from, or that hold what a machine burns, never take an item with
+  [something in it](#taking-blocks-up-with-what-they-hold). A group or a tank can also
   have a **`label`**, what the machine's screen calls it.
+- **`nesting`**: how many containers deep its slots go, counting itself, 1
+  to 3 (the default: a crate in a crate in a crate). A container is an item
+  whose block has slots, whether or not there's anything in it, so 1 is a
+  crate that takes no crates or furnaces, and 2 one that takes them with no
+  others inside.
 - **`active_state`**: property values, other than their defaults, the
   machine has while working, set by the engine and undone when it stops. Its
   other properties (`facing`) stay as they are. A pump or outlet works
@@ -2129,9 +2170,10 @@ Every field is optional; `machine: {}` is a machine with nothing.
 - **`burns`**: `{ stat, slots, power, heat_stat }` burns items for energy, without a
   network: see [Burning fuel](#burning-fuel).
 
-A machine broken (or replaced by another block) drops what its slots
-held as dropped items where it was; what its tanks and energy buffer
-held is lost.
+A machine broken into its own item [keeps what it
+held](#taking-blocks-up-with-what-they-hold). One that isn't, or that's
+replaced by another block, drops what its slots held as dropped items
+where it was; what its tanks and energy buffer held is lost.
 
 A machine with slots, tanks or `recipes` has a **screen**,
 which opens when the player uses it (right click) and is laid out from

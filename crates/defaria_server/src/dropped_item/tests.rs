@@ -370,6 +370,21 @@ fn items_go_after_their_lifetime() {
     assert!(app.world().get_entity(item).is_err());
 }
 
+/// Not one with things in it, which would go with it.
+#[test]
+fn a_crate_with_things_in_it_stays() {
+    let mut app = app(None);
+    let full = defaria_core::testing::crate_of(fixture(), &[ItemStack::new(lamp(), 3)]);
+    let item = drop(&mut app, full.clone(), DVec3::new(4.5, 45.0, 4.5));
+    app.world_mut().get_mut::<DroppedItem>(item).unwrap().age = LIFETIME * 2.0;
+    frames(&mut app, 3);
+    assert_eq!(
+        app.world().get::<DroppedItem>(item).unwrap().stack,
+        full,
+        "still there"
+    );
+}
+
 /// Items are saved with their chunk: they go when it unloads and come
 /// back, where they were and as they were, when it loads, from memory and
 /// after a restart from disk; one picked up isn't saved.

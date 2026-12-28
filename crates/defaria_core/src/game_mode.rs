@@ -119,7 +119,16 @@ pub fn harvest(
     if mode.is_creative() {
         return Ok(());
     }
-    let stacks = rolled(content, state, held, rng);
+    give_all(inventory, content, rolled(content, state, held, rng))
+}
+
+/// Puts all of `stacks` in `inventory`, or none, which is the error, if they
+/// don't fit together.
+pub fn give_all(
+    inventory: &mut Inventory,
+    content: &Content,
+    stacks: Vec<ItemStack>,
+) -> Result<(), Vec<ItemStack>> {
     match with_all(inventory, content, &stacks) {
         Some(after) => {
             *inventory = after;

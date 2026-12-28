@@ -88,13 +88,14 @@ fn data_of(tank: &Tank) -> ItemData {
 
 /// The player's containers of `item` that can take some of `fluid`: one
 /// part-filled with it (the fullest first), so it's topped up, or else an
-/// empty one. `None` if every one is full or holds another fluid.
+/// empty one. `None` if every one is full or holds another fluid. Not one
+/// with something packed in it.
 fn taker(inventory: &Inventory, item: ItemState, capacity: u64, fluid: &str) -> Option<ItemStack> {
     let mine = || {
         inventory
             .entries()
             .iter()
-            .filter(move |stack| stack.item == item)
+            .filter(move |stack| stack.item == item && !stack.is_loaded())
     };
     let part_filled = mine()
         .filter(|stack| {
@@ -123,7 +124,7 @@ fn pourer(
     inventory
         .entries()
         .iter()
-        .filter(|stack| stack.item == item)
+        .filter(|stack| stack.item == item && !stack.is_loaded())
         .filter(|stack| stack.data.fluid.as_ref().is_some_and(&accepts))
         .max_by_key(|stack| stack.data.fluid.as_ref().map_or(0, |held| held.amount))
         .map(|stack| ItemStack {
@@ -157,7 +158,11 @@ fn with_container(
     let moved = act(&mut tank);
     // Its fluid was kept within the weight limit (`weight_room`).
     if moved > 0 {
-        inventory.replace_data(content, kind, data_of(&tank));
+        let data = ItemData {
+            fluid: data_of(&tank).fluid,
+            ..kind.data.clone()
+        };
+        inventory.replace_data(content, kind, data);
     }
     moved
 }

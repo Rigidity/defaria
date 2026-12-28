@@ -9,19 +9,18 @@ use std::collections::BTreeMap;
 use bevy::prelude::*;
 
 use crate::{
-    block_entity::{BlockEntityPart, Value},
+    block_entity::{BlockEntityPart, Taking, Value},
     content::{BlockState, Content, EnergySpec, SlotGroupSpec, TankSpec},
     identity::is_format,
     inventory::{
-        ItemStack,
-        model::is_unique,
+        ItemStack, packed,
         saved::{load_stack, save_stack},
     },
 };
 
 /// Default limits on both item count and weight in a slot. A
-/// unique item (see `docs/modding.md`) takes a slot of its own, one to a
-/// slot.
+/// unique item (see `docs/modding.md`), or one with something packed in it
+/// ([`packed`]), takes a slot of its own, one to a slot.
 pub const SLOT_SIZE: u32 = 100;
 
 /// Whether a machine is working. Its solver or script sets it, and the
@@ -109,6 +108,11 @@ impl BlockEntityPart for MachineStatus {
             Value::Text(text) => Self::of(text),
             _ => new,
         })
+    }
+
+    /// Its script says it again as it runs.
+    fn taking(&self) -> Taking {
+        Taking::Along
     }
 }
 
@@ -345,6 +349,14 @@ impl BlockEntityPart for Burning {
         }
         Some(fire)
     }
+
+    /// Ash, with nothing left to burn, stays with only what's in the rest.
+    fn taking(&self) -> Taking {
+        match self.is_lit() || self.pending > 0 || !self.paused.is_empty() {
+            true => Taking::Taken,
+            false => Taking::Along,
+        }
+    }
 }
 
 /// A machine's fluid tanks, in order of name.
@@ -518,6 +530,18 @@ pub struct SlotGroup {
     /// Count and weight limit on each slot. One that already holds more
     /// (its block's changed) keeps them.
     pub size: u32,
+    /// How many [levels](packed::levels) of containers go in: its machine's
+    /// `nesting`, less the machine itself.
+    pub nesting: u32,
+    /// Whether items with something packed in them go in: not where it
+    /// would be used up with them, as a recipe's ingredient or fuel.
+    pub loaded: bool,
+}
+
+/// Whether `stack` is more containers deep than the `nesting` of a slot
+/// group ([`SlotGroup::nesting`]) lets in.
+pub fn too_deep(content: &Content, stack: &ItemStack, nesting: u32) -> bool {
+    packed::levels(content, stack) > nesting
 }
 
 impl SlotGroup {
@@ -526,18 +550,24 @@ impl SlotGroup {
             name: spec.name.clone(),
             slots: vec![None; spec.count as usize],
             size: spec.size,
+            nesting: spec.nesting,
+            loaded: spec.loaded,
         }
     }
 
-    /// How many of `stack`'s item one of its slots holds.
+    /// How many of `stack`'s item one of its slots holds: none of what's
+    /// too many containers deep, or holds something it can't take.
     pub fn slot_size(&self, content: &Content, stack: &ItemStack) -> u32 {
+        if too_deep(content, stack, self.nesting) || (stack.is_loaded() && !self.loaded) {
+            return 0;
+        }
         Self::capacity(content, stack, self.size)
     }
 
     /// Applied by both the recipe checker and live transfers. Even an
     /// oversized item fits alone. Match the pack's rounding tolerance.
     pub(crate) fn capacity(content: &Content, stack: &ItemStack, size: u32) -> u32 {
-        if is_unique(content, stack.item) {
+        if stack.is_alone(content) {
             return 1;
         }
         let weight = stack.weight_each(content);
@@ -567,7 +597,7 @@ impl SlotGroup {
             if stack.count == 0 {
                 break;
             }
-            if slot.is_none() {
+            if slot.is_none() && size > 0 {
                 let moved = stack.count.min(size);
                 *slot = Some(ItemStack {
                     count: moved,
@@ -675,8 +705,8 @@ impl BlockEntityPart for Slots {
 
     /// Each group by name: a list of its slots, each `{}` when empty or
     /// `{ item, count }`, the item by its saved name, with `fluid` and
-    /// `amount` for a fluid container holding some, and `data` for a
-    /// unique item whose data a script changed.
+    /// `amount` for a fluid container holding some, and what else
+    /// [`save_stack`] says.
     fn save(&self, content: &Content) -> Value {
         let slot = |slot: &Option<ItemStack>| {
             (slot.as_ref())

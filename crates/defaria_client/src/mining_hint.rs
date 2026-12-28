@@ -7,7 +7,7 @@
 
 use bevy::prelude::*;
 
-use crate::{net::FromServer, session::GameState, ui::UiTheme};
+use crate::{net::FromServer, session::GameState, ui::UiTheme, ui::format::format_weights_apart};
 use defaria_core::{
     content::{BlockState, Content, with_article},
     effect::BlockEffectKind,
@@ -60,7 +60,9 @@ impl MiningHint {
                     == needs(aimed.state).map(|tool| &tool.kind)
             }
             Blocked::Level => needs(self.state) == needs(aimed.state),
-            Blocked::Never | Blocked::Full => (self.pos, self.state) == (aimed.pos, aimed.state),
+            Blocked::Never | Blocked::Full | Blocked::TooHeavy { .. } => {
+                (self.pos, self.state) == (aimed.pos, aimed.state)
+            }
         }
     }
 }
@@ -114,6 +116,10 @@ pub fn hint_text(blocked: Blocked, kind: &str) -> String {
         Blocked::Level => format!("Needs {}", tool_words(kind, true)),
         Blocked::Never => "Can't be broken".into(),
         Blocked::Full => "Too heavy to carry".into(),
+        Blocked::TooHeavy { weight, room } => {
+            let (weight, room) = format_weights_apart(weight, room);
+            format!("Too heavy to pick up: it weighs {weight}, and you can carry {room} more")
+        }
     }
 }
 
@@ -204,6 +210,14 @@ mod tests {
             hint_text(Blocked::Level, "pickaxe"),
             "Needs a better pickaxe"
         );
+        for (weight, room, says) in [
+            (803.0, 497.0, "it weighs 803, and you can carry 497 more"),
+            (20.4, 19.6, "it weighs 20.4, and you can carry 19.6 more"),
+            (3.0, 2.99, "it weighs 3, and you can carry 2.99 more"),
+        ] {
+            let heavy = hint_text(Blocked::TooHeavy { weight, room }, "axe");
+            assert_eq!(heavy, format!("Too heavy to pick up: {says}"));
+        }
     }
 
     /// A hit that did nothing says what the block needs, for a while, or

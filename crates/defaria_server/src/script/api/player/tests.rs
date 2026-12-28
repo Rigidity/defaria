@@ -190,6 +190,16 @@ function on_use(block, player)
 end
 "#;
 
+/// What a player with crates can part with.
+const TRADER: &str = r#"
+function on_use(block, player)
+    storage.hand = if player.item then player.item.count else -1
+    storage.count = player:count("fixture:crate")
+    storage.took = player:take("fixture:crate", 1)
+    storage.again = player:take("fixture:crate", 1)
+end
+"#;
+
 fn mods() -> Vec<defaria_core::content::load::ModFiles> {
     let block = r#"{ model: "fixture:cube", textures: { all: "fixture:lamp" }, script: "SCRIPT" }"#;
     test_mods(&[
@@ -225,6 +235,8 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ),
         ("scripts/journal.luau", JOURNAL),
         ("scripts/greedy.luau", GREEDY),
+        ("blocks/trader.json5", &block.replace("SCRIPT", "trader")),
+        ("scripts/trader.luau", TRADER),
         ("blocks/stoker.json5", &block.replace("SCRIPT", "stoker")),
         ("scripts/stoker.luau", STOKER),
         (
@@ -860,4 +872,33 @@ fn scripts_heat_the_tool_in_hand() {
     use_block(&mut app, "test:stoker");
     assert_eq!(told(&mut app), [false]);
     assert!(heat(&app).venting > 0.0);
+}
+
+/// A crate with things in it isn't counted, taken, or what's in a hand that
+/// only means its kind.
+#[test]
+fn scripts_dont_count_or_take_what_has_something_in_it() {
+    let (mut app, ada, _client) = app();
+    let stick = content().default_item("fixture:stick").unwrap();
+    let full = defaria_core::testing::crate_of(content(), &[ItemStack::new(stick, 3)]);
+    let mut inventory = Inventory::new();
+    inventory.add(content(), full.clone());
+    let mut hotbar = Hotbar::default();
+    hotbar.0[0] = Some(full.item);
+    (app.world_mut().entity_mut(ada)).insert((inventory, hotbar, ActiveSlot(0)));
+    use_block(&mut app, "test:trader");
+    assert_eq!(stored(&app, "hand"), Plain::Int(-1));
+    assert_eq!(stored(&app, "count"), Plain::Int(0));
+    assert_eq!(stored(&app, "took"), Plain::Bool(false));
+
+    let mut inventory = app.world_mut().get_mut::<Inventory>(ada).unwrap();
+    inventory.add(content(), ItemStack::one(full.item));
+    set(&mut app, AT, BlockState::AIR);
+    use_block(&mut app, "test:trader");
+    assert_eq!(stored(&app, "hand"), Plain::Int(1));
+    assert_eq!(stored(&app, "count"), Plain::Int(1));
+    assert_eq!(stored(&app, "took"), Plain::Bool(true));
+    assert_eq!(stored(&app, "again"), Plain::Bool(false));
+    let inventory = app.world().get::<Inventory>(ada).unwrap();
+    assert_eq!(inventory.entries(), [full]);
 }
