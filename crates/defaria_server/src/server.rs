@@ -36,7 +36,7 @@ use defaria_core::{
     light::ChunkLight,
     machine::{
         Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks,
-        exchange::{into_machine_from, out_of_machine},
+        exchange::{can_put, into_machine_from, out_of_machine},
         has_screen,
     },
     mining::{HitBlocked, Mining},
@@ -505,6 +505,43 @@ fn apply_transfers(
                             kind,
                             *count,
                             *first,
+                        );
+                    }
+                }
+                Transfer::WithinMachine {
+                    pos,
+                    group,
+                    index: slot,
+                    stack,
+                    to,
+                } => {
+                    if connection
+                        .machine
+                        .as_ref()
+                        .is_none_or(|(open, _)| open != pos)
+                    {
+                        continue;
+                    }
+                    let Some(machine) = voxels.get(*pos).and_then(|state| content.machine(state))
+                    else {
+                        continue;
+                    };
+                    let Some(mut slots) = index.get(*pos).and_then(|e| machines.get_mut(e).ok())
+                    else {
+                        continue;
+                    };
+                    if can_put(machine, *to)
+                        && let Some(Some(there)) =
+                            slots.0.get(*group).and_then(|g| g.slots.get(*slot))
+                        && there.same_kind(stack)
+                    {
+                        slots.move_between(
+                            &content,
+                            Some(machine),
+                            *group,
+                            *slot,
+                            *to,
+                            stack.count,
                         );
                     }
                 }

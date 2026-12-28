@@ -165,6 +165,14 @@ pub enum Transfer {
         count: u32,
         first: Option<usize>,
     },
+    /// Drag within the open machine, only to the specified group.
+    WithinMachine {
+        pos: IVec3,
+        group: usize,
+        index: usize,
+        stack: ItemStack,
+        to: usize,
+    },
     /// Take up to `stack.count` if the slot still holds that kind.
     /// Bind the shortcut only if something reached the pack.
     OutOfMachine {

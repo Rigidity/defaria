@@ -652,36 +652,11 @@ impl Call<'_, '_, '_> {
                 let Some(index) = slot_index(&slots.0[a], index)? else {
                     return lua.pack(0);
                 };
-                if a == b {
-                    return lua.pack(0);
-                }
-                let Some(there) = slots.0[a].slots[index].clone() else {
-                    return lua.pack(0);
-                };
-                // A recipe's input slots take only what its recipes use,
-                // as from a tube or the player's hand.
-                let takes = self
+                let machine = self
                     .voxels
                     .get(pos)
-                    .and_then(|state| content.machine(state))
-                    .is_none_or(|machine| content.slot_group_takes(machine, b, there.item));
-                if !takes {
-                    return lua.pack(0);
-                }
-                let room = slots.0[b].room_for(content, &there);
-                let count = want.min(there.count).min(room);
-                if count == 0 {
-                    return lua.pack(0);
-                }
-                let taken = slots.0[a]
-                    .take(index, count)
-                    .expect("the slot holds what it's taken from");
-                let back = slots.0[b].insert(content, taken);
-                debug_assert!(back.is_none(), "it had room");
-                if let Some(back) = back {
-                    slots.0[a].put_back(index, back);
-                }
-                lua.pack(count)?
+                    .and_then(|state| content.machine(state));
+                lua.pack(slots.move_between(content, machine, a, index, b, want))?
             }
             _ => unreachable!("not a machine op"),
         })

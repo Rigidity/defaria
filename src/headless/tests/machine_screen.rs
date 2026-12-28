@@ -1126,6 +1126,65 @@ fn a_shortcut_moves_items_collected_with_the_screen_open() {
     assert_eq!(hotbar(&mut app), bar);
 }
 
+/// Moving fuel within a forge never needs room in the pack. A drag onto
+/// the wrong group must not spill over into another group that takes it.
+#[test]
+fn drag_output_directly_to_fuel() {
+    use super::inventory_screen::drag;
+    use defaria_core::player::Player;
+    let mut app = game();
+    run_more(
+        &mut app,
+        "fill 64 70 89 64 70 89 forge\nwait 3\nput 64 70 89 output 5 log\nwait 2",
+    );
+    let world = crate::headless::server(&mut app);
+    *world
+        .query_filtered::<&mut Inventory, With<Player>>()
+        .single_mut(world)
+        .unwrap() = Inventory::new().with_max_weight(0.0);
+    open(&mut app);
+    let content = app.world().resource::<Content>();
+    let machine = content
+        .machine(content.default_state("fixture:forge").unwrap())
+        .unwrap();
+    let [input, fuel, output] =
+        ["input", "fuel", "output"].map(|name| machine.slot_group(name).unwrap());
+    // Stale source, stale screen, and out-of-range indices.
+    use defaria_client::net::ToServer;
+    use defaria_core::net::{ClientMessage, Transfer};
+    let log = content.default_item("fixture:log").unwrap();
+    for (pos, group, index, item, to) in [
+        (FURNACE, output, 0, stone(&app), fuel),
+        (FURNACE + IVec3::Y, output, 0, log, fuel),
+        (FURNACE, output, 99, log, fuel),
+        (FURNACE, 99, 0, log, fuel),
+        (FURNACE, output, 0, log, 99),
+    ] {
+        app.world_mut()
+            .write_message(ToServer(ClientMessage::Transfer(Transfer::WithinMachine {
+                pos,
+                group,
+                index,
+                stack: ItemStack::one(item),
+                to,
+            })));
+    }
+    run_more(&mut app, "wait 3");
+    let [into, burn, out] = [input, fuel, output].map(|group| slot_at(&mut app, group, 0));
+    for (button, from, to, expected) in [
+        ("MouseLeft", out, into, [0, 0, 5]),
+        ("MouseRight", out, burn, [0, 3, 2]),
+        ("MouseLeft", burn, out, [0, 3, 2]),
+        ("MouseLeft", out, burn, [0, 5, 0]),
+    ] {
+        run_more(&mut app, &drag(button, from, to));
+        let world = crate::headless::server_world(&app);
+        let entity = world.resource::<BlockEntities>().get(FURNACE).unwrap();
+        let slots = world.get::<Slots>(entity).unwrap();
+        assert_eq!([input, fuel, output].map(|g| slots.0[g].total()), expected);
+    }
+}
+
 /// The same transfer routes in both modes. Keep input and fuel separate
 /// so that starting a recipe can't consume any of the stacks we count.
 #[test]

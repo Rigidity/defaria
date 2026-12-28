@@ -9,6 +9,49 @@ use crate::{
     inventory::{Inventory, ItemStack},
 };
 
+/// Players may put items in any group except an output-only group.
+pub fn can_put(machine: &Machine, group: usize) -> bool {
+    group < machine.slots.len()
+        && !machine.recipes.as_ref().is_some_and(|recipes| {
+            recipes.output_slots.contains(&group) && !recipes.input_slots.contains(&group)
+        })
+}
+
+impl Slots {
+    /// Move the actual stack between groups, with no intermediate inventory
+    /// or fallback destination. Scripts can write outputs, players must
+    /// additionally check [`can_put`].
+    pub fn move_between(
+        &mut self,
+        content: &Content,
+        machine: Option<&Machine>,
+        from: usize,
+        index: usize,
+        to: usize,
+        count: u32,
+    ) -> u32 {
+        let Some(Some(there)) = self.0.get(from).and_then(|g| g.slots.get(index)) else {
+            return 0;
+        };
+        let Some(target) = self.0.get(to) else {
+            return 0;
+        };
+        if from == to || machine.is_some_and(|m| !content.slot_group_takes(m, to, there.item)) {
+            return 0;
+        }
+        let count = count.min(there.count).min(target.room_for(content, there));
+        let Some(taken) = self.0[from].take(index, count) else {
+            return 0;
+        };
+        if let Some(back) = self.0[to].insert(content, taken) {
+            let moved = count - back.count;
+            self.0[from].put_back(index, back);
+            return moved;
+        }
+        count
+    }
+}
+
 /// The slot groups a player's items go into: a recipe machine's input
 /// groups, then the one it burns fuel from, or every group of any other
 /// machine. Indices into [`Slots`].
@@ -34,12 +77,7 @@ pub fn input_groups(machine: &Machine) -> Vec<usize> {
 /// hand.
 pub fn input_groups_from(machine: &Machine, first: Option<usize>) -> Vec<usize> {
     let mut groups = input_groups(machine);
-    let output = |group: usize| {
-        machine.recipes.as_ref().is_some_and(|recipes| {
-            recipes.output_slots.contains(&group) && !recipes.input_slots.contains(&group)
-        })
-    };
-    if let Some(first) = first.filter(|&group| group < machine.slots.len() && !output(group)) {
+    if let Some(first) = first.filter(|&group| can_put(machine, group)) {
         groups.retain(|&group| group != first);
         groups.insert(0, first);
     }
@@ -386,6 +424,34 @@ mod tests {
             (held(work), held(catalyst), held(done)),
             (Some(20), Some(3), None)
         );
+    }
+
+    #[test]
+    fn a_dual_use_item_moves_both_ways_only_as_far_as_it_fits() {
+        let content = test_content(&[(
+            "recipes/wood.json5",
+            r#"{ tags: "smelting", inputs: [{ item: "fixture:log" }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+        )]);
+        let state = content.default_state("fixture:forge").unwrap();
+        let machine = content.machine(state).unwrap();
+        let mut slots = Slots::new(state, &content).unwrap();
+        let [input, fuel, output] =
+            ["input", "fuel", "output"].map(|name| machine.slot_group(name).unwrap());
+        let log = content.default_item("fixture:log").unwrap();
+        slots.0[input].slots[0] = Some(ItemStack::new(log, 4));
+        let cap = slots.0[fuel].slot_size(&content, &ItemStack::one(log));
+        slots.0[fuel].slots[0] = Some(ItemStack::new(log, cap - 1));
+        let mut move_items =
+            |from, index, to, n| slots.move_between(&content, Some(machine), from, index, to, n);
+        assert_eq!(move_items(input, 0, fuel, 4), 1);
+        assert_eq!(move_items(input, 0, fuel, 4), 0);
+        assert_eq!(move_items(fuel, 0, input, 2), 2);
+        assert_eq!(move_items(input, 0, input, 2), 0);
+        assert_eq!(move_items(input, 9, fuel, 2), 0);
+        assert_eq!(move_items(input, 0, 99, 2), 0);
+        assert_eq!(slots.0[input].total(), 5);
+        assert_eq!(slots.0[fuel].total(), u64::from(cap - 2));
+        assert!(!can_put(machine, output));
     }
 
     /// A player near their weight limit takes only what they can carry,
