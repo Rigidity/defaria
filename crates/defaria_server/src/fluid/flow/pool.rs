@@ -37,7 +37,7 @@ use bevy::prelude::*;
 use defaria_core::content::{BlockState, FULL_FLUID, Fluid};
 
 use super::stack::{Plan, bottom_of, partial, room_of};
-use super::{Cell, CellView, SIDES};
+use super::{Cell, CellView, SIDES, layers};
 
 const UNIT: i64 = FULL_FLUID as i64;
 
@@ -66,6 +66,9 @@ pub struct Limits {
     pub reach: usize,
     pub most_a_step: usize,
     pub small: usize,
+    /// How many cells of two fluids settling in layers are looked through
+    /// at once: [`layers::REGION`].
+    pub region: usize,
 }
 
 impl Default for Limits {
@@ -74,6 +77,7 @@ impl Default for Limits {
             reach: REACH,
             most_a_step: MOST_A_STEP,
             small: SMALL,
+            region: layers::REGION,
         }
     }
 }
@@ -108,6 +112,8 @@ struct Column {
     /// lake it fell from), not to one on the same bed (a lake's edge by a
     /// channel).
     heap: bool,
+    /// Whether a denser fluid is afloat on it (see [`layers`]).
+    laden: bool,
 }
 
 /// A body (or the region of one levelled at a time) found from a stack.
@@ -127,6 +133,9 @@ struct Found {
     /// The columns of the body just past it (in its frontier, or taken
     /// already this step), each with the index of the column it joins.
     past: Vec<(usize, Column)>,
+    /// Its cells beside another fluid that it settles in layers with, and
+    /// those of a denser one afloat on it (see [`layers`]).
+    touching: Vec<IVec3>,
 }
 
 impl Column {
@@ -162,6 +171,9 @@ fn column(cells: &impl CellView, kind: BlockState, plan: &mut Plan, pos: IVec3) 
     // Its ceiling: up through open cells that take the fluid whole (not
     // through more fluid, which is falling, and would be written over).
     let mut ceiling = stack.top + 1;
+    let over = cells.cell(stack.floor.with_y(ceiling));
+    let laden = matches!(over, Some(Cell::Fluid(other, ..)) if other != kind
+        && layers::afloat(cells, other, over, cells.cell(top)));
     while ceiling < stack.top + 1 + MOST_ROOM {
         let cell = cells.cell(stack.floor.with_y(ceiling));
         if !matches!(cell, Some(Cell::Open(_))) || partial(cell) {
@@ -178,6 +190,7 @@ fn column(cells: &impl CellView, kind: BlockState, plan: &mut Plan, pos: IVec3) 
         drop,
         open_bottom,
         heap: false,
+        laden,
     })
 }
 
@@ -211,6 +224,7 @@ impl Search {
                 frontier: Vec::new(),
                 bordered: false,
                 past: Vec::new(),
+                touching: Vec::new(),
             },
             index: HashMap::from([(first.floor, 0)]),
             queue: VecDeque::from([first]),
@@ -245,6 +259,9 @@ impl Search {
                 floor, top, head, ..
             } = here_column;
             let here = index[&floor];
+            if here_column.laden {
+                found.touching.push(floor.with_y(top + 1));
+            }
             for side in SIDES {
                 // The fluid beside this column under its surface, each stack of
                 // it standing above where they meet, a stack at a time.
@@ -258,6 +275,12 @@ impl Search {
                         continue;
                     };
                     if k != kind {
+                        if room == FULL_FLUID
+                            && here_room == FULL_FLUID
+                            && layers::layer(cells, kind, k)
+                        {
+                            found.touching.push(floor.with_y(y));
+                        }
                         y += 1;
                         continue;
                     }
@@ -862,6 +885,9 @@ pub struct Levelled {
     /// A stack of each body that moved, to step again: it finds the body,
     /// so it levels on though its inside wasn't woken.
     pub wake: Vec<IVec3>,
+    /// Where the bodies looked at touch a fluid they settle in layers with
+    /// (see [`layers`]), whether or not they moved.
+    pub touching: Vec<IVec3>,
 }
 
 /// Levels each body of `kind` one of `starts` (cells of its stacks) is part
@@ -924,6 +950,7 @@ pub struct LevelJob {
     levelled: Vec<(IVec3, Vec<Moved>)>,
     wake: Vec<IVec3>,
     waiting: Vec<IVec3>,
+    touching: Vec<IVec3>,
     levelled_cells: usize,
     /// The body being looked for: its start, whether the step's limit was
     /// spent, and the search.
@@ -956,6 +983,7 @@ impl LevelJob {
             levelled: Vec::new(),
             wake: Vec::new(),
             waiting: Vec::new(),
+            touching: Vec::new(),
             levelled_cells: 0,
             search: None,
             paused: false,
@@ -994,6 +1022,7 @@ impl LevelJob {
                     self.paused = true;
                     return None;
                 }
+                self.touching.append(&mut search.found.touching);
                 match search.found() {
                     Some(found) => self.level(cells, fluid, steps, calm, start, spent, found),
                     None => {
@@ -1251,6 +1280,7 @@ impl LevelJob {
         let mut done = Levelled {
             waiting: std::mem::take(&mut self.waiting),
             wake: std::mem::take(&mut self.wake),
+            touching: std::mem::take(&mut self.touching),
             ..default()
         };
         // (Stacks as they are now, if it stopped for a later tick.)
@@ -1361,6 +1391,7 @@ mod tests {
             drop: false,
             open_bottom: false,
             heap: false,
+            laden: false,
         }
     }
 

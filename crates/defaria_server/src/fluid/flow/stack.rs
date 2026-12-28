@@ -2,8 +2,8 @@
 //! module docs of [`super`]).
 //!
 //! A **stack** is a run of one fluid up a column, resting at its bottom
-//! (its floor, on a closed cell, another fluid, a block with partial
-//! room, or the edge of the loaded world) and full through every cell but
+//! (its floor, on a closed cell, another fluid it doesn't sink through, a
+//! block with partial room, or the edge of the loaded world) and full through every cell but
 //! its top: one surface, one height. A **link** is an opening between two
 //! neighbouring columns: a run of cells open to the fluid in both, from
 //! its bottom up to [`MAX_DEPTH`] cells. Which cells an opening is made of
@@ -16,7 +16,7 @@ use bevy::prelude::*;
 
 use defaria_core::content::{BlockState, FULL_FLUID, Fluid};
 
-use super::{Cell, CellView, SIDES, level, room, spent_on};
+use super::{Cell, CellView, SIDES, layers::afloat, level, room, spent_on};
 
 const UNIT: i64 = FULL_FLUID as i64;
 
@@ -117,6 +117,9 @@ pub struct Plan {
     /// Whether the body each stack (by its floor) is part of would level
     /// (see [`super::pool::would_level`]).
     pub(super) levels: HashMap<IVec3, bool>,
+    /// Whether anything would sink or spread among the two fluids that
+    /// touch at each cell looked at (see [`super::layers::would_settle`]).
+    pub(super) layers: HashMap<(BlockState, BlockState, IVec3), bool>,
     /// The world's sea, for working out whether a body would level.
     pub sea: Option<super::pool::SeaLevel>,
     /// How far bodies are levelled at once.
@@ -132,8 +135,9 @@ struct Side {
     stack: Option<usize>,
     /// Its surface, in units, or the opening's bottom if it has none.
     head: i64,
-    /// It has no stack, and room below the opening's bottom: what reaches
-    /// it falls away, so however thin, it runs over.
+    /// It has no stack, and room below the opening's bottom, or a lighter
+    /// fluid it sinks through: what reaches it falls away, so however thin,
+    /// it runs over.
     edge: bool,
 }
 
@@ -159,15 +163,16 @@ fn opening(cells: &impl CellView, kind: BlockState, key: LinkKey) -> (i64, i64) 
 }
 
 /// Whether the cell at `pos` is beside a drop: a side it could run off,
-/// open to `kind` over open space. A film on a step reaches the step's
+/// open to `kind` over open space or a fluid it sinks through. A film on a step reaches the step's
 /// edge this way, and runs off it, rather than stopping a cell short; a
 /// slab over air isn't one, since a film can't climb onto its floor.
 fn by_a_drop(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
     SIDES.iter().any(|&side| {
         let beside = cells.cell(pos + side);
+        let below = cells.cell(pos + side - IVec3::Y);
         passable(kind, beside)
             && !partial(beside)
-            && matches!(cells.cell(pos + side - IVec3::Y), Some(Cell::Open(_)))
+            && (matches!(below, Some(Cell::Open(_))) || afloat(cells, kind, beside, below))
     })
 }
 
@@ -194,6 +199,10 @@ impl<C: CellView> CellView for Counted<'_, C> {
 
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<super::Reaction> {
         self.cells.reaction(a, b)
+    }
+
+    fn sinks(&self, a: BlockState, b: BlockState) -> bool {
+        self.cells.sinks(a, b)
     }
 }
 
@@ -226,10 +235,14 @@ pub(super) fn partial(cell: Option<Cell>) -> bool {
     room_of(cell) < FULL_FLUID
 }
 
-/// Whether the cell at `pos` holds `kind` resting on what's below it.
+/// Whether the cell at `pos` holds `kind` resting on what's below it: not
+/// on a fluid it sinks through, however little of it waits there to (see
+/// [`super::layers`]).
 pub fn resting(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
-    matches!(cells.cell(pos), Some(Cell::Fluid(k, ..)) if k == kind)
-        && room(kind, cells.cell(pos - IVec3::Y)).is_none()
+    let (here, below) = (cells.cell(pos), cells.cell(pos - IVec3::Y));
+    matches!(here, Some(Cell::Fluid(k, ..)) if k == kind)
+        && room(kind, below).is_none()
+        && !afloat(cells, kind, here, below)
 }
 
 /// The top of the stack of `kind` whose floor is at `floor`, if there's
@@ -293,7 +306,18 @@ impl Plan {
                 break;
             }
             match cells.cell(floor - IVec3::Y) {
-                Some(Cell::Fluid(k, amount, room)) if k == kind && amount == room => {
+                // (But not into one afloat: what's on that spreads over
+                // the fluid it's sinking through, rather than piling up.)
+                Some(Cell::Fluid(k, amount, room))
+                    if k == kind
+                        && amount == room
+                        && !afloat(
+                            cells,
+                            kind,
+                            cells.cell(floor - IVec3::Y),
+                            cells.cell(floor - IVec3::Y * 2),
+                        ) =>
+                {
                     floor -= IVec3::Y;
                 }
                 _ => break,
@@ -423,11 +447,15 @@ impl Plan {
     /// The side of a link whose opening's bottom cell is `bottom`.
     fn side(&mut self, cells: &impl CellView, kind: BlockState, bottom: IVec3, low: i64) -> Side {
         let stack = self.stack(cells, kind, bottom);
+        let falls = || {
+            let below = cells.cell(bottom - IVec3::Y);
+            room(kind, below).is_some() || afloat(cells, kind, cells.cell(bottom), below)
+        };
         Side {
             bottom,
             stack,
             head: stack.map_or(low, |stack| self.stacks[stack].surface),
-            edge: stack.is_none() && room(kind, cells.cell(bottom - IVec3::Y)).is_some(),
+            edge: stack.is_none() && falls(),
         }
     }
 

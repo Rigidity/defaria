@@ -1,0 +1,132 @@
+# Fluids that don't react settle in layers by their `density` (#158). Three
+# pits, seen through a glass front: oil poured on water spreads over it;
+# water poured on oil sinks through it and spreads over the floor; and a
+# trickle of water gathers on oil until there's a block of it, then sinks.
+# `fluids` on each pit's box shows none made or lost.
+# Run: cargo headless scenarios/fluids-float.txt --radius 4
+mods test-mods                                            # the engine's test content
+camera 56.5 51 41 0 -22
+settle
+time set noon
+hotbar 1 none
+# Clear sky, and three pits 7 by 7 and 5 deep in stone behind glass.
+fill 40 38 18 74 70 44 air
+fill 44 43 20 70 48 29 stone
+fill 45 44 22 51 48 28 air
+fill 54 44 22 60 48 28 air
+fill 63 44 22 69 48 28 air
+fill 45 44 29 51 48 29 glass
+fill 54 44 29 60 48 29 glass
+fill 63 44 29 69 48 29 glass
+fill 45 44 22 51 46 28 water
+fill 54 44 22 60 46 28 oil
+fill 63 44 22 69 46 28 oil
+wait 60
+fluids 45 44 22 51 60 28
+fluids 54 44 22 60 60 28
+fluids 63 44 22 69 60 28
+screenshot target/scenarios/fluids-float/0-before.png
+wait 1
+
+# Twelve blocks of each poured in one place, a column at a time.
+pour 48 50 25 oil 1
+pour 57 50 25 water 1
+pour 48 51 25 oil 1
+pour 57 51 25 water 1
+pour 48 52 25 oil 1
+pour 57 52 25 water 1
+pour 48 53 25 oil 1
+pour 57 53 25 water 1
+pour 48 54 25 oil 1
+pour 57 54 25 water 1
+pour 48 55 25 oil 1
+pour 57 55 25 water 1
+wait 30
+screenshot target/scenarios/fluids-float/1-sinking.png
+wait 90
+pour 48 50 25 oil 1
+pour 57 50 25 water 1
+pour 48 51 25 oil 1
+pour 57 51 25 water 1
+pour 48 52 25 oil 1
+pour 57 52 25 water 1
+pour 48 53 25 oil 1
+pour 57 53 25 water 1
+pour 48 54 25 oil 1
+pour 57 54 25 water 1
+pour 48 55 25 oil 1
+pour 57 55 25 water 1
+# A trickle, a tenth of a block at a time: six tenths float in one place.
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+wait 60
+screenshot target/scenarios/fluids-float/2-waiting.png
+wait 1
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+pour 66 52 25 water 0.1
+wait 12
+wait 600
+fluids 45 44 22 51 60 28
+fluids 54 44 22 60 60 28
+fluids 63 44 22 69 60 28
+screenshot target/scenarios/fluids-float/3-after.png
+wait 1
+# Down in front of the glass.
+camera 57.5 46.5 36 0 -8
+wait 30
+screenshot target/scenarios/fluids-float/4-floor.png

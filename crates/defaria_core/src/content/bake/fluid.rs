@@ -94,6 +94,11 @@ pub(super) fn bake_fluid(
             "fluid `temperature` is {temperature}; it must be at least 0 (kelvin)"
         ));
     }
+    if let Some(density) = def.density
+        && !(density.is_finite() && density > 0.0)
+    {
+        return Err(format!("fluid `density` is {density}; it must be above 0"));
+    }
     let ripple = units("ripple", def.ripple)?;
     if ripple < MIN_RIPPLE {
         return Err(format!(
@@ -115,6 +120,7 @@ pub(super) fn bake_fluid(
         view_distance: def.view.distance,
         evaporation: def.evaporation,
         temperature: def.temperature,
+        density: def.density,
         sound: (def.sound.as_ref())
             .map(|sound| sound_ref("fluid.sound", sound, namespace, content))
             .transpose()?,
@@ -148,6 +154,32 @@ mod tests {
         );
         assert_eq!(fluid.view_color, Srgba::hex("#102030").unwrap().into());
         assert_eq!(fluid.evaporation, 0.0, "it doesn't, unless it says so");
+    }
+
+    /// `density` is above 0, and none unless it's given.
+    #[test]
+    fn density_is_above_none() {
+        let pool = |density: &str| {
+            content(&[(
+                "blocks/pool.json5",
+                &format!(
+                    r##"{{ textures: {{ all: "a" }}, fluid: {{
+                        rate: 4, speed: 10, fall: 1, film: 0.25, ripple: 0.05, move_speed: 0.3,
+                        view: {{ color: "#102030", distance: 3 }}, {density}
+                    }} }}"##
+                ),
+            )])
+        };
+        for (given, baked) in [("", None), ("density: 850", Some(850.0))] {
+            let content = pool(given);
+            assert!(content.errors.is_empty(), "{}", errors(&content));
+            let state = content.state(content.default_state("test:pool").unwrap());
+            assert_eq!(state.fluid.as_ref().unwrap().density, baked);
+        }
+        for bad in ["density: 0", "density: -1", "density: Infinity"] {
+            let error = errors(&pool(bad));
+            assert!(error.contains("`density`"), "{bad}: {error}");
+        }
     }
 
     /// `evaporation` is a rate from 0 to 1 block a second.

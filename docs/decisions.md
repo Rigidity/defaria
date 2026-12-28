@@ -3142,14 +3142,13 @@ that runs off a ledge into water lands in slivers too thin for stone, so a
 lava fall into a lake boils away (using a quarter of its amount of water)
 for as long as it pours, and never builds stone up. A lava voxel next to
 two water voxels reacts with only one of them. Lava in a slab's room
-turns the slab itself to stone. Fluids that don't react can't float on each other (#158), and the
+turns the slab itself to stone. The
 water used up vanishes with nothing to show for it (#159, steam). A
 reaction always makes the same block, whatever the amounts, and can't
 make fluid (obsidian from still lava, cobble from flowing, steam as a
 gas).
 
-**What should replace it.** Density, so lighter fluids spread over
-heavier ones (#158), and a cosmetic steam effect named in the
+**What should replace it.** A cosmetic steam effect named in the
 reaction (#159). If mods need it, let a reaction pick its block by how
 much of each fluid there was, or make a fluid.
 
@@ -6398,3 +6397,52 @@ chunks cost too much.
 The server still sends plain text for death and respawn notices, including a
 skipped bed or a move to a refuge. Move these together to message keys and
 mod-defined strings when chat supports localized notices.
+
+## Denser fluids sink through lighter ones a voxel at a time (2026-12-27)
+
+**Context.** Two fluids that don't react stopped where they touched, as at
+a wall: water poured on oil sat on top of it (#158). A first version (#399)
+went by blocks' `weight` and only traded a voxel with the one under it.
+Weights have since become what carrying costs, the same for oil as for
+water. And water that sank in one place piled up there, lifting oil on top
+of itself, or was left stuck inside it.
+
+**Decision.** A fluid says how dense it is (`density`, in its block's
+`fluid`), and of two that both do, and don't react, the denser sinks
+(`Content::sinks`). Left out, nothing changes for a fluid: the base game's
+lava has none. `flow::layers` moves them:
+
+- Denser fluid over a lighter one is afloat: not at rest, so it's in no
+  stack or body, and doesn't spread. It goes down a voxel a step. What it
+  pushes away goes beside first, and only the rest up into the voxel it
+  left, never more than there is of itself. So a stream shoves a pool's
+  surface aside instead of pumping it up the stream.
+- Less than a block can't push a block away. Those afloat near each other
+  gather into one voxel, or into one lower down with room, until there's a
+  block of it.
+- At rest beside or under the lighter fluid, a full voxel of the denser one
+  trades places with the nearest voxel of it lower down, found through the
+  voxels of both that touch, sideways and down. So it covers the floor of a
+  pool a layer at a time.
+
+Each only ever lowers the denser fluid (or puts more of it in one place),
+so they end. They're made at the end of a step of the slower of the two,
+whole, in the world, as reactions are: water sinks through oil at oil's
+pace, and oil's long steps aren't dropped for what changed under them.
+Bodies of either fluid note where they touch the other as they're levelled,
+so a change anywhere in one looks again, and fluid that touches no other
+costs nothing more.
+
+**What's wrong with it.** A voxel still holds one fluid. So less than a
+block of water is left floating on a pool of oil, and where water under oil
+doesn't fill its voxel, there's a gap over it. Trading voxels is by whole
+blocks, so the top of the water under oil is flat only to a block. At most
+4,096 voxels are looked through at once, so a wider pool settles a part at
+a time and may be left a block uneven. Fluids don't trade places in what
+room slabs leave.
+
+**What should replace it.** Voxels that hold a share of two fluids, one on
+the other, if it matters in play.
+
+**When to revisit.** If players see the gaps or what's left floating, or a
+mod wants fluids that mix.

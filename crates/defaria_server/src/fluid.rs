@@ -241,6 +241,10 @@ impl CellView for WorldCells<'_, '_> {
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<flow::Reaction> {
         reaction_of(&self.content, a, b)
     }
+
+    fn sinks(&self, a: BlockState, b: BlockState) -> bool {
+        self.content.sinks(a, b)
+    }
 }
 
 impl CellView for FluidReader<'_, '_, '_> {
@@ -252,6 +256,10 @@ impl CellView for FluidReader<'_, '_, '_> {
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<flow::Reaction> {
         reaction_of(self.content, a, b)
     }
+
+    fn sinks(&self, a: BlockState, b: BlockState) -> bool {
+        self.content.sinks(a, b)
+    }
 }
 
 impl CellView for FluidView<'_, '_> {
@@ -262,6 +270,10 @@ impl CellView for FluidView<'_, '_> {
 
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<flow::Reaction> {
         reaction_of(&self.content, a, b)
+    }
+
+    fn sinks(&self, a: BlockState, b: BlockState) -> bool {
+        self.content.sinks(a, b)
     }
 }
 
@@ -800,6 +812,10 @@ impl CellView for NearChunks<'_, '_, '_> {
 
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<flow::Reaction> {
         reaction_of(&self.view.content, a, b)
+    }
+
+    fn sinks(&self, a: BlockState, b: BlockState) -> bool {
+        self.view.content.sinks(a, b)
     }
 }
 

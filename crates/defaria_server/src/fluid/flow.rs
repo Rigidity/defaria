@@ -71,7 +71,9 @@
 //! stack of its own.
 //!
 //! Different fluids that touch don't flow into each other: they stop, like
-//! fluid against a wall. Where a step finds two that react (a
+//! fluid against a wall. But if one is denser, by the `density` both must
+//! say, it sinks through the other and spreads out under it, once the
+//! step's moves are made ([`layers`]). Where a step finds two that react (a
 //! [`Reaction`], from the mod's `reactions/`), they react once the step's
 //! moves are made, in [`meet`]: one fluid's cell is used up whole, turning
 //! into a block if it held enough and cooling away if not, and some of the
@@ -81,6 +83,7 @@
 
 #[cfg(test)]
 mod fuzz;
+pub mod layers;
 pub mod pool;
 pub mod stack;
 
@@ -130,6 +133,10 @@ pub trait CellView {
     /// What happens where fluid `a` touches fluid `b`, another fluid;
     /// `None` if they don't react, and just stop where they meet.
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<Reaction>;
+
+    /// Whether fluid `a` sinks through fluid `b`: it's denser, and they
+    /// don't react (see [`layers`]).
+    fn sinks(&self, a: BlockState, b: BlockState) -> bool;
 }
 
 /// A grid of cells that fluid flows through.
@@ -611,6 +618,11 @@ pub fn might_move(cells: &impl CellView, fluid: &Fluid, pos: IVec3, plan: &mut P
     if reacts {
         return true;
     }
+    if !meetings.is_empty()
+        && layers::would_settle(cells, pos, plan.limits.region, &mut plan.layers)
+    {
+        return true;
+    }
     // Only a stack's top, or a cell with room beside it, can be where an
     // opening's surfaces differ: a full cell under more of its fluid,
     // between others like it, is in the middle of a body.
@@ -692,6 +704,10 @@ struct Queue {
     /// Stacks of bodies to level in the next step, though none of their
     /// cells is active (see `pool::Levelled::wake`).
     bodies: HashSet<IVec3>,
+    /// Where this fluid touches a quicker one it settles in layers with
+    /// (cells of either), to look for what sinks at the end of its next
+    /// step (see [`layers`]).
+    touching: HashSet<IVec3>,
     /// The step under way, if one is.
     step: Option<Step>,
     /// Seconds toward the next step.
@@ -791,6 +807,10 @@ impl<C: CellView> CellView for Layer<'_, C> {
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<Reaction> {
         self.world.reaction(a, b)
     }
+
+    fn sinks(&self, a: BlockState, b: BlockState) -> bool {
+        self.world.sinks(a, b)
+    }
 }
 
 /// Moves fluid as `transfer` says, in `changes` over `world`: as much as
@@ -873,6 +893,7 @@ impl Simulation {
             .map(|queue| {
                 queue.next.len()
                     + queue.bodies.len()
+                    + queue.touching.len()
                     + queue
                         .step
                         .as_ref()
@@ -898,6 +919,17 @@ impl Simulation {
         // What seas gave and took in (and each step's reactions, briefly).
         let mut steps = TickReport::default();
         let (sea, limits) = (self.sea, self.limits);
+        // Where fluids that settle in layers touch, by which of the two's
+        // steps they do it in: the slower's (see [`layers`]).
+        let mut touching: Vec<(BlockState, IVec3)> = Vec::new();
+        let slower = |a: BlockState, b: BlockState| {
+            let rate = |kind| fluid(kind).map_or(f32::INFINITY, |fluid| fluid.rate);
+            match rate(a).total_cmp(&rate(b)) {
+                std::cmp::Ordering::Less => a,
+                std::cmp::Ordering::Greater => b,
+                std::cmp::Ordering::Equal => a.min(b),
+            }
+        };
         // Columns levelling may look at this tick: a big body's search is
         // spread over ticks rather than landing on one.
         let level_budget = budget.saturating_mul(LEVEL_PER_VISIT);
@@ -921,8 +953,10 @@ impl Simulation {
             queue.since += seconds;
             while stepped < budget {
                 if queue.step.is_none() {
-                    if queue.clock < interval || (queue.next.is_empty() && queue.bodies.is_empty())
-                    {
+                    let idle = queue.next.is_empty()
+                        && queue.bodies.is_empty()
+                        && queue.touching.is_empty();
+                    if queue.clock < interval || idle {
                         break;
                     }
                     // (The areas a carried levelling is looking through
@@ -990,6 +1024,7 @@ impl Simulation {
                     queue.since = 0.0;
                     let step = queue.step.take().expect("started");
                     queue.note_cost(&step);
+                    note_touching(&*cells, &step.meetings, &levelled, slower, &mut touching);
                     finish_step(
                         cells,
                         step,
@@ -998,6 +1033,13 @@ impl Simulation {
                         &mut queue.bodies,
                         &mut changed,
                         &mut steps,
+                    );
+                    layers::settle(
+                        cells,
+                        &mut queue.touching,
+                        |a, b| slower(a, b) == kind,
+                        limits.region,
+                        &mut changed,
                     );
                     queue.rounds = queue.rounds.wrapping_add(1);
                     reacted += steps.reacted;
@@ -1063,6 +1105,7 @@ impl Simulation {
                     continue;
                 };
                 queue.carried.remove(i);
+                note_touching(&*cells, &[], &levelled, slower, &mut touching);
                 finish_step(
                     cells,
                     Step::default(),
@@ -1080,9 +1123,13 @@ impl Simulation {
         for cell in changed.drain(..) {
             self.wake_around(cells, cell);
         }
+        for (kind, pos) in touching {
+            self.queues.entry(kind).or_default().touching.insert(pos);
+        }
         self.queues.retain(|_, queue| {
             !queue.next.is_empty()
                 || !queue.bodies.is_empty()
+                || !queue.touching.is_empty()
                 || queue.step.is_some()
                 || !queue.carried.is_empty()
         });
@@ -1123,7 +1170,7 @@ impl Queue {
         let (mut bodies, held): (Vec<IVec3>, Vec<IVec3>) =
             (self.bodies.drain()).partition(|&pos| !waiting.contains(&area(pos)));
         self.bodies.extend(held);
-        if cells.is_empty() && bodies.is_empty() {
+        if cells.is_empty() && bodies.is_empty() && self.touching.is_empty() {
             return false;
         }
         if cells.len() > most {
@@ -1184,6 +1231,31 @@ fn fair_share(cells: Vec<IVec3>, most: usize, round: u32) -> (Vec<IVec3>, Vec<IV
         taken.extend(cells);
     }
     (taken, rest)
+}
+
+/// Notes in `touching` where fluids that settle in layers (see [`layers`])
+/// touched in a step, from what its cells met (`meetings`) and its bodies'
+/// levelling found, each with the fluid whose step they do it in, as
+/// `slower` says of the two.
+fn note_touching(
+    cells: &impl CellView,
+    meetings: &[(IVec3, IVec3)],
+    levelled: &pool::Levelled,
+    slower: impl Fn(BlockState, BlockState) -> BlockState,
+    touching: &mut Vec<(BlockState, IVec3)>,
+) {
+    let bodies = (levelled.touching.iter())
+        .flat_map(|&pos| AROUND.map(|offset| (pos, pos + offset)))
+        .filter(|(pos, other)| other.y <= pos.y);
+    for (pos, other) in meetings.iter().copied().chain(bodies) {
+        if let (Some(a), Some(b)) = (layers::kind_at(cells, pos), layers::kind_at(cells, other))
+            && layers::layer(cells, a, b)
+            // (The lighter one lying on the denser is as it should be.)
+            && (pos.y == other.y || cells.sinks(a, b))
+        {
+            touching.push((slower(a, b), pos));
+        }
+    }
 }
 
 /// How many columns levelling may look at a tick for each cell visit the
@@ -1525,6 +1597,7 @@ pub mod tests {
 
     pub const WATER: BlockState = BlockState(1);
     pub const LAVA: BlockState = BlockState(2);
+    pub const OIL: BlockState = BlockState(4);
 
     pub fn water() -> Fluid {
         Fluid {
@@ -1538,6 +1611,7 @@ pub mod tests {
             view_distance: 10.0,
             evaporation: 0.0,
             temperature: None,
+            density: None,
             sound: None,
         }
     }
@@ -1553,6 +1627,18 @@ pub mod tests {
         }
     }
 
+    /// Slower than water, and lighter: it floats on it.
+    pub fn oil() -> Fluid {
+        Fluid {
+            rate: 6.0,
+            speed: 3.0,
+            fall: 600,
+            film: 125,
+            ripple: 10,
+            ..water()
+        }
+    }
+
     /// Cells in a map: anything not in it is closed, and anything in
     /// `unloaded` isn't loaded.
     #[derive(Default, Clone)]
@@ -1561,6 +1647,9 @@ pub mod tests {
         pub unloaded: HashSet<IVec3>,
         /// The fluids that react, and how.
         pub reactions: Vec<(BlockState, BlockState, Reaction)>,
+        /// The fluids that sink through others: the denser, then the
+        /// lighter.
+        pub sinks: Vec<(BlockState, BlockState)>,
         /// Blocks reactions made, by where.
         pub placed: HashMap<IVec3, BlockState>,
     }
@@ -1578,6 +1667,10 @@ pub mod tests {
                 .iter()
                 .find(|&&(x, y, _)| (x, y) == (a, b) || (y, x) == (a, b))
                 .map(|&(_, _, reaction)| reaction)
+        }
+
+        fn sinks(&self, a: BlockState, b: BlockState) -> bool {
+            self.sinks.contains(&(a, b))
         }
     }
 
@@ -1641,15 +1734,17 @@ pub mod tests {
     pub fn fluids(state: BlockState) -> Option<&'static Fluid> {
         static WATER_FLOW: std::sync::LazyLock<Fluid> = std::sync::LazyLock::new(water);
         static LAVA_FLOW: std::sync::LazyLock<Fluid> = std::sync::LazyLock::new(lava);
+        static OIL_FLOW: std::sync::LazyLock<Fluid> = std::sync::LazyLock::new(oil);
         match state {
             WATER => Some(&WATER_FLOW),
             LAVA => Some(&LAVA_FLOW),
+            OIL => Some(&OIL_FLOW),
             _ => None,
         }
     }
 
     /// Pours `amount` at `pos` and wakes it.
-    fn pour(grid: &mut Grid, sim: &mut Simulation, pos: IVec3, kind: BlockState, amount: u16) {
+    pub fn pour(grid: &mut Grid, sim: &mut Simulation, pos: IVec3, kind: BlockState, amount: u16) {
         grid.set(pos, Cell::Fluid(kind, amount, FULL_FLUID));
         sim.wake_around(grid, pos);
     }
@@ -1657,14 +1752,14 @@ pub mod tests {
     /// Ticks until nothing's active, checking that each fluid's total never
     /// changes. Returns how many ticks it took. Fails if it doesn't settle
     /// within `limit`.
-    fn settle(grid: &mut Grid, sim: &mut Simulation, limit: usize) -> usize {
-        let totals = [WATER, LAVA].map(|kind| grid.total(kind));
+    pub fn settle(grid: &mut Grid, sim: &mut Simulation, limit: usize) -> usize {
+        let totals = [WATER, LAVA, OIL].map(|kind| grid.total(kind));
         for ticks in 0..limit {
             if sim.active() == 0 {
                 return ticks;
             }
             sim.tick(grid, fluids, 0.1, usize::MAX);
-            assert_eq!([WATER, LAVA].map(|kind| grid.total(kind)), totals);
+            assert_eq!([WATER, LAVA, OIL].map(|kind| grid.total(kind)), totals);
         }
         let cells: Vec<_> = sim
             .active_cells()

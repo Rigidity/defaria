@@ -22,6 +22,8 @@
     sound: "loops/water",
     // Room temperature, in kelvin: any pipe carries it.
     temperature: 293,
+    // Kilograms a block: oil, which is lighter, floats on it.
+    density: 1000,
   },
   textures: { all: "water" },
   weight: 1,

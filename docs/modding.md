@@ -733,7 +733,7 @@ the voxel as there is to be burned by. Only standing fluid slows a player
 and is swum in, so a fall can't be climbed. Fluid only flows into the room
 blocks leave (all of air's voxel, half a slab's) and into the same fluid:
 two different fluids that touch stop there, unless they react (see
-[Reactions](#reactions)).
+[Reactions](#reactions)) or one is denser (its `density`, below).
 A fluid has no `model` (nor `rotate`): the engine draws it as a box as
 high as it's full, its sides cut to fit with their texture cut off rather
 than squashed. Give it textures as for a full block: `all`, or `side` and
@@ -757,6 +757,7 @@ blocks (1 is a full block):
     move_speed: 0.5,   // how fast you move in it, as a fraction of walking
     view: { color: "#1d3f73", distance: 14 }, // the fog with your eyes in it
     evaporation: 0.00025, // how fast a film of it dries up under open sky
+    density: 1000,     // optional: it sinks through less dense fluids
     sound: "loops/water", // optional: what it sounds like where it flows
   },
   textures: { all: "water" },
@@ -787,6 +788,16 @@ blocks (1 is a full block):
   (`distance`, in blocks) with your eyes under its surface.
 - **`temperature`**: how hot it is, in kelvin, against what
   [pipes](#fluid-networks) carry. Left out, any pipe carries it.
+- **`density`**: how dense it is, above 0, in kilograms a block (water is
+  1000, oil 850). Where two fluids that both have one meet, the denser
+  sinks through the other a voxel at a time, at the slower one's `rate`,
+  and spreads out under it, and the lighter one floats. A voxel holds one
+  fluid, so less than a block of the denser one waits on top, in one
+  place, until there's enough to sink. In what room a slab leaves, fluids
+  don't trade places. Only which is more counts, not by how much. Left
+  out, it stops at every other fluid, as at a wall; fluids that react do
+  that instead. It has nothing to do with the block's `weight`, which is
+  what carrying it costs.
 - **`evaporation`**: how fast a film of it (thinner than `film`, so it no
   longer spreads) dries up under open sky, in blocks a second, from 0 to
   1. Left out, it's 0 and it never does: lava. Water's 0.001 dries a

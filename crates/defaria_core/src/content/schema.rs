@@ -1717,6 +1717,12 @@ pub struct FluidDef {
     /// doesn't carry it. Left out, every pipe does.
     #[serde(default)]
     pub temperature: Option<f32>,
+    /// How dense it is, above 0, in kilograms a block (water is 1000): the
+    /// denser of two fluids sinks through the other, which floats on it.
+    /// Only fluids that both have one do, and that don't react; others stop
+    /// where they meet. It has nothing to do with the block's `weight`.
+    #[serde(default)]
+    pub density: Option<f32>,
     /// The sound (`sounds/`) it makes where it's flowing (falling, or
     /// running downhill), looped, louder the more of it flows nearby.
     /// Still fluid is silent.

@@ -12,6 +12,8 @@
     move_speed: 0.3,
     view: { color: "#140f09", distance: 1.5 },
     temperature: 293,
+    // Kilograms a block: water, which is denser, sinks through it.
+    density: 850,
   },
   double_sided: true,
   textures: { all: "oil" },

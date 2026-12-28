@@ -473,6 +473,10 @@ impl CellView for Loaded<'_, '_, '_> {
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<Reaction> {
         self.0.reaction(a, b)
     }
+
+    fn sinks(&self, a: BlockState, b: BlockState) -> bool {
+        self.0.sinks(a, b)
+    }
 }
 
 /// Where rain that lands on the voxel at `landed` lies: in it, if there's

@@ -104,12 +104,21 @@ impl Content {
             .get(&pair)
             .map(|&index| &self.reactions[index])
     }
+
+    /// Whether fluid `a` sinks through fluid `b` (block states), which
+    /// floats on it: they both have a `density`, `a`'s is more, and they
+    /// don't react.
+    pub fn sinks(&self, a: BlockState, b: BlockState) -> bool {
+        let density = |state| self.state(state).fluid.as_ref()?.density;
+        matches!((density(a), density(b)), (Some(a), Some(b)) if a > b)
+            && self.reaction(a, b).is_none()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::{block, fixture};
+    use crate::content::{block, fixture, test_mod};
 
     /// The fixture's lava turns to stone where it meets water, either
     /// way round, using up a quarter of a block of the water.
@@ -125,6 +134,56 @@ mod tests {
             assert_eq!(reaction.uses, FULL_FLUID / 4);
         }
         assert!(content.reaction(block("water"), block("water")).is_none());
+    }
+
+    /// A fluid sinks only through a lighter one: both must say how dense
+    /// they are, their blocks' weights don't count, and what reacts, reacts.
+    #[test]
+    fn denser_fluids_sink_through_lighter_ones() {
+        let content = fixture();
+        assert!(content.sinks(block("water"), block("oil")));
+        assert!(!content.sinks(block("oil"), block("water")));
+        assert!(!content.sinks(block("water"), block("water")));
+        let weight = |id| content.state(block(id)).weight;
+        assert_eq!(weight("water"), weight("oil"));
+        // Lava weighs more than either, but says nothing of its density.
+        assert!(weight("lava") > weight("oil"));
+        for other in ["oil", "water"] {
+            assert!(!content.sinks(block("lava"), block(other)));
+            assert!(!content.sinks(block(other), block("lava")));
+        }
+        let fluid = |density: f32| {
+            format!(
+                r##"{{ textures: {{ all: "a" }}, fluid: {{
+                    rate: 4, speed: 10, fall: 1, film: 0.25, ripple: 0.05, move_speed: 0.3,
+                    view: {{ color: "#102030", distance: 3 }}, density: {density},
+                }} }}"##
+            )
+        };
+        let reacts = r#"{
+            fluid: "mercury", with: "brine", makes: "slag", at_least: 0, uses: 0,
+        }"#;
+        let content = test_mod(&[
+            ("blocks/mercury.json5", &fluid(13_500.0)),
+            ("blocks/acid.json5", &fluid(1_800.0)),
+            ("blocks/brine.json5", &fluid(1_800.0)),
+            (
+                "blocks/slag.json5",
+                r#"{ model: "quad", textures: { all: "a" } }"#,
+            ),
+            ("reactions/a.json5", reacts),
+        ]);
+        assert!(content.errors.is_empty(), "{:?}", content.errors);
+        let at = |id| content.default_state(id).unwrap();
+        assert!(content.sinks(at("test:mercury"), at("test:acid")));
+        assert!(
+            !content.sinks(at("test:mercury"), at("test:brine")),
+            "they react"
+        );
+        assert!(
+            !content.sinks(at("test:acid"), at("test:brine")),
+            "as dense"
+        );
     }
 
     fn def(fluid: &str, with: &str, makes: &str, at_least: f32, uses: f32) -> ReactionDef {

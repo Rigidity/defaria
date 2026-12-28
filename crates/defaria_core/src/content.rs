@@ -974,6 +974,9 @@ pub struct Fluid {
     /// How hot it is, against what pipes carry
     /// ([`Conduit::max_temperature`]), if it says.
     pub temperature: Option<f32>,
+    /// How dense it is, if it says: the denser of two fluids that both do
+    /// sinks through the other (see [`Content::sinks`]).
+    pub density: Option<f32>,
     /// The sound it makes where it flows, looped, by its index in
     /// [`Content::sounds`].
     pub sound: Option<u32>,
