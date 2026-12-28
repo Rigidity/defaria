@@ -1,5 +1,6 @@
+// Sawn boards: each wood has an image of its own (images/oak_planks.png).
 {
   layers: [
-    { image: "planks", material: "$wood" },
+    { image: "{wood}_planks", material: "#wood" },
   ],
 }

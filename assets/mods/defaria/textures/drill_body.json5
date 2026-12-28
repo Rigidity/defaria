@@ -1,8 +1,7 @@
-// PLACEHOLDER: as it's drawn on the drill, until it has a picture of its
-// own.
+// A drill without its bit.
 {
   layers: [
-    { image: "items/drill_body", material: "$metal" },
-    { image: "items/drill_grip", palette: ["#602810", "#985226", "#f1913a"] },
+    { image: "items/loose_drill_body", material: "$metal" },
+    { image: "items/loose_drill_grip", palette: ["#602810", "#7a3a16", "#985226", "#b8682b", "#d97d32", "#f1913a"] },
   ],
 }

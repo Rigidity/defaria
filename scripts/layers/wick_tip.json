@@ -1,0 +1,33 @@
+{
+  "source": "drafts/plants/glowing-wick-stalks_3.png",
+  "layers": {
+    "wick_tip_bud": {
+      "key": "b",
+      "colors": [
+        "#003533",
+        "#034d48",
+        "#06675d",
+        "#1fecbf",
+        "#c1ffdb"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    },
+    "wick_tip_stalk": {
+      "key": "s",
+      "colors": [
+        "#2b111c",
+        "#2d121d",
+        "#3c1b28",
+        "#4b2132",
+        "#542537"
+      ],
+      "levels": [
+        0,
+        6
+      ]
+    }
+  }
+}

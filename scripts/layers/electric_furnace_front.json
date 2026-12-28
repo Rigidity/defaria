@@ -1,0 +1,33 @@
+{
+  "source": "drafts/machines/ceramic-electric-furnace_3_front.png",
+  "layers": {
+    "electric_furnace_coil": {
+      "key": "f",
+      "colors": [
+        "#081973",
+        "#07269c",
+        "#0549c4",
+        "#00bae3",
+        "#00fff9"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    },
+    "electric_furnace_front": {
+      "key": "c",
+      "colors": [
+        "#d9cebd",
+        "#e5d8c7",
+        "#f5eddc",
+        "#fbf6e8",
+        "#fefef5"
+      ],
+      "levels": [
+        1,
+        5
+      ]
+    }
+  }
+}

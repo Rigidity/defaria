@@ -2,8 +2,7 @@
 // wood's tree, as the terrain grows them (`world.place_feature`,
 // scripts/sapling.luau).
 // Leaves drop one now and then. A wood needs a tree feature of its own
-// id (features/oak.json5 for oak) for its saplings to grow. Placeholder
-// look: the fern, in the wood's leaves.
+// id (features/oak.json5 for oak) for its saplings to grow.
 {
   name: "{wood} Sapling",
   properties: { wood: { materials: "#wood", default: "oak" } },

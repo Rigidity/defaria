@@ -1,0 +1,33 @@
+{
+  "source": "drafts/plants/purple-umbrella-sapling_1.png",
+  "layers": {
+    "birch_sapling_bark": {
+      "key": "b",
+      "colors": [
+        "#201511",
+        "#201512",
+        "#211612",
+        "#3e2b20",
+        "#583d28"
+      ],
+      "levels": [
+        1,
+        5
+      ]
+    },
+    "birch_sapling_leaves": {
+      "key": "l",
+      "colors": [
+        "#180129",
+        "#32064c",
+        "#8815c3",
+        "#c131f4",
+        "#d990ba"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

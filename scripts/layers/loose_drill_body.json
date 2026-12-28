@@ -1,0 +1,33 @@
+{
+  "source": "drafts/tools/loose-drill-body_4.png",
+  "layers": {
+    "items/loose_drill_grip": {
+      "key": "g",
+      "colors": [
+        "#4a260c",
+        "#4e290e",
+        "#6e3a14",
+        "#9c5520",
+        "#d77a25"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    },
+    "items/loose_drill_body": {
+      "key": "b",
+      "colors": [
+        "#2d2e30",
+        "#4c4d4f",
+        "#676768",
+        "#979899",
+        "#c5c7c6"
+      ],
+      "levels": [
+        1,
+        7
+      ]
+    }
+  }
+}

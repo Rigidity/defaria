@@ -1,0 +1,5 @@
+// Rolled up, rather than as the block lies.
+{
+  variants: [{ when: { color: { not: "none" } }, texture: { texture: "rolled_colored_bedroll", materials: { color: "{color}" } } }],
+  texture: "rolled_bedroll",
+}

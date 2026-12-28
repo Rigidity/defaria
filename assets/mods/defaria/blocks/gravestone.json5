@@ -1,7 +1,6 @@
 // Where a survival player dies, holding everything they carried until
 // someone takes it all back (right click), then gone. It can't be
-// mined, and has no item. Placeholder look, from the stone image in
-// pale gray, until it has art of its own.
+// mined, and has no item.
 {
   name: "Gravestone",
   description: "Holds what someone carried when they died",

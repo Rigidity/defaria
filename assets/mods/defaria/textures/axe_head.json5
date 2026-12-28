@@ -1,5 +1,6 @@
-// PLACEHOLDER: the head as it's drawn on the axe, until it has a picture of
-// its own.
+// A loose axe head.
 {
-  layers: [{ image: "items/axe_head", material: "$material" }],
+  layers: [
+    { image: "items/loose_axe_head", material: "$material" },
+  ],
 }

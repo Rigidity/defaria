@@ -1,6 +1,6 @@
+// The rings of a trunk turned to stone.
 {
   layers: [
-    { image: "oak_log_top", palette: ["#443548", "#635065", "#846965", "#b39280"] },
-    { image: "oak_log_top_bark", palette: ["#443548", "#544055", "#776161", "#a38573"] },
+    { image: "petrified_wood_top", palette: ["#8f7160", "#988c7f", "#aca496", "#cdbc9d", "#e3d6b0", "#faf0c4"] },
   ],
 }

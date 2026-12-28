@@ -1,0 +1,33 @@
+{
+  "source": "drafts/decorations/bedroll_2.png",
+  "layers": {
+    "items/bedroll_strap": {
+      "key": "s",
+      "colors": [
+        "#2d1404",
+        "#472208",
+        "#5f2a04",
+        "#ad4c02",
+        "#fe8003"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    },
+    "items/bedroll_roll": {
+      "key": "r",
+      "colors": [
+        "#002b28",
+        "#00524b",
+        "#005952",
+        "#039b88",
+        "#28cfb5"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

@@ -1,7 +1,6 @@
-// A dark woven rim around a plug of glowing paste.
+// The woven end of a wick lantern.
 {
   layers: [
-    { image: "oak_log_top", palette: ["#19465d", "#308b91", "#62d6c8", "#bcffdf"] },
-    { image: "oak_log_top_bark", palette: ["#261936", "#51354a", "#935944", "#e8a253"] },
+    { image: "wick_lantern_cap", palette: ["#2a242e", "#342d38", "#423446", "#4f3d53", "#5d445e", "#6b4e68"] },
   ],
 }

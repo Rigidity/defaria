@@ -1,0 +1,33 @@
+{
+  "source": "drafts/plants/home-pompom-sapling_2.png",
+  "layers": {
+    "wickwood_sapling_leaves": {
+      "key": "l",
+      "colors": [
+        "#d05e28",
+        "#da642c",
+        "#f6793f",
+        "#ffc6b4",
+        "#ffc8b5"
+      ],
+      "levels": [
+        3,
+        7
+      ]
+    },
+    "wickwood_sapling_bark": {
+      "key": "b",
+      "colors": [
+        "#0c193c",
+        "#0d1d3e",
+        "#003d43",
+        "#025055",
+        "#04676a"
+      ],
+      "levels": [
+        1,
+        6
+      ]
+    }
+  }
+}

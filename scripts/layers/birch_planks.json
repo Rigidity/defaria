@@ -1,0 +1,12 @@
+{
+  "source": "drafts/building/pale-blue-planks_1.png",
+  "layers": {
+    "birch_planks": {
+      "key": "p",
+      "levels": [
+        1,
+        6
+      ]
+    }
+  }
+}
