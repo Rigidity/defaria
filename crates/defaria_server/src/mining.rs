@@ -381,12 +381,10 @@ fn land_hits(
             });
         // One that would go with what it holds has to be one they can carry
         // from the first hit, not only the last: a tube may be filling it.
-        let too_heavy = (given.as_ref())
-            .filter(|(gives, _)| {
-                held.is_some()
-                    && !hit.creative
-                    && packed::own_item(&content, state, gives).is_some()
-            })
+        let container = given.as_ref().filter(|(gives, _)| {
+            held.is_some() && !hit.creative && packed::own_item(&content, state, gives).is_some()
+        });
+        let too_heavy = container
             .zip(carriers.get(player).ok())
             .and_then(|((gives, _), (inventory, _))| too_heavy(&content, inventory, gives));
         let kind = if share == 0 {
@@ -399,7 +397,9 @@ fn land_hits(
             // Check the current pack after scripts and earlier hits. The
             // final hit checks the actual roll, including the targeted log
             // of a tree. Extra logs can still fall to the ground.
-            if !hit.creative
+            // A container was already checked with its actual contents.
+            if container.is_none()
+                && !hit.creative
                 && let Ok((inventory, _)) = carriers.get(player)
                 && !defaria_core::game_mode::pickup_fits(&content, inventory, state, hit.item)
             {
