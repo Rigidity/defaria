@@ -2481,6 +2481,7 @@ mod tests {
                 FULL_DAMAGE.div_ceil(damage_share(damage, content.state(dirt).hardness))
             };
             assert_eq!(hits("defaria:stone"), 2, "{turf}");
+            assert_eq!(hits("defaria:copper"), 1, "{turf}");
             assert_eq!(hits("defaria:iron"), 1, "{turf}");
         }
     }
