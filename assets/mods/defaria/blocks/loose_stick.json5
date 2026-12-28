@@ -5,7 +5,10 @@
   name: "Loose {wood} Stick",
   properties: { wood: { materials: "#wood", default: "oak" } },
   model: "loose_stick",
-  textures: { all: { texture: "loose_stick", materials: { wood: "{wood}" } } },
+  render: "cutout",
+  // Its slices all face up, and it's seen from below on a ledge.
+  double_sided: true,
+  textures: { all: { texture: "stick", materials: { wood: "{wood}" } } },
   item: false,
   // Broken by hand in one hit, whatever the wood: it's only picked up.
   hardness: 0.1,

@@ -55,7 +55,7 @@ use defaria_core::{
     light::{Crossing, LightTable, Lit, SkyLight},
     player::{EYE_HEIGHT, LocalPlayer, Player, SIZE},
     profile::{self, Area},
-    replication::HandLight,
+    replication::{HandLight, Kind},
     streaming::StreamingSettings,
     world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
     worn::{self, Worn},
@@ -177,14 +177,15 @@ fn hold_lights_at_the_eyes(
 pub struct ReplicaHandLight;
 
 /// Lights the world around other players from what their hands give off
-/// ([`HandLight`], as the server says): a [`ReplicaHandLight`] at a
-/// replica's eyes while it's any, changed with it.
+/// ([`HandLight`], as the server says), and around items put down: a
+/// [`ReplicaHandLight`] at a replica's eyes, or just over the item, while
+/// it's any, changed with it.
 fn light_the_replicas_hands(
     mut commands: Commands,
-    hands: Query<(Entity, &HandLight, Option<&Children>), (With<Replica>, Changed<HandLight>)>,
+    hands: Query<(Entity, &Replica, &HandLight, Option<&Children>), Changed<HandLight>>,
     mut lights: Query<&mut DynamicLight, With<ReplicaHandLight>>,
 ) {
-    for (replica, hand, children) in &hands {
+    for (replica, shown, hand, children) in &hands {
         let current = children
             .into_iter()
             .flatten()
@@ -198,12 +199,17 @@ fn light_the_replicas_hands(
                 }
             }
             (true, None) => {
+                let height = match shown.kind {
+                    // The middle of the voxel it lies in.
+                    Kind::Laid(_) => 0.5,
+                    // From the figure's middle, where it's drawn.
+                    _ => (EYE_HEIGHT - SIZE.y / 2.0) as f32,
+                };
                 commands.spawn((
                     Name::new("Replica Hand Light"),
                     ReplicaHandLight,
                     DynamicLight { levels, on: true },
-                    // From the figure's middle, where it's drawn.
-                    Transform::from_xyz(0.0, (EYE_HEIGHT - SIZE.y / 2.0) as f32, 0.0),
+                    Transform::from_xyz(0.0, height, 0.0),
                     ChildOf(replica),
                 ));
             }

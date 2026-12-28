@@ -1836,7 +1836,8 @@ survival, a script's `block:destroy({ drops = true })`.
 - What belongs to where a block stands rather than to the block stays
   behind: a pipe's share of its network's fluid (which goes back to the
   network or spills), the faces of a wire, pipe or tube that a wrench
-  blocked, a gravestone's items.
+  blocked, a gravestone's items. (An [item put down](#items-put-down) is
+  given on its own.)
 
 ### Chunk loaders
 
@@ -1915,6 +1916,56 @@ as much as they can carry; once it's empty, it's gone. It has to be
 
 It gets a block entity, which keeps what it holds. A shape can't be
 made of it.
+
+### Items put down
+
+A block with `laid_item: true` is an item lying where a player put it down:
+Shift and right click with any item that places no block puts it in the
+block the player's rules name in their [`lays`](#players). There's one such
+block for every item, other mods' too.
+
+```json5
+{
+  name: "Item",
+  model: "laid_item",        // no faces: the item is drawn there
+  laid_item: true,
+  // Putting an item down is what places it.
+  item: false,
+  hardness: 0.1,
+  weight: 0.01,               // the item weighs its own besides
+  fluid_room: 1,
+  support: { solid: true },
+  sounds: { all: "drop", break: "pickup" },
+}
+```
+
+The item is drawn from its own picture, lying flat at the bottom of the
+voxel, a block across and a pixel thick, its top away from who put it down,
+over the block's own look if it has one. What the player looks at is named
+as the item, and it gives off the [light](#items) it does in hand.
+
+It's the very item that was in hand, with its wear, fluid and data, and
+breaking the block gives it back so, in creative too, with whatever the block
+`drops` besides. In creative, one the player carries none of is laid all the
+same. One too heavy for whoever breaks it stays, as a
+[block with something in it](#taking-blocks-up-with-what-they-hold) does. If
+the block goes any other way (it loses its [support](#support), or a script
+destroys it), the item is left lying there as a dropped one.
+
+It goes where the block can be placed: with the `support` above, on solid
+ground. Shift and right click keeps doing what it does with a wrench on a
+machine with [ports for items or fluid](#machines) or on a wire, pipe or
+tube, and with a
+[fluid container](#items) on fluid or beside it, or on a block that's used by
+right click (a machine with a screen, or one whose script has `on_use`). It
+uses an item with a script on such a block too, or on one that's
+[read](#clues) for a clue, and anywhere one that says it
+[`uses_shift`](#items). Where an item lies already it does nothing.
+
+It gets a block entity, which keeps the item, and must be `item: false`. A
+shape can't be made of it. Its script, if it has one, runs `on_placed` and
+`on_broken` as any block's does, and reads what lies there with
+`block:laid_item()`.
 
 ### Respawn points
 
@@ -2414,6 +2465,7 @@ The base game and the test mods have the same three: `slab` and
   flip_in_hand: false,   // optional: its icon turned over in hand (see below)
   upright_in_hand: false, // optional: its icon as it's drawn in hand (see below)
   script: "pickaxe",      // optional: its `on_use` runs when it's used
+  uses_shift: false,     // optional: Shift is its script's too (see below)
   fluid_container: { capacity: 1 },  // optional: it holds fluid (a bucket)
   // optional: it's a tool (see below)
   tool: { kind: "pickaxe", damage: { materials: { head: 1 } }, level: 1 },
@@ -2448,7 +2500,9 @@ Scripts read them from `world.item_def(id).tags`.
   no arm to click (a wire lying on the machine) can be parted too. It
   places nothing, and
   while it's in hand right click on any block is its own: it doesn't
-  open machines' inventory screens or use scripted blocks. Sneak and
+  open machines' inventory screens or use scripted blocks. With Shift, on
+  what's neither a conduit nor a machine with sides to set, it's
+  [put down](#items-put-down). Sneak and
   use (Shift + right-click by default) on a machine with item or fluid
   ports opens its six sides. The face aimed at is highlighted. In takes
   from the line, Out gives to it, Both keeps storage behaviour, and Off
@@ -2484,6 +2538,11 @@ its bottom left corner, tipped so the line to its top right stands up. An
 item that places a block, such as a plant, is held upright unless this is
 `false`; any other only if it's `true`. With `flip_in_hand` too, an upright
 icon is turned over left to right.
+
+**`uses_shift`** is for an item whose script does something else with Shift
+held (`player.sneaking`). Shift and right click [puts down](#items-put-down)
+an item that places no block, wherever it can lie, before its `on_use`;
+with `true` it's never put down so, and the script gets the click.
 
 `food` makes it something to eat. Right click with it in hand, held for
 `time` seconds (default 1.5), eats one: it's taken from the inventory,
@@ -2754,7 +2813,8 @@ blocks of it (a bucket holds 1). Right click with it in hand:
 - on a block, pours the fullest container into the voxel in front of the
   face aimed at. On a block that does something when used (a machine
   with a screen, a scripted block) only with Shift held; without, the
-  click uses the block.
+  click uses the block. On any other, with no fluid beside it, Shift
+  [puts the container down](#items-put-down).
 - Pouring fills the room a voxel's block leaves for fluid (all of air's,
   a slab's half: see `fluid_room`), and taking takes the fluid a voxel
   holds beside its block (a slab in a pond), the block staying put.
@@ -4676,6 +4736,7 @@ same.
   hand: { damage: 0.2, interval: 0.25 },
   fall: { safe: 6, damage: 3, fluid: 0.25, death: "{player} hit the ground too hard" },
   wears: { head: {}, backpack: { name: "Backpack", order: 1 } },
+  lays: "laid_item",
 }
 ```
 
@@ -4724,6 +4785,9 @@ same.
   first (default 0). A mod adds a slot with a [patch](#patches) that has it
   alone: `{ wears: { feet: { order: 5 } } }`. One that no item goes in isn't
   shown. Left out, they wear nothing.
+- **`lays`**: what an item they put down (Shift and right click, with one
+  that places no block) lies there as: a block with
+  [`laid_item`](#items-put-down), by id. Left out, they can't put items down.
 
 A hand's `look` is boxes, each one colour, shaded by which way its faces
 face and lit by the light where the player stands:

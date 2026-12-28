@@ -1,2 +1,0 @@
-// Cushions of darker green against the forest grass.
-{ layers: [{ image: "turf", palette: ["#16382e", "#206046", "#459457", "#85bf63"] }] }

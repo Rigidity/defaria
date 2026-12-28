@@ -625,6 +625,9 @@ pub struct Block {
     pub loads_chunks: Option<LoadsChunks>,
     /// Whether it's a gravestone (see [`Content::grave`]).
     pub grave: bool,
+    /// Whether it's an item lying where a player put it down (see
+    /// [`Content::lays`]).
+    pub laid_item: bool,
     /// Whether players can mine it.
     pub mineable: bool,
     /// How much of a fall's damage landing on it does.
@@ -1128,6 +1131,8 @@ pub struct Item {
     pub action: Option<ItemAction>,
     /// The id of the script whose `on_use` runs when it's used.
     pub script: Option<String>,
+    /// Using it with Shift is its own too, rather than putting it down.
+    pub uses_shift: bool,
     /// How much fluid one of it holds, in [`FULL_FLUID`] units, if it's a
     /// fluid container (a bucket; see `fluid_container`).
     pub fluid_capacity: Option<u64>,
@@ -1574,6 +1579,17 @@ impl Content {
     /// Whether `state` is a gravestone's.
     pub fn is_grave(&self, state: BlockState) -> bool {
         self.block_of(state).grave
+    }
+
+    /// The block an item a player puts down lies there as on the world's
+    /// planet. `None` if its players can't.
+    pub fn lays(&self) -> Option<BlockState> {
+        self.default_state(self.player_rules().lays.as_ref()?)
+    }
+
+    /// Whether `state` holds an item a player put down.
+    pub fn is_laid_item(&self, state: BlockState) -> bool {
+        self.block_of(state).laid_item
     }
 
     /// Whether using `state` sets the player's respawn point.
@@ -2518,7 +2534,7 @@ mod tests {
         let hand = ids(
             "leaves tuft dead_bush loose_stone loose_stick fern bluebell daisy tulip mushroom sapling glass \
              stained_glass thatch torch bedroll lamp powered_lamp wool \
-             wick_tip velvet_moss wick_lantern light_tile",
+             wick_tip velvet_moss wick_lantern light_tile laid_item",
         );
         let mut seen = 0;
         for block in &content.blocks {

@@ -23,14 +23,15 @@
 //! turned its own way: a block as a small copy of its model, an item as
 //! its tile extruded a pixel deep, lying flat, as the hand holds them
 //! (`hand::mesh`); until the block texture's tiles are built, its icon
-//! lies there flat instead. An item in a tube is its icon, small and
-//! turning.
+//! lies there flat instead. An item put down lies as an item does, but a
+//! block across. An item in a tube is its icon, small and turning.
 
 use std::{collections::VecDeque, f32::consts::FRAC_PI_2};
 
 use bevy::{platform::collections::HashMap, prelude::*};
 use defaria_core::{
     content::{Content, ItemState},
+    light::Light,
     net::ServerMessage,
     player::{EYE_HEIGHT, SIZE, SNEAK_EYE_HEIGHT, SWIM},
     replication::{HandLight, Kind, Pose, SNAPSHOT_INTERVAL},
@@ -371,7 +372,7 @@ fn take_entities(
                     )
                 {
                     // Each item its own, lit by where it lies.
-                    if matches!(kind, Kind::Item(_) | Kind::Carried(_))
+                    if *kind != Kind::Player
                         && let Some(own) = materials.get(&material).cloned()
                     {
                         material = materials.add(own);
@@ -437,6 +438,8 @@ struct Looks {
     /// The square a dropped item's icon lies on, until it has a model
     /// ([`shape_items`]).
     flat: Option<Handle<Mesh>>,
+    /// The same for an item put down.
+    laid: Option<Handle<Mesh>>,
     /// Each dropped item's icon, as a material, by item state.
     items: HashMap<ItemState, Handle<StandardMaterial>>,
 }
@@ -463,22 +466,23 @@ impl Looks {
                     })
                     .clone(),
             ),
-            Kind::Item(item) | Kind::Carried(item) => {
+            Kind::Item(item) | Kind::Carried(item) | Kind::Laid(item) => {
                 let icon = icons?.get(item)?.clone();
                 let alpha_mode = content.map_or(AlphaMode::Mask(0.5), |content| {
                     mesh::alpha_mode(content, item)
                 });
-                let mesh = if matches!(kind, Kind::Item(_)) {
-                    self.flat.get_or_insert_with(|| {
-                        meshes.add(
-                            Mesh::from(Rectangle::new(DROPPED_SIZE, DROPPED_SIZE))
-                                .rotated_by(Quat::from_rotation_x(-FRAC_PI_2))
-                                .translated_by(Vec3::Y * 0.01),
-                        )
-                    })
-                } else {
-                    self.item
-                        .get_or_insert_with(|| meshes.add(Rectangle::new(ITEM_SIZE, ITEM_SIZE)))
+                let mut flat = |size: f32| {
+                    meshes.add(
+                        Mesh::from(Rectangle::new(size, size))
+                            .rotated_by(Quat::from_rotation_x(-FRAC_PI_2))
+                            .translated_by(Vec3::Y * 0.01),
+                    )
+                };
+                let mesh = match kind {
+                    Kind::Item(_) => self.flat.get_or_insert_with(|| flat(DROPPED_SIZE)),
+                    Kind::Laid(_) => self.laid.get_or_insert_with(|| flat(LAID_SIZE)),
+                    _ => (self.item)
+                        .get_or_insert_with(|| meshes.add(Rectangle::new(ITEM_SIZE, ITEM_SIZE))),
                 }
                 .clone();
                 let material = self
@@ -505,14 +509,15 @@ impl Looks {
     }
 }
 
-/// The model a dropped item lies as, made to stand on its feet: a block
+/// The model an item lies as, made to stand on its feet: a block
 /// [`DROPPED_BLOCK_SIZE`] across, its bottom on the ground; an item
-/// [`DROPPED_SIZE`] across, lying flat, and `true` for flat. `None`
+/// `across`, lying flat, and `true` for flat. `None`
 /// until there are tiles, or for an item with nothing to draw.
-fn dropped_model(
+fn lying_model(
     content: &Content,
     tiles: &[Vec<u8>],
     item: ItemState,
+    across: f32,
 ) -> Option<(Mesh, Image, bool)> {
     let (built, is_block) = mesh::item(content, tiles, item)?;
     let image = built.image();
@@ -526,13 +531,14 @@ fn dropped_model(
         built
             .mesh
             .rotated_by(Quat::from_rotation_x(-FRAC_PI_2))
-            .scaled_by(Vec3::splat(DROPPED_SIZE))
-            .translated_by(Vec3::Y * DROPPED_SIZE / 32.0)
+            .scaled_by(Vec3::splat(across))
+            .translated_by(Vec3::Y * across / 32.0)
     };
     Some((mesh, image, !is_block))
 }
 
-/// Gives each dropped item replica its model ([`dropped_model`]) once
+/// Gives each replica of an item lying in the world its model
+/// ([`lying_model`]) once
 /// the block texture's tiles are built, and again when they're built
 /// anew (other content, or images reloaded). One with no model keeps its
 /// icon, lying flat. Each gets a material of its own, which
@@ -542,7 +548,7 @@ fn shape_items(
     content: Option<Res<Content>>,
     tiles: Option<Res<BlockTiles>>,
     items: Query<(Entity, &Replica, Has<ItemModel>)>,
-    mut models: Local<HashMap<ItemState, Option<(Handle<Mesh>, Handle<Image>, bool)>>>,
+    mut models: Local<HashMap<Kind, Option<(Handle<Mesh>, Handle<Image>, bool)>>>,
     mut meshes: Option<ResMut<Assets<Mesh>>>,
     mut materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut images: Option<ResMut<Assets<Image>>>,
@@ -559,14 +565,16 @@ fn shape_items(
         return;
     };
     for (entity, replica, shaped) in &items {
-        let Kind::Item(item) = replica.kind else {
-            continue;
+        let (item, across) = match replica.kind {
+            Kind::Item(item) => (item, DROPPED_SIZE),
+            Kind::Laid(item) => (item, LAID_SIZE),
+            Kind::Player | Kind::Carried(_) => continue,
         };
         if shaped && !anew {
             continue;
         }
-        let model = models.entry(item).or_insert_with(|| {
-            dropped_model(&content, &tiles.0, item)
+        let model = models.entry(replica.kind).or_insert_with(|| {
+            lying_model(&content, &tiles.0, item, across)
                 .map(|(mesh, image, flat)| (meshes.add(mesh), images.add(image), flat))
         });
         let mut replica = commands.entity(entity);
@@ -598,22 +606,28 @@ pub struct ItemModel {
     pub flat: bool,
 }
 
-/// Lights each dropped item by the light where it lies, as the chunk
+/// Lights each item by the light where it lies, as the chunk
 /// shader lights blocks: the brighter of the sky light, coloured by the
-/// time of day, and the block light, per channel, never quite black.
+/// time of day, and the block light, per channel, never quite black. One
+/// that gives off light is lit at least by that, as it is in hand.
 fn light_items(
     sky: Option<Res<defaria_core::light::SkyLight>>,
     map: Option<Res<defaria_core::world::ChunkMap>>,
     chunks: Query<&defaria_core::light::ChunkLight>,
-    items: Query<(&Replica, &Transform, &MeshMaterial3d<StandardMaterial>)>,
+    items: Query<(
+        &Replica,
+        &Transform,
+        Option<&HandLight>,
+        &MeshMaterial3d<StandardMaterial>,
+    )>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
 ) {
     let (Some(map), Some(mut materials)) = (map, materials) else {
         return;
     };
     let sky = sky.map_or(Color::WHITE, |sky| sky.0).to_linear();
-    for (replica, transform, material) in &items {
-        if !matches!(replica.kind, Kind::Item(_) | Kind::Carried(_)) {
+    for (replica, transform, own, material) in &items {
+        if replica.kind == Kind::Player {
             continue;
         }
         let voxel = transform.translation.floor().as_ivec3();
@@ -621,8 +635,8 @@ fn light_items(
         let light = map
             .get(coord)
             .and_then(|chunk| chunks.get(chunk).ok())
-            .map_or(defaria_core::light::Light::DARK, |light| light.at(local));
-        let color = lit_color(sky, light);
+            .map_or(Light::DARK, |light| light.at(local));
+        let color = lit_color(sky, light.at_least(own.map_or([0; 3], |own| own.0)));
         let handle = &material.0;
         if materials.get(handle).is_some_and(|m| m.base_color != color)
             && let Some(mut material) = materials.get_mut(handle)
@@ -641,6 +655,9 @@ const ITEM_SIZE: f32 = 0.4;
 const DROPPED_SIZE: f32 =
     (defaria_core::dropped_item::SIZE + 2.0 * defaria_core::dropped_item::TARGET_MARGIN) as f32;
 const DROPPED_BLOCK_SIZE: f32 = defaria_core::dropped_item::SIZE as f32;
+/// How big an item put down is across, in blocks: as its picture is as a
+/// block's side, a pixel of it a block's pixel.
+const LAID_SIZE: f32 = 1.0;
 /// How big an item in a tube is drawn, against a dropped one.
 const CARRIED_SCALE: f32 = 0.7;
 /// How fast a dropped item turns, in radians a second.
@@ -689,8 +706,9 @@ fn play_back(
 /// Where a replica's figure is drawn at `time`: for a player, its body's
 /// middle, turned with its look and lowered as much as its eyes are while
 /// it sneaks, or lying flat along its look while it swims fast; for a
-/// dropped item, where it lies, turned its own way
-/// and turning; for an item in a tube, where it is, smaller.
+/// dropped item, where it lies, turned its own way; for an item put down,
+/// where it lies, turned as it was put; for an item in a tube, where it
+/// is, smaller.
 fn figure(kind: Kind, pose: &Pose, time: f64, id: u64) -> Transform {
     match kind {
         Kind::Item(_) => {
@@ -700,6 +718,9 @@ fn figure(kind: Kind, pose: &Pose, time: f64, id: u64) -> Transform {
             let turn = (id % 4) as f32 * FRAC_PI_2;
             Transform::from_translation(pose.feet.as_vec3())
                 .with_rotation(Quat::from_rotation_y(turn))
+        }
+        Kind::Laid(_) => {
+            Transform::from_translation(pose.feet.as_vec3()).with_rotation(pose.look.yaw_rotation())
         }
         Kind::Carried(_) => {
             // At the middle of the tube, turning slowly, each its own way
@@ -862,6 +883,100 @@ mod tests {
             let materials = app.world().resource::<Assets<StandardMaterial>>();
             let material = materials.get(&drawn.unwrap().1.0).unwrap();
             assert_eq!(material.alpha_mode, mode, "{kind:?}");
+        }
+    }
+
+    /// An item put down lies on the ground a block across, its top the way
+    /// its look has it, and stays there with no snapshots, whatever others
+    /// come.
+    #[test]
+    fn an_item_put_down_lies_still_and_flat() {
+        use bevy::camera::primitives::MeshAabb;
+        use defaria_core::content::fixture;
+        let content = fixture().clone();
+        let tile = [200u8, 100, 50, 255].repeat(256);
+        let tiles = vec![tile; content.textures.len()];
+        let pickaxe = content.default_item("fixture:pickaxe").unwrap();
+        let (mesh, _, flat) = lying_model(&content, &tiles, pickaxe, LAID_SIZE).unwrap();
+        assert!(flat);
+        let bounds = mesh.get_aabb().unwrap();
+        let (min, max) = (Vec3::from(bounds.min()), Vec3::from(bounds.max()));
+        let sixteenth = 1.0 / 16.0;
+        assert!(min.abs_diff_eq(Vec3::new(-0.5, 0.0, -0.5), 1e-4), "{min}");
+        assert!(
+            max.abs_diff_eq(Vec3::new(0.5, sixteenth, 0.5), 1e-4),
+            "{max}"
+        );
+
+        let mut app = app();
+        let laid = Pose {
+            feet: bevy::math::DVec3::new(3.5, 50.0, -4.5),
+            look: Look {
+                yaw: FRAC_PI_2,
+                pitch: 0.0,
+            },
+            ..pose(0.0)
+        };
+        send(
+            &mut app,
+            [ServerMessage::Spawn {
+                id: 3,
+                kind: Kind::Laid(pickaxe),
+                pose: laid,
+            }],
+        );
+        for time in 1..20 {
+            send(
+                &mut app,
+                [ServerMessage::Snapshot {
+                    visit: 0,
+                    time: f64::from(time) * 0.05,
+                    entities: Vec::new(),
+                }],
+            );
+        }
+        let mut replicas = app.world_mut().query::<(&Replica, &Transform)>();
+        let (_, at) = replicas.single(app.world()).unwrap();
+        assert_eq!(at.translation, laid.feet.as_vec3());
+        // A quarter turn to the left of north is west.
+        assert!((at.rotation * Vec3::NEG_Z).abs_diff_eq(Vec3::NEG_X, 1e-5));
+    }
+
+    /// A lamp put down in the dark is as bright as its light, and anything
+    /// else there as dark as the place.
+    #[test]
+    fn a_lamp_put_down_is_lit_by_its_own_light() {
+        use defaria_core::content::fixture;
+        let content = fixture().clone();
+        let tile = [200u8, 100, 50, 255].repeat(256);
+        let tiles = BlockTiles(vec![tile; content.textures.len()]);
+        let mut app = app();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<defaria_core::world::ChunkMap>()
+            .insert_resource(content)
+            .insert_resource(tiles)
+            .init_resource::<ItemIcons>();
+        for (id, item, light) in [
+            (0, "fixture:hand_lamp", [15, 14, 12]),
+            (1, "fixture:pickaxe", [0; 3]),
+        ] {
+            let kind = Kind::Laid(fixture().default_item(item).unwrap());
+            let spawn = ServerMessage::Spawn {
+                id,
+                kind,
+                pose: pose(0.0),
+            };
+            send(&mut app, [spawn, ServerMessage::HandLight { id, light }]);
+            send(&mut app, []);
+            let mut replicas =
+                (app.world_mut()).query::<(&Replica, &MeshMaterial3d<StandardMaterial>)>();
+            let drawn = replicas.iter(app.world()).find(|(r, _)| r.id == id);
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            let color = materials.get(&drawn.unwrap().1.0).unwrap().base_color;
+            let lit = lit_color(LinearRgba::WHITE, Light::new(0, light));
+            assert_eq!(color, lit, "{item}");
         }
     }
 

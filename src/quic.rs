@@ -99,7 +99,7 @@ pub use defaria_core::server_list::DEFAULT_PORT;
 
 /// The protocol's version: a client and server of different ones refuse
 /// each other.
-pub const PROTOCOL: u32 = 72;
+pub const PROTOCOL: u32 = 75;
 
 fn protocol_refusal(protocol: u32) -> Option<String> {
     (protocol != PROTOCOL)
@@ -1588,10 +1588,10 @@ mod tests {
     }
 
     /// Even a peer that negotiated the current ALPN must speak the same
-    /// game protocol. Older layouts of the inventory and transfers differ.
+    /// game protocol. Older layouts of inventories, transfers and chunk updates differ.
     #[test]
-    fn the_handshake_refuses_older_inventory_protocols() {
-        for protocol in [45, 48, 49, 60, 65, 66, 67, 71] {
+    fn the_handshake_refuses_older_protocols() {
+        for protocol in [45, 48, 49, 60, 65, 66, 67, 71, 72, 73, 74] {
             let listener = server();
             let config = client_config(&Identity::generate(), None, Default::default()).unwrap();
             let reply = smol::block_on(async {

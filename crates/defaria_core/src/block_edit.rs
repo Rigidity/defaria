@@ -335,10 +335,24 @@ pub fn placing_for(
     using: &Use,
     item: ItemState,
     mode: GameMode,
+    bodies: impl Iterator<Item = Aabb>,
+) -> Option<Placing> {
+    let item_block = content.item_state(item)?.block?;
+    placing_block_for(content, voxels, using, item_block, mode, bodies)
+}
+
+/// [`placing_for`], of the block `item_block`, whatever's in hand: what an
+/// item put down lies there as ([`Content::lays`]) goes where it could be
+/// placed.
+pub fn placing_block_for(
+    content: &Content,
+    voxels: &Voxels,
+    using: &Use,
+    item_block: BlockState,
+    mode: GameMode,
     mut bodies: impl Iterator<Item = Aabb>,
 ) -> Option<Placing> {
     let hit = using.target?;
-    let item_block = content.item_state(item)?.block?;
     let mut placing = placing(content, voxels, hit, item_block, &using.eyes)?;
     let rests = |pos: IVec3, block: BlockState| {
         content.support_side(block).is_none_or(|side| {

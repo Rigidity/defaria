@@ -89,7 +89,7 @@ pub struct BlockEntitySystems;
 /// Where changes to parts are noted, after block entities have followed
 /// the blocks.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-struct NoteChanges;
+pub(crate) struct NoteChanges;
 
 /// A voxel's block entity, while its chunk is loaded: an entity under the
 /// chunk's, with this and a component for each of its parts.
