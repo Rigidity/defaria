@@ -76,7 +76,8 @@ They're for the user; see "Don't open the game window" below.
 
 Before you finish, run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`
 and `cargo quick-test`, this one before pushing to `main` too. CI runs the
-same checks, every test included, plus clippy with `--no-default-features`.
+same checks, every test included, plus clippy with `--no-default-features`
+and scenarios.
 
 `cargo quick-test` (an alias in `.cargo/config.toml`, run by
 `cargo-nextest`) runs every test but the end-to-end ones that play the
@@ -267,7 +268,7 @@ changes.
    `MouseMiddle`. Add `--no-render` to run without a GPU (`screenshot` and
    `grain` are skipped), `--simulation <chunks>` to run the world only
    that far around the player, and `--radius <chunks>` to load a smaller world
-   (the default is 16); CI runs every scenario in `scenarios/` that way,
+   (the default is 16); CI runs the scenarios in `scenarios/` that way,
    with `--radius 4`, so they must keep working with a small world.
    `--far <levels>` draws that many levels of distant land (none by
    default, as the player's settings have it), for screenshots and
@@ -277,13 +278,16 @@ changes.
    `scenarios/`; put one-off ones in your scratch directory.
 
    **Don't run every scenario locally to check they pass.** CI runs them
-   all on every push, unrendered and in parallel shards, in about a
-   minute and a half; rendering all of them locally takes 15 minutes or
-   more. `cargo quick-test` also parses every scenario and checks the blocks
+   all, unrendered, on every push to `main`; rendering all of them
+   locally takes 15 minutes or more. On a pull request it runs only those
+   the pull request adds or changes and the content editor's, or all of them
+   if it changes the headless runner or CI (`scripts/ci-scenarios.sh`). So
+   when a change could break other scenarios (a command, a menu, a block
+   they build with), run those yourself with `--no-render --radius 4`, and
+   if `main`'s run fails after a merge, fix it. `cargo quick-test` also parses every scenario and checks the blocks
    its `fill`s name, which catches the usual breakage (a renamed block).
    Locally, render only the scenarios whose output your change affects,
-   to look at their screenshots or put them in a PR, and leave
-   pass/fail for the rest to CI.
+   to look at their screenshots or put them in a PR.
 3. **End-to-end tests:** the same scripts run inside the tests with no GPU
    (screenshots are skipped there). `cargo quick-test` leaves these out;
    run the ones for what you changed by name, and leave the rest to CI. Build the app with

@@ -62,6 +62,13 @@ bevy_utils = { version = "0.20.1", default-features = false, features = ["debug"
 wgpu = { version = "30.0.2", default-features = false }
 # The messages between server and client, encoded for the network.
 postcard = { version = "1.1", default-features = false, features = ["use-std"] }
+# Only tests use these. A crate tested on its own (as CI does, in
+# .github/workflows/ci.yml) builds Bevy with the features that crate's
+# dependencies ask of what Bevy shares with them, so every crate names both,
+# or each would build a Bevy of its own (on Linux, which
+# `scripts/check-features.sh` checks).
+jsonschema = { version = "0.63", default-features = false }
+rand = "0.10"
 # Compile out verbose log calls (including Bevy's own) at build time.
 # Debug builds keep up to `debug`; release builds keep only `warn` and `error`.
 tracing = { version = "0.1", features = ["max_level_debug", "release_max_level_warn"] }
@@ -116,6 +123,9 @@ rustix = { version = "1.1.6", default-features = false, features = ["process"] }
 defaria_core = { workspace = true, features = ["test-support"] }
 defaria_client = { workspace = true, features = ["test-support"] }
 defaria_server = { workspace = true, features = ["test-support"] }
+# Not used here: they keep this crate's tests on the shared Bevy.
+jsonschema = { workspace = true }
+rand = { workspace = true }
 
 [features]
 # `dev` is on by default so that `cargo run`, `test`, `clippy` and `check` all
