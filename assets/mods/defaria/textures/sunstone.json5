@@ -1,3 +1,1 @@
-// Honey-gold crystal. Its deep facets let some light through and its bright
-// edges none.
-{ layers: [{ image: "sunstone", palette: ["#9c4210c8", "#d97a18d0", "#f9ab2ee8", "#fff0a0ff"] }] }
+{ layers: [{ image: "sunstone", palette: ["#9c4210", "#d97a18", "#f9ab2e", "#fff0a0"] }] }
