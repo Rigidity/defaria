@@ -275,6 +275,13 @@ fn flooded_eyes_skip_the_bed_until_the_water_is_gone() {
     let (player, mut client) = spawn_player(&mut app);
     use_block(&mut app, player, POINT, false);
     // A bedroll is only 3/16 high. Using the block top would test a block too high.
+    // Keep the fallback on the loaded test floor. This app has a fixed
+    // chunk loader, so the real start would still be awaiting placement.
+    let fallback = POINT.as_dvec3() + DVec3::new(2.5, 0., 0.5);
+    app.insert_resource(crate::spawn::Start {
+        feet: fallback,
+        look: default(),
+    });
     let eyes = POINT + IVec3::Y;
     set(&mut app, &[(eyes, block("water"))]);
     die_and_respawn(&mut app, player);
@@ -283,10 +290,9 @@ fn flooded_eyes_skip_the_bed_until_the_water_is_gone() {
         app.world().get::<RespawnPoint>(player),
         Some(&RespawnPoint(POINT))
     );
-    assert_eq!(
-        app.world().get::<Body>(player).unwrap().position.xz(),
-        start_pose().0.xz()
-    );
+    assert_eq!(app.world().get::<Body>(player).unwrap().position, fallback);
+    assert!(app.world().get::<CheckAir>(player).is_none());
+    assert!(app.world().get::<Dead>(player).is_none());
     app.world_mut()
         .run_system_once(move |mut voxels: Voxels| voxels.set_fluid(eyes, None))
         .unwrap();

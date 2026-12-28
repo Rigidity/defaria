@@ -215,6 +215,10 @@ pub enum CheckAir {
     Leaving,
 }
 
+/// The player reached a safe landing, possibly on another planet.
+#[derive(Event)]
+pub(crate) struct Respawned(pub Entity);
+
 fn check_air(
     mut commands: Commands,
     air: crate::hazard::Air,
@@ -274,6 +278,7 @@ fn check_air(
         );
         if !no_ground && supported && breathable && contacts.iter().all(|(_, c)| c.damage == 0.) {
             target.remove::<CheckAir>();
+            commands.trigger(Respawned(entity));
             continue;
         }
         if *check == CheckAir::Bed {
