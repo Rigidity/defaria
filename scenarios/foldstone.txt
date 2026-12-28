@@ -1,0 +1,33 @@
+# A trial encounter. Camera positions are eyes. The creature starts at 64.5 70 86.5.
+mods trial-mods
+wait 5
+camera 64.5 71.6 91.5 0 -12
+settle
+time set noon
+fill 58 69 80 70 69 94 stone
+fill 58 70 80 70 77 94 air
+fill 62 69 84 63 69 85 stone[ore=copper]
+wait 15
+command foldstone
+wait 48
+inspect Replica
+screenshot target/scenarios/foldstone/open.png
+wait 1
+camera 64.5 71.5 88.6 0 -30
+wait 26
+screenshot target/scenarios/foldstone/closing.png
+wait 40
+screenshot target/scenarios/foldstone/rest.png
+wait 1
+camera 64.5 71.6 91.5 0 -12
+wait 48
+screenshot target/scenarios/foldstone/reopen.png
+wait 100
+screenshot target/scenarios/foldstone/moved.png
+wait 1
+planet ship:yard
+wait 60
+inspect Replica
+planet defaria:home
+wait 60
+inspect Replica

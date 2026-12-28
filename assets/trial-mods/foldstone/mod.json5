@@ -1,0 +1,8 @@
+{
+  id: "foldstone",
+  name: "Foldstone (trial)",
+  version: "0.1.0",
+  description: "Try /foldstone on a level patch of ground. Step away and watch.",
+  dependencies: ["defaria"],
+  main: "encounter",
+}
