@@ -40,6 +40,7 @@ const ENGINE_WORDS: &[(&str, &str)] = &[
         "the ground layer under a planet's surface in GroundDef",
     ),
     ("rock", "the deeper ground layer in GroundDef"),
+    ("color", "a field of definitions, such as a sky's"),
     (
         "throughput",
         "how much a conduit carries, as its material says",

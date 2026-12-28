@@ -167,6 +167,13 @@ wait 30
 screenshot target/scenarios/colors/3-woods.png
 wait 1
 hotbar 1 dye[color=colors/red]
+hotbar 2 dye[color=colors/orange]
+hotbar 3 dye[color=colors/yellow]
+hotbar 4 dye[color=colors/green]
+hotbar 5 dye[color=colors/cyan]
+hotbar 6 dye[color=colors/blue]
+hotbar 7 dye[color=colors/purple]
+hotbar 8 dye[color=colors/black]
+hotbar 9 dye[color=colors/white]
 wait 5
 screenshot target/scenarios/colors/4-dye.png
-wait 1

@@ -1,6 +1,7 @@
-// A heap of dye of any color.
+// A wooden bowl of dye of any color.
 {
   layers: [
-    { image: "items/metal_dust", material: "$color" },
+    { image: "items/dye_bowl", palette: ["#2c1b0f", "#4a2d18", "#885b36", "#d1ae80"] },
+    { image: "items/dye_paste", material: "$color" },
   ],
 }
