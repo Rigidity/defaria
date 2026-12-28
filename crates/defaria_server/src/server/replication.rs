@@ -3,9 +3,10 @@
 //! sent snapshots of where they are, and the light their hands give off
 //! ([`HandLight`]) when they come into range and when it changes.
 
-use bevy::{platform::collections::HashSet, prelude::*};
+use bevy::{math::DVec3, platform::collections::HashSet, prelude::*};
 
 use super::Connection;
+use crate::block_entity::BlockEntity;
 use defaria_core::{
     content::Content,
     game_mode::GameMode,
@@ -69,13 +70,14 @@ struct Shown {
 /// Tells each client of the replicated entities that came into or left
 /// the chunks it has (its own player aside), with the light their hands
 /// give off when they come and when it changes, and sends it snapshots of
-/// them while there are any.
+/// them while there are any that move.
 pub(super) fn send_entities(
     time: Res<Time>,
     entities: Query<(
         Entity,
         &Replicated,
-        &Transform,
+        Option<&Transform>,
+        Option<&BlockEntity>,
         Option<&Body>,
         Option<&Look>,
         Option<&Player>,
@@ -87,8 +89,12 @@ pub(super) fn send_entities(
     let all: Vec<Shown> = entities
         .iter()
         .map(
-            |(entity, replicated, transform, body, look, player, hand)| {
-                let feet = body.map_or(transform.translation.as_dvec3(), |body| body.position);
+            |(entity, replicated, transform, block, body, look, player, hand)| {
+                // A block entity is at the middle of its voxel's bottom.
+                let feet = (body.map(|body| body.position))
+                    .or_else(|| Some(block?.pos.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)))
+                    .or_else(|| Some(transform?.translation.as_dvec3()))
+                    .unwrap_or_default();
                 let pose = Pose {
                     feet,
                     look: look.copied().unwrap_or_default(),
@@ -122,7 +128,7 @@ pub(super) fn send_entities(
         for shown in &seen {
             let came = interest.known.insert(shown.id);
             if came {
-                new = true;
+                new |= !shown.kind.0.is_still();
                 connection.send(ServerMessage::Spawn {
                     id: shown.id,
                     kind: shown.kind.0,
@@ -143,11 +149,13 @@ pub(super) fn send_entities(
                 });
             }
         }
-        if seen.is_empty() || !(snapshot_due(&mut interest.next_snapshot, now) || new) {
+        let mut moving = (seen.iter())
+            .filter(|shown| !shown.kind.0.is_still())
+            .peekable();
+        if moving.peek().is_none() || !(snapshot_due(&mut interest.next_snapshot, now) || new) {
             continue;
         }
-        let entities = seen
-            .iter()
+        let entities = moving
             .map(|shown| EntityPose {
                 id: shown.id,
                 pose: shown.pose,
@@ -282,6 +290,50 @@ mod tests {
             app.update();
         }
         assert!(hand_lights(&mut client).is_empty(), "not again");
+    }
+
+    /// An item put down is told once as it comes into range, at the middle
+    /// of its voxel's bottom, and is in no snapshot, though one goes for
+    /// the player there; alone, none goes at all.
+    #[test]
+    fn what_never_moves_is_in_no_snapshot() {
+        use defaria_core::content::fixture;
+        let (mut app, mut client, connection, player) = watched([0; 3]);
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(50),
+        ));
+        let kind = defaria_core::replication::Kind::Laid(
+            fixture().default_item("fixture:pickaxe").unwrap(),
+        );
+        let block = BlockEntity {
+            pos: IVec3::new(3, 0, 5),
+        };
+        let laid = app.world_mut().spawn((Replicated(kind), block)).id();
+        send_the_chunk(&mut app, connection);
+        let (mut came, mut snapshots) = (Vec::new(), Vec::new());
+        let mut run = |app: &mut App, came: &mut Vec<_>, snapshots: &mut Vec<_>| {
+            for _ in 0..5 {
+                app.update();
+            }
+            for message in client.receive() {
+                match message {
+                    ServerMessage::Spawn { id, kind, pose } => came.push((id, kind, pose.feet)),
+                    ServerMessage::Snapshot { entities, .. } => {
+                        snapshots.push(entities.iter().map(|at| at.id).collect::<Vec<_>>());
+                    }
+                    _ => {}
+                }
+            }
+        };
+        run(&mut app, &mut came, &mut snapshots);
+        assert_eq!(came.len(), 2, "{came:?}");
+        assert!(came.contains(&(laid.to_bits(), kind, DVec3::new(3.5, 0.0, 5.5))));
+        assert!(snapshots.len() >= 4);
+        assert!(snapshots.iter().all(|ids| *ids == [player.to_bits()]));
+        app.world_mut().despawn(player);
+        snapshots.clear();
+        run(&mut app, &mut came, &mut snapshots);
+        assert_eq!((came.len(), snapshots.len()), (2, 0));
     }
 
     /// A snapshot goes every third frame at 60 frames a second, twenty a

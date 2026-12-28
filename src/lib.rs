@@ -224,6 +224,7 @@ impl Plugin for ServerPlugin {
             .add_plugins(defaria_server::dropped_item::DroppedItemPlugin)
             .add_plugins(defaria_server::loader_block::LoaderBlockPlugin)
             .add_plugins(defaria_server::grave::GravePlugin)
+            .add_plugins(defaria_server::laid_item::LaidItemPlugin)
             .add_plugins(defaria_server::respawn_point::RespawnPointPlugin)
             .add_plugins(defaria_server::hazard::HazardPlugin)
             .add_plugins(defaria_server::location::LocationPlugin)

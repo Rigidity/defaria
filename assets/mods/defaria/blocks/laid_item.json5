@@ -1,0 +1,18 @@
+// Any item that places no block of its own, put down with Shift and right
+// click (a player's `lays`). Taking it up by hand gives that very item back,
+// with its wear, its parts or its water.
+{
+  // Seen only until the item is, which gives its own name.
+  name: "Item",
+  model: "laid_item",
+  laid_item: true,
+  item: false,
+  // Taken up by hand in one hit, as a loose stick is.
+  hardness: 0.1,
+  // Next to nothing: the item weighs what it weighs.
+  weight: 0.01,
+  // It takes up no room: water fills its cell as it would air.
+  fluid_room: 1,
+  support: { solid: true },
+  sounds: { all: "drop", break: "pickup" },
+}

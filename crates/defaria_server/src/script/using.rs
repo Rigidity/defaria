@@ -10,13 +10,15 @@
 //! machine screens (so a scripted machine's `on_use` replaces its
 //! screen); using an item is [`UseStep::Item`], after every block use, so
 //! a block that does something when used (a machine's screen) comes
-//! before the item in hand.
+//! before the item in hand. Shift and right click with a scripted item puts
+//! it down where it can lie (`laid_item`), before any of these, unless it
+//! `uses_shift` or is aimed at a block that's used.
 
 use bevy::prelude::*;
 
 use super::{BlockUsed, ItemUsed, ScriptIndex, api::PlayerView};
 use defaria_core::{
-    content::{Content, Direction},
+    content::{BlockState, Content, Direction},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar, held},
     identity::PlayerId,
@@ -56,6 +58,13 @@ fn view(
             .target
             .map(|hit| (hit.block, Direction::from_normal(hit.normal))),
     }
+}
+
+/// Whether a block in `state` does something when it's used, so that Shift
+/// is what gets a click past it: it opens a screen, or its script defines
+/// `on_use`.
+pub fn is_used(content: &Content, scripts: Option<&ScriptIndex>, state: BlockState) -> bool {
+    content.opens_on_use(state) || scripts.is_some_and(|scripts| scripts.is_usable(content, state))
 }
 
 /// Uses the block a player uses if its script defines `on_use`,

@@ -48,7 +48,7 @@ use defaria_core::{
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar, held, held_item},
     inventory::Inventory,
-    light::{ChunkLight, Light, SKY, SkyLight},
+    light::{ChunkLight, Light, SkyLight},
     mining::{Mining, wielded},
     player::LocalPlayer,
     tool_heat::{ToolHeats, pace},
@@ -665,12 +665,7 @@ fn light_the_hand(
             mode.copied().unwrap_or_default(),
             worn,
         );
-        for (channel, level) in held.into_iter().enumerate() {
-            let channel = channel + SKY + 1;
-            if level > light.get(channel) {
-                light.set(channel, level);
-            }
-        }
+        light = light.at_least(held);
     }
     let sky = sky.map_or(Color::WHITE, |sky| sky.0).to_linear();
     let lit = lit_color(sky, light);

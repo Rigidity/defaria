@@ -294,6 +294,11 @@ fn blocks_break_into_the_effects_they_name() {
     // Placing it still puffs, and a hit that does nothing shows nothing.
     assert!(burst(glass, BlockEffectKind::Placed).unwrap().ring > 0.0);
     assert_eq!(burst(glass, BlockEffectKind::Blocked), None);
+    // Of an item put down there's nothing of the block's to fly off.
+    let laid = block("laid_item");
+    for kind in [BlockEffectKind::Placed, BlockEffectKind::Broken] {
+        assert_eq!(burst(laid, kind), None);
+    }
     // A mushroom's own colours, and bits of it when it's hit.
     let mushroom = block("mushroom");
     let spores = burst(mushroom, BlockEffectKind::Broken).unwrap();

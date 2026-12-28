@@ -203,6 +203,7 @@ fn block_item(
         action,
         category,
         script,
+        file.is_some_and(|file| file.def.uses_shift),
         fluid_capacity,
         file.and_then(|file| file.def.light)
             .map(check_light)
@@ -357,6 +358,7 @@ fn standalone_item(
         item_def.action,
         category,
         script,
+        item_def.uses_shift,
         fluid_capacity(item_def.fluid_container)?,
         item_def.light.map(check_light).transpose()?,
         item_def.flip_in_hand,
@@ -601,6 +603,7 @@ fn push_item(
     action: Option<ItemAction>,
     category: Option<usize>,
     script: Option<String>,
+    uses_shift: bool,
     fluid_capacity: Option<u64>,
     light: Option<[u8; 3]>,
     flip_in_hand: bool,
@@ -624,6 +627,7 @@ fn push_item(
         category,
         action,
         script,
+        uses_shift,
         fluid_capacity,
         light,
         flip_in_hand,
