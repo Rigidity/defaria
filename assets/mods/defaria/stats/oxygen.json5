@@ -1,5 +1,6 @@
 // Fifty seconds of breath, then about fifty more at full health. Surfacing restores an empty reserve in five.
 {
+  breath: true,
   name: "Oxygen",
   max: 100,
   color: "#83d9e6",

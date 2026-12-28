@@ -35,6 +35,8 @@ pub struct RespawnPointPlugin;
 impl Plugin for RespawnPointPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<RespawnPoint>()
+            .register_type::<CheckAir>()
+            .add_systems(PreUpdate, check_air.after(SpawnSystems))
             .register_type::<CheckingRespawnPoint>()
             .add_systems(Update, set_respawn_points.in_set(UseStep::Screen))
             .add_systems(
@@ -158,6 +160,7 @@ fn check_respawn_points(
         let mut player = commands.entity(entity);
         player.remove::<CheckingRespawnPoint>();
         if content.is_respawn(state) {
+            player.insert(CheckAir::Bed);
             // On its top, rather than dropped from the block above it,
             // which a low ceiling would push up through the roof.
             let top = (shapes.shape(pos).iter().flat_map(|boxes| boxes.iter()))
@@ -171,6 +174,7 @@ fn check_respawn_points(
             }
             continue;
         }
+        player.insert(CheckAir::Start);
         put_at_start(&mut player);
         let missing = chunk.kept_at(local).is_some_and(KeptVoxel::has_block);
         let text = if missing {
@@ -196,6 +200,107 @@ pub fn put_at_start(player: &mut EntityCommands) {
             put_player(&mut entity, feet, false, Some(look));
         })
         .insert(PlaceOnGround);
+}
+
+/// Checked only after final ground placement, including a low bed or its roof.
+#[derive(Component, Reflect, Clone, Copy, PartialEq, Eq)]
+#[reflect(Component)]
+pub(crate) enum CheckAir {
+    Bed,
+    Start,
+    Leaving,
+}
+
+fn check_air(
+    mut commands: Commands,
+    air: crate::hazard::Air,
+    fluids: defaria_core::fluid::FluidView,
+    shapes: WorldShapes,
+    source: Option<Res<crate::streaming::WorldSource>>,
+    mut departures: Option<ResMut<crate::planet::Departures>>,
+    mut players: Query<
+        (
+            Entity,
+            &CheckAir,
+            &defaria_core::physics::Body,
+            &defaria_core::player::Player,
+            &mut defaria_core::stats::Stats,
+            Option<&mut Connection>,
+        ),
+        (Without<PlaceOnGround>, Without<crate::stats::Dead>),
+    >,
+) {
+    let content = &fluids.content;
+    let Some(planet) = content.planet() else {
+        return;
+    };
+    for (entity, check, body, player, mut stats, connection) in &mut players {
+        let mut target = commands.entity(entity);
+        let around = air.at(&fluids, body.position, player.eye_height);
+        let contacts = crate::hazard::contacts(content, &shapes, &fluids, body.aabb());
+        let breathable = !around.submerged
+            && content.stats.iter().filter(|s| s.breath).all(|stat| {
+                let mut rate = stat.rate;
+                for effect in &planet.atmosphere {
+                    if effect.stat == stat.id && effect.when.holds(&around) {
+                        rate += effect.rate;
+                    }
+                }
+                for (_, contact) in &contacts {
+                    if contact.empties.as_ref() == Some(&stat.id) {
+                        return false;
+                    }
+                    for (id, amount) in &contact.stats {
+                        if id == &stat.id {
+                            rate += amount;
+                        }
+                    }
+                }
+                rate >= 0.
+            });
+        if breathable && contacts.iter().all(|(_, c)| c.damage == 0.) {
+            target.remove::<CheckAir>();
+            continue;
+        }
+        if *check == CheckAir::Bed {
+            tell(
+                connection,
+                if breathable {
+                    "Your respawn point is unsafe. It stays set."
+                } else {
+                    "No air at your respawn point. It stays set."
+                }
+                .into(),
+            );
+            put_at_start(&mut target);
+            target.insert(CheckAir::Start);
+            continue;
+        }
+        let refuge = content
+            .planets
+            .iter()
+            .find(|p| p.respawn_refuge)
+            .map(|p| &p.id)
+            .or_else(|| source.as_ref()?.start.as_ref());
+        if *check == CheckAir::Start
+            && let Some(to) = refuge.filter(|id| **id != planet.id)
+            && let Some(queue) = departures.as_mut()
+        {
+            tell(
+                connection,
+                "No safe air here. Returning to a refuge.".into(),
+            );
+            queue.0.push((entity, to.clone()));
+            target.insert(CheckAir::Leaving);
+            continue;
+        }
+        // No breathable start, or the refuge couldn't open. Leave the original
+        // death pending for retry, without another death event or grave.
+        stats.health_mut().value = 0.;
+        target.remove::<CheckAir>().insert(crate::stats::Dead(
+            "No safe air at spawn. Try again when conditions change.".into(),
+        ));
+    }
 }
 
 #[cfg(test)]

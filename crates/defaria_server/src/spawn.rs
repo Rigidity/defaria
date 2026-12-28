@@ -243,7 +243,13 @@ fn place_on_ground(
     mut commands: Commands,
     shapes: WorldShapes,
     fluids: FluidView,
-    mut players: Query<(Entity, &Body, Option<&mut Fall>), With<PlaceOnGround>>,
+    mut players: Query<
+        (Entity, &Body, Option<&mut Fall>),
+        (
+            With<PlaceOnGround>,
+            Without<crate::respawn_point::CheckingRespawnPoint>,
+        ),
+    >,
     source: Option<Res<WorldSource>>,
 ) {
     let terrain = source.as_ref().and_then(|source| source.terrain.as_ref());

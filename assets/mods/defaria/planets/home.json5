@@ -2,6 +2,7 @@
 {
   // Health, reach and the like: players/human.json5.
   player: "human",
+  respawn_refuge: true,
   atmosphere: [
     { stat: "oxygen", rate: -2, when: { submerged: true } },
     { stat: "oxygen", rate: 20, when: { submerged: false } },

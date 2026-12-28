@@ -80,6 +80,8 @@ pub struct Departure {
 /// this is ([`ServerMessage::Planet`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Arrival {
+    /// Recheck breathing at the destination of a respawn transfer.
+    pub respawning: bool,
     pub far_levels: u8,
     pub switch_tools: SwitchTools,
     pub hand: u32,
@@ -143,6 +145,11 @@ fn arrive(
         let Some(arrival) = arrivals.0.remove(id) else {
             continue;
         };
+        if arrival.respawning {
+            commands
+                .entity(entity)
+                .insert(crate::respawn_point::CheckAir::Start);
+        }
         connection.hand = arrival.hand;
         connection.visit = arrival.visit;
         connection.told_unsaved = arrival.told_unsaved;
@@ -186,6 +193,7 @@ pub fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departu
     let in_process = entity.get::<PlayerInputs>()?.in_process();
     let connection = entity.get::<Connection>()?;
     let arrival = Arrival {
+        respawning: entity.contains::<crate::respawn_point::CheckAir>(),
         far_levels: entity.get::<FarLand>().map_or(0, FarLand::asked),
         switch_tools: entity.get().copied().unwrap_or_default(),
         hand: connection.hand,

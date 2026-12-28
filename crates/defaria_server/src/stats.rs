@@ -510,7 +510,10 @@ pub fn respawn(
                     })
                     .insert((PlaceOnGround, CheckingRespawnPoint));
             }
-            None => put_at_start(&mut player),
+            None => {
+                put_at_start(&mut player);
+                player.insert(crate::respawn_point::CheckAir::Start);
+            }
         }
     }
 }

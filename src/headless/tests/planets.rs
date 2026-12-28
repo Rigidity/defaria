@@ -1104,3 +1104,61 @@ fn discovery_is_once_across_planets_and_rejoining() {
     assert_eq!(discoveries(&mut app), 0);
     assert_eq!(region(&mut app), None, "home has no biome list");
 }
+
+#[test]
+fn an_airless_planet_sends_respawns_to_the_breathable_start_once() {
+    use defaria_client::death::RespawnButton;
+    use defaria_core::content::hazard::Atmosphere;
+    use defaria_server::respawn_point::{RespawnElsewhere, RespawnPoint};
+    let mut app = game(&temp_folder("respawn-refuge"));
+    go(&mut app, MASSES);
+    let bed = IVec3::new(24, 80, 24);
+    run_more(
+        &mut app,
+        "camera 24.5 81.56 26.5 0 -35\nsettle\nfill 18 79 18 30 79 30 stone\nfill 18 80 18 30 85 30 air\nfill 24 80 24 24 80 24 bedroll\nwait 3\nhold MouseLeft 1\nwait 2\nhold KeyC 1\nwait 10",
+    );
+    let world = server(&mut app);
+    let entity = world
+        .query_filtered::<Entity, With<Connection>>()
+        .single(world)
+        .unwrap();
+    world.entity_mut(entity).insert(RespawnPoint(bed));
+    let mut content = world.resource_mut::<Content>();
+    let reserve = &mut content.stats[0];
+    reserve.breath = true;
+    reserve.rate = 0.;
+    let stat = reserve.id.clone();
+    content
+        .planets
+        .iter_mut()
+        .find(|p| p.id == MASSES)
+        .unwrap()
+        .atmosphere = vec![Atmosphere {
+        stat,
+        rate: -1.,
+        when: default(),
+    }];
+    run_more(&mut app, "health 0\nwait 12");
+    let at = app
+        .world_mut()
+        .query_filtered::<&UiGlobalTransform, With<RespawnButton>>()
+        .single(app.world())
+        .unwrap()
+        .translation;
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 1\nhold MouseLeft 1\nwait 300\nsettle",
+            at.x, at.y
+        ),
+    );
+    assert_eq!(planet_of_player(&app), HOME);
+    let world = server(&mut app);
+    let (point, stats) = world
+        .query_filtered::<(&RespawnElsewhere, &defaria_core::stats::Stats), With<Connection>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(point.planet, MASSES);
+    assert_eq!(point.point, bed);
+    assert_eq!(stats.health(), stats.health_stat().max);
+}
