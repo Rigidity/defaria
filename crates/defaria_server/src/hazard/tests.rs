@@ -526,3 +526,23 @@ fn the_atmosphere_goes_by_sky_light_and_time() {
         .value = 100.0;
     assert!(drained(&mut app) > 50.0);
 }
+
+#[test]
+fn a_brief_touch_burns_immediately_but_is_recoverable() {
+    let mut content = fixture().clone();
+    let lava = content.state(block("lava")).block;
+    content.blocks[lava].contact.as_mut().unwrap().damage = 20.;
+    let mut app = app(content);
+    let (player, _) = spawn_player(&mut app, GameMode::Survival);
+    seconds(&mut app, 1.);
+    for _ in 0..2 {
+        set(&mut app, &[(FEET, block("lava"))]);
+        assert_eq!(stat(&app, player, "health"), MAX_HEALTH - 10.);
+        app.world_mut()
+            .run_system_once(|mut world: Voxels| world.set_fluid(FEET, None))
+            .unwrap();
+        app.update();
+    }
+    seconds(&mut app, 20.);
+    assert_eq!(stat(&app, player, "health"), MAX_HEALTH);
+}
