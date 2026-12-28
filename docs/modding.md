@@ -5160,9 +5160,9 @@ are in use; your own reloaded content waits until you leave.
 - A block's room for fluid is one amount, not a shape: fluid in a slab's
   voxel falls through its solid bottom, and stands on the slab whichever
   half the slab is.
-- A voxel holds one fluid, so less than a block of a denser one waits on
-  top of a lighter one, and fluids don't trade places in the room a slab
-  leaves.
+- A voxel holds one fluid, so less of a denser one than weighs as much as a
+  block of a lighter one waits on top of it, and fluids don't trade places
+  in the room a slab leaves.
 - Models are block-only so far: no bones or animation for entities.
 - Sounds are blocks', a few of the engine's (`plays`), items' eating,
   breaking and overheating, machines'

@@ -6423,18 +6423,23 @@ lava has none. `flow::layers` moves them:
 - What weighs less than a block of the lighter fluid can't push one away.
   Those afloat near each other gather into one voxel, or into one lower
   down with room, until there's enough.
-- At rest on top of its column, a voxel of the denser one trades places
-  with the nearest voxel of the lighter lower down, found through the
-  voxels of both that touch, never above where it started. (One in the
-  middle of its column too, if it's full and beside the lighter fluid.) If
-  it isn't full, it takes along up to a block of what's nearest at rest on
-  its level, or a pool's top layer, seldom quite full, would stay up. So it covers the floor of a pool a layer at a time, and
-  goes round a bend or through a hole under the oil. (Not the top of a
-  heap or a stream, with open space beside it: that would lift the lighter
-  fluid up to it.)
+- At rest on top of its column, a voxel of the denser one trades places with
+  the nearest voxel of the lighter lower down, found through the voxels of
+  both that touch, never above where it started. (One in the middle of its
+  column too, if it's full and beside the lighter fluid.) If it isn't full,
+  it takes along up to a block of what's nearest at rest on its level, or a
+  pool's top layer, seldom quite full, would stay up. So it covers the floor
+  of a pool a layer at a time, and goes round a bend or through a hole under
+  the oil. (Not the top of a heap or a stream, with open space beside it:
+  that would lift the lighter fluid up to it.)
+- Where a level of the denser fluid under more of the lighter isn't full,
+  it draws together into fewer voxels, and the lighter comes down into
+  those it leaves, so there's no gap between them. Not while any of the
+  denser is leaving that level, falling or beside open space: the lighter
+  would come down in its way and shut the rest in.
 
-Each only ever lowers the denser fluid (or puts more of it in one place),
-so they end. (What runs off a sinking column does so as falling fluid, in
+Each only ever lowers the denser fluid (or puts more of it in one place, or
+lowers the lighter), so they end. (What runs off a sinking column does so as falling fluid, in
 the denser one's own steps, and only goes down from there.) They're made at
 the end of a step of the slower of the two, whole, in the world, as
 reactions are: water sinks through oil at oil's pace, and oil's long steps
@@ -6446,15 +6451,18 @@ that touches no other costs next to nothing more.
 
 **What's wrong with it.** A voxel still holds one fluid. So less than a
 block of water (what weighs less than one of oil) is left floating on a pool
-of oil, and where water under oil doesn't fill its voxel, there's a gap over
-it. Trading voxels is by whole blocks, so the top of the water under oil is
-flat only to a block: a film of water on the water under it doesn't push out
-a block of oil left beside it on the floor, unless there's a block's weight
-of it on that level. At most 4,096 voxels are looked through at once, so a
+of oil, and where the last of the water on a level under oil doesn't fill
+its voxel, there's a gap over it. That gap is a whole pool's where the water
+ran out through a hole in its side: the film it leaves, however thin, still
+holds the oil up, or stops it in the doorway, as it did before densities.
+Trading voxels is by whole blocks, so the top of the water under oil is flat
+only to a block: a film of water on the water under it doesn't push out a
+block of oil left beside it on the floor, unless there's a block's weight of
+it on that level. At most 4,096 voxels are looked through at once, so a
 bigger pool settles a part at a time, and what's too far apart to be in one
 part stays: of 3,000 blocks of water poured in the corner of a pool of oil
-60 voxels wide and 3 deep, about 170 end a block higher than the rest, and
-in one 120 wide and 2 deep, some 60. (`might_move` still wakes the oil
+60 voxels wide and 3 deep, about 190 end a block higher than the rest, and
+in one 120 wide and 2 deep, some 75. (`might_move` still wakes the oil
 partway between, for nothing, as such a pool loads.) Fluids don't trade
 places in what room slabs leave. The moves change a big body while its
 levelling is still being worked out over a few ticks, which drops that
@@ -6462,9 +6470,11 @@ levelling and starts it again, so a very wide pool flattens late while
 something sinks in it. In shafts joined at the bottom, what sinks may lift
 the oil from one to the top of the other, since the nearest way down is the
 only one looked for: pour water into one side of a U-bend of oil, and the
-oil ends higher on that side. And where a chunk loads with oil level with
-the oil beside it but a lower bed, water further in than its border isn't
-woken to go there until something moves in the oil.
+oil ends higher on that side. The lighter fluid's weight doesn't press on
+the denser under it either: pools joined at the floor end with their water
+level, however much more oil lies on one. And where a chunk loads with oil
+level with the oil beside it but a lower bed, water further in than its
+border isn't woken to go there until something moves in the oil.
 
 **What should replace it.** Voxels that hold a share of two fluids, one on
 the other, if it matters in play.

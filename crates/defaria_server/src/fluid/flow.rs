@@ -392,9 +392,9 @@ fn push_through(
 }
 
 /// Whether the voxel at `at` is a whole one full of `kind`, or one of the
-/// blocks `placed` into `kind` with this one. Not a slab, even full of water: flow never
-/// moves fluid up through one (a cell a block takes part of starts a
-/// stack), so a waterlogged slab roof holds what's under it.
+/// blocks `placed` into `kind` with this one. Not a slab, even full of
+/// water: flow never moves fluid up through one (a cell a block takes part
+/// of starts a stack), so a waterlogged slab roof holds what's under it.
 fn push_through_own(
     cells: &(impl CellView + ?Sized),
     kind: BlockState,
@@ -1275,8 +1275,8 @@ fn note_touching(
     touching: &mut Vec<(BlockState, IVec3)>,
 ) {
     // (A lighter fluid lying on a denser is as it should be. But a body
-    // notes one place it does, see `pool`, so only what cells met is
-    // left out.)
+    // notes it now and then along it, see `pool`, so only what cells met
+    // is left out.)
     let met = (meetings.iter()).filter(|(pos, other)| {
         pos.y == other.y
             || matches!((layers::kind_at(cells, *pos), layers::kind_at(cells, *other)),

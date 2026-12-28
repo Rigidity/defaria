@@ -394,18 +394,6 @@ impl Neighborhood {
                     cull: None,
                     ..model.clone()
                 };
-                // Lit from the voxel in front, as a whole block's face is:
-                // its own is darkened by what's in it. Landing in an opaque
-                // fluid, that's the voxel over it.
-                let front = if opaque(next) && !fall.falling {
-                    IVec3::Y
-                } else {
-                    IVec3::ZERO
-                };
-                let shaded = BakedFace {
-                    cull: model.cull.filter(|_| !opaque(next + front)),
-                    ..model.clone()
-                };
                 let flow = if upright {
                     scroll::to_uv(model.normal, Vec3::NEG_Y)
                 } else {
@@ -416,7 +404,11 @@ impl Neighborhood {
                     flowing: upright,
                     places: moved.into_iter().map(Place::At).collect(),
                 };
-                let shading = self.shade_face(content, pos + front, &shaded, opaque, None);
+                // Lit from the voxel in front, as a whole block's face is:
+                // its own is darkened by what's in it. Landing in an opaque
+                // fluid, that's the voxel over it.
+                let over = opaque(next) && !fall.falling;
+                let shading = self.shade_beside(content, pos, model, next, over, opaque);
                 for back in [false, true]
                     .into_iter()
                     .take(1 + state.double_sided as usize)
@@ -730,10 +722,8 @@ impl Neighborhood {
             }
             let top = *top.get_or_insert_with(|| self.fluid_top(content, fluid, pos));
             let model = face;
-            // Where its corners are, if it isn't drawn from the bottom up,
-            // and the voxel it's lit from, from its own.
+            // Where its corners are, if it isn't drawn from the bottom up.
             let mut places = None;
-            let mut lit = IVec3::ZERO;
             let (face, shading) = if side == Direction::Up && !top.is_full() {
                 // A lowered top lies inside the voxel, so nothing beside it
                 // can hide it. It's still the surface the light above falls
@@ -757,15 +747,8 @@ impl Neighborhood {
                     let Some(over) = self.over_fluid(content, fluid, &cut, &top, next, side) else {
                         continue;
                     };
-                    // Lit from over what hides the rest, if that's opaque.
-                    let mut shading = face.clone();
-                    if opaque(next) && opaque(next + IVec3::Y) {
-                        shading.cull = None;
-                    } else if opaque(next) {
-                        lit = IVec3::Y;
-                    }
                     places = Some(over.vertices.iter().map(|v| Place::At(v.pos)).collect());
-                    (over, shading)
+                    (over, model.clone())
                 } else {
                     (cut.clone(), cut)
                 }
@@ -794,6 +777,8 @@ impl Neighborhood {
                     scroll::to_uv(normal, scroll::corner(around, toward))
                 })
                 .collect();
+            // (Lit from over what hides the rest of it.)
+            let over = places.is_some();
             let surface = FluidSurface {
                 places: places.unwrap_or_else(|| {
                     let height = |v: &Vertex| Place::Height(top.at_vertex(v.pos));
@@ -802,7 +787,11 @@ impl Neighborhood {
                 flowing: corners.iter().any(|flow| flow.length() > 1e-3),
                 flows: corners,
             };
-            let shading = self.shade_face(content, pos + lit, &shading, opaque, None);
+            let shading = if over {
+                self.shade_beside(content, pos, model, next, true, opaque)
+            } else {
+                self.shade_face(content, pos, &shading, opaque, None)
+            };
             for back in [false, true]
                 .into_iter()
                 .take(1 + state.double_sided as usize)
@@ -810,6 +799,31 @@ impl Neighborhood {
                 builder.push(pos, id, &face, &shading, back, Some(&surface), 0);
             }
         }
+    }
+
+    /// Shades `model`, a face of a fluid at `pos` with the voxel at `next`
+    /// in front of it: lit from there, or from the voxel `over` that, where
+    /// what's in it is opaque. If the voxel it'd be lit from is opaque too,
+    /// it's lit from the one on its own side of that.
+    fn shade_beside(
+        &self,
+        content: &Content,
+        pos: IVec3,
+        model: &BakedFace,
+        next: IVec3,
+        over: bool,
+        opaque: &impl Fn(IVec3) -> bool,
+    ) -> FaceShading {
+        let front = if over { IVec3::Y } else { IVec3::ZERO };
+        let face = BakedFace {
+            cull: model.cull.filter(|_| !opaque(next + front)),
+            ..model.clone()
+        };
+        let mut shading = self.shade_face(content, pos + front, &face, opaque, None);
+        // (The shader reads held lights beside `pos` or in it, and they don't
+        // get into an opaque voxel.)
+        shading.lit_from_front &= !over;
+        shading
     }
 
     /// What shows of `face`, the side `side` of the fluid `own` cut to its

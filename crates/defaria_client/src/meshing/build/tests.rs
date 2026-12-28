@@ -1064,6 +1064,30 @@ fn a_fluids_side_shows_over_a_lower_one() {
         heights.dedup();
         heights
     };
+    // Held lights reach it in the water, not in the lava.
+    let blocks = [(A, "water", None), (B, "lava", Some(250))];
+    let mesh = fluid_mesh_on(block("stone"), &blocks);
+    let strip = (lit_from_front(&mesh).into_iter())
+        .find(|(quad, _)| quad.iter().all(|p| p.x == B.x as f32));
+    assert!(!strip.expect("a strip").1);
+    // And the light of the air over the lava, where it's dark in it.
+    let lit = Neighborhood::with_fluid(|pos| {
+        let fluid = match pos {
+            A => VoxelFluid::of(block("water"), FULL_FLUID),
+            B => VoxelFluid::of(block("lava"), 250),
+            _ => None,
+        };
+        let sky = if pos.y > A.y { 15 } else { 0 };
+        let floor = if pos.y < A.y {
+            block("stone")
+        } else {
+            BlockState::AIR
+        };
+        (floor, Light::new(sky, [0; 3]), fluid)
+    })
+    .meshes(fixture());
+    let strip = face_light(&lit.translucent, Vec3::X);
+    assert!(strip.iter().all(|&sky| sky > 0), "{strip:?}");
     assert_eq!(side(FULL_FLUID, 250), [0.25, 1.0]);
     assert_eq!(side(750, 500), [0.5, 0.75]);
     assert_eq!(side(500, 500), [0.0; 0]);
