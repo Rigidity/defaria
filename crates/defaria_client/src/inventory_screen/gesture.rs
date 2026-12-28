@@ -72,6 +72,7 @@ impl Plugin for GesturePlugin {
             .register_type::<DragIcon>()
             .add_observer(click_entry)
             .add_observer(start_drag)
+            .add_observer(cancel_machine_drag)
             .add_observer(drop_on)
             .add_observer(end_drag)
             .add_systems(Startup, spawn_drag_icon)
@@ -224,6 +225,18 @@ fn start_drag(
     });
 }
 
+/// Closing or replacing the screen retires its slots. Stop showing the
+/// dragged item and ignore the release, even over another machine.
+fn cancel_machine_drag(removed: On<Remove<MachineSlot>>, mut dragging: ResMut<Dragging>) {
+    if dragging
+        .0
+        .as_ref()
+        .is_some_and(|drag| drag.entity == removed.entity)
+    {
+        dragging.0 = None;
+    }
+}
+
 enum Target {
     Hotbar(usize),
     List(ListSource),
@@ -310,10 +323,6 @@ fn drop_on(
             }
         }
         (Source::Machine(pos, slot, stack), target) => {
-            // The screen may have been replaced since the drag began.
-            if !machine_slots.contains(drag.entity) {
-                return;
-            }
             let stack = ItemStack {
                 count: count(stack.count),
                 ..stack.clone()
@@ -466,7 +475,7 @@ fn bind_with_keys(
 /// The icon of what's being dragged, under the pointer.
 #[derive(Component, Reflect, Debug, Clone, Copy)]
 #[reflect(Component)]
-struct DragIcon;
+pub struct DragIcon;
 
 fn spawn_drag_icon(mut commands: Commands, theme: Res<UiTheme>) {
     commands.spawn((

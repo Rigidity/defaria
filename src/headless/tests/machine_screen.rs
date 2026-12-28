@@ -1271,8 +1271,16 @@ fn moving_a_machine_slot_keeps_the_pressed_index() {
 /// button must not withdraw from the new one, even with an exact match.
 #[test]
 fn replacing_the_screen_cancels_a_machine_drag() {
-    use defaria_client::net::FromServer;
+    use defaria_client::{inventory_screen::gesture::DragIcon, net::FromServer};
     use defaria_core::net::ServerMessage;
+
+    let dragging = |world: &mut World| {
+        *world
+            .query_filtered::<&Visibility, With<DragIcon>>()
+            .single(world)
+            .unwrap()
+            != Visibility::Hidden
+    };
 
     for started in [false, true] {
         let mut app = game();
@@ -1305,6 +1313,7 @@ fn replacing_the_screen_cancels_a_machine_drag() {
             );
         }
         let world = app.world_mut();
+        assert_eq!(dragging(world), started);
         let (old, screen) = world
             .query::<(Entity, &MachineScreen)>()
             .single(world)
@@ -1316,6 +1325,7 @@ fn replacing_the_screen_cancels_a_machine_drag() {
         }));
         run_more(&mut app, "wait 5");
         assert!(is_open(&mut app) && app.world().get_entity(old).is_err());
+        assert!(!dragging(app.world_mut()));
         assert_eq!(entry_at(&mut app, ore), to);
         run_more(
             &mut app,
