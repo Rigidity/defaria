@@ -19,7 +19,7 @@
 //! middle is in, and everything in one cube is left in Bevy's order, by
 //! depth. Bevy only works a mesh's middle out when it's first seen,
 //! though, so what moves is followed here ([`follow_moving_meshes`]).
-//! Rain asks to go after the land in its cube ([`OVER_LAND`]). What's in
+//! Rain asks to go after the land in its cube, or before ([`OVER_LAND`]). What's in
 //! hand is still drawn last.
 //!
 //! The faces inside each land mesh are put in order by
@@ -70,10 +70,11 @@ impl Plugin for DrawOrderPlugin {
 }
 
 /// The `depth_bias` of a material whose meshes are drawn after the land in
-/// the cubes they're in, whichever is nearer: what's never behind it, but
-/// for glass (raindrops, which stop at water), and would otherwise be drawn
-/// under a pond whose middle is nearer. More than the depth between any
-/// two places in a chunk.
+/// the cubes they're in, whichever is nearer; less than none of it, and
+/// they're drawn before that land. For raindrops, which would otherwise be
+/// drawn under a pond whose middle is nearer: they stop at water, so they're
+/// all on the eyes' side of its surface, or all beyond it from under water.
+/// More than the depth between any two places in a chunk.
 pub const OVER_LAND: f32 = 2.0 * CHUNK_SIZE as f32;
 
 /// The cube of the world that a mesh of land's see-through faces are in:

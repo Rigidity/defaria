@@ -5199,8 +5199,9 @@ See-through items (glass lying in the world, or in a tube) are meshes of
 their own, so they're sorted against a whole chunk's faces by its centre
 when they're in that chunk, as cracks are: behind a tube's glass or a
 pond's surface, one can be drawn over it. Rain, which never falls
-through water, is drawn after all of its chunk's faces instead
-(`OVER_LAND`), so a drop behind glass in the same chunk isn't tinted by
+through water, is drawn after all of its chunk's faces instead, or before
+them while the camera's under water (`OVER_LAND`). So a drop behind glass,
+a waterfall or the side of a raised pool in the same chunk isn't tinted by
 it.
 
 **What should replace it.** Order-independent transparency (Bevy has an

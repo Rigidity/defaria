@@ -1,7 +1,15 @@
 use bevy::{
-    ecs::system::RunSystemOnce,
+    app::SubApp,
+    asset::AssetId,
+    math::Affine3,
+    mesh::{BaseMeshPipelineKey, MeshVertexBufferLayouts},
+    pbr::{
+        MeshTransforms, RenderMeshInstanceCpu, RenderMeshInstanceSharedFlatBlob,
+        RenderMeshInstancesCpu,
+    },
     render::{
         MainWorld,
+        mesh::RenderMeshBufferInfo,
         render_phase::{
             Draw, DrawError, DrawFunctionId, DrawFunctions, PhaseItemExtraIndex, TrackedRenderPass,
         },
@@ -141,7 +149,25 @@ impl Draw<Transparent3d> for DrawsNothing {
 /// cube if it's land's. Which are drawn first to last, by their places in
 /// `meshes`.
 fn drawn_order(eye: Vec3, meshes: &[(TransparentSortingInfo3d, Option<LandCube>)]) -> Vec<usize> {
-    let mut world = World::new();
+    drawn_order_once_moved(eye, meshes, &[])
+}
+
+/// As [`drawn_order`], once each mesh of `moved`, by its place in `meshes`,
+/// has gone from where Bevy first saw it to having its middle there.
+fn drawn_order_once_moved(
+    eye: Vec3,
+    meshes: &[(TransparentSortingInfo3d, Option<LandCube>)],
+    moved: &[(usize, Vec3)],
+) -> Vec<usize> {
+    let mut render = SubApp::new();
+    render.add_schedule(Render::base_schedule()).add_systems(
+        Render,
+        sort_phase_system::<Transparent3d>.in_set(RenderSystems::PhaseSort),
+    );
+    let mut app = App::new();
+    app.insert_sub_app(RenderApp, render);
+    app.add_plugins(DrawOrderPlugin);
+    let world = app.sub_app_mut(RenderApp).world_mut();
     let camera = world.spawn_empty().id();
     let id = RetainedViewEntity::new(camera.into(), None, 0);
     world.spawn(ExtractedView {
@@ -178,16 +204,57 @@ fn drawn_order(eye: Vec3, meshes: &[(TransparentSortingInfo3d, Option<LandCube>)
             entity
         })
         .collect();
+    let (instances, assets) = moved_meshes(moved.iter().map(|&(i, to)| (entities[i], to)));
     world.insert_resource(phases);
     world.insert_resource(cubes);
-    world
-        .run_system_once(sort_phase_system::<Transparent3d>)
-        .unwrap();
-    world.run_system_once(order_by_cube).unwrap();
+    world.insert_resource(instances);
+    world.insert_resource(assets);
+    world.run_schedule(Render);
     let phases = world.resource::<ViewSortedRenderPhases<Transparent3d>>();
     (phases[&id].items.keys())
         .map(|(_, drawn)| entities.iter().position(|e| *e == **drawn).unwrap())
         .collect()
+}
+
+/// What the render world has of the mesh of each of `moved`, where its
+/// middle is now.
+fn moved_meshes(
+    moved: impl Iterator<Item = (Entity, Vec3)>,
+) -> (RenderMeshInstances, RenderAssets<RenderMesh>) {
+    // Off the mesh's own origin, as a mesh's middle can be.
+    let middle = Vec3::new(0.0, 3.0, 0.0);
+    let mesh = Mesh::from(Cuboid::default());
+    let id = AssetId::<Mesh>::default();
+    let mut assets = RenderAssets::<RenderMesh>::default();
+    assets.insert(
+        id,
+        RenderMesh {
+            vertex_count: mesh.count_vertices() as u32,
+            aabb_center: middle,
+            buffer_info: RenderMeshBufferInfo::NonIndexed,
+            key_bits: BaseMeshPipelineKey::empty(),
+            layout: mesh.get_mesh_vertex_buffer_layout(&mut MeshVertexBufferLayouts::default()),
+        },
+    );
+    let mut instances = RenderMeshInstancesCpu::default();
+    for (entity, to) in moved {
+        let shared = RenderMeshInstanceSharedFlatBlob::default();
+        shared.set_mesh_asset_id(id);
+        let place = Affine3::from(Transform::from_translation(to - middle).compute_affine());
+        instances.insert(
+            entity.into(),
+            RenderMeshInstanceCpu {
+                shared,
+                transforms: MeshTransforms {
+                    world_from_local: place,
+                    previous_world_from_local: place,
+                    flags: 0,
+                },
+                render_layers: None,
+            },
+        );
+    }
+    (RenderMeshInstances::CpuBuilding(instances), assets)
 }
 
 /// A mesh whose middle is at `middle`.
@@ -245,6 +312,31 @@ fn whats_in_the_world_goes_with_the_cube_its_in() {
     assert_eq!(drawn_order(eye, &meshes), [5, 3, 0, 2, 1, 4]);
 }
 
+/// What moves is drawn by where it is now: Bevy still has where it was
+/// when it was first seen. Land's own middle is left alone.
+#[test]
+fn what_moves_is_drawn_where_it_has_got_to() {
+    let eye = Vec3::new(8.0, 8.0, 60.0);
+    let meshes = [
+        (at(8.0, 8.0, 40.0), None),
+        (at(8.0, 8.0, 24.0), chunk(0, 0, 1)),
+        (at(8.0, 8.0, 8.0), chunk(0, 0, 0)),
+        // Two in one chunk, which swap places.
+        (at(8.0, 8.0, -9.0), None),
+        (at(8.0, 8.0, -7.0), None),
+    ];
+    assert_eq!(drawn_order(eye, &meshes), [3, 4, 2, 1, 0]);
+    let moved = [
+        (0, Vec3::new(8.0, 8.0, 10.0)),
+        (3, Vec3::new(8.0, 8.0, -7.0)),
+        (4, Vec3::new(8.0, 8.0, -9.0)),
+    ];
+    assert_eq!(
+        drawn_order_once_moved(eye, &meshes, &moved),
+        [4, 3, 2, 0, 1]
+    );
+}
+
 /// A raindrop on the far side of a pond's middle is drawn over the pond,
 /// but not over the land in front of its chunk.
 #[test]
@@ -262,6 +354,23 @@ fn rain_is_drawn_over_the_land_in_its_own_cube() {
         (at(8.0, 8.0, -1.0), chunk(0, 0, -1)),
     ];
     assert_eq!(drawn_order(eye, &meshes), [3, 1, 0, 2]);
+}
+
+/// From under a pond, a raindrop above it is drawn before the surface it's
+/// seen through, though it's nearer than the surface's middle.
+#[test]
+fn rain_seen_from_under_water_is_drawn_before_its_surface() {
+    let eye = Vec3::new(1.0, 2.0, 30.0);
+    let rain = TransparentSortingInfo3d::Sorted {
+        mesh_center: Vec3::new(1.0, 12.0, 15.5),
+        depth_bias: -OVER_LAND,
+    };
+    let meshes = [
+        (at(8.0, 10.0, 8.0), chunk(0, 0, 0)),
+        (rain, None),
+        (at(8.0, 8.0, -1.0), chunk(0, 0, -1)),
+    ];
+    assert_eq!(drawn_order(eye, &meshes), [2, 1, 0]);
 }
 
 /// What's in hand is drawn after everything, wherever the player is, and

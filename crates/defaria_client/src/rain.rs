@@ -13,13 +13,16 @@
 //! behind comes back in from the opposite side ([`around`]). They're shown
 //! only while they're under open sky: full sky light, or a chunk that isn't
 //! loaded (the empty sky above the land). They face the camera, turning
-//! only about the vertical, and take the sky light's colour.
+//! only about the vertical, and take the sky light's colour. Rain never
+//! falls through a fluid, so it's drawn over the water around it, or under
+//! it while the camera's under water ([`draw_drops`]).
 
 use bevy::prelude::*;
 
 use crate::{meshing::draw_order::OVER_LAND, session::GameState, weather::Clouds};
 use defaria_core::{
     content::{Content, MAX_LIGHT, RainLook},
+    fluid::FluidView,
     light::{ChunkLight, SKY, SkyLight},
     perlin::splitmix64,
     world::{ChunkCoord, ChunkMap},
@@ -41,7 +44,7 @@ impl Plugin for RainPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Raindrop>().add_systems(
             Update,
-            (spawn_drops, fall, color_drops)
+            (spawn_drops, fall, draw_drops)
                 .chain()
                 .run_if(in_state(GameState::Playing)),
         );
@@ -219,10 +222,14 @@ fn around(away: Vec3) -> Vec3 {
     )
 }
 
-/// Lights the streaks as the sky's light does the world.
-fn color_drops(
+/// Lights the streaks as the sky's light does the world, and has them drawn
+/// after the water in their chunks, or before it while the camera's in a
+/// fluid and looks out through its surface.
+fn draw_drops(
     sky: Option<Res<SkyLight>>,
     look: Option<Res<DropLook>>,
+    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    fluids: FluidView,
     mut materials: Option<ResMut<Assets<StandardMaterial>>>,
 ) {
     let (Some(look), Some(materials)) = (look, materials.as_deref_mut()) else {
@@ -239,12 +246,16 @@ fn color_drops(
         base.blue * light.blue,
         base.alpha,
     ));
+    let submerged = (cameras.iter().next())
+        .is_some_and(|camera| fluids.fluid_at(camera.translation()).is_some());
+    let depth_bias = if submerged { -OVER_LAND } else { OVER_LAND };
     if materials
         .get(material)
-        .is_some_and(|material| material.base_color != color)
+        .is_some_and(|now| now.base_color != color || now.depth_bias != depth_bias)
         && let Some(mut material) = materials.get_mut(material)
     {
         material.base_color = color;
+        material.depth_bias = depth_bias;
     }
 }
 
@@ -287,7 +298,7 @@ mod tests {
     use super::*;
     use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
     use defaria_core::{
-        content::fixture,
+        content::{block, fixture},
         light::Light,
         testing::{chunk_app, insert_chunk},
         world::Chunk,
@@ -339,6 +350,34 @@ mod tests {
             .filter(|(_, _, visibility)| **visibility != Visibility::Hidden)
             .map(|(_, transform, _)| transform.translation)
             .collect()
+    }
+
+    /// Streaks are drawn after the water around them, and before it for a
+    /// camera under it.
+    #[test]
+    fn rain_is_drawn_beyond_the_water_the_camera_is_in() {
+        let mut app = app(1.0, sky_lit());
+        let bias = |app: &mut App, eyes: Vec3| {
+            let mut cameras =
+                (app.world_mut()).query_filtered::<&mut GlobalTransform, With<Camera3d>>();
+            *cameras.single_mut(app.world_mut()).unwrap() = GlobalTransform::from_translation(eyes);
+            app.update();
+            let drops = app.world().resource::<DropLook>();
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            materials
+                .get(drops.material.as_ref().unwrap())
+                .unwrap()
+                .depth_bias
+        };
+        let mut pond = Chunk::default();
+        for y in 0..4 {
+            pond.fill_fluid_at(IVec3::new(8, y, 8), block("water"));
+        }
+        insert_chunk(&mut app, IVec3::X, (pond, sky_lit()));
+        let (above, under) = (Vec3::new(24.5, 6.0, 8.5), Vec3::new(24.5, 2.0, 8.5));
+        assert_eq!(bias(&mut app, above), OVER_LAND);
+        assert_eq!(bias(&mut app, under), -OVER_LAND);
+        assert_eq!(bias(&mut app, above), OVER_LAND);
     }
 
     /// As many streaks fall as the rain is hard, around the camera, and
