@@ -702,11 +702,9 @@ fn sustained_exposure_exhausts_warmth_without_damage_then_recovers() {
         stat: id.into(),
         rate: -5.5,
         when: AtmosphereWhen {
-            above: Some(FEET.y as f64),
-            time: Some([0.8, 0.2]),
+            // Isolate the duration and recovery from varying fixture
+            // skylight. The Home scenario exercises the full predicate.
             rain: Some([0.8, 1.]),
-            sky_light: Some([15, 15]),
-            submerged: Some(false),
             ..default()
         },
     }];
