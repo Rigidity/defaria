@@ -2527,11 +2527,10 @@ one its hotbar slot names. Its tooltip says how much is left (`Durability:
 of it, green to red. A tool without `durability` never wears.
 
 ```json5
-// items/shovel.json5: its head's stats. Dirt takes one hit, so each
-// costs more than a pickaxe's.
+// items/shovel.json5: a stone head digs dirt in two hits, a metal head in one.
 tool: {
   kind: "shovel",
-  damage: { materials: { head: 1 }, default: 0.35 },
+  damage: { base: 0.65, materials: { head: 1 }, default: 0.35 },
   level: { materials: { head: 1 }, default: 0 },
   durability: { materials: { head: 1 } },
   wear: 2.5,

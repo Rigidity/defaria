@@ -2459,6 +2459,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_starter_shovel_takes_two_hits_on_dirt() {
+        use crate::mining::{FULL_DAMAGE, damage_share, hit_rule};
+
+        let content = Content::load(MODS_DIR);
+        let shovel = content.item("defaria:shovel").unwrap();
+        let soil = content.block("defaria:soil").unwrap();
+        for turf in [
+            "none",
+            "defaria:grass",
+            "defaria:bluish_grass",
+            "defaria:ochre",
+        ] {
+            let dirt = soil
+                .state(&[("soil", "defaria:dirt"), ("turf", turf)])
+                .unwrap();
+            let hits = |head| {
+                let item = shovel.state(&[("head", head)]).unwrap();
+                let damage = hit_rule(&content, dirt, Some(item)).unwrap();
+                FULL_DAMAGE.div_ceil(damage_share(damage, content.state(dirt).hardness))
+            };
+            assert_eq!(hits("defaria:stone"), 2, "{turf}");
+            assert_eq!(hits("defaria:iron"), 1, "{turf}");
+        }
+    }
+
     /// Every block of the base game needs the tool its material says: wood
     /// an axe, soil a shovel, rock, ore and metal a pickaxe, and what's cut
     /// from one the same. Only what's weak, listed here, breaks by hand.
