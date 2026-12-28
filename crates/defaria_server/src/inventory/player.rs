@@ -31,12 +31,12 @@ use crate::{
     crafting::{CraftingQueue, give_back},
     respawn_point::{CheckAir, CheckingRespawnPoint, RespawnElsewhere, RespawnPoint},
     save::player::{
-        self as file, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedLook, SavedPosition, SavedStack,
+        self as file, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedPosition, SavedStack,
     },
     script::storage::PlayerScriptData,
     spawn::{PlaceOnGround, put_player},
     stats::Dead,
-    streaming::{BeforeChunkSave, ChunksSaving, SaveNow, SaveOnExit, WorldSource},
+    streaming::{BeforeChunkSave, ChunksSaving, SaveNow, SaveOnExit},
     warnings::Warnings,
 };
 use defaria_core::{
@@ -142,14 +142,16 @@ fn equip_new_player(
     ids: Query<(&PlayerId, Option<&Name>)>,
     content: Res<Content>,
     (folder, files): (Option<Res<WorldFolder>>, Res<WorldFiles>),
-    source: Option<Res<WorldSource>>,
     left: Res<LeftPlayers>,
     mode: Res<NewPlayerMode>,
     mut warnings: Option<ResMut<Warnings>>,
     mut commands: Commands,
 ) {
     let entity = add.entity;
-    let planets = WhichPlanet::new(&content, source.as_deref());
+    // Whether a file's `planet` (or `respawn_planet`) is this one.
+    let here = |planet: &Option<String>| {
+        planet.as_deref() == content.planet().map(|planet| planet.id.as_str())
+    };
     let saved = match ids.get(entity) {
         Ok((id, name)) => match left.0.get(id) {
             Some(left) => {
@@ -209,10 +211,10 @@ fn equip_new_player(
     ));
     // A respawn point counts only on its own planet.
     let respawn = match saved.respawn {
-        Some(point) if planets.here(&saved.respawn_planet) => Some(point),
+        Some(point) if here(&saved.respawn_planet) => Some(point),
         Some(point) => {
             player.insert(RespawnElsewhere {
-                planet: planets.named(&saved.respawn_planet),
+                planet: saved.respawn_planet.clone().unwrap_or_default(),
                 point: IVec3::from_array(point),
             });
             None
@@ -230,7 +232,7 @@ fn equip_new_player(
     player.insert(stats);
     // Where they were counts only on the planet they were on: arriving on
     // another, they start where new players do.
-    let position = saved.position.filter(|_| planets.here(&saved.planet));
+    let position = saved.position.filter(|_| here(&saved.planet));
     match position {
         Some(position) => {
             player.queue(move |mut entity: EntityWorldMut| {
@@ -239,9 +241,7 @@ fn equip_new_player(
         }
         // Saved while respawning at their respawn point, waiting for its
         // chunk: they go on doing so.
-        None => match respawn
-            .filter(|_| saved.checking_air == Some(CheckAir::Bed) || saved.format < 20)
-        {
+        None => match respawn.filter(|_| saved.checking_air == Some(CheckAir::Bed)) {
             Some(point) => {
                 let point = RespawnPoint(IVec3::from_array(point));
                 player
@@ -260,36 +260,6 @@ fn equip_new_player(
     }
 }
 
-/// The planet this server plays and the one its world starts on, which a
-/// player's file names none of before format 13.
-struct WhichPlanet {
-    this: Option<String>,
-    start: Option<String>,
-}
-
-impl WhichPlanet {
-    fn new(content: &Content, source: Option<&WorldSource>) -> Self {
-        let this = content.planet().map(|planet| planet.id.clone());
-        let start = source
-            .and_then(|source| source.start.clone())
-            .or_else(|| this.clone());
-        Self { this, start }
-    }
-
-    /// Whether a file's `planet` (or `respawn_planet`) is this one.
-    fn here(&self, planet: &Option<String>) -> bool {
-        planet.as_ref().or(self.start.as_ref()) == self.this.as_ref()
-    }
-
-    /// The planet a file's `planet` names, by id.
-    fn named(&self, planet: &Option<String>) -> String {
-        planet
-            .clone()
-            .or_else(|| self.start.clone())
-            .unwrap_or_default()
-    }
-}
-
 /// Puts a player where `position` says, at once.
 fn put_at(entity: &mut EntityWorldMut, position: SavedPosition) {
     let feet = bevy::math::DVec3::from_array(position.feet);
@@ -298,7 +268,7 @@ fn put_at(entity: &mut EntityWorldMut, position: SavedPosition) {
         entity.insert(PlaceOnGround);
         return;
     }
-    let look = position.look.and_then(SavedLook::look);
+    let look = position.look.look();
     put_player(entity, feet, position.flying, look);
 }
 
@@ -515,7 +485,7 @@ pub(crate) fn saved_player(
             .map(|(body, player, look)| SavedPosition {
                 feet: body.position.to_array(),
                 flying: player.flying,
-                look: Some((*look).into()),
+                look: (*look).into(),
             }),
         stats: stats.map(Stats::values).unwrap_or_default(),
         script_data: script_data.map(|data| data.0.clone()).unwrap_or_default(),
@@ -841,7 +811,10 @@ mod tests {
             position: Some(SavedPosition {
                 feet: [7.0, 8.0, 9.0],
                 flying: false,
-                look: None,
+                look: file::SavedLook {
+                    yaw: 0.0,
+                    pitch: 0.0,
+                },
             }),
             respawn: Some([1, 2, 3]),
             respawn_planet: Some("fixture:elsewhere".into()),

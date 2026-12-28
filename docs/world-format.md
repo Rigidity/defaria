@@ -394,7 +394,7 @@ broken, and dropped for an item that no longer wears. An item with something in 
 (see "Chunk blob"), and is listed by itself. The
 hotbar names kinds of items rather than holding them, so a slot can name
 something the inventory has none of. A slot of a unique item, or of one with something in it, names one copy
-of it too (`hotbar_copies`, since format 15); one that names none, or one
+of it too (`hotbar_copies`); one that names none, or one
 that isn't there, takes up any copy no other slot names.
 
 Items are saved by name, like blocks in chunks: the item's id, then its
@@ -421,49 +421,25 @@ what it says. A player without one (new to the world) starts as a new player,
 on the ground where new players start, in survival (creative in headless runs
 and tests), with a new player's inventory and hotbar. A client keeps which way
 its player looks, so a player who joins is turned the way their file says by a
-message of its own. A player's file that can't be read (newer than the build,
-or damaged) is reported, to them in the chat too, and left alone: that player
-starts as a new player, and nothing is saved over the file while they play, on
-any planet. It's tried again when they next join. The name is only for
-reading: who a player is is the file's name.
+message of its own. A player's file that can't be read (of another format than
+the build's, or damaged) is reported, to them in the chat too, and left alone:
+that player starts as a new player, and nothing is saved over the file while
+they play, on any planet. It's tried again when they next join. The name is only
+for reading: who a player is is the file's name.
 
-Format 3 moved the file from the world's `player.json5` to
-`players/<id>.json5` and added `name` and `position`. Format 4 added
-`look` to the position; a format 3 file still reads, its player looking
-where new players do. Format 5 added `stats`; an earlier file's player
-has every stat at its `start`. Format 6 added `script_data`, format 7 a unique
-item's `data`, format 8 `quests` and format 9 `respawn`. A quest no mod defines any more
-is kept, unseen, and comes back if the mod does; a goal's count past
-what the quest asks for now counts as all of it. Format 10 added a tool's
-`wear`, and format 11 `recipes`; an earlier file's player has carried
-nothing, and knows what their inventory opens once they join. An item
-or recipe no mod defines any more is kept, and counts again if the mod
-does. So is the value of a stat none does. Format 12 added `clues`; an earlier file's player has found none.
-A clue no mod defines any more is kept, unseen, and comes back if the
-mod does. Format 13 added `planet` and `respawn_planet`; an earlier
-file's are the planet the world starts on. A player sent to another
-planet is saved there with no `position`, and arrives where new players
-do; one whose `planet` no loaded mod has joins the world's first. Format 14
-counts `wear` in thousandths of a use, where earlier files counted whole ones
-(blocks mined): a worn tool in one reads as nearly new. Format
-15 added `hotbar_copies`, and format 16 an item's `packed`; an earlier
-file's items hold nothing. Format 17 added
-`visits`, recording discovered planet ids, planet and biome id pairs, and the
-last settled planet, and format 18 `worn`; an earlier file's player has
-discovered nothing and wears nothing. The two were made apart, each without the
-other's fields: 17 without those of 15 and 16 either. Format 19 has those of 17
-and before.
+Quests, clues, items, recipes and stats no mod defines any more are kept,
+unseen, and come back if the mod does. A goal's count past what the quest asks
+for now counts as all of it. A player sent to another planet is saved there
+with no `position`, and arrives where new players do; one whose `planet` no
+loaded mod has joins the world's first.
 
 What's worn in a slot the player hasn't any more, or doesn't go in it any
 more, goes back with what they carry as they join, whatever it weighs. One
 that no loaded mod defines stays on, as a missing item, doing nothing.
 
-Format 20 added the optional `checking_air`. A pending bed check resumes at the
-bed, and a pending fallback resumes at the start, including after a transfer.
-Ordinary arrivals leave it out.
-
-Format 22 has all of these. It reads 1–20; nothing wrote 21, so a file that says
-it is one isn't read.
+A pending bed check (`checking_air`) resumes at the bed, and a pending fallback
+resumes at the start, including after a transfer. Ordinary arrivals leave it
+out.
 
 ## `storage.json5`
 
