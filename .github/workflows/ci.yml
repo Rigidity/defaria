@@ -65,12 +65,11 @@ jobs:
           restore-keys: |
             ${{ matrix.cache }}-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - run: cargo clippy --all-targets --locked ${{ matrix.flags }} -- -D warnings
-      - if: matrix.cache == 'clippy-dev'
-        run: scripts/check-features.sh
       # Everything else in CI builds tests, which turns on the crates'
       # `test-support`: this checks that the game builds without it.
-      - if: matrix.cache == 'clippy-shipping'
-        run: cargo check --locked ${{ matrix.flags }}
+      - run: cargo check --locked ${{ matrix.flags }}
+      - if: matrix.cache == 'clippy-dev'
+        run: scripts/check-features.sh
 
   # The tests, split by crate, since most of the time goes on compiling the
   # game's own crates and each job then builds only the tests it runs (and

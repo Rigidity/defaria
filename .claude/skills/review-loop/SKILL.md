@@ -149,7 +149,8 @@ cargo quick-test --locked
 
 - **Scenarios:** don't run all of `scenarios/` locally. CI runs every one, unrendered, on each push to `main`, but on a pull request only the content editor's and the ones it adds or changes. `cargo quick-test` already checks that each one parses and fills with real blocks. Run any others the change could break with `--no-render --radius 4`. Render only the scenarios whose output the change affects (the new and changed ones, and those that show what the change touches), open their screenshots and confirm they still show what they should. After pushing, check the CI run (`gh pr checks <n>`) and fix any scenario or end-to-end test it fails.
 - CI installs Bevy's Linux dependencies and runs on Ubuntu with no GPU. Tests that pass locally but need a GPU, a window, an audio device or macOS-only behaviour will fail there; the end-to-end tests must use `rendering: false`.
-- If you changed `Cargo.toml` or `Cargo.lock`, make sure `--locked` passes, since CI uses it.
+- CI also checks that the game builds without the tests, and so without their `test-support` helpers: `cargo build` does the same.
+- If you changed a `Cargo.toml` or `Cargo.lock`, make sure `--locked` passes, since CI uses it, and run `scripts/check-features.sh`.
 - If these checks led to changes beyond formatting, say so in the report, since no reviewer saw them.
 
 ## 8. Commits, PR and report
