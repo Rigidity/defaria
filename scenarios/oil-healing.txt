@@ -1,0 +1,24 @@
+# A shallow dip interrupts healing even with the player's head in air.
+camera 35.5 122.56 41.5 0 -25
+settle
+fill 32 120 38 42 125 44 stone
+fill 33 121 39 41 126 43 air
+fill 38 121 39 41 121 43 stone
+fill 33 121 39 37 121 43 oil
+wait 4
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+health 60
+wait 600
+health
+screenshot target/scenarios/oil-healing/contact.png
+wait 2
+command tp 39.5 123.65 41.5
+wait 300
+health
+screenshot target/scenarios/oil-healing/recovering.png
+wait 450
+health
+screenshot target/scenarios/oil-healing/resumed.png
+wait 2

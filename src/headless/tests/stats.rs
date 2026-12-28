@@ -251,3 +251,36 @@ fn holding_right_click_eats() {
     assert!((now - (hunger + 30.0)).abs() < 0.5, "{hunger} to {now}");
     assert_eq!(eaten(&app), 1, "eating sounds");
 }
+
+#[test]
+fn shallow_oil_pauses_healing_until_the_recovery_bar_fills() {
+    let mut app = test_game(Script::parse("camera 35.5 122.56 41.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 32 120 38 42 125 44 stone\nfill 33 121 39 41 126 43 air\n\
+        fill 38 121 39 41 121 43 stone\nfill 33 121 39 37 121 43 oil\nwait 4\n\
+        hold MouseLeft 1\nwait 2\nhold KeyC 1\nhealth 60\nwait 600",
+    );
+    let recovery = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query::<(&StatBar, &Bar)>()
+            .iter(world)
+            .find(|(id, _)| id.0 == "fixture:recovery")
+            .unwrap()
+            .1
+            .fraction
+    };
+    assert_eq!(client_health(&mut app), 60.);
+    assert_eq!(recovery(&mut app), 0.);
+    // Direct healing still works. Only natural regeneration pauses.
+    run_more(&mut app, "health 65\nwait 120");
+    assert_eq!(client_health(&mut app), 65.);
+    run_more(&mut app, "command tp 39.5 123.65 41.5\nwait 300");
+    assert_eq!(client_health(&mut app), 65.);
+    assert!((0.4..=0.6).contains(&recovery(&mut app)));
+    run_more(&mut app, "wait 450");
+    assert_eq!(recovery(&mut app), 1.);
+    assert!(client_health(&mut app) > 65.);
+}

@@ -4782,6 +4782,13 @@ however many voxels of it they touch.
 }
 ```
 
+A contact can also hold a mod stat at zero, even for a brief touch.
+For example, oil has `contact: { empties: "recovery" }`. This takes
+precedence over rates during contact. The stat refills at its own rate
+afterwards. With `max: 10, rate: 1, heals: { above: 9, cost: 0 }` it
+blocks natural healing until the tenth dry tick. Direct healing still
+works. Like other contact stats, `empties` cannot name health.
+
 A planet's **`atmosphere`** is a list of effects, each a stat (not
 health: a stat hurts by its own `at_none` or `at_most`) changing by `rate` a second
 while every condition in its `when` holds: `above` (feet at this height

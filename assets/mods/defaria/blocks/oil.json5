@@ -4,6 +4,7 @@
 // while still an eighth of a block deep. Nothing burns it yet.
 {
   name: "Oil",
+  contact: { empties: "recovery" },
   fluid: {
     rate: 6,
     speed: 3,

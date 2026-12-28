@@ -168,6 +168,7 @@ fn a_block_burns_who_touches_it_and_changes_stats() {
     let mut content = fixture().clone();
     let magma = content.state(block("cobblestone")).block;
     content.blocks[magma].contact = Some(Contact {
+        empties: None,
         damage: 2.0,
         death: "{player} was burned".into(),
         stats: vec![("fixture:hunger".into(), -3.0)],
@@ -282,6 +283,7 @@ fn burning(blocks: &[BlockState]) -> Content {
     for &state in blocks {
         let block = content.state(state).block;
         content.blocks[block].contact = Some(Contact {
+            empties: None,
             damage: 2.0,
             death: "{player} was burned".into(),
             stats: vec![],
@@ -626,4 +628,56 @@ fn breath_depends_on_eyes_and_recovers_in_air() {
         assert!(app.world().get::<Dead>(player).is_none());
         assert_eq!(stat(&app, player, "test:breath"), 100.);
     }
+}
+
+#[test]
+fn contact_holds_recovery_empty_and_restarts_it_only_for_the_exposed_player() {
+    let mut app = app(fixture().clone());
+    let (wet, _a) = spawn_player(&mut app, GameMode::Survival);
+    let (creative, _b) = spawn_player(&mut app, GameMode::Creative);
+    let (other, _c) = spawn_at(
+        &mut app,
+        GameMode::Survival,
+        FEET.as_dvec3() + DVec3::new(2.5, 0., 0.5),
+    );
+    for entity in [wet, other] {
+        app.world_mut()
+            .get_mut::<Stats>(entity)
+            .unwrap()
+            .health_mut()
+            .value = 60.;
+    }
+    let recovery = "fixture:recovery";
+    set(
+        &mut app,
+        &[(FEET, block("oil")), (FEET + IVec3::X * 2, block("water"))],
+    );
+    assert_eq!(stat(&app, wet, recovery), 0.);
+    seconds(&mut app, 12.);
+    assert_eq!(stat(&app, wet, recovery), 0.);
+    assert_eq!(stat(&app, wet, "health"), 60.);
+    assert_eq!(
+        app.world().get::<Stats>(wet).unwrap().health_stat().max,
+        MAX_HEALTH
+    );
+    assert_eq!(stat(&app, creative, recovery), 10.);
+    assert_eq!(stat(&app, other, recovery), 10.);
+    assert!(stat(&app, other, "health") > 60.);
+    let leave = |app: &mut App| {
+        app.world_mut()
+            .run_system_once(|mut world: Voxels| world.set_fluid(FEET, None))
+            .unwrap();
+    };
+    leave(&mut app);
+    seconds(&mut app, 8.);
+    assert_eq!(stat(&app, wet, recovery), 8.);
+    set(&mut app, &[(FEET, block("oil"))]);
+    assert_eq!(stat(&app, wet, recovery), 0.);
+    leave(&mut app);
+    seconds(&mut app, 9.);
+    assert_eq!(stat(&app, wet, recovery), 9.);
+    assert_eq!(stat(&app, wet, "health"), 60.);
+    seconds(&mut app, 2.);
+    assert_eq!(stat(&app, wet, recovery), 10.);
+    assert!(stat(&app, wet, "health") > 60.);
 }
