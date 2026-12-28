@@ -15,7 +15,9 @@ all=${ALL:-false}
 if [ "$all" != true ]; then
     # A pull request's checkout is a merge commit; its first parent is the base.
     changed=$(git diff --name-only --diff-filter=d HEAD^1 HEAD)
-    if grep -qE '^(src/headless(\.rs$|/runner|/script)|src/main\.rs$|scripts/ci-scenarios\.sh$|\.github/)' <<<"$changed"; then
+    # The headless runner is all of `src/headless`, but for the tests.
+    if grep -vE '^src/headless/(tests/|tests\.rs$|test_app\.rs$|world_commands/tests)' <<<"$changed" |
+        grep -E '^(src/headless[./]|src/main\.rs$|scripts/ci-scenarios\.sh$|\.github/)' >/dev/null; then
         all=true
     fi
 fi
@@ -58,6 +60,6 @@ run() {
 }
 export -f run
 
-xargs -P "$(nproc)" -I{} bash -c 'run {}' <<<"$scenarios"
+tr '\n' '\0' <<<"$scenarios" | xargs -0 -P "$(nproc)" -I{} bash -c 'run "$1"' _ {}
 echo "Ran $(wc -l <<<"$scenarios") scenarios"
 [ ! -e "$logs/failed" ]

@@ -15,7 +15,8 @@ features() {
 shared=$(features --workspace)
 status=0
 for crate in $(cargo tree --locked --workspace --depth 0 --prefix none -f '{p}' | awk 'NF { print $1 }'); do
-    different=$(comm -13 <(echo "$shared") <(features -p "$crate"))
+    own=$(features -p "$crate")
+    different=$(comm -13 <(echo "$shared") <(echo "$own"))
     if [ -n "$different" ]; then
         echo "$crate's tests on their own build these with other features than the workspace's do:"
         echo "$different"
