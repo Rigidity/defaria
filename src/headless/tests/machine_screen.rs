@@ -1192,6 +1192,25 @@ fn drag_output_directly_to_fuel() {
         let slots = world.get::<Slots>(entity).unwrap();
         assert_eq!([input, fuel, output].map(|g| slots.0[g].total()), expected);
     }
+    // With space in the pack, a click must also leave newly arrived
+    // output alone if the slot was empty on press.
+    let world = crate::headless::server(&mut app);
+    world
+        .query_filtered::<&mut Inventory, With<Player>>()
+        .single_mut(world)
+        .unwrap()
+        .max_weight = None;
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 2\npress MouseLeft\nwait 1\nput 64 70 89 output 3 log\nwait 4\nrelease MouseLeft\nwait 3",
+            out.x, out.y
+        ),
+    );
+    let world = crate::headless::server_world(&app);
+    let entity = world.resource::<BlockEntities>().get(FURNACE).unwrap();
+    let slots = world.get::<Slots>(entity).unwrap();
+    assert_eq!(slots.0[output].total(), 3);
 }
 
 /// The same transfer routes in both modes. Keep input and fuel separate
