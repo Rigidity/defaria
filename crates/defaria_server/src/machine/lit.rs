@@ -51,9 +51,9 @@ impl Lit {
     }
 
     /// Count work actually done against work requested. Normalize by the
-    /// rate so a power cut takes about half a second, but always count
-    /// at least two payments. At very low speeds a single missed payment
-    /// would otherwise make a partly powered machine blink.
+    /// rate so a power cut takes about half a second. Unevenly spaced
+    /// payments can miss twice in a row even on more than half power,
+    /// so two steps must never span the whole range.
     pub fn work(
         &mut self,
         done: u32,
@@ -62,7 +62,7 @@ impl Lit {
         was: bool,
     ) -> bool {
         let balance = f64::from(done) * 2.0 - f64::from(ticks);
-        let per_step = (1000.0 / speed.factor()).min(f64::from(Self::FULL) / 2.0);
+        let per_step = (1000.0 / speed.factor()).min(f64::from((Self::FULL - 1) / 2));
         let change = (per_step * balance).round() as i32;
         self.level = (self.level + change).clamp(0, Self::FULL);
         match self.level {
@@ -131,22 +131,29 @@ mod tests {
         }
     }
 
-    /// At a tenth speed a 500 W recipe costs 25 J every ten network
-    /// ticks. A steady 30 W covers three payments in five.
+    /// A 500 W recipe costs 25 J per step. At 0.19 speed, payments
+    /// are five or six ticks apart and 48 W is just over half power.
     #[test]
     fn sparse_payments_stay_lit_on_more_than_half_power() {
-        let speed = defaria_core::machine::MachineSpeed::of(0.1).unwrap();
-        let mut lit = Lit::default();
-        let mut was = false;
-        let mut stored = 0;
-        for step in 0..20 {
-            stored += 15;
-            let paid = stored >= 25;
-            if paid {
-                stored -= 25;
+        for (rate, watts) in [(0.1, 30), (0.19, 48)] {
+            let speed = defaria_core::machine::MachineSpeed::of(rate).unwrap();
+            let mut lit = Lit::default();
+            let mut was = false;
+            let mut stored = 0;
+            let mut started = false;
+            for tick in 0..1000 {
+                stored += crate::network::per_tick(watts, tick);
+                if speed.ticks(tick) == 0 {
+                    continue;
+                }
+                let paid = stored >= 25;
+                if paid {
+                    stored -= 25;
+                }
+                started |= paid;
+                was = lit.work(u32::from(paid), 1, speed, was);
+                assert_eq!(was, started, "{rate} at tick {tick}");
             }
-            was = lit.work(u32::from(paid), 1, speed, was);
-            assert_eq!(was, step > 0, "payment {step}");
         }
     }
 
