@@ -6507,8 +6507,12 @@ lava has none. `flow::layers` moves them:
   of a pool a layer at a time, and goes round a bend or through a hole under
   the oil. (Not the top of a heap or a stream, with open space beside it, or
   anything on a level that's still running out over an edge or down a column
-  that's falling: that would lift the lighter fluid up to it, as up the
-  steps it runs down.)
+  that's falling, or that lies over some that is: that would lift the lighter
+  fluid up to it, as up the steps it runs down.) The lighter it takes the
+  place of rises where there's room lower than that voxel, a little in each,
+  and only what has none goes up into it. Else a pond draining into a pool
+  under it would pull the pool up into itself, by any trade made as its
+  stream breaks up for a moment.
 - Where a level of the denser fluid under the lighter isn't full, it draws
   together into fewer voxels, and the lighter comes down into those it
   leaves, so there's no gap between them. It comes off the top of the
@@ -6544,14 +6548,17 @@ onto flat ground: the film it leaves there, joined to what's left inside,
 still holds the oil up, or stops it in the doorway, as it did before
 densities. Over a drop, the oil runs out after it, but not through a
 passage two or more blocks long with a ceiling: the film left on its floor
-fills it, and holds all the oil back. In a wide pool, what's left of the
-water can come to more than that and still draw together, which stops some
-of the oil: one 13 voxels square, with nearly a block of water under the
-oil, kept 28 blocks of oil after draining over a drop. What's left on a level
-the oil runs over can end as a film in a few voxels, bare among the oil.
-Water that ends still on a ledge just above a pool of oil can lift a little
-of the oil onto it: on 8 of 150 random hillsides it did, up to 2.6 blocks of
-oil, no more than two blocks above the pool.
+fills it, and holds all the oil back. What's left of the water draws
+together as the oil comes down, and can still stop some of it: a pool 13
+voxels square, with nearly a block of water under the oil, kept 27 blocks of
+oil after draining over a drop, and a few small ones with holes in the floor
+kept 4. What's left on a level the oil runs over can end as a film in a few
+voxels, bare among the oil. Water that ends still on a ledge just above a
+pool of oil can lift a little of the oil onto it: on 2 of 150 random
+hillsides it did, up to 2 blocks of oil, no more than two blocks above the
+pool. And of 1,500 random ponds draining into oil, 8 lifted a block or more
+of it into the pond for a moment, one of them 12.6 blocks and the rest under
+4.
 Trading voxels is by whole blocks, so the top of the water under oil is flat
 only to a block: a film of water on the water under it doesn't push out a
 block of oil left beside it on the floor, unless there's a block's weight of
