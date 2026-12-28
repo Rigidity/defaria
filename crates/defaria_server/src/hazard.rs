@@ -155,16 +155,39 @@ pub fn contacts<'c>(
 #[reflect(Component)]
 pub(crate) struct ContactHits(Vec<(usize, f64)>);
 
+/// Respawn and stat ticks must agree about the conditions at the eyes.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct Air<'w, 's> {
+    time: Option<Res<'w, WorldTime>>,
+    weather: Option<Res<'w, Weather>>,
+    lights: Query<'w, 's, &'static ChunkLight>,
+}
+
+impl Air<'_, '_> {
+    pub(crate) fn at(&self, fluids: &FluidView, feet: DVec3, eye_height: f64) -> Surroundings {
+        let eyes = feet + DVec3::Y * eye_height;
+        let ticks = self.time.as_ref().map_or(0, |time| time.ticks);
+        Surroundings {
+            feet: feet.y,
+            sky_light: sky_light(&fluids.map, &self.lights, eyes.floor().as_ivec3()),
+            time: fluids
+                .content
+                .planet()
+                .map_or(0., |p| p.sky.time_of_day(ticks as f64)),
+            rain: self.weather.as_ref().map_or(0., |weather| weather.rain),
+            submerged: fluids.fluid_at(eyes.as_vec3()).is_some(),
+        }
+    }
+}
+
 /// What survival players touch and their planet's
 /// atmosphere hurt them and change their stats.
 fn apply_hazards(
     time: Res<Time>,
     content: Res<Content>,
-    world_time: Option<Res<WorldTime>>,
-    weather: Option<Res<Weather>>,
+    air: Air,
     shapes: WorldShapes,
     fluids: FluidView,
-    lights: Query<&ChunkLight>,
     mut since: Local<f32>,
     mut players: Query<
         (
@@ -175,7 +198,7 @@ fn apply_hazards(
             Option<&mut ContactHits>,
             Option<&GameMode>,
         ),
-        Without<Dead>,
+        (Without<Dead>, Without<crate::respawn_point::CheckAir>),
     >,
     mut damage: MessageWriter<Damage>,
     mut commands: Commands,
@@ -192,11 +215,6 @@ fn apply_hazards(
     let seconds = HAZARD_TICK * ticks as f32;
     let planet = content.planet();
     let atmosphere = planet.map_or(&[][..], |planet| &planet.atmosphere[..]);
-    let time_of_day = planet.map_or(0.0, |planet| {
-        let ticks = world_time.as_ref().map_or(0, |time| time.ticks);
-        planet.sky.time_of_day(ticks as f64)
-    });
-    let rain = weather.map_or(0.0, |weather| weather.rain);
     for (entity, body, player, there, hits, mode) in &mut players {
         if mode.is_none_or(|mode| mode.is_creative()) {
             if let Some(mut there) = there {
@@ -236,14 +254,7 @@ fn apply_hazards(
             commands.entity(entity).insert(new_hits);
         }
         if ticks > 0 && !atmosphere.is_empty() {
-            let eyes = body.position + DVec3::Y * player.eye_height;
-            let around = Surroundings {
-                feet: body.position.y,
-                sky_light: sky_light(&fluids.map, &lights, eyes.floor().as_ivec3()),
-                time: time_of_day,
-                rain,
-                submerged: fluids.fluid_at(eyes.as_vec3()).is_some(),
-            };
+            let around = air.at(&fluids, body.position, player.eye_height);
             for effect in atmosphere {
                 if effect.when.holds(&around) {
                     rates.add(&effect.stat, effect.rate * seconds);

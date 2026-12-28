@@ -1,6 +1,7 @@
 // A stat beside health, which drains slowly, faster for what the player
 // does, and, at none, hurts.
 {
+  breath: false,
   name: "Hunger",
   max: 100,
   // Full, as leaving it out would be.

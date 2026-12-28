@@ -681,3 +681,15 @@ fn contact_holds_recovery_empty_and_restarts_it_only_for_the_exposed_player() {
     assert_eq!(stat(&app, wet, recovery), 10.);
     assert!(stat(&app, wet, "health") > 60.);
 }
+
+#[test]
+fn awaiting_a_refuge_does_not_take_contact_damage() {
+    let mut app = app(fixture().clone());
+    let (player, _client) = spawn_player(&mut app, GameMode::Survival);
+    app.world_mut()
+        .entity_mut(player)
+        .insert(crate::respawn_point::CheckAir::Leaving);
+    set(&mut app, &[(FEET, block("lava"))]);
+    seconds(&mut app, 6.);
+    assert_eq!(stat(&app, player, "health"), MAX_HEALTH);
+}

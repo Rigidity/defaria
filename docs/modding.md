@@ -1919,6 +1919,18 @@ they die, they come back on top of it, as long as it's still there
 (checked once its chunk has loaded); if it's gone, they come back where
 new players start, and forget it.
 
+The server checks the final standing position. A bed with submerged eyes
+or a draining breathing reserve stays bound, but the player tries the local
+start instead. A stat marked `breath: true` is a breathing reserve. Its
+own rate plus current atmosphere and contact effects must be nonnegative.
+A contact that empties the reserve also rules that spot out.
+
+If the local start is unsafe, the first planet in load order marked
+`respawn_refuge: true` offers its start. Without a marked refuge the
+world's starting planet serves that role. The server checks the destination
+too. If no safe start is available, the player can retry from the death
+screen when conditions change. Ordinary travel does not trigger a rescue.
+
 ```json5
 {
   name: "Bedroll",

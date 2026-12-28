@@ -1872,6 +1872,10 @@ pub struct SpaceDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlanetDef {
+    /// Allow this planet's start as a refuge when a player cannot breathe
+    /// on their own planet. The first marked planet in load order wins.
+    #[serde(default)]
+    pub respawn_refuge: bool,
     /// What players see it called. Left out, its id in title case.
     #[serde(default)]
     pub name: Option<String>,
@@ -3634,6 +3638,9 @@ pub struct FallDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StatDef {
+    /// A breathing reserve. Avoid respawning where it would drain at rest.
+    #[serde(default)]
+    pub breath: bool,
     /// Hide the entire HUD row while this stat is full.
     #[serde(default)]
     pub hide_when_full: bool,

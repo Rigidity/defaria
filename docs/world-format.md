@@ -324,7 +324,7 @@ player and on any server.
 
 ```json5
 {
-  format: 19,         // this file's format
+  format: 20,         // this file's format
   name: "Player",     // what they were called, for people reading this
   // The planet they're on, by id: they join there, and `position` is on
   // it.
@@ -464,6 +464,8 @@ counts `wear` in thousandths of a use, where earlier files counted whole ones
 file's items hold nothing.
 
 Format 19 combines portable inventories and discoveries. It reads 1–17, rejecting reserved format 18. Format 17 adds `visits`, recording discovered planet ids, planet and biome id pairs, and the last settled planet.
+
+Format 20 adds optional `checking_air`. A pending bed check resumes at the bed, and a pending fallback resumes at the start, including after a transfer. Ordinary arrivals leave it out. Format 19 remains readable.
 
 ## `storage.json5`
 

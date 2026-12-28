@@ -77,6 +77,7 @@ pub const GRAVITY: (f32, f32) = (0.1, 4.0);
 /// A planet, baked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planet {
+    pub respawn_refuge: bool,
     pub id: String,
     /// What players see it called.
     pub name: String,
@@ -813,6 +814,7 @@ pub fn bake_planet(
         })
         .collect::<Result<_, String>>()?;
     Ok(Planet {
+        respawn_refuge: def.respawn_refuge,
         atmosphere,
         music,
         ambience,
@@ -2686,7 +2688,7 @@ mod tests {
             (
                 "        { feature",
                 r#""fixture:oak", form: 0.3 }"#,
-                "unknown field `form`, expected one of `feature`, `from`, `to` at line 102 column 35",
+                "unknown field `form`, expected one of `feature`, `from`, `to` at line 103 column 35",
             ),
             (
                 "    { feature",

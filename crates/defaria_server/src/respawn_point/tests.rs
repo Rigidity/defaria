@@ -260,10 +260,117 @@ fn a_player_moved_meanwhile_stays_where_they_were_put() {
     use_block(&mut app, player, POINT, false);
     let elsewhere = POINT.as_dvec3() + DVec3::new(2.5, 3.0, 0.5);
     let mut entity = app.world_mut().entity_mut(player);
-    entity.insert(CheckingRespawnPoint);
-    put_player(&mut entity, elsewhere, true, None);
+    entity.insert((CheckingRespawnPoint, CheckAir::Bed, PlaceOnGround));
+    crate::spawn::put_player(&mut entity, elsewhere, true, None);
     app.update();
     let world = app.world();
     assert!(world.get::<CheckingRespawnPoint>(player).is_none());
+    assert!(world.get::<CheckAir>(player).is_none());
     assert_eq!(world.get::<Body>(player).unwrap().position, elsewhere);
+}
+
+#[test]
+fn flooded_eyes_skip_the_bed_until_the_water_is_gone() {
+    let mut app = app();
+    let (player, mut client) = spawn_player(&mut app);
+    use_block(&mut app, player, POINT, false);
+    // A bedroll is only 3/16 high. Using the block top would test a block too high.
+    // Keep the fallback on the loaded test floor. This app has a fixed
+    // chunk loader, so the real start would still be awaiting placement.
+    let fallback = POINT.as_dvec3() + DVec3::new(2.5, 0., 0.5);
+    app.insert_resource(crate::spawn::Start {
+        feet: fallback,
+        look: default(),
+    });
+    let eyes = POINT + IVec3::Y;
+    set(&mut app, &[(eyes, block("water"))]);
+    die_and_respawn(&mut app, player);
+    assert!(told(&mut client, "No air"));
+    assert_eq!(
+        app.world().get::<RespawnPoint>(player),
+        Some(&RespawnPoint(POINT))
+    );
+    assert_eq!(app.world().get::<Body>(player).unwrap().position, fallback);
+    assert!(app.world().get::<CheckAir>(player).is_none());
+    assert!(app.world().get::<Dead>(player).is_none());
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| voxels.set_fluid(eyes, None))
+        .unwrap();
+    die_and_respawn(&mut app, player);
+    assert_eq!(
+        app.world().get::<Body>(player).unwrap().position.y,
+        POINT.y as f64 + 0.1875
+    );
+}
+
+#[test]
+fn no_air_anywhere_waits_for_retry_without_another_death() {
+    use defaria_core::{content::hazard::Atmosphere, weather::Weather};
+    let mut app = app();
+    let (player, _client) = spawn_player(&mut app);
+    use_block(&mut app, player, POINT, false);
+    let mut content = app.world_mut().resource_mut::<Content>();
+    let stat = &mut content.stats[0];
+    stat.breath = true;
+    stat.rate = 0.;
+    let id = stat.id.clone();
+    let planet = content
+        .planets
+        .iter_mut()
+        .find(|p| p.id == "fixture:home")
+        .unwrap();
+    planet.atmosphere = vec![Atmosphere {
+        stat: id,
+        rate: -1.,
+        when: defaria_core::content::hazard::AtmosphereWhen {
+            rain: Some([0.5, 1.]),
+            ..default()
+        },
+    }];
+    app.insert_resource(Weather {
+        rain: 1.,
+        ..default()
+    });
+    app.insert_resource(crate::spawn::Start {
+        feet: POINT.as_dvec3() + DVec3::new(2.5, 2., 0.5),
+        look: default(),
+    });
+    #[derive(Resource, Default)]
+    struct Deaths(usize);
+    app.init_resource::<Deaths>().add_systems(
+        Last,
+        |mut deaths: ResMut<Deaths>, mut events: MessageReader<crate::stats::PlayerDied>| {
+            deaths.0 += events.read().count()
+        },
+    );
+    die_and_respawn(&mut app, player);
+    for _ in 0..30 {
+        app.update();
+        assert!(app.world().get::<Dead>(player).is_some());
+        assert_eq!(app.world().resource::<Deaths>().0, 1);
+    }
+    app.world_mut().resource_mut::<Weather>().rain = 0.;
+    app.world_mut()
+        .get_mut::<Connection>(player)
+        .unwrap()
+        .set_inbox(vec![ClientMessage::Respawn]);
+    app.update();
+    assert!(app.world().get::<Dead>(player).is_none());
+    assert_eq!(
+        app.world().get::<Body>(player).unwrap().position.xz(),
+        RespawnPoint(POINT).feet().xz()
+    );
+}
+
+#[test]
+fn a_fluid_surface_is_not_safe_ground_even_with_dry_eyes() {
+    let mut app = app();
+    let (player, _client) = spawn_player(&mut app);
+    set(&mut app, &[(POINT + IVec3::X * 2, block("lava"))]);
+    app.insert_resource(crate::spawn::Start {
+        feet: POINT.as_dvec3() + DVec3::new(2.5, 2., 0.5),
+        look: default(),
+    });
+    die_and_respawn(&mut app, player);
+    assert!(app.world().get::<Dead>(player).is_some());
 }

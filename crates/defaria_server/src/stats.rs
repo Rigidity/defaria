@@ -34,7 +34,7 @@ use bevy::prelude::*;
 
 use crate::{
     mining::HitLanded,
-    respawn_point::{CheckingRespawnPoint, RespawnPoint, put_at_start},
+    respawn_point::{CheckAir, CheckingRespawnPoint, RespawnPoint, put_at_start},
     server::{Connection, ReceiveSystems},
     spawn::{PlaceOnGround, SpawnSystems, put_player},
 };
@@ -262,7 +262,7 @@ fn tick_stats(
             Option<&mut HazardChanges>,
             Option<&GameMode>,
         ),
-        Without<Dead>,
+        (Without<Dead>, Without<CheckAir>),
     >,
     mut damage: MessageWriter<Damage>,
 ) {
@@ -355,7 +355,10 @@ fn collect_damage(mut damage: MessageReader<Damage>, mut incoming: ResMut<Incomi
 /// Takes the health damage says from survival players who are alive.
 fn take_damage(
     mut incoming: ResMut<IncomingDamage>,
-    mut players: Query<(&mut Stats, &mut Hurt, Option<&GameMode>), Without<Dead>>,
+    mut players: Query<
+        (&mut Stats, &mut Hurt, Option<&GameMode>),
+        (Without<Dead>, Without<CheckAir>),
+    >,
 ) {
     for Damage {
         target,
@@ -392,7 +395,10 @@ fn fed(content: &Content, stats: &Stats) -> bool {
 fn regenerate(
     time: Res<Time>,
     content: Res<Content>,
-    mut players: Query<(&mut Stats, &mut Hurt, Option<&GameMode>), Without<Dead>>,
+    mut players: Query<
+        (&mut Stats, &mut Hurt, Option<&GameMode>),
+        (Without<Dead>, Without<CheckAir>),
+    >,
 ) {
     let dt = time.delta_secs();
     let regen = content.player_rules().health.regen;
@@ -437,7 +443,7 @@ pub struct PlayerDied {
 /// A player whose health ran out dies, and everyone is told how.
 fn die(
     mut commands: Commands,
-    players: Query<(Entity, &Stats, &Hurt, Option<&Name>), Without<Dead>>,
+    players: Query<(Entity, &Stats, &Hurt, Option<&Name>), (Without<Dead>, Without<CheckAir>)>,
     mut connections: Query<&mut Connection>,
     mut died: MessageWriter<PlayerDied>,
 ) {
@@ -508,9 +514,12 @@ pub fn respawn(
                     .queue(move |mut entity: EntityWorldMut| {
                         put_player(&mut entity, point.feet(), false, None);
                     })
-                    .insert((PlaceOnGround, CheckingRespawnPoint));
+                    .insert((PlaceOnGround, CheckingRespawnPoint, CheckAir::Bed));
             }
-            None => put_at_start(&mut player),
+            None => {
+                put_at_start(&mut player);
+                player.insert(crate::respawn_point::CheckAir::Start);
+            }
         }
     }
 }
