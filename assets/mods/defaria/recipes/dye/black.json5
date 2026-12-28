@@ -1,0 +1,7 @@
+// Black dye.
+{
+  tags: ["hand"],
+  inputs: [{ item: "charcoal" }],
+  outputs: [{ item: "dye", properties: { color: "colors/black" } }],
+  time: 0.5,
+}

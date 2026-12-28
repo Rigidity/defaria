@@ -1,0 +1,8 @@
+// Dyed from the plain one.
+{
+  tags: ["hand"],
+  materials: { color: "#color" },
+  inputs: [{ item: "bedroll", when: { color: "none" } }, { item: "dye", when: { color: "{color}" } }],
+  outputs: [{ item: "bedroll", properties: { color: "{color}" } }],
+  time: 1,
+}

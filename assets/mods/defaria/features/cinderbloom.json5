@@ -1,1 +1,1 @@
-{ type: "block", block: "tulip", properties: { petals: "petals/red" } }
+{ type: "block", block: "tulip", properties: { color: "colors/red" } }

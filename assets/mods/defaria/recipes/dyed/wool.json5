@@ -1,0 +1,8 @@
+// White wool, dyed.
+{
+  tags: ["hand"],
+  materials: { color: "#color" },
+  inputs: [{ item: "wool", when: { color: "colors/white" }, count: 4 }, { item: "dye", when: { color: "{color}" } }],
+  outputs: [{ item: "wool", properties: { color: "{color}" }, count: 4 }],
+  time: 1,
+}

@@ -1,0 +1,11 @@
+{
+  name: "Gray",
+  tags: ["color"],
+  palette: ["#3e4246", "#5e6268", "#80848a", "#a2a6aa"],
+  palettes: {
+    glow: ["#4a5058", "#6c747e", "#929aa4", "#b8c0c8", "#dfe5ea"],
+  },
+  // Only a color: what's colored has a hardness and weight of its own.
+  hardness: 0,
+  weight: 0,
+}

@@ -1,0 +1,11 @@
+{
+  name: "Purple",
+  tags: ["color"],
+  palette: ["#34145a", "#5a2694", "#7e40be", "#a46ade"],
+  palettes: {
+    glow: ["#4c1a90", "#7430c4", "#9c54ec", "#c08aff", "#e8d0ff"],
+  },
+  // Only a color: what's colored has a hardness and weight of its own.
+  hardness: 0,
+  weight: 0,
+}

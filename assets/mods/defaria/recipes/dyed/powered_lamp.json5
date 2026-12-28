@@ -1,0 +1,8 @@
+// Dyed from the plain one.
+{
+  tags: ["hand"],
+  materials: { color: "#color" },
+  inputs: [{ item: "powered_lamp", when: { color: "none" }, count: 4 }, { item: "dye", when: { color: "{color}" } }],
+  outputs: [{ item: "powered_lamp", properties: { color: "{color}" }, count: 4 }],
+  time: 1,
+}

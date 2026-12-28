@@ -3,6 +3,6 @@
 {
   layers: [
     { image: "tulip_stem", material: "grass" },
-    { image: "tulip_bloom", material: "$petals" },
+    { image: "tulip_bloom", material: "$color", role: "petals" },
   ],
 }

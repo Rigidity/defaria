@@ -5,7 +5,7 @@
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "ochre" } },
     depth: 1,
-    shore: { block: "black_sand" },
+    shore: { block: "colored_sand", properties: { color: "colors/black" } },
   },
   land: { height: 2, hills: 0.85, rugged: 1.1, plateaus: 1.4, rivers: 0.45 },
   features: [

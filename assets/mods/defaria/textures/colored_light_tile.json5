@@ -1,0 +1,7 @@
+// A light tile of any color.
+{
+  layers: [
+    { image: "smooth_stone", material: "$color", role: "glow" },
+    { image: "glass", material: "$color" },
+  ],
+}

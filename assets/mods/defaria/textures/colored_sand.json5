@@ -1,0 +1,6 @@
+// Sand of any color.
+{
+  layers: [
+    { image: "sand", material: "$color", role: "sand" },
+  ],
+}

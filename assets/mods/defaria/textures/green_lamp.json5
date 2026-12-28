@@ -1,7 +1,0 @@
-// A green lamp: the lamp's warm metal cage round green glass.
-{
-  layers: [
-    { image: "lamp_cage", palette: ["#3e1d12", "#642f1c", "#8e4a2c", "#b66a44", "#dc9668"] },
-    { image: "lamp_glass", palette: ["#136626", "#239a3a", "#48c852", "#7eea78", "#d0ffc4"] },
-  ],
-}

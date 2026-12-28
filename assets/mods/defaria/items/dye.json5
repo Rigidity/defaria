@@ -1,0 +1,11 @@
+// Dye of any color, pressed from plants or mixed from other dyes. It colors
+// what has a `color`.
+{
+  name: "{color} Dye",
+  description: "Colors glass, wool, sand, lamps, torches, light tiles and bedrolls",
+  properties: { color: { materials: "#color", default: "colors/white" } },
+  texture: { texture: "dye", materials: { color: "{color}" } },
+  upright_in_hand: true,
+  weight: 0.05,
+  category: "materials",
+}

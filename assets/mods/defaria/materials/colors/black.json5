@@ -1,0 +1,12 @@
+{
+  name: "Black",
+  tags: ["color"],
+  palette: ["#101214", "#1e2024", "#2e3034", "#44464a"],
+  palettes: {
+    glow: ["#120c1e", "#22163a", "#38265a", "#543c82", "#8064b4"],
+    sand: ["#130f1b", "#211c28", "#362e3d", "#544552"],
+  },
+  // Only a color: what's colored has a hardness and weight of its own.
+  hardness: 0,
+  weight: 0,
+}

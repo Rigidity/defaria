@@ -1,0 +1,11 @@
+{
+  name: "Brown",
+  tags: ["color"],
+  palette: ["#3a220e", "#5e3a1c", "#7e5430", "#9e7048"],
+  palettes: {
+    glow: ["#4e2a10", "#7e481e", "#ae6c34", "#d49858", "#f4cc96"],
+  },
+  // Only a color: what's colored has a hardness and weight of its own.
+  hardness: 0,
+  weight: 0,
+}

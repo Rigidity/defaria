@@ -1,0 +1,6 @@
+// A heap of dye of any color.
+{
+  layers: [
+    { image: "items/metal_dust", material: "$color" },
+  ],
+}

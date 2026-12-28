@@ -1,0 +1,172 @@
+# Everything that comes in colors, in each of the base game's: sand, wool,
+# stained glass, light tiles, lamps, powered lamps without power, torches,
+# bedrolls and Cinderblooms, by day and by night; then the four woods'
+# trunks and leaves side by side, and dyes in hand.
+# Run: cargo headless scenarios/colors.txt
+camera 22 111 16 180 -28
+settle
+time set 12:00
+fill 8 100 10 40 100 40 smooth_stone
+fill 8 101 40 40 112 40 smooth_stone
+fill 8 101 14 40 101 14 soil[turf=grass]
+fill 10 101 30 11 101 30 colored_sand[color=colors/white]
+fill 10 102 31 11 102 31 wool[color=colors/white]
+fill 10 103 32 11 103 32 stained_glass[color=colors/white]
+fill 10 101 31 11 101 31 smooth_stone
+fill 10 104 33 11 104 33 light_tile[color=colors/white]
+fill 10 105 34 11 105 34 lamp[color=colors/white]
+fill 10 106 35 11 106 35 powered_lamp[color=colors/white]
+fill 10 101 24 10 101 24 torch[color=colors/white]
+fill 10 102 14 10 102 14 tulip[color=colors/white]
+fill 10 101 20 10 101 20 bedroll[color=colors/white]
+fill 12 101 30 13 101 30 colored_sand[color=colors/gray]
+fill 12 102 31 13 102 31 wool[color=colors/gray]
+fill 12 103 32 13 103 32 stained_glass[color=colors/gray]
+fill 12 101 31 13 101 31 smooth_stone
+fill 12 104 33 13 104 33 light_tile[color=colors/gray]
+fill 12 105 34 13 105 34 lamp[color=colors/gray]
+fill 12 106 35 13 106 35 powered_lamp[color=colors/gray]
+fill 12 101 24 12 101 24 torch[color=colors/gray]
+fill 12 102 14 12 102 14 tulip[color=colors/gray]
+fill 12 101 20 12 101 20 bedroll[color=colors/gray]
+fill 14 101 30 15 101 30 colored_sand[color=colors/black]
+fill 14 102 31 15 102 31 wool[color=colors/black]
+fill 14 103 32 15 103 32 stained_glass[color=colors/black]
+fill 14 101 31 15 101 31 smooth_stone
+fill 14 104 33 15 104 33 light_tile[color=colors/black]
+fill 14 105 34 15 105 34 lamp[color=colors/black]
+fill 14 106 35 15 106 35 powered_lamp[color=colors/black]
+fill 14 101 24 14 101 24 torch[color=colors/black]
+fill 14 102 14 14 102 14 tulip[color=colors/black]
+fill 14 101 20 14 101 20 bedroll[color=colors/black]
+fill 16 101 30 17 101 30 colored_sand[color=colors/brown]
+fill 16 102 31 17 102 31 wool[color=colors/brown]
+fill 16 103 32 17 103 32 stained_glass[color=colors/brown]
+fill 16 101 31 17 101 31 smooth_stone
+fill 16 104 33 17 104 33 light_tile[color=colors/brown]
+fill 16 105 34 17 105 34 lamp[color=colors/brown]
+fill 16 106 35 17 106 35 powered_lamp[color=colors/brown]
+fill 16 101 24 16 101 24 torch[color=colors/brown]
+fill 16 102 14 16 102 14 tulip[color=colors/brown]
+fill 16 101 20 16 101 20 bedroll[color=colors/brown]
+fill 18 101 30 19 101 30 colored_sand[color=colors/red]
+fill 18 102 31 19 102 31 wool[color=colors/red]
+fill 18 103 32 19 103 32 stained_glass[color=colors/red]
+fill 18 101 31 19 101 31 smooth_stone
+fill 18 104 33 19 104 33 light_tile[color=colors/red]
+fill 18 105 34 19 105 34 lamp[color=colors/red]
+fill 18 106 35 19 106 35 powered_lamp[color=colors/red]
+fill 18 101 24 18 101 24 torch[color=colors/red]
+fill 18 102 14 18 102 14 tulip[color=colors/red]
+fill 18 101 20 18 101 20 bedroll[color=colors/red]
+fill 20 101 30 21 101 30 colored_sand[color=colors/orange]
+fill 20 102 31 21 102 31 wool[color=colors/orange]
+fill 20 103 32 21 103 32 stained_glass[color=colors/orange]
+fill 20 101 31 21 101 31 smooth_stone
+fill 20 104 33 21 104 33 light_tile[color=colors/orange]
+fill 20 105 34 21 105 34 lamp[color=colors/orange]
+fill 20 106 35 21 106 35 powered_lamp[color=colors/orange]
+fill 20 101 24 20 101 24 torch[color=colors/orange]
+fill 20 102 14 20 102 14 tulip[color=colors/orange]
+fill 20 101 20 20 101 20 bedroll[color=colors/orange]
+fill 22 101 30 23 101 30 colored_sand[color=colors/yellow]
+fill 22 102 31 23 102 31 wool[color=colors/yellow]
+fill 22 103 32 23 103 32 stained_glass[color=colors/yellow]
+fill 22 101 31 23 101 31 smooth_stone
+fill 22 104 33 23 104 33 light_tile[color=colors/yellow]
+fill 22 105 34 23 105 34 lamp[color=colors/yellow]
+fill 22 106 35 23 106 35 powered_lamp[color=colors/yellow]
+fill 22 101 24 22 101 24 torch[color=colors/yellow]
+fill 22 102 14 22 102 14 tulip[color=colors/yellow]
+fill 22 101 20 22 101 20 bedroll[color=colors/yellow]
+fill 24 101 30 25 101 30 colored_sand[color=colors/green]
+fill 24 102 31 25 102 31 wool[color=colors/green]
+fill 24 103 32 25 103 32 stained_glass[color=colors/green]
+fill 24 101 31 25 101 31 smooth_stone
+fill 24 104 33 25 104 33 light_tile[color=colors/green]
+fill 24 105 34 25 105 34 lamp[color=colors/green]
+fill 24 106 35 25 106 35 powered_lamp[color=colors/green]
+fill 24 101 24 24 101 24 torch[color=colors/green]
+fill 24 102 14 24 102 14 tulip[color=colors/green]
+fill 24 101 20 24 101 20 bedroll[color=colors/green]
+fill 26 101 30 27 101 30 colored_sand[color=colors/cyan]
+fill 26 102 31 27 102 31 wool[color=colors/cyan]
+fill 26 103 32 27 103 32 stained_glass[color=colors/cyan]
+fill 26 101 31 27 101 31 smooth_stone
+fill 26 104 33 27 104 33 light_tile[color=colors/cyan]
+fill 26 105 34 27 105 34 lamp[color=colors/cyan]
+fill 26 106 35 27 106 35 powered_lamp[color=colors/cyan]
+fill 26 101 24 26 101 24 torch[color=colors/cyan]
+fill 26 102 14 26 102 14 tulip[color=colors/cyan]
+fill 26 101 20 26 101 20 bedroll[color=colors/cyan]
+fill 28 101 30 29 101 30 colored_sand[color=colors/blue]
+fill 28 102 31 29 102 31 wool[color=colors/blue]
+fill 28 103 32 29 103 32 stained_glass[color=colors/blue]
+fill 28 101 31 29 101 31 smooth_stone
+fill 28 104 33 29 104 33 light_tile[color=colors/blue]
+fill 28 105 34 29 105 34 lamp[color=colors/blue]
+fill 28 106 35 29 106 35 powered_lamp[color=colors/blue]
+fill 28 101 24 28 101 24 torch[color=colors/blue]
+fill 28 102 14 28 102 14 tulip[color=colors/blue]
+fill 28 101 20 28 101 20 bedroll[color=colors/blue]
+fill 30 101 30 31 101 30 colored_sand[color=colors/purple]
+fill 30 102 31 31 102 31 wool[color=colors/purple]
+fill 30 103 32 31 103 32 stained_glass[color=colors/purple]
+fill 30 101 31 31 101 31 smooth_stone
+fill 30 104 33 31 104 33 light_tile[color=colors/purple]
+fill 30 105 34 31 105 34 lamp[color=colors/purple]
+fill 30 106 35 31 106 35 powered_lamp[color=colors/purple]
+fill 30 101 24 30 101 24 torch[color=colors/purple]
+fill 30 102 14 30 102 14 tulip[color=colors/purple]
+fill 30 101 20 30 101 20 bedroll[color=colors/purple]
+fill 32 101 30 33 101 30 colored_sand[color=colors/pink]
+fill 32 102 31 33 102 31 wool[color=colors/pink]
+fill 32 103 32 33 103 32 stained_glass[color=colors/pink]
+fill 32 101 31 33 101 31 smooth_stone
+fill 32 104 33 33 104 33 light_tile[color=colors/pink]
+fill 32 105 34 33 105 34 lamp[color=colors/pink]
+fill 32 106 35 33 106 35 powered_lamp[color=colors/pink]
+fill 32 101 24 32 101 24 torch[color=colors/pink]
+fill 32 102 14 32 102 14 tulip[color=colors/pink]
+fill 32 101 20 32 101 20 bedroll[color=colors/pink]
+time set 12:00
+camera 22 111 18 180 -30
+wait 30
+screenshot target/scenarios/colors/0-blocks.png
+wait 1
+camera 22 107 23 180 -30
+wait 10
+screenshot target/scenarios/colors/0-close.png
+wait 1
+camera 22 106 8 180 -35
+wait 10
+screenshot target/scenarios/colors/1-plants.png
+wait 1
+time set 0:00
+camera 22 111 18 180 -30
+wait 40
+screenshot target/scenarios/colors/2-night.png
+wait 1
+time set 12:00
+# The woods: trunks standing and lying, under their leaves.
+fill 60 100 10 90 100 40 smooth_stone
+fill 66 101 30 67 104 30 log[wood=oak]
+fill 66 101 28 67 101 29 log[wood=oak,axis=z]
+fill 65 105 29 68 107 31 leaves[wood=oak]
+fill 71 101 30 72 104 30 log[wood=birch]
+fill 71 101 28 72 101 29 log[wood=birch,axis=z]
+fill 70 105 29 73 107 31 leaves[wood=birch]
+fill 76 101 30 77 104 30 log[wood=spruce]
+fill 76 101 28 77 101 29 log[wood=spruce,axis=z]
+fill 75 105 29 78 107 31 leaves[wood=spruce]
+fill 81 101 30 82 104 30 log[wood=wickwood]
+fill 81 101 28 82 101 29 log[wood=wickwood,axis=z]
+fill 80 105 29 83 107 31 leaves[wood=wickwood]
+camera 75 106 17 180 -12
+wait 30
+screenshot target/scenarios/colors/3-woods.png
+wait 1
+hotbar 1 dye[color=colors/red]
+wait 5
+screenshot target/scenarios/colors/4-dye.png
+wait 1

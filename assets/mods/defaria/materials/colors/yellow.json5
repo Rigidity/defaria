@@ -1,0 +1,12 @@
+{
+  name: "Yellow",
+  tags: ["color"],
+  palette: ["#6e5a0a", "#b8981a", "#e4c432", "#faea6e"],
+  palettes: {
+    glow: ["#a87c08", "#d8ac14", "#f6d434", "#ffec70", "#fffbd0"],
+    petals: ["#6e4a08", "#b88a12", "#e8c834", "#fff28c"],
+  },
+  // Only a color: what's colored has a hardness and weight of its own.
+  hardness: 0,
+  weight: 0,
+}

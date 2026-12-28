@@ -1,0 +1,12 @@
+{
+  name: "White",
+  tags: ["color"],
+  palette: ["#8c9294", "#c4c8c8", "#e4e6e6", "#fafafa"],
+  palettes: {
+    glow: ["#8e98a8", "#bcc6d2", "#dfe6ec", "#f4f8fa", "#ffffff"],
+    petals: ["#5e6470", "#a8aeb8", "#e2e5ea", "#ffffff"],
+  },
+  // Only a color: what's colored has a hardness and weight of its own.
+  hardness: 0,
+  weight: 0,
+}

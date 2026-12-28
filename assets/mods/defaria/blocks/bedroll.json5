@@ -2,10 +2,17 @@
 // die, while it stands. Placeholder look, from the log's side in a
 // woollen red, until it has art of its own.
 {
-  name: "Bedroll",
+  name: "{color} Bedroll",
+  properties: {
+    // Plain, or any color.
+    color: { materials: "#color", optional: true },
+  },
   description: "Sets where you come back when you die",
   model: "bedroll",
   textures: { all: "bedroll" },
+  variants: [
+    { when: { color: { not: "none" } }, textures: { all: { texture: "colored_bedroll", materials: { color: "{color}" } } } },
+  ],
   respawn: true,
   hardness: 0.5,
   weight: 1,

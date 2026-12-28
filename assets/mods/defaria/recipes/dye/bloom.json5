@@ -1,0 +1,8 @@
+// Any Cinderbloom, pressed.
+{
+  tags: ["hand"],
+  materials: { color: "#color" },
+  inputs: [{ item: "tulip", when: { color: "{color}" } }],
+  outputs: [{ item: "dye", properties: { color: "{color}" } }],
+  time: 0.5,
+}
