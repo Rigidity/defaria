@@ -6435,18 +6435,20 @@ lava has none. `flow::layers` moves them:
   of a pool a layer at a time, and goes round a bend or through a hole under
   the oil. (Not the top of a heap or a stream, with open space beside it:
   that would lift the lighter fluid up to it.)
-- Where a level of the denser fluid under more of the lighter isn't full,
-  it draws together into fewer voxels, and the lighter comes down into
-  those it leaves, so there's no gap between them. Not while any of the
-  denser is leaving that level, falling or beside open space: the lighter
-  would come down in its way and shut the rest in.
+- Where a level of the denser fluid under the lighter isn't full, it draws
+  together into fewer voxels, and the lighter comes down into those it
+  leaves, so there's no gap between them. Only where there's enough of the
+  lighter to fill that level and leave a film over it all: a thin slick
+  would lie in pits in a pond instead of over it. And not while any of the
+  denser is beside open space on that level: the lighter would come down in
+  its way and shut the rest in.
 
 Each only ever lowers the denser fluid (or puts more of it in one place, or
-lowers the lighter), so they end. (What runs off a sinking column does so as falling fluid, in
-the denser one's own steps, and only goes down from there.) They're made at
-the end of a step of the slower of the two, whole, in the world, as
-reactions are: water sinks through oil at oil's pace, and oil's long steps
-aren't dropped for what changed under them.
+lowers the lighter), so they end. (What runs off a sinking column does so
+as falling fluid, in the denser one's own steps, and only goes down from
+there.) They're made at the end of a step of the slower of the two, whole,
+in the world, as reactions are: water sinks through oil at oil's pace, and
+oil's long steps aren't dropped for what changed under them.
 Bodies of either fluid note where they touch the other as they're levelled,
 so a change anywhere in one looks again (and those noted first go first, or
 a pool still being poured into would keep its far side waiting), and fluid
@@ -6455,9 +6457,10 @@ that touches no other costs next to nothing more.
 **What's wrong with it.** A voxel still holds one fluid. So less than a
 block of water (what weighs less than one of oil) is left floating on a pool
 of oil, and where the last of the water on a level under oil doesn't fill
-its voxel, there's a gap over it. That gap is a whole pool's where the water
-ran out through a hole in its side: the film it leaves, however thin, still
-holds the oil up, or stops it in the doorway, as it did before densities.
+its voxel, there's a gap over it. That gap is a whole pool's under a slick
+too thin to fill it, and where the water ran out through a hole in its
+side: the film it leaves, however thin, still holds the oil up, or stops it
+in the doorway, as it did before densities.
 Trading voxels is by whole blocks, so the top of the water under oil is flat
 only to a block: a film of water on the water under it doesn't push out a
 block of oil left beside it on the floor, unless there's a block's weight of
@@ -6477,7 +6480,9 @@ oil ends higher on that side. The lighter fluid's weight doesn't press on
 the denser under it either: pools joined at the floor end with their water
 level, however much more oil lies on one. And where a chunk loads with oil
 level with the oil beside it but a lower bed, water further in than its
-border isn't woken to go there until something moves in the oil.
+border isn't woken to go there until something moves in the oil. A fluid's
+side is drawn over a lower opaque fluid beside it, but if it's opaque
+itself, a light in the player's hand doesn't light that.
 
 **What should replace it.** Voxels that hold a share of two fluids, one on
 the other, if it matters in play.

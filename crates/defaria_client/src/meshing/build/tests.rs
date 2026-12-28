@@ -1071,23 +1071,27 @@ fn a_fluids_side_shows_over_a_lower_one() {
         .find(|(quad, _)| quad.iter().all(|p| p.x == B.x as f32));
     assert!(!strip.expect("a strip").1);
     // And the light of the air over the lava, where it's dark in it.
-    let lit = Neighborhood::with_fluid(|pos| {
-        let fluid = match pos {
-            A => VoxelFluid::of(block("water"), FULL_FLUID),
-            B => VoxelFluid::of(block("lava"), 250),
-            _ => None,
-        };
-        let sky = if pos.y > A.y { 15 } else { 0 };
-        let floor = if pos.y < A.y {
-            block("stone")
-        } else {
-            BlockState::AIR
-        };
-        (floor, Light::new(sky, [0; 3]), fluid)
-    })
-    .meshes(fixture());
-    let strip = face_light(&lit.translucent, Vec3::X);
-    assert!(strip.iter().all(|&sky| sky > 0), "{strip:?}");
+    // Under a roof, that of the water.
+    for roof in [false, true] {
+        let lit = Neighborhood::with_fluid(|pos| {
+            let fluid = match pos {
+                A => VoxelFluid::of(block("water"), FULL_FLUID),
+                B => VoxelFluid::of(block("lava"), 250),
+                _ => None,
+            };
+            let solid = pos.y < A.y || roof && pos.y > A.y;
+            let sky = if (pos.y > A.y) != roof { 15 } else { 0 };
+            let around = if solid {
+                block("stone")
+            } else {
+                BlockState::AIR
+            };
+            (around, Light::new(sky, [0; 3]), fluid)
+        })
+        .meshes(fixture());
+        let strip = face_light(&lit.translucent, Vec3::X);
+        assert!(strip.iter().all(|&sky| sky > 0), "{roof}: {strip:?}");
+    }
     assert_eq!(side(FULL_FLUID, 250), [0.25, 1.0]);
     assert_eq!(side(750, 500), [0.5, 0.75]);
     assert_eq!(side(500, 500), [0.0; 0]);

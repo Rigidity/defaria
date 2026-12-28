@@ -804,7 +804,8 @@ impl Neighborhood {
     /// Shades `model`, a face of a fluid at `pos` with the voxel at `next`
     /// in front of it: lit from there, or from the voxel `over` that, where
     /// what's in it is opaque. If the voxel it'd be lit from is opaque too,
-    /// it's lit from the one on its own side of that.
+    /// it's lit from the one on its own side of that, or under a roof over
+    /// both, from its own.
     fn shade_beside(
         &self,
         content: &Content,
@@ -814,7 +815,12 @@ impl Neighborhood {
         over: bool,
         opaque: &impl Fn(IVec3) -> bool,
     ) -> FaceShading {
-        let front = if over { IVec3::Y } else { IVec3::ZERO };
+        let roofed = opaque(pos + IVec3::Y) && opaque(next + IVec3::Y);
+        let front = if over && !roofed {
+            IVec3::Y
+        } else {
+            IVec3::ZERO
+        };
         let face = BakedFace {
             cull: model.cull.filter(|_| !opaque(next + front)),
             ..model.clone()

@@ -25,10 +25,12 @@
 //!   open space beside it: that runs off by itself, and would lift the
 //!   lighter fluid up to it.)
 //! - **Settling**: a cell of the denser fluid at rest that isn't full, under
-//!   more of the lighter, goes into others on its level, if there's room
-//!   for all of it, and the lighter comes down in its place. So there's no
-//!   gap over what doesn't fill its level. (Not while any of it is leaving
-//!   that level: the lighter would come down in its way.)
+//!   the lighter, goes into others on its level, if there's room for all of
+//!   it, and the lighter comes down in its place. So there's no gap over
+//!   what doesn't fill its level. (Not where there's too little of the
+//!   lighter to fill the level: it would lie in pits, not over it all. Nor
+//!   while any of the denser is leaving that level: the lighter would come
+//!   down in its way.)
 //!
 //! All but sinking look through the cells of both fluids that touch
 //! ([`Region`]), never above the level they start from: fluid doesn't climb
@@ -73,8 +75,13 @@ pub const APART: usize = 256;
 /// The most cells of a column that sink at once.
 const COLUMN: i32 = 64;
 
-/// The most cells that gather or spread in a region a step: a quarter of
-/// those that would, up to this many: so a pool turns over bit by bit, not a
+/// How much of the lighter fluid, in each cell, must be left over a level it
+/// settles on: about a film (oil's), since thinner than that it doesn't flow
+/// into the pits it leaves as it comes down.
+const COVER: u32 = FULL_FLUID as u32 / 8;
+
+/// The most cells that gather, spread or settle in a region a step: a
+/// quarter of those that would, up to this many: so a pool turns over bit by bit, not a
 /// layer at a jump, and a step's searches are bounded.
 const MOST_MOVES: usize = 16;
 
@@ -232,8 +239,7 @@ struct Part {
 /// a whole block's room.
 #[derive(Debug)]
 struct Region {
-    /// The levels some of the denser fluid is leaving: falling, or beside
-    /// open space.
+    /// The levels some of the denser fluid is leaving: beside open space.
     leaves: HashSet<i32>,
     /// How much of the denser weighs as much as a block of the lighter.
     needs: u16,
@@ -292,7 +298,7 @@ impl Region {
             let falling = room(kind, below).is_some();
             let open = (SIDES.into_iter())
                 .any(|side| matches!(cells.cell(pos + side), Some(Cell::Open(_))));
-            if kind == heavy && (falling || open) {
+            if kind == heavy && open {
                 leaves.insert(pos.y);
             }
             index.insert(pos, parts.len());
@@ -384,18 +390,44 @@ impl Region {
     }
 
     /// The lighter part right over `i`, if that's of the denser fluid, at
-    /// rest and not full, and there's more of the lighter: it could come down
-    /// into its place. (Less would lie in a pit in a pond, not on it. And
-    /// where the denser is still leaving that level, the lighter would shut
-    /// it in.)
+    /// rest and not full: it could come down into its place, but not where
+    /// the denser is still leaving that level, since it would shut that in.
+    /// (Such a part always [`Self::spreads`] too, with nothing of its own
+    /// over it and no open space beside it.)
     fn covered(&self, i: usize) -> Option<usize> {
         let part = &self.parts[i];
+        let over = self.over(i)?;
+        (self.rests(part)
+            && part.amount < FULL_FLUID
+            && !self.parts[over].heavy
+            && !self.leaves.contains(&part.pos.y))
+        .then_some(over)
+    }
+
+    /// The part right over `i`.
+    fn over(&self, i: usize) -> Option<usize> {
         let up = AROUND.iter().position(|&offset| offset == IVec3::Y)?;
-        let over = self.around[i][up]?;
-        let above = &self.parts[over];
-        let more = !above.heavy && above.amount > part.amount;
-        (self.rests(part) && part.amount < FULL_FLUID && !self.leaves.contains(&part.pos.y) && more)
-            .then_some(over)
+        self.around[i][up]
+    }
+
+    /// Whether there's enough of the lighter fluid over the level of `from`
+    /// to fill it and cover it all. (Settling takes as much from what's over
+    /// the level as from the space left on it, so then there still is.)
+    /// Every part on the level, and how many were looked at.
+    fn settles(&self, from: usize) -> (bool, Vec<usize>, usize) {
+        let (mut space, mut lighter, mut looked) = (0, 0, 0);
+        let level = self.along(from, |there| {
+            space += u32::from(FULL_FLUID - self.parts[there].amount) + COVER;
+            looked += 1;
+            let mut up = self.over(there);
+            while let Some(over) = up.filter(|&i| !self.parts[i].heavy) {
+                lighter += u32::from(self.parts[over].amount);
+                looked += 1;
+                up = self.over(over);
+            }
+            true
+        });
+        (lighter >= space, level, looked)
     }
 
     /// Where on its level all that's in `from` has room, how much in which,
@@ -492,7 +524,7 @@ impl Region {
     fn moves(&self) -> (Vec<Move>, usize) {
         let count = self.parts.len();
         let mut movers: Vec<usize> = (0..count)
-            .filter(|&i| self.waits(&self.parts[i]) || self.spreads(i) || self.covered(i).is_some())
+            .filter(|&i| self.waits(&self.parts[i]) || self.spreads(i))
             .collect();
         // Highest first, and on a level those that others gather in last.
         movers.sort_unstable_by_key(|&i| {
@@ -504,6 +536,7 @@ impl Region {
             busy: vec![false; count],
             seen: vec![usize::MAX; count],
             stuck: std::array::from_fn(|_| vec![false; count]),
+            settles: vec![false; count],
             looked: 0,
         };
         let mut moves = Vec::new();
@@ -517,8 +550,7 @@ impl Region {
             let found = if self.waits(&self.parts[from]) {
                 self.gather(from, &mut search)
             } else {
-                let spread = (self.spreads(from)).then(|| self.spread(from, &mut search));
-                spread.flatten().or_else(|| self.settle(from, &mut search))
+                (self.spread(from, &mut search)).or_else(|| self.settle(from, &mut search))
             };
             let Some(step) = found else {
                 continue;
@@ -581,10 +613,26 @@ impl Region {
         if search.busy[over] || search.stuck[SETTLES][from] {
             return None;
         }
+        if !search.settles[from] {
+            let (settles, level, looked) = self.settles(from);
+            search.looked += looked;
+            let found = if settles {
+                &mut search.settles
+            } else {
+                &mut search.stuck[SETTLES]
+            };
+            for part in level {
+                found[part] = true;
+            }
+            if !settles {
+                return None;
+            }
+        }
         let (into, level) = self.beside(from, &search.busy);
         search.looked += level.len();
         if into.is_none() {
-            // (Those after it hold as much or more.)
+            // (None of them can empty unless there's a block of room on the
+            // level in all.)
             for part in level {
                 search.stuck[SETTLES][part] = true;
             }
@@ -663,6 +711,8 @@ struct Tried {
     /// through some of the same cells for some of the same places, so they
     /// don't: with one place to go, a whole lake would look for it otherwise.
     stuck: [Vec<bool>; 3],
+    /// The parts on levels that settle ([`Region::settles`]).
+    settles: Vec<bool>,
     /// How many parts were looked at.
     looked: usize,
 }
@@ -689,9 +739,9 @@ fn pairs_at(cells: &impl CellView, pos: IVec3) -> Vec<(BlockState, BlockState)> 
     pairs
 }
 
-/// Whether anything would sink, gather or spread where the fluid at `pos`
-/// touches another. `looked` keeps what was found, for the next cells asked
-/// about while the world is as it is.
+/// Whether anything would sink, gather, spread or settle where the fluid at
+/// `pos` touches another. `looked` keeps what was found, for the next cells
+/// asked about while the world is as it is.
 pub fn would_settle(
     cells: &impl CellView,
     pos: IVec3,
@@ -1106,21 +1156,21 @@ mod tests {
     #[test]
     fn oil_comes_down_beside_what_does_not_fill_its_level() {
         for (amount, floor) in [(2, 1), (600, 22), (999, 36)] {
-            let mut grid = grid(IVec3::ZERO, IVec3::new(5, 3, 5));
+            let mut grid = grid(IVec3::ZERO, IVec3::new(5, 4, 5));
             for x in 0..6 {
                 for z in 0..6 {
                     let part = Cell::Fluid(WATER, amount, FULL_FLUID);
                     grid.cells.insert(IVec3::new(x, 0, z), part);
                 }
             }
-            full(&mut grid, IVec3::Y, IVec3::new(5, 1, 5), OIL);
+            full(&mut grid, IVec3::Y, IVec3::new(5, 2, 5), OIL);
             let mut sim = Simulation::default();
             sim.wake_around(&grid, IVec3::Y);
             settle(&mut grid, &mut sim, 4000);
             still(&grid);
-            let oil = by_height(&grid, OIL, 4);
+            let oil = by_height(&grid, OIL, 5);
             assert_eq!(grid.total(WATER), 36 * u64::from(amount));
-            assert_eq!(oil.iter().sum::<u64>(), 36_000);
+            assert_eq!(oil.iter().sum::<u64>(), 72_000);
             assert_eq!(oil[0], (36 - floor) * 1000, "{amount} in each: {oil:?}");
         }
     }
@@ -1146,6 +1196,82 @@ mod tests {
             assert!(
                 pos.y < 1 || !matches!(cell, Cell::Fluid(WATER, 250.., _)),
                 "{cell:?} is shut in at {pos}"
+            );
+        }
+    }
+
+    /// Nor where it drains through holes in the floor.
+    #[test]
+    fn oil_does_not_shut_in_water_that_falls_away() {
+        let mut grid = grid(IVec3::Y, IVec3::new(5, 5, 5));
+        full(&mut grid, IVec3::Y, IVec3::new(5, 1, 5), WATER);
+        full(&mut grid, IVec3::Y * 2, IVec3::new(5, 3, 5), OIL);
+        grid.open(IVec3::new(2, -20, 3), IVec3::new(4, 0, 3));
+        let mut sim = Simulation::default();
+        for x in 2..5 {
+            sim.wake_around(&grid, IVec3::new(x, 0, 3));
+        }
+        settle(&mut grid, &mut sim, 8000);
+        still(&grid);
+        let left: u32 = (grid.cells.iter())
+            .filter_map(|(pos, cell)| match *cell {
+                Cell::Fluid(WATER, amount, _) if pos.y == 1 => Some(u32::from(amount)),
+                _ => None,
+            })
+            .sum();
+        assert!(left < 100, "{left} is shut in");
+    }
+
+    /// Too little oil to fill the space on a pond's top level lies over it
+    /// all: poured on a shallow pond, or as the pond drains from under it.
+    #[test]
+    fn a_slick_leaves_no_pits() {
+        // How deep the pond is, the oil poured on each cell of it, and what's
+        // drained from under each.
+        for (water, oil, drained) in [
+            (1100, 200, 0),
+            (1100, 300, 0),
+            (1700, 500, 0),
+            (2000, 200, 700),
+            (2000, 500, 800),
+        ] {
+            let mut grid = grid(IVec3::ZERO, IVec3::new(14, 7, 14));
+            let columns = || (0..15).flat_map(|x| (0..15).map(move |z| IVec3::new(x, 0, z)));
+            full(&mut grid, IVec3::ZERO, IVec3::new(14, 0, 14), WATER);
+            for column in columns() {
+                let top = Cell::Fluid(WATER, water - FULL_FLUID, FULL_FLUID);
+                grid.cells.insert(column + IVec3::Y, top);
+            }
+            let mut sim = Simulation::default();
+            for column in columns() {
+                pour(&mut grid, &mut sim, column + IVec3::Y * 5, OIL, oil);
+            }
+            settle(&mut grid, &mut sim, 8000);
+            let mut left: u32 = drained * 15 * 15;
+            while left > 0 {
+                let here = grid.amount(IVec3::ZERO);
+                let gone = here.min(left.min(500) as u16);
+                left -= u32::from(gone);
+                grid.set(IVec3::ZERO, fill(WATER, here - gone, FULL_FLUID));
+                sim.wake_around(&grid, IVec3::ZERO);
+                for _ in 0..10 {
+                    sim.tick(&mut grid, fluids, 0.05, usize::MAX);
+                }
+            }
+            settle(&mut grid, &mut sim, 20_000);
+            still(&grid);
+            let top = |column: IVec3| {
+                let up = (0..8).rfind(|&y| grid.amount(column + IVec3::Y * y) > 0);
+                let up = up.unwrap();
+                let at = column + IVec3::Y * up;
+                assert!(matches!(grid.cell(at), Some(Cell::Fluid(OIL, ..))), "{at}");
+                up * 1000 + i32::from(grid.amount(at))
+            };
+            let low = columns().map(top).min().unwrap();
+            let high = columns().map(top).max().unwrap();
+            assert!(
+                high - low < 250,
+                "{water}, {oil}, {drained}: {low} to {high}"
             );
         }
     }
@@ -1355,7 +1481,7 @@ mod tests {
     /// [`might_move`] alone, whichever of the moves puts it right.
     #[test]
     fn what_loads_out_of_place_settles() {
-        let water = |at: &[(IVec3, u16)]| {
+        let loaded = |at: &[(IVec3, u16)]| {
             let mut grid = grid(IVec3::ZERO, IVec3::new(4, 5, 4));
             full(&mut grid, IVec3::ZERO, IVec3::new(4, 1, 4), OIL);
             for &(pos, amount) in at {
@@ -1373,6 +1499,10 @@ mod tests {
             }
             settle(&mut grid, &mut sim, 4000);
             still(&grid);
+            grid
+        };
+        let water = |at: &[(IVec3, u16)]| {
+            let grid = loaded(at);
             let most = (grid.cells.values())
                 .filter_map(|cell| match *cell {
                     Cell::Fluid(WATER, amount, _) => Some(amount),
@@ -1390,6 +1520,11 @@ mod tests {
         // Spreading.
         let pile = [(IVec3::ZERO, 1000), (IVec3::Y, 1000)];
         assert_eq!(water(&pile).0, [2000, 0, 0, 0]);
+        // Settling.
+        let level: Vec<_> = (0..25)
+            .map(|i| (IVec3::new(i % 5, 0, i / 5), 600))
+            .collect();
+        assert_eq!(by_height(&loaded(&level), OIL, 4)[0], 10_000);
     }
 
     /// Water sinks a voxel a step of the oil it sinks through, the slower
@@ -1740,6 +1875,18 @@ mod tests {
             &mut Vec::new(),
         );
         assert!((parts..20 * parts).contains(&looks), "{looks}");
+
+        // Nor does a level where none has room to empty.
+        for (x, z) in (0..30).flat_map(|x| (0..30).map(move |z| (x, z))) {
+            for (y, amount) in [(0, FULL_FLUID), (1, 999)] {
+                let part = Cell::Fluid(WATER, amount, FULL_FLUID);
+                grid.cells.insert(IVec3::new(x, y, z), part);
+            }
+        }
+        let region = Region::find(&grid, WATER, OIL, IVec3::Y * 2, REGION);
+        let (moves, looked) = region.moves();
+        assert!(moves.is_empty());
+        assert!((parts..4 * parts).contains(&looked), "{looked}");
     }
 
     /// In a pool bigger than a region, water still gets away from under

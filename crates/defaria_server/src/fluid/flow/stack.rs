@@ -121,8 +121,9 @@ pub struct Plan {
     /// Whether the body each stack (by its floor) is part of would level
     /// (see [`super::pool::would_level`]).
     pub(super) levels: HashMap<IVec3, bool>,
-    /// Whether anything would sink or spread among the two fluids that
-    /// touch at each cell looked at (see [`super::layers::would_settle`]).
+    /// Whether anything would sink, spread or settle among the two fluids
+    /// that touch at each cell looked at (see
+    /// [`super::layers::would_settle`]).
     pub(super) layers: HashMap<(BlockState, BlockState, IVec3), bool>,
     /// The world's sea, for working out whether a body would level.
     pub sea: Option<super::pool::SeaLevel>,

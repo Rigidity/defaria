@@ -401,8 +401,14 @@ fn machine(grid: &mut Grid, sim: &mut Simulation, moving: &mut Moving, open: &[I
 }
 
 /// The cells of `kind` at rest on the level of `pos`, that one first, joined
-/// to it through `light`, and how much each holds.
-fn level_of(grid: &Grid, pos: IVec3, kind: BlockState, light: BlockState) -> Vec<(IVec3, u16)> {
+/// to it through `light`, and how much each holds; and every cell of the two
+/// on that level.
+fn level_of(
+    grid: &Grid,
+    pos: IVec3,
+    kind: BlockState,
+    light: BlockState,
+) -> (Vec<(IVec3, u16)>, Vec<IVec3>) {
     let mut level = vec![pos];
     let mut found = Vec::new();
     let mut next = 0;
@@ -428,7 +434,7 @@ fn level_of(grid: &Grid, pos: IVec3, kind: BlockState, light: BlockState) -> Vec
             }
         }
     }
-    found
+    (found, level)
 }
 
 /// Checks that, settled, no cell of a denser fluid lies on as much of a
@@ -437,9 +443,9 @@ fn level_of(grid: &Grid, pos: IVec3, kind: BlockState, light: BlockState) -> Vec
 /// search of its own: that no cell on top of its column (with what it takes
 /// along from its level), or full and beside the lighter fluid, has a lower
 /// cell of that to go to; that what's too little to sink has no lower cell
-/// with room, or more of it on its level; and that no cell under more of the
-/// lighter fluid has room for what's in it on its level, once none of it is
-/// leaving that.
+/// with room, or more of it on its level; and that no cell under the lighter
+/// fluid has room for what's in it on its level, once none of it is leaving
+/// that, if there's enough of the lighter to fill the level and cover it.
 fn in_layers(grid: &Grid, whole: bool, seed: u64) {
     let held = |pos: IVec3| match grid.cell(pos) {
         Some(Cell::Fluid(kind, amount, FULL_FLUID)) => Some((kind, amount)),
@@ -473,22 +479,32 @@ fn in_layers(grid: &Grid, whole: bool, seed: u64) {
             let open = |side| matches!(grid.cell(there + side), Some(Cell::Open(_)));
             there.y == pos.y
                 && held(there).is_some_and(|(k, _)| k == kind)
-                && (SIDES.into_iter().any(open)
-                    || super::room(kind, grid.cell(there - IVec3::Y)).is_some())
+                && SIDES.into_iter().any(open)
         };
         if !waits
             && amount < FULL_FLUID
             && !fluid_cells(grid).into_iter().any(leaves)
-            && let Some((light, over)) = held(pos + IVec3::Y)
+            && let Some((light, _)) = held(pos + IVec3::Y)
             && grid.sinks(kind, light).is_some()
-            && over > amount
         {
-            let level = level_of(grid, pos, kind, light);
-            let room: u32 = (level.iter().skip(1))
+            let (rest, level) = level_of(grid, pos, kind, light);
+            let room: u32 = (rest.iter().skip(1))
                 .map(|&(_, amount)| u32::from(FULL_FLUID - amount))
                 .sum();
+            // (Enough of it to fill the level, and lie over it all.)
+            let space: u32 = (level.iter())
+                .map(|&there| u32::from(FULL_FLUID - grid.amount(there)))
+                .sum();
+            let over: u32 = (level.iter())
+                .flat_map(|&there| {
+                    (1..)
+                        .map_while(move |up| held(there + IVec3::Y * up))
+                        .take_while(|&(k, _)| k == light)
+                })
+                .map(|(_, amount)| u32::from(amount))
+                .sum();
             assert!(
-                room < u32::from(amount),
+                room < u32::from(amount) || over < space + level.len() as u32 * 125,
                 "seed {seed:#x}: {light:?} hangs over {pos}"
             );
         }
@@ -501,7 +517,7 @@ fn in_layers(grid: &Grid, whole: bool, seed: u64) {
             if !waits && !top && !beside {
                 continue;
             }
-            let level = level_of(grid, pos, kind, light);
+            let (level, _) = level_of(grid, pos, kind, light);
             let total: u32 = level.iter().map(|&(_, amount)| u32::from(amount)).sum();
             let total = total.min(u32::from(FULL_FLUID)) as u16;
             let mut seen = vec![pos];
