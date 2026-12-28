@@ -99,7 +99,7 @@ pub use defaria_core::server_list::DEFAULT_PORT;
 
 /// The protocol's version: a client and server of different ones refuse
 /// each other.
-pub const PROTOCOL: u32 = 45;
+pub const PROTOCOL: u32 = 54;
 
 /// What the two ask for in the handshake: the game, and its [`PROTOCOL`].
 fn alpn() -> Vec<Vec<u8>> {

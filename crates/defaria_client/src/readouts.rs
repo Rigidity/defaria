@@ -173,16 +173,23 @@ fn measure_frame_rate(time: Res<Time<Real>>, mut rate: ResMut<FrameRate>) {
 fn show_readouts(
     settings: Res<PlayerSettings>,
     rate: Res<FrameRate>,
-    player: Option<Single<(&Body, &Look), With<LocalPlayer>>>,
+    player: Option<Single<(&Body, &Look, Option<&crate::arrival::Region>), With<LocalPlayer>>>,
     mut lines: Query<(&Readout, &mut Text, &mut Node)>,
 ) {
     for (readout, mut text, mut node) in &mut lines {
         let said = match &player {
             Some(player) if readout.is_on(&settings.0) => {
-                let (body, look) = **player;
+                let (body, look, region) = **player;
                 match readout {
                     Readout::FrameRate => rate.shown.map(|rate| format!("{rate:.0} FPS")),
-                    Readout::Coordinates => Some(coordinates_text(body.position)),
+                    Readout::Coordinates => Some({
+                        let mut label = coordinates_text(body.position);
+                        if let Some(region) = region {
+                            label.push_str("  ·  ");
+                            label.push_str(&region.0);
+                        }
+                        label
+                    }),
                     Readout::Direction => Some(format!("Facing {}", direction_text(look.yaw))),
                 }
             }

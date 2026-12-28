@@ -222,6 +222,8 @@ pub enum GameSound {
     Click,
     /// A player picking a dropped item up.
     Pickup,
+    /// First discovery of a planet or biome.
+    Discovery,
     /// A player throwing an item.
     Drop,
     /// A player eating one of a food.
@@ -2558,6 +2560,9 @@ pub struct ClimateNoiseDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct BiomeDef {
+    /// The name shown on arrival and beside coordinates. Defaults to the title of the id.
+    #[serde(default)]
+    pub name: Option<String>,
     /// Where it is in the climate: for each of the planet's climate
     /// noises (or the land's `inland` and `smooth`), the range from the
     /// first to the second (-1 to 1) it's in. Left out, the biome is

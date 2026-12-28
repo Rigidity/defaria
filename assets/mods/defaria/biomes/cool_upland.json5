@@ -1,5 +1,6 @@
 // Lush Forest. The tallest and reddest timber grows high on the hills.
 {
+  name: "Lush Forest",
   climate: { humidity: [0.8, 0.8], slope: [0.09, 0.09] },
   ground: { shore: { block: "pebbles" } },
   land: { height: 3, hills: 1.15, rugged: 0.6, plateaus: 0.25, rivers: 0.42 },

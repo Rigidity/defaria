@@ -161,6 +161,7 @@ pub struct Space {
 /// that lists it fills in what it leaves out ([`PlanetBiome`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Biome {
+    pub name: Option<String>,
     /// Its range in each of the climate noises it names, by name.
     pub climate: Vec<(String, f32, f32)>,
     pub top: Option<BlockState>,
@@ -215,6 +216,7 @@ pub struct Biomes {
 /// One of a planet's biomes, all filled in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanetBiome {
+    pub name: String,
     pub id: String,
     /// Where it is: (climate, low, high), with climate counted as in
     /// [`Biomes::climate`].
@@ -982,6 +984,7 @@ pub fn bake_biome(def: &BiomeDef, namespace: &str, content: &Content) -> Result<
     };
     let features = bake_features(&def.features, namespace, content)?;
     Ok(Biome {
+        name: def.name.clone(),
         features,
         climate,
         top: state("ground.top", &def.ground.top)?,
@@ -1083,6 +1086,7 @@ fn planet_biomes(
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             Ok(PlanetBiome {
+                name: biome.name.clone().unwrap_or_else(|| title_case(&id)),
                 id,
                 ranges,
                 ground: Ground {

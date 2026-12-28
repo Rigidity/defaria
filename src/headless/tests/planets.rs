@@ -1062,3 +1062,32 @@ fn held_buttons_are_held_on_the_next_planet() {
     run_more(&mut app, "release MouseLeft\nrelease MouseRight\nwait 3");
     assert_eq!(held(&mut app), (false, false), "let go");
 }
+
+#[test]
+fn discovery_is_once_across_planets_and_rejoining() {
+    let folder = temp_folder("arrival-discovery");
+    let mut app = game(&folder);
+    let discoveries = |app: &mut App| {
+        run_more(app, "wait 150");
+        app.world()
+            .resource::<defaria_client::sound::SoundLog>()
+            .count("fixture:discovery")
+    };
+    assert_eq!(discoveries(&mut app), 1);
+    go(&mut app, "fixture:varied");
+    assert_eq!(discoveries(&mut app), 2);
+    assert!(
+        app.world_mut()
+            .query::<&defaria_client::arrival::Region>()
+            .iter(app.world())
+            .next()
+            .is_some()
+    );
+    go(&mut app, HOME);
+    assert_eq!(discoveries(&mut app), 2);
+    finish_saving(&mut app);
+    drop(app);
+    let mut app = game(&folder);
+    assert_eq!(discoveries(&mut app), 0);
+    finish_saving(&mut app);
+}

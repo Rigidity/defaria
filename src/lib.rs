@@ -148,6 +148,7 @@ impl Plugin for ClientPlugin {
             ),
             (
                 defaria_client::readouts::ReadoutsPlugin,
+                defaria_client::arrival::ArrivalPlugin,
                 defaria_client::map::MapPlugin,
                 defaria_client::noclip_hud::NoclipHudPlugin,
                 defaria_client::profiler::ProfilerPlugin,
@@ -224,6 +225,7 @@ impl Plugin for ServerPlugin {
             .add_plugins(defaria_server::grave::GravePlugin)
             .add_plugins(defaria_server::respawn_point::RespawnPointPlugin)
             .add_plugins(defaria_server::hazard::HazardPlugin)
+            .add_plugins(defaria_server::location::LocationPlugin)
             .add_plugins(defaria_server::ship::ShipPlugin)
             .add_plugins(defaria_server::catch_up::CatchUpPlugin)
             .add_plugins(defaria_server::simulation::SimulationPlugin)
