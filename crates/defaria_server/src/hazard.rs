@@ -153,7 +153,7 @@ pub fn contacts<'c>(
 /// the same interval doesn't charge a second hit.
 #[derive(Component, Reflect, Default)]
 #[reflect(Component)]
-struct ContactHits(Vec<(usize, f64)>);
+pub(crate) struct ContactHits(Vec<(usize, f64)>);
 
 /// What survival players touch and their planet's
 /// atmosphere hurt them and change their stats.
