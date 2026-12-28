@@ -11,7 +11,8 @@ settle
 screenshot target/scenarios/editor/landmarks/column.png
 wait 1
 open defaria/biomes/ancient_valleys.json5
-set .features[5].placement.cell 96
+expect .features[6].feature "oil_seep"
+set .features[6].placement.cell 96
 errors 0
 key cmd+S
 wait 4
