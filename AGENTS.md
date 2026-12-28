@@ -812,7 +812,7 @@ relative path.
   acted on in order of precedence by the steps of `UseStep` (the wrench,
   a fluid container, a block's script, reading a block that holds a
   clue, a machine's screen, an item's script or analysing the item,
-  eating food, placing), each claiming the use when it's theirs. New things
+  eating food, putting on what's worn, placing), each claiming the use when it's theirs. New things
   that do something on right click add a step there, not another reader
   of the mouse.
 - `crates/defaria_core/src/block_edit.rs`: what the crosshair targets
@@ -936,6 +936,14 @@ relative path.
   `trash.rs` the prompt that destroys the picked item once it's
   confirmed (the server's `inventory/trash.rs` does it);
   `screen.rs` the screen itself.
+- Things to wear: an item's `wear` and a player's `wears` are baked in
+  `crates/defaria_core/src/content/wear.rs`; `crates/defaria_core/src/worn.rs`
+  is what a player has on (`Worn`), working out a change to it (`change`),
+  and what it does, in one place each (`max_weight`, `light`), which both
+  sides go by; `crates/defaria_server/src/worn.rs` does what players ask
+  (`ClientMessage::Wear`, and using an item, `UseStep::Wear`) and
+  `crates/defaria_client/src/inventory_screen/worn.rs` shows the slots, over
+  what's carried. Saved in the player's file, and in their gravestone.
 - Quests: `crates/defaria_core/src/content/quest.rs` bakes `quests/`
   in a mod; `crates/defaria_core/src/quest.rs` is a player's
   `QuestLog` (done, and how far each open quest's goals are);
@@ -1237,8 +1245,9 @@ relative path.
   client is sent them. `crates/defaria_client/src/machine_screen.rs`: the screen
   using a machine opens, laid out from its definition, with what a recipe
   machine makes in a list whose rows put in what they take
-  (`machine_screen/makes.rs`) and buttons that empty slot groups
-  (`machine_screen/moving.rs`);
+  (`machine_screen/makes.rs`), rows that are added as a group limited by
+  weight fills (`machine_screen/by_weight.rs`) and buttons that empty slot
+  groups (`machine_screen/moving.rs`);
   `crates/defaria_core/src/machine/exchange.rs`: moving items between the player and a
   machine. Using a block (right click) is
   its step of a use (`use_action::UseStep::Screen`), before placing.

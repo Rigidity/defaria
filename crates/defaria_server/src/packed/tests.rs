@@ -24,7 +24,10 @@ use defaria_core::{
         Inventory,
         saved::{load_stack, save_stack},
     },
-    machine::{Burning, EnergyBuffer, MachineStatus, Slots, Tanks},
+    machine::{
+        Burning, EnergyBuffer, MachineStatus, Slots, Tanks,
+        sides::{Side, Sides},
+    },
     mining::{Blocked, HitBlocked},
     recipe::RecipeProgress,
     testing::test_content,
@@ -207,6 +210,34 @@ fn place(app: &mut App, by: Entity) {
     app.update();
 }
 
+/// A machine's sides as set with a wrench go with it, though it's empty, and
+/// are as they were when it's put down.
+#[test]
+fn a_crate_keeps_its_sides() {
+    let mut app = app();
+    set(&mut app, POS, "fixture:crate");
+    let machine = content().machine(get(&mut app, POS)).unwrap();
+    let kind = machine.side_kinds().next().unwrap();
+    let port = machine.ports.iter().find(|port| port.network == kind);
+    let closed = Side {
+        kind,
+        face: machine.local_face(port.unwrap().face),
+        source: None,
+    };
+    edit::<Sides>(&mut app, |sides| assert!(sides.set(machine, closed)));
+    let before = part::<Sides>(&app, POS);
+    assert_ne!(before, Sides::default());
+
+    let by = player(&mut app, 500.0, GameMode::Survival);
+    strike(&mut app, by, 100.0);
+    let [crate_] = &carried(&app, by)[..] else {
+        panic!("one crate")
+    };
+    assert!(crate_.data.packed.as_ref().unwrap().about.is_only_sides());
+    place(&mut app, by);
+    assert_eq!(part::<Sides>(&app, POS), before);
+}
+
 /// A forge taken up partway through a smelt goes on from there when it's
 /// put down again: its items, fire, charge and recipe are all as they were,
 /// through a save of the item too, and nothing of it's left where it was.
@@ -258,6 +289,7 @@ fn a_forge_goes_on_with_its_smelt() {
     let about = &taken.data.packed.as_ref().unwrap().about;
     assert!(about.items.iter().any(|inside| inside.item == ore));
     assert!(about.working, "one more has gone in");
+    assert!(about.own, "its fire");
 
     // The one read back is the one put down.
     let mut inventory = app.world_mut().get_mut::<Inventory>(miner).unwrap();
@@ -583,7 +615,9 @@ fn a_blocks_own_data_goes_along() {
     let packed = pack(app.world(), POS, state).unwrap();
     let data = packed.contents.parts["data"].value.as_table().unwrap();
     assert_eq!(data["count"], changed);
-    assert!(packed.about.is_empty(), "nothing to be told of");
+    let about = &packed.about;
+    assert!(about.is_bare() && !about.working && !about.sides);
+    assert!(about.own, "but there's something");
     empty(app.world_mut(), POS, state);
     assert_eq!(pack(app.world(), POS, state), None);
 }

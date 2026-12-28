@@ -637,6 +637,8 @@ fn push_item(
         wears: false,
         // Filled once recipes are baked (`teaches`).
         teaches: Vec::new(),
+        // Filled once players are (`wear`).
+        wear: None,
     });
     content.item_states.extend(states);
 }

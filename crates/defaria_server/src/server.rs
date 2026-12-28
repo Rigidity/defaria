@@ -36,7 +36,7 @@ use defaria_core::{
     light::ChunkLight,
     machine::{
         Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks,
-        exchange::{can_put, into_machine_from, out_of_machine},
+        exchange::{all_out_of_machine, can_put, into_machine_from, out_of_machine},
         has_screen,
     },
     mining::{HitBlocked, Mining},
@@ -48,6 +48,7 @@ use defaria_core::{
     streaming::{Reach, StreamingSettings, StreamingStatus},
     use_action::{HoldingUse, Use, UseAction, UseStep},
     world::{Chunk, ChunkCoord, ChunkMap, DamageChanged, Voxels},
+    worn::Worn,
 };
 
 pub struct ServerNetPlugin;
@@ -508,6 +509,13 @@ fn apply_transfers(
                         );
                     }
                 }
+                Transfer::AllOutOfMachine { group } => {
+                    let machine = connection.machine.as_ref().map(|(pos, _)| *pos);
+                    let entity = machine.and_then(|pos| index.get(pos));
+                    if let Some(mut slots) = entity.and_then(|e| machines.get_mut(e).ok()) {
+                        all_out_of_machine(&content, &mut inventory, &mut slots, *group);
+                    }
+                }
                 Transfer::WithinMachine {
                     group,
                     index: slot,
@@ -961,13 +969,15 @@ fn send_player_state(
     mut players: Query<(
         &mut Connection,
         Ref<Inventory>,
+        Ref<Worn>,
         Ref<Hotbar>,
         Ref<ActiveSlot>,
         Ref<GameMode>,
     )>,
 ) {
-    for (mut connection, inventory, hotbar, active, game_mode) in &mut players {
+    for (mut connection, inventory, worn, hotbar, active, game_mode) in &mut players {
         let changed = inventory.is_changed()
+            || worn.is_changed()
             || hotbar.is_changed()
             || active.is_changed()
             || game_mode.is_changed();
@@ -978,6 +988,7 @@ fn send_player_state(
         }
         let state = PlayerState {
             inventory: (*inventory).clone(),
+            worn: (*worn).clone(),
             hotbar: (*hotbar).clone(),
             active: *active,
             hand: connection.hand,

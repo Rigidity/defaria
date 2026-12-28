@@ -1,11 +1,12 @@
 //! Notices at the top of the screen: a quest done (`quest_screen`), a
-//! clue found (`journal`), what a mod's script says (`player:notify`,
-//! [`ServerMessage::Notice`]). Anything queues one ([`NoticeQueue`]); each
-//! shows for [`NOTICE_TIME`] seconds, [`MAX_NOTICES`] at once at most,
-//! the rest waiting their turn. While a menu's open they're beside its
-//! frame, not over its title. They're in a column at the top of the
-//! screen ([`HudTop`]), which what the player looks at is in too
-//! (`looked_at`), under them, so neither covers the other.
+//! clue found (`journal`), what the server says ([`ServerMessage::Notice`]):
+//! a mod's script (`player:notify`), or why something worn can't come off.
+//! Anything queues one ([`NoticeQueue`]); each shows for [`NOTICE_TIME`]
+//! seconds, [`MAX_NOTICES`] at once at most, the rest waiting their turn.
+//! One that replaces another of the same heading shows at once in its place.
+//! While a menu's open they're beside its frame, not over its title. They're
+//! in a column at the top of the screen ([`HudTop`]), which what the player
+//! looks at is in too (`looked_at`), under them, so neither covers the other.
 
 use std::collections::VecDeque;
 
@@ -47,10 +48,12 @@ impl Plugin for NoticePlugin {
 }
 
 /// What a notice says: what happened (`Quest done`), and to what.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub struct NoticeText {
     pub heading: String,
     pub title: String,
+    /// It takes the place of one with the same heading.
+    pub replaces: bool,
 }
 
 /// The notices waiting for room, first first.
@@ -63,6 +66,17 @@ impl NoticeQueue {
         self.0.push_back(NoticeText {
             heading: heading.to_owned(),
             title: title.to_owned(),
+            replaces: false,
+        });
+    }
+
+    /// Queues one before the rest, in place of any with its heading.
+    fn replace(&mut self, heading: &str, title: &str) {
+        self.0.retain(|waiting| waiting.heading != heading);
+        self.0.push_front(NoticeText {
+            heading: heading.to_owned(),
+            title: title.to_owned(),
+            replaces: true,
         });
     }
 }
@@ -136,15 +150,23 @@ pub fn forget_notices(
     }
 }
 
-/// Queues what the server's scripts say.
+/// Queues what the server says.
 fn notices_from_the_server(
     mut messages: MessageReader<FromServer>,
     mut queue: ResMut<NoticeQueue>,
 ) {
     for FromServer(message) in messages.read() {
-        if let ServerMessage::Notice { heading, title } = message
-            && queue.0.len() < MAX_WAITING
-        {
+        let ServerMessage::Notice {
+            heading,
+            title,
+            replaces,
+        } = message
+        else {
+            continue;
+        };
+        if *replaces {
+            queue.replace(heading, title);
+        } else if queue.0.len() < MAX_WAITING {
             queue.push(heading, title);
         }
     }
@@ -154,6 +176,7 @@ fn notices_from_the_server(
 fn notice(theme: &UiTheme, text: &NoticeText) -> impl Bundle {
     (
         Notice(NOTICE_TIME),
+        text.clone(),
         Node {
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
@@ -183,27 +206,36 @@ fn notice(theme: &UiTheme, text: &NoticeText) -> impl Bundle {
 }
 
 /// Counts each notice down, takes it away when it's up, and shows those
-/// waiting as there's room, [`MAX_NOTICES`] at most.
+/// waiting as there's room, [`MAX_NOTICES`] at most, or in place of one they
+/// replace.
 pub fn show_notices(
     mut commands: Commands,
     time: Res<Time>,
     theme: Res<UiTheme>,
     mut queue: ResMut<NoticeQueue>,
-    mut notices: Query<(Entity, &mut Notice)>,
-    roots: Query<Entity, With<Notices>>,
+    mut notices: Query<(Entity, &mut Notice, &NoticeText)>,
+    roots: Query<(Entity, Option<&Children>), With<Notices>>,
 ) {
+    let Ok((root, column)) = roots.single() else {
+        return;
+    };
     let mut shown = 0;
-    for (entity, mut notice) in &mut notices {
-        notice.0 -= time.delta_secs();
-        if notice.0 <= 0.0 {
+    for (entity, mut left, text) in &mut notices {
+        left.0 -= time.delta_secs();
+        let same = |new: &NoticeText| new.replaces && new.heading == text.heading;
+        let new = (queue.0.iter().position(same)).and_then(|new| queue.0.remove(new));
+        if let Some(new) = new {
+            let new = commands.spawn(notice(&theme, &new)).id();
+            let place = column.and_then(|all| all.iter().position(|child| child == entity));
+            (commands.entity(root)).insert_children(place.unwrap_or_default(), &[new]);
+            commands.entity(entity).despawn();
+            shown += 1;
+        } else if left.0 <= 0.0 {
             commands.entity(entity).despawn();
         } else {
             shown += 1;
         }
     }
-    let Ok(root) = roots.single() else {
-        return;
-    };
     while shown < MAX_NOTICES
         && let Some(text) = queue.0.pop_front()
     {
@@ -241,6 +273,42 @@ mod tests {
         assert_eq!(right(&mut app), middle);
     }
 
+    /// One that replaces those of its heading is the only one, at once,
+    /// however many others wait; the rest of the same heading each show.
+    #[test]
+    fn a_notice_takes_the_place_of_the_one_before() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(UiTheme::default())
+            .init_resource::<NoticeQueue>()
+            .add_message::<FromServer>()
+            .add_systems(Startup, spawn_notices)
+            .add_systems(Update, (notices_from_the_server, show_notices).chain());
+        let mut say = |notices: &[(&str, &str, bool)]| -> Vec<String> {
+            for &(heading, title, replaces) in notices {
+                app.world_mut()
+                    .write_message(FromServer(ServerMessage::Notice {
+                        heading: heading.into(),
+                        title: title.into(),
+                        replaces,
+                    }));
+            }
+            app.update();
+            let world = app.world_mut();
+            let mut column = world.query_filtered::<&Children, With<Notices>>();
+            let column = column.single(world).unwrap();
+            let title = |child| world.get::<NoticeText>(child).unwrap().title.clone();
+            column.iter().map(title).collect()
+        };
+        let off = |title| ("To take off the Pack", title, true);
+        assert_eq!(say(&[off("140")]), ["140"]);
+        let quest = |title| ("Quest done", title, false);
+        let quests = [quest("A"), quest("B"), quest("C")];
+        assert_eq!(say(&quests), ["140", "A"]);
+        assert_eq!(say(&[off("90")]), ["90", "A"]);
+        assert_eq!(say(&[off("90"), off("20")]), ["20", "A"]);
+    }
+
     /// What the server's scripts say is queued, only so many waiting;
     /// what the game itself queues still is.
     #[test]
@@ -254,6 +322,7 @@ mod tests {
                 .write_message(FromServer(ServerMessage::Notice {
                     heading: "Signal found".into(),
                     title: format!("Relay {i}"),
+                    replaces: false,
                 }));
         }
         app.update();
@@ -262,6 +331,7 @@ mod tests {
         let first = NoticeText {
             heading: "Signal found".into(),
             title: "Relay 0".into(),
+            replaces: false,
         };
         assert_eq!(queue.0.front(), Some(&first));
         queue.push("Quest done", "First Light");

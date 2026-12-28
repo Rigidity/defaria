@@ -3,6 +3,44 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Gear changes the player's rules in one place (2026-12-27)
+
+**Context.** Playtesting asked for packs to carry more and for a light that
+leaves both hands free (#703, #439), and space suits, air and power will
+want to be worn too. The designer asked for one backpack at a time, apart
+from clothes and suits, which can be built up to do several things.
+
+**Decision.** A player's `wears` (in `players/`) names slots, and an item's
+`wear` says which it goes in and what it does there: what it adds to the
+rules, and light. The engine knows no slot by name, and one item can do
+everything any can. What's worn is kept apart from the inventory (`Worn`),
+so it weighs nothing against the limit it raises, no recipe uses it up and
+no hotbar slot has it. `worn::change` works a change out on copies, for the
+client to show and the server to do. `worn::max_weight` and `worn::light`
+are the only places that add up what gear does, on both sides.
+
+Nothing falls out of a pack that's taken off: it stays on until what's
+carried fits without it, and the player's told how much too much that is.
+Someone who carries too much some other way (a mod lowers a pack) keeps it
+all and takes in no more until they carry less, as with weight elsewhere. A
+gravestone keeps what was worn by its slot, so taking it back puts it on
+first and there's room for the rest.
+
+**What's wrong with it.** What gear does is `max_weight` and `light` alone;
+air, fluids, power, warmth and protection need fields of their own, and
+systems that use them up. Scripts can't see or change what's worn, and
+quests that ask a player to have something don't count what they have on.
+Other players see the light someone wears, but not the thing itself: there
+are no player models to put it on. The slot's names are all that says what
+goes in it.
+
+**What should replace it.** More of the player's rules in `adds`, a tank or a
+battery as parts of a worn item (as packed blocks keep theirs), and
+`player.worn` for scripts.
+
+**When to revisit.** With space suits and oxygen, or the first script that
+asks what a player has on.
+
 ## Discovery notices
 
 For the first playtest the server uses one set of crossing rules for all
@@ -580,16 +618,16 @@ reads them through one function, `Content::player_rules`. A tool that
 doesn't say how often it hits goes by the hand's `interval`.
 
 **What's wrong with it.** The rules are the planet's, the same for
-everyone on it: `player_rules` isn't asked about anyone in particular, so
-gear and bags have nowhere to come in. How a player moves but
+everyone on it, but for how much they carry, which what they wear adds to
+("Gear changes the player's rules in one place"). How a player moves but
 for the jump (`FEEL`) and creative's pace are still the engine's, and so is the "{player} died" of a
 death with no words of its own.
 
-**What should replace it.** `player_rules` taking the player's gear and
-giving their own rules, once gear is designed (#439).
+**What should replace it.** The rest of the rules asked for by player, as
+`worn::max_weight` is.
 
-**When to revisit.** With the first thing worn or carried that changes
-one of the numbers.
+**When to revisit.** With the first thing worn that changes another of the
+numbers.
 
 ## Blocks say who mines them, what falls on them and what they leave (2026-12-23)
 
@@ -3942,10 +3980,44 @@ The player carries items by weight. Machines keep named input, fuel and
 output groups, so recipes, tubes and scripts can address them separately.
 The furnace playtest settled how much fits in each slot (#656).
 
-Each slot holds up to 100 of a kind and up to 100 weight. A crate with
-nine slots can hold 900 light items or 450 stone. The group's `size`
-overrides both limits. Unique and oversized items take one slot each.
+Each slot holds up to 100 of a kind and up to 100 weight. The group's
+`size` overrides both limits. Unique and oversized items take one slot each.
 Changing a limit leaves existing stacks intact, even above the limit.
+
+Storage is different: see the next one.
+
+## Crates are limited by weight alone (2026-12-27)
+
+**Context.** A crate had nine slots, so ten odd items filled it with most
+of its weight to spare. The player's own inventory has no slots, only a
+weight, and playtesting asked for crates to work the same way.
+
+**Decision.** A slot group may have a `max_weight` in place of a `count`
+and `size`. It holds any kinds up to that weight, one slot a kind (a unique
+or loaded item has one of its own), and its slots are added as they're
+needed. Taking a slot's items leaves it empty until something else goes in,
+so that another player's click, or an item on its way out by a tube, still
+finds what it named by its slot; the empty ones at the end go. The screen
+shows them sorted and without gaps, in rows that scroll, and keeps them
+where they are while the pointer's over them or something's dragged out of
+them. The base game's crate holds
+900, what its nine slots of 100 did, and one saved with slots loads with
+everything it had.
+
+Recipes and fuel go by slots (which are free, and what's in each), so the
+groups they use can't have a `max_weight`, and machines keep their slots.
+
+**The shortcut.** A group holds at most 1,000 kinds (`MAX_KINDS`), so that
+no crate gets too big to send to whoever has it open, to save, or for a
+tube to look through. Nothing tells the player that's why no more goes in,
+and all of an open crate is sent again when anything in it changes: a
+client too slow to keep up with one of so many kinds, changing all the
+time, could be dropped for the messages waiting for it.
+
+**What should replace it.** Sending only the slots that changed.
+
+**When to revisit.** If anyone fills a crate with that many kinds, or open
+crates show in what a server sends.
 
 ## Machine ports are worked out from the state, and indexed whole (2026-11-26)
 
@@ -4329,15 +4401,13 @@ limit, as made things always have). The scale's table is in "Weight" in
 
 **What's wrong with it.** The numbers (500, and each material's weight)
 are a first pass, picked so a few kinds of building block and the tools
-fit, not tuned against play. The limit is the planet's player's, and
-nothing raises it yet. An entity has at most one
-inventory, so an item holding items (a bag) has nowhere to keep them.
+fit, not tuned against play. The Ribbon Pack's 150 more is a first guess
+too.
 
-**What should replace it.** The limit as part of the player that gear
-and bags raise (with wearable gear, #361), and numbers tuned once there's
-a tier of content to play through.
+**What should replace it.** Numbers tuned once there's a tier of content to
+play through.
 
-**When to revisit.** With gear or bags, when playtests show carrying
+**When to revisit.** When playtests show carrying
 too much or too little, or when a mod's content needs a different scale.
 
 ## Fluid flows downhill by stacks, and bodies level as one (2026-11-29)

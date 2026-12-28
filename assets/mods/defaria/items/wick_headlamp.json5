@@ -1,0 +1,11 @@
+// Light with both hands free, and as much in the hand. About two thirds as
+// bright as the Wick Lantern, so lanterns are still worth placing.
+{
+  name: "Wick Headlamp",
+  description: "A Wick Lantern on a band of Ribbon Grass",
+  texture: "wick_headlamp",
+  weight: 0.3,
+  category: "lighting",
+  light: [7, 10, 9],
+  wear: { slots: ["head"], light: [7, 10, 9] },
+}

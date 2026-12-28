@@ -248,9 +248,13 @@ impl TankSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotGroupSpec {
     pub name: String,
+    /// None for one with a `max_weight`.
     pub count: u32,
     /// How many of one item each of its slots holds.
     pub size: u32,
+    /// What all in it may weigh, if that's its limit rather than its slots:
+    /// it has as many of those as it needs.
+    pub max_weight: Option<u32>,
     /// What its screen calls it, if not its name in title case.
     pub label: Option<String>,
     /// How many levels of containers go in it.
@@ -437,7 +441,33 @@ impl MachineMix {
         let mut slots = Vec::new();
         for (name, group) in &def.slots {
             check_namespace(name).map_err(|error| format!("machine slot group name {error}"))?;
-            let count = group.count;
+            if let Some(max) = group.max_weight {
+                if group.count.is_some() || group.size.is_some() {
+                    return Err(format!(
+                        "machine slot group `{name}` has a `max_weight`, which is its only limit; \
+                         leave out `count` and `size`"
+                    ));
+                }
+                if max == 0 || max > MAX_SLOT_SIZE {
+                    return Err(format!(
+                        "machine slot group `{name}` has a `max_weight` of {max}; give it 1 to \
+                         {MAX_SLOT_SIZE}"
+                    ));
+                }
+                slots.push(SlotGroupSpec {
+                    name: name.clone(),
+                    count: 0,
+                    size: max,
+                    max_weight: Some(max),
+                    label: group.label.clone(),
+                    nesting: nesting - 1,
+                    loaded: true,
+                });
+                continue;
+            }
+            let count = group.count.ok_or_else(|| {
+                format!("machine slot group `{name}` needs a `count` of slots or a `max_weight`")
+            })?;
             if count == 0 || count > MAX_SLOTS {
                 return Err(format!(
                     "machine slot group `{name}` has {count} slots; give it 1 to {MAX_SLOTS}"
@@ -454,6 +484,7 @@ impl MachineMix {
                 name: name.clone(),
                 count,
                 size,
+                max_weight: None,
                 label: group.label.clone(),
                 nesting: nesting - 1,
                 loaded: true,
@@ -747,6 +778,19 @@ impl MachineMix {
                  put in: give the fuel a group of its own",
                 slots[burns.slots].name
             ));
+        }
+        // Recipes and fires go by slots: which are free, and what's in each.
+        let worked = (recipes.iter())
+            .flat_map(|recipes| recipes.input_slots.iter().chain(&recipes.output_slots))
+            .chain(burns.iter().map(|burns| &burns.slots));
+        for &group in worked {
+            if slots[group].max_weight.is_some() {
+                return Err(format!(
+                    "machine slot group `{}` has a `max_weight`, but its recipes or fuel use it; \
+                     give it a `count`",
+                    slots[group].name
+                ));
+            }
         }
         // What's packed in an item would go with it.
         let used_up = (recipes.iter().flat_map(|recipes| &recipes.input_slots))

@@ -87,6 +87,22 @@ function on_tick(m)
 end
 "#;
 
+const HEAPER: &str = r#"
+-- Moves what's in `input` onto `heap`, which has as many slots as it needs,
+-- and what's in `heap` to `output`, once.
+function on_tick(m)
+    if m.data.before then return end
+    m.data.before = #m.slots.heap
+    m.data.on = m.slots.input:move(1, m.slots.heap)
+    m.data.after = #m.slots.heap
+    m.data.weight = m.slots.heap.weight
+    m.data.limit = m.slots.heap.max_weight
+    m.data.none = m.slots.input.max_weight == nil
+    m.data.off = m.slots.heap:move(1, "output", 7)
+    m.data.count = m.slots.heap:count()
+end
+"#;
+
 const REACHER: &str = r#"
 -- Pours two blocks away, further than a machine may.
 function on_tick(m)
@@ -238,6 +254,11 @@ fn mods() -> Vec<ModFiles> {
         ),
         "drawn: 0, moved: 0, poured: 0, items: 0",
     );
+    let heaper = machine_file(
+        "heaper",
+        "slots: { input: 1, heap: { max_weight: 60 }, output: 1 }",
+        "",
+    );
     let reacher = machine_file("reacher", "tanks: { a: { capacity: 4 } }", "");
     let stretcher = machine_file("stretcher", "tanks: { a: { capacity: 4 } }", "ticks: 0");
     let meter = machine_file("meter", "", "");
@@ -299,6 +320,7 @@ end
         ("blocks/forger.json5", &forger),
         ("blocks/dynamo.json5", &dynamo),
         ("blocks/mover.json5", &mover),
+        ("blocks/heaper.json5", &heaper),
         ("blocks/reacher.json5", &reacher),
         ("blocks/stretcher.json5", &stretcher),
         ("blocks/meter.json5", &meter),
@@ -308,6 +330,7 @@ end
         ("scripts/forger.luau", FORGER),
         ("scripts/dynamo.luau", DYNAMO),
         ("scripts/mover.luau", MOVER),
+        ("scripts/heaper.luau", HEAPER),
         ("scripts/reacher.luau", REACHER),
         ("scripts/stretcher.luau", STRETCHER),
         ("scripts/meter.luau", METER),
@@ -670,6 +693,32 @@ fn tanks_and_slots_move_what_they_hold_and_nothing_more() {
     assert_eq!(int(&app, at, "slots"), 2);
     assert_eq!(int(&app, at, "sizes"), 100_020);
     assert_eq!(int(&app, at, "ports"), 2);
+}
+
+/// A group limited by weight takes and gives items like any other, and says
+/// what it holds and may hold.
+#[test]
+fn a_group_limited_by_weight_grows_as_scripts_move_items() {
+    let mut app = app();
+    let at = v(4, 4, 4);
+    set(&mut app, &[(at, block("test:heaper"))]);
+    let e = entity(&app, at);
+    let mut slots = app.world_mut().get_mut::<Slots>(e).unwrap();
+    let input = slots.group_mut("input").unwrap();
+    // Stone is 2 each: 30 of them are all it may hold.
+    assert_eq!(ItemStack::one(stone()).weight(content()), 2.0);
+    assert_eq!(input.insert(content(), ItemStack::new(stone(), 40)), None);
+    ticks(&mut app, 2);
+    assert_eq!(int(&app, at, "before"), 0);
+    assert_eq!(int(&app, at, "on"), 30);
+    assert_eq!(int(&app, at, "after"), 1);
+    assert_eq!(int(&app, at, "weight"), 60);
+    assert_eq!(int(&app, at, "limit"), 60);
+    assert_eq!(data(&app, at)["none"], Value::Bool(true));
+    assert_eq!((int(&app, at, "off"), int(&app, at, "count")), (7, 23));
+    let slots = app.world().get::<Slots>(e).unwrap();
+    let held = |name: &str| slots.group(name).unwrap().total();
+    assert_eq!((held("input"), held("heap"), held("output")), (10, 23, 7));
 }
 
 /// A tank pouring further than one step from its machine fails.

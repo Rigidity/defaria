@@ -12,6 +12,7 @@ mod day;
 mod dropped_item;
 mod durability;
 mod editing;
+mod expanding_crate;
 mod far;
 mod fluid_container;
 mod fog;
@@ -52,6 +53,7 @@ mod stats;
 mod support;
 mod tool_parts;
 mod ui;
+mod worn;
 mod wrench;
 
 use super::SETTLE_TIMEOUT_FRAMES;

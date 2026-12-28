@@ -1,0 +1,15 @@
+{
+  "source": "drafts/gear/ribbon-grass-backpack_2.png",
+  "layers": {
+    "items/ribbon_pack_weave": {
+      "key": "g",
+      "colors": ["#84f1c9", "#4ecfa4", "#1e9989", "#106960", "#064b48", "#073834"],
+      "levels": [0, 7]
+    },
+    "items/ribbon_pack_straps": {
+      "key": "w",
+      "colors": ["#926d3b", "#825e36", "#604423", "#3c2712", "#4e6f41"],
+      "levels": [1, 6]
+    }
+  }
+}

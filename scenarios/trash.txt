@@ -12,7 +12,7 @@ hold KeyC 1                      # survival: no catalog
 wait 2
 hold KeyE 1                      # open the inventory
 wait 3
-cursor 252 270                   # pick the first stack
+cursor 252 328                   # pick the first stack
 wait 1
 hold MouseLeft 1
 wait 3
@@ -40,7 +40,7 @@ wait 3
 screenshot target/scenarios/trash/4-gone.png
 wait 30                          # clicks right after do nothing
 
-cursor 252 400                   # the bucket, below the rest
+cursor 252 458                   # the bucket, below the rest
 wait 1
 scroll -10
 wait 3

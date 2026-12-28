@@ -64,6 +64,7 @@ mod support;
 mod system;
 mod theme;
 pub mod watch;
+mod wear;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -104,7 +105,7 @@ pub use planet::{
     Structures, Track, Trees, Veins,
 };
 pub use player::{
-    FallRules, HAND_ROOM, HandBox, HandLook, JumpRules, Launch, PickupRules, PlayerRules,
+    FallRules, HAND_ROOM, HandBox, HandLook, JumpRules, Launch, PickupRules, PlayerRules, WearSlot,
 };
 pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::{Reaction, Sinks};
@@ -123,6 +124,7 @@ pub use structure::Structure;
 pub use support::{Support, SupportBy, SupportSide};
 pub use system::{MAX_ORBITS, Orbit, StarSystem};
 pub use theme::{MAX_WAYPOINT_COLORS, Theme};
+pub use wear::Wear;
 
 /// The mods folder, relative to `assets/`.
 pub const MODS_DIR: &str = "mods";
@@ -1141,6 +1143,8 @@ pub struct Item {
     pub upright_in_hand: bool,
     /// What eating it does, if it's food.
     pub food: Option<Food>,
+    /// What wearing it does, if it's worn.
+    pub wear: Option<Wear>,
     /// What it is as a tool, if it's one.
     pub tool: Option<Tool>,
     /// The parts it's made of, if it's a tool that comes apart.
@@ -1775,8 +1779,19 @@ impl Content {
                 lines.push(format!("{}: {value}", property.display_name()));
             }
         }
-        lines.extend(info.description.clone());
+        lines.extend(self.item_about(state));
         Some(lines.join("\n"))
+    }
+
+    /// What's said of an item under its name: its description, and what
+    /// wearing it does.
+    pub fn item_about(&self, state: ItemState) -> Option<String> {
+        let description = self.item_state(state)?.description.clone();
+        let lines: Vec<_> = description
+            .into_iter()
+            .chain(self.wear_text(state))
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     /// The name `item` is saved under: its id, with the values of its

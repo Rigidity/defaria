@@ -64,6 +64,9 @@ pub struct ItemSlot {
     /// Faded like a dimmed slot, but showing its count as usual: something
     /// out of reach, such as a recipe the player can't make.
     pub faded: bool,
+    /// What's being dragged doesn't go in it: it's faded, empty or not, and
+    /// doesn't light up under the pointer.
+    pub refuses: bool,
     /// For a fluid container, what it holds.
     pub fluid: Option<SlotFluid>,
     /// For a tool that wears, how much is left.
@@ -463,7 +466,10 @@ fn show_slot_items(
             }
         }
         if let Some(note) = &slot.note {
-            text = format!("{text}\n{note}");
+            text = match text.is_empty() {
+                true => note.clone(),
+                false => format!("{text}\n{note}"),
+            };
         }
         if !own && tooltip.0 != text {
             tooltip.0 = text;
@@ -583,7 +589,7 @@ fn style_slots(
     for (slot, hovered, mut border, mut background, children) in &mut slots {
         // No item: nothing at all. An image node without an image draws a
         // white box, so it has to be see-through.
-        let faded = slot.item.is_some() && (slot.dimmed || slot.faded);
+        let faded = slot.refuses || slot.item.is_some() && (slot.dimmed || slot.faded);
         let broken = slot.durability.is_some_and(Durability::is_broken);
         let tint = match (slot.item, faded) {
             (None, _) => Color::NONE,
@@ -620,7 +626,7 @@ fn style_slots(
         }
         let (edge, fill) = if slot.selected {
             (theme.slot_selected, theme.slot_selected_fill)
-        } else if hovered.get() {
+        } else if hovered.get() && !slot.refuses {
             (theme.slot_hovered, theme.button_hovered)
         } else if faded {
             (theme.slot_edge.with_alpha(FADED_EDGE), theme.slot)

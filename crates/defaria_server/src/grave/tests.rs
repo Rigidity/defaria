@@ -18,7 +18,7 @@ use super::*;
 use crate::{
     block_entity::BlockEntityPlugin,
     server::PlayerInputs,
-    stats::{StatsPlugin, set_health},
+    stats::{Dead, StatsPlugin, set_health},
     streaming::SaveNow,
     testing::{HOME, finish_saving, move_loader, planet_folder, world_app},
 };
@@ -135,7 +135,7 @@ fn totals(items: &[ItemStack]) -> BTreeMap<(u32, String), u64> {
 fn grave_items(app: &mut App, pos: IVec3) -> Option<Vec<ItemStack>> {
     let entity = app.world().resource::<BlockEntities>().get(pos)?;
     let items = app.world().get::<GraveItems>(entity)?;
-    Some(items.0.entries().to_vec())
+    Some(items.carried.entries().to_vec())
 }
 
 fn inventory(app: &App, player: Entity) -> Vec<ItemStack> {
@@ -702,5 +702,153 @@ mod theirs {
         std::fs::write(planet.join(GRAVES_FILE), text).unwrap();
         let app = app(Some(&folder));
         assert_eq!(app.world().resource::<Graves>().of(ADA), [far]);
+    }
+}
+
+mod with_what_was_worn {
+    use super::*;
+
+    const ADA: PlayerId = PlayerId([1; 32]);
+    const BOB: PlayerId = PlayerId([2; 32]);
+
+    fn gear() -> Worn {
+        let on = |slot: &str, id: &str| (slot.to_owned(), ItemStack::one(item(id)));
+        Worn([on("back", "fixture:pack"), on("head", "fixture:lamp_cap")].into())
+    }
+
+    /// A player by `id`, with as much stone as weighs `weight`, by the limit
+    /// of what they wear.
+    fn dressed(app: &mut App, id: PlayerId, worn: Worn, weight: f32) -> (Entity, ClientLink) {
+        let each = ItemStack::one(item("fixture:stone")).weight(fixture());
+        let stone = ItemStack::new(item("fixture:stone"), (weight / each) as u32);
+        let items = if stone.count > 0 { vec![stone] } else { vec![] };
+        let (player, client) = spawn_player(app, ABOVE, &items);
+        let limit = max_weight(fixture(), &worn);
+        app.world_mut().entity_mut(player).insert((id, worn));
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        inventory.max_weight = Some(limit);
+        app.update();
+        (player, client)
+    }
+
+    /// Everything a player has, on and off, and what they wear.
+    fn all(app: &App, player: Entity) -> (BTreeMap<(u32, String), u64>, Vec<String>) {
+        let worn = app.world().get::<Worn>(player).unwrap();
+        let mut items = inventory(app, player);
+        items.extend(worn.0.values().cloned());
+        (totals(&items), worn.0.keys().cloned().collect())
+    }
+
+    fn respawn(app: &mut App, player: Entity) {
+        app.world_mut().entity_mut(player).remove::<Dead>();
+        set_health(app.world_mut(), player, 100.0).unwrap();
+        // As `game_mode` has it, with nothing on.
+        let bare = max_weight(fixture(), &Worn::default());
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        inventory.max_weight = Some(bare);
+    }
+
+    /// Someone who dies with more than they'd carry without their pack gets
+    /// it all back in one go: what they wore goes on first.
+    #[test]
+    fn its_owner_puts_it_back_on_first() {
+        let mut app = app(None);
+        let bare = max_weight(fixture(), &Worn::default());
+        let (ada, _client) = dressed(&mut app, ADA, gear(), bare + 90.0);
+        let before = all(&app, ada);
+        kill(&mut app, ada);
+        assert_eq!(
+            all(&app, ada),
+            (BTreeMap::new(), vec![]),
+            "all of it's left"
+        );
+        use_grave(&mut app, ada, GRAVE);
+        assert_eq!(all(&app, ada), (BTreeMap::new(), vec![]), "still dead");
+        respawn(&mut app, ada);
+        use_grave(&mut app, ada, GRAVE);
+        assert_eq!(all(&app, ada), before);
+        let limit = app.world().get::<Inventory>(ada).unwrap().max_weight;
+        assert_eq!(limit, Some(bare + 100.0));
+        assert_eq!(get(&mut app, GRAVE), Some(BlockState::AIR));
+    }
+
+    /// With other things on by then, those stay on, and what was in their
+    /// slots is only carried.
+    #[test]
+    fn what_has_no_free_slot_is_carried() {
+        let mut app = app(None);
+        let (ada, _client) = dressed(&mut app, ADA, gear(), 10.0);
+        kill(&mut app, ada);
+        respawn(&mut app, ada);
+        let mut cap = gear();
+        cap.0.remove("back");
+        app.world_mut().entity_mut(ada).insert(cap);
+        use_grave(&mut app, ada, GRAVE);
+        assert_eq!(all(&app, ada).1, ["back", "head"]);
+        let carried = app.world().get::<Inventory>(ada).unwrap();
+        assert_eq!(carried.count(item("fixture:lamp_cap")), 1);
+        assert_eq!(carried.count(item("fixture:pack")), 0);
+    }
+
+    /// Another player gets it as items, and what they can't carry stays,
+    /// still to be put on by who wore it, though the chunk's been away.
+    #[test]
+    fn another_player_gets_items_and_leaves_the_rest() {
+        let folder = temp_folder("grave-worn");
+        let mut app = app(Some(&folder));
+        let (ada, _client) = dressed(&mut app, ADA, gear(), 400.0);
+        let before = all(&app, ada);
+        kill(&mut app, ada);
+        let (bob, _client) = dressed(&mut app, BOB, Worn::default(), 0.0);
+        let mut inventory = app.world_mut().get_mut::<Inventory>(bob).unwrap();
+        // Room for the cap and not the pack, once it's as full as it gets.
+        inventory.max_weight = Some(400.0 + 1.0);
+        use_grave(&mut app, bob, GRAVE);
+        let (took, wears) = all(&app, bob);
+        assert_eq!(wears, [""; 0], "nothing's put on them");
+        assert_eq!(
+            app.world()
+                .get::<Inventory>(bob)
+                .unwrap()
+                .count(item("fixture:lamp_cap")),
+            1
+        );
+        for player in [bob, ada] {
+            app.world_mut().entity_mut(player).despawn();
+        }
+        move_loader(&mut app, HOME + Vec3::X * 16.0 * 40.0);
+        assert!(grave_items(&mut app, GRAVE).is_none(), "unloaded");
+        move_loader(&mut app, HOME);
+        let (ada, _client) = dressed(&mut app, ADA, Worn::default(), 0.0);
+        use_grave(&mut app, ada, GRAVE);
+        let (mut back, wears) = all(&app, ada);
+        assert_eq!(wears, ["back"]);
+        for (kind, count) in took {
+            *back.entry(kind).or_insert(0) += count;
+        }
+        assert_eq!(back, before.0, "nothing's lost or made");
+        assert_eq!(get(&mut app, GRAVE), Some(BlockState::AIR));
+    }
+
+    /// One saved before it kept what was worn is a plain list.
+    #[test]
+    fn an_older_grave_loads() {
+        let content = fixture();
+        let grave = content.grave().unwrap();
+        let mut now = GraveItems::default();
+        now.carried
+            .add(content, ItemStack::new(item("fixture:stone"), 7));
+        now.worn = gear();
+        let saved = now.save(content);
+        assert_eq!(
+            GraveItems::load(&saved, 2, grave, content),
+            Some(now.clone())
+        );
+        let Value::Table(parts) = saved else {
+            panic!("a table")
+        };
+        let old = GraveItems::load(&parts["carried"], 1, grave, content).unwrap();
+        assert_eq!((old.carried, old.worn), (now.carried, Worn::default()));
+        assert_eq!(GraveItems::load(&parts["carried"], 3, grave, content), None);
     }
 }

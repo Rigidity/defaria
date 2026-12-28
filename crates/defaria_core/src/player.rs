@@ -385,7 +385,14 @@ pub struct LocalPlayer;
 /// The player's movement state. Its [`Body`] is on the same entity.
 #[derive(Component, Reflect, Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[reflect(Component)]
-#[require(Look, Controls, Transform, Visibility, crate::use_action::UseAction)]
+#[require(
+    Look,
+    Controls,
+    Transform,
+    Visibility,
+    crate::use_action::UseAction,
+    crate::worn::Worn
+)]
 pub struct Player {
     pub flying: bool,
     /// Whether it may fly: in creative, not survival (see

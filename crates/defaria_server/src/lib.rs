@@ -56,4 +56,5 @@ pub mod tool_parts;
 pub mod warnings;
 pub mod weather;
 pub mod worldgen;
+pub mod worn;
 pub mod wrench;

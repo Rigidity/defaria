@@ -36,6 +36,7 @@
 //!   take all of a slot group ([`moving`]), and what a recipe takes goes in
 //!   with a click on it ([`makes`]).
 
+pub mod by_weight;
 pub mod makes;
 pub mod moving;
 pub mod sides;
@@ -99,6 +100,8 @@ impl Plugin for MachineScreenPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<MachineScreen>()
             .register_type::<MachineSlot>()
+            .register_type::<by_weight::WeightSlots>()
+            .register_type::<by_weight::GroupWeight>()
             .register_type::<TankBar>()
             .register_type::<EnergyBar>()
             .register_type::<ProgressBar>()
@@ -126,8 +129,10 @@ impl Plugin for MachineScreenPlugin {
                     close_machine_screen
                         .run_if(not(typing))
                         .in_set(CloseScreens),
+                    by_weight::arrange_by_weight,
                     (
                         show_slots,
+                        by_weight::show_group_weight,
                         show_tanks,
                         show_energy,
                         show_progress,
@@ -547,6 +552,11 @@ pub fn spawn_machine_screen(
         // Out of what it made, or of a machine that only holds things.
         let made = outputs.contains(&index);
         let take = (made || machine.recipes.is_none()).then_some(made);
+        if spec.max_weight.is_some() {
+            let alone = machine.slots.len() == 1 && machine.tanks.is_empty();
+            by_weight::weight_section(row, theme, &spec.display_name(), index, alone, take);
+            return;
+        }
         let count = spec.count as usize;
         group_section(row, theme, &spec.display_name(), index, count, take);
     };
@@ -812,6 +822,9 @@ pub fn show_slots(
             slot_limit: stack.and_then(|stack| {
                 let group = &held.0[at.group];
                 let cap = group.slot_size(&content, stack);
+                if group.max_weight.is_some() {
+                    return None;
+                }
                 ((cap < group.size || stack.count >= cap) && !stack.is_alone(&content))
                     .then_some((cap, group.size))
             }),

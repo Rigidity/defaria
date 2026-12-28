@@ -32,7 +32,7 @@ screenshot target/scenarios/broken-tools/2-what-it-says.png
 wait 1
 hold KeyE 1
 wait 3
-cursor 246 192                   # over it
+cursor 304 404                   # over the broken one
 wait 5
 screenshot target/scenarios/broken-tools/3-inventory.png
 wait 1

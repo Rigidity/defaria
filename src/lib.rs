@@ -212,6 +212,7 @@ impl Plugin for ServerPlugin {
                 (
                     defaria_server::crafting::CraftingPlugin,
                     defaria_server::tool_parts::ToolPartsPlugin,
+                    defaria_server::worn::WornPlugin,
                 ),
                 defaria_server::stats::StatsPlugin,
                 defaria_server::food::FoodPlugin,

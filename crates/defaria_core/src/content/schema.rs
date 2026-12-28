@@ -234,6 +234,8 @@ pub enum GameSound {
     Blocked,
     /// A tool overheating in a player's hand.
     Overheat,
+    /// A player putting something on, or taking it off.
+    Wear,
 }
 
 fn full_volume() -> f32 {
@@ -1143,7 +1145,8 @@ pub struct MachineDef {
     pub tanks: BTreeMap<String, TankDef>,
     /// Its item slots: how many in each named group, or `{ count, size,
     /// label }` for slots that hold more or less than 100, or a group its
-    /// screen calls something else.
+    /// screen calls something else. `{ max_weight }` is a group limited by
+    /// weight alone, with as many slots as it needs.
     #[serde(default)]
     pub slots: BTreeMap<String, SlotGroupDef>,
     /// How many containers deep its slots go, itself included, 1 to 3: a
@@ -1192,23 +1195,33 @@ pub struct MachineDef {
     pub sound: Option<String>,
 }
 
-/// A group of a machine's slots: how many, or `{ count, size, label }`.
+/// A group of a machine's slots: how many, or `{ count, size, label }`, or
+/// `{ max_weight, label }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotGroupDef {
-    pub count: u32,
+    pub count: Option<u32>,
     pub size: Option<u32>,
+    pub max_weight: Option<u32>,
     pub label: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 struct SlotGroupSpec {
-    /// How many slots, 1 to 256.
-    count: u32,
+    /// How many slots, 1 to 256. Leave it out for a group with a
+    /// `max_weight`.
+    #[serde(default)]
+    count: Option<u32>,
     /// Maximum count and weight per slot, 1 to 10000. Default 100. An overweight item fits alone. A `unique`
     /// item takes a slot of its own whatever the size.
     #[serde(default)]
     size: Option<u32>,
+    /// What everything in the group may weigh together, 1 to 10000, instead
+    /// of a `count` and `size`: it holds any number of any kinds of item up
+    /// to that, as the player's inventory does. Not for slots a machine's
+    /// recipes or fuel use.
+    #[serde(default)]
+    max_weight: Option<u32>,
     /// What the machine's screen calls the group. Left out, its name in
     /// title case.
     #[serde(default)]
@@ -3496,6 +3509,24 @@ pub struct PlayerDef {
     /// How falls hurt a survival player. Left out, they don't.
     #[serde(default)]
     pub fall: Option<FallDef>,
+    /// Where they can wear things, one in each, by what items' `wear.slots`
+    /// and saves call it. As tags' names, not qualified with the mod, so
+    /// other mods' items go in it too. One that no item goes in isn't shown.
+    #[serde(default)]
+    pub wears: BTreeMap<String, WearSlotDef>,
+}
+
+/// A place a player can wear something.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WearSlotDef {
+    /// What players are shown. Left out, what it's called, in title case.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Where it's shown among the others, the lowest first; those with the
+    /// same are in order of what they're called. Default 0.
+    #[serde(default)]
+    pub order: i32,
 }
 
 /// A player's `health`.
@@ -4076,6 +4107,9 @@ pub struct ItemDef {
     /// the player's stats.
     #[serde(default)]
     pub food: Option<FoodDef>,
+    /// It's worn: where, and what it does there.
+    #[serde(default)]
+    pub wear: Option<WearDef>,
     /// It's a tool: what kind, how much damage its hits do to the blocks
     /// that need that kind, its level and how it wears.
     #[serde(default)]
@@ -4107,6 +4141,35 @@ pub struct ItemDef {
     /// join in.
     #[serde(default)]
     pub tags: Vec<String>,
+}
+
+/// `wear` on an item: a player can put it on. Worn, it's out of what they
+/// carry, so it weighs nothing against what they can and isn't used up by
+/// crafting.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WearDef {
+    /// Where it goes, any one of these: each one of a player's `wears`.
+    pub slots: Vec<String>,
+    /// How it changes the rules of the player wearing it, added to those of
+    /// all else they wear.
+    #[serde(default)]
+    pub adds: WearAddsDef,
+    /// The light it gives off while it's worn: red, green and blue, 0 to 15
+    /// each. With others, and what's in the player's hand, the brightest of
+    /// each colour shows. Left out, none.
+    #[serde(default)]
+    pub light: Option<[u8; 3]>,
+}
+
+/// What something worn adds to the rules of the player wearing it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct WearAddsDef {
+    /// How much more they carry, on the scale of their `max_weight`. A
+    /// player can't take off what they couldn't carry everything without.
+    #[serde(default)]
+    pub max_weight: f32,
 }
 
 /// One of the parts a tool is put together from.
@@ -4566,7 +4629,7 @@ schema_forms! {
             g.subschema_for::<StructureFormDef>(),
             g.subschema_for::<ScriptFormDef>(),
         ];
-    SlotGroupDef => "A group of a machine's slots: how many, or `{ count, size, label }` to say how many of an item each holds and what the group is called.":
+    SlotGroupDef => "A group of a machine's slots: how many, `{ count, size, label }` to say how many of an item each holds and what the group is called, or `{ max_weight, label }` for one limited by weight alone.":
         |g| [g.subschema_for::<u32>(), g.subschema_for::<SlotGroupSpec>()];
     MachineRecipesDef => "A machine's `recipes`: a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy }`.":
         |g| [
@@ -4672,7 +4735,8 @@ impl Forms for CountDef {
 }
 
 impl Forms for SlotGroupDef {
-    const EXPECTING: &'static str = "how many slots, or `{ count, size, label }`";
+    const EXPECTING: &'static str =
+        "how many slots, `{ count, size, label }` or `{ max_weight, label }`";
 
     fn from_u64<E: de::Error>(value: u64) -> Result<Self, E> {
         Self::from_f64(value as f64)
@@ -4685,8 +4749,9 @@ impl Forms for SlotGroupDef {
     fn from_f64<E: de::Error>(value: f64) -> Result<Self, E> {
         if value.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&value) {
             Ok(SlotGroupDef {
-                count: value as u32,
+                count: Some(value as u32),
                 size: None,
+                max_weight: None,
                 label: None,
             })
         } else {
@@ -4697,8 +4762,18 @@ impl Forms for SlotGroupDef {
     }
 
     fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
-        let SlotGroupSpec { count, size, label } = map(m)?;
-        Ok(SlotGroupDef { count, size, label })
+        let SlotGroupSpec {
+            count,
+            size,
+            max_weight,
+            label,
+        } = map(m)?;
+        Ok(SlotGroupDef {
+            count,
+            size,
+            max_weight,
+            label,
+        })
     }
 }
 

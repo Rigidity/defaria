@@ -297,11 +297,10 @@ impl Details {
     ) -> Self {
         let have = craftable_items(inventory);
         let most = most(content, inventory, &have, recipe, known);
-        let info = icon.and_then(|item| content.item_state(item));
         Self {
             icon,
             makes: made_text(content, recipe, icon),
-            about: info.and_then(|info| info.description.clone()),
+            about: icon.and_then(|item| content.item_about(item)),
             time: seconds(recipe.ticks),
             weight: weight_text(content, recipe, icon),
             needs: needs(content, &have, recipe, most > 0),

@@ -13,12 +13,12 @@ use crate::{
         list::{ListEntry, ListSystems},
     },
     net::ToServer,
-    ui::{ItemSlot, Prominent, UiTheme, button, button_node},
+    ui::{ItemSlot, Prominent, Tooltip, UiTheme, button, button_node},
 };
 use defaria_core::{
     content::{Content, Machine},
     inventory::{Inventory, ItemStack},
-    machine::{SlotGroup, Slots, exchange::input_groups, too_deep},
+    machine::{Slots, exchange::input_groups, most_by_weight, too_deep},
     net::{ClientMessage, Transfer},
     player::LocalPlayer,
 };
@@ -45,6 +45,7 @@ const TAKE_WIDTH: f32 = 98.0;
 /// [`Slots`].
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
+#[require(Tooltip)]
 pub struct TakeButton(pub usize);
 
 /// The button for slot group `group`. `made` for what the machine made,
@@ -61,19 +62,21 @@ pub fn take_button(section: &mut ChildSpawnerCommands, theme: &UiTheme, group: u
     }
 }
 
-fn in_group(group: &SlotGroup) -> u32 {
-    group.slots.iter().flatten().map(|stack| stack.count).sum()
-}
-
 /// Says how many there are to take, and turns off the button with none, or
-/// none the player can carry.
+/// none the player can carry, which its tooltip says.
 fn show_take(
     mut commands: Commands,
     screen: Option<Single<&MachineScreen>>,
     machines: Query<&Slots>,
     content: Res<Content>,
     player: Option<Single<&Inventory, With<LocalPlayer>>>,
-    buttons: Query<(Entity, &TakeButton, &Children, Has<InteractionDisabled>)>,
+    mut buttons: Query<(
+        Entity,
+        &TakeButton,
+        &Children,
+        &mut Tooltip,
+        Has<InteractionDisabled>,
+    )>,
     mut labels: Query<&mut Text>,
 ) {
     let Some(slots) = screen.and_then(|screen| machines.get(screen.machine).ok()) else {
@@ -81,14 +84,14 @@ fn show_take(
     };
     let spare = player.and_then(|inventory| inventory.spare_weight(&content));
     let fits = |stack: &ItemStack| Inventory::room_in(spare, stack.weight_each(&content)) > 0;
-    for (entity, button, children, disabled) in &buttons {
+    for (entity, button, children, mut tooltip, disabled) in &mut buttons {
         let Some(group) = slots.0.get(button.0) else {
             continue;
         };
-        let count = in_group(group);
+        let count = group.total();
         let text = match count {
+            _ if group.slots.len() > 1 || group.max_weight.is_some() => "Take all".to_owned(),
             0 => "Take".to_owned(),
-            _ if group.slots.len() > 1 => "Take all".to_owned(),
             count => format!("Take {count}"),
         };
         for &child in children {
@@ -97,6 +100,11 @@ fn show_take(
             }
         }
         let none = !group.slots.iter().flatten().any(fits);
+        let why = match none && count > 0 {
+            true => "You can't carry any of it",
+            false => "",
+        };
+        tooltip.set_if_neq(Tooltip(why.to_owned()));
         disable(&mut commands, entity, none, disabled);
     }
 }
@@ -119,25 +127,11 @@ fn take(
     pressed: On<Activate>,
     buttons: Query<&TakeButton>,
     screen: Option<Single<&MachineScreen>>,
-    machines: Query<&Slots>,
     mut to_server: MessageWriter<ToServer>,
 ) {
-    let (Ok(&TakeButton(group)), Some(screen)) = (buttons.get(pressed.entity), screen) else {
-        return;
-    };
-    let Some(slots) = (machines.get(screen.machine).ok()).and_then(|slots| slots.0.get(group))
-    else {
-        return;
-    };
-    for (index, stack) in slots.slots.iter().enumerate() {
-        if let Some(stack) = stack {
-            to_server.write(ToServer(ClientMessage::Transfer(Transfer::OutOfMachine {
-                group,
-                index,
-                stack: stack.clone(),
-                bind: None,
-            })));
-        }
+    if let (Ok(&TakeButton(group)), true) = (buttons.get(pressed.entity), screen.is_some()) {
+        let take = Transfer::AllOutOfMachine { group };
+        to_server.write(ToServer(ClientMessage::Transfer(take)));
     }
 }
 
@@ -151,6 +145,8 @@ pub enum Refused {
     /// Its containers would go deeper than this many, the machine's own
     /// level counted.
     TooDeep(u32),
+    /// One of it weighs more than this, all that the machine holds.
+    TooHeavy(u32),
 }
 
 impl Refused {
@@ -161,6 +157,9 @@ impl Refused {
             Self::Loaded => Some("Won't go in with something in it".into()),
             Self::TooDeep(1) => Some("Won't go in: containers don't go in this".into()),
             Self::TooDeep(most) => Some(format!("Won't go in: containers only go {most} deep")),
+            Self::TooHeavy(most) => Some(format!(
+                "Won't go in: this holds no more than {most} in weight"
+            )),
         }
     }
 }
@@ -181,7 +180,9 @@ pub fn refused(content: &Content, machine: &Machine, stack: &ItemStack) -> Optio
         } else if too_deep(content, stack, spec.nesting) {
             Refused::TooDeep(spec.nesting + 1)
         } else {
-            return None;
+            // One too heavy for all it holds; or nothing's wrong.
+            let too_little = |&max: &u32| most_by_weight(content, stack, max) == 0;
+            Refused::TooHeavy(spec.max_weight.filter(too_little)?)
         };
     }
     Some(why)
@@ -279,7 +280,38 @@ mod tests {
         }
     }
 
-    /// Take is off with nothing to take, or nothing the player can carry.
+    /// One limited by weight takes anything up to all of it, and says so of
+    /// what's heavier, as the server goes by.
+    #[test]
+    fn whats_too_heavy_for_a_bin_is_refused() {
+        let content = defaria_core::testing::test_content(&[
+            (
+                "items/anvil.json5",
+                r#"{ name: "Anvil", texture: "fixture:glass", weight: 900 }"#,
+            ),
+            (
+                "items/girder.json5",
+                r#"{ name: "Girder", texture: "fixture:glass", weight: 901 }"#,
+            ),
+        ]);
+        let state = content.default_state("fixture:bin").unwrap();
+        let bin = content.machine(state).unwrap();
+        let slots = Slots::new(state, &content).unwrap();
+        let one = |id: &str| ItemStack::one(content.default_item(id).unwrap());
+        for (id, why) in [
+            ("fixture:stone", None),
+            ("fixture:pickaxe", None),
+            ("test:anvil", None),
+            ("test:girder", Some(Refused::TooHeavy(900))),
+        ] {
+            assert_eq!(refused(&content, bin, &one(id)), why, "{id}");
+            let fits = slots.0[0].room_for(&content, &one(id)) > 0;
+            assert_eq!(fits, why.is_none(), "{id}");
+        }
+    }
+
+    /// Take is off with nothing to take, or nothing the player can carry,
+    /// which it says.
     #[test]
     fn take_is_off_when_none_can_be_taken() {
         let content = fixture();
@@ -311,6 +343,10 @@ mod tests {
             app.update();
             let is_off = app.world().get::<InteractionDisabled>(button).is_some();
             assert_eq!(is_off, off, "{room}");
+            let says = !app.world().get::<Tooltip>(button).unwrap().0.is_empty();
+            assert_eq!(says, room < each, "{room}");
+            let label = app.world().get::<Children>(button).unwrap()[0];
+            assert_eq!(app.world().get::<Text>(label).unwrap().0, "Take all");
             for entity in [machine, screen, player] {
                 app.world_mut().despawn(entity);
             }

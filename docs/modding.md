@@ -901,7 +901,7 @@ decide how much a player carries, so the range is squeezed (gold isn't
 eight times stone) and small things weigh more than their size would
 say. The base game's player carries at most **500** (its
 [`max_weight`](#players); in survival, as creative has no limit), a hard
-limit: what doesn't fit is refused. Gear and bags will raise it. Against
+limit: what doesn't fit is refused. What they [wear](#things-to-wear) can raise it. Against
 that:
 
 | What | Weight |
@@ -1821,7 +1821,8 @@ entities of the blocks they apply to.
 A block broken into its own item keeps what its block entity held in that
 item, and placing the item puts it all back: a crate its items, a furnace
 its fuel, the fire burning in it and a half-done smelt, a tank its fluid, a
-battery its charge, a scripted block its `data`. Nothing has to ask for it.
+battery its charge, a scripted block its `data`, a machine its sides as set
+with a [wrench](#items). Nothing has to ask for it.
 It's so for whatever breaks the block and leaves its item: mining in
 survival, a script's `block:destroy({ drops = true })`.
 
@@ -1846,7 +1847,8 @@ survival, a script's `block:destroy({ drops = true })`.
   [`nesting`](#machines).
 - What belongs to where a block stands rather than to the block stays
   behind: a pipe's share of its network's fluid (which goes back to the
-  network or spills), the faces a wrench blocked, a gravestone's items.
+  network or spills), the faces of a wire, pipe or tube that a wrench
+  blocked, a gravestone's items.
 
 ### Chunk loaders
 
@@ -2154,7 +2156,13 @@ Every field is optional; `machine: {}` is a machine with nothing.
   Stone weighing 2 fits 50. A `unique` or overweight item fits alone.
   Existing stacks above the limit stay intact and accept no more until
   below it. In `{ count, size }`, `size` sets both limits from 1 to 10000.
-  `slots: { items: { count: 4, size: 1000 } }`. Slots a recipe takes its
+  `slots: { items: { count: 4, size: 1000 } }`.
+  `{ max_weight }` instead makes a group with no number of slots: it holds
+  any items until they weigh that much together (1 to 10000), as the
+  player's inventory does, each kind in one slot and each unique item in
+  its own, `slots: { items: { max_weight: 900 } }`. A machine's recipes and
+  fuel can't use such a group. (It stops at 1000 kinds, however light, so
+  that a world's crates can always be saved and sent.) Slots a recipe takes its
   inputs from, or that hold what a machine burns, never take an item with
   [something in it](#taking-blocks-up-with-what-they-hold). A group or a tank can also
   have a **`label`**, what the machine's screen calls it.
@@ -2206,7 +2214,9 @@ A machine with slots, tanks or `recipes` has a **screen**,
 which opens when the player uses it (right click) and is laid out from
 these fields: its slot groups (a recipe machine's inputs, its progress,
 then its outputs and other groups; a group of more than four slots is
-a square-ish grid, and one more than eight rows tall scrolls; parts too
+a square-ish grid, and one more than eight rows tall scrolls; one with a
+`max_weight` is rows that are added as it fills, and scroll, under what it
+holds of that weight; parts too
 wide for the machine's half wrap onto more lines) and a bar per tank with
 its numbers under it, each under its `label`
 (`slots: { scrap: { count: 2, label: "Off cuts" } }`,
@@ -2418,6 +2428,7 @@ The base game and the test mods have the same three: `slab` and
   // optional: it's a tool (see below)
   tool: { kind: "pickaxe", damage: { materials: { head: 1 } }, level: 1 },
   food: { feeds: { hunger: 30 }, time: 1.5 },  // optional: it's eaten
+  wear: { slots: ["head"], light: [4, 9, 6] },  // optional: it's worn
   sounds: { break: "shatter" },  // optional: sounds of its own (see below)
   tags: ["tool"],        // optional: groups it's in (see below)
 }
@@ -2700,6 +2711,43 @@ Players do it with the **Parts** button by an item they've picked. Making a
 tool from new parts is a recipe like any other (`inputs: [{ item:
 "drill_bit", … }, { item: "drill_body", … }]`), which makes the parts that
 are missing first; recipes never take a worn part.
+
+#### Things to wear
+
+An item with `wear` is worn, in one of the places the planet's
+[player](#players) `wears` things:
+
+```json5
+// items/ribbon_pack.json5
+wear: { slots: ["backpack"], adds: { max_weight: 150 } },
+// items/wick_headlamp.json5
+wear: { slots: ["head"], light: [7, 10, 9] },
+```
+
+- **`slots`** are where it goes, any one of them, as the `wears` of
+  `players/` files name them. Each must be a slot some player has, but not
+  every player needs it.
+- **`adds`** is what it adds to the rules its wearer plays by, on top of what
+  everything else they wear adds: `max_weight` is how much more they carry.
+- **`light`** is the light it gives off while it's worn, as an item's
+  [`light`](#items) is in the hand. With several, and one in the hand, the
+  brightest of each colour shows: they don't add up. For it to give light in
+  the hand too, give the item a `light` as well.
+
+An item that places a block, or a `fluid_container`, can't be worn yet.
+
+One item can do all of these, so a pack can have a lamp on it. Players put
+one on with the **Wear** button by an item they've picked, by dragging it to
+its place above what they carry, or by using it (right click) from the hand.
+A click takes it off, as does dragging it back, out of the inventory or onto
+a hotbar slot, which has it then. Putting on another swaps the two.
+
+What's worn is apart from what's carried: it weighs nothing against what the
+player can carry, and no recipe uses it up. Nothing falls out: taking
+something off, or swapping it, is refused if the player couldn't carry
+everything after, with what came off, and they're told by how much. A player who dies leaves it in their
+gravestone with the rest, and puts it on again as they take it back. What an
+item is keeps to the item, such as a unique one's `data`, worn or not.
 
 `fluid_container` makes it hold some of one fluid, up to `capacity`
 blocks of it (a bucket holds 1). Right click with it in hand:
@@ -3337,6 +3385,7 @@ listed in `plays`:
 | `drop` | a player throws an item, from where it leaves their hand |
 | `eat` | a player eats one of a food (unless the food has [its own](#items)) |
 | `blocked` | a hit does nothing to a block, from the block (with none, the block's own `hit` plays) |
+| `wear` | a player puts something [on](#things-to-wear) or takes it off |
 | `tool_break` | a tool wears out in a player's hand, and is broken (unless it has [its own](#items)) |
 | `overheat` | a tool [overheats](#tools-that-heat-up) in a player's hand (unless it has [its own](#items)) |
 
@@ -4614,6 +4663,7 @@ same.
   pickup: { reach: 1.5, delay: 1 },
   hand: { damage: 0.2, interval: 0.25 },
   fall: { safe: 6, damage: 3, fluid: 0.25, death: "{player} hit the ground too hard" },
+  wears: { head: {}, backpack: { name: "Backpack", order: 1 } },
 }
 ```
 
@@ -4625,7 +4675,8 @@ same.
   health bar's red), and `warns` when health's bar warns them, as a
   [stat's](#stats) does.
 - **`max_weight`**: the most a survival player carries, on the scale of
-  items' [weights](#weight).
+  items' [weights](#weight), before what they [wear](#things-to-wear) adds
+  to it.
 - **`reach`**: how far from their eyes they break, place, use and pick
   things up, in blocks, over 0 to 32.
 - **`jump`**: how high they jump, in blocks (`height`, 0.1 to 32),
@@ -4655,6 +4706,12 @@ same.
   (all). `death` is what everyone is told if one kills them,
   `{player}` their name (default `"{player} died"`). Left out, falls don't
   hurt.
+- **`wears`**: where they can [wear](#things-to-wear) things, one in each, by
+  the name items' `wear.slots` have for it. Each can have the `name` players
+  see (default that one, in title case) and an `order`, the lowest shown
+  first (default 0). A mod adds a slot with a [patch](#patches) that has it
+  alone: `{ wears: { feet: { order: 5 } } }`. One that no item goes in isn't
+  shown. Left out, they wear nothing.
 
 A hand's `look` is boxes, each one colour, shaded by which way its faces
 face and lit by the light where the player stands:

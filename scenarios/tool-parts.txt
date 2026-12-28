@@ -23,7 +23,7 @@ hold KeyE 1
 wait 3
 screenshot target/scenarios/tool-parts/0-pack.png
 wait 1
-cursor 304 346                   # the drill
+cursor 304 404                   # the drill
 wait 1
 hold MouseLeft 1
 wait 3
@@ -41,7 +41,7 @@ hold MouseLeft 1
 wait 5
 screenshot target/scenarios/tool-parts/3-fitted.png
 wait 30                          # a second click right away is ignored
-cursor 356 346                   # the broken bit, loose now
+cursor 356 404                   # the broken bit, loose now
 wait 1
 hold MouseLeft 1
 wait 3

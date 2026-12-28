@@ -38,6 +38,7 @@ use crate::{
     stats::Stats,
     use_action::Use,
     world::{Chunk, ChunkCoord},
+    worn::Worn,
 };
 
 /// What a client sends its server.
@@ -125,6 +126,9 @@ pub enum ClientMessage {
     Trash { stack: ItemStack, of: u32 },
     /// Change the parts of a tool the player carries (see `tool_parts`).
     ChangeParts(crate::tool_parts::PartsChange),
+    /// Put on something the player carries, or take something off (see
+    /// `worn`).
+    Wear(crate::worn::WearChange),
 }
 
 impl ClientMessage {
@@ -181,6 +185,9 @@ pub enum Transfer {
         stack: ItemStack,
         bind: Option<Bind>,
     },
+    /// Everything in slot group `group`, as much of it as the player can
+    /// carry.
+    AllOutOfMachine { group: usize },
 }
 
 /// The hotbar slot what's taken out of a machine goes on.
@@ -397,9 +404,15 @@ pub enum ServerMessage {
     /// The player read a block that holds clue `id` (found just now or
     /// before): the client opens the journal at it.
     ReadClue(String),
-    /// A script tells the player something at the top of their screen, as
-    /// a quest done is told (`player:notify`): what happened, and to what.
-    Notice { heading: String, title: String },
+    /// Something at the top of the player's screen, as a quest done is told:
+    /// what happened, and to what. A script's (`player:notify`), or what
+    /// came of putting something on. With `replaces`, it takes the place of
+    /// one with the same heading.
+    Notice {
+        heading: String,
+        title: String,
+        replaces: bool,
+    },
     /// The ids of the recipes the player knows (`recipe_knowledge`): as
     /// it joins, and when they change.
     KnownRecipes(Vec<String>),
@@ -483,6 +496,7 @@ impl Weigh for ClientMessage {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PlayerState {
     pub inventory: Inventory,
+    pub worn: Worn,
     pub hotbar: Hotbar,
     pub active: ActiveSlot,
     /// The last of the client's own changes to those
@@ -497,7 +511,9 @@ impl PlayerState {
     /// Whether `other` would show and do the same: equal, and with the
     /// same copies of unique items.
     pub fn identical(&self, other: &PlayerState) -> bool {
-        self == other && self.inventory.identical(&other.inventory)
+        self == other
+            && self.inventory.identical(&other.inventory)
+            && self.worn.identical(&other.worn)
     }
 }
 
@@ -849,6 +865,7 @@ mod tests {
         Doing, FluidLine, FluidState, ItemLine, ItemLineState, MachineDoing, MachinePower,
         PowerLine, Supply,
     };
+    use crate::worn::WearChange;
 
     #[test]
     fn a_link_carries_messages_both_ways_in_order() {
@@ -1014,6 +1031,7 @@ mod tests {
             ServerMessage::Unload(ChunkCoord(IVec3::ONE)),
             ServerMessage::PlayerState(PlayerState {
                 inventory,
+                worn: Worn([("back".to_owned(), ItemStack::new(stone, 1))].into()),
                 hotbar: Hotbar::default(),
                 active: ActiveSlot(4),
                 hand: 3,
@@ -1146,6 +1164,7 @@ mod tests {
             ServerMessage::Clues(crate::clue::ClueLog(["fixture:plaque".to_string()].into())),
             ServerMessage::ReadClue("fixture:plaque".into()),
             ServerMessage::Notice {
+                replaces: false,
                 heading: "Signal found".into(),
                 title: "Relay Nine".into(),
             },
@@ -1227,6 +1246,7 @@ mod tests {
                     saw: Some(stone),
                 }),
             }),
+            ClientMessage::Transfer(Transfer::AllOutOfMachine { group: 1 }),
             ClientMessage::Transfer(Transfer::Catalog {
                 kind: ItemStack::new(stone, 1),
                 count: 10,
@@ -1241,6 +1261,14 @@ mod tests {
             ClientMessage::ChangeParts(PartsChange::Assemble {
                 item: stone,
                 parts: vec![part.clone(); 2],
+            }),
+            ClientMessage::Wear(WearChange::PutOn {
+                stack: part.clone(),
+                slot: Some("back".into()),
+            }),
+            ClientMessage::Wear(WearChange::TakeOff {
+                bind: Some(Bind { slot: 3, saw: None }),
+                slot: "back".into(),
             }),
         ];
         for message in client {

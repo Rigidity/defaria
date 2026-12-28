@@ -324,7 +324,7 @@ player and on any server.
 
 ```json5
 {
-  format: 20,         // this file's format
+  format: 22,         // this file's format
   name: "Player",     // what they were called, for people reading this
   // The planet they're on, by id: they join there, and `position` is on
   // it.
@@ -361,6 +361,9 @@ player and on any server.
     // A unique item whose data a script changed (`item.data`).
     { item: "defaria:journal", count: 1, data: { pages: 3 } },
   ],
+  // What they wear, by the slot of the planet's player it's in, each as an
+  // entry of `inventory`. Left out when it's nothing.
+  worn: { backpack: { item: "defaria:ribbon_pack", count: 1 } },
   // Their stats, by id: how much of each they have: `health`, and those
   // mods define (`stats/`) by their ids. One left out is at its `start`
   // (health is full); one no mod defines any more is kept, and saved again. At no health
@@ -392,6 +395,17 @@ player and on any server.
   // The clues they've found (`clues/` in a mod), by id. Left out when
   // they've found none.
   clues: ["fixture:plaque"],
+  // Where they've been: the planets, the biomes of each, and the planet they
+  // were last on.
+  visits: {
+    planets: ["defaria:home"],
+    regions: [["defaria:home", "defaria:meadow"]],
+    last_planet: "defaria:home",
+  },
+  // Only while they're respawning and the air there hasn't been checked: at
+  // their respawn point ("bed"), or where players start ("start"). A file with
+  // it has no `position`.
+  checking_air: "bed",
 }
 ```
 
@@ -461,11 +475,23 @@ do; one whose `planet` no loaded mod has joins the world's first. Format 14
 counts `wear` in thousandths of a use, where earlier files counted whole ones
 (blocks mined): a worn tool in one reads as nearly new. Format
 15 added `hotbar_copies`, and format 16 an item's `packed`; an earlier
-file's items hold nothing.
+file's items hold nothing. Format 17 added
+`visits`, recording discovered planet ids, planet and biome id pairs, and the
+last settled planet, and format 18 `worn`; an earlier file's player has
+discovered nothing and wears nothing. The two were made apart, each without the
+other's fields: 17 without those of 15 and 16 either. Format 19 has those of 17
+and before.
 
-Format 19 combines portable inventories and discoveries. It reads 1–17, rejecting reserved format 18. Format 17 adds `visits`, recording discovered planet ids, planet and biome id pairs, and the last settled planet.
+What's worn in a slot the player hasn't any more, or doesn't go in it any
+more, goes back with what they carry as they join, whatever it weighs. One
+that no loaded mod defines stays on, as a missing item, doing nothing.
 
-Format 20 adds optional `checking_air`. A pending bed check resumes at the bed, and a pending fallback resumes at the start, including after a transfer. Ordinary arrivals leave it out. Format 19 remains readable.
+Format 20 added the optional `checking_air`. A pending bed check resumes at the
+bed, and a pending fallback resumes at the start, including after a transfer.
+Ordinary arrivals leave it out.
+
+Format 22 has all of these. It reads 1–20; nothing wrote 21, so a file that says
+it is one isn't read.
 
 ## `storage.json5`
 
@@ -964,7 +990,7 @@ The parts the base game saves:
 | `energy` | 1 | machines with `energy` | the integer energy stored |
 | `tanks` | 1 | machines with `tanks` | a table by tank name of `{ fluid, amount }`, the fluid's block id and the amount in thousandths of a block; an empty tank is left out |
 | `slots` | 3 | machines with `slots` | a table by group name of lists, a table per slot: `{}` when empty, or `{ item, count }`, the item by its saved name (as in players' files), with `fluid` (a block id) and `amount` for a fluid container holding some, `data` (a table) for a unique item whose data a script changed, `wear` for a worn tool (as in players' files), and `packed` for a block's item with what the block held in it (below) |
-| `grave` | 1 | gravestones (blocks with `grave`) | a list of what it holds, a table per stack as a slot's: `{ item, count }`, with `fluid`, `amount`, `data`, `wear` and `packed` as in `slots` |
+| `grave` | 2 | gravestones (blocks with `grave`) | `{ carried, worn }`: a list of what its player carried, a table per stack as a slot's (`{ item, count }`, with `fluid`, `amount`, `data`, `wear` and `packed` as in `slots`), and a table of what they wore, by slot, each as such a stack. Version 1 was the list alone |
 | `recipe` | 1 | machines with `recipes` | `{ recipe, ticks }` while one is running: the recipe's id (`defaria:smelt_ore[ore=defaria:iron]` for one of a templated recipe's materials) and how many of its network ticks have run; `{}` when none is. Its inputs were taken when it started, so they're in no slot |
 | `status` | 1 | machines with a `script` | what the script last said it's doing (`m:set_status`), a string of at most 40 characters, empty for nothing |
 | `pipe` | 1 | conduits on a network the `fluid` solver runs (pipes) | a list of `{ fluid, amount }`, the fluid's block id and the amount in thousandths of a block: the pipe's share of its network's fluid when its chunk was saved; an empty list when it held none |
@@ -991,7 +1017,10 @@ holds to its network; either way it's emptied. The server rebuilds the live port
 state and any saved side changes. A machine without side changes uses
 the mod's ports. The voxel's state also says whether it's working. A tank or slot group the block doesn't have
 any more is dropped, as are slots past a group's count; items no mod defines
-are kept. A running recipe no loaded mod defines is kept beside what the
+are kept. A group limited by weight (`max_weight`) has no count: it's saved
+the same way, and everything in it is kept as it loads, over its limit too
+(nothing more goes in until it's under). Its empty slots go and stacks of a
+kind are put together, so one saved as a number of slots loads as it is. A running recipe no loaded mod defines is kept beside what the
 machine runs next, as `missing: { recipe, ticks }`, since it has taken its
 inputs, and goes on once a mod defines it again.
 
