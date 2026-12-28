@@ -467,8 +467,24 @@ fn one_that_burns_fuel_needs_no_line() {
         power: gets(0, 20),
         ..default()
     });
-    let lines = lines(&content, &UiTheme::default(), state, &of);
-    assert!(!matches!(&lines[..], [Line::Status(..), ..]), "{lines:?}");
+    let shown = lines(&content, &UiTheme::default(), state, &of);
+    assert!(!matches!(&shown[..], [Line::Status(..), ..]), "{shown:?}");
+
+    // On a line, the kiln still needs its 20 W while its burner is paused.
+    let paused = machine(MachineDoing {
+        speed: defaria_core::machine::MachineSpeed::of(0.0),
+        burning: Some(default()),
+        power: gets(0, 20),
+        line: Some(default()),
+        ..default()
+    });
+    let shown = lines(&content, &UiTheme::default(), state, &paused);
+    assert!(matches!(shown.first(), Some(Line::Status(text, _)) if text == "No power"));
+    assert!(
+        shown
+            .iter()
+            .any(|line| matches!(line, Line::Status(text, _) if text == "Paused"))
+    );
 }
 
 /// A machine that has just run out of things to make was short of power a

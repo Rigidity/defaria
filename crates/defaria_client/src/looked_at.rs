@@ -443,7 +443,9 @@ fn machine_lines(
     let role = power_role(content, machine);
     let power = of.power.unwrap_or_default();
     let paused = of.speed.is_some_and(|speed| speed.is_stopped());
-    let uses = role == Some(PowerRole::Uses) && !paused;
+    // Pausing fuel does not pause a separate, fixed power draw.
+    let fixed_draw = machine.energy.is_some_and(|energy| energy.uses > 0);
+    let uses = role == Some(PowerRole::Uses) && (!paused || fixed_draw);
     let short = uses && power.supply != Supply::Enough;
     // One that makes its own doesn't need a line.
     let makes_its_own = machine.burns.is_some()
