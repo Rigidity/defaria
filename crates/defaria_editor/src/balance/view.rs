@@ -17,7 +17,7 @@ use bevy_egui::egui::{
 use defaria_core::content::Content;
 
 use super::{
-    Balance, Way,
+    Active, Balance, Way,
     table::{Cell, Column, Group, Place, Row, RowKey, Shown, Value},
 };
 use crate::{editor::Editor, form::ERROR, project::FileRef, refs::RefIndex};
@@ -78,8 +78,6 @@ pub fn show(
             // What was typed in the last cell is dealt with first.
             if balance.commit(editor) {
                 balance.refresh(editor, facts.content, facts.refs);
-                balance.begin(&place);
-            } else if !balance.active.as_ref().is_some_and(|active| active.changed) {
                 balance.begin(&place);
             }
         }
@@ -202,7 +200,8 @@ pub fn save(editor: &mut Editor, balance: &mut Balance) {
 
 /// What to do about a cell whose number changed while it was typed in.
 fn changed_while_typing(ui: &mut Ui, editor: &mut Editor, balance: &mut Balance) {
-    let Some(active) = balance.active.as_ref().filter(|active| active.changed) else {
+    let waiting = |active: &&Active| active.changed || active.lost;
+    let Some(active) = balance.active.as_ref().filter(waiting) else {
         return;
     };
     let now = balance.now_at(active);
@@ -214,17 +213,21 @@ fn changed_while_typing(ui: &mut Ui, editor: &mut Editor, balance: &mut Balance)
     let there = match now {
         None => "Its file was deleted, or doesn't read.".to_string(),
         Some(None) => "It isn't in the file any more.".to_string(),
+        Some(_) if active.lost => "It isn't in the table as it was.".to_string(),
         Some(Some(_)) if entry => "The entry it's in is different now.".to_string(),
         Some(Some(value)) => format!("The file says {} now.", crate::write::inline(value)),
     };
     // Over an entry that's something else now, or a file that's gone, what
     // was typed may mean nothing.
     let can_use = now.is_some() && !entry;
-    let label = active.label.clone();
+    let (label, error) = (active.label.clone(), active.error.clone());
     let mut mine = None;
     ui.horizontal_wrapped(|ui| {
         ui.colored_label(ERROR, format!("{label} changed while you were typing."));
         ui.label(format!("{there} You typed {typed}."));
+        if let Some(error) = &error {
+            ui.colored_label(ERROR, error);
+        }
         if can_use && ui.button("Use mine").clicked() {
             mine = Some(true);
         }
@@ -345,15 +348,13 @@ fn grid(
                         balance
                             .rects
                             .insert((row.key.clone(), column.id.clone()), rect);
-                        act = act.take().or(cell(
-                            &mut cells,
-                            rect,
-                            row,
-                            column,
-                            &row.cells[c],
-                            current,
-                            place,
-                        ));
+                        let done =
+                            cell(&mut cells, rect, row, column, &row.cells[c], current, place);
+                        // A click elsewhere ends the typing on the same
+                        // frame, and says where to go on.
+                        if done.is_some() && matches!(act, None | Some(Act::Finish(None))) {
+                            act = done;
+                        }
                     }
                     let pointed_out = (balance.pointed_out.as_ref())
                         .is_some_and(|p| p.row == row.key && p.column == column.id);
@@ -672,6 +673,9 @@ fn about(ui: &mut Ui, row: &Row, column: &Column, cell: &Cell, value: &Value) {
     let what = match value.shown {
         Shown::Written(..) => "In the file",
         Shown::Default(_) if value.from.is_some() => "Left out of the file",
+        Shown::Default(None) => {
+            "Left out of the file, and the loader hasn't said what the game uses"
+        }
         Shown::Default(_) => "Left out of the file, so the game uses this",
         Shown::Missing => "Not set, which isn't the same as 0",
         Shown::Worked(..) => "Worked out by the game",

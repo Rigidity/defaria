@@ -83,14 +83,46 @@ struct Active {
     error: Option<String>,
     /// Set once the file's number isn't what it was when typing began.
     changed: bool,
+    /// Set while no row has the cell: what its file says now has it in
+    /// other rows, or none.
+    lost: bool,
 }
 
 /// A change made here, to undo: its file's text before and after.
 #[derive(Debug, Clone)]
 struct Edited {
     place: Place,
+    label: String,
+    field: Field,
     before: String,
     after: String,
+}
+
+impl Edited {
+    /// Undoes it (`back`) or does it again. The file's own history does if
+    /// it's the last thing there. Otherwise, only the number is changed, and
+    /// only if it's still as this left it.
+    fn step(&self, editor: &mut Editor, back: bool) -> bool {
+        let file = &self.place.row.file;
+        editor.rescan();
+        let (from, to) = if back {
+            if editor.step_back(file, &self.after, &self.before) {
+                return true;
+            }
+            (&self.after, &self.before)
+        } else {
+            if editor.step_forward(file, &self.before, &self.after) {
+                return true;
+            }
+            (&self.before, &self.after)
+        };
+        let (Ok(from), Ok(to)) = (Json::parse(from), Json::parse(to)) else {
+            return false;
+        };
+        let guard = self.field.guard();
+        let new = to.at(&self.field.path).cloned();
+        (editor.edit_value(file, &self.field.path, new, guard, from.at(guard))).is_ok()
+    }
 }
 
 /// A way to go from one cell to the next.
@@ -199,6 +231,7 @@ impl Balance {
 
     /// Keeps the cell being typed in honest as its file changes under it.
     fn check_active(&mut self) {
+        self.find_active();
         let Some(active) = &self.active else {
             return;
         };
@@ -211,6 +244,38 @@ impl Balance {
             self.begin(&place);
         } else if let Some(active) = &mut self.active {
             active.changed = !same;
+        }
+    }
+
+    /// Keeps the cell being typed in in a row of the table: a file's rows
+    /// change with its materials and what the loader makes of it.
+    fn find_active(&mut self) {
+        let Some(active) = &self.active else {
+            return;
+        };
+        let has = |row: &Row| {
+            let column = self.table.column(&active.place.column);
+            column.is_some_and(|column| {
+                matches!(&row.cells[column], Cell::Number(value)
+                    if value.field.as_ref() == Some(&active.field))
+            })
+        };
+        let place = &active.place.row;
+        let row = (self.table.row(place).filter(|row| has(row))).or_else(|| {
+            (self.table.rows.iter()).find(|row| row.key.file == place.file && has(row))
+        });
+        let row = row.map(|row| row.key.clone());
+        let typed = active.text.trim() != active.began;
+        match (row, &mut self.active) {
+            (Some(row), Some(active)) => {
+                active.lost = false;
+                if active.place.row != row {
+                    active.place.row = row;
+                    active.focus = true;
+                }
+            }
+            (None, Some(active)) if typed => active.lost = true,
+            _ => self.active = None,
         }
     }
 
@@ -242,6 +307,7 @@ impl Balance {
             focus: true,
             error: None,
             changed: false,
+            lost: false,
         };
         active.expected = self.now_at(&active).flatten().cloned();
         self.active = Some(active);
@@ -253,13 +319,22 @@ impl Balance {
     /// whether that's dealt with: not when it isn't a number that fits, or
     /// its file has changed since, when it stays to be put right.
     pub fn commit(&mut self, editor: &mut Editor) -> bool {
-        let Some(active) = &mut self.active else {
-            return true;
-        };
-        if active.text.trim() == active.began {
+        if !self.typing() {
             self.active = None;
             return true;
         }
+        if let Some(active) = self.active.as_ref().filter(|active| active.lost) {
+            editor.status = Some(format!("{} isn't in the table as it was", active.label));
+            return false;
+        }
+        self.take(editor)
+    }
+
+    /// Puts what's typed in the file.
+    fn take(&mut self, editor: &mut Editor) -> bool {
+        let Some(active) = &mut self.active else {
+            return true;
+        };
         let new = match active.field.read(&active.text) {
             Ok(new) => new,
             Err(error) => {
@@ -270,7 +345,7 @@ impl Balance {
         };
         let said = new.as_ref().map_or("left out".into(), write::inline);
         // Left out already.
-        if new.is_none() && active.began.is_empty() {
+        if new.is_none() && active.expected.is_none() {
             self.active = None;
             return true;
         }
@@ -287,6 +362,8 @@ impl Balance {
                 if before != after {
                     self.undo.push(Edited {
                         place: active.place.clone(),
+                        label: active.label.clone(),
+                        field: active.field.clone(),
                         before,
                         after,
                     });
@@ -317,7 +394,7 @@ impl Balance {
                 active.expected = now;
                 active.changed = false;
             }
-            self.commit(editor);
+            self.take(editor);
         } else {
             self.active = None;
         }
@@ -328,40 +405,50 @@ impl Balance {
         (self.active.as_ref()).is_some_and(|active| active.text.trim() != active.began)
     }
 
-    /// Undoes the last change made here, whichever file it was to. One
-    /// whose file has changed since, on its page or on disk, isn't undone
-    /// from here: that would take back more than the cell.
+    /// Undoes the last change made here, whichever file it was to: only the
+    /// cell, if its file has changed since. Returns whether it did.
     pub fn undo(&mut self, editor: &mut Editor) -> bool {
-        self.active = None;
-        while let Some(edited) = self.undo.pop() {
-            if editor.step_back(&edited.place.row.file, &edited.after, &edited.before) {
-                editor.status = Some(format!("Undid a change to {}", edited.place.row.file));
-                self.goto(edited.place.clone());
-                self.redo.push(edited);
-                return true;
-            }
-        }
-        editor.status = Some("Nothing to undo here. A file's own page has its history.".into());
-        false
+        self.step(editor, true)
     }
 
     pub fn redo(&mut self, editor: &mut Editor) -> bool {
-        self.active = None;
-        while let Some(edited) = self.redo.pop() {
-            if editor.step_forward(&edited.place.row.file, &edited.before, &edited.after) {
-                editor.status = Some(format!("Redid a change to {}", edited.place.row.file));
-                self.goto(edited.place.clone());
-                self.undo.push(edited);
-                return true;
-            }
+        self.step(editor, false)
+    }
+
+    fn step(&mut self, editor: &mut Editor, back: bool) -> bool {
+        if self.typing() {
+            editor.status = Some("Press Enter or Escape in the cell you're typing in first".into());
+            return false;
         }
-        editor.status = Some("Nothing to redo here".into());
-        false
+        self.active = None;
+        let from = if back { &mut self.undo } else { &mut self.redo };
+        let Some(edited) = from.pop() else {
+            editor.status = Some(if back {
+                "Nothing to undo here. A file's own page has its history.".into()
+            } else {
+                "Nothing to redo here".into()
+            });
+            return false;
+        };
+        let did = if back { "undone" } else { "redone" };
+        self.goto(edited.place.clone());
+        if !edited.step(editor, back) {
+            editor.status = Some(format!(
+                "{} changed since, so that isn't {did}",
+                edited.label
+            ));
+            return false;
+        }
+        editor.status = Some(format!("{}: {did}", edited.label));
+        let to = if back { &mut self.redo } else { &mut self.undo };
+        to.push(edited);
+        true
     }
 
     /// Whether there may be changes made here to undo and redo.
     pub fn can_undo_redo(&self) -> (bool, bool) {
-        (!self.undo.is_empty(), !self.redo.is_empty())
+        let free = !self.typing();
+        (free && !self.undo.is_empty(), free && !self.redo.is_empty())
     }
 
     /// Shows a cell, wherever it is, and points it out.

@@ -320,6 +320,45 @@ impl Table {
     }
 }
 
+/// A field's path: written out (`tool.damage`), or its steps where one is a
+/// name from a file, which may be a number or have slashes in it.
+trait Path {
+    fn steps(&self) -> Vec<Step>;
+}
+
+impl Path for str {
+    fn steps(&self) -> Vec<Step> {
+        parse_path(self)
+    }
+}
+
+impl Path for String {
+    fn steps(&self) -> Vec<Step> {
+        parse_path(self)
+    }
+}
+
+impl Path for [Step] {
+    fn steps(&self) -> Vec<Step> {
+        self.to_vec()
+    }
+}
+
+/// The steps to `key` of the map at `map`, and on to `rest` in it.
+fn under(map: &str, key: &str, rest: &str) -> Vec<Step> {
+    [
+        parse_path(map),
+        vec![Step::Key(key.into())],
+        parse_path(rest),
+    ]
+    .concat()
+}
+
+/// A path as text, as columns are named.
+fn id_of_path(path: &[Step]) -> String {
+    path_text(path).trim_start_matches('.').to_string()
+}
+
 /// What the table's made from.
 pub struct Facts<'a> {
     pub sources: &'a Sources,
@@ -359,11 +398,10 @@ impl Known {
     }
 
     /// The range of what `values` says of each named state.
-    fn over(values: impl Iterator<Item = (String, f32)>) -> Known {
+    fn over(values: impl Iterator<Item = (String, f64)>) -> Known {
         let mut range: Option<(f64, f64)> = None;
         let mut named: Vec<String> = Vec::new();
         for (name, value) in values {
-            let value = f64::from(value);
             range = Some(range.map_or((value, value), |(low, high)| {
                 (low.min(value), high.max(value))
             }));
@@ -397,20 +435,21 @@ struct Subject<'a> {
     saved: Option<&'a Option<Json>>,
     schema: Node<'a>,
     patched: bool,
-    current: bool,
+    /// Whether the loader has read it as it is now, and could make it.
+    made: bool,
 }
 
 const NOT_LOADED: &str = "The loader hasn't made it: see Problems";
 
 impl<'a> Subject<'a> {
-    fn at(&self, path: &str) -> Option<&'a Json> {
-        self.value.at(&parse_path(path))
+    fn at(&self, path: &(impl Path + ?Sized)) -> Option<&'a Json> {
+        self.value.at(&path.steps())
     }
 
     /// The number at `path`: what the file says, with what the game uses
     /// (`known`) for one it leaves out or works out.
-    fn cell(&self, path: &str, known: Known) -> Cell {
-        let steps = parse_path(path);
+    fn cell(&self, path: &(impl Path + ?Sized), known: Known) -> Cell {
+        let steps = path.steps();
         let found = find_field(self.schema, &steps);
         let field = found.and_then(|(node, required)| {
             let (integer, min, max) = numeric(node)?;
@@ -435,7 +474,7 @@ impl<'a> Subject<'a> {
                 let number = number.as_f64();
                 cell.shown = Shown::Written(number, write::inline(value));
                 if self.patched
-                    && self.current
+                    && self.made
                     && let Some((low, high)) = known.range
                     && (low - number).abs().max((high - number).abs())
                         > 1e-6 * number.abs().max(1.0)
@@ -463,17 +502,14 @@ impl<'a> Subject<'a> {
                         cell.field = None;
                         cell.note = format!(
                             "`{}` is written in its short form. Give it settings in its page to change this.",
-                            path_text(parent).trim_start_matches('.')
+                            id_of_path(parent)
                         );
                     }
                     (_, None) => {
-                        return Cell::Blank(format!(
-                            "It has no `{}`",
-                            path_text(parent).trim_start_matches('.')
-                        ));
+                        return Cell::Blank(format!("It has no `{}`", id_of_path(parent)));
                     }
                 }
-                if known.range.is_some() || !self.current {
+                if known.range.is_some() || !self.made {
                     cell.shown = Shown::Default(known.range);
                 }
                 if cell.note.is_empty() {
@@ -488,9 +524,9 @@ impl<'a> Subject<'a> {
     /// One of a map's numbers, which the map can be made for: a material's
     /// stat.
     fn stat(&self, map: &str, name: &str, known: Known) -> Cell {
-        let steps = [parse_path(map), vec![Step::Key(name.into())]].concat();
-        if self.value.at(&parse_path(map)).is_some() {
-            return self.cell(&format!("{map}.{name}"), known);
+        let steps = under(map, name, "");
+        if self.at(map).is_some() {
+            return self.cell(&steps[..], known);
         }
         let shown = match known.range {
             Some(range) => Shown::Default(Some(range)),
@@ -642,7 +678,12 @@ impl<'a> Mixed<'a> {
         } else {
             format!("{} × ", tidy(self.base))
         };
-        let from = most.and_then(|(_, id)| {
+        // With no material that has it, there's no column of it to go to.
+        let set = content
+            .materials
+            .values()
+            .any(|m| m.stat(self.stat).is_some());
+        let from = most.filter(|_| set).and_then(|(_, id)| {
             let kind = RefKind::Def(DefKind::Materials);
             let file = refs.defs.get(&(kind, id.to_string()))?;
             Some(Place {
@@ -750,10 +791,17 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Adds a column of the field at `id` in files of `kind`, whose help is
+    /// Adds a column of the field at `path` in files of `kind`, whose help is
     /// the format's own.
-    fn field(&mut self, kind: DefKind, id: &str, title: &str, unit: &'static str) {
-        let help = find_field(Node::root(self.schemas[&kind].as_value()), &parse_path(id))
+    fn field(
+        &mut self,
+        kind: DefKind,
+        path: &(impl Path + ?Sized),
+        title: &str,
+        unit: &'static str,
+    ) {
+        let path = path.steps();
+        let help = find_field(Node::root(self.schemas[&kind].as_value()), &path)
             .and_then(|(node, _)| node.description())
             .unwrap_or_default()
             .split_whitespace()
@@ -761,7 +809,7 @@ impl<'a> Builder<'a> {
             .join(" ");
         self.columns.push((
             Column {
-                id: id.into(),
+                id: id_of_path(&path),
                 title: title.into(),
                 unit,
                 help,
@@ -801,13 +849,21 @@ impl<'a> Builder<'a> {
             .sources
             .of(kind)
             .filter_map(|(file, source)| {
+                let id = self.id_of(file);
+                let made = self.facts.content.is_some_and(|content| match kind {
+                    DefKind::Materials => content.materials.contains_key(&id),
+                    DefKind::Items => content.item(&id).is_some(),
+                    DefKind::Blocks => content.block(&id).is_some(),
+                    DefKind::Players => content.players.contains_key(&id),
+                    _ => (content.recipes.iter()).any(|recipe| recipe.template() == id),
+                });
                 Some(Subject {
                     file,
                     value: source.value.as_ref().ok()?,
                     saved: source.unsaved_over.as_ref(),
                     schema: Node::root(self.schemas[&kind].as_value()),
                     patched: !patches(self.facts.refs, file).is_empty(),
-                    current: self.facts.current,
+                    made: made && self.facts.current,
                 })
             })
             .collect()

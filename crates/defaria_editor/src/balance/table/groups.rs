@@ -3,8 +3,8 @@
 
 use defaria_core::{
     content::{
-        BlockState, ItemState, RecipeInput, RecipeOutput, Solver, TOOL_COOLING, TOOL_DAMAGE,
-        TOOL_DURABILITY, TOOL_HEATING, TOOL_LEVEL,
+        BlockState, FULL_FLUID, ItemState, Machine, RecipeInput, RecipeOutput, Solver, State,
+        TOOL_COOLING, TOOL_DAMAGE, TOOL_DURABILITY, TOOL_HEATING, TOOL_LEVEL,
     },
     durability::WEAR_PER_USE,
     network::TICKS_PER_SECOND,
@@ -336,14 +336,6 @@ fn words(value: Option<&Json>) -> String {
 pub fn machines(facts: &Facts) -> Table {
     const KIND: DefKind = DefKind::Blocks;
     let mut table = Builder::new(facts, &[KIND]);
-    const ENERGY: [(&str, &str, &str); 6] = [
-        ("machine.energy.capacity", "Energy stored", "J"),
-        ("machine.energy.max_in", "Most taken in", "W"),
-        ("machine.energy.max_out", "Most given out", "W"),
-        ("machine.energy.use", "Used while working", "W"),
-        ("machine.energy.generate", "Makes", "W"),
-        ("machine.energy.max_generate", "Script may make", "W"),
-    ];
     table.worked("=runs", "Runs", "", "The tags of the recipes it runs");
     table.field(KIND, "machine.recipes.speed", "Recipe speed", "×");
     table.field(KIND, "machine.recipes.energy", "Recipe energy", "×");
@@ -353,7 +345,14 @@ pub fn machines(facts: &Facts) -> Table {
         "W",
         "The most any recipe it runs draws, at its speed and energy. More than it takes in, and it slows down.",
     );
-    for (path, title, unit) in ENERGY {
+    for (path, title, unit) in [
+        ("machine.energy.capacity", "Energy stored", "J"),
+        ("machine.energy.max_in", "Most taken in", "W"),
+        ("machine.energy.max_out", "Most given out", "W"),
+        ("machine.energy.use", "Used while working", "W"),
+        ("machine.energy.generate", "Makes", "W"),
+        ("machine.energy.max_generate", "Script may make", "W"),
+    ] {
         table.field(KIND, path, title, unit);
     }
     table.field(KIND, "machine.burns.power", "Burns fuel for", "W");
@@ -365,7 +364,7 @@ pub fn machines(facts: &Facts) -> Table {
         let title = format!("Tank: {}", title_case(tank).to_lowercase());
         table.field(
             KIND,
-            &format!("machine.tanks.{tank}.capacity"),
+            &under("machine.tanks", tank, "capacity")[..],
             &title,
             "blocks",
         );
@@ -378,7 +377,7 @@ pub fn machines(facts: &Facts) -> Table {
             ("size", format!("{name} slot size"), "items"),
             ("max_weight", format!("{name} weight limit"), ""),
         ] {
-            table.field(KIND, &format!("machine.slots.{group}.{part}"), &title, unit);
+            table.field(KIND, &under("machine.slots", group, part)[..], &title, unit);
         }
     }
     let mut rows = Vec::new();
@@ -395,74 +394,88 @@ pub fn machines(facts: &Facts) -> Table {
             Cell::Text(words(runs.and_then(|runs| runs.get("tags")).or(runs))),
         );
         let recipes = made.and_then(|machine| machine.recipes.as_ref());
-        let energy = made.and_then(|machine| machine.energy);
-        // What each state's numbers are, for ones worked out from materials.
-        let mut add = |path: &str, value: Option<f64>| {
-            let mut known = Known::maybe(value);
-            if let (Some(mixed), Some((content, state))) = (
-                Mixed::read(subject.at(path), path.rsplit('.').next().unwrap()),
-                state,
-            ) {
+        let id = table.id_of(subject.file);
+        let states = states_of(facts, &id);
+        let mut add = |path: &[Step], value: &dyn Fn(&Machine) -> Option<f64>| {
+            let mut known = Known::over(
+                (states.iter())
+                    .filter_map(|s| Some((s.name.clone(), value(s.machine.as_deref()?)?))),
+            );
+            // What it averages is said of the state it's placed in, unless
+            // they differ, when each is.
+            if known.note.is_empty()
+                && let (Some(Step::Key(own)), Some((content, state))) = (path.last(), state)
+                && let Some(mixed) = Mixed::read(subject.at(path), own)
+            {
                 let values = &content.state(state).values;
                 (known.note, known.from) = mixed.explain(values, content, facts.refs);
             }
-            cells.insert(path.into(), subject.cell(path, known));
+            cells.insert(id_of_path(path), subject.cell(path, known));
         };
-        add("machine.recipes.speed", recipes.map(|r| r.speed.into()));
-        add("machine.recipes.energy", recipes.map(|r| r.energy.into()));
-        for (path, value) in ENERGY.iter().map(|(path, ..)| *path).zip([
-            energy.map(|e| e.capacity),
-            energy.map(|e| e.max_in),
-            energy.map(|e| e.max_out),
-            energy.map(|e| e.uses),
-            energy.map(|e| e.generate),
-            energy.map(|e| e.max_generate),
-        ]) {
-            add(path, value.map(|value| value as f64));
+        type Read = fn(&Machine) -> Option<f64>;
+        let numbers: [(&str, Read); 12] = [
+            ("machine.recipes.speed", |m| {
+                Some(m.recipes.as_ref()?.speed.into())
+            }),
+            ("machine.recipes.energy", |m| {
+                Some(m.recipes.as_ref()?.energy.into())
+            }),
+            ("machine.energy.capacity", |m| {
+                Some(m.energy?.capacity as f64)
+            }),
+            ("machine.energy.max_in", |m| Some(m.energy?.max_in as f64)),
+            ("machine.energy.max_out", |m| Some(m.energy?.max_out as f64)),
+            ("machine.energy.use", |m| Some(m.energy?.uses as f64)),
+            ("machine.energy.generate", |m| {
+                Some(m.energy?.generate as f64)
+            }),
+            ("machine.energy.max_generate", |m| {
+                Some(m.energy?.max_generate as f64)
+            }),
+            ("machine.burns.power", |m| {
+                Some(m.burns.as_ref()?.power as f64)
+            }),
+            ("machine.pump.rate", |m| {
+                Some(m.pump.as_ref()?.mover.rate.into())
+            }),
+            ("machine.pump.reach", |m| {
+                Some(m.pump.as_ref()?.reach.into())
+            }),
+            ("machine.outlet.rate", |m| {
+                Some(m.outlet.as_ref()?.rate.into())
+            }),
+        ];
+        for (path, value) in numbers {
+            add(&parse_path(path), &value);
         }
-        let burns = made.and_then(|machine| machine.burns.as_ref());
-        add("machine.burns.power", burns.map(|b| b.power as f64));
-        let pump = made.and_then(|machine| machine.pump.as_ref());
-        add("machine.pump.rate", pump.map(|p| p.mover.rate.into()));
-        add("machine.pump.reach", pump.map(|p| p.reach.into()));
-        let outlet = made.and_then(|machine| machine.outlet.as_ref());
-        add("machine.outlet.rate", outlet.map(|o| o.rate.into()));
         for tank in &tanks {
-            let made = made.and_then(|m| Some(&m.tanks[m.tank(tank)?]));
-            let blocks =
-                made.map(|t| t.capacity as f64 / f64::from(defaria_core::content::FULL_FLUID));
-            add(&format!("machine.tanks.{tank}.capacity"), blocks);
+            add(&under("machine.tanks", tank, "capacity"), &|m| {
+                Some(m.tanks[m.tank(tank)?].capacity as f64 / f64::from(FULL_FLUID))
+            });
         }
         for group in &groups {
-            let path = format!("machine.slots.{group}");
-            let Some(written) = subject.at(&path) else {
+            let path = |part: &str| under("machine.slots", group, part);
+            let Some(written) = subject.at(&path("")[..]) else {
                 continue;
             };
             let made = made.and_then(|m| Some(&m.slots[m.slot_group(group)?]));
+            let by_weight = written.get("max_weight").is_some();
             // `input: 1` is the count alone.
-            let count = if matches!(written, Json::Number(_)) {
-                subject.cell(&path, Known::maybe(made.map(|g| g.count)))
-            } else if written.get("max_weight").is_some() {
+            let count = if by_weight {
                 Cell::Blank("As many slots as its weight limit needs".into())
             } else {
-                subject.cell(
-                    &format!("{path}.count"),
-                    Known::maybe(made.map(|g| g.count)),
-                )
+                let alone = matches!(written, Json::Number(_));
+                let at = path(if alone { "" } else { "count" });
+                subject.cell(&at[..], Known::maybe(made.map(|g| g.count)))
             };
-            cells.insert(format!("{path}.count"), count);
-            if written.get("max_weight").is_some() {
-                let limit = Known::maybe(made.and_then(|g| g.max_weight));
-                cells.insert(
-                    format!("{path}.max_weight"),
-                    subject.cell(&format!("{path}.max_weight"), limit),
-                );
+            cells.insert(id_of_path(&path("count")), count);
+            let (part, known) = if by_weight {
+                ("max_weight", Known::maybe(made.and_then(|g| g.max_weight)))
             } else {
-                cells.insert(
-                    format!("{path}.size"),
-                    subject.cell(&format!("{path}.size"), Known::maybe(made.map(|g| g.size))),
-                );
-            }
+                ("size", Known::maybe(made.map(|g| g.size)))
+            };
+            let at = path(part);
+            cells.insert(id_of_path(&at), subject.cell(&at[..], known));
         }
         if let (Some((content, _)), Some(machine), Some(runs)) = (state, made, recipes) {
             let draw = content
@@ -492,6 +505,17 @@ pub fn machines(facts: &Facts) -> Table {
 fn usual_state<'a>(facts: &Facts<'a>, id: &str) -> Option<(&'a Content, BlockState)> {
     let content = facts.content?;
     Some((content, content.block(id)?.default_state()))
+}
+
+/// Every state of a block, if the loader made it.
+fn states_of<'a>(facts: &Facts<'a>, id: &str) -> &'a [State] {
+    let Some((content, block)) =
+        (facts.content).and_then(|content| Some((content, content.block(id)?)))
+    else {
+        return &[];
+    };
+    let first = usize::from(block.first_state);
+    &content.states[first..first + usize::from(block.state_count)]
 }
 
 /// A block's one row, named as the game names it unless that goes by its
@@ -630,7 +654,7 @@ pub fn items(facts: &Facts) -> Table {
     let mut stats: BTreeSet<String> = keys(facts.sources.of(ITEM), "stats").into_iter().collect();
     stats.extend(keys(facts.sources.of(DefKind::Blocks), "stats"));
     for stat in &stats {
-        table.field(ITEM, &format!("stats.{stat}"), &title_case(stat), "");
+        table.field(ITEM, &under("stats", stat, "")[..], &title_case(stat), "");
     }
     let feeds = keys(facts.sources.of(ITEM), "food.feeds");
     for stat in &feeds {
@@ -669,7 +693,7 @@ pub fn items(facts: &Facts) -> Table {
             }
         };
         let over = |value: &dyn Fn(&defaria_core::content::ItemStateInfo) -> Option<f32>| {
-            Known::over((states.iter()).filter_map(|s| Some((s.name.clone(), value(s)?))))
+            Known::over((states.iter()).filter_map(|s| Some((s.name.clone(), value(s)?.into()))))
         };
         for (path, known) in [
             ("weight", over(&|s| Some(s.weight))),
@@ -694,7 +718,7 @@ pub fn items(facts: &Facts) -> Table {
         }
         for stat in &stats {
             let known = over(&|s| s.stats.get(stat).copied());
-            let known = if subject.at(&format!("stats.{stat}")).is_some() {
+            let known = if subject.at(&under("stats", stat, "")[..]).is_some() {
                 known
             } else {
                 placed(known)
@@ -702,7 +726,7 @@ pub fn items(facts: &Facts) -> Table {
             cells.insert(format!("stats.{stat}"), stat_cell(&subject, stat, known));
         }
         for stat in &feeds {
-            let mut cell = subject.cell(&format!("food.feeds.{stat}"), Known::default());
+            let mut cell = subject.cell(&under("food.feeds", stat, "")[..], Known::default());
             if let Cell::Number(value) = &mut cell
                 && value.shown == Shown::Default(None)
             {
@@ -721,7 +745,7 @@ pub fn items(facts: &Facts) -> Table {
             ),
             (
                 "fluid_container.capacity",
-                capacity.map(|c| c as f64 / f64::from(defaria_core::content::FULL_FLUID)),
+                capacity.map(|c| c as f64 / f64::from(FULL_FLUID)),
             ),
         ] {
             cells.insert(path.into(), subject.cell(path, Known::maybe(value)));
@@ -786,13 +810,9 @@ fn block_numbers<'a>(
 ) -> (Option<(&'a Content, BlockState)>, Cells) {
     let id = table.id_of(subject.file);
     let state = usual_state(facts, &id);
-    let states: &[_] = state.map_or(&[], |(content, _)| {
-        let block = content.block(&id).expect("it has a state");
-        let first = usize::from(block.first_state);
-        &content.states[first..first + usize::from(block.state_count)]
-    });
-    let over = |value: &dyn Fn(&defaria_core::content::State) -> Option<f32>| {
-        Known::over((states.iter()).filter_map(|s| Some((s.name.clone(), value(s)?))))
+    let states = states_of(facts, &id);
+    let over = |value: &dyn Fn(&State) -> Option<f32>| {
+        Known::over((states.iter()).filter_map(|s| Some((s.name.clone(), value(s)?.into()))))
     };
     let mut cells = Cells::new();
     for (path, known) in [
@@ -828,7 +848,7 @@ pub fn blocks(facts: &Facts) -> Table {
     table.field(KIND, "tool.level", "Tool level", "");
     let stats: BTreeSet<String> = keys(facts.sources.of(KIND), "stats").into_iter().collect();
     for stat in &stats {
-        table.field(KIND, &format!("stats.{stat}"), &title_case(stat), "");
+        table.field(KIND, &under("stats", stat, "")[..], &title_case(stat), "");
     }
     table.field(KIND, "fall_damage", "Fall damage", "×");
     table.field(KIND, "contact.damage", "Contact damage", "health/s");
@@ -849,17 +869,14 @@ pub fn blocks(facts: &Facts) -> Table {
         let (state, mut cells) = block_numbers(facts, &table, &subject, &stats);
         cells.insert("=category".into(), Cell::Text(category_of(facts, &subject)));
         let made = state.map(|(content, state)| (content.block_of(state), content.state(state)));
-        if let Some((_, state)) = made {
-            let needs = match &state.tool {
-                Some(tool) if tool.level > 0.0 => {
-                    format!("{} {}", tool.kind, tidy(tool.level.into()))
-                }
-                Some(tool) => tool.kind.clone(),
-                None => "nothing".into(),
-            };
-            cells.insert("=tool".into(), Cell::Text(needs));
+        if made.is_some() {
+            let id = table.id_of(subject.file);
+            cells.insert(
+                "=tool".into(),
+                Cell::Text(mined_with(states_of(facts, &id))),
+            );
         }
-        let full = f64::from(defaria_core::content::FULL_FLUID);
+        let full = f64::from(FULL_FLUID);
         let fluid = made.and_then(|(_, state)| state.fluid.as_ref());
         for (path, value) in [
             (
@@ -891,6 +908,30 @@ pub fn blocks(facts: &Facts) -> Table {
         rows.push(block_row(&subject, state, cells));
     }
     table.finish(rows, &[KIND])
+}
+
+/// The tools a block's states need, with the levels they do: `pickaxe 0 – 2`.
+fn mined_with(states: &[State]) -> String {
+    let mut needs: BTreeMap<&str, (f32, f32)> = BTreeMap::new();
+    for state in states {
+        let (kind, level) = match &state.tool {
+            Some(tool) => (tool.kind.as_str(), tool.level),
+            None => ("nothing", 0.0),
+        };
+        let (low, high) = needs.entry(kind).or_insert((level, level));
+        *low = low.min(level);
+        *high = high.max(level);
+    }
+    (needs.into_iter())
+        .map(
+            |(kind, (low, high))| match (tidy(low.into()), tidy(high.into())) {
+                (_, high) if high == "0" => kind.to_string(),
+                (low, high) if low == high => format!("{kind} {high}"),
+                (low, high) => format!("{kind} {low} – {high}"),
+            },
+        )
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub fn recipes(facts: &Facts) -> Table {

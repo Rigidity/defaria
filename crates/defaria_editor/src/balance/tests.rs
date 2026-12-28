@@ -74,9 +74,14 @@ impl Bench {
 
     /// Has the loader read the files as they are now.
     fn check(&mut self) {
+        assert_eq!(self.check_for_errors(), Vec::<String>::new());
+    }
+
+    fn check_for_errors(&mut self) -> Vec<String> {
         let content = check::load(&self.editor.project, &self.editor.unsaved());
-        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        let errors = content.errors.clone();
         self.content = Some((self.editor.generation, content));
+        errors
     }
 
     fn refresh(&mut self) {
@@ -175,6 +180,9 @@ fn every_group_of_the_shipped_mods_has_rows_that_agree_with_their_files() {
             content: None,
         };
         bench.check();
+        bench.show(Group::Materials);
+        let materials = std::mem::take(&mut bench.balance.table);
+        bench.balance.made_of = None;
         for group in Group::ALL {
             bench.show(group);
             let table = &bench.balance.table;
@@ -206,10 +214,16 @@ fn every_group_of_the_shipped_mods_has_rows_that_agree_with_their_files() {
                         };
                         assert_eq!(written.as_f64(), *number);
                     }
-                    // What's worked out, or out of a loaded file, is what
-                    // it says where it's jumped to.
+                    // There's a number where it goes when it's clicked.
                     if let Some(from) = &value.from {
-                        assert!(bench.editor.project.contains(&from.row.file));
+                        assert_eq!(from.group, Group::Materials);
+                        let source = materials.cell(&from.row, &from.column);
+                        assert!(
+                            matches!(source, Some(Cell::Number(value)) if value.field.is_some()),
+                            "{} {}: {from:?}",
+                            row.key.file,
+                            column.id
+                        );
                     }
                 }
             }
@@ -495,6 +509,17 @@ fn a_cell_being_typed_in_isnt_taken_over_a_number_that_changed() {
     assert!(bench.balance.active.is_none());
     assert_eq!(bench.text(&gold, "hardness"), "4");
 
+    // Mine can be what the number was when typing began.
+    bench.editor.save_all().unwrap();
+    bench.begin(&gold, "hardness", "5");
+    bench.outside(&gold, "hardness: 4", "hardness: 7");
+    assert!(!bench.balance.commit(&mut bench.editor));
+    bench.refresh();
+    bench.balance.active.as_mut().unwrap().text = "4".into();
+    bench.balance.settle(true, &mut bench.editor);
+    bench.refresh();
+    assert_eq!(bench.text(&gold, "hardness"), "4");
+
     // Nothing typed yet: it goes on from what's there now.
     bench.editor.save_all().unwrap();
     assert!(bench.balance.begin(&place));
@@ -511,6 +536,41 @@ fn a_cell_being_typed_in_isnt_taken_over_a_number_that_changed() {
     bench.refresh();
     assert!(bench.balance.typing());
     assert!(!bench.path(&gold).exists());
+}
+
+/// A file's rows come and go with what's in it. What's typed goes with its
+/// number, and never into a file unseen.
+#[test]
+fn a_cell_being_typed_in_whose_row_goes_moves_or_waits() {
+    let mut bench = Bench::fixture("lost");
+    bench.show(Group::Tools);
+    let axe = state("fixture/items/axe.json5", "head=fixture:iron");
+    bench.begin(&axe, "tool.interval", "0.9");
+    // Alike in every material, it's one row.
+    for (from, to) in [
+        (
+            "damage: { materials: { head: 1 }, default: 0.35 }",
+            "damage: 1",
+        ),
+        ("level: { materials: { head: 1 }, default: 0 }", "level: 1"),
+    ] {
+        bench.outside(&axe, from, to);
+    }
+    bench.editor.rescan();
+    bench.check();
+    bench.refresh();
+    let active = bench.balance.active.as_ref().unwrap();
+    assert_eq!(active.place.row, row("fixture/items/axe.json5"));
+    assert_eq!((active.text.as_str(), active.lost), ("0.9", false));
+    // Not a tool any more.
+    bench.outside(&axe, "tool: {", "tags: [], description: \"\", tool_was: {");
+    bench.editor.rescan();
+    bench.refresh();
+    assert!(bench.balance.active.as_ref().unwrap().lost);
+    assert!(!bench.balance.commit(&mut bench.editor));
+    assert!(!bench.editor.any_dirty());
+    bench.balance.settle(false, &mut bench.editor);
+    assert!(bench.balance.commit(&mut bench.editor));
 }
 
 /// A list's entries have no names, so one that moved isn't taken for the
@@ -567,7 +627,8 @@ fn undo_takes_back_changes_made_here_and_only_those() {
     bench.refresh();
     assert_eq!(bench.text(&gold, "hardness"), "2");
     assert_eq!(bench.text(&tin, "weight"), "3");
-    // Gold is changed on its own page since, which isn't undone from here.
+    // Gold is changed on its own page since, which isn't undone from here:
+    // only its hardness is.
     bench.editor.open(&gold.file).unwrap();
     (bench.editor)
         .set(
@@ -576,10 +637,57 @@ fn undo_takes_back_changes_made_here_and_only_those() {
         )
         .unwrap();
     assert!(bench.balance.undo(&mut bench.editor), "tin's");
-    assert!(!bench.balance.undo(&mut bench.editor));
+    assert!(bench.balance.undo(&mut bench.editor), "gold's");
+    bench.refresh();
+    assert_eq!(bench.text(&gold, "hardness"), "1.5");
+    assert_eq!(bench.text(&gold, "weight"), "7");
+    assert!(bench.balance.redo(&mut bench.editor));
     bench.refresh();
     assert_eq!(bench.text(&gold, "hardness"), "2");
     assert_eq!(bench.text(&gold, "weight"), "7");
+}
+
+/// Agents change the same files between an edit and its undo.
+#[test]
+fn undo_never_passes_over_a_change_or_takes_back_anothers() {
+    let mut bench = Bench::demo("undo-outside");
+    bench.show(Group::Materials);
+    let (gold, tin) = (row(GOLD), row(TIN));
+    assert!(bench.set(&gold, "hardness", "2"));
+    assert!(bench.set(&tin, "hardness", "3"));
+    bench.editor.save_all().unwrap();
+    // Another number of the file: only this one goes back.
+    bench.outside(&tin, "weight: 2", "weight: 9");
+    assert!(bench.balance.undo(&mut bench.editor));
+    bench.refresh();
+    assert_eq!(bench.text(&tin, "hardness"), "1");
+    assert_eq!(bench.text(&tin, "weight"), "9");
+    assert_eq!(bench.text(&gold, "hardness"), "2");
+    assert!(bench.balance.redo(&mut bench.editor));
+    bench.editor.save_all().unwrap();
+    // This number: it's theirs now, and nothing older goes instead.
+    bench.outside(&tin, "hardness: 3", "hardness: 5");
+    assert!(!bench.balance.undo(&mut bench.editor));
+    assert!(
+        bench
+            .editor
+            .status
+            .as_ref()
+            .unwrap()
+            .contains("changed since")
+    );
+    bench.refresh();
+    assert_eq!(bench.text(&tin, "hardness"), "5");
+    assert_eq!(bench.text(&gold, "hardness"), "2");
+    assert!(bench.balance.undo(&mut bench.editor), "asked again, gold's");
+    bench.refresh();
+    assert_eq!(bench.text(&gold, "hardness"), "1.5");
+    // Not while something's typed that would be lost.
+    bench.balance.redo(&mut bench.editor);
+    bench.begin(&tin, "weight", "1,5");
+    assert_eq!(bench.balance.can_undo_redo(), (false, false));
+    assert!(!bench.balance.undo(&mut bench.editor));
+    assert!(bench.balance.typing());
 }
 
 #[test]
@@ -704,6 +812,51 @@ fn a_patched_number_says_what_the_game_uses() {
     assert_eq!(bench.balance.table.row(&tin).unwrap().patches.len(), 1);
 }
 
+/// A name that's a number is still a name, not a place in a list.
+#[test]
+fn a_stat_named_by_a_number_has_a_column() {
+    let mut bench = Bench::demo("names");
+    let gold = row(GOLD);
+    bench.outside(&gold, "tool_damage: 0", "\"7\": 4");
+    bench.editor.rescan();
+    bench.show(Group::Materials);
+    assert_eq!(bench.text(&gold, "stats.7"), "4");
+    assert!(bench.set(&gold, "stats.7", "5"));
+    assert!(bench.set(&row(TIN), "stats.7", "6"));
+    bench.editor.save_all().unwrap();
+    assert!(bench.on_disk(&gold).contains("\"7\": 5"));
+    bench.check();
+    bench.refresh();
+    let (_, content) = bench.content.as_ref().unwrap();
+    let tin = content.materials.get("demo:tin").unwrap();
+    assert_eq!(tin.stats.get("7"), Some(&6.0));
+}
+
+/// A default the loader hasn't said isn't one the file doesn't have.
+#[test]
+fn a_file_the_loader_refuses_keeps_its_defaults_apart_from_whats_not_set() {
+    let mut bench = Bench::fixture("refused");
+    let stone = row("fixture/blocks/stone.json5");
+    bench.show(Group::Blocks);
+    assert_eq!(bench.text(&stone, "light_filter"), "0");
+    // The hardest ore in it needs level 2, and plain stone none.
+    assert_eq!(bench.text(&stone, "=tool"), "pickaxe 0 – 2");
+    let text = bench.on_disk(&stone);
+    let end = text.rfind('}').unwrap();
+    fs::write(
+        bench.path(&stone),
+        format!("{}  light: \"bright\",\n}}\n", &text[..end]),
+    )
+    .unwrap();
+    bench.editor.rescan();
+    assert!(!bench.check_for_errors().is_empty());
+    bench.refresh();
+    assert_eq!(
+        bench.value(&stone, "light_filter").shown,
+        Shown::Default(None)
+    );
+}
+
 #[test]
 fn numbers_worked_out_have_no_more_figures_than_they_should() {
     for (value, text) in [
@@ -813,4 +966,63 @@ fn typing_moves_between_cells_and_nothing_typed_is_lost() {
     frame(&ctx, editor, &mut state, &[]);
     assert_eq!(state.view, View::Files);
     assert_eq!(editor.dirty_files(), std::slice::from_ref(&tin.file));
+}
+
+fn click(ctx: &egui::Context, editor: &mut Editor, state: &mut EditorUi, at: egui::Pos2) {
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(ctx, editor, state, &[egui::Event::PointerMoved(at)]);
+    frame(ctx, editor, state, &[button(true)]);
+    frame(ctx, editor, state, &[button(false)]);
+    frame(ctx, editor, state, &[]);
+}
+
+/// Clicking another cell takes what's typed and goes there, whichever is
+/// drawn first, but not away from what can't be taken.
+#[test]
+fn clicking_another_cell_takes_whats_typed() {
+    let mut bench = Bench::demo("clicking");
+    let ctx = egui::Context::default();
+    let mut state = EditorUi::default();
+    state.view = View::Balance;
+    let editor = &mut bench.editor;
+    for _ in 0..3 {
+        frame(&ctx, editor, &mut state, &[]);
+    }
+    let cells = [
+        (row(GOLD), "weight"),
+        (row(TIN), "hardness"),
+        (row(GOLD), "hardness"),
+        (row(TIN), "weight"),
+    ];
+    for (i, (key, column)) in cells.iter().enumerate() {
+        let at = state.balance.rect(key, column).unwrap().center();
+        click(&ctx, editor, &mut state, at);
+        let active = state.balance.active.as_ref().unwrap();
+        assert_eq!(
+            (&active.place.row, &active.place.column[..]),
+            (key, *column)
+        );
+        let typed = egui::Event::Text(format!("{}", 60 + i));
+        frame(&ctx, editor, &mut state, &[typed]);
+    }
+    for (i, (key, column)) in cells[..3].iter().enumerate() {
+        assert_eq!(state.balance.text(key, column), Some(format!("{}", 60 + i)));
+    }
+    state.balance.active.as_mut().unwrap().text = "1,5".into();
+    let at = state
+        .balance
+        .rect(&cells[0].0, cells[0].1)
+        .unwrap()
+        .center();
+    click(&ctx, editor, &mut state, at);
+    let active = state.balance.active.as_ref().unwrap();
+    assert_eq!(
+        (&active.place.row, active.text.as_str()),
+        (&cells[3].0, "1,5")
+    );
 }
