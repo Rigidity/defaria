@@ -889,7 +889,13 @@ lone blocks, which leave no seam.
 **What's wrong with it.** Loose stones and sticks are the same everywhere,
 placed by chance alone, and don't come back. Each looks like one model,
 always turned the same way. A tool-less player in a hole of dirt can't dig
-out of it, only jump or build.
+out of it, only jump or build. A loose stick is its item's image, stacked in
+16 slices written out by hand in its model: a box a pixel took 10% more
+vertices over a forest, and slices still fray seen edge-on.
+
+**What should replace the slices.** A model made from an image, as the hand
+and dropped items have (`hand::mesh::extruded`), once a second item lies on
+the ground as a block.
 
 **When to revisit.** When the biomes are designed, or stones run out near
 where people settle.

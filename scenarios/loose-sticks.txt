@@ -25,6 +25,15 @@ camera 65 101.5 66.6 0 -14       # low down, where its slices would show if they
 wait 2
 screenshot target/scenarios/loose-sticks/1-low.png
 wait 1
+fill 63 104 64 63 104 64 stone   # on a ledge and on glass, from under them
+fill 65 104 64 65 104 64 glass
+fill 63 105 64 63 105 64 loose_stick[wood=oak]
+fill 65 105 64 65 105 64 loose_stick[wood=spruce]
+camera 64.5 103.6 66.2 0 38
+wait 10
+screenshot target/scenarios/loose-sticks/1-from-below.png
+wait 1
+fill 63 104 64 65 105 64 air
 camera 64.5 102.6 65.8 0 -52     # at the birch one, by hand
 wait 2
 screenshot target/scenarios/loose-sticks/2-aimed-at.png

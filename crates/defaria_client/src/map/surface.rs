@@ -15,7 +15,7 @@ use defaria_core::{
 use super::tile::Top;
 
 /// The least of its square a block covers, from above, to be on the map.
-const LEAST_COVER: f32 = 0.25;
+const LEAST_COVER: f32 = 1.0 / 3.0;
 /// The least of a block a fluid fills to be on the map, so rain wetting the
 /// ground isn't.
 const LEAST_FLUID: u16 = FULL_FLUID / 4;
@@ -68,7 +68,8 @@ fn look(content: &Content, tiles: &[Vec<u8>], state: BlockState) -> Option<Look>
         cover += alpha * share;
         area += share * texels.len() as f32;
     }
-    (cover >= LEAST_COVER).then(|| Look {
+    // Faces over one another cover no more than one of them does.
+    (cover / area.max(1.0) >= LEAST_COVER).then(|| Look {
         color: LinearRgba::from_vec3(sum / cover),
         opacity: cover / area,
     })
@@ -226,6 +227,44 @@ mod tests {
         assert_eq!(tops[7][6].unwrap().height, -32 + 1);
         assert_eq!(tops[7][8].unwrap().height, -32 + 9);
         assert_eq!(tops[0][0], None, "nothing there");
+    }
+
+    /// Faces over one another cover no more than one of them: a thing made
+    /// of slices of an image is on the map only if the image covers enough.
+    #[test]
+    fn stacked_faces_cover_no_more_than_one() {
+        let slice = |y: f32| {
+            format!(
+                "{{ texture: 'all', vertices: [
+                    {{ pos: [0, {y}, 1], uv: [0, 1] }}, {{ pos: [1, {y}, 1], uv: [1, 1] }},
+                    {{ pos: [1, {y}, 0], uv: [1, 0] }}, {{ pos: [0, {y}, 0], uv: [0, 0] }},
+                ] }}"
+            )
+        };
+        let faces = [0.125, 0.25, 0.375, 0.5].map(slice).join(", ");
+        let content = defaria_core::testing::test_content(&[
+            (
+                "models/slices.json5",
+                &format!("{{ slots: {{ all: null }}, occludes: [], faces: [{faces}] }}"),
+            ),
+            (
+                "blocks/slices.json5",
+                "{ name: 'Slices', model: 'slices', render: 'cutout', textures: { all: 'fixture:moss' } }",
+            ),
+        ]);
+        let state = content.default_state("test:slices").unwrap();
+        // Tiles with their first `rows` of 16 opaque.
+        let seen = |rows: usize| {
+            let tile = [
+                [90, 90, 90, 255].repeat(16 * rows),
+                vec![0; 64 * (16 - rows)],
+            ]
+            .concat();
+            look(&content, &vec![tile; content.textures.len()], state)
+        };
+        assert_eq!(seen(4), None, "a quarter of the square");
+        let half = seen(8).expect("half the square is on the map");
+        assert!((half.opacity - 0.5).abs() < 1e-4, "{half:?}");
     }
 
     /// Ground in the highest voxel loaded may have more over it, so it
