@@ -112,8 +112,6 @@ pub struct Planet {
     pub veins: Vec<Veins>,
     /// Its biomes; none, the planet's ground and shape everywhere.
     pub biomes: Option<Biomes>,
-    /// Older versions in ascending order. Use the first that covers the save.
-    pub earlier_regions: Vec<EarlierRegions>,
     /// Its `pools` placements, in the order it lists them.
     pub pools: Vec<Pools>,
     /// Its `rocks` placements, in the order it lists them.
@@ -125,28 +123,6 @@ pub struct Planet {
     pub music: Option<Music>,
     /// Its background sounds: each looped while its `when` holds.
     pub ambience: Vec<Track>,
-}
-
-impl Planet {
-    /// Worlds from before this generator use the planet's own ground everywhere.
-    pub const BIOMES_SINCE: u32 = 3;
-
-    /// The biome and placement lists for a world that predates the current ones.
-    pub fn earlier_regions_for(&self, generator: u32) -> Option<&EarlierRegions> {
-        self.earlier_regions
-            .iter()
-            .find(|entry| generator <= entry.through)
-    }
-
-    /// Resolve the biome indices of terrain generated with this world's version.
-    pub fn biomes_for(&self, generator: u32) -> Option<&Biomes> {
-        if generator < Self::BIOMES_SINCE {
-            return None;
-        }
-        self.earlier_regions_for(generator)
-            .map_or(&self.biomes, |entry| &entry.biomes)
-            .as_ref()
-    }
 }
 
 /// Where a planet is for ships (`crate::ship`).
@@ -162,7 +138,6 @@ pub struct Space {
 /// that lists it fills in what it leaves out ([`PlanetBiome`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Biome {
-    pub discovery_id: Option<String>,
     pub name: Option<String>,
     /// Its range in each of the climate noises it names, by name.
     pub climate: Vec<(String, f32, f32)>,
@@ -218,7 +193,6 @@ pub struct Biomes {
 /// One of a planet's biomes, all filled in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanetBiome {
-    pub discovery_id: String,
     pub name: String,
     pub id: String,
     /// Where it is: (climate, low, high), with climate counted as in
@@ -721,31 +695,6 @@ pub fn bake_planet(
         namespace,
         content,
     )?;
-    let mut earlier_regions = Vec::new();
-    let mut previous = 0;
-    for (index, old) in def.earlier_regions.iter().enumerate() {
-        let at = |error: String| format!("`earlier_regions` {}: {error}", index + 1);
-        if old.through <= previous || old.through >= crate::save::GENERATOR {
-            return Err(at(format!(
-                "`through` must increase from 1 and stay below {}",
-                crate::save::GENERATOR
-            )));
-        }
-        let (features, biomes) = bake_regions(
-            &old.features,
-            old.biomes.as_ref(),
-            ground,
-            namespace,
-            content,
-        )
-        .map_err(at)?;
-        earlier_regions.push(EarlierRegions {
-            through: old.through,
-            features,
-            biomes,
-        });
-        previous = old.through;
-    }
     let kit = def
         .kit
         .as_ref()
@@ -844,18 +793,9 @@ pub fn bake_planet(
         structures,
         veins,
         biomes,
-        earlier_regions,
         pools,
         rocks,
     })
-}
-
-/// The climate and placements a saved generator still uses.
-#[derive(Debug, Clone, PartialEq)]
-pub struct EarlierRegions {
-    pub through: u32,
-    pub features: Features,
-    pub biomes: Option<Biomes>,
 }
 
 fn bake_regions(
@@ -989,11 +929,6 @@ pub fn bake_biome(def: &BiomeDef, namespace: &str, content: &Content) -> Result<
     };
     let features = bake_features(&def.features, namespace, content)?;
     Ok(Biome {
-        discovery_id: def
-            .discovery_id
-            .as_deref()
-            .map(|key| qualify(key, namespace))
-            .transpose()?,
         name: def.name.clone(),
         features,
         climate,
@@ -1096,7 +1031,6 @@ fn planet_biomes(
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             Ok(PlanetBiome {
-                discovery_id: biome.discovery_id.clone().unwrap_or_else(|| id.clone()),
                 name: biome.name.clone().unwrap_or_else(|| title_case(&id)),
                 id,
                 ranges,
@@ -1911,39 +1845,6 @@ mod tests {
         let start = text.find("  features: [").unwrap();
         let end = start + text[start..].find("\n  ],").unwrap() + "\n  ],".len();
         format!("{}  features: {features},{}", &text[..start], &text[end..])
-    }
-
-    #[test]
-    fn earlier_regions_validate_their_versions_and_references() {
-        let text = planet_with_features("[]");
-        for (regions, reason) in [
-            ("[{through: 0}]", "through"),
-            ("[{through: 5}, {through: 5}]", "through"),
-            ("[{through: 5}, {through: 3}]", "through"),
-            ("[{through: 99999}]", "through"),
-            (
-                r#"[{through: 6, biomes: {blend: 1, list: ["gone"]}}]"#,
-                "no biome",
-            ),
-            (
-                r#"[{through: 6, features: [{feature: "gone", placement: {type: "surface", chance: 1}}]}]"#,
-                "gone",
-            ),
-        ] {
-            let planet = text.replace(
-                "features: []",
-                &format!("features: [], earlier_regions: {regions}"),
-            );
-            let loaded = Content::from_mods(test_mods(&[("planets/test.json5", &planet)]));
-            assert!(
-                loaded
-                    .errors
-                    .iter()
-                    .any(|error| error.contains("earlier_regions") && error.contains(reason)),
-                "{regions}: {:?}",
-                loaded.errors
-            );
-        }
     }
 
     #[test]
@@ -2816,8 +2717,6 @@ mod tests {
         let [grassland, desert, highlands, _] = &biomes.list[..] else {
             unreachable!()
         };
-        assert_eq!(grassland.discovery_id, grassland.id);
-        assert_eq!(desert.discovery_id, "fixture:dunes");
         assert_eq!(grassland.ground, planet.ground);
         assert_eq!(grassland.land, BiomeLand::PLANET);
         let sand = block_with("soil", &[("soil", "fixture:sand")]);

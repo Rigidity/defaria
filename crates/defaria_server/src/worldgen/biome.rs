@@ -211,7 +211,7 @@ mod tests {
     use crate::worldgen::{Terrain, TerrainSettings, shape::TerrainShape};
     use defaria_core::{
         content::{Planet, fixture},
-        world::{CHUNK_SIZE, ChunkCoord},
+        world::ChunkCoord,
     };
 
     fn varied() -> &'static Planet {
@@ -331,33 +331,6 @@ mod tests {
         // And where they meet, the ground's as steep as it would be
         // without them, but for their ruggedness.
         assert!(step < 2.0, "a step of {step} more at a border");
-    }
-
-    /// A world made before biomes keeps generating without them.
-    #[test]
-    fn worlds_from_before_biomes_generate_without_them() {
-        let mut plain = varied().clone();
-        plain.biomes = None;
-        let old = Terrain::with_generator(seed(), Planet::BIOMES_SINCE - 1, varied());
-        let without = Terrain::with_generator(seed(), Planet::BIOMES_SINCE - 1, &plain);
-        let new = Terrain::new(seed(), varied());
-        let mut differ = false;
-        for coord in [
-            IVec3::new(0, 1, 0),
-            IVec3::new(40, 1, -60),
-            IVec3::new(-90, 0, 30),
-        ] {
-            let coord = ChunkCoord(coord);
-            let (a, b) = (old.chunk(coord), without.chunk(coord));
-            let c = new.chunk(coord);
-            let size = CHUNK_SIZE as i32;
-            for i in 0..size * size * size {
-                let pos = IVec3::new(i % size, i / size % size, i / size / size);
-                assert_eq!(a.at(pos), b.at(pos), "{coord:?} {pos}");
-                differ |= a.at(pos) != c.at(pos);
-            }
-        }
-        assert!(differ, "the biomes changed nothing");
     }
 
     /// Each biome's trees grow only in it, of the kinds it says: the
@@ -491,38 +464,19 @@ mod tests {
         );
     }
 
-    /// A world made before biomes placed features has none of theirs: the
-    /// `varied` planet's own are only ore.
+    /// Rivers and plateaus change the land.
     #[test]
-    fn worlds_from_before_biome_features_have_none() {
-        let since = super::super::BIOME_FEATURES_SINCE;
-        let old = Terrain::with_generator(seed(), since - 1, varied());
-        assert!(old.trees(IVec2::splat(-800), IVec2::splat(800)).is_empty());
-        for (x, z) in columns(2000, 31) {
-            assert_eq!(old.column_at(x, z).cover.top, None);
-        }
-        assert!(old.lodes.veins().iter().all(|v| v.biome.is_none()));
-    }
-
-    /// A world made before rivers and plateaus keeps generating without
-    /// them.
-    #[test]
-    fn worlds_from_before_rivers_generate_without_them() {
+    fn rivers_and_plateaus_shape_the_land() {
         let mut plain = varied().clone();
         let land = plain.shape.land_mut().unwrap();
         assert!(land.rivers.is_some() && land.plateaus.is_some());
         (land.rivers, land.plateaus) = (None, None);
-        let since = super::super::RIVERS_SINCE;
-        let old = Terrain::with_generator(seed(), since - 1, varied());
-        let without = Terrain::with_generator(seed(), since - 1, &plain);
-        let new = Terrain::new(seed(), varied());
+        let without = Terrain::new(seed(), &plain);
+        let with = Terrain::new(seed(), varied());
         let differ = (-3000..3000)
             .step_by(37)
             .flat_map(|x| (-3000..3000).step_by(41).map(move |z| (x, z)))
-            .filter(|&(x, z)| {
-                assert_eq!(old.top(x, z), without.top(x, z), "({x}, {z})");
-                old.top(x, z) != new.top(x, z)
-            })
+            .filter(|&(x, z)| with.top(x, z) != without.top(x, z))
             .count();
         assert!(differ > 100, "rivers and plateaus changed {differ} columns");
     }
@@ -540,12 +494,14 @@ mod tests {
             if planet.shape.land().is_none() {
                 continue;
             }
-            for generator in [Planet::BIOMES_SINCE - 1, Planet::BIOMES_SINCE] {
+            let mut plain = planet.clone();
+            plain.biomes = None;
+            for (kind, planet) in [("without", &plain), ("with", planet)] {
                 // The best of a few runs, each from scratch: the machine
                 // may be busy with other work.
                 let (mut best, mut chunks) = (std::time::Duration::MAX, 0);
                 for _ in 0..7 {
-                    let terrain = Terrain::with_generator(seed(), generator, planet);
+                    let terrain = Terrain::new(seed(), planet);
                     let start = std::time::Instant::now();
                     chunks = 0;
                     for cx in 0..12 {
@@ -561,7 +517,7 @@ mod tests {
                     best = best.min(start.elapsed());
                 }
                 println!(
-                    "{} generator {generator}: {chunks} chunks in {best:.0?}, {:.2?} each",
+                    "{} {kind} biomes: {chunks} chunks in {best:.0?}, {:.2?} each",
                     planet.id,
                     best / chunks
                 );

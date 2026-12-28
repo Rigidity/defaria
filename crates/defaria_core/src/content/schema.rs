@@ -1941,10 +1941,6 @@ pub struct PlanetDef {
     /// Left out, one: the planet's own `ground` and `shape` everywhere.
     #[serde(default)]
     pub biomes: Option<PlanetBiomesDef>,
-    /// Older worlds' biome and feature lists, in increasing order of the
-    /// last generator version that uses each. Leave out to use today's lists.
-    #[serde(default)]
-    pub earlier_regions: Vec<EarlierRegionsDef>,
     /// How the planet's air, temperature, radiation and the like change
     /// survival players' stats: each a stat's change a second, while
     /// where they are (how deep, how much sky they see, the time of day)
@@ -1960,20 +1956,6 @@ pub struct PlanetDef {
     /// out. Left out, none.
     #[serde(default)]
     pub ambience: Vec<AmbienceDef>,
-}
-
-/// Both lists replace the planet's current ones on the older generators.
-#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct EarlierRegionsDef {
-    /// Last generator version using these lists, inclusive.
-    pub through: u32,
-    /// The complete climate and biome list then. Omit for no biomes.
-    #[serde(default)]
-    pub biomes: Option<PlanetBiomesDef>,
-    /// The complete planet-wide placements then. Omit for none.
-    #[serde(default)]
-    pub features: Vec<PlacedFeatureDef>,
 }
 
 /// A planet's `mending`: how a damaged block left alone gets whole again.
@@ -2586,10 +2568,6 @@ pub struct ClimateNoiseDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct BiomeDef {
-    /// Stable key for saved visits, qualified like an id. Defaults to this
-    /// biome's id. Keep the old key when moving a historical definition.
-    #[serde(default)]
-    pub discovery_id: Option<String>,
     /// The name shown on arrival and beside coordinates. Defaults to the title of the id.
     #[serde(default)]
     pub name: Option<String>,

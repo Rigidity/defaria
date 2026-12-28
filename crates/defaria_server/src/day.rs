@@ -133,14 +133,7 @@ fn save_time(
     let Some(planet) = content.planet() else {
         return;
     };
-    defaria_core::save::save_world_info(
-        &files,
-        world,
-        settings.seed,
-        settings.generator,
-        start,
-        world_time.ticks,
-    );
+    defaria_core::save::save_world_info(&files, world, settings.seed, start, world_time.ticks);
     defaria_core::save::save_planet_info(
         &files,
         folder,
@@ -401,6 +394,6 @@ mod tests {
             content.planet().unwrap().sky.start_ticks()
         );
         let info = defaria_core::save::open_world(&folder, 0, "fixture:home").unwrap();
-        assert_eq!(info.planet.as_deref(), Some("test:far"));
+        assert_eq!(info.planet, "test:far");
     }
 }

@@ -99,10 +99,10 @@ use palette::Palette;
 pub use particles::{BlockParticles, GivesOff, ParticleEffect, Puffs};
 pub use place::Placement;
 pub use planet::{
-    Biome, BiomeLand, Biomes, Caverns, Caves, Cliffs, Cover, EarlierRegions, Features, Ground,
-    Grow, Knot, LAND_CLIMATE, Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Music, Noise, Noise3,
-    Overhangs, Planet, PlanetBiome, Plateaus, Pools, Ring, Rivers, Rocks, Sea, Shape, Space,
-    Structures, Track, Trees, Veins,
+    Biome, BiomeLand, Biomes, Caverns, Caves, Cliffs, Cover, Features, Ground, Grow, Knot,
+    LAND_CLIMATE, Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Music, Noise, Noise3, Overhangs, Planet,
+    PlanetBiome, Plateaus, Pools, Ring, Rivers, Rocks, Sea, Shape, Space, Structures, Track, Trees,
+    Veins,
 };
 pub use player::{
     FallRules, HAND_ROOM, HandBox, HandLook, JumpRules, Launch, PickupRules, PlayerRules, WearSlot,

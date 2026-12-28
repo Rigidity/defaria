@@ -189,9 +189,6 @@ fn first_planet_has_one_track_per_region_and_time() {
         ("defaria:cool_upland", "lush_forest"),
         ("defaria:meadow", "glowing_meadow"),
         ("defaria:ancient_valleys", "ancient_valleys"),
-        ("defaria:v6/cool_upland", "lush_forest"),
-        ("defaria:v6/meadow", "glowing_meadow"),
-        ("defaria:v6/ancient_valleys", "ancient_valleys"),
     ] {
         for (time, phase) in [
             (0.0, "night"),

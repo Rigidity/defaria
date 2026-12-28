@@ -3768,9 +3768,7 @@ track comes sooner, after a sixth to a half of the shortest silence.
 A track can also name `biomes`, a list of biome ids. A missing or empty
 list allows any location. Otherwise the player's current biome on this
 planet must match one of the ids. While the biome is unknown, or in a
-world without biomes, only unrestricted tracks can play. If a planet uses
-different biome files in `earlier_regions`, list both ids on a track to
-play it in both generations of the world.
+world without biomes, only unrestricted tracks can play.
 When a silence ends, one of the tracks matching both the biome and
 `when` plays at random. With none, it looks again after 15 seconds. A
 track plays to its end wherever the player goes. Tracks play as they
@@ -3788,8 +3786,8 @@ command). Left out, the planet has no music.
     silence: [120, 360],
     tracks: [
       // The meadow's day and night tracks. The other regions have their own pairs.
-      { sound: "music/glowing_meadow_day", biomes: ["meadow", "v6/meadow"], when: { time: [0.25, 0.75] } },
-      { sound: "music/glowing_meadow_night", biomes: ["meadow", "v6/meadow"], when: { time: [0.75, 0.25] } },
+      { sound: "music/glowing_meadow_day", biomes: ["meadow"], when: { time: [0.25, 0.75] } },
+      { sound: "music/glowing_meadow_night", biomes: ["meadow"], when: { time: [0.75, 0.25] } },
     ],
   },
 }
@@ -3906,9 +3904,7 @@ Rivers and plateaus, each optional too, change the land everywhere
 `width`, `banks` and `edge` are more than 0, at most 1; `threshold` is
 -1 to 1, and `reach` and `plateaus.height` more than 0. Inside a river the land is smooth: no
 overhangs or cliffs. Neither changes the calm land around the start.
-They come with version 4 of the generator: a world made before keeps
-generating without them. The base game's planet has both
-(`scenarios/rivers-and-plateaus.txt`).
+The base game's planet has both (`scenarios/rivers-and-plateaus.txt`).
 
 Caves, also optional, are carved out of `land`'s ground under its
 surface, wherever it is (not only where it's rugged):
@@ -3969,8 +3965,9 @@ As on `land`, trees and structures stand on the highest top of each
 column, and the cover grows on every top. The test mods' `masses` planet shows it
 (`scenarios/floating-masses.txt`).
 
-The world records the version of the generator that made it (see
-`docs/world-format.md`), so it keeps generating as it did.
+Changing a planet changes the land every world on it has yet to make.
+What a world has already saved stays as it was, so there can be seams
+where the two meet.
 
 ### Biomes
 
@@ -4029,11 +4026,9 @@ competes with another for space. Where structures would overlap, earlier
 candidates reserve their entire footprint, planet first, then biomes in
 list order. Keep the order stable to keep the same landscape.
 
-Generator 5 added regional surface cover, trees and veins. Generator 6
-adds regional structures, pools and rocks. A positive `clearing` on
-pools and rocks now protects both the origin and the actual player
-start, including when the initial column was underwater and the player
-starts on the nearest dry land. Earlier versions clear only the origin.
+A positive `clearing` on pools and rocks protects both the origin and the
+actual player start, including when the initial column was underwater and
+the player starts on the nearest dry land.
 
 ```json5
 // biomes/desert.json5
@@ -4065,21 +4060,7 @@ biomes' land fades out with the rest of the shape (`calm`). A `masses`
 planet's biomes change only its ground, picked by its own climate
 (`inland` and `smooth` are 0 there).
 
-Biomes come with version 3 of the generator: a world made before keeps
-generating without them, as its planet's own ground and shape. The test
-mods' `varied` planet shows four (`scenarios/biomes.txt`).
-
-To preserve existing worlds across a change of regions, the planet can
-give `earlier_regions`, in order of increasing `through` (at least 1 and
-less than the current generator version). The first entry whose `through`
-is at least the world's saved generator number supplies **both** lists,
-`biomes` and `features`, in place of the planet's current ones. Omission
-inside an entry means no biomes or no placements. Without a matching
-entry the current lists apply. The older generator's own limits still
-apply. See `planets/home.json5`, where `through: 6` keeps the climate and
-placements from before generator 7. Keep previous definitions under
-distinct names when changing them, and retain placement order since it
-affects the seed. Other planet settings, including the shape, are shared.
+The test mods' `varied` planet shows four (`scenarios/biomes.txt`).
 
 ### Trees
 
@@ -5242,12 +5223,6 @@ when omitted. The coordinates show the current column's biome. The sound
 event `discovery` plays once for a player's first settled visit to a planet
 or to a biome on that planet. The two can share one notice. A return is
 silent. Brief crossings near the border don't count.
-
-The world's saved generator selects the same biome list for both terrain
-and discoveries. Visits use the biome id unless the definition gives a
-`discovery_id`, a stable key in the mod's namespace. It need not refer to
-a file. For example, a biome moved to `v6/meadow` keeps its old visits
-with `discovery_id: "meadow"`.
 
 ### Reserve bars
 

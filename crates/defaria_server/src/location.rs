@@ -1,9 +1,6 @@
 //! Sample the world's actual generated column. Coordinates follow immediately,
 //! but a title waits for a settled crossing and only goes to that connection.
-use crate::{
-    server::Connection, spawn::PlaceOnGround, stats::Dead, streaming::WorldSource,
-    worldgen::TerrainSettings,
-};
+use crate::{server::Connection, spawn::PlaceOnGround, stats::Dead, streaming::WorldSource};
 use bevy::prelude::*;
 use defaria_core::{content::Content, net::ServerMessage, physics::Body};
 use serde::{Deserialize, Serialize};
@@ -63,7 +60,6 @@ fn locate(
     time: Res<Time>,
     content: Res<Content>,
     source: Option<Res<WorldSource>>,
-    settings: Res<TerrainSettings>,
     mut players: Query<(
         &Body,
         &mut Connection,
@@ -79,7 +75,7 @@ fn locate(
     let Some(terrain) = source.as_ref().and_then(|s| s.terrain.as_ref()) else {
         return;
     };
-    let biomes = planet.biomes_for(settings.generator);
+    let biomes = planet.biomes.as_ref();
     for (body, mut connection, mut visits, mut crossing, dead, placing) in &mut players {
         if dead {
             *crossing = Crossing {
@@ -123,11 +119,8 @@ fn locate(
         let entering = visits.last_planet.as_ref() != Some(&planet.id);
         let first_planet = visits.planets.insert(planet.id.clone());
         visits.last_planet = Some(planet.id.clone());
-        let first_region = biome.is_some_and(|b| {
-            visits
-                .regions
-                .insert((planet.id.clone(), b.discovery_id.clone()))
-        });
+        let first_region =
+            biome.is_some_and(|b| visits.regions.insert((planet.id.clone(), b.id.clone())));
         let first = first_planet || first_region;
         if initial && !first && (crossing.respawning || !entering) {
             continue;
@@ -189,7 +182,7 @@ mod tests {
                     .unwrap()
                     .list
                 {
-                    visits.regions.insert((id.clone(), b.discovery_id.clone()));
+                    visits.regions.insert((id.clone(), b.id.clone()));
                 }
             }
             app.world_mut().spawn((
@@ -212,9 +205,7 @@ mod tests {
                 .terrain
                 .as_ref()
                 .unwrap();
-            let generator = app.world().resource::<TerrainSettings>().generator;
-            let biome =
-                &planet.biomes_for(generator).unwrap().list[terrain.region(IVec2::ZERO) as usize];
+            let biome = &planet.biomes.as_ref().unwrap().list[terrain.region(IVec2::ZERO) as usize];
             assert!(
                 messages
                     .iter()

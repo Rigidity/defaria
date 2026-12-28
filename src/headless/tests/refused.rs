@@ -22,8 +22,8 @@ use defaria_core::{
     machine::Slots,
     net::ClientMessage,
     save::{
-        DataFolder, LOCK_FILE, WORLD_FILE, WorldFolder, WorldLock, WorldRefused, WorldUnsaved,
-        create_world, open_planet, open_world, planet_folder,
+        DataFolder, GENERATOR, LOCK_FILE, WORLD_FILE, WORLD_FORMAT, WorldFolder, WorldLock,
+        WorldRefused, WorldUnsaved, create_world, open_planet, open_world, planet_folder,
     },
     testing::temp_folder,
     world::{VoxelBlock, Voxels},
@@ -250,8 +250,11 @@ fn start_dedicated(folder: &Path) -> Result<(Planets, Listener), String> {
 fn a_dedicated_server_refuses_a_world_it_cant_open() {
     let _signalled = (crate::signals::SIGNALLED.lock()).unwrap_or_else(PoisonError::into_inner);
     let folder = temp_folder("refused-dedicated");
-    let gone = "{ format: 8, seed: 1, planet: \"gone:planet\" }";
-    for text in ["{ format: 8, se", "{ format: 99 }", gone] {
+    let gone = format!(
+        "{{ format: {WORLD_FORMAT}, seed: 1, generator: {GENERATOR}, planet: \"gone:planet\" }}"
+    );
+    let older = "{ format: 8, seed: 1, generator: 5, planet: \"fixture:home\" }";
+    for text in ["{ format: 8, se", "{ format: 99 }", older, &gone] {
         std::fs::write(folder.join(WORLD_FILE), text).unwrap();
         let before = contents(&folder);
         let started = start_dedicated(&folder);

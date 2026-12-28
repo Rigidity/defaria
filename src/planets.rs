@@ -701,7 +701,7 @@ impl Planets {
 fn starting_planet(world: &World) -> Option<String> {
     let content = world.get_resource::<Content>()?;
     let saved = (world.get_resource::<WorldFolder>())
-        .and_then(|folder| defaria_core::save::read_world_info(&folder.0)?.planet);
+        .and_then(|folder| Some(defaria_core::save::read_world_info(&folder.0)?.planet));
     let asked = (world.get_resource::<NewWorldPlanet>())
         .map(|planet| planet.0.clone())
         .filter(|planet| content.planets.iter().any(|p| p.id == *planet));

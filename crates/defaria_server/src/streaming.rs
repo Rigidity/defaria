@@ -780,7 +780,7 @@ fn open_world(
                 None => defaria_core::save::open_world(&folder.0, settings.seed, &first)?,
             };
             // A world is on its own planets, or isn't played.
-            let begins = info.planet.clone().unwrap_or(first);
+            let begins = info.planet.clone();
             let playing = to_play.clone().unwrap_or_else(|| begins.clone());
             content.bypass_change_detection().set_planet(&playing)?;
             let planet = defaria_core::save::open_planet(&folder.0, &playing)?;
@@ -794,7 +794,6 @@ fn open_world(
                     folder.0.display()
                 );
                 settings.seed = info.seed;
-                settings.generator = info.generator.unwrap_or(1);
                 time = info.time;
                 sea = planet.sea.unwrap_or(0);
                 weather = planet.weather;
@@ -815,13 +814,7 @@ fn open_world(
     let planet = content.planet();
     let time = time.or(planet.map(|planet| planet.sky.start_ticks()));
     let store = Arc::new(WorldStore::new(folder.as_deref(), &content));
-    let terrain = planet.map(|planet| {
-        Arc::new(Terrain::with_generator(
-            settings.seed,
-            settings.generator,
-            planet,
-        ))
-    });
+    let terrain = planet.map(|planet| Arc::new(Terrain::new(settings.seed, planet)));
     let light = Arc::new(light.clone());
     // Where the sky stops, loaded or not: the light's outside sky.
     let surface = Arc::new(SurfaceTracker::new(
@@ -1429,7 +1422,7 @@ mod tests {
     fn app_with_seed(folder: Option<&Path>, at: Vec3, seed: u64) -> App {
         world_app(fixture().clone())
             .resource(settings())
-            .resource(TerrainSettings { seed, ..default() })
+            .resource(TerrainSettings { seed })
             .folder(folder)
             .home(at)
             .build()

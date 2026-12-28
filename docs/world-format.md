@@ -59,15 +59,16 @@ The code is in `crates/defaria_core/src/save.rs` (folders and `world.json5`),
 `crates/defaria_server/src/save.rs` (the store), `crates/defaria_server/src/save/region.rs`,
 `crates/defaria_server/src/save/chunk.rs` and `crates/defaria_server/src/save/player.rs`; the
 data folder's files in `src/identity.rs` and `src/mod_transfer.rs`. Every format here has a version
-number. When a format changes, bump its version and keep reading the old one. A build that finds a
+number. When a format changes, bump its version; there's no need to keep reading the old one
+(see "Breaking changes" in `AGENTS.md`). A build that finds a
 version newer than it knows leaves the file alone: a newer region file or
 chunk means that region is played (generated afresh) but never written, and a
 region file the game can't read at all is treated the same way. Players are
 told of both in chat (`crates/defaria_server/src/warnings.rs`).
 
 A world that can't be opened isn't played at all, and nothing in its folder
-is written: one whose `world.json5` can't be read, is of a newer format, was
-made by a newer generator or names a planet no loaded mod has, or whose
+is written: one whose `world.json5` can't be read, is of another format, was
+made by another version of the generator or names a planet no loaded mod has, or whose
 folder can't be written to. The menu says why, and a dedicated server prints
 it and exits with an error (`save::check_world`). It's the same for one of
 its planets (`planet.json5`): a player who'd go there stays where they are
@@ -79,58 +80,29 @@ and is told why, and one saved there starts on the world's first planet.
 {
   format: 8,          // this file's format
   seed: 233808922,    // the terrain's seed, every planet's
-  generator: 1,       // the version of the terrain generator that made it
+  generator: 7,       // the version of the terrain generator that made it
   planet: "defaria:home",  // the planet it starts on, by id
   time: 52000,        // the world's time, once it's been played
 }
 ```
 
-Format 8 holds several planets, each in its folder in `planets/`, with
+A world holds several planets, each in its folder in `planets/`, with
 its own regions, `loaders.json5`, `built.json5`, `conduits.json5` and
-`planet.json5` (its sea's balance and weather, which `world.json5` kept
-before); `planet` names the one the world starts on, where new players
-arrive. A world of an older format had one planet: as it opens, its
-regions and those files are moved into that planet's folder, with the
-sea's balance and weather its `world.json5` kept, and `world.json5` is
-written as format 8. Every planet is generated with the world's `seed`
-and `generator`, and shares its `time`.
+`planet.json5`. `planet` names the one the world starts on, picked when
+it's made, where new players arrive; a world naming a planet no loaded mod
+has isn't opened. Every planet is generated with the world's `seed`, and
+shares its `time`: ticks, 20 a second of play, from its first day's
+midnight (`day::WorldTime`). How far into its day that is depends on the
+planet's day (see "Days and the sky" in `docs/modding.md`). A world with no
+`time`, one not yet played, starts at its planet's `start`.
 
-Format 7 keeps the weather, `weather`: how hard it's raining, `rain`
-(0 for not at all, up to 1), and the world's time it changes next,
-`until`, if that's been decided (`weather::Weather`). A world without
-it starts dry, and its first dry spell is decided as it's played.
-
-Format 6 records the version of the terrain generator that made the
-world, `generator` (`GENERATOR` in `crates/defaria_core/src/save.rs`;
-version 2 added caves, so a version 1 world has none where it's still
-generated, version 3 biomes, so a world from before has its
-planet's own ground and shape everywhere, version 4 rivers and
-plateaus, version 5 biomes' own features and version 6 regional pools,
-rocks and structures plus pool and rock clearings around the actual start,
-version 7 broader regions, smaller fossil trunks and regional ores and
-ground cover on the first planet). The planet's `earlier_regions` keeps
-its previous biome and feature lists for generators 1 through 6, so
-the world keeps generating as that version did, so a change to how
-planets generate doesn't leave seams where saved land meets new. A
-world with no `generator` (of an older format) was made by version 1.
-A world made by a newer generator than the build's isn't opened. Format 5
-names the world's planet, `planet`, picked when it's made: the
-world is generated, lit and timed by it whatever planets other mods add.
-A world with no `planet` (of an older format) is put on the first planet
-loaded, and keeps it. A world naming a planet no loaded mod has isn't
-opened. Format 4 keeps the sea's balance, `sea`: what the world's sea has taken
-in (fluid poured into it) less what it's given (to a cut breached from
-it, a pump), in thousandths of a block (`fluid::SeaBalance`). It moves
-the sea's level, spread over its planet's `sea.area`, so fluid is never
-made or lost. A world with no `sea` (one not yet played, or of an older
-format) has its sea where its planet puts it. Format 3 keeps the world's `time`: ticks, 20 a second of play, from its
-first day's midnight (`day::WorldTime`); how far into its day that is
-depends on the planet's day (see "Days and the sky" in
-`docs/modding.md`). A world with no `time` (one not yet played, or of an
-older format) starts at its planet's `start`. Format 2 keeps players by
-id in `players/`. A format 1 world is played (and written back as this
-build's format), but the single `player.json5` it kept is left alone,
-unread: its player starts as a new one.
+`generator` is the version of the terrain generator that made the world
+(`GENERATOR` in `crates/defaria_core/src/save.rs`). A world is opened only
+by a build with the same one, and only if it's of the build's own format:
+nothing makes land as an older version did, or brings an older world up to
+date. Most changes to how planets generate leave the version alone, so
+worlds go on with the new land, with seams where it meets what they saved.
+See "The generator's version" in `docs/decisions.md`.
 
 Written when the world is created, again each time it's opened, and again
 with the time whenever the chunks are saved (every autosave, the `save`

@@ -178,31 +178,3 @@ fn regional_music_follows_the_servers_location() {
     start_music(&mut app);
     assert!(played(&app, "fixture:night_tune") > 0);
 }
-
-/// Generator 2 predates biomes. Even on a planet with biome definitions
-/// it can only start tracks with no regional restriction.
-#[test]
-fn a_pre_biome_world_can_only_start_unrestricted_music() {
-    use defaria_core::{
-        save::{DataFolder, WORLD_FILE, WorldFolder},
-        testing::temp_folder,
-    };
-
-    let folder = temp_folder("music-before-biomes");
-    std::fs::write(
-        folder.join(WORLD_FILE),
-        r#"{ format: 8, generator: 2, seed: 1, planet: "fixture:varied" }"#,
-    )
-    .unwrap();
-    let mut app = test_game(Script::parse("wait 5").unwrap());
-    app.insert_resource(DataFolder(folder.with_extension("data")))
-        .insert_resource(WorldFolder(folder));
-    settle(&mut app);
-    run_more(&mut app, "time set noon\nwait 5");
-    start_music(&mut app);
-    assert_eq!(played(&app, "fixture:day_tune"), 0);
-    assert_eq!(played(&app, "fixture:deep_tune"), 0);
-    run_more(&mut app, "time set midnight\nwait 5");
-    start_music(&mut app);
-    assert!(played(&app, "fixture:night_tune") > 0);
-}

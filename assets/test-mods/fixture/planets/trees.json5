@@ -82,11 +82,6 @@
   },
   // What's placed on the land: tufts of grass on its top, trees, and
   // rocks for their branches to run into.
-  // Earlier worlds have just the one shared surface placement.
-  earlier_regions: [{
-    through: 6,
-    features: [{ feature: "tuft", placement: { type: "surface", chance: 0.08 } }],
-  }],
   features: [
     // Tufts of grass on one column of the top in about twelve.
     { feature: "tuft", placement: { type: "surface", chance: 0.08 } },
