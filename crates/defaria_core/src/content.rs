@@ -2402,19 +2402,29 @@ mod tests {
             };
             let stones = common("defaria:loose_stone");
             assert_eq!(common("defaria:loose_stick"), stones, "biome {i}");
-            for recipe in ["rock_pickaxe", "rock_axe", "rock_shovel"] {
-                let id = format!("defaria:{recipe}[");
-                let makes = (content.recipes_of(&["hand".to_owned()]))
+            // What recipes whose ids start with `defaria:{of}[` make by hand
+            // of what's in `have`.
+            let made = |have: &[ItemState], of: &str| -> Vec<ItemState> {
+                let id = format!("defaria:{of}[");
+                (content.recipes_of(&["hand".to_owned()]))
                     .filter(|recipe| recipe.id.starts_with(&id))
-                    .any(|recipe| {
+                    .filter(|recipe| {
                         recipe.inputs.iter().all(|input| match input {
                             RecipeInput::Item { items, .. } => {
                                 items.iter().any(|item| have.contains(item))
                             }
                             _ => false,
                         })
-                    });
-                assert!(makes, "no {recipe} from the ground of biome {i}");
+                    })
+                    .flat_map(|recipe| recipe.item_outputs().map(|output| output.item))
+                    .collect()
+            };
+            for tool in ["pickaxe", "axe", "shovel"] {
+                let heads = made(&have, &format!("rock_{tool}_head"));
+                assert!(made(&have, tool).is_empty(), "it takes a head");
+                let with_heads = [have.clone(), heads].concat();
+                let makes = !made(&with_heads, tool).is_empty();
+                assert!(makes, "no rock {tool} from the ground of biome {i}");
             }
         }
     }
