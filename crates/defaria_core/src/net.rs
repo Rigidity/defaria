@@ -165,6 +165,14 @@ pub enum Transfer {
         count: u32,
         first: Option<usize>,
     },
+    /// Drag within the open machine, only to the specified group.
+    WithinMachine {
+        pos: IVec3,
+        group: usize,
+        index: usize,
+        stack: ItemStack,
+        to: usize,
+    },
     /// Take up to `stack.count` if the slot still holds that kind.
     /// Bind the shortcut only if something reached the pack.
     OutOfMachine {
@@ -503,6 +511,21 @@ pub struct MachineContents {
     pub active: Option<MachineActive>,
     pub burning: Option<Burning>,
     pub status: Option<MachineStatus>,
+}
+
+impl MachineContents {
+    /// A screen must also know when an equal item replaces a numbered copy.
+    pub fn identical(&self, other: &Self) -> bool {
+        self == other && self.copies().eq(other.copies())
+    }
+
+    fn copies(&self) -> impl Iterator<Item = Option<u64>> {
+        self.slots
+            .iter()
+            .flat_map(|slots| &slots.0)
+            .flat_map(|group| group.slots.iter().flatten())
+            .map(|stack| stack.data.copy)
+    }
 }
 
 /// A message from a mod's scripts on one side to the same mod's on the

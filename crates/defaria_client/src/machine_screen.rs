@@ -41,7 +41,10 @@ pub mod moving;
 pub mod sides;
 
 use bevy::{
-    picking::{events::PointerClick, pointer::PointerButton},
+    picking::{
+        events::{PointerClick, PointerPress},
+        pointer::PointerButton,
+    },
     prelude::*,
 };
 
@@ -105,6 +108,8 @@ impl Plugin for MachineScreenPlugin {
                 moving::MovingPlugin,
                 sides::SideScreenPlugin,
             ))
+            .init_resource::<PressedMachineSlots>()
+            .add_observer(press_machine_slot)
             .add_observer(click_machine_slot)
             .add_observer(click_player_entry)
             .add_observer(tell_the_server_it_closed)
@@ -1007,14 +1012,42 @@ pub fn shift(keys: &ButtonInput<KeyCode>) -> bool {
     keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
 }
 
+/// A machine or another player may replace a stack between pressing
+/// the button and starting a drag. Clicks and drags use what was pressed.
+#[derive(Resource, Default)]
+pub(crate) struct PressedMachineSlots([Option<(Entity, IVec3, ItemStack)>; 3]);
+
+impl PressedMachineSlots {
+    pub(crate) fn get(&self, entity: Entity, button: PointerButton) -> Option<(IVec3, &ItemStack)> {
+        let (pressed, pos, stack) = self.0[button as usize].as_ref()?;
+        (*pressed == entity).then_some((*pos, stack))
+    }
+}
+
+fn press_machine_slot(
+    press: On<PointerPress>,
+    slots: Query<&MachineSlot>,
+    screen: Option<Single<&MachineScreen>>,
+    machines: Query<&Slots>,
+    mut pressed: ResMut<PressedMachineSlots>,
+) {
+    let Ok(slot) = slots.get(press.entity) else {
+        return;
+    };
+    pressed.0[press.button as usize] = screen.and_then(|screen| {
+        let held = machines.get(screen.machine).ok()?;
+        let stack = held.0.get(slot.group)?.slots.get(slot.index)?.as_ref()?;
+        Some((press.entity, screen.pos, stack.clone()))
+    });
+}
+
 /// A click on one of the machine's slots moves its items to the player.
-pub fn click_machine_slot(
+fn click_machine_slot(
     click: On<PointerClick>,
     keys: Res<ButtonInput<KeyCode>>,
     travel: Res<PointerTravel>,
     slots: Query<&MachineSlot>,
-    screen: Option<Single<&MachineScreen>>,
-    machines: Query<&Slots>,
+    pressed: Res<PressedMachineSlots>,
     mut to_server: MessageWriter<ToServer>,
 ) {
     let Ok(&MachineSlot { group, index }) = slots.get(click.entity) else {
@@ -1023,13 +1056,7 @@ pub fn click_machine_slot(
     if click.button == PointerButton::Middle || !travel.is_click(click.button) {
         return;
     }
-    let Some(screen) = screen else {
-        return;
-    };
-    let Ok(held) = machines.get(screen.machine) else {
-        return;
-    };
-    let Some(Some(stack)) = held.0.get(group).and_then(|g| g.slots.get(index)) else {
+    let Some((_, stack)) = pressed.get(click.entity, click.button) else {
         return;
     };
     let count = amount(stack.count, click.button, shift(&keys));

@@ -99,7 +99,7 @@ pub use defaria_core::server_list::DEFAULT_PORT;
 
 /// The protocol's version: a client and server of different ones refuse
 /// each other.
-pub const PROTOCOL: u32 = 60;
+pub const PROTOCOL: u32 = 67;
 
 fn protocol_refusal(protocol: u32) -> Option<String> {
     (protocol != PROTOCOL)
@@ -1585,6 +1585,49 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
         }
         panic!("only {} of {count} arrived", got.len());
+    }
+
+    /// Even a peer that negotiated the current ALPN must speak the same
+    /// game protocol. Older layouts of the inventory and transfers differ.
+    #[test]
+    fn the_handshake_refuses_older_inventory_protocols() {
+        for protocol in [45, 48, 49, 60, 65, 66] {
+            let listener = server();
+            let config = client_config(&Identity::generate(), None, Default::default()).unwrap();
+            let reply = smol::block_on(async {
+                let endpoint = Endpoint::client(local()).unwrap();
+                let connection = endpoint
+                    .connect_with(config, listener.address, CERT_NAME)
+                    .unwrap()
+                    .await
+                    .unwrap();
+                let tls = connection
+                    .handshake_data()
+                    .unwrap()
+                    .downcast::<quinn::crypto::rustls::HandshakeData>()
+                    .unwrap();
+                assert_eq!(
+                    tls.protocol,
+                    Some(format!("defaria/{PROTOCOL}").into_bytes())
+                );
+                let (mut send, mut receive) = connection.open_bi().await.unwrap();
+                let hello = Handshake::Hello {
+                    protocol,
+                    name: "Tester".into(),
+                };
+                write_frame(&mut send, &encode(&hello)).await.unwrap();
+                let answer = read_frame(&mut receive, MAX_HANDSHAKE).await.unwrap();
+                decode::<Handshake>(&answer).unwrap()
+            });
+            let Handshake::Refused(reason) = reply else {
+                panic!("{reply:?}");
+            };
+            assert!(
+                reason.contains(&format!("protocol {PROTOCOL}, the game {protocol}")),
+                "{reason}"
+            );
+            assert!(listener.accept().is_empty());
+        }
     }
 
     /// A client connects over UDP on this machine; messages go both ways,

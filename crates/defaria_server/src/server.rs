@@ -36,7 +36,7 @@ use defaria_core::{
     light::ChunkLight,
     machine::{
         Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks,
-        exchange::{into_machine_from, out_of_machine},
+        exchange::{can_put, into_machine_from, out_of_machine},
         has_screen,
     },
     mining::{HitBlocked, Mining},
@@ -508,12 +508,22 @@ fn apply_transfers(
                         );
                     }
                 }
-                Transfer::OutOfMachine {
+                Transfer::WithinMachine {
                     group,
                     index: slot,
                     stack,
-                    bind,
+                    ..
+                }
+                | Transfer::OutOfMachine {
+                    group,
+                    index: slot,
+                    stack,
+                    ..
                 } => {
+                    let bind = match transfer_message {
+                        Transfer::OutOfMachine { bind, .. } => *bind,
+                        _ => None,
+                    };
                     let Some((pos, _)) = connection.machine else {
                         continue;
                     };
@@ -527,9 +537,27 @@ fn apply_transfers(
                     else {
                         continue;
                     };
-                    if !there.looks_like(stack)
+                    if there.data.copy != stack.data.copy
+                        || !there.looks_like(stack)
                         || bind.is_some_and(|bind| bind.slot >= hotbar.0.len())
                     {
+                        continue;
+                    }
+                    if let Transfer::WithinMachine { pos: seen, to, .. } = transfer_message {
+                        if *seen == pos
+                            && let Some(machine) =
+                                voxels.get(pos).and_then(|state| content.machine(state))
+                            && can_put(machine, *to)
+                        {
+                            slots.move_between(
+                                &content,
+                                Some(machine),
+                                *group,
+                                *slot,
+                                *to,
+                                stack.count,
+                            );
+                        }
                         continue;
                     }
                     let moved = out_of_machine(
@@ -541,7 +569,7 @@ fn apply_transfers(
                         stack.count,
                     );
                     if moved > 0
-                        && let Some(Bind { slot, saw }) = *bind
+                        && let Some(Bind { slot, saw }) = bind
                     {
                         // One that's an entry of its own is the last there.
                         let copy = (inventory.entries().last())
@@ -1017,7 +1045,7 @@ fn send_machine_contents(
             burning: burning.cloned(),
             status: status.cloned(),
         };
-        if contents != last {
+        if !contents.identical(&last) {
             connection.machine = Some((pos, contents.clone()));
             connection.send(ServerMessage::MachineContents(contents));
         }
