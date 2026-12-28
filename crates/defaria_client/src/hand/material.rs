@@ -17,7 +17,7 @@ pub const SHADER_PATH: &str = "shaders/hand.wesl";
 /// blocks: nearer than any of the world's see-through faces. It's sorted as
 /// though it were at the world's origin (see the module), so this is more
 /// than the player can be from there.
-const DRAWN_LAST: f32 = 1e9;
+pub const DRAWN_LAST: f32 = 1e9;
 
 pub struct HandMaterialPlugin;
 

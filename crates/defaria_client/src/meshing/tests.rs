@@ -366,6 +366,11 @@ fn see_through_faces_draw_on_their_own_parts_sorted() {
     assert_eq!(material(see_through), materials.material);
     assert_eq!(material(parts.cutout), materials.cutout);
     assert_eq!(material(parts.translucent), materials.translucent);
+    // Drawn in its chunk's turn.
+    assert_eq!(
+        world.get::<LandCube>(parts.translucent),
+        Some(&coord.into())
+    );
     for part in [parts.cutout, parts.translucent] {
         assert_eq!(world.get::<ChildOf>(part).unwrap().parent(), see_through);
     }

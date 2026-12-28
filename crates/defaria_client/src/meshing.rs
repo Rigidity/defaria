@@ -17,7 +17,8 @@
 //! Opaque faces
 //! are drawn on the chunk's own entity, cut-out and translucent ones on
 //! child entities ([`ChunkParts`]), with the translucent faces sorted back
-//! to front ([`sort_translucent_faces`]).
+//! to front ([`sort_translucent_faces`]), and so are the meshes
+//! ([`draw_order`]).
 //!
 //! The main world keeps no copy of a chunk's mesh once it's on the GPU
 //! ([`RenderAssetUsages::RENDER_WORLD`]): nothing reads a chunk's vertices
@@ -48,6 +49,7 @@ use defaria_core::{
 
 mod build;
 pub mod connect;
+pub mod draw_order;
 pub(crate) mod lift;
 pub mod model_faces;
 pub mod packed;
@@ -56,6 +58,7 @@ pub mod scroll;
 pub use build::DRAWN_FLOW;
 use build::{ChunkMeshes, Neighborhood, TranslucentFaces};
 pub use defaria_core::world::{AwaitingNeighbours, RemeshChunks};
+use draw_order::LandCube;
 pub use model_faces::ModelFaces;
 pub use packed::{ATTRIBUTE_FLOW, ATTRIBUTE_PACKED};
 
@@ -63,7 +66,8 @@ pub struct MeshingPlugin;
 
 impl Plugin for MeshingPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ModelFaces>()
+        app.add_plugins(draw_order::DrawOrderPlugin)
+            .init_resource::<ModelFaces>()
             .add_systems(
                 PostUpdate,
                 unsettle_while_meshing.after(StreamingStatusSystems),
@@ -242,7 +246,7 @@ pub fn remesh_changed_chunks(
         let mut neighborhood = Neighborhood::gather(around);
         neighborhood.gather_falls(&content, around);
         if meshed && !background.contains(&coord) {
-            now.push((entity, neighborhood));
+            now.push((entity, coord, neighborhood));
         } else {
             later.push((entity, neighborhood));
         }
@@ -263,32 +267,46 @@ pub fn remesh_changed_chunks(
     }
 
     let built = ComputeTaskPool::get().scope(|scope| {
-        for (entity, neighborhood) in now {
+        for (entity, coord, neighborhood) in now {
             let (content, faces) = (&content, &faces.index);
             scope.spawn(async move {
                 let _time = profile::part("meshing a changed chunk", Area::Meshing);
-                (entity, neighborhood.build(content, faces))
+                (entity, coord, neighborhood.build(content, faces))
             });
         }
     });
-    for (entity, built) in built {
+    for (entity, coord, built) in built {
         commands.entity(entity).remove::<MeshTask>();
         let parts = parts.get(entity).ok();
-        show_meshes(&mut commands, entity, built, parts, &mut meshes, &material);
+        show_meshes(
+            &mut commands,
+            (entity, coord),
+            built,
+            parts,
+            &mut meshes,
+            &material,
+        );
     }
 }
 
 /// Shows the meshes finished on the async task pool.
 pub fn apply_finished_meshes(
     mut commands: Commands,
-    mut tasks: Query<(Entity, &mut MeshTask, Option<&ChunkParts>)>,
+    mut tasks: Query<(Entity, &ChunkCoord, &mut MeshTask, Option<&ChunkParts>)>,
     mut meshes: ResMut<Assets<Mesh>>,
     material: Res<BlockMaterial>,
 ) {
-    for (entity, mut task, parts) in &mut tasks {
+    for (entity, coord, mut task, parts) in &mut tasks {
         if let Some(built) = check_ready(&mut task.0) {
             commands.entity(entity).remove::<MeshTask>();
-            show_meshes(&mut commands, entity, built, parts, &mut meshes, &material);
+            show_meshes(
+                &mut commands,
+                (entity, *coord),
+                built,
+                parts,
+                &mut meshes,
+                &material,
+            );
         }
     }
 }
@@ -311,7 +329,7 @@ pub struct SortedFrom(Option<IVec3>);
 
 fn show_meshes(
     commands: &mut Commands,
-    entity: Entity,
+    (entity, coord): (Entity, ChunkCoord),
     built: ChunkMeshes,
     parts: Option<&ChunkParts>,
     meshes: &mut Assets<Mesh>,
@@ -351,6 +369,9 @@ fn show_meshes(
                 cutout: part("Cut-out faces"),
                 translucent: part("Translucent faces"),
             };
+            commands
+                .entity(parts.translucent)
+                .insert(LandCube::from(coord));
             commands.entity(entity).insert(parts);
             parts
         }

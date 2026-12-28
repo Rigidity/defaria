@@ -5165,20 +5165,22 @@ mix textures.
 them, so they must be drawn back to front.
 
 **Decision.** Each chunk's translucent faces are one mesh on a child
-entity, which Bevy sorts against other meshes by its centre. Inside it,
+entity. The meshes are drawn in the order of the cubes they're in, the
+farthest from the eyes first (`meshing/draw_order.rs`, #81), which is right
+for any two chunks whatever is in them: Bevy's own order, by how deep the
+middle of each mesh is in the view, isn't, and drew hard-edged bands along
+chunk borders. Distant land's cubes, of several sizes, are compared at the
+biggest size at which they differ. Raindrops, cracks and items go with the
+cube they're in, and Bevy's order holds within one. Inside a mesh,
 `sort_translucent_faces` (`crates/defaria_client/src/meshing.rs`) orders the faces farthest
 first from the camera by their centres, rewriting the index buffer when
 the camera has moved a block (near chunks) or a chunk (far ones).
 
-**What's wrong with it.** Sorting by face centres and by chunk centres is
-an approximation: big faces at grazing angles, and translucent faces in
-neighbouring chunks that overlap on screen, can blend in the wrong order.
-The second shows plainly in anything built of water and glass across a
-chunk border, seen at an angle: a hard-edged band of a different shade
-along the border, since a whole chunk's faces draw before or after the
-next chunk's. Each re-sort uploads the chunk's mesh again. To keep that
-cheap, a mesh whose faces all lie in one plane (open water) is never
-sorted, and far chunks re-sort at staggered places (`sort_position`).
+**What's wrong with it.** Sorting by face centres is an approximation:
+big faces at grazing angles can blend in the wrong order. Each re-sort
+uploads the chunk's mesh again. To keep that cheap, a mesh whose faces
+all lie in one plane (open water) is never sorted, and far chunks
+re-sort at staggered places (`sort_position`).
 There's no tint or fog underwater.
 
 Double-sided faces' backs are flagged, and the shader draws them a hair
@@ -5194,8 +5196,12 @@ at block edges. A back sorts as if a little inside its block, so water
 blends over the glass it touches.
 
 See-through items (glass lying in the world, or in a tube) are meshes of
-their own, so they're sorted against a whole chunk's faces by its centre:
-behind a tube's glass or a pond's surface, one can be drawn over it.
+their own, so they're sorted against a whole chunk's faces by its centre
+when they're in that chunk, as cracks are: behind a tube's glass or a
+pond's surface, one can be drawn over it. Rain, which never falls
+through water, is drawn after all of its chunk's faces instead
+(`OVER_LAND`), so a drop behind glass in the same chunk isn't tinted by
+it.
 
 **What should replace it.** Order-independent transparency (Bevy has an
 OIT pass), or sorting only the index buffer on the GPU. For water, add an

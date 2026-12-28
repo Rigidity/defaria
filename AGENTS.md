@@ -763,6 +763,9 @@ relative path.
   packed 20-byte vertex they're made of, and `meshing/model_faces.rs` the
   table of every block model's faces that vertices name theirs in, built
   from `Content` and read by the shader (`voxel_material`).
+  `meshing/draw_order.rs` puts see-through meshes in order in the render
+  world, by the cube of land each is in (`LandCube`), distant land's and
+  what isn't land (rain, cracks, items) too.
   `meshing/connect.rs` picks the pieces each quarter of a connected
   texture's face shows from its neighbours, and
   `block_texture/connect.rs` makes those pieces as layers of the block

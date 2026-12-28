@@ -17,7 +17,7 @@
 
 use bevy::prelude::*;
 
-use crate::{session::GameState, weather::Clouds};
+use crate::{meshing::draw_order::OVER_LAND, session::GameState, weather::Clouds};
 use defaria_core::{
     content::{Content, MAX_LIGHT, RainLook},
     light::{ChunkLight, SKY, SkyLight},
@@ -112,6 +112,7 @@ fn spawn_drops(
             double_sided: true,
             cull_mode: None,
             alpha_mode: AlphaMode::Blend,
+            depth_bias: OVER_LAND,
             ..default()
         });
         (meshes.add(Rectangle::from_size(look.size)), material)
