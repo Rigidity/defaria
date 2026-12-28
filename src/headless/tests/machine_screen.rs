@@ -1362,6 +1362,52 @@ fn a_full_slot_leaves_the_rest_in_the_pack() {
     assert!(slots.group("output").unwrap().slots[0].is_none());
 }
 
+/// An equal replacement still needs to reach the screen. Only a new
+/// gesture may take the second copy.
+#[test]
+fn a_machine_click_cannot_take_another_copy() {
+    use defaria_core::testing::crate_of;
+
+    let mut app = game();
+    run_more(&mut app, "fill 64 70 89 64 70 89 crate\nwait 3");
+    let content = app.world().resource::<Content>();
+    let packed = crate_of(content, &[ItemStack::one(stone(&app))]);
+    let item = packed.item;
+    let before = carried(&mut app, item);
+    let replace = |app: &mut App, copy| {
+        let mut stack = packed.clone();
+        stack.data.copy = Some(copy);
+        let server = crate::headless::server(app);
+        let machine = server.resource::<BlockEntities>().get(FURNACE).unwrap();
+        server.get_mut::<Slots>(machine).unwrap().0[0].slots[0] = Some(stack);
+    };
+    let shown = |app: &mut App| {
+        let world = app.world_mut();
+        let screen = world.query::<&MachineScreen>().single(world).unwrap();
+        world.get::<Slots>(screen.machine).unwrap().0[0].slots[0]
+            .as_ref()
+            .unwrap()
+            .data
+            .copy
+    };
+    replace(&mut app, 101);
+    open(&mut app);
+    assert_eq!(shown(&mut app), Some(101));
+    let at = slot_at(&mut app, 0, 0);
+    run_more(
+        &mut app,
+        &format!("cursor {} {}\nwait 2\npress MouseLeft\nwait 2", at.x, at.y),
+    );
+    replace(&mut app, 102);
+    run_more(&mut app, "wait 4");
+    assert_eq!(shown(&mut app), Some(102));
+    run_more(&mut app, "release MouseLeft\nwait 4");
+    assert_eq!(carried(&mut app, item), before);
+    assert_eq!(shown(&mut app), Some(102));
+    run_more(&mut app, &click("MouseLeft", at));
+    assert_eq!(carried(&mut app, item), before + 1);
+}
+
 #[test]
 fn refused_and_stale_withdrawals_keep_the_shortcut() {
     use super::inventory_screen::{drag, hotbar, hotbar_slot_at};

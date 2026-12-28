@@ -537,7 +537,8 @@ fn apply_transfers(
                     else {
                         continue;
                     };
-                    if !there.looks_like(stack)
+                    if there.data.copy != stack.data.copy
+                        || !there.looks_like(stack)
                         || bind.is_some_and(|bind| bind.slot >= hotbar.0.len())
                     {
                         continue;
@@ -1044,7 +1045,7 @@ fn send_machine_contents(
             burning: burning.cloned(),
             status: status.cloned(),
         };
-        if contents != last {
+        if !contents.identical(&last) {
             connection.machine = Some((pos, contents.clone()));
             connection.send(ServerMessage::MachineContents(contents));
         }

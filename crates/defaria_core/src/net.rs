@@ -513,6 +513,21 @@ pub struct MachineContents {
     pub status: Option<MachineStatus>,
 }
 
+impl MachineContents {
+    /// A screen must also know when an equal item replaces a numbered copy.
+    pub fn identical(&self, other: &Self) -> bool {
+        self == other && self.copies().eq(other.copies())
+    }
+
+    fn copies(&self) -> impl Iterator<Item = Option<u64>> {
+        self.slots
+            .iter()
+            .flat_map(|slots| &slots.0)
+            .flat_map(|group| group.slots.iter().flatten())
+            .map(|stack| stack.data.copy)
+    }
+}
+
 /// A message from a mod's scripts on one side to the same mod's on the
 /// other: on a `channel` the mod names, a plain value or none. See
 /// `script::channel` for its limits.
