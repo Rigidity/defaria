@@ -29,7 +29,9 @@ pub(crate) mod lit;
 pub(crate) mod ports;
 
 use bevy::prelude::*;
-use defaria_core::machine::{EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks};
+use defaria_core::machine::{
+    EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks, sides::Sides,
+};
 
 pub use ports::{MachinePortRef, MachinePorts, PortLink, Ports};
 
@@ -50,6 +52,7 @@ impl Plugin for MachinePlugin {
         app.init_resource::<MachinePorts>()
             .register_required_components::<MachineActive, lit::Lit>();
         app.register_block_entity_part::<Ports>()
+            .register_block_entity_part::<Sides>()
             .register_block_entity_part::<MachineActive>()
             .register_block_entity_part::<MachineStatus>()
             .register_block_entity_part::<EnergyBuffer>()
@@ -100,6 +103,7 @@ fn follow_states(
     index: Res<BlockEntities>,
     mut machines: Query<(
         Option<&mut Ports>,
+        Option<&Sides>,
         Option<&mut EnergyBuffer>,
         Option<&mut Tanks>,
     )>,
@@ -119,12 +123,12 @@ fn follow_states(
         let (Some(machine), Some(entity)) = (content.machine(after), index.get(pos)) else {
             continue;
         };
-        let Ok((ports, energy, tanks)) = machines.get_mut(entity) else {
+        let Ok((ports, sides, energy, tanks)) = machines.get_mut(entity) else {
             continue;
         };
         if let Some(mut ports) = ports {
             let mut new = ports.clone();
-            new.follow(machine, &content);
+            new.follow(machine, &content, sides);
             ports.set_if_neq(new);
         }
         if let (Some(mut energy), Some(spec)) = (energy, &machine.energy) {

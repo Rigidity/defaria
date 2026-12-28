@@ -2003,3 +2003,44 @@ fn a_swap_with_an_item_gone_astray_waits() {
     run_ticks(&mut app, 40);
     assert_eq!(total(&mut app, &[line.from, line.to], planks()), 2);
 }
+
+#[test]
+fn changing_an_input_filter_by_wrench_rechecks_items_already_in_tubes() {
+    use defaria_core::{
+        content::Direction,
+        machine::sides::{Side, Sides},
+    };
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    let state = state("test:turner");
+    let machine = content().machine(state).unwrap();
+    let kind = content().network("fixture:item").unwrap();
+    assert_eq!(machine.routes(kind).len(), 2);
+    set(&mut app, line.to, state);
+    let entity = app
+        .world()
+        .resource::<BlockEntities>()
+        .get(line.to)
+        .unwrap();
+    let change = |app: &mut App, from| {
+        let mut sides = app.world_mut().get_mut::<Sides>(entity).unwrap();
+        assert!(sides.set(
+            machine,
+            Side {
+                kind,
+                face: Direction::West,
+                source: Some((from, PortRole::Input))
+            }
+        ));
+        app.update();
+    };
+    change(&mut app, Direction::North);
+    on_their_way(&mut app, &line);
+    change(&mut app, Direction::South);
+    run_ticks(&mut app, 80);
+    assert_eq!(held(&app, &[line.to], planks()), 0);
+    assert_eq!(total(&mut app, &[line.from], planks()), 4);
+    change(&mut app, Direction::North);
+    run_ticks(&mut app, 80);
+    assert_eq!(held(&app, &[line.to], planks()), 4);
+}

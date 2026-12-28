@@ -626,7 +626,18 @@ pub struct VertexDef {
 
 /// A side of a block. Up is +Y, south is +Z and east is +X.
 #[derive(
-    Deserialize, JsonSchema, Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord,
+    serde::Serialize,
+    Deserialize,
+    JsonSchema,
+    Reflect,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum Direction {
@@ -1492,7 +1503,9 @@ pub enum PortFace {
 /// What a port does on its network. Each solver takes some of them:
 /// energy `produce`, `consume` and `store`; fluid and item `input`,
 /// `output` and `store`.
-#[derive(Deserialize, JsonSchema, Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(
+    serde::Serialize, Deserialize, JsonSchema, Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum PortRole {
     /// Energy: gives the network energy from its buffer (a generator).

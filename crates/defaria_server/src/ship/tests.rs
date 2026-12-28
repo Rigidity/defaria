@@ -381,6 +381,7 @@ fn using_a_pads_controls_opens_its_report() {
     use_block(&mut app, pilot, CONTROLS, false);
     assert!(claimed(&app, pilot), "or what's in hand is placed too");
     let open = ServerMessage::OpenScreen {
+        side: None,
         pos: PAD + CONTROLS,
         state: block("launch_controller"),
     };

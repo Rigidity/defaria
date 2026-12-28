@@ -2050,7 +2050,16 @@ Every field is optional; `machine: {}` is a machine with nothing.
   its left). A port with relative faces needs the machine's `facing`:
   the name of a property whose values are all sides,
   `machine: { facing: "facing", ... }`. A face has at most one port of each network kind, and
-  conduits of that kind join the machine on it, and only there.
+  conduits of that kind join the machine there by default. These same
+  ports are the choices in the [wrench](#items) panel. A player can put
+  a declared item or fluid port on any number of faces or turn it off,
+  independently for each network kind. Its slot group or tank and any
+  item filter go with it. For several inputs or outputs the panel names
+  the group or tank and the original face. A storage port also offers
+  either direction alone. If a pipe network joins both an inlet and
+  an outlet of the same tank on a customized layout, the tank acts
+  as one store on that network. Energy ports and machines without item or
+  fluid ports are unaffected.
 - **Roles** say what a port does, and each solver takes its own (how
   items move is under [Networks](#networks)):
   - energy networks: `produce` (gives energy from the buffer: a
@@ -2369,7 +2378,13 @@ Scripts read them from `world.item_def(id).tags`.
   no arm to click (a wire lying on the machine) can be parted too. It
   places nothing, and
   while it's in hand right click on any block is its own: it doesn't
-  open machines' screens or use scripted blocks.
+  open machines' inventory screens or use scripted blocks. Sneak and
+  use (Shift + right-click by default) on a machine with item or fluid
+  ports opens its six sides. The face aimed at is highlighted. In takes
+  from the line, Out gives to it, Both keeps storage behaviour, and Off
+  disconnects it. Changes take effect as you click. Reset all sides
+  restores the mod's layout. A blocked conduit face stays blocked until
+  you open it with the wrench.
 
 `hardness`, `weight` and `stats` work as they do for
 [blocks](#hardness-weight-and-stats), with the item's own properties;

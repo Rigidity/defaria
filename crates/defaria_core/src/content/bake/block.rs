@@ -286,6 +286,17 @@ pub(super) fn add_block(
         states.push(state);
     }
 
+    if let Some(first) = states.first().and_then(|state| state.machine.as_ref()) {
+        let sources: Vec<_> = first
+            .ports
+            .iter()
+            .map(|p| first.local_face(p.face))
+            .collect();
+        for machine in states.iter_mut().filter_map(|s| s.machine.as_mut()) {
+            machine.sources.clone_from(&sources);
+        }
+    }
+
     content.blocks.push(Block {
         id: def.id.clone(),
         properties,

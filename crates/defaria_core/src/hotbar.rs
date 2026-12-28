@@ -66,6 +66,19 @@ pub fn held_item(
         .filter(|&item| has_one(mode, inventory, item))
 }
 
+/// Whether the selected item is a wrench the player can use.
+pub fn holds_wrench(
+    content: &Content,
+    hotbar: &Hotbar,
+    active: ActiveSlot,
+    inventory: &Inventory,
+    mode: GameMode,
+) -> bool {
+    held_item(hotbar, active, Some(inventory), mode)
+        .and_then(|item| content.item_of(item))
+        .is_some_and(|item| item.action == Some(crate::content::ItemAction::Wrench))
+}
+
 pub struct HotbarPlugin;
 
 impl Plugin for HotbarPlugin {

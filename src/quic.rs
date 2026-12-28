@@ -99,9 +99,9 @@ pub use defaria_core::server_list::DEFAULT_PORT;
 
 /// The protocol's version: a client and server of different ones refuse
 /// each other.
-pub const PROTOCOL: u32 = 57;
+pub const PROTOCOL: u32 = 58;
 
-const ALPN: &[u8] = b"defaria/57";
+const ALPN: &[u8] = b"defaria/58";
 /// Frames bigger than this are deflated.
 const COMPRESS_OVER: usize = 512;
 /// The biggest frame a client accepts from its server, so a bad length
@@ -455,7 +455,7 @@ pub fn connect_with(
         return Err(format!("{address}: no such address").into());
     }
     let seen = Arc::new(std::sync::Mutex::new(None));
-    let config = client_config(identity, expected, seen.clone())?;
+    let config = client_config(identity, expected, seen.clone(), ALPN)?;
     let name = name.to_string();
     let (result_send, result) = mpsc::channel();
     thread::Builder::new()
@@ -1374,6 +1374,7 @@ fn client_config(
     identity: &Identity,
     expected: Option<Fingerprint>,
     seen: Arc<std::sync::Mutex<Option<Fingerprint>>>,
+    alpn: &[u8],
 ) -> Result<ClientConfig, String> {
     let (cert, key) = identity.certificate()?;
     let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -1389,7 +1390,7 @@ fn client_config(
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_client_auth_cert(vec![cert], key)
         .map_err(|error| error.to_string())?;
-    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.alpn_protocols = vec![alpn.to_vec()];
     let crypto = QuicClientConfig::try_from(tls).map_err(|error| error.to_string())?;
     let mut config = ClientConfig::new(Arc::new(crypto));
     config.transport_config(transport());
@@ -1576,6 +1577,105 @@ mod tests {
         panic!("only {} of {count} arrived", got.len());
     }
 
+    // The first trial used the old message layout without machine sides.
+    // It must fail negotiation before either side tries to decode a message.
+    #[test]
+    fn the_earlier_wanderer_protocol_cannot_join() {
+        assert_eq!(ALPN, format!("defaria/{PROTOCOL}").as_bytes());
+        let listener = server();
+        let me = Identity::generate();
+        let previous = client_config(&me, None, Default::default(), b"defaria/57").unwrap();
+        let result = smol::block_on(async {
+            let endpoint = Endpoint::client(local()).unwrap();
+            endpoint
+                .connect_with(previous, listener.address, CERT_NAME)
+                .unwrap()
+                .await
+        });
+        assert!(
+            matches!(&result, Err(quinn::ConnectionError::ConnectionClosed(close))
+                if close.error_code == quinn::TransportErrorCode::crypto(
+                    rustls::AlertDescription::NoApplicationProtocol.into())),
+            "{result:?}"
+        );
+        assert!(listener.accept().is_empty());
+        // Same endpoints and identity, with the current protocol.
+        let _client = join(&listener, &me).unwrap();
+        assert_eq!(wait_for(|| listener.accept(), 1)[0].id, me.id);
+    }
+
+    #[test]
+    fn side_settings_and_a_wandering_body_share_a_connection() {
+        use defaria_core::{
+            content::{Direction, block, fixture},
+            machine::sides::{Side, Sides},
+            replication::{EntityPose, Kind, Part, Pose, Rig},
+        };
+        let listener = server();
+        let mut client = join(&listener, &Identity::generate()).unwrap();
+        let mut server = wait_for(|| listener.accept(), 1).pop().unwrap().link;
+        let state = block("crate");
+        let machine = fixture().machine(state).unwrap();
+        let face = Direction::Up;
+        let pos = IVec3::new(1, 2, 3);
+        let open = ServerMessage::OpenScreen {
+            pos,
+            state,
+            side: Some(face),
+        };
+        server.send(open.clone());
+        assert_eq!(wait_for(|| client.receive(), 1), [open]);
+        let change = Side {
+            kind: machine.side_kinds().next().unwrap(),
+            face,
+            source: None,
+        };
+        let edit = ClientMessage::SetSide {
+            pos,
+            change: Some(change),
+        };
+        client.send(edit.clone());
+        assert_eq!(wait_for(|| server.receive(), 1), [edit]);
+        let mut settings = Sides::default();
+        assert!(settings.set(machine, change));
+        let sides = ServerMessage::Sides { state, settings };
+        let pose = Pose {
+            feet: pos.as_dvec3(),
+            look: default(),
+            crouched: false,
+            swimming: false,
+            extension: 127,
+        };
+        let spawn = ServerMessage::Spawn {
+            id: 7,
+            kind: Kind::Wanderer(fixture().default_item("fixture:stone").unwrap()),
+            pose,
+            rig: Some(Rig(vec![Part {
+                size: Vec3::splat(0.5),
+                rest: Vec3::ZERO,
+                moving: Vec3::Y,
+                rotation: Quat::IDENTITY,
+                turn: Quat::from_rotation_y(1.),
+            }])),
+        };
+        server.send(sides.clone());
+        server.send(spawn.clone());
+        assert_eq!(wait_for(|| client.receive(), 2), [sides, spawn]);
+        let snapshot = ServerMessage::Snapshot {
+            visit: 1,
+            time: 0.25,
+            entities: vec![EntityPose {
+                id: 7,
+                pose: Pose {
+                    extension: 255,
+                    ..pose
+                },
+            }],
+        };
+        server.send(snapshot.clone());
+        assert_eq!(wait_for(|| client.receive(), 1), [snapshot]);
+    }
+
     /// A client connects over UDP on this machine; messages go both ways,
     /// in order on each stream, a big one (deflated on its way) too, and a
     /// player's inputs as a datagram.
@@ -1676,7 +1776,7 @@ mod tests {
     /// arrives to the receiver. The connection and the stream it would
     /// write on are kept, or the server would see it go.
     fn slow_client(listener: &Listener) -> (Connection, SendStream, mpsc::Receiver<ServerMessage>) {
-        let config = client_config(&Identity::generate(), None, Default::default()).unwrap();
+        let config = client_config(&Identity::generate(), None, Default::default(), ALPN).unwrap();
         let address = listener.address;
         let (connection, (send, mut receive)) = smol::block_on(async move {
             let (connection, mut control, mods) = open(address, "Slow", config).await.unwrap();
@@ -1862,7 +1962,7 @@ mod tests {
     #[test]
     fn asking_for_a_mod_not_offered_is_refused() {
         let listener = server();
-        let config = client_config(&Identity::generate(), None, Default::default()).unwrap();
+        let config = client_config(&Identity::generate(), None, Default::default(), ALPN).unwrap();
         let address = listener.address;
         let error = smol::block_on(async move {
             let (_connection, (mut send, mut receive), _) =
@@ -1886,7 +1986,7 @@ mod tests {
     fn handshakes_are_held_to_a_few_an_address() {
         let listener = server();
         let address = listener.address;
-        let config = client_config(&Identity::generate(), None, Default::default()).unwrap();
+        let config = client_config(&Identity::generate(), None, Default::default(), ALPN).unwrap();
         // Clients that connect, say hello, and then nothing.
         let silent: Vec<_> = smol::block_on(async {
             let mut silent = Vec::new();
@@ -1916,7 +2016,7 @@ mod tests {
     fn a_silent_client_is_refused_in_time() {
         let listener = server();
         let address = listener.address;
-        let config = client_config(&Identity::generate(), None, Default::default()).unwrap();
+        let config = client_config(&Identity::generate(), None, Default::default(), ALPN).unwrap();
         let answer = smol::block_on(async move {
             let (_connection, (_send, mut receive), _) =
                 open(address, "Quiet", config).await.unwrap();

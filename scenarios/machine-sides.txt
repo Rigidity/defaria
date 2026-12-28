@@ -1,0 +1,56 @@
+# The wrench's side panel, on storage and a machine with two kinds of ports.
+mods test-mods
+camera 64.5 70.5 92.5 0 0
+settle
+wait 4
+fill 60 66 84 68 74 94 air
+fill 60 69 84 68 69 94 stone
+fill 64 70 89 64 70 89 crate
+fill 65 70 89 67 70 89 tube
+hotbar 1 wrench
+wait 6
+hold MouseLeft 1
+wait 12
+screenshot target/scenarios/machine-sides/hint.png
+wait 1
+press ShiftLeft
+hold MouseRight 1
+release ShiftLeft
+wait 8
+# Give the east tube an inlet and check its arm and network.
+cursor 693 405
+wait 2
+hold MouseLeft 1
+wait 6
+cursor 910 520
+wait 3
+screenshot target/scenarios/machine-sides/crate.png
+wait 1
+hold Escape 1
+wait 6
+network 65 70 89
+screenshot target/scenarios/machine-sides/joined.png
+wait 1
+fill 64 70 89 64 70 89 tank
+wait 6
+press ShiftLeft
+hold MouseRight 1
+release ShiftLeft
+wait 8
+screenshot target/scenarios/machine-sides/tank.png
+wait 1
+hold Escape 1
+wait 3
+fill 64 70 89 64 70 89 combustion_generator[facing=south]
+wait 6
+press ShiftLeft
+hold MouseRight 1
+release ShiftLeft
+wait 8
+screenshot target/scenarios/machine-sides/mixed.png
+wait 1
+# A change of facing while open refreshes the compass and the aimed side.
+fill 64 70 89 64 70 89 combustion_generator[facing=east]
+wait 8
+screenshot target/scenarios/machine-sides/turned.png
+wait 1

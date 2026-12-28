@@ -90,6 +90,8 @@ pub struct LookedAtPanel {
     /// said of it, and the tool that keeps it, if it's not in hand.
     #[reflect(ignore)]
     from: Option<(Seen, Option<LookedAt>, Option<String>)>,
+    #[reflect(ignore)]
+    wrench: bool,
     /// How tall the notices above it were then.
     #[reflect(ignore)]
     notices: f32,
@@ -231,7 +233,11 @@ fn show(
     panel: Single<(Entity, &mut LookedAtPanel)>,
     notices: Query<&ComputedNode, With<Notices>>,
 ) {
-    let on = settings.is_none_or(|settings| settings.0.show_looked_at) && playing(screens);
+    let mut wrench = false;
+    let on = settings
+        .as_ref()
+        .is_none_or(|settings| settings.0.show_looked_at)
+        && playing(screens);
     let mut kept_with = None;
     let seen = player.filter(|_| on).and_then(|player| {
         let (eyes, hotbar, active, mode, inventory) = player.into_inner();
@@ -240,6 +246,11 @@ fn show(
             return Some(Seen::Item(item));
         }
         let held = hotbar.zip(active).and_then(|(h, active)| h.item(*active));
+        wrench = hotbar.zip(active).zip(inventory.zip(mode)).is_some_and(
+            |((bar, slot), (inventory, mode))| {
+                defaria_core::hotbar::holds_wrench(&content, bar, *slot, inventory, *mode)
+            },
+        );
         let seen = seen(&content, &voxels, &eyes.transform(), held);
         if let Some(Seen::Block(_, state)) = seen
             && let Some(mode) = mode.filter(|mode| !mode.is_creative())
@@ -275,6 +286,8 @@ fn show(
         .map(|node| node.size().y * node.inverse_scale_factor())
         .sum();
     if panel.from == from
+        && panel.wrench == wrench
+        && !settings.as_ref().is_some_and(|s| s.is_changed())
         && panel.notices == notices
         && !content.is_changed()
         && !theme.is_changed()
@@ -283,6 +296,27 @@ fn show(
     }
     let shows = from.as_ref().map(|(seen, of, kept_with)| {
         let mut shows = panel_for(&content, &theme, *seen, of.as_ref());
+        if wrench
+            && let Seen::Block(_, state) = seen
+            && content
+                .machine(*state)
+                .is_some_and(|m| m.side_kinds().next().is_some())
+        {
+            use defaria_core::settings::Action;
+            let key = |action: Action| {
+                settings
+                    .as_ref()
+                    .map_or_else(|| action.default_binding(), |s| s.0.bindings.get(action))
+                    .label()
+            };
+            shows.lines.insert(
+                0,
+                Line::Number(
+                    "Set sides".into(),
+                    format!("{} + {}", key(Action::Sneak), key(Action::Use)),
+                ),
+            );
+        }
         shows
             .lines
             .extend(kept_with.as_deref().map(|tool| kept_line(&theme, tool)));
@@ -293,6 +327,7 @@ fn show(
     let most = tallest(notices) + theme.lines(1);
     draw(&mut commands, &theme, root, shows.as_ref(), most);
     *panel = LookedAtPanel {
+        wrench,
         shows,
         from,
         notices,
