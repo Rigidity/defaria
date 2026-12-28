@@ -193,15 +193,7 @@ fn spawn_prompt(
                 };
                 row.spawn(counts).with_children(|row| {
                     for count in counts_to_trash(stack.count) {
-                        let label = if stack.is_loaded() {
-                            "Trash it and all in it".to_owned()
-                        } else if stack.count == 1 {
-                            "Trash it".to_owned()
-                        } else if count == stack.count {
-                            format!("Trash all {count}")
-                        } else {
-                            format!("Trash {count}")
-                        };
+                        let label = trash_label(stack, count);
                         row.spawn((TrashCount(count), button(theme, label)))
                             .observe(trash);
                     }
@@ -209,6 +201,20 @@ fn spawn_prompt(
             });
         });
     });
+}
+
+/// What the button that trashes `count` of `stack` says.
+fn trash_label(stack: &ItemStack, count: u32) -> String {
+    let about = stack.data.packed.as_ref().map(|packed| &packed.about);
+    if about.is_some_and(|about| !about.is_only_sides()) {
+        "Trash it and all in it".to_owned()
+    } else if stack.count == 1 {
+        "Trash it".to_owned()
+    } else if count == stack.count {
+        format!("Trash all {count}")
+    } else {
+        format!("Trash {count}")
+    }
 }
 
 /// How many of `count` the panel offers to trash: one, half and all, each
@@ -361,6 +367,35 @@ mod tests {
         assert_eq!(counts_to_trash(2), [1, 2]);
         assert_eq!(counts_to_trash(3), [1, 2, 3]);
         assert_eq!(counts_to_trash(21), [1, 11, 21]);
+    }
+
+    /// The button says that what's in it goes too, unless that's nothing but
+    /// how its sides are set.
+    #[test]
+    fn it_says_whether_theres_something_in_it() {
+        use defaria_core::{inventory::packed::About, testing::crate_of};
+        let content = fixture();
+        let item = |id: &str| content.default_item(id).unwrap();
+        let stone = ItemStack::new(item("fixture:stone"), 3);
+        assert_eq!(trash_label(&stone, 1), "Trash 1");
+        assert_eq!(trash_label(&stone, 3), "Trash all 3");
+        assert_eq!(trash_label(&ItemStack::one(stone.item), 1), "Trash it");
+        let full = crate_of(content, &[stone]);
+        assert_eq!(trash_label(&full, 1), "Trash it and all in it");
+        let sides = About {
+            sides: true,
+            ..About::default()
+        };
+        let own = About {
+            own: true,
+            ..sides.clone()
+        };
+        for (about, label) in [(sides, "Trash it"), (own, "Trash it and all in it")] {
+            let mut crate_ = full.clone();
+            let packed = crate_.data.packed.as_mut().unwrap();
+            std::sync::Arc::make_mut(packed).about = about;
+            assert_eq!(trash_label(&crate_, 1), label);
+        }
     }
 
     /// What a bucket holds is said, and that an item no mod defines could

@@ -348,9 +348,13 @@ impl Inventory {
     /// up to it can be off by, and far less than anything weighs.
     /// `None` without a limit.
     pub fn spare_weight(&self, content: &Content) -> Option<f32> {
-        let max = self.max_weight?;
-        let spare = (max - self.weight(content)).max(0.0);
-        Some(spare + max.max(1.0) * 1e-6)
+        Some(Self::spare_of(self.max_weight?, self.weight(content)))
+    }
+
+    /// How much more goes in what holds `weight` of `max`, with a little
+    /// over for rounding.
+    pub(crate) fn spare_of(max: f32, weight: f32) -> f32 {
+        (max - weight).max(0.0) + max.max(1.0) * 1e-6
     }
 
     /// How many more of `kind`'s item with its data its weight limit lets

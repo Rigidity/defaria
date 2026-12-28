@@ -587,11 +587,14 @@ handle is the machine's own **machine handle**, `m`: everything a
 
 **Slots** hold items, up to 100 items or 100 weight per slot, whichever
 comes first. The group can override both limits with `size`. Unique or
-overweight items take one slot each.
+overweight items take one slot each. A group with a `max_weight` has only
+as many slots as it needs, so `#slots` changes: go through `1` to `#slots`,
+some of which may be empty.
 
 | | |
 |---|---|
-| `slots.name`, `slots.size`, `#slots` | Its name, the count and weight limit per slot, and how many slots it has. |
+| `slots.name`, `slots.size`, `#slots` | Its name, the count and weight limit per slot (or its `max_weight`), and how many slots it has. |
+| `slots.max_weight`, `slots.weight` | What it may hold in all by weight, or nil if it goes by its slots, and what it holds now. |
 | `slots:get(i)` | What slot `i` (counting from 1) holds, `{ id, name, state, count }`, or nil. (A missing item is as `player:items()` lists it.) |
 | `slots:count(id?)` | How many items it holds, of item `id` or in all. |
 | `slots:move(i, to, n?)` | Moves up to `n` (all it can, if left out) out of slot `i` into another of the machine's slot groups (a group or its name), onto slots of the same kind first. |

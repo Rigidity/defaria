@@ -183,6 +183,36 @@ pub fn out_of_machine(
     wanted - back
 }
 
+/// Moves all that's in `group` of `slots` into `inventory`, slot by slot, as
+/// much of each as its weight limit lets in. Returns how many moved.
+pub fn all_out_of_machine(
+    content: &Content,
+    inventory: &mut Inventory,
+    slots: &mut Slots,
+    group: usize,
+) -> u32 {
+    // What's taken out may leave the group with fewer slots.
+    let count = slots.0.get(group).map_or(0, |group| group.slots.len());
+    // Weighed again only once something's moved: it can hold as many kinds
+    // as the group does, and be asked for over and over with no room.
+    let mut spare = inventory.spare_weight(content);
+    let mut moved = 0u32;
+    for index in 0..count {
+        let Some(Some(there)) = slots.0[group].slots.get(index) else {
+            continue;
+        };
+        if Inventory::room_in(spare, there.weight_each(content)) == 0 {
+            continue;
+        }
+        let more = out_of_machine(content, inventory, slots, group, index, u32::MAX);
+        if more > 0 {
+            spare = inventory.spare_weight(content);
+        }
+        moved = moved.saturating_add(more);
+    }
+    moved
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -454,6 +484,34 @@ mod tests {
         assert!(!can_put(machine, output));
     }
 
+    /// Between a group with a number of slots and one limited by weight, each
+    /// way, only as much goes as fits, and nothing's lost.
+    #[test]
+    fn items_move_between_slots_and_a_group_by_weight() {
+        let content = fixture();
+        let by_weight = Slots::new(block("bin"), content).unwrap().0.remove(0);
+        let mut by_slots = Slots::new(block("crate"), content).unwrap().0.remove(0);
+        by_slots.slots.truncate(1);
+        let mut slots = Slots(vec![by_slots, by_weight]);
+        let stone = item("fixture:stone");
+        let slot = slots.0[0].slot_size(content, &stone);
+        let most = slots.0[1].room_for(content, &stone);
+        assert!(slot < most, "{slot} {most}");
+        let of = |count| ItemStack::new(stone.item, count);
+
+        // All but three of the weight taken: three go, and the rest stay.
+        assert_eq!(slots.0[1].insert(content, of(most - 3)), None);
+        assert_eq!(slots.0[0].insert(content, of(slot)), None);
+        assert_eq!(slots.move_between(content, None, 0, 0, 1, u32::MAX), 3);
+        assert_eq!(slots.0[0].slots[0], Some(of(slot - 3)));
+        assert_eq!(slots.move_between(content, None, 0, 0, 1, u32::MAX), 0);
+        // Back, the one slot takes those three, and no more.
+        assert_eq!(slots.move_between(content, None, 1, 0, 0, u32::MAX), 3);
+        assert_eq!(slots.move_between(content, None, 1, 0, 0, u32::MAX), 0);
+        assert_eq!(slots.0[1].slots, vec![Some(of(most - 3))]);
+        assert_eq!(slots.0[0].total(), u64::from(slot));
+    }
+
     /// A player near their weight limit takes only what they can carry,
     /// and the rest stays in the machine.
     #[test]
@@ -511,5 +569,41 @@ mod tests {
         );
         assert_eq!(inventory.count_kind(&stone), u32::MAX);
         assert_eq!(slots.0[output].slots[0].as_ref().unwrap().count, 6);
+    }
+
+    /// Everything comes out of a group at once, up to what the player can
+    /// carry; the rest stays.
+    #[test]
+    fn a_group_empties_into_the_inventory() {
+        let content = fixture();
+        let mut slots = Slots::new(block("bin"), content).unwrap();
+        let kinds = ["stone", "planks", "glass", "moss"].map(|id| item(&format!("fixture:{id}")));
+        for kind in &kinds {
+            let some = ItemStack::new(kind.item, 60);
+            assert_eq!(slots.0[0].insert(content, some), None);
+        }
+        let full = slots.clone();
+        let mut inventory = Inventory::new();
+        let moved = all_out_of_machine(content, &mut inventory, &mut slots, 0);
+        assert_eq!((moved, slots.0[0].slots.len()), (240, 0));
+        assert!(kinds.iter().all(|kind| inventory.count_kind(kind) == 60));
+        assert_eq!(
+            all_out_of_machine(content, &mut inventory, &mut slots, 0),
+            0
+        );
+        assert_eq!(
+            all_out_of_machine(content, &mut inventory, &mut slots, 1),
+            0
+        );
+
+        let mut slots = full;
+        let mut inventory = Inventory::new().with_max_weight(100.0);
+        let moved = all_out_of_machine(content, &mut inventory, &mut slots, 0);
+        assert!(moved > 0 && moved < 240, "{moved}");
+        assert!(inventory.weight(content) <= 100.0);
+        for kind in &kinds {
+            assert_eq!(total(&inventory, &slots, kind), 60);
+        }
+        assert!(slots.0[0].slots.last().unwrap().is_some());
     }
 }

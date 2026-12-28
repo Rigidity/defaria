@@ -66,6 +66,7 @@ fn base_machines_have_their_ports_and_stores() {
             name: "items".into(),
             count: 9,
             size: 100,
+            max_weight: None,
             label: None,
             nesting: 2,
             loaded: true,
@@ -547,6 +548,34 @@ fn behaviour_mistakes_are_reported() {
             "slots of `size` 10001",
         ),
         (r#"{ slots: { a: { count: 0 } } }"#, "has 0 slots"),
+        (
+            r#"{ slots: { a: {} } }"#,
+            "needs a `count` of slots or a `max_weight`",
+        ),
+        (
+            r#"{ slots: { a: { max_weight: 0 } } }"#,
+            "`max_weight` of 0; give it 1 to 10000",
+        ),
+        (
+            r#"{ slots: { a: { max_weight: 10001 } } }"#,
+            "`max_weight` of 10001",
+        ),
+        (
+            r#"{ slots: { a: { max_weight: 10, count: 2 } } }"#,
+            "leave out `count` and `size`",
+        ),
+        (
+            r#"{ slots: { a: { max_weight: 10, size: 2 } } }"#,
+            "leave out `count` and `size`",
+        ),
+        (
+            r#"{ slots: { fuel: { max_weight: 10 } }, energy: { capacity: 100 }, burns: { stat: "fuel", power: 100 } }"#,
+            "its recipes or fuel use it",
+        ),
+        (
+            r#"{ slots: { input: { max_weight: 10 }, output: 1 }, recipes: "a" }"#,
+            "its recipes or fuel use it",
+        ),
         (
             r#"{ slots: { input: 1 }, recipes: { tags: "a", speed: 0 } }"#,
             "`recipes.speed` is 0; it must be over 0",

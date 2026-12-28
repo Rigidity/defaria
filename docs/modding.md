@@ -1809,7 +1809,8 @@ entities of the blocks they apply to.
 A block broken into its own item keeps what its block entity held in that
 item, and placing the item puts it all back: a crate its items, a furnace
 its fuel, the fire burning in it and a half-done smelt, a tank its fluid, a
-battery its charge, a scripted block its `data`. Nothing has to ask for it.
+battery its charge, a scripted block its `data`, a machine its sides as set
+with a [wrench](#items). Nothing has to ask for it.
 It's so for whatever breaks the block and leaves its item: mining in
 survival, a script's `block:destroy({ drops = true })`.
 
@@ -1834,7 +1835,8 @@ survival, a script's `block:destroy({ drops = true })`.
   [`nesting`](#machines).
 - What belongs to where a block stands rather than to the block stays
   behind: a pipe's share of its network's fluid (which goes back to the
-  network or spills), the faces a wrench blocked, a gravestone's items.
+  network or spills), the faces of a wire, pipe or tube that a wrench
+  blocked, a gravestone's items.
 
 ### Chunk loaders
 
@@ -2142,7 +2144,13 @@ Every field is optional; `machine: {}` is a machine with nothing.
   Stone weighing 2 fits 50. A `unique` or overweight item fits alone.
   Existing stacks above the limit stay intact and accept no more until
   below it. In `{ count, size }`, `size` sets both limits from 1 to 10000.
-  `slots: { items: { count: 4, size: 1000 } }`. Slots a recipe takes its
+  `slots: { items: { count: 4, size: 1000 } }`.
+  `{ max_weight }` instead makes a group with no number of slots: it holds
+  any items until they weigh that much together (1 to 10000), as the
+  player's inventory does, each kind in one slot and each unique item in
+  its own, `slots: { items: { max_weight: 900 } }`. A machine's recipes and
+  fuel can't use such a group. (It stops at 1000 kinds, however light, so
+  that a world's crates can always be saved and sent.) Slots a recipe takes its
   inputs from, or that hold what a machine burns, never take an item with
   [something in it](#taking-blocks-up-with-what-they-hold). A group or a tank can also
   have a **`label`**, what the machine's screen calls it.
@@ -2194,7 +2202,9 @@ A machine with slots, tanks or `recipes` has a **screen**,
 which opens when the player uses it (right click) and is laid out from
 these fields: its slot groups (a recipe machine's inputs, its progress,
 then its outputs and other groups; a group of more than four slots is
-a square-ish grid, and one more than eight rows tall scrolls; parts too
+a square-ish grid, and one more than eight rows tall scrolls; one with a
+`max_weight` is rows that are added as it fills, and scroll, under what it
+holds of that weight; parts too
 wide for the machine's half wrap onto more lines) and a bar per tank with
 its numbers under it, each under its `label`
 (`slots: { scrap: { count: 2, label: "Off cuts" } }`,

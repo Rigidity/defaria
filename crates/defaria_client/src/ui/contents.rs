@@ -8,14 +8,22 @@ use super::{
 };
 use defaria_core::{content::Content, inventory::packed::About};
 
+const SIDES: &str = "Its sides are set with a wrench";
+
 /// What's in it, a line each: how many items and what it all weighs, then
 /// each kind of item, those in containers inside it too, at most `kinds` of
 /// them, and its fluids and charge.
 pub fn contents_lines(content: &Content, about: &About, kinds: usize) -> Vec<String> {
+    if about.is_bare() {
+        let what = match about.working {
+            true => Some("Partway through its work"),
+            false => (!about.is_only_sides()).then_some("Holds something of its own"),
+        };
+        let sides = about.sides.then_some(SIDES);
+        return what.into_iter().chain(sides).map(str::to_owned).collect();
+    }
     let weight = format_weight(about.weight);
     let mut lines = vec![match about.count() {
-        0 if about.is_empty() => "Holds something of its own".to_owned(),
-        0 if about.is_only_working() => return vec!["Partway through its work".to_owned()],
         0 if about.items.is_empty() && about.unknown => "Holds something".to_owned(),
         0 => format!("What it holds weighs {weight}"),
         1 => format!("Holds 1 item, {weight} in weight"),
@@ -45,6 +53,9 @@ pub fn contents_lines(content: &Content, about: &About, kinds: usize) -> Vec<Str
     if about.unknown {
         lines.push("  what a mod that isn't loaded kept in it".to_owned());
     }
+    if about.sides {
+        lines.push(SIDES.to_owned());
+    }
     lines
 }
 
@@ -73,7 +84,9 @@ mod tests {
             fluids: vec![("fixture:water".into(), 1500)],
             energy: 2500,
             working: true,
-            unknown: false,
+            sides: true,
+            own: true,
+            unknown: true,
         };
         assert_eq!(
             contents_lines(content, &about, 2),
@@ -85,9 +98,19 @@ mod tests {
                 "  1,500 L of Water",
                 "  2.5 kJ of charge",
                 "  something partway through being made",
+                "  what a mod that isn't loaded kept in it",
+                "Its sides are set with a wrench",
             ]
         );
-        assert_eq!(contents_lines(content, &about, 3).len(), 7);
+        assert_eq!(contents_lines(content, &about, 3).len(), 9);
+        let sides = About {
+            sides: true,
+            ..About::default()
+        };
+        assert_eq!(
+            contents_lines(content, &sides, 3),
+            ["Its sides are set with a wrench"]
+        );
         let working = About {
             working: true,
             ..About::default()
@@ -96,6 +119,23 @@ mod tests {
             contents_lines(content, &working, 3),
             ["Partway through its work"]
         );
+        // Its sides hide nothing else.
+        for (what, line) in [
+            (working, "Partway through its work"),
+            (
+                About {
+                    own: true,
+                    ..About::default()
+                },
+                "Holds something of its own",
+            ),
+        ] {
+            let both = About {
+                sides: true,
+                ..what
+            };
+            assert_eq!(contents_lines(content, &both, 3), [line, SIDES]);
+        }
         assert_eq!(
             contents_lines(content, &About::default(), 3),
             ["Holds something of its own"]

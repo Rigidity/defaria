@@ -13,7 +13,7 @@ use crate::{
     content::{BlockState, Content, EnergySpec, SlotGroupSpec, TankSpec},
     identity::is_format,
     inventory::{
-        ItemStack, packed,
+        Inventory, ItemStack, packed,
         saved::{load_stack, save_stack},
     },
 };
@@ -522,14 +522,26 @@ impl BlockEntityPart for Tanks {
 #[reflect(Component)]
 pub struct Slots(pub Vec<SlotGroup>);
 
+/// The most kinds of item a slot group with a `max_weight` holds, whatever
+/// they weigh: far more than anyone would put in one by hand, but a limit on
+/// what a crate full of the lightest things costs to save, send and search.
+pub const MAX_KINDS: usize = 1000;
+
 /// A named group of slots, each empty or holding some of one item.
 #[derive(Reflect, Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct SlotGroup {
     pub name: String,
     pub slots: Vec<Option<ItemStack>>,
     /// Count and weight limit on each slot. One that already holds more
-    /// (its block's changed) keeps them.
+    /// (its block's changed) keeps them. For a group with a `max_weight`,
+    /// that.
     pub size: u32,
+    /// Set for a group with no number of slots of its own, that all it holds
+    /// together may weigh this much, as in a player's inventory: a slot for
+    /// each kind, added as they come. What's taken out leaves its slot
+    /// empty, so that the others keep theirs, until something else goes in
+    /// it; empty ones at the end go.
+    pub max_weight: Option<u32>,
     /// How many [levels](packed::levels) of containers go in: its machine's
     /// `nesting`, less the machine itself.
     pub nesting: u32,
@@ -538,10 +550,26 @@ pub struct SlotGroup {
     pub loaded: bool,
 }
 
+/// How full a [`SlotGroup`] is, to ask about many items without weighing it
+/// again for each ([`SlotGroup::load`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Load {
+    /// Worked out only for a group with a `max_weight`, as `kinds` is.
+    weight: f32,
+    /// How many of its slots have something in them.
+    kinds: usize,
+}
+
 /// Whether `stack` is more containers deep than the `nesting` of a slot
 /// group ([`SlotGroup::nesting`]) lets in.
 pub fn too_deep(content: &Content, stack: &ItemStack, nesting: u32) -> bool {
     packed::levels(content, stack) > nesting
+}
+
+/// How many of `stack` go in an empty group limited to `max` in weight.
+pub fn most_by_weight(content: &Content, stack: &ItemStack, max: u32) -> u32 {
+    let whole = Inventory::spare_of(max as f32, 0.0);
+    Inventory::room_in(Some(whole), stack.weight_each(content))
 }
 
 impl SlotGroup {
@@ -550,6 +578,7 @@ impl SlotGroup {
             name: spec.name.clone(),
             slots: vec![None; spec.count as usize],
             size: spec.size,
+            max_weight: spec.max_weight,
             nesting: spec.nesting,
             loaded: spec.loaded,
         }
@@ -561,7 +590,21 @@ impl SlotGroup {
         if too_deep(content, stack, self.nesting) || (stack.is_loaded() && !self.loaded) {
             return 0;
         }
-        Self::capacity(content, stack, self.size)
+        match self.max_weight {
+            Some(max) => {
+                let room = most_by_weight(content, stack, max);
+                room.min(if stack.is_alone(content) { 1 } else { u32::MAX })
+            }
+            None => Self::capacity(content, stack, self.size),
+        }
+    }
+
+    /// What all it holds weighs.
+    pub fn weight(&self, content: &Content) -> f32 {
+        // Many alike would each round the same way.
+        let weights = self.slots.iter().flatten();
+        let weights = weights.map(|stack| f64::from(stack.weight(content)));
+        weights.sum::<f64>() as f32
     }
 
     /// Applied by both the recipe checker and live transfers. Even an
@@ -582,6 +625,9 @@ impl SlotGroup {
     /// kind first, then into empty ones, in order. Returns what didn't
     /// fit, if anything.
     pub fn insert(&mut self, content: &Content, mut stack: ItemStack) -> Option<ItemStack> {
+        if self.max_weight.is_some() {
+            return self.insert_by_weight(content, stack);
+        }
         let size = self.slot_size(content, &stack);
         for slot in self.slots.iter_mut().flatten() {
             if stack.count == 0 {
@@ -609,8 +655,70 @@ impl SlotGroup {
         (stack.count > 0).then_some(stack)
     }
 
+    /// [`SlotGroup::insert`] into a group with a `max_weight`.
+    fn insert_by_weight(&mut self, content: &Content, mut stack: ItemStack) -> Option<ItemStack> {
+        let mut going = stack.count.min(self.room_for(content, &stack));
+        stack.count -= going;
+        let alone = stack.is_alone(content);
+        let mut there = self.slots.iter_mut().flatten();
+        if !alone && let Some(there) = there.find(|there| there.same_kind(&stack)) {
+            there.count += going;
+            going = 0;
+        }
+        while going > 0 {
+            let count = if alone { 1 } else { going };
+            let new = Some(ItemStack {
+                count,
+                ..stack.clone()
+            });
+            match self.slots.iter_mut().find(|slot| slot.is_none()) {
+                Some(slot) => *slot = new,
+                None => self.slots.push(new),
+            }
+            going -= count;
+        }
+        (stack.count > 0).then_some(stack)
+    }
+
+    /// How full it is now.
+    pub fn load(&self, content: &Content) -> Load {
+        match self.max_weight {
+            Some(_) => Load {
+                weight: self.weight(content),
+                kinds: self.slots.iter().flatten().count(),
+            },
+            None => Load::default(),
+        }
+    }
+
+    /// [`SlotGroup::room_for`] in a group whose items may weigh `max`.
+    fn room_by_weight(&self, content: &Content, stack: &ItemStack, max: u32, load: Load) -> u32 {
+        let spare = Inventory::spare_of(max as f32, load.weight);
+        let room = Inventory::room_in(Some(spare), stack.weight_each(content));
+        if room == 0 || self.slot_size(content, stack) == 0 {
+            return 0;
+        }
+        let free = MAX_KINDS.saturating_sub(load.kinds);
+        if stack.is_alone(content) {
+            return room.min(free as u32);
+        }
+        match (self.slots.iter().flatten()).find(|there| there.same_kind(stack)) {
+            Some(there) => room.min(u32::MAX - there.count),
+            None if free == 0 => 0,
+            None => room,
+        }
+    }
+
     /// How many of `stack`'s kind would go in.
     pub fn room_for(&self, content: &Content, stack: &ItemStack) -> u32 {
+        self.room_beside(content, stack, self.load(content))
+    }
+
+    /// [`SlotGroup::room_for`], given how full it is.
+    pub fn room_beside(&self, content: &Content, stack: &ItemStack, load: Load) -> u32 {
+        if let Some(max) = self.max_weight {
+            return self.room_by_weight(content, stack, max, load);
+        }
         let size = self.slot_size(content, stack);
         self.slots
             .iter()
@@ -638,13 +746,60 @@ impl SlotGroup {
         if there.count == 0 {
             *slot = None;
         }
+        self.drop_empty_end();
         Some(out)
+    }
+
+    /// Without the empty slots after its last item, for a group that adds
+    /// slots as it needs them.
+    fn drop_empty_end(&mut self) {
+        if self.max_weight.is_some() {
+            let used = self.slots.iter().rposition(Option::is_some);
+            self.slots.truncate(used.map_or(0, |last| last + 1));
+        }
+    }
+
+    /// Puts `saved` slots in, as they were: whatever they hold, even if it's
+    /// more than would go in now. For a group that adds slots as it needs
+    /// them, each kind in one slot and no empty ones, so those saved when it
+    /// had a number of slots come out the same.
+    fn restore(&mut self, content: &Content, saved: Vec<Option<ItemStack>>) {
+        if self.max_weight.is_none() {
+            if saved.len() > self.slots.len() {
+                warn!(
+                    "a machine's slot group `{}` has fewer slots now; the rest are lost",
+                    self.name
+                );
+            }
+            for (slot, saved) in self.slots.iter_mut().zip(saved) {
+                *slot = saved;
+            }
+            return;
+        }
+        self.slots.clear();
+        for stack in saved.into_iter().flatten() {
+            // Asked first: what's by itself is like none of the rest, and
+            // there may be a thousand.
+            let alone = stack.is_alone(content);
+            let mut there = self.slots.iter_mut().flatten();
+            let same = (!alone).then(|| there.find(|there| there.same_kind(&stack)));
+            match same
+                .flatten()
+                .and_then(|there| Some((there.count.checked_add(stack.count)?, there)))
+            {
+                Some((count, there)) => there.count = count,
+                None => self.slots.push(Some(stack)),
+            }
+        }
     }
 
     /// Restores only what was just taken from this slot, before any
     /// insertions. Even old stacks above the current limit must be
     /// restored in full if a transfer was refused.
     pub fn put_back(&mut self, index: usize, stack: ItemStack) {
+        if self.max_weight.is_some() && index >= self.slots.len() {
+            self.slots.resize(index + 1, None);
+        }
         match &mut self.slots[index] {
             Some(there) => {
                 debug_assert!(there.same_kind(&stack));
@@ -737,12 +892,10 @@ impl BlockEntityPart for Slots {
                 warn!("a machine's slot group `{name}` isn't there any more; its items are lost");
                 continue;
             };
-            for (slot, saved) in group.slots.iter_mut().zip(saved) {
-                *slot = load_stack(content, saved, "a machine's slot")?;
-            }
-            if saved.len() > group.slots.len() {
-                warn!("a machine's slot group `{name}` has fewer slots now; the rest are lost");
-            }
+            let saved = (saved.iter())
+                .map(|saved| load_stack(content, saved, "a machine's slot"))
+                .collect::<Option<_>>()?;
+            group.restore(content, saved);
         }
         Some(slots)
     }

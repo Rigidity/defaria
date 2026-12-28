@@ -36,7 +36,7 @@ use defaria_core::{
     light::ChunkLight,
     machine::{
         Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks,
-        exchange::{can_put, into_machine_from, out_of_machine},
+        exchange::{all_out_of_machine, can_put, into_machine_from, out_of_machine},
         has_screen,
     },
     mining::{HitBlocked, Mining},
@@ -506,6 +506,13 @@ fn apply_transfers(
                             *count,
                             *first,
                         );
+                    }
+                }
+                Transfer::AllOutOfMachine { group } => {
+                    let machine = connection.machine.as_ref().map(|(pos, _)| *pos);
+                    let entity = machine.and_then(|pos| index.get(pos));
+                    if let Some(mut slots) = entity.and_then(|e| machines.get_mut(e).ok()) {
+                        all_out_of_machine(&content, &mut inventory, &mut slots, *group);
                     }
                 }
                 Transfer::WithinMachine {

@@ -61,6 +61,13 @@ fn content() -> &'static Content {
                 bin(r##"{ materials: "#metal" }"##, "output"),
             ),
             ("blocks/fuel_bin.json5", bin(r##""#fuel""##, "input")),
+            // Each copy weighs what's in it.
+            (
+                "items/flask.json5",
+                r#"{ texture: "fixture:glass", weight: 1, unique: true,
+                     fluid_container: { capacity: 1 } }"#
+                    .to_owned(),
+            ),
             (
                 "blocks/peat.json5",
                 r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, tags: ["fuel"] }"#.into(),
@@ -1672,6 +1679,98 @@ fn measure_item_networks() {
     }
 }
 
+/// Tubes fill a crate limited by weight up to it, any number of kinds, and
+/// empty it again.
+#[test]
+fn tubes_fill_and_empty_a_crate_limited_by_weight() {
+    let mut app = app();
+    // Down through it: a chest above, the bin and a chest below.
+    let (from, bin, to) = (
+        IVec3::new(2, 56, -5),
+        IVec3::new(2, 53, -5),
+        IVec3::new(2, 50, -5),
+    );
+    set(&mut app, from, state("test:chute"));
+    set(&mut app, bin, state("fixture:bin"));
+    let stone = item("fixture:stone", &[]);
+    let small = ["stick", "moss", "glass", "fragment", "planks"]
+        .map(|id| item(&format!("fixture:{id}"), &[]));
+    let entity = app.world().resource::<BlockEntities>().get(bin).unwrap();
+    // All but room for two and a half stone.
+    let mut slots = app.world_mut().get_mut::<Slots>(entity).unwrap();
+    let nearly = ItemStack::new(stone, 447);
+    assert_eq!(slots.0[0].insert(content(), nearly), None);
+    for kind in small {
+        fill(&mut app, from, ItemStack::one(kind));
+    }
+    fill(&mut app, from, ItemStack::new(stone, 20));
+    for y in [55, 54] {
+        set(&mut app, IVec3::new(2, y, -5), state("fixture:tube"));
+    }
+    let kinds: Vec<ItemState> = small.into_iter().chain([stone]).collect();
+    let all = |app: &mut App, at: &[IVec3]| -> Vec<u64> {
+        kinds.iter().map(|&kind| total(app, at, kind)).collect()
+    };
+    for _ in 0..200 {
+        run_ticks(&mut app, 1);
+        assert_eq!(all(&mut app, &[from, bin]), [1, 1, 1, 1, 1, 467]);
+        assert!(slots_weight(&app, bin) <= 900.01);
+    }
+    for kind in small {
+        assert_eq!(held(&app, &[bin], kind), 1);
+    }
+    assert!(slots_weight(&app, bin) > 898.0, "it's full");
+    assert!(held(&app, &[from], stone) >= 18);
+    assert_eq!(in_tubes(&mut app, stone), 0, "none set off to wait");
+
+    // Out of its bottom.
+    set(&mut app, from, BlockState::AIR);
+    let lying = dropped(&mut app, stone);
+    set(&mut app, to, state("test:hold"));
+    for y in [52, 51] {
+        set(&mut app, IVec3::new(2, y, -5), state("fixture:tube"));
+    }
+    let before = all(&mut app, &[bin, to]);
+    run_ticks(&mut app, 200);
+    assert_eq!(all(&mut app, &[bin, to]), before);
+    assert!(held(&app, &[to], stone) > 20);
+    assert_eq!(dropped(&mut app, stone), lying);
+}
+
+fn slots_weight(app: &App, pos: IVec3) -> f32 {
+    slots(app, pos).0[0].weight(content())
+}
+
+/// How long the network takes over two full crates of many kinds, printed:
+/// neither has anywhere to send what it holds, and one changes each tick.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn measure_crates_of_many_kinds() {
+    let pin = r#"{ name: "Pin", texture: "fixture:glass", weight: 0.4 }"#;
+    let files: Vec<String> = (0..defaria_core::machine::MAX_KINDS)
+        .map(|n| format!("items/pin_{n}.json5"))
+        .collect();
+    let files: Vec<(&str, &str)> = files.iter().map(|path| (&**path, pin)).collect();
+    let content = test_content(&files);
+    let bin = content.default_state("fixture:bin").unwrap();
+    let mut full = Slots::new(bin, &content).unwrap().0.remove(0);
+    for n in 0..defaria_core::machine::MAX_KINDS {
+        let pin = content.default_item(&format!("test:pin_{n}")).unwrap();
+        assert_eq!(full.insert(&content, ItemStack::new(pin, 2)), None);
+    }
+    // As many kinds as there may be, and no room for more of any.
+    let pin = content.default_item("test:pin_0").unwrap();
+    while full.insert(&content, ItemStack::one(pin)).is_none() {}
+    let ends = [end(0, PortRole::Output), end(1, PortRole::Input)];
+    let mut groups = [full.clone(), full];
+    let started = std::time::Instant::now();
+    for _ in 0..100 {
+        let mut cursor = Cursor::default();
+        assert_eq!(route(&content, &mut groups, &ends, &mut cursor, 4), 0);
+    }
+    println!("1000 kinds, nowhere to go: {:?}", started.elapsed() / 100);
+}
+
 /// Networks and items that only look again when something's changed do
 /// just what they do looking every tick: two worlds with the same random
 /// edits, one told each tick that everything has changed, hold the same
@@ -1892,7 +1991,11 @@ fn routing_picks_what_a_plain_search_does() {
         item("fixture:log", &[]),
         item("fixture:stone", &[]),
         item("fixture:pickaxe", &[]),
+        item("test:flask", &[]),
     ];
+    let water = |stack: &mut ItemStack, amount| {
+        stack.data = defaria_core::inventory::model::ItemData::holding("fixture:water", amount);
+    };
     let filters = [filter("test:wood_bin"), filter("test:planks_bin")];
     let mut dice = 7;
     let mut pick = |n: usize| (splitmix64(&mut dice) % n as u64) as usize;
@@ -1904,12 +2007,24 @@ fn routing_picks_what_a_plain_search_does() {
                 for slot in &mut group.slots {
                     let kind = pick(kinds.len() + 1);
                     if let Some(&kind) = kinds.get(kind) {
-                        let count = if kind == kinds[3] { 1 } else { 1 + pick(64) };
+                        let count = if defaria_core::inventory::model::is_unique(content, kind) {
+                            1
+                        } else {
+                            1 + pick(64)
+                        };
                         let mut stack = ItemStack::new(kind, count as u32);
                         // Two of one item with different data are two kinds.
-                        stack.data.wear = pick(3) as u32;
+                        match kind == kinds[4] {
+                            false => stack.data.wear = pick(3) as u32,
+                            true => water(&mut stack, 500 * pick(3) as u64),
+                        }
                         *slot = Some(stack);
                     }
+                }
+                // Some go by weight, with room for a few more, or none.
+                if pick(3) == 0 {
+                    let weight = group.weight(content).ceil() as u32;
+                    group.max_weight = Some(weight + pick(8) as u32);
                 }
                 group
             })

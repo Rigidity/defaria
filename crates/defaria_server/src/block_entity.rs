@@ -49,7 +49,9 @@ use defaria_core::{
 
 use crate::packed::PlacedContents;
 use crate::{dropped_item::drop_item, script::schedule::ScheduledTicks};
-use defaria_core::block_entity::{BlockEntityData, BlockEntityPart, SavedPart, Taking, Value};
+use defaria_core::block_entity::{
+    BlockEntityData, BlockEntityPart, DATA_KEY, SavedPart, Taking, Value,
+};
 
 pub mod value;
 
@@ -232,7 +234,7 @@ fn empty_part<P: BlockEntityPart>(
 pub struct BlockData(pub BTreeMap<String, Value>);
 
 impl BlockEntityPart for BlockData {
-    const KEY: &'static str = "data";
+    const KEY: &'static str = DATA_KEY;
 
     /// The block's `data` to start with; an empty table for a scripted
     /// block that has a block entity but no `data`, so its script has

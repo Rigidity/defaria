@@ -181,6 +181,9 @@ pub enum Transfer {
         stack: ItemStack,
         bind: Option<Bind>,
     },
+    /// Everything in slot group `group`, as much of it as the player can
+    /// carry.
+    AllOutOfMachine { group: usize },
 }
 
 /// The hotbar slot what's taken out of a machine goes on.
@@ -1227,6 +1230,7 @@ mod tests {
                     saw: Some(stone),
                 }),
             }),
+            ClientMessage::Transfer(Transfer::AllOutOfMachine { group: 1 }),
             ClientMessage::Transfer(Transfer::Catalog {
                 kind: ItemStack::new(stone, 1),
                 count: 10,

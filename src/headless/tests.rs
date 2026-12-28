@@ -12,6 +12,7 @@ mod day;
 mod dropped_item;
 mod durability;
 mod editing;
+mod expanding_crate;
 mod far;
 mod fluid_container;
 mod fog;

@@ -112,7 +112,8 @@ pub struct TankRef {
 /// `m.slots[name]`: one of a machine's slot groups.
 ///
 /// - `name`, `size` (count and weight limit per slot), `#slots` (how
-///   many slots);
+///   many slots), `max_weight` (what it holds in all, or nil if it goes by
+///   its slots) and `weight` (what it holds now);
 /// - `slots:get(i)`: what slot `i` (from 1) holds, `{ id, name, state,
 ///   count }`, or nil;
 /// - `slots:count(id?)`: how many items it holds in all, or of item `id`;
@@ -263,6 +264,12 @@ impl UserData for SlotsRef {
             let args = (slots.name.as_str(), "size");
             world_op(lua, slots.serial, Op::Slots, slots.pos, args)
         });
+        for of in ["max_weight", "weight"] {
+            fields.add_field_method_get(of, move |lua, slots| {
+                let args = (slots.name.as_str(), of);
+                world_op(lua, slots.serial, Op::Slots, slots.pos, args)
+            });
+        }
     }
 
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
@@ -600,6 +607,8 @@ impl Call<'_, '_, '_> {
                     .ok_or_else(|| no_slots(&name))?;
                 match lua.unpack::<Option<String>>(arg())?.as_deref() {
                     Some("size") => lua.pack(group.size)?,
+                    Some("max_weight") => lua.pack(group.max_weight)?,
+                    Some("weight") => lua.pack(group.weight(content))?,
                     _ => lua.pack(group.slots.len())?,
                 }
             }

@@ -991,7 +991,10 @@ holds to its network; either way it's emptied. The server rebuilds the live port
 state and any saved side changes. A machine without side changes uses
 the mod's ports. The voxel's state also says whether it's working. A tank or slot group the block doesn't have
 any more is dropped, as are slots past a group's count; items no mod defines
-are kept. A running recipe no loaded mod defines is kept beside what the
+are kept. A group limited by weight (`max_weight`) has no count: it's saved
+the same way, and everything in it is kept as it loads, over its limit too
+(nothing more goes in until it's under). Its empty slots go and stacks of a
+kind are put together, so one saved as a number of slots loads as it is. A running recipe no loaded mod defines is kept beside what the
 machine runs next, as `missing: { recipe, ticks }`, since it has taken its
 inputs, and goes on once a mod defines it again.
 
