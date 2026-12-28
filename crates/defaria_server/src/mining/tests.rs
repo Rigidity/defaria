@@ -622,7 +622,7 @@ fn hits_with_no_room_put_mending_off() {
     }
     // What can't damage it doesn't.
     hold(&mut app, tool("axe", "iron"));
-    app.world_mut().get_mut::<SwitchTools>(player).unwrap().0 = false;
+    app.world_mut().get_mut::<SwitchTools>(player).unwrap().0 = ToolSwitch::Never;
     pass(&mut app, 8.0);
     assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
     pass(&mut app, 8.0);
@@ -1152,30 +1152,48 @@ fn holding_switches_as_clicking_does() {
     assert!(!held.contains(&Blocked), "{held:?}");
 }
 
-/// Not in creative, on a gravestone, or for a player who's turned it off.
 #[test]
-fn a_hit_switches_nothing_when_it_shouldnt() {
-    let tools = [tool("axe", "iron"), tool("pickaxe", "iron")];
-    let slot_after = |block: BlockState, creative: bool, switches: bool| {
+fn tool_switching_uses_whats_actually_in_hand() {
+    use ToolSwitch::{Always, Never, ToolsOnly};
+    let axe = tool("axe", "iron");
+    let pick = tool("pickaxe", "iron");
+    let plain = fixture().default_item("fixture:stone").unwrap();
+    let slot_after = |first: ItemState,
+                      carried: bool,
+                      mode: GameMode,
+                      target: BlockState,
+                      setting: ToolSwitch| {
         let mut app = app();
-        carry(&mut app, &tools);
-        set(&mut app, STONE, block);
+        carry(&mut app, &[first, pick]);
+        set(&mut app, STONE, target);
         let player = local(&mut app);
-        let mode = match creative {
-            true => GameMode::Creative,
-            false => GameMode::Survival,
-        };
-        app.world_mut()
-            .entity_mut(player)
-            .insert((mode, SwitchTools(switches)));
+        let mut entity = app.world_mut().entity_mut(player);
+        assert_eq!(entity.get::<SwitchTools>().unwrap().0, ToolsOnly);
+        if !carried {
+            assert!(entity.get_mut::<Inventory>().unwrap().remove(first, 1));
+        }
+        entity.insert((mode, SwitchTools(setting)));
         click(&mut app, EVERY);
         in_hand(&mut app)
     };
     let stone = block("stone");
-    assert_eq!(slot_after(stone, false, true), 1);
-    assert_eq!(slot_after(stone, true, true), 0);
-    assert_eq!(slot_after(stone, false, false), 0);
-    assert_eq!(slot_after(fixture().grave().unwrap(), false, true), 0);
+    for setting in [ToolsOnly, Always, Never] {
+        let after = |first, carried| slot_after(first, carried, GameMode::Survival, stone, setting);
+        assert_eq!(after(axe, true), usize::from(setting != Never));
+        assert_eq!(after(axe, false), usize::from(setting == Always));
+        assert_eq!(after(plain, true), usize::from(setting == Always));
+        assert_eq!(slot_after(axe, true, GameMode::Creative, stone, setting), 0);
+        assert_eq!(
+            slot_after(
+                axe,
+                true,
+                GameMode::Survival,
+                fixture().grave().unwrap(),
+                setting
+            ),
+            0
+        );
+    }
 }
 
 #[test]

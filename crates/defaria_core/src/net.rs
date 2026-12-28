@@ -67,7 +67,7 @@ pub enum ClientMessage {
     HoldingUse(bool),
     /// Whether mining switches the player to a tool that works (their
     /// `switch_tools` setting): as it joins, and when it changes.
-    SwitchTools(bool),
+    SwitchTools(crate::settings::ToolSwitch),
     /// The player's `change`th edit, counted from 1, which
     /// [`PlayerState::hand`] answers. Sending only what changed preserves
     /// pickups and tool switches the client hasn't heard about yet.
@@ -1187,7 +1187,7 @@ mod tests {
             },
             ClientMessage::Paused(true),
             ClientMessage::DistantLand(3),
-            ClientMessage::SwitchTools(false),
+            ClientMessage::SwitchTools(crate::settings::ToolSwitch::Never),
             ClientMessage::Hand {
                 slots: std::array::from_fn(|i| match i {
                     0 => Some(SlotEdit {

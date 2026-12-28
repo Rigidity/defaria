@@ -743,7 +743,9 @@ own tool.
   are judged by; a drill that's venting only if nothing else can) and
   lands the hit with that, held or clicked. It never
   switches from one that works, nor back. The player's `switch_tools`
-  setting turns it off (`ClientMessage::SwitchTools`). The server
+  setting defaults to Tools Only, which requires a tool in hand. Always
+  also switches from an empty hand or other item. Never turns switching
+  off (`ClientMessage::SwitchTools`). The server
   switches, not the client, so a hit is never judged by or wears the old
   item. Both sides now change the slot, so the client counts its changes
   (`ClientMessage::Hand`) and takes the server's only once the server has

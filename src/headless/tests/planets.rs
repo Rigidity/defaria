@@ -884,7 +884,7 @@ fn the_slot_in_hand_is_agreed_across_planets() {
     app.world_mut()
         .resource_mut::<PlayerSettings>()
         .0
-        .switch_tools = false;
+        .switch_tools = defaria_core::settings::ToolSwitch::Never;
     // Picked before, and then on each of these frames after setting off.
     run_more(&mut app, "hold Digit2 1\nwait 3");
     let mut there = [MASSES, HOME].into_iter().cycle();
@@ -903,7 +903,10 @@ fn the_slot_in_hand_is_agreed_across_planets() {
         let mut players = world.query::<(&mut ActiveSlot, &SwitchTools)>();
         let (mut slot, switches) = players.single_mut(world).unwrap();
         assert_eq!(slot.0, if picks.is_some() { 3 } else { 1 }, "{picks:?}");
-        assert_eq!(*switches, SwitchTools(false));
+        assert_eq!(
+            *switches,
+            SwitchTools(defaria_core::settings::ToolSwitch::Never)
+        );
         // As a hit switching tools does.
         slot.0 = 7;
         run_more(&mut app, "wait 3");
