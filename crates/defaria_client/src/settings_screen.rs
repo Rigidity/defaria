@@ -535,7 +535,7 @@ impl Choice {
     fn about(self) -> &'static str {
         match self {
             Self::Tool(_) => {
-                "Mining selects the first suitable tool on your hotbar. Tools Only switches when you already hold a tool. Always also switches from an empty hand or another item."
+                "Mining picks a suitable hotbar tool. Tools Only switches if you hold a tool. Always also switches from an empty hand or another item."
             }
             Self::Window(_) => "Whether the game has a window or the whole screen.",
             Self::Size(_) => {
