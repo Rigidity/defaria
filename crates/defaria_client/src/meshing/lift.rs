@@ -519,7 +519,7 @@ fn the_next_visit_needs_both_streams_even_on_rejoin() {
         .add_systems(Last, finish_arrival);
 
     let planet = |visit| ServerMessage::Planet {
-        id: "fixture:rocks".into(),
+        id: "example:port".into(),
         visit,
     };
     let chunks = |visit| ServerMessage::ChunksOf { visit };
