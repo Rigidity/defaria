@@ -118,7 +118,21 @@ fn players_share_a_blocks_damage() {
     let stand = "camera 64.5 102.56 88.5 0 -90\nwait 30\nhold MouseLeft 1\nwait 1";
     game.run(0, stand);
     game.settle();
-    game.run(0, "hold MouseLeft 1\nwait 30\nhold MouseLeft 1\nwait 30");
+    game.run(0, "hold MouseLeft 1\nwait 30");
+    // A pickup elsewhere filled their pack between hits. Neither client
+    // should see any more damage until room is available again.
+    let server = game.server.world_mut();
+    for (mut inventory, _, _) in players.iter_mut(server) {
+        inventory.max_weight = Some(inventory.weight(content));
+    }
+    game.run(0, "hold MouseLeft 1\nwait 20");
+    for app in [&mut game.server, &mut game.clients[1]] {
+        assert_eq!(voxel(app, stone), (Some(block("stone")), hits(1)));
+    }
+    for (mut inventory, _, _) in players.iter_mut(game.server.world_mut()) {
+        inventory.max_weight = None;
+    }
+    game.run(0, "hold MouseLeft 1\nwait 30");
     let damaged = (Some(block("stone")), hits(2));
     assert_eq!(voxel(&mut game.server, stone), damaged);
     assert_eq!(voxel(&mut game.clients[0], stone), damaged);

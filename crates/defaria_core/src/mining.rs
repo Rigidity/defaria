@@ -86,7 +86,7 @@ pub enum Blocked {
     /// It can't be mined at all (`mineable: false`): a gravestone, which
     /// goes once it's emptied and would lose what it holds.
     Never,
-    /// The hit would break it, but the player can't carry what it gives.
+    /// The player can't carry what the block gives.
     Full,
     /// It would be taken up with what it holds, and the player can't carry
     /// that: what it all weighs, and how much more they can carry.

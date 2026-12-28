@@ -14,6 +14,7 @@
 //!   **number keys** with the pointer over an entry.
 //! - **Dragging** a hotbar slot onto another swaps them; dropping it
 //!   on a machine transfers the stack in hand, anywhere else clears it.
+//! - **Dragging** between machine groups moves all or half directly.
 //! - **Dragging** from a machine to the pack or hotbar takes the stack
 //!   (half with the right button), binding it if dropped on a shortcut.
 //! - **Dragging** an entry of the player's inventory out of the inventory
@@ -42,7 +43,9 @@ use super::list::{EntryClicks, ItemList, ListEntry, ListSource, Owner, PressedEn
 use crate::{
     hotbar_ui::{HotbarInput, HotbarSlot},
     input::actions::{Actions, TypedKeys},
-    machine_screen::{MachinePanel, MachineScreen, MachineSlot, send_to_machine},
+    machine_screen::{
+        MachinePanel, MachineScreen, MachineSlot, PressedMachineSlots, send_to_machine,
+    },
     net::ToServer,
     ui::{ItemIcon, PointerTravel, UiPointer, UiTheme, typing},
 };
@@ -53,7 +56,6 @@ use defaria_core::{
         Inventory, ItemStack,
         transfer::{catalog_stack, half},
     },
-    machine::Slots,
     net::{Bind, ClientMessage, Transfer},
     player::LocalPlayer,
     settings::{Action, Binding},
@@ -100,7 +102,7 @@ struct Drag {
 enum Source {
     Entry(ListEntry),
     Hotbar(usize),
-    Machine(MachineSlot, ItemStack),
+    Machine(IVec3, MachineSlot, ItemStack),
 }
 
 /// Asks the server to move up to `count` of `kind` from `from` to `to`:
@@ -186,7 +188,7 @@ fn start_drag(
     slots: Query<&HotbarSlot>,
     machine_slots: Query<&MachineSlot>,
     screen: Option<Single<&MachineScreen>>,
-    machines: Query<&Slots>,
+    machine_press: Option<Res<PressedMachineSlots>>,
     mut dragging: ResMut<Dragging>,
 ) {
     if drag.button == PointerButton::Middle
@@ -206,13 +208,11 @@ fn start_drag(
     {
         Source::Hotbar(index)
     } else if let Ok(&slot) = machine_slots.get(drag.entity)
-        && let Some(held) = screen.and_then(|screen| machines.get(screen.machine).ok())
-        && let Some(Some(stack)) = held
-            .0
-            .get(slot.group)
-            .and_then(|group| group.slots.get(slot.index))
+        && let Some((pos, stack)) = machine_press
+            .as_deref()
+            .and_then(|p| p.get(drag.entity, drag.button))
     {
-        Source::Machine(slot, stack.clone())
+        Source::Machine(pos, slot, stack.clone())
     } else {
         return;
     };
@@ -309,25 +309,40 @@ fn drop_on(
                 send_to_machine(&mut to_server, stack, count(stack.count), group);
             }
         }
-        (Source::Machine(slot, stack), target) => {
-            let bind = match target {
-                Target::Hotbar(index) => Some(index),
-                Target::List(list) if list == player => None,
-                _ => return,
+        (Source::Machine(pos, slot, stack), target) => {
+            let stack = ItemStack {
+                count: count(stack.count),
+                ..stack.clone()
+            };
+            let group = slot.group;
+            let index = slot.index;
+            let transfer = match target {
+                Target::Machine(Some(to)) if to != group => Transfer::WithinMachine {
+                    pos: *pos,
+                    group,
+                    index,
+                    stack,
+                    to,
+                },
+                target => {
+                    let bind = match target {
+                        Target::Hotbar(slot) => Some(Bind {
+                            slot,
+                            saw: bar.0[slot],
+                        }),
+                        Target::List(list) if list == player => None,
+                        _ => return,
+                    };
+                    Transfer::OutOfMachine {
+                        group,
+                        index,
+                        stack,
+                        bind,
+                    }
+                }
             };
             drag.taken = true;
-            to_server.write(ToServer(ClientMessage::Transfer(Transfer::OutOfMachine {
-                group: slot.group,
-                index: slot.index,
-                stack: ItemStack {
-                    count: count(stack.count),
-                    ..stack.clone()
-                },
-                bind: bind.map(|slot| Bind {
-                    slot,
-                    saw: bar.0[slot],
-                }),
-            })));
+            to_server.write(ToServer(ClientMessage::Transfer(transfer)));
         }
         _ => {}
     }
@@ -477,7 +492,7 @@ fn show_drag_icon(
     let item: Option<ItemState> = match dragging.0.as_ref().map(|drag| &drag.source) {
         Some(Source::Entry(entry)) => Some(entry.stack.item),
         Some(Source::Hotbar(slot)) => players.single().ok().and_then(|hotbar| hotbar.0[*slot]),
-        Some(Source::Machine(_, stack)) => Some(stack.item),
+        Some(Source::Machine(_, _, stack)) => Some(stack.item),
         None => None,
     };
     for (mut node, mut icon, mut visibility) in &mut icons {
