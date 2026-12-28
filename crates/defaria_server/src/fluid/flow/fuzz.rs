@@ -23,7 +23,7 @@ use defaria_core::{
 };
 
 use super::pool::{Limits, SeaLevel};
-use super::tests::{Grid, WATER, fluids};
+use super::tests::{Grid, OIL, WATER, fluids};
 use super::{
     Cell, CellView, Cells, Plan, Reaction, SIDES, Simulation, fall, might_move, push_aside,
 };
@@ -57,7 +57,7 @@ impl Rng {
 }
 
 fn total(grid: &Grid) -> u64 {
-    grid.total(WATER) + grid.total(LAVA)
+    [WATER, LAVA, OIL].map(|kind| grid.total(kind)).iter().sum()
 }
 
 fn fluid_cells(grid: &Grid) -> Vec<IVec3> {
@@ -97,7 +97,7 @@ fn movers(grid: &Grid, sim: &Simulation) -> Vec<IVec3> {
 }
 
 /// Which of [`LAVA`] and [`WATER`] sinks through the other, in a scene
-/// where they don't react.
+/// where they don't react, and whether there's [`OIL`] too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Layers {
     /// Neither: they stop where they meet.
@@ -106,6 +106,9 @@ enum Layers {
     LavaSinks,
     /// The quick one, through the slow one, as water does through oil.
     WaterSinks,
+    /// Lava through water, and both through oil, which some of the lava is
+    /// instead. Where lava and water react, both still sink through oil.
+    Three,
 }
 
 impl Layers {
@@ -114,8 +117,9 @@ impl Layers {
     fn of(mut seed: u64) -> Self {
         match splitmix64(&mut seed) % 5 {
             0 => Self::None,
-            1 | 2 => Self::LavaSinks,
-            _ => Self::WaterSinks,
+            1 => Self::LavaSinks,
+            2 => Self::WaterSinks,
+            _ => Self::Three,
         }
     }
 }
@@ -127,13 +131,22 @@ fn scene(rng: &mut Rng, layers: Layers) -> (Grid, Vec<IVec3>) {
     let mut grid = Grid::default();
     if rng.below(2) == 0 {
         grid.reactions = vec![(LAVA, WATER, COOLS)];
+        if layers == Layers::Three {
+            grid.sinks = vec![(LAVA, OIL), (WATER, OIL)];
+        }
     } else {
         grid.sinks = match layers {
             Layers::None => vec![],
             Layers::LavaSinks => vec![(LAVA, WATER)],
             Layers::WaterSinks => vec![(WATER, LAVA)],
+            Layers::Three => vec![(LAVA, WATER), (LAVA, OIL), (WATER, OIL)],
         };
     }
+    // (By where it is and not the dice, as [`Layers::of`] has it.)
+    let with_oil = |kind, at: IVec3| {
+        let swaps = layers == Layers::Three && (at.x ^ at.y ^ at.z) & 1 == 0;
+        if swaps && kind == LAVA { OIL } else { kind }
+    };
     let size = IVec3::new(
         3 + rng.below(7) as i32,
         2 + rng.below(6) as i32,
@@ -172,7 +185,7 @@ fn scene(rng: &mut Rng, layers: Layers) -> (Grid, Vec<IVec3>) {
     }
     for _ in 0..rng.below(3) {
         let corner = rng.pick(&open);
-        let kind = rng.fluid();
+        let kind = with_oil(rng.fluid(), corner);
         let far = corner
             + IVec3::new(
                 rng.below(4) as i32,
@@ -194,7 +207,7 @@ fn scene(rng: &mut Rng, layers: Layers) -> (Grid, Vec<IVec3>) {
     }
     for _ in 0..rng.below(10) + 1 {
         let pos = rng.pick(&open);
-        let kind = rng.fluid();
+        let kind = with_oil(rng.fluid(), pos);
         if let (false, Some(&Cell::Open(room))) =
             (grid.unloaded.contains(&pos), grid.cells.get(&pos))
         {
@@ -289,7 +302,8 @@ fn edit(grid: &mut Grid, sim: &mut Simulation, rng: &mut Rng, open: &[IVec3]) ->
 /// says might move step the same, a tick each from fresh simulations,
 /// once nothing is falling (a chunk loads with its fluid at rest). (Not
 /// with bodies levelled a region of a few cells at a time: which region
-/// levels depends on where it was started from.)
+/// levels depends on where it was started from. And a tick is too short for
+/// anything to settle in layers: `layers` tests that what loads does.)
 fn wakes_agree(grid: &Grid, like: &Simulation, seed: u64, tick: usize) {
     if like.limits != Limits::default() {
         return;
@@ -384,23 +398,65 @@ fn machine(grid: &mut Grid, sim: &mut Simulation, moving: &mut Moving, open: &[I
 
 /// Checks that, settled, no full cell of a denser fluid lies on a lighter
 /// one it sinks through, and what's too little to sink isn't beside more
-/// of it that is too.
-fn in_layers(grid: &Grid, seed: u64) {
-    let afloat = |pos: IVec3| match (grid.cell(pos), grid.cell(pos - IVec3::Y)) {
-        (Some(Cell::Fluid(kind, amount, FULL_FLUID)), Some(Cell::Fluid(under, _, FULL_FLUID)))
-            if grid.sinks(kind, under) =>
-        {
-            Some(amount)
-        }
+/// of it that is too. And if regions are `whole`, that no full cell on top
+/// of its column, or beside the lighter fluid, has a lower cell of that to
+/// go to, and what's too little to sink no lower cell with room, or more of
+/// it on its level, by a search of its own.
+fn in_layers(grid: &Grid, whole: bool, seed: u64) {
+    let held = |pos: IVec3| match grid.cell(pos) {
+        Some(Cell::Fluid(kind, amount, FULL_FLUID)) => Some((kind, amount)),
+        _ => None,
+    };
+    let afloat = |pos: IVec3| match (held(pos), held(pos - IVec3::Y)) {
+        (Some((kind, amount)), Some((under, _))) if grid.sinks(kind, under) => Some((kind, amount)),
         _ => None,
     };
     for pos in fluid_cells(grid) {
-        let Some(amount) = afloat(pos) else {
+        let Some((kind, amount)) = held(pos) else {
             continue;
         };
-        assert!(amount < FULL_FLUID, "seed {seed:#x}: left unsunk at {pos}");
-        let beside = SIDES.into_iter().find(|&side| afloat(pos + side).is_some());
-        assert_eq!(beside, None, "seed {seed:#x}: left apart at {pos}");
+        let waits = afloat(pos).is_some();
+        if waits {
+            assert!(amount < FULL_FLUID, "seed {seed:#x}: left unsunk at {pos}");
+            let beside = (SIDES.into_iter())
+                .find(|&side| afloat(pos + side).is_some_and(|(other, _)| other == kind));
+            assert_eq!(beside, None, "seed {seed:#x}: left apart at {pos}");
+        }
+        if !whole || (!waits && amount < FULL_FLUID) {
+            continue;
+        }
+        for &(_, light) in grid.sinks.iter().filter(|(heavy, _)| *heavy == kind) {
+            let is = |pos: IVec3, kind| held(pos).is_some_and(|(k, _)| k == kind);
+            if !waits
+                && held(pos + IVec3::Y) == Some((kind, FULL_FLUID))
+                && !SIDES.into_iter().any(|side| is(pos + side, light))
+            {
+                continue;
+            }
+            let mut seen = vec![pos];
+            let mut next = 0;
+            while next < seen.len() {
+                let here = seen[next];
+                next += 1;
+                for there in super::AROUND.map(|offset| here + offset) {
+                    let fluid = is(there, kind) || is(there, light);
+                    if there.y > pos.y || !fluid || seen.contains(&there) {
+                        continue;
+                    }
+                    seen.push(there);
+                    let goes = if waits {
+                        held(there).is_some_and(|(k, amount)| k == kind && amount < FULL_FLUID)
+                            && (there.y < pos.y || afloat(there).is_some())
+                    } else {
+                        there.y < pos.y && is(there, light)
+                    };
+                    assert!(
+                        !goes,
+                        "seed {seed:#x}: {kind:?} at {pos} would go to {there}"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -479,7 +535,7 @@ fn run(seed: u64, machines: bool, layers: Layers) {
             sim.sea
         );
     }
-    in_layers(&grid, seed);
+    in_layers(&grid, sim.limits == Limits::default(), seed);
     // A body bigger than a region settles a region at a time, each level
     // within itself, so another start's region may find more to level:
     // with small regions, only that it settles.
@@ -518,7 +574,7 @@ fn a_body_levelled_from_a_film_levels_on() {
 /// lighter one without waking it, so it was left unsunk.
 #[test]
 fn what_levelling_fills_sinks() {
-    for layers in [Layers::LavaSinks, Layers::WaterSinks] {
+    for layers in [Layers::LavaSinks, Layers::WaterSinks, Layers::Three] {
         run(0x9931faf3fe0, false, layers);
     }
 }
@@ -542,6 +598,7 @@ fn random_scenes_conserve_settle_and_wake_what_moves() {
         .filter(|&(seed, machines)| {
             std::panic::catch_unwind(|| run(seed, machines, layers(seed))).is_err()
         })
+        .take(5)
         .map(|(seed, machines)| format!("{seed:#x}{}", if machines { " (machines)" } else { "" }))
         .collect();
     assert!(failed.is_empty(), "failed: {failed:?}");

@@ -131,7 +131,8 @@ pub trait CellView {
     fn cell(&self, pos: IVec3) -> Option<Cell>;
 
     /// What happens where fluid `a` touches fluid `b`, another fluid;
-    /// `None` if they don't react, and just stop where they meet.
+    /// `None` if they don't react, and just stop where they meet (or sink
+    /// one through the other, see [`CellView::sinks`]).
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<Reaction>;
 
     /// Whether fluid `a` sinks through fluid `b`: it's denser, and they
@@ -678,10 +679,13 @@ const LOOKS_PER_VISIT: usize = 8;
 /// search goes on over a few ticks ([`LEVEL_PER_VISIT`]), apart from the
 /// step that started it ([`Carried`]), so the rest of the step doesn't
 /// wait for it, and a levelling that came later than a step's interval
-/// moves its bodies that much further. If a cell a step changes is
-/// changed by something else before the step is done, the step's change is
-/// made on top of that one; if it can't be (a block put there, another
-/// fluid, the cell unloaded), the step is dropped and its cells step again.
+/// moves its bodies that much further. What settles in layers does it at
+/// once at the end of a step, looking through so many cells at most
+/// ([`layers::settle`]), which count toward the budget. If a cell a step
+/// changes is changed by something else before the step is done, the step's
+/// change is made on top of that one; if it can't be (a block put there,
+/// another fluid, the cell unloaded), the step is dropped and its cells step
+/// again.
 #[derive(Debug, Default)]
 pub struct Simulation {
     /// By fluid block, in order, so runs come out the same every time.
@@ -1034,13 +1038,14 @@ impl Simulation {
                         &mut changed,
                         &mut steps,
                     );
-                    layers::settle(
+                    let looked = layers::settle(
                         cells,
                         &mut queue.touching,
                         |a, b| slower(a, b) == kind,
                         limits.region,
                         &mut changed,
                     );
+                    stepped += looked / LOOKS_PER_VISIT;
                     queue.rounds = queue.rounds.wrapping_add(1);
                     reacted += steps.reacted;
                     steps.reacted = 0;
@@ -1244,14 +1249,17 @@ fn note_touching(
     slower: impl Fn(BlockState, BlockState) -> BlockState,
     touching: &mut Vec<(BlockState, IVec3)>,
 ) {
-    let bodies = (levelled.touching.iter())
-        .flat_map(|&pos| AROUND.map(|offset| (pos, pos + offset)))
-        .filter(|(pos, other)| other.y <= pos.y);
-    for (pos, other) in meetings.iter().copied().chain(bodies) {
+    // (A lighter fluid lying on a denser is as it should be. But a body
+    // notes one place it does, see `pool`, so only what cells met is
+    // left out.)
+    let met = (meetings.iter()).filter(|(pos, other)| {
+        pos.y == other.y
+            || matches!((layers::kind_at(cells, *pos), layers::kind_at(cells, *other)),
+                (Some(a), Some(b)) if cells.sinks(a, b))
+    });
+    for &(pos, other) in met.chain(&levelled.touching) {
         if let (Some(a), Some(b)) = (layers::kind_at(cells, pos), layers::kind_at(cells, other))
-            && layers::layer(cells, a, b)
-            // (The lighter one lying on the denser is as it should be.)
-            && (pos.y == other.y || cells.sinks(a, b))
+            && layers::ordered(cells, a, b).is_some()
         {
             touching.push((slower(a, b), pos));
         }

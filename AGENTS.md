@@ -1019,8 +1019,9 @@ relative path.
   between voxels: falling a voxel at a time, and sideways by stacks (a
   column's run of fluid) and the links between them, which carry it
   downhill (`flow/stack.rs`), each body levelling as one (`flow/pool.rs`),
-  losing fluid only to blocks placed into it with
-  nowhere to push it and to reactions (`reactions/` in a mod), which it
+  a denser fluid sinking through a lighter one and spreading out under it,
+  by their `density` (`flow/layers.rs`), losing fluid only to blocks
+  placed into it with nowhere to push it and to reactions (`reactions/` in a mod), which it
   counts. `crates/defaria_server/src/fluid/evaporation.rs` dries up films under open sky, also
   counted. `crates/defaria_core/src/fluid.rs` is what both sides see of
   it: `FluidView`, what the player swims in, and `FluidAmount`.

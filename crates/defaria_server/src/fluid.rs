@@ -1246,6 +1246,35 @@ mod tests {
         assert!(amount(&app, IVec3::new(3, 1, 1)) > 0, "it spread");
     }
 
+    /// A chunk saved with a block of water on a still pool of oil, not yet
+    /// sunk, loads with it on its way to the floor.
+    #[test]
+    fn water_saved_on_oil_sinks_when_it_loads() {
+        let mut app = app();
+        let mut chunk = Chunk::filled(block("stone"));
+        for x in 1..=3 {
+            for z in 1..=3 {
+                chunk.set_to_fluid(IVec3::new(x, 1, z), block("oil"));
+                chunk.set_to_fluid(IVec3::new(x, 2, z), block("oil"));
+                chunk.set(x as usize, 3, z as usize, BlockState::AIR);
+            }
+        }
+        chunk.set_to_fluid(IVec3::new(2, 3, 2), block("water"));
+        insert_chunk(&mut app, IVec3::ZERO, chunk);
+        run(&mut app, 5.0);
+        let entity = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(IVec3::ZERO));
+        let chunk = app.world().get::<Chunk>(entity.unwrap()).unwrap();
+        let water: Vec<_> = Chunk::positions()
+            .map(|(x, y, z)| IVec3::new(x as i32, y as i32, z as i32))
+            .filter(|&pos| (chunk.fluid_at(pos)).is_some_and(|fluid| fluid.kind == block("water")))
+            .map(|pos| (pos.y, chunk.fluid_amount_at(pos)))
+            .collect();
+        assert_eq!(water, [(1, FULL_FLUID)]);
+    }
+
     /// Water flows into the room a slab and a plant leave in their voxels,
     /// beside it and below it, never more than that room, and keeps all of
     /// itself. The blocks stay as they are.

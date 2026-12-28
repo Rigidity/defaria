@@ -6420,10 +6420,11 @@ lava has none. `flow::layers` moves them:
 - Less than a block can't push a block away. Those afloat near each other
   gather into one voxel, or into one lower down with room, until there's a
   block of it.
-- At rest beside or under the lighter fluid, a full voxel of the denser one
-  trades places with the nearest voxel of it lower down, found through the
-  voxels of both that touch, sideways and down. So it covers the floor of a
-  pool a layer at a time.
+- At rest on top of its column, or beside the lighter fluid, a full voxel
+  of the denser one trades places with the nearest voxel of the lighter
+  lower down, found through the voxels of both that touch, never above
+  where it started. So it covers the floor of a pool a layer at a time, and
+  goes round a bend or through a hole under the oil.
 
 Each only ever lowers the denser fluid (or puts more of it in one place),
 so they end. They're made at the end of a step of the slower of the two,
@@ -6439,7 +6440,12 @@ doesn't fill its voxel, there's a gap over it. Trading voxels is by whole
 blocks, so the top of the water under oil is flat only to a block. At most
 4,096 voxels are looked through at once, so a wider pool settles a part at
 a time and may be left a block uneven. Fluids don't trade places in what
-room slabs leave.
+room slabs leave. The moves change a big body while its levelling is still
+being worked out over a few ticks, which drops that levelling and starts it
+again, so a very wide pool flattens late while something sinks in it. And
+where a chunk loads with oil level with the oil beside it but a lower bed,
+water further in than its border isn't woken to go there until something
+moves in the oil.
 
 **What should replace it.** Voxels that hold a share of two fluids, one on
 the other, if it matters in play.

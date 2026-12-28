@@ -3226,7 +3226,8 @@ and can't keep an input (`keep`).
 ## Reactions
 
 `reactions/<name>.json5`: what two fluids do where they meet. Fluids
-without one just stop where they touch, as at a wall.
+without one just stop where they touch, as at a wall, unless both say
+their `density`: then the denser sinks (see [Fluids](#fluids)).
 
 ```json5
 // reactions/lava_water.json5
