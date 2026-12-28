@@ -31,9 +31,9 @@ use bevy::prelude::*;
 
 use super::ItemStack;
 use crate::{
-    block_entity::{BlockEntityData, BlockEntityPart, SavedPart, Value},
+    block_entity::{BlockEntityData, BlockEntityPart, DATA_KEY, SavedPart, Taking, Value},
     content::{BlockState, Content, FULL_FLUID, ItemState},
-    machine::{EnergyBuffer, Slots, Tanks},
+    machine::{Burning, EnergyBuffer, Slots, Tanks, sides::Sides},
     recipe::RecipeProgress,
 };
 
@@ -74,6 +74,12 @@ pub struct About {
     /// ingredients it has taken: they're in no slot, so nothing else here
     /// has them.
     pub working: bool,
+    /// Its sides were set with a wrench. It goes along with it, but isn't
+    /// something it holds.
+    pub sides: bool,
+    /// It has something that nothing else here says: data its script keeps,
+    /// or a fire that's lit.
+    pub own: bool,
     /// It, or something inside it, is of a block no loaded mod defines, so
     /// there may be more in it than this says.
     pub unknown: bool,
@@ -89,17 +95,14 @@ pub struct Inside {
 }
 
 impl About {
-    /// Nothing there's a name for: at most data of a block's own.
-    pub fn is_empty(&self) -> bool {
-        !self.working && self.is_bare()
+    /// Nothing but its sides, as set with a wrench.
+    pub fn is_only_sides(&self) -> bool {
+        self.sides && !self.working && !self.own && self.is_bare()
     }
 
-    /// Nothing but what a recipe under way has taken.
-    pub fn is_only_working(&self) -> bool {
-        self.working && self.is_bare()
-    }
-
-    fn is_bare(&self) -> bool {
+    /// No items, fluid or charge, nor anything that may be some. It may
+    /// still be `working`, or have `sides` or something of its `own`.
+    pub fn is_bare(&self) -> bool {
         self.items.is_empty() && self.fluids.is_empty() && self.energy == 0 && !self.unknown
     }
 
@@ -256,6 +259,11 @@ fn about(content: &Content, state: BlockState, contents: &BlockEntityData) -> Ab
         about.working = progress.recipe.is_some();
         about.unknown |= progress.missing.is_some();
     }
+    let sides = part::<Sides>(content, state, contents);
+    about.sides = sides.is_some_and(|sides| sides != Sides::default());
+    let fire = part::<Burning>(content, state, contents);
+    about.own = contents.parts.contains_key(DATA_KEY)
+        || fire.is_some_and(|fire| fire.taking() == Taking::Taken);
     about.items.sort_by_key(|inside| {
         let order = (inside.item, inside.missing.clone());
         (std::cmp::Reverse(inside.count), order)
@@ -440,7 +448,7 @@ mod tests {
         let saved = loaded.data.packed.as_ref().unwrap().save();
         for other in [ItemState::MISSING, item("fixture:stone")] {
             let kept = Packed::load(content, other, &saved).unwrap();
-            assert!(kept.about.unknown && !kept.about.is_empty());
+            assert!(kept.about.unknown && !kept.about.is_bare());
             assert_eq!(kept.save(), saved);
             // What it's in says so too.
             let mut inside = ItemStack::one(other);

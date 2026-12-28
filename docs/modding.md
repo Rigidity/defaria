@@ -1809,7 +1809,8 @@ entities of the blocks they apply to.
 A block broken into its own item keeps what its block entity held in that
 item, and placing the item puts it all back: a crate its items, a furnace
 its fuel, the fire burning in it and a half-done smelt, a tank its fluid, a
-battery its charge, a scripted block its `data`. Nothing has to ask for it.
+battery its charge, a scripted block its `data`, a machine its sides as set
+with a [wrench](#items). Nothing has to ask for it.
 It's so for whatever breaks the block and leaves its item: mining in
 survival, a script's `block:destroy({ drops = true })`.
 
@@ -1834,7 +1835,8 @@ survival, a script's `block:destroy({ drops = true })`.
   [`nesting`](#machines).
 - What belongs to where a block stands rather than to the block stays
   behind: a pipe's share of its network's fluid (which goes back to the
-  network or spills), the faces a wrench blocked, a gravestone's items.
+  network or spills), the faces of a wire, pipe or tube that a wrench
+  blocked, a gravestone's items.
 
 ### Chunk loaders
 

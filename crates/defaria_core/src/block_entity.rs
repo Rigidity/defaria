@@ -16,6 +16,9 @@ mod value;
 
 pub use value::{MAX_DEPTH, MAX_SAVED_DEPTH, Value};
 
+/// The key of the part that's a block's own `data`, which scripts keep.
+pub const DATA_KEY: &str = "data";
+
 /// A block entity as it's kept in a chunk that isn't spawned, and saved.
 #[derive(Reflect, Debug, Clone, Default, PartialEq, Eq)]
 pub struct BlockEntityData {
