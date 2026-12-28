@@ -6494,8 +6494,9 @@ lava has none. `flow::layers` moves them:
 
 - Denser fluid over a lighter one is afloat: not at rest, so it's in no
   stack or body, and doesn't spread. It goes down a voxel a step. What it
-  pushes away goes to the nearest room beside first, and only the rest up
-  into the voxel it left, never more than it weighs itself. So a stream
+  pushes away goes to the nearest room beside first, then to what's lower
+  than the top of its column (see below), and only the rest up into the
+  voxel it left, never more than it weighs itself. So a stream
   shoves a pool's surface aside instead of pumping it up the stream. What
   lies on a column of it that's sinking isn't at rest either: it goes down
   with the column, or off its side to where it can sink too. (Spreading as
@@ -6512,12 +6513,15 @@ lava has none. `flow::layers` moves them:
   of a pool a layer at a time, and goes round a bend or through a hole under
   the oil. (Not the top of a heap or a stream, with open space beside it, or
   anything on a level that's still running out over an edge or down a column
-  that's falling, or that lies over some that is: that would lift the lighter
-  fluid up to it, as up the steps it runs down.) The lighter it takes the
-  place of rises where there's room lower than that voxel, a little in each,
-  and only what has none goes up into it. Else a pond draining into a pool
-  under it would pull the pool up into itself, by any trade made as its
-  stream breaks up for a moment.
+  that's falling: that would lift the lighter fluid up to it, as up the steps
+  it runs down.)
+- The lighter that's traded with, or sunk through, is pushed to where it has
+  room lower than the top of the column of the denser that stands there, as
+  the column's weight would push it: a little in each voxel, on top of a full
+  surface too, and through what's between them, but not up a stream. Only if
+  there's no such room does it go up into the voxel the denser leaves. Else a
+  pond draining into a pool, from over it or through a passage under its
+  surface, would pull the pool up into itself.
 - Where a level of the denser fluid under the lighter isn't full, it draws
   together into fewer voxels, and the lighter comes down into those it
   leaves, so there's no gap between them. It comes off the top of the
@@ -6554,16 +6558,15 @@ still holds the oil up, or stops it in the doorway, as it did before
 densities. Over a drop, the oil runs out after it, but not through a
 passage two or more blocks long with a ceiling: the film left on its floor
 fills it, and holds all the oil back. What's left of the water draws
-together as the oil comes down, and can still stop some of it: a pool 13
-voxels square, with nearly a block of water under the oil, kept 27 blocks of
-oil after draining over a drop, and a few small ones with holes in the floor
-kept 4. What's left on a level the oil runs over can end as a film in a few
-voxels, bare among the oil. Water that ends still on a ledge just above a
-pool of oil can lift a little of the oil onto it: on 2 of 150 random
-hillsides it did, up to 2 blocks of oil, no more than two blocks above the
-pool. And of 1,500 random ponds draining into oil, 8 lifted a block or more
-of it into the pond for a moment, one of them 12.6 blocks and the rest under
-4.
+together as the oil comes down, and can still stop some of it: of
+1,837 pools draining over a drop, onto flat ground or over a slab, one 6
+voxels by 5 kept 5 blocks of oil over a drop, and 21 with a slab in its
+doorway. What's left on a level the oil runs over can end as a film in a few
+voxels, bare among the oil. A pond draining into oil can lift a block of it
+into itself for a moment: 2 of 1,500 random ponds did, through a hole or over
+a cliff, 1 of 1,029 through random passages, and none of 150 on hillsides.
+Where the oil has nowhere lower to go, because the pool is full up to the pond
+or doesn't have room for all that drains, it does go up.
 Trading voxels is by whole blocks, so the top of the water under oil is flat
 only to a block: a film of water on the water under it doesn't push out a
 block of oil left beside it on the floor, unless there's a block's weight of
