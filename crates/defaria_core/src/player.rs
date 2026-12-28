@@ -450,16 +450,38 @@ fn drift(velocity: f64, accel: f64, decay: f64, dt: f64) -> (f64, f64) {
     (new, distance)
 }
 
+/// Both sides read the same server-supplied stats. Speed never comes from input.
+pub type WalkingStats<'a> = Option<(&'a crate::stats::Stats, &'a crate::game_mode::GameMode)>;
+
+fn walk_factor(content: &crate::content::Content, stats: WalkingStats) -> f64 {
+    let Some((stats, crate::game_mode::GameMode::Survival)) = stats else {
+        return 1.;
+    };
+    content
+        .stats
+        .iter()
+        .filter_map(|kind| {
+            let speed = kind.walk_when_warned?;
+            kind.warns?
+                .at(stats.get(&kind.id)?.value)
+                .then_some(f64::from(speed))
+        })
+        .fold(1., f64::min)
+}
+
 /// One physics step of each player that moves itself (not one a server
 /// moves from its client's inputs: [`MovedByInputs`]).
 fn move_players(
     time: Res<Time>,
     shapes: WorldShapes,
     fluids: FluidView,
-    mut players: Query<(&Look, &mut Controls, &mut Player, &mut Body), Without<MovedByInputs>>,
+    mut players: Query<
+        (&Look, &mut Controls, &mut Player, &mut Body, WalkingStats),
+        Without<MovedByInputs>,
+    >,
 ) {
     let dt = time.delta_secs_f64();
-    for (look, mut controls, mut player, mut body) in &mut players {
+    for (look, mut controls, mut player, mut body, stats) in &mut players {
         step(
             dt,
             look,
@@ -468,6 +490,7 @@ fn move_players(
             &mut body,
             &shapes,
             &fluids,
+            stats,
         );
     }
 }
@@ -490,8 +513,9 @@ pub fn step(
     body: &mut Body,
     shapes: &WorldShapes,
     fluids: &FluidView,
+    stats: WalkingStats,
 ) {
-    move_player(dt, look, controls, player, body, shapes, fluids);
+    move_player(dt, look, controls, player, body, shapes, fluids, stats);
     ease_eye_height(dt, player);
 }
 
@@ -504,6 +528,7 @@ fn move_player(
     body: &mut Body,
     shapes: &WorldShapes,
     fluids: &FluidView,
+    stats: WalkingStats,
 ) {
     if dt == 0.0 {
         return;
@@ -587,6 +612,9 @@ fn move_player(
     } else {
         (AIR, 1.0)
     };
+    if !player.flying && swim.is_none() {
+        boost *= walk_factor(&fluids.content, stats);
+    }
     if player.sneaking {
         boost *= MOVE.sneak;
     }

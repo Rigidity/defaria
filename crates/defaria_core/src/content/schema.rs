@@ -3633,6 +3633,13 @@ pub struct FallDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StatDef {
+    /// Fraction of walking speed while this stat warns, above 0 through 1.
+    /// The strongest slowdown applies. Swimming and flight are unaffected.
+    #[serde(default)]
+    pub walk_when_warned: Option<f32>,
+    /// Start this stat afresh on arrival on another planet.
+    #[serde(default)]
+    pub reset_on_travel: bool,
     /// A breathing reserve. Avoid respawning where it would drain at rest.
     #[serde(default)]
     pub breath: bool,

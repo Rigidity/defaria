@@ -1,0 +1,27 @@
+# Exposed high ground at night. Start just above the warning to shorten the wait.
+camera 64.5 102.56 92.5 0 -15
+settle
+fill 60 100 86 68 100 96 stone
+time set midnight
+weather rain 0.6 600
+wait 15
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+wait 90
+stat warmth
+screenshot target/scenarios/home-cold/ordinary.png
+wait 2
+weather rain 1 600
+stat warmth 26
+wait 300
+stat warmth
+health
+screenshot target/scenarios/home-cold/cold.png
+wait 2
+weather clear 600
+wait 1080
+stat warmth
+health
+screenshot target/scenarios/home-cold/warm.png
+wait 2

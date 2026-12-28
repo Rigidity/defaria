@@ -342,6 +342,7 @@ pub(super) fn move_by_inputs(
         &mut Transform,
         Option<&mut Fall>,
         Option<&mut Exertion>,
+        player::WalkingStats,
     )>,
 ) {
     let falls = content.player_rules().fall.as_ref();
@@ -359,6 +360,7 @@ pub(super) fn move_by_inputs(
         mut transform,
         mut fall,
         mut exertion,
+        stats,
     ) in &mut players
     {
         let inputs = &mut *inputs;
@@ -402,6 +404,7 @@ pub(super) fn move_by_inputs(
                 &mut body,
                 &shapes,
                 &fluids,
+                stats,
             );
             if let Some(fall) = &mut fall {
                 fall.after_step(&body, &player, &shapes, &fluids, falls);

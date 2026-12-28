@@ -1162,3 +1162,26 @@ fn an_airless_planet_sends_respawns_to_the_breathable_start_once() {
     assert_eq!(point.point, bed);
     assert_eq!(stats.health(), stats.health_stat().max);
 }
+
+#[test]
+fn a_planet_transfer_resets_only_local_reserves() {
+    use defaria_core::stats::Stats;
+    let mut app = game(&temp_folder("local-reserves"));
+    run_more(&mut app, "stat warmth 0\nstat hunger 40\nwait 5");
+    let values = |app: &mut App| {
+        let world = server(app);
+        let stats = world
+            .query_filtered::<&Stats, With<Connection>>()
+            .single(world)
+            .unwrap();
+        (
+            stats.get("fixture:warmth").unwrap().value,
+            stats.get("fixture:hunger").unwrap().value,
+        )
+    };
+    assert_eq!(values(&mut app), (0., 40.));
+    go(&mut app, MASSES);
+    assert_eq!(values(&mut app), (100., 40.));
+    go(&mut app, HOME);
+    assert_eq!(values(&mut app), (100., 40.));
+}

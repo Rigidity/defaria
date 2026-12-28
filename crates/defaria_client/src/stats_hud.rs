@@ -463,12 +463,16 @@ mod tests {
         let recovery = defaria_core::content::fixture()
             .stat("fixture:recovery")
             .unwrap();
+        let warmth = defaria_core::content::fixture()
+            .stat("fixture:warmth")
+            .unwrap();
         assert_eq!(
             bars(&mut app),
             [
                 (HEALTH.into(), theme.health),
                 (hunger.id.clone(), hunger.color),
-                (recovery.id.clone(), recovery.color)
+                (recovery.id.clone(), recovery.color),
+                (warmth.id.clone(), warmth.color)
             ]
         );
         let mut content = defaria_core::content::fixture().clone();
