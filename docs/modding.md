@@ -2709,7 +2709,7 @@ An item with `wear` is worn, in one of the places the planet's
 // items/ribbon_pack.json5
 wear: { slots: ["backpack"], adds: { max_weight: 150 } },
 // items/wick_headlamp.json5
-wear: { slots: ["head"], light: [7, 10, 9] },
+wear: { slots: ["head"], light: [8, 12, 11] },
 ```
 
 - **`slots`** are where it goes, any one of them, as the `wears` of
