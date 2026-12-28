@@ -1049,6 +1049,56 @@ fn fluid_in_a_block_hides_faces_as_alone() {
     );
 }
 
+/// A fluid beside a lower one that's opaque is drawn from that one's
+/// surface up: you see its side over it, not through it.
+#[test]
+fn a_fluids_side_shows_over_a_lower_one() {
+    let side = |water: u16, lava: u16| -> Vec<f32> {
+        let blocks = [(A, "water", Some(water)), (B, "lava", Some(lava))];
+        let mesh = fluid_mesh_on(block("stone"), &blocks);
+        let mut heights: Vec<f32> = (positions(&mesh).chunks(4))
+            .filter(|quad| quad.iter().all(|p| p.x == B.x as f32))
+            .flat_map(|quad| quad.iter().map(|p| p.y - A.y as f32))
+            .collect();
+        heights.sort_by(f32::total_cmp);
+        heights.dedup();
+        heights
+    };
+    // Held lights reach it in the water, not in the lava.
+    let blocks = [(A, "water", None), (B, "lava", Some(250))];
+    let mesh = fluid_mesh_on(block("stone"), &blocks);
+    let strip = (lit_from_front(&mesh).into_iter())
+        .find(|(quad, _)| quad.iter().all(|p| p.x == B.x as f32));
+    assert!(!strip.expect("a strip").1);
+    // And the light of the air over the lava, where it's dark in it.
+    // Under a roof, that of the water.
+    for roof in [false, true] {
+        let lit = Neighborhood::with_fluid(|pos| {
+            let fluid = match pos {
+                A => VoxelFluid::of(block("water"), FULL_FLUID),
+                B => VoxelFluid::of(block("lava"), 250),
+                _ => None,
+            };
+            let solid = pos.y < A.y || roof && pos.y > A.y;
+            let sky = if (pos.y > A.y) != roof { 15 } else { 0 };
+            let around = if solid {
+                block("stone")
+            } else {
+                BlockState::AIR
+            };
+            (around, Light::new(sky, [0; 3]), fluid)
+        })
+        .meshes(fixture());
+        let strip = face_light(&lit.translucent, Vec3::X);
+        assert!(strip.iter().all(|&sky| sky > 0), "{roof}: {strip:?}");
+    }
+    assert_eq!(side(FULL_FLUID, 250), [0.25, 1.0]);
+    assert_eq!(side(750, 500), [0.5, 0.75]);
+    assert_eq!(side(500, 500), [0.0; 0]);
+    assert_eq!(side(250, FULL_FLUID), [0.0; 0]);
+    assert_eq!(side(FULL_FLUID, FULL_FLUID), [0.0; 0]);
+}
+
 /// A sliver of water on a pond's surface is drawn on top of it, and the
 /// pond's top stays hidden under it, so the surface has no hole.
 #[test]
