@@ -5604,7 +5604,9 @@ deeper than a block and no bigger than a puddle. Distant land draws
 fluid at sixteenths of its cells, rounded down (`far::cell_fluid`) so no
 level's sea is above a finer one's, which would show as a line across it.
 So the sea is drawn a little low from the second level of detail out: an
-eighth of a block there, and under a block at the furthest.
+eighth of a block there, and nearly two blocks at the furthest (level 5).
+After a teleport, a finer tile kept from before can be further off than a
+coarser one, and then the line does show until the player moves on.
 
 `flow::might_move` tells a still surface by its neighbours only if it's
 full, so loading a sea short of its brim would look through a region of

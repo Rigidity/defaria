@@ -70,7 +70,8 @@ pub struct Tile {
 /// [`FULL_FLUID`]: a height it's drawn at, the next one down, and at least
 /// the lowest. So a coarser cell's surface is never over a finer one's of
 /// the same sea, and the step between them faces away from the player
-/// rather than drawing a line across it.
+/// rather than drawing a line across it. (But for a finer tile kept from
+/// before a jump, further off than a coarser one.)
 pub fn cell_fluid(amount: u16, size: i32) -> u16 {
     if amount == 0 {
         return 0;

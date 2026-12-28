@@ -1597,6 +1597,21 @@ mod tests {
             grid.set(at + offset, cell);
             assert!(!rests(&grid, at), "{cell:?} at {offset}");
         }
+        // Nor in a sea whose surface is a film, which looks further.
+        let film = fluid.film - 1;
+        let level = (FULL_FLUID + film) as i64;
+        let mut shallow = lake();
+        for x in 0..9 {
+            for z in 0..9 {
+                shallow.set(IVec3::new(x, 1, z), water(film));
+            }
+        }
+        let sea = Some(flow::pool::SeaLevel {
+            fluid: WATER,
+            base: level,
+            surface: level,
+        });
+        assert!(!sea_at_rest(&shallow, sea, fluid, at));
     }
 
     /// Places `state` at each of `at` in one frame, as an edit.

@@ -897,6 +897,50 @@ mod tests {
         assert_eq!(cells.sides.solid(beside), Some(false));
     }
 
+    /// The sea read from the world's chunks stands in each cell where the
+    /// generator's own far sea does, so land someone has built on by a far
+    /// lake leaves no step in it.
+    #[test]
+    fn the_sea_is_as_high_from_chunks_as_from_the_generator() {
+        let planet = (fixture().planets.iter())
+            .find(|planet| planet.id == "fixture:pools")
+            .unwrap();
+        let settings = crate::worldgen::TerrainSettings::default();
+        let terrain = crate::worldgen::Terrain::new(settings.seed, planet);
+        let sea = planet.sea_for(settings.generator);
+        // Chunks of nothing but the sea, by height.
+        let chunks: HashMap<i32, Chunk> = (-16..16)
+            .map(|height| {
+                let mut chunk = Chunk::default();
+                for (x, y, z) in Chunk::positions() {
+                    let pos = IVec3::new(x as i32, y as i32, z as i32);
+                    let under = i64::from(height * CHUNK_SIZE as i32 + pos.y);
+                    let amount = sea.surface() - under * i64::from(FULL_FLUID);
+                    let amount = amount.clamp(0, i64::from(FULL_FLUID)) as u16;
+                    chunk.start_fluid_at(pos, VoxelFluid::of(sea.fluid, amount), FULL_FLUID);
+                }
+                (height, chunk)
+            })
+            .collect();
+        let full = full_blocks(fixture());
+        for level in 1..=3 {
+            let mut surfaces = 0;
+            for (x, z) in (-2..2).flat_map(|x| (-2..2).map(move |z| (x, z))) {
+                let coord = IVec3::new(x, 0, z);
+                let generated = terrain.far_tile(Tile { level, coord });
+                let mut read = generated.clone();
+                from_chunks(&mut read, &full, |coord| chunks.get(&coord.y));
+                for (index, fluid) in generated.cells.fluids() {
+                    let local = Chunk::position_of(index);
+                    let same = read.cells.fluid_at(local);
+                    assert_eq!(same, Some(fluid), "level {level}, {local} of {coord}");
+                    surfaces += (fluid.amount < FULL_FLUID) as u32;
+                }
+            }
+            assert!(surfaces > 0, "level {level}");
+        }
+    }
+
     /// A block changed in a column the client has makes it again, once
     /// the changes have stopped for a while, from the world's chunk with
     /// the change, and sends it again; not before.
