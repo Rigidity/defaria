@@ -251,7 +251,7 @@ fn mods() -> Vec<ModFiles> {
         r#"ports: [
             { faces: ["up"], network: "fixture:item", role: "input", filter: "fixture:planks" },
             { faces: ["down"], network: "fixture:item", role: "input", filter: "fixture:stone" }
-        ], slots: { items: 1 }"#,
+        ], slots: { items: 1 }, energy: { capacity: 1000 }, burns: { stat: "fuel", power: 100 }"#,
         "ticks: 0",
     );
     let counter = machine_file(
@@ -320,6 +320,7 @@ function on_tick(m)
     m.data.ticks += 1
     if m.data.ticks == 1 then
         assert(m:set_port("fixture:item", "west", "input", "up"))
+        assert(m:set_speed(0.5))
         assert(m:set_port("fixture:item", "down", "off"))
         assert(m:set_port("fixture:item", "up", "off"))
         assert(not m:set_port("fixture:item", "up", "output"))
@@ -330,6 +331,7 @@ function on_tick(m)
     elseif m.data.ticks == 3 then
         assert(m.ports[1].source == "down")
         assert(m:reset_ports())
+        assert(m.speed == 0.5)
     end
 end
 "#,

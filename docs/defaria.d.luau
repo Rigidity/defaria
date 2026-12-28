@@ -99,6 +99,8 @@ end
 
 export type Port = {
 	face: Face,
+	-- The original face of the declared port.
+	source: Face,
 	kind: string,
 	role: string,
 	network: number?,
@@ -120,6 +122,8 @@ declare class Machine extends Block
 	function set_status(self, text: string?): boolean
 	-- From 0 (stopped) to 10.
 	function set_speed(self, speed: number): boolean
+	function set_port(self, kind: string, face: Face, role: "input" | "output" | "store" | "off", source: Face?): boolean
+	function reset_ports(self): boolean
 end
 
 export type Item = {
