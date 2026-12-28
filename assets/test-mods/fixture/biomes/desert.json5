@@ -12,7 +12,7 @@
     // Dead bushes here and there on the sand, and no trees.
     { feature: "dead_bush", placement: { type: "surface", chance: 0.015 } },
     // More iron, near the top.
-    { feature: "iron_ore", placement: { type: "depth", depth: [4, 20], cell: 16, count: 3 } },
+    { feature: "iron_ore", placement: { type: "depth", contained: true, depth: [4, 20], cell: 16, count: 3 } },
     { feature: "lava_pool", placement: { type: "pools", cell: 64, count: 1, clearing: 64 } },
     { feature: "rock_column", placement: { type: "rocks", cell: 64, count: 1, clearing: 64 } },
     { feature: "hut", placement: { type: "structures", cell: 64, chance: 0.5 } },

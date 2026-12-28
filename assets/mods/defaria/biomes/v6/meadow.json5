@@ -26,7 +26,7 @@
       },
     },
     // Luma near the surface, with pockets of amber Sunstone.
-    { feature: "copper_ore", placement: { type: "depth", depth: [5, 30], cell: 16, count: 2 } },
-    { feature: "sunstone", placement: { type: "depth", depth: [4, 18], cell: 16, count: 1.5 } },
+    { feature: "v6/copper_ore", placement: { type: "depth", depth: [5, 30], cell: 16, count: 2 } },
+    { feature: "v6/sunstone", placement: { type: "depth", depth: [4, 18], cell: 16, count: 1.5 } },
   ],
 }

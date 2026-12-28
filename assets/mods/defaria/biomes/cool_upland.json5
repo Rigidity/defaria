@@ -25,6 +25,8 @@
       },
     },
     // Shallow Brindle for tools and machine casings.
-    { feature: "iron_ore", placement: { type: "depth", depth: [6, 32], cell: 16, count: 4 } },
+    { feature: "iron_ore", placement: { type: "depth", depth: [6, 65], cell: 16, count: 12, contained: true } },
+    { feature: "copper_ore", placement: { type: "depth", depth: [5, 45], cell: 16, count: 1.5, contained: true } },
+    { feature: "coal_ore", placement: { type: "depth", depth: [3, 36], cell: 16, count: 5, contained: true } },
   ],
 }

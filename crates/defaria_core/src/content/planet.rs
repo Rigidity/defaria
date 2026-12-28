@@ -226,6 +226,8 @@ pub struct PlanetBiome {
 /// `cell` blocks across, `count` in each, `depth` under the ground.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Veins {
+    /// Check depth and biome at each block, not only at the start.
+    pub contained: bool,
     pub vein: Vein,
     /// Under the top of the ground, from the first to the second: 0 is
     /// the top's own voxel.
@@ -1276,6 +1278,7 @@ fn bake_veins(
     }
     let whole = def.count.floor();
     Ok(Veins {
+        contained: def.contained,
         vein,
         depth: (low, high),
         cell,

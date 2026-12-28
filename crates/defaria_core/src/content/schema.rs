@@ -2166,6 +2166,10 @@ pub struct PoolsPlacementDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct DepthPlacementDef {
+    /// Keep each block inside the depth range and, for a biome placement,
+    /// in that biome. By default these limits apply only to the start.
+    #[serde(default)]
+    pub contained: bool,
     /// How far under the top of the ground, in blocks, from the first to
     /// the second: 0 is the top's own voxel. At most 4096.
     pub depth: [u32; 2],

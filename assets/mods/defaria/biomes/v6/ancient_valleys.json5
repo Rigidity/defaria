@@ -34,7 +34,7 @@
     { feature: "rock_arch", placement: { type: "rocks", cell: 224, count: 1, clearing: 48 } },
     { feature: "v6/fossil_stump", placement: { type: "rocks", cell: 160, count: 1, clearing: 48 } },
     // Volcanite near the surface and Veyrite well below it.
-    { feature: "coal_ore", placement: { type: "depth", depth: [3, 24], cell: 16, count: 2.5 } },
-    { feature: "gold_ore", placement: { type: "depth", depth: [36, 90], cell: 16, count: 3 } },
+    { feature: "v6/coal_ore", placement: { type: "depth", depth: [3, 24], cell: 16, count: 2.5 } },
+    { feature: "v6/gold_ore", placement: { type: "depth", depth: [36, 90], cell: 16, count: 3 } },
   ],
 }

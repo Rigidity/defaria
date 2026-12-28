@@ -113,3 +113,81 @@ fn earlier_worlds_keep_their_region_lists_and_chunks() {
         }
     }
 }
+
+/// Compare the same nine 48-square digs before and after. Count distinct
+/// blocks recovered from chunks, so caves and overlapping deposits matter.
+/// Assign an ore block to the first matching vein only.
+#[test]
+fn the_base_game_has_fewer_smaller_regional_deposits() {
+    let base = content::Content::load(content::MODS_DIR);
+    let planet = base.planet().unwrap();
+    let ore = |id| base.block_state("defaria:stone",&[("rock","defaria:stone"),("ore",id)]).unwrap();
+    let ores = [ore("defaria:iron"),ore("defaria:copper"),ore("defaria:gold"),
+                ore("defaria:coal"),base.default_state("defaria:sunstone").unwrap()];
+    let mut deposits = [[0usize;5];3];
+    let mut totals = [(0usize,0usize);2];
+    for seed in [TerrainSettings::default().seed,14,99] {
+        let climate = Climate::new(seed, planet.biomes.as_ref().unwrap());
+        // Pick one square wholly in each new biome, nearest the origin
+        // first, without favouring land over sea or avoiding caves.
+        let mut sites = [None;3];
+        let mut candidates = Vec::new();
+        for x in -16..16 {
+            for z in -16..16 {
+                candidates.push(IVec2::new(x,z)*64);
+            }
+        }
+        candidates.sort_by_key(|p|p.length_squared());
+        let biome = |p:IVec2| climate.at(p.x as f32+0.5,p.y as f32+0.5,0.,0.).biome as usize;
+        for min in candidates {
+            let i = biome(min);
+            if sites[i].is_none() && (0..48).all(|z|(0..48).all(|x|biome(min+IVec2::new(x,z))==i)) {
+                sites[i]=Some(min);
+            }
+            if sites.iter().all(Option::is_some){break;}
+        }
+        for (index, version) in [6,GENERATOR].into_iter().enumerate(){
+            let terrain = Terrain::with_generator(seed,version,planet);
+            for (region,site) in sites.iter().enumerate() {
+                let min=site.unwrap();
+                let max=min+47;
+                let mut seen = std::collections::HashSet::new();
+                let mut at=super::tests::generated(&terrain);
+                for vein in terrain.veins(min,max) {
+                    if vein.start.xz().cmplt(min).any() || vein.start.xz().cmpgt(max).any() {continue;}
+                    let block=terrain.lodes.veins()[vein.kind].vein.block;
+                    let kind=ores.iter().position(|&b|b==block).unwrap();
+                    let before=seen.len();
+                    for pos in vein.blocks {
+                        if at(pos)==block && seen.insert(pos) && version==GENERATOR {
+                            let col=terrain.column_at(pos.x,pos.z);
+                            assert_eq!(col.biome as usize,region);
+                            if kind==2 {assert!(col.top-1-pos.y >= 54);}
+                            deposits[region][kind]+=1;
+                        }
+                    }
+                    if seen.len()>before {totals[index].0+=1;}
+                }
+                totals[index].1+=seen.len();
+            }
+        }
+    }
+    let [(old,old_blocks),(new,new_blocks)] = totals;
+    let count_ratio=new as f32/old as f32;
+    let size_ratio=(new_blocks as f32/old_blocks as f32)/count_ratio;
+    println!("Deposits and blocks {totals:?}, ratios {count_ratio:.3} and {size_ratio:.3}. Regional yields {deposits:?}");
+    assert!((0.60..0.70).contains(&count_ratio));
+    assert!((0.67..0.83).contains(&size_ratio));
+    let [forest,meadow,valleys]=deposits;
+    assert!(forest[0] > meadow[0] && forest[0] > valleys[0]);
+    assert!(meadow[1] > forest[1] && forest[1] > 0 && valleys[1]==0);
+    assert!(forest[2]==0 && meadow[2]==0 && valleys[2]>0);
+    assert!(valleys[3]>forest[3] && forest[3]>meadow[3]);
+    assert!(meadow[4]>valleys[4] && valleys[4]>0 && forest[4]==0);
+    // Two casings (generator and separator), fuel for thirteen ingots
+    // and, outside the valleys, the coil and separator's Luma.
+    for region in deposits {
+        assert!(region[0]>=10 && region[3]>=3);
+    }
+    assert!(forest[1]>=3 && meadow[1]>=3);
+}

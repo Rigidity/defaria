@@ -1,4 +1,4 @@
-// First planet trial. All three regions share a sea, caves and common ores.
+// The first planet. All three regions share the sea and caves.
 {
   // Health, reach and the like: players/human.json5.
   player: "human",
@@ -134,13 +134,6 @@
   // What's placed on the land: ore in the rock, pools of lava and oil,
   // rock formations, tufts of grass and loose stones on its top, and trees.
   features: [
-    // Shallow fuel, glass stone and tool metals. Deeper Veyrite for cells.
-    // Keep material IDs for existing recipes and machines.
-    { feature: "coal_ore", placement: { type: "depth", depth: [3, 36], cell: 16, count: 5 } },
-    { feature: "copper_ore", placement: { type: "depth", depth: [5, 65], cell: 16, count: 4 } },
-    { feature: "iron_ore", placement: { type: "depth", depth: [6, 90], cell: 16, count: 9 } },
-    { feature: "gold_ore", placement: { type: "depth", depth: [26, 120], cell: 16, count: 5 } },
-    { feature: "sunstone", placement: { type: "depth", depth: [4, 28], cell: 16, count: 3 } },
     // Shared pools, none within 96 blocks of
     // the start: pockets of lava deep down, about one in each 96-block
     // square, and now and then a small pool of it on the surface, about
@@ -181,11 +174,11 @@
     features: [
       // Shallow fuel, glass stone and tool metals. Deeper Veyrite for cells.
       // Keep material IDs for existing recipes and machines.
-      { feature: "coal_ore", placement: { type: "depth", depth: [3, 36], cell: 16, count: 5 } },
-      { feature: "copper_ore", placement: { type: "depth", depth: [5, 65], cell: 16, count: 4 } },
-      { feature: "iron_ore", placement: { type: "depth", depth: [6, 90], cell: 16, count: 9 } },
-      { feature: "gold_ore", placement: { type: "depth", depth: [26, 120], cell: 16, count: 5 } },
-      { feature: "sunstone", placement: { type: "depth", depth: [4, 28], cell: 16, count: 3 } },
+      { feature: "v6/coal_ore", placement: { type: "depth", depth: [3, 36], cell: 16, count: 5 } },
+      { feature: "v6/copper_ore", placement: { type: "depth", depth: [5, 65], cell: 16, count: 4 } },
+      { feature: "v6/iron_ore", placement: { type: "depth", depth: [6, 90], cell: 16, count: 9 } },
+      { feature: "v6/gold_ore", placement: { type: "depth", depth: [26, 120], cell: 16, count: 5 } },
+      { feature: "v6/sunstone", placement: { type: "depth", depth: [4, 28], cell: 16, count: 3 } },
       // Shared pools, none within 96 blocks of
       // the start: pockets of lava deep down, about one in each 96-block
       // square, and now and then a small pool of it on the surface, about

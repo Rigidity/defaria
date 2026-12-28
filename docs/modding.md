@@ -3852,7 +3852,7 @@ of `surface`, `depth`, `pools` and `rocks` placements. Biome surface
 features get first chance at a column, then the planet's. A tree or
 vein belongs to the biome where it stands or starts. A pool or formation
 uses its center, a structure the middle of its rotated box. The whole
-feature can extend across the border. A pool outside its region never
+feature can extend across the border unless a vein requests `contained`. A pool outside its region never
 competes with another for space. Where structures would overlap, earlier
 candidates reserve their entire footprint, planet first, then biomes in
 list order. Keep the order stable to keep the same landscape.
@@ -4235,6 +4235,11 @@ A planet places them with a `depth` placement in its `features`:
   },
 }
 ```
+
+Set `contained: true` inside the placement to check **each block** against
+the depth range under its own column and, for a regional placement, the
+biome. Blocks outside either limit stay as they were. By default only
+the start is constrained.
 
 Each vein starts at a column of its cell picked from the world's seed
 (the same seed puts the same veins in the same places), `depth[0]` to
