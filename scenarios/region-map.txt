@@ -1,0 +1,14 @@
+wait 4
+time set noon
+weather clear 100000
+distant-land 2
+camera 64 90 92 0 -30
+settle
+wait 350
+hold MouseLeft 1
+hold KeyM 1
+wait 40
+cursor 640 360
+wait 15
+screenshot target/scenarios/region-map/regions.png
+wait 1

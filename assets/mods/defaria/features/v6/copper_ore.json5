@@ -1,0 +1,7 @@
+// A bright, blue-silver conductor for long wire runs.
+{
+  type: "vein",
+  block: { block: "stone", properties: { ore: "copper" } },
+  size: [6, 14],
+  replaces: { block: "stone", when: { ore: "none" } },
+}

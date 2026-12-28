@@ -2,6 +2,6 @@
 {
   type: "vein",
   block: { block: "stone", properties: { ore: "gold" } },
-  size: [2, 5],
+  size: [2, 3],
   replaces: { block: "stone", when: { ore: "none" } },
 }

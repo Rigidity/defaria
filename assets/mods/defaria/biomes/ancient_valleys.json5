@@ -1,6 +1,6 @@
 // Ancient Valleys. Dry brush and red flowers between fossil trunks.
 {
-  climate: { humidity: [-1, -0.32] },
+  climate: { humidity: [-0.4, -0.4], slope: [-0.6, -0.6] },
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "ochre" } },
     depth: 1,
@@ -34,7 +34,9 @@
     { feature: "rock_arch", placement: { type: "rocks", cell: 224, count: 1, clearing: 48 } },
     { feature: "fossil_stump", placement: { type: "rocks", cell: 160, count: 1, clearing: 48 } },
     // Volcanite near the surface and Veyrite well below it.
-    { feature: "coal_ore", placement: { type: "depth", depth: [3, 24], cell: 16, count: 2.5 } },
-    { feature: "gold_ore", placement: { type: "depth", depth: [36, 90], cell: 16, count: 3 } },
+    { feature: "iron_ore", placement: { type: "depth", depth: [6, 65], cell: 16, count: 5, contained: true } },
+    { feature: "gold_ore", placement: { type: "depth", depth: [54, 120], cell: 16, count: 5, contained: true } },
+    { feature: "coal_ore", placement: { type: "depth", depth: [3, 36], cell: 16, count: 9, contained: true } },
+    { feature: "sunstone", placement: { type: "depth", depth: [4, 28], cell: 16, count: 1.5, contained: true } },
   ],
 }

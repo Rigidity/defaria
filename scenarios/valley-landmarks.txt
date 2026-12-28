@@ -6,12 +6,12 @@ settle
 wait 6
 screenshot target/scenarios/valley-landmarks/grove.png
 wait 1
-camera -46 51 -143 -37 -12
+camera -42 46 -148 -37 -15
 settle
 wait 6
 screenshot target/scenarios/valley-landmarks/trunk.png
 wait 1
-camera -61 51 -151 -22 -10
+camera -61 51 -151 -22 -14
 settle
 wait 6
 screenshot target/scenarios/valley-landmarks/arch.png

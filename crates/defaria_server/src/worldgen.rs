@@ -33,6 +33,8 @@ mod caves;
 mod density;
 mod far;
 pub mod pools;
+#[cfg(test)]
+mod regions;
 pub mod rocks;
 mod shape;
 mod spline;
@@ -198,8 +200,6 @@ pub struct Terrain {
 
 /// The first generator version with caves.
 pub(crate) const CAVES_SINCE: u32 = 2;
-/// The first generator version with biomes.
-const BIOMES_SINCE: u32 = 3;
 /// The first generator version with rivers and plateaus.
 const RIVERS_SINCE: u32 = 4;
 /// The first generator version whose biomes place features.
@@ -229,17 +229,21 @@ impl Terrain {
             .and_then(|land| land.caves)
             .filter(|_| generator >= CAVES_SINCE)
             .map(|caves| Carver::new(seed, caves));
-        let biomes = (planet.biomes.as_ref()).filter(|_| generator >= BIOMES_SINCE);
+        let earlier = planet.earlier_regions_for(generator);
+        let biomes = planet.biomes_for(generator);
         let climate = || biomes.map(|biomes| Climate::new(seed, biomes));
         // The planet's features everywhere, then each biome's in it.
-        let planet_features = Features {
-            covers: planet.covers.clone(),
-            trees: planet.trees.clone(),
-            structures: planet.structures.clone(),
-            veins: planet.veins.clone(),
-            pools: planet.pools.clone(),
-            rocks: planet.rocks.clone(),
-        };
+        let planet_features = earlier.map_or_else(
+            || Features {
+                covers: planet.covers.clone(),
+                trees: planet.trees.clone(),
+                structures: planet.structures.clone(),
+                veins: planet.veins.clone(),
+                pools: planet.pools.clone(),
+                rocks: planet.rocks.clone(),
+            },
+            |entry| entry.features.clone(),
+        );
         let mut features = vec![&planet_features];
         if generator >= BIOME_FEATURES_SINCE {
             features.extend(biomes.iter().flat_map(|b| &b.list).map(|b| &b.features));
@@ -491,7 +495,10 @@ impl Terrain {
         let mut voxel = self.ground_voxel(pos);
         for vein in self.veins(pos.xz(), pos.xz()) {
             let veins = &self.lodes.veins()[vein.kind];
-            if vein.blocks.contains(&pos) && veins.vein.replaces(voxel) {
+            if vein.blocks.contains(&pos)
+                && veins.vein.replaces(voxel)
+                && within_placement(veins, self.column_at(pos.x, pos.z), pos.y)
+            {
                 voxel = veins.vein.block;
             }
         }
@@ -1069,13 +1076,19 @@ impl Terrain {
             if (vein.start.y - origin.y).abs() > size + VEIN_REACH {
                 continue;
             }
-            let kind = &self.lodes.veins()[vein.kind].vein;
+            let placement = &self.lodes.veins()[vein.kind];
+            let kind = &placement.vein;
             for &pos in &vein.blocks {
                 let local = pos - origin;
                 if ground.inside(pos.x, pos.z)
                     && (0..size).contains(&local.y)
                     && chunk.fluid_at(local).is_none()
                     && kind.replaces(chunk.at(local))
+                    && within_placement(
+                        placement,
+                        ground.columns[(local.z * size + local.x) as usize],
+                        pos.y,
+                    )
                 {
                     chunk.set_at(local, kind.block);
                 }
@@ -1219,6 +1232,13 @@ struct Fields {
     density: Option<Lattice>,
     /// The caves', where there may be caves.
     caves: Option<CaveNoise>,
+}
+
+/// Use the local column's own top, even where the vein meets a cliff.
+fn within_placement(veins: &content::Veins, column: Column, y: i32) -> bool {
+    !veins.contained
+        || (veins.biome.is_none_or(|b| b == column.biome)
+            && (veins.depth.0..=veins.depth.1).contains(&(column.top - 1 - y)))
 }
 
 /// A chunk column's ground: see [`Terrain::ground`].
@@ -2253,7 +2273,7 @@ mod tests {
 
     /// The voxels of generated chunks, generating each the first time it's
     /// asked for.
-    fn generated(terrain: &Terrain) -> impl FnMut(IVec3) -> BlockState + '_ {
+    pub(super) fn generated(terrain: &Terrain) -> impl FnMut(IVec3) -> BlockState + '_ {
         let mut chunks = HashMap::<ChunkCoord, Chunk>::new();
         move |pos| {
             let (coord, local) = ChunkCoord::split(pos);
@@ -2368,13 +2388,13 @@ mod tests {
         }
     }
 
-    /// The empty-handed start and the harvest in scenarios/wick-lantern.txt
-    /// should stay playable when the base planet's terrain changes.
+    /// Fixed samples of the old forest, meadow, valley and shoreline.
     #[test]
-    fn the_base_game_starts_near_tool_and_lantern_materials() {
+    fn the_base_game_keeps_the_generator_six_harvest() {
         let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
         assert!(base.errors.is_empty(), "{:#?}", base.errors);
-        let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
+        let terrain =
+            Terrain::with_generator(TerrainSettings::default().seed, 6, base.planet().unwrap());
         let mut at = generated(&terrain);
         for (x, y, z, id) in [
             (61, 20, 96, "defaria:dead_bush"),
@@ -2414,98 +2434,6 @@ mod tests {
                     .unwrap(),
                 "{wood}"
             );
-        }
-    }
-
-    /// The base game's veins around the start: fuel is plentiful, glass
-    /// stone common, and the electronics metal rarer than the tool metals.
-    #[test]
-    fn the_base_game_has_its_ores() {
-        let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
-        assert!(base.errors.is_empty(), "{:#?}", base.errors);
-        let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
-        let mut at = generated(&terrain);
-        let kinds = &base.planet().unwrap().veins;
-        let mut placed = vec![0; kinds.len()];
-        for vein in terrain.veins(IVec2::splat(-64), IVec2::splat(63)) {
-            // Only compare the shared placements here.
-            if vein.kind >= kinds.len() {
-                continue;
-            }
-            let ore = kinds[vein.kind].vein.block;
-            placed[vein.kind] += (vein.blocks.iter()).filter(|&&pos| at(pos) == ore).count();
-        }
-        let named: Vec<_> = (kinds.iter().zip(&placed))
-            .map(|(kind, n)| (base.state(kind.vein.block).name.clone(), *n))
-            .collect();
-        // Ore blocks to a voxel of the columns' rock between its depths.
-        let density: Vec<f32> = (kinds.iter().zip(&placed))
-            .map(|(kind, &n)| {
-                let (shallow, deep) = kind.depth;
-                n as f32 / (128.0 * 128.0 * (deep - shallow) as f32)
-            })
-            .collect();
-        let [fuel, conductor, structural, electronics, glass] = density[..] else {
-            panic!("{named:?}");
-        };
-        assert!(
-            fuel > structural
-                && structural > conductor
-                && conductor > 2.0 * electronics
-                && electronics > 0.0002
-                && glass > electronics,
-            "{named:?}: {density:?}"
-        );
-    }
-
-    /// Count actual deposits per column, including the effects of caves,
-    /// overlapping veins and ore that crosses a biome boundary.
-    #[test]
-    fn the_base_games_ores_are_shared_but_richer_in_their_home_regions() {
-        let base = content::Content::load(content::MODS_DIR);
-        let planet = base.planet().unwrap();
-        let terrain = Terrain::new(TerrainSettings::default().seed, planet);
-        let regions = &planet.biomes.as_ref().unwrap().list;
-        let mut at = generated(&terrain);
-        let mut area = vec![0; regions.len()];
-        let mut deposits = vec![HashMap::<BlockState, usize>::new(); regions.len()];
-        for x in -32..96 {
-            for z in -64..128 {
-                let column = terrain.column_at(x, z);
-                let region = column.biome as usize;
-                area[region] += 1;
-                let top = terrain.top(x, z);
-                for y in top - 121..top {
-                    *deposits[region].entry(at(IVec3::new(x, y, z))).or_default() += 1;
-                }
-            }
-        }
-        let ore = |id| {
-            base.block_state("defaria:stone", &[("rock", "defaria:stone"), ("ore", id)])
-                .unwrap()
-        };
-        for (state, home) in [
-            (ore("defaria:iron"), "defaria:cool_upland"),
-            (ore("defaria:copper"), "defaria:meadow"),
-            (
-                base.default_state("defaria:sunstone").unwrap(),
-                "defaria:meadow",
-            ),
-            (ore("defaria:coal"), "defaria:ancient_valleys"),
-            (ore("defaria:gold"), "defaria:ancient_valleys"),
-        ] {
-            let i = regions.iter().position(|b| b.id == home).unwrap();
-            let counts: Vec<_> = deposits
-                .iter()
-                .map(|d| d.get(&state).copied().unwrap_or(0))
-                .collect();
-            for (j, &n) in counts.iter().enumerate() {
-                assert!(
-                    n > 0 && (j == i || n * area[i] < counts[i] * area[j]),
-                    "{} in {home}: {counts:?} over {area:?} columns",
-                    base.state(state).name
-                );
-            }
         }
     }
 
@@ -2592,8 +2520,7 @@ mod tests {
         }
     }
 
-    /// Count open basins per dry area, not per biome (the meadow is much
-    /// larger). Sample one column per 64-square across the survey.
+    /// Compare open basins by dry area. Sample one column per 64-square.
     #[test]
     fn the_valleys_are_the_best_place_to_find_both_open_fluids() {
         let base = content::Content::load(content::MODS_DIR);
@@ -2900,6 +2827,10 @@ mod tests {
                             .is_some_and(|b| regions[b as usize].id == "defaria:ancient_valleys")
                 })
                 .unwrap();
+            if id == "defaria:fossil_stump" {
+                assert_eq!(kind.rock.size, (2, 4));
+                assert_eq!(kind.rock.height, (3, 6));
+            }
             assert_eq!(kind.rock.form, form);
             assert_eq!(kind.rock.block, base.default_state(block).unwrap());
         }

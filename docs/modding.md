@@ -3852,7 +3852,7 @@ of `surface`, `depth`, `pools` and `rocks` placements. Biome surface
 features get first chance at a column, then the planet's. A tree or
 vein belongs to the biome where it stands or starts. A pool or formation
 uses its center, a structure the middle of its rotated box. The whole
-feature can extend across the border. A pool outside its region never
+feature can extend across the border unless a vein requests `contained`. A pool outside its region never
 competes with another for space. Where structures would overlap, earlier
 candidates reserve their entire footprint, planet first, then biomes in
 list order. Keep the order stable to keep the same landscape.
@@ -3896,6 +3896,18 @@ planet's biomes change only its ground, picked by its own climate
 Biomes come with version 3 of the generator: a world made before keeps
 generating without them, as its planet's own ground and shape. The test
 mods' `varied` planet shows four (`scenarios/biomes.txt`).
+
+To preserve existing worlds across a change of regions, the planet can
+give `earlier_regions`, in order of increasing `through` (at least 1 and
+less than the current generator version). The first entry whose `through`
+is at least the world's saved generator number supplies **both** lists,
+`biomes` and `features`, in place of the planet's current ones. Omission
+inside an entry means no biomes or no placements. Without a matching
+entry the current lists apply. The older generator's own limits still
+apply. See `planets/home.json5`, where `through: 6` keeps the climate and
+placements from before generator 7. Keep previous definitions under
+distinct names when changing them, and retain placement order since it
+affects the seed. Other planet settings, including the shape, are shared.
 
 ### Trees
 
@@ -4223,6 +4235,11 @@ A planet places them with a `depth` placement in its `features`:
   },
 }
 ```
+
+Set `contained: true` inside the placement to check **each block** against
+the depth range under its own column and, for a regional placement, the
+biome. Blocks outside either limit stay as they were. By default only
+the start is constrained.
 
 Each vein starts at a column of its cell picked from the world's seed
 (the same seed puts the same veins in the same places), `depth[0]` to

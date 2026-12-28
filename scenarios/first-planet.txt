@@ -1,7 +1,7 @@
 # The first planet, natural terrain throughout. Use --radius 10 for the views.
 # New players face north from (64, 92). Follow decreasing Z through both edges.
-# Jump up ledges. Skirt the first opening at X 55 from Z -12 to -25,
-# then return to X 64. Stop short of the next cave at Z -54.
+# Jump up ledges. At X 64, meadow begins at Z 76 and valleys at Z -38.
+# Stay on dry ground within twelve blocks of the line. Stop at Z -51.
 wait 5
 time set noon
 camera 64.5 31 94.5 -5 -22
@@ -9,7 +9,7 @@ settle
 wait 5
 screenshot target/scenarios/first-planet/forest.png
 wait 1
-camera 64.5 25 46.5 158 -18
+camera 64.5 25 65.5 158 -18
 settle
 wait 5
 screenshot target/scenarios/first-planet/forest-edge.png
@@ -28,7 +28,7 @@ wait 15
 screenshot target/scenarios/first-planet/night.png
 wait 1
 time set noon
-camera 64.5 32 -8.5 0 -17
+camera 64.5 27 -25.5 0 -17
 settle
 wait 5
 screenshot target/scenarios/first-planet/valley-edge.png
@@ -38,39 +38,39 @@ settle
 wait 5
 screenshot target/scenarios/first-planet/valley.png
 wait 1
-camera 62.5 18.8 -40.5 0 -29
+camera -35 48 -147 0 -24
 settle
 wait 5
 screenshot target/scenarios/first-planet/fossil.png
 wait 1
 # Natural oil seep and lava pool. Both still generate planet-wide.
-camera -71 28 -261 180 -35
+camera 150 23 -102 0 -36
 settle
 wait 5
 screenshot target/scenarios/first-planet/oil.png
 wait 1
-camera 503 22 -10 0 -38
+camera 130 30 -144 0 -40
 settle
 wait 5
 screenshot target/scenarios/first-planet/lava.png
 wait 1
 # The same sea against each region.
-camera 129 21 91 100 -36
+camera 96 20 104 180 -33
 settle
 wait 5
 screenshot target/scenarios/first-planet/pebbles.png
 wait 1
-camera 90 19 34 83 -30
+camera 176 21 10 0 -30
 settle
 wait 5
 screenshot target/scenarios/first-planet/sand.png
 wait 1
-camera 483 21 -4 -21 -33
+camera 352 21 26 0 -33
 settle
 wait 5
 screenshot target/scenarios/first-planet/black-sand.png
 wait 1
-camera 505 23 39 55 -38
+camera 400 26 -3 0 -36
 settle
 wait 5
 screenshot target/scenarios/first-planet/valley-coast.png

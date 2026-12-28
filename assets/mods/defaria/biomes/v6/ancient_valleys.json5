@@ -1,0 +1,40 @@
+// Ancient Valleys. Dry brush and red flowers between fossil trunks.
+{
+  climate: { humidity: [-1, -0.32] },
+  ground: {
+    top: { block: "soil", properties: { soil: "dirt", turf: "ochre" } },
+    depth: 1,
+    shore: { block: "black_sand" },
+  },
+  land: { height: 2, hills: 0.85, rugged: 1.1, plateaus: 1.4, rivers: 0.45 },
+  features: [
+    { feature: "dead_bush", placement: { type: "surface", chance: 0.053 } },
+    { feature: "cinderbloom", placement: { type: "surface", chance: 0.009 } },
+    { feature: "pink_bloom", placement: { type: "surface", chance: 0.003 } },
+    { feature: "petrified_wood", placement: { type: "surface", chance: 0.002 } },
+    { feature: "loose_spruce_stick", placement: { type: "surface", chance: 0.01 } },
+    {
+      feature: [{ feature: "spruce" }],
+      placement: {
+        type: "cells",
+        cell: 13,
+        forests: {
+          scale: 130,
+          octaves: 2,
+          chance: [[-0.6, 0.04, 0], [0, 0.2, 0], [0.6, 0.39, 0]],
+        },
+        clearing: { radius: 5, edge: 6 },
+        kinds: { scale: 100, octaves: 1, altitude: 100 },
+      },
+    },
+    // Above-ground fuel is easier to spot here. Lava is the rarer find.
+    { feature: "oil_seep", placement: { type: "pools", cell: 80, count: 1, clearing: 96 } },
+    { feature: "lava_pool", placement: { type: "pools", cell: 144, count: 1, clearing: 96 } },
+    // A few survivors of a much taller forest among the stone spans.
+    { feature: "rock_arch", placement: { type: "rocks", cell: 224, count: 1, clearing: 48 } },
+    { feature: "v6/fossil_stump", placement: { type: "rocks", cell: 160, count: 1, clearing: 48 } },
+    // Volcanite near the surface and Veyrite well below it.
+    { feature: "v6/coal_ore", placement: { type: "depth", depth: [3, 24], cell: 16, count: 2.5 } },
+    { feature: "v6/gold_ore", placement: { type: "depth", depth: [36, 90], cell: 16, count: 3 } },
+  ],
+}
