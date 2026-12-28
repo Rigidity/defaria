@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-use bevy::ecs::system::RunSystemOnce;
+use bevy::{ecs::system::RunSystemOnce, time::TimeUpdateStrategy};
 
 use super::*;
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
     connections::ConnectionsPlugin,
     fluid_container::FluidContainerPlugin,
     mining::{HitFilter, IncomingHit, IncomingHits, MiningPlugin},
-    script::{ScriptPlugin, storage::ScriptStorage},
+    script::{ScriptPlugin, hooks::HookSettings, storage::ScriptStorage},
     support::SupportPlugin,
     testing::world_app,
     wrench::WrenchPlugin,
@@ -538,12 +538,19 @@ fn scripts_read_what_lies_there() {
             sources,
             ScriptSettings::untimed(),
         ))
+        .insert_resource(HookSettings::untimed())
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(20),
+        ))
         .add_plugins(ScriptPlugin);
     });
     let [.., diary] = hard_cases();
     let player = player(&mut app, GameMode::Survival, Some(diary.clone()));
     click(&mut app, player, eyes(0.0), true);
-    app.update();
+    // Hooks run on physics steps, which aren't every update's.
+    for _ in 0..10 {
+        app.update();
+    }
     let storage = &app.world().resource::<ScriptStorage>().0["test"];
     assert_eq!(storage["placed"], Value::Text("test:diary".into()));
     assert_eq!(storage["pages"], Value::Int(3));
