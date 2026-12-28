@@ -187,7 +187,7 @@ fn show_readouts(
                         let mut label = coordinates_text(body.position);
                         if let Some(region) = region {
                             label.push_str(if screens.is_empty() { "  ·  " } else { "\n" });
-                            label.push_str(&region.0);
+                            label.push_str(&region.name);
                         }
                         label
                     }),
@@ -330,7 +330,11 @@ mod tests {
         assert_eq!(direction.unwrap(), "Facing NE");
         app.world_mut()
             .entity_mut(player)
-            .insert(crate::arrival::Region("Highlands".into()));
+            .insert(crate::arrival::Region {
+                planet: "fixture:varied".into(),
+                id: "fixture:highlands".into(),
+                name: "Highlands".into(),
+            });
         assert_eq!(
             show(&mut app, [true; 3])[1].as_deref(),
             Some("X -21  Y 70  Z -9  ·  Highlands")

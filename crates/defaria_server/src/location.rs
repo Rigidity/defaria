@@ -100,7 +100,13 @@ fn locate(
         let biome = region.and_then(|i| biomes?.list.get(i as usize));
         if old.map(|(_, id)| id) != Some(region) {
             crossing.elapsed = 0.;
-            connection.send(ServerMessage::Biome(biome.map(|b| b.name.clone())));
+            connection.send(ServerMessage::Biome(biome.map(|b| {
+                defaria_core::net::Region {
+                    planet: planet.id.clone(),
+                    id: b.id.clone(),
+                    name: b.name.clone(),
+                }
+            })));
         }
         crossing.sample = Some((at, region));
         let initial = crossing.settled.is_none();
@@ -198,10 +204,21 @@ mod tests {
         }
         for (index, client) in clients.iter_mut().enumerate() {
             let messages = client.receive();
+            let content = app.world().resource::<Content>();
+            let planet = content.planet().unwrap();
+            let terrain = app
+                .world()
+                .resource::<WorldSource>()
+                .terrain
+                .as_ref()
+                .unwrap();
+            let generator = app.world().resource::<TerrainSettings>().generator;
+            let biome =
+                &planet.biomes_for(generator).unwrap().list[terrain.region(IVec2::ZERO) as usize];
             assert!(
                 messages
                     .iter()
-                    .any(|m| matches!(m, ServerMessage::Biome(Some(_))))
+                    .any(|m| matches!(m, ServerMessage::Biome(Some(r)) if r.planet==planet.id && r.id==biome.id && r.name==biome.name))
             );
             assert_eq!(
                 messages

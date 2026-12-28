@@ -15,9 +15,7 @@ impl Plugin for ArrivalPlugin {
     }
 }
 
-#[derive(Component, Reflect)]
-#[reflect(Component)]
-pub struct Region(pub String);
+pub use defaria_core::net::Region;
 
 #[derive(Component, Reflect, Default)]
 #[reflect(Component)]
@@ -80,8 +78,8 @@ fn show(
                 commands.entity(*player).remove::<Region>();
                 state.left = 0.;
             }
-            ServerMessage::Biome(Some(name)) => {
-                commands.entity(*player).insert(Region(name.clone()));
+            ServerMessage::Biome(Some(region)) => {
+                commands.entity(*player).insert(region.clone());
             }
             ServerMessage::Biome(None) => {
                 commands.entity(*player).remove::<Region>();

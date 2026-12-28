@@ -1076,13 +1076,18 @@ fn discovery_is_once_across_planets_and_rejoining() {
     assert_eq!(discoveries(&mut app), 1);
     go(&mut app, "fixture:varied");
     assert_eq!(discoveries(&mut app), 2);
-    assert!(
-        app.world_mut()
+    let region = |app: &mut App| {
+        let world = app.world_mut();
+        world
             .query::<&defaria_client::arrival::Region>()
-            .iter(app.world())
-            .next()
-            .is_some()
-    );
+            .single(world)
+            .ok()
+            .cloned()
+    };
+    let before = region(&mut app).unwrap();
+    assert_eq!(before.planet, "fixture:varied");
+    assert!(before.id.starts_with("fixture:"));
+    assert!(!before.name.is_empty());
 
     // Leaving synchronously saves every planet before we open the world again.
     use defaria_client::session::GameState;
@@ -1094,13 +1099,8 @@ fn discovery_is_once_across_planets_and_rejoining() {
     let mut app = game(&folder);
     assert_eq!(planet_of_player(&app), "fixture:varied");
     assert_eq!(discoveries(&mut app), 0);
-    assert!(
-        app.world_mut()
-            .query::<&defaria_client::arrival::Region>()
-            .iter(app.world())
-            .next()
-            .is_some()
-    );
+    assert_eq!(region(&mut app), Some(before));
     go(&mut app, HOME);
     assert_eq!(discoveries(&mut app), 0);
+    assert_eq!(region(&mut app), None, "home has no biome list");
 }
