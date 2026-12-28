@@ -290,6 +290,17 @@ fn tools_have_what_the_game_makes_of_each_material() {
     let hands = row("fixture/players/human.json5");
     assert_eq!(bench.text(&hands, "tool.damage"), "0.2");
     assert_eq!(bench.text(&hands, "=rate"), "0.8");
+    // What it's multiplied by is the saw's own.
+    assert_eq!(bench.text(&saw, "tool.damage.base"), "0.4");
+    assert!(bench.value(&saw, "tool.damage.base").field.is_some());
+    assert_eq!(
+        bench.value(&iron, "tool.damage.base").shown,
+        Shown::Default(Some((1.0, 1.0)))
+    );
+    assert!(matches!(
+        bench.cell(&drill, "tool.damage.base"),
+        Cell::Blank(_)
+    ));
     // A tool that isn't hot has no heat: neither 0 nor a default.
     assert!(matches!(
         bench.cell(&iron, "tool.heat.heating"),
@@ -324,6 +335,27 @@ fn machines_and_wires_and_recipes_have_the_games_numbers() {
     assert_eq!(bench.text(&iron, "conduit.throughput"), "170 W");
     let from = bench.value(&iron, "conduit.throughput").from.clone();
     assert_eq!(from.unwrap().column, "stats.conductivity");
+
+    assert_eq!(bench.text(&iron, "conduit.throughput.base"), "1000");
+    // A block of one material says which, one of several what each has.
+    bench.show(Group::Blocks);
+    let named = |file: &str| row(&format!("fixture/blocks/{file}.json5"));
+    let linked = (bench.balance.table.rows.iter())
+        .filter_map(
+            |row| match &row.cells[bench.balance.table.column("hardness")?] {
+                Cell::Number(value) => value.from.as_ref(),
+                _ => None,
+            },
+        )
+        .count();
+    assert!(linked > 0);
+    let planks = bench.value(&named("planks"), "hardness");
+    assert!(matches!(planks.shown, Shown::Worked(low, high) if low < high));
+    assert!(
+        planks.note.contains("material's hardness"),
+        "{}",
+        planks.note
+    );
 
     bench.show(Group::Recipes);
     let smelt = row("fixture/recipes/smelt_ore.json5");
@@ -458,6 +490,12 @@ fn an_unsaved_change_isnt_saved_over_one_made_elsewhere() {
         bench.editor.conflicts.get(&gold.file),
         Some(Some(_))
     ));
+    bench.editor.rescan();
+    bench.refresh();
+    assert_eq!(
+        bench.balance.differences(&gold.file),
+        ["hardness: 3 here, 1.5 on disk", "weight: 5 here, 9 on disk"]
+    );
     bench.editor.reload(&gold.file).unwrap();
     bench.refresh();
     assert_eq!(bench.text(&gold, "hardness"), "1.5");
@@ -755,19 +793,25 @@ fn rows_sort_by_number_with_missing_ones_last_and_stay_put_when_changed() {
 fn the_filter_finds_names_files_and_tags_and_keeps_the_cell_typed_in() {
     let mut bench = Bench::fixture("filter");
     bench.show(Group::Materials);
-    bench.balance.filter = "metal ore".into();
+    bench.balance.filter("metal ore");
     bench.refresh();
     let mut metals = bench.names();
     metals.sort();
     assert!(metals.contains(&"copper") && metals.contains(&"iron"));
     assert!(!metals.contains(&"stone"));
-    bench.balance.filter = "COPPER".into();
+    bench.balance.filter("COPPER");
     bench.refresh();
     assert_eq!(bench.names(), ["copper"]);
     bench.begin(&row("fixture/materials/copper.json5"), "hardness", "5");
-    bench.balance.filter = "iron".into();
+    bench.balance.filter("iron");
     bench.refresh();
     assert_eq!(bench.names(), ["copper", "iron"]);
+    // Each group has its own, for going to a number's source and back.
+    bench.balance.active = None;
+    bench.show(Group::Tools);
+    assert!(bench.names().len() > 5);
+    bench.show(Group::Materials);
+    assert_eq!(bench.names(), ["iron"]);
 }
 
 #[test]
@@ -1025,4 +1069,10 @@ fn clicking_another_cell_takes_whats_typed() {
         (&active.place.row, active.text.as_str()),
         (&cells[3].0, "1,5")
     );
+    // It has the keyboard back, wherever the click was, so Escape works.
+    click(&ctx, editor, &mut state, egui::pos2(1200.0, 500.0));
+    let escape = press(egui::Key::Escape, egui::Modifiers::NONE);
+    frame(&ctx, editor, &mut state, &[escape]);
+    frame(&ctx, editor, &mut state, &[]);
+    assert!(state.balance.active.is_none());
 }

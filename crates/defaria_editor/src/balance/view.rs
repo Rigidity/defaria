@@ -26,8 +26,13 @@ const ROW: f32 = 22.0;
 const HEADER: f32 = 50.0;
 const NAMES: f32 = 270.0;
 const PAD: f32 = 7.0;
+/// Room past the last row and column for the scroll bars, which are drawn
+/// over them.
+const BAR: f32 = 14.0;
 /// What's changed and isn't saved.
 pub const UNSAVED: Color32 = Color32::from_rgb(230, 190, 90);
+/// What the game uses for a number left out.
+const DEFAULT: Color32 = Color32::from_gray(135);
 /// What the game works out.
 const WORKED: Color32 = Color32::from_rgb(125, 175, 230);
 
@@ -68,7 +73,7 @@ pub fn show(
         && !balance.order.rows.contains(&place.row)
         && balance.table.row(&place.row).is_some()
     {
-        balance.filter.clear();
+        balance.filter("");
         balance.arrange();
     }
     ui.add_space(2.0);
@@ -104,10 +109,6 @@ pub fn show(
                     balance.begin(&next);
                     balance.reveal = Some(next);
                 }
-            } else if way.is_some()
-                && let Some(active) = &mut balance.active
-            {
-                active.focus = true;
             }
         }
         Act::Cancel => balance.active = None,
@@ -146,13 +147,13 @@ fn toolbar(ui: &mut Ui, editor: &mut Editor, balance: &mut Balance, current: boo
     });
     ui.horizontal(|ui| {
         ui.add(
-            TextEdit::singleline(&mut balance.filter)
+            TextEdit::singleline(balance.filters.entry(balance.group).or_default())
                 .id(Id::new("balance search"))
                 .hint_text("Search names, files and tags")
                 .desired_width(210.0),
         );
-        if !balance.filter.is_empty() && ui.small_button("✖").on_hover_text("Clear").clicked() {
-            balance.filter.clear();
+        if !balance.filtered().is_empty() && ui.small_button("✖").on_hover_text("Clear").clicked() {
+            balance.filter("");
         }
         let (shown, all) = (balance.order.rows.len(), balance.table.rows.len());
         ui.label(RichText::new(if shown == all {
@@ -172,12 +173,12 @@ fn toolbar(ui: &mut Ui, editor: &mut Editor, balance: &mut Balance, current: boo
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.label(RichText::new("— not set").weak())
                 .on_hover_text("The file leaves it out, and it has none. That isn't 0.");
-            ui.label(RichText::new("default").weak().italics())
+            ui.label(RichText::new("default").color(DEFAULT).italics())
                 .on_hover_text("The file leaves it out, and the game uses this. Type a number to set it.");
             ui.label(RichText::new("worked out").color(WORKED))
                 .on_hover_text("The game works it out from other numbers. Point at one to see how, and click it to go to the number it comes from.");
             ui.label(RichText::new("unsaved").color(UNSAVED))
-                .on_hover_text("Changed here, and not saved yet");
+                .on_hover_text("Not what's on disk: changed here and not saved yet, or on disk since");
             ui.strong("in the file")
                 .on_hover_text("Written in the file. Click to change it; empty it to leave it out.");
             if !current {
@@ -261,6 +262,8 @@ fn grid(
         .collect();
     let mut act = None;
     balance.rects.clear();
+    // It would fade the header, which stays put.
+    ui.style_mut().spacing.scroll.fade.strength = 0.0;
     ScrollArea::both()
         .id_salt(("balance", balance.group))
         .auto_shrink(false)
@@ -268,8 +271,8 @@ fn grid(
         .show_viewport(ui, |ui, viewport| {
             let origin = ui.max_rect().min;
             let size = vec2(
-                NAMES + widths.iter().sum::<f32>(),
-                HEADER + ROW * rows.len() as f32,
+                NAMES + widths.iter().sum::<f32>() + BAR,
+                HEADER + ROW * rows.len() as f32 + BAR,
             );
             ui.allocate_rect(Rect::from_min_size(origin, size), Sense::hover());
             let view = Rect::from_min_size(origin + viewport.min.to_vec2(), viewport.size());
@@ -625,12 +628,13 @@ fn cell(
     let mut color = match value.shown {
         _ if value.saved.is_some() => UNSAVED,
         Shown::Written(..) => visuals.strong_text_color(),
-        Shown::Default(_) | Shown::Missing => visuals.weak_text_color(),
+        Shown::Default(_) => DEFAULT,
+        Shown::Missing => visuals.weak_text_color(),
         Shown::Worked(..) => WORKED,
     };
     // Until the loader catches up, what it worked out may be out of date.
     if !current && matches!(value.shown, Shown::Worked(..) | Shown::Default(Some(_))) {
-        color = color.gamma_multiply(0.5);
+        color = color.gamma_multiply(0.75);
     }
     if response.hovered() && value.field.is_some() {
         let stroke = visuals.widgets.hovered.bg_stroke;
@@ -740,8 +744,12 @@ fn typing(ui: &mut Ui, balance: &mut Balance, rect: Rect, cell: &Cell) -> Option
         active.error = None;
     }
     if let Some(error) = &active.error {
-        egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), id.with("error"), rect)
-            .show(|ui| ui.colored_label(ERROR, error));
+        egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), id.with("error"), rect).show(
+            |ui| {
+                ui.colored_label(ERROR, error);
+                ui.label(RichText::new("Escape leaves it as it was").weak());
+            },
+        );
     }
     let ended = ui.input(|input| {
         input.events.iter().find_map(|event| match event {

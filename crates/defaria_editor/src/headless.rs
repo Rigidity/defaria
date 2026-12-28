@@ -46,7 +46,7 @@
 //! - `view files` or `view balance`: show the files, or the balance table.
 //!   `open` shows the files.
 //! - `group <name>`: show a group of the balance table (`group tools`).
-//! - `filter <text>`: filter its rows.
+//! - `filter <text>`: filter the rows of the group shown.
 //! - `sort <column> [down]`: sort it by a column, named by its field's path
 //!   (`stats.speed`), or by `=` and a name where the game works it out
 //!   (`=rate`; `=name` is the row's name). The columns are in
@@ -694,7 +694,7 @@ fn execute(
             runner.waiting = 2;
         }
         Command::Filter(text) => {
-            world.resource_mut::<EditorUi>().balance.filter = text;
+            world.resource_mut::<EditorUi>().balance.filter(&text);
             runner.waiting = 2;
         }
         Command::Sort(column, down) => {

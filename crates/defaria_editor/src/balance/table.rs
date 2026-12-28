@@ -125,7 +125,7 @@ pub struct Column {
 pub struct Row {
     pub key: RowKey,
     pub name: String,
-    /// Its file's path, without what every one of its kind has.
+    /// Its file's path, with its mod's folder if others have rows too.
     pub detail: String,
     /// Why it can't be read, if it can't.
     pub problem: Option<String>,
@@ -550,7 +550,10 @@ impl<'a> Subject<'a> {
 
     /// What's saved at `path`, if that isn't what's here.
     fn saved(&self, path: &[Step]) -> Option<String> {
-        let saved = self.saved?.as_ref()?.at(path);
+        let Some(saved) = self.saved?.as_ref() else {
+            return (self.value.at(path).is_some()).then(|| "nothing that reads".into());
+        };
+        let saved = saved.at(path);
         (saved != self.value.at(path)).then(|| match saved {
             Some(value) => write::inline(value),
             None => "not set".into(),
@@ -668,16 +671,10 @@ impl<'a> Mixed<'a> {
                 most = Some((share, &material.id));
             }
         }
-        let how = match (several, self.sum) {
-            (true, true) => "the sum of ",
-            (true, false) => "the average of ",
-            (false, _) => "",
-        };
-        let times = if self.base == 1.0 {
-            String::new()
-        } else {
-            format!("{} × ", tidy(self.base))
-        };
+        let mut how = self.of(&parts);
+        if self.base != 1.0 {
+            how += &format!(". The {} is its own", tidy(self.base));
+        }
         // With no material that has it, there's no column of it to go to.
         let set = content
             .materials
@@ -692,8 +689,60 @@ impl<'a> Mixed<'a> {
                 column: stat_column(self.stat),
             })
         });
-        (format!("{times}{how}{}", parts.join(" and ")), from)
+        (how, from)
     }
+
+    /// How it's worked out, whatever its materials are.
+    fn formula(&self) -> String {
+        let parts: Vec<String> = (self.shares.iter())
+            .map(|(property, share)| {
+                let times = if self.shares.len() > 1 || *share != 1.0 {
+                    format!(", counted {}×", tidy(*share))
+                } else {
+                    String::new()
+                };
+                format!("its {property} material's {}{times}", self.stat)
+            })
+            .collect();
+        self.of(&parts)
+    }
+
+    fn of(&self, parts: &[String]) -> String {
+        let how = match (parts.len() > 1, self.sum) {
+            (true, true) => "the sum of ",
+            (true, false) => "the average of ",
+            (false, _) => "",
+        };
+        let times = if self.base == 1.0 {
+            String::new()
+        } else {
+            format!("{} × ", tidy(self.base))
+        };
+        format!("{times}{how}{}", parts.join(" and "))
+    }
+}
+
+/// How `known`, the number at `path`, comes to be what it is, if it's an
+/// average of materials' stats (of `own`, unless it names one): in the state
+/// with these `values`, or for a range, in general.
+fn explained(
+    facts: &Facts,
+    subject: &Subject,
+    path: &[Step],
+    own: &str,
+    values: &[(String, String)],
+    mut known: Known,
+) -> Known {
+    if let Some(mixed) = Mixed::read(subject.at(path), own)
+        && let Some(content) = facts.content
+    {
+        if known.note.is_empty() {
+            (known.note, known.from) = mixed.explain(values, content, facts.refs);
+        } else {
+            known.note = format!("{}\n{}", mixed.formula(), known.note);
+        }
+    }
+    known
 }
 
 /// The Materials column a stat averaged from materials is in.
@@ -831,6 +880,17 @@ impl<'a> Builder<'a> {
         ));
     }
 
+    /// Adds a column of a stat its mod defines, so the format has no help
+    /// for.
+    fn stat(&mut self, stat: &str) {
+        self.worked(
+            &format!("stats.{stat}"),
+            &title_case(stat),
+            "",
+            &format!("The stat `{stat}`, which means what the mods make of it"),
+        );
+    }
+
     /// Keeps the last column though no file sets it.
     fn always(&mut self) {
         if let Some((_, always)) = self.columns.last_mut() {
@@ -915,6 +975,10 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        let mods: BTreeSet<&str> = (rows.iter())
+            .map(|(key, ..)| key.file.module.as_str())
+            .collect();
+        let several = mods.len() > 1;
         for (key, name, mut cells) in rows {
             let source = &self.facts.sources.files[&key.file];
             let problem = source.value.as_ref().err().cloned();
@@ -930,10 +994,20 @@ impl<'a> Builder<'a> {
                         .unwrap_or_else(|| Cell::Blank(blank.into()))
                 })
                 .collect();
-            let detail = key.file.path.trim_end_matches(".json5");
+            let path = key.file.path.trim_end_matches(".json5");
+            let detail = if several {
+                format!("{}/{path}", key.file.module)
+            } else {
+                path.to_string()
+            };
+            let written = (source.value.as_ref().ok())
+                .and_then(|value| value.get("name")?.as_str())
+                .filter(|name| !name.contains('{'));
             self.rows.push(Row {
-                name: name.unwrap_or_else(|| title_case(key.file.name())),
-                detail: detail.to_string(),
+                name: name
+                    .or_else(|| Some(written?.to_string()))
+                    .unwrap_or_else(|| title_case(key.file.name())),
+                detail,
                 problem,
                 unsaved: source.unsaved_over.is_some(),
                 patches: patches(self.facts.refs, &key.file),

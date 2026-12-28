@@ -211,6 +211,15 @@ fn balance(
     let conflicts: Vec<FileRef> = editor.conflicts.keys().cloned().collect();
     for file in conflicts {
         conflict_bar(ui, editor, &file, true);
+        let differences = ui_state.balance.differences(&file);
+        if !differences.is_empty() && editor.conflicts.contains_key(&file) {
+            const SHOWN: usize = 5;
+            let mut text = differences[..differences.len().min(SHOWN)].join("; ");
+            if differences.len() > SHOWN {
+                text += &format!("; and {} more", differences.len() - SHOWN);
+            }
+            ui.weak(text).on_hover_text(differences.join("\n"));
+        }
     }
     ui_state.refs(editor);
     let refs = ui_state.refs.take();

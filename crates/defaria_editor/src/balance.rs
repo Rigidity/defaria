@@ -21,8 +21,9 @@ use defaria_core::content::Content;
 
 use crate::{
     editor::{EditError, Editor},
+    project::FileRef,
     refs::RefIndex,
-    value::Json,
+    value::{Json, Step, path_text},
     write,
 };
 use source::Sources;
@@ -32,7 +33,8 @@ use table::{Cell, Facts, Field, Group, Place, Row, RowKey, Shown, Table};
 #[derive(Default)]
 pub struct Balance {
     group: Group,
-    pub filter: String,
+    /// What each group's rows are filtered by.
+    filters: HashMap<Group, String>,
     /// The column each group is sorted by, and whether from the most down.
     sorts: HashMap<Group, (String, bool)>,
     sources: Sources,
@@ -146,6 +148,15 @@ impl Balance {
         }
     }
 
+    /// Shows only the rows of this group with all of these words.
+    pub fn filter(&mut self, words: &str) {
+        self.filters.insert(self.group, words.into());
+    }
+
+    fn filtered(&self) -> &str {
+        self.filters.get(&self.group).map_or("", String::as_str)
+    }
+
     /// Sorts by a column: up, then down, then as the files are.
     pub fn sort_by(&mut self, column: &str) {
         match self.sorts.get(&self.group) {
@@ -189,7 +200,7 @@ impl Balance {
 
     fn view(&self) -> (Group, Option<(String, bool)>, String) {
         let sort = self.sorts.get(&self.group).cloned();
-        (self.group, sort, self.filter.to_lowercase())
+        (self.group, sort, self.filtered().to_lowercase())
     }
 
     /// Puts the rows that match the filter in order, or keeps the order
@@ -327,7 +338,14 @@ impl Balance {
             editor.status = Some(format!("{} isn't in the table as it was", active.label));
             return false;
         }
-        self.take(editor)
+        let taken = self.take(editor);
+        if let Some(active) = &mut self.active {
+            // Back to it, wherever the click that ended the typing was, so
+            // it can be put right or left with Escape.
+            active.focus = true;
+            self.reveal = Some(active.place.clone());
+        }
+        taken
     }
 
     /// Puts what's typed in the file.
@@ -383,6 +401,18 @@ impl Balance {
                 false
             }
         }
+    }
+
+    /// The numbers and other values of an unsaved file that aren't what's on
+    /// disk now, as `hardness: 3 here, 2 on disk`.
+    pub fn differences(&self, file: &FileRef) -> Vec<String> {
+        let mut found = Vec::new();
+        if let Some(source) = self.sources.files.get(file)
+            && let (Ok(here), Some(Some(disk))) = (&source.value, &source.unsaved_over)
+        {
+            differ(Some(here), Some(disk), &mut Vec::new(), &mut found);
+        }
+        found
     }
 
     /// Settles a cell whose number changed while it was typed in: with
@@ -493,6 +523,40 @@ impl Balance {
     pub fn rows(&self) -> &[RowKey] {
         &self.order.rows
     }
+}
+
+/// Adds each value that isn't the same in both to `found`.
+fn differ(here: Option<&Json>, disk: Option<&Json>, path: &mut Vec<Step>, found: &mut Vec<String>) {
+    if here == disk {
+        return;
+    }
+    if let (Some(Json::Object(ours)), Some(Json::Object(theirs))) = (here, disk) {
+        let added = theirs
+            .iter()
+            .filter(|(key, _)| ours.iter().all(|(k, _)| k != key));
+        for (key, _) in ours.iter().chain(added) {
+            path.push(Step::Key(key.clone()));
+            differ(
+                here.and_then(|v| v.get(key)),
+                disk.and_then(|v| v.get(key)),
+                path,
+                found,
+            );
+            path.pop();
+        }
+        return;
+    }
+    let said = |value: Option<&Json>| match value {
+        Some(Json::Object(_) | Json::Array(_)) => "something else".to_string(),
+        Some(value) => write::inline(value),
+        None => "not set".into(),
+    };
+    let path = path_text(path);
+    let path = path.trim_start_matches('.');
+    found.push(match (here, disk) {
+        (Some(Json::Array(_)), Some(Json::Array(_))) => format!("{path} differs"),
+        _ => format!("{path}: {} here, {} on disk", said(here), said(disk)),
+    });
 }
 
 /// Whether a row has every one of these words, in its name, its file or
