@@ -1884,6 +1884,15 @@ mod tests {
                     .unwrap()
                     .await
                     .unwrap();
+                let tls = connection
+                    .handshake_data()
+                    .unwrap()
+                    .downcast::<quinn::crypto::rustls::HandshakeData>()
+                    .unwrap();
+                assert_eq!(
+                    tls.protocol,
+                    Some(format!("defaria/{PROTOCOL}").into_bytes())
+                );
                 let (mut send, mut receive) = connection.open_bi().await.unwrap();
                 let hello = Handshake::Hello {
                     protocol,

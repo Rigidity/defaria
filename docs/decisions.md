@@ -178,6 +178,11 @@ its own, but not slow a recipe or the burning of fuel.
 - *Which ticks it works on comes from the network clock*, not from a
   remainder kept for each machine. Changing the speed can bring the next
   tick's work forward or put it off by one, which nobody can see.
+- *A moved machine keeps its speed with its contents.* Speed and status
+  alone leave it stackable. As with any change to a neighbour, the
+  placement hook runs after machine work. Until then it can work at the
+  restored speed, so the request for power, fuel and recipe all use the
+  same speed throughout a tick.
 - *Only recipes and burning have a speed.* `energy.use`, `generate`, pumps
   and outlets don't: each would need its own meaning of slow, and a script
   already governs what it makes with `generate`.

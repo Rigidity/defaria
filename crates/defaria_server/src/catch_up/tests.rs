@@ -510,7 +510,7 @@ fn catch_up_shares_the_clock_phase_between_power_and_work() {
     let mut parts = press.alone();
     parts.speed = MachineSpeed::of(0.05).unwrap();
     parts.first_tick = 19;
-    run_alone(content(), 20, parts, &mut 0);
+    run_alone(content(), 1, parts, &mut 0);
     assert_eq!(press.count("output"), 1);
     assert_eq!(press.energy.unwrap().stored, 0);
 }
