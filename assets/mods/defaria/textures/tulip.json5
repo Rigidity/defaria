@@ -1,5 +1,5 @@
-// A tulip: a green stem, colored as the grass tufts, under a bloom of any
-// petals.
+// A Cinderbloom: a green stem, colored as the grass tufts, under petals of any
+// color that open upward like a flame.
 {
   layers: [
     { image: "tulip_stem", material: "grass" },
