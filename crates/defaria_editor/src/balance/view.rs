@@ -88,6 +88,8 @@ pub fn show(
         }
         Act::Goto(place) => {
             if balance.commit(editor) {
+                editor.status =
+                    Some("Everything made of the material uses this number".to_string());
                 balance.goto(place);
             }
         }
@@ -109,6 +111,11 @@ pub fn show(
                     balance.begin(&next);
                     balance.reveal = Some(next);
                 }
+            } else if way.is_some()
+                && let Some(active) = &mut balance.active
+            {
+                // Back to it from Enter or Tab, to put it right.
+                active.focus = true;
             }
         }
         Act::Cancel => balance.active = None,
@@ -266,7 +273,10 @@ fn grid(
     let mut act = None;
     balance.rects.clear();
     // It would fade the header, which stays put.
-    ui.style_mut().spacing.scroll.fade.strength = 0.0;
+    let scroll = &mut ui.style_mut().spacing.scroll;
+    scroll.fade.strength = 0.0;
+    // Seen wherever the pointer is, or nothing says there's more.
+    scroll.dormant_handle_opacity = 0.35;
     ScrollArea::both()
         .id_salt(("balance", balance.group))
         .auto_shrink(false)
@@ -293,12 +303,13 @@ fn grid(
             if let Some(place) = balance.reveal.take()
                 && let (Some(row), Some(column)) = (row_of(&place.row), table.column(&place.column))
             {
-                // Clear of the header and names, which are over it.
+                // Clear of the header, names and scroll bars, which are over it.
                 let cell = Rect::from_min_size(
                     Pos2::new(lefts[column], top(row)),
                     vec2(widths[column], ROW),
                 );
-                let clear = Rect::from_min_max(cell.min - vec2(NAMES, HEADER), cell.max);
+                let clear =
+                    Rect::from_min_max(cell.min - vec2(NAMES, HEADER), cell.max + vec2(BAR, BAR));
                 ui.scroll_to_rect_animation(clear, None, ScrollAnimation::none());
             }
             let first = ((viewport.min.y / ROW) as usize).min(rows.len());
@@ -517,7 +528,7 @@ fn heading(ui: &mut Ui, rect: Rect, column: &Column, right: bool, down: Option<b
         unit,
         column.unit,
         FontId::proportional(11.0),
-        visuals.weak_text_color(),
+        visuals.text_color(),
     );
     let response = response
         .on_hover_cursor(CursorIcon::PointingHand)
@@ -610,7 +621,7 @@ fn cell(
                 Align2::LEFT_CENTER,
                 text,
                 text_font(),
-                ui.visuals().weak_text_color(),
+                ui.visuals().text_color(),
             );
             ui.interact(rect, id, Sense::hover()).on_hover_text(text);
             return None;
@@ -684,7 +695,10 @@ fn about(ui: &mut Ui, row: &Row, column: &Column, cell: &Cell, value: &Value) {
         Shown::Missing => "Not set, which isn't the same as 0",
         Shown::Worked(..) => "Worked out by the game",
     };
-    ui.label(format!("{} {}", cell.text(), column.unit));
+    ui.label(match column.unit {
+        "×" => format!("× {}", cell.text()),
+        unit => format!("{} {unit}", cell.text()),
+    });
     ui.label(RichText::new(what).weak());
     if !value.note.is_empty() {
         ui.label(&value.note);
@@ -697,7 +711,9 @@ fn about(ui: &mut Ui, row: &Row, column: &Column, cell: &Cell, value: &Value) {
             "Click to change it, or empty it to leave it out"
         }
         (Some(_), _) => "Click to change it",
-        (None, Some(_)) => "Click to go to the number it comes from",
+        (None, Some(_)) => {
+            "Click to go to the number it comes from, which everything made of the material uses"
+        }
         (None, None) => "Click its name to open its page",
     };
     ui.label(RichText::new(hint).weak());
@@ -715,7 +731,7 @@ fn typing(ui: &mut Ui, balance: &mut Balance, rect: Rect, cell: &Cell) -> Option
         state.cursor.set_char_range(Some(all));
         state.store(ui.ctx(), id);
         ui.memory_mut(|memory| memory.request_focus(id));
-    } else if active.refocus {
+    } else if active.refocus && active.keyboard && ui.memory(|memory| memory.focused().is_none()) {
         ui.memory_mut(|memory| memory.request_focus(id));
     }
     active.refocus = false;
@@ -743,6 +759,7 @@ fn typing(ui: &mut Ui, balance: &mut Balance, rect: Rect, cell: &Cell) -> Option
     };
     ui.painter()
         .rect_stroke(rect.shrink(0.5), 2.0, stroke, StrokeKind::Inside);
+    active.keyboard = response.has_focus();
     if response.changed() {
         active.error = None;
     }
@@ -766,7 +783,9 @@ fn typing(ui: &mut Ui, balance: &mut Balance, rect: Rect, cell: &Cell) -> Option
         })
     });
     if !response.lost_focus() {
-        return None;
+        // It's left as it was with Escape though a click took the keyboard.
+        let escape = matches!(ended, Some((Key::Escape, _)));
+        return (escape && !response.has_focus()).then_some(Act::Cancel);
     }
     Some(match ended {
         Some((Key::Escape, _)) => Act::Cancel,

@@ -181,10 +181,18 @@ impl<'a> Node<'a> {
         let number = |key| node.get(key).and_then(Value::as_f64);
         match node.base_type() {
             Some("boolean") => Shape::Bool,
-            Some("integer") => Shape::Integer {
-                min: number("minimum"),
-                max: number("maximum"),
-            },
+            Some("integer") => {
+                // Only the smaller types' limits are written out.
+                let (least, most) = match node.get("format").and_then(Value::as_str) {
+                    Some("uint32") => (Some(0.0), Some(u32::MAX.into())),
+                    Some("int32") => (Some(i32::MIN.into()), Some(i32::MAX.into())),
+                    _ => (None, None),
+                };
+                Shape::Integer {
+                    min: number("minimum").or(least),
+                    max: number("maximum").or(most),
+                }
+            }
             Some("number") => Shape::Number {
                 min: number("minimum"),
                 max: number("maximum"),

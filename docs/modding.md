@@ -74,7 +74,7 @@ What a cell looks like says where its number comes from:
 | Gray | Left out of the file. The game uses this instead. |
 | — | Left out, and it has none, which isn't the same as 0. |
 | Blue | Worked out by the game, such as a pickaxe's damage from its head's material. Two numbers are the least and most of its states. |
-| Amber | Changed and not saved. Its hover text has what's saved. |
+| Amber | Not what's on disk: changed and not saved, or changed on disk since. Its hover text has what's on disk. |
 | Empty | It can't have that number. Hovering says why. |
 
 Click a number to type another. Enter takes it and goes down, Tab to the

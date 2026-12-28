@@ -73,6 +73,10 @@ key Enter
 wait 3
 screenshot target/scenarios/editor/balance/refused.png
 wait 1
+# What's typed after clicking another cell doesn't go in the refused one.
+cell defaria/materials/gold.json5 weight
+type 7
+wait 2
 key Escape
 unsaved 0
 cell defaria/materials/iron.json5 hardness

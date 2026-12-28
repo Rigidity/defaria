@@ -297,6 +297,8 @@ fn tools_have_what_the_game_makes_of_each_material() {
         bench.value(&iron, "tool.damage.base").shown,
         Shown::Default(Some((1.0, 1.0)))
     );
+    let damage = bench.value(&iron, "tool.damage");
+    assert!(damage.note.contains("Damage factor"), "{}", damage.note);
     assert!(matches!(
         bench.cell(&drill, "tool.damage.base"),
         Cell::Blank(_)
@@ -370,6 +372,8 @@ fn machines_and_wires_and_recipes_have_the_games_numbers() {
     // One, though its file doesn't say.
     let output = bench.value(&smelt, "=makes1");
     assert_eq!(output.shown, Shown::Default(Some((1.0, 1.0))));
+    // More than the game can count.
+    assert!(!bench.set(&sticks, "=takes1", "99999999999"));
 }
 
 /// A number that differs between states a row is for is a range, not the
@@ -1169,8 +1173,22 @@ fn clicking_another_cell_takes_whats_typed() {
         (&active.place.row, active.text.as_str()),
         (&cells[3].0, "1,5")
     );
-    // It has the keyboard back, wherever the click was, so Escape works.
+    // What's typed next isn't meant for it.
+    let seven = egui::Event::Text("7".into());
+    frame(&ctx, editor, &mut state, std::slice::from_ref(&seven));
+    assert_eq!(state.balance.active.as_ref().unwrap().text, "1,5");
+    // Clicked, it has the keyboard, and keeps it when Enter's refused.
+    let at = state.balance.rect(&cells[3].0, "hardness").unwrap();
+    let at = egui::pos2(at.right() + 20.0, at.center().y);
+    click(&ctx, editor, &mut state, at);
+    let enter = press(egui::Key::Enter, egui::Modifiers::NONE);
+    frame(&ctx, editor, &mut state, &[enter]);
+    frame(&ctx, editor, &mut state, &[seven]);
+    assert_eq!(state.balance.active.as_ref().unwrap().text, "7");
+    // Escape leaves it, wherever the last click was.
+    state.balance.active.as_mut().unwrap().text = "1,5".into();
     click(&ctx, editor, &mut state, egui::pos2(1200.0, 500.0));
+    assert!(state.balance.active.is_some());
     let escape = press(egui::Key::Escape, egui::Modifiers::NONE);
     frame(&ctx, editor, &mut state, &[escape]);
     frame(&ctx, editor, &mut state, &[]);

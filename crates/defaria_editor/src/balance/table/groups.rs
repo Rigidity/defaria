@@ -133,6 +133,7 @@ pub fn tools(facts: &Facts) -> Table {
     table.worked("=kind", "Works", "", "The kinds of tool it counts as");
     table.field(ITEM, "tool.damage", "Damage per hit", "hardness");
     table.field(ITEM, "tool.damage.base", "Damage factor", "×");
+    table.help(OWN_FACTOR);
     table.field(ITEM, "tool.interval", "Time per hit", "s");
     table.worked(
         "=rate",
@@ -149,6 +150,7 @@ pub fn tools(facts: &Facts) -> Table {
     table.field(ITEM, "tool.level", "Level", "");
     table.field(ITEM, "tool.durability", "Durability", "uses");
     table.field(ITEM, "tool.durability.base", "Durability factor", "×");
+    table.help(OWN_FACTOR);
     table.field(ITEM, "tool.wear", "Wear per hit", "uses");
     table.worked(
         "=hits",
@@ -255,6 +257,11 @@ pub fn tools(facts: &Facts) -> Table {
                 let steps = parse_path(path);
                 let own = own_stat(&steps);
                 let mut known = explained(facts, &subject, &steps, own, &values, known);
+                known = match path {
+                    "tool.damage" => or_its_factor(known, "Damage factor"),
+                    "tool.durability" => or_its_factor(known, "Durability factor"),
+                    _ => known,
+                };
                 let parts = path == "weight" && subject.at("parts").is_some();
                 if parts {
                     known.note = "What its parts weigh together".into();
@@ -349,13 +356,29 @@ pub fn tools(facts: &Facts) -> Table {
     table.finish(rows, &KINDS)
 }
 
+const OWN_FACTOR: &str = "What this multiplies its material's number by. Change it to tune \
+    this one and leave everything else made of the material alone.";
+
 /// What a number averaged from materials' stats is multiplied by, which is
 /// its own, where the stats are shared with everything made of them.
 fn factor(subject: &Subject, path: &str) -> Cell {
     if Mixed::read(subject.at(path), "").is_none() {
         return Cell::Blank("It isn't worked out from its material".into());
     }
-    subject.cell(&format!("{path}.base"), Known::one(1.0))
+    let mut cell = subject.cell(&format!("{path}.base"), Known::one(1.0));
+    if let Cell::Number(value) = &mut cell {
+        value.note = "It's the same whatever it's made of, and nothing else uses it".into();
+    }
+    cell
+}
+
+/// Says which column changes a number that comes from its material's, for
+/// it alone.
+fn or_its_factor(mut known: Known, title: &str) -> Known {
+    if known.from.is_some() {
+        known.note += &format!("\nTo change only this one, change its {title}");
+    }
+    known
 }
 
 /// A number that's only ever worked out.
@@ -601,6 +624,7 @@ pub fn conduits(facts: &Facts) -> Table {
     );
     table.field(KIND, "conduit.throughput", "Passes on", "");
     table.field(KIND, "conduit.throughput.base", "Passes on factor", "×");
+    table.help(OWN_FACTOR);
     table.field(KIND, "conduit.capacity", "Holds", "");
     table.field(KIND, "conduit.max_temperature", "Hottest fluid", "K");
     table.field(KIND, "hardness", "Hardness", "");
@@ -678,7 +702,10 @@ pub fn conduits(facts: &Facts) -> Table {
                 ("weight", "weight", [""; 2], over(|s| s.weight)),
             ] {
                 let steps = parse_path(path);
-                let known = explained(facts, &subject, &steps, own, &values, known);
+                let mut known = explained(facts, &subject, &steps, own, &values, known);
+                if path == "conduit.throughput" {
+                    known = or_its_factor(known, "Passes on factor");
+                }
                 let mut cell = subject.cell(path, known);
                 if let Cell::Number(value) = &mut cell
                     && value.shown != Shown::Missing

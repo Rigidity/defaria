@@ -17,7 +17,7 @@ use std::{
 };
 
 use bevy_egui::egui::Rect;
-use defaria_core::content::Content;
+use defaria_core::content::{Content, title_case};
 
 use crate::{
     editor::{EditError, Editor},
@@ -81,7 +81,9 @@ struct Active {
     began: String,
     /// Whether the text field is still to be given the keyboard.
     focus: bool,
-    /// Whether it's to have it again as it was, after it wasn't drawn.
+    /// Whether it had it when it was last drawn, and is to have it again
+    /// after not being drawn.
+    keyboard: bool,
     refocus: bool,
     /// Why what's typed wasn't taken.
     error: Option<String>,
@@ -310,14 +312,27 @@ impl Balance {
             Shown::Written(_, text) => text.clone(),
             _ => String::new(),
         };
+        // A file's rows all have what's written in it.
+        let shared = (self.table.rows.iter()).any(|other| {
+            other.key.file == row.key.file
+                && other.key != row.key
+                && matches!(&other.cells[column], Cell::Number(value)
+                    if value.field.as_ref() == Some(&field))
+        });
+        let name = if shared {
+            title_case(row.key.file.name())
+        } else {
+            row.name.clone()
+        };
         let mut active = Active {
             place: place.clone(),
             field,
-            label: format!("{}: {}", row.name, self.table.columns[column].title),
+            label: format!("{name}: {}", self.table.columns[column].title),
             expected: None,
             began: text.clone(),
             text,
             focus: true,
+            keyboard: false,
             refocus: false,
             error: None,
             changed: false,
@@ -331,21 +346,21 @@ impl Balance {
 
     /// Takes what's typed in the cell being typed in, if any. Returns
     /// whether that's dealt with: not when it isn't a number that fits, or
-    /// its file has changed since, when it stays to be put right.
+    /// its file has changed since, when it stays to be put right. It isn't
+    /// given the keyboard, as what's typed after a click elsewhere isn't
+    /// meant for it.
     pub fn commit(&mut self, editor: &mut Editor) -> bool {
         if !self.typing() {
             self.active = None;
             return true;
         }
-        if let Some(active) = self.active.as_ref().filter(|active| active.lost) {
+        if let Some(active) = self.active.as_mut().filter(|active| active.lost) {
+            active.keyboard = false;
             editor.status = Some(format!("{} isn't in the table as it was", active.label));
             return false;
         }
         let taken = self.take(editor);
-        if let Some(active) = &mut self.active {
-            // Back to it, wherever the click that ended the typing was, so
-            // it can be put right or left with Escape.
-            active.focus = true;
+        if let Some(active) = &self.active {
             self.reveal = Some(active.place.clone());
         }
         taken

@@ -492,6 +492,8 @@ impl<'a> Subject<'a> {
                 cell.shown = Shown::Worked(low, high);
                 cell.note = known.note;
                 cell.from = known.from;
+                // How it's written isn't a number to compare it with.
+                cell.saved = None;
             }
             None => {
                 let (_, parent) = steps.split_last().expect("a field has a name");
@@ -918,6 +920,13 @@ impl<'a> Builder<'a> {
     fn always(&mut self) {
         if let Some((_, always)) = self.columns.last_mut() {
             *always = true;
+        }
+    }
+
+    /// Says more of the last column, after the format's own help.
+    fn help(&mut self, more: &str) {
+        if let Some((column, _)) = self.columns.last_mut() {
+            column.help = format!("{more}\n{}", column.help);
         }
     }
 
