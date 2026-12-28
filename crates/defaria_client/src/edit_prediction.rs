@@ -22,6 +22,7 @@ use defaria_core::{
     net::ServerMessage,
     physics::Body,
     player::LocalPlayer,
+    stats::Stats,
     use_action::{UseAction, UseStep},
     world::{ChunkCoord, VoxelBlock, Voxels},
 };
@@ -90,12 +91,13 @@ fn predict_placing(
             Option<&Inventory>,
             Option<&GameMode>,
             &Body,
+            Option<&Stats>,
         ),
         With<LocalPlayer>,
     >,
 ) {
     edits.this_use = None;
-    let Ok((action, hotbar, active, inventory, mode, body)) = player.single() else {
+    let Ok((action, hotbar, active, inventory, mode, body, stats)) = player.single() else {
         return;
     };
     let Some(using) = action.pending() else {
@@ -108,7 +110,7 @@ fn predict_placing(
     let Some(item) = held_item(hotbar, *active, inventory, mode) else {
         return;
     };
-    if claimed_before_placing(&content, &voxels, &using, Some(item)) {
+    if claimed_before_placing(&content, &voxels, &using, Some(item), mode, stats) {
         return;
     }
     let boxes = std::iter::once(body.aabb());

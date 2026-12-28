@@ -39,8 +39,10 @@ use bevy::prelude::*;
 
 use crate::{
     content::{Around, BlockBox, BlockState, Content, Direction, ItemState, Target},
+    food::eaten_by,
     game_mode::GameMode,
     physics::Aabb,
+    stats::Stats,
     use_action::Use,
     world::{FLUID_STEPS, VoxelBlock, VoxelFluid, Voxels, filled, fluid_step, fluid_surface},
 };
@@ -378,14 +380,22 @@ pub fn placing_for(
 /// wrench, a fluid container, one with a script), a block with a script
 /// (unless sneaking with something in hand, which passes it by), a
 /// machine with a screen or a block holding a clue to read (unless
-/// sneaking). A client predicting placing goes by it: it doesn't know
-/// which hooks scripts have, so any script counts.
+/// sneaking), or food the player eats ([`eaten_by`], by their `stats`, if
+/// they're known). A client predicting placing goes by it: it doesn't
+/// know which hooks scripts have, so any script counts.
 pub fn claimed_before_placing(
     content: &Content,
     voxels: &Voxels,
     using: &Use,
     item: Option<ItemState>,
+    mode: GameMode,
+    stats: Option<&Stats>,
 ) -> bool {
+    if let (Some(item), Some(stats)) = (item, stats)
+        && eaten_by(content, using, item, mode, stats).is_some()
+    {
+        return true;
+    }
     let item = item
         .and_then(|item| content.item_state(item))
         .map(|info| &content.items[info.item]);
@@ -777,7 +787,14 @@ mod tests {
                         sneak,
                         on_item: false,
                     };
-                    claimed_before_placing(&content, &voxels, &using, stone)
+                    claimed_before_placing(
+                        &content,
+                        &voxels,
+                        &using,
+                        stone,
+                        GameMode::Creative,
+                        None,
+                    )
                 })
                 .unwrap()
         };
@@ -814,7 +831,14 @@ mod tests {
                         sneak,
                         on_item: false,
                     };
-                    claimed_before_placing(&content, &voxels, &using, stone)
+                    claimed_before_placing(
+                        &content,
+                        &voxels,
+                        &using,
+                        stone,
+                        GameMode::Creative,
+                        None,
+                    )
                 })
                 .unwrap()
         };
@@ -851,7 +875,14 @@ mod tests {
                         sneak,
                         on_item: false,
                     };
-                    claimed_before_placing(&content, &voxels, &using, stone)
+                    claimed_before_placing(
+                        &content,
+                        &voxels,
+                        &using,
+                        stone,
+                        GameMode::Creative,
+                        None,
+                    )
                 })
                 .unwrap()
         };
