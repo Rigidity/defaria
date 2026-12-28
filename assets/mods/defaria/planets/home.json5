@@ -4,6 +4,10 @@
   player: "human",
   respawn_refuge: true,
   atmosphere: [
+    // Exposed high ground in a night downpour. No cold damage, even at zero.
+    { stat: "warmth", rate: -5.5, when: {
+      above: 80, time: [0.8, 0.2], rain: [0.8, 1], sky_light: [15, 15], submerged: false,
+    } },
     { stat: "oxygen", rate: -2, when: { submerged: true } },
     { stat: "oxygen", rate: 20, when: { submerged: false } },
   ],

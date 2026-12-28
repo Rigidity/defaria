@@ -463,12 +463,16 @@ mod tests {
         let recovery = defaria_core::content::fixture()
             .stat("fixture:recovery")
             .unwrap();
+        let warmth = defaria_core::content::fixture()
+            .stat("fixture:warmth")
+            .unwrap();
         assert_eq!(
             bars(&mut app),
             [
                 (HEALTH.into(), theme.health),
                 (hunger.id.clone(), hunger.color),
-                (recovery.id.clone(), recovery.color)
+                (recovery.id.clone(), recovery.color),
+                (warmth.id.clone(), warmth.color)
             ]
         );
         let mut content = defaria_core::content::fixture().clone();
@@ -601,11 +605,11 @@ mod tests {
             );
             send(&mut app, stats);
             let world = app.world_mut();
-            let node = world
-                .query_filtered::<&Node, With<HideWhenFull>>()
-                .single(world)
-                .unwrap();
-            assert_eq!(node.display != Display::None, visible);
+            let mut rows = world.query::<(&HideWhenFull, &Node)>();
+            for (id, shown) in [("fixture:recovery", visible), ("fixture:warmth", false)] {
+                let (_, node) = rows.iter(world).find(|(row, _)| row.0 == id).unwrap();
+                assert_eq!(node.display != Display::None, shown);
+            }
         }
     }
 }

@@ -5187,6 +5187,13 @@ with `discovery_id: "meadow"`.
 
 ### Reserve bars
 
+A stat with `warns` can set `walk_when_warned: 0.9` to keep 90% of walking
+speed while its warning is active. The fraction must be above zero and at
+most one. The lowest active fraction applies to horizontal movement on
+foot, including sprinting and jumping, in survival. Flight and swimming
+are unchanged. Set `reset_on_travel: true` to restore the starting value
+on planet transfer. Rejoining the same planet keeps the saved value.
+
 A stat may set `hide_when_full: true` to show its HUD row only below
 maximum. This affects presentation alone. For example, the home planet
 drains oxygen by 2 per second with eyes submerged in any fluid and

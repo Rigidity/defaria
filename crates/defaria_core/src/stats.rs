@@ -191,7 +191,15 @@ mod tests {
         assert_eq!(stats.get("fixture:hunger"), Some(Stat::full(100.0)));
         assert_eq!(stats.get("fixture:nothing"), None);
         let ids: Vec<&str> = stats.iter().map(|(id, _)| id).collect();
-        assert_eq!(ids, [HEALTH, "fixture:hunger", "fixture:recovery"]);
+        assert_eq!(
+            ids,
+            [
+                HEALTH,
+                "fixture:hunger",
+                "fixture:recovery",
+                "fixture:warmth"
+            ]
+        );
         assert!(!stats.is_dead());
         stats.health_mut().change(-MAX_HEALTH);
         stats.get_mut("fixture:hunger").unwrap().change(-40.0);

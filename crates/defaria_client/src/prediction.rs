@@ -212,6 +212,7 @@ fn reconcile(
             &mut Player,
             &mut Controls,
             Option<&mut Correction>,
+            defaria_core::player::WalkingStats,
         ),
         With<LocalPlayer>,
     >,
@@ -231,7 +232,8 @@ fn reconcile(
     if prediction.acked.is_some_and(|acked| tick < acked) {
         return;
     }
-    let Ok((entity, mut body, mut state, mut controls, correction)) = player.single_mut() else {
+    let Ok((entity, mut body, mut state, mut controls, correction, stats)) = player.single_mut()
+    else {
         return;
     };
     prediction.applied(tick);
@@ -269,6 +271,7 @@ fn reconcile(
             &mut body,
             &shapes,
             &fluids,
+            stats,
         );
         *motion = Motion::of(&body, &state);
     }

@@ -1,0 +1,12 @@
+// In extreme weather the reserve falls by half a point a second.
+{
+  name: "Warmth",
+  color: "#89caf5",
+  order: 4,
+  max: 100,
+  rate: 5,
+  hide_when_full: true,
+  warns: { below: 25 },
+  walk_when_warned: 0.9,
+  reset_on_travel: true,
+}

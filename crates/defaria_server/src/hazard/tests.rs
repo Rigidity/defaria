@@ -693,3 +693,41 @@ fn awaiting_a_refuge_does_not_take_contact_damage() {
     seconds(&mut app, 6.);
     assert_eq!(stat(&app, player, "health"), MAX_HEALTH);
 }
+
+#[test]
+fn sustained_exposure_exhausts_warmth_without_damage_then_recovers() {
+    let mut content = fixture().clone();
+    let id = "fixture:warmth";
+    content.planets[0].atmosphere = vec![Atmosphere {
+        stat: id.into(),
+        rate: -5.5,
+        when: AtmosphereWhen {
+            // Isolate the duration and recovery from varying fixture
+            // skylight. The Home scenario exercises the full predicate.
+            rain: Some([0.8, 1.]),
+            ..default()
+        },
+    }];
+    let mut app = app(content);
+    app.insert_resource(WorldTime { ticks: 0 });
+    let (player, _link) = spawn_player(&mut app, GameMode::Survival);
+    let (creative, _other) = spawn_player(&mut app, GameMode::Creative);
+    let rain = |rain| Weather { rain, until: None };
+    app.insert_resource(rain(0.7));
+    seconds(&mut app, 5.);
+    assert_eq!(stat(&app, player, id), 100.);
+    app.insert_resource(rain(1.));
+    seconds(&mut app, 145.);
+    assert!(stat(&app, player, id) > 25.);
+    seconds(&mut app, 12.);
+    assert!(stat(&app, player, id) < 25.);
+    seconds(&mut app, 100.);
+    assert_eq!(stat(&app, player, id), 0.);
+    assert_eq!(stat(&app, creative, id), 100.);
+    assert_eq!(stat(&app, player, "health"), MAX_HEALTH);
+    app.insert_resource(rain(0.));
+    seconds(&mut app, 7.);
+    assert!(stat(&app, player, id) > 25.);
+    seconds(&mut app, 16.);
+    assert_eq!(stat(&app, player, id), 100.);
+}
