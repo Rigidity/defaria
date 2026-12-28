@@ -2667,11 +2667,12 @@ parts: {
   part changes them all.
 - **`item`** is what the part is on its own: an item of one property,
   which has at least the values the tool's takes. Several
-  tools can take the same part. It can't be a tool or a block's item, or
-  have `data`, a `fluid_container` or anything else that differs from copy
-  to copy, but for its wear; one a script has given `data` isn't fitted, as
-  that would be lost. Players see the part called by the tool's property's
-  `name`.
+  tools can take the same part. A part that doesn't wear can place a
+  block without a block entity, as a stick does. Placing a part that
+  wears would lose its wear. A part can't be a tool or have `data`, a `fluid_container`
+  or anything else that differs from copy to copy except wear. A part
+  given `data` by a script can't be fitted, as that would lose the data.
+  The tool property's `name` is what players see on the part.
 - **`wears`** marks the part that wears out, one for each tool. Its wear is
   the tool's: it stays with it when it's taken off, and comes along when it's
   fitted. So its item is `unique`, and the tool's `tool.durability` has to be
