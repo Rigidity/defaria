@@ -1,4 +1,4 @@
-// Twenty seconds of breath. Surfacing restores an empty reserve in five.
+// Fifty seconds of breath, then about fifty more at full health. Surfacing restores an empty reserve in five.
 {
   name: "Oxygen",
   max: 100,
@@ -6,5 +6,5 @@
   order: 2,
   hide_when_full: true,
   warns: { below: 25 },
-  at_none: { damage: 10, death: "{player} drowned" },
+  at_none: { damage: 2, death: "{player} drowned" },
 }

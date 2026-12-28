@@ -3,7 +3,7 @@
   // Health, reach and the like: players/human.json5.
   player: "human",
   atmosphere: [
-    { stat: "oxygen", rate: -5, when: { submerged: true } },
+    { stat: "oxygen", rate: -2, when: { submerged: true } },
     { stat: "oxygen", rate: 20, when: { submerged: false } },
   ],
   // Where a survival player dies, holding what they carried.

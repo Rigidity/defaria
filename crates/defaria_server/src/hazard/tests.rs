@@ -552,14 +552,14 @@ fn breath_depends_on_eyes_and_recovers_in_air() {
     for fluid in ["oil", "water"] {
         let mut content = defaria_core::testing::test_content(&[(
             "stats/breath.json5",
-            r##"{name:"Breath",max:100,color:"#83d9e6",hide_when_full:true,at_none:{damage:10,death:"{player} drowned"}}"##,
+            r##"{name:"Breath",max:100,color:"#83d9e6",hide_when_full:true,at_none:{damage:2,death:"{player} drowned"}}"##,
         )]);
         let home = content
             .planets
             .iter_mut()
             .find(|p| p.id == "fixture:home")
             .unwrap();
-        home.atmosphere = [(true, -5.), (false, 20.)]
+        home.atmosphere = [(true, -2.), (false, 20.)]
             .map(|(submerged, rate)| Atmosphere {
                 stat: "test:breath".into(),
                 rate,
@@ -581,9 +581,10 @@ fn breath_depends_on_eyes_and_recovers_in_air() {
         seconds(&mut app, 3.);
         assert_eq!(stat(&app, player, "test:breath"), 100.);
         set(&mut app, &[(FEET + IVec3::Y, block(fluid))]);
-        seconds(&mut app, 15.);
+        // Allow for the half-second hazard and one-second stat tick phases.
+        seconds(&mut app, 49.);
         let remaining = stat(&app, player, "test:breath");
-        assert!((15.0..35.0).contains(&remaining));
+        assert!((1.0..=4.0).contains(&remaining), "{fluid}: {remaining}");
         assert_eq!(stat(&app, beside, "test:breath"), 100.);
         // Use the same stat map as the player file, while still submerged.
         let saved = app.world().get::<Stats>(player).unwrap().values();
@@ -591,18 +592,30 @@ fn breath_depends_on_eyes_and_recovers_in_air() {
         app.world_mut().entity_mut(player).insert(restored);
         assert_eq!(stat(&app, player, "test:breath"), remaining);
         assert_eq!(stat(&app, player, "health"), MAX_HEALTH);
-        seconds(&mut app, 8.);
+        seconds(&mut app, 2.);
         assert_eq!(stat(&app, player, "test:breath"), 0.);
-        assert!(stat(&app, player, "health") < MAX_HEALTH);
+        assert!((94.0..=98.0).contains(&stat(&app, player, "health")));
         assert_eq!(stat(&app, creative, "test:breath"), 100.);
         app.world_mut()
             .run_system_once(|mut world: Voxels| world.set_fluid(FEET + IVec3::Y, None))
             .unwrap();
-        seconds(&mut app, 7.);
+        seconds(&mut app, 4.);
+        assert!(stat(&app, player, "test:breath") < 100.);
+        seconds(&mut app, 2.);
         assert_eq!(stat(&app, player, "test:breath"), 100.);
         assert!(app.world().get::<Dead>(player).is_none());
         set(&mut app, &[(FEET + IVec3::Y, block(fluid))]);
-        seconds(&mut app, 35.);
+        // The first dip cost a few health. Start the lethal dive at full health.
+        app.world_mut()
+            .get_mut::<Stats>(player)
+            .unwrap()
+            .health_mut()
+            .value = MAX_HEALTH;
+        seconds(&mut app, 75.);
+        assert!((46.0..=52.0).contains(&stat(&app, player, "health")));
+        seconds(&mut app, 23.);
+        assert!(app.world().get::<Dead>(player).is_none());
+        seconds(&mut app, 3.);
         assert!(app.world().get::<Dead>(player).is_some());
         assert_eq!(stat(&app, beside, "health"), MAX_HEALTH);
         app.world_mut()

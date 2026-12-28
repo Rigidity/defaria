@@ -5165,6 +5165,8 @@ with `discovery_id: "meadow"`.
 
 A stat may set `hide_when_full: true` to show its HUD row only below
 maximum. This affects presentation alone. For example, the home planet
-drains oxygen by 5 per second with eyes submerged in any fluid and
-restores 20 per second in air. The stat's `at_none` deals 10 damage
-per second. Its low warning pulses the bar for the last quarter.
+drains oxygen by 2 per second with eyes submerged in any fluid and
+restores 20 per second in air. The stat's `at_none` deals 2 damage
+per second. From full oxygen and health that gives 50 seconds of breath
+and about 50 seconds to surface after it runs out. The bar pulses for
+the last quarter of the reserve.
