@@ -55,10 +55,10 @@ fn a_missing_image_is_reported_and_the_texture_kept() {
     assert!(content.block("test:x").is_some());
 }
 
-/// A base mod with soils `dirt` and `sand` (each with its own image)
-/// and turfs `fern` and `moss`, textures `soil` and `soil_turf` with `#tag` inputs
-/// and images named by them, and a block of any soil with optional
-/// turf; plus `extra` files.
+/// A base mod with soils `dirt` and `sand` and turfs `fern` and `moss`,
+/// textures `soil` and `soil_turf` with `#tag` inputs, which show dirt's
+/// image for a soil and which sand has its own image for, and a block of
+/// any soil with optional turf; plus `extra` files.
 fn soil_mod(extra: &[(&str, &str)]) -> ModFiles {
     let mut files = vec![
         ("images/dirt.png", ""),
@@ -70,7 +70,8 @@ fn soil_mod(extra: &[(&str, &str)]) -> ModFiles {
         ),
         (
             "materials/sand.json5",
-            r##"{ tags: ["soil"], palette: ["#001000", "#002000"], hardness: 1, weight: 1 }"##,
+            r##"{ tags: ["soil"], palette: ["#001000", "#002000"], hardness: 1, weight: 1,
+                  images: { soil: "sand", soil_turf: { soil: "sand" } } }"##,
         ),
         (
             "materials/moss.json5",
@@ -82,12 +83,12 @@ fn soil_mod(extra: &[(&str, &str)]) -> ModFiles {
         ),
         (
             "textures/soil.json5",
-            r##"{ layers: [{ image: "{soil}", material: "#soil" }] }"##,
+            r##"{ layers: [{ image: "dirt", material: "#soil" }] }"##,
         ),
         (
             "textures/soil_turf.json5",
             r##"{ layers: [
-                { image: "{soil}", material: "#soil" },
+                { image: "dirt", material: "#soil" },
                 { image: "overhang", material: "#turf" },
             ] }"##,
         ),
@@ -129,14 +130,14 @@ fn images_of(content: &Content, key: &str) -> Vec<String> {
 
 /// A texture whose inputs are `#tag`s is baked at load for every
 /// combination of materials with those tags, whether or not anything
-/// uses it, and `{input}` in an image picks the image named after each
-/// material.
+/// uses it, and a material's own image for a texture takes its layer's
+/// place in that texture alone.
 #[test]
 fn tagged_inputs_bake_every_combination() {
     let content = Content::from_mods(vec![soil_mod(&[(
         "textures/unused.json5",
         r##"{ layers: [
-            { image: "{soil}", material: "#soil" },
+            { image: "dirt", material: "#soil" },
             { image: "overhang", material: "#turf" },
         ] }"##,
     )])]);
@@ -154,6 +155,10 @@ fn tagged_inputs_bake_every_combination() {
     assert_eq!(
         images_of(&content, "base:soil(soil=base:sand)"),
         ["sand.png"]
+    );
+    assert_eq!(
+        images_of(&content, "base:unused(soil=base:sand,turf=base:moss)"),
+        ["dirt.png", "overhang.png"]
     );
     // Two soils and two turfs make four tiles.
     for (soil, turf) in [
@@ -186,31 +191,37 @@ fn tagged_inputs_bake_every_combination() {
     assert_eq!(content.textures.len(), 2 + 2 * 2 + 2 * 2);
 }
 
-/// Another mod adds a soil with only a material tagged `soil` and its
-/// image: the base mod's textures and block take it in. If its image is
-/// missing, that's reported and its tiles show the placeholder, and the
-/// block still loads.
+/// Another mod adds a soil with only a material tagged `soil`: the base
+/// mod's textures and block take it in, showing their own image in its
+/// colors. With `images` it has its own for the textures it names, by their
+/// full ids; one that's missing is reported, its tiles show the
+/// placeholder, and the block still loads.
 #[test]
-fn a_mod_adds_a_soil_with_a_material_and_an_image() {
-    let clay = |files: &[(&str, &str)]| {
-        ModFiles::new(
+fn a_mod_adds_a_soil_with_a_material_alone_or_an_image_too() {
+    let load = |images: &str, files: &[(&str, &str)]| {
+        let material = format!(
+            r##"{{ tags: ["soil"], palette: ["#101010", "#202020"], hardness: 1, weight: 1,
+                   images: {{ {images} }} }}"##
+        );
+        let mut files = files.to_vec();
+        files.push(("materials/clay.json5", &material));
+        let clay = ModFiles::new(
             "mods/clay",
             r##"{ id: "clay", name: "Clay", dependencies: ["base"] }"##,
-            files,
-        )
+            &files,
+        );
+        Content::from_mods(vec![soil_mod(&[]), clay])
     };
-    let material = (
-        "materials/clay.json5",
-        r##"{ tags: ["soil"], palette: ["#101010", "#202020"], hardness: 1, weight: 1 }"##,
-    );
-    let content = Content::from_mods(vec![
-        soil_mod(&[]),
-        clay(&[("images/clay.png", ""), material]),
-    ]);
+    let soil = "base:soil(soil=clay:clay)";
+    let turfed = "base:soil_turf(soil=clay:clay,turf=base:moss)";
+    let content = load("", &[]);
     assert!(content.errors.is_empty(), "{}", errors(&content));
+    assert_eq!(images_of(&content, soil), ["dirt.png"]);
+    assert_eq!(images_of(&content, turfed), ["dirt.png", "overhang.png"]);
+    let layer = content.texture(soil).unwrap() as usize;
     assert_eq!(
-        images_of(&content, "base:soil(soil=clay:clay)"),
-        ["clay.png"]
+        content.textures[layer].layers[0].palette,
+        content.materials["clay:clay"].palette
     );
     let ground = content.block("base:ground").unwrap();
     assert!(
@@ -219,19 +230,128 @@ fn a_mod_adds_a_soil_with_a_material_and_an_image() {
             .is_some()
     );
 
-    let content = Content::from_mods(vec![soil_mod(&[]), clay(&[material])]);
+    let own = r#""base:soil": "clay""#;
+    let content = load(own, &[("images/clay.png", "")]);
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    let layer = content.texture(soil).unwrap() as usize;
+    assert_eq!(
+        content.textures[layer].layers[0].image,
+        "mods/clay/images/clay.png"
+    );
+    assert_eq!(images_of(&content, turfed), ["dirt.png", "overhang.png"]);
+
+    let content = load(own, &[]);
     let all = errors(&content);
-    // Once for each texture that uses it, not once per tile.
-    let missing = "there's no mods/clay/images/clay.png";
-    assert_eq!(all.matches(missing).count(), 2, "{all}");
-    assert!(all.contains("mods/base/textures/soil.json5"), "{all}");
-    assert!(all.contains("mods/base/textures/soil_turf.json5"), "{all}");
+    assert_eq!(content.errors.len(), 1, "{all}");
+    assert!(
+        all.contains("mods/clay/materials/clay.json5")
+            && all.contains("there's no mods/clay/images/clay.png"),
+        "{all}"
+    );
     assert!(content.block("base:ground").is_some(), "{all}");
     assert!(
         content
             .image_paths()
             .contains(&"mods/clay/images/clay.png".to_owned())
     );
+}
+
+/// A wood with textures that take it in several layers, with and without
+/// roles.
+fn wood_mod(images: &str) -> Content {
+    let oak = format!(
+        r##"{{ tags: ["wood"], palette: ["#100000", "#200000"], hardness: 1, weight: 1,
+               images: {{ {images} }} }}"##
+    );
+    let files = [
+        ("materials/oak.json5", oak.as_str()),
+        ("images/rings.png", ""),
+        ("images/bark.png", ""),
+        ("images/own.png", ""),
+        (
+            "textures/log_top.json5",
+            r##"{ layers: [
+                { image: "rings", material: "$wood", role: "heartwood" },
+                { image: "bark", material: "$wood", role: "bark" },
+                { image: "bark", material: "dirt" },
+            ] }"##,
+        ),
+        (
+            "textures/tool.json5",
+            r##"{ layers: [
+                { image: "rings", material: "$handle" },
+                { image: "bark", material: "$head" },
+            ] }"##,
+        ),
+        (
+            "blocks/log.json5",
+            r##"{ model: "quad", textures: { all: { texture: "log_top", materials: { wood: "oak" } } } }"##,
+        ),
+        (
+            "blocks/tool.json5",
+            r##"{ model: "quad", textures: { all: { texture: "tool", materials: { handle: "oak", head: "oak" } } } }"##,
+        ),
+    ];
+    Content::from_mods(vec![soil_mod(&files)])
+}
+
+/// Where a material colors several layers of a texture, its images say
+/// which they're for: by role, or by the input without one. A layer that
+/// isn't given one keeps the texture's.
+#[test]
+fn own_images_are_by_layer() {
+    let content = wood_mod(r#"log_top: { bark: "own" }, "base:tool": { head: "own" }"#);
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    assert_eq!(
+        images_of(&content, "base:log_top(wood=base:oak)"),
+        ["rings.png", "own.png", "bark.png"]
+    );
+    assert_eq!(
+        images_of(&content, "base:tool(handle=base:oak,head=base:oak)"),
+        ["rings.png", "own.png"]
+    );
+}
+
+/// Mistakes in a material's `images` are its own file's errors, and leave
+/// the texture's images as they were.
+#[test]
+fn own_image_mistakes_are_reported() {
+    let cases: &[(&str, &str)] = &[
+        (r#"nothing: "own""#, "`nothing`: no texture `base:nothing`"),
+        (
+            r#"soil: "own""#,
+            "`soil`: none of its layers takes this material",
+        ),
+        (
+            r#"log_top: "own""#,
+            "colors 2 of its layers, so say which the image is for (`heartwood`, `bark`)",
+        ),
+        (
+            r#"log_top: { leaves: "own" }"#,
+            "colors no layer `leaves` of it, only `heartwood`, `bark`",
+        ),
+        (
+            r#"log_top: { bark: "other:own" }"#,
+            "no mod `other` is loaded",
+        ),
+        (
+            "log_top: 3",
+            "an image, or an image for each layer by its role",
+        ),
+    ];
+    for &(images, expected) in cases {
+        let content = wood_mod(images);
+        let all = errors(&content);
+        assert!(all.contains("mods/base/materials/oak.json5"), "{all}");
+        assert!(all.contains(expected), "expected `{expected}` in: {all}");
+        if images != "log_top: 3" {
+            assert_eq!(content.errors.len(), 1, "{all}");
+            assert_eq!(
+                images_of(&content, "base:log_top(wood=base:oak)"),
+                ["rings.png", "bark.png", "bark.png"]
+            );
+        }
+    }
 }
 
 /// 46 materials tagged `a` and 46 tagged `b`: 2116 combinations, more
@@ -334,11 +454,6 @@ fn tagged_input_mistakes_are_reported() {
         ),
         (
             "textures/x.json5",
-            r##"{ layers: [{ image: "{other}", material: "$other" }] }"##,
-            "uses `{other}`, which isn't a `#tag` input",
-        ),
-        (
-            "textures/x.json5",
             r##"{ layers: [
                 { image: "overhang", material: "#soil" },
                 { image: "overhang", material: "$soil" },
@@ -356,16 +471,6 @@ fn tagged_input_mistakes_are_reported() {
             "blocks/x.json5",
             r##"{ model: "quad", textures: { all: "soil" } }"##,
             "needs a material for `#soil`",
-        ),
-        (
-            "textures/x.json5",
-            r##"{ layers: [{ image: "{soil", material: "#soil" }] }"##,
-            "has a `{` with no `}`",
-        ),
-        (
-            "textures/x.json5",
-            r##"{ layers: [{ image: "Big {soil}", material: "#soil" }] }"##,
-            "Big dirt",
         ),
     ];
     for &(path, text, expected) in cases {

@@ -2,6 +2,7 @@
 {
   tags: ["soil"],
   palette: ["#bd9f7d", "#dfc5a1", "#f0dfb9", "#fff5d9"],
+  images: { soil: "sand", soil_turf: "sand" },
   hardness: 0.5,
   // What's made of it needs a shovel.
   tool: { kind: "shovel" },

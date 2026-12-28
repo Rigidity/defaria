@@ -1,8 +1,8 @@
-// A sapling of any wood. Each has images of its own (images/oak_sapling_leaves.png),
-// of the shape its tree grows into.
+// A sapling of any wood. This is Sailwood's: other woods can have one of the
+// shape their tree grows into (a material's `images`).
 {
   layers: [
-    { image: "{wood}_sapling_bark", material: "#wood", role: "bark" },
-    { image: "{wood}_sapling_leaves", material: "#wood", role: "leaves" },
+    { image: "sapling_bark", material: "#wood", role: "bark" },
+    { image: "sapling_leaves", material: "#wood", role: "leaves" },
   ],
 }

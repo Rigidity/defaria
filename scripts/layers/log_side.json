@@ -1,7 +1,7 @@
 {
   "source": "drafts/plants/log-teal-scale-bark_1_side.png",
   "layers": {
-    "oak_log_side": {
+    "log_side": {
       "key": "l",
       "levels": [1, 7]
     }

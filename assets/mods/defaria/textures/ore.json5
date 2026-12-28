@@ -1,8 +1,8 @@
-// An ore in a rock. Each ore has an image of its own (images/iron_ore.png),
-// so ores differ in shape as well as color.
+// Any ore in any rock. An ore shows as these specks in its colors, unless it
+// has an image of its own (a material's `images`).
 {
   layers: [
     { image: "stone", material: "#rock" },
-    { image: "{ore}_ore", material: "#ore" },
+    { image: "ore", material: "#ore" },
   ],
 }

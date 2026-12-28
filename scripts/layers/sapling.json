@@ -2,28 +2,28 @@
   "source": "drafts/plants/home-twisted-sapling_2.png",
   "down": 1,
   "layers": {
-    "oak_sapling_bark": {
+    "sapling_bark": {
       "key": "b",
       "colors": [
         "#4b4446",
         "#585052",
         "#856552",
         "#ddac81",
-        "#e9bc93"
+        "#fbe5c9"
       ],
       "levels": [
         0,
         6
       ]
     },
-    "oak_sapling_leaves": {
+    "sapling_leaves": {
       "key": "l",
       "colors": [
-        "#002f19",
-        "#004923",
-        "#075c5d",
+        "#00371b",
+        "#004b3e",
+        "#055f5e",
         "#239ba9",
-        "#9aebdf"
+        "#98e9de"
       ],
       "levels": [
         0,
