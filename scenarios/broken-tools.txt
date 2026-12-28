@@ -1,4 +1,4 @@
-# Tools worn through, in the base game: an iron pickaxe breaks and stays in
+# Tools worn through, in the base game: a Brindle pickaxe breaks and stays in
 # the hotbar, red, does no more than a bare hand, and says so when it's hit
 # with; the inventory's tooltip says what to do about it.
 # Run: cargo headless scenarios/broken-tools.txt
