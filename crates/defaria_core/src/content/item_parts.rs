@@ -193,6 +193,11 @@ fn bake_part(
         ));
     }
     let block = content.item_states[part.first_state as usize].block;
+    if def.wears && block.is_some() {
+        return Err(format!(
+            "`{id}` can't place a block that would lose its wear"
+        ));
+    }
     if block.is_some_and(|state| content.block_of(state).has_block_entity()) {
         return Err(format!(
             "`{id}` can't place a block with a block entity: the tool couldn't keep its contents"

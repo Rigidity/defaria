@@ -116,6 +116,11 @@ fn parts_that_dont_go_together_are_refused() {
             "unique: true",
             "leave out `weight`",
         ),
+        (
+            good.clone(),
+            r#"unique: true, block: "fixture:glass""#,
+            "can't place a block that would lose its wear",
+        ),
         (good.clone(), "", "must be `unique`"),
         (
             with("wears: true", "wears: false"),
