@@ -1,2 +1,0 @@
-// Keep the saved shoreline block and item IDs.
-{ layers: [{ image: "shore_slate", palette: ["#293749", "#475d70", "#758d9a", "#aabec3"] }] }

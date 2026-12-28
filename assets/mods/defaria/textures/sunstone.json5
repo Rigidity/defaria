@@ -1,7 +1,3 @@
-{
-  layers: [
-    { image: "stained_glass", palette: ["#713016", "#bd5610", "#f5a021", "#ffe06b"] },
-    { image: "ore_overlay", palette: ["#bf5f13", "#fc981e", "#ffda38", "#fff6b8"] },
-  ],
-  connect: { border: 1 },
-}
+// Honey-gold crystal. Its deep facets let some light through and its bright
+// edges none.
+{ layers: [{ image: "sunstone", palette: ["#9c4210c8", "#d97a18d0", "#f9ab2ee8", "#fff0a0ff"] }] }

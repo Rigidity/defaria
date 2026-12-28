@@ -10,7 +10,9 @@ settings for each are in `scripts/layers/`.
 
 | File | Source | Date |
 |---|---|---|
-| `shore_slate.png` | Draft `terrain/home-banded-stone_1` in the art repo (Retro Diffusion `rd_craft__texture`, request `c4ff4f4d-ee53-4cfe-b0ab-95982612ed1b`), converted to gray levels by `scripts/split-layers.py shore_slate` | 2026-12-27 |
+| `shore_slate_top.png` | Draft `terrain/shore-slate-smooth-sheet_3` in the art repo (Retro Diffusion `rd_craft__texture`, request `057c13e2-d458-455e-bb9d-4b42bd2e6b67`), converted to gray levels by `scripts/split-layers.py shore_slate_top`. The top and bottom | 2026-12-28 |
+| `shore_slate_side.png` | Draft `terrain/shore-slate-layered-side_2` in the art repo (Retro Diffusion `rd_craft__texture`, request `1fab8e5a-f639-42fa-8c13-62cb27721b1f`), converted to gray levels by `scripts/split-layers.py shore_slate_side`. The four sides | 2026-12-28 |
+| `sunstone.png` | Draft `ores/sunstone-facets_2` in the art repo (Retro Diffusion `rd_craft__texture`, request `83a4783f-725d-4c52-98b5-0105c6b057e2`), converted to gray levels by `scripts/split-layers.py sunstone` | 2026-12-28 |
 | `stone.png` | Draft `terrain/home-flecked-stone_2` in the art repo (Retro Diffusion `rd_craft__texture`, request `7b608c22-2883-4096-94c4-6f3e72266284`), converted to gray levels by `scripts/split-layers.py stone`. Also the loose stones, and what ore, moss, the gravestone and the chunk loader are drawn over | 2026-12-27 |
 | `dirt.png` | Draft `terrain/home-root-soil_1` in the art repo (Retro Diffusion `rd_craft__texture`, request `943c92cb-5554-4b1e-b32b-c04f37e9d3d5`), converted to gray levels by `scripts/split-layers.py dirt` | 2026-12-25 |
 | `sand.png` | Draft `terrain/home-pink-sand_4` in the art repo (Retro Diffusion `rd_craft__texture`, request `2cfb3316-8e24-4711-86d4-2eade2b9c5b8`), converted to gray levels by `scripts/split-layers.py sand` | 2026-12-25 |
@@ -26,7 +28,7 @@ settings for each are in `scripts/layers/`.
 | `wickwood_leaves.png`, `wickwood_log_side.png`, `wickwood_log_top.png`, `wickwood_log_top_bark.png` | Unchanged copies of the corresponding `oak_*` layers above for the first planet trial. Wickwood uses its own palettes | 2026-12-27 |
 | `birch_leaves.png` | Draft `plants/leaves-orange-teal-veins_2` in the art repo (Retro Diffusion `rd_craft__texture`, request `c8d39e31-9b0c-4265-8fc3-16bf47d0127c`), converted to gray levels by `scripts/split-layers.py birch_leaves`, its darkest pixels cleared for the holes | 2026-12-25 |
 | `spruce_leaves.png` | Draft `plants/leaves-teal-round_1` in the art repo (Retro Diffusion `rd_craft__texture`, request `40722dfc-7fa4-4fa4-85e9-eb4066a1a4a0`), converted to gray levels by `scripts/split-layers.py spruce_leaves`, its darkest pixels cleared for the holes | 2026-12-25 |
-| `items/stick.png` | Draft `materials/stick-side-twig_3` in the art repo (Retro Diffusion `rd_craft__item`, request `be01c437-54af-49c4-b2ca-e16bcd5c772b`), converted to gray levels by `scripts/split-layers.py stick` | 2026-12-27 |
+| `items/stick.png` | Draft `materials/stick-side-twig_3` in the art repo (Retro Diffusion `rd_craft__item`, request `be01c437-54af-49c4-b2ca-e16bcd5c772b`), converted to gray levels by `scripts/split-layers.py stick`. Also the loose stick on the ground | 2026-12-27 |
 | `items/pickaxe_head.png`, `items/pickaxe_handle.png` | Draft `tools/metal-rock-pick-seagreen_2` in the art repo (Retro Diffusion `rd_craft__item`, request `f4362fa7-7c9e-4df5-8a56-90baffedae98`), split into layers and converted to gray levels by `scripts/split-layers.py pickaxe`. Every head material uses the one shape | 2026-12-23 |
 | `torch_stick.png` | Placeholder, drawn procedurally: the torch's stick, two columns from row 8 down, lit on the left. Under `torch_flame.png` | 2026-11-29 |
 | `torch_flame.png` | Placeholder, drawn procedurally: a flame two pixels wide on rows 6 and 7 (what the torch's model shows), with a tip above that only the icon shows | 2026-11-29 |
