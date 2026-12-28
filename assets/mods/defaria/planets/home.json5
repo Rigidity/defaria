@@ -141,7 +141,7 @@
     { feature: "iron_ore", placement: { type: "depth", depth: [6, 90], cell: 16, count: 9 } },
     { feature: "gold_ore", placement: { type: "depth", depth: [26, 120], cell: 16, count: 5 } },
     { feature: "sunstone", placement: { type: "depth", depth: [4, 28], cell: 16, count: 3 } },
-    // PLACEHOLDER pools for the content pass, none within 96 blocks of
+    // Shared pools, none within 96 blocks of
     // the start: pockets of lava deep down, about one in each 96-block
     // square, and now and then a small pool of it on the surface, about
     // one in each 384-block square; pockets of oil nearer the top, and
@@ -150,7 +150,7 @@
     { feature: "lava_pool", placement: { type: "pools", cell: 384, count: 1, clearing: 96 } },
     { feature: "oil_pocket", placement: { type: "pools", depth: [16, 80], cell: 96, count: 1.5, clearing: 96 } },
     { feature: "oil_seep", placement: { type: "pools", cell: 256, count: 1, clearing: 96 } },
-    // PLACEHOLDER rock formations for the content pass, none within 48
+    // Shared rock formations, none within 48
     // blocks of the start: a boulder or two in each 64-block square,
     // outcrops about one in each 128-block square, spires one in each
     // 256 and arches one in each 512.

@@ -144,7 +144,7 @@ pub struct Biome {
     pub depth: Option<i32>,
     pub shore: Option<BlockState>,
     pub land: BiomeLand,
-    /// What it places, beside what its planet does: no structures.
+    /// What it places, beside what its planet does.
     pub features: Features,
 }
 
@@ -224,6 +224,8 @@ pub struct Veins {
 /// ground or `depth` under it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pools {
+    /// The biome of the middle column, or anywhere for a planet placement.
+    pub biome: Option<u8>,
     pub pool: Pool,
     /// How far under the top of the ground their middles are, from the
     /// first to the second; `None` for pools sunk into the top.
@@ -232,7 +234,7 @@ pub struct Pools {
     /// How many in each cell: the whole number, and one more in this
     /// many thousandths of them.
     pub count: (u32, u64),
-    /// None within this many blocks of `x` and `z` 0, sideways.
+    /// Clear this radius around the origin and player start.
     pub clearing: i32,
 }
 
@@ -240,12 +242,14 @@ pub struct Pools {
 /// columns of cells `cell` blocks across, `count` in each.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rocks {
+    /// The biome of the middle column, or anywhere for a planet placement.
+    pub biome: Option<u8>,
     pub rock: Rock,
     pub cell: i32,
     /// How many in each cell: the whole number, and one more in this
     /// many thousandths of them.
     pub count: (u32, u64),
-    /// None within this many blocks of `x` and `z` 0, sideways.
+    /// Clear this radius around the origin and player start.
     pub clearing: i32,
 }
 
@@ -254,6 +258,8 @@ pub struct Rocks {
 /// for now).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Structures {
+    /// The biome of the middle column, or anywhere for a planet placement.
+    pub biome: Option<u8>,
     pub cell: i32,
     /// In thousandths.
     pub per_thousand: u64,
@@ -855,6 +861,7 @@ fn bake_rocks(
     }
     let whole = def.count.floor();
     Ok(Rocks {
+        biome: None,
         rock,
         cell,
         count: (whole as u32, ((def.count - whole) * 1000.0).round() as u64),
@@ -894,13 +901,6 @@ pub fn bake_biome(def: &BiomeDef, namespace: &str, content: &Content) -> Result<
         Ok(value)
     };
     let features = bake_features(&def.features, namespace, content)?;
-    if features.structures.is_some() || !features.pools.is_empty() || !features.rocks.is_empty() {
-        return Err(
-            "`features`: a biome places no `structures`, `pools` or `rocks` yet: put them in its \
-             planet's"
-                .into(),
-        );
-    }
     Ok(Biome {
         features,
         climate,
@@ -930,6 +930,15 @@ fn only_in(features: &Features, biome: u8) -> Features {
     }
     for veins in &mut features.veins {
         veins.biome = biome;
+    }
+    for pools in &mut features.pools {
+        pools.biome = biome;
+    }
+    for rocks in &mut features.rocks {
+        rocks.biome = biome;
+    }
+    if let Some(structures) = &mut features.structures {
+        structures.biome = biome;
     }
     features
 }
@@ -1079,6 +1088,7 @@ fn bake_pools(
     }
     let whole = def.count.floor();
     Ok(Pools {
+        biome: None,
         pool,
         depth,
         cell,
@@ -1460,6 +1470,7 @@ fn bake_structures(
         ));
     }
     Ok(Structures {
+        biome: None,
         cell,
         per_thousand: (def.chance * 1000.0).round() as u64,
         place,
@@ -2824,7 +2835,7 @@ mod tests {
     }
 
     /// A biome's features are baked as a planet's are, each placed only
-    /// in its biome; a biome can't place structures yet.
+    /// in its biome.
     #[test]
     fn biomes_place_their_own_features() {
         let content = fixture();
@@ -2841,20 +2852,8 @@ mod tests {
         let wetlands = list[3].features.trees.as_ref().unwrap();
         assert_eq!(wetlands.biome, Some(3));
         assert_eq!(wetlands.grow.len(), 1);
-        let content = load_biomes(
-            r#"{ blend: 0.2, list: ["test:b"] }"#,
-            &[(
-                "biomes/b.json5",
-                r#"{ features: [{ feature: "fixture:hut", placement: { type: "structures", cell: 64, chance: 0.1 } }] }"#,
-            )],
-        );
-        assert!(
-            content
-                .errors
-                .iter()
-                .any(|e| e.contains("a biome places no `structures`, `pools` or `rocks` yet")),
-            "{:#?}",
-            content.errors
-        );
+        assert_eq!(desert.pools[0].biome, Some(1));
+        assert_eq!(desert.rocks[0].biome, Some(1));
+        assert_eq!(desert.structures.as_ref().unwrap().biome, Some(1));
     }
 }

@@ -2100,8 +2100,8 @@ pub struct RocksPlacementDef {
     /// How many in each cell, 0 to 16: the whole number in every one,
     /// and one more in a share of them, the fraction.
     pub count: f32,
-    /// None within this many blocks of `x` and `z` 0, sideways: 0 to
-    /// 4096. Left out, 0. (New players start elsewhere.)
+    /// None within this many blocks of the origin or player start,
+    /// sideways. From 0 to 4096. Left out or 0 skips the clearing.
     #[serde(default)]
     pub clearing: u32,
 }
@@ -2123,8 +2123,8 @@ pub struct PoolsPlacementDef {
     /// How many in each cell, 0 to 16: the whole number in every one,
     /// and one more in a share of them, the fraction.
     pub count: f32,
-    /// None within this many blocks of `x` and `z` 0, sideways: 0 to
-    /// 4096. Left out, 0. (New players start elsewhere.)
+    /// None within this many blocks of the origin or player start,
+    /// sideways. From 0 to 4096. Left out or 0 skips the clearing.
     #[serde(default)]
     pub clearing: u32,
 }
@@ -2532,7 +2532,7 @@ pub struct BiomeDef {
     #[serde(default)]
     pub land: BiomeLandDef,
     /// What the generator places in it, beside what its planet places
-    /// everywhere: plants on the ground, trees, veins (no structures or pools yet),
+    /// everywhere: plants, trees, veins, pools, rocks and structures,
     /// as a planet's `features` are written.
     #[serde(default)]
     pub features: Vec<PlacedFeatureDef>,
@@ -2968,7 +2968,7 @@ pub struct RockDef {
     pub block: StateDef,
     pub form: RockFormDef,
     /// How wide, in blocks: a boulder's or an outcrop's lumps' reach
-    /// sideways, a spire's at its foot, an arch's thickness. From the
+    /// sideways, a spire or column at its foot, an arch's thickness. From the
     /// first to the second, 1 to 8.
     pub size: [u32; 2],
     /// How tall, in blocks: from the first to the second, 1 to 24.
@@ -2989,6 +2989,8 @@ pub enum RockFormDef {
     Outcrop,
     /// A column narrowing to its top, leaning a little.
     Spire,
+    /// A broad, flat-topped pillar with a flared foot.
+    Column,
     /// Two legs and the half ring joining them over an opening.
     Arch,
 }

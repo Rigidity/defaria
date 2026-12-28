@@ -161,6 +161,8 @@ impl Ponds {
         max: IVec2,
         top: impl Fn(i32, i32) -> i32,
         sea: i32,
+        start: IVec2,
+        biome: impl Fn(i32, i32) -> u8,
         blocked: impl Fn(IVec2, IVec2) -> bool,
     ) -> Vec<PlacedPool> {
         if self.pools.is_empty() {
@@ -170,7 +172,13 @@ impl Ponds {
         // middle is within a reach of the columns, its voxels within
         // another, and those of one near it within APART and a reach more.
         let far = IVec2::splat(3 * POOL_REACH + APART);
-        let candidates = self.candidates(min - far, max + far);
+        let mut candidates = self.candidates(min - far, max + far);
+        // Discard foreign anchors before they compete with nearby pools.
+        candidates.retain(|c| {
+            self.pools[c.kind]
+                .biome
+                .is_none_or(|b| biome(c.middle.x, c.middle.z) == b)
+        });
         let heights = |candidate: &Candidate| {
             candidate.heights(self.pools[candidate.kind].depth.is_none(), &top)
         };
@@ -195,11 +203,11 @@ impl Ponds {
                 .take_while(|other| other.order < candidate.order)
                 .any(|other| near(other, candidate));
             // The nearest its footprint comes to the start, sideways.
-            let near_start = IVec2::ZERO.clamp(low, high).as_vec2().length();
+            let distance = |at: IVec2| (at - at.clamp(low, high)).as_vec2().length();
             let clearing = self.pools[candidate.kind].clearing as f32;
             let apart = IVec2::splat(APART);
             if crowded
-                || (clearing > 0.0 && near_start <= clearing)
+                || (clearing > 0.0 && distance(IVec2::ZERO).min(distance(start)) <= clearing)
                 || blocked(low - apart, high + apart)
             {
                 continue;
@@ -436,6 +444,7 @@ mod tests {
             depth,
             cell: 16,
             count: (0, per_thousand),
+            biome: None,
             clearing: 0,
         };
         Ponds::new(7, vec![pools])
@@ -447,6 +456,39 @@ mod tests {
         40 + x.div_euclid(12) + ((z as f32 / 9.0).sin() * 2.0) as i32
     }
 
+    /// Rejected regional candidates cannot suppress a later placement.
+    #[test]
+    fn only_eligible_pools_compete_and_the_spawn_clearing_moves() {
+        let mut ponds = crowded(None);
+        let (min, max) = (IVec2::splat(-64), IVec2::splat(63));
+        let query = |ponds: &Ponds, start| {
+            ponds.reaching(min, max, |_, _| 40, 0, start, |_, _| 1, |_, _| false)
+        };
+        ponds.pools.push(ponds.pools[0].clone());
+        ponds.pools[0].biome = Some(0);
+        let regional = query(&ponds, IVec2::ZERO);
+        assert!(regional.iter().all(|pool| pool.kind == 1));
+        ponds.pools[0].count = (0, 0);
+        assert_eq!(regional, query(&ponds, IVec2::ZERO));
+        let start = regional
+            .iter()
+            .max_by_key(|p| p.middle.xz().length_squared())
+            .unwrap()
+            .middle
+            .xz();
+        ponds.pools[1].clearing = 4;
+        assert!(
+            query(&ponds, IVec2::ZERO)
+                .iter()
+                .any(|p| p.middle.xz() == start)
+        );
+        assert!(
+            query(&ponds, start)
+                .iter()
+                .all(|p| !p.covers(start.x, start.y))
+        );
+    }
+
     /// Every chunk column works out the same pools as a wide window does,
     /// however crowded they are: whether one is left out for being near
     /// another never depends on what else is looked at.
@@ -454,13 +496,22 @@ mod tests {
     fn small_windows_agree_with_a_wide_one() {
         for depth in [None, Some((10, 30))] {
             let ponds = crowded(depth);
-            let wide = ponds.reaching(IVec2::splat(-64), IVec2::splat(63), top, 0, |_, _| false);
+            let wide = ponds.reaching(
+                IVec2::splat(-64),
+                IVec2::splat(63),
+                top,
+                0,
+                IVec2::ZERO,
+                |_, _| 0,
+                |_, _| false,
+            );
             assert!(wide.len() >= 5, "{} pools", wide.len());
             for cx in -4..4 {
                 for cz in -4..4 {
                     let min = IVec2::new(cx, cz) * 16;
                     let max = min + 15;
-                    let small = ponds.reaching(min, max, top, 0, |_, _| false);
+                    let small =
+                        ponds.reaching(min, max, top, 0, IVec2::ZERO, |_, _| 0, |_, _| false);
                     let reaches = |pool: &&PlacedPool| {
                         (pool.fluid.iter().chain(&pool.air))
                             .any(|pos| pos.xz().cmpge(min).all() && pos.xz().cmple(max).all())
@@ -477,8 +528,15 @@ mod tests {
     #[test]
     fn pools_keep_apart() {
         for depth in [None, Some((10, 30))] {
-            let pools =
-                crowded(depth).reaching(IVec2::splat(-64), IVec2::splat(63), top, 0, |_, _| false);
+            let pools = crowded(depth).reaching(
+                IVec2::splat(-64),
+                IVec2::splat(63),
+                top,
+                0,
+                IVec2::ZERO,
+                |_, _| 0,
+                |_, _| false,
+            );
             assert_apart(&pools);
         }
     }
@@ -490,7 +548,15 @@ mod tests {
     fn mixed_pools_keep_apart_and_agree() {
         let (pockets, basins) = (sparse(Some((14, 40)), 120), crowded(None));
         let ponds = Ponds::new(7, [pockets.pools, basins.pools].concat());
-        let wide = ponds.reaching(IVec2::splat(-64), IVec2::splat(63), top, 0, |_, _| false);
+        let wide = ponds.reaching(
+            IVec2::splat(-64),
+            IVec2::splat(63),
+            top,
+            0,
+            IVec2::ZERO,
+            |_, _| 0,
+            |_, _| false,
+        );
         let open = wide.iter().filter(|pool| pool.open).count();
         assert!(open > 0 && open < wide.len(), "{open} of {}", wide.len());
         assert_apart(&wide);
@@ -498,7 +564,7 @@ mod tests {
             for cz in -4..4 {
                 let min = IVec2::new(cx, cz) * 16;
                 let max = min + 15;
-                let small = ponds.reaching(min, max, top, 0, |_, _| false);
+                let small = ponds.reaching(min, max, top, 0, IVec2::ZERO, |_, _| 0, |_, _| false);
                 let reaches = |pool: &&PlacedPool| {
                     (pool.fluid.iter().chain(&pool.air))
                         .any(|pos| pos.xz().cmpge(min).all() && pos.xz().cmple(max).all())

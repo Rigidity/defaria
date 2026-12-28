@@ -1,0 +1,7 @@
+{
+  type: "rock",
+  block: { block: "stone" },
+  form: "column",
+  size: [2, 4],
+  height: [5, 10],
+}

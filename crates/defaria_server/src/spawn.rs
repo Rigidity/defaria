@@ -80,6 +80,10 @@ impl Start {
     /// The start on `terrain`: [`start_pose`]'s, or, where its column is
     /// under the sea, the middle of the nearest dry column at its height.
     pub fn on(terrain: &Terrain) -> Self {
+        *terrain.start.get_or_init(|| Self::find(terrain))
+    }
+
+    fn find(terrain: &Terrain) -> Self {
         let start = Self::default();
         let column = start.feet.floor().as_ivec3().xz();
         if terrain.dry(column.x, column.y) {
