@@ -33,7 +33,7 @@ use crate::{
 use defaria_core::{
     content::{Content, HAND, ItemState},
     crafting::{
-        CraftStep, CraftView, Items, MAX_REQUEST, add, craftable_items, plan_rolled, repairs_left,
+        CraftStep, CraftView, Items, MAX_REQUEST, add, craftable_items, plan_known, repairs_left,
         shown_item,
     },
     durability,
@@ -122,34 +122,40 @@ impl CraftJob {
         items
     }
 
-    /// How many more of its item are to come: what the steps left of the
-    /// recipe asked for give of it, as rolled.
-    pub fn to_come(&self) -> u32 {
-        self.steps
-            .iter()
-            .filter(|step| step.last)
-            .flat_map(|step| &step.outputs)
-            .filter(|(item, _)| *item == self.item)
-            .map(|(_, count)| count)
-            .sum()
-    }
-
     /// How many more times the recipe asked for is made.
     pub fn units_left(&self) -> u32 {
         self.steps.iter().filter(|step| step.last).count() as u32
     }
 
-    fn view(&self) -> CraftView {
-        let step = self.steps.front();
+    fn view(&self, content: &Content) -> CraftView {
+        // Every unit ends with the same requested recipe. Count all of its
+        // outputs of the shown item, including possible extra copies.
+        let units = self.units_left();
+        let last = self.steps.back().expect("a queued job has steps");
+        let recipe = content.recipe(&last.recipe).expect("a planned recipe");
+        let mut count = 0;
+        let mut max_count = 0;
+        for output in recipe
+            .item_outputs()
+            .filter(|output| output.item == self.item)
+        {
+            count += output.sure() * units;
+            max_count += output.max * units;
+        }
+        let step = self.steps.front().expect("a queued job has steps");
         CraftView {
             id: self.id,
             item: self.item,
-            count: self.to_come(),
-            making: step
-                .and_then(|step| step.outputs.first())
-                .map_or(self.item, |&(item, _)| item),
+            count,
+            max_count,
+            making: if step.last {
+                self.item
+            } else {
+                // Only a guaranteed output can be an ingredient.
+                step.outputs[0].0
+            },
             ticks: self.ticks,
-            total: step.map_or(0, |step| step.ticks),
+            total: step.ticks,
             ticks_left: self
                 .steps
                 .iter()
@@ -175,8 +181,8 @@ impl CraftingQueue {
     }
 
     /// The queue as the client shows it.
-    pub fn views(&self) -> Vec<CraftView> {
-        self.jobs.iter().map(CraftJob::view).collect()
+    pub fn views(&self, content: &Content) -> Vec<CraftView> {
+        self.jobs.iter().map(|job| job.view(content)).collect()
     }
 
     fn steps(&self) -> usize {
@@ -192,9 +198,8 @@ impl CraftingQueue {
         inventory: &mut Inventory,
         recipe: &str,
         count: u32,
-        rng: &mut u64,
     ) -> u32 {
-        self.request_known(content, inventory, recipe, count, Known::All, rng)
+        self.request_known(content, inventory, recipe, count, Known::All)
     }
 
     /// [`CraftingQueue::request`], with only the recipes `known` allows: a
@@ -206,7 +211,6 @@ impl CraftingQueue {
         recipe: &str,
         count: u32,
         known: Known,
-        rng: &mut u64,
     ) -> u32 {
         let Some(recipe) = content.recipe(recipe).filter(|r| r.has_tag(HAND)) else {
             return 0;
@@ -222,14 +226,7 @@ impl CraftingQueue {
         if self.jobs.len() >= MAX_JOBS || count == 0 {
             return 0;
         }
-        let plan = plan_rolled(
-            content,
-            &craftable_items(inventory),
-            recipe,
-            count,
-            known,
-            rng,
-        );
+        let plan = plan_known(content, &craftable_items(inventory), recipe, count, known);
         if plan.units == 0 || self.steps() + plan.steps.len() > MAX_STEPS {
             return 0;
         }
@@ -285,7 +282,13 @@ impl CraftingQueue {
     /// Runs the first job for a network tick, adding to `made` the
     /// outputs of the recipe asked for it gives. Returns whether it
     /// changed the inventory.
-    pub fn tick(&mut self, content: &Content, inventory: &mut Inventory, made: &mut Items) -> bool {
+    pub fn tick(
+        &mut self,
+        content: &Content,
+        inventory: &mut Inventory,
+        made: &mut Items,
+        rng: &mut u64,
+    ) -> bool {
         let Some(job) = self.jobs.first_mut() else {
             return false;
         };
@@ -297,10 +300,15 @@ impl CraftingQueue {
         if job.ticks < step.ticks {
             return false;
         }
+        let recipe = content.recipe(&step.recipe).expect("a planned recipe");
         if step.last {
-            // What it gives, and, as the job's last, what's left over
-            // once it's used what it takes of what the job made.
-            let mut weight = weight_of(content, &step.outputs);
+            // Waiting for room mustn't reveal the roll while cancellation
+            // still refunds this step. Allow for every possible output.
+            let mut weight: f32 = recipe
+                .item_outputs()
+                .map(|output| ItemStack::new(output.item, output.max).weight(content))
+                .sum();
+            // The final step also returns what's left of earlier steps.
             if job.steps.len() == 1 {
                 let mut left = job.made.clone();
                 take(&mut left, &step.from_job);
@@ -314,6 +322,7 @@ impl CraftingQueue {
                 return false;
             }
         }
+        let outputs = recipe.roll_outputs(rng);
         job.blocked = false;
         job.ticks = 0;
         let step = job.steps.pop_front().expect("checked");
@@ -323,21 +332,20 @@ impl CraftingQueue {
         }
         let mut changed = false;
         if step.last {
-            give_back(content, inventory, &step.outputs);
-            made.extend_from_slice(&step.outputs);
+            give_back(content, inventory, &outputs);
+            made.extend_from_slice(&outputs);
             changed = true;
             // A repair mends the most worn tool it can, or, with none left
             // worn (mended by an earlier job, or thrown away), gives back
             // what it took.
-            let repair = content.recipe(&step.recipe).and_then(|r| r.repair.as_ref());
-            if let Some(repair) = repair
+            if let Some(repair) = &recipe.repair
                 && durability::repair(content, inventory, &repair.items, repair.share).is_none()
             {
                 give_back(content, inventory, &step.from_player);
                 give_back(content, inventory, &step.from_job);
             }
         } else {
-            for &(item, count) in &step.outputs {
+            for &(item, count) in &outputs {
                 add(&mut job.made, item, count);
             }
         }
@@ -383,7 +391,6 @@ pub fn give_back(content: &Content, inventory: &mut Inventory, items: &Items) {
 /// Queues and cancels what players ask for.
 fn take_requests(
     content: Res<Content>,
-    mut rng: ResMut<DropRng>,
     mut players: Query<(
         &Connection,
         &mut Inventory,
@@ -400,14 +407,7 @@ fn take_requests(
         for message in connection.inbox() {
             match message {
                 ClientMessage::Craft { recipe, count } if !creative => {
-                    queue.request_known(
-                        &content,
-                        &mut inventory,
-                        recipe,
-                        *count,
-                        known,
-                        &mut rng.0,
-                    );
+                    queue.request_known(&content, &mut inventory, recipe, *count, known);
                 }
                 ClientMessage::CancelCraft { job, all } => {
                     queue.cancel(&content, &mut inventory, *job, *all);
@@ -421,6 +421,7 @@ fn take_requests(
 /// Runs each player's queue for a network tick.
 fn run_crafting(
     content: Res<Content>,
+    mut rng: ResMut<DropRng>,
     mut players: Query<(Entity, &mut Inventory, &mut CraftingQueue)>,
     mut crafted: MessageWriter<Crafted>,
 ) {
@@ -431,7 +432,12 @@ fn run_crafting(
         }
         // Only marked changed when it is, so the player's state isn't
         // sent again every tick.
-        if queue.tick(&content, inventory.bypass_change_detection(), &mut made) {
+        if queue.tick(
+            &content,
+            inventory.bypass_change_detection(),
+            &mut made,
+            &mut rng.0,
+        ) {
             inventory.set_changed();
         }
         for (item, count) in made.drain(..) {
@@ -459,12 +465,12 @@ fn cancel_in_creative(
 }
 
 /// Sends each client its queue when it changes.
-fn send_crafting(mut players: Query<(&mut Connection, &mut CraftingQueue)>) {
+fn send_crafting(content: Res<Content>, mut players: Query<(&mut Connection, &mut CraftingQueue)>) {
     for (mut connection, mut queue) in &mut players {
         if !queue.is_changed() && queue.sent.is_some() {
             continue;
         }
-        let views = queue.views();
+        let views = queue.views(&content);
         if queue.sent.as_ref() != Some(&views) {
             connection.send(ServerMessage::Crafting(views.clone()));
             queue.bypass_change_detection().sent = Some(views);

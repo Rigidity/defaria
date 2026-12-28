@@ -1076,13 +1076,44 @@ mod tests {
         let had = inventory.count(log);
         let mut queue = crate::crafting::CraftingQueue::default();
         let planks = "fixture:planks[wood=fixture:oak]";
-        assert_eq!(queue.request(content, &mut inventory, planks, 3, &mut 0), 3);
+        assert_eq!(queue.request(content, &mut inventory, planks, 3), 3);
         assert_eq!(inventory.count(log), had - 3);
         world.entity_mut(first).insert((inventory, queue));
         world.despawn(first);
         let again = join(&mut app, Some(id));
         let world = app.world();
         assert_eq!(world.get::<Inventory>(again).unwrap().count(log), had);
+    }
+
+    /// A partially finished random batch saves the delivered roll and
+    /// refunds just the unmade units.
+    #[test]
+    fn leaving_after_one_roll_keeps_it_and_refunds_the_rest() {
+        let mut app = app(None);
+        let content = defaria_core::testing::test_content(&[(
+            "recipes/split.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:stone" }],
+                 outputs: [{ item: "fixture:glass", count: [1, 2] }], time: 0.05 }"#,
+        )]);
+        let stone = content.default_item("fixture:stone").unwrap();
+        let glass = content.default_item("fixture:glass").unwrap();
+        let mut inventory = Inventory::new();
+        inventory.add(&content, ItemStack::new(stone, 5));
+        let mut queue = CraftingQueue::default();
+        assert_eq!(queue.request(&content, &mut inventory, "test:split", 5), 5);
+        assert!(queue.tick(&content, &mut inventory, &mut Vec::new(), &mut 0));
+        let delivered = inventory.count(glass);
+        assert!((1..=2).contains(&delivered));
+
+        app.insert_resource(content);
+        let id = PlayerId([7; 32]);
+        let first = join(&mut app, Some(id));
+        app.world_mut().entity_mut(first).insert((inventory, queue));
+        app.world_mut().despawn(first);
+        let again = join(&mut app, Some(id));
+        let saved = app.world().get::<Inventory>(again).unwrap();
+        assert_eq!(saved.count(stone), 4);
+        assert_eq!(saved.count(glass), delivered);
     }
 
     /// In a world on disk, every player is saved when the server stops.
