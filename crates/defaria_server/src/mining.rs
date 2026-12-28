@@ -32,6 +32,7 @@ use defaria_core::{
     hotbar::{ActiveSlot, Hotbar, held},
     inventory::{Inventory, ItemStack, packed::Packed},
     player::{Eyes, Player},
+    settings::ToolSwitch,
     tool_heat::{Pace, ToolHeats, busy, pace},
     world::{RemeshChunks, VoxelBlock, Voxels},
 };
@@ -141,15 +142,9 @@ pub struct HitFilter;
 
 /// Whether a player's hits switch them to a tool that works
 /// ([`tool_slot`]): their client's `switch_tools` setting.
-#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Component, Reflect, Debug, Default, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
-pub struct SwitchTools(pub bool);
-
-impl Default for SwitchTools {
-    fn default() -> Self {
-        Self(true)
-    }
-}
+pub struct SwitchTools(pub ToolSwitch);
 
 fn give_the_player_mining(add: On<Add<Player>>, mut commands: Commands) {
     commands
@@ -190,7 +185,19 @@ fn strike(
             if let (Some(aimed), Some((hotbar, active)), Some((inventory, _))) =
                 (aimed, &mut hand, carrier)
                 && !creative
-                && switches.is_some_and(|switches| switches.0)
+                && let Some(switches) = switches
+                && match switches.0 {
+                    ToolSwitch::Never => false,
+                    ToolSwitch::Always => true,
+                    ToolSwitch::ToolsOnly => defaria_core::hotbar::held_item(
+                        hotbar,
+                        **active,
+                        Some(inventory),
+                        GameMode::Survival,
+                    )
+                    .and_then(|item| content.tool(item))
+                    .is_some(),
+                }
                 && let Some(slot) =
                     tool_slot(&content, aimed.state, hotbar, **active, inventory, heats)
             {

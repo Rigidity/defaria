@@ -249,7 +249,7 @@ fn the_client_and_server_agree_on_the_tool_switched_to() {
         .world_mut()
         .resource_mut::<PlayerSettings>()
         .0
-        .switch_tools = false;
+        .switch_tools = defaria_core::settings::ToolSwitch::Never;
     game.run(0, "wait 2\nhold MouseLeft 1\nwait 20");
     assert_eq!(slots(&mut game), (0, 0));
 }

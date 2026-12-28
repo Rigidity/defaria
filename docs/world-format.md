@@ -558,8 +558,8 @@ next change. It has no format version: settings are added with defaults.
   simulation_distance: 8,  // chunks out the world runs (fluid, machines,
                            // random ticks), 2 to 32 and at most the render
                            // distance, in single player; past it, frozen
-  switch_tools: true, // mining what the item in hand can't damage switches
-                      // to the first item in the hotbar that can
+  switch_tools: "tools_only", // switch when holding a tool, "always" even
+                              // with empty hands, or "never"
   interface_size: "large", // "small", "medium" or "large" (as big as fits the
                            // window)
   sort_items: "kind", // how what you carry is sorted: "kind", "heaviest"

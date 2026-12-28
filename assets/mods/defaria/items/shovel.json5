@@ -16,15 +16,15 @@
     handle: { item: "stick" },
   },
   // Shovels work dirt, sand and the like (materials' `tool`). Each hit takes its
-  // head's `tool_damage` off the block's hardness, at its head's
-  // `tool_level`; a wooden head's 0.35, at level 0.
+  // share of the head's damage. Stone digs dirt or sand in two hits.
+  // Metal shovels still take one, even through turf.
   tool: {
     kind: "shovel",
-    damage: { materials: { head: 1 }, default: 0.35 },
+    damage: { base: 0.65, materials: { head: 1 }, default: 0.35 },
     level: { materials: { head: 1 }, default: 0 },
     // Its head's `tool_durability`.
     durability: { materials: { head: 1 } },
-    // How much of it each hit costs: more than a pickaxe's, as dirt takes a single hit.
+    // How much of it each hit costs.
     wear: 2.5,
   },
   category: "tools",
