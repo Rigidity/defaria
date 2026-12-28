@@ -33,6 +33,11 @@ pub const MAX_PUMP_REACH: u32 = 32;
 pub struct Machine {
     /// At most one per face and network kind.
     pub ports: Vec<MachinePort>,
+    /// World direction of each local face, for settings that turn with the machine.
+    pub sides: [Direction; 6],
+    /// Local face of each port in the block's default state, in definition
+    /// order. A fixed face and a relative one may turn differently.
+    pub(crate) sources: Vec<Direction>,
     pub energy: Option<EnergySpec>,
     /// In order of name.
     pub tanks: Vec<TankSpec>,
@@ -837,8 +842,25 @@ impl MachineMix {
                 ));
             }
         }
+        // Relative ports follow facing even on blocks without a rotated model.
+        let sides = if let Some(front) = facing {
+            let left = resolve_face(PortFace::Left, facing).unwrap();
+            let top = Direction::from_normal(front.normal().cross(left.normal())).unwrap();
+            [
+                top,
+                top.opposite(),
+                front,
+                front.opposite(),
+                left.opposite(),
+                left,
+            ]
+        } else {
+            Direction::ALL.map(turn)
+        };
         Ok(Machine {
             ports,
+            sides,
+            sources: Vec::new(),
             energy,
             tanks,
             slots: self.slots.clone(),

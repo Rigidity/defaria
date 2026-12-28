@@ -85,6 +85,11 @@ pub enum ClientMessage {
     /// The player closed the screen it had open, of the machine or launch
     /// pad's controls at this voxel.
     CloseScreen(IVec3),
+    /// Edit one face of the open wrench panel, or reset all its faces.
+    SetSide {
+        pos: IVec3,
+        change: Option<crate::machine::sides::Side>,
+    },
     /// The player paused (its pause menu is open), or stopped.
     Paused(bool),
     /// How many levels of distant land (`far`) the player wants drawn: 0
@@ -282,7 +287,17 @@ pub enum ServerMessage {
     Moved { tick: u32, motion: Motion },
     /// Open the screen of the machine or launch pad's controls at this
     /// voxel, in this state.
-    OpenScreen { pos: IVec3, state: BlockState },
+    /// With a side, open the wrench panel highlighting the face clicked.
+    OpenScreen {
+        pos: IVec3,
+        state: BlockState,
+        side: Option<crate::content::Direction>,
+    },
+    /// The open wrench panel's settings, initially and whenever they change.
+    Sides {
+        state: BlockState,
+        settings: crate::machine::sides::Sides,
+    },
     /// What the machine whose screen is open holds, when it changes.
     MachineContents(MachineContents),
     /// What the ship on the pad whose screen is open adds up to, when it
@@ -971,6 +986,7 @@ mod tests {
             }),
             ServerMessage::Settled(Some(IVec3::new(1, -2, 3))),
             ServerMessage::OpenScreen {
+                side: None,
                 pos: IVec3::new(9, 8, 7),
                 state: block("stone"),
             },

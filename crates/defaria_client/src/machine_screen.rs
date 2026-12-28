@@ -38,6 +38,7 @@
 
 pub mod makes;
 pub mod moving;
+pub mod sides;
 
 use bevy::{
     picking::{events::PointerClick, pointer::PointerButton},
@@ -63,7 +64,7 @@ use crate::{
     },
 };
 use defaria_core::{
-    content::{BlockState, Content, Machine},
+    content::{BlockState, Content, Direction, Machine},
     game_mode::item_for_block,
     inventory::ItemStack,
     looked_at::power_role,
@@ -97,7 +98,11 @@ impl Plugin for MachineScreenPlugin {
             .register_type::<EnergyBar>()
             .register_type::<ProgressBar>()
             .register_type::<BurnBar>()
-            .add_plugins((makes::MakesPlugin, moving::MovingPlugin))
+            .add_plugins((
+                makes::MakesPlugin,
+                moving::MovingPlugin,
+                sides::SideScreenPlugin,
+            ))
             .add_observer(click_machine_slot)
             .add_observer(click_player_entry)
             .add_observer(tell_the_server_it_closed)
@@ -213,6 +218,20 @@ pub struct SendsToMachine;
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct MachineView;
 
+/// A slow frame can receive several opens before deferred spawns run.
+/// Only the last screen is still open on the server.
+pub(crate) fn last_open(
+    messages: &mut MessageReader<FromServer>,
+) -> Option<(IVec3, BlockState, Option<Direction>)> {
+    messages
+        .read()
+        .filter_map(|FromServer(msg)| match msg {
+            ServerMessage::OpenScreen { pos, state, side } => Some((*pos, *state, *side)),
+            _ => None,
+        })
+        .last()
+}
+
 /// Opens the screen of the machine the server says the local player used
 /// (`defaria_server::server` claims the use).
 pub fn open_machine_screen(
@@ -223,31 +242,28 @@ pub fn open_machine_screen(
     open: Query<Entity, With<MachineScreen>>,
     actions: Actions,
 ) {
-    for FromServer(message) in messages.read() {
-        let ServerMessage::OpenScreen { pos, state } = *message else {
-            continue;
-        };
-        for screen in &open {
-            // Replaced, not closed: the server's sending the new one.
-            // Escape may close it this frame too.
-            let mut screen = commands.entity(screen);
-            screen.try_insert(Replaced).try_despawn();
-        }
-        if content.is_launch_control(state) {
-            // `ship_screen`'s.
-            continue;
-        }
-        let view = commands
-            .spawn((Name::new("Machine view"), MachineView))
-            .id();
-        let screen = MachineScreen {
-            machine: view,
-            pos,
-            state,
-        };
-        let key = actions.binding(Action::Inventory).label();
-        spawn_machine_screen(&mut commands, &theme, &content, screen, key);
+    let Some((pos, state, side)) = last_open(&mut messages) else {
+        return;
+    };
+    for screen in &open {
+        // Replaced, not closed: the server's sending the new one.
+        // Escape may close it this frame too.
+        let mut screen = commands.entity(screen);
+        screen.try_insert(Replaced).try_despawn();
     }
+    if side.is_some() || content.is_launch_control(state) {
+        return;
+    }
+    let view = commands
+        .spawn((Name::new("Machine view"), MachineView))
+        .id();
+    let screen = MachineScreen {
+        machine: view,
+        pos,
+        state,
+    };
+    let key = actions.binding(Action::Inventory).label();
+    spawn_machine_screen(&mut commands, &theme, &content, screen, key);
 }
 
 /// Puts what the server sends of the open machine on its view.
@@ -1096,6 +1112,7 @@ mod tests {
     #[test]
     fn a_screen_closes_unless_opened_since() {
         let open = ServerMessage::OpenScreen {
+            side: None,
             pos: IVec3::ZERO,
             state: BlockState::AIR,
         };

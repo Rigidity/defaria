@@ -101,22 +101,20 @@ fn open_ship_screen(
     open: Query<Entity, With<ShipScreen>>,
     mut outline: ResMut<ShipOutline>,
 ) {
-    for FromServer(message) in messages.read() {
-        let ServerMessage::OpenScreen { pos, state } = *message else {
-            continue;
-        };
-        for screen in &open {
-            // Replaced, not closed: the server's sending the new one.
-            // Escape may close it this frame too.
-            let mut screen = commands.entity(screen);
-            screen.try_insert(Replaced).try_despawn();
-        }
-        if content.is_launch_control(state) {
-            outline.show(pos);
-            let key = actions.binding(Action::Inventory).label();
-            let title = machine_name(&content, state);
-            spawn_ship_screen(&mut commands, &theme, ShipScreen { pos }, &title, &key);
-        }
+    let Some((pos, state, side)) = crate::machine_screen::last_open(&mut messages) else {
+        return;
+    };
+    for screen in &open {
+        // Replaced, not closed: the server's sending the new one.
+        // Escape may close it this frame too.
+        let mut screen = commands.entity(screen);
+        screen.try_insert(Replaced).try_despawn();
+    }
+    if side.is_none() && content.is_launch_control(state) {
+        outline.show(pos);
+        let key = actions.binding(Action::Inventory).label();
+        let title = machine_name(&content, state);
+        spawn_ship_screen(&mut commands, &theme, ShipScreen { pos }, &title, &key);
     }
 }
 

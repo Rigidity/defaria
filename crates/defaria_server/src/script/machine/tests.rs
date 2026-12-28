@@ -211,6 +211,14 @@ const PORTS: &str =
 
 /// The fixture and mod `test`, with a machine for each script.
 fn mods() -> Vec<ModFiles> {
+    let router = machine_file(
+        "router",
+        r#"ports: [
+            { faces: ["up"], network: "fixture:item", role: "input", filter: "fixture:planks" },
+            { faces: ["down"], network: "fixture:item", role: "input", filter: "fixture:stone" }
+        ], slots: { items: 1 }"#,
+        "ticks: 0",
+    );
     let counter = machine_file(
         "counter",
         &format!("{PORTS}, energy: {{ capacity: 100, max_in: 10 }}"),
@@ -254,6 +262,28 @@ fn mods() -> Vec<ModFiles> {
     let wrecker = machine_file("wrecker", "", "");
     let ghost = machine_file("ghost", "slots: { store: 1 }", "");
     test_mods(&[
+        ("blocks/router.json5", &router),
+        (
+            "scripts/router.luau",
+            r#"
+function on_tick(m)
+    m.data.ticks += 1
+    if m.data.ticks == 1 then
+        assert(m:set_port("fixture:item", "west", "input", "up"))
+        assert(m:set_port("fixture:item", "down", "off"))
+        assert(m:set_port("fixture:item", "up", "off"))
+        assert(not m:set_port("fixture:item", "up", "output"))
+    elseif m.data.ticks == 2 then
+        m.data.face = m.ports[1].face
+        assert(m.ports[1].source == "up")
+        assert(m:set_port("fixture:item", "west", "input", "down"))
+    elseif m.data.ticks == 3 then
+        assert(m.ports[1].source == "down")
+        assert(m:reset_ports())
+    end
+end
+"#,
+        ),
         ("blocks/wrecker.json5", &wrecker),
         ("scripts/wrecker.luau", WRECKER),
         ("blocks/ghost.json5", &ghost),
@@ -1049,4 +1079,20 @@ fn scripted_machines_catch_up_only_through_on_catch_up() {
         .copied()
         .unwrap();
     assert_eq!(energy.stored, energy.capacity);
+}
+
+#[test]
+fn a_script_reads_and_resets_its_own_machine_sides() {
+    let mut app = app();
+    let at = v(4, 4, 4);
+    set(&mut app, &[(at, block("test:router"))]);
+    ticks(&mut app, 4);
+    assert!(!disabled(&app, at));
+    assert_eq!(data(&app, at)["face"], Value::Text("west".into()));
+    let ports = app
+        .world()
+        .get::<crate::machine::Ports>(entity(&app, at))
+        .unwrap();
+    assert_eq!(ports.0.len(), 2);
+    assert_eq!(ports.0[0].face, defaria_core::content::Direction::Up);
 }
