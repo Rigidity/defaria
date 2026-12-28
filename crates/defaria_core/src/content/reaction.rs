@@ -105,13 +105,15 @@ impl Content {
             .map(|&index| &self.reactions[index])
     }
 
-    /// Whether fluid `a` sinks through fluid `b` (block states), which
-    /// floats on it: they both have a `density`, `a`'s is more, and they
-    /// don't react.
-    pub fn sinks(&self, a: BlockState, b: BlockState) -> bool {
+    /// If fluid `a` sinks through fluid `b` (block states), which floats on
+    /// it, how much of `a` weighs as much as a block of `b`, rounded up.
+    /// They must both have a `density`, `a`'s be more, and they mustn't
+    /// react.
+    pub fn sinks(&self, a: BlockState, b: BlockState) -> Option<u16> {
         let density = |state| self.state(state).fluid.as_ref()?.density;
-        matches!((density(a), density(b)), (Some(a), Some(b)) if a > b)
-            && self.reaction(a, b).is_none()
+        let (a_density, b_density) = (density(a)?, density(b)?);
+        (a_density > b_density && self.reaction(a, b).is_none())
+            .then(|| (f32::from(FULL_FLUID) * b_density / a_density).ceil() as u16)
     }
 }
 
@@ -141,16 +143,16 @@ mod tests {
     #[test]
     fn denser_fluids_sink_through_lighter_ones() {
         let content = fixture();
-        assert!(content.sinks(block("water"), block("oil")));
-        assert!(!content.sinks(block("oil"), block("water")));
-        assert!(!content.sinks(block("water"), block("water")));
+        assert_eq!(content.sinks(block("water"), block("oil")), Some(850));
+        assert_eq!(content.sinks(block("oil"), block("water")), None);
+        assert_eq!(content.sinks(block("water"), block("water")), None);
         let weight = |id| content.state(block(id)).weight;
         assert_eq!(weight("water"), weight("oil"));
         // Lava weighs more than either, but says nothing of its density.
         assert!(weight("lava") > weight("oil"));
         for other in ["oil", "water"] {
-            assert!(!content.sinks(block("lava"), block(other)));
-            assert!(!content.sinks(block(other), block("lava")));
+            assert_eq!(content.sinks(block("lava"), block(other)), None);
+            assert_eq!(content.sinks(block(other), block("lava")), None);
         }
         let fluid = |density: f32| {
             format!(
@@ -175,15 +177,11 @@ mod tests {
         ]);
         assert!(content.errors.is_empty(), "{:?}", content.errors);
         let at = |id| content.default_state(id).unwrap();
-        assert!(content.sinks(at("test:mercury"), at("test:acid")));
-        assert!(
-            !content.sinks(at("test:mercury"), at("test:brine")),
-            "they react"
-        );
-        assert!(
-            !content.sinks(at("test:acid"), at("test:brine")),
-            "as dense"
-        );
+        // (A block of the acid: 133.3 of mercury.)
+        let sinks = |a, b| content.sinks(at(a), at(b));
+        assert_eq!(sinks("test:mercury", "test:acid"), Some(134));
+        assert_eq!(sinks("test:mercury", "test:brine"), None, "they react");
+        assert_eq!(sinks("test:acid", "test:brine"), None, "as dense");
     }
 
     fn def(fluid: &str, with: &str, makes: &str, at_least: f32, uses: f32) -> ReactionDef {

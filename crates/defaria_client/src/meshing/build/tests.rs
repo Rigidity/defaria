@@ -1049,6 +1049,28 @@ fn fluid_in_a_block_hides_faces_as_alone() {
     );
 }
 
+/// A fluid beside a lower one that's opaque is drawn from that one's
+/// surface up: you see its side over it, not through it.
+#[test]
+fn a_fluids_side_shows_over_a_lower_one() {
+    let side = |water: u16, lava: u16| -> Vec<f32> {
+        let blocks = [(A, "water", Some(water)), (B, "lava", Some(lava))];
+        let mesh = fluid_mesh_on(block("stone"), &blocks);
+        let mut heights: Vec<f32> = (positions(&mesh).chunks(4))
+            .filter(|quad| quad.iter().all(|p| p.x == B.x as f32))
+            .flat_map(|quad| quad.iter().map(|p| p.y - A.y as f32))
+            .collect();
+        heights.sort_by(f32::total_cmp);
+        heights.dedup();
+        heights
+    };
+    assert_eq!(side(FULL_FLUID, 250), [0.25, 1.0]);
+    assert_eq!(side(750, 500), [0.5, 0.75]);
+    assert_eq!(side(500, 500), [0.0; 0]);
+    assert_eq!(side(250, FULL_FLUID), [0.0; 0]);
+    assert_eq!(side(FULL_FLUID, FULL_FLUID), [0.0; 0]);
+}
+
 /// A sliver of water on a pond's surface is drawn on top of it, and the
 /// pond's top stays hidden under it, so the surface has no hole.
 #[test]

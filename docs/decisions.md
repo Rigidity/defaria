@@ -6415,50 +6415,56 @@ lava has none. `flow::layers` moves them:
 - Denser fluid over a lighter one is afloat: not at rest, so it's in no
   stack or body, and doesn't spread. It goes down a voxel a step. What it
   pushes away goes to the nearest room beside first, and only the rest up
-  into the voxel it left, never more than there is of itself. So a stream
+  into the voxel it left, never more than it weighs itself. So a stream
   shoves a pool's surface aside instead of pumping it up the stream. What
   lies on a column of it that's sinking isn't at rest either: it goes down
   with the column, or off its side to where it can sink too. (Spreading as
   fluid at rest does, it would run over the rim of the pool.)
-- Less than a block can't push a block away. Those afloat near each other
-  gather into one voxel, or into one lower down with room, until there's a
-  block of it.
-- At rest on top of its column, or beside the lighter fluid, a full voxel
-  of the denser one trades places with the nearest voxel of the lighter
-  lower down, found through the voxels of both that touch, never above
-  where it started. So it covers the floor of a pool a layer at a time, and
+- What weighs less than a block of the lighter fluid can't push one away.
+  Those afloat near each other gather into one voxel, or into one lower
+  down with room, until there's enough.
+- At rest on top of its column, a voxel of the denser one trades places
+  with the nearest voxel of the lighter lower down, found through the
+  voxels of both that touch, never above where it started. (One in the
+  middle of its column too, if it's full and beside the lighter fluid.) If
+  it isn't full, it takes along up to a block of what's nearest at rest on
+  its level, or a pool's top layer, seldom quite full, would stay up. So it covers the floor of a pool a layer at a time, and
   goes round a bend or through a hole under the oil. (Not the top of a
   heap or a stream, with open space beside it: that would lift the lighter
   fluid up to it.)
 
 Each only ever lowers the denser fluid (or puts more of it in one place),
-so they end. They're made at the end of a step of the slower of the two,
-whole, in the world, as reactions are: water sinks through oil at oil's
-pace, and oil's long steps aren't dropped for what changed under them.
+so they end. (What runs off a sinking column does so as falling fluid, in
+the denser one's own steps, and only goes down from there.) They're made at
+the end of a step of the slower of the two, whole, in the world, as
+reactions are: water sinks through oil at oil's pace, and oil's long steps
+aren't dropped for what changed under them.
 Bodies of either fluid note where they touch the other as they're levelled,
 so a change anywhere in one looks again (and those noted first go first, or
 a pool still being poured into would keep its far side waiting), and fluid
 that touches no other costs next to nothing more.
 
 **What's wrong with it.** A voxel still holds one fluid. So less than a
-block of water is left floating on a pool of oil, and where water under oil
-doesn't fill its voxel, there's a gap over it. Trading voxels is by whole
-blocks, so the top of the water under oil is flat only to a block: a film
-of water on the water under it doesn't push out a block of oil left beside
-it on the floor. At most 4,096 voxels are looked through at once, so a
+block of water (what weighs less than one of oil) is left floating on a pool
+of oil, and where water under oil doesn't fill its voxel, there's a gap over
+it. Trading voxels is by whole blocks, so the top of the water under oil is
+flat only to a block: a film of water on the water under it doesn't push out
+a block of oil left beside it on the floor, unless there's a block's weight
+of it on that level. At most 4,096 voxels are looked through at once, so a
 bigger pool settles a part at a time, and what's too far apart to be in one
-part stays: of 3,000 blocks of water poured in the corner of a pool of oil 60
-voxels wide and 3 deep, about 190 end a block higher than the rest, and in
-one 120 wide and 2 deep, about 60 a block higher and 20 two. (`might_move`
-still wakes the oil partway between, for nothing, as such a pool loads.)
-Fluids don't trade places in what room slabs leave. The moves change a big
-body while its levelling is still being worked out over a few ticks, which
-drops that levelling and starts it again, so a very wide pool flattens late
-while something sinks in it. In shafts joined at the bottom, what sinks may
-lift the oil from one to the top of the other, since the nearest way down is
-the only one looked for. And where a chunk loads with oil level with the oil
-beside it but a lower bed, water further in than its border isn't woken to
-go there until something moves in the oil.
+part stays: of 3,000 blocks of water poured in the corner of a pool of oil
+60 voxels wide and 3 deep, about 170 end a block higher than the rest, and
+in one 120 wide and 2 deep, some 60. (`might_move` still wakes the oil
+partway between, for nothing, as such a pool loads.) Fluids don't trade
+places in what room slabs leave. The moves change a big body while its
+levelling is still being worked out over a few ticks, which drops that
+levelling and starts it again, so a very wide pool flattens late while
+something sinks in it. In shafts joined at the bottom, what sinks may lift
+the oil from one to the top of the other, since the nearest way down is the
+only one looked for: pour water into one side of a U-bend of oil, and the
+oil ends higher on that side. And where a chunk loads with oil level with
+the oil beside it but a lower bed, water further in than its border isn't
+woken to go there until something moves in the oil.
 
 **What should replace it.** Voxels that hold a share of two fluids, one on
 the other, if it matters in play.

@@ -684,7 +684,8 @@ impl Neighborhood {
     ///   it's hidden as any face is ([`Content::hides`]);
     /// - each side up to the corners of its top, unless the same fluid is
     ///   next to it, whose top meets this one's at the same corners;
-    ///   anything else hides it as usual, the block there or its fluid;
+    ///   anything else hides it as usual, the block there or its fluid, but
+    ///   a fluid only up to its own top;
     /// - its bottom, unless the same fluid is below it.
     ///
     /// A side the voxel's own block covers (a slab's bottom) has no face:
@@ -729,6 +730,10 @@ impl Neighborhood {
             }
             let top = *top.get_or_insert_with(|| self.fluid_top(content, fluid, pos));
             let model = face;
+            // Where its corners are, if it isn't drawn from the bottom up,
+            // and the voxel it's lit from, from its own.
+            let mut places = None;
+            let mut lit = IVec3::ZERO;
             let (face, shading) = if side == Direction::Up && !top.is_full() {
                 // A lowered top lies inside the voxel, so nothing beside it
                 // can hide it. It's still the surface the light above falls
@@ -747,11 +752,23 @@ impl Neighborhood {
                 };
                 (BakedFace { cull: None, ..cut }, shading)
             } else {
-                if self.hides(content, fluid, next, side) {
-                    continue;
-                }
                 let cut = cut_face(face, &top);
-                (cut.clone(), cut)
+                if self.hides(content, fluid, next, side) {
+                    let Some(over) = self.over_fluid(content, fluid, &cut, &top, next, side) else {
+                        continue;
+                    };
+                    // Lit from over what hides the rest, if that's opaque.
+                    let mut shading = face.clone();
+                    if opaque(next) && opaque(next + IVec3::Y) {
+                        shading.cull = None;
+                    } else if opaque(next) {
+                        lit = IVec3::Y;
+                    }
+                    places = Some(over.vertices.iter().map(|v| Place::At(v.pos)).collect());
+                    (over, shading)
+                } else {
+                    (cut.clone(), cut)
+                }
             };
             // Each corner's flow, averaged over the voxels around it in
             // the face's plane holding the same fluid (waterlogged blocks
@@ -778,15 +795,14 @@ impl Neighborhood {
                 })
                 .collect();
             let surface = FluidSurface {
-                places: model
-                    .vertices
-                    .iter()
-                    .map(|v| Place::Height(top.at_vertex(v.pos)))
-                    .collect(),
+                places: places.unwrap_or_else(|| {
+                    let height = |v: &Vertex| Place::Height(top.at_vertex(v.pos));
+                    model.vertices.iter().map(height).collect()
+                }),
                 flowing: corners.iter().any(|flow| flow.length() > 1e-3),
                 flows: corners,
             };
-            let shading = self.shade_face(content, pos, &shading, opaque, None);
+            let shading = self.shade_face(content, pos + lit, &shading, opaque, None);
             for back in [false, true]
                 .into_iter()
                 .take(1 + state.double_sided as usize)
@@ -794,6 +810,43 @@ impl Neighborhood {
                 builder.push(pos, id, &face, &shading, back, Some(&surface), 0);
             }
         }
+    }
+
+    /// What shows of `face`, the side `side` of the fluid `own` cut to its
+    /// `top`, over the other fluid in the voxel at `next` that hides it:
+    /// from that one's surface up. `None` where that's nothing, or the
+    /// block there hides it.
+    fn over_fluid(
+        &self,
+        content: &Content,
+        own: BlockState,
+        face: &BakedFace,
+        top: &FluidTop,
+        next: IVec3,
+        side: Direction,
+    ) -> Option<BakedFace> {
+        let fluid = self.fluid(next)?;
+        let falls = self.falls.get(&next).is_some_and(|fall| fall.falling);
+        if falls || side.normal().y != 0 || content.hides(own, self.block(next), side) {
+            return None;
+        }
+        let surface = self.fluid_top(content, fluid, next);
+        let mut shows = false;
+        let vertices = (face.vertices.iter())
+            .map(|v| {
+                let beside = surface.at_vertex(v.pos - side.normal().as_vec3());
+                let top = top.at_vertex(v.pos);
+                shows |= top > beside;
+                Vertex {
+                    pos: v.pos.with_y(v.pos.y.max(beside.min(top))),
+                    uv: v.uv,
+                }
+            })
+            .collect();
+        shows.then(|| BakedFace {
+            vertices,
+            ..face.clone()
+        })
     }
 
     /// Adds the faces of the two halves in the voxel at `pos` (whose

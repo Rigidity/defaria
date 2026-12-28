@@ -207,7 +207,7 @@ impl<C: CellView> CellView for Counted<'_, C> {
         self.cells.reaction(a, b)
     }
 
-    fn sinks(&self, a: BlockState, b: BlockState) -> bool {
+    fn sinks(&self, a: BlockState, b: BlockState) -> Option<u16> {
         self.cells.sinks(a, b)
     }
 }
@@ -241,16 +241,18 @@ pub(super) fn partial(cell: Option<Cell>) -> bool {
     room_of(cell) < FULL_FLUID
 }
 
+/// Whether `kind` in the cell at `pos` would go down from there: there's
+/// room below, or a lighter fluid it's afloat on (see [`super::layers`]).
+fn goes_down(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
+    let below = cells.cell(pos - IVec3::Y);
+    room(kind, below).is_some() || lighter(cells, kind, below) && !partial(cells.cell(pos))
+}
+
 /// Whether the cell at `pos` holds `kind` resting on what's below it: not
 /// on a fluid it sinks through, however little of it waits there to (see
 /// [`super::layers`]). (On more of `kind`, if that's at rest itself.)
 pub fn resting(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
-    let here = cells.cell(pos);
-    if !matches!(here, Some(Cell::Fluid(k, ..)) if k == kind) {
-        return false;
-    }
-    let below = cells.cell(pos - IVec3::Y);
-    room(kind, below).is_none() && !afloat(cells, kind, here, below)
+    matches!(cells.cell(pos), Some(Cell::Fluid(k, ..)) if k == kind) && !goes_down(cells, kind, pos)
 }
 
 /// The top of the stack of `kind` whose floor is at `floor`, if there's
@@ -320,8 +322,7 @@ impl Plan {
                 _ => break,
             }
         }
-        let (here, below) = (cells.cell(floor), cells.cell(floor - IVec3::Y));
-        if room(kind, below).is_some() || afloat(cells, kind, here, below) {
+        if goes_down(cells, kind, floor) {
             return None;
         }
         // Up from `pos`: the cells between it and the floor are full.
@@ -445,16 +446,11 @@ impl Plan {
     /// The side of a link whose opening's bottom cell is `bottom`.
     fn side(&mut self, cells: &impl CellView, kind: BlockState, bottom: IVec3, low: i64) -> Side {
         let stack = self.stack(cells, kind, bottom);
-        let falls = || {
-            let below = cells.cell(bottom - IVec3::Y);
-            room(kind, below).is_some()
-                || lighter(cells, kind, below) && !partial(cells.cell(bottom))
-        };
         Side {
             bottom,
             stack,
             head: stack.map_or(low, |stack| self.stacks[stack].surface),
-            edge: stack.is_none() && falls(),
+            edge: stack.is_none() && goes_down(cells, kind, bottom),
         }
     }
 

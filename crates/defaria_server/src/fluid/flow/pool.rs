@@ -140,10 +140,6 @@ struct Found {
     /// one on it (which is as it should be, but the denser may have
     /// somewhere lower to go).
     touching: Vec<(IVec3, IVec3)>,
-    /// The column from which to note the next place it floats, and the next
-    /// that a lighter fluid floats on it.
-    floats: usize,
-    carries: usize,
 }
 
 impl Column {
@@ -212,6 +208,11 @@ struct Search {
     index: HashMap<IVec3, usize>,
     queue: VecDeque<Column>,
     reach: usize,
+    /// The columns from which to note the next place the body floats on a
+    /// denser fluid, and the next that a lighter one floats on it (see
+    /// [`Found::touching`]).
+    next_floats: usize,
+    next_carries: usize,
 }
 
 impl Search {
@@ -235,12 +236,12 @@ impl Search {
                 bordered: false,
                 past: Vec::new(),
                 touching: Vec::new(),
-                floats: 0,
-                carries: 0,
             },
             index: HashMap::from([(first.floor, 0)]),
             queue: VecDeque::from([first]),
             reach,
+            next_floats: 0,
+            next_carries: 0,
         })
     }
 
@@ -260,6 +261,8 @@ impl Search {
             index,
             queue,
             reach,
+            next_floats,
+            next_carries,
         } = self;
         let reach = *reach;
         while *budget > 0 {
@@ -277,12 +280,12 @@ impl Search {
             if sinks_into(cells, over, last) {
                 found.touching.push((over, last));
             }
-            if here >= found.carries && sinks_into(cells, last, over) {
-                found.carries = here + layers::APART;
+            if here >= *next_carries && sinks_into(cells, last, over) {
+                *next_carries = here + layers::APART;
                 found.touching.push((over, last));
             }
-            if here >= found.floats && sinks_into(cells, under, floor) {
-                found.floats = here + layers::APART;
+            if here >= *next_floats && sinks_into(cells, under, floor) {
+                *next_floats = here + layers::APART;
                 found.touching.push((floor, under));
             }
             for side in SIDES {
@@ -1378,7 +1381,7 @@ fn as_found(cells: &impl CellView, kind: BlockState, plan: &mut Plan, found: &Co
 #[cfg(test)]
 mod tests {
     use super::super::Cells;
-    use super::super::tests::{Grid, WATER, water};
+    use super::super::tests::{Grid, OIL, WATER, water};
     use super::*;
     use bevy::prelude::default;
 
@@ -1402,6 +1405,31 @@ mod tests {
             round,
             Limits::default(),
         )
+    }
+
+    /// A wide body that floats on a denser fluid, or that a lighter one
+    /// floats on, notes that in several places, so what's far from the first
+    /// is looked at too.
+    #[test]
+    fn a_wide_body_notes_where_it_floats_in_places() {
+        let mut grid = Grid {
+            sinks: vec![(WATER, OIL)],
+            ..default()
+        };
+        for x in 0..30 {
+            for z in 0..30 {
+                for (y, kind) in [(0, WATER), (1, OIL)] {
+                    let cell = Cell::Fluid(kind, FULL_FLUID, FULL_FLUID);
+                    grid.cells.insert(IVec3::new(x, y, z), cell);
+                }
+            }
+        }
+        for (kind, start) in [(OIL, IVec3::Y), (WATER, IVec3::ZERO)] {
+            let mut plan = Plan::default();
+            let found = find(&grid, kind, start, &HashSet::new(), &mut plan, usize::MAX);
+            let touching = found.expect("a body").touching;
+            assert_eq!(touching.len(), 900 / layers::APART + 1, "{kind:?}");
+        }
     }
 
     fn column(x: i32, head: i64) -> Column {

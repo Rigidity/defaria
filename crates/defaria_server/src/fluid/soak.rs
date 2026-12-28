@@ -474,7 +474,7 @@ impl CellView for Loaded<'_, '_, '_> {
         self.0.reaction(a, b)
     }
 
-    fn sinks(&self, a: BlockState, b: BlockState) -> bool {
+    fn sinks(&self, a: BlockState, b: BlockState) -> Option<u16> {
         self.0.sinks(a, b)
     }
 }

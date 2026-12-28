@@ -1,7 +1,7 @@
 # Fluids that don't react settle in layers by their `density` (#158). Three
 # pits a block deep, seen from the side through glass: oil poured on water
 # floats on it; water poured on oil sinks through it and spreads over the
-# floor; and a trickle of water gathers on oil until there's a block of it,
+# floor; and a trickle of water gathers on oil until there's enough of it,
 # then sinks. `fluids` on each pit's box shows none made or lost.
 # Run: cargo headless scenarios/fluids-float.txt --radius 4
 mods test-mods                                            # the engine's test content

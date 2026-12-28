@@ -135,9 +135,10 @@ pub trait CellView {
     /// one through the other, see [`CellView::sinks`]).
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<Reaction>;
 
-    /// Whether fluid `a` sinks through fluid `b`: it's denser, and they
-    /// don't react (see [`layers`]).
-    fn sinks(&self, a: BlockState, b: BlockState) -> bool;
+    /// If fluid `a` sinks through fluid `b` (it's denser, and they don't
+    /// react, see [`layers`]), how much of it weighs as much as a block of
+    /// that.
+    fn sinks(&self, a: BlockState, b: BlockState) -> Option<u16>;
 }
 
 /// A grid of cells that fluid flows through.
@@ -314,7 +315,8 @@ pub const PUSH_REACH: usize = 64;
 /// through full cells of `kind` (at most [`STACK_REACH`] up), as a stone
 /// dropped in a full glass pushes the water over the rim: a block placed
 /// deep in a pond raises its surface, which levelling then spreads over
-/// the pond. Then into the cell below. It's outside any step, the one
+/// the pond. (And through a lighter fluid lying on it, to sink back
+/// through that.) Then into the cell below. It's outside any step, the one
 /// place flow loses fluid: returns what had nowhere to go (a full, sealed
 /// shaft), which is lost, and the cells it went into. `placed` are the
 /// blocks placed into `kind` with this one, which it goes up through. A
@@ -359,7 +361,9 @@ pub fn push_aside(
         if !through(cells, at) {
             break;
         }
-        top = at;
+        if push_through_own(cells, kind, placed, at) {
+            top = at;
+        }
         if !through(cells, at + IVec3::Y) {
             // The stack's top, full, as a pond full to its brim is.
             push.sideways(cells, at);
@@ -376,11 +380,22 @@ pub fn push_aside(
 pub const STACK_REACH: usize = 64;
 
 /// Whether what's pushed up a stack of `kind` goes through the voxel at
-/// `at`: it's a whole voxel full of `kind`, or one of the blocks `placed`
-/// into `kind` with this one. Not a slab, even full of water: flow never
+/// `at`: it's part of the stack (see [`push_through_own`]), or a whole
+/// voxel's room of a fluid that `kind` sinks through, however much there is.
+fn push_through(
+    cells: &(impl CellView + ?Sized),
+    kind: BlockState,
+    placed: &HashSet<IVec3>,
+    at: IVec3,
+) -> bool {
+    push_through_own(cells, kind, placed, at) || layers::lighter(cells, kind, cells.cell(at))
+}
+
+/// Whether the voxel at `at` is a whole one full of `kind`, or one of the
+/// blocks `placed` into `kind` with this one. Not a slab, even full of water: flow never
 /// moves fluid up through one (a cell a block takes part of starts a
 /// stack), so a waterlogged slab roof holds what's under it.
-fn push_through(
+fn push_through_own(
     cells: &(impl CellView + ?Sized),
     kind: BlockState,
     placed: &HashSet<IVec3>,
@@ -604,8 +619,10 @@ fn spent_on(cells: &impl CellView, kind: BlockState, below: Option<Cell>) -> boo
 }
 
 /// Whether the fluid at `pos` would move if it stepped now, from rest: it
-/// has room below it, or touches a fluid it reacts with, or a link of its
-/// stack would flow. False where there's no fluid. This is flow's own
+/// has room below it, or touches a fluid it reacts with or would settle in
+/// layers with (see [`layers::would_settle`]), or runs off its own sinking
+/// ([`layers::run_off`]), or a link of its stack would flow. False where
+/// there's no fluid. This is flow's own
 /// rule, so waking only the fluid this says might move loses nothing.
 /// `plan` keeps the stacks worked out, for the next cells of `pos`'s
 /// fluid asked about while the world is as it is.
@@ -817,7 +834,7 @@ impl<C: CellView> CellView for Layer<'_, C> {
         self.world.reaction(a, b)
     }
 
-    fn sinks(&self, a: BlockState, b: BlockState) -> bool {
+    fn sinks(&self, a: BlockState, b: BlockState) -> Option<u16> {
         self.world.sinks(a, b)
     }
 }
@@ -852,8 +869,9 @@ fn apply(world: &impl CellView, changes: &mut Changes, transfer: Transfer) {
 /// How many cells a [`Simulation::tick`] visited, and how many are active.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TickReport {
-    /// Cells visited, with what working out stacks' links looked at
-    /// counted as more (see [`LOOKS_PER_VISIT`]).
+    /// Cells visited, with what working out stacks' links and settling in
+    /// layers ([`layers::settle`]) looked at counted as more (see
+    /// [`LOOKS_PER_VISIT`]).
     pub stepped: usize,
     pub active: usize,
     /// Fluid used up by reactions, in thousandths of a block.
@@ -1262,7 +1280,7 @@ fn note_touching(
     let met = (meetings.iter()).filter(|(pos, other)| {
         pos.y == other.y
             || matches!((layers::kind_at(cells, *pos), layers::kind_at(cells, *other)),
-                (Some(a), Some(b)) if cells.sinks(a, b))
+                (Some(a), Some(b)) if cells.sinks(a, b).is_some())
     });
     for &(pos, other) in met.chain(&levelled.touching) {
         if let (Some(a), Some(b)) = (layers::kind_at(cells, pos), layers::kind_at(cells, other))
@@ -1654,6 +1672,10 @@ pub mod tests {
         }
     }
 
+    /// How much of a denser fluid weighs as much as a block of a lighter
+    /// one in a [`Grid`], as of the game's water and oil.
+    pub const LIFTS: u16 = 850;
+
     /// Cells in a map: anything not in it is closed, and anything in
     /// `unloaded` isn't loaded.
     #[derive(Default, Clone)]
@@ -1684,8 +1706,8 @@ pub mod tests {
                 .map(|&(_, _, reaction)| reaction)
         }
 
-        fn sinks(&self, a: BlockState, b: BlockState) -> bool {
-            self.sinks.contains(&(a, b))
+        fn sinks(&self, a: BlockState, b: BlockState) -> Option<u16> {
+            self.sinks.contains(&(a, b)).then_some(LIFTS)
         }
     }
 

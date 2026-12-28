@@ -792,9 +792,10 @@ blocks (1 is a full block):
   1000, oil 850). Where two fluids that both have one meet, the denser
   sinks through the other a voxel at a time, at the slower one's `rate`,
   and spreads out under it, and the lighter one floats. A voxel holds one
-  fluid, so less than a block of the denser one waits on top, in one
-  place, until there's enough to sink. In what room a slab leaves, fluids
-  don't trade places. Only which is more counts, not by how much. Left
+  fluid, and it takes as much of the denser one as weighs as much as a
+  block of the other to push that away (850 thousandths of a block of
+  water, on oil). Less than that waits on top, in one place, until there's
+  enough. In what room a slab leaves, fluids don't trade places. Left
   out, it stops at every other fluid, as at a wall; fluids that react do
   that instead. It has nothing to do with the block's `weight`, which is
   what carrying it costs.
