@@ -1,5 +1,6 @@
 // Glowing Meadow. Keep space between small pools of coloured light.
 {
+  name: "Glowing Meadow",
   climate: { humidity: [-0.4, -0.4], slope: [0.78, 0.78] },
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "bluish_grass" } },

@@ -324,7 +324,7 @@ player and on any server.
 
 ```json5
 {
-  format: 16,         // this file's format
+  format: 19,         // this file's format
   name: "Player",     // what they were called, for people reading this
   // The planet they're on, by id: they join there, and `position` is on
   // it.
@@ -462,6 +462,8 @@ counts `wear` in thousandths of a use, where earlier files counted whole ones
 (blocks mined): a worn tool in one reads as nearly new. Format
 15 added `hotbar_copies`, and format 16 an item's `packed`; an earlier
 file's items hold nothing.
+
+Format 19 combines portable inventories and discoveries. It reads 1–17, rejecting reserved format 18. Format 17 adds `visits`, recording discovered planet ids, planet and biome id pairs, and the last settled planet.
 
 ## `storage.json5`
 

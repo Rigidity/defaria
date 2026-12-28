@@ -183,6 +183,16 @@ pub struct Bind {
     pub saw: Option<ItemState>,
 }
 
+/// Current biome on the local player. The id identifies the actual file
+/// selected by this world's generator, independently of discovery history.
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[reflect(Component)]
+pub struct Region {
+    pub planet: String,
+    pub id: String,
+    pub name: String,
+}
+
 /// What a server sends a client.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ServerMessage {
@@ -364,6 +374,10 @@ pub enum ServerMessage {
     Crafting(Vec<CraftView>),
     /// The player's stats (`stats`): as it joins, and when they change.
     Stats(Stats),
+    /// Current coordinate label. An arrival may follow once the player settles.
+    Biome(Option<Region>),
+    /// One private title, combining simultaneous discoveries.
+    Arrival { title: String, first: bool },
     /// The player's quests (`quest`): as it joins, and when they change.
     Quests(crate::quest::QuestLog),
     /// The clues the player has found (`clue`): as it joins, and when

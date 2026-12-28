@@ -4,6 +4,7 @@
 //! `defaria_core`.
 
 pub mod ambience;
+pub mod arrival;
 pub mod block_texture;
 pub mod chat;
 pub mod connecting;

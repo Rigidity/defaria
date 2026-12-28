@@ -5146,3 +5146,17 @@ are in use; your own reloaded content waits until you leave.
   can't (`NaN`, `Infinity`).
 - Drops can't ask for a tool yet (#299), and they go into the inventory
   rather than falling as items (#301).
+
+### Location readouts and arrivals
+
+A biome's optional `name` works like a planet's, using the id in title case
+when omitted. The coordinates show the current column's biome. The sound
+event `discovery` plays once for a player's first settled visit to a planet
+or to a biome on that planet. The two can share one notice. A return is
+silent. Brief crossings near the border don't count.
+
+The world's saved generator selects the same biome list for both terrain
+and discoveries. Visits use the biome id unless the definition gives a
+`discovery_id`, a stable key in the mod's namespace. It need not refer to
+a file. For example, a biome moved to `v6/meadow` keeps its old visits
+with `discovery_id: "meadow"`.

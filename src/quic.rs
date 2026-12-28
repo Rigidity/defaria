@@ -99,7 +99,12 @@ pub use defaria_core::server_list::DEFAULT_PORT;
 
 /// The protocol's version: a client and server of different ones refuse
 /// each other.
-pub const PROTOCOL: u32 = 45;
+pub const PROTOCOL: u32 = 60;
+
+fn protocol_refusal(protocol: u32) -> Option<String> {
+    (protocol != PROTOCOL)
+        .then(|| format!("this server speaks protocol {PROTOCOL}, the game {protocol}"))
+}
 
 /// What the two ask for in the handshake: the game, and its [`PROTOCOL`].
 fn alpn() -> Vec<Vec<u8>> {
@@ -774,13 +779,7 @@ async fn serve(
             name: theirs_called,
         }) => {
             name = clean_name(&theirs_called);
-            if protocol != PROTOCOL {
-                Some(format!(
-                    "this server speaks protocol {PROTOCOL}, the game {protocol}"
-                ))
-            } else {
-                None
-            }
+            protocol_refusal(protocol)
         }
         _ => Some("that's not a hello".to_string()),
     };
@@ -1535,6 +1534,14 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn biome_identity_requires_a_new_handshake() {
+        assert_eq!(alpn(), vec![format!("defaria/{PROTOCOL}").into_bytes()]);
+        assert!(!alpn().contains(&b"defaria/54".to_vec()));
+        assert!(protocol_refusal(54).is_some());
+        assert_eq!(protocol_refusal(PROTOCOL), None);
+    }
 
     fn local() -> SocketAddr {
         "127.0.0.1:0".parse().unwrap()

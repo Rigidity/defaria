@@ -161,6 +161,8 @@ pub struct Space {
 /// that lists it fills in what it leaves out ([`PlanetBiome`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Biome {
+    pub discovery_id: Option<String>,
+    pub name: Option<String>,
     /// Its range in each of the climate noises it names, by name.
     pub climate: Vec<(String, f32, f32)>,
     pub top: Option<BlockState>,
@@ -215,6 +217,8 @@ pub struct Biomes {
 /// One of a planet's biomes, all filled in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanetBiome {
+    pub discovery_id: String,
+    pub name: String,
     pub id: String,
     /// Where it is: (climate, low, high), with climate counted as in
     /// [`Biomes::climate`].
@@ -982,6 +986,12 @@ pub fn bake_biome(def: &BiomeDef, namespace: &str, content: &Content) -> Result<
     };
     let features = bake_features(&def.features, namespace, content)?;
     Ok(Biome {
+        discovery_id: def
+            .discovery_id
+            .as_deref()
+            .map(|key| qualify(key, namespace))
+            .transpose()?,
+        name: def.name.clone(),
         features,
         climate,
         top: state("ground.top", &def.ground.top)?,
@@ -1083,6 +1093,8 @@ fn planet_biomes(
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             Ok(PlanetBiome {
+                discovery_id: biome.discovery_id.clone().unwrap_or_else(|| id.clone()),
+                name: biome.name.clone().unwrap_or_else(|| title_case(&id)),
                 id,
                 ranges,
                 ground: Ground {
@@ -2780,6 +2792,8 @@ mod tests {
         let [grassland, desert, highlands, _] = &biomes.list[..] else {
             unreachable!()
         };
+        assert_eq!(grassland.discovery_id, grassland.id);
+        assert_eq!(desert.discovery_id, "fixture:dunes");
         assert_eq!(grassland.ground, planet.ground);
         assert_eq!(grassland.land, BiomeLand::PLANET);
         let sand = block_with("soil", &[("soil", "fixture:sand")]);

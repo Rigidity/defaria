@@ -30,6 +30,7 @@ pub mod inventory;
 pub mod leaf_decay;
 pub mod light;
 pub mod loader_block;
+pub mod location;
 pub mod machine;
 pub mod mining;
 pub mod network;

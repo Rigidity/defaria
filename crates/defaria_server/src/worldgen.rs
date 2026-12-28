@@ -431,6 +431,11 @@ impl Terrain {
         }
     }
 
+    /// Same sample as the ground and regional features, including negative columns.
+    pub fn region(&self, at: IVec2) -> u8 {
+        self.column_at(at.x, at.y).biome
+    }
+
     /// The column at `(x, z)`, from its chunk column's ground.
     fn column_at(&self, x: i32, z: i32) -> Column {
         let size = CHUNK_SIZE as i32;

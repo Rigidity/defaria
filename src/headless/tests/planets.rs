@@ -1062,3 +1062,45 @@ fn held_buttons_are_held_on_the_next_planet() {
     run_more(&mut app, "release MouseLeft\nrelease MouseRight\nwait 3");
     assert_eq!(held(&mut app), (false, false), "let go");
 }
+
+#[test]
+fn discovery_is_once_across_planets_and_rejoining() {
+    let folder = temp_folder("arrival-discovery");
+    let mut app = game(&folder);
+    let discoveries = |app: &mut App| {
+        run_more(app, "wait 150");
+        app.world()
+            .resource::<defaria_client::sound::SoundLog>()
+            .count("fixture:discovery")
+    };
+    assert_eq!(discoveries(&mut app), 1);
+    go(&mut app, "fixture:varied");
+    assert_eq!(discoveries(&mut app), 2);
+    let region = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query::<&defaria_client::arrival::Region>()
+            .single(world)
+            .ok()
+            .cloned()
+    };
+    let before = region(&mut app).unwrap();
+    assert_eq!(before.planet, "fixture:varied");
+    assert!(before.id.starts_with("fixture:"));
+    assert!(!before.name.is_empty());
+
+    // Leaving synchronously saves every planet before we open the world again.
+    use defaria_client::session::GameState;
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Menu);
+    app.update();
+    drop(app);
+    let mut app = game(&folder);
+    assert_eq!(planet_of_player(&app), "fixture:varied");
+    assert_eq!(discoveries(&mut app), 0);
+    assert_eq!(region(&mut app), Some(before));
+    go(&mut app, HOME);
+    assert_eq!(discoveries(&mut app), 0);
+    assert_eq!(region(&mut app), None, "home has no biome list");
+}

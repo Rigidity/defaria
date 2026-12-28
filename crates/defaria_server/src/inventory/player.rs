@@ -182,6 +182,7 @@ fn equip_new_player(
             mode.0,
             PlaceOnGround,
             PlayerScriptData::default(),
+            crate::location::Visits::default(),
         ));
         return;
     };
@@ -201,6 +202,7 @@ fn equip_new_player(
         saved.quests.clone(),
         saved.recipes.clone(),
         saved.clues.clone(),
+        saved.visits.clone(),
     ));
     // A respawn point counts only on its own planet.
     let respawn = match saved.respawn {
@@ -401,6 +403,7 @@ pub fn save(
         respawn: None,
         respawn_planet: None,
         recipes: default(),
+        visits: default(),
         clues: default(),
     }
 }
@@ -421,7 +424,7 @@ pub(crate) type Saved<'a> = (
     Option<&'a QuestLog>,
     (Option<&'a RespawnPoint>, Option<&'a RespawnElsewhere>),
     Option<&'a RecipeKnowledge>,
-    Option<&'a ClueLog>,
+    (Option<&'a ClueLog>, Option<&'a crate::location::Visits>),
 );
 
 /// A player's file, as they are now.
@@ -441,7 +444,7 @@ pub(crate) fn saved_player(
         quests,
         (respawn, elsewhere),
         recipes,
-        clues,
+        (clues, visits),
     ): Saved,
     content: &Content,
 ) -> PlayerFile {
@@ -478,6 +481,7 @@ pub(crate) fn saved_player(
         respawn,
         respawn_planet,
         recipes: recipes.cloned().unwrap_or_default(),
+        visits: visits.cloned().unwrap_or_default(),
         clues: clues.cloned().unwrap_or_default(),
         ..save(&inventory, hotbar, *active, *mode, content)
     }
@@ -1232,6 +1236,7 @@ mod tests {
             respawn: None,
             respawn_planet: None,
             recipes: default(),
+            visits: default(),
             clues: default(),
             hotbar_copies: default(),
         };
