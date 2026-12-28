@@ -57,6 +57,13 @@ const COLUMN: i32 = 64;
 /// those that would, up to this many.
 const MOST_MOVES: usize = 16;
 
+/// Whether `below` holds a whole block's room of a fluid `kind` sinks
+/// through.
+pub fn lighter(cells: &impl CellView, kind: BlockState, below: Option<Cell>) -> bool {
+    matches!(below, Some(Cell::Fluid(other, _, FULL_FLUID))
+        if other != kind && cells.sinks(kind, other))
+}
+
 /// Whether `kind` in a cell like `here`, over `below`, is afloat: over a
 /// lighter fluid it sinks through. Both cells must have a whole block's
 /// room: on a lighter fluid in a slab's room, it rests as on the slab.
@@ -66,8 +73,7 @@ pub fn afloat(
     here: Option<Cell>,
     below: Option<Cell>,
 ) -> bool {
-    matches!(below, Some(Cell::Fluid(other, _, FULL_FLUID))
-        if other != kind && room_of(here) == FULL_FLUID && cells.sinks(kind, other))
+    room_of(here) == FULL_FLUID && lighter(cells, kind, below)
 }
 
 /// `a` and `b`, the denser first, if they settle in layers.

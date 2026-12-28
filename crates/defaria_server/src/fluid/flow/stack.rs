@@ -16,7 +16,11 @@ use bevy::prelude::*;
 
 use defaria_core::content::{BlockState, FULL_FLUID, Fluid};
 
-use super::{Cell, CellView, SIDES, layers::afloat, level, room, spent_on};
+use super::{
+    Cell, CellView, SIDES,
+    layers::{afloat, lighter},
+    level, room, spent_on,
+};
 
 const UNIT: i64 = FULL_FLUID as i64;
 
@@ -448,8 +452,7 @@ impl Plan {
         let falls = || {
             let below = cells.cell(bottom - IVec3::Y);
             room(kind, below).is_some()
-                || matches!(below, Some(Cell::Fluid(k, ..)) if k != kind)
-                    && afloat(cells, kind, cells.cell(bottom), below)
+                || lighter(cells, kind, below) && !partial(cells.cell(bottom))
         };
         Side {
             bottom,
