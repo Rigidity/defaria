@@ -28,8 +28,8 @@ use crate::{
     session::GameState,
     ui::format::format_weight,
     ui::{
-        Faded, ItemIcon, Prominent, UiTheme, button, button_node, screen::CloseScreens,
-        scroll_panel, set_prominent,
+        Faded, ItemIcon, Prominent, Tooltip, UiButton, UiTheme, button, button_node,
+        screen::CloseScreens, scroll_panel, set_prominent,
     },
 };
 use defaria_core::{
@@ -50,6 +50,7 @@ impl Plugin for RecipeDetailsPlugin {
             .register_type::<RecipeDetails>()
             .register_type::<MakeButton>()
             .register_type::<WayButton>()
+            .register_type::<VariantButton>()
             .add_observer(make)
             .add_observer(pick_way)
             .add_systems(OnEnter(GameState::Playing), forget_pick)
@@ -78,7 +79,31 @@ const ROW_ICON: f32 = 24.0;
 
 /// The hand recipe the player picked, by its id.
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
-pub struct PickedRecipe(pub Option<String>);
+pub struct PickedRecipe {
+    pub current: Option<String>,
+    /// Last chosen state and way for each item in this world.
+    by_item: BTreeMap<u32, String>,
+}
+
+impl PickedRecipe {
+    pub(super) fn pick(&mut self, content: &Content, id: &str) {
+        self.current = Some(id.to_owned());
+        if let Some(item) = content
+            .recipe(id)
+            .and_then(Recipe::makes)
+            .and_then(|state| content.item_of(state))
+        {
+            self.by_item.insert(item.first_state, id.to_owned());
+        }
+    }
+
+    pub(super) fn for_item(&self, first_state: u32) -> Option<&str> {
+        self.by_item
+            .get(&first_state)
+            .or(self.current.as_ref())
+            .map(String::as_str)
+    }
+}
 
 /// The copy the details last showed a repair of while it was worn, by its
 /// number (`ItemData::copy`), and the repair's id. Once it's mended they
@@ -106,6 +131,9 @@ impl LastWorn {
             .or_else(|| crafting::shown_item(content, inventory, recipe))
     }
 }
+
+#[derive(Component)]
+struct DetailsScroll;
 
 /// The details' node.
 #[derive(Component, Reflect, Debug, Clone, Copy)]
@@ -270,6 +298,166 @@ pub fn needs(
     needs
 }
 
+/// A value always leads to a real, known hand recipe, even if the
+/// combinations of an item's properties don't form a complete grid.
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq)]
+#[reflect(Component)]
+pub struct VariantButton(pub String);
+
+#[derive(Debug, Clone, PartialEq)]
+struct Choice {
+    recipe: String,
+    name: String,
+    swatch: Option<Color>,
+    selected: bool,
+    craftable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct VariantRow {
+    label: String,
+    choices: Vec<Choice>,
+}
+
+fn variants(
+    content: &Content,
+    have: &BTreeMap<ItemState, u32>,
+    picked: &Recipe,
+    known: Known,
+) -> Vec<VariantRow> {
+    let Some(current) = picked.makes().and_then(|s| content.item_state(s)) else {
+        return Vec::new();
+    };
+    let item = &content.items[current.item];
+    if item.state_count == 1 {
+        return Vec::new();
+    }
+    let states: Vec<_> = content
+        .hand_recipes()
+        .filter(|r| known.allows(&r.id))
+        .filter_map(|recipe| {
+            let info = content.item_state(recipe.makes()?)?;
+            if info.item != current.item {
+                return None;
+            }
+            let can =
+                crafting::craftable_known(content, have, recipe, known) != crafting::Craftable::No;
+            Some((recipe, &info.values, can))
+        })
+        .collect();
+    let mut rows = Vec::new();
+    for (i, property) in item.properties.iter().enumerate() {
+        let mut choices = Vec::new();
+        for value in &property.values {
+            // Keep all other values if possible. For sparse recipes favour
+            // keeping the earlier rows, so every state can be reached by
+            // setting the rows from top to bottom. Break ties by availability.
+            let target = states
+                .iter()
+                .filter(|(_, values, _)| values[i].1 == *value)
+                .min_by_key(|(_, values, can)| {
+                    let same = values.iter().zip(&current.values);
+                    let prefix = same.clone().take_while(|(a, b)| a == b).count();
+                    let changes = same.filter(|(a, b)| a != b).count();
+                    (std::cmp::Reverse(prefix), changes, !can)
+                });
+            let Some(&(recipe, _, craftable)) = target else {
+                continue;
+            };
+            let swatch = content
+                .materials
+                .get(value)
+                .filter(|_| property.materials)
+                .map(|m| Color::from(m.palette.color(m.palette.0.len() / 2)));
+            choices.push(Choice {
+                recipe: if current.values[i].1 == *value {
+                    picked
+                } else {
+                    recipe
+                }
+                .id
+                .clone(),
+                name: property
+                    .display_value(value, content)
+                    .unwrap_or_else(|| "None".to_owned()),
+                swatch,
+                selected: current.values[i].1 == *value,
+                craftable,
+            });
+        }
+        if choices.len() > 1 {
+            rows.push(VariantRow {
+                label: property.display_name(),
+                choices,
+            });
+        }
+    }
+    rows
+}
+
+fn variant_row(panel: &mut ChildSpawnerCommands, theme: &UiTheme, row: &VariantRow) {
+    panel
+        .spawn(Node {
+            column_gap: px(3),
+            row_gap: px(3),
+            flex_shrink: 0.0,
+            flex_wrap: FlexWrap::Wrap,
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|line| {
+            line.spawn(dim_label(theme, row.label.clone()));
+            for choice in &row.choices {
+                let mut option = line.spawn((
+                    VariantButton(choice.recipe.clone()),
+                    Tooltip(choice.name.clone()),
+                    UiButton,
+                    BackgroundColor(theme.button),
+                    BorderColor::all(theme.button_edge),
+                    Node {
+                        min_width: px(ROW_ICON),
+                        min_height: px(ROW_ICON),
+                        padding: UiRect::horizontal(px(if choice.swatch.is_some() {
+                            0
+                        } else {
+                            5
+                        })),
+                        ..button_node(theme)
+                    },
+                ));
+                if choice.selected {
+                    option.insert(Prominent);
+                }
+                if !choice.craftable {
+                    option.insert(Faded);
+                }
+                if let Some(color) = choice.swatch {
+                    option.with_child((
+                        Node {
+                            width: px(16),
+                            height: px(16),
+                            border_radius: BorderRadius::MAX,
+                            ..default()
+                        },
+                        BackgroundColor(if choice.craftable {
+                            color
+                        } else {
+                            color.with_alpha(0.4)
+                        }),
+                        Pickable::IGNORE,
+                    ));
+                } else {
+                    option.with_child((
+                        Text::new(&choice.name),
+                        theme.text_font(),
+                        TextColor(theme.text),
+                        Pickable::IGNORE,
+                    ));
+                }
+            }
+        });
+}
+
 /// What the details say of a recipe.
 #[derive(Debug, Clone, PartialEq)]
 struct Details {
@@ -278,6 +466,7 @@ struct Details {
     about: Option<String>,
     time: String,
     weight: Option<String>,
+    variants: Vec<VariantRow>,
     needs: Vec<Needed>,
     most: u32,
     unique: bool,
@@ -303,6 +492,7 @@ impl Details {
             about: icon.and_then(|item| content.item_about(item)),
             time: seconds(recipe.ticks),
             weight: weight_text(content, recipe, icon),
+            variants: variants(content, &have, recipe, known),
             needs: needs(content, &have, recipe, most > 0),
             most,
             unique: unique_output(content, recipe),
@@ -371,30 +561,34 @@ pub fn recipe_details(panel: &mut ChildSpawnerCommands, theme: &UiTheme) {
             },
         ))
         .with_children(|details| {
-            details.spawn((
-                DetailsBody::default(),
-                Node {
-                    flex_grow: 1.0,
-                    flex_basis: px(0),
-                    min_height: px(0),
-                    ..column()
-                },
-            ));
-            details.spawn((
-                WayRow::default(),
-                Node {
-                    display: Display::None,
-                    column_gap: px(8),
-                    // More than fit go on another line, which what it takes
-                    // scrolls to leave room for.
-                    flex_wrap: FlexWrap::Wrap,
-                    row_gap: px(4),
-                    align_items: AlignItems::Center,
-                    flex_shrink: 0.0,
-                    margin: beside_scrollbar(theme),
-                    ..default()
-                },
-            ));
+            // Keep Make in reach even for many properties or recipe ways.
+            let list = Node {
+                flex_grow: 1.0,
+                min_width: px(0),
+                height: percent(100),
+                ..column()
+            };
+            scroll_panel(details, theme, list, ROW_ICON, DetailsScroll, |list| {
+                list.spawn((
+                    DetailsBody::default(),
+                    Node {
+                        flex_shrink: 0.0,
+                        ..column()
+                    },
+                ));
+                list.spawn((
+                    WayRow::default(),
+                    Node {
+                        display: Display::None,
+                        column_gap: px(8),
+                        flex_wrap: FlexWrap::Wrap,
+                        row_gap: px(4),
+                        align_items: AlignItems::Center,
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                ));
+            });
             details
                 .spawn((
                     MakeRow,
@@ -440,7 +634,6 @@ fn body(panel: &mut ChildSpawnerCommands, theme: &UiTheme, details: &Details) {
         .spawn(Node {
             column_gap: px(12),
             align_items: AlignItems::Center,
-            padding: beside_scrollbar(theme),
             flex_shrink: 0.0,
             ..default()
         })
@@ -482,17 +675,20 @@ fn body(panel: &mut ChildSpawnerCommands, theme: &UiTheme, details: &Details) {
                 }
             });
         });
-    let list = Node {
-        flex_direction: FlexDirection::Column,
-        flex_grow: 1.0,
-        height: percent(100),
-        ..default()
-    };
-    scroll_panel(panel, theme, list, ROW_ICON, (), |list| {
-        for needed in &details.needs {
-            list.spawn(needed_row(theme, needed));
-        }
-    });
+    for row in &details.variants {
+        variant_row(panel, theme, row);
+    }
+    panel
+        .spawn(Node {
+            flex_direction: FlexDirection::Column,
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|list| {
+            for needed in &details.needs {
+                list.spawn(needed_row(theme, needed));
+            }
+        });
 }
 
 fn needed_row(theme: &UiTheme, needed: &Needed) -> impl Bundle {
@@ -553,6 +749,7 @@ fn show_details(
     mut last_worn: ResMut<LastWorn>,
     player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
     mut bodies: Query<(Entity, &mut DetailsBody)>,
+    mut scroll: Query<&mut ScrollPosition, With<DetailsScroll>>,
     mut rows: Query<&mut Visibility, With<MakeRow>>,
     buttons: Query<(Entity, &MakeButton, &Children, Has<InteractionDisabled>)>,
     mut can_make: Query<&mut Text, With<CanMake>>,
@@ -567,7 +764,7 @@ fn show_details(
     if bodies.is_empty() || !(new || changed) {
         return;
     }
-    let details = (picked.0.as_ref())
+    let details = (picked.current.as_ref())
         .filter(|id| known.known().allows(id))
         .and_then(|id| content.recipe(id))
         .map(|recipe| {
@@ -577,6 +774,20 @@ fn show_details(
     for (entity, mut shown) in &mut bodies {
         if shown.0.as_ref() == Some(&details) {
             continue;
+        }
+        // A different item starts at its heading. Changing a property
+        // within it keeps that row under the pointer.
+        let kind = |d: &Details| {
+            d.icon
+                .and_then(|state| content.item_state(state))
+                .map(|info| info.item)
+        };
+        if shown.0.as_ref().and_then(Option::as_ref).and_then(kind)
+            != details.as_ref().and_then(kind)
+        {
+            for mut position in &mut scroll {
+                *position = default();
+            }
         }
         shown.0 = Some(details.clone());
         commands
@@ -697,11 +908,11 @@ fn show_ways(
         if !(changed || row.is_added()) {
             continue;
         }
-        let recipe = (picked.0.as_ref())
+        let recipe = (picked.current.as_ref())
             .filter(|id| known.known().allows(id))
             .and_then(|id| content.recipe(id));
         let ways = recipe.map_or_else(Vec::new, |recipe| {
-            hand_ways(&content, &inventory, recipe, known.known())
+            hand_ways(&content, recipe, known.known())
         });
         let wanted: Vec<(String, String)> = if ways.len() > 1 {
             let names = way_names(&content, &ways);
@@ -760,14 +971,24 @@ fn mark_way(
     buttons: Query<(Entity, &WayButton, Has<Prominent>)>,
 ) {
     for (button, WayButton(id), prominent) in &buttons {
-        let on = picked.0.as_ref() == Some(id);
+        let on = picked.current.as_ref() == Some(id);
         set_prominent(&mut commands, button, on, prominent);
     }
 }
 
-fn pick_way(pressed: On<Activate>, buttons: Query<&WayButton>, mut picked: ResMut<PickedRecipe>) {
-    if let Ok(WayButton(id)) = buttons.get(pressed.entity) {
-        picked.set_if_neq(PickedRecipe(Some(id.clone())));
+fn pick_way(
+    pressed: On<Activate>,
+    buttons: Query<&WayButton>,
+    variants: Query<&VariantButton>,
+    content: Res<Content>,
+    mut picked: ResMut<PickedRecipe>,
+) {
+    let id = buttons
+        .get(pressed.entity)
+        .map(|way| &way.0)
+        .or_else(|_| variants.get(pressed.entity).map(|variant| &variant.0));
+    if let Ok(id) = id {
+        picked.pick(&content, id);
     }
 }
 
@@ -782,7 +1003,7 @@ fn make(
     let Ok(button) = buttons.get(pressed.entity) else {
         return;
     };
-    let Some(recipe) = picked.0.as_ref().and_then(|id| content.recipe(id)) else {
+    let Some(recipe) = picked.current.as_ref().and_then(|id| content.recipe(id)) else {
         return;
     };
     to_server.write(ToServer(ClientMessage::Craft {
@@ -815,6 +1036,77 @@ mod tests {
         let recipe = content.recipe(PICKAXE).unwrap();
         let icon = crafting::shown_item(content, inventory, recipe);
         Details::of(content, inventory, recipe, icon, Known::All)
+    }
+
+    #[test]
+    fn sparse_mod_choices_use_known_combinations_and_property_labels() {
+        let content = defaria_core::testing::test_content(&[
+            (
+                "items/part.json5",
+                r#"{ name: "Part", texture: "fixture:machine_side",
+               properties: { cut: {name:"Profile", values:["flat","round","square"]},
+                             size:["small","large"], finish:["matte","gloss"] } }"#,
+            ),
+            (
+                "recipes/a.json5",
+                r#"{tags:"hand",inputs:[{item:"fixture:glass"}],
+               outputs:[{item:"part"}], time:1}"#,
+            ),
+            (
+                "recipes/b.json5",
+                r#"{tags:"hand",inputs:[{item:"fixture:glass"}],
+               outputs:[{item:"part",properties:{cut:"round",size:"large"}}], time:1}"#,
+            ),
+            (
+                "recipes/c.json5",
+                r#"{tags:"hand",inputs:[{item:"fixture:glass"}],
+               outputs:[{item:"part",properties:{cut:"square"}}], time:1}"#,
+            ),
+        ]);
+        let ids = ["test:a".to_owned(), "test:b".to_owned()].into();
+        let rows = variants(
+            &content,
+            &default(),
+            content.recipe("test:a").unwrap(),
+            Known::Only(&ids),
+        );
+        assert_eq!(rows.len(), 2, "constant finish omitted");
+        assert_eq!(rows[0].label, "Profile");
+        assert_eq!(rows[1].label, "Size");
+        for row in rows {
+            assert_eq!(row.choices.len(), 2, "unknown combinations omitted");
+            assert!(row.choices[0].selected);
+            let choice = &row.choices[1];
+            assert_eq!(choice.recipe, "test:b", "moves both values together");
+            assert!(!choice.craftable);
+            assert!(choice.swatch.is_none());
+        }
+    }
+
+    #[test]
+    fn choosing_one_material_keeps_the_other_and_fades_what_is_missing() {
+        let content = fixture();
+        let have = craftable_items(&carrying(3, 7));
+        let rows = variants(content, &have, content.recipe(PICKAXE).unwrap(), Known::All);
+        assert_eq!(rows.len(), 2);
+        for row in &rows {
+            assert!(row.choices.iter().all(|choice| choice.swatch.is_some()));
+            assert!(
+                row.choices
+                    .iter()
+                    .any(|choice| choice.selected && choice.craftable)
+            );
+        }
+        let granite = rows
+            .iter()
+            .flat_map(|row| &row.choices)
+            .find(|c| c.name == "Granite")
+            .unwrap();
+        assert!(!granite.craftable);
+        assert_eq!(
+            granite.recipe,
+            "fixture:rock_pickaxe[rock=fixture:granite,wood=fixture:oak]"
+        );
     }
 
     /// Each thing a recipe takes says whether there's enough, whether the
@@ -871,7 +1163,10 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(content.clone())
-            .insert_resource(PickedRecipe(Some(id.into())))
+            .insert_resource(PickedRecipe {
+                current: Some(id.into()),
+                ..default()
+            })
             .init_resource::<UiTheme>()
             .init_resource::<KnownByServer>()
             .init_resource::<LastWorn>()
@@ -1076,7 +1371,7 @@ mod tests {
         };
         assert_eq!(row(&mut app), Visibility::Hidden);
 
-        app.world_mut().resource_mut::<PickedRecipe>().0 = Some(PICKAXE.into());
+        app.world_mut().resource_mut::<PickedRecipe>().current = Some(PICKAXE.into());
         app.update();
         assert_eq!(row(&mut app), Visibility::Inherited);
         let world = app.world_mut();
@@ -1115,7 +1410,7 @@ mod tests {
         };
         assert_eq!(open(&mut app), 1);
 
-        app.world_mut().resource_mut::<PickedRecipe>().0 = Some(PICKAXE.into());
+        app.world_mut().resource_mut::<PickedRecipe>().current = Some(PICKAXE.into());
         let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
         keys.press(KeyCode::Escape);
         app.update();

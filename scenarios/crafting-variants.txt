@@ -1,0 +1,47 @@
+# A stocked survival pack. Look for one entry per item, even when we have
+# several colours, woods and metals to choose from.
+# Run: cargo headless scenarios/crafting-variants.txt --radius 4
+camera 30.5 47.62 33.5 -90 -12
+settle
+give ribbon_grass 20
+give cinderbloom[color=colors/red] 3
+give duskbell 3
+give foldleaf 3
+give soil[soil=sand] 10
+give glass 10
+give log[wood=sailwood] 5
+give log[wood=hushwood] 5
+give stone 12
+give ingot[metal=brindle] 8
+give ingot[metal=luma] 8
+wait 5
+hold MouseLeft 1
+wait 1
+hold KeyC 1
+wait 4
+hold KeyE 1
+wait 10
+screenshot target/scenarios/crafting-variants/stocked.png
+wait 1
+cursor 735 142
+wait 2
+hold MouseLeft 1
+wait 2
+type red wool
+wait 6
+cursor 655 192
+wait 2
+hold MouseLeft 1
+wait 4
+cursor 600 350
+wait 3
+screenshot target/scenarios/crafting-variants/red-wool.png
+wait 1
+cursor 671 528
+wait 2
+hold MouseLeft 1
+wait 6
+inspect RecipeCounts
+inspect Inventory
+screenshot target/scenarios/crafting-variants/queued.png
+wait 1

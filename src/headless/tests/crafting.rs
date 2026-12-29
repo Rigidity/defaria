@@ -6,7 +6,7 @@
 use bevy::{prelude::*, ui::UiGlobalTransform};
 use defaria_client::inventory_screen::{
     crafting::{CraftQueue, QueueSlot, RecipeEntry, RecipeGrid, ShowButton, ShowRecipes},
-    recipe_details::{MakeButton, PickedRecipe, RecipeDetails, WayButton},
+    recipe_details::{MakeButton, PickedRecipe, RecipeDetails, VariantButton, WayButton},
 };
 use defaria_client::ui::{
     Faded, Prominent, UiTheme,
@@ -104,7 +104,7 @@ fn picking_a_recipe_and_its_button_craft_it() {
     let at = recipe_at(&mut app, PICKAXE);
     run_more(&mut app, &click("MouseLeft", at));
     run_more(&mut app, "wait 3");
-    let picked = app.world().resource::<PickedRecipe>().0.clone();
+    let picked = app.world().resource::<PickedRecipe>().current.clone();
     assert_eq!(picked.as_deref(), Some(PICKAXE));
     assert_eq!(inventory(&mut app), before, "only picked");
     let at = button_at(&mut app, MakeButton::One);
@@ -128,6 +128,49 @@ fn picking_a_recipe_and_its_button_craft_it() {
         .unwrap();
     assert_eq!(bar.0[..2], [Some(pickaxe), Some(sticks)]);
     assert!(app.world().resource::<CraftQueue>().0.is_empty());
+}
+
+/// A dim handle can be inspected. Supplying the missing material enables
+/// Make for exactly that combination, including after reopening the pack.
+#[test]
+fn selecting_another_handle_makes_that_pickaxe() {
+    let mut app = crafting();
+    let at = recipe_at(&mut app, PICKAXE);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    let other = "fixture:rock_pickaxe[rock=fixture:stone,wood=fixture:spruce]";
+    let button = VariantButton(other.into());
+    let mut variants = app.world_mut().query::<(&VariantButton, Has<Faded>)>();
+    assert!(
+        variants
+            .iter(app.world())
+            .any(|(b, faded)| b == &button && faded)
+    );
+    let at = button_at(&mut app, button);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    assert_eq!(
+        app.world().resource::<PickedRecipe>().current.as_deref(),
+        Some(other)
+    );
+    let mut buttons = app
+        .world_mut()
+        .query::<(&MakeButton, Has<bevy::ui::InteractionDisabled>)>();
+    assert!(buttons.iter(app.world()).all(|(_, disabled)| disabled));
+    run_more(
+        &mut app,
+        "hold KeyE 1\nwait 3\ngive stick[wood=fixture:spruce] 2\nwait 3\nhold KeyE 1\nwait 4",
+    );
+    recipe_at(&mut app, other);
+    let at = button_at(&mut app, MakeButton::One);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 80");
+    let result = item(
+        &app,
+        "fixture:pickaxe",
+        &[("head", "fixture:stone"), ("handle", "fixture:spruce")],
+    );
+    assert_eq!(inventory(&mut app).count(result), 1);
 }
 
 /// Clicking the picked recipe again makes one, and a button over the grid
@@ -359,7 +402,7 @@ fn a_button_picks_another_way_to_make_it() {
     let at = button_at(&mut app, WayButton(SPLIT.to_owned()));
     run_more(&mut app, &click("MouseLeft", at));
     run_more(&mut app, "wait 3");
-    let picked = app.world().resource::<PickedRecipe>().0.clone();
+    let picked = app.world().resource::<PickedRecipe>().current.clone();
     assert_eq!(picked.as_deref(), Some(SPLIT));
     assert_eq!(
         buttons(&mut app),
@@ -422,7 +465,7 @@ fn what_a_recipe_takes_shows_whole() {
     let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
     app.insert_resource(content);
     open_crafting(&mut app);
-    app.insert_resource(PickedRecipe(Some("test:thing".into())));
+    app.world_mut().resource_mut::<PickedRecipe>().current = Some("test:thing".into());
     run_more(&mut app, "wait 3");
     let world = app.world_mut();
     let mut details = world.query_filtered::<Entity, With<RecipeDetails>>();
@@ -432,7 +475,12 @@ fn what_a_recipe_takes_shows_whole() {
     let list = (children.iter_descendants(details))
         .find(|&entity| world.get::<Scrollable>(entity).is_some())
         .expect("what it takes");
-    assert_eq!(world.get::<Children>(list).unwrap().len(), 3);
+    let ingredients = children
+        .iter_descendants(list)
+        .filter_map(|entity| world.get::<Text>(entity))
+        .filter(|text| text.0 == "1")
+        .count();
+    assert_eq!(ingredients, 3);
     assert_eq!(max_scroll(world.get::<ComputedNode>(list).unwrap()), 0.0);
 }
 
