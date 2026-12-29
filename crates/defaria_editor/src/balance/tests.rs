@@ -402,7 +402,7 @@ fn recipes_say_which_of_an_item_they_take_and_everything_they_make() {
             (
                 "pour",
                 r##"{ item: "ingot", when: { metal: "{metal}" } }, { item: "ingot", when: { metal: ["iron", "copper"] } }"##,
-                r##"{ item: "ingot", properties: { metal: "{metal}" } }"##,
+                r##"{ item: "ingot", properties: { metal: "{metal}" }, count: 2 }"##,
             ),
         ] {
             let materials = if path == "pour" {
@@ -433,9 +433,9 @@ fn recipes_say_which_of_an_item_they_take_and_everything_they_make() {
     assert_eq!(bench.text(&crack, "=makes1"), "1 × iron ingot");
     assert_eq!(bench.text(&crack, "=makes2"), "1 × dirt", "its default");
     let pour = row("fixture/recipes/pour.json5");
-    for column in ["=takes1", "=takes2", "=makes1"] {
-        assert_eq!(bench.text(&pour, column), "1 × ingot", "{column}");
-    }
+    assert_eq!(bench.text(&pour, "=takes1"), "1 × ingot");
+    assert_eq!(bench.text(&pour, "=takes2"), "1 × ingot");
+    assert_eq!(bench.text(&pour, "=makes1"), "2 × ingot");
 
     bench.show(Group::Machines);
     let furnace = row("fixture/blocks/electric_furnace.json5");
