@@ -654,7 +654,15 @@ mod tests {
             "let bias = FLUID_DEPTH_GAP + FLUID_DEPTH_BIAS / in.position.w;",
             "let cutoff = select(0.0, width + bias, below && normal.y == 0.0 && width > 0.0);",
             "let submerged = (in.face.y & WRAPS) == 0u && gap < cutoff;",
-            "let light = select(max(max(sky, brightness(block)), vec3<f32>(AMBIENT)), vec3<f32>(AMBIENT), submerged);",
+            // Keep the shader's correction in step with the curve
+            // exercised by lighting.rs even on CI without a GPU.
+            "let peak = max(block.x, max(block.y, block.z));",
+            "let y = dot(block, vec3<f32>(0.2126, 0.7152, 0.0722));",
+            "let gain = max(0.75 * peak - y, 0.0) / max(peak + 2.0 * y, 3.0 * AMBIENT);",
+            "let lift = (peak + 2.0 * block) * gain;",
+            "let lit = block + lift * (1.0 - sky);",
+            "return max(max(sky, lit), vec3<f32>(AMBIENT));",
+            "let light = select(surface_light(sky, brightness(block)), vec3<f32>(AMBIENT), submerged);",
             // Backs and fluids a hair farther than they are, so what's in
             // the same plane wins. (Reversed depth: smaller is farther.)
             "const BACK_DEPTH_BIAS: f32 = 2e-5;",

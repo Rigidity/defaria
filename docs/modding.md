@@ -606,7 +606,10 @@ none of the block's models has is an error.
 `light` makes the block give off light: a level from 0 to 15 for each of
 red, green and blue. Each colour spreads on its own and drops one level per
 block, so a level-15 colour reaches 14 blocks and colours shift as they
-fade. A block that gives off light is drawn fully lit, unless its `glows`
+fade. The strongest level sets the reach. To keep saturated lights useful,
+the renderer brightens colors with low luminance and mixes in some neutral
+light where the sky is dim. This leaves the levels scripts read alone.
+A block that gives off light is drawn fully lit, unless its `glows`
 says otherwise. Variants can set `light` too; a later one replaces an
 earlier one's.
 
