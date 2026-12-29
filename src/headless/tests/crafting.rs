@@ -211,6 +211,28 @@ fn a_variant_press_survives_an_inventory_change() {
     run_more(&mut app, &click("MouseLeft", at));
     run_more(&mut app, "wait 3");
     let other = "fixture:rock_pickaxe[rock=fixture:stone,wood=fixture:spruce]";
+    // Move off the button before release. The pick stays put but the
+    // deferred inventory refresh must still make the other handle bright.
+    let at = button_at(&mut app, VariantButton(other.into()));
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 2\npress MouseLeft\nwait 2\ngive stick[wood=fixture:spruce] 2\nwait 5\ncursor 20 20\nwait 2\nrelease MouseLeft\nwait 3",
+            at.x, at.y
+        ),
+    );
+    assert_eq!(
+        app.world().resource::<PickedRecipe>().current.as_deref(),
+        Some(PICKAXE)
+    );
+    let mut variants = app.world_mut().query::<(&VariantButton, Has<Faded>)>();
+    assert!(
+        variants
+            .iter(app.world())
+            .any(|(b, faded)| b.0 == other && !faded)
+    );
+
+    // A release over the same button, on the other hand, should pick it.
     let at = button_at(&mut app, VariantButton(other.into()));
     run_more(
         &mut app,
