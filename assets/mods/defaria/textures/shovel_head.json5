@@ -1,6 +1,4 @@
-// A loose shovel head.
+// The head as it's drawn on the shovel.
 {
-  layers: [
-    { image: "items/loose_shovel_head", material: "$material" },
-  ],
+  layers: [{ image: "items/shovel_head", material: "$material" }],
 }

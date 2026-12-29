@@ -1,6 +1,4 @@
-// A loose pickaxe head.
+// The head as it's drawn on the pickaxe.
 {
-  layers: [
-    { image: "items/loose_pickaxe_head", material: "$material" },
-  ],
+  layers: [{ image: "items/pickaxe_head", material: "$material" }],
 }
