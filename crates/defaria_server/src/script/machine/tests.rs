@@ -1250,6 +1250,34 @@ fn drilling_needs_room_and_power_and_takes_the_exact_block_once() {
 }
 
 #[test]
+fn drilling_sweeps_each_layer_north_to_south_and_west_to_east() {
+    let mut app = app();
+    let at = v(6, 8, 6);
+    let row = [at + v(0, -1, -1), at + v(1, -1, -1), at + v(-1, -1, 0)];
+    let rock = block("fixture:stone");
+    set(
+        &mut app,
+        &[
+            (at, block("fixture:borer")),
+            (row[0], rock),
+            (row[1], rock),
+            (row[2], rock),
+        ],
+    );
+    let e = entity(&app, at);
+    charge_borer(&mut app, at, 300);
+    for (i, pos) in row.into_iter().enumerate() {
+        ticks(&mut app, 3);
+        assert_eq!(bored_voxel(&mut app, pos), BlockState::AIR);
+        for &next in &row[i + 1..] {
+            assert_eq!(bored_voxel(&mut app, next), rock);
+        }
+        let taken = app.world_mut().get_mut::<Slots>(e).unwrap().0[0].slots[0].take();
+        assert_eq!(taken, Some(ItemStack::one(stone())));
+    }
+}
+
+#[test]
 fn drilling_cannot_reach_through_obstacles_or_beyond_its_shaft() {
     let mut app = app();
     let at = v(6, 8, 6);
