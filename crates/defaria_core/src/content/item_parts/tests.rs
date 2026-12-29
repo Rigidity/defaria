@@ -104,13 +104,22 @@ fn parts_that_dont_go_together_are_refused() {
     assert_eq!(made.parts(borer).len(), 1);
     assert_eq!(made.part_name(borer, 0).as_deref(), Some("Cutter"));
     for (tool, bit, why) in [
-        // Not a tool, or one that doesn't wear.
+        // Nothing of one that doesn't wear does, tool or not.
         (
             format!("unique: true, {PARTS}"),
             "unique: true",
-            "are a tool's",
+            "none of its `parts` `wears`",
         ),
-        (with(", durability: 10", ""), "unique: true", "are a tool's"),
+        (
+            with(", durability: 10", ""),
+            "unique: true",
+            "none of its `parts` `wears`",
+        ),
+        (
+            "parts: { bit: { item: \"bit\" } }".to_owned(),
+            "",
+            "it must be `unique`",
+        ),
         (
             format!("{good}, weight: 3"),
             "unique: true",
@@ -274,11 +283,13 @@ fn parts_that_would_lose_something_are_refused() {
 fn the_base_games_tools_take_only_their_own_parts() {
     let content = Content::load(MODS_DIR);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
-    let tools = ["pickaxe", "axe", "shovel", "drill", "chainsaw"].map(|id| format!("defaria:{id}"));
+    let tools = ["pickaxe", "axe", "shovel", "wrench", "drill", "chainsaw"]
+        .map(|id| format!("defaria:{id}"));
     let parts = [
         "pickaxe_head",
         "axe_head",
         "shovel_head",
+        "wrench_head",
         "drill_bit",
         "drill_body",
         "saw_chain",

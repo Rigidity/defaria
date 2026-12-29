@@ -372,3 +372,43 @@ fn nothings_made_or_lost() {
     }
     assert!(done.iter().all(|&done| done > 50), "{done:?}");
 }
+
+/// What never wears out comes apart too: a wrench into a head and a stick
+/// with no wear on them, and back, and it takes another metal's head.
+#[test]
+fn a_wrench_comes_apart_and_goes_back_together() {
+    let content = Content::load(crate::content::MODS_DIR);
+    let of = |id: &str, values: &[(&str, &str)]| content.item(id).unwrap().state(values).unwrap();
+    let (brindle, luma, wood) = ("defaria:brindle", "defaria:luma", "defaria:hushwood");
+    let wrench = |head| of("defaria:wrench", &[("head", head), ("handle", wood)]);
+    let head = |metal| of("defaria:wrench_head", &[("material", metal)]);
+    let stick = of("defaria:stick", &[("wood", wood)]);
+    assert_eq!(content.durability(wrench(brindle)), None);
+    let mut inventory = Inventory::new();
+    inventory.add(&content, ItemStack::one(wrench(brindle)));
+    inventory.add(&content, ItemStack::one(head(luma)));
+
+    let tool = copy(&inventory, wrench(brindle));
+    let part = (content.parts(wrench(brindle)).iter()).position(|part| part.name == "head");
+    let asked = PartsChange::Swap {
+        tool,
+        part: part.unwrap(),
+        with: ItemStack::one(head(luma)),
+    };
+    let swapped = change(&content, &inventory, None, &asked).unwrap();
+    let is = [(wrench(luma), 1, 0), (head(brindle), 1, 0)];
+    assert_eq!(contents(&swapped), sorted(is.to_vec()));
+    assert_eq!(copy(&swapped, wrench(luma)), tool, "the same copy");
+
+    let apart = change(&content, &swapped, None, &PartsChange::TakeApart { tool }).unwrap();
+    let is = [(head(luma), 1, 0), (head(brindle), 1, 0), (stick, 1, 0)];
+    assert_eq!(contents(&apart), sorted(is.to_vec()));
+
+    // In the order of its parts: the handle, then the head.
+    let asked = PartsChange::Assemble {
+        item: wrench(brindle),
+        parts: vec![ItemStack::one(stick), ItemStack::one(head(luma))],
+    };
+    let back = change(&content, &apart, None, &asked).unwrap();
+    assert_eq!(contents(&back), contents(&swapped));
+}

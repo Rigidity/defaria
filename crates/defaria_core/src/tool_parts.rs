@@ -4,9 +4,10 @@
 //!
 //! - It's free, takes no time, and is done anywhere, on what's in the
 //!   player's inventory.
-//! - A tool wears out by one of its parts, and its wear is that part's: it
-//!   goes with the part, onto a tool and off it, so a broken head is as
-//!   broken wherever it's put, and as easily mended.
+//! - A tool that wears out does by one of its parts, and its wear is that
+//!   part's: it goes with the part, onto a tool and off it, so a broken head
+//!   is as broken wherever it's put, and as easily mended. One that doesn't,
+//!   such as a wrench, has parts all the same.
 //! - A tool stays the same copy whatever's fitted to it, so its hotbar slot
 //!   keeps to it.
 //! - One that's hot, or venting, can't be changed until it's cold
@@ -189,8 +190,9 @@ fn assemble(
     if !on.iter().all(|part| only_worn(&part.data)) {
         return Err(Refused::HasData);
     }
-    let wearing = content.wearing_part(tool.item).ok_or(Refused::DoesntFit)?;
-    tool.data.wear = on[wearing].data.wear;
+    if let Some(wearing) = content.wearing_part(tool.item) {
+        tool.data.wear = on[wearing].data.wear;
+    }
     inventory.add(content, tool);
     Ok(())
 }

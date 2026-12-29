@@ -1,11 +1,12 @@
-// A wrench from two ingots of a metal and a stick handle, by hand.
+// A wrench, by hand: a head on a stick, for each metal of head and wood of
+// handle. Missing its head, that's made first.
 {
   tags: ["hand"],
-  materials: { metal: "#metal", wood: "#wood" },
+  materials: { head: "#metal", wood: "#wood" },
   inputs: [
-    { item: "ingot", when: { metal: "{metal}" }, count: 2 },
+    { item: "wrench_head", when: { material: "{head}" } },
     { item: "stick", when: { wood: "{wood}" } },
   ],
-  outputs: [{ item: "wrench", properties: { head: "{metal}", handle: "{wood}" } }],
-  time: 1,
+  outputs: [{ item: "wrench", properties: { head: "{head}", handle: "{wood}" } }],
+  time: 0.5,
 }

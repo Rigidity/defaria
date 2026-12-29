@@ -22,7 +22,7 @@ pub struct ItemPart {
     /// The one property that item has, of the same values.
     pub property: String,
     /// Whether the item wears out by this part: its wear is the part's.
-    /// One of them is.
+    /// One of them is, if the item wears.
     pub wears: bool,
 }
 
@@ -110,7 +110,8 @@ impl Content {
 }
 
 /// Gives item `id` the parts its file's `parts` name, once every item's in:
-/// it weighs what they do, and the one that wears has its durability.
+/// it weighs what they do, and the one that wears, if it does, has its
+/// durability.
 pub(super) fn bake_parts(
     id: &str,
     namespace: &str,
@@ -123,9 +124,10 @@ pub(super) fn bake_parts(
         return Ok(());
     };
     let tool = &content.items[index];
-    if tool.tool.is_none() || !content.item_wears(tool.default_state()) {
-        return Err("`parts` are a tool's, one that wears out (`tool.durability`)".into());
+    if !tool.unique {
+        return Err("it has `parts`, so it must be `unique`: each copy has its own".into());
     }
+    let worn = content.item_wears(tool.default_state());
     if weight {
         return Err("it weighs what its `parts` do: leave out `weight`".into());
     }
@@ -141,8 +143,14 @@ pub(super) fn bake_parts(
             .map_err(|error| format!("`parts.{name}`: {error}"))?;
         baked.push(part);
     }
-    if baked.iter().filter(|part| part.wears).count() != 1 {
-        return Err("one of `parts`, and only one, `wears`".into());
+    match (worn, baked.iter().filter(|part| part.wears).count()) {
+        (true, 1) | (false, 0) => {}
+        (true, _) => return Err("one of `parts`, and only one, `wears`".into()),
+        (false, _) => {
+            return Err(
+                "it doesn't wear out (`tool.durability`), so none of its `parts` `wears`".into(),
+            );
+        }
     }
     let states: Vec<ItemState> = (tool.first_state..tool.first_state + tool.state_count)
         .map(ItemState)
