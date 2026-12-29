@@ -102,8 +102,8 @@ What it doesn't do:
 
 - Only single numbers can be typed in. An average of materials' stats, a
   range, a block's drops and anything that's a list are on their page.
-- A column shows only if some file sets it. Ones no file has yet are on the
-  page.
+- Most columns show only if some file sets them (the factors always do). Ones
+  no file has yet are on the page.
 - Mods define what their stats mean, so a stat has no unit or help.
 - Blocks a shape makes (slabs, stairs) aren't listed: their numbers come
   from the block they're cut from.

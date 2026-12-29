@@ -787,6 +787,11 @@ fn typing(ui: &mut Ui, balance: &mut Balance, rect: Rect, cell: &Cell) -> Option
     let ctx = ui.ctx();
     let alone = ctx.memory(|memory| memory.focused().is_none()) && !Popup::is_any_open(ctx);
     let alone_before = std::mem::replace(&mut active.alone, alone);
+    if response.has_focus() && matches!(ended, Some((Key::Tab, true))) {
+        // egui moves the keyboard back only on the next frame, when the key
+        // is gone, but it goes where the table says by then.
+        return Some(Act::Finish(Some(Way::Left)));
+    }
     if !response.lost_focus() {
         // It's left as it was with Escape though a click took the keyboard.
         let escape = matches!(ended, Some((Key::Escape, _)));

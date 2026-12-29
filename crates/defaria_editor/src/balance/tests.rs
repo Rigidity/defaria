@@ -1091,6 +1091,22 @@ fn typing_moves_between_cells_and_nothing_typed_is_lost() {
     assert_eq!(shown(&state, &tin, "hardness").as_deref(), Some("6"));
     let active = state.balance.active.as_ref().expect("the one to the right");
     assert_eq!(active.place, place(&tin, "weight"));
+    // And back, where what isn't taken stays to be typed over.
+    let back = press(egui::Key::Tab, egui::Modifiers::SHIFT);
+    frame(&ctx, editor, &mut state, std::slice::from_ref(&back));
+    frame(&ctx, editor, &mut state, &[]);
+    let active = state.balance.active.as_ref().expect("the one to the left");
+    assert_eq!(active.place, place(&tin, "hardness"));
+    frame(&ctx, editor, &mut state, &[text("1,5")]);
+    frame(&ctx, editor, &mut state, &[back]);
+    frame(&ctx, editor, &mut state, &[]);
+    frame(&ctx, editor, &mut state, &[text("7")]);
+    let active = state.balance.active.as_ref().expect("the same one");
+    assert_eq!(active.place, place(&tin, "hardness"));
+    assert_eq!(active.text, "7");
+    frame(&ctx, editor, &mut state, &[press(egui::Key::Tab, none)]);
+    frame(&ctx, editor, &mut state, &[]);
+    assert_eq!(shown(&state, &tin, "hardness").as_deref(), Some("7"));
     // Escape leaves it as it was.
     frame(&ctx, editor, &mut state, &[text("9")]);
     frame(&ctx, editor, &mut state, &[press(egui::Key::Escape, none)]);
@@ -1109,7 +1125,7 @@ fn typing_moves_between_cells_and_nothing_typed_is_lost() {
         fs::read_to_string(editor.project.path_of(&row.file)).unwrap()
     };
     assert!(on_disk(editor, &gold).contains("hardness: 4"));
-    assert!(on_disk(editor, &tin).contains("hardness: 6, weight: 8"));
+    assert!(on_disk(editor, &tin).contains("hardness: 7, weight: 8"));
 
     // So does leaving for the files, unless it can't be taken.
     assert!(state.balance.begin(&place(&tin, "weight")));
@@ -1243,6 +1259,14 @@ fn clicking_another_cell_takes_whats_typed() {
     let escape = press(egui::Key::Escape, egui::Modifiers::NONE);
     frame(&ctx, editor, &mut state, &[escape]);
     frame(&ctx, editor, &mut state, &[]);
+    assert_eq!(state.balance.active.as_ref().unwrap().text, "1,5");
+    // Nor to close a menu.
+    click(&ctx, editor, &mut state, egui::pos2(20.0, 12.0));
+    assert!(egui::Popup::is_any_open(&ctx));
+    let escape = press(egui::Key::Escape, egui::Modifiers::NONE);
+    frame(&ctx, editor, &mut state, &[escape]);
+    frame(&ctx, editor, &mut state, &[]);
+    assert!(!egui::Popup::is_any_open(&ctx));
     assert_eq!(state.balance.active.as_ref().unwrap().text, "1,5");
     let escape = press(egui::Key::Escape, egui::Modifiers::NONE);
     frame(&ctx, editor, &mut state, &[escape]);
