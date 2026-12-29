@@ -1,6 +1,6 @@
 {
   name: "Glow Paste",
-  description: "Bind with two Ribbon Grass for a Wick Lantern, or coat stone for a Light Tile",
+  description: "Make a Wick Lantern or Light Tile, or press with Luma wire and water for two circuits",
   texture: "glow_paste",
   weight: 0.05,
   category: "materials",

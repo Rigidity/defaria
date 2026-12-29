@@ -1,0 +1,8 @@
+// A pair of matching flowers in the furnace's single input slot.
+// Wood fires are hot enough to cook them.
+{
+  tags: ["smelting"],
+  inputs: [{ item: "#edible_bloom", count: 2 }, { energy: 2000 }],
+  outputs: [{ item: "roasted_blooms" }],
+  time: 4,
+}

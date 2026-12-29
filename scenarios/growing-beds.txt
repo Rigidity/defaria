@@ -1,0 +1,83 @@
+# Two rows share one furrow. Flowers native to all three regions and
+# Ribbon Grass fill the watered beds but leave the dry foreground alone.
+# Run: cargo headless scenarios/growing-beds.txt --radius 4
+camera 48.5 86 52.5 0 -34
+settle
+time set noon
+weather clear 600
+fill 39 79 36 57 80 56 soil[turf=grass]
+fill 39 81 36 57 88 56 air
+fill 45 80 44 47 80 44 growing_bed
+fill 49 80 44 51 80 44 growing_bed
+fill 45 80 46 47 80 46 growing_bed
+fill 49 80 46 51 80 46 growing_bed
+fill 45 80 48 47 80 48 growing_bed
+fill 46 81 44 46 81 44 cinderbloom[color=colors/yellow]
+fill 50 81 44 50 81 44 ribbon_grass
+fill 46 81 46 46 81 46 cinderbloom[color=colors/pink]
+fill 50 81 46 50 81 46 duskbell
+fill 46 81 48 46 81 48 cinderbloom
+fill 48 81 42 48 81 42 furnace[facing=south]
+fill 46 81 42 46 81 42 press[facing=south]
+fill 44 81 42 44 81 42 combustion_generator[facing=south]
+fill 45 81 42 45 81 42 wire
+wait 8
+screenshot target/scenarios/growing-beds/1-planted.png
+wait 1
+fill 45 80 45 51 80 45 water
+put 48 81 42 input 2 cinderbloom[color=colors/yellow]
+put 48 81 42 fuel 1 log
+put 44 81 42 fuel 1 log
+put 46 81 42 input 3 wire[metal=luma]
+put 46 81 42 feed 1 glow_paste
+put 46 81 42 water 0.25 water
+random-ticks 512
+wait 120
+random-ticks 1
+network 45 81 44                     # Honeybell
+network 49 81 44                     # Ribbon Grass
+network 45 81 46                     # Pink Cinderbloom
+network 49 81 46                     # Duskbell
+network 45 81 48                     # dry bed stays empty
+network 48 81 44                     # plain dirt stays empty
+wait 4
+screenshot target/scenarios/growing-beds/2-grown.png
+wait 1
+
+# Clear a harvested flower. Leave a parent and the bed fills in again.
+fill 45 81 44 45 81 44 air
+random-ticks 512
+wait 120
+random-ticks 1
+network 45 81 44                     # another Honeybell
+fluids 45 80 45 51 80 45             # still seven blocks
+camera 48.5 82.56 44.5 0 -29
+wait 8
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+wait 30
+stat hunger 40
+hold MouseRight 1
+wait 8
+inspect Slots                        # two circuits and one meal
+cursor 999 174                       # the cooked meal in Output
+wait 6
+screenshot target/scenarios/growing-beds/3-roasted.png
+wait 1
+press ShiftLeft
+wait 2
+hold MouseLeft 1
+wait 4
+release ShiftLeft
+wait 2
+hold KeyE 1
+wait 4
+mouse 0 -350                         # look away from the furnace
+hotbar 1 roasted_blooms
+wait 6
+hold MouseRight 85
+wait 2
+stat hunger                          # about 58
+inspect Inventory
+wait 2

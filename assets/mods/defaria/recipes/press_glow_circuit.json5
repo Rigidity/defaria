@@ -1,0 +1,12 @@
+// Meadow plants stretch each Luma ingot twice as far as glass.
+{
+  tags: ["pressing"],
+  inputs: [
+    { item: "wire", when: { metal: "luma" }, count: 3 },
+    { item: "glow_paste" },
+    { fluid: "water", amount: 0.25 },
+    { energy: 2000 },
+  ],
+  outputs: [{ item: "circuit", count: 2 }],
+  time: 4,
+}

@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "soil", when: { soil: "dirt" } }, { item: "thatch" }],
+  outputs: [{ item: "growing_bed" }],
+  time: 1,
+}

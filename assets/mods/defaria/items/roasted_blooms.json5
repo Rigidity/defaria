@@ -1,0 +1,9 @@
+{
+  name: "Roasted Blooms",
+  description: "Eat to restore 18 hunger",
+  food: { feeds: { hunger: 18 }, time: 1.25 },
+  texture: { texture: "dye", materials: { color: "paperthorn" } },
+  upright_in_hand: true,
+  weight: 0.1,
+  category: "natural",
+}

@@ -1,4 +1,6 @@
 // Shown flat, like the plant's texture, rather than as the crossed quads.
 {
+  description: "Eat for 2 hunger, roast a pair or make purple dye or Glow Paste. Sneak to plant.",
+  food: { feeds: { hunger: 2 }, time: 0.5 },
   texture: "duskbell",
 }
