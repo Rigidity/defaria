@@ -99,9 +99,9 @@ fn shares_add_up_to_the_whole() {
     assert_eq!(share(2000, 0, 80), 25);
 }
 
-/// Turning iron into iron changes nothing, so it makes no recipe of its
-/// own, and is an error where it's all a file does; but making more of
-/// what it takes is one.
+/// Turning iron into iron changes nothing, so a material that does makes no
+/// recipe, and it's an error if they all do; but making more of what it
+/// takes is one.
 #[test]
 fn a_recipe_that_only_gives_back_what_it_takes_is_none() {
     let recipe = |materials: &str, makes: &str, count: u32| {
@@ -129,7 +129,8 @@ fn a_recipe_that_only_gives_back_what_it_takes_is_none() {
     assert!(errors.is_empty(), "{errors:#?}");
     let (ids, errors) = recipe(to, "{to}", 3);
     assert_eq!(ids.len(), 2, "{errors:#?}");
-    let (ids, errors) = recipe("", "fixture:iron", 2);
+    let iron = r#"materials: { to: ["fixture:iron"] },"#;
+    let (ids, errors) = recipe(iron, "{to}", 2);
     assert!(ids.is_empty());
     let why = "it only gives back what it takes";
     assert!(errors.iter().any(|e| e.contains(why)), "{errors:#?}");

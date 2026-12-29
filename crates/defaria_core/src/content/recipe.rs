@@ -1086,8 +1086,14 @@ fn bake_one(
     if recipe.has_tag(HAND) {
         check_hand(&recipe).map_err(Miss::Fail)?;
     }
+    // One a file writes out may do that, as a new one in the editor does
+    // until it's filled in.
     let nothing = |output| given_back(output, &recipe.inputs);
-    if recipe.repair.is_none() && !recipe.outputs.is_empty() && recipe.outputs.iter().all(nothing) {
+    if !values.is_empty()
+        && recipe.repair.is_none()
+        && !recipe.outputs.is_empty()
+        && recipe.outputs.iter().all(nothing)
+    {
         return Err(Miss::Skip("it only gives back what it takes".into()));
     }
     Ok(recipe)

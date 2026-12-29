@@ -381,7 +381,7 @@ fn what_never_wears_comes_apart_and_goes_back_together() {
     let of = |id: &str, values: &[(&str, &str)]| content.item(id).unwrap().state(values).unwrap();
     let (iron, copper, wood) = ("fixture:iron", "fixture:copper", "fixture:birch");
     let mallet = |head| of("fixture:mallet", &[("head", head), ("handle", wood)]);
-    let head = |metal| of("fixture:ingot", &[("metal", metal)]);
+    let head = |metal| of("fixture:mallet_head", &[("metal", metal)]);
     let stick = of("fixture:stick", &[("wood", wood)]);
     assert_eq!(content.durability(mallet(iron)), None);
     let mut inventory = Inventory::new();
