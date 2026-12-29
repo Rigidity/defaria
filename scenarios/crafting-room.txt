@@ -1,0 +1,25 @@
+# Fill the inventory after starting five pickaxes, then cancel one.
+# The refund puts the pack over its limit, so more weight must come out.
+mods test-mods
+camera 64.5 56.56 92.5 0 -37.9
+settle
+fill 62 54 90 66 54 94 stone
+wait 5
+hold KeyC 1
+wait 2
+hold KeyE 1
+wait 5
+cursor 912 192
+wait 3
+hold MouseRight 1
+wait 5
+give lamp 500
+wait 110
+cursor 654 579
+wait 5
+screenshot target/scenarios/crafting-room/waiting.png
+wait 1
+hold MouseLeft 1
+wait 8
+screenshot target/scenarios/crafting-room/refunded.png
+wait 1

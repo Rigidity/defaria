@@ -35,7 +35,24 @@
 
 use std::borrow::Cow;
 
-use bevy::prelude::*;
+use crate::player::EyePose;
+use bevy::{math::DVec3, prelude::*};
+
+/// Keep the origin precise until the ray is inside a single voxel.
+#[derive(Debug, Clone, Copy)]
+pub struct WorldRay {
+    pub origin: DVec3,
+    pub direction: Dir3,
+}
+
+impl WorldRay {
+    pub fn new(origin: impl Into<DVec3>, direction: Dir3) -> Self {
+        Self {
+            origin: origin.into(),
+            direction,
+        }
+    }
+}
 
 use crate::{
     content::{Around, BlockBox, BlockState, Content, Direction, ItemState, Target},
@@ -77,7 +94,7 @@ impl Hit {
 /// so it can't skip through corners, and tries the ray against the boxes
 /// of each, so it passes over a slab's top half to the block behind it.
 pub fn raycast<S: AsRef<[BlockBox]>>(
-    ray: Ray3d,
+    ray: WorldRay,
     reach: f32,
     shape: impl Fn(IVec3) -> S,
 ) -> Option<Hit> {
@@ -86,7 +103,7 @@ pub fn raycast<S: AsRef<[BlockBox]>>(
     // Boxes lie inside their block, so the first block the ray hits a box
     // in holds the nearest hit.
     let hit_in = |block: IVec3| {
-        let local = origin - block.as_vec3();
+        let local = (origin - block.as_dvec3()).as_vec3();
         shape(block)
             .as_ref()
             .iter()
@@ -109,15 +126,15 @@ pub fn raycast<S: AsRef<[BlockBox]>>(
     let step = dir.signum().as_ivec3();
     // Ray distance to cross one whole block along each axis, and to the
     // next block boundary along each axis.
-    let delta = dir.recip().abs();
-    let mut next = Vec3::from_array(std::array::from_fn(|axis| {
-        let (o, d) = (origin[axis], dir[axis]);
+    let delta = dir.as_dvec3().recip().abs();
+    let mut next = DVec3::from_array(std::array::from_fn(|axis| {
+        let (o, d) = (origin[axis], f64::from(dir[axis]));
         if d > 0.0 {
             (o.floor() + 1.0 - o) / d
         } else if d < 0.0 {
             (o - o.floor()) / -d
         } else {
-            f32::INFINITY
+            f64::INFINITY
         }
     }));
     loop {
@@ -128,7 +145,7 @@ pub fn raycast<S: AsRef<[BlockBox]>>(
         } else {
             2
         };
-        if next[axis] > reach {
+        if next[axis] > f64::from(reach) {
             return None;
         }
         block[axis] += step[axis];
@@ -241,8 +258,8 @@ pub fn fluid_shape<'c>(
 
 /// The block or fluid under the crosshair of a camera at `transform`,
 /// within the player's reach, aiming at fluid.
-pub fn fluid_target(transform: &Transform, content: &Content, voxels: &Voxels) -> Option<Hit> {
-    let ray = Ray3d::new(transform.translation, transform.forward());
+pub fn fluid_target(transform: &EyePose, content: &Content, voxels: &Voxels) -> Option<Hit> {
+    let ray = WorldRay::new(transform.translation, transform.forward());
     let reach = content.player_rules().reach;
     raycast(ray, reach, |pos| match voxels.get_with_fluid(pos) {
         Some((state, partial)) => fluid_shape(content, state, partial, &around(voxels, pos)),
@@ -261,7 +278,7 @@ pub fn aims_at_fluid(content: &Content, item: Option<ItemState>) -> bool {
 /// hand: the block, or with what [`aims_at_fluid`], the block or fluid.
 pub fn target_with(
     held: Option<ItemState>,
-    transform: &Transform,
+    transform: &EyePose,
     content: &Content,
     voxels: &Voxels,
 ) -> Option<Hit> {
@@ -273,13 +290,13 @@ pub fn target_with(
 }
 
 /// The ray from the camera through the crosshair.
-fn camera_ray(transform: &Transform) -> Ray3d {
-    Ray3d::new(transform.translation, transform.forward())
+fn camera_ray(transform: &EyePose) -> WorldRay {
+    WorldRay::new(transform.translation, transform.forward())
 }
 
 /// The block under the crosshair of a camera at `transform`, within the
 /// player's reach ([`Content::player_rules`]).
-pub fn crosshair_target(transform: &Transform, content: &Content, voxels: &Voxels) -> Option<Hit> {
+pub fn crosshair_target(transform: &EyePose, content: &Content, voxels: &Voxels) -> Option<Hit> {
     let reach = content.player_rules().reach;
     raycast(camera_ray(transform), reach, |pos| {
         target_at(content, voxels, pos).boxes
@@ -291,23 +308,23 @@ pub fn crosshair_target(transform: &Transform, content: &Content, voxels: &Voxel
 /// the first box the ray meets that collides (`Content::collision`), so a
 /// plant or a tuft, which it passes through, doesn't hide what lies in
 /// it.
-pub fn solid_target(transform: &Transform, content: &Content, voxels: &Voxels) -> Option<Hit> {
+pub fn solid_target(transform: &EyePose, content: &Content, voxels: &Voxels) -> Option<Hit> {
     let reach = content.player_rules().reach;
     solid_along(camera_ray(transform), reach, content, voxels)
 }
 
 /// Whether nothing solid (as [`solid_target`] has it) is on the straight
 /// line between two points.
-pub fn clear_between(from: Vec3, to: Vec3, content: &Content, voxels: &Voxels) -> bool {
-    let Ok((direction, length)) = Dir3::new_and_length(to - from) else {
+pub fn clear_between(from: DVec3, to: DVec3, content: &Content, voxels: &Voxels) -> bool {
+    let Ok((direction, length)) = Dir3::new_and_length((to - from).as_vec3()) else {
         return true;
     };
-    solid_along(Ray3d::new(from, direction), length, content, voxels).is_none()
+    solid_along(WorldRay::new(from, direction), length, content, voxels).is_none()
 }
 
 /// The first block within `reach` along `ray` with a box it meets that
 /// collides.
-fn solid_along(ray: Ray3d, reach: f32, content: &Content, voxels: &Voxels) -> Option<Hit> {
+fn solid_along(ray: WorldRay, reach: f32, content: &Content, voxels: &Voxels) -> Option<Hit> {
     raycast(ray, reach, |pos| {
         voxels.get(pos).map_or(Cow::Borrowed(&[][..]), |state| {
             if content.reads_around(state) {
@@ -480,7 +497,7 @@ fn placing(
     voxels: &Voxels,
     hit: Hit,
     item_block: BlockState,
-    camera: &Transform,
+    camera: &EyePose,
 ) -> Option<Placing> {
     let (pos, face) = placement(content, voxels, hit, item_block)?;
     // Where the click is, in the placed block's voxel. Into a plant, it's
@@ -537,8 +554,28 @@ mod tests {
         }
     }
 
-    fn ray(origin: Vec3, dir: Vec3) -> Ray3d {
-        Ray3d::new(origin, Dir3::new(dir).unwrap())
+    #[test]
+    fn a_ray_keeps_the_fraction_on_either_side_of_a_far_face() {
+        for x in [-9999999, -1000000, -100000, 0, 100000, 1000000, 9999999] {
+            for shift in [-0.001, 0.001] {
+                let origin = DVec3::new(f64::from(x) + shift, 0.5, 0.25);
+                let hit = raycast(WorldRay::new(origin, Dir3::NEG_Z), 6.0, |pos| {
+                    if pos.z == -3 {
+                        &[BlockBox::FULL][..]
+                    } else {
+                        &[]
+                    }
+                })
+                .unwrap();
+                assert_eq!(hit.block, IVec3::new(x - i32::from(shift < 0.0), 0, -3));
+                assert_eq!(hit.normal, IVec3::Z);
+                assert!((hit.at.x - shift.rem_euclid(1.0) as f32).abs() < 1e-6);
+            }
+        }
+    }
+
+    fn ray(origin: Vec3, dir: Vec3) -> WorldRay {
+        WorldRay::new(origin, Dir3::new(dir).unwrap())
     }
 
     #[test]
@@ -785,7 +822,7 @@ mod tests {
             app.world_mut()
                 .run_system_once(move |voxels: Voxels| {
                     let using = Use {
-                        eyes: Transform::default(),
+                        eyes: Transform::default().into(),
                         target: Some(Hit {
                             block: at,
                             normal: IVec3::Y,
@@ -822,7 +859,7 @@ mod tests {
             app.world_mut()
                 .run_system_once(move |voxels: Voxels| {
                     let using = Use {
-                        eyes: Transform::default(),
+                        eyes: Transform::default().into(),
                         target: Some(Hit {
                             block: IVec3::ONE,
                             normal: IVec3::Y,
@@ -859,7 +896,7 @@ mod tests {
             app.world_mut()
                 .run_system_once(move |voxels: Voxels| {
                     let using = Use {
-                        eyes: Transform::default(),
+                        eyes: Transform::default().into(),
                         target: Some(Hit {
                             block: at,
                             normal: IVec3::Y,
@@ -894,7 +931,7 @@ mod tests {
             app.world_mut()
                 .run_system_once(move |voxels: Voxels| {
                     let using = Use {
-                        eyes: Transform::default(),
+                        eyes: Transform::default().into(),
                         target: None,
                         sneak,
                         on_item: false,

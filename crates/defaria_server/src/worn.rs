@@ -78,7 +78,7 @@ impl WearerItem<'_, '_> {
         *self.inventory = after;
         *self.worn = now;
         if let Some(body) = self.body {
-            let at = body.position.as_vec3() + Vec3::Y * CHEST;
+            let at = body.position + bevy::math::DVec3::Y * f64::from(CHEST);
             sounds.write_batch(SoundAt::game(content, GameSound::Wear, at));
         }
         Ok(())

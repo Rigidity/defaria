@@ -133,10 +133,11 @@ impl<'w, 's> FluidView<'w, 's> {
     }
 
     /// The fluid `point` is in, below its surface.
-    pub fn fluid_at(&self, point: Vec3) -> Option<BlockState> {
+    pub fn fluid_at(&self, point: impl Into<bevy::math::DVec3>) -> Option<BlockState> {
+        let point = point.into();
         let pos = point.floor().as_ivec3();
-        let (kind, height) = self.height(pos, point.xz() - pos.xz().as_vec2())?;
-        (point.y < pos.y as f32 + height).then_some(kind)
+        let (kind, height) = self.height(pos, (point.xz() - pos.xz().as_dvec2()).as_vec2())?;
+        (point.y < f64::from(pos.y) + f64::from(height)).then_some(kind)
     }
 
     /// How a fluid flows and feels.

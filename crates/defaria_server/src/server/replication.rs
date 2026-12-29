@@ -6,7 +6,7 @@
 use bevy::{math::DVec3, platform::collections::HashSet, prelude::*};
 
 use super::Connection;
-use crate::block_entity::BlockEntity;
+use crate::{block_entity::BlockEntity, network::Carried};
 use defaria_core::{
     content::Content,
     game_mode::GameMode,
@@ -78,6 +78,7 @@ pub(super) fn send_entities(
         &Replicated,
         Option<&Transform>,
         Option<&BlockEntity>,
+        Option<&Carried>,
         Option<&Body>,
         Option<&Look>,
         Option<&Player>,
@@ -89,10 +90,11 @@ pub(super) fn send_entities(
     let all: Vec<Shown> = entities
         .iter()
         .map(
-            |(entity, replicated, transform, block, body, look, player, hand)| {
+            |(entity, replicated, transform, block, carried, body, look, player, hand)| {
                 // A block entity is at the middle of its voxel's bottom.
                 let feet = (body.map(|body| body.position))
                     .or_else(|| Some(block?.pos.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)))
+                    .or_else(|| carried.map(Carried::position))
                     .or_else(|| Some(transform?.translation.as_dvec3()))
                     .unwrap_or_default();
                 let pose = Pose {
@@ -235,6 +237,37 @@ mod tests {
             .unwrap()
             .sent
             .insert(IVec3::ZERO);
+    }
+
+    #[test]
+    fn a_carried_item_keeps_its_fraction_in_a_far_snapshot() {
+        use defaria_core::{content::fixture, inventory::ItemStack, replication::Kind};
+        let (mut app, mut client, connection, _) = watched([0; 3]);
+        let tube = IVec3::new(9_999_900, 0, 0);
+        let item = fixture().default_item("fixture:stone").unwrap();
+        let carried = Carried {
+            tube,
+            behind: tube - IVec3::X,
+            stack: ItemStack::new(item, 1),
+            along: 0.125,
+            ahead: vec![],
+            to: None,
+        };
+        let feet = carried.position();
+        app.world_mut().spawn((
+            Replicated(Kind::Carried(item)),
+            Transform::from_translation(feet.as_vec3()),
+            carried,
+        ));
+        app.world_mut()
+            .get_mut::<Connection>(connection)
+            .unwrap()
+            .sent
+            .insert(ChunkCoord::split(tube).0.0);
+        app.update();
+        assert!(client.receive().into_iter().any(|message| {
+            matches!(message, ServerMessage::Spawn { pose, .. } if pose.feet == feet)
+        }));
     }
 
     /// A client is told of the light in a player's hand as the player

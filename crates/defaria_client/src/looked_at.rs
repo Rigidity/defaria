@@ -190,7 +190,7 @@ enum Seen {
 fn seen(
     content: &Content,
     voxels: &Voxels,
-    eyes: &Transform,
+    eyes: &defaria_core::player::EyePose,
     held: Option<ItemState>,
 ) -> Option<Seen> {
     let hit = target_with(held, eyes, content, voxels)?;

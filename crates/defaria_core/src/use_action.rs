@@ -128,7 +128,7 @@ impl UseAction {
 #[derive(Reflect, Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Use {
     /// The player's eyes: where it aims from.
-    pub eyes: Transform,
+    pub eyes: crate::player::EyePose,
     /// The block under the crosshair (`block_edit::crosshair_target`), if
     /// any.
     pub target: Option<Hit>,

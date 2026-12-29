@@ -100,7 +100,7 @@ pub struct Loop {
     /// Its sound, by its index in [`Content::sounds`].
     pub sound: u32,
     /// Where it's heard from; `None`, as it is.
-    pub at: Option<Vec3>,
+    pub at: Option<bevy::math::DVec3>,
     /// How loud it should be, 0 to 1 of its sound's volume: 0 when it's
     /// stopping.
     pub target: f32,
@@ -130,7 +130,7 @@ pub struct ChunkSounds {
     pub machines: Vec<(IVec3, u32)>,
     /// Each fluid sound flowing: the sound, how many voxels flow, and the
     /// middle of them.
-    pub flowing: Vec<(u32, usize, Vec3)>,
+    pub flowing: Vec<(u32, usize, bevy::math::DVec3)>,
 }
 
 /// Into a world, or other content: nothing's playing.
@@ -147,6 +147,7 @@ fn forget_loops(mut loops: ResMut<Loops>, mut commands: Commands) {
 /// listener moves to another chunk, those left out of hearing forget
 /// theirs, to find them again if they come back within it.
 fn find_chunk_sounds(
+    origin: crate::origin::Origin,
     content: Res<Content>,
     map: Res<ChunkMap>,
     all: Query<&Chunk>,
@@ -159,7 +160,7 @@ fn find_chunk_sounds(
     let Ok(ear) = ears.single() else {
         return;
     };
-    let (centre, _) = ChunkCoord::split(ear.translation().floor().as_ivec3());
+    let (centre, _) = ChunkCoord::split(origin.previous(ear).floor().as_ivec3());
     if last.replace(centre) != Some(centre) {
         for (entity, coord) in &found {
             if !near(centre, *coord) {
@@ -223,7 +224,7 @@ pub fn chunk_sounds(
     if chunk.fluid_layer().uniform().is_some() {
         return sounds;
     }
-    let mut found: Vec<(u32, usize, Vec3)> = Vec::new();
+    let mut found: Vec<(u32, usize, bevy::math::DVec3)> = Vec::new();
     for (index, fluid) in chunk.fluids() {
         let Some(sound) = (content.state(fluid.kind).fluid.as_ref()).and_then(|f| f.sound) else {
             continue;
@@ -232,7 +233,7 @@ pub fn chunk_sounds(
         if !flowing(content, pos, fluid, &around) {
             continue;
         }
-        let middle = pos.as_vec3() + Vec3::splat(0.5);
+        let middle = pos.as_dvec3() + 0.5;
         match found.iter_mut().find(|(s, ..)| *s == sound) {
             Some((_, count, sum)) => {
                 *count += 1;
@@ -242,7 +243,7 @@ pub fn chunk_sounds(
         }
     }
     sounds.flowing = (found.into_iter())
-        .map(|(sound, count, sum)| (sound, count, sum / count as f32))
+        .map(|(sound, count, sum)| (sound, count, sum / count as f64))
         .collect();
     sounds
 }
@@ -317,22 +318,22 @@ const SKY_MAX: f32 = 15.0;
 pub struct Wanted {
     pub key: LoopKey,
     pub sound: u32,
-    pub at: Option<Vec3>,
+    pub at: Option<bevy::math::DVec3>,
     pub volume: f32,
 }
 
 /// The loops in the world to play, heard from `ear`: those within
 /// [`LOOP_RANGE`], nearest first, at most [`MAX_LOOPS`].
 pub fn nearest<'a>(
-    ear: Vec3,
+    ear: bevy::math::DVec3,
     chunks: impl Iterator<Item = (IVec3, &'a ChunkSounds)>,
 ) -> Vec<Wanted> {
     let mut wanted: Vec<(f32, Wanted)> = Vec::new();
     for (origin, sounds) in chunks {
         for &(pos, sound) in &sounds.machines {
-            let at = pos.as_vec3() + Vec3::splat(0.5);
+            let at = pos.as_dvec3() + 0.5;
             wanted.push((
-                at.distance(ear),
+                at.distance(ear) as f32,
                 Wanted {
                     key: LoopKey::Machine(pos),
                     sound,
@@ -343,7 +344,7 @@ pub fn nearest<'a>(
         }
         for &(sound, count, at) in &sounds.flowing {
             wanted.push((
-                at.distance(ear),
+                at.distance(ear) as f32,
                 Wanted {
                     key: LoopKey::Flow {
                         chunk: origin,
@@ -366,6 +367,7 @@ pub fn nearest<'a>(
 /// those that aren't playing and stops those no longer wanted (each
 /// fading).
 fn choose_loops(
+    origin: crate::origin::Origin,
     time: Res<Time>,
     content: Res<Content>,
     clouds: Option<Res<Clouds>>,
@@ -384,7 +386,7 @@ fn choose_loops(
         return;
     };
     *since = Some(now);
-    let ear = ear.translation();
+    let ear = origin.previous(ear);
     let (centre, _) = ChunkCoord::split(ear.floor().as_ivec3());
     let heard = (chunks.iter())
         .filter(|(coord, _)| near(centre, **coord))
@@ -461,6 +463,7 @@ pub fn fade(level: f32, target: f32, seconds: f32) -> f32 {
 /// each at its level: starting its audio (if there's audio, and its file
 /// has loaded) and setting its volume.
 fn fade_loops(
+    origin: crate::origin::Origin,
     time: Res<Time>,
     content: Res<Content>,
     settings: Res<PlayerSettings>,
@@ -491,7 +494,7 @@ fn fade_loops(
                 }
                 if let Ok((mut sink, mut transform)) = spatial.get_mut(entity) {
                     sink.set_volume(volume);
-                    if let Some(at) = playing.at
+                    if let Some(at) = playing.at.map(|at| origin.local(at))
                         && transform.translation != at
                     {
                         transform.translation = at;
@@ -515,7 +518,7 @@ fn fade_loops(
                         settings
                             .with_spatial(true)
                             .with_spatial_scale(SpatialScale::new(SPATIAL_SCALE)),
-                        Transform::from_translation(at),
+                        Transform::from_translation(origin.local(at)),
                     )),
                     None => entity.insert(settings),
                 };
