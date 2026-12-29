@@ -542,9 +542,15 @@ fn the_shipyards_ships_show_what_each_is_for() {
             .run_system_once(move |content: Res<Content>, ships: Ships| {
                 let report = ships.report(&content, controls, pilot);
                 let flies = report.stats.is_some_and(|stats| {
-                    trips(&content, &stats)
-                        .iter()
-                        .any(|trip| trip.short.is_none())
+                    let routes = trips(&content, &stats);
+                    if i == 0 {
+                        assert!(
+                            routes
+                                .iter()
+                                .any(|trip| trip.to.id == "ship:far" && trip.short.is_some())
+                        );
+                    }
+                    routes.iter().any(|trip| trip.short.is_none())
                 });
                 (report, flies)
             })

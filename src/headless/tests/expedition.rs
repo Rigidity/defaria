@@ -11,7 +11,11 @@ use defaria_core::{
     ship::{fuel_litres, trips},
     world::Voxels,
 };
-use defaria_server::{block_edit::Placed, block_entity::BlockEntities, ship::Ships};
+use defaria_server::{
+    block_edit::Placed,
+    block_entity::{BlockEntities, BlockEntity},
+    ship::Ships,
+};
 
 use crate::headless::{Script, run_more, server, test_game};
 
@@ -22,10 +26,6 @@ fn manufactured_parts_and_a_full_tank_for_the_round_trip() {
     let mut app = test_game(Script::parse(setup).unwrap());
     run_more(&mut app, "wait 2");
     let world = server(&mut app);
-    let pilot = world
-        .query_filtered::<Entity, With<Player>>()
-        .single(world)
-        .unwrap();
     for (x, part) in [
         (56, "defaria:thruster"),
         (57, "defaria:thruster"),
@@ -33,40 +33,86 @@ fn manufactured_parts_and_a_full_tank_for_the_round_trip() {
     ] {
         check_delivery(world, IVec3::new(x, 70, 89), "output", part, 1);
     }
-    check_return_kit(world, pilot);
-    let spent = world
-        .run_system_once(move |content: Res<Content>, ships: Ships| {
-            let report = ships.report(&content, IVec3::new(65, 70, 92), pilot);
-            assert_eq!(report.problems, []);
-            let stats = report.stats.unwrap();
-            assert_eq!(stats.fuel, 16.0);
-            let near = trips(&content, &stats)
-                .into_iter()
-                .find(|trip| trip.to.id == "defaria:near")
-                .unwrap();
-            assert_eq!((near.short, near.over, near.back), (None, None, None));
-            fuel_litres(near.fuel)
-        })
-        .unwrap();
-
+    check_return_kit(world);
+    let outbound = quote(world, IVec3::new(65, 70, 92), "defaria:near", 16_000);
     run_more(&mut app, launch);
-    wait_for_near_world(&mut app);
+    wait_for_planet(&mut app, "defaria:near");
     let world = server(&mut app);
-    assert_eq!(
-        world.resource::<Content>().planet().unwrap().id,
-        "defaria:near"
+    check_return_kit(world);
+    let (tank, tanks) = world
+        .query::<(&BlockEntity, &Tanks)>()
+        .single(world)
+        .unwrap();
+    let left = tanks.total("defaria:rocket_fuel");
+    assert_eq!(left, 16_000 - outbound);
+
+    // Refit a pad under the actual landing site. Keep all the spares
+    // aboard so even the return quote includes their weight.
+    let min = tank.pos - IVec3::ONE;
+    let max = min + IVec3::new(3, 0, 3);
+    let control = max + IVec3::Z;
+    let [x, y, z] = control.to_array();
+    run_more(
+        &mut app,
+        &format!(
+            "fill {} {y} {} {} {y} {} launch_pad\n\
+             fill {x} {y} {z} {x} {y} {z} launch_controller[facing=south]\n\
+             camera {x}.5 {}.7 {z}.9 0 -80\nsettle\nwait 15\nhold MouseRight 1\nwait 25",
+            min.x,
+            min.z,
+            max.x,
+            max.z,
+            y + 2
+        ),
     );
+    let back = quote(server(&mut app), control, "defaria:home", left);
+    run_more(
+        &mut app,
+        "cursor 1197 598\nwait 3\nhold MouseLeft 1\nwait 5",
+    );
+    wait_for_planet(&mut app, "defaria:home");
+    let world = server(&mut app);
+    check_return_kit(world);
+    let remaining: u64 = world
+        .query::<&Tanks>()
+        .iter(world)
+        .map(|tank| tank.total("defaria:rocket_fuel"))
+        .sum();
+    assert_eq!(remaining, left - back);
+}
+
+fn quote(world: &mut World, control: IVec3, destination: &'static str, fuel: u64) -> u64 {
     let pilot = world
         .query_filtered::<Entity, With<Player>>()
         .single(world)
         .unwrap();
-    check_return_kit(world, pilot);
-    let tanks = world.query::<&Tanks>().single(world).unwrap();
-    assert!(spent > 0 && spent < 16_000);
-    assert_eq!(tanks.total("defaria:rocket_fuel"), 16_000 - spent);
+    world
+        .run_system_once(move |content: Res<Content>, ships: Ships| {
+            let report = ships.report(&content, control, pilot);
+            assert_eq!(report.problems, []);
+            let stats = report.stats.unwrap();
+            assert_eq!(fuel_litres(stats.fuel), fuel);
+            let routes = trips(&content, &stats);
+            let [trip] = routes.as_slice() else {
+                panic!("expected one destination")
+            };
+            assert_eq!(trip.to.id, destination);
+            assert_eq!((trip.short, trip.over), (None, None));
+            if destination == "defaria:near" {
+                assert_eq!(trip.back, None);
+            }
+            let burn = fuel_litres(trip.fuel);
+            assert!(burn > 0 && burn < fuel);
+            burn
+        })
+        .unwrap()
 }
 
-fn check_return_kit(world: &World, pilot: Entity) {
+fn check_return_kit(world: &mut World) {
+    let pilot = world
+        .query_filtered::<Entity, With<Player>>()
+        .single(world)
+        .unwrap();
     assert_eq!(world.get::<GameMode>(pilot), Some(&GameMode::Survival));
     let content = world.resource::<Content>();
     let pack = world.get::<Inventory>(pilot).unwrap();
@@ -299,22 +345,22 @@ fn a_watered_bed_replaces_the_harvest_and_supplies_the_workshop() {
     );
 }
 
-fn wait_for_near_world(app: &mut App) {
+fn wait_for_planet(app: &mut App, destination: &str) {
     for _ in 0..1500 {
-        if app.world().resource::<Content>().planet().unwrap().id == "defaria:near" {
+        if app.world().resource::<Content>().planet().unwrap().id == destination {
             run_more(app, "wait 10\nsettle");
             return;
         }
         app.update();
     }
-    panic!("did not reach Near World");
+    panic!("did not reach {destination}");
 }
 
 #[test]
 fn stalled_quarries_restart_even_when_the_planet_clock_skips_ticks() {
     let mut app = workshop("wait 5");
     run_more(&mut app, "command planet defaria:near\nwait 3");
-    wait_for_near_world(&mut app);
+    wait_for_planet(&mut app, "defaria:near");
     // A second planet copies the clock once a frame. At 125 ms a
     // frame it sees just two of the five possible tick residues.
     app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
