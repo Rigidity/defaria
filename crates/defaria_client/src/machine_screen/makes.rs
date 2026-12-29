@@ -7,7 +7,7 @@
 //! - The one it's making now is marked, and those the player has nothing
 //!   for are dim. What there's enough for as the screen opens is first,
 //!   and rows keep their order from then, so none moves as it's clicked.
-//! - Recipes for the same item (an ingot, of dust or of a chunk of ore)
+//! - Recipes with the same yield (an ingot, of dust or of a chunk of ore)
 //!   are one row that says what each takes, and puts in what one that's
 //!   already in the machine takes, or else what the player has the most for.
 //! - The list scrolls to what the machine makes as it starts on it.
@@ -147,7 +147,7 @@ pub fn makes_section(half: &mut ChildSpawnerCommands, theme: &UiTheme, machine: 
 }
 
 /// The rows for `machine`: the recipes it can run that the player knows,
-/// in load order, with those for the same item ([`Recipe::makes`]) together,
+/// in load order, with those giving the same primary yield together,
 /// by the file they're from, and of one file's those that give the same.
 fn makes<'a>(content: &'a Content, machine: &Machine, known: Known) -> Vec<Vec<Vec<&'a Recipe>>> {
     let is_way = |way: &Recipe, recipe: &Recipe| {
@@ -163,7 +163,11 @@ fn makes<'a>(content: &'a Content, machine: &Machine, known: Known) -> Vec<Vec<V
         }
         let same = rows.iter_mut().find(|row| {
             let first = row[0][0];
-            recipe.makes_same(first) || is_way(first, recipe)
+            // After the machine takes its inputs, a different way can
+            // become the best match. The row must still quote this yield.
+            (recipe.makes_same(first)
+                && recipe.item_outputs().next() == first.item_outputs().next())
+                || is_way(first, recipe)
         });
         let Some(row) = same else {
             rows.push(vec![vec![recipe]]);
@@ -730,11 +734,11 @@ mod tests {
         assert!(makes(&content, kiln, Known::Only(&none)).is_empty());
     }
 
-    /// Recipes for the same item are one row whatever their files: it puts
+    /// Recipes for the same yield are one row whatever their files: it puts
     /// in what goes on with what's in the machine, or else what there's
     /// the most for.
     #[test]
-    fn two_recipes_for_an_item_are_one_row() {
+    fn only_matching_yields_share_a_row() {
         let content = test_content(&[
             (
                 "blocks/kiln.json5",
@@ -749,12 +753,18 @@ mod tests {
             (
                 "recipes/b.json5",
                 r#"{ tags: "testing", inputs: [{ item: "fixture:lamp", count: 2 }],
+                     outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+            ),
+            (
+                "recipes/c.json5",
+                r#"{ tags: "testing", inputs: [{ item: "fixture:log" }],
                      outputs: [{ item: "fixture:glass", count: 3 }], time: 1 }"#,
             ),
         ]);
         let kiln = content.default_state("test:kiln").unwrap();
         let rows = makes(&content, content.machine(kiln).unwrap(), Known::All);
-        assert_eq!(rows.len(), 1);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(ids(&rows[1]), ["test:c"]);
         assert_eq!(rows[0].len(), 2, "two ways");
         let ids = ids(&rows[0]);
         assert_eq!(ids, ["test:a", "test:b"]);
