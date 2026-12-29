@@ -6,7 +6,7 @@
 // works. Its front faces you as you place it.
 {
   name: "Furnace",
-  description: "Use charcoal or Volcanite for metal. Wood works for simpler jobs.",
+  description: "Metal needs charcoal or Volcanite. Tubes feed the top, fuel the back and collect below.",
   properties: {
     lit: ["false", "true"],
     // Facing you: the opposite of the way you look. The first is what its
@@ -18,7 +18,7 @@
   },
   model: "cube",
   // The cube's north face is the front; it turns to face `facing`.
-  textures: { side: "furnace_side", end: "furnace_top", north: "furnace_front" },
+  textures: { side: "furnace_side", end: "item_port", north: "furnace_front", south: "item_port" },
   variants: [
     { when: { lit: "true" }, textures: { north: "furnace_front_lit" }, light: [6, 4, 2], glows: { north: 10 } },
     { when: { facing: "south" }, rotate: [0, 180, 0] },
@@ -31,6 +31,11 @@
   category: "tools",
   machine: {
     facing: "facing",
+    ports: [
+      { faces: ["up"], network: "item", role: "input", slots: "input" },
+      { faces: ["back"], network: "item", role: "input", slots: "fuel" },
+      { faces: ["down"], network: "item", role: "output", slots: "output" },
+    ],
     slots: { input: 1, fuel: 1, output: 1 },
     // Joules: a second of its burning.
     energy: { capacity: 500 },

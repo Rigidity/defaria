@@ -1,0 +1,34 @@
+# Feed a fuel furnace without electricity. Three separate short tubes
+# deliver chunks above, fuel behind and ingots into the lower crate.
+camera 36 46 37 38 -15
+settle
+wait 5
+fill 24 40 24 38 50 38 air
+fill 24 39 24 38 39 38 stone
+fill 30 40 30 30 40 30 crate
+fill 30 41 30 30 41 30 tube
+fill 30 42 30 30 42 30 furnace[facing=south]
+fill 30 43 30 30 43 30 tube
+fill 30 44 30 30 44 30 crate
+fill 30 42 29 30 42 29 tube
+fill 30 43 29 30 43 29 crate
+wait 5
+put 30 44 30 items 2 metal_chunk[metal=brindle]
+put 30 43 29 items 1 volcanite
+wait 90
+network 30 43 30
+network 30 42 29
+network 30 41 30
+camera 34 44 34 42 -16
+wait 5
+screenshot target/scenarios/first-line/feeding.png
+wait 1450
+inspect Slots
+camera 30.5 41.5 33 0 -21
+wait 5
+hold MouseLeft 1
+wait 2
+hold MouseRight 1
+wait 15
+screenshot target/scenarios/first-line/collected.png
+wait 1

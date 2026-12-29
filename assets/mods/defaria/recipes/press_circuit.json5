@@ -1,0 +1,11 @@
+{
+  tags: ["pressing"],
+  inputs: [
+    { item: "wire", when: { metal: "luma" }, count: 3 },
+    { item: "glass" },
+    { fluid: "water", amount: 0.25 },
+    { energy: 2000 },
+  ],
+  outputs: [{ item: "circuit" }],
+  time: 4,
+}

@@ -1,0 +1,8 @@
+{
+  name: "Motor",
+  description: "Luma windings on an alloy core. Press into a Brindle drill body to save ingots.",
+  texture: { texture: "pipe_end", materials: { metal: "luma" } },
+  upright_in_hand: true,
+  weight: 0.75,
+  category: "materials",
+}

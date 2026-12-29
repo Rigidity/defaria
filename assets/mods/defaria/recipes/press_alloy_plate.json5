@@ -1,0 +1,11 @@
+{
+  tags: ["pressing"],
+  inputs: [
+    { item: "ingot", when: { metal: "brindle" }, count: 2 },
+    { item: "volcanite" },
+    { fluid: "water", amount: 0.25 },
+    { energy: 3000 },
+  ],
+  outputs: [{ item: "alloy_plate", count: 2 }],
+  time: 6,
+}

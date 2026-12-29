@@ -1,0 +1,12 @@
+// Powder from the crusher skips smelting and needs no Volcanite.
+{
+  tags: ["pressing"],
+  inputs: [
+    { item: "metal_dust", when: { metal: "brindle" }, count: 2 },
+    { item: "metal_dust", when: { metal: "veyrite" } },
+    { fluid: "water", amount: 0.25 },
+    { energy: 4000 },
+  ],
+  outputs: [{ item: "alloy_plate", count: 4 }],
+  time: 8,
+}
