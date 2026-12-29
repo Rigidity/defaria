@@ -1259,7 +1259,7 @@ struct SlotGroupSpec {
 }
 
 /// What a machine's script can reach with `m:drill()`.
-#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct DrillDef {
     /// The blocks it can mine. Only mineable states that drop themselves
